@@ -27,6 +27,7 @@ import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
 import { type ParamValue, params, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
+  type BotPlayState,
   CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE,
   type ClientMessage,
   type DropReport,
@@ -465,6 +466,10 @@ export class NetClient implements System {
   readonly botTraits = new Map<number, BotTraits>()
   /** Bots' vehicle overrides in this room, by bot id (welcome and 'bot-kind'). */
   readonly botKindOverrides = new Map<number, BotVehicleKind>()
+  /** Whether the room accepts `bot-play` consent/cooldown sync (#978). */
+  private roomBotPlay = false
+  /** Per-player playful-bot consent and remaining cooldown anchored to monotonic seconds (#978). */
+  private readonly botPlay = new Map<number, { state: BotPlayState; at: number }>()
   /** Names of players who just left, so the host line can name a host who has gone. */
   private readonly departed = new Map<number, string>()
   readonly events: NetEvent[] = []
@@ -1155,6 +1160,8 @@ export class NetClient implements System {
     this.botTraits.clear()
     this.botKindOverrides.clear()
     this.botKinds.clear()
+    this.botPlay?.clear()
+    this.roomBotPlay = false
     this.unsentWorld.clear()
     if (this.flares) this.flares.length = 0
     this.hitAt?.clear()
@@ -2028,6 +2035,45 @@ export class NetClient implements System {
   micOpenOf(id: number): boolean | undefined { return this.mics.get(id) }
   /** Host: player `by` broke free of bot `bot`'s cord themselves. The play director counts these. */
   onBotUnhooked: (by: number, bot: number) => void = () => {}
+  /** Room updated one player's playful-bot consent or cooldown (#978). */
+  onBotPlayState: (player: number, state: BotPlayState | null) => void = () => {}
+
+  /** Room-backed playful-bot consent and remaining cooldown per player (#978). */
+  botPlayStates(): Map<number, BotPlayState> {
+    const out = new Map<number, BotPlayState>()
+    if (!this.botPlay?.size) return out
+    const now = performance.now() / 1000
+    for (const [id, entry] of this.botPlay) {
+      const remaining = entry.state.cooldown ? Math.max(0, Math.round((entry.state.cooldown - Math.max(0, now - entry.at)) * 10) / 10) : 0
+      const state: BotPlayState = {
+        ...(entry.state.stopped ? { stopped: true } : {}),
+        ...(remaining > 0 ? { cooldown: remaining } : {}),
+        ...(entry.state.played ? { played: true } : {}),
+        ...(entry.state.breaks ? { breaks: entry.state.breaks } : {}),
+      }
+      if (state.stopped || state.cooldown || state.played || state.breaks) out.set(id, state)
+    }
+    return out
+  }
+
+  /** Host: record and relay one player's playful-bot consent and cooldown (#978). */
+  setBotPlayState(player: number, state: BotPlayState): void {
+    const empty = !state.stopped && !(state.cooldown && state.cooldown > 0) && !state.played && !(state.breaks && state.breaks > 0)
+    if (this.botPlay) {
+      if (empty) this.botPlay.delete(player)
+      else this.botPlay.set(player, { state: { ...state }, at: performance.now() / 1000 })
+    }
+    if (this.connected && this.isHost && this.roomBotPlay) {
+      this.send({
+        type: 'bot-play',
+        player,
+        ...(state.stopped ? { stopped: true } : {}),
+        ...(state.cooldown && state.cooldown > 0 ? { cooldown: state.cooldown } : {}),
+        ...(state.played ? { played: true } : {}),
+        ...(state.breaks && state.breaks > 0 ? { breaks: state.breaks } : {}),
+      })
+    }
+  }
   /** The last hit (accepted by the room) or Yoink grab or fling on each vehicle id: by whom, when in game seconds. */
   private readonly struck = new Map<number, { by: number; at: number }>()
 
@@ -3336,7 +3382,11 @@ export class NetClient implements System {
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
         }
         // Another world, or another copy of a full one: ids mean other people there.
-        if (this.chatRoom !== null && this.chatRoom !== msg.room) this.chat.newRoom()
+        const sameRoom = this.chatRoom !== null && this.chatRoom === msg.room
+        if (this.chatRoom !== null && this.chatRoom !== msg.room) {
+          this.chat.newRoom()
+          this.botPlay?.clear()
+        }
         this.chatRoom = msg.room
         this.id = msg.id
         this.slot = msg.slot
@@ -3354,6 +3404,21 @@ export class NetClient implements System {
         for (const [id, kind] of Object.entries(msg.botKinds ?? {})) {
           const clean = cleanBotKind(kind)
           if (clean) this.applyBotKindOverride(Number(id), clean)
+        }
+        this.roomBotPlay = msg.botPlay !== undefined && typeof msg.botPlay === 'object' && msg.botPlay !== null
+        if (this.botPlay) {
+          if (this.roomBotPlay) {
+            this.botPlay.clear()
+            const nowSec = performance.now() / 1000
+            for (const [rawId, state] of Object.entries(msg.botPlay ?? {})) {
+              const id = Number(rawId)
+              if (Number.isInteger(id) && id > 0 && state && typeof state === 'object') this.botPlay.set(id, { state: { ...state }, at: nowSec })
+            }
+          } else if (!sameRoom) {
+            this.botPlay.clear()
+          } else {
+            for (const id of [...this.botPlay.keys()]) if (!this.players.has(id)) this.botPlay.delete(id)
+          }
         }
         // The room's world (seed included) first: the terrain regenerates before anything
         // spawns, and onTerrainRegenerated seats us on the new ground.
@@ -3417,6 +3482,7 @@ export class NetClient implements System {
         if (this.departed.size > 32) this.departed.delete(this.departed.keys().next().value!)
         if (!isBotId(msg.id)) this.event(`${this.nameOf(msg.id)} left`)
         this.botKinds.delete(msg.id)
+        this.botPlay?.delete(msg.id)
         this.players.delete(msg.id)
         this.syncBotPlayerCount()
         this.removeRemote(msg.id, true)
@@ -3580,6 +3646,14 @@ export class NetClient implements System {
       case 'bot-kind': {
         const clean = cleanBotKind(msg.kind)
         if (clean) this.applyBotKindOverride(msg.bot, clean)
+        break
+      }
+      case 'bot-play': {
+        if (this.botPlay) {
+          if (msg.state && typeof msg.state === 'object') this.botPlay.set(msg.player, { state: { ...msg.state }, at: performance.now() / 1000 })
+          else this.botPlay.delete(msg.player)
+        }
+        this.onBotPlayState?.(msg.player, msg.state ?? null)
         break
       }
       case 'banishes':

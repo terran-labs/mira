@@ -457,6 +457,17 @@ export type PlayerRole = 'creator'
 export const BOT_TRAITS = ['boldness', 'curiosity', 'sociability', 'mischief', 'patience'] as const
 export type BotTrait = typeof BOT_TRAITS[number]
 export type BotTraits = Partial<Record<BotTrait, number>>
+/**
+ * Per-player playful-bot consent and cooldown state synced through the room so a stop request,
+ * cord-break opt-out, or the ten-minute cooldown survives world rebuilds, reconnects, and host
+ * changes (#978). `cooldown` is remaining seconds (0..600) from the moment sent.
+ */
+export interface BotPlayState {
+  stopped?: boolean
+  cooldown?: number
+  played?: boolean
+  breaks?: number
+}
 /** A moderator's change to one bot: a number sets that trait, null drops its override (back to the bot's nature). */
 export type BotTraitsPatch = Partial<Record<BotTrait, number | null>>
 
@@ -718,6 +729,8 @@ export type ClientMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraitsPatch }
   /** Host only: switch one bot's vehicle kind. */
   | { type: 'bot-kind'; bot: number; kind: WireVehicleKind }
+  /** Host only: persist and broadcast one player's playful-bot consent and remaining cooldown (#978). */
+  | { type: 'bot-play'; player: number; stopped?: boolean; cooldown?: number; played?: boolean; breaks?: number }
   /**
    * The grabbed player asks player (or bot) `from` to let go of the cord it has tied to them: a
    * press of their own Grapple, or a double tap of brake. The room checks that `from`'s cord is
@@ -863,6 +876,11 @@ export type ServerMessage =
       botTraits?: Record<number, BotTraits>
       /** Bots' vehicle overrides set in this room, by bot id. */
       botKinds?: Record<number, BotVehicleKind>
+      /**
+       * Playful-bot consent and remaining cooldown per human player id (#978).
+       * Present (even empty) only from a room that accepts `bot-play` updates.
+       */
+      botPlay?: Record<number, BotPlayState>
       players: PlayerInfo[]
       params: Record<string, ParamWireValue>
       game: GameState
@@ -946,6 +964,8 @@ export type ServerMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraits }
   /** One bot's host-selected vehicle kind, to everyone. */
   | { type: 'bot-kind'; bot: number; kind: BotVehicleKind }
+  /** One player's playful-bot consent and remaining cooldown (null clears it), to everyone (#978). */
+  | { type: 'bot-play'; player: number; state: BotPlayState | null }
   /**
    * The room's world was replaced: set every world parameter to its default, then apply
    * `params`. `idle`: nobody was playing; `host`: player `from` asked for defaults; `join`:
