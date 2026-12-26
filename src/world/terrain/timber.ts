@@ -24,6 +24,7 @@ export function timberOf<K extends string | number>(grow: Grow<K, { dispose(): v
 }
 
 export interface Timber {
+  core?: number
   shape: HardShape
   yaw: number
   girth: number
@@ -36,7 +37,7 @@ const ROOF = 4
 /** Measure the reach once for the obstacle grid. Build the actual contacts only on waking. */
 export function timberSite(p: { x: number; y: number; z: number; yaw: number }, shape: HardShape, girth: number,
   scale = girth, ground?: { heightAt(x: number, z: number): number }) {
-  const timber = { shape, girth, scale, yaw: p.yaw, foot: ground && { x: p.x, y: p.y, z: p.z, ground } }
+  const timber: Timber = { shape, girth, scale, yaw: p.yaw, foot: ground && { x: p.x, y: p.y, z: p.z, ground } }
   let radius = 0
   eachSpan(timber, (x, z, x1, z1, r) => {
     radius = Math.max(radius, Math.hypot(x, z) + r, Math.hypot(x1, z1) + r)
@@ -140,7 +141,9 @@ export function barkDiscs(wood: Timber): readonly BarkDisc[] {
 type Site = { y: number; height: number; radius: number; timber?: Timber }
 
 export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
-  const parts = site.timber ? woodPieces(site.timber)
+  const parts = site.timber?.core
+    ? [{ x: 0, z: 0, dx: 0, dz: 0, r: site.timber.core, bottom: -1, top: 2.5 }]
+    : site.timber ? woodPieces(site.timber)
     : [{ x: 0, z: 0, dx: 0, dz: 0, r: site.radius, bottom: -1, top: site.height }]
   for (const { x, z, dx, dz, r, bottom, top } of parts) {
     const half = (top - bottom) / 2

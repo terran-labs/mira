@@ -1,5 +1,5 @@
 import { beforeAll, expect, it } from 'vitest'
-import { AstraFloraPhysics, forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPhysics'
+import { AstraFloraPhysics, cachedAstraChainShape, forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPhysics'
 import { Quaternion, Vector3, Scene, PerspectiveCamera } from 'three/webgpu'
 import { initPhysics, RAPIER, WHEEL_GROUND_GROUPS } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
@@ -241,5 +241,101 @@ it('streams the public coastal grove over several steps', () => {
   } finally {
     flora.dispose()
     world.free()
+  }
+})
+
+function sunscroll(world: RAPIER.World) {
+  const stand = new AstraFloraPhysics(world, 1024)
+  const mesh = grow(0, 1)
+  const tilt = new Quaternion()
+  const shape = cachedAstraChainShape('tropic:sunscroll', mesh)
+  mesh.dispose()
+  stand.setSites(1024, [], [{
+    x: 0, y: 0, z: 0, yaw: 0, girth: 1, scale: 1, radius: 4.6, tilt,
+    shape, wood: timberOf(grow, 0), bow: true,
+  }])
+  stand.syncColliders(0, 0)
+  return { stand, tilt }
+}
+
+// The first fern stopped the bumper in a single step. A driver must feel
+// resistance before reaching the core and roll back out without reversing.
+it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full throttle %s', full => {
+  const h = harness()
+  const { stand, tilt } = sunscroll(h.world)
+  try {
+    const car = new MiraBuggy(h.game, h.terrain, new Vector3(0, 1, full ? 30 : 7), 0)
+    car.isLocal = false
+    h.step(car, 50)
+    const rest = car.body.translation().y, dt = h.world.timestep
+    let start = 0, closest = Infinity, rise = 0, peak = 0, released = 0, maxSpeed = 0
+    let since = 0, eased = 0, rebound = false
+    for (let i = 0; i < 520; i++) {
+      const body = car.body, before = -body.linvel().z
+      car.input.y = since >= 100 ? 0 : full ? 1 : Math.min(.32, Math.max(0, (1.6 - before) * .6))
+      stand.stepSprings(body, dt)
+      if (since === 0 && before + body.linvel().z > .001) start = body.translation().z
+      if (start) {
+        since++
+        if (before + body.linvel().z > .001 && -body.linvel().z > .1) eased++
+        if (since === 100) released = body.translation().z
+      }
+      h.step(car)
+      const p = body.translation()
+      rise = Math.max(rise, p.y - rest)
+      closest = Math.min(closest, p.z)
+      peak = Math.max(peak, -2 * Math.asin(tilt.x))
+      rebound ||= since > 100 && tilt.x > .001
+      maxSpeed = Math.max(maxSpeed, before)
+      if (since >= 260) break
+    }
+    const rollback = car.body.translation().z - released
+    console.log('FERN', JSON.stringify({ full, maxSpeed, start, closest, travel: start - closest,
+      rise, peak: peak * 180 / Math.PI, rollback, rebound, eased, end: tilt.x }))
+    expect(eased).toBeGreaterThan(1)
+    expect(closest).toBeGreaterThan(0)
+    expect(start - closest).toBeGreaterThan(.2)
+    expect(peak).toBeGreaterThan(0)
+    expect(rise).toBeLessThan(.25)
+    expect(rollback).toBeGreaterThan(0)
+    expect(Math.abs(tilt.x)).toBeLessThan(.01)
+    car.input.y = -1
+    for (let i = 0; i < 120; i++) { stand.stepSprings(car.body, dt); h.step(car) }
+    expect(car.body.translation().z).toBeGreaterThan(7)
+  } finally {
+    stand.dispose()
+    h.world.free()
+  }
+})
+
+it('a parked visitor holds the same steady bow on both screens, then the fronds settle', () => {
+  const h = harness()
+  const local = sunscroll(h.world), guest = sunscroll(h.world)
+  try {
+    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 2.7))
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
+    const observer = h.world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(110, 1, 110))
+    for (let i = 0; i < 180; i++) {
+      local.stand.stepSprings(car, .02)
+      guest.stand.stepSprings(observer, .02, [car])
+      h.world.step()
+    }
+    const held = local.tilt.clone()
+    expect(held.angleTo(guest.tilt)).toBeLessThan(.001)
+    expect(held.x).toBeLessThan(0)
+    for (let i = 0; i < 30; i++) local.stand.stepSprings(car, .02)
+    expect(held.angleTo(local.tilt)).toBeLessThan(.001)
+    let overshoot = false
+    for (let i = 0; i < 100; i++) {
+      local.stand.stepSprings(observer, .02)
+      overshoot ||= local.tilt.x > 0
+    }
+    console.log('PARKED', held.angleTo(new Quaternion()) * 180 / Math.PI)
+    expect(overshoot).toBe(true)
+    expect(Math.abs(local.tilt.x)).toBeLessThan(.001)
+  } finally {
+    local.stand.dispose()
+    guest.stand.dispose()
+    h.world.free()
   }
 })

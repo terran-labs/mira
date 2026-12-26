@@ -24,6 +24,8 @@ export interface FloraPlant {
   mushroom?: MushroomContact
   /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
   chain?: PlantChain
+  /** Radius of a flexible stem's rigid foot, measured in metres. */
+  core?: number
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
   wake?: number
   shapes(): RAPIER.ColliderDesc[]
@@ -34,6 +36,7 @@ export interface FloraPlant {
   onContact?: (body: RAPIER.RigidBody) => void
 }
 interface Active {
+  pressure?: RAPIER.Collider
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
@@ -131,6 +134,39 @@ const still = new THREE.Vector3()
 const pose = new THREE.Quaternion()
 // The cast reports a local-space witness; apply the impulse at that chassis point.
 const chassisScratch: RAPIER.Collider[] = []
+
+// Pressure is measured from the unbent foot. Reading the moving fronds
+// instead feeds their own motion back into the spring and rattles a parked car.
+function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
+  const chain = entry.chain!
+  const travel = Math.min(1, .94 * chain.girth)
+  let depth = 0, nx = 0, nz = 0
+  for (const chassis of chassisScratch) {
+    if (!chassis.contactCollider(entry.pressure!, travel, hit)) continue
+    const length = Math.hypot(hit.normal1.x, hit.normal1.z)
+    if (length < .7 || travel - hit.distance <= depth) continue
+    depth = Math.min(travel, travel - hit.distance)
+    nx = hit.normal1.x / length
+    nz = hit.normal1.z / length
+  }
+  if (!depth) return
+  const load = depth / travel
+  // Sum the pressures on the same tick, including visitor hulls. A remote
+  // hull bends the plant but only its owner can receive the return impulse.
+  entry.holdX += nx * load
+  entry.holdZ += nz * load
+  if (!body.isDynamic()) return
+  const v = body.linvel(point)
+  const speed = v.x * nx + v.z * nz
+  const inward = Math.max(0, speed)
+  const remaining = travel - depth
+  // A progressively stiffer spring, with a damper that absorbs the
+  // approach energy over the remaining travel. No lift or steering torque.
+  const press = 10 * sceneryStemStrength.value * load ** 1.6
+  const brake = inward * load * (3 + inward / Math.max(.05, 2 * remaining))
+  const take = Math.min((press + brake) * dt, speed + Math.min(1.15, load * 2))
+  if (take > 0) body.applyImpulse(impulse.set(nx, 0, nz).multiplyScalar(-body.mass() * take), true)
+}
 
 function setTiltQuat(lean: Lean, out: THREE.Quaternion): number {
   const angleSq = lean.x * lean.x + lean.z * lean.z
@@ -515,6 +551,12 @@ export class SpringFlora {
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
+      if (plant.core) {
+        // Match the upright safety core even on machines where the local
+        // driver is too far away to have streamed in that piece of timber.
+        entry.pressure = this.world.createCollider(
+          RAPIER.ColliderDesc.cylinder(1.75, plant.core).setTranslation(0, .75, 0).setSensor(true), hinge)
+      }
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
@@ -604,6 +646,10 @@ export class SpringFlora {
               if (!col.isSensor()) chassisScratch.push(col)
             }
           }
+          if (entry.pressure) {
+            pressStem(entry, b, dt)
+            continue
+          }
           const plantColliders = entry.colliders
           const pcLen = plantColliders.length
           // A cap is many pieces (issue 625). Query them only for a chassis collider whose bounding
@@ -658,6 +704,7 @@ export class SpringFlora {
             }
           }
         }
+        if (entry.pressure) continue
         const wasTouching = entry.touchingBodies.has(handle)
         if (wheelCount && !soft) {
           // Weight and landing on the cap's off-centre side tip it that way. The lever is the
@@ -858,13 +905,23 @@ export class SpringFlora {
         continue
       }
       if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
+      const pressed = !!entry.pressure && !!(entry.holdX || entry.holdZ)
+      if (pressed) {
+        const scale = chain!.bend / Math.max(1, Math.hypot(entry.holdX, entry.holdZ))
+        lean.vx += entry.holdX * scale * 180 * dt
+        lean.vz += entry.holdZ * scale * 180 * dt
+        entry.holdX = entry.holdZ = 0
+      }
       if (!(lean.vx || lean.vz || lean.x || lean.z)) continue
       // Taller mushrooms have lower natural frequency (deep, resonant sway), never stiffer. A chain
       // goes the same way by its height against a grown mushroom's few metres.
       const heightScale = mushroom ? Math.max(1, mushroom.scale) : chain ? Math.max(1, chain.height / 4) : 1
       const stiffness = mushroom || chain ? stemK / Math.pow(heightScale, 0.75) : stemK
       const damping = mushroom || chain ? 4 / Math.pow(heightScale, 0.45) : 4
-      recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
+      // The same spring as a mushroom. While a bumper bears on it the
+      // stem follows the load closely. Free of the bumper it can overshoot.
+      if (entry.pressure) recover(lean, dt, pressed ? 180 : 52, pressed ? 20 : 5.8, chain!.bend)
+      else recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
