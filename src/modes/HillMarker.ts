@@ -1,15 +1,9 @@
-/**
- * The hill, drawn as two walls of light along the zone's inner and outer edges, fading
- * upward. Unlit, unfogged, two draw calls: visible from across the map for almost nothing.
- * Tinted by state so you can tell from far away whether to go. Plain basic materials with
- * uniform opacity, in stacked bands: an additive TSL version, and versions with an alpha map,
- * vertex alpha, or fog and tone mapping switched off, all came out invisible or white in this
- * renderer setup. Uniform opacity is what reliably draws.
- */
+/** King of the Hill marks the two ground boundaries. No crown rides on the vehicle. */
 import * as THREE from 'three/webgpu'
 import type { HillZone } from '../../shared/protocol'
 import type { Game, System } from '../core/Game'
 import { retire } from '../core/retire'
+import { Hologram, Ribbons } from '../world/markers/hologram'
 import { registerAcrossWater, unregisterAcrossWater } from '../world/water/acrossSurface'
 
 export type HillTint = 'free' | 'mine' | 'theirs' | 'contested'
@@ -22,8 +16,22 @@ const TINTS: Record<HillTint, THREE.Color> = {
 }
 const HEIGHT = 70
 
-/** Stacked bands of falling opacity stand in for a smooth fade upward: [bottom, top, alpha]. */
-const BANDS: [number, number, number][] = [[0, 25, 0.8], [25, 50, 0.6], [50, HEIGHT, 0.35]]
+/** A fine luminous rail below a broken range scale and a fading vertical veil. */
+function hillBoundary() {
+  const lines = new Ribbons()
+  const point = (i: number, y: number) => {
+    const a = i * Math.PI / 64
+    return new THREE.Vector3(Math.cos(a), y, Math.sin(a))
+  }
+  for (let i = 0; i < 128; i++) {
+    const band = (lo: number, hi: number, opacity: number) =>
+      lines.band(point(i, lo), point(i, hi), point(i + 1, lo), point(i + 1, hi), opacity)
+    band(0, 2.5, 0.92)
+    if (i % 4 !== 0) band(9, 10.4, 0.68)
+    lines.band(point(i, 2.5), point(i + 1, 2.5), point(i, HEIGHT), point(i + 1, HEIGHT), 0.32, 0, 1)
+  }
+  return lines.geometry()
+}
 /** Walls vanish as the camera comes within this range of them (start, fully gone). */
 const FADE_FAR = 55
 const FADE_NEAR = 15
@@ -41,10 +49,7 @@ export interface HillGround {
 export class HillMarker implements System {
   tint: HillTint = 'free'
   private readonly group = new THREE.Group()
-  private readonly bandGeos: THREE.CylinderGeometry[]
-  /** Per wall (inner, outer), one material per band, so each wall fades on its own. */
-  private readonly wallMaterials: THREE.MeshBasicMaterial[][] = []
-  private readonly walls: THREE.Group[] = []
+  private readonly walls: Hologram[] = []
   private readonly postMaterial: THREE.MeshBasicMaterial
   private readonly posts: THREE.InstancedMesh
   private readonly cam = new THREE.Vector3()
@@ -62,24 +67,10 @@ export class HillMarker implements System {
   private disposed = false
 
   constructor(private readonly game: Game, private readonly ground: HillGround) {
-    // Share the three band cylinder geometries between inner and outer walls.
-    const bandGeos = this.bandGeos = BANDS.map(([lo, hi]) => new THREE.CylinderGeometry(1, 1, hi - lo, 96, 1, true))
     for (let w = 0; w < 2; w++) {
-      const wall = new THREE.Group()
-      const mats: THREE.MeshBasicMaterial[] = []
-      for (let i = 0; i < BANDS.length; i++) {
-        const [lo, hi, alpha] = BANDS[i]
-        const mat = new THREE.MeshBasicMaterial({
-          color: TINTS.free.clone(), transparent: true, opacity: alpha, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
-        })
-        mats.push(mat)
-        const band = new THREE.Mesh(bandGeos[i], mat)
-        band.position.y = (lo + hi) * 0.5
-        band.frustumCulled = false
-        band.renderOrder = 10 + i
-        wall.add(band)
-      }
-      this.wallMaterials.push(mats)
+      const wall = new Hologram(game, hillBoundary())
+      wall.renderOrder = 10
+      wall.tint.copy(TINTS.free)
       this.walls.push(wall)
       this.group.add(wall)
     }
@@ -104,7 +95,7 @@ export class HillMarker implements System {
   }
 
   precompileMeshes(): Iterable<THREE.Mesh> {
-    return [this.walls[0].children[0] as THREE.Mesh, this.posts]
+    return [this.walls[0], this.posts]
   }
 
   precompileQualityMeshes(): Iterable<THREE.Mesh> {
@@ -187,15 +178,9 @@ export class HillMarker implements System {
       const fade = smooth((near - FADE_NEAR) * INV_FADE_SPAN)
       const visible = fade > 0.01 && (w === 1 || zone.inner > 1)
       if (this.walls[w].visible !== visible) this.walls[w].visible = visible
-      const mats = this.wallMaterials[w]
-      for (let i = 0; i < mats.length; i++) {
-        const m = mats[i]
-        if (!tintSettled) {
-          m.color.lerp(target, k)
-          if (Math.abs(m.color.r - tr) + Math.abs(m.color.g - tg) + Math.abs(m.color.b - tb) < 1e-4) m.color.setRGB(tr, tg, tb)
-        }
-        if (visible) m.opacity = BANDS[i][2] * breathe * fade
-      }
+      const wall = this.walls[w]
+      wall.tint.lerp(target, k)
+      wall.light.set(breathe * fade, 1, this.time * 2.2)
     }
     if (!tintSettled) {
       pCol.lerp(target, k)
@@ -213,10 +198,9 @@ export class HillMarker implements System {
     unregisterAcrossWater(this.group)
     unregisterAcrossWater(this.posts)
     this.game.scene.remove(this.group, this.posts)
-    for (let i = 0; i < this.bandGeos.length; i++) this.bandGeos[i].dispose()
-    for (let w = 0; w < this.wallMaterials.length; w++) {
-      const mats = this.wallMaterials[w]
-      for (let i = 0; i < mats.length; i++) mats[i].dispose()
+    for (const wall of this.walls) {
+      this.group.remove(wall)
+      wall.release()
     }
     this.posts.geometry.dispose()
     this.postMaterial.dispose()
