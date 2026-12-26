@@ -18,7 +18,7 @@ import { Fn, float, normalGeometry, positionWorld } from 'three/tsl'
 import { params } from '../../shared/params'
 import { terrainBedBreakup } from '../../shared/previewParams'
 import { presetFor, qualityLevel, qualityProfile } from '../../src/core/quality'
-import { BED_BREAK, BED_LOOKS, FAULT_CRACK, bandPhase, bandRun, bedJoint, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
+import { BED_BREAK, BED_LOOKS, FAULT_CRACK, bandPhase, bandRun, bedJoint, bedLedgeHeight, bedMove, bedShift, bedState, bedWide, blockAt, cellHash, dipSlope, packBeds, partingOpen, rockBlocks, type BedBreakStyle } from '../../src/world/terrain/bedBreakup'
 import { GEOLOGY_STYLES } from '../../src/world/terrain/cliffGeology'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { createTerrainMaterial, terrainCliffGeologyDetail } from '../../src/world/terrain/material'
@@ -267,6 +267,33 @@ describe('bed breakup (#898)', () => {
       let cracked = 0
       for (let d = 0; d < 150; d += 0.5) if (rockBlocks(d * 0.8, y, d * 0.6, 52.87, 14).crack > 0.3) cracked++
       expect(cracked).toBeLessThan(300 * 0.4)
+    }
+  })
+
+  // Close-up Fire banks once showed 1-pixel dotted lines along healed partings because ledge relief multiplied a
+  // non-zero healed plateau by discontinuous per-bed rib exposure, per-bed pixel fades, and massive-bed joint steps.
+  it('never steps ledge relief across bed boundaries, rib slopes, pixel fades, or massive-bed joints', () => {
+    const bedWidth = 1.8, seed = 1.7, db = 0.002
+    // Bound for smooth ledge variation across db=0.002 beds; a boundary step jump was > 0.025 m (> 20x higher).
+    const maxStep = 0.004
+    for (const [cliff, ribBand, foot, jointRaw] of [
+      [0.0, 0.6, 0.01, 0],     // close-up gentle rib bank (hard ribs in soil, Fire bank repro)
+      [0.12, 0.6, 0.015, 0],   // moderate bank where cliff < ribBand
+      [0.5, 0.6, 0.02, 0.9],   // close cliff with vertical joints crossing massive/thin boundaries
+      [1.0, 0.6, 0.35, 0.8],   // medium-range cliff where thin beds fade before massive beds
+      [1.0, 0.6, 0.75, 0],     // farther cliff near the thin/massive pixel fade crossover
+    ] as const) {
+      for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
+        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+        let worst = 0
+        for (let b = db; b <= 30; b += db) {
+          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+          expect(Number.isFinite(now)).toBe(true)
+          worst = Math.max(worst, Math.abs(now - last))
+          last = now
+        }
+        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} at (${x},${z})`).toBeLessThan(maxStep)
+      }
     }
   })
 })
