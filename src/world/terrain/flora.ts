@@ -376,7 +376,7 @@ export const GLADE_COLUMN = { edge: 6.5, heart: 15, stray: 16.5 } as const
  *    metres across as thick as the whole swarm once was.
  *
  * `floor` is the least it falls to anywhere: 0 leaves the meadows dark between swarms (the
- * owner, 5 December 2026); the Mire keeps a thin scatter over all its wet ground.
+ * owner, 5 December 2026); Mire has its own water-margin rule below.
  */
 const INV_HALO_SPAN = 1 / (0.74 - 0.46)
 const INV_WISP_SPAN = 1 / (0.72 - 0.32)
@@ -1856,6 +1856,8 @@ function archipelagoLayers(): LayerSpec[] {
   ]
 }
 
+const MIRE_FLY_COLOURS = [0xffe883, 0xd9ff72, 0xa4ff97, 0x81f9dc]
+
 function swampLayers(): LayerSpec[] {
   return [
     {
@@ -1895,8 +1897,22 @@ function swampLayers(): LayerSpec[] {
         setTint(out, unit(h, 4) < 0.2 ? 0x9aff4a : 0x2ae8c8, 0.15, h)
       },
     },
-    // Fireflies over the wet ground: sickly green, now and then teal like the glowcaps.
-    nightLife((c) => 0.05 + 0.3 * c.flow + 0.12 * smooth(0.5, 0.25, c.patch), [0xb8ff4a, 0x9aff4a, 0xd8ff7a, 0x2ae8c8], false, { floor: 0.12 }, { region: false }),
+    {
+      // Reed beds and glowcap hollows share the wet margin. Leave clear gaps even
+      // with glades disabled, and never plant the high strays of meadow swarms.
+      n: 80, spacing: 1.6, motes: true, geometry: motes(), pockets: true, clumps: false,
+      region: false,
+      grow(c, h, out) {
+        const wet = smooth(0.42, 0.85, c.flow)
+        if (!wet) return
+        const grove = Math.abs(c.patch - 0.5)
+        const pocket = smooth(0.48, 0.65, c.pocket + 0.45 * grove)
+        if (unit(h, 22) >= wet * pocket * (fireflyGlades.value ? 0.8 : 0.4)) return
+        out.scale = 0.6 + unit(h, 2)
+        out.lz = 0.65 + 1.8 * unit(h, 11) ** 2
+        setTint(out, MIRE_FLY_COLOURS[h & 3], 0.15, h)
+      },
+    },
   ]
 }
 

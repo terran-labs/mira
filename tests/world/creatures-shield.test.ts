@@ -199,6 +199,35 @@ it('pulses luminously on physical contact and laser hits in Alpine fauna, then r
   }
 })
 
+it('launches a half-strength ripple at the vehicle strike, expands, fades and resets on reuse', () => {
+  const state = createCreatureShieldState()
+  const visual = new CreatureShieldVisual(new THREE.Scene())
+  const actor = { x: 0, y: 1, z: 0, radius: 0.8, naturalEscape: false }
+  const hit = [{ id: 4, x: 1.4, y: 1.2, z: 1.4, vx: -7, vz: -7, radius: 1.5 }]
+  const tick = (now: number) => visual.update(0.05, now, state, 0, 1, 0, 0.6, 1, 1.4, 0.3, false)
+  try {
+    tick(0)
+    expect(visual.mesh.visible).toBe(false)
+    expect(stepCreatureShield(state, actor, hit, 1, 1, createShieldBounce())).toBe(true)
+    tick(1)
+    const start = visual.impactRing
+    expect(start).toBeLessThan(0.05)
+    expect(visual.alpha).toBeCloseTo(0.5 * 1.15 * state.impactStrength)
+    const world = visual.tetherDir.clone().multiply(visual.mesh.scale).applyQuaternion(visual.mesh.quaternion).normalize()
+    expect(world.distanceTo(new THREE.Vector3(state.impactX, state.impactY, state.impactZ))).toBeLessThan(1e-6)
+    for (let i = 1; i <= 20; i++) {
+      const previous = visual.impactRing
+      tick(1 + i * 0.05)
+      if (i < 8) expect(visual.impactRing).toBeGreaterThan(previous)
+    }
+    expect(visual.alpha).toBe(0)
+    expect(visual.mesh.visible).toBe(false)
+    expect(stepCreatureShield(state, actor, hit, 3, 1, createShieldBounce())).toBe(true)
+    tick(3)
+    expect(visual.impactRing).toBe(start)
+  } finally { visual.dispose() }
+})
+
 it('prevents adjacent animals from ping-ponging and bounds high-speed Jet or Zorb physical contact', () => {
   const sharedCooldowns = new Map<number, number>()
   const doeState = createCreatureShieldState(), fawnState = createCreatureShieldState()
