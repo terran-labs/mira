@@ -28,7 +28,7 @@ const seaGrid: N = uniform(gridVec).setGroup(renderGroup).onRenderUpdate(() => {
 
 /** The cell the sea's mesh judges its waves by at `xz` (`fadeCell`, clipmap.ts): it doubles across each ring's edge. */
 function seaCellNode(xz: N): N {
-  const off = abs(xz.sub(cameraPosition.xz))
+  const off: N = abs(xz.sub(cameraPosition.xz))
   const edge = max(off.x, off.y).mul(seaGrid.y).toVar()
   const ring = exp2(ceil(log2(edge.max(1e-3))).max(0)).toVar()
   const m = edge.div(ring).sub(0.75).div(0.22).clamp(0, 1).toVar()
