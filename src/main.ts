@@ -17,7 +17,7 @@ import { PhysicsGate } from './core/physicsGate'
 import { initPhysics } from './core/physics'
 import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
-import { applyStartWorld, refuseNewerLink, type PublicWorldPreset } from './core/startWorld'
+import { applyStartWorld, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
 import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
@@ -26,7 +26,7 @@ import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
 import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
-import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
+import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
 import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
@@ -54,7 +54,7 @@ import { applyCaptureLimits, CAPTURE_4K_PRESET, captureLimitsState, restoreCaptu
 import { setCutoutSubject } from './world/water/vehicleCutout'
 import { depthEffectsState } from './core/midPassCopy'
 import { Game } from './core/Game'
-import { BUTTON_STYLE, showStartFailure, startupTiming } from './core/diagnostics'
+import { showStartFailure, startupTiming } from './core/diagnostics'
 import { canCreateWebGL2, startFailure } from './core/graphicsSupport'
 import { botColors, closePreconnectedSocket, net, preconnectRoom, ROOM_FULL_STATUS, startNetworking } from './net'
 import { floeAuthority } from './net/floeSync'
@@ -186,33 +186,32 @@ async function main(): Promise<void> {
     for (const key of ['room', 'world', 'planet', 'seed', 'autoplay']) url.searchParams.delete(key)
     return url
   }
-  let publicWorld: PublicWorldPreset | undefined
-  // A creator's first hello admits the world. Its sealed seed pair is already in the play URL.
-  // Other exact links can be bare, stale, or edited. Ask the directory for the pinned pair.
-  if (createdPublicRoom(room) && !publicWorldClaim(room)) {
-    try {
-      publicWorld = await lookupPublicWorld(room)
-    } catch (error) {
-      const retired = error instanceof PublicWorldError && error.code === 'unavailable'
-      showStartFailure({
-        kind: 'failed',
-        text: retired ? 'This public world is no longer available.' : 'This public world could not be reached.',
-        steps: [],
-        reload: !retired,
-        details: '',
-      })
-      if (retired) {
-        const link = document.createElement('a')
-        link.href = returnLobbyURL().href
-        link.textContent = 'Return to the lobby'
-        link.style.cssText = `${BUTTON_STYLE};text-decoration:none`
-        document.getElementById('fatal')?.append(link)
-      }
-      return
-    }
+  let destination
+  try {
+    destination = await resolvePublicWorldLink(room, query)
+  } catch {
+    showStartFailure({ kind: 'failed', text: 'This public world could not be reached.', steps: [], reload: true, details: '' })
+    return
   }
-  const { saved, source, freshAlpineSelection } = applyStartWorld(query, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
-    navigator.webdriver ? () => 1 : randomSeed, publicWorld, Boolean(publicWorldClaim(room)))
+  let recoveredRoom = destination.recovered ? destination.room : undefined
+  // Match a reload's saved pose against the old address only when we recovered its terrain.
+  const resumeQuery = recoveredRoom && destination.world ? new URLSearchParams(query) : query
+  if (destination.recovered) {
+    for (const key of ['room', 'world', 'planet', 'seed']) query.delete(key)
+    if (destination.world) {
+      query.set('room', destination.room)
+      query.set('world', twinWorldCode(destination.recovered, destination.world.seed, destination.world.nameSeed))
+    } else {
+      // A seed without a room would open a private parallel universe.
+      query.set('planet', destination.recovered)
+    }
+    const url = new URL(location.href)
+    url.search = query.toString()
+    history.replaceState(history.state, '', url)
+  }
+  const { saved, source, freshAlpineSelection } = applyStartWorld(resumeQuery, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
+    navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)))
+  if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
   // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
@@ -403,7 +402,7 @@ async function main(): Promise<void> {
       : null
 
     // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
-    if (saved || query.has('autoplay')) firstWorld.hurry()
+    if (saved || recoveredRoom || query.has('autoplay')) firstWorld.hurry()
     terrain = await firstWorld.build(game, terrainSteps)
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
@@ -835,6 +834,11 @@ async function main(): Promise<void> {
       room: target.room,
       meet: linkStart.asks,
       meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
+      onPublicRoomRecovery: next => {
+        joinedRoom = recoveredRoom = next
+        lobbyAddress.showPlay(next, createdPublicRoom(next) ? encodeWorld() : undefined)
+        sessionResume?.resetForWorldSwitch(lobbyAddress.playURL().search)
+      },
       proposeAlpineCreation,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
@@ -1045,13 +1049,20 @@ async function main(): Promise<void> {
   // The world can be entered now: an entry asked for while it was being built is made here, at
   // the point where ?autoplay=1 has always started (its timing unchanged).
   lobby.ready()
-  if (!forgeVisit && !localView && (saved || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
+  if (!forgeVisit && !localView && (saved || recoveredRoom || query.has('autoplay')) && !shell.playing && !shell.transitioning) shell.play(false, true)
 
   const panel = new ParamPanel()
   shell.setParamPanel(panel)
   let lastHudMph = -1, lastHudFps = -1, lastHudBackend = '', lastHudNet = ''
   game.add({
     renderUpdate() {
+      if (recoveredRoom && sessionNetwork?.connected && gameOnScreen()) {
+        if (joinedRoom === recoveredRoom) {
+          const status = createdPublicRoom(recoveredRoom) ? 'Opened a fresh room on this planet.' : 'Joined another room on this planet.'
+          shell.firstLook.tell([`That public room closed. ${status}`, { key: 'room-recovery', durationMs: 4500 }])
+        }
+        recoveredRoom = undefined
+      }
       const v = slot.current.body.linvel()
       const mph = Math.round(Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) * 2.23)
       const fps = Math.round(game.fps)

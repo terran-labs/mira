@@ -23,8 +23,8 @@ import { alpineRevisionParam } from '../../shared/previewParams'
 /** The highest terrain generation revision this client builds for its world's biome (Alpine only so far, #762). */
 const TERRAIN_REVISION = alpineRevisionParam.def.max ?? 0
 import { createdPublicRoom, exactPublicBase, exactPublicRoom } from '../../shared/publicRooms'
-import { clearPublicWorldClaim, publicWorldClaim } from './publicWorlds'
-import { type ParamValue, params, worldSeed } from '../../shared/params'
+import { clearPublicWorldClaim, publicWorldClaim, reopenPublicWorld } from './publicWorlds'
+import { type ParamValue, params, worldNameSeed, worldSeed } from '../../shared/params'
 import {
   BOT_ID_BASE,
   CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE,
@@ -253,6 +253,8 @@ export interface NetContext {
   voicePanelsOpen?(): boolean
   /** Visible notice when a full room falls back to local play. */
   onJoinStatus?(message: string): void
+  /** Keep the play address and resume target in sync before the replacement hello. */
+  onPublicRoomRecovery?(room: string): void
   /** Each welcome into the room (first entry and every rejoin). */
   onWelcome?(): void
   /** Restore a valid in-play reload pose before publishing the first position. */
@@ -410,6 +412,7 @@ export class NetClient implements System {
   private chatRoom: string | null = null
   private overflowRetries = 0
   private busyRetries = 0
+  private roomRecovery?: AbortController
   private helloSent = false
   private offeredSierra = false
   private welcomedAt = -Infinity
@@ -966,10 +969,7 @@ export class NetClient implements System {
     // Should that message never be handled, the close code alone still stops it, never a retry loop.
     this.conn.onClose = (code) => {
       if (code === CLOSE_REPLACED) this.onReplaced()
-      else if (code === CLOSE_EJECTED) { this.conn.close(); try { this.onDisconnect(false) } finally { this.stoppedHere('You were ejected from this world.') } }
-      else if (code === CLOSE_ROOM_UNAVAILABLE) {
-        if (!this.fallbackMeetExactJoin()) this.stopExactJoin('This public planet is no longer available.')
-      }
+      else if (code === CLOSE_EJECTED || code === CLOSE_ROOM_UNAVAILABLE) this.onRoomRefused(code)
       else if (code === CLOSE_BUSY) {
         this.busyRetries++
         const maxFastBusy = this.ctx.meet ? MEET_BUSY_RETRIES : 2
@@ -1046,6 +1046,8 @@ export class NetClient implements System {
   private resumeAfterPageHide = false
 
   private closeRoom(deliberate = true): void {
+    this.roomRecovery?.abort()
+    this.roomRecovery = undefined
     this.roomCanReport = false
     this.clearPendingReports('failed')
     try { if (deliberate) this.send({ type: 'leave' }) }
@@ -1240,6 +1242,43 @@ export class NetClient implements System {
 
   private wsUrl(): string {
     return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom, this.ctx.meet === true)
+  }
+
+  private onRoomRefused(code: typeof CLOSE_EJECTED | typeof CLOSE_ROOM_UNAVAILABLE): void {
+    if (code === CLOSE_EJECTED) {
+      this.stopExactJoin('You were ejected from this world.')
+      return
+    }
+    if (this.fallbackMeetExactJoin()) return
+    const room = this.ctx.room
+    const base = exactPublicBase(room)
+    if (!base || !exactPublicRoom(room)) {
+      this.stopExactJoin('This room could not be opened.')
+      return
+    }
+    // Connection scheduled a retry before delivering the close. Stop it while reserving.
+    // Only replace a previously confirmed room once. A failed first hello goes to assignment.
+    const created = this.assignedRoom === room ? createdPublicRoom(room) : null
+    this.conn.close()
+    clearPublicWorldClaim(room)
+    this.assignedRoom = null
+    this.unsentWorld.clear()
+    if (!this.arrivalSpawnNeeded) this.offlineArrival = 'waiting'
+    const recovery = this.roomRecovery = new AbortController()
+    const replacement = created
+      ? reopenPublicWorld(created.recipeId, { seed: worldSeed.value, nameSeed: worldNameSeed.value }, recovery.signal)
+      : Promise.resolve(undefined)
+    void replacement.then(world => {
+      if (recovery.signal.aborted) return
+      this.roomRecovery = undefined
+      this.ctx.room = world?.room ?? base
+      this.refusedRoom = null
+      this.busyRetries = this.overflowRetries = 0
+      if (!world) this.clearAssignedSeat(base)
+      try { this.ctx.onPublicRoomRecovery?.(this.ctx.room) }
+      finally { this.conn.open() }
+    })
+    this.onDisconnect(false)
   }
 
   /**
@@ -3773,8 +3812,7 @@ export class NetClient implements System {
   /** Ejected, or turned away as banished: no reconnecting, and the UI takes it from here. */
   private onEjected(msg: Extract<ServerMessage, { type: 'ejected' }>): void {
     const by = msg.by ? this.displayName(msg.by) : 'the host'
-    this.conn.close()
-    try { this.onDisconnect(false) } finally { this.stoppedHere(msg.banish === 'none' ? 'You were ejected from this world. You may rejoin when you like.' : 'You were ejected from this world.') }
+    this.stopExactJoin(msg.banish === 'none' ? 'You were ejected from this world. You may rejoin when you like.' : 'You were ejected from this world.')
     this.ctx.onEjected?.({ by, banish: msg.banish, seconds: msg.seconds })
   }
 
@@ -3977,6 +4015,8 @@ export class NetClient implements System {
   }
 
   private stopExactJoin(status: string): void {
+    this.roomRecovery?.abort()
+    this.roomRecovery = undefined
     this.conn.close()
     this.assignedRoom = null
     try { this.onDisconnect(false) } finally { this.stoppedHere(status) }
