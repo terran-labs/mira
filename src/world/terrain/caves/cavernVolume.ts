@@ -610,8 +610,8 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
               // Roll the snow down the first metres of the flue, carrying
               // the bank normal across the thin, steep cut at its crest.
               const depth = Math.abs(y - original)
-              if (atVent) snowCap = 1 - smoothstep(.65, 2.6, depth)
-              surfaceFade = atVent ? 1 - smoothstep(1.2, 3.4, depth) : 1 - smoothstep(1.45, 5.5, depth)
+              if (atVent) snowCap = 1 - smoothstep(1.7, 5.5, depth)
+              surfaceFade = atVent ? 1 - smoothstep(.6, 2.1, depth) : 1 - smoothstep(1.45, 5.5, depth)
             } else if (isOutlet && !onFloor && !underFloor) {
               surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
             }
