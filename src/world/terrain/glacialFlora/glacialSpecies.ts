@@ -1,3 +1,4 @@
+import { growTimber } from '../timber'
 import type { HardParts, HardRole } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
@@ -528,7 +529,7 @@ export function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, measure
 
 export function buildGlacialVariants() {
   return species.map((kind) => {
-    const hero = grow(kind, 0, 802),
+    const hero = growTimber(grow, kind),
       mid = grow(kind, 1, 802),
       far = grow(kind, 2, 802)
     const box = hero.boundingBox!.clone().union(mid.boundingBox!).union(far.boundingBox!)

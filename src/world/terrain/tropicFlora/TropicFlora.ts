@@ -1,3 +1,4 @@
+import { timberSite, timberOf, growTimber } from '../timber'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
@@ -197,7 +198,7 @@ export class TropicFlora implements System {
     ]
     this.batches = species.map((name, kind) =>
       ['hero', 'mid', 'far'].map((tier, lod) => {
-        const geometry = grow(kind, lod)
+        const geometry = lod === 0 ? growTimber(grow, kind, 802 + kind) : grow(kind, lod)
         // The cheapest mesh costs 290 triangles. Even a single-species vista cannot
         // fill more slots than the frame budget allows.
         const cost = geometry.index!.count / 3
@@ -272,15 +273,10 @@ export class TropicFlora implements System {
       const site = item.site
       if ('y' in site) {
         if (site.kind === 'cathedral-fig') {
-          trunks.push({
-            x: site.x,
-            y: site.y,
-            z: site.z,
-            radius: 0.85 * site.scale,
-            height: 6.2 * site.scale,
-          })
+          trunks.push(timberSite(site, timberOf(grow, 1, 803), site.scale, site.scale, this.ground))
         } else if (sunscrollShape) {
           springs.push({
+            wood: timberOf(grow, 0),
             x: site.x,
             y: site.y,
             z: site.z,
