@@ -722,6 +722,22 @@ function emitDeck(
   }
 }
 
+// Follow the slope of each launch panel. The same arrow runs across the deck for
+// the driver and down each fascia for anyone looking up from the avenue (#1379).
+function launchChevron(
+  m: MeshCollector, role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3,
+  start: number, depth: number, lift: number,
+): void {
+  const at = (u: number, t: number): V3 => {
+    const axis = (i: number) => (a[i] + (b[i] - a[i]) * u) * (1 - t) + (c[i] + (d[i] - c[i]) * u) * t
+    return [axis(0), axis(1) + lift, axis(2)]
+  }
+  const tip = start + 0.43
+  const nose = at(0.5, tip), front = at(0.5, tip + depth)
+  m.addQuad(role, at(0.08, start), nose, front, at(0.08, start + depth))
+  m.addQuad(role, nose, at(0.92, start), at(0.92, start + depth), front)
+}
+
 function emitRibbon(
   m: MeshCollector,
   road: ResolvedRoad,
@@ -802,25 +818,14 @@ function emitRibbon(
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
 
-    // A launch has no receiving deck. Mark the last three panels on their actual
-    // slope and close the exposed end with a light visible from the ground (#1379).
     if (openTip && !m.clearanceOnly && i >= count - 3) {
-      const stripe = (role: ArchMaterialRole, start: number, depth: number, lift: number) => {
-        const at = (side: number, t: number): V3 => [
-          p0[0] + (p1[0] - p0[0]) * t + side * (rT1[0] - p1[0]),
-          p0[1] + (p1[1] - p0[1]) * t + lift,
-          p0[2] + (p1[2] - p0[2]) * t + side * (rT1[2] - p1[2]),
-        ]
-        const tip = start + 0.49
-        for (const side of [-0.77, 0.77]) {
-          const wing = at(side, start), nose = at(0, tip)
-          const back = at(side, start + depth), front = at(0, tip + depth)
-          if (side < 0) m.addQuad(role, wing, nose, front, back)
-          else m.addQuad(role, nose, wing, back, front)
-        }
+      launchChevron(m, 'trim', lT0, rT0, lT1, rT1, 0.05, 0.42, 0.025)
+      if (lod <= 1) {
+        launchChevron(m, 'glow', lT0, rT0, lT1, rT1, 0.2, 0.12, 0.045)
+        // The sides flare out toward the top. A small drop brings the arrow outside the slab.
+        launchChevron(m, 'glow', lB0, lT0, lB1, lT1, 0.08, 0.31, -0.065)
+        launchChevron(m, 'glow', rT0, rB0, rT1, rB1, 0.08, 0.31, -0.065)
       }
-      stripe('trim', 0.06, 0.36, 0.025)
-      if (lod <= 1) stripe('glow', 0.17, 0.14, 0.045)
       if (i === count - 1) {
         m.addQuad('trim', lB1, lT1, rT1, rB1)
         m.addBeam('glow', lT1, rT1, 0.18, false)
