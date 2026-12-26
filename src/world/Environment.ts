@@ -39,7 +39,7 @@ import * as P from './sky/skyParams'
 import { nightAmbient, starRadiance } from './sky/airlessLighting'
 import { addAirlessFloor, airlessFloorChanged, airlessFloorKey } from './sky/airlessFloorParams'
 import { VisualDayClock } from './sky/visualDayClock'
-import { bindDayClock, currentDeclination, currentHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
+import { bindDayClock, currentDeclination, currentHour, currentSiderealHour, dayNow, planetDayLength, surfaceObserver } from './sky/dayCycle'
 import { MAX_CELESTIAL_BODIES, surfaceSky, type CelestialKind } from './sky/ephemeris'
 import { currentPlanet } from './planets'
 import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
@@ -817,6 +817,7 @@ export function createEnvironment(
   // State ---------------------------------------------------------------------------------
   const unbindDay = bindDayClock()
   const visualClock = new VisualDayClock()
+  const starVisualClock = new VisualDayClock()
   let hour = currentHour()
   const sun: Vec3 = [0, 1, 0]
   const sunDirection = new THREE.Vector3()
@@ -838,6 +839,7 @@ export function createEnvironment(
     sky.cloudOffset.value.set(0, 0)
     curtainSeconds = 0
     reflectionElapsed = 0
+    starVisualClock.resume(false)
   })
   const hc = horizonColors(sun, P.currentSkyParams())
   /** The planetary atmosphere's own horizon, for the fog and haze as the camera leaves the ground. */
@@ -1120,6 +1122,7 @@ export function createEnvironment(
     const roomNow = dayNow()
     const wasCatchingUp = visualClock.catchingUp
     visualClock.update(roomNow, currentHour(roomNow), dt, P.skyResumeSeconds.value)
+    starVisualClock.update(roomNow, currentSiderealHour(roomNow), dt, P.skyResumeSeconds.value)
     if (visualClock.catchingUp !== wasCatchingUp) onVisualResuming?.(visualClock.catchingUp)
     const now = visualClock.now
     // With weather.shared cloud drifts on the room's clock, the same for every player (#954). Off, the drift above stands.
@@ -1649,12 +1652,14 @@ export function createEnvironment(
       // The sky's own colour keeps the sun's grade while the upper-air hold draws a daylit sky (issue 649).
       const hold = atmo.daylight
       tl.skyGradeHeight = skyGradeHeight(sun[1], tl.gradeHeight, hold?.strength ?? 0, skyUpperDaylightSunrise.value, hold?.to ?? 0.8, atmoLive.altitude, atmo.shape.height)
-      // The stars turn with the hour and the place, in the frame the sun and the moons are placed in.
+      // The stars turn at a steady, slow sidereal pace decoupled from sun.nightShare and
+      // spatial longitude so pre-sunrise skies and driving never make stars race (#1327).
+      const starHour = starVisualClock.hour
       const latitudeDeg = surfaceObserver.latitude * RAD_TO_DEG, azimuth = P.sunAzimuth.value
-      if (hour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
-        lastStarHour = hour; lastStarLatDeg = latitudeDeg; lastStarAz = azimuth
+      if (starHour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
+        lastStarHour = starHour; lastStarLatDeg = latitudeDeg; lastStarAz = azimuth
         starFrameLatDeg = latitudeDeg; starFrameAz = azimuth
-        starFrame(starFrameDir, hour, tl.starFrame)
+        starFrame(starFrameDir, starHour, tl.starFrame)
       }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.
@@ -2166,6 +2171,7 @@ export function createEnvironment(
     nocturnal: nocturnalStage,
     resumeVisualClock(catchUp) {
       visualClock.resume(catchUp)
+      starVisualClock.resume(catchUp)
       if (catchUp) return
       adapted = Number.NaN
       snapReflections = true

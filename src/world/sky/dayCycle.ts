@@ -350,6 +350,34 @@ export function hourAt(anchorHour: number, anchorTime: number, dayLength: number
   return solarHourFromCyclePhase(phase, nightShare)
 }
 
+/**
+ * Sidereal star-dome pacing (#1327): stars turn at one constant, slow rate decoupled from
+ * `sun.nightShare`'s night-compression warp so pre-sunrise skies never accelerate or ramp.
+ * Three times the solar day length with a 3600 s floor keeps every world at or below
+ * 0.10 deg/s (Alpine: 3876 s -> 0.093 deg/s) while stopped clocks (`dayLength <= 0`) hold still.
+ */
+export const STAR_DAY_SCALE = 3
+export const STAR_DAY_MIN_SECONDS = 3600
+
+/** Real seconds per full 360 degree star-dome revolution for a solar `dayLength`, or 0 when stopped. */
+export function starDayLength(dayLength: number): number {
+  if (!(dayLength > 0) || !Number.isFinite(dayLength)) return 0
+  return Math.max(dayLength * STAR_DAY_SCALE, STAR_DAY_MIN_SECONDS)
+}
+
+/**
+ * Smooth, constant-rate sidereal hour in [0, 24) for `starFrame` (#1327), completely decoupled
+ * from `sun.nightShare`. Anchored at `anchorHour` when `now === anchorTime`, so stopped clocks
+ * and manual `sun.timeOfDay` scrubbing follow cleanly while live playback drifts steadily.
+ */
+export function siderealHourAt(anchorHour: number, anchorTime: number, dayLength: number, now: number): number {
+  const safeAnchor = wrapHour(anchorHour)
+  const starDay = starDayLength(dayLength)
+  const elapsed = now - anchorTime
+  if (!(starDay > 0) || !Number.isFinite(elapsed)) return safeAnchor
+  return wrapHour(safeAnchor + ((elapsed % starDay) / starDay) * 24)
+}
+
 // ---------------------------------------------------------------------------------------
 // The clock
 // ---------------------------------------------------------------------------------------
@@ -364,6 +392,11 @@ export function dayNow(): number { return clock() }
 /** The hour now, 0 to 24, from the shared settings and the room clock. */
 export function currentHour(now: number = dayNow()): number {
   return hourAt(sunTimeOfDay.value, sunDayEpoch.value, effectiveDayLength(), now)
+}
+
+/** The star dome's constant-rate sidereal hour now, 0 to 24, from the shared settings and room clock. */
+export function currentSiderealHour(now: number = dayNow()): number {
+  return siderealHourAt(sunTimeOfDay.value, sunDayEpoch.value, effectiveDayLength(), now)
 }
 
 /**
