@@ -1,3 +1,4 @@
+import { noticeIcon } from './noticeAction'
 /**
  * Fetch and compile Rapier's WebAssembly from its own file. Production builds only: the build
  * plugin (tools/rapier-wasm.mjs) makes the Rapier module call this instead of decoding a
@@ -211,7 +212,7 @@ function veilNotice(): PhysicsRetryNotice | null {
       say('failed', PHYSICS_RETRY_TEXT.failed)
       removeButton()
       button = document.createElement('button')
-      button.type = 'button'; button.className = 'boot-retry'; button.textContent = PHYSICS_RETRY_TEXT.button
+      button.type = 'button'; button.className = 'boot-retry'; button.innerHTML = noticeIcon('reload') + PHYSICS_RETRY_TEXT.button
       button.addEventListener('click', () => retry(), { once: true })
       document.querySelector('.boot-veil')?.append(button)
       button.focus({ preventScroll: true })

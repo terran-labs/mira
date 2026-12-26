@@ -1,3 +1,4 @@
+import { noticeIcon } from '../core/noticeAction'
 import { downloadShot } from './screenshot'
 import './performance-panel.css'
 import { formatDecimal, formatInt } from './formatNumber'
@@ -192,7 +193,7 @@ export class PerformancePanel {
       <p class="performance-history"></p><p class="performance-long-frames" style="user-select:text"></p><div class="performance-blank-frames"><small data-performance="blank-count"></small></div><details class="wi-group wi-subgroup performance-field-switches"><summary><span>Field switches</span><small></small></summary><div class="field-switch-rows"></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-switch-link">Copy link with these switches</button><button type="button" class="panel-action" data-performance="reload-switches" hidden>Reload with these switches</button></div></details><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-hitch">Copy Hitch Log</button><button type="button" class="panel-action" data-performance="download-hitch">Download Hitch JSON</button></div><div class="card-actions"><button type="button" class="panel-action" data-performance="copy-report">Copy diagnostics</button><button type="button" class="panel-action" data-performance="run-check">Run performance check</button><button type="button" class="panel-action" data-performance="report-bug">Report a bug</button></div>
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
-      <button type="button" class="panel-action" data-performance="reload" hidden>Reload to recover</button></div></details>`
+      <button type="button" class="panel-action" data-performance="reload" hidden>${noticeIcon('reload')}Reload to recover</button></div></details>`
     this.select = this.element.querySelector('.wi-level-select')!
     this.levelMeterEl = this.element.querySelector('.performance-level-meter')!
     this.diagnostics = this.element.querySelector('details')!
@@ -229,7 +230,7 @@ export class PerformancePanel {
     this.recommendation.innerHTML = `<p></p>
       <div class="performance-offer-actions">
         <button type="button" class="panel-action" data-performance="ignore">${KEEP_GLYPH}<span>Ignore</span></button>
-        <button type="button" class="panel-action" data-performance="bots" hidden>Fewer bots</button>
+        <button type="button" class="panel-action" data-performance="bots" hidden>${qualityGlyph('M3 8h10')}<span>Fewer bots</span></button>
         <button type="button" class="panel-action" data-performance="lower">${SWITCH_GLYPH}<span>Lower level</span></button>
       </div>
       <small class="performance-unlock" hidden>Esc for options</small>`

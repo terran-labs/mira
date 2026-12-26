@@ -538,7 +538,6 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector bu
     inset 0 -1px 0 rgb(128 236 255 / .24),
     0 6px 20px rgb(0 10 22 / .38),
     0 0 22px rgb(138 234 255 / .3);
-  transform: translateY(-1px);
   color: #fff;
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home:not([hidden]):not(:disabled):is(:hover, :focus-visible)::before {

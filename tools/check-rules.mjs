@@ -29,6 +29,51 @@ function hasExport(program, name) {
   })
 }
 
+// A selector audit alone misses buttons built before the shell exists. Only
+// allow cssText on identifiable non-action elements, even for short variable names.
+export function checkActionStyles(file, source) {
+  if (!file.startsWith('src/') || file.startsWith('src/dev/')
+    || file === 'src/ui/flashCounter.ts' || file === 'src/ui/brand/mira/logoTuner.ts') return []
+  const errors = []
+  const report = (offset, why) => errors.push(file + ':' + source.slice(0, offset).split('\n').length + ': ' + why)
+  for (const match of source.matchAll(/<(?:button|a)\s[^>]*?\s?style\s*=/gi)) {
+    report(match.index, 'Use a class instead of an inline action style')
+  }
+  if (source.includes('cssText')) {
+    const tags = new Map()
+    const prop = node => node.computed ? node.property.value : node.property.name
+    function remember(target, value) {
+      const tag = value && source.slice(value.start, value.end).match(/\bcreateElement(?:NS\([^,]+,\s*|\(\s*)['"]([\w-]+)['"]\s*\)$/)
+      tags.set(source.slice(target.start, target.end), tag?.[1]?.toLowerCase())
+    }
+    new Visitor({
+      VariableDeclarator({ id, init }) { remember(id, init) },
+      AssignmentExpression({ left, right }) {
+        if (left.type !== 'MemberExpression' || prop(left) !== 'cssText') {
+          remember(left, right)
+          return
+        }
+        const style = left.object
+        const target = style.type === 'MemberExpression' && prop(style) === 'style'
+          ? source.slice(style.object.start, style.object.end) : ''
+        const tag = tags.get(target)
+        if (tag && tag !== 'a' && tag !== 'button') return
+        if (file === 'src/core/diagnostics.ts' && target === 'box' && source.slice(right.start, right.end) === 'NOTICE_STYLE') return
+        report(left.start, 'Use a CSS class for action states. Cannot verify a non-action target for cssText')
+      },
+    }).visit(parseSync(file, source).program)
+  }
+  if (file.endsWith('.css') || source.includes('.mira-notice-action')) {
+    const css = source.replace(/\/\*[\s\S]*?\*\//g, '')
+    for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      if (selector.includes(':hover') && /translateY\(\s*(?!0(?:px)?\s*\))|translate(?:3d)?\([^,]+,\s*-?[1-9]|\btranslate:\s*\S+\s+-?[1-9]/i.test(body)) {
+        errors.push(file + ': Hover must keep controls in place (' + selector.trim() + ')')
+      }
+    }
+  }
+  return errors
+}
+
 export function checkRules(root = fileURLToPath(new URL('../', import.meta.url))) {
   const files = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
   const tracked = new Set(files)
@@ -61,8 +106,11 @@ export function checkRules(root = fileURLToPath(new URL('../', import.meta.url))
       const cap = file === 'AGENTS.md' ? GUIDE_BYTES.root : GUIDE_BYTES.scoped
       if (statSync(join(root, file)).size > cap) errors.push(`${file}: exceeds ${cap} bytes`)
     }
-    if (!guarded.test(file) || !/\.[cm]?[jt]s$/.test(file)) continue
+    if (!/\.(?:[cm]?[jt]sx?|css|html)$/.test(file)) continue
+    if (!guarded.test(file) && !file.startsWith('src/')) continue
     const source = read(file)
+    errors.push(...checkActionStyles(file, source))
+    if (!guarded.test(file) || !/\.[cm]?[jt]s$/.test(file)) continue
     if (!source.includes('catch')) continue
     new Visitor({
       CatchClause({ body }) {

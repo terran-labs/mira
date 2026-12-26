@@ -1,3 +1,4 @@
+import { noticeIcon } from '../core/noticeAction'
 /**
  * Parallel universes in play (net/parallel.ts): a full room sends the player to a fresh universe
  * of the world they were entering; the Players card offers one to anyone in the public
@@ -9,7 +10,7 @@ import { arrivalLine, isParallelRoom, onRefused, parallelRoomName, putMove, stor
 import { ROOM_FULL_STATUS } from '../net'
 import { recipeOfWorld } from '../core/publicWorlds'
 
-export interface NoticeAction { label: string; run(): void }
+export interface NoticeAction { icon: 'copy' | 'reload' | 'lobby'; label: string; run(): void }
 
 /** What the loading veil says during a move (net/parallel.ts RoomMove): the main world only when it is the one asked for. */
 export function moveVeilLine(move: Pick<RoomMove, 'reason' | 'asked'>): string {
@@ -51,7 +52,7 @@ export function holdVeil(text: string | null, onScreen: () => boolean, doc: Docu
       warned = true
       if (!doc.getElementById('move-reload')) {
         status.textContent = 'This is taking a while.'
-        const reload = Object.assign(doc.createElement('button'), { id: 'move-reload', type: 'button', className: 'boot-retry', textContent: 'Reload' })
+        const reload = Object.assign(doc.createElement('button'), { id: 'move-reload', type: 'button', className: 'boot-retry', innerHTML: noticeIcon('reload') + 'Reload' })
         reload.addEventListener('click', () => location.reload())
         status.parentElement?.append(reload)
       }
@@ -133,8 +134,8 @@ export class ParallelUniverses {
     this.welcomed = true
     const line = arrivalLine(this.arrived)
     if (!line) return
-    const actions: NoticeAction[] = [{ label: 'Copy link', run: () => this.d.copyLink() }]
-    if (this.arrived?.reason === 'full') actions.push({ label: isDefaultRoom(this.arrived.asked) ? 'Try the main world again' : 'Try that room again', run: () => this.tryAgain(this.arrived!.asked) })
+    const actions: NoticeAction[] = [{ icon: 'copy', label: 'Copy link', run: () => this.d.copyLink() }]
+    if (this.arrived?.reason === 'full') actions.push({ icon: 'reload', label: isDefaultRoom(this.arrived.asked) ? 'Try the main world again' : 'Try that room again', run: () => this.tryAgain(this.arrived!.asked) })
     this.d.notice(line, actions)
   }
 

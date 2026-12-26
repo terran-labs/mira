@@ -1,3 +1,5 @@
+import type { NoticeAction } from './parallelUniverse'
+import { noticeIcon } from '../core/noticeAction'
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
 import { formatWorldRowSummary, localHourOr, solarClockMinute } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
@@ -2691,7 +2693,7 @@ export class Shell implements System {
    * and goes; the Players card keeps the same actions (setUniverse). With `untilSeen` the 20 seconds
    * start at the player's next move, press or key, so someone away from the screen still reads it (#988).
    */
-  showRoomNotice(text: string, actions: { label: string; run(): void }[], untilSeen = false): void {
+  showRoomNotice(text: string, actions: NoticeAction[], untilSeen = false): void {
     const notice = this.roomNotice ??= document.createElement('aside')
     notice.className = 'room-notice'
     notice.setAttribute('role', 'status')
@@ -2699,7 +2701,11 @@ export class Shell implements System {
     if (actions.length) {
       const row = document.createElement('div'); row.className = 'room-notice-actions'
       for (const action of actions) {
-        const b = Object.assign(document.createElement('button'), { type: 'button', className: 'panel-action', textContent: action.label })
+        const b = document.createElement('button')
+        b.type = 'button'
+        b.className = 'panel-action'
+        b.innerHTML = noticeIcon(action.icon)
+        b.append(action.label)
         b.addEventListener('click', () => action.run())
         row.append(b)
       }
@@ -6435,7 +6441,7 @@ export function createLobby(game: Game, gate: EngineGate, entryName?: string | n
   line.setAttribute('role', 'status')
   const text = document.createElement('span')
   const retry = document.createElement('button')
-  retry.type = 'button'; retry.className = 'entry-wait-retry liquid-glass'; retry.textContent = 'Try again now'; retry.hidden = true
+  retry.type = 'button'; retry.className = 'entry-wait-retry liquid-glass'; retry.innerHTML = noticeIcon('reload') + 'Try again now'; retry.hidden = true
   retry.addEventListener('click', () => gate.retryNow())
   line.append(text, retry)
   let pending: (() => void) | undefined, countdown: ReturnType<typeof setInterval> | undefined

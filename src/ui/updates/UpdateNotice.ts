@@ -1,3 +1,4 @@
+import { noticeIcon } from '../../core/noticeAction'
 /**
  * Tells the player a newer version is live. In the lobby: a banner in the build banner's style
  * with Reload and a dismiss button. In play it never covers the world: a small
@@ -32,7 +33,7 @@ export class UpdateNotice {
     this.banner.className = 'build-banner update-banner liquid-glass'
     this.banner.setAttribute('role', 'status')
     this.banner.hidden = true
-    this.banner.innerHTML = '<span class="update-banner-text"><strong><span class="update-banner-label"></span><span class="update-banner-version"></span></strong><span class="update-banner-summary"></span></span><span class="update-banner-actions"><button type="button" class="update-reload liquid-glass is-primary">Reload</button><button type="button" class="update-dismiss" aria-label="Dismiss for now">×</button></span>'
+    this.banner.innerHTML = '<span class="update-banner-text"><strong><span class="update-banner-label"></span><span class="update-banner-version"></span></strong><span class="update-banner-summary"></span></span><span class="update-banner-actions"><button type="button" class="update-reload liquid-glass is-primary">' + noticeIcon('reload') + 'Reload</button><button type="button" class="update-dismiss" aria-label="Dismiss for now">' + noticeIcon('cancel') + '</button></span>'
     this.labelEl = this.banner.querySelector<HTMLElement>('.update-banner-label')!
     this.versionEl = this.banner.querySelector<HTMLElement>('.update-banner-version')!
     this.summaryEl = this.banner.querySelector<HTMLElement>('.update-banner-summary')!

@@ -113,7 +113,7 @@ describe('device loss', () => {
         setAttribute(name: string, value: string) { node.attrs[name] = value }, append(...n: unknown[]) { node.children.push(...n) }, addEventListener(_t: string, l: () => void) { node.listeners.push(l) } }
       return node
     }
-    const doc = { body: { append: (n: Record<string, unknown>) => nodes.push(n) }, getElementById: (id: string) => nodes.find(n => n.id === id) ?? null, createElement: make }
+    const doc = { head: { append: () => {} }, body: { append: (n: Record<string, unknown>) => nodes.push(n) }, getElementById: (id: string) => nodes.find(n => n.id === id) ?? null, createElement: make }
     return { doc: doc as unknown as NoticeDocument, nodes }
   }
   it('shows one notice with a reload action and records the loss', () => {

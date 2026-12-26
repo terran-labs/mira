@@ -216,6 +216,7 @@
   opacity: .78;
 }
 :root .mira-shell .planet-card.is-pinned.is-shown button.pc-enter { pointer-events: auto; }
+html[data-glass-material] .mira-shell.exploration-ui .planet-card button.pc-new-world:not([hidden]) { width: 100%; margin-top: 8px; }
 :root .mira-shell .planet-card.is-pinned button.pc-enter:hover {
   filter: brightness(1.09);
   box-shadow:
