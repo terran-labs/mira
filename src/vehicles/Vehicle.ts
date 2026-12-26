@@ -219,8 +219,8 @@ export abstract class Vehicle implements System {
    */
   liquidTransitionFx(_out: LiquidTransitionFx): boolean { return false }
   private planRadius = 0
-  /** How far its solid hull reaches to the side, fore or aft, and over its middle, metres, measured with that. */
-  private readonly planReach = { beam: 0, nose: 0, tail: 0, top: 0 }
+  /** The solid hull's horizontal extents from the body centre in metres. */
+  private readonly planReach = { beam: 0, nose: 0, tail: 0 }
   private planColliders = -1
   /**
    * The radius of a circle as big as the hull seen from above, metres: from the extents of its
@@ -232,7 +232,7 @@ export abstract class Vehicle implements System {
     if (!body) return 0
     const n = body.numColliders()
     if (n === this.planColliders) return this.planRadius
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, top = 0
+    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
     for (let i = 0; i < n; i++) {
       const col = body.collider(i)
       if (col.isSensor()) continue
@@ -242,19 +242,17 @@ export abstract class Vehicle implements System {
       const cx = t.x + box.c.x, cz = t.z + box.c.z
       x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
       z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
-      top = Math.max(top, t.y + box.c.y + box.h.y)
     }
     const halfBeam = (x1 - x0) / 2, halfLength = (z1 - z0) / 2
     this.planReach.beam = halfBeam > 0 ? Math.max(-x0, x1) : 0
     this.planReach.nose = Math.max(0, -z0)
     this.planReach.tail = Math.max(0, z1)
-    this.planReach.top = top
     this.planRadius = halfBeam > 0 && halfLength > 0 ? Math.sqrt(4 * halfBeam * halfLength / Math.PI) : 0
     this.planColliders = n
     this.standKey = NaN
     return this.planRadius
   }
-  private readonly stand = { beam: 0, nose: 0, tail: 0, long: 0, top: 0, radius: 0 }
+  private readonly stand = { beam: 0, nose: 0, tail: 0, long: 0, radius: 0 }
   private standKey = NaN
   /** Only a change to the wheel footprint invalidates the plan. Suspension travel leaves it alone. */
   protected get wheelPlanKey(): number { return 0 }
@@ -270,7 +268,6 @@ export abstract class Vehicle implements System {
     stand.beam = this.planReach.beam
     stand.nose = this.planReach.nose
     stand.tail = this.planReach.tail
-    stand.top = this.planReach.top
     for (const wheel of this.getWaterWheels()) {
       const end = wheel.length ? wheel.length / 2 : wheel.radius
       stand.beam = Math.max(stand.beam, Math.abs(wheel.x) + wheel.width / 2)

@@ -1139,10 +1139,9 @@ async function main(): Promise<void> {
     const stand = v.zorb.active ? undefined : v.standingPlan()
     const radius = stand?.radius ?? v.zorb.radius
     const beam = stand?.beam ?? 0, long = stand?.long ?? 0
-    const under = stand ? v.restHeight() : radius, top = stand?.top ?? radius
     const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.under = under; entry.top = top; entry.heading = heading }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, under, top, heading }
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.heading = heading }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, heading }
     landVehicles[idx].vehicle = v.kind
     landVehicles[idx].nose = stand?.nose
     landVehicles[idx].tail = stand?.tail
