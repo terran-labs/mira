@@ -124,16 +124,16 @@ export type IceAt = (x: number, y: number, z: number, reach: number) => LampIce 
  */
 export const ICE_CLEAR = 0.6, ICE_SOFT = 1.2
 /**
- * Metres over which a cave mouth's outside ground sheet and tunnel floor sheet cross-fade right at
- * the HoleSkin underlap lip (`dFloor` from `+0.06 m` down to `-0.04 m`): keeps 100% brightness all
- * the way to the top edge of the outside approach bank (`h = floor - 0.06`, where HoleSkin tucks
- * under cavern-rock) while dropping to exact 0 within 4 cm past the lip so zero light hangs into
- * the opening above the floor (#1254).
+ * Default bot cross-fade width (m) at a cave mouth's HoleSkin underlap lip (`dFloor` from `+0.12 m`
+ * down to `-0.04 m`) where sheet 0 and sheet 1 sum cleanly to 1. For the local vehicle (`skipCaveFloor`),
+ * sheet 0 uses `cave.mouthSoft` (~1.25 m horizontal roll-off scaled by approach slope) so rising
+ * approach banks soften naturally over the crest into the tunnel mouth with zero hard slice (#1254).
  */
 export const CAVE_MOUTH_SHIFT = 0.04
-export const CAVE_MOUTH_SOFT = 0.10
-const CAVE_EDGE_SCALE = ICE_SOFT / CAVE_MOUTH_SOFT
-const CAVE_EDGE_FAR_MAPPED = ICE_CLEAR + ICE_EDGE_FAR * CAVE_EDGE_SCALE
+export const CAVE_MOUTH_SOFT = 0.16
+/** Vertical range (m) below the mouth floor over which steep approach bank normals round gently toward the cave floor grade (#1254). */
+const CAVE_LIP_SLOPE_BEVEL = 1.4
+const CAVE_LIP_SLOPE_FLOOR = 0.50
 
 const POOL_RANGE_SQ = POOL_RANGE * POOL_RANGE
 const POOL_FADE_START_SQ = (POOL_RANGE - FADE_FAR) * (POOL_RANGE - FADE_FAR)
@@ -273,6 +273,9 @@ export class GroundPools {
         const surfaceAt = onFloor ? cave!.floorAt : hillAt
         const shareAt = cave === null ? null : onFloor ? cave.mouthShare : null
         const caveEdgeAt = cave === null ? null : onFloor ? cave.floorEdge : cave.groundEdge
+        const mouthSoft = cave !== null && !onFloor && s.skipCaveFloor === true ? cave.mouthSoft : CAVE_MOUTH_SOFT
+        const caveEdgeScale = ICE_SOFT / mouthSoft
+        const caveEdgeFarMapped = ICE_CLEAR + ICE_EDGE_FAR * caveEdgeScale
         if (groundHit(lamp, lower, reach, surfaceAt) === null) continue
         // The patch runs along the ground under the axis (or the vehicle's nose, if the axis is
         // nearly straight down), as wide as the spread at each distance.
@@ -330,10 +333,10 @@ export class GroundPools {
             if (caveEdgeAt !== null) {
               const ce = caveEdgeAt(x, z)
               const mapped = ce < ICE_EDGE_FAR
-                ? ICE_CLEAR + (onFloor ? ce + (CAVE_MOUTH_SOFT - CAVE_MOUTH_SHIFT) : ce + CAVE_MOUTH_SHIFT) * CAVE_EDGE_SCALE
-                : CAVE_EDGE_FAR_MAPPED
+                ? ICE_CLEAR + (onFloor ? ce + (mouthSoft - CAVE_MOUTH_SHIFT) : ce + CAVE_MOUTH_SHIFT) * caveEdgeScale
+                : caveEdgeFarMapped
               // Never clamp positive cave-mouth edges down to ICE_EDGE_FAR (= 5): capping the
-              // positive side while negative edges scale by CAVE_EDGE_SCALE pulls the linear
+              // positive side while negative edges scale by caveEdgeScale pulls the linear
               // zero-crossing metres backward into solid ground (#1254).
               edge = onIce && edge < ICE_EDGE_FAR ? (mapped < edge ? mapped : edge) : mapped
             }
@@ -343,8 +346,10 @@ export class GroundPools {
         // Match the terrain's anti-diagonal. Interpolate the slope between vertices so the
         // falloff of a grazing light is continuous across each shared triangle edge.
         // On a hill sheet near a cave mouth (#1254), sample the true local terrain slope (+/-0.5 m)
-        // on solid vertices so steep approach banks keep their real headlight incidence while
-        // cut-opening hillside heights never corrupt neighbouring flat approach ground.
+        // on solid vertices and gently round steep approach-bank normals toward horizontal as the
+        // ground crests into the tunnel floor (`REAL_HOLE_BEVEL = 1.4 m`), matching real SpotLight
+        // roll-off over the rounded `cavern-outer-rock` lip while cut-opening heights never corrupt
+        // neighbouring flat approach ground.
         const guardCutSlope = cave !== null && !onFloor
         const inv2Pitch = 0.5 * invPitch
         for (let j = 0; j < rows; j++) {
@@ -356,8 +361,19 @@ export class GroundPools {
             const hasW = i > 0, hasE = i + 1 < cols
             if (guardCutSlope && d[o + EDGE] >= ICE_CLEAR) {
               const vx = d[o + POS], vz = d[o + POS + 2]
-              d[o + SLOPE] = surfaceAt(vx + 0.5, vz) - surfaceAt(vx - 0.5, vz)
-              d[o + SLOPE + 1] = surfaceAt(vx, vz + 0.5) - surfaceAt(vx, vz - 0.5)
+              let sx = surfaceAt(vx + 0.5, vz) - surfaceAt(vx - 0.5, vz)
+              let sz = surfaceAt(vx, vz + 0.5) - surfaceAt(vx, vz - 0.5)
+              if (s.skipCaveFloor === true) {
+                const belowLip = cave!.floorAt(vx, vz) - (d[o + POS + 1] - LIFT)
+                if (belowLip > -0.2 && belowLip < CAVE_LIP_SLOPE_BEVEL) {
+                  const t = Math.max(0, Math.min(1, belowLip / CAVE_LIP_SLOPE_BEVEL))
+                  const round = CAVE_LIP_SLOPE_FLOOR + (1 - CAVE_LIP_SLOPE_FLOOR) * t * t * (3 - 2 * t)
+                  sx *= round
+                  sz *= round
+                }
+              }
+              d[o + SLOPE] = sx
+              d[o + SLOPE + 1] = sz
             } else {
               const west = hasW ? o - STRIDE : o, east = hasE ? o + STRIDE : o
               d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
@@ -391,8 +407,11 @@ export class GroundPools {
                 bestY = d[o + cols * STRIDE + POS + 1]; sx = d[o + cols * STRIDE + SLOPE]; sz = d[o + cols * STRIDE + SLOPE + 1]
               }
               if (bestY < Infinity) {
-                d[o + SLOPE] = sx
-                d[o + SLOPE + 1] = sz
+                // Keep cut-opening vertices rounded at CAVE_LIP_SLOPE_FLOOR so triangles straddling
+                // the crest never spike back up in brightness right before fading out (#1254).
+                const cutScale = s.skipCaveFloor === true ? CAVE_LIP_SLOPE_FLOOR : 1
+                d[o + SLOPE] = sx * cutScale
+                d[o + SLOPE + 1] = sz * cutScale
               }
             }
           }

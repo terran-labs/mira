@@ -14,7 +14,7 @@
  */
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainData } from '../generate'
-import { FLOOR_LIFT, centreline, floorAt, planDistance, rockField, toLocal, type CavernPlacement, type RockSample } from './cavernShape'
+import { FLOOR_LIFT, centreline, floorAt, planDistance, rockField, toLocal, toWorld, type CavernPlacement, type RockSample } from './cavernShape'
 import { realHoleState, surfaceField, terrainSurfaceAt } from './realHoles'
 import { ICE_EDGE_FAR } from '../lampIce'
 
@@ -22,6 +22,8 @@ import { ICE_EDGE_FAR } from '../lampIce'
 export interface LampCave {
   /** True when the lamp is too deep in for its light to reach a mouth: only the floor can be lit. */
   readonly sealed: boolean
+  /** Vertical fade width (m) for the local outside hill sheet at this mouth, scaled by approach slope so steep banks and gentle roads both roll off smoothly over ~1.15 m horizontally (#1254). */
+  readonly mouthSoft: number
   /** The cave's floor as drawn, carried on level past its walls, where the rock hides it. */
   readonly floorAt: (x: number, z: number) => number
   /** Share of the lamp's light that gets to the floor, 0 to 1: all of it from inside, what the mouth lets through from outside. */
@@ -61,10 +63,16 @@ const REAL_HOLE_BEVEL = 1.4
 const CAVITY_OVERBURDEN = 12
 
 const at = { s: 0, t: 0 }
+const lipPt = { x: 0, z: 0 }
 const rockSample: RockSample = { value: 0, skin: 0 }
+/** Target horizontal distance (m) over which the local outside pool rolls off into a cave mouth (#1254). */
+const MOUTH_SOFT_HORIZ = 0.85
+const MOUTH_SOFT_MIN = 0.20
+const MOUTH_SOFT_MAX = 0.85
 
 export class LampCaves implements LampCave {
   sealed = false
+  mouthSoft = MOUTH_SOFT_MIN
   private cave: CavernPlacement | null = null
   /** Added to a world position near the lamp to put it in the cavern's own copy of the wrapping world. */
   private shiftX = 0
@@ -144,6 +152,25 @@ export class LampCaves implements LampCave {
     // A cell in from each mouth the hill's cover no longer needs checking.
     this.coverFrom = c.portal + this.world.data.cell
     this.coverTo = c.through ? (c.exitPortal ?? c.length) - this.world.data.cell : Infinity
+    // Estimate the terrain slope at the nearest mouth's floor threshold so vertical `groundEdge`
+    // translates into ~MOUTH_SOFT_HORIZ metres of horizontal roll-off on both steep banks and flat roads (#1254).
+    const nearExit = c.through && c.exitPortal !== undefined && Math.abs(s - c.exitPortal) < Math.abs(s - c.portal)
+    const refS = nearExit ? c.exitPortal! : c.portal
+    const inward = nearExit ? -1 : 1
+    let slope = 0.5
+    for (let d = 0; d <= 6; d += 0.5) {
+      const ps = refS - inward * d
+      toWorld(c, ps, centreline(c, ps), lipPt)
+      const h = terrainSurfaceAt(this.world.data, lipPt.x, lipPt.z)
+      if (h <= floorAt(c, ps) + FLOOR_LIFT + 0.15) {
+        const hx = terrainSurfaceAt(this.world.data, lipPt.x + 0.5, lipPt.z) - terrainSurfaceAt(this.world.data, lipPt.x - 0.5, lipPt.z)
+        const hz = terrainSurfaceAt(this.world.data, lipPt.x, lipPt.z + 0.5) - terrainSurfaceAt(this.world.data, lipPt.x, lipPt.z - 0.5)
+        slope = Math.hypot(hx, hz)
+        break
+      }
+    }
+    const soft = slope * MOUTH_SOFT_HORIZ
+    this.mouthSoft = soft < MOUTH_SOFT_MIN ? MOUTH_SOFT_MIN : soft > MOUTH_SOFT_MAX ? MOUTH_SOFT_MAX : soft
   }
 
   /** The last place asked about, in the cavern's own axes, and its floor: a patch asks for each corner's height, then its share. */
@@ -193,7 +220,9 @@ export class LampCaves implements LampCave {
     this.place(x, z)
     const s = this.s
     if (s >= this.coverFrom && s <= this.coverTo) return ICE_EDGE_FAR
-    return terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ) - this.floor
+    const dOver = terrainSurfaceAt(this.world.data, x + this.shiftX, z + this.shiftZ) - this.floor
+    const dPlan = -planDistance(this.cave!, s, this.t)
+    return dOver < dPlan ? dOver : dPlan
   }
 
   readonly groundShare = (x: number, z: number): number => {
