@@ -80,7 +80,7 @@ describe('planet cards', () => {
     expect(fact('alpine', 'surface').value).not.toMatch(/sea/)
     const swampCloud = Math.round(100 * Number(PLANETS.find(p => p.id === 'swamp')!.values['weather.cloudCoverage']))
     expect(fact('swamp', 'weather').detail).toContain(`${swampCloud}% cloud`)
-    expect(fact('swamp', 'air').value).toMatch(/^Dense/)
+    expect(fact('swamp', 'air').value).toMatch(/^(Thick|Dense), 1\./)
   })
 
   it('gives a temperature range that runs from cold to warm', () => {
