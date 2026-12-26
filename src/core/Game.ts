@@ -78,6 +78,19 @@ import { FIXED_DT, RAPIER, createWorld, initPhysics } from './physics'
 import { advanceCaptureClock, beginCaptureClock, capturing, endCaptureClock, enterCaptureStep, leaveCaptureStep } from './clock'
 import type { CapturedFrame, CaptureLens, FrameGrabber, LensView, MatteFrame, MatteSubject, SubjectMatte } from './captureFrame'
 
+const warmObjectIds = new WeakMap<object, number>()
+let nextWarmObjectId = 1
+
+function warmObjectId(value: unknown): number {
+  if (!value || typeof value !== 'object') return 0
+  let id = warmObjectIds.get(value)
+  if (id === undefined) {
+    id = nextWarmObjectId++
+    warmObjectIds.set(value, id)
+  }
+  return id
+}
+
 const VSYNC_SNAP_RATES = [240, 165, 144, 120, 100, 90, 75, 72, 60, 50, 48, 30] as const
 function snapVsyncMs(ms: number): number {
   for (let i = 0; i < VSYNC_SNAP_RATES.length; i++) {
@@ -2344,6 +2357,12 @@ export class Game {
       if (batch.needsConfirmation) await warmAlternates()
       phaseAt = markPhase('alternates', phaseAt)
     } else {
+      // Ensure world liquid media (`scene.fogNode`) and sky reflections (`scene.environment`)
+      // settle for the incoming world before `warmFleet` checks `confirmedVehicleLooks()`.
+      if (!establish && !drewPriority) {
+        for (const system of this.systems) system.prepareCoveredDraw?.()
+        syncShowroomEnvironment()
+      }
       await warmFleet(true)
       phaseAt = markPhase('fleetNear', phaseAt)
       beginScenery?.()
@@ -2508,8 +2527,16 @@ export class Game {
   private confirmedVehicleLooks(): Set<string> {
     const lobby = this.lobbyWarm ??= new LobbyWarm()
     const context = this.postChain?.vehicleWarmContext ?? this.renderer
-    const settings = [this.quality?.governor?.level, vehicleShading.value, this.renderer.samples,
-      params.get('gfx.shadowQuality')?.value, curveParam.value > 0].join('/')
+    const scene = this.scene as THREE.Scene & { fogNode?: unknown }
+    const settings = [
+      this.quality?.governor?.level,
+      vehicleShading.value,
+      this.renderer.samples,
+      params.get('gfx.shadowQuality')?.value,
+      curveParam.value > 0,
+      warmObjectId(scene?.fogNode),
+      warmObjectId(scene?.environment),
+    ].join('/')
     return lobby.looks(context, settings)
   }
   /**

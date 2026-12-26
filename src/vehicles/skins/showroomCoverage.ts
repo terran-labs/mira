@@ -32,14 +32,14 @@ function layout(mesh: T.Mesh, geometry: T.BufferGeometry, castShadow: boolean): 
 }
 
 type Sources = Map<T.Mesh, boolean> // each live source and whether it also submitted a shadow
-type Context = { quality: EffectiveQuality; revision: number; level: number; environment: T.Texture | null }
+type Context = { quality: EffectiveQuality; revision: number; level: number; environment: T.Texture | null; fogNode: unknown }
 type Layouts = Context & { version: number; layouts: Map<string, Sources> }
 const scenes = new WeakMap<T.Scene, WeakMap<T.Material, Layouts>>()
 const holdings = new WeakMap<T.Mesh, Map<T.Material, { geometry: T.BufferGeometry; sources: Sources; release(): void }>>()
 
 function matches(proof: Layouts, material: T.Material, context: Context): boolean {
   return proof.version === material.version && proof.quality === context.quality && proof.revision === context.revision &&
-    proof.level === context.level && proof.environment === context.environment
+    proof.level === context.level && proof.environment === context.environment && proof.fogNode === context.fogNode
 }
 
 export function hasShowroomDraw(mesh: T.Mesh, material: T.Material, scene: T.Scene, context: Context,
