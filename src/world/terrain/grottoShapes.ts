@@ -178,8 +178,8 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
       r: width * stemR, c: shade(1),
     })
     const buried = stemRings.findIndex(ring => ring.o[1] > stemR * 0.72)
-    stemRings.splice(0, buried, drift(-GROTTO_SUNK, 2.15), drift(-0.1 * stemR, 2.02),
-      drift(0.07 * stemR, 1.65), drift(0.16 * stemR, 1.28), drift(0.35 * stemR, 1.13))
+    stemRings.splice(0, buried, drift(-GROTTO_SUNK, 2.15), drift(-0.06 * stemR, 2.02),
+      drift(0.035 * stemR, 1.65), drift(0.12 * stemR, 1.28), drift(0.35 * stemR, 1.13))
   }
   // Flutes that run into the gills make a polygon even with many sides.
   // Fade them out at both ends. The spring still reads each ring's rest height.
@@ -190,10 +190,18 @@ function generateShroom(style: number, variant: number, seed: number, detail: nu
       const flute = depth * Math.cos(flutes * a + fp)
       if (!ice) return 1 + flute
       const y = Math.max(0, stemRings[i].o[1] / neckHeight)
-      const drift = Math.max(0, 1 - y * 12) * (0.07 * Math.cos(3 * a + fp) + 0.04 * Math.sin(5 * a))
-      return 1 + drift + flute * Math.sin(Math.PI * y) ** 2
+      if (i < 4) {
+        // Let the drift collect on one side and vanish on the other.
+        const snow = 0.42 + 0.52 * Math.cos(a + fp) + 0.26 * Math.sin(3 * a) + 0.14 * Math.cos(5 * a + fp)
+        const inner = 1.13 * stemR / stemRings[i].r
+        return inner + (1 - inner) * Math.max(0.02, snow)
+      }
+      return 1 + flute * Math.sin(Math.PI * y) ** 2
     },
-    bio: { along: i => 0.65 * (ice ? (stemRings[i].o[1] + GROTTO_SUNK) / span : i / stemN) ** 2, organ: neckHeight },
+    bio: {
+      along: i => 0.65 * (ice ? (stemRings[i].o[1] + GROTTO_SUNK) / span : i / stemN) ** 2,
+      organ: neckHeight, style: ice ? stemR : 0,
+    },
   })
 
   // The cap, as (radius, height, zone) from the neck out along the underside, round the rolled

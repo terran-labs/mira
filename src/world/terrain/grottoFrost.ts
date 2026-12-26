@@ -1,9 +1,33 @@
-import { Fn, If, atan, float, max, mix, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import {
+  Fn, If, atan, float, mat4, max, mix, normalLocal, normalViewGeometry, positionGeometry, positionPrevious,
+  positionView, referenceAttribute, sin, smoothstep, vec3, vec4,
+} from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
+import { batchCurvePivot } from '../curve'
+import { nightVisNode } from './bioGlow'
 
 // TSL node expressions, as in Grottos.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
+
+/** The drift follows the tangent plane under this stem. The stand only
+ * translates, so the sampled world normal is also its local normal. */
+export function iceDrift(bio: N, bent: N): N {
+  const floor = referenceAttribute('userData.iceNormal', 'vec3') as N
+  const root = batchCurvePivot('instance', mat4())
+  return Fn((_: unknown[], builder: N) => {
+    const p = bent.toVar()
+    // On the stalk bio.w holds its radius. Leave the cap and bend alone.
+    If(bio.x.lessThan(1).and(positionGeometry.y.lessThan(bio.w.mul(0.35))), () => {
+      const share = smoothstep(0.05, 0.35, positionGeometry.y.div(bio.w)).oneMinus()
+      const lift = floor.xz.dot(p.xz.sub(root.xz)).negate().div(floor.y.max(0.4)).mul(share).toVar()
+      p.y.addAssign(lift)
+      if (builder.needsPreviousData()) positionPrevious.y.addAssign(lift)
+      normalLocal.assign(mix(normalLocal, floor, share).normalize())
+    })
+    return p
+  })()
+}
 
 /** Draw on the cap's own coordinates, so every branch follows the bend and
  * stays put when the mesh changes detail. The rim lies at zone 3, the crown at 5. */
@@ -45,7 +69,8 @@ function hoarfrost(bio: N, pattern: N, cloud: N): N {
 
 /** Use the same frost for pigment, roughness and relief. Evaluate derivatives
  * outside the zone branches so all four fragments in a quad participate. */
-export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N, ground: N) {
+export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N) {
+  const ground = (referenceAttribute('userData.iceGround', 'vec3') as N).toVarying('vIceGround')
   const zone = bio.x
   const cloud = fastNoise3(positionGeometry.mul(9).add(pattern.x)).toVar()
   const frost = hoarfrost(bio, pattern, cloud)
@@ -54,16 +79,19 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
     If(zone.lessThan(1), () => {
       const y = positionGeometry.y.div(bio.z.max(0.1)).add(cloud.mul(0.018)).toVar()
       const rise = smoothstep(0.015, 0.21, y).toVar()
-      const drift = smoothstep(0, 0.027, y.sub(0.024).abs()).oneMinus()
+      const inset = positionGeometry.y.div(bio.w).add(cloud.mul(0.03))
+      const drift = smoothstep(0, 0.09, inset.sub(0.15).abs()).oneMinus()
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
       const stalk = stem.mul(fibre.mul(0.19).add(0.27))
       // The foot sits in the cap's shade. Only the low drift catches white frost.
-      const snow = ground.mul(0.54).add(mark.mul(drift.mul(0.062)))
+      const snow = ground.mul(cloud.mul(0.025).add(0.34)).add(mark.mul(drift.mul(0.046)))
       paint.assign(vec4(vec3(mix(snow, stalk, rise)), mix(0.9, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
       const thick = smoothstep(3.28, 4.95, zone)
-      const dome = mix(cap.mul(0.42), rim.mul(vec3(0.37, 0.49, 0.63)), thick).add(cloud.mul(0.035))
+      const blue = rim.mul(vec3(0.37, 0.49, 0.63)).toVar()
+      const core = mix(blue, vec3(blue.dot(vec3(0.213, 0.715, 0.072))), nightVisNode.oneMinus().mul(0.2))
+      const dome = mix(cap.mul(0.42), core, thick).add(cloud.mul(0.035))
       const deep = mix(gill.mul(0.38), dome, smoothstep(2, 3, zone))
       const clear = mix(deep, cap.mul(0.68), edge)
       paint.assign(vec4(vec3(mix(clear, mark, frost)), float(0.49).sub(edge.mul(0.2)).add(frost.mul(0.27))))

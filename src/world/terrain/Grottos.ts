@@ -61,7 +61,7 @@ import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour } from './glacialGround'
-import { iceGills, iceSurface } from './grottoFrost'
+import { iceDrift, iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
@@ -265,7 +265,6 @@ const GROTTO_MOVER_POLL_TICKS = 15
  * metre, ribs round the cap).
  */
 interface StandLook {
-  ground?: THREE.Color
   stem: THREE.Color; cap: THREE.Color; rim: THREE.Color; gill: THREE.Color; glow: THREE.Color; mark: THREE.Color
   marking: THREE.Vector4
   pattern: THREE.Vector4
@@ -275,7 +274,7 @@ interface StandLook {
 interface Stand {
   site: GrottoSite
   standLook: StandLook
-  iceTints?: THREE.Color[]
+  roots?: { colour: THREE.Color; normal: THREE.Vector3 }[]
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
@@ -685,8 +684,10 @@ export class Grottos implements System {
 
     // Select once under the world cover. Ice replaces the woodland paint and
     // lanterns so the phone never compiles both finishes into the same shader.
+    const bent = mushroomBendNode(bio, pattern.w)
     this.setFinish = ice => {
-      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC, of(new THREE.Color(), l => l.ground!)) : null
+      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
+      this.material.positionNode = ice ? iceDrift(bio, bent) : bent
       this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
       this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
       this.material.roughnessNode = frost?.roughness ?? null
@@ -694,7 +695,6 @@ export class Grottos implements System {
       this.material.needsUpdate = true
     }
 
-    this.material.positionNode = mushroomBendNode(bio, pattern.w)
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
@@ -805,10 +805,14 @@ export class Grottos implements System {
           this.geometries.set(id, geometry)
         }
         const mesh = new THREE.InstancedMesh(geometry, this.material, room)
-        // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
+        // Bind ground data to the mesh, since different stands share the same geometry.
+        if (s.roots) {
+          mesh.userData.iceGround = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+          mesh.userData.iceNormal = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+        }
         for (let k = 0; k < room; k++) {
           mesh.setMatrixAt(k, this.hiddenMatrix)
-          mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
+          if (!s.roots) mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
         }
         mesh.count = 0
         mesh.visible = false
@@ -903,20 +907,13 @@ export class Grottos implements System {
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
       pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
-    // The standard material applies the instance tint once. At each foot,
-    // stand colour times local tint gives that root's own ground colour.
-    let iceTints: THREE.Color[] | undefined
-    if (this.icy) {
-      const phases = glacialFieldPhases(data.seed)
-      const groundAt = ({ x, z }: { x: number; z: number }) => glacialGroundColour(
-        sampleGlacialField(x, z, data.size, phases), 1 - this.sampler.normalAt(x, z, this.p).y, [0, 0, 0])
-      const centre = groundAt(site)
-      standLook.ground = tone(centre)
-      iceTints = site.plants.map(plant => {
-        const c = groundAt(plant)
-        return new THREE.Color(c[0] / centre[0], c[1] / centre[1], c[2] / centre[2])
-      })
-    }
+    // Read each root's colour and slope once, without a terrain texture.
+    const phases = this.icy ? glacialFieldPhases(data.seed) : null
+    const roots = phases ? site.plants.map(({ x, z }) => {
+      const normal = this.sampler.normalAt(x, z, new THREE.Vector3())
+      const cover = sampleGlacialField(x, z, data.size, phases)
+      return { normal, colour: tone(glacialGroundColour(cover, 1 - normal.y, [0, 0, 0])) }
+    }) : undefined
     const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
     let youngTotal = 0
     const groundY = this.sampler.heightAt(site.x, site.z)
@@ -936,7 +933,7 @@ export class Grottos implements System {
     }
     const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
     this.stands.push({
-      site, standLook, iceTints, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      site, standLook, roots, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
       builtMaxLod: -1, physicsBuilt: false,
       level: new Int8Array(site.plants.length).fill(-1),
       x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
@@ -1460,8 +1457,10 @@ export class Grottos implements System {
       if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
-      if (s.iceTints) {
-        mesh.setColorAt(slot, s.iceTints[i])
+      if (s.roots) {
+        const { colour, normal } = s.roots[i]
+        mesh.userData.iceGround.setXYZ(slot, colour.r, colour.g, colour.b)
+        mesh.userData.iceNormal.setXYZ(slot, normal.x, normal.y, normal.z)
         continue
       }
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
@@ -1474,6 +1473,10 @@ export class Grottos implements System {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = true
+      if (s.roots) {
+        mesh.userData.iceGround.needsUpdate = true
+        mesh.userData.iceNormal.needsUpdate = true
+      }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     }
   }
