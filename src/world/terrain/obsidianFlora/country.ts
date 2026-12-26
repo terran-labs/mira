@@ -23,10 +23,7 @@ export function soilTone(onFire = true): T.Color {
 const EDGE = 26
 const ROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071]] as const
 
-/**
- * How richly plants grow here: 1 deep in the glass, about a quarter at its edge. The glass itself ends
- * within a few metres, so this looks at the ground all round.
- */
+/** Ash within a flow and along its rim supports the richest stands. */
 export function glassRichness(look: number, x: number, z: number, size: number): number {
   if (look === LOOK_OBSIDIAN) return 1
   let sum = 0

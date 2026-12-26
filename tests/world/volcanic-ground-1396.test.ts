@@ -1,5 +1,8 @@
 import { expect, it } from 'vitest'
 import { FIRE_HISTORY_COLORS } from '../../src/world/terrain/fireHistoryShading'
+import type { TerrainData } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { permitsRoot } from '../../src/world/terrain/surface'
 import { paletteFor } from '../../src/world/terrain/palettes'
 import { KALRAITH_OBSIDIAN_COLORS, RIFT, ROOT_SOIL, volcanicSoilShare } from '../../src/world/terrain/regionalGeology'
 
@@ -12,6 +15,18 @@ it('keeps ash, glass, mineral seams and optional eruption deposits out of the pu
   const glass = KALRAITH_OBSIDIAN_COLORS
   colors.push(glass.groundDark, glass.groundLight, glass.rockDark, glass.rockLight, glass.facetEdge, glass.facetDeep)
   for (const c of colors) expect((c >> 8) & 255, c.toString(16)).toBeGreaterThanOrEqual(Math.min(c >> 16, c & 255))
+})
+
+it('keeps roots out of a shaded cliff foot even on a flat collision triangle', () => {
+  const heights = new Float32Array(25).fill(10)
+  // The triangle to the right of the origin is level. The column immediately
+  // behind it rises steeply enough to turn the interpolated ground to glass.
+  heights[11] = heights[16] = 24
+  const data = { settings: { look: 0 }, cell: 1, size: 4, resolution: 5, heights, volcanic: new Float32Array(25) }
+  const sampler = new HeightSampler(data as TerrainData)
+  expect(sampler.normalAt(0.05, 0.05, { x: 0, y: 0, z: 0 }).y).toBe(1)
+  expect(permitsRoot(sampler, 0.05, 0.05)).toBe(false)
+  expect(permitsRoot(sampler, 4.05, 0.05)).toBe(false)
 })
 
 it('heats from red to amber without a pink midpoint', () => {
