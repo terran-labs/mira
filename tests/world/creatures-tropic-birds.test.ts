@@ -22,6 +22,7 @@ import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
 import { plantedTropicFlora, tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
 import { grow } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
@@ -173,6 +174,37 @@ it('prepares the same beach for a covered visit and an ordinary arrival, even du
   } finally {
     arrival.dispose()
     visit.dispose()
+    params.set(worldLavaAltitude.def.id, level)
+    snapSeaLevel()
+    setSeaClock()
+  }
+}, 30_000)
+
+it('brings the birds to the water that came, when a link had asked for another', async () => {
+  const ctx = world(publicSeed), level = worldLavaAltitude.value
+  const game = { camera: new PerspectiveCamera(), scene: new Scene(), isPaused: false, worldInView: false }
+  const flora = new TropicFlora(new Scene(), ctx.sampler, game.camera)
+  const birds = TROPIC_SHORE_BIRDS.create({ ...ctx, game } as unknown as WorldFaunaContext)
+  try {
+    const { canopy } = flora.getLayout()
+    expect(canopy.length).toBeGreaterThan(0)
+    expect(plantedTropicFlora(ctx.data, level)?.canopy).toEqual(canopy)
+    setSeaClock(() => 0)
+    params.set(worldLavaAltitude.def.id, level + 1)
+    birds.whereabouts('booby', day)
+    expect(plantedTropicFlora(ctx.data, level + 1)).toBeDefined()
+    params.set(worldLavaAltitude.def.id, level)
+    snapSeaLevel()
+    await birds.prepare()
+    expect(birds.plan()).toBeUndefined()
+    // Entry asks the plants for their plan once more.
+    flora.rebuild()
+    expect(flora.getLayout().canopy).toEqual(canopy)
+    await birds.prepare()
+    expect(birds.plan()).toBeDefined()
+  } finally {
+    birds.dispose()
+    flora.dispose()
     params.set(worldLavaAltitude.def.id, level)
     snapSeaLevel()
     setSeaClock()

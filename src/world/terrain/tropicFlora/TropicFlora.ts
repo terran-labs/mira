@@ -228,9 +228,10 @@ export class TropicFlora implements System {
 
   *planSteps(): Generator<SliceStep, void> {
     const data = this.ground.data, sea = seaLevel()
-    if (this.planting?.data === data && this.planting.sea === sea) return
     this.planting = undefined
     if (Math.round(data.settings.look) !== ARCHIPELAGO_LOOK) return
+    // Ask even when nothing changed here. A link may have settled the plan for another
+    // waterline, and the shore birds wait for this one. A known plan costs nothing.
     const { space, layout } = yield* settleTropicFlora(data, sea)
     if (this.ground.data === data) this.planting = { data, sea, space, layout }
   }
