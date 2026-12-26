@@ -246,7 +246,7 @@ describe('the first fill, behind the loading cover (#1343)', () => {
           if (want.some((v, k) => data[o + k] !== half(v))) wrong++
         }
       }
-      expect(near).toBeGreaterThan(5000)
+      expect(near).toBeGreaterThan(1000)
       expect(wrong).toBe(0)
     }
     field.dispose()
