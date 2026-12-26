@@ -26,7 +26,7 @@ export const BELUGA_PERIOD = 90
 export const BELUGA_NOTICE = 48
 export const BELUGA_CALF = 2 / 3
 export const RING_TIMES = [12, 14.25] as const
-const R = 17, ROOM = R + 3, DEPTH = 5
+const R = 17, ROOM = R + 3, DEPTH = 4.6
 const BEARINGS = [[2,0],[2,1],[2,2],[1,2],[0,2],[-1,2],[-2,2],[-2,1],
   [-2,0],[-2,-1],[-2,-2],[-1,-2],[0,-2],[1,-2],[2,-2],[2,-1]]
 const NOBODY: readonly WorldPerson[] = []
@@ -51,14 +51,14 @@ function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes
 }
 
 /** A whole circle in one capsule, with the shelf, the most ragged ice and
- * a grid cell allowed for. At its seaward end the bed must really be deep
+ * the collider grid offset allowed for. At its seaward end the bed must really be deep
  * ocean. The other end is close enough to see a visitor on the ice. */
 export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: LeadPlan | null, pod: NarwhalPod | null,
   floes?: FloePlan, arrival?: { x: number; z: number }): Generator<SliceStep, BelugaHome | null> {
   if (!leads?.count || Math.round(data.settings.look) !== LOOK_GLACIAL) return null
   const { size, sea, caps, cell } = leads
   const water = waterBodiesForData(data, sea)
-  const inset = ROOM + RAGGED_AMP * leads.ragged + 2 * cell + DEPTH * leads.shelf / SHELF_DROP
+  const inset = ROOM + RAGGED_AMP * leads.ragged + cell + DEPTH * leads.shelf / SHELF_DROP
   let home: BelugaHome | null = null, best = Infinity
   // Sixteen bearings about each round end. Use the endpoint furthest
   // along the bearing so the length of a lead never hides the bank.
@@ -74,7 +74,7 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
       const bankX = wrapCoord(x + nx*(inset + 5), size), bankZ = wrapCoord(z + nz*(inset + 5), size)
       const d = wrapDistance(arrival?.x ?? 0, arrival?.z ?? 0, bankX, bankZ, size)
       if (d >= best || leadEdgeAt(leads, bankX, bankZ) < 3 || !flatIce(world, bankX, bankZ)) continue
-      if (leadOpenAt(leads, x, z, DEPTH) < ROOM || !apart(x, z, size, pod, floes)) continue
+      if (leadOpenAt(leads, x, z, DEPTH) < ROOM - .001 || !apart(x, z, size, pod, floes)) continue
       const deepX = x - R*nx, deepZ = z - R*nz
       const depth = leadDepthAt(leads, world, deepX, deepZ, cell)
       const zone = waterPropertiesAt(water, deepX, deepZ, { body: SEA_BODY, level: sea, depth })
@@ -159,14 +159,14 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
   const depth = rest + (2.24 - rest)*bank + 1.2*noise*bank
   b.y = sea - (depth + (3.8 - depth)*duck - (depth - .18)*breath - (depth - .08)*show)
-  b.pitch = 1.14*show + .12*breath + .16*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
+  b.pitch = 1.14*show + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
   b.yaw = -Math.atan2(nz,nx) - turn - Math.PI/2 + bank*(Math.PI/2 - .6*look)
   b.roll = .09*Math.sin(phase*5 + m) - .14*watch
   const time = s + 8
   const push = m === 0 ? (pulse(s,10.85,12,12.2,13.2) + pulse(s,13.25,14.25,14.45,15.4))*up : 0
   b.act = duck > .5 || bank*noise > .5 ? 'dip' : show > .35 ? 'spyhop' : push > .2 ? 'blow ring' :
     breath > .75 ? 'breathe' : hold > .8 ? 'wait' : 'swim'
-  p.headYaw = bank*(.4*look + .055*Math.sin(s*1.2))
+  p.headYaw = bank*(.4*look + .055*Math.sin(s*1.2)*(1 - pulse(s,8,11,15,16)))
   p.headPitch = -.13*watch - .09*push
   p.headRoll = -.22*watch
   p.blink = pulse((time + 3*m) % 9, 3,3.2,3.25,3.63)

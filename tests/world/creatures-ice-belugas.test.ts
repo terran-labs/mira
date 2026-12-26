@@ -36,6 +36,7 @@ function replay(seed: number) {
   expect(late).toEqual(home)
   const visitor = { id: 1, x: home.bankX, y: sea + 1, z: home.bankZ, hull: 2 }
   const b = [newBody(), newBody(), newBody()], p = b.map(() => newWhalePose())
+  const car = { ...visitor, vx: 12 }
   const other = newBody(), q = newWhalePose()
   let shelf = Infinity, slab = Infinity, spacing = Infinity, horn = Infinity, hop = -Infinity, ring = 0
   for (let i = 0; i <= 4*BELUGA_PERIOD; i++) {
@@ -43,9 +44,11 @@ function replay(seed: number) {
     for (let m = 0; m < 3; m++) {
       const a = b[m]
       belugaAt(home, m, t, a, p[m], [visitor])
-      belugaAt(late, m, t - (i*137 % 1001), other, q)
+      belugaAt(late, m, t - (i === 1 ? 1000 : i*137 % 1001), other, q)
       belugaAt(late, m, t, other, q, [visitor])
       if (JSON.stringify([a,p[m]]) !== JSON.stringify([other,q])) throw Error('A late arrival saw another swim')
+      belugaAt(home, m, t, other, q, [visitor], [{ ...visitor, x: a.x, z: a.z }])
+      if (other.y + 2.5 >= sea) throw Error('Surfaced under a hull')
       const r = m === 2 ? 1.67 : 2.5
       for (let j = 0; j < m; j++) spacing = Math.min(spacing, wrapDistance(a.x, a.z, b[j].x, b[j].z, size) - r - 2.5)
       const bed = Math.max(iceTopAt(data, tops!, a.x, a.z), sampler.heightAt(a.x, a.z))
@@ -54,6 +57,11 @@ function replay(seed: number) {
         wrapDistance(a.x, a.z, floes.homeX[k], floes.homeZ[k], size) - floes.radius[k] - floes.amp[k] - r)
       if (!m) {
         hop = Math.max(hop, a.y + 1.29*Math.sin(a.pitch) - sea)
+        if (a.act === 'spyhop') {
+          belugaAt(home, 0, t, other, q, [car])
+          if (!(other.y < a.y && wrapDistance(other.x, other.z, car.x, car.z, size) > wrapDistance(a.x, a.z, car.x, car.z, size)))
+            throw Error('A noisy driver did not get a quieter, more distant look')
+        }
         if (a.y < sea - 1) ring = Math.max(ring, p[0].purse)
       }
     }
