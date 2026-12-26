@@ -967,6 +967,7 @@ export class ProceduralTerrain implements Terrain {
       this.look,
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
+      (x, z) => this.liquidHeightAt(x, z),
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = snowF16
