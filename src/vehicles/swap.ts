@@ -23,7 +23,7 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { boardingPosition, canTransfer, omegaBoarding, OmegaTransfer } from './rey/omegaTransfer'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
@@ -346,10 +346,23 @@ export function createVehicleSwapper(
         if (animateTransfer && effect) {
           const entering = previous instanceof Rey && !previous.isGliding && !previous.isHoverboarding
           const truck = entering ? next : previous
-          const mark = truck instanceof Omega && truck.craft.sculpted && truck.craft.level === 0 && !truck.underwaterSeal
-            ? boardingPosition(pose, rotation, entering, swapRestHeight(baseKind, cfg), terrain) : null
-          if (mark) position.copy(mark)
-          else animateTransfer = false
+          const height = swapRestHeight(baseKind, cfg)
+          if (!(truck instanceof Omega) || !truck.craft.sculpted || truck.craft.level !== 0 || truck.underwaterSeal) {
+            animateTransfer = false
+          } else if (entering) {
+            const mark = omegaBoarding(pose, rotation, height, terrain, truck, position)
+            if (mark === null) {
+              truck.setParked(true)
+              return previous
+            }
+            position.copy(mark.at)
+            rotation.copy(mark.facing)
+            animateTransfer = mark.climb
+          } else {
+            const mark = boardingPosition(pose, rotation, false, height, terrain)
+            if (mark) position.copy(mark)
+            else animateTransfer = false
+          }
         }
         next.teleport(position, place.heading)
         next.setParked(false)

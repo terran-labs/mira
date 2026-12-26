@@ -65,6 +65,15 @@ describe('entry tint', () => {
     ])
   })
 
+  it('leaves the room and vehicle choice intact when there is no room to board', () => {
+    const { shell } = entry('rey', sanitizeVehicleChoice({ vehicleKind: 'rey' }))
+    const toast = vi.fn()
+    Object.assign(shell, { vehicleSwap: () => ({ kind: 'rey' }), toast })
+    shell['switchVehicle']('omega', 0)
+    expect(shell.vehicleKind).toBe('rey')
+    expect(toast).toHaveBeenCalledOnce()
+  })
+
   it('takes the vehicle a link named out of the address when the player changes to another (#1181)', () => {
     const { shell } = entry('hovercraft'), dropVehicle = vi.fn()
     Object.assign(shell, {

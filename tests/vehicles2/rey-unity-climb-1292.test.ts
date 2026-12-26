@@ -15,6 +15,13 @@ import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { reyBootSize } from '../../src/vehicles/rey/params'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
+import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
+import { grow as ice } from '../../src/world/terrain/glacialFlora/glacialSpecies'
+import { grow as mire } from '../../src/world/terrain/mireFlora/flora'
+import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
+import { hullOf } from '../../src/world/terrain/seaShaft'
+import { timberOf, timberSite } from '../../src/world/terrain/timber'
+import { grow as tropic } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -114,10 +121,59 @@ async function fixture(config = 0) {
   }
   const exit = () => swapper.swap('rey', 0, capturePlayerSwap(omega, world, true), presentation)
   const dispose = () => { swapper.dispose(); materialize.dispose(); slot.current.dispose(); world.free() }
-  return { rey, omega, game, frame, materialize, enter, exit, land, dispose, swapper }
+  return { rey, omega, game, terrain, frame, materialize, enter, exit, land, dispose, swapper }
 }
 
 describe('Rey in the cabin and on foot', () => {
+  it.each(['fig', 'Crown', 'bristlecone'])('keeps the arriving truck clear of a %s beside Rey', async kind => {
+    const { rey, omega, terrain, game, enter, dispose } = await fixture()
+    const grove = new AstraFloraPhysics(game.world, 1024)
+    try {
+      const wood = kind === 'fig' ? timberOf(tropic, 1, 803)
+        : kind === 'Crown' ? timberOf(mire, 'crown') : timberOf(ice, 'bristlecone')
+      const start = new T.Vector3().copy(rey.body.translation())
+      const facing = new T.Quaternion().copy(rey.body.rotation())
+      const tree = (side: number) => {
+        const site = timberSite({ x: 0, y: 0, z: 0, yaw: 0 }, wood, 1)
+        const p = new T.Vector3(side * (site.radius + .9), 0, 0).applyQuaternion(facing).add(start)
+        return { ...site, x: p.x, z: p.z }
+      }
+      const trees = kind === 'bristlecone' ? [tree(1), tree(-1)] : [tree(1)]
+      grove.setSites(1024, trees, [])
+      terrain.meetClear = (x, z, r) => !plantedSolidWithin(x, z, r)
+      enter()
+      const position = new T.Vector3().copy(omega.body.translation())
+      const turn = new T.Quaternion().copy(omega.body.rotation())
+      const { halfLength, halfWidth } = hullOf(omega.body)
+      for (const t of trees) {
+        const local = new T.Vector3(t.x, position.y, t.z).sub(position).applyQuaternion(turn.clone().invert())
+        expect(Math.hypot(Math.max(0, Math.abs(local.x) - halfWidth),
+          Math.max(0, Math.abs(local.z) - halfLength))).toBeGreaterThan(t.radius)
+      }
+      const step = start.sub(position).applyQuaternion(turn.invert())
+      if (trees.length === 1) {
+        expect(omega.boarding).toBe(true)
+        expect(step.x).toBeLessThan(-halfWidth)
+        expect(Math.abs(step.z)).toBeLessThan(halfLength)
+      } else {
+        expect(Math.abs(step.z)).toBeGreaterThan(halfLength / 2)
+        expect(omega.boarding).toBe(false)
+      }
+    } finally { grove.dispose(); dispose() }
+  })
+
+  it('keeps Rey on foot when no nearby space fits the truck', async () => {
+    const { rey, omega, terrain, enter, dispose } = await fixture()
+    try {
+      terrain.meetClear = () => false
+      const start = rey.body.translation()
+      enter()
+      expect(rey.body.isEnabled()).toBe(true)
+      expect(rey.body.translation()).toEqual(start)
+      expect(omega.body.isEnabled()).toBe(false)
+    } finally { dispose() }
+  })
+
   it('also replaces the loading driver if the detailed shell fails to mount', () => {
     const body = new OmegaBody()
     try {

@@ -4,6 +4,7 @@ import { ContactIK } from './contactIK'
 import { reyBootSize } from './params'
 import { RAPIER } from '../../core/physics'
 import type { Materialize } from '../effects/Materialize'
+import { hullOf } from '../../world/terrain/seaShaft'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
 import { ReyDriver, elbowPole } from '../drivers/ReyDriver'
@@ -15,7 +16,7 @@ import type { Rey } from './Rey'
 type TransferEffect = Pick<Materialize, 'depart' | 'cancel'>
 type Point = readonly [number, number, number]
 type Leg = Rey['rig']['leftLeg']
-type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt'>
+type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'meetClear'>
 type Beat = {
   time: number
   hips: Point
@@ -109,10 +110,11 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
 /** Invert the same step offset on the return trip. Reject a bank or wet
  * patch before committing either camera or the network to the new pose. */
 export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, entering: boolean,
-  height: number, terrain: TerrainSample): T.Vector3 | null {
+  height: number, terrain: TerrainSample, along = 0): T.Vector3 | null {
   const origin = new T.Vector3().copy(pose.position)
   const step = new T.Vector3(STEP_X, 0, STEP_Z).applyQuaternion(rotation)
   const target = origin.clone().addScaledVector(step, entering ? -1 : 1)
+  if (along) target.add(new T.Vector3(0, 0, along).applyQuaternion(rotation))
   const ground = dryGround(terrain, target.x, target.z)
   const start = dryGround(terrain, origin.x, origin.z)
   if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
@@ -126,6 +128,40 @@ export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, e
     last = floor
   }
   return target.setY(ground + height)
+}
+
+/** Keep the driver's step beside Rey. Turning the truck around puts the same door
+ * on the other side. Farther along the trunk, use the ordinary arrival instead
+ * of pulling the climber across the ground to reach a distant step. */
+export function omegaBoarding(pose: PlayerSwapPose, rotation: T.Quaternion, height: number,
+  terrain: TerrainSample, truck: Omega, inPlace: T.Vector3) {
+  const { halfWidth, halfLength } = hullOf(truck.body)
+  // Cover the hull with three overlapping discs, including the corners of the long builds.
+  const third = halfLength / 3
+  const radius = Math.hypot(halfWidth, third)
+  const probe = new T.Vector3()
+  function clear(at: T.Vector3, facing: T.Quaternion) {
+    if (!terrain.meetClear) return true
+    for (const z of [0, -2 * third, 2 * third]) {
+      probe.set(0, 0, z).applyQuaternion(facing).add(at)
+      if (!terrain.meetClear(probe.x, probe.z, radius)) return false
+    }
+    return true
+  }
+  const usual = boardingPosition(pose, rotation, true, height, terrain)
+  if (usual && clear(usual, rotation)) return { at: usual, facing: rotation, climb: true }
+  // Keep the original in-place swap on wet or uneven ground when it fits.
+  if (!usual && clear(inPlace, rotation)) return { at: inPlace, facing: rotation, climb: false }
+  const opposite = rotation.clone().premultiply(new T.Quaternion().setFromAxisAngle(UP, Math.PI))
+  const other = boardingPosition(pose, opposite, true, height, terrain)
+  if (other && clear(other, opposite)) return { at: other, facing: opposite, climb: true }
+  for (let distance = .5; distance <= 2 * halfLength; distance += .5) {
+    for (const facing of [rotation, opposite]) for (const along of [-distance, distance]) {
+      const at = boardingPosition(pose, facing, true, height, terrain, along)
+      if (at && clear(at, facing)) return { at, facing, climb: false }
+    }
+  }
+  return clear(inPlace, rotation) ? { at: inPlace, facing: rotation, climb: false } : null
 }
 
 function quiet({ x, y, z, w, zorb, fire, special, brakes }: Vehicle['input']): boolean {
