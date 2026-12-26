@@ -173,6 +173,21 @@ export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
 })
+/** Procedural surface-reactive tyre and ground micro-foley (snow crunch, sand hiss, volcanic gravel, wet shore squelch; #1355). */
+export const surfaceFoleyVolume = defineParam<number>({
+  id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', group: 'Audio', scope: 'client',
+  default: 0.7, min: 0, max: 2, step: 0.05,
+})
+/** Seeded planetary ambient micro-beds: wind gusts, distant glacial ice creaks, and lava ember crackle (#1355). */
+export const planetaryAmbienceVolume = defineParam<number>({
+  id: 'audio.planetaryAmbience', label: 'Planetary micro-beds volume', group: 'Audio', scope: 'client',
+  default: 0.65, min: 0, max: 2, step: 0.05,
+})
+/** Event rate scale for procedural ice creaks and ember crackle inside planetary micro-beds (#1355). */
+export const planetaryAmbienceDensity = defineParam<number>({
+  id: 'audio.planetaryAmbienceDensity', label: 'Planetary micro-bed event density', group: 'Audio', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05, hidden: true,
+})
 export const sunPortal = defineParam({
   id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,

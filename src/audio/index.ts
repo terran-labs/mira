@@ -20,6 +20,7 @@ import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
 import { BiomeAmbience } from './BiomeAmbience'
+import { PlanetaryMicroBeds, type PlanetaryMicroBedInput } from './PlanetaryMicroBeds'
 import { CUE_NEAR, HORN_HZ, HORN_MAJOR, HORN_MINOR, synthCue, type Cue, type CueOptions } from './Cues'
 import { HORN_LONGEST, HornVoice } from './HornVoice'
 import { HORN_HOLD_MS, HORN_HZ_MAX, HORN_HZ_MIN } from '../../shared/protocol'
@@ -269,6 +270,8 @@ export class GameAudio implements System {
   private readonly waterProps = newWaterProperties()
   private marineAt = -Infinity
   private biomeAmbience?: BiomeAmbience
+  private planetaryBeds?: PlanetaryMicroBeds
+  private readonly planetaryBedInput: PlanetaryMicroBedInput = { biome: 'lobby', wind: 0, lavaProximity: 0, submerged: 0, transmission: 1, windAtten: 1, enabled: false }
   private world?: WorldAudio
   private weatherWind?: WeatherWind
   /** The landmark's chord (landmarkVoice.ts). */
@@ -634,6 +637,7 @@ export class GameAudio implements System {
     this.remoteBus.connect(this.cavernAcoustics.input)
     this.world = new WorldAudio(context, this.worldBus, this.engine.noise)
     this.biomeAmbience = new BiomeAmbience(context, this.worldBus, this.engine.noise)
+    this.planetaryBeds = new PlanetaryMicroBeds(context, this.worldBus, this.engine.noise, worldSeed.value)
     this.ambientBus = context.createGain(); this.ambientBus.gain.value = this.duck(); this.ambientBus.connect(this.worldOut)
     this.weatherWind = new WeatherWind(context, this.ambientBus)
     this.landmark = new LandmarkVoice(context, this.ambientBus)
@@ -660,7 +664,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.planetaryBeds?.dispose();this.planetaryBeds=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -713,6 +717,12 @@ export class GameAudio implements System {
       this.world?.update(0, false, undefined, now)
       this.biomeAmbience?.update('lobby', 0, 0, 0, false, 0, now)
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
+      if (this.planetaryBeds) {
+        const pi = this.planetaryBedInput
+        pi.biome = 'lobby'; pi.wind = 0; pi.lavaProximity = 0; pi.submerged = 0; pi.enabled = false
+        this.planetaryBeds.update(pi, now)
+        this.planetaryBeds.reseed(worldSeed.value)
+      }
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
       this.chime?.update(this.position, false, now, dayNow())
@@ -2156,7 +2166,7 @@ export class GameAudio implements System {
       for(let i=0;i<nearest.length;i++){
         const v=nearest[i],voice=this.remote.get(v)
         if(voice){if(voice.panner.panningModel!==model)voice.panner.panningModel=model;continue}
-        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise),px:NaN,py:NaN,pz:NaN})
+        const panner=this.context.createPanner();panner.panningModel=model;panner.distanceModel='inverse';panner.refDistance=7;panner.rolloffFactor=1.5;panner.connect(this.remoteBus!);this.remote.set(v,{panner,engine:new Engine(this.context,panner,this.engine!.noise,false),px:NaN,py:NaN,pz:NaN})
       }
       this.lavaNear=this.terrain?lavaProximity(this.terrain,this.position):0
       this.waterfallNear=this.terrain?.waterfallProximity?.(this.position)??0
@@ -2253,6 +2263,17 @@ export class GameAudio implements System {
     const biome = recipeIdForLook(params.get('terrain.look')?.value) ?? undefined
     const biomeBedGain = this.score?.soundscape?.ambienceGain ?? 0.7
     this.biomeAmbience?.update(this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby', m.altitude ?? 0, submerged, wind, this.enabled && biomeSoundscapes.value, biomeBedGain, now)
+    if (this.planetaryBeds) {
+      const pi = this.planetaryBedInput
+      pi.biome = this.enabled && biomeSoundscapes.value && biome ? biome : 'lobby'
+      pi.wind = wind
+      pi.lavaProximity = this.lavaNear
+      pi.submerged = submerged
+      pi.transmission = transmission
+      pi.windAtten = windAtten
+      pi.enabled = this.enabled && biomeSoundscapes.value
+      this.planetaryBeds.update(pi, now)
+    }
     // `convoy` and `relief` are optional inputs the score reads only when its toggles are on.
     const heard=this.heardScratch??(this.heardScratch={playing:false,speed:0,throttle:0,airborne:false,clearance:0,altitude:0,submerged:0,lava:0,convoy:this.convoy,relief:undefined,wind:0})
     heard.playing=this.enabled;heard.speed=m.speed;heard.throttle=m.throttle;heard.airborne=m.airborne
