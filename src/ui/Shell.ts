@@ -2208,6 +2208,8 @@ export class Shell implements System {
       await this.game.precompile(label => {
         if (progress.textContent !== label) progress.textContent = label
       })
+      // The room may have changed the world since the tap: keep them for the one that was built.
+      this.game.keepEntryPipelines?.(currentPlanet().id, worldSeed.value)
     } finally { progress.remove() }
   }
 
@@ -2228,6 +2230,7 @@ export class Shell implements System {
       if (ground) ground.staged = true
       entering = changeWorld?.() !== false
       if (!entering) return
+      this.game.requestTapPipelines?.(currentPlanet().id, worldSeed.value, true)
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
       await this.onSettleWorldArrival?.()
@@ -2236,6 +2239,7 @@ export class Shell implements System {
       console.warn('World preparation failed; entering anyway.', error)
     } finally {
       if (ground) ground.staged = staged
+      this.game.stopTapPipelines?.()
       this.game.holdDraws = false
       this.dropping = false
       if (!entering) {
@@ -2293,6 +2297,9 @@ export class Shell implements System {
     // Runs strictly after Play / planet tap, never in the idle lobby (#151).
     this.game.prefetchEntryFleet?.()
     this.prepareDescentTerrain(galaxyId, exactSeed, freshAlpine)
+    // The browser's shader compilers are idle for the whole dive. With gfx.entryTapPipelines on, hand
+    // them what this planet's last entry asked for (#904). Off by default: this does nothing.
+    this.game.requestTapPipelines?.(galaxyId.split('~')[0], exactSeed ?? this.galaxyWorlds.find(w => w.id === galaxyId)?.seed)
     const skipping = new AbortController()
     let covered = false, entering = false, landed = false, revealed = false
     let stopFollowingWorld: (() => void) | undefined
@@ -2313,6 +2320,7 @@ export class Shell implements System {
       requestAnimationFrame(() => { for (const type of ['pointerdown', 'keydown'] as const) addEventListener(type, () => { skip = true; galaxy.skipDescent(); this.audio.cutLoadingFade() }, { signal: skipping.signal, capture: true }) })
       covered = await galaxy.descend(galaxyId, seen > 0)
       if (!covered) return
+      this.game.coverTapPipelines?.()
       galaxy.setSurfaceWorld(galaxyId)
       // Only now can a recipe or a room welcome start rebuilding the world. Keep the
       // game camera over the latest spawn while both the terrain and its draws settle.
@@ -2386,6 +2394,7 @@ export class Shell implements System {
       if (preconnected) this.onCancelPreconnect?.()
       if (rejoined && !covered && this.leftWorld) this.sessionNet?.()?.leaveWorld()
       if (covered && this.ground) this.ground.staged = false
+      this.game.stopTapPipelines?.()
       this.game.holdDraws = false
       if (!landed) { this.onCancelWorldArrival?.(); camera?.clearCinematicPose() }
       this.overlay.style.removeProperty('transition'); this.overlay.style.removeProperty('opacity'); root.classList.remove('is-descending')
