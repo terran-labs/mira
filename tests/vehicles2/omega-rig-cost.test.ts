@@ -1,16 +1,22 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { omegaHybridVariant, omegaVariant } from '../../src/vehicles/omega/omegaVariant'
+import { omegaVariantSpec } from '../../src/vehicles/omega/omegaVariantSpec'
 import { OmegaWheels, POD_RADIUS } from '../../src/vehicles/omega/omegaWheels'
+import { omegaRoadWheel } from '../../src/vehicles/omega/stockBase'
 import { releaseVehicleGeometry } from '../../src/vehicles/skins/geometryLifetime'
 import { setRole, wrapTrackScroll } from '../../src/vehicles/skins/showroom'
 import { mountTrackPodCorner, updateTrackPodAnim } from '../../src/vehicles/trackPod'
 import { stockTrackPod } from '../../src/vehicles/tracks/stockTrackPod'
 
+// The hybrid mount transfers the shell's children. Leave the sight lines
+// clear so only the generated hardware can block a ray.
+const shellStub = () => new T.Group().add(new T.Object3D())
+
 it('keeps the cached Behemoth wheel attached when assembling the hybrid variant', () => {
   const generated = omegaVariant(1)
   const generatedWheel = generated.getObjectByName('omega-wheel')!
-  const hybrid = omegaHybridVariant(1, new T.Group())
+  const hybrid = omegaHybridVariant(1, shellStub())
   const hybridWheel = hybrid.getObjectByName('omega-wheel')!
 
   expect(omegaVariant(1)).toBe(generated)
@@ -24,6 +30,38 @@ it('keeps the cached Behemoth wheel attached when assembling the hybrid variant'
   const hybridTyre = hybridWheel.children.find(isTyre)
   expect(generatedTyre).toBeDefined()
   expect(hybridTyre?.geometry).toBe(generatedTyre?.geometry)
+})
+
+it('blocks the view of the road through the wheel from either side and inside the rim', () => {
+  const ray = new T.Raycaster()
+  for (const wheel of [omegaRoadWheel()!, omegaVariant(1).getObjectByName('omega-wheel')!]) {
+    wheel.updateWorldMatrix(true, true)
+    for (let i = 0; i < 24; i++) {
+      const angle = (i + 0.5) * Math.PI / 12
+      const radial = new T.Vector3(0, Math.cos(angle), Math.sin(angle))
+      for (const side of [-1, 1]) {
+        ray.set(radial.clone().multiplyScalar(0.14).setX(side), new T.Vector3(-side, 0, 0))
+        expect(ray.intersectObject(wheel).length).toBeGreaterThan(0)
+      }
+      ray.set(new T.Vector3(), radial)
+      expect(ray.intersectObject(wheel).length).toBeGreaterThan(0)
+    }
+  }
+})
+
+it('closes the view through Leviathan above the front tyre while leaving room to steer', () => {
+  const spec = omegaVariantSpec(3)
+  const body = omegaHybridVariant(3, shellStub()).getObjectByName('omega-body')!
+  body.updateWorldMatrix(true, true)
+  const axle = spec.axles[0]
+  const y = (spec.restHub + spec.wheelRadius + spec.archHeight(axle)) / 2
+  const clearance = spec.hubX - Math.hypot(spec.wheelRadius, spec.wheelHalfWidth)
+  for (const side of [-1, 1]) {
+    const ray = new T.Raycaster(new T.Vector3(2 * side, y, -axle), new T.Vector3(-side, 0, 0))
+    const [hit] = ray.intersectObject(body)
+    expect(hit).toBeDefined()
+    expect(Math.abs(hit.point.x)).toBeLessThan(clearance)
+  }
 })
 
 it('renders each compact Omega pod at its contact pose with independent reversing belts and sprockets', () => {
