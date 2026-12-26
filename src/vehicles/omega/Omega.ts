@@ -40,6 +40,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
+import { emptyInput } from '../../core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
@@ -489,7 +490,10 @@ export class Omega extends Vehicle {
       ]).then(([[baseScene, deltaScene], pod]) => this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene))
         .catch(err => {
           console.warn('Omega mesh failed to load or mount; keeping the box build', err)
-          return false
+          if (this.gone || this.craft.sculpted) return false
+          return this.whenUnseen(() => {
+            if (!this.gone) this.replaceModel(() => this.craft.mountDriver(), 'remount')
+          }).then(() => false)
         })
     // The covered entry waits for every body in the room, whatever its configuration (#1025).
     if (typeof window !== 'undefined') trackUnseenBody(this.sculpting)
@@ -659,6 +663,25 @@ export class Omega extends Vehicle {
   /** Down from ORIGIN, without per-ray garbage (rayCast.ts). A hit lasts until the next cast into its slot. */
   private cast(maxDist: number, slot = 0): RAPIER.RayColliderIntersection | null {
     return this.rays.cast(this.game.world, ORIGIN, DOWN, maxDist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, this.body, slot)
+  }
+
+  /** Only the driver is absent. Keep suspension and liquid physics running
+   * throughout arrival without letting a held throttle move the boarding step. */
+  boarding = false
+  private readonly boardingControls = emptyInput()
+  private readonly neutralControls = emptyInput()
+
+  override fixedUpdate(dt: number): void {
+    if (!this.boarding || !this.isLocal) return super.fixedUpdate(dt)
+    const controls = this.game.input
+    Object.assign(this.boardingControls, controls.state)
+    Object.assign(controls.state, this.neutralControls)
+    try {
+      controls.takeThrottlePresses?.()
+      super.fixedUpdate(dt)
+    } finally {
+      Object.assign(controls.state, this.boardingControls)
+    }
   }
 
   protected applyForces(dt: number): void {
