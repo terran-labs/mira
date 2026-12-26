@@ -527,7 +527,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
-    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 4/4
+    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 5/5
     bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 4/4
     bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 49/49 on Nexus, 44/44 elsewhere; its seven refuse to run alone
 

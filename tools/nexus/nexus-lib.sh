@@ -24,15 +24,17 @@ die() { say "ERROR: $*"; exit 2; }
 killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null || true; }
 # endtree <pid>: the same, and KILL for whichever of them still runs END_WAITS_S later, with what it started since it was asked. A
 # capture that ignored the first stood still for half an hour after its five minutes on 25 December 2026. A process is known by its
-# number and the moment it began, so a number that has gone to somebody else's process meanwhile is left alone. <pid> itself is a
-# child nobody has waited for, whose number cannot go to anybody else: it is ended even where `ps` says nothing.
+# number and the moment it began, so a number that has gone to somebody else's process meanwhile is left alone. For <pid> itself this
+# shell is asked, not the number: a server that died hours ago is no running child any more, whoever has its number now.
+running_child() { jobs -rp | grep -qx "$1"; }
 born() { echo $(ps -o lstart= -p "$1" 2>/dev/null); }  # without quotes: one space between its words
 tree_of() { local c at; at="$(born "$1")"; [ -z "$at" ] || echo "$1 $at"; for c in $(pgrep -P "$1" 2>/dev/null); do tree_of "$c"; done; }
 still() { local p at; while read -r p at; do [ -n "$p" ] && [ "$(born "$p")" = "$at" ] && echo "$p"; done <<< "$1"; return 0; }
 endtree() {
+  running_child "$1" || return 0
   local all left p end; all="$(tree_of "$1")"; end=$((SECONDS + ${END_WAITS_S:-10})); killtree "$1"
-  while left="$(still "$all")"; { [ -n "$left" ] || kill -0 "$1" 2>/dev/null; } && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
-  ! kill -0 "$1" 2>/dev/null || left="$1 $left"
+  while left="$(still "$all")"; { [ -n "$left" ] || running_child "$1"; } && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+  ! running_child "$1" || left="$1 $left"
   [ -n "$left" ] || return 0
   left="$(for p in $left; do echo "$p"; tree_of "$p" | cut -d' ' -f1; done | awk '!seen[$0]++')"
   say "did not stop when asked, ended for certain: $(echo $left)"; kill -9 $left 2>/dev/null || true
