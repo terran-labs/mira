@@ -118,6 +118,7 @@ import { BadlandsFlora } from './badlandsFlora/BadlandsFlora'
 import { BiomeFloraSystem, LOOK_DESERT } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
+import { buildAlienBase, type MoonAlienBase } from '../moonAlienBase'
 import type { RockShell } from './graniteBoulders/rockShell'
 import { TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
@@ -492,6 +493,14 @@ export class ProceduralTerrain implements Terrain {
   private marsRocks!: MarsRocks
   /** The one stone that stands on the Moon (#1100). On no map or label. */
   private moonMarker!: MoonMarker
+  alienBase?: MoonAlienBase
+
+  private rebuildAlienBase() {
+    if (this.alienBase) this.game.remove(this.alienBase)
+    const { scene, world, camera } = this.game
+    this.alienBase = buildAlienBase(scene, world, this.sampler, camera, this.moonMarker.site)
+    if (this.alienBase) this.game.add(this.alienBase, 'Alien base')
+  }
   /** Monumental 3D instanced biome terrain outcroppings (#762). */
   outcroppings!: TerrainOutcroppings
   /** Freshwater lake-floor fallen logs, woven beaver lodges/dams, and spring bubbles (#762). */
@@ -919,6 +928,7 @@ export class ProceduralTerrain implements Terrain {
     game.add(this.marsRocks, 'Mars basalt rocks')
     yield
     this.moonMarker = game.add(new MoonMarker(game.scene, game.world, this.sampler, game.camera), 'Moon stone')
+    this.rebuildAlienBase()
     yield
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
     yield* this.outcroppings.rebuildSteps()
@@ -1212,6 +1222,7 @@ export class ProceduralTerrain implements Terrain {
     this.glacialFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
     this.moonMarker.syncColliders(px, pz)
+    this.alienBase?.syncColliders({ x: px, y: p.y, z: pz })
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
@@ -1873,6 +1884,7 @@ export class ProceduralTerrain implements Terrain {
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
       this.moonMarker.rebuild()
+      this.rebuildAlienBase()
       this.outcroppings.rebuild()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
@@ -2751,6 +2763,7 @@ export class ProceduralTerrain implements Terrain {
       && iceLine === this.landmarksIceLine
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
+    if (this.alienBase) out.push(this.alienBase.mark)
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
     if (this.data.spaceBases) {
       for (const sb of this.data.spaceBases) {
@@ -2837,6 +2850,7 @@ export class ProceduralTerrain implements Terrain {
       && outcroppingsOn === this.staticObstacleOutcroppings
     ) return this.staticObstacleCache
     const obs: TerrainStaticObstacle[] = [...marker]
+    if (this.alienBase) obs.push(...this.alienBase.obstacles)
     if (camp) obs.push(...camp)
     const m = this.data.monument
     if (m) obs.push({ x: m.x, z: m.z, radius: m.radius + 2.5, topY: m.y + 45 })
@@ -2952,7 +2966,7 @@ export class ProceduralTerrain implements Terrain {
         this.data,
         springs,
         rocksOn ? this.marsRocks.obstacles() : undefined,
-        marker,
+        this.alienBase ? [...marker, ...this.alienBase.obstacles] : marker,
         outcroppingsOn ? this.outcroppings.obstacles() : undefined,
         camp,
         chimeOn ? chimeObstacles(this.data, 'steer') : undefined,
@@ -3026,6 +3040,7 @@ export class ProceduralTerrain implements Terrain {
     this.caverns.setDrawDistance(objFar)
     this.marsRocks.setDrawDistance(wideDraw)
     this.moonMarker.setDrawDistance(objFar)
+    if (this.alienBase) this.alienBase.drawDistance = objFar
     this.outcroppings.setDrawDistance(wideDraw)
     this.lakeFloor.setDrawDistance(wideDraw)
     this.glacialFlora.setDrawDistance(objFar)
@@ -3258,6 +3273,7 @@ export class ProceduralTerrain implements Terrain {
     remove(this.biomeFlora)
     remove(this.marsRocks)
     remove(this.moonMarker)
+    remove(this.alienBase)
     remove(this.lakeFloor)
     remove(this.outcroppings)
     remove(this.glacialFlora)

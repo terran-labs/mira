@@ -231,7 +231,9 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
     if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway'; radius = 20 }
-    else if (l.kind === 'cavern') {
+    else if (l.feature === 'alien') {
+      name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
+    } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
