@@ -68,7 +68,7 @@ function part(path: CreaturePath, first: number, last: number): CreaturePath {
     hx: hx.slice(first, last+1), hz: hz.slice(first, last+1) }
 }
 
-type Route = { path: CreaturePath; radius: number; split: number }
+type Route = { path: CreaturePath; radius: number; goal: Point }
 type Goal = Point & { hx: number; hz: number; score: number }
 
 // Only the stretch from the seat to the wait is shared. Once past the
@@ -134,22 +134,23 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         const lead = Math.min(3, d*.27)
         const path = track([...approach, mid, { x: x-lead*hx, z: z-lead*hz }, goal])
         if (!clear(path) || !safe(path)) continue
-        // Start the private walk as soon as it has cleared every earlier
-        // path. The shared part remains under the one-at-a-time timetable.
-        for (const share of [.68, .45, .22, 0]) {
-          const privateLength = Math.min(d*share, Math.max(0, d-5))
-          const split = path.n - 1 - Math.floor(privateLength/path.ds)
-          if (share && privateLength < 1.4) continue
-          if (chosen.some(r => !separate(path, split, r.path, radius + r.radius))) continue
-          chosen.push({ path, radius, split })
-          return { back: part(path, 0, split), forage: share ? part(path, split, path.n-1) : undefined }
+        chosen.push({ path, radius, goal })
+        // Decide where to wait after every trail has been drawn. Friends
+        // can share the beginning, but each needs the last stretch alone.
+        return () => {
+          for (let length = Math.min(d*.68, d-5); length >= 1.5; length -= 1) {
+            const split = path.n - 1 - Math.floor(length/path.ds)
+            if (chosen.every(r => r.path === path || separate(path, split, r.path, radius+r.radius)))
+              return { back: part(path, 0, split), forage: part(path, split, path.n-1) }
+          }
+          return { back: path, forage: undefined }
         }
       }
     }
 
     function clear(path: CreaturePath) {
       if (plants.some(p => !misses(path, p, p.reach + radius)) ||
-        chosen.some(r => !separate(r.path, r.split, path, r.radius + radius))) return false
+        chosen.some(r => !misses(path, r.goal, r.radius + radius))) return false
       const { x, z, hx, hz, ds } = path
       for (let k = 0; k < path.n; k++) {
         if (glacialFissure(x[k], z[k], size, phases)) return false

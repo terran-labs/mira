@@ -75,7 +75,7 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
   const choose = meadowTrails(h, size, meadow)
   const { ground } = meadow
   let blocked = false
-  const routes = file.flatMap(i => {
+  const walks = file.flatMap(i => {
     if (blocked && !allowPartial) return []
     const { spec } = group.members[i], seat = seats[i]
     const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
@@ -101,14 +101,18 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
     }
     const trail = choose(i, approach, species.turnRadius * scale, safe)
     if (!trail) { blocked = true; report?.('Blocked approach for ' + i); return [] }
-    const path = trail.back, wait = end(path)
+    return [{ i, trail, leg, seat, spec }]
+  })
+  const routes = walks.map(({ i, trail, leg, seat, spec }) => {
+    const { back: path, forage: pick } = trail()
+    const wait = end(path)
     const back = leg(path, site.stop), into = leg(reverse(path), camp)
     const face = turnOnSpot(spec, seat.x, seat.z, -path.hx[0], -path.hz[0], seat.hx, seat.hz, camp)
     back.turn = turnOnSpot(spec, seat.x, seat.z, seat.hx, seat.hz, path.hx[0], path.hz[0], site.stop)
     const outside = outsideTrack(site, group.members[i], i)
     const parked = outside ? outside(into.path) : into.path
-    const forage = trail.forage && leg(trail.forage, (site.stop + 1) % camp)
-    return [{ i, back, into, face, wait, parked, forage }]
+    const forage = pick && leg(pick, (site.stop + 1) % camp)
+    return { i, back, into, face, wait, parked, forage }
   })
 
   // The waiting places stay clear even when every one of them is occupied.
