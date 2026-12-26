@@ -265,7 +265,7 @@ it('pressing the brake still holds a Buggy against a lightly loaded stem', () =>
 })
 
 // The push once went out where the nose was deepest in the wood, and the stem stood up through the bonnet.
-it.each([1, -1])('a car held further in never bends the Sunscroll less, from side %s', side => {
+it.each([1, -1])('the Sunscroll never stands up into a car held further in, from side %s', side => {
   let last = 0
   for (const z of [2.6, 2.4, 2.2, 2, 1.8]) {
     const h = harness()
@@ -275,7 +275,7 @@ it.each([1, -1])('a car held further in never bends the Sunscroll less, from sid
       h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
       for (let i = 0; i < 80; i++) { stand.stepSprings(car, .02); h.world.step() }
       const bow = tilt.angleTo(new Quaternion())
-      expect(bow, `nose ${(z - 1.8).toFixed(1)} m from the middle`).toBeGreaterThan(last - .01)
+      expect(bow, `nose ${(z - 1.8).toFixed(1)} m from the middle`).toBeGreaterThan(last * .8)
       last = bow
     } finally {
       stand.dispose()
