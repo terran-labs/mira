@@ -27,6 +27,7 @@ from pathlib import Path
 
 sys.path.append(os.path.dirname(os.path.realpath(__file__)))  # python3 -I leaves this folder out
 import nexus_short
+import nexus_space
 
 HOME = Path.home()
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15']
@@ -207,7 +208,7 @@ class Job:
             args = prepare(job, self.mark)
             self.log = places(self.mark)[0] / 'log.txt'
             # The last one keeps playwright's install from deleting browsers in this account's shared cache: another project's may be there.
-            env = {**{k: os.environ[k] for k in PASSED_ON if k in os.environ}, 'NEXUS_QUEUE_JOB': self.id, **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
+            env = {**{k: os.environ[k] for k in PASSED_ON if k in os.environ}, 'NEXUS_QUEUE_JOB': self.id, 'NEXUS_LENT': '1', **({'NEXUS_FAST': '1'} if self.kind == 'run' else {}), 'PLAYWRIGHT_SKIP_BROWSER_GC': '1'}
             low = ['nice', '-n', '10'] if self.kind == 'run' else []  # heavy.py adds ten more, and nineteen is the lowest there is
             with open(self.log, 'w') as out:
                 self.child = subprocess.Popen([*low, 'bash', str(HOME / f'mira-runner/nexus-{self.kind}.sh'), *args], stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, env=env)
@@ -425,7 +426,7 @@ def main(host, take, hours, most):
             timing = (PLACE / 'timing').exists() and time.time() - (PLACE / 'timing').stat().st_mtime < TIMING_S
             load = load_now()
             why = ('it takes no more' if ending else 'nothing starts beside a timing run' if timing else 'nothing starts on battery power' if on_battery()
-                   else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else '')
+                   else f'nothing starts while the load is above {LOAD}, it is {load:.0f}' if load > LOAD else nexus_space.stops([j.kind for j in live]))
             able = [k for k in fits(take, len(live), 100) if k != 'captures' or time.time() > rest]
             may = able and not why and time.time() > empty and not unsent
             if why:
