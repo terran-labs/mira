@@ -291,12 +291,18 @@ function gradeWelcomeTerrace(
   outX: number,
   outZ: number,
   targetY: number,
+  raise: number,
   c: CavernPlacement,
   placed: readonly CavernPlacement[],
 ): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const flatR = 21
-  const blendR = flatR + 14.5
+  // Leave a second row at 52 m, 24 degrees either side of centre,
+  // including the footprint of the car. Otherwise the twelfth driver
+  // can end up behind a cliff on the far side of the camp.
+  const arrivalR = 27
+  const shoulder = 14.5 + 1.5 * raise
+  const blendR = arrivalR + shoulder
   // Extend the gentle snowy bench along the visitor approach lane (0..58 m along +out) so the
   // outdoor hearth, seats, parking stop, and camera lookback all sit smoothly under tan(7 deg).
   const laneLen = 58
@@ -318,7 +324,8 @@ function gradeWelcomeTerrace(
       const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
       const px = tx + along * outX, pz = tz + along * outZ
       const dist = Math.hypot(wx - px, wz - pz)
-      if (dist >= blendR) continue
+      const width = flatR + (arrivalR - flatR) * smoothstep(24, 42, along)
+      if (dist >= width + shoulder) continue
       // Never disturb the hillside rock roof over the cave portal or chimney.
       const dx = wx - c.x, dz = wz - c.z
       const portalGuard = smoothstep(c.portal - 6, c.portal - 16, dx * c.dirX + dz * c.dirZ)
@@ -327,7 +334,7 @@ function gradeWelcomeTerrace(
       // nearest possible seat or tyre at the edge of the clearing.
       const roadGuard = smoothstep(10, 15, data.roadDist[iz * n + ix])
       if (roadGuard <= 0) continue
-      const w = (1 - smoothstep(flatR, blendR, dist)) * portalGuard * roadGuard
+      const w = (1 - smoothstep(width, width + shoulder, dist)) * portalGuard * roadGuard
       const idx = iz * n + ix
       const before = data.heights[idx]
       // A level approach hides the fire behind the buggy. Let the drive
@@ -536,7 +543,7 @@ export function upgradeGlacialYetiHomeCave(
     if (!candidate.preserve) {
       const distance = Math.hypot(c.x - terrace.x, c.z - terrace.z)
       const y = Math.max(terrace.y, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
-      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, c, placed)
+      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, y - terrace.y, c, placed)
     }
     const gradedSampler = new HeightSampler(data)
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
