@@ -131,9 +131,11 @@ export function planGlacialFlora(ground: HeightSampler, options: PlanOptions = {
 /** `planGlacialFlora`, a few rows at a time (#866). */
 export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptions = {}): Generator<SliceStep, PlacedGlacialPlant[]> {
   if (!isGlacialWorld(ground.data)) return []
+  // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
+  const groves = glacialGroves.value >= 0.5
   const survey = glacialPlantingSurvey(ground)
   yield
-  const plants = yield* standSteps(survey, options)
+  const plants = yield* standSteps(survey, options, groves)
   // Layout follows the original survey, but every root sits on today's ground.
   if (survey !== ground) {
     for (const p of plants) p.y += ground.heightAt(p.x, p.z) - survey.heightAt(p.x, p.z)
@@ -141,10 +143,8 @@ export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptio
   return plants
 }
 
-function* standSteps(sampler: HeightSampler, options: PlanOptions): Generator<SliceStep, PlacedGlacialPlant[]> {
+function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boolean): Generator<SliceStep, PlacedGlacialPlant[]> {
   const data = sampler.data
-  // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
-  const groves = glacialGroves.value >= 0.5
 
   const size = data.size
   const half = size * 0.5
