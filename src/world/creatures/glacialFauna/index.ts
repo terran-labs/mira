@@ -319,6 +319,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       name: b.name,
       root: b.root,
       bones: b.yeti.bones,
+      look: b.yeti.look,
       age: b.yeti.age,
       carries: b.yeti.carries,
       seed: b.member.seed,
