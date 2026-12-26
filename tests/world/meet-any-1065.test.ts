@@ -17,7 +17,7 @@ import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { waterRiverLines } from '../../src/world/water/falls'
@@ -207,9 +207,10 @@ describe('a link to an animal', () => {
     for (const name of MEET_ANIMALS) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
-        // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use.
+        // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use; sample all four quarters of the planet's day.
+        const step = Math.round(effectiveDayLength() / 4) || 97
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
-          const now = T + i * 97, ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), start = meetReply(name, ask, now, ground, aspect)
+          const now = T + i * step, ask = (t: number, who: string = name) => fauna?.whereabouts?.(who, t), start = meetReply(name, ask, now, ground, aspect)
           // The card's button promises a start beside it.
           expect(start?.position, `${name}, ${i}, ${aspect.toFixed(2)}: no start in the public world of ${MEET[name].planet}`).toBeDefined()
           if (!start?.position) continue
