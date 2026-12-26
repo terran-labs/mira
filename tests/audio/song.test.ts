@@ -4,7 +4,7 @@
 // costing scheduling and audio work. Nothing here pins a melody.
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { voiceProfile } from '../../src/audio/Engine'
+import { motorLevel, voiceProfile } from '../../src/audio/Engine'
 import { engineIdle } from '../../src/audio/params'
 import { VEHICLE_KINDS } from '../../shared/protocol'
 import { ChimeSong, harmony, vehicleName } from '../../src/audio/song/ChimeSong'
@@ -283,14 +283,17 @@ describe('Chime voice', () => {
       params.set(engineIdle.def.id, engineIdle.def.max!)
       expect(vehicleName('buggy-classic')).toBe(classic)
     } finally { params.set(engineIdle.def.id, engineIdle.def.default) }
-    for (const kind of ['buggy', 'tank', 'jet', 'cyber', 'hovercraft'] as const) {
-      const idle = voiceProfile({ kind, speed: 0, throttle: 0, airborne: false }).pitch
+    for (const kind of VEHICLE_KINDS) {
+      const parked = { kind, speed: 0, throttle: 0, airborne: false }
+      if (!motorLevel(parked)) {
+        expect(vehicleName(kind)).toBe(vehicleName(undefined))
+        continue
+      }
+      const idle = voiceProfile(parked).pitch
       const octaves = Math.log2(vehicleName(kind) / idle)
       expect(Number.isInteger(octaves)).toBe(true)
     }
-    expect(vehicleName('buggy')).not.toBe(vehicleName('tank'))
-    expect(vehicleName('rey')).toBe(vehicleName(undefined))
-    expect(vehicleName('omega')).toBe(vehicleName(undefined))
+    expect(vehicleName('buggy')).not.toBe(vehicleName('hovercraft'))
   })
 
   it('gives every vehicle a true interval, even when the nearest glass pitch is out of tune', () => {
@@ -299,7 +302,7 @@ describe('Chime voice', () => {
       expect([3/2, 4/3, 5/4, 6/5, 5/3, 8/5].some(r => root*r === harmony(kind))).toBe(true)
     }
     expect(harmony('buggy')).toBe(vehicleName('buggy') * 3/2)
-    expect(harmony('tank')).toBe(vehicleName('tank') * 5/4)
+    expect(harmony('hovercraft')).toBe(vehicleName('hovercraft') * 3/2)
   })
 
   const listener = { x: 0, y: 0, z: 0 }
@@ -399,7 +402,7 @@ describe('Chime voice', () => {
       voice.update(listener, true, time, time, 1, 1, 2048, throttle)
       return fake.writes.find(w => w.param === 'gain.gain' && w.method === 'setTargetAtTime')!.value
     }
-    part.publish(2036, 0, 0, { ...chimeCue(18, 18, 3, 7), vehicle: 'tank' })
+    part.publish(2036, 0, 0, { ...chimeCue(18, 18, 3, 7), vehicle: 'hovercraft' })
     const idle = gains(NaN, 18)
     expect(voice.nearby).toBe(true)
     expect(fake.writes.find(w => w.param === 'panner.positionX')?.value).toBe(-12)

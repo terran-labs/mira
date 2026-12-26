@@ -262,20 +262,20 @@ describe('Chime visitor', () => {
 
   it('finishes the writing before naming an offline vehicle and remembers it after a switch', () => {
     const hear = chimeEncounter(1.62)
-    const tank = { ...car, vehicle: 'tank' as const }
-    hear(0, [tank])
+    const hovercraft = { ...car, vehicle: 'hovercraft' as const }
+    hear(0, [hovercraft])
     for (const t of [2, 4, 8, 12]) {
-      const cue = hear(t, [tank]).cue!
+      const cue = hear(t, [hovercraft]).cue!
       expect(cue.plate).toBe(Math.floor(t/4))
       expect(cue.visitorId).toBeUndefined()
     }
     const answer = hear(15, [{ ...car, vehicle: 'jet' }]).cue!
-    expect(answer.vehicle).toBe('tank')
+    expect(answer.vehicle).toBe('hovercraft')
     expect(answer.visitorId).toBe(car.id)
     expect(answer.noteAt).toBeCloseTo(16)
   })
 
-  it.each([undefined, 'tank'] as const)('replays the room’s answer for a late listener with vehicle %s', vehicle => {
+  it.each([undefined, 'hovercraft'] as const)('replays the room’s answer for a late listener with vehicle %s', vehicle => {
     const home = { x: 1018, z: -50, yaw: Math.PI/2, size: 2048 }
     const sent: CreatureEvent[] = []
     const singer = chimeEncounter(1.62, home)

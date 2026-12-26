@@ -85,14 +85,14 @@ describe('creature records in the room', () => {
 
   it('answers the vehicle in the room, ignoring a proposed name and keeping the trip readable by older clients', () => {
     const a = join('Driver'), b = join('Listener')
-    send(a.peer, { type: 'profile', kind: 'tank' })
+    send(a.peer, { type: 'profile', kind: 'hovercraft' })
     place(a.peer, HERE)
     const e = chime(a.id)
     send(a.peer, { type: 'creature', e: encodeCreatureEvent(e), chimeVehicle: 'jet' })
     for (const peer of [a.peer, b.peer]) {
       const msg = peer.all('creature')[0]!
       expect(decodeCreatureEvent(msg.e)).toEqual(e)
-      expect(agreedCreatureEvent(msg.e, msg.chimeVehicle)).toEqual({ ...e, chimeVehicle: 'tank' })
+      expect(agreedCreatureEvent(msg.e, msg.chimeVehicle)).toEqual({ ...e, chimeVehicle: 'hovercraft' })
     }
   })
 
@@ -110,9 +110,9 @@ describe('creature records in the room', () => {
     const e = chime(a.id)
     propose(a.peer, e)
     expect(saved!.chime?.vehicle).toBe('buggy')
-    send(a.peer, { type: 'profile', kind: 'tank' })
+    send(a.peer, { type: 'profile', kind: 'hovercraft' })
     const late = join('Late').peer.all('welcome')[0]!
-    expect(late.players.find(p => p.id === a.id)?.kind).toBe('tank')
+    expect(late.players.find(p => p.id === a.id)?.kind).toBe('hovercraft')
     expect(late.chimeVehicle).toBe('buggy')
     const snapshot = saved!
     clock += 4000
