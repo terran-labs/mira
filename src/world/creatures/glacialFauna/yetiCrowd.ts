@@ -18,7 +18,7 @@ export function coatRadius(index: number) {
 function walker(one: Resident) {
   return {
     one, radius: coatRadius(one.index),
-    time: NaN, lastStep: -Infinity, legs: one.member.legs, pace: walkSpeed(one),
+    time: NaN, settled: 1, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
@@ -87,17 +87,19 @@ function plant(w: Walker, dt: number) {
   }
   // The room timetable can call for a sit before the last detour
   // finishes. Keep walking until the actual stop, then ease into it.
-  if (dt < 0) w.lastStep = -Infinity
-  if (!pose.moving && dt > 0) {
+  if (dt < 0) w.settled = 1
+  if (dt > 0) {
     const pace = Math.hypot(w.x - w.oldX, w.z - w.oldZ) / dt
-    if (pace > .01 && Math.hypot(dx, dz) > .01) {
+    if (!pose.moving && pace > .01 && Math.hypot(dx, dz) > .01) {
       pose.moving = true
       pose.speed = pace
-      w.lastStep = w.time
     }
-    pose.since = Math.min(pose.since, w.time - w.lastStep)
-    const settle = Math.min(1, pose.since / 1.6)
-    pose.graze *= settle; pose.rest *= settle; pose.look *= settle
+    w.settled = Math.min(1, Math.max(0, w.settled + (pose.moving ? -dt : dt) / 1.6))
+  }
+  if (w.settled < 1) {
+    pose.graze = Math.min(pose.graze, w.settled)
+    pose.rest = Math.min(pose.rest, w.settled)
+    pose.look = Math.min(pose.look, w.settled)
   }
   if (dt >= 0) {
     const angle = Math.atan2(w.hx * pose.hz - w.hz * pose.hx, w.hx * pose.hx + w.hz * pose.hz)
@@ -118,7 +120,13 @@ function plant(w: Walker, dt: number) {
 function move(w: Walker, others: Disc[], dt: number) {
   const continuous = dt >= 0
   const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
-  let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
+  // Several neighbours in the same file can all request the same
+  // sidestep. Limit the combined request to one stride, and aim back
+  // at the route when the walker is already farther away than that.
+  const stride = w.one.member.spec.scale * w.one.member.spec.species.walk.stride
+  const lead = Math.max(0, stride - Math.hypot(w.rawX - w.x, w.rawZ - w.z))
+  const weight = Math.min(1, lead / Math.max(.001, Math.hypot(w.steerX, w.steerZ)))
+  let x = w.rawX + weight * w.steerX, z = w.rawZ + weight * w.steerZ
   for (let pass = 0; pass < 8; pass++) {
     if (continuous) {
       const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
