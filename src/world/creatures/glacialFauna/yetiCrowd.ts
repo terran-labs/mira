@@ -1,0 +1,153 @@
+import { settlePose } from '../pose'
+import type { Resident } from './residents'
+import { YETI_FAMILY, YETI_RIDER } from './yetiSpecies'
+
+function walkSpeed({ member }: Resident) {
+  let speed = 0
+  for (const leg of member.legs) if (!leg.still) speed = Math.max(speed, leg.speed)
+  return speed || member.spec.species.walk.speed * member.spec.scale
+}
+
+function walker(one: Resident) {
+  const { species, scale } = one.member.spec
+  return {
+    // bodiesOverlap uses a rectangle of half-width .32 radius. Its corners
+    // can touch during a turn even when both centre discs are clear.
+    one, radius: Math.hypot(1, .32) * species.radius * scale,
+    time: NaN, legs: one.member.legs, pace: walkSpeed(one),
+    x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
+    steerX: 0, steerZ: 0,
+    prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false })),
+  }
+}
+type Walker = ReturnType<typeof walker>
+type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
+
+/** Predict the nearest pass on the two intended tracks. The family uses a
+ * single unwrapped map. Choose opposite sides of the relative track, splitting
+ * the extra distance in proportion to speed so a sitter keeps both feet down. */
+function steer(a: Walker, b: Walker, dt: number) {
+  const x = a.rawX - b.rawX - b.vx * dt, z = a.rawZ - b.rawZ - b.vz * dt
+  const vx = a.vx - b.vx, vz = a.vz - b.vz
+  const speed = Math.hypot(vx, vz)
+  if (speed < .01) return
+  const along = -(x * vx + z * vz) / speed
+  const across = (z * vx - x * vz) / speed
+  const reach = a.radius + b.radius + .08
+  if (Math.abs(across) >= reach || along < -reach) return
+  const time = Math.max(0, along - reach) / speed
+  if (time >= 1.6) return
+  const side = across < 0 ? -1 : 1
+  const shift = side * (reach - Math.abs(across)) * (1 - time / 1.6) / speed
+  const pace = Math.hypot(a.vx, a.vz)
+  const share = pace / (pace + Math.hypot(b.vx, b.vz))
+  a.steerX -= vz * shift * share
+  a.steerZ += vx * shift * share
+}
+
+/** Keep a planted print fixed. Blend the detour into each airborne foot
+ * independently, leaving the original stride, lift and turn timing intact. */
+function plant(w: Walker, dt: number) {
+  const { one } = w, { pose, member, ground } = one
+  const dx = w.x - pose.x, dz = w.z - pose.z
+  pose.x = w.x; pose.z = w.z
+  for (let i = 0; i < pose.feet.length; i++) {
+    const foot = pose.feet[i], print = w.prints[i]
+    if (dt < 0 || (foot.stance && print.swing)) {
+      print.x = dx; print.z = dz
+    }
+    print.swing = !foot.stance
+    const t = foot.swing * foot.swing * (3 - 2 * foot.swing)
+    foot.x += print.x + (dx - print.x) * t
+    foot.z += print.z + (dz - print.z) * t
+    foot.y = ground(foot.x, foot.z) + foot.lift
+  }
+  if (dt >= 0) {
+    const angle = Math.atan2(w.hx * pose.hz - w.hz * pose.hx, w.hx * pose.hx + w.hz * pose.hz)
+    const limit = Math.min(.1, 4.8 * dt)
+    if (Math.abs(angle) > limit) {
+      const turn = Math.sign(angle) * limit
+      pose.hx = w.hx * Math.cos(turn) - w.hz * Math.sin(turn)
+      pose.hz = w.hz * Math.cos(turn) + w.hx * Math.sin(turn)
+    }
+  }
+  w.hx = pose.hx; w.hz = pose.hz
+  settlePose(member, ground, pose)
+}
+
+/** Keep both centres on their own sides of the previous separating plane.
+ * A walker sees positions already committed this tick and the previous
+ * positions of anyone still to move. Standing still therefore remains safe. */
+function move(w: Walker, others: Disc[], dt: number) {
+  const continuous = dt >= 0
+  const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
+  let x = w.rawX + w.steerX, z = w.rawZ + w.steerZ
+  for (let pass = 0; pass < 8; pass++) {
+    if (continuous) {
+      const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
+      if (d > step) { x = w.x + dx * step / d; z = w.z + dz * step / d }
+    }
+    let clear = true
+    for (const b of others) {
+      const reach = w.radius + b.radius
+      const dx = x - b.x, dz = z - b.z
+      if (dx * dx + dz * dz > (reach + .6) ** 2) continue
+      const nx = continuous ? w.oldX - b.oldX : dx
+      const nz = continuous ? w.oldZ - b.oldZ : dz
+      const d = Math.hypot(nx, nz)
+      const ux = d ? nx / d : 1, uz = d ? nz / d : 0
+      const depth = reach - (ux * dx + uz * dz)
+      if (depth <= 0) continue
+      clear = false
+      x += ux * (depth + .00001); z += uz * (depth + .00001)
+    }
+    if (clear) { w.x = x; w.z = z; return }
+  }
+  if (continuous) return
+  // Joining between two sitters has no previous safe position. Search out
+  // from the intended centre until the whole body fits.
+  for (let k = 1; ; k++) {
+    const r = .1 * Math.sqrt(k)
+    w.x = w.rawX + r * Math.cos(k * 2.4)
+    w.z = w.rawZ + r * Math.sin(k * 2.4)
+    if (others.every(b => Math.hypot(w.x - b.x, w.z - b.z) > w.radius + b.radius)) return
+  }
+}
+
+export function yetiCrowd(family: readonly Resident[]) {
+  const walkers = family.map(walker)
+  const carrier = walkers.find(w => YETI_FAMILY[w.one.index].carries)
+  const baby = { x: 0, z: 0, oldX: 0, oldZ: 0, radius: YETI_RIDER.scale * YETI_RIDER.species.radius }
+  const others: Disc[] = []
+  let frame = NaN, previous = NaN
+  return (one: Resident, shown: number) => {
+    if (shown !== frame) {
+      previous = shown > frame && shown - frame < .6 ? frame : NaN
+      frame = shown
+      for (const w of walkers) { w.oldX = w.x; w.oldZ = w.z }
+    }
+    const w = walkers[one.index], p = one.pose
+    const dt = w.time === previous || w.time === shown ? shown - w.time : -1
+    if (w.legs !== one.member.legs) { w.legs = one.member.legs; w.pace = walkSpeed(one) }
+    w.vx = dt > 0 ? (p.x - w.rawX) / dt : 0
+    w.vz = dt > 0 ? (p.z - w.rawZ) / dt : 0
+    w.time = shown; w.rawX = p.x; w.rawZ = p.z
+    w.steerX = w.steerZ = 0
+    others.length = 0
+    for (const b of walkers) {
+      if (b === w || (b.time !== shown && b.time !== previous)) continue
+      if (dt > 0) steer(w, b, shown - b.time)
+      others.push(b)
+    }
+    // The baby is independent once the carrier sets it on the snow.
+    if (carrier && !carrier.one.free && carrier !== w) {
+      const scale = carrier.one.member.spec.scale
+      baby.x = carrier.x + (.57 * carrier.hx - .95 * carrier.hz) * scale
+      baby.z = carrier.z + (.57 * carrier.hz + .95 * carrier.hx) * scale
+      baby.oldX = baby.x; baby.oldZ = baby.z
+      others.push(baby)
+    }
+    move(w, others, dt)
+    plant(w, dt)
+  }
+}
