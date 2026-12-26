@@ -126,10 +126,8 @@ const G0 = 9.81
 const SUSPENSION = DEFAULT_SUSPENSION
 /** Start damping above the normal wheel load, reaching full strength at the spring limit. */
 const LANDING_LOAD = 1.5
-/** At full compression dissipate about half the pitch and roll rate per physics step. */
+/** At full compression dissipate about half the pitch rate per physics step. */
 const LANDING_DAMPING = 26
-/** Hub speed due to roll (m/s) at which an uneven impact gets full damping. */
-const LANDING_ROLL_SPEED = 1.5
 /** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
 const SKID_GRIP = 0.35
 const PROP_SPEED = 3
@@ -1111,9 +1109,8 @@ export class Omega extends Vehicle {
       const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
       const damping = glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
       const pitch = (avx * r00 + avy * r10 + avz * r20) * this.inertia.x * damping
-      // Let small side-to-side movements settle without driving a skid corner into the bank.
-      const rollRate = avx * r02 + avy * r12 + avz * r22
-      const roll = rollRate * this.inertia.z * damping * Math.min(1, Math.abs(rollRate) * hubX / LANDING_ROLL_SPEED)
+      // Half as much in roll lets one tire settle without catching the opposite skid corner.
+      const roll = (avx * r02 + avy * r12 + avz * r22) * this.inertia.z * damping * 0.5
       tx -= r00 * pitch + r02 * roll
       ty -= r10 * pitch + r12 * roll
       tz -= r20 * pitch + r22 * roll
