@@ -124,9 +124,10 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   })
   material.name = 'Conifer sprays'
   material.userData.foliage = true
-  // Where the scene pass is multisampled (desktop), spray edges resolve to partial coverage
-  // instead of flickering on and off; three keeps it off on single-sample targets (phones).
-  material.alphaToCoverage = true
+  // Where the scene pass is multisampled (desktop, relief > 0), spray edges resolve to partial
+  // coverage instead of flickering on and off. Single-sample mobile targets (relief === 0) disable
+  // alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across dense punch-through layers (#1193).
+  material.alphaToCoverage = relief > 0
   // Use the same wrapped trunk origin as the CPU and billboard. Measuring
   // individual fragments left the near branches opaque at mesh removal.
   const root = Fn((_: unknown[], builder: { object: THREE.Object3D }) =>
@@ -150,8 +151,13 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   }
   // Every scatter pattern goes in the mask, so the leaf texture is never read inside a branch
   // that changes from pixel to pixel; there, sky showed through the crown (ditherThreshold, #1158).
-  material.opacityNode = sprayOpacity(atlas, leaf)
-  const clearOfEye = foliageClearOfEye(leaf)
+  // Mobile (relief === 0) skips per-pixel positionView derivatives in sprayOpacity, fading only
+  // the inner core shell against its existing crown normal (#1193).
+  material.opacityNode = sprayOpacity(atlas, leaf, relief === 0)
+  // Evaluate the screen-door dither threshold once per fragment and reuse it for both eye clearance
+  // and mesh-to-impostor hand-over (#1193).
+  const threshold = ditherThreshold().toVar()
+  const clearOfEye = foliageClearOfEye(leaf, threshold)
   material.maskNode = clearOfEye
   if (packed) {
     // Masked where the dither hands the pixel to the impostor.
@@ -163,7 +169,6 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
     // The detail layer dissolves out from detailNear - detailBand to detailNear.
     const detailOut = distance.sub(CONIFER_FADE.detailNear.sub(CONIFER_FADE.detailBand)).div(CONIFER_FADE.detailBand).clamp()
     const out = toImpostor.max(detailOut.mul(detailLayer))
-    const threshold = ditherThreshold()
     material.maskNode = out.lessThanEqual(threshold).and(fromMid.greaterThanEqual(threshold)).and(clearOfEye)
     // Mesh shadows end where the forest stops choosing shadow casters, dissolved over a band
     // in the shadow map so the ground's shadow thins out instead of switching off a tree.
@@ -219,8 +224,17 @@ function useFoliageLighting(material: THREE.MeshStandardNodeMaterial, leaf: Node
 /**
  * Spray coverage, dissolved where a card turns edge on to the eye: a card seen along its
  * plane is a straight line, which reads as a stick, not foliage. Bark keeps full coverage.
+ * When `lean` is true (phones, relief === 0), skip screen-space positionView derivatives and
+ * dissolve only the inner core shell (SHELL_LEAF) using the already-available crown normal,
+ * saving dFdx/dFdy/cross/2x normalize on every overlapping main-pass and shadow-pass layer (#1193).
  */
-export function sprayOpacity(atlas: THREE.Texture, leaf: Node<'float'>): Node<'float'> {
+export function sprayOpacity(atlas: THREE.Texture, leaf: Node<'float'>, lean = false): Node<'float'> {
+  if (lean) {
+    const shell = leaf.greaterThan(0.5).and(leaf.lessThan(0.985)).select(float(1), float(0))
+    const facing = normalViewGeometry.dot(positionViewDirection).abs()
+    const edge = mix(float(1), smoothstep(0.25, 0.55, facing), shell)
+    return texture(atlas, uv()).bias(float(0.6)).a.mul(edge) as Node<'float'>
+  }
   const face = normalize(cross(dFdx(positionView), dFdy(positionView)))
   const facing = face.dot(normalize(positionView)).abs()
   // One gentle curve at every distance: a spray seen along its plane is a line, which reads
@@ -239,7 +253,7 @@ export function sprayOpacity(atlas: THREE.Texture, leaf: Node<'float'>): Node<'f
  * Foliage right at the camera dissolves in the impostor hand-over's dither: gone inside
  * 1 m, solid beyond 2.5 m, so a camera among the boughs sees past them, not a green wall.
  */
-function foliageClearOfEye(leaf: Node<'float'>): Node<'bool'> {
+function foliageClearOfEye(leaf: Node<'float'>, threshold: Node<'float'>): Node<'bool'> {
   const near = smoothstep(1, 2.5, positionView.length())
-  return leaf.lessThan(0.5).or(near.greaterThanEqual(ditherThreshold())) as Node<'bool'>
+  return leaf.lessThan(0.5).or(near.greaterThanEqual(threshold)) as Node<'bool'>
 }

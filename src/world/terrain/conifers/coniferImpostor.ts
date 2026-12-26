@@ -373,7 +373,8 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
   const fade = varyingProperty('float', 'vImpostorFade')
-  const yawV = varyingProperty('float', 'vImpostorYaw')
+  // Carry (cos(yaw), sin(yaw)) from the vertex shader instead of evaluating trig per fragment (#1193).
+  const yawCS = varyingProperty('vec2', 'vImpostorYaw')
   const coverageGain = varyingProperty('float', 'vImpostorCoverage')
   const tint = varyingProperty('float', 'vImpostorTint')
 
@@ -446,7 +447,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     // dither, so a distant tree dissolves in as you approach instead of appearing in one frame.
     const farBand = far.mul(IMPOSTOR_FAR_BAND.share).clamp(IMPOSTOR_FAR_BAND.min, IMPOSTOR_FAR_BAND.max)
     fade.assign(clamp(dist.sub(meshReach).div(riseBand), 0, 1).mul(clamp(far.sub(dist).div(farBand), 0, 1)))
-    yawV.assign(yaw)
+    yawCS.assign(vec2(c, s))
     tint.assign(form.w)
     // Texels per pixel, for keeping the outline as full in small mips as at full size.
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
@@ -475,12 +476,14 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   material.maskNode = fade.greaterThanEqual(ditherThreshold())
   material.opacityNode = colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
-  material.alphaToCoverage = true
+  // Multisampled desktop targets resolve partial needle coverage; single-sample mobile (views === 2)
+  // skips alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across hundreds of quads (#1193).
+  material.alphaToCoverage = views === 3
   material.normalNode = Fn(() => {
     const local = octDecode(normalTex.xy.mul(2).sub(1))
+    // Rotate back by the instance yaw using the vertex-computed (cos, sin).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const c: any = cos(yawV), s: any = sin(yawV)
-    // Rotate back by the instance yaw (inverse of the rotation applied to the view above).
+    const c: any = yawCS.x, s: any = yawCS.y
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()

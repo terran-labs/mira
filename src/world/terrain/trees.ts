@@ -3,6 +3,7 @@ import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
 import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { params } from '../../../shared/params'
 /**
  * Draws the flora the generator planted (`data.trees`) as instanced low polygon plants.
  *
@@ -48,7 +49,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -610,6 +611,7 @@ export class Trees implements System {
   private lastCanopyDetail = -1
   private lastCanopyShadow = -1
   private lastCanopyMobile = false
+  private lastImpostorShadows = true
   private lastCamQx = NaN
   private lastCamQy = NaN
   private lastCamQz = NaN
@@ -1107,13 +1109,20 @@ export class Trees implements System {
     if (!this.conifers || this.conifers.baked || !renderer) return
     // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
     // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
-    const frame = resolvedQualityProfile() === 'mobile' ? 64 : 80
+    const mobileProfile = resolvedQualityProfile() === 'mobile'
+    const frame = mobileProfile ? 64 : 80
+    const shadowReach = coniferShadowReach(mobileProfile, shadowQuality.value, coniferMidReach.value)
+    const impostorShadows = coniferImpostorsReceiveShadow(
+      mobileProfile, shadowReach, coniferMidReach.value,
+      Number(params.get('light.landShadow')?.value ?? 0) > 0,
+      Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
+    )
     this.conifers.bake(renderer, frame, material => {
-      if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
+      if (mobileProfile) material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
-    }, coniferImpostorViews.value <= 2 ? 2 : 3)
+    }, coniferImpostorViews.value <= 2 ? 2 : 3, impostorShadows)
     // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
     console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
     this.cullDirty = true
@@ -1295,8 +1304,16 @@ export class Trees implements System {
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0
     const canopyShadow = canopyView || glacial ? shadowQuality.value : 0
+    const forestMobile = resolvedQualityProfile() === 'mobile'
+    const forestShadowReach = coniferShadowReach(forestMobile, shadowQuality.value, coniferMidReach.value)
+    const impostorShadows = coniferImpostorsReceiveShadow(
+      forestMobile, forestShadowReach, coniferMidReach.value,
+      Number(params.get('light.landShadow')?.value ?? 0) > 0,
+      Number(params.get('weather.cloudShadows')?.value ?? 0) > 0,
+    )
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || canopyShadow !== this.lastCanopyShadow || mobile !== this.lastCanopyMobile
+      || impostorShadows !== this.lastImpostorShadows
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
@@ -1308,16 +1325,16 @@ export class Trees implements System {
     if (!changed) return
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
-      const forestProfile = resolvedQualityProfile()
       const shadowLevel = shadowQuality.value
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
         // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
         // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
         // without standing a grove in both forms over the whole screen.
         heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value,
-        band: coniferHandoverBand(forestProfile === 'mobile', coniferMidReach.value),
-        shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
-        far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
+        band: coniferHandoverBand(forestMobile, coniferMidReach.value),
+        shadowReach: forestShadowReach, shadows: shadowLevel > 0,
+        far: coniferImpostorFar(forestMobile, drawDist),
+        impostorShadows,
       })
       this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
     }
@@ -1325,6 +1342,7 @@ export class Trees implements System {
     this.lastCanopyDetail = canopyDetail
     this.lastCanopyShadow = canopyShadow
     this.lastCanopyMobile = mobile
+    this.lastImpostorShadows = impostorShadows
     this.lastProj0 = proj0
     this.lastUpdCamX = camX; this.lastUpdCamY = camY; this.lastUpdCamZ = camZ
     this.lastUpdHx = hx; this.lastUpdHz = hz; this.lastUpdHR = hR

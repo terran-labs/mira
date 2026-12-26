@@ -498,9 +498,11 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
-  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
-  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
-  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  // Phones lean on impostors early: Medium skips hero detail layers (#1193) because stacking 5k-tri
+  // alpha-cutout detail meshes on the nearest firs in a dense wood adds up to 6.6 screens of
+  // punch-through overdraw right in front of the camera on Pixel 11 Pro Medium.
+  'trees.coniferHeroReach': [0, 0, 0, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 0, 4, 6, 8],
   // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
   // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
   'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],

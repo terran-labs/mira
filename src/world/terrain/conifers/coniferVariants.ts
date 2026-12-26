@@ -160,7 +160,7 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
     base = alderShrub(def.seed, 7.4, limit)
   } else {
     const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
-    base = coniferGeometry(skeleton, 'mid')
+    base = coniferGeometry(skeleton, 'mid', deep)
     detail = coniferGeometry(skeleton, 'detail', deep)
   }
   return { base, detail, far }

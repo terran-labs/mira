@@ -476,12 +476,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     return norm(v3(c.x * 0.8 + card.x * facing * 0.2, c.y * 0.8 + card.y * facing * 0.2, c.z * 0.8 + card.z * facing * 0.2))
   }
   /**
-   * One spray card: `rows` stations from s0 to s1 along a path, three columns across
-   * with the wings folded down by `fold`. Returns nothing; writes triangles.
+   * One spray card: `rows` stations from s0 to s1 along a path, `cols` columns across (3 for a
+   * folded V-card, 2 for a flat quad on mobile mid side sprays) with the wings folded down by
+   * `fold`. Returns nothing; writes triangles.
    */
   const sprayCard = (path: (s: number) => Vec, s0: number, s1: number, width: (s: number) => number,
-    roll: number, fold: number, rows: number, tone: number, newGrowth: number) => {
-    const cols = 3
+    roll: number, fold: number, rows: number, tone: number, newGrowth: number, cols = 3) => {
     const start = out.position.length / 3
     for (let i = 0; i < rows; i++) {
       const s = lerp(s0, s1, i / (rows - 1))
@@ -515,10 +515,10 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const segLen = hero ? 0.9 : 1.6
   const whorlCount = (spec.boughs[0] + spec.boughs[1]) / 2
   /** Drooping branchlet spray leaving `root` along `dir`, `length` long. */
-  const branchlet = (root: Vec, dir: Vec, length: number, droop: number, roll: number, widthShare: number, tone: number, rows: number) => {
+  const branchlet = (root: Vec, dir: Vec, length: number, droop: number, roll: number, widthShare: number, tone: number, rows: number, cols = 3) => {
     const path = (s: number) => add(add(root, dir, s * length), v3(0, -1, 0), droop * length * s * s)
     sprayCard(path, 0, 1, s => length * widthShare * (0.45 + 0.55 * Math.sin(Math.PI * (0.18 + 0.82 * s))),
-      roll, 0.35, rows, tone, 1)
+      roll, cols === 2 ? 0 : 0.35, rows, tone, 1, cols)
   }
   const turn = (flat: Vec, angle: number, fall: number) => norm(v3(
     flat.x * Math.cos(angle) - flat.z * Math.sin(angle), -fall, flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
@@ -567,11 +567,17 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       }
     }
   }
+  // Mobile base crowns (!deep && !hero) skip inner interwhorl boughs (order 1, documented as hero
+  // only) and build one slightly wider flat side branchlet per segment instead of two folded ones,
+  // cutting dense-fir punch-through overdraw and base/shadow triangle load while preserving every
+  // outer whorl silhouette and the trunk foot (#1193). Desktop (deep = true) is untouched.
+  const phoneBase = !hero && !deep
   for (const b of tree.boughs) {
     if (sierra) {
       pineBough(b)
       continue
     }
+    if (phoneBase && b.order === 1) continue
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
@@ -643,7 +649,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       const flat = norm(v3(tangent.x, 0, tangent.z))
       // Side sprays reach into the gap between boughs and droop, so a bough is a deep
       // drooping mass from the side, not a flat plate seen edge on.
-      const sideCount = hero ? (cardLen > 0.6 && b.t < 0.55 ? 2 : 1) : (cardLen > 0.7 ? 2 : 1)
+      const sideCount = hero ? (cardLen > 0.6 && b.t < 0.55 ? 2 : 1) : (phoneBase ? 1 : (cardLen > 0.7 ? 2 : 1))
       for (let m = 0; m < sideCount; m++) {
         const hand = (m === 0 ? 1 : -1) * (k % 2 ? 1 : -1)
         const root = path(lerp(s0, s1, lerp(0.15, 0.5, random())))
@@ -651,7 +657,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         const length = Math.max(cardLen * 0.55, lerp(0.3, 0.75, smooth(0.45, 0.9, b.t)), Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
         // Mid sprays stay flatter: each bough reads as a tier from a distance, not a curtain.
         branchlet(root, turn(flat, angle, hero ? lerp(0.25, 0.6, random()) : lerp(0.05, 0.25, random())), length, lerp(0.15, 0.35, random()),
-          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > (deep ? 1.5 : 1.1) ? 3 : 2)
+          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : (phoneBase ? 0.52 : 0.45), b.tone * 0.92, hero && length > (deep ? 1.5 : 1.1) ? 3 : 2, phoneBase ? 2 : 3)
       }
       // A short drooping spray under each bough reaches down to the tier below, so the
       // tiers overlap into one mass instead of plates with sky between them.
@@ -659,7 +665,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         const root = path(lerp(s0, s1, 0.5))
         const drop = lerp(spec.spacing[0], spec.spacing[1], 1 - b.t) * lerp(1.5, 2.1, random())
         branchlet(root, turn(flat, (random() - 0.5) * 0.9, lerp(0.9, 1.4, random())), drop, 0.15,
-          lerp(1.1, 1.8, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.4 : 0.5, b.tone * 0.85, 2)
+          lerp(1.1, 1.8, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.4 : 0.5, b.tone * 0.85, 2, phoneBase ? 2 : 3)
       }
       // Hero only: two dark layers of older shoots along the inside of the bough, one tipped
       // above and one below it, so looking into the crown from close by you see depth of
