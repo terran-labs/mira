@@ -991,7 +991,6 @@ function* bandSeats(ground: MeetGround, round: SeatRound, away: number, queue: n
 function seatPlan(ground: MeetGround, rounds: readonly SeatRound[], away: number) {
   const queue = Array.from({ length: SEATS }, (_, i) => mod(i + 1, SEATS)), gone: { x: number; z: number }[] = [], bands: Seat[][] = []
   return {
-    gone,
     at(i: number): Seat[] {
       while (bands.length <= i) {
         const steps = bandSeats(ground, rounds[bands.length], away, queue, gone)
@@ -1007,16 +1006,26 @@ function seatPlan(ground: MeetGround, rounds: readonly SeatRound[], away: number
 }
 /**
  * One number's seats at room time `now`. The plan changes from one moment to the next, and two who come together may look on either side of
- * it: so near the change only what is theirs in both plans is theirs.
+ * it. So for the first moments of a plan the one before it still counts: what is a visitor's in either is theirs, off what is anybody
+ * else's in the other. Whoever looks before the change need know nothing of it.
  */
 function seatsAt(ground: MeetGround, now: number, number: number, away: number, roundsAt: (t: number) => readonly SeatRound[]) {
-  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, tick = Math.floor(now / SEAT_TICK) * SEAT_TICK, plan = seatPlan(ground, roundsAt(tick), away)
-  const beside = now - tick < SEAT_EDGE ? tick - SEAT_TICK : tick + SEAT_TICK - now < SEAT_EDGE ? tick + SEAT_TICK : undefined
-  let others: Seat[] | undefined
+  const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
+  const tick = Math.floor(now / SEAT_TICK) * SEAT_TICK, rounds = roundsAt(tick), plan = seatPlan(ground, rounds, away), last = now - tick < SEAT_EDGE ? seatPlan(ground, roundsAt(tick - SEAT_TICK), away) : undefined
+  const mine = (seat: Seat) => seat.of === number, apart = (seat: { x: number; z: number }, all: readonly Seat[]) => !all.some(one => !mine(one) && off(one, seat) < PLACE)
+  /** The band a seat of the plan before is nearest to now. */
+  const bandOf = (seat: Seat) => rounds.reduce((best, one, i) => off(one.met, seat) < off(rounds[best].met, seat) ? i : best, 0)
   return {
-    gone: plan.gone,
-    at: (i: number) => plan.at(i).filter(seat => seat.of === number && (beside === undefined ||
-      !(others ??= seatPlan(ground, roundsAt(beside), away).all().filter(one => one.of !== number)).some(one => Math.hypot(near(one.x - seat.x), near(one.z - seat.z)) < PLACE))),
+    at: (i: number): Seat[] => {
+      const seats = plan.at(i).filter(mine)
+      if (!last) return seats
+      const before = last.all(), both = seats.filter(seat => apart(seat, before)), all = plan.all()
+      return [...both, ...before.filter(seat => mine(seat) && bandOf(seat) === i && apart(seat, all) && !both.some(one => off(one, seat) < 1))]
+    },
+    /** Whether a place is nobody else's. */
+    free: (at: { x: number; z: number }) => apart(at, plan.all()) && (!last || apart(at, last.all())),
+    /** Every place that is given, at every band. */
+    gone: (): Seat[] => [...plan.all(), ...last?.all() ?? []],
   }
 }
 
@@ -1025,7 +1034,7 @@ interface SeatAsk extends SeatRound {
   /** Their places here, by the plan. */
   seats: readonly Seat[]
   /** Every place that is given, here and elsewhere. */
-  gone: readonly { x: number; z: number }[]
+  gone(): readonly { x: number; z: number }[]
   /** Where the visitor's vehicle stands already. */
   mine?: { x: number; z: number }
   /** The start with the best picture, for which only the vehicle may have to stand elsewhere. */
@@ -1078,13 +1087,18 @@ function ownSeat({ number, seats, gone, mine, spot, away, cars, crowd, aspect, g
     // Off everybody as they stand, and off where they walk while it is looked at. Where they go a minute from now is no reason to move anybody.
     const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH + WALKS_ON && family.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
+    // The others who came may have sent the best lens elsewhere. The one this visitor would have by themselves is as good from here, while nobody is before it.
+    if (kept && !kept.spot.pose) {
+      const plain = round.opens(aspect)?.pose, car = kept.spot
+      if (plain && off(plain, car) >= CROWD_LENS && off(plain, car) <= SEAT_REACH && !showsHull(plain, car, aspect, size) && !cars.some(one => bars(plain, one, aspect, off(plain, met), size) > 1)) kept = { ...kept, spot: put(car, plain) }
+    }
     if (kept?.spot.pose) return { near: kept, far: () => kept }
   }
   const first = places[0] && seated(places[0], ', at their own place', places)
   // Without a picture where they stand they go only to where there is one.
   if (kept && !first?.spot.pose) return { near: kept, far: () => kept }
   return { near: first, far: () => {
-    const far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !gone.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
+    const given = gone(), far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])
   } }
 }
@@ -1309,7 +1323,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       const said = (one: Seated) => reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
       const seats = plan.at(i)
       // The first in a room, with nobody heard from, has the best place itself.
-      if (!number && !others.length && !mine) return said({ spot, how: '', beside: seats.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
+      if (!number && !others.length && !mine && ([MEET_ASPECT, MEET_PHONE].some(screen => { const one = opens(begun[0]?.names ?? band.names, screen, tick)?.spot; return one && off(one, spot) <= FIRST_ROOM - PLACE }) || plan.free(spot))) return said({ spot, how: '', beside: seats.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
       if (others.length) for (const one of bands) if (off(one.at, met) < CROWD_REACH) for (const screen of [MEET_ASPECT, MEET_PHONE]) {
