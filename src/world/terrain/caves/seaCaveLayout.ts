@@ -1100,7 +1100,7 @@ function attachSubmarineBranches(
 /**
  * Place and carve all excavated underwater sea caves and any qualifying coastal tide-grotto into
  * `data.heights` and append them to `data.caverns`. On landlocked freshwater multi-lake worlds
- * (Alpine rev >= 2), carves 1 above-water lakeside cliff shelter and 1 to 2 secret submerged
+ * (Alpine rev >= 2), carves only submerged
  * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
 export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {

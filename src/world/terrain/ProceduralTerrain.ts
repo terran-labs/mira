@@ -2195,8 +2195,8 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
-    /** An open lead in a frozen sea (#892): liquid water with no waves. */
     spring: { kind: 'inland', liquid: 'water', frozen: false, still: true } as LiquidBody,
+    /** An open lead in a frozen sea (#892): liquid water with no waves. */
     lead: { kind: 'sea', liquid: 'water', frozen: false, still: true } as LiquidBody,
   }
 

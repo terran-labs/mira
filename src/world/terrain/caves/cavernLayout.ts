@@ -23,7 +23,7 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -748,7 +748,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       }
       // The floor inside, the pit's side out to PIT_EDGE, then a shallow ring that fades out.
       // No ring where the hill is no higher than the floor: nothing is roofed over there.
-      const floor = floorAt(c, local.s) - magmaBasinDrop(c, wx, wz)
+      const floor = springBed(c, wx, wz, floorAt(c, local.s)) - magmaBasinDrop(c, wx, wz)
       const ring = isOutlet ? before
         : before - RING_DEPTH * smoothstep(CAVERN_REACH, PIT_EDGE, d) * smoothstep(0.15, 1.5, before - floor)
       const target = floor + (ring - floor) * smoothstep(floorMargin, pitEdge, d)
@@ -787,7 +787,7 @@ export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
     // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-    // and still place mountain caverns, volcano chambers, branches, and hillside burrows cleanly clear of them.
+    // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
     const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
     if (!data.settings.caves) {
       data.caverns = placed

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { abs, attribute, float, mix, normalView, positionViewDirection, pow, sin, smoothstep, time, vec3 } from 'three/tsl'
+import { abs, attribute, cameraPosition, float, mix, normalView, positionViewDirection, positionWorld, pow, refract, sin, smoothstep, time, vec3 } from 'three/tsl'
 import { applyCurve } from '../../curve'
 import { rng } from '../noise'
 import type { CavernPlacement } from './cavernShape'
@@ -85,12 +85,18 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const fresnel = pow(float(1).sub(facing), 4)
   const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11)))
   mat.normalNode = normalView.add(slope).normalize()
-  const caustic = pow(abs(cross.mul(0.55).add(swell.mul(0.45))), 7)
+  // Refract into a shallow bed of mineral silt. Project onto a plane at
+  // the basin's maximum depth so this needs no screen copy on a phone.
+  const sight = positionWorld.sub(cameraPosition).normalize()
+  const ray = refract(sight, vec3(slope.x, 1, slope.y).normalize(), float(1 / 1.333))
+  const bed = f.xy.add(ray.xz.mul(float(0.85).div(ray.y.negate().max(0.45))))
+  const lattice = sin(bed.x.mul(5).add(swell)).add(sin(bed.y.mul(8).add(cross))).mul(0.5)
+  const caustic = pow(abs(lattice), 7).mul(float(1).sub(fall))
   const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
   mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
-  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.34).add(caustic.mul(0.035)).add(spray.mul(0.2)))
+  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.13)))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
   mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   applyCurve(mat)

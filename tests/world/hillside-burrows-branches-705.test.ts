@@ -12,6 +12,8 @@ import {
 } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { FINDS_PER_CAVE, planCaveFinds } from '../../src/world/terrain/caves/caveFinds'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { mineralSpring } from '../../src/world/terrain/caves/mineralSpring'
 import { isSeaCavern } from '../../src/world/terrain/caves/seaCaveLayout'
 
 afterEach(() => {
@@ -89,6 +91,35 @@ describe('Connected mountain caves', () => {
       }
     }
   }, 30000)
+
+  it.each([['alpine', 856324], ['swamp', 7]] as const)(
+    'cuts a real pool beneath a ceiling fall and embeds minerals in the %s crossing', (planet, seed) => {
+      const { data } = buildWorld(planet, seed)
+      applyRealHoleOpenings(data)
+      const c = data.caverns!.find(a => a.archetype === 'grand-cathedral')!
+      expect(c.realHole && c.through && c.hasCrystals).toBe(true)
+      const p = c.mineralPool!
+      const vol = buildCavernVolume(data, c, 1)
+      const { vertices, indices } = vol.collider
+      const x = p.x - c.centreX, z = p.z - c.centreZ
+      expect(segmentHitsCollider(vertices, indices, x, p.surface - 2, p.surface, z)).toBe(true)
+      expect(segmentHitsCollider(vertices, indices, x, p.surface, p.surface + 3, z)).toBe(false)
+      const spring = mineralSpring(c, vol)
+      try {
+        const flow = spring.geometry.getAttribute('springFlow')
+        let height = 0
+        for (let i = 0; i < flow.count; i++) height = Math.max(height, flow.getZ(i) - 1)
+        expect(height).toBeGreaterThan(3)
+        expect(segmentHitsCollider(vertices, indices, p.fallX - c.centreX,
+          p.surface + 2, p.surface + height, p.fallZ - c.centreZ)).toBe(true)
+      } finally {
+        spring.geometry.dispose()
+        spring.material.dispose()
+      }
+      const finds = planCaveFinds(data, c, vol)
+      expect(finds.some(f => f.family === 'slab' && f.surface)).toBe(true)
+    }, 30000,
+  )
 
   it('welds branching subterranean galleries and turnaround pockets cleanly into parent cavern meshes and colliders', () => {
     const w = { x: 0, z: 0 }
