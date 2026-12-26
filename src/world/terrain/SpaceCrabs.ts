@@ -29,6 +29,7 @@ import {
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
+import type { GroundPatch } from './groundPatch'
 import type { Game, System } from '../../core/Game'
 import { registerPrePassSkip, skipInNormalsPrePass } from '../../core/prePassSkip'
 import { levelNumber, qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -899,6 +900,7 @@ export interface SpaceCrabsTerrain {
   heightAt(x: number, z: number): number
   setBurrows?(sites: readonly { x: number; z: number; radius: number }[]): void
   renderHeightAt?(x: number, z: number): number
+  updateGroundPatch?(x: number, z: number, radius: number, patch: GroundPatch): boolean
   liquidHeightAt?(x: number, z: number): number
   meetClear?(x: number, z: number, radius: number): boolean
   normalAt?(x: number, z: number, out?: THREE.Vector3): THREE.Vector3
@@ -1008,7 +1010,6 @@ export class SpaceCrabs implements System {
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === worldSpaceCrabs.def.id) this.rebuild()
-      if (id === 'world.seaFrozen') this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
     })
     this.unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
       if (!this.builtEnabled || this.agents.length === 0 || seaFrozen()) return
@@ -1054,7 +1055,6 @@ export class SpaceCrabs implements System {
     this.marks.clear()
     this.terrain.setBurrows?.([])
     if (!data || !enabled) {
-      this.marks.setCrabHabitat(false)
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
       this.memberSeeds = []
@@ -1070,16 +1070,21 @@ export class SpaceCrabs implements System {
     for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
     this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
     this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
-    this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
     // Each colony's members' seeds in member order, for the dance floor.
     this.memberSeeds = this.colonies.members.map(() => [])
     for (const sd of this.colonies.seeds) if (sd.colony != null && sd.colony >= 0) this.memberSeeds[sd.colony][sd.member ?? 0] = sd.seed
     this.floors = []
   }
 
+  prepareEntryMaterials(): void {
+    if (this.builtSeaKind !== Math.round(worldSeaKind.value)) this.rebuild()
+    this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     yield this.near
     yield this.far
+    if (this.marks.burrowsPrepared) yield this.marks.mesh
   }
 
   /** Where a crab means to be now: its walk, and its colony's dance when one is on (eased). */
@@ -1192,9 +1197,9 @@ export class SpaceCrabs implements System {
 
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
-      if (a.burrowProgress > 0) {
+      if (a.burrowProgress > 0 && this.marks.burrowsPrepared) {
         if (a.marked || (this.groundQuery.normalYAt?.(a.x, a.z) ?? 1) >= CRAB_MIN_NORMAL_Y) {
-          this.marks.dive(a, drawX, drawZ, CRAB_MARK_SIZE * a.scale, this.terrain, sea)
+          this.marks.dive(a, a.x, a.z, CRAB_MARK_SIZE * a.scale, this.terrain, sea)
         }
       } else a.marked = false
 
@@ -1206,7 +1211,7 @@ export class SpaceCrabs implements System {
       lk[o] = a.hueIndex; lk[o + 1] = a.tint; lk[o + 2] = this.glowFor(a, t, plan); lk[o + 3] = a.scale
     }
 
-    this.marks.seat(this.terrain, this.vehicleThreats[0], headlightsEnabled.value ? headlightLevel(this.game.scene) : 0)
+    this.marks.seat(this.terrain, this.vehicleThreats[0], headlightsEnabled.value ? headlightLevel(this.game.scene) : 0, cam)
     for (const [mesh, count] of [[this.near, nNear], [this.far, nFar]] as const) {
       const g = mesh.geometry
       g.instanceCount = count

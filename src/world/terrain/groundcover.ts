@@ -1566,9 +1566,9 @@ class Layer {
   setBurrows(sites: BurrowSites): void {
     if (this.kind !== 'grass') return
     this.mouths = sites
-    const hadGrass = this.buried.size > 0
+    const previous = [...this.buried]
     this.findBuried()
-    if (hadGrass || this.buried.size) this.redraw()
+    if (previous.length !== this.buried.size || previous.some(slot => !this.buried.has(slot))) this.redraw()
   }
 
   private findBuried(): void {

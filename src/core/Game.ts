@@ -217,6 +217,8 @@ export interface CoveredWarm {
 }
 
 export interface System {
+  /** Select world-specific materials under cover before gear checks its warm keys. */
+  prepareEntryMaterials?(): void
   /** Prepare the nearest real body of each available kind before the remaining distance poses. */
   prefetchEntryFleet?(): void
   /** Pure CPU warm-up (such as alternate tread convex hulls) that can overlap async GPU pipeline compilation. */
@@ -1745,6 +1747,7 @@ export class Game {
       this.lobbyWarm.cancel()
       await this.lobbyWarm.pending
     }
+    for (const system of this.systems) system.prepareEntryMaterials?.()
     this.quality?.prepareForEntry?.()
     await this.takeEntryClimb()
     // A rotation during the pan only measured the canvas. Warm the actual target

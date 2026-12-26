@@ -23,6 +23,8 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { CrabBurrows } from '../../src/world/terrain/CrabBurrows'
+import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { updateGroundPatch, type GroundPatch } from '../../src/world/terrain/groundPatch'
 import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import {
@@ -325,6 +327,77 @@ describe('Procedural beach space crabs (#707)', () => {
         }
       }
     } finally { holes.dispose(); gear.dispose() }
+  })
+
+  it('follows changing sand relief and ring transitions without a new dive or a change in mark pitch', () => {
+    const marks = new CrabBurrows({ value: 1 }, 9)
+    const field = new ClipmapField()
+    const crab = makeTestCrab()
+    let surface = 1, reads = 0
+    const beach = {
+      ...flatBeachGround(),
+      renderHeightAt: () => { reads++; return surface },
+      updateGroundPatch: (x: number, z: number, r: number, patch: GroundPatch) => updateGroundPatch(field, 4, x, z, r, patch),
+    }
+    const matrix = new THREE.Matrix4()
+    const check = () => {
+      marks.seat(beach, undefined, 0)
+      expect(marks.mesh.count).toBeGreaterThan(0)
+      for (let i = 0; i < marks.mesh.count; i++) {
+        marks.mesh.getMatrixAt(i, matrix)
+        expect(Math.abs(matrix.elements[13] - surface)).toBeLessThan(.01)
+      }
+    }
+    try {
+      field.finest.value = 2
+      marks.dive(crab, crab.x, crab.z, 2.4, beach, 0)
+      check()
+      field.finest.value = 1
+      surface += .08
+      check()
+      reads = 0
+      field.eye.value.x = 1
+      check()
+      expect(reads).toBe(0)
+      field.eye.value.x = field.morphBand.value.x
+      surface -= .05
+      check()
+      field.eye.value.x += .5
+      surface -= .02
+      check()
+    } finally { marks.dispose(); field.dispose() }
+  })
+
+  it('keeps an occupied hole and its grass opening together across the world seam', () => {
+    const marks = new CrabBurrows({ value: 1 }, 9)
+    const crab = makeTestCrab(1023.75, -1023.75)
+    crab.burrowProgress = 1
+    let updates = 0, sites: number[][] = []
+    const beach = {
+      ...flatBeachGround(),
+      setBurrows(list: readonly { x: number; z: number }[]) {
+        sites = list.map(h => [h.x, h.z])
+        updates++
+      },
+    }
+    const check = (t: number, x: number, z: number) => {
+      marks.update(t)
+      marks.dive(crab, crab.x, crab.z, 2.4, beach, 0)
+      marks.seat(beach, undefined, 0, { x, z })
+      expect(sites).toEqual([[x, z]])
+      const glow = marks.mesh.geometry.attributes.scorchGlow
+      expect(marks.mesh.count).toBeGreaterThan(0)
+      for (let i = 0; i < marks.mesh.count; i++) expect([glow.getX(i), glow.getY(i)]).toEqual([x, z])
+    }
+    try {
+      check(0, crab.x, crab.z)
+      check(1, -1024.25, 1024.25)
+      const version = marks.mesh.instanceMatrix.version
+      check(5, -1024.25, 1024.25)
+      check(10, -1024.25, 1024.25)
+      expect(updates).toBe(2)
+      expect(marks.mesh.instanceMatrix.version).toBe(version)
+    } finally { marks.dispose() }
   })
 
   it('seats the whole opening on creased sand, keeps it while occupied and rejects wet or obstructed sites', () => {

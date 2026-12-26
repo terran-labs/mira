@@ -92,7 +92,8 @@ export class ImpactFx {
     game.scene.add(this.scorch.mesh)
     this.rebuild()
     // Prepared again for each new graphics level, by hand or automatic (warm.ts).
-    this.unwarm = warmGear(game, [], undefined, () => [this.sparks.mesh, this.debris.mesh, this.scorch.mesh])
+    this.unwarm = warmGear(game, [], undefined, () => [this.sparks.mesh, this.debris.mesh, this.scorch.mesh],
+      () => this.scorch.materialId)
   }
 
   /** Pools for the current quality level. Sparks and debris are a share of the particle budget. */

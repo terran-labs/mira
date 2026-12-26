@@ -1,8 +1,11 @@
-import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import { Color, type Material, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
 import type { Game, System } from '../../src/core/Game'
 import { qualityLevel } from '../../src/core/quality'
+import { ImpactFx } from '../../src/gear/impact/ImpactFx'
+import type { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
+import { resetWaterSplitSurface, setWaterSplitSurface } from '../../src/world/water/sideOfSurface'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { SpaceCrabs, worldSpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 import { generateTerrain } from '../../src/world/terrain/generate'
@@ -13,6 +16,68 @@ import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 
 describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
+  it('warms a changed mark material on water to water travel and keeps a live scorch through habitat edits', async () => {
+    const saved = params.snapshot('all')
+    const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
+    const game = { scene, camera, add(s: System) { systems.push(s) }, remove(s: System) { s.dispose?.() } } as unknown as Game
+    applyPlanet('alpine', 373048)
+    params.set(qualityLevel.def.id, 3)
+    setWaterSplitSurface(true, 0, true)
+    const terrain = { data: generateTerrain(373048, currentTerrainSettings()), heightAt: () => 1 }
+    const fx = new ImpactFx(game, () => undefined)
+    const gear = (fx as unknown as { scorch: ScorchMarks }).scorch
+    const crabs = new SpaceCrabs(game, terrain, { fillVehicles() {} })
+    const marks = (crabs as unknown as { marks: ScorchMarks }).marks
+    const seen = new Set<string>(), submitted: number[] = []
+    const warm = () => systems.find(s => s.drawCoveredGear)!.warmCovered!({
+      prepared: key => seen.has(key), yieldFrame: async () => {},
+      draw: (_kind, _root, key, parts) => {
+        if (key) seen.add(key)
+        if (parts?.includes(gear.mesh)) submitted.push(gear.materialId)
+      },
+    })
+    try {
+      crabs.prepareEntryMaterials()
+      expect(marks.burrowsPrepared).toBe(false)
+      const plain = gear.materialId
+      await warm()
+      applyPlanet('archipelago', 4)
+      terrain.data = generateTerrain(4, currentTerrainSettings())
+      crabs.rebuild()
+      expect(crabs.crabs.length).toBeGreaterThan(0)
+      expect(gear.materialId).toBe(plain)
+      const crab = crabs.crabs[0]
+      camera.position.set(crab.x, 3, crab.z)
+      crab.burrowProgress = .8
+      crabs.update(0)
+      expect(marks.mesh.count).toBe(0)
+      crabs.prepareEntryMaterials()
+      expect(marks.burrowsPrepared).toBe(true)
+      expect(gear.materialId).not.toBe(plain)
+      const beach = gear.materialId
+      await warm()
+      gear.emit(new Vector3(), new Vector3(0, 1, 0), 1, 9, new Color(), .8, .25)
+      const disposed = vi.fn(), material = marks.mesh.material
+      for (const pool of [gear, marks]) (pool.mesh.material as Material).addEventListener('dispose', disposed)
+      for (const id of [worldSpaceCrabs.def.id, 'world.seaFrozen', 'world.seaKind']) {
+        const initial = params.get(id)!.value
+        params.set(id, typeof initial === 'boolean' ? !initial : 0)
+        crabs.update(0)
+        params.set(id, initial)
+        crabs.update(0)
+      }
+      await warm()
+      expect(disposed).not.toHaveBeenCalled()
+      expect(marks.mesh.material).toBe(material)
+      expect(gear.materialId).toBe(beach)
+      expect(gear.mesh.visible).toBe(true)
+      expect(gear.mesh.count).toBe(1)
+      expect(submitted).toEqual([plain, beach])
+    } finally {
+      crabs.dispose(); fx.dispose(); resetWaterSplitSurface(); params.applySnapshot(saved)
+    }
+  })
+
   it('keeps SpaceCrabs burrow marks parented under marks.mesh, clears them on rebuild, and unregisters cleanly on dispose', () => {
     const saved = params.snapshot('all')
     const scene = new Scene()
@@ -35,6 +100,7 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
     const baseSources = wildlifeSourceCount()
     const crabs = new SpaceCrabs(game, terrain, { fillVehicles() {} })
     try {
+      crabs.prepareEntryMaterials()
       expect(wildlifeSourceCount()).toBe(baseSources + 1)
       expect(regenSubs.size).toBe(1)
 

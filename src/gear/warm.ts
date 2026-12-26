@@ -88,6 +88,7 @@ function restoreExposed(records: ExposedBatch[]): void {
 interface GearLook {
   group: THREE.Group
   batches?: WarmBatches
+  variant?: () => number
 }
 
 class GearWarm implements System {
@@ -140,7 +141,8 @@ class GearWarm implements System {
 
   async warmCovered(warm: CoveredWarm): Promise<void> {
     for (const look of this.looks) {
-      const key = `gear:${look.group.id}:${Number(mayHaveWaterSplit())}`
+      const variant = look.variant ? `:${look.variant()}` : ''
+      const key = `gear:${look.group.id}:${Number(mayHaveWaterSplit())}${variant}`
       if (warm.prepared?.(key)) continue
       await warm.yieldFrame('Preparing gear effects')
       if (!this.looks.has(look)) continue
@@ -170,7 +172,8 @@ const warms = new WeakMap<Game, { system: GearWarm; users: number }>()
  * Register the gear's own geometry, materials and live batches for covered draws.
  * The returned cleanup releases the registration.
  */
-export function warmGear(game: Game, pairs: readonly WarmPair[], _each?: () => void, batches?: WarmBatches): () => void {
+export function warmGear(game: Game, pairs: readonly WarmPair[], _each?: () => void, batches?: WarmBatches,
+  variant?: () => number): () => void {
   // Unit tests build gear on a bare object with no systems and no renderer: nothing to warm.
   if (typeof game.add !== 'function' || !game.camera) return () => {}
   let entry = warms.get(game)
@@ -182,6 +185,7 @@ export function warmGear(game: Game, pairs: readonly WarmPair[], _each?: () => v
   const { system } = entry
   entry.users++
   const look = system.add(pairs, batches)
+  look.variant = variant
   let done = false
   return () => {
     if (done) return

@@ -83,7 +83,12 @@ export class ScorchMarks {
     this.detachHalf = attachWaterHalf(this.mesh, this.beyond, 2)
   }
 
-  /** Called after the beach survey, before covered shader preparation. */
+  // Returning to the same habitat can mean a fresh material after disposal.
+  get materialId(): number { return (this.mesh.material as T.Material).id }
+
+  get burrowsPrepared(): boolean { return this.world?.burrows ?? !!this.options.burrows }
+
+  /** Only switch the shared graph at covered entry, never on a live setting change. */
   setCrabHabitat(active: boolean): void {
     if (!this.world || this.world.burrows === active) return
     this.world.burrows = active
