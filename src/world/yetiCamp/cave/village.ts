@@ -605,7 +605,8 @@ function* wallSigns(cave: CavernPlacement) {
           else hi = d
         }
         if (Math.abs(lo - home.hallWide) > 3.9) break
-        line.push(new V(home.hearthT - home.hallT - side * (lo - .04), y, z))
+        // The smoothed mesh sits just inside the field on the upper arc.
+        line.push(new V(home.hearthT - home.hallT - side * (lo - .08), y, z))
       }
       if (line.length === stroke.length) lines.push(line)
     }
