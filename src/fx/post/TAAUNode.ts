@@ -55,7 +55,7 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { CloudBackdrop } from './CloudBackdrop'
-import { animalHistoryTargets } from './animalHistory'
+import { animalHistoryTargets, isAnimal } from './animalHistory'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -654,8 +654,8 @@ export class TAAUNode extends Node {
           // Use the same five reads on both precision paths. The neighbours
           // clear the previous silhouette as well as catching thin new tips.
           if (!this.velocityNode) {
-            const mark = min(current.a, min(min(left.a, right.a), min(up.a, down.a)))
-            If(mark.lessThan(0), () => {
+            const animal: N = [left, right, up, down].reduce((any: N, read: N) => any.or(isAnimal(read.a)), isAnimal(current.a))
+            If(animal, () => {
               blended.assign(mix(blended, currentRgb, 0.92))
             })
           }

@@ -1,4 +1,5 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
+import { BUGGY_HULL as HULL, SKID_LIP, SKID_ROCKER } from './buggyHull'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
@@ -21,8 +22,9 @@ import {
 import { buggyCornerDownforce } from '../../shared/previewParams'
 import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
+import { BUGGY_EYE } from '../core/chaseStand'
 import type { Game } from '../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -48,6 +50,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
+import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
 // ---- prefab (terra.buggy.prefab) and VhiclBuggy.cs constants ----------------------------
@@ -85,6 +88,8 @@ const BUGGY_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 5)
 const BUGGY_BOT_PROBE = tyreProbe(1, 2 * TYRE_HALF_WIDTH, 3)
 const BUGGY_VOL_HIT = createWheelVolumeHit()
 const BUGGY_VOL_Q = {} as WheelVolumeQuery
+const BUGGY_OMNI_CTX = {} as OmniTireContext
+const BUGGY_OMNI_OUT = createOmniTireResult()
 /**
  * Share of the extra radius by which the centre of mass sits lower than the body's lift. Big
  * tyres and the hubs and axles that carry them are heavy and low, so the buggy's weight does
@@ -112,7 +117,7 @@ export const AXEL_POS = { x: 0.55, y: 0.15, z: 1.2 }
  * The driver's eye above the origin, raised toward the Unity prefab's RideCam (0.95) for clearer
  * forward visibility in cockpit view while remaining clear of the canopy.
  */
-const RIDE_HEIGHT = 0.94
+const RIDE_HEIGHT = BUGGY_EYE
 /** Prefab WingOpenSpeed. */
 const WING_OPEN_SPEED = 12
 /** In a fast Zorb morph the drawn wings ease by e to this power over `zorb.morphTime`. */
@@ -123,18 +128,6 @@ const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 
 /** VhiclMe.AutoBrakeMaxVelocitySquared (component default; VhiclMe is added at runtime). */
 const AUTO_BRAKE_V2 = 1
 
-/**
- * Convex hull of the "Collider" mesh of Mira Buggy.blend (the prefab's convex MeshCollider,
- * scale 1), read once from the original buggy.glb (now source material in tools/models) whose
- * frame matches Unity's (its wheel nodes sit at WheelPos). Turned 180 degrees about Y into our frame: nose at -Z.
- */
-// prettier-ignore
-const HULL = [
-  1.369, 0.426, 1.921, 1.369, 0.352, -1.608, 1.175, 0.41, -0.046, 1.274, 0.172, 1.819, 1.274, 0.172, -1.688,
-  1.079, 0.172, -0.046, 0, 0.954, 2.165, -1.369, 0.426, 1.921, 0, 0.196, -2.012, -1.369, 0.352, -1.608,
-  0, 0.172, -0.046, 0, 1.072, -0.046, -1.175, 0.41, -0.046, 0, 0.172, 1.798, -1.274, 0.172, 1.819,
-  0, 0.172, -1.872, -1.274, 0.172, -1.688, -1.079, 0.172, -0.046,
-]
 /**
  * The hull is split by a level cut at HULL_CUT (m, body frame) into a roof (above) and a lower
  * hull (below), so each can have its own friction (buggy.roofGrip, buggy.bodyGrip). The pieces
@@ -287,8 +280,8 @@ export function buildTobogganSkidPoints(
     }
   }
 
-  const zBowTip = Math.min(skidFront, lowerMinZ - 0.025)
-  const zTailTip = Math.max(skidRear, lowerMaxZ + 0.025)
+  const zBowTip = Math.min(skidFront, lowerMinZ - SKID_ROCKER)
+  const zTailTip = Math.max(skidRear, lowerMaxZ + SKID_ROCKER)
   const chineX = Math.max(half.x, lowerMaxX + 0.016)
   // Keep full original skid width across the wheelbase so uneven-camber cornering retains its
   // lateral anti-roll outrigger lever arm (#4, #688), curving smoothly upward fore and aft (#697).
@@ -316,7 +309,7 @@ export function buildTobogganSkidPoints(
     [soleX, yBow1, zBow1],
     [half.x * 0.672, yBow2, zBow2],
     [half.x * 0.272, yChine, zBowTip],
-    [half.x * 0.208, yTop, zBowTip - 0.008],
+    [half.x * 0.208, yTop, zBowTip - SKID_LIP],
     // Beveled outer front chine and top shoulder
     [chineX, yChine, zChineF],
     [topX, yTop, zChineF + 0.07],
@@ -326,7 +319,7 @@ export function buildTobogganSkidPoints(
     // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
     [soleX, yTail1, zTail1],
     [chineX, yChine, zTailTip],
-    [topX, yTop, zTailTip + 0.008],
+    [topX, yTop, zTailTip + SKID_LIP],
   ]
 
   const pts = new Float32Array(rows.length * 2 * 3)
@@ -584,7 +577,7 @@ function moveToward(v: number, target: number, step: number): number {
 
 const UP = new THREE.Vector3(0, 1, 0)
 /** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const RAY_GROUPS = WHEEL_GROUND_GROUPS
 
 /**
  * One wheel of a wheeled vehicle's layout (issue 450). The suspension, tyres, steering, drive
@@ -728,6 +721,11 @@ export class MiraBuggy extends Vehicle {
   private wingTime = 0
   /** Shared ECU contact grace and drivetrain spin-up envelope for airborne gyro (#570). */
   private readonly airGyro = createAirGyroState()
+  /** Active omni-angle tire contacts and max penetration depth from the last fixed step (#1270). */
+  omniTireContacts = 0
+  omniTireDepth = 0
+  private omniContactHold = 0
+  private readonly omniWheels: OmniTireWheel[]
   override get airAttitude(): AirGyroState { return this.airGyro }
   override get unloadedWheelSpeed(): number { return this.wheelsGrounded > 0 ? 0 : this.motorSpeed }
 
@@ -797,6 +795,7 @@ export class MiraBuggy extends Vehicle {
     this.firstRear = Math.max(0, this.wheels.findIndex(w => !w.front))
     this.hitDistance = this.wheels.map(() => -1)
     this.waterWheels = createWaterWheels(this.wheels.length)
+    this.omniWheels = createOmniTireWheels(this.wheels.length)
     this.hitCompress = this.wheels.map(() => 0)
     this.suspForce = this.wheels.map(() => 0)
     this.stuckBumpTime = new Float32Array(this.wheelCount)
@@ -1113,6 +1112,7 @@ export class MiraBuggy extends Vehicle {
   private readonly vFly = new THREE.Vector3()
 
   protected override bodyMass(): number { return this.ub.mass || this.body.mass() }
+  protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
 
   protected applyForces(dt: number): void {
     for (let i = 0; i < this.wheelCount; i++) this.lastSteer[i] = this.steer[i]
@@ -1149,6 +1149,9 @@ export class MiraBuggy extends Vehicle {
       this.creepSteerBlend = 0
       this.stuckSteps = 0
       this.wheelsGrounded = 0
+      this.omniTireContacts = 0
+      this.omniTireDepth = 0
+      this.omniContactHold = 0
       this.hitDistance.fill(-1)
       this.stuckBumpTime.fill(0)
       this.sliding.fill(false)
@@ -1391,6 +1394,12 @@ export class MiraBuggy extends Vehicle {
       if (Math.abs(this.followPast) < 1e-6 && followGoal === 0) this.followPast = 0
       if (this.followPast !== 0) targetFront = targetFront + this.followPast * INV_DEG
     }
+    // Side-lying omni-tire cooperative steering (#1270): when lying on a side in tire contact
+    // (wings folded, non-tracked), align rear wheels in-phase with the fronts so all 4 wheels
+    // exert righting torque in the same roll direction instead of cancelling out in yaw.
+    if (ub.r11 < OMNI_SUSPENSION_HANDOFF + 0.04 && (this.omniTireContacts > 0 || this.omniContactHold > 0) && !this.areWingsOpen && !crabbing && (this.chassis.dualRayReach ?? 0) === 0) {
+      targetRear = targetFront
+    }
     if (this.chassis.maxSteerDeg !== undefined) {
       const lim = this.chassis.maxSteerDeg * INV_DEG
       targetFront = THREE.MathUtils.clamp(targetFront, -lim, lim)
@@ -1604,7 +1613,7 @@ export class MiraBuggy extends Vehicle {
         BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
         BUGGY_VOL_Q.widthScale = widthScale
         BUGGY_VOL_Q.filterGroups = buggyGroups
-        BUGGY_VOL_Q.groundMin = 0.2
+        BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
         BUGGY_VOL_Q.botDriven = this.botDriven
         BUGGY_VOL_Q.smoother = this.contactNormals
         BUGGY_VOL_Q.wheelIndex = i
@@ -1720,14 +1729,70 @@ export class MiraBuggy extends Vehicle {
     this.landedThisStep = wasAirborne && grounded > 0
     if (this.landedThisStep) this.landingImpact = Math.max(0, -lv.y)
 
+    // Omni-angle tire-to-terrain collision and spinning-tread rotational torque (#1270).
+    const buggySuspGroundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
+    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
+    if (podReach === 0 && !this.areWingsOpen && (this.isLocal || this.botDriven) && !this.isFlipping) {
+      for (let i = 0; i < this.wheelCount; i++) {
+        const wheel = this.wheels[i], ow = this.omniWheels[i]
+        const hitD = this.hitDistance[i]
+        ow.lx = wheel.side * this.hubX
+        ow.ly = this.chassis.wheel.y - (hitD >= 0 ? hitD - this.wheelRadius : this.suspensionRange)
+        ow.lz = -this.hubZ * wheel.axle
+        ow.side = wheel.side
+        ow.steer = this.steer[i]
+        ow.radius = this.wheelRadius
+        ow.halfWidth = wheelHalfWidth
+        ow.groundedBySuspension = hitD >= 0
+      }
+      const buggyOmniGrip = (nextGen ? nextGenGrip : buggyGrip.value * gripScale) * traction
+      BUGGY_OMNI_CTX.world = this.game.world
+      BUGGY_OMNI_CTX.body = b
+      BUGGY_OMNI_CTX.rays = this.rays
+      BUGGY_OMNI_CTX.terrain = this.terrain
+      BUGGY_OMNI_CTX.px = pos.x; BUGGY_OMNI_CTX.py = pos.y; BUGGY_OMNI_CTX.pz = pos.z
+      BUGGY_OMNI_CTX.r00 = ub.r00; BUGGY_OMNI_CTX.r10 = ub.r10; BUGGY_OMNI_CTX.r20 = ub.r20
+      BUGGY_OMNI_CTX.r01 = ub.r01; BUGGY_OMNI_CTX.r11 = ub.r11; BUGGY_OMNI_CTX.r21 = ub.r21
+      BUGGY_OMNI_CTX.r02 = ub.r02; BUGGY_OMNI_CTX.r12 = ub.r12; BUGGY_OMNI_CTX.r22 = ub.r22
+      BUGGY_OMNI_CTX.comX = ub.com.x; BUGGY_OMNI_CTX.comY = ub.com.y; BUGGY_OMNI_CTX.comZ = ub.com.z
+      BUGGY_OMNI_CTX.vx = lv.x; BUGGY_OMNI_CTX.vy = lv.y; BUGGY_OMNI_CTX.vz = lv.z
+      BUGGY_OMNI_CTX.avx = wv.x; BUGGY_OMNI_CTX.avy = wv.y; BUGGY_OMNI_CTX.avz = wv.z
+      BUGGY_OMNI_CTX.mass = mass
+      BUGGY_OMNI_CTX.ix = this.inertia.x; BUGGY_OMNI_CTX.iy = this.inertia.y; BUGGY_OMNI_CTX.iz = this.inertia.z
+      BUGGY_OMNI_CTX.gravity = Math.max(1, -ub.world.gravity.y)
+      BUGGY_OMNI_CTX.grip = buggyOmniGrip
+      BUGGY_OMNI_CTX.dt = dt
+      BUGGY_OMNI_CTX.throttle = rawThrottle !== 0 ? rawThrottle : smoothed.y
+      BUGGY_OMNI_CTX.brakes = this.brakes
+      BUGGY_OMNI_CTX.botDriven = this.botDriven
+      BUGGY_OMNI_CTX.inLiquid = onLiquidSurface
+      BUGGY_OMNI_CTX.groundMin = buggySuspGroundMin
+      BUGGY_OMNI_CTX.chassisSafeX = Math.min(0.55, this.chassis.skid.half.x * 0.45)
+      BUGGY_OMNI_CTX.chassisSafeY = this.chassis.skid.center.y + 0.15
+      BUGGY_OMNI_CTX.raySlot = 7
+      BUGGY_OMNI_CTX.wheelCount = this.wheelCount
+      BUGGY_OMNI_CTX.wheels = this.omniWheels
+      const omni = solveOmniTireContacts(BUGGY_OMNI_CTX, BUGGY_OMNI_OUT)
+      this.omniTireContacts = omni.contacts
+      this.omniTireDepth = omni.maxDepth
+      this.omniContactHold = omni.contacts > 0 ? 0.4 : Math.max(0, this.omniContactHold - dt)
+      if (omni.contacts > 0) {
+        ub.addForce(this.v2.set(omni.fx, omni.fy, omni.fz))
+        ub.addTorque(this.v3.set(omni.tx, omni.ty, omni.tz))
+      }
+    } else {
+      this.omniContactHold = 0
+    }
+
     if (nextGen && !this.shouldWingsBeOpen && !this.isInverted) this.aero(dt, mass, myVelocity, grounded, vl.x, yawRate, smoothed.x, pos, crabbing ? 0 : handbrakeEase)
     const roofGrounded = grounded === 0 && ub.r11 < 0.25 && (
       pos.y - this.terrain.heightAt(pos.x, pos.z) <= 1.4
       || this.rays.cast(ub.world, this.v1.set(pos.x, pos.y, pos.z), this.v2.set(0, -1, 0), 1.4, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3) !== null
     )
     const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
-    const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
-    const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
+    const gyroAirborne = grounded === 0 && this.omniTireContacts === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     // Arming (#712): the raw pedals decide what is held; an input changed with the wheels off the
     // ground reaches the gyro on that step. Held unchanged from takeoff, it reads as coasting.
     BUGGY_ARM_IN.throttle = rawThrottle
@@ -1798,7 +1863,7 @@ export class MiraBuggy extends Vehicle {
     // Front track wall & vehicle climbing (Cyber Tracks): protruding leading front track pods bite
     // vertical walls, steep rocks, and other vehicles under forward throttle.
     if (this.chassis.wallClimb && !this.zorbed && !this.brakes && smoothed.y > THROTTLE_DEADZONE) {
-      const climbGroups = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
+      const climbGroups = WHEEL_CLIMB_GROUPS
       const climbReach = 1.15
       const dir = this.v1.set(-ub.r02 * 0.98 + ub.r01 * 0.2, -ub.r12 * 0.98 + ub.r11 * 0.2, -ub.r22 * 0.98 + ub.r21 * 0.2)
       const g = -ub.world.gravity.y
@@ -2585,6 +2650,9 @@ export class MiraBuggy extends Vehicle {
     this.totalSuspensionCompression = 0
     this.updateMassProperties()
     this.wheelsGrounded = 0
+    this.omniTireContacts = 0
+    this.omniTireDepth = 0
+    this.omniContactHold = 0
     this.bumpGroundHold = 0
     this.peakGroundShare = 0
     this.followPast = 0
@@ -2743,6 +2811,7 @@ export class MiraBuggy extends Vehicle {
     return d
   }
 
+  protected override get wheelPlanKey(): number { return this.tyreSize }
   /** Vehicle.getWaterWheels: every wheel of this build (four or six), updated in place (issue 498). */
   private readonly waterWheels: WaterWheel[]
   override getWaterWheels(): readonly WaterWheel[] {

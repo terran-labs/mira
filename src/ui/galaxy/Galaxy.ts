@@ -23,10 +23,10 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
-  deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
-  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  stepWordmarkWipe, surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER,
-  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
+  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc, type WordmarkWipeState,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
@@ -60,6 +60,7 @@ import { qualityFrame, qualityScale, qualityShed, setQualityFloor } from '../qua
 import { LOBBY_QUALITY_PARAM_IDS, lobbyReliefExaggeration, type LobbyQualityPolicy } from './lobbyQuality'
 import { chooseRelief, mipCount, NO_RELIEF, reliefGlsl, reliefMips, type ReliefCandidate, type ReliefFrame } from './planetRelief'
 import type { PlanetRelief } from '../../world/planetMap'
+import { primarySite } from '../../world/planetMapSite'
 import { pickTwin, projectTwins, type TwinAction, type TwinPlace } from './twinProjection'
 import { TwinRenderer } from './twinRenderer'
 
@@ -84,13 +85,18 @@ export interface GalaxyWorld {
   overrides?: Record<string, ParamValue>
   mapVariant?: string
 }
+export function siteObserver(site: readonly number[], scale: number, tilt: number) {
+  const observer = { longitude: 0, latitude: 0 }
+  solarCoordinates(Math.atan2(site[0], site[2]) / Math.PI, -Math.asin(site[1]) / Math.PI, 1, scale, tilt, observer)
+  return observer
+}
+
 /** The painter wraps two tiles around the equator; the landed sky uses its own
  * longitude and latitude mapping. Rotate the painted map so both frames agree at
  * the arrival pad, including local east and north. The shader consumes xyzw. */
 export function siteMapRotation(site: readonly number[], scale: number, tilt: number): number[] {
   const lon = Math.atan2(site[0], site[2]), lat = Math.asin(site[1])
-  const solar = { longitude: 0, latitude: 0 }
-  solarCoordinates(lon / Math.PI, -lat / Math.PI, 1, scale, tilt, solar)
+  const solar = siteObserver(site, scale, tilt)
   const pitch = (solar.latitude - lat) / 2
   const sum = (lon + solar.longitude) / 2, diff = (lon - solar.longitude) / 2
   return [Math.sin(pitch) * Math.cos(sum), Math.cos(pitch) * Math.sin(diff),
@@ -2959,8 +2965,10 @@ export class Galaxy {
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
-  /** The wordmark's dissolve as drawn: it chases the camera's height through the plane (chaseWipe). */
+  /** The wordmark's dissolve as drawn: unified eased sweep for camera tilt and globe clearance (#1320). */
   private markWipe = NaN
+  /** Monotonic downward-pan wipe tracker for stepMark (#1320). */
+  private markWipeState?: WordmarkWipeState
   /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
@@ -3530,7 +3538,10 @@ export class Galaxy {
     return { launch: () => { if (this.flight === flight && flight.start === Infinity) { flight.start = flight.at = this.present.now; this.wake = 2 } }, done }
   }
   /** The drop in progress: where it started and when. `reverse` runs it backwards (ascend). */
-  private flight?: { start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean }
+  private flight?: {
+    start: number; duration: number; from: Vec; reach: number; yaw: number; pitch: number; last: number; at: number; reverse?: boolean
+    observer?: typeof surfaceObserver; foundAt?: number; targetYaw?: number
+  }
   private flightDone = false
   /** A frame of a held flight is on the canvas. */
   private shownHeld = false
@@ -4056,7 +4067,10 @@ export class Galaxy {
       const travel = smootherstep(t / 0.80), close = smootherstep(t)
       this.target = [mix(f.from[0], goal[0], travel), mix(f.from[1], goal[1], travel), mix(f.from[2], goal[2], travel)]
       this.reach = Math.exp(mix(Math.log(f.reach), Math.log(wantDistance), close))
-      this.yaw = f.yaw + turn(f.yaw, this.facing) * travel; this.pitch = mix(f.pitch, latitude, travel)
+      // Stay on the same arc if the target crosses the antipode during the flight.
+      const previous = f.targetYaw ?? f.yaw
+      f.targetYaw = previous + turn(previous, this.facing)
+      this.yaw = mix(f.yaw, f.targetYaw, travel); this.pitch = mix(f.pitch, latitude, travel)
       this.dive = smootherstep((t - 0.66) / 0.34)
       // A landing by night: more light on the night side as the world comes up (#1082). The sun's
       // height over the site is taken from where the camera is going, straight above it.
@@ -4204,12 +4218,34 @@ export class Galaxy {
     const hour = this.lobbySpin.hours.get(world.id) ?? this.worldHour(world, this.spinClock)
     return spinForSolarHour(position, hour)
   }
-  /**
-   * Flying to a world, only the camera moves: the world keeps its own slow turn and is never
-   * turned to meet the view. The camera swings round the world as it falls, a curving,
-   * deorbiting approach, toward the side its island is on (the map's longitude 0, latitude 0,
-   * where the game spawns), kept within the lit side: see approach.
-   */
+  private siteSettings(world: GalaxyWorld) {
+    const active = this.roomPlanet === world.id
+    return {
+      scale: active ? sunSpatialScale.value : Number(world.overrides?.['sun.spatialScale'] ?? sunSpatialScale.def.default),
+      tilt: active ? sunTilt.value : Number(world.overrides?.['sun.tilt'] ?? sunTilt.def.default),
+    }
+  }
+
+  // The surface observer still belongs to the previous world until the dive is covered.
+  // For a custom map received in flight, ease from the island centre over the remaining
+  // approach. Leave at least a fifth of a flight for the turn, even under the final veil.
+  private landingObserver(world: GalaxyWorld) {
+    const f = this.flight!
+    const t = Math.max(0, (this.present.now - f.start) / f.duration)
+    if (!f.observer) {
+      const map = this.maps.get(this.mapKey(world, SMALL)) ?? this.maps.get(this.mapKey(world, CLOSE))
+      const site = map?.site ?? primarySite(world.recipe ?? world.id, world.seed, world.overrides)
+      if (!site) { f.foundAt = t; return { longitude: 0, latitude: 0 } }
+      const { scale, tilt } = this.siteSettings(world)
+      f.observer = siteObserver(site, scale, tilt)
+      if (f.foundAt !== undefined) f.foundAt = t
+    }
+    if (f.foundAt === undefined) return f.observer
+    const k = smootherstep((t - f.foundAt) / Math.max(0.2, 0.8 - f.foundAt))
+    return { longitude: turn(0, f.observer.longitude) * k, latitude: f.observer.latitude * k }
+  }
+
+  /** The camera swings around the turning world to the landing, or back from the departure. */
   private face(places: OrbitPlace[]): number {
     this.facingSettled = true
     if (this.chosen < 0 || this.options.worlds[this.chosen].forming) return this.pitch
@@ -4217,7 +4253,7 @@ export class Galaxy {
     const at = places[this.chosen].position
     const spin = this.spin(this.chosen, at)
     if (this.flight) {
-      const observer = this.flight.reverse ? this.departure : surfaceObserver
+      const observer = this.flight.reverse ? this.departure : this.landingObserver(this.options.worlds[this.chosen])
       const angle = observer.longitude - spin
       const flat = Math.cos(observer.latitude)
       const x = flat * Math.sin(angle), y = Math.sin(observer.latitude), z = flat * Math.cos(angle)
@@ -4617,8 +4653,6 @@ export class Galaxy {
     const siteBuf = this.uSiteBuf, rotBuf = this.uRotBuf, kindBuf = this.uKindBuf
     const paintedNow = performance.now()
     const glowVal = siteGlow.value
-    const activeScale = sunSpatialScale.value, defaultScale = sunSpatialScale.def.default
-    const activeTilt = sunTilt.value, defaultTilt = sunTilt.def.default
     let hasPulse = false
     for (let i = 0; i < nWorlds; i++) {
       const w = worlds[i]
@@ -4638,9 +4672,7 @@ export class Galaxy {
         rotBuf[o4] = 0; rotBuf[o4 + 1] = 0; rotBuf[o4 + 2] = 0; rotBuf[o4 + 3] = 1
         siteBuf[o4] = 0; siteBuf[o4 + 1] = 0; siteBuf[o4 + 2] = 0; siteBuf[o4 + 3] = 0
       } else {
-        const active = this.roomPlanet === w.id
-        const scale = active ? activeScale : Number(w.overrides?.['sun.spatialScale'] ?? defaultScale)
-        const tilt = active ? activeTilt : Number(w.overrides?.['sun.tilt'] ?? defaultTilt)
+        const { scale, tilt } = this.siteSettings(w)
         if (!map.alignment || map.alignment.scale !== scale || map.alignment.tilt !== tilt) {
           map.alignment = { scale, tilt, rotation: siteMapRotation(map.site, scale, tilt) }
         }
@@ -5170,7 +5202,7 @@ export class Galaxy {
     const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
     if (overview && !this.returningHome) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
-    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.wake = 2 }
+    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.markWipeState = undefined; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
     // in the startup diagnostics. Neither time nor precision decides this: an 8-bit field
@@ -5274,13 +5306,22 @@ export class Galaxy {
       ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
       : lifted
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
-    // Ease the tilt trigger in both directions. Globe approach still responds on the live projection.
+    // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
+    // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
     const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    this.markWipe = chaseWipe(this.markWipe, tiltWipe, elapsed, held)
-    // Globes keep clear of the part the plane dissolve still draws, by its own eased wipe (whole
-    // when a study turns the plane dissolve off), never this combined wipe.
-    const planeDrawn = import.meta.env.DEV ? mix(1, this.markWipe, this.markStudyBlend.dissolve) : this.markWipe
-    const wipe = projectedBox ? Math.min(this.markWipe, wordmarkGlobeWipe(projectedBox, discs, wordmarkDrawnShare(planeDrawn))) : 1
+    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+    const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
+    const prevWipeState = Number.isFinite(this.markWipe)
+      ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
+      : undefined
+    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
+    const wipeStep = stepWordmarkWipe(prevWipeState, {
+      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+    }, chaseWipe)
+    this.markWipeState = wipeStep.state
+    this.markWipe = wipeStep.wipe
+    const wipe = wipeStep.wipe
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
@@ -5288,7 +5329,7 @@ export class Galaxy {
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
-      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || this.markWipe !== tiltWipe || opacity < 1 || this.liftShown !== liftGoal, layout }
+      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || wipeStep.pending || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
     const { depth, facing } = this.markStudyBlend

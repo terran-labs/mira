@@ -30,7 +30,7 @@ export const HOLE_FLAG = 2 ** 22
  * inset's own surface: under the pit's floor and the rock's lowest wall.
  */
 export const HOLE_SINK = 40
-interface PackedClipmap { rgba: Float32Array; relief: number; cells: Uint8Array | null }
+interface PackedClipmap { rgba: Float32Array; relief: number; cells: ReturnType<typeof insetHoleCells> | null }
 
 function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): PackedClipmap {
   return drain(packClipmapSteps(data, cavity, holes))

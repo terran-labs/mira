@@ -692,7 +692,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Warm the `?post=off` / Minimal direct-canvas fallback quad asynchronously behind cover at
+   * Warm the `?post=off` direct-canvas fallback quad asynchronously behind cover at
    * 1x1 viewport with dummy transparent textures (zero visible output, zero hull target allocation, #782).
    */
   warmFallback(renderer: THREE.WebGPURenderer): void {
@@ -725,7 +725,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Direct-canvas fallback composite when PostChain is off (?post=off, Minimal, or postChain === null).
+   * Direct-canvas fallback composite when PostChain is off (?post=off, or postChain === null).
    * Renders the isolated hull buffer, then blends a single fullscreen quad onto the canvas.
    */
   renderFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {

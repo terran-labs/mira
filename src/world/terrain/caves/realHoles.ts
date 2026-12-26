@@ -209,7 +209,13 @@ function cellChanged(
 
 function cavernYBounds(c: CavernPlacement): [number, number] {
   const yLo = Math.min(c.y, c.exitY ?? c.y) - 10
-  const yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
+  let yHi = Math.max(c.y, c.exitY ?? c.y) + Math.max(c.tunnelHeight, c.chamberHeight) + 14
+  if (c.yetiSanctuary && c.skylights) {
+    for (let i = 0; i < c.skylights.length; i++) {
+      const rim = c.skylights[i].rimY + 6
+      if (rim > yHi) yHi = rim
+    }
+  }
   return [yLo, yHi]
 }
 
@@ -680,6 +686,23 @@ const CAVITY_WALL_REACH = 3.5
  * so `Vehicle.guardGround` never teleports a wall-scraping vehicle onto the hill roof overhead.
  */
 const CAVITY_WALL_ROCK_TOL = 0.85
+
+/** On reload a floor beneath the saved point can belong to a tunnel
+ * several metres below it. Check the point against every open cavity,
+ * since a second tunnel or a chimney may also pass through this column. */
+export function buriedInCaveRock(data: TerrainData, x: number, y: number, z: number, h: number): boolean {
+  const state = states.get(data)
+  if (!state) return false
+  const ground = Math.max(h, y + 6) // Same exterior slope exclusion as supportBelowAt.
+  for (const i of state.caverns) {
+    const c = data.caverns![i]
+    const wx = c.centreX - wrapDelta(x, c.centreX, data.size)
+    const wz = c.centreZ - wrapDelta(z, c.centreZ, data.size)
+    const { s, t } = toLocal(c, wx, wz, supportLocal)
+    if (rockField(c, s, t, y, ground, supportSample).value < CAVITY_WALL_ROCK_TOL) return false
+  }
+  return true
+}
 
 /**
  * The highest ground at or just below height `y` at (x, z) on a world with real holes, from the

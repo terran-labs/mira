@@ -1,3 +1,4 @@
+import { landChainPosition } from '../chainSlots'
 import * as T from 'three/webgpu'
 import {
   attribute, cos, float, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionViewDirection,
@@ -9,6 +10,7 @@ import { rng } from '../noise'
 import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export const atlasSize = 512
 
@@ -75,7 +77,7 @@ export function paintVeins(seed: number): T.Texture {
   return atlas
 }
 
-export function bloomSurface(atlas: T.Texture) {
+export function bloomSurface(atlas: T.Texture, masked = false) {
   const seconds = uniform(0), daylight = uniform(1)
   const plant = attribute('bloomPose', 'vec4')
   const phase = plant.z
@@ -99,7 +101,9 @@ export function bloomSurface(atlas: T.Texture) {
   const turn = (v: T.Node<'vec3'>) => vec3(
     v.x.mul(cos(plant.x)).sub(v.z.mul(sin(plant.x))), v.y,
     v.z.mul(cos(plant.x)).add(v.x.mul(sin(plant.x))))
-  material.positionNode = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  // Open the petals in the plant's own frame, then bow the whole flower at its neck.
+  const placed = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  material.positionNode = landChainPosition(undefined, placed, local.y)
   const N = normalize(varying(transformNormalToView(turn(mix(normalGeometry, attribute('openNormal', 'vec3'), f)))))
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())
@@ -130,6 +134,7 @@ export function bloomSurface(atlas: T.Texture) {
   const glow = lamp.xyz.add(vein.mul(pearl.mul(lamp.w).add(petal.xyz.mul(petal.w)))).add(vec3(.62, 1, .81).mul(edge.mul(lamp.w.mul(2.3684))))
   material.emissiveNode = glow.mul(pulse).add(scatter)
   rootInGround(material, { layers: { shore: true }, wood: bark })
+  if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

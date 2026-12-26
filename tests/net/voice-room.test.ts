@@ -8,14 +8,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { DEFAULT_VOICE_CHANNEL, MAX_VOICE_SDP_BYTES, type VoiceChannel, VOICE_PARTICIPANTS, voiceOn } from '../../shared/voice'
-import { VoiceProviderError, type VoiceProvider } from '../../server/voiceProvider'
+import { VOICE_CONNECT_CALL_MS, VoiceProviderError, type VoiceProvider } from '../../server/voiceProvider'
 import { ICE_REFRESH_MS, VOICE_ANSWER_MS, VOICE_MICS_MS, VOICE_PUBLISH_MS } from '../../server/voice'
 
 const SECRET_MARK = 'TURN-CREDENTIAL-SECRET'
 
 class FakeSfu implements VoiceProvider {
   sessions = 0
-  calls: { op: string; session?: string; args?: unknown }[] = []
+  calls: { op: string; session?: string; args?: unknown; timeoutMs?: number }[] = []
   revoked: string[] = []
   failNext: string | null = null
   private mids = new Map<string, number>()
@@ -34,9 +34,9 @@ class FakeSfu implements VoiceProvider {
     this.calls.push({ op: 'publish', session, args: { mid, trackName } })
     return 'v=0\r\nsfu-answer'
   }
-  async subscribe(session: string, tracks: { sessionId: string; trackName: string }[]) {
+  async subscribe(session: string, tracks: { sessionId: string; trackName: string }[], timeoutMs?: number) {
     this.fail('subscribe')
-    this.calls.push({ op: 'subscribe', session, args: tracks })
+    this.calls.push({ op: 'subscribe', session, args: tracks, ...(timeoutMs !== undefined ? { timeoutMs } : {}) })
     const n = (this.mids.get(session) ?? 0)
     this.mids.set(session, n + tracks.length)
     return { offer: 'v=0\r\nsfu-offer', tracks: tracks.map((t, i) => ({ mid: String(n + i + 1), sessionId: t.sessionId, trackName: t.trackName })) }
@@ -542,6 +542,45 @@ describe('room voice through the SFU', () => {
     expect(resumed.id).toBe(a.id)
     await f.voiceJoin(resumed, true)
     expect(b.last('voice-channel')).toEqual({ type: 'voice-channel', from: resumed.id, channel: 'spatial' })
+  })
+  it('gives a newly-published speaker the connect subscribe timeout and wakes waiting listeners as soon as their transport connects (#1255)', async () => {
+    vi.useFakeTimers()
+    const f = fixture()
+    const ben = f.join(), ann = f.join()
+    await f.speak(ben)
+    await f.answerAll(ben)
+
+    // Simulate Cloudflare SFU holding Ann's initial subscribe until Ann's ICE finishes (8 s),
+    // while Ben's pulls of Ann return 'tracks' (not ready) immediately.
+    let annConnected = false
+    let resolveAnnSub!: () => void
+    const annSubGate = new Promise<void>(r => { resolveAnnSub = r })
+    const timeouts: { session: string; timeoutMs: number | undefined }[] = []
+    const origSubscribe = f.sfu.subscribe.bind(f.sfu)
+    f.sfu.subscribe = async (session, tracks, timeoutMs) => {
+      timeouts.push({ session, timeoutMs })
+      if (session === 'session0002' && !annConnected) await annSubGate
+      if (tracks.some(t => t.sessionId === 'session0002') && !annConnected) throw new VoiceProviderError('subscribe', 200, 'tracks')
+      return origSubscribe(session, tracks, timeoutMs)
+    }
+
+    await f.speak(ann)
+    // Advance 8 seconds while Ann is still ICE-connecting: Ben enters backoff, Ann stays alive.
+    await vi.advanceTimersByTimeAsync(8_000)
+    expect(ann.all('voice-end')).toHaveLength(0)
+    expect(ben.all('voice-offer')).toHaveLength(0)
+    expect(timeouts.find(t => t.session === 'session0002')?.timeoutMs).toBe(VOICE_CONNECT_CALL_MS)
+
+    // Ann finishes ICE: her held subscribe resolves and immediately wakes Ben without waiting for the next timer tick.
+    annConnected = true
+    resolveAnnSub()
+    await flush()
+    await f.answerAll(ann)
+    await f.answerAll(ben)
+    expect(ben.all('voice-offer').at(-1)?.tracks).toEqual([{ mid: expect.any(String), from: ann.id }])
+    expect(ann.all('voice-offer').at(-1)?.tracks).toEqual([{ mid: expect.any(String), from: ben.id }])
+    expect(ann.all('voice-end')).toHaveLength(0)
+    expect(ben.all('voice-end')).toHaveLength(0)
   })
 })
 

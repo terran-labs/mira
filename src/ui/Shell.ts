@@ -1,5 +1,5 @@
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
-import { localHourOr } from "../world/sky/localHour"
+import { formatWorldRowSummary, localHourOr, solarClockMinute } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
@@ -60,6 +60,7 @@ import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { parallelRoomName } from '../net/parallel'
 import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -77,6 +78,7 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
+import { mountFullscreen } from './fullscreen'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -1036,7 +1038,7 @@ export class Shell implements System {
     this.lobbySettings.about.addEventListener('click', () => this.openLobbySheet(this.aboutSheet), { signal })
     this.lobbySettings.keep.addEventListener('click', () => this.openLobbySheet(this.keepSheet), { signal })
     // Settings opens its own right-hand card (LobbySettings handles its button).
-    // The top row (the owner, 17 November 2026): exactly three controls, side by side with no
+    // The top row (the owner, 17 November 2026): controls side by side with no
     // plate around them, sized like a card's title row so the row reads as the first of the
     // stack. Search takes the free width. The world's name is in the World card's summary.
     const command = document.createElement('div'); command.className = 'rail-command'
@@ -1044,6 +1046,8 @@ export class Shell implements System {
     const search = railTop.querySelector<HTMLInputElement>('.wi-search')!; search.classList.add('wi-glass'); command.prepend(search)
     search.insertAdjacentHTML('afterend', SEARCH_TOOLS)
     bindSearchClear(command, search, signal)
+    const pause = command.querySelector<HTMLButtonElement>('.rail-pause')!
+    mountFullscreen(pause, railIcon('M5 10V5h5m4 0h5v5m0 4v5h-5m-4 0H5v-5'), signal)
     // Under the stack, only what docks there now and then: the update chip and a slow-frames
     // recommendation (PerformancePanel). Empty, it takes no space.
     const foot = document.createElement('div'); foot.className = 'rail-foot'
@@ -1187,7 +1191,7 @@ export class Shell implements System {
     // may have left one captured; showing the panels lets it go.
     const toggle = this.element.querySelector<HTMLButtonElement>('.inspector-toggle')!
     toggle.addEventListener('click', () => { if (this.inspector.open) { this.touchPanels = false; this.syncPanels() } else this.showPanels() }, { signal })
-    command.querySelector('.rail-pause')!.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
+    pause.addEventListener('click', () => { if (this.userPaused) this.requestResume(); else this.requestPause() }, { signal })
     const pauseVeil = this.element.querySelector<HTMLElement>('.pause-veil')!
     this.pauseOrbit = new PauseOrbitController({
       isPaused: () => this.userPaused && !this.aboutOpen && !this.reportSheet?.isOpen && !this.exitAsking,
@@ -1802,12 +1806,12 @@ export class Shell implements System {
 
   private inspectorSummary(id: string): string {
     if (id === 'world') {
-      const hour = currentHour()
-      const h = Math.floor(hour) % 24, m = Math.floor((hour % 1) * 60), minKey = h * 60 + m
+      const planetHour = currentHour()
+      const minKey = solarClockMinute(localHourOr(planetHour))
       const wn = currentWorldName(), pl = currentPlanet().label
       if (minKey !== this.lastWorldSumMin || wn !== this.lastWorldSumName || pl !== this.lastWorldSumPlanet) {
         this.lastWorldSumMin = minKey; this.lastWorldSumName = wn; this.lastWorldSumPlanet = pl
-        this.lastWorldSumText = `${wn} · ${pl} · ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+        this.lastWorldSumText = formatWorldRowSummary(wn, pl, planetHour)
       }
       return this.lastWorldSumText
     }
@@ -1856,6 +1860,12 @@ export class Shell implements System {
       try {
         const worn = this.chosenTint
         const next = config ? this.vehicleSwap(kind, config) : this.vehicleSwap(kind)
+        // A blocked boarding leaves Rey on foot. Reloading would discard that spot.
+        if (canonical !== 'rey' && next?.kind === 'rey') {
+          saveVehicleChoice(this.choice)
+          this.toast?.('No room here. Try a clearer spot.', { key: 'vehicle', durationMs: 2600 })
+          return
+        }
         if (next && family(next.kind) === canonical) {
           this.choice.vehicleKind = kind
           this.choice.vehicleConfigs = savedConfigs
@@ -2177,9 +2187,9 @@ export class Shell implements System {
     const joinBy = performance.now() + 8000
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
-    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && !net.offlineSolo && performance.now() < joinBy) await frame()
     // Match the loop's exit order even if the last frame crossed the deadline.
-    recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
+    recordEntryStep(!net || net.offlineSolo ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
     recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
@@ -2220,6 +2230,7 @@ export class Shell implements System {
       if (!entering) return
       await this.waitForEntryWorld(switchingRoom)
       await this.warmEntryGraphics()
+      await this.onSettleWorldArrival?.()
       prepared = true
     } catch (error) {
       console.warn('World preparation failed; entering anyway.', error)
@@ -2321,6 +2332,7 @@ export class Shell implements System {
       const prepareStart = performance.now()
       await this.waitForEntryWorld(rejoined || exactSeed !== undefined)
       await this.warmEntryGraphics()
+      await this.onSettleWorldArrival?.()
       try { performance.measure('mira:descent preparation', { start: prepareStart, end: performance.now() }) } catch { /* Older engines. */ }
       this.onPrepareWorldArrival?.()
       if (ground) ground.staged = false
@@ -2498,6 +2510,8 @@ export class Shell implements System {
       this.openMenu()
     }
   }
+  /** The last look for where to arrive, under the cover and in pieces. */
+  onSettleWorldArrival?: () => Promise<void> | undefined
   /** Start the visible arrival after the world is ready to draw. */
   onPrepareWorldArrival?: () => void
   onCancelWorldArrival?: () => void
@@ -3976,6 +3990,58 @@ export class Shell implements System {
     return entered
   }
 
+  /**
+   * Launch a proposed biome world locally in solo mode with bots when the backend cannot
+   * reserve a public world (offline, unreachable, or broken server, #1332).
+   */
+  private async enterOfflineSoloWorld(recipe: RecipeId, proposal: NewWorldProposal): Promise<boolean> {
+    if (this.dropping || this.savedEntering) return false
+    const room = parallelRoomName()
+    const timeOfDay = this.lobbySolarHour(recipe)
+    const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!this.started) {
+      recordStartupPlayRequest()
+      this.requestEntryCursor()
+    }
+    this.stopAttract()
+    this.biomeBanner?.close(false)
+    let entered = false
+    const join = () => {
+      if (this.started) {
+        const net = this.sessionNet()
+        if (net) {
+          net.switchRoom(room, () => {
+            applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true, resetWorld: true })
+          })
+          net.enterOfflineSolo()
+        } else {
+          applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true, resetWorld: true })
+        }
+        this.roomInput.value = room
+        this.lobbyAddress?.showPlay(room, encodeWorld())
+        entered = true
+        return true
+      }
+      this.roomInput.value = room
+      applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true })
+      this.begin()
+      this.onPlay?.({ timeOfDay })
+      this.sessionNet()?.enterOfflineSolo()
+      this.lobbyAddress?.showPlay(room, encodeWorld())
+      entered = true
+      return true
+    }
+    if (flight) {
+      const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, proposal.seed, freshAlpineSettings(), room) : undefined
+      try { await this.descent(recipe, join, proposal.seed, recipe === 'alpine') } finally { release?.() }
+    } else {
+      this.galaxy?.setSurfaceWorld(recipe)
+      await this.enterWithoutFlight(join, true)
+    }
+    if (entered) this.say('Playing solo with bots while offline.')
+    return entered
+  }
+
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
   private refreshOpenBiomeBanner?: () => void
@@ -4447,9 +4513,12 @@ export class Shell implements System {
                 return
               }
             }
-            this.say(error instanceof PublicWorldError && error.code === 'capacity'
-              ? 'This biome has no room for a new public world right now.'
-              : 'The new public world could not open. Try again.')
+            if (error instanceof PublicWorldError && error.code === 'capacity') {
+              this.say('This biome has no room for a new public world right now.')
+              return
+            }
+            // Backend is offline, unreachable, or broken: never trap the player in the lobby (#1332).
+            return this.enterOfflineSoloWorld(recipe, selected.proposal)
           }).finally(() => { this.openingPublicWorld = false })
         }
         if (this.deferEntry?.(open)) this.chooseFirst()

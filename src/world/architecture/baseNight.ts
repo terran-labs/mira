@@ -10,8 +10,9 @@
  * the base root's `userData` (`BEACON_KEY`).
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, cos, float, normalLocal, positionLocal, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
+import { Fn, If, cos, float, mix, normalLocal, positionLocal, sin, smoothstep, uniform, vec2, vec3 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
+import { holidayLampEval, type SpaceBaseHolidayUniforms } from './baseHolidayLamps'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -49,7 +50,13 @@ export function nightLevel(daylight: number): number {
  * the role's own glow strength (`aSurface.z`): the landing lights are the glow inlays that
  * face up, so no vertex data is added for them.
  */
-export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {
+export function nightSolidGlow(
+  clock: N,
+  night: N,
+  tone: N,
+  emissive: N,
+  holiday?: SpaceBaseHolidayUniforms,
+): N {
   const beacon = uniform(new THREE.Vector4().copy(NO_BEACON))
     .onObjectUpdate(({ object }) => (object?.parent?.userData?.[BEACON_KEY] as THREE.Vector4 | undefined) ?? NO_BEACON)
   return Fn(() => {
@@ -61,7 +68,16 @@ export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {
       const inlay = smoothstep(0.5, 0.9, emissive).mul(smoothstep(0.85, 0.97, normalLocal.y))
       const phase = p.xz.length().div(CHASE_SPACING).add(clock.mul(CHASE_RATE)).fract()
       const pulse = smoothstep(0, 0.1, phase).mul(float(1).sub(smoothstep(0.1, 0.45, phase)))
-      const chase = tone.mul(inlay.mul(pulse).mul(3))
+      const chaseTone = tone.toVar()
+      const warm = vec3(1, 0.93, 0.78).toVar()
+      if (holiday) {
+        If(holiday.strength.greaterThan(0.01), () => {
+          const hl = holidayLampEval(clock, holiday)
+          chaseTone.assign(mix(chaseTone, mix(hl.xyz, holiday.glow, 0.35), holiday.strength))
+          warm.assign(mix(warm, holiday.glow, holiday.strength.mul(0.65)))
+        })
+      }
+      const chase = chaseTone.mul(inlay.mul(pulse).mul(3))
 
       // The beacon: a lamp at the tallest point, and the patch its turning beam lays on
       // whatever of the base lies below it.
@@ -77,7 +93,6 @@ export function nightSolidGlow(clock: N, night: N, tone: N, emissive: N): N {
         .mul(float(1).sub(smoothstep(reach.mul(0.08), reach.mul(0.85), span)))
         .mul(smoothstep(0, 4, to.y.negate()))
         .mul(beacon.w.greaterThan(0.5).select(1, 0))
-      const warm = vec3(1, 0.93, 0.78)
       // Light on paint, so it follows the paint: a floor under `tone` turned Kalraith's black
       // blades to beige plaster each time the beam passed.
       const swept = warm.mul(tone).mul(patch.mul(0.3))

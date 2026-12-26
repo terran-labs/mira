@@ -35,6 +35,7 @@ import {
 import { isSubmergedCavern } from '../seaCaveLayout'
 import { cavernEnclosure, cavernSkylights } from '../skyAccess'
 import { DrawnRock, type RockTile, type Roof } from './drawnRock'
+import { isFeaturePermitted, resolveBiomeContext } from '../../../biomeCanon'
 
 /** Looks whose caves are damp enough: alpine (2), archipelago (3) and swamp (8). */
 export const GLOW_WORM_BIOMES: readonly number[] = [2, 3, 8]
@@ -123,7 +124,7 @@ function noise(x: number, y: number, seed: number): number {
 
 /** True when a cavern can hold a colony at all: a cool, damp, roofed dry cave with some depth. */
 export function cavernHostsGlowWorms(data: TerrainData, c: CavernPlacement): boolean {
-  if (!GLOW_WORM_BIOMES.includes(data.settings.look)) return false
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:cave-glow-worms')) return false
   if (isSubmergedCavern(c) || isBurrow(c) || isVolcanoChamber(c) || c.shelter) return false
   if (c.kind === 'lava-tube' || (c.volcanicGlow ?? 0) > 0 || c.magmaPool) return false
   return deepestReach(c) > MOUTH_BARE + 4

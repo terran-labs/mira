@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && npm run check:rules",
+    "check:rules": "node tools/check-rules.mjs",
     "test": "vitest run && npm run test:tools",
     "test:tools": "node tools/run-tool-tests.mjs",
     "test:sweeps": "MIRA_LONG_SWEEPS=1 vitest run tests/bots/island-chase.test.ts tests/core/camera-cave-lens-713.test.ts tests/vehicles2/cave-drive-through-705.test.ts tests/world/alpine-multilake-762.test.ts tests/world/cave-clear-lane-705.test.ts tests/world/massif-routes.test.ts tests/world/talus-outside-cliffs.test.ts",

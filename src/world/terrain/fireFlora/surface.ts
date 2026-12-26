@@ -1,10 +1,13 @@
 import { paintedTexture } from './mips'
+import { BarkMaterial, NightBarkLighting, barkForm } from '../barkGround'
 import * as T from 'three/webgpu'
 import {
   attribute,
   bumpMap,
   cameraPosition,
+  diffuseColor,
   float,
+  mix,
   normalViewGeometry,
   normalWorld,
   positionWorld,
@@ -13,9 +16,9 @@ import {
   texture,
   uniform,
   uv,
-  vec2,
   vec3,
 } from 'three/tsl'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 
 export function random(seed: number) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
@@ -192,12 +195,30 @@ export function atlas(seed: number, mobile: boolean) {
 const FIRE_LIGHT = vec3(1, 0.28, 0.026)
 /** How bright an ember's point is. */
 const EMBER = 4.2
-/** What the bake of the flat pictures writes for the embers. */
-export const emberLights = () => attribute('warmth', 'float').negate().clamp(0, 1)
+/** How much of its heat a hot part gives, by its paint. */
+const hotPaint = (red: T.Node<'float'>) => red.mul(0.8).add(0.2)
+/** The heat, and the strength of a branch end's embers, that a night's exposure shows about half as bright as it can. */
+const HALF_BRIGHT = { heat: 0.14, embers: 1 }
+/**
+ * What the bake of the flat pictures writes for a plant's own light: the conifer's embers, or the heat of the
+ * tree fern's spire and curls and of the cycad's cone, by its paint. No plant has both, so one channel holds them.
+ *
+ * It is written as bright as the screen shows it at night, light / (light + half), and `flatLight` turns it back.
+ * The eye's exposure is so high then that a tenth of a lamp's light still shows as a third of the lamp. With the light
+ * itself in the picture every blur of it, over the edge of a texel or into the next view, came out as a larger
+ * lamp: a cycad's cone gave three times the light of its shape's (issue 1015). A share of this is a share of what is seen.
+ */
+export const bakedLights = (map: T.Texture) => {
+  const warmth = attribute('warmth', 'float'), shown = (light: T.Node<'float'>, half: number) => light.div(light.add(half))
+  return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(texture(map, uv()).r)), HALF_BRIGHT.heat))
+}
+
+/** Biome ground-bounce tint share for Fire vegetation at night (#1317). */
+export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
 
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
-  const material = new T.MeshStandardNodeMaterial({
+  const material = new BarkMaterial({
     side: T.DoubleSide,
     map,
     vertexColors: true,
@@ -206,9 +227,17 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaToCoverage: true,
   })
   material.userData.foliage = true
-  // One pixel input for the two: a browser allows 16, and apart they were the last (#1067).
-  const carried = vec2(attribute('leaf', 'float'), attribute('warmth', 'float')).toVarying('vLeafAndWarmth')
+  // Pack leaf, warmth and lodFade with BarkMaterial's footSky in one pixel input (16-input WebGPU cap, #1015, #1067).
+  const carried = material.sharedInput(vec3(attribute('leaf', 'float'), attribute('warmth', 'float'), attribute('lodFade', 'float')))
   const leaf = carried.x, warmth = carried.y
+  // Blend volcanic soil onto trunks (like Desert/Mire/Tropic/Glacial, #1117) and bring both
+  // trunks and fronds into coherent Fire night lighting with warm ground bounce (#1317).
+  const wood = attribute('leaf', 'float').oneMinus().clamp(0, 1)
+  material.bark(wood, 0, dusk, { upright: float(1), top: 0.3, fade: 3.5 })
+  const fillWeight = mix(float(1), float(0.8), leaf)
+  const leafForm = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(1.1).add(0.45).clamp(0.55, 1.35)
+  const nightForm = mix(barkForm, leafForm, leaf)
+  material.setupLightingModel = () => new NightBarkLighting(dusk, fillWeight, nightForm, FIRE_FLORA_NIGHT_BOUNCE, leaf)
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
   const view = toEye.normalize()
@@ -226,16 +255,10 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .add(rim.mul(0.14))
     .add(0.035)
     .mul(smoothstep(-0.06, 0, toSun.y))
-  const scatter = tex.rgb
-    .mul(vec3(1, 0.57, 0.19))
-    .mul(leaf)
-    .mul(light)
+  const scatter = (colour: T.Node<'vec3'>, leafy: T.Node<'float'>) => colour.mul(vec3(1, 0.57, 0.19)).mul(leafy).mul(light)
   // Warmth above zero burns and pulses, day and night.
-  const heat = warmth
-    .max(0)
-    .mul(pulse)
-    .mul(dusk.mul(2.6).add(1.2))
-    .mul(tex.r.mul(0.8).add(0.2))
+  const burn = pulse.mul(dusk.mul(2.6).add(1.2))
+  const heat = warmth.max(0).mul(burn).mul(hotPaint(tex.r))
   // Below zero it is an ember, steady and at night only: a point on each needle's bright tip, not on the
   // rib, brighter towards the end of the branch. The texture's smaller levels average the tips away, so
   // a share of plain light grows with distance and the branch end keeps the light its points gave.
@@ -249,10 +272,25 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(tips.mul(tips).add(tex.r.mul(share)))
     .mul(dusk)
     .mul(EMBER)
-  material.emissiveNode = scatter.add(FIRE_LIGHT.mul(heat.add(points)))
-  if (!mobile) material.normalNode = bumpMap(tex.g, float(0.42), normalViewGeometry)
-  // The flat picture's embers: the same branch ends, baked (emberLights). As much light in all as the
-  // points above give where the shape gives way to the picture; a phone's picture has fewer texels.
-  const flatEmbers = (lights: T.Node<'float'>) => FIRE_LIGHT.mul(lights.mul(dusk).mul(mobile ? 0.35 : 0.25))
-  return { material, clock, dusk, flatEmbers }
+  material.emissiveNode = scatter(tex.rgb, leaf).add(FIRE_LIGHT.mul(heat.add(points)))
+  material.maskNode = lodDitherKeep(carried.z)
+  // A leaf's own normal, on both of its sides, as the flat picture has it. Left alone, three.js turns the
+  // normal round on the back of a leaf, and that side then takes the orange light off the ground: on
+  // phones, which have no bump, a green tree turned brown as it changed from the picture to its shape.
+  material.normalNode = mobile ? normalViewGeometry : bumpMap(tex.g, float(0.42), normalViewGeometry)
+  // The flat picture's own light (bakedLights), as bright on the screen in all as the shape's where the shape gives
+  // way to the picture: at 32 m on a phone and three times as far on desktop, where an ember's points have already
+  // faded. Set from plants measured one by one at midnight, 15 on a phone page and 9 on desktop (issue 1015).
+  const embers = dusk.mul(mobile ? 0.4 : 0.26), flatBurn = burn.mul(0.75)
+  /**
+   * The flat picture's own light: its embers or its heat, and daylight coming through its leaves as through the
+   * shapes'. `kind` is the plant's place in `species`. The conifer, the first, has embers; the others burn as
+   * their shapes do, so a cycad's cone does not go out where the tree changes to its picture (issue 1015).
+   */
+  const flatLight = (lights: T.Node<'float'>, colour: T.Node<'vec3'>, leafy: T.Node<'float'>, kind: T.Node<'float'>) => {
+    // No lamp is written brighter than 0.83. The bound keeps an outline's last sliver, divided by next to nothing, finite.
+    const hot = kind.greaterThan(0.5), shown = lights.clamp(0, 0.95), light = shown.div(shown.oneMinus())
+    return scatter(colour, leafy).add(FIRE_LIGHT.mul(light.mul(hot.select(flatBurn.mul(HALF_BRIGHT.heat), embers.mul(HALF_BRIGHT.embers)))))
+  }
+  return { material, clock, dusk, leaf, flatLight }
 }

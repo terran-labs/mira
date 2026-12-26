@@ -1,5 +1,17 @@
 import type { GroundFn } from './monumentShapes'
 
+const LAUNCH_SEGMENTS = 24
+
+/**
+ * Smooth concave launch curve on u in [0, 1]:
+ *   f(0) = 0, f'(0) = 0 (tangent into terrain, zero entry kink),
+ *   f(1) = 1, f'(1) = 1.70 (matches the original ~27 deg launch lip),
+ *   f''(u) = 2.6 - 1.8u > 0 everywhere so adjacent slice slope steps stay <= 2.3 deg.
+ */
+function launchCurve(u: number): number {
+  return u * u * (1.3 - 0.3 * u)
+}
+
 /** The launch deck in unscaled local metres. The builder continues the same random stream. */
 export function launchRampProfile(ground: GroundFn, next: () => number) {
   const halfW = 5.8 + (6.6 - 5.8) * next()
@@ -13,12 +25,9 @@ export function launchRampProfile(ground: GroundFn, next: () => number) {
   const baseY = entryGround - 0.55
   const totalRise = rawTop - baseY
   const spanZ = endZ - startZ
-  const samples = [
-    { z: startZ, y: baseY },
-    { z: startZ + spanZ * 0.21, y: baseY + totalRise * 0.08 },
-    { z: startZ + spanZ * 0.47, y: baseY + totalRise * 0.25 },
-    { z: startZ + spanZ * 0.74, y: baseY + totalRise * 0.56 },
-    { z: endZ, y: baseY + totalRise },
-  ]
+  const samples = Array.from({ length: LAUNCH_SEGMENTS + 1 }, (_, i) => {
+    const u = i / LAUNCH_SEGMENTS
+    return { z: startZ + spanZ * u, y: baseY + totalRise * launchCurve(u) }
+  })
   return { halfW, endZ, samples }
 }

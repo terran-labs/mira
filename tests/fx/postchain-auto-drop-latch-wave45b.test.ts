@@ -293,9 +293,61 @@ describe('Wave 45B: PostChain downward Auto-drop latch (#408)', () => {
       expect(cinBuilt.raysTex?.autoUpdate).toBe(false)
       expect(cinBuilt.sunSeenTex?.autoUpdate).toBe(false)
       expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(1, 'desktop'), 4)
+
+      // Level 1 -> 0 (Desktop Minimal): shares Low's single-sample base path (#1252), 0 rebuilds, 0 MSAA switches.
+      level = 0
+      applyPreset(0, 'desktop')
+      expect(chain.needsLiveBuild()).toBe(false)
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(1)
+      expect(priv.built).toBe(cinBuilt)
+      expect(chain.activeGraphKey).toBe(cinKey)
+      expect(chain.sceneSamples()).toBe(0)
+      expect(priv.u.shafts.value).toBe(0)
+      expect(priv.u.glare.value).toBe(0)
+      expect(priv.u.flare.value).toBe(0)
+      expect(priv.u.sharpen.value).toBe(0)
+      expect(cinBuilt.scenePass.getResolutionScale()).toBeCloseTo(expectedTaauScale(0, 'desktop'), 4)
     } finally {
       chain.dispose()
       renderSpy.mockRestore()
+    }
+  })
+
+  it('draws manual Desktop Minimal (?gfx=0) on the single-sample base post chain while keeping ?post=off direct (#1252)', () => {
+    const renderer = makeRenderer(1280, 720)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(60, 1280 / 720, 0.1, 2000)
+    const renderSpy = vi.spyOn(THREE.RenderPipeline.prototype, 'render').mockImplementation(() => {})
+    const directSpy = vi.spyOn(renderer, 'render').mockImplementation(() => {})
+    const chain = new PostChain(
+      {
+        quality: {
+          get postTier() { return levelsForProfile('desktop')[0].postTier },
+          postBudget: 1,
+          getQualityState: () => ({ level: 0, auto: false, pinned: true }),
+        },
+      },
+      { sunDirection: new THREE.Vector3(0.3, 0.5, -0.8).normalize(), clouds: makeStubClouds() },
+    )
+    try {
+      applyPreset(0, 'desktop')
+      chain.render(renderer, scene, camera)
+      expect(chain.builds).toBe(1)
+      expect(chain.drawnPostTier).toBe('base')
+      expect(chain.sceneSamples()).toBe(0)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+      expect(directSpy).not.toHaveBeenCalled()
+
+      // Explicit ?post=off still bypasses PostChain and renders directly to the canvas.
+      setParam('post.on', false)
+      chain.render(renderer, scene, camera)
+      expect(chain.drawnPostTier).toBe('off')
+      expect(directSpy).toHaveBeenCalledWith(scene, camera)
+    } finally {
+      chain.dispose()
+      renderSpy.mockRestore()
+      directSpy.mockRestore()
     }
   })
 

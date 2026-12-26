@@ -30,6 +30,7 @@ import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
+import { shapeYetiVault } from './yetiVault'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
@@ -82,6 +83,13 @@ class CavernView {
     this.right.set(f.x * slope - f.z, f.z * slope + f.x).normalize()
   }
 
+  seesRock(level: CavernLevel, dx: number, dz: number): boolean {
+    if (!this.sees(level.rock.geometry.boundingBox!, dx, dz)) return false
+    const bounds = level.rockProfile
+    return !bounds || (profileReaches(this.front, bounds, dx, dz) &&
+      profileReaches(this.left, bounds, dx, dz) && profileReaches(this.right, bounds, dx, dz))
+  }
+
   sees(box: THREE.Box3, dx: number, dz: number): boolean {
     return reaches(this.front, box, dx, dz) && reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
   }
@@ -97,6 +105,12 @@ function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number)
 
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
+
+// The enlarged hall also contains the full height of the mountain. Keep
+// its visual and solid surfaces identical on entry, recovery and re-entry.
+export function nearVoxel(c: CavernPlacement): number {
+  return c.yetiSanctuary ? 1.6 : 1
+}
 /** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
 const MOVER_OCCUPIED_MARGIN = 30
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
@@ -136,7 +150,37 @@ interface PendingNearBuild {
   wz: number
 }
 
+// The enlarged vault and the opposite portal make a very wide box. Its
+// empty corners can enter a phone view when the entire rock is offscreen.
+// Keep the Z extents of each metre of X, including the outer cliff mesh.
+function rockProfile(geometry: THREE.BufferGeometry, outer: THREE.BufferGeometry | null) {
+  const strips = new Map<number, { x: number; low: number; high: number }>()
+  for (const geo of [geometry, outer]) {
+    if (!geo) continue
+    const p = geo.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      const x = Math.floor(p.getX(i)), z = p.getZ(i)
+      const strip = strips.get(x)
+      if (!strip) strips.set(x, { x, low: z, high: z })
+      else if (z < strip.low) strip.low = z
+      else if (z > strip.high) strip.high = z
+    }
+  }
+  return [...strips.values()]
+}
+
+// Test one plane at a time so triangles spanning two strips cannot disappear.
+// Camera placement runs on every turn. Half a metre brings rock back early.
+function profileReaches(n: THREE.Vector2, strips: ReturnType<typeof rockProfile>, dx: number, dz: number) {
+  const base = n.x * dx + n.y * dz + Math.max(0, n.x) + .5
+  for (const strip of strips) {
+    if (base + n.x * strip.x + n.y * (n.y < 0 ? strip.low : strip.high) >= 0) return true
+  }
+  return false
+}
+
 interface CavernLevel {
+  rockProfile?: ReturnType<typeof rockProfile>
   ground: THREE.Mesh
   rock: THREE.Mesh
 }
@@ -284,6 +328,14 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
   const local = { s: 0, t: 0 }
   for (let i = 0; i < pos.count; i++) {
     toLocal(c, pos.getX(i) + c.centreX, pos.getZ(i) + c.centreZ, local)
+    // The outer mesh already supplies the snow. Keep the upper flue on
+    // the ice shader instead of painting a narrow band of cliff across it.
+    const home = c.yetiSanctuary
+    if (home && pos.getY(i) > home.chimneyRimY - 5 &&
+        Math.hypot(local.s - home.hearthS, local.t - home.hearthT) < home.chimneyRadius + 5) {
+      attr.setX(i, 0)
+      continue
+    }
     // The measured portal is the first fully covered section. The
     // driveable threshold begins out on the exposed apron at s = 0.
     const distance = c.through ? Math.min(local.s, c.length - local.s) : local.s
@@ -594,7 +646,7 @@ export class Caverns implements System {
   private buildLevelMeshes(
     volume: CavernVolume,
     placement: CavernPlacement,
-    voxel: 1 | 2,
+    voxel: number,
     wx: number,
     wz: number,
     visible = true,
@@ -628,6 +680,7 @@ export class Caverns implements System {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
     if (placement.realHole && !submerged && !outletPilot) shadeEntrance(rockGeo, placement)
+    if (placement.yetiSanctuary) shapeYetiVault(rockGeo, placement)
     const rock = new THREE.Mesh(rockGeo, this.caveRock.material)
     if (outerGeo && meshGround) {
       const child = new THREE.Mesh(outerGeo, meshGround)
@@ -654,7 +707,7 @@ export class Caverns implements System {
     }
     ground.name = `cavern-ground-${voxel}m`
     rock.name = `cavern-rock-${voxel}m`
-    return { ground, rock }
+    return { ground, rock, rockProfile: placement.yetiSanctuary ? rockProfile(rockGeo, outerGeo) : undefined }
   }
 
   private evictNear(entry: CavernEntry): void {
@@ -803,7 +856,7 @@ export class Caverns implements System {
       this.finishPendingBuild(wx, wz, markCurve, movers)
       return
     }
-    const volume = buildCavernVolume(this.sampler.data, entry.placement, 1)
+    const volume = buildCavernVolume(this.sampler.data, entry.placement, nearVoxel(entry.placement))
     const wondersPlan = planCavernWonders(this.sampler.data, entry.placement, volume)
     this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers)
   }
@@ -839,7 +892,7 @@ export class Caverns implements System {
     wz: number,
   ): PreparedNearMeshes {
     const submerged = isSubmergedCavern(entry.placement)
-    const near = this.buildLevelMeshes(volume, entry.placement, 1, wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    const near = this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -976,10 +1029,29 @@ export class Caverns implements System {
   }
 
   private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
-    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    const data = this.sampler.data
+    const volume = yield* cavernVolumeSteps(data, c, 2, c.yetiSanctuary ? 1.5 : undefined)
     yield
-    this.addFarEntry(c, volume)
+    const entry = this.addFarEntry(c, volume)
     yield
+    // The meet link opens beside this hall. Finish both distances under
+    // cover so driving through the door never starts a mesh build.
+    if (c.yetiSanctuary && this.lazyNear) {
+      const near = yield* cavernVolumeSteps(data, c, nearVoxel(c), 1.5)
+      yield
+      const plan = planCavernWonders(data, c, near)
+      yield
+      const prepared = this.prepareNearMeshes(entry, near, plan, c.centreX, c.centreZ)
+      let attached = false
+      try {
+        yield
+        this.attachNear(entry, near, plan, c.centreX, c.centreZ, false, undefined, prepared)
+        attached = true
+      } finally {
+        if (!attached) this.disposePrepared(prepared)
+      }
+      yield
+    }
   }
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
@@ -1071,9 +1143,8 @@ export class Caverns implements System {
     const caverns = data.caverns ?? []
     this.hasVolcanoChamber = caverns.some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
     if (this.deferFar && caverns.length > 1) {
-      // Build ONLY the spawn-nearest cavern's 2 m far volume synchronously so precompileMeshes()
-      // immediately has real cavern-ground-2m + cavern-rock-2m; defer remaining caverns into
-      // warmCpuDuringBatch() (#151).
+      // Warm the spawn and the Yeti arrival in slices. Defer the rest
+      // until shader compilation (#151).
       const spawn = data.layout.spawns?.[0]
       const refX = spawn ? spawn.x : 0
       const refZ = spawn ? spawn.z : 0
@@ -1090,7 +1161,9 @@ export class Caverns implements System {
       }
       yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
-        if (i !== nearestIdx) this.pendingFar.push(caverns[i])
+        if (i === nearestIdx) continue
+        if (caverns[i].yetiSanctuary) yield* this.farEntrySteps(caverns[i])
+        else this.pendingFar.push(caverns[i])
       }
     } else {
       for (const c of caverns) yield* this.farEntrySteps(c)
@@ -1308,7 +1381,7 @@ export class Caverns implements System {
       if (!this.pendingBuild && bestNonUrgent) {
         this.pendingBuild = {
           entry: bestNonUrgent.entry,
-          stepper: createCavernVolumeStepper(this.sampler.data, bestNonUrgent.entry.placement, 1),
+          stepper: createCavernVolumeStepper(this.sampler.data, bestNonUrgent.entry.placement, nearVoxel(bestNonUrgent.entry.placement)),
           volume: null,
           wondersPlan: null,
           prepared: null,
@@ -1427,7 +1500,7 @@ export class Caverns implements System {
         }
         // Ground can extend past the collar. Cull it separately, leaving LRU and physics alone.
         level.ground.visible = useNear && this.view.sees(level.ground.geometry.boundingBox!, dx, dz)
-        const rockOn = useNear && rockInRange && this.view.sees(level.rock.geometry.boundingBox!, dx, dz)
+        const rockOn = useNear && rockInRange && this.view.seesRock(level, dx, dz)
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
@@ -1452,7 +1525,7 @@ export class Caverns implements System {
         }
       }
       entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
-      const farRockOn = farOn && rockInRange && this.view.sees(entry.far.rock.geometry.boundingBox!, dx, dz)
+      const farRockOn = farOn && rockInRange && this.view.seesRock(entry.far, dx, dz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
   }

@@ -15,16 +15,21 @@ import type { TerrainData } from '../../terrain/generate'
 import { mountSeaFamily, type SeaCast, type SeaFamilyContext, type SeaFamilyHandle, type SeaStage } from './family'
 import { isTropicSea, planTropicSeaSteps, type TropicSeaPlan } from './world'
 import { reef } from './reef'
+import { greatWhales } from './whales'
 
 /** One that takes long to sculpt does it in pieces (#866). */
 export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<TropicSeaPlan> | Generator<SliceStep, SeaCast<TropicSeaPlan>>
 
 /** Every group of animals in the Tropic sea, in the order they are sculpted. */
-export const TROPIC_SEA: readonly TropicSeaPart[] = [reef]
+export const TROPIC_SEA: readonly TropicSeaPart[] = [reef, greatWhales]
+
+/** The bones of the largest animal sculpted into the stage's own batch, an octopus. */
+export const REEF_BONES = 44
 
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
+    later: parts.flatMap(part => part.later ?? []),
     *built() {
       for (const part of parts) {
         const finishing = part.built?.()
@@ -70,7 +75,7 @@ function* tropicSeaSteps(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] 
       } finally {
         if (!whole) for (const other of built) other.dispose()
       }
-    })
+    }, REEF_BONES)
   } catch (error) {
     if (!failed || parts.length < 2) throw error
     console.error(`[cast] tropic-sea: ${failed.name || 'one part'} failed to mount`, error)

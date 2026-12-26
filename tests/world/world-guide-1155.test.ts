@@ -171,7 +171,7 @@ describe('the words a player types', () => {
     const pad = (x: number) => placeFinds({ ...flat(), materializationPoint: () => ({ position: { x, y: 5, z: 5 }, heading: 0 }) as unknown as ReturnType<NonNullable<FindTerrain['materializationPoint']>> })[0].id
     expect(pad(100)).toBe(pad(100)); expect(pad(100)).not.toBe(pad(340))
   })
-  it('finds Glacial floating ice sheets and floe basins by sheet, ice sheet, floe, glacier, ice slab, pack ice, and sea ice (#1277)', () => {
+  it('leads to firm ice beside Glacial\'s open water, and calls none of it floating (#1277, #1019)', () => {
     applyPlanet('ice', 526290)
     const data = sharedTerrain(526290, currentTerrainSettings())
     const sampler = new HeightSampler(data)
@@ -196,20 +196,24 @@ describe('the words a player types', () => {
       liquidKindAt: (x, z) => (iceTopAt(data, tops, x, z) < sea - LEAD_WATER_EPS && sampler.heightAt(x, z) < sea ? 'water' : null),
     }
     const finds = placeFinds(glacialTerrain)
-    const sheets = finds.filter(f => f.id.startsWith('ice-sheet:'))
-    expect(sheets.length).toBeGreaterThan(0)
-    expect(finds.some(f => f.name === 'Floating ice sheet')).toBe(true)
-    for (const s of sheets) {
-      expect(isSeaIceAt(s.x, s.z, s.y), `${s.id} must land on solid floating sea ice`).toBe(true)
+    const firm = finds.filter(f => f.id.startsWith('sea-ice:'))
+    expect(firm.length).toBeGreaterThan(0)
+    for (const s of firm) {
+      expect(`${s.name} ${s.kind} ${s.words}`, 'the firm ice was "Floating ice sheet"').not.toMatch(/float|floe|slab|drift/i)
+      expect(isSeaIceAt(s.x, s.z, s.y), `${s.id} must land on firm sea ice`).toBe(true)
       expect(glacialTerrain.liquidKindAt!(s.x, s.z), `${s.id} must not land in open water`).toBeNull()
     }
-    for (const query of ['sheet', 'sheets', 'ice sheet', 'ice sheets', 'floating ice', 'floe', 'floes', 'ice floe', 'glacier', 'glaciers', 'sea ice', 'ice slab', 'pack ice']) {
+    for (const query of ['sea ice', 'frozen', 'crack', 'cracks', 'lead', 'basin', 'open water']) {
       const hits = searchFinds(finds, query, HERE, data.size)
       expect(hits.length, `query "${query}" should resolve on Glacial`).toBeGreaterThan(0)
       expect(Number.isFinite(hits[0].x + hits[0].y + hits[0].z), query).toBe(true)
       expect(isSeaIceAt(hits[0].x, hits[0].z, hits[0].y), `top hit for "${query}" must sit on solid sea ice`).toBe(true)
     }
-    // Non-Glacial worlds with empty lead plans and isSeaIceAt=false emit zero floating ice sheet entries.
+    // With no open water the frozen sea is one sheet of ice, and is found as that.
+    const whole = placeFinds({ ...glacialTerrain, seaLeads: () => emptyLeadPlan(data.size, -1e6, 10) })
+    for (const query of ['sea ice', 'ice sheet', 'glacier']) expect(searchFinds(whole, query, HERE, data.size).map(f => f.name), query).toEqual(['Sea ice'])
+    expect(searchFinds(whole, 'floating ice', HERE, data.size)).toEqual([])
+    // Non-Glacial worlds with empty lead plans and isSeaIceAt=false have no sea ice at all.
     const empty = placeFinds(flat({ seaLeads: () => emptyLeadPlan(SIZE, -1e6, 10), isSeaIceAt: () => false }))
     expect(searchFinds(empty, 'ice sheet', HERE, SIZE)).toEqual([])
     expect(searchFinds(empty, 'glacier', HERE, SIZE)).toEqual([])

@@ -33,7 +33,7 @@ afterEach(() => {
 })
 
 describe('caves, grottos, monuments, lava banks, and roads audit', () => {
-  it('retires LavaBankRocks block InstancedMeshes on rebuild/dispose and guards non-finite camera coordinates', () => {
+  it('retires LavaBankRocks InstancedMeshes on rebuild/dispose and guards non-finite camera coordinates', () => {
     clearRetired()
     const scene = new THREE.Scene()
     const rocks = new LavaBankRocks(scene)
@@ -56,11 +56,17 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     }
     rocks.rebuild(sources, ground, 42)
     expect(rocks.planted).toBeGreaterThan(0)
-    const drawn = rocks.update(10, 10)
+    const camera = new THREE.PerspectiveCamera(80, 1.6, 0.2, 2000)
+    const at = (x: number, z: number) => {
+      camera.position.set(x, 13, z)
+      camera.updateMatrixWorld()
+      return rocks.update(1 / 60, camera)
+    }
+    const drawn = at(10, 30)
     expect(drawn).toBeGreaterThan(0)
     // Non-finite camera coordinates must not overwrite cached draw state or drop all rocks.
-    expect(rocks.update(NaN, 10)).toBe(drawn)
-    expect(rocks.update(10, Infinity)).toBe(drawn)
+    expect(at(NaN, 30)).toBe(drawn)
+    expect(at(10, Infinity)).toBe(drawn)
 
     const before = retiredCounts().pending
     rocks.dispose()

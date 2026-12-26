@@ -29,6 +29,7 @@ import * as THREE from 'three/webgpu'
 import { packTrackFoot } from './swish'
 import { sierraCushion, sierraFern, sierraHeathMat, sierraLitter, sierraMeadowClump, sierraRush, sierraShrub, sierraSward } from './elevationUndergrowth'
 import { seaLevel } from '../seaLevel'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 // ---------------------------------------------------------------------------------------
 // The ground at a cell, and what grows there
@@ -1904,7 +1905,7 @@ const BARE: Flora = { layers: () => [], shade: 0xffffff }
 
 /**
  * What grows on each planet, by its look (terrain.look: see the list in settings.ts). A
- * look missing here grows nothing.
+ * look missing here grows nothing. Consult `floraForLook(look)` so Biome Canon gates apply (#1296).
  */
 export const FLORA: Record<number, Flora> = {
   0: { layers: () => volcanicLayers(EMBERS), shade: 0x4a2a2a },
@@ -1917,4 +1918,13 @@ export const FLORA: Record<number, Flora> = {
   7: BARE,
   8: { layers: () => swampLayers(), shade: 0x6a6a48 },
   9: BARE,
+}
+
+/** Resolve groundcover flora through Biome Canon (deny-by-default; unknown looks return BARE). */
+export function floraForLook(look: number): Flora {
+  const rounded = Math.round(look)
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: { look: rounded } }), 'flora:ground-flora')) {
+    return BARE
+  }
+  return FLORA[rounded] ?? BARE
 }

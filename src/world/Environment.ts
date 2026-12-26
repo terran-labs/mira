@@ -26,6 +26,7 @@ import { params, sunNightSkyFill } from '../../shared/params'
 import type { Game, System } from '../core/Game'
 import type { Terrain } from './Terrain'
 import type { TerrainData } from './terrain/generate'
+import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
@@ -72,7 +73,7 @@ import { createFogCloudBridge } from './weather/fogBridge'
 import { type SkyShade, createSkyShade } from './weather/skyShade'
 import { type TerrainShade, createTerrainShade, landShadow, landSkylightHere, landSunlightHere } from './weather/terrainShade'
 import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shadowStrength } from './lightRig'
-import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, sunShadowFade } from './lowSunShadow'
+import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
 import { curveFactor, lowestHeight, setWorldLowest } from './curve'
@@ -620,6 +621,8 @@ export function createEnvironment(
     cascadeCount = cascades
     const activeShadowFar = effectiveShadowFar(SHADOW_FAR)
     light.castShadow = true
+    // Plants' own casters (terrain/plantShadows.ts). Before the cascades are made: each copies this camera.
+    light.shadow.camera.layers.enable(PLANT_SHADOW_LAYER)
     light.shadow.camera.near = 1
     light.shadow.camera.far = Math.max(3000, activeShadowFar + 1200)
     // Bias is in normalised depth over the 3 km shadow range, so this is about 6 cm.
@@ -1340,6 +1343,7 @@ export function createEnvironment(
     // night mist and the fog banks' night colour, by the night's share. 1 by day, and with the
     // legacy moonlight night (sky.starlightNight 0) nothing here changes.
     nightLevelNow = skyStarlightNight.value > 0 ? 1 + (skyStarlightBrightness.value - 1) * night : 1
+    skyAccessLight.nightLevel = nightLevelNow
     updateFogLighting(night, nightLevelNow)
     fogState.density = P.fogDensity.value * fogLighting.densityScale
     const moon = moonAmount(sun[1])
@@ -1577,6 +1581,7 @@ export function createEnvironment(
         MOON_TINT[2] * k + starlight, THREE.LinearSRGBColorSpace)
       light.position.copy(lightDirection).multiplyScalar(500)
     }
+    shadowLight.copy(light.position).normalize()
     light.color.copy(sunColor)
     light.intensity = 1
     light.target.position.set(0, 0, 0)
@@ -1897,6 +1902,9 @@ export function createEnvironment(
     skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
     skyAccessLight.keyDir.copy(lightDirection)
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
+    const bounceTint = starlightGroundTint(lookIdx)
+    const bounceLum = Math.max(0.2126 * bounceTint[0] + 0.7152 * bounceTint[1] + 0.0722 * bounceTint[2], 1e-4)
+    skyAccessLight.groundTint.set(bounceTint[0] / bounceLum, bounceTint[1] / bounceLum, bounceTint[2] / bounceLum)
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
     scene.userData.headlightLevel = Math.max(
@@ -2216,6 +2224,7 @@ export function createEnvironment(
       sunOpticsLive.on = 0
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
+      skyAccessLight.nightLevel = 1
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
       csm?.dispose()

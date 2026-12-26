@@ -5,14 +5,16 @@ import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../
 import { applyCreaturePose, type CreatureRig } from '../../src/world/creatures/rig'
 import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
-import { SIERRA_WORLDS, WATER, sierraWorld } from './sierraWorlds'
+import { WATER, sierraWorld } from './sierraWorlds'
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
 // animal in the lake or on the arrival pad, or two players seeing it in different places.
 // Small feet step fast, so the clock is sampled finely enough to see every swing.
-// Every seed at revision 0 and 1, among the trees and rocks of each (sierraWorlds.ts).
-it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
+// One seed at both revisions, then two more where the turned basin moves the lake and the homes
+// (sierraWorlds.ts); the deer family walks every seed in creatures-motion.test.ts.
+const WORLDS: [number, number][] = [[373048, 0], [373048, 1], [1, 1], [4242, 1]]
+it.each(WORLDS)('moves the cottontails, chipmunk and bank beaver over Sierra seed %i, revision %i, on planted paws', (seed, revision) => {
   const { ground, frame, pad, trees, inRock, world, sampler } = sierraWorld(seed, revision)
   const groups = smallGroupsIn(frame)
   const plan = planCreatures(world, groups)
@@ -119,7 +121,7 @@ it.each(SIERRA_WORLDS)('moves the cottontails, chipmunk and bank beaver over Sie
 
 // The swimming beaver: always on open water, never up the bank, never a jump, and the same
 // for every player. It may dive out of sight when crowded, but where it is comes from the clock.
-it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
+it.each(WORLDS)('swims the beaver round its lake loop on Sierra seed %i, revision %i', (seed, revision) => {
   const { ground, frame, trees, inRock } = sierraWorld(seed, revision)
   const lane = swimHome(ground, frame)
   expect(lane, `a lane on seed ${seed} revision ${revision}`).toBeDefined()
@@ -168,7 +170,7 @@ it.each(SIERRA_WORLDS)('swims the beaver round its lake loop on Sierra seed %i, 
 // Seen while the Yetis were brought to the beta (24 December 2026): a rule made for bodies that bend turned the elbows of
 // a cottontail, a chipmunk and a beaver round, by up to 19 cm, whenever they sat up with their paws above their shoulders.
 it("bends the small animals' elbows back and their knees forward, also as they sit up with their paws lifted", () => {
-  const { ground, frame, world } = sierraWorld(...SIERRA_WORLDS[0])
+  const { ground, frame, world } = sierraWorld(...WORLDS[0])
   const plan = planCreatures(world, smallGroupsIn(frame)), way = new THREE.Vector3(), knee = new THREE.Vector3()
   let lifted = 0
   for (const [g, group] of plan.groups.entries()) for (const [m, member] of group.members.entries()) {

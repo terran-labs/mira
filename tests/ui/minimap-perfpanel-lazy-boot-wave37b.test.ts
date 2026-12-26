@@ -425,7 +425,8 @@ describe('Wave 37B: deferred hidden PerformancePanel DOM rendering (#151)', () =
     element.hidden = false
     panel.flush()
     expect(select.value).toBe('3')
-    expect(qualityEl.textContent).toContain('High')
+    expect(qualityEl.textContent).toBe('Auto · aiming for 60 fps')
+    expect(qualityDetailEl.textContent).toContain('Pixel ratio 1.25')
     expect(historyEl.textContent).toContain('1/120 eligible play samples')
     expect(frameLineEl.getAttribute('points')).not.toBeNull()
     expect(metricListEl.childNodes.length).toBeGreaterThan(0)

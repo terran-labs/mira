@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { beforeAll, expect, it } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { roomSeconds } from '../../src/core/clock'
 import type { Game } from '../../src/core/Game'
@@ -132,6 +132,8 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     coveredIdle: false, worldDrawDue: () => false, add: (system: unknown) => system, remove() {},
   } as unknown as Game
   const terrain = new ProceduralTerrain(game, seed)
+  // Exercise the six villagers even while the camera watches the outdoor fire.
+  const interior = vi.spyOn(terrain.caverns, 'interiorVisible').mockReturnValue(true)
   const family = (terrain as unknown as { fauna: CastHandle }).fauna.glacial!
   try {
     const { hearth: h, seats, approach: a } = family.plans.gathering!
@@ -140,18 +142,22 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     family.update(.1)
     family.update(30.1)
     const roots = scene.getObjectByName('Glacial residents')!.children.filter(n => /Yeti/.test(n.name) && !(n instanceof THREE.Mesh))
-    expect(roots).toHaveLength(YETI_FAMILY.length + 1)
+    const rider = YETI_FAMILY.length
+    const villagers = roots.filter(root => root.name.startsWith('Cavern Yeti'))
+    expect(villagers).toHaveLength(6)
+    expect(roots).toHaveLength(rider + 1 + villagers.length)
+    const independent = roots.filter((_, i) => i !== rider)
     const carrier = YETI_FAMILY.findIndex(m => m.carries)
-    const bodies = family.residents.yeti.map(() => [] as THREE.SkinnedMesh[])
+    const bodies = independent.map(() => [] as THREE.SkinnedMesh[])
     scene.traverse(m => {
       if (!(m instanceof THREE.SkinnedMesh)) return
       let root: THREE.Object3D | null = m.skeleton.bones[0]
       while (root && !roots.includes(root)) root = root.parent
       if (!root) return
       const i = roots.indexOf(root)
-      bodies[i === YETI_FAMILY.length ? carrier : i].push(m)
+      bodies[i === rider ? carrier : independent.indexOf(root)].push(m)
     })
-    expect(bodies).toHaveLength(10)
+    expect(bodies).toHaveLength(YETI_FAMILY.length + villagers.length)
     for (const body of bodies) {
       expect(body.some(m => m.name.endsWith('near coat'))).toBe(true)
       expect(body.some(m => m.name.endsWith('festive outfit'))).toBe(true)
@@ -196,7 +202,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
       seated ||= family.residents.yeti.every(({ pose, index }) => pose.rest > .9 &&
         Math.hypot(pose.x - seats[index].x, pose.z - seats[index].z) < .01)
       for (let i = 1; i < bodies.length; i++) for (let j = 0; j < i; j++) {
-        const a = roots[i].position, b = roots[j].position
+        const a = independent[i].position, b = independent[j].position
         const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz)
         const x = dx / d, z = dz / d
         // A separating plane covers every triangle, including the hair tips.
@@ -204,6 +210,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
         let gap = -support[j](-x, -z, 'box') - support[i](x, z, 'box')
         if (gap < .05) gap = -support[j](-x, -z, 'vertices') - support[i](x, z, 'vertices')
         if (gap < .05) gap = -support[j](-x, -z, 'skin') - support[i](x, z, 'skin')
+        if (!Number.isFinite(gap)) throw Error(`Invalid coat gap for ${i} and ${j} at ${t}`)
         if (gap < minimum) worst = `${i} and ${j} at ${t}, centres ${d}`
         minimum = Math.min(minimum, gap)
       }
@@ -224,6 +231,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
       clearance(t)
     }
   } finally {
+    interior.mockRestore()
     terrain.dispose()
     game.world.free()
     setDayClock(roomSeconds)

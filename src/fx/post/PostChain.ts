@@ -1,5 +1,6 @@
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
+import { isFeaturePermitted, resolveBiomeContext } from '../../world/biomeCanon'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
 import { localMushroomTrip, sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
@@ -580,7 +581,8 @@ export class PostChain {
   private readonly sharedVelocity = new CurvedVelocity()
   private readonly sharedVelocityMrt: N = mrt({ output, velocity: nodeObject(this.sharedVelocity) })
   private readonly sharedNormalsMrt: N = mrt({ output: normalView })
-  private readonly sharedGiMrt: N = mrt({ output, normal: normalView })
+  // The bounce light tests brightness plus alpha, so the mark a crack's ice writes there (WATER_MARK) would put its light out.
+  private readonly sharedGiMrt: N = mrt({ output: vec4(output.rgb, 1), normal: normalView })
   private readonly sharedSceneContextCache = new Map<string, { ctx: N; contactTex: N | null }>()
   private readonly sharedMergedContextCache = new Map<string, N>()
   private readonly rideOverlay = new RideHullOverlayPass()
@@ -788,6 +790,7 @@ export class PostChain {
   private terrainKindParam: Param<ParamValue> | undefined
   private terrainLookParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
+  private terrainDryParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
   // Several settings can change between draws, including a round trip to the same world.
   private worldRevision = 0
@@ -987,7 +990,7 @@ export class PostChain {
     this.updateBurst(camera, P.postShafts.value * (1 - shaftShare) * dry)
     if (tier === 'off') {
       this.plainLook()
-      this.glass?.release(level === 0 ? 'Minimal quality' : !P.postOn.value ? 'post effects off' : 'post budget shed')
+      this.glass?.release(!P.postOn.value ? 'post effects off' : 'post budget shed')
       this.glassActive = false
       this.glassReleasedReason = null
       if (!this.isAutoDropEligible()) this.resetLatchedDrop()
@@ -1216,11 +1219,26 @@ export class PostChain {
       n.thickness.value = P.postContactThickness.value
       n.normalBias.value = P.postContactBias.value
     }
-    // Heat shimmer only rises in air above glowing lava: zero on non-volcanic worlds and strictly
-    // zero while the camera lens is submerged in molten lava (#667).
+    // Heat shimmer only rises in air above glowing lava: zero on non-volcanic worlds (including
+    // shape-0 Moon & Mars, #1296 P1) and strictly zero while the lens is submerged in lava (#667).
     const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
+    const dryParam = this.terrainDryParam ?? (this.terrainDryParam = params.get('terrain.dry'))
     const seaKindVal = seaKindParam?.value
-    const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
+    const lookVal = lookParam?.value
+    const dryVal = dryParam?.value
+    const hasLava = lookVal === undefined && kindVal === undefined && seaKindVal === undefined
+      ? true
+      : isFeaturePermitted(
+          resolveBiomeContext({
+            settings: {
+              look: typeof lookVal === 'number' ? lookVal : 0,
+              kind: typeof kindVal === 'number' ? kindVal : 0,
+              dry: typeof dryVal === 'number' ? dryVal : 0,
+            },
+            seaKind: typeof seaKindVal === 'number' ? seaKindVal : 1,
+          }),
+          'weather:lava-heat-shimmer',
+        )
     // (A lava bank look may ask for more of it, lavaBanks.ts: a uniform, 1 with lava.bankStyle off.)
     u.heat.value = P.postHeat.value * fade * bankShimmerNow() * heatShimmerFactor(hasLava, activeLiquidKind, submergedNow, cover)
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the
@@ -1245,9 +1263,10 @@ export class PostChain {
     const focusDepth = Math.max(0, lens?.depth ?? 0)
     u.focusDepth.value = focusDepth
     u.opticsDepthFade.value = smooth01(0, 35, focusDepth) * 0.13
-    // The film at the waterline: only while the near plane is cut by a surface.
+    // The film at the waterline: active whenever the near plane is cut by a surface, including
+    // shed `base` graphs so governor shedding never degrades split views to a hard cut (#1328).
     const meniscusWidth = Math.max(0.5, waterMeniscusWidth.value)
-    ;(u.meniscus.value as THREE.Vector2).set(effects && cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
+    ;(u.meniscus.value as THREE.Vector2).set(cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
     u.invMeniscusWidth.value = 1 / meniscusWidth
     if (u.meniscus.value.x > 0) {
       // World up along the camera's right and up axes; uv's y runs down the screen.
@@ -1574,7 +1593,6 @@ export class PostChain {
     if (!latched || this.latchedDropLevel < 0) return false
     if (resolvedQualityProfile() !== this.latchedDropProfile) return false
     if (this.built?.key !== latched.key && !this.standby.has(latched.key)) return false
-    // A level without a post chain (desktop Minimal) never asks: it draws straight to the canvas.
     if (activeLevel >= this.latchedDropLevel) return false
     if (raw.glassOnly !== latched.glassOnly || raw.debug !== latched.debug || raw.toneMap !== latched.toneMap) return false
     if (colorSpace !== this.latchedDropColorSpace) return false
@@ -1806,8 +1824,8 @@ export class PostChain {
           map.delete(candidate)
           continue
         }
-        // Minimal bypasses post. Keep Low’s next graph parked across that bypass
-        // so the return through Low to Medium reuses its shafts and composite.
+        // Keep Low’s next graph parked at Minimal too, so the return through
+        // Low to Medium reuses its shafts and composite.
         if (candidate <= Math.max(level, 1) + 1) continue
         // A covered glass graph can restore its surfaces when quality climbs.
         // Park it under the same target budget and context lifetime.
@@ -2048,7 +2066,7 @@ export class PostChain {
 
   /**
    * No chain grades this frame: the renderer's own ACES curve is on screen. The night and cave minimums are
-   * sized for what is on screen (#1156), so a drop to Minimal must not leave them on the chain's darker curve.
+   * sized for what is on screen (#1156), so switching post effects off must not leave them on the chain's darker curve.
    */
   private plainLook(): void {
     liveTone.map = 0
@@ -3014,31 +3032,34 @@ export class PostChain {
       hdrStages.push((inHdr, ctx) => applyFocus(inHdr, ctx.pw))
     }
 
-    if (drawsEffects(tier)) {
-      // The film at the waterline (issue 278). Where a surface crosses the lens a film of liquid
+    if (tier !== 'off') {
+      const hasOptics = drawsEffects(tier)
+      // The film at the waterline (issue 278, #1328). Where a surface crosses the lens a film of liquid
       // clings to the glass: a wedge a few pixels wide that smears what is seen through it and
-      // bends it toward the line. So the air and the water meet in a soft band, not a cut. Five
-      // taps across the line inside the band; elsewhere, and always away from a surface, nothing.
+      // bends it toward the line. So the air and the water meet in a soft band, not a cut. Kept
+      // even in shed `base` graphs (u.meniscus.x == 0 skips all taps away from a split waterline).
       const applyLensWater = Fn(([sharp, pw]: [N, N]) => {
         const c = vec3(sharp).toVar()
-        If(u.optics.greaterThan(0), () => {
-          const at = uv().toVar()
-          const radial = at.sub(.5).mul(2).toVar()
-          const r2 = radial.dot(radial).toVar()
-          // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
-          If(r2.greaterThan(0.25), () => {
-            const wet = u.optics.mul(postWaterMedium(pw, float(1))).toVar()
-            // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
-            If(wet.greaterThan(0.001), () => {
-              const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
-              const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet).toVar()
-              const centre = color.sample(at).level(float(0)).toVar()
-              const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
-              const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
-              c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(u.opticsDepthFade))))
+        if (hasOptics) {
+          If(u.optics.greaterThan(0), () => {
+            const at = uv().toVar()
+            const radial = at.sub(.5).mul(2).toVar()
+            const r2 = radial.dot(radial).toVar()
+            // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
+            If(r2.greaterThan(0.25), () => {
+              const wet = u.optics.mul(postWaterMedium(pw, float(1))).toVar()
+              // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
+              If(wet.greaterThan(0.001), () => {
+                const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
+                const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet).toVar()
+                const centre = color.sample(at).level(float(0)).toVar()
+                const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
+                const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
+                c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(u.opticsDepthFade))))
+              })
             })
           })
-        })
+        }
         If(u.meniscus.x.greaterThan(0.01), () => {
           const at = uv().toVar()
           const px = pw.y.toVar()
@@ -3687,10 +3708,10 @@ export class PostChain {
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
     const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
     const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
-    // Only evaluate the 9x9 drawn-sea clipmap waterline lookup when at least one active HDR stage
-    // reads `ctx.pw` (directly via focus/lens-water/sun-effects or indirectly via `ctx.vis`).
-    // Shed `base` graphs with no clouds or sky banks omit `evalPostWaterSurface` entirely (#151, #445).
-    const needsPw = Boolean(needsSharedVis || focusOn || drawsEffects(tier) || sunProbeOn)
+    // Keep `evalPostWaterSurface` in active post graphs (`base`, `lite`, `full`) so waterline
+    // meniscus blur stays crisp even when the governor sheds effects to `base` (#1328). Away from
+    // water `postNear == 0` skips the entire lookup via one uniform branch.
+    const needsPw = Boolean(needsSharedVis || focusOn || tier !== 'off' || sunProbeOn)
     // Unproject a finite-depth view ray once per fullscreen vertex and linearly interpolate across
     // the screen: normalizing yields the exact world view ray with zero depth load and zero mat4
     // multiplies per fragment (allowing sky-bank & sun-cone guards to reject before touching depth).

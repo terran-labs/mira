@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { FIXED_DT, initPhysics, RAPIER, TIMBER_GROUPS } from '../../src/core/physics'
+import { struckTimber, timberImpact } from '../../src/world/terrain/timber'
 import { GameAudio } from '../../src/audio'
 import { ContactLimiter, CrashWatcher, ScrapeVoice, synthImpact } from '../../src/audio/Impacts'
 import { resetHaptics } from '../../src/audio/haptics'
@@ -64,6 +66,32 @@ describe('production crash routing', () => {
         expect(vibrate).toHaveBeenCalledTimes(crash ? 1 : 0)
       }
     } finally { vi.unstubAllGlobals() }
+  })
+  it('hears and feels an airborne strike before the bumper rests against the wood', async () => {
+    await initPhysics()
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const vibrate = vi.fn(() => true)
+    vi.stubGlobal('navigator', { vibrate })
+    try {
+      resetHaptics()
+      const { audio, vehicle } = fixture()
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0, 3, 0))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1), body)
+      world.createCollider(RAPIER.ColliderDesc.cylinder(5, .5).setTranslation(1.9, 3, 0).setCollisionGroups(TIMBER_GROUPS))
+      world.step()
+      Object.assign(vehicle, { body, wheelsGrounded: 0 })
+      body.setLinvel({ x: 30, y: 0, z: 0 }, true)
+      audio.fixedUpdate(FIXED_DT)
+      timberImpact(world, body, FIXED_DT)
+      audio.fixedUpdate(FIXED_DT)
+      expect(synthImpact).toHaveBeenCalledTimes(1)
+      expect(vibrate).toHaveBeenCalledTimes(1)
+      timberImpact(world, body, FIXED_DT)
+      expect(struckTimber(body)).toBe(false)
+    } finally {
+      vi.unstubAllGlobals()
+      world.free()
+    }
   })
   // Bug caught: ramming another player felt only by someone who has muted the game.
   it('feels a ram into another vehicle once', () => {

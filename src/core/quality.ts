@@ -83,7 +83,7 @@ export interface LevelBudget {
  * level (the owner: the automatic system sets the pixel ratio by itself).
  */
 export const LEVELS: readonly LevelBudget[] = [
-  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'off' },
+  { name: 'Minimal', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 240, bots: 2, drawDistance: 700, detail: 0.5, groundCover: false, effectsRate: 0.25, cheapShield: true, uiFrost: false, postTier: 'base' },
   { name: 'Low', pixelRatio: 1, targetFps: 30, shadows: 0, shading: 0, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'base' },
   { name: 'Medium', pixelRatio: 1, targetFps: 60, shadows: 1, shading: 1, particles: 960, bots: 4, drawDistance: 1400, detail: 0.75, groundCover: true, effectsRate: 0.5, cheapShield: false, uiFrost: true, postTier: 'lite' },
   { name: 'High', pixelRatio: 1.25, targetFps: 60, shadows: 1, shading: 2, particles: 1600, bots: 6, drawDistance: 2200, detail: 0.9, groundCover: true, effectsRate: 1, cheapShield: false, uiFrost: true, postTier: 'lite' },
@@ -159,6 +159,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'vehicle.detailNear': [30, 30, 45, 70, 90, 110],
   // Other vehicles cast shadows within this many metres (src/vehicles/skins/mergeStatic.ts).
   'vehicle.shadowFar': [0, 0, 35, 45, 70, 110],
+  // Plants of every kind cast shadows within this many metres (src/world/terrain/plantShadows.ts).
+  // Low and Minimal draw no sun shadows; their value is for a player who turns those on by hand.
+  // High's 90 is the owner's choice (24 December 2026, #1007): a low sun's long shadows are there before you arrive.
+  'light.plantShadowReach': [60, 60, 60, 90, 100, 130],
   'lava.particleBudget': [240, 960, 960, 1600, 2400, 4800],
   // Share of Plasma Thunder's charge funnel drawn (src/gear/chargeField.ts): fewer motes orbit
   // the same orb at lower levels. This uniform needs no material rebuild.
@@ -192,9 +196,16 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
   'fauna.residentNear': [0, 0, 8, 16, 20, 26],
   'fauna.residentMid': [14, 20, 32, 55, 70, 90],
+  // The Badlands' plants (#864, src/world/terrain/badlandsFlora/): most triangles drawn, and how far.
+  'flora.badlandsTriangles': [12000, 18000, 45000, 85000, 130000, 180000],
+  'flora.badlandsReach': [0.5, 0.6, 0.8, 1, 1.15, 1.3],
   'water.whaleSharkDrawn': [0, 2, 4, 6, 6, 6],
   'water.whaleSharkNear': [0, 0, 40, 60, 60, 60],
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
+  // Ice floes (src/world/terrain/floes, issue 1019): every floe is drawn at every level, because a
+  // vehicle can hit it; these choose which of its three builds. Minimal and Low never draw the near one.
+  'water.floeNear': [0, 0, 60, 120, 200, 300],
+  'water.floeMid': [120, 160, 240, 400, 600, 900],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
   // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): the centre stone alone at Minimal;
@@ -226,13 +237,18 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Cliff geology (issue 448, terrain/cliffGeology.ts): 0 none, 1 the beds, 2 with partings, dust, ribs and
   // grain in colour and roughness. Read only with terrain.cliffGeology on.
   'terrain.cliffGeologyDetail': [0, 0, 1, 2, 2, 2],
+  // Bed breakup (issue 898, terrain/bedBreakup.ts): faults, dips and bed packages on cliffs. Every desktop level draws them;
+  // a phone draws them only where it can pay (MOBILE_PRESET_OVERRIDES).
+  'terrain.bedBreakup': [D, D, D, D, D, D],
   'terrain.detailNormal': [0, D, D, D, D, D],
   'terrain.surfaceResponse': [0, D, D, D, D, D],
   'terrain.macroColour': [0, D, D, D, D, D],
   'terrain.accent': [0, D, D, D, D, D],
   'light.bounce': [0, D, D, D, D, D],
   'light.skyReflection': [0, D, D, D, D, D],
-  'post.on': [false, true, true, true, true, true],
+  // Minimal draws as Low does, one sample a pixel into the chain's own target (#1252). Straight to the
+  // canvas it was four samples, and every shader of the world was built a second time for it at entry.
+  'post.on': [true, true, true, true, true, true],
   // Every level has sun rays: Minimal and Low draw the sky's cheap form (src/fx/post/sunburst.ts).
   'post.shafts': [D, D, D, D, D, D],
   // Fog banks (src/world/weather/fogMap.ts): off at Minimal, one sample at Low, three above.
@@ -373,6 +389,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
   'terrain.marsPebbleShare': [0, 0, 0.5, 0.7, 1, 1],
   'terrain.marsPebbleBudget': [0, 0, 600, 1200, 2400, 3600],
+  // The native plants of Fire's obsidian country (issue 864, src/world/terrain/obsidianFlora/): how far and how many triangles.
+  'flora.obsidianReach': [60, 80, 110, 140, 170, 200],
+  'flora.obsidianBudget': [12000, 25000, 45000, 90000, 130000, 180000],
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
@@ -403,15 +422,21 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
+  // No further than conifers had before #1007, until a phone has measured more.
+  'light.plantShadowReach': [50, 50, 50, 50, 75, 75],
   'lava.particleBudget': [180, 480, 720, 1000, 1600, 2400],
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
   'fauna.residentNear': [0, 0, 0, 8, 12, 16],
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
+  'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
+  'flora.badlandsReach': [0.45, 0.5, 0.6, 0.75, 0.9, 1],
   'water.whaleSharkDrawn': [0, 0, 2, 4, 6, 6],
   'water.whaleSharkNear': [0, 0, 0, 40, 60, 60],
   'water.whaleSharkMid': [90, 90, 90, 120, 160, 160],
+  'water.floeNear': [0, 0, 0, 60, 120, 200],
+  'water.floeMid': [100, 120, 160, 240, 400, 600],
   'water.whaleSharkFar': [220, 220, 220, 260, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
@@ -429,6 +454,9 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
+  // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
+  // GPU time at High and 0.30 ms at Medium. Not measured since each bed term came to be worked out once a pixel.
+  'terrain.bedBreakup': [0, 0, 0, 0, D, D],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
   'sky.viewLut': [1, 1, 1, 1, 0, 0],
   'sky.ionoLayers': [0, 0, 3, 4, 6, 8],
@@ -506,6 +534,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],
   'terrain.marsPebbleBudget': [0, 0, 0, 0, 1200, 2400],
+  'flora.obsidianReach': [50, 60, 80, 110, 140, 170],
+  'flora.obsidianBudget': [8000, 14000, 25000, 40000, 70000, 110000],
 }
 function legacyTerrainPreset(id: string): boolean {
   return !adaptiveTerrainDetail.value && (id === terrainLodRadius.def.id || id === terrainLodMaxStep.def.id)
@@ -559,6 +589,8 @@ export const LOAD_KEY = 'mira.loading.level'
 export const LEVEL_KEY = 'mira.graphics.level'
 export const MANUAL_KEY = 'mira.graphics.manual'
 export const STATE_KEY = 'mira.quality.v2'
+/** Tests and scripts build the controller without a page, which then counts as in view. */
+const pageHidden = () => typeof document !== 'undefined' && document.hidden
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 function storageRead(storage: StorageLike | null, key: string): string | null { try { return storage?.getItem(key) ?? null } catch { return null } }
 function storageWrite(storage: StorageLike | null, key: string, value: string | null) { try { if (value === null) storage?.removeItem(key); else storage?.setItem(key, value) } catch { /* Private mode may reject storage writes. */ } }
@@ -570,7 +602,12 @@ export function beginLoad(storage: StorageLike | null, wanted: QualityLevel): Qu
   return level
 }
 export function finishLoad(storage: StorageLike | null) { storageWrite(storage, LOAD_KEY, null) }
-export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue> }
+export interface SavedQuality { level: QualityLevel; auto: boolean; pinned: boolean; overrides: Record<string, ParamValue>
+  /** Auto dropped to this level, and it is below this device's normal start (#1226). Absent in a save from before that. */
+  dropped?: boolean
+  /** The lowest level whose load did not finish on this device. No recovery starts at it or above (#1226). */
+  crashed?: QualityLevel
+}
 /**
  * The level this device settled on, with the player's fine-tuning. Falls back to the settings
  * of the three earlier tiers (0, 1, 2 become Minimal, Medium, Cinematic), and to nothing when
@@ -588,7 +625,8 @@ export function loadSavedQuality(stores: ReadonlyArray<StorageLike | null>): Sav
         const value = (raw.overrides as Record<string, unknown>)[id]
         if (typeof value === 'number' && Number.isFinite(value) || typeof value === 'boolean') overrides[id] = value
       }
-      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides }
+      return { level: levelNumber(raw.level), auto: raw.auto !== false, pinned: raw.pinned === true, overrides,
+        ...(typeof raw.dropped === 'boolean' ? { dropped: raw.dropped } : {}), ...(typeof raw.crashed === 'number' && Number.isFinite(raw.crashed) ? { crashed: levelNumber(raw.crashed) } : {}) }
     } catch { /* Corrupt state is treated as absent. */ }
   }
   for (const store of stores) {
@@ -1739,7 +1777,9 @@ export interface QualitySource {
  *   off holds the level at its full budget; only the load crash fallback still lowers it.
  * - Automatic climbs never exceed what the graphics stack can do or the crash fallback level.
  * - The level, the pin, automation and the overrides are saved, so the next visit starts
- *   where this one settled.
+ *   where this one settled. A level Auto dropped to is tried one level higher, up to the
+ *   device's normal start: on a phone nothing else brings it back (#1226). The higher level is
+ *   saved once a world has loaded at it, and a level that crashed is not tried again.
  */
 export class QualityController implements QualitySource {
   /** Crash marker: tab scoped, so another tab does not look like a failed load. */
@@ -1756,6 +1796,18 @@ export class QualityController implements QualitySource {
   private capability: Capability = { start: 3, ceiling: 5 }
   private crashCap: QualityLevel = 5
   private firstVisit = true
+  /**
+   * Coming back from an automatic drop (#1226).
+   * dropped: Auto lowered the level, and nobody has chosen one since. Saved while it is below the normal start.
+   * from: the dropped level this visit started one above, until a world has loaded at the higher one.
+   * crashed: the lowest level whose load did not finish on this device.
+   */
+  private recovery: { dropped: boolean; from: QualityLevel | null; crashed: QualityLevel | null } = { dropped: false, from: null, crashed: null }
+  /** A world is loading (beginEntryLoad to finishEntryLoad). */
+  private entering = false
+  /** The page has been hidden during this load, with the graphics device still there. A phone may take it back then, which says nothing about the level. */
+  private hiddenInLoad = false
+  private get deviceLost() { return (this.renderer as { _isDeviceLost?: boolean } | null)?._isDeviceLost === true }
   /** A level from the address is for this page load only and is not saved as the device's level. */
   private transient = false
   private writing = 0
@@ -1799,6 +1851,9 @@ export class QualityController implements QualitySource {
   }
   private readonly onVisibility = () => {
     if (!document.hidden) this.onGameMode()
+    // Leaving a page hides it too, after pagehide: once the device is lost in view, that must not excuse the level.
+    if (this.loading || this.entering) { this.hiddenInLoad ||= document.hidden && !this.deviceLost; this.markLoad() }
+    if (this.recovery.from !== null) this.save()
     this.history.resetEvidence()
     this.publishPerformance()
   }
@@ -1847,6 +1902,8 @@ export class QualityController implements QualitySource {
     const target = (g.level - 1) as QualityLevel
     this.manualChange(target, () => {
       if (this.disposed || g.level !== offer.level) return
+      const { crashed } = this.recovery
+      this.recovery = { dropped: false, from: null, crashed: crashed !== null && target < crashed ? crashed : null }
       g.lowerManualLevel()
       this.lastReason = 'manual'
       this.apply('player')
@@ -1874,15 +1931,44 @@ export class QualityController implements QualitySource {
   private publishQuality() {
     this.state = null
     if (this.disposed) return
-    const g = this.governor
-    if (!this.transient) saveQuality(this.store, { level: g.level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides })
+    this.save()
     const state = this.getQualityState()
     for (const listener of this.qualityListeners) listener(state)
+  }
+  /**
+   * Keep the level for the next visit. One a recovery is trying is not kept until a world has loaded at
+   * it: until then the save holds the level it came from and, while something loads at the higher one,
+   * names that as crashed. So a crash leaves the right save behind even if the tab, and its own crash
+   * marker, are gone. Leaving the page or hiding it is not a crash, but losing the graphics device in view is.
+   */
+  private save(leaving = false) {
+    if (this.transient) return
+    const g = this.governor, { dropped, from, crashed } = this.recovery, automatic = g.auto && !g.levelPinned
+    const trying = from !== null && automatic && g.level > from
+    const atRisk = trying && (this.loading || this.entering) && (this.deviceLost ? !this.hiddenInLoad : !(leaving || pageHidden()))
+    const worst = atRisk ? Math.min(g.level, crashed ?? g.level) as QualityLevel : crashed
+    const level = trying ? from : g.level
+    saveQuality(this.store, { level, auto: g.auto, pinned: g.levelPinned, overrides: this.overrides,
+      // Kept while Auto is off, so turning it on again still brings the level back.
+      dropped: dropped && !g.levelPinned && level < defaultStartLevel(this.capability), ...(worst === null ? {} : { crashed: worst }) })
+  }
+  /**
+   * The tab's crash marker: the level being loaded, kept only while the player can see the page or
+   * after the graphics device was lost in view. Phones close hidden tabs to get their memory back, and
+   * the page is not told, so that must not read as a crash of this level (#1226). Every write goes
+   * through here, after the old marker has been read.
+   */
+  private markLoad(leaving = false) {
+    const underWay = this.loading || this.entering
+    if (this.transient && underWay && !leaving) return
+    const atRisk = underWay && !this.transient && (this.deviceLost ? !this.hiddenInLoad : !(leaving || pageHidden()))
+    if (atRisk) storageWrite(this.session, LOAD_KEY, String(this.governor.level))
+    else finishLoad(this.session)
   }
   /** Isolate a scripted quality sweep from saved settings and the live governor’s recovery evidence. */
   beginDiagnosticSweep() {
     const original = this.governor, store = this.store, transient = this.transient
-    const overrides = this.overrides, reason = this.lastReason, budget = this.budget
+    const overrides = this.overrides, reason = this.lastReason, budget = this.budget, recovery = { ...this.recovery }
     const changes = [...this.levelChanges], changeCount = this.levelChangeCount, counting = this.counting
     this.counting = null
     this.store = null
@@ -1902,6 +1988,7 @@ export class QualityController implements QualitySource {
       restore: () => {
         this.governor = original
         this.overrides = overrides
+        this.recovery = recovery
         this.lastReason = reason
         this.transient = true
         this.budget = budget
@@ -1978,13 +2065,14 @@ export class QualityController implements QualitySource {
   holdLevel(change: () => void): () => boolean {
     // It is itself such a return: if that runs out of time too, it ends there.
     if (change === this.levelReturn) return () => false
-    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices
+    const { level, levelPinned } = this.governor, overrides = { ...this.overrides }, choices = this.levelChoices, recovery = { ...this.recovery }
     return () => {
       if (this.disposed || this.governor.level === level || this.levelChoices !== choices) return false
       this.manualChange(level, this.levelReturn = () => {
         if (this.disposed || this.levelChoices !== choices) return
         this.governor.reset(level, 'manual')
         this.governor.levelPinned = levelPinned
+        this.recovery = recovery
         this.overrides = { ...overrides }
         this.lastReason = 'manual'
         this.reapply = true
@@ -2001,6 +2089,9 @@ export class QualityController implements QualitySource {
     this.manualChange(target, () => {
       if (this.disposed) return
       this.transient = false
+      // Asked for by hand, a level that once crashed may be tried again. A lower choice says nothing about it.
+      const { crashed } = this.recovery
+      this.recovery = { dropped: false, from: null, crashed: crashed !== null && target < crashed ? crashed : null }
       this.governor.setManualLevel(target)
       this.governor.bots?.release?.()
       this.lastReason = 'manual'
@@ -2166,8 +2257,20 @@ export class QualityController implements QualitySource {
     if (pending !== null && !this.transient) this.crashCap = Math.max(0, levelNumber(Number(pending)) - 1) as QualityLevel
     // A level in the address (?gfx=) is a choice made by hand for this page load. It pins the
     // level like setLevel, and nothing is saved until the player changes a setting.
-    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, saved?.level ?? defaultStartLevel(this.capability))
-    if (!this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    const normal = defaultStartLevel(this.capability)
+    // One hot visit must not lower every later one: a level Auto dropped to is tried one higher (#1226).
+    // Never one the player chose, and never a level whose load did not finish: it may crash again.
+    // A save from before #1226 cannot say why its level is low. It is raised too, and from then on it can.
+    const crashed = pending === null || this.transient ? saved?.crashed ?? null : Math.min(levelNumber(Number(pending)), saved?.crashed ?? 5) as QualityLevel
+    this.recovery.crashed = crashed
+    if (saved && saved.dropped !== false && !saved.pinned && pending === null && !this.transient) {
+      this.recovery.dropped = true
+      if (saved.auto && saved.level < Math.min(normal, crashed === null ? normal : crashed - 1)) this.recovery.from = saved.level
+    }
+    const wanted = this.recovery.from === null ? saved?.level ?? normal : this.recovery.from + 1 as QualityLevel
+    // In a tab opened hidden, the marker beginLoad leaves is taken back by the apply() that ends this constructor (markLoad).
+    const level: QualityLevel = override !== undefined ? override : beginLoad(this.session, wanted)
+    this.hiddenInLoad = pageHidden()
     if (saved) { this.overrides = { ...saved.overrides }; this.write(autoQuality.def.id, saved.auto) }
     // The frame-rate cap and the highest automatic render scale are kept on the device, like the render resolution.
     const savedCap = Number(storageRead(this.store, FRAME_CAP_KEY)); if (Number.isFinite(savedCap) && savedCap >= 0 && storageRead(this.store, FRAME_CAP_KEY) !== null) this.write(frameCap.def.id, savedCap)
@@ -2321,7 +2424,10 @@ export class QualityController implements QualitySource {
     const ceiling = Math.min(this.capability.ceiling, this.crashCap) as QualityLevel
     this.governor.setCeiling(ceiling)
     // A first visit starts where the probe says; a returning one keeps its level unless the stack can no longer carry it.
-    const level = Math.min(this.governor.level, this.firstVisit && !this.governor.levelPinned ? defaultStartLevel(this.capability) : ceiling) as QualityLevel
+    // One that starts a level above an earlier drop (#1226) goes no higher than the start the probe allows.
+    const normal = defaultStartLevel(this.capability)
+    const most = this.firstVisit && !this.governor.levelPinned ? normal : this.recovery.from === null ? ceiling : Math.min(ceiling, Math.max(this.recovery.from, normal))
+    const level = Math.min(this.governor.level, most) as QualityLevel
     if (level !== this.governor.level) { this.governor.reset(level, 'level-drop'); this.lastReason = 'level-drop' }
     this.apply('start')
   }
@@ -2420,6 +2526,7 @@ export class QualityController implements QualitySource {
       this.shadingRevision++
       if (by === 'player') this.overrides = {}
       if (this.appliedLevel >= 0 && this.appliedLevel !== level) {
+        if (by === 'governor' && level < this.appliedLevel && this.lastReason !== 'manual') this.recovery.dropped = true
         this.levelChangeCount++
         const record: LevelChangeRecord = { from: this.appliedLevel as QualityLevel, to: level, by, covered, pipelinesCreated: null }
         this.levelChanges.push(record); if (this.levelChanges.length > 16) this.levelChanges.shift()
@@ -2440,7 +2547,7 @@ export class QualityController implements QualitySource {
     const s = g.settings
     this.appliedLevel = level
     if (qualityLevel.value !== level) this.write(qualityLevel.def.id, level)
-    if (this.loading && !this.transient) storageWrite(this.session, LOAD_KEY, String(level))
+    if (this.loading || this.entering) this.markLoad()
     this.writePreset(by, covered)
     if (s.terrainRadius !== undefined && s.terrainRadius !== terrainLodRadius.value) this.write(terrainLodRadius.def.id, s.terrainRadius)
     if (s.taauScale !== undefined && Math.abs(s.taauScale - Number(params.get('post.taauScale')?.value ?? s.taauScale)) > 1e-4) this.write('post.taauScale', s.taauScale)
@@ -2494,16 +2601,31 @@ export class QualityController implements QualitySource {
   /** Finish the startup load once the galaxy lobby is live without precompiling world shaders behind it. */
   finishLobbyLoad() {
     if (!this.loading) return
-    this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+    this.loading = false; this.markLoad(); reportLoading('ready', 1)
+    if (this.recovery.from !== null) this.save()
     for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
   }
   /** Guard first-entry shader compilation with the same crash marker used during startup. */
-  beginEntryLoad() { if (!this.transient) storageWrite(this.session, LOAD_KEY, String(this.governor.level)) }
-  finishEntryLoad() { finishLoad(this.session) }
+  beginEntryLoad() {
+    this.entering = true; this.hiddenInLoad = pageHidden()
+    this.markLoad()
+    if (this.recovery.from !== null) this.save()
+  }
+  finishEntryLoad() {
+    this.entering = false
+    this.markLoad()
+    // A world loaded at this level: a recovery may keep it, and it is no longer one that crashed.
+    const { from, crashed } = this.recovery, proved = crashed !== null && this.governor.level >= crashed
+    if (from === null && !proved) return
+    this.recovery.from = null
+    if (proved) this.recovery.crashed = null
+    this.save()
+  }
   private readonly onPageLeave = () => {
     // Normal reloads, tab closes, and Android WebView app switches fire pagehide/beforeunload,
     // whereas real GPU/OOM renderer crashes terminate without firing either (#445).
-    finishLoad(this.session)
+    this.markLoad(true)
+    if (this.recovery.from !== null) this.save(true)
   }
   /**
    * Once per rendered frame. `judge` is false while a lobby or menu is on screen: those
@@ -2524,7 +2646,8 @@ export class QualityController implements QualitySource {
       c.leftMs -= dtMs; if (c.leftMs <= 0) this.counting = null
     }
     if (this.loading && metrics.drawCalls > 0) {
-      this.loading = false; finishLoad(this.session); reportLoading('ready', 1)
+      this.loading = false; this.markLoad(); reportLoading('ready', 1)
+      if (this.recovery.from !== null) this.save()
       // The load finished at this level: the three-tier settings have been carried over and can go.
       for (const store of [this.store, this.session]) { storageWrite(store, LEVEL_KEY, null); storageWrite(store, MANUAL_KEY, null) }
     }

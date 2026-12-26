@@ -1,8 +1,12 @@
+import { growTimber, timberOf } from '../timber'
+import { PlantSpace, kindProfile, landKinds, plantStack, seatInOrder, stemSpacing } from '../plantSpace'
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { lodLevelMesh, placeLod, uploadLod, type LodLevelMesh } from '../../lod/lodInstances'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -13,17 +17,21 @@ import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
-import { structuralOccupancy } from '../sceneryOccupancy'
+import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_MIRE } from '../SucculentGroves'
-import { grow, species, type Kind, type Tier } from './flora'
+import { grow, species, type Kind } from './flora'
+import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
+import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export type Water = (x: number, z: number) => number
-export type Site = { x: number; z: number }
+export type Site = { x: number; z: number; plants?: readonly unknown[] }
 type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
+/** The widest a pad or lotus is drawn, metres at a scale of 1. */
+const LOBE = 1.636
 
 // The widest lobe reaches 1.57 * 1.042 metres. Check both the rim and an
 // inner ring so a narrow spit of land cannot hide between centre and rim.
@@ -39,10 +47,15 @@ export function poolFits(sampler: HeightSampler, level: Water, x: number, z: num
   return true
 }
 
-export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
+export function mirePlantStack(p: Plant) {
+  const id = 'mire:' + p.kind
+  return plantStack(kindProfile(id), id, { ...p, girth: p.scale, height: p.scale })
+}
+
+export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[], unfiltered = false) {
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
-  if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-flora')) return sites
   const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
   const reserve = (p: Site, radius: number) =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Mire flora', clearance: 0 })
@@ -53,22 +66,31 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
     if (base.featured) reserve(base.featured, 36)
   }
   for (const g of grottos) reserve(g, 28)
+  const planted = new SceneryOccupancy(size)
+  const stem = (kind: Kind, floating: boolean, scale: number) =>
+    floating ? 1.73 * scale : kind === 'lantern' ? 2.5 * scale : 4.3 * scale
   const random = rng(data.seed ^ 0x802a)
   const normal = new T.Vector3()
+  function dry(x: number, z: number, ground: number, water: number) {
+    return ground - water >= 1.9 && ground - water <= 20 && sampler.normalAt(x, z, normal).y >= .964
+  }
+  function space(x: number, z: number, radius: number, ground: number, gap: number) {
+    return !occupied.overlaps(x, z, radius, gap) && !forest.overlaps(x, z, radius)
+      && !nearEnclosurePlan(data, x, z, radius + 4, ground)
+  }
   function place(x: number, z: number, kind: Kind) {
     const floating = kind === 'lotus' || kind === 'pad'
     const ground = sampler.heightAt(x, z), water = level(x, z)
     // Leave the immediate shoreline for the star-blooms.
     if (!Number.isFinite(water) || (floating ? water - ground < .75 || water - ground > 4
-      : ground - water < 1.9 || ground - water > 20 || sampler.normalAt(x, z, normal).y < .964)) return false
+      : !dry(x, z, ground, water))) return false
     const scale = kind === 'lantern' ? .72 + random() * .5 : kind === 'pad' ? .46 + random() * .53 : .72 + random() * .28
-    const radius = floating ? 1.73 * scale : kind === 'lantern' ? 2.5 * scale : 4.3 * scale
-    if (occupied.overlaps(x, z, radius, floating ? .45 : 2) || forest.overlaps(x, z, radius)
-      || nearEnclosurePlan(data, x, z, radius + 4, ground)) return false
+    const radius = stem(kind, floating, scale), gap = floating ? .45 : 2
+    if (!space(x, z, radius, ground, gap) || planted.overlaps(x, z, radius, gap)) return false
     if (floating && !poolFits(sampler, level, x, z, water, scale)) return false
     const plant = { x, y: floating ? water : ground - .04, z, kind, scale, yaw: random() * tau, floating }
     sites.push(plant)
-    reserve(plant, radius)
+    planted.register({ x, z, radius, category: 'Mire flora', clearance: 0 })
     return true
   }
 
@@ -88,44 +110,95 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
       }
     }
   }
-  return sites
+  if (unfiltered) return sites
+  // Preserve both the original random stream and the ground chosen for pads and lotuses.
+  const radius = (p: Plant) => stem(p.kind, p.floating, p.scale)
+  const stems = stemSpacing(sites, size, radius, 4.3 + 2)
+  return seatInOrder(sites, landKinds.mire, p => p.kind, mirePlantStack, new PlantSpace(size), {
+    accepted: stems.accepted,
+    moved(p, x, z) {
+      if (stems.overlaps(p, x, z, radius(p) + 2)) return null
+      const ground = sampler.heightAt(x, z)
+      if (!dry(x, z, ground, level(x, z)) || !space(x, z, radius(p), ground, 2)) return null
+      return { ...p, x, y: ground - .04, z }
+    },
+  })
 }
 
-function batch(kind: Kind, tier: Tier, capacity: number, material: T.Material) {
-  const geo = grow(kind, tier, 802)
-  const mesh = new T.InstancedMesh(geo, material, capacity)
-  mesh.name = 'Mire flora ' + kind + ' ' + ['hero', 'mid', 'far'][tier]
-  mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
-  mesh.frustumCulled = false
-  mesh.receiveShadow = true
-  mesh.visible = false
-  mesh.count = 0
-  return { mesh, cost: geo.index!.count / 3, dirty: false }
-}
+/**
+ * How far each plant's wood reaches where it meets the ground, in metres at a scale of 1: the
+ * widest root of its widest level. The ground cover grows outside it, so no cattail comes up
+ * through a flare. The lotus and the pad float.
+ */
+export const FOOT = { spire: 1.95, crown: 1.75, lantern: .4, ripple: 1.35, catcher: 3.55 } as const
+
+const levels = ['hero', 'mid', 'far'] as const
+/**
+ * The Mire plants' levels (issue 1015): each plant's own distance for its own size, one with a
+ * crown's reach (`CROWN`, metres) being 1. Before, near shapes were dealt out nearest first from a count and a triangle
+ * allowance, so a plant changed shape because of what else was in view.
+ */
+const CROWN = 4.2
+const view = { detail: 1, small: false }
+export const MIRE_LOD = registerLodKind({
+  id: 'mire.flora', levels, transition: 'dither', shadow: 'none',
+  reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
+})
 
 export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  waves: Water = level, world?: RAPIER.World) {
+  world?: RAPIER.World) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
-  const size = sampler.data.size, atlas = paintVeins(802), skin = surface(atlas)
-  const batches = new Map<Kind, ReturnType<typeof batch>[]>()
+  const size = sampler.data.size, atlas = paintVeins(802)
+  const masked = solidMask(resolvedQualityProfile() === 'mobile'), skin = surface(atlas, masked)
+  // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
+  const afloat = surface(atlas, masked, skin), floats = (kind: Kind) => kind === 'lotus' || kind === 'pad'
+  const batches = new Map<Kind, { levels: LodLevelMesh[]; bounds: T.Sphere }>()
   for (const kind of species) {
     const capacity = sites.filter(p => p.kind === kind).length
     if (!capacity) continue
-    const tiers = ([0, 1, 2] as const).map(i => batch(kind, i, capacity, skin.material))
-    batches.set(kind, tiers)
+    const mat = (floats(kind) ? afloat : skin).material
+    const tiers = ([0, 1, 2] as const).map(i => lodLevelMesh(i === 0 ? growTimber(grow, kind) : grow(kind, i, 802), mat, capacity,
+      'Mire flora ' + kind + ' ' + levels[i], { tinted: false, masked }))
+    const shape = tiers[0].mesh.geometry
+    shape.computeBoundingSphere()
+    batches.set(kind, { levels: tiers, bounds: shape.boundingSphere! })
     for (const b of tiers) scene.add(b.mesh)
   }
-  const all = [...batches.values()].flat()
-  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y, tilt: new T.Quaternion(), wasTilted: false }))
+  const all = [...batches.values()].flatMap(b => b.levels)
+  const items = sites.map((p, index) => {
+    const { levels: tiers, bounds } = batches.get(p.kind)!
+    return {
+      p, index, tiers, bounds, size: bounds.radius * p.scale / CROWN, x: p.x, z: p.z, d: 0, y: p.y,
+      tilt: new T.Quaternion(), pad: p.floating ? newPad(p.x, p.z, LOBE * p.scale) : undefined as Pad | undefined,
+    }
+  })
+  const field = new LodField(MIRE_LOD, items.length)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
+  // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
+  const taken = structuralOccupancy(sampler.data), forest = forestOccupancy(sampler.data)
+  const pads = new FloatingPads(size, {
+    level,
+    // The depth a pad is planted with (poolFits), in the same pool.
+    afloat(x, z, height) {
+      const water = level(x, z)
+      return Math.abs(water - height) < .08 && water - sampler.heightAt(x, z) >= .35
+    },
+    taken(x, z, radius) {
+      let met = taken.overlaps(x, z, radius, 0) || forest.overlaps(x, z, radius)
+      if (!met) physics.forEachSolidTrunkNear(x, z, radius, () => { met = true })
+      return met
+    },
+  })
+  const movers: PadMover[] = []
+  pads.setPads(size, items.flatMap(item => item.pad ?? []))
   for (const item of items) {
     const p = item.p
+    if (p.floating) continue
     const shapeGeo = item.tiers[1]?.mesh.geometry ?? item.tiers[0].mesh.geometry
     const shape = cachedAstraChainShape('mire:' + p.kind, shapeGeo)
-    const floating = p.floating
-    const radius = floating ? 1.73 * p.scale : p.kind === 'lantern' ? 2.5 * p.scale : 4.1 * p.scale
+    const radius = p.kind === 'lantern' ? 2.5 * p.scale : 4.1 * p.scale
     springPlants.push({
       x: p.x,
       y: p.y,
@@ -135,8 +208,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       scale: p.scale,
       radius,
       shape,
-      soft: floating,
-      softBend: floating ? 0.42 : undefined,
+      wood: timberOf(grow, p.kind),
       wake: radius + 14,
       tilt: item.tilt,
     })
@@ -156,43 +228,56 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     bucket.push(item)
   }
   const ordered: typeof items = []
-  const matrix = new T.Matrix4(), scale = new T.Vector3()
-  let warmMesh: T.InstancedMesh | null = null
+  const matrix = new T.Matrix4(), sphere = new T.Sphere()
+  const warmMeshes: T.InstancedMesh[] = []
   const warmPos = new T.Vector3(), warmQuat = new T.Quaternion(), warmScale = new T.Vector3(0.001, 0.001, 0.001)
   return {
-    sites, skin,
+    sites, skin, afloat,
+    /** Each plant's level and hand-over, in the order of `sites`. */
+    field,
     get floraSprings() { return physics.floraSprings },
     get springPlantCount() { return physics.springPlantCount },
     colliderCount() { return physics.activeTrunkColliderCount },
     syncColliders(px: number, pz: number) { physics.syncColliders(px, pz) },
     stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
       physics.stepSprings(body, dt, extraBodies)
+      pads.step(dt, padMovers(body, extraBodies, movers))
     },
+    pads,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!all.length) return
-      if (!warmMesh) {
-        warmMesh = new T.InstancedMesh(all[0].mesh.geometry, skin.material, 1)
+      // One for each material that has plants here.
+      if (!warmMeshes.length) for (const { material } of [skin, afloat]) {
+        const drawn = all.find(b => b.mesh.material === material)
+        if (!drawn) continue
+        const warmMesh = new T.InstancedMesh(drawn.mesh.geometry, material, 1)
         warmMesh.name = 'Mire flora warm-up'
         warmMesh.visible = false
         warmMesh.frustumCulled = false
         warmMesh.receiveShadow = true
         warmMesh.instanceMatrix.setUsage(T.StreamDrawUsage)
         scene.add(warmMesh)
+        warmMeshes.push(warmMesh)
       }
       camera.getWorldDirection(warmPos).multiplyScalar(4).add(camera.position)
-      warmMesh.setMatrixAt(0, matrix.compose(warmPos, warmQuat.identity(), warmScale))
-      warmMesh.instanceMatrix.needsUpdate = true
-      yield warmMesh
+      matrix.compose(warmPos, warmQuat.identity(), warmScale)
+      for (const warmMesh of warmMeshes) {
+        warmMesh.setMatrixAt(0, matrix)
+        warmMesh.instanceMatrix.needsUpdate = true
+      }
+      yield* warmMeshes
     },
-    update(dt: number, eye: Vec3Like, sun: number) {
+    update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum) {
       if (dt > 0) {
         skin.seconds.value += dt
         skin.daylight.value = T.MathUtils.clamp(sun * 5, 0, 1)
       }
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const hero = small ? 15 : 36, mid = small ? 43 : 88, far = small ? 111 : 210
-      const farSq = far * far
-      for (const b of all) { b.mesh.count = 0; b.dirty = false }
+      const far = small ? 111 : 210, farSq = far * far
+      view.small = small
+      view.detail = qualityBudget(resolvedQualityProfile()).detail
+      const reaches = MIRE_LOD.reaches(), zoom = lodViewFactor(fov)
+      for (const b of all) b.mesh.count = 0
       ordered.length = 0
       const visit = (list: typeof items) => {
         for (let i = 0; i < list.length; i++) {
@@ -200,6 +285,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           const { p } = item
           item.x = nearestImage(p.x, eye.x, size)
           item.z = nearestImage(p.z, eye.z, size)
+          if (item.pad) { item.x += item.pad.ox; item.z += item.pad.oz }
           item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
           if (item.d <= farSq) ordered.push(item)
         }
@@ -217,42 +303,32 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           }
         }
       }
-      // Near plants get first claim. Reserve part of the budget for distant
-      // silhouettes instead of letting a handful of detailed crowns empty the horizon.
+      // Nearest first, so near leaves hide far ones before those are shaded. Order only: no level
+      // depends on it.
       ordered.sort((a, b) => a.d - b.d)
-      let remaining = small ? 69000 : 550000, heroes = small ? 3 : 20
+      field.begin()
       for (const item of ordered) {
-        const { p, d, x, z, tiers } = item
+        const { p, x, z, pad } = item, distance = Math.sqrt(item.d)
         if (p.floating) {
           const water = level(p.x, p.z)
           if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
-          if (dt > 0) item.y = waves(p.x, p.z) + .035
+          // At rest here: the drawn waves lift it where it is drawn (surface.ts).
+          if (dt > 0) item.y = water + .035
         }
-        let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
-        if (tier === 0 && remaining - tiers[0].cost < (small ? 32000 : 185000)) tier++
-        if (tier === 1 && remaining - tiers[1].cost < (small ? 18000 : 85000)) tier++
-        const b = tiers[tier], { mesh } = b
-        if (remaining < b.cost) break
-        remaining -= b.cost
-        if (!tier) heroes--
-        const i = mesh.count++, m = mesh.instanceMatrix.array, k = i * 16
-        const tilted = item.tilt.w < 0.9999995 || item.tilt.x !== 0 || item.tilt.z !== 0
-        if (!tilted && !item.wasTilted && m[k + 12] === Math.fround(x) && m[k + 13] === Math.fround(item.y) && m[k + 14] === Math.fround(z)) continue
-        item.wasTilted = tilted
-        mesh.setMatrixAt(i, composeTiltedMatrix(matrix, x, item.y, z, p.yaw, p.scale, p.scale, p.scale, item.tilt))
-        b.dirty = true
+        // The last stretch before the end of the reach shrinks a plant into the ground or the water.
+        const scale = p.scale * lodEdge(distance, far)
+        composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0), scale, scale, scale, item.tilt)
+        if (frustum && !frustum.intersectsSphere(sphere.copy(item.bounds).applyMatrix4(matrix))) continue
+        field.step(item.index, distance * zoom / item.size, dt, reaches)
+        placeLod(item.tiers, field, item.index, matrix, null)
       }
-      for (const b of all) {
-        b.mesh.visible = b.mesh.count > 0
-        if (b.dirty) b.mesh.instanceMatrix.needsUpdate = true
-      }
+      for (const b of all) uploadLod(b)
     },
     dispose() {
       physics.dispose()
-      if (warmMesh) {
+      for (const warmMesh of warmMeshes.splice(0)) {
         warmMesh.removeFromParent()
         warmMesh.dispose()
-        warmMesh = null
       }
       for (const { mesh } of all) {
         mesh.removeFromParent()
@@ -260,6 +336,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         mesh.geometry.dispose()
       }
       skin.material.dispose()
+      afloat.material.dispose()
       deferTextureDispose(atlas)
     },
   }

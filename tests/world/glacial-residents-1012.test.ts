@@ -22,6 +22,7 @@ import { proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCrea
 import { reachable, surveyResidents, type ResidentSurvey } from '../../src/world/creatures/glacialFauna/habitat'
 import { planResidents, Residents, type Resident, type ResidentPlans } from '../../src/world/creatures/glacialFauna/residents'
 import { gatheringAt } from '../../src/world/creatures/glacialFauna/yetiLife'
+import * as rounds from '../../src/world/creatures/glacialFauna/yetiRound'
 import { campRound } from '../../src/world/creatures/glacialFauna/yetiRound'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { yetiLookAtRest } from '../../src/world/creatures/glacialFauna/yeti'
@@ -62,6 +63,9 @@ let data: TerrainData, sampler: HeightSampler, plans: ResidentPlans, survey: Res
 beforeAll(() => {
   const glacial = planetById('ice')!
   data = generateTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial))
+  // Plan on the finished terrain. Opening caves changes which meadow is reachable.
+  sealSeam(data)
+  applyRealHoleOpenings(data)
   sampler = new HeightSampler(data)
   survey = surveyResidents(data, sampler)
   plans = planResidents(data, sampler)
@@ -241,11 +245,15 @@ describe('Glacial residents (#1012)', () => {
       forEachWildlife((x, _y, z, _radius, _buffer, id) => { if (id === 'glacial-polar-bear') bears.push([x, z]) })
       expect(bears.length).toBeGreaterThan(0)
       for (const [x, z] of bears) expect(wildlifeCompanyAt(x + 10, z, size)).toBe(true)
-      // By day the family potters about its camp. Sixty metres off there is nobody to stay for.
+      // The hall is occupied by day. The empty snow is beyond the parking
+      // place on the arrival side, which can face any compass direction.
       clock = night + yeti.group.cycle / 2
       family.update(1)
       expect(wildlifeCompanyAt(parking.x, parking.z, size)).toBe(true)
-      expect(wildlifeCompanyAt(parking.x + 60, parking.z, size)).toBe(false)
+      const { approach } = gathering
+      expect(wildlifeCompanyAt(parking.x + 60*approach.x, parking.z + 60*approach.z, size)).toBe(false)
+      const hall = plans.hall!.access.hearth
+      expect(wildlifeCompanyAt(hall.x, hall.z, size)).toBe(true)
     } finally { family.dispose(); setDayClock(roomSeconds) }
   })
 
@@ -254,7 +262,9 @@ describe('Glacial residents (#1012)', () => {
     if (!yeti || !gathering || !syncCamp) throw Error('The Glacial family has no route to camp')
     const day = sunDayLength.value, hour = sunTimeOfDay.value
     const residents = new Residents(plans, sampler, data.size)
+    const departures = residents.yeti.map(one => one.member.legs.find(l => !l.still)?.path)
     try {
+      expect(departures.filter(Boolean)).toHaveLength(7)
       sunDayLength.value = 0
       const shift = hourWhere(yeti.x, data.size, BASE) - hour
       sunTimeOfDay.value = (19 - shift + 24) % 24
@@ -267,7 +277,21 @@ describe('Glacial residents (#1012)', () => {
       }
       sunTimeOfDay.value = (12 - shift + 24) % 24
       syncCamp()
-      expect(residents.yeti.filter(one => one.member.legs.some(l => !l.still))).toHaveLength(7)
+      // At fixed noon there is no trip through the entrance. A walker
+      // without a private loop stays out at its own destination.
+      for (const one of residents.yeti) {
+        const out = departures[one.index]
+        const seat = gathering.seats[one.index]
+        const pose = newCreaturePose(one.member.spec.species.legs.length)
+        creaturePose(one.plan, one.group, one.index, BASE, one.ground, pose)
+        if (!out) expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeLessThan(.01)
+        else {
+          expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeGreaterThan(one.member.spec.species.radius * one.member.spec.scale)
+          if (!one.member.legs.some(l => !l.still))
+            expect(apart(pose.x, pose.z, out.x.at(-1)!, out.z.at(-1)!)).toBeLessThan(.01)
+        }
+      }
+      expect(residents.yeti.some(one => one.member.legs.some(l => !l.still))).toBe(true)
     } finally {
       sunDayLength.value = day
       sunTimeOfDay.value = hour
@@ -528,20 +552,30 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
-  it('greets a parked driver with one wave at noon even when the family stays home', () => {
-    // A change to the planting can open a full walk in a former stay at home world.
-    const settings = settingsForRecipe(planetById('ice')!)
-    function findCamp() {
-      // Seed 57 is a verified stay-at-home Glacial world; fall back to 1..96 if planting changes.
-      const order = [57, ...Array.from({ length: 96 }, (_, i) => i + 1).filter(s => s !== 57)]
-      for (const seed of order) {
-        const land = generateTerrain(seed, settings)
-        const snow = new HeightSampler(land)
-        if (planResidents(land, snow).gathering?.local) return { data: land, sampler: snow }
+  it('reuses the obstacle list between bot steering queries at the two fires', async () => {
+    await initPhysics()
+    const { world } = harness(0, false)
+    const game = { world, camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const obstacles = family.campObstacles!()
+      const hall = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+      for (const { x, z } of [family.plans.gathering!.hearth, { x: hall.hearthX, z: hall.hearthZ }]) {
+        expect(obstacles!.some(o => apart(x, z, o.x, o.z) < 25)).toBe(true)
       }
-      throw Error('No family staying home among the first 96 worlds')
+      expect(family.campObstacles!()).toBe(obstacles)
+    } finally {
+      family?.dispose()
+      world.free()
     }
-    const camp = findCamp()
+  })
+
+  it('greets a parked driver with one wave at noon even when the family stays home', () => {
+    // Exercise the fallback even when every sampled meadow has a walking route.
+    const noRoute = vi.spyOn(rounds, 'campRoundSteps').mockImplementation(function* () { return undefined })
+    const camp = { data, sampler }
     const camera = new THREE.PerspectiveCamera()
     const game = { camera, scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
     const day = sunDayLength.value, hour = sunTimeOfDay.value
@@ -573,6 +607,7 @@ describe('Glacial residents (#1012)', () => {
       expect(waves(12, 0)).toBe(1)
       expect(waves(20, 20)).toBe(0)
     } finally {
+      noRoute.mockRestore()
       family?.dispose()
       sunDayLength.value = day
       sunTimeOfDay.value = hour

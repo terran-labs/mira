@@ -65,7 +65,7 @@ export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, s
   const hot = coal.x.mul(breath).mul(gas.look.w.mul(.65).add(1)).mul(fissure).clamp()
   fuel.emissiveNode = light.warmth.add(vec3(hot.mul(2.25), hot.mul(hot.mul(.99).add(.42)), hot.mul(.008)))
 
-  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface)
+  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface, light.source, worldSize)
   pool.name = 'Hearth light on snow'
   root.add(pool)
   registerAcrossWater(pool, 'above')

@@ -23,8 +23,9 @@ import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
-import { KIND_VOLCANIC, isLandlocked, worldSeaCaves } from '../settings'
+import { isLandlocked, worldSeaCaves } from '../settings'
 import { isFreshwaterWorld } from '../worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { findMultiLakeCliffShelter } from './cliffShelter'
 import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -212,10 +213,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
 export function worldHasOceanSeaCaves(data: TerrainData): boolean {
   if (!data.settings.caves) return false
   if ((data.settings.seaCaves ?? 1) <= 0) return false
-  if (data.settings.dry > 0) return false
-  if (isLandlocked(data.settings)) return false
-  if (data.settings.kind === KIND_VOLCANIC) return false
-  return true
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:ocean-caves')
 }
 
 interface SubmarineThroughSpec {

@@ -49,10 +49,10 @@ const farNear = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const farFrom = (uniform(-1e9) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferFrom ? CONIFER_FADE.near.value : -1e9)) as Node<'float'>
 /**
- * 1 for a mesh that leaves late (userData.coniferLate, per object): an upright tree, a redwood.
- * Its two forms are 60 m tall and do not cover the same pixels, so trading them pixel for pixel
- * through one dither showed sky through the crown as a grey net. Its next form fades in over the
- * first half of the band and this mesh fades out over the second, so one of them is always whole.
+ * 1 for a mesh that leaves late (userData.coniferLate, per object): every pictured tree (#1109).
+ * A 3D crown and its distant billboard do not cover identical pixels, so trading them 50/50
+ * through one dither showed sky and wire-mesh halos through the crown. Its next form arrives in
+ * full over the first half of the band and this mesh leaves over the second, so one is always whole.
  */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const leavesLate = (uniform(0) as any).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.coniferLate ? 1 : 0)) as Node<'float'>

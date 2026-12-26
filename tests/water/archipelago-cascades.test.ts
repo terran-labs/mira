@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { ArchipelagoFerns, buildFernGeometry, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
+import { ArchipelagoFerns, buildFernGeometry, FERN_LOD, fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
@@ -135,12 +135,15 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const origZ = firstStand.position.z
     expect(firstStand.material).toBeInstanceOf(THREE.MeshStandardNodeMaterial)
     expect((firstStand.material as THREE.Material).userData.leanFog).toBeUndefined()
-    expect(firstStand.castShadow).toBe(true)
+    // The stands never cast; the ferns' own casters do (plantShadows.ts).
+    expect(desktopMeshes.some(m => m.castShadow)).toBe(true)
+    expect(firstStand.castShadow).toBe(false)
     expect(firstStand.receiveShadow).toBe(true)
 
     // Move camera one full tile away: toroidal wrap must move the stand to origX + size (NOT to cam.x!).
     camera.position.set(origX + data.size + 12, 40, origZ - data.size - 8)
     desktopFerns.update()
+    desktopFerns.update(1)
     expect(firstStand.position.x).toBeCloseTo(origX + data.size, 3)
     expect(firstStand.position.z).toBeCloseTo(origZ - data.size, 3)
     expect(firstStand.matrixWorld.elements[12]).toBeCloseTo(origX + data.size, 3)
@@ -148,9 +151,14 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     expect(firstStand.visible).toBe(true)
     expect(desktopMeshes[1].visible).toBe(false)
 
-    // Far LOD range (150 m away): far mesh visible, near mesh hidden.
-    camera.position.set(origX + 150, 40, origZ)
+    // Past the near shape's reach for the stand's nearest and biggest fern, in this camera's narrow
+    // view: both shapes for the hand-over, then the far one alone.
+    camera.position.set(origX + 3 * FERN_LOD.reaches()[0], 40, origZ)
     desktopFerns.update()
+    desktopFerns.update(0.1)
+    expect(firstStand.visible).toBe(true)
+    expect(desktopMeshes[1].visible).toBe(true)
+    desktopFerns.update(1)
     expect(firstStand.visible).toBe(false)
     expect(desktopMeshes[1].visible).toBe(true)
     desktopFerns.dispose()
@@ -161,7 +169,7 @@ describe('Archipelago stepped cascades and giant fern groves (#571)', () => {
     const mobileMeshes = [...mobileFerns.precompileMeshes()]
     expect(mobileMeshes.length).toBeGreaterThanOrEqual(4)
     expect((mobileMeshes[0].material as THREE.Material).userData.leanFog).toBe('fx')
-    expect(mobileMeshes[0].castShadow).toBe(false)
+    expect(mobileMeshes.some(m => m.castShadow)).toBe(false)
     expect(mobileMeshes[0].receiveShadow).toBe(false)
     mobileFerns.dispose()
   })
