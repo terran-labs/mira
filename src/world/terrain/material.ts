@@ -3060,7 +3060,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (useSnowSss()) {
       useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
     } else {
-      material.setupLightingModel = THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
+      material.setupLightingModel = rich && curGlacial
+        ? curGlacial.setupLightingModel
+        : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }
   }
