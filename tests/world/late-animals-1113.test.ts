@@ -4,7 +4,7 @@
  * Bugs these catch: an animal sculpted late whose coat differs from the speck that stood in for it, so its shader is
  * built when it swims into view and the game freezes; whales that Search and links cannot find until they are sculpted;
  * a sea without whales after an entry that ran out of time; a world left behind that goes on sculpting; ice that is built
- * on a world without any, or in view when a host freezes the sea.
+ * on a world without any, or in view when a host freezes the sea, or shaped again in every frame.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,13 @@ import type { LeadPlan } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
+
+// Counted, not changed: how often the slabs' shapes are worked out.
+const shaped = vi.hoisted(() => ({ times: 0 }))
+vi.mock('../../src/world/terrain/floes/geometry', async original => {
+  const real = await original<typeof import('../../src/world/terrain/floes/geometry')>()
+  return { ...real, floeBuilds: () => { shaped.times++; return real.floeBuilds() } }
+})
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
@@ -209,7 +216,9 @@ describe('floating ice', () => {
     freeze()
     expect([...system.precompileMeshes!()]).toEqual(slabs())
     expect(slabs().length).toBeGreaterThan(5)
-    system.renderUpdate!(0, 0)
+    const before = shaped.times
+    for (let i = 0; i < 5; i++) system.renderUpdate!(0, 0)
+    expect(shaped.times, 'a frame works out the shapes again').toBe(before)
     expect(drawn()).toBeGreaterThan(0)
     expect(veils).toEqual([])
     system.dispose!()

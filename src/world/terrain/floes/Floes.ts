@@ -221,8 +221,9 @@ export class Floes {
   }
 
   /** Make the slabs' meshes and their one shader, once. Most worlds never have a floe, and make neither. */
-  private shape(builds: readonly FloeMeshData[] = floeBuilds()): void {
+  private shape(ready?: readonly FloeMeshData[]): void {
     if (this.material) return
+    const builds = ready ?? floeBuilds() // after the check: this is asked every frame
     this.material = floeMaterial()
     for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
       const d = builds[lod * FLOE_SHAPES + shape]
