@@ -99,6 +99,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
     setAttribute: (k: string, v: string) => void
     addEventListener: (k: string, fn: () => void) => void
     append: (...nodes: StubNode[]) => void
+    replaceChildren: (...nodes: StubNode[]) => void
     onclick: () => void
   }
   const makeNode = (tag = 'button'): StubNode => {
@@ -107,6 +108,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
       setAttribute(k, v) { n.attrs[k] = v },
       addEventListener(k, fn) { (n.listeners[k] ??= []).push(fn) },
       append(...nodes) { n.children.push(...nodes) },
+      replaceChildren(...nodes) { n.children = nodes },
       onclick: () => {},
     }
     return n
