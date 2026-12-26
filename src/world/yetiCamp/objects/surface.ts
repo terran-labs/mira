@@ -1,8 +1,6 @@
 import * as THREE from 'three/webgpu'
 import type { Ground } from '../../creatures/worldFauna/sculpt'
 
-  get vertexCount() { return this.positions.length / 3 }
-
 export const V = THREE.Vector3
 export const { sin, cos, PI } = Math
 export const bark = new THREE.Color(0x694737), ash = new THREE.Color(0x716861)
@@ -18,8 +16,10 @@ class Surface {
 
   constructor(private readonly wool: boolean) {}
 
+  get vertexCount() { return this.positions.length / 3 }
+
   panel(cols: number, rows: number, shape: Shape, dye?: Dye, closed = false) {
-    const start = this.positions.length / 3
+    const start = this.vertexCount
     const stride = closed ? cols : cols + 1
     const above: THREE.Vector3[] = [], warp: number[] = []
     for (let i = 0; i <= rows; i++) {
