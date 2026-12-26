@@ -1,19 +1,21 @@
 import * as THREE from 'three/webgpu'
-import { expect, it } from 'vitest'
+import { beforeAll, expect, it } from 'vitest'
 import { canonicalNameSeed } from '../../shared/publicWorldIdentity'
 import { roomSeconds } from '../../src/core/clock'
 import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
-import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import type { Game } from '../../src/core/Game'
+import { emptyInput } from '../../src/core/Input'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import type { CastHandle } from '../../src/world/creatures/cast'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { setWorldPeople } from '../../src/world/people'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
-import { forestOccupancy } from '../../src/world/terrain/forest'
-import { HeightSampler } from '../../src/world/terrain/sampler'
-import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { sharedTerrain } from './sharedTerrain'
+import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
+
+beforeAll(initPhysics)
 
 // Bound every vertex by the bones that skin it. A weighted average cannot
 // reach farther than its farthest contributor. For a close call use the
@@ -70,14 +72,14 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
   setCelebrationOverride('winter-solstice')
   applyPlanet('ice', seed, { nameSeed: canonicalNameSeed('ice'), source: 'preset', fresh: true })
   snapSeaLevel()
-  const data = sharedTerrain(seed, currentTerrainSettings()), trees = forestOccupancy(data)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
-  const game = { scene, camera, isPaused: false, add() {}, remove() {} }
-  const family = createGlacialResidents({
-    game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
-    data, sampler: new HeightSampler(data), liquidHeightAt: () => 0,
-    clear: (x, z, r) => !trees.overlaps(x, z, r),
-  })
+  const game = {
+    scene, camera, world: createWorld(9.81), canvas: {}, input: { state: emptyInput() },
+    renderer: { toneMappingExposure: 1, backend: {} }, time: 0, tick: 0, isPaused: false,
+    coveredIdle: false, worldDrawDue: () => false, add: (system: unknown) => system, remove() {},
+  } as unknown as Game
+  const terrain = new ProceduralTerrain(game, seed)
+  const family = (terrain as unknown as { fauna: CastHandle }).fauna.glacial!
   try {
     const { hearth: h, seats } = family.plans.gathering!
     camera.position.set(h.x, h.y + 6, h.z)
@@ -131,7 +133,8 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     expect(minimum, worst).toBeGreaterThanOrEqual(.05)
     expect(walked && seated).toBe(true)
   } finally {
-    family.dispose()
+    terrain.dispose()
+    game.world.free()
     setDayClock(roomSeconds)
     setWorldPeople(() => [])
     setCelebrationOverride('auto')

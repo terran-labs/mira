@@ -21,7 +21,7 @@ function walker(one: Resident) {
     time: NaN, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
     steerX: 0, steerZ: 0,
-    prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false })),
+    prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
   }
 }
 type Walker = ReturnType<typeof walker>
@@ -57,8 +57,27 @@ function plant(w: Walker, dt: number) {
   pose.x = w.x; pose.z = w.z
   for (let i = 0; i < pose.feet.length; i++) {
     const foot = pose.feet[i], print = w.prints[i]
-    if (dt < 0 || (foot.stance && print.swing)) {
+    // A crowded approach can outlast the scheduled walk. Finish the
+    // detour on alternating feet instead of stretching back to the last
+    // two prints while the body catches up. A coarse tick can also skip
+    // an entire swing between two different planned prints.
+    const skipped = foot.stance && !print.swing &&
+      Math.hypot(foot.x - print.rawX, foot.z - print.rawZ) > .001
+    print.rawX = foot.x; print.rawZ = foot.z
+    if (dt < 0 || skipped || (foot.stance && print.swing && !print.catchUp)) {
       print.x = dx; print.z = dz
+    }
+    if (dt < 0 || !foot.stance) print.catchUp = 0
+    else if (print.catchUp || (!pose.moving && !w.prints[1-i].catchUp &&
+      Math.hypot(dx - print.x, dz - print.z) > .08 * member.spec.scale)) {
+      print.catchUp += dt / .32
+      if (print.catchUp >= 1) {
+        print.x = dx; print.z = dz; print.catchUp = 0
+      } else {
+        foot.stance = 0
+        foot.swing = print.catchUp
+        foot.lift = member.spec.scale * .1 * Math.sin(Math.PI * foot.swing)
+      }
     }
     print.swing = !foot.stance
     const t = foot.swing * foot.swing * (3 - 2 * foot.swing)
