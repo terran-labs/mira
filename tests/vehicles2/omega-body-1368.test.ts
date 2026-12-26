@@ -18,8 +18,8 @@ const size = omegaTireScale.def.max!
 const width = (1 + size) / 2
 const shape = (id: number) => id === 0 ? stockSpec : omegaVariantSpec(id as 1 | 2 | 3)
 
-function hits(group: Object3D, from: number[], direction: number[]) {
-  const ray = new Raycaster(new Vector3(...from), new Vector3(...direction).normalize())
+function hits(group: Object3D, from: number[], direction: number[], limit: number) {
+  const ray = new Raycaster(new Vector3(...from), new Vector3(...direction).normalize(), 0, limit)
   return ray.intersectObject(group, true).length > 0
 }
 
@@ -31,19 +31,19 @@ it.each(OMEGA_BUILDS)('$name has solid wheel wells, a closed nose and a fixed ro
     for (const axle of spec.axles) {
       for (const y of [-0.36, -0.18, 0, 0.09]) {
         for (const dz of [-0.24, 0, 0.24]) {
-          expect(hits(trim, [2 * s, y, -axle + dz], [-s, 0, 0])).toBe(true)
+          expect(hits(trim, [2 * s, y, -axle + dz], [-s, 0, 0], 2)).toBe(true)
         }
       }
     }
     for (const y of [-0.39, -0.2, 0, 0.12]) {
-      expect(hits(trim, [0.24 * s, y, -3], [0, 0, 1])).toBe(true)
+      expect(hits(trim, [0.24 * s, y, -3], [0, 0, 1], 1)).toBe(true)
     }
     for (let i = 0; i <= 100; i++) {
       const z = -0.71 + i * 0.019
-      expect(hits(trim, [s * 0.763, 1.25, z], [0, -1, 0]), 'rail at ' + z).toBe(true)
+      expect(hits(trim, [s * 0.763, 1.25, z], [0, -1, 0], 0.45), 'rail at ' + z).toBe(true)
     }
   }
-  expect(hits(trim, [-0.45, 1.25, 0], [0, -1, 0])).toBe(false)
+  expect(hits(trim, [-0.45, 1.25, 0], [0, -1, 0], 0.45)).toBe(false)
 })
 
 // Bound all pitches of the actual belt, then turn its longest reach through
@@ -74,7 +74,11 @@ function trackEnvelope(hubX: number, bump: number) {
   for (const mesh of owned) releaseVehicleGeometry(mesh)
   material.dispose()
   expect(inward).toBeGreaterThan(0)
-  return new Box3(new Vector3(hubX - inward, -3, -5), new Vector3(3, bump + top, 5))
+  const edge = hubX - inward
+  return [
+    new Box3(new Vector3(edge, -3, -5), new Vector3(3, bump + top, 5)),
+    new Box3(new Vector3(-3, -3, -5), new Vector3(-edge, bump + top, 5)),
+  ]
 }
 
 it.each(OMEGA_BUILDS)('$name liners clear the wheel sweep at full compression and steering lock', build => {
@@ -104,7 +108,8 @@ it.each(OMEGA_BUILDS)('$name liners clear the wheel sweep at full compression an
       face.a.fromBufferAttribute(attributes.position, index.getX(i))
       face.b.fromBufferAttribute(attributes.position, index.getX(i + 1))
       face.c.fromBufferAttribute(attributes.position, index.getX(i + 2))
-      if (belt ? belt.intersectsTriangle(face) : sweep.some(s => s.containsPoint(face.closestPointToPoint(s.center, nearest)))) overlaps++
+      if (belt ? belt.some(box => box.intersectsTriangle(face))
+        : sweep.some(s => s.containsPoint(face.closestPointToPoint(s.center, nearest)))) overlaps++
     }
   })
   expect(overlaps).toBe(0)

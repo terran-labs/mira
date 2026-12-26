@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { hoodBase, stockSpec, type OmegaShapeSpec } from './stockShell'
 import { StockParts, type Point } from './stockGeometry'
 import { REAR_GLASS_CROWN, REAR_GLASS_FOOT_Y, REAR_GLASS_FOOT_Z, REAR_GLASS_HEADER_Y, REAR_GLASS_HEADER_Z, ROOF_BAY_Z } from './omegaGlb'
-import { FRONT_ROOF_BAR_TIPS, ROOF_GUIDE_X } from './stockTrim'
+import { FRONT_ROOF_BAR_TIPS, ROOF_GUIDE_X, roofBarSection } from './stockTrim'
 import { TRACK_POD_HALF_WIDTH, TRACK_POD_LIFT, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { OMEGA_BUILDS } from './omegaChassis'
 import { POD_RADIUS } from './omegaWheels'
@@ -133,10 +133,8 @@ function steering() {
 
 function frontRoofBar() {
   const parts = new StockParts()
-  parts.rings('gloss', [FRONT_ROOF_BAR_TIPS[0], 0.4, 0.05, FRONT_ROOF_BAR_TIPS[1]].map(y =>
-    [[-0.046, -0.025], [0.046, -0.025], [0.036, 0.002], [-0.036, 0.002]]
-      .map(([x, dz]): Point => [x, y, crown(y) + dz]),
-  ), 38)
+  parts.rings('gloss', [FRONT_ROOF_BAR_TIPS[0], 0.4, 0.05, FRONT_ROOF_BAR_TIPS[1]]
+    .map(y => roofBarSection(y, crown(y), 0.025)), 38)
   return group('omega-front-roof-bar', parts)
 }
 

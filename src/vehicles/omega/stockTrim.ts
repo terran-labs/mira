@@ -18,6 +18,14 @@ export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
 /** Inside of the fixed channel, outside the rigid edge of the sliding glass. */
 export const ROOF_GUIDE_X = 0.738
 export const SCREEN_CORNER_Y = 0.733
+/** The two centre bars have the same weather lip above the glass. Their
+ * webs stay inside the rigid pane edges for the whole vertical release. */
+export function roofBarSection(y: number, z: number, depth: number): Point[] {
+  return [
+    [-0.039, -depth], [0.039, -depth], [0.039, 0], [0.047, 0],
+    [0.043, 0.003], [-0.043, 0.003], [-0.047, 0], [-0.039, 0],
+  ].map(([x, dz]) => [x, y, z + dz])
+}
 /** Rear end of the door belt seal at the forward edge of the C-pillar. */
 export const CARGO_SAIL_BELT_Y = -1.016
 type Section = readonly (readonly [number, number])[]
@@ -42,15 +50,20 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
   const sections: Section = tracks
     ? [[-0.445, 0.27], [0.09, 0.32], [0.16, 0.84], [0.215, 0.84]]
     : [[-0.445, 0.128], [-0.12, 0.302], [0.06, 0.485], [0.137, 0.635], [0.16, 0.84], [0.215, 0.84]]
-  for (const [aft, first, last, fore] of [
-    [back, tail, spec.axles[1], -0.75],
-    [0.72, nose, nose, 2.425],
-  ]) {
+  for (const frontWell of [true, false]) {
+    const aft = frontWell ? 0.64 : back
+    const first = frontWell ? nose : tail
+    const last = frontWell ? nose : spec.axles[1]
     parts.rings('matte', sections.map(([z, x]) => {
-      const end = tracks ? x : Math.min(0.84, x + 0.19)
+      // The lamp bar wraps around the nose. Neck down the core support
+      // behind it so the closing face cannot break through the grille.
+      const shoulder = tracks ? x : Math.min(0.84, x + 0.285)
+      const fore = frontWell ? mix(2.436, 2.382, smooth(z, -0.26, 0.05)) : -0.66
+      const rear = frontWell || tracks ? shoulder : Math.min(0.84, x + 0.155)
+      const front = frontWell ? Math.min(0.49, tracks ? x : x + 0.16) : shoulder
       return [
-        [-end, aft, z], [end, aft, z], [x, first - 0.38, z], [x, last + 0.38, z],
-        [end, fore, z], [-end, fore, z], [-x, last + 0.38, z], [-x, first - 0.38, z],
+        [-rear, aft, z], [rear, aft, z], [x, first - 0.38, z], [x, last + 0.38, z],
+        [front, fore, z], [-front, fore, z], [-x, last + 0.38, z], [-x, first - 0.38, z],
       ]
     }), 32)
   }
@@ -137,14 +150,7 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
     parts.rings('gloss', rails, 38)
   }
 
-  const spine = [-0.267, -0.317, -0.68, -1.194].map((y) =>
-    [
-      [-0.046, -0.032],
-      [0.046, -0.032],
-      [0.034, 0.004],
-      [-0.034, 0.004],
-    ].map(([x, v]): Point => [x, y, roofZ(0, y) + v]),
-  )
+  const spine = [-0.267, -0.317, -0.68, -0.94, -1.194].map(y => roofBarSection(y, roofZ(0, y), 0.032))
   parts.rings('gloss', spine, 38)
 
   const stations = [
