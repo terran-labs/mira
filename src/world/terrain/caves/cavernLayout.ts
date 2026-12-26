@@ -743,8 +743,8 @@ export function lipTooSteep(s: HeightSampler, c: CavernPlacement, exit: boolean)
  * (`climbable` with `lipBank`): level for LIP_START from the cut's end or a gully's bed, then steepening
  * to LIP_GRADE, held out to BANK_HELD past the cut so the climb does not end in a fresh wall. Runs
  * before the carve, so the hill drawn over the pit is the eased one. Only ever lowers, moves no cave,
- * and leaves roads alone; inside the cut it acts only below the floor, since the carve takes
- * everything above it.
+ * and leaves roads alone; further than one cell diagonal inside the cut it acts only below the floor,
+ * since the carve takes everything above it and only cells straddling the cut's end lift the hill outside.
  */
 function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
@@ -765,7 +765,9 @@ function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void
         if (u < 0 || out > BANK_FADE) continue
         const k = Math.min(bank.length - 2, Math.floor(u)), f = Math.min(1, u - k)
         const to = bank[k] + (bank[k + 1] - bank[k]) * f
-        if (data.heights[i] <= to || (out < 0 && to >= floor - 0.05)) continue
+        // Keep one cell diagonal back into the open cut lowered too so no pre-carve vertex
+        // straddling the cut's end lifts the restored hillside just outside it into a ridge.
+        if (data.heights[i] <= to || (out < -Math.SQRT2 * cell && to >= floor - 0.05)) continue
         const lane = smoothstep(c.tunnelHalf + 2 * cell, c.tunnelHalf, Math.abs(local.t)) * smoothstep(BANK_FADE, BANK_HELD, out)
         data.heights[i] -= (data.heights[i] - to) * lane * smoothstep(10, 16, data.roadDist[i])
       }
