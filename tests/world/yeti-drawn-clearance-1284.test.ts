@@ -7,6 +7,7 @@ import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { CastHandle } from '../../src/world/creatures/cast'
 import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
+import { outsideTrack } from '../../src/world/creatures/glacialFauna/yetiPassage'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
@@ -105,7 +106,7 @@ function furniture(camp: THREE.Object3D) {
   }
   const distance2 = (p: Box, x: number, z: number) =>
     Math.max(0, p.l - x, x - p.r)**2 + Math.max(0, p.b - z, z - p.t)**2
-  return (i: number, x: number, z: number, time: number) => {
+  return (i: number, x: number, z: number, time: number | string) => {
     for (const bin of groups) {
       const margin = bin.name.startsWith('Hearth') ? .6 : .05
       const limit = (coatRadius(i) - .025 + margin)**2
@@ -159,6 +160,18 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     expect(bodies[carrier].some(m => m.name.includes('baby, near coat'))).toBe(true)
     const support = bodies.map(silhouette)
     const check = furniture(scene.getObjectByName('Yeti camp')!)
+    // A parked truck bends the rear approaches toward the tree. Check
+    // the whole bend against the actual props, including between frames.
+    for (const { index, member } of family.residents.yeti) {
+      const leg = member.legs.find(l => !l.still)
+      if (!leg) continue
+      const parked = outsideTrack(family.plans.gathering!, member, index)?.(leg.path)
+      if (!parked) continue
+      for (let k = 0; k < parked.x.length; k++) {
+        const x = parked.x[k] - h.x, z = parked.z[k] - h.z
+        check(index, x*a.z - z*a.x, x*a.x + z*a.z, 'parked approach')
+      }
+    }
     function clearance(t: number) {
       let home = 0, grown = false
       for (const { pose, index } of family.residents.yeti) {

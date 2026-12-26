@@ -73,7 +73,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       survey.apart(site.hearth.x, site.hearth.z, base.x, base.z) <
         YETI_BASE_MIN_EDGE + Math.max(base.footprintRadius, base.gradeRadius ?? 0))
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
-    let local: YetiGathering | undefined, original = true
+    let local: YetiGathering | undefined, partial: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
     // the extra car access and footpath checks, even at the same stop.
     const accept = (site: YetiGathering) => {
@@ -85,9 +85,9 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
-      round = campRound(yeti, site, data.size, undefined, original ? undefined : world.ground)
+      round = campRound(yeti, site, data.size, undefined, world.ground)
       if (round) { gathering = site; break }
-      if (reachableByCar) local = site
+      if (reachableByCar) { local = site; partial ??= site }
       original = false
     }
     if (!round) {
@@ -100,7 +100,14 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
         seatFamily(site, world.ground)
         round = campRound(yeti, site, data.size, undefined, world.ground)
         if (round) { gathering = site; break }
+        partial ??= site
         if (++attempts === 2) break
+      }
+      // Prefer a site that fits every walker. If none does, leave only
+      // the blocked walkers at the fire, with their seats still reserved.
+      if (!round && partial) {
+        round = campRound(yeti, partial, data.size, undefined, world.ground, true)
+        if (round) gathering = partial
       }
       if (!round && !local) {
         const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }

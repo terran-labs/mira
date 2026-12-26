@@ -1,6 +1,9 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { outsideTrack } from '../../src/world/creatures/glacialFauna/yetiPassage'
+import { distanceToPolyline } from '../../src/world/terrain/raster'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
@@ -11,7 +14,7 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 // A visitor joining the same evening ten seconds later could find three
 // walkers blocking each other all night. Plan once per world and replay
 // each arrival with a fresh crowd, including joins partway down the aisle.
-const seeds = [58, 1, 25, 2, 22, 28, 526290, 373048, 7, 44, 64, 91, 200, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+const seeds = [...Array.from({ length: 34 }, (_, i) => i + 1), 44, 58, 64, 91, 200, 373048, 526290]
 it.each(seeds)('seats the whole family by dusk regardless of join time on %i', seed => {
   const saved = sunDayLength.value
   try {
@@ -30,6 +33,39 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
       expect(Math.hypot(m.x - seats[i].x, m.z - seats[i].z)).toBeLessThan(.01)
       expect(m.legs.every(leg => leg.still)).toBe(true)
     }
+    // Every waiting disc must be outside every other transfer, including
+    // the outside bend for a parked truck. Check segments, not just samples.
+    const file = group.members.flatMap((m, i) => {
+      const into = m.legs.find(l => !l.still && l.to === group.stops.length - 1)
+      if (!into) return []
+      return [{ i, into, leave: m.legs[0], last: m.legs.at(-1)!, wait: { x: into.path.x[0], z: into.path.z[0] } }]
+    }).sort((a, b) => a.into.start - b.into.start)
+    if (!plans.gathering!.local) expect(file.length).toBeGreaterThan(0)
+    for (const [k, current] of file.entries()) {
+      const { i, into, leave, wait } = current
+      const previous = file[k - 1]
+      if (previous) {
+        // The last turn and sit finish before the next departure. Dawn
+        // uses the same corridor in the opposite order.
+        const { last } = previous
+        expect(into.start).toBeGreaterThanOrEqual(last.start + last.pre + last.move + last.post + 2)
+        expect((previous.leave.turn ?? previous.leave).start).toBeGreaterThanOrEqual(leave.start + leave.pre + leave.move + leave.post)
+      }
+      expect(Math.hypot(wait.x - leave.path.x.at(-1)!, wait.z - leave.path.z.at(-1)!)).toBeLessThan(1e-6)
+      const outside = outsideTrack(plans.gathering!, group.members[i], i)
+      const paths = [into.path]
+      if (outside) {
+        const bend = outside(into.path)
+        if (!bend) throw Error('No outside route past the parked truck')
+        paths.push({ ...into.path, ...bend })
+      }
+      for (const path of paths) {
+        const line = Array.from(path.x, (x, j) => ({ x, z: path.z[j] }))
+        for (const { i: j, wait: p } of file) if (i !== j) {
+          expect(distanceToPolyline(line, false, p.x, p.z)).toBeGreaterThanOrEqual(coatRadius(i) + coatRadius(j))
+        }
+      }
+    }
     const dusk = group.cycle + plans.campRest!.arrive - group.phase
     // A long visit includes the previous foraging leg. A late walker
     // could get trapped outside the waiting group for the entire evening.
@@ -37,16 +73,29 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     if ([58, 91, 2, 13, 16, 526290].includes(seed)) joins.push(200, 300, 450, 600, 750, 900, 1000)
     // Include the departure past neighbors who have no recent steps to retrace.
     if (seed === 22 || seed === 28) joins.push(170, 250, 350, 520, 680, 820, 1150)
-    for (const before of joins) {
+    const visits = joins.map(before => ({ before, fps: 4 }))
+    // The carrier could get stuck at 30 fps on 58 with identical 20 and
+    // 60 fps visits finishing on time. Compare to the room plan directly.
+    if (seed === 58) {
+      for (const fps of [20, 30, 60]) for (const before of [0, 185, 1000]) visits.push({ before, fps })
+      for (const before of [180, 190, 195, 200, 205, 210]) visits.push({ before, fps: 30 })
+    }
+    const expected = newCreaturePose(2)
+    for (const { before, fps } of visits) {
       const family = new Residents(plans, sampler, data.size)
       try {
-        const dt = .25
-        for (let tick = -before / dt; tick <= 0; tick++) {
+        const dt = 1 / fps
+        for (let tick = -before * fps; tick <= 0; tick++) {
           const shown = dusk + tick * dt
           family.watch([], shown, dt)
           for (const one of family.yeti) {
             family.advance(one, shown, shown, [], [])
             const { pose: p, index: i } = one
+            if (fps > 4 && tick % (fps / 10) === 0) {
+              creaturePose(plans.yetiPlan, 0, i, shown, one.ground, expected)
+              if (Math.hypot(p.x - expected.x, p.z - expected.z) > 1e-6)
+                throw Error(`Walker ${i} left the room plan at ${tick / fps} s, ${fps} fps, joined ${before} s before dusk`)
+            }
             for (let j = 0; j < i; j++) {
               const q = family.yeti[j].pose
               if ((p.x-q.x)**2 + (p.z-q.z)**2 < (coatRadius(i) + coatRadius(j) - 1e-9)**2)
@@ -58,7 +107,7 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
           const distance = Math.hypot(p.x - seats[i].x, p.z - seats[i].z)
           return distance > .01 || p.moving ? `${i} off by ${distance.toFixed(2)}` : ''
         }).filter(Boolean)
-        expect(away, `joined ${before} s before dusk`).toEqual([])
+        expect(away, `joined ${before} s before dusk at ${fps} fps`).toEqual([])
       } finally { family.dispose() }
     }
   } finally { sunDayLength.value = saved }
