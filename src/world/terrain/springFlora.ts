@@ -223,13 +223,15 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
     nz = hit.normal1.z / length
   }
   if (!near) return false
-  let clearance = travel
+  let clearance = travel, inside = false
   for (const { band, bent } of entry.bark!) {
     for (const chassis of chassisScratch) {
       const hit = chassis.contactShape(band, bent, upright, travel)
       if (!hit || hit.distance >= clearance) continue
       const length = Math.hypot(hit.normal1.x, hit.normal1.z)
-      if (length < .7) continue
+      // Deep in the wood the shortest way out can be up. It has no level
+      // direction to give, but the hull is not clear of the bark.
+      if (length < .7) { inside ||= hit.distance < 0; continue }
       clearance = hit.distance
       nx = hit.normal1.x / length
       nz = hit.normal1.z / length
@@ -244,7 +246,7 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   // The foot's push fades once the bark is clear of the hull, or a car
   // held on the throttle stands off from a stalk that has bent away.
   const foot = depth / travel
-  const load = Math.min(1, Math.max(foot * THREE.MathUtils.clamp((.15 - clearance) / .15, 0, 1), .42 - clearance / (2 * core)))
+  const load = Math.min(1, Math.max(foot * (inside ? 1 : THREE.MathUtils.clamp((.15 - clearance) / .15, 0, 1)), .42 - clearance / (2 * core)))
   // A fast hull needs the whole stroke for damping, even on the side
   // where the wood leans into its path. The damper cannot push at rest.
   const stroke = Math.max(foot, load, 1 - clearance / travel)

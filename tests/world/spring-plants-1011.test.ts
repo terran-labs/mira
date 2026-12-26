@@ -264,12 +264,32 @@ it('pressing the brake still holds a Buggy against a lightly loaded stem', () =>
   }
 })
 
-// The bonnet is right over the foot here, so the wood has to go over by more than its own width.
+// The push once went out where the nose was deepest in the wood, and the stem stood up through the bonnet.
+it.each([1, -1])('a car held further in never bends the Sunscroll less, from side %s', side => {
+  let last = 0
+  for (const z of [2.6, 2.4, 2.2, 2, 1.8]) {
+    const h = harness()
+    const { stand, tilt } = sunscroll(h.world)
+    try {
+      const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, z * side))
+      h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
+      for (let i = 0; i < 80; i++) { stand.stepSprings(car, .02); h.world.step() }
+      const bow = tilt.angleTo(new Quaternion())
+      expect(bow, `nose ${(z - 1.8).toFixed(1)} m from the middle`).toBeGreaterThan(last - .01)
+      last = bow
+    } finally {
+      stand.dispose()
+      h.world.free()
+    }
+  }
+  expect(last).toBeGreaterThan(.1)
+})
+
 it('the upper stalk follows the bow and leaves its old place clear', () => {
   const h = harness()
   const { stand, tilt, shape } = sunscroll(h.world)
   try {
-    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 1.8))
+    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 2))
     h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
     const chain = plantChain(shape, 1, 1, 0)
     const p = timberOf(grow, 0).struts.find(t => t.role === 'trunk')!.points
