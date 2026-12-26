@@ -12,7 +12,7 @@
  * whole hull is not pulled back from beyond its far side, and stretches at that face.
  *
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
- * hulls near the camera as capsules, and up to 48 plants near a hull with their roots, keyed by their
+ * oriented hull boxes near the camera, and up to 48 plants near a hull with their roots, keyed by their
  * mesh's patch and instance. A plant changing its level of detail may be in two meshes and take two
  * slots. A plant without a slot is drawn as placed.
  *
@@ -42,13 +42,10 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/**
- * Metres kept between parted leaves and a hull's solid box. A vehicle's drawn body reaches past its
- * colliders (the Omega's bumper by about half a metre), so this covers that too. 0 turns parting off.
- */
+/** Clearance outside the hull and tyres. Zero disables parting. */
 export const landPartGap = defineParam({
   id: 'world.landPartGap', label: 'Ferns and rosettes: room kept round a hull (metres)', group: 'World', scope: 'client',
-  default: 0.6, min: 0, max: 1.5, step: 0.05,
+  default: 0.05, min: 0, max: 1.5, step: 0.05,
 })
 
 export const LAND_HULLS = 8
@@ -75,7 +72,7 @@ const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
 const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
 const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
 const plantsLeanU = (uniformArray(plantsLean, 'vec4') as N).setGroup(renderGroup)
-const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
+const gapU = uniform(landPartGap.value).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
 let lastWorldSize = 0
 let activePlantCount = 0
@@ -242,15 +239,21 @@ export function syncLandPartPlants(): void {
   activePlantCount = n
 }
 
+export interface PartingVehicle {
+  body: RAPIER.RigidBody
+  standingPlan?(): Readonly<{ nose: number; tail: number; beam: number }>
+}
+
 /**
- * Publish the hulls of `bodies` (the player's first), advance persistent smoothed fern-lean states
+ * Publish the vehicles' hulls (the player's first), advance persistent smoothed fern-lean states
  * by `dt` seconds, and refresh the uniform arrays for this frame. `size` is the world's, for its wrap.
  */
-export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: number, dt = 1 / 60): void {
+export function publishLandHulls(vehicles: readonly (PartingVehicle | RAPIER.RigidBody)[], size: number, dt = 1 / 60): void {
   hullCount = 0
   lastWorldSize = size
-  for (const b of bodies) {
+  for (const vehicle of vehicles) {
     if (hullCount >= LAND_HULLS) break
+    const b = 'body' in vehicle ? vehicle.body : vehicle
     if (!b.isValid()) continue
     const p = b.translation(), r = b.rotation()
     if (!Number.isFinite(p.x + p.y + p.z)) continue
@@ -259,8 +262,14 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
     Object.assign(turn, r)
     const fx = -(2 * (turn.x * turn.z + turn.w * turn.y)), fz = -(1 - 2 * (turn.x * turn.x + turn.y * turn.y))
     const f = Math.hypot(fx, fz)
-    hullA[hullCount].set(p.x, p.y, p.z, hull.halfHeight)
-    hullB[hullCount].set(f > 1e-4 ? fx / f : 0, f > 1e-4 ? fz / f : 1, hull.halfLength, hull.halfWidth)
+    const forwardX = f > 1e-4 ? fx / f : 0, forwardZ = f > 1e-4 ? fz / f : 1
+    // The longer end of a vehicle must not extend the opposite bumper. Recenter the
+    // existing box on the solid hull, tyres and track pods without changing its uniforms.
+    const plan = 'body' in vehicle ? vehicle.standingPlan?.() : undefined
+    const nose = plan?.nose ?? hull.halfLength, tail = plan?.tail ?? hull.halfLength
+    const offset = (nose - tail) / 2
+    hullA[hullCount].set(p.x + forwardX * offset, p.y, p.z + forwardZ * offset, hull.halfHeight)
+    hullB[hullCount].set(forwardX, forwardZ, (nose + tail) / 2, plan?.beam ?? hull.halfWidth)
     let vx = 0, vz = 0
     try {
       const v = b.linvel()
@@ -434,9 +443,13 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
             const tA = abs(dir.x).greaterThan(1e-4).select(max(halfL.sub(along.mul(sa)), 0).div(max(abs(dir.x), 1e-4)), 1e9)
             const tS = abs(dir.y).greaterThan(1e-4).select(max(halfW.sub(across.mul(ss)), 0).div(max(abs(dir.y), 1e-4)), 1e9)
             const t = tA.min(tS)
-            // Only a vertex the footprint covers (with the gap) moves; the push fades in over its last 0.3 m.
-            const inA = float(1).sub(smoothstep(halfL, halfL.add(0.3), abs(along)))
-            const inS = float(1).sub(smoothstep(halfW, halfW.add(0.3), abs(across)))
+            // Press across the edge, not a further 30 cm ahead of it. A rosette still
+            // needs the full sideways push at the edge to clear the bodywork.
+            const coverEdge = (half: N, distance: N) => float(1).sub(mode === 'press'
+              ? smoothstep(half.sub(0.1), half, abs(distance))
+              : smoothstep(half, half.add(0.3), abs(distance)))
+            const inA = coverEdge(halfL, along)
+            const inS = coverEdge(halfW, across)
             // Nothing past the far face moves: dragging it back across the hull would put it inside.
             const nearA = abs(dir.x).greaterThan(1e-4).select(along.mul(sa).greaterThanEqual(halfL.negate()).select(1, 0), 1)
             const nearS = abs(dir.y).greaterThan(1e-4).select(across.mul(ss).greaterThanEqual(halfW.negate()).select(1, 0), 1)
@@ -499,7 +512,10 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const tA = Math.abs(dirA) > 1e-4 ? Math.max(halfL - along * sa, 0) / Math.abs(dirA) : 1e9
   const tS = Math.abs(dirS) > 1e-4 ? Math.max(halfW - across * ss, 0) / Math.abs(dirS) : 1e9
   const t = Math.min(tA, tS)
-  const inA = 1 - smooth(halfL, halfL + 0.3, Math.abs(along)), inS = 1 - smooth(halfW, halfW + 0.3, Math.abs(across))
+  const edge = (half: number, d: number) => 1 - (mode === 'press'
+    ? smooth(half - 0.1, half, Math.abs(d))
+    : smooth(half, half + 0.3, Math.abs(d)))
+  const inA = edge(halfL, along), inS = edge(halfW, across)
   const nearA = Math.abs(dirA) > 1e-4 ? (along * sa >= -halfL ? 1 : 0) : 1
   const nearS = Math.abs(dirS) > 1e-4 ? (across * ss >= -halfW ? 1 : 0) : 1
   if (mode === 'press') {

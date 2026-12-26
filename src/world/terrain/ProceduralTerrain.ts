@@ -7,7 +7,7 @@ import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftnes
 import { cachedCavity, sampleCavity, shadeSteps } from './cavity'
 import { shaderF16Enabled } from '../../core/shaderF16'
 import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
-import { publishLandHulls } from './landParting'
+import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
@@ -165,9 +165,8 @@ export function collectGroundCoverVehicles(scene: THREE.Scene, out: THREE.Object
 }
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
-export interface SeamVehicle {
+export interface SeamVehicle extends PartingVehicle {
   readonly zorbed?: boolean
-  body: RAPIER.RigidBody
   shiftBy(dx: number, dz: number): void
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
   state?: { translation(): { readonly x: number; readonly y: number; readonly z: number } }
@@ -484,8 +483,8 @@ export class ProceduralTerrain implements Terrain {
   private mireFlora!: MireFlora
   private obsidianFlora!: ObsidianFlora
   private badlandsFlora!: BadlandsFlora
-  /** The bodies whose hulls part the land's foliage this step (issue 710). */
-  private readonly partBodies: RAPIER.RigidBody[] = []
+  /** Keep each vehicle's wheel and hull footprint for foliage contact. */
+  private readonly partVehicles: SeamVehicle[] = []
   /** Reusable multi-tier procedural biome flora system (active on Desert, #802). */
   biomeFlora!: BiomeFloraSystem
   /** Fractured dark basaltic float rocks and crater boulder fields on Mars (#486). */
@@ -1178,6 +1177,8 @@ export class ProceduralTerrain implements Terrain {
     const others = f.others()
     const otherBodies = this.otherBodiesScratch
     otherBodies.length = 0
+    this.partVehicles.length = 0
+    this.partVehicles.push(f.player)
     for (let i = 0; i < others.length; i++) {
       const v = others[i]
       if (v === f.player || !v.body.isValid()) continue
@@ -1189,6 +1190,7 @@ export class ProceduralTerrain implements Terrain {
       if (ox || oz) v.shiftBy(ox, oz)
       this.seabed.addMover(v.body)
       otherBodies.push(v.body)
+      this.partVehicles.push(v)
     }
     if (Math.abs(px - this.colliderX) > 96 || Math.abs(pz - this.colliderZ) > 96) this.moveCollider(px, pz)
     this.seabed.syncColliders(px, pz)
@@ -1215,9 +1217,7 @@ export class ProceduralTerrain implements Terrain {
     this.outcroppings.syncColliders(px, pz, otherBodies)
     this.lakeFloor.syncColliders(px, pz)
     // Every hull near the camera, for the ferns' and rosettes' leaves to part round (issue 710).
-    this.partBodies.length = 0
-    this.partBodies.push(f.player.body, ...otherBodies)
-    publishLandHulls(this.partBodies, this.sampler.data.size)
+    publishLandHulls(this.partVehicles, size, dt)
     if (scenerySpringPhysics.value > 0) {
       this.trees.interact(f.player.body, dt, otherBodies)
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
