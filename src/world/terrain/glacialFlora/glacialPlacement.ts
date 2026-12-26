@@ -5,7 +5,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
-import { lavaSurfaceAt } from '../lava'
+import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
@@ -113,9 +113,19 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
+export function planGlacialFlora(ground: HeightSampler): PlacedGlacialPlant[] {
+  if (!isGlacialWorld(ground.data)) return []
+  const survey = glacialPlantingSurvey(ground)
+  const plants = planStands(survey)
+  // Layout follows the original survey, but every root sits on today's ground.
+  if (survey !== ground) {
+    for (const p of plants) p.y += ground.heightAt(p.x, p.z) - survey.heightAt(p.x, p.z)
+  }
+  return plants
+}
+
+function planStands(sampler: HeightSampler): PlacedGlacialPlant[] {
   const data = sampler.data
-  if (!isGlacialWorld(data)) return []
 
   const size = data.size
   const half = size * 0.5
