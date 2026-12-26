@@ -381,6 +381,26 @@ export const vehicleEbrakeDriftTrial = defineParam<boolean>({
   id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
   default: false,
 })
+/**
+ * Omni-angle tire-to-terrain collision and rotational self-righting torque (#1270).
+ * Gives every wheeled vehicle physical omni-directional tire support when rolled, inverted, or
+ * scraping steep banks/cliffs, and applies real contact-plane tread traction at the contact lever
+ * arm (`r x F`) so spinning and steering tyres physically roll the vehicle back onto its wheels.
+ */
+export const vehicleOmniTireCollision = defineParam<number>({
+  id: 'vehicle.omniTireCollision', label: 'Omni-angle tyre collision', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** Multiplier on omni-angle tyre rotational traction force during off-camber and side-lying contacts (#1270). */
+export const vehicleOmniTireTorque = defineParam<number>({
+  id: 'vehicle.omniTireTorque', label: 'Omni-angle tyre righting torque', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+/** Pneumatic sidewall and omni-angle tyre contact stiffness scale (#1270). */
+export const vehicleOmniTireStiffness = defineParam<number>({
+  id: 'vehicle.omniTireStiffness', label: 'Omni-angle tyre stiffness', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0.4, max: 2, step: 0.05,
+})
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
   id: 'buggy.airGyroRoll', label: 'Airborne roll authority', group: 'Buggy', scope: 'world',

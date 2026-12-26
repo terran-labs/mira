@@ -883,6 +883,8 @@ export abstract class Vehicle implements System {
   static readonly FLIP_COOLDOWN = 0.65
   /** Game time of the last physics flip impulse; -Infinity before any flip. */
   private lastFlipTime = -Infinity
+  /** True while a manual/rescue physics flip pop impulse is completing its airborne roll arc. */
+  protected get isFlipping(): boolean { return this.game.time - this.lastFlipTime < Vehicle.FLIP_COOLDOWN }
 
   /**
    * Gentle explosion-style bouncy physics flip (#514): pops the vehicle off the ground with an
@@ -1158,12 +1160,16 @@ export abstract class Vehicle implements System {
     return this.swapStillSteps >= 8 && this.wheelsGrounded > 0 && this.nearSwapRestPose(position, rotation)
   }
 
+  /** Override on wheeled vehicles whose omni-angle tire contacts can arrest impacts before the hull touches. */
+  protected hasTireSolidContact(): boolean { return false }
+
   /**
    * Whether any part of it was against something solid in the last physics step: the ground, a wall,
    * another hull. Rapier lists contacts from 2 cm off, and still lists the one a hull has just
    * bounced from. It walks every contact, so ask when something has happened, not on every step.
    */
   touchingSolid(): boolean {
+    if (this.hasTireSolidContact()) return true
     const world = this.game.world, body = this.body
     let touching = false
     for (let i = 0; i < body.numColliders() && !touching; i++) {
