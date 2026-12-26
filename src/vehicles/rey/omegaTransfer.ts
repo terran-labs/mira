@@ -209,7 +209,10 @@ export class OmegaTransfer {
         omega.body.setBodyType(RAPIER.RigidBodyType.Fixed, false)
         omega.body.setEnabled(true)
       }
-    } else if (effect) omega.boarding = true
+    } else if (effect) {
+      omega.boarding = true
+      omega.standHold = true
+    }
     // The independent arrival cloud stays on the active slot. Keep the actual
     // climber out of its scan so a second rider never appears beside the truck.
     if (entering && effect) scene.attach(rey.rig.object)
