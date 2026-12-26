@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { bodiesOverlap } from '../../src/world/creatures/plan'
 import { sunDayLength } from '../../src/world/sky/skyParams'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -73,7 +74,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
         }
         for (let j = 0; j < i; j++) {
           const q = family.yeti[j].pose
-          const gap = Math.hypot(p.x - q.x, p.z - q.z) - radii[i] - radii[j]
+          const gap = Math.hypot(p.x - q.x, p.z - q.z) - coatRadius(i) - coatRadius(j)
           if (!(gap >= -1e-9)) throw Error(`Walkers ${i} and ${j} at ${t} s, gap ${gap}`)
         }
         for (const [j, seat] of seats.entries()) {

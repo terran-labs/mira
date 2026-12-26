@@ -43,6 +43,8 @@ function campGrid(group: CreatureGroup, site: YetiGathering) {
     // Allow room to walk around the car before turning into the opening.
     const radius = Math.sqrt(d)
     const room = Math.max(5.6 - radius, radius - 9.5, along - 4.9, Math.min(along, 4 - Math.abs(across)))
+    // Inside the surveyed clearing the outer row uses the cell centre.
+    // Keep the full corner allowance around the fire and parked car.
     const free = Math.min(room + (radius < 5.6 ? corner : 0), radius - 1.6, Math.hypot(x - px, z - pz) - 3.3) - corner
     clearance[k] = free < shoulder ? 0 : Math.min(clearance[k], free)
   }

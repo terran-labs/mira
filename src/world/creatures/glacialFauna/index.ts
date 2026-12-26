@@ -429,7 +429,7 @@ export function createGlacialResidents(ctx: WorldFaunaContext): GlacialResidents
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     // A youngster flings both arms out at play. Ease them down as a
-    // neighbour approaches, sharing the extra reach between two players.
+    // neighbour approaches, sharing the extra reach between two youngsters.
     if (play > 0) {
       let room = 1
       for (const other of residents.yeti) {

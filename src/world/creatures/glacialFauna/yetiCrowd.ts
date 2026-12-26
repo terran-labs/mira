@@ -10,9 +10,9 @@ function walkSpeed({ member }: Resident) {
 // Horizontal reach of the dressed near coat, in metres at the family's
 // actual scales. Include a swinging sleeve, and the carrier's whole transfer
 // from pack to snow. The route planner's radius describes the feet instead.
-const reach = [1.38, 1.4, .94, .64, 1.75, .59, .99, 1.4, 1.36, 1.33]
+const coatReach = [1.38, 1.4, .94, .64, 1.75, .59, .99, 1.4, 1.36, 1.33]
 export function coatRadius(index: number) {
-  return reach[index] + .025 // half of the five centimetres between coats
+  return coatReach[index] + .025 // half of the five centimetres between coats
 }
 
 function walker(one: Resident) {
@@ -68,7 +68,7 @@ function plant(w: Walker, dt: number) {
       print.x = dx; print.z = dz
     }
     if (dt < 0 || !foot.stance) print.catchUp = 0
-    else if (print.catchUp || (!pose.moving && !w.prints[1-i].catchUp &&
+    else if (print.catchUp || (!pose.moving && !w.prints[1 - i].catchUp &&
       Math.hypot(dx - print.x, dz - print.z) > .08 * member.spec.scale)) {
       print.catchUp += dt / .32
       if (print.catchUp >= 1) {
@@ -84,6 +84,14 @@ function plant(w: Walker, dt: number) {
     foot.x += print.x + (dx - print.x) * t
     foot.z += print.z + (dz - print.z) * t
     foot.y = ground(foot.x, foot.z) + foot.lift
+    // The height solve also reads the take-off and landing marks.
+    const led = pose.sway.led
+    if (led?.foot === i) {
+      led.from.x += print.x; led.from.z += print.z
+      led.to.x += dx; led.to.z += dz
+      led.from.y = ground(led.from.x, led.from.z)
+      led.to.y = ground(led.to.x, led.to.z)
+    }
   }
   // The room timetable can call for a sit before the last detour
   // finishes. Keep walking until the actual stop, then ease into it.

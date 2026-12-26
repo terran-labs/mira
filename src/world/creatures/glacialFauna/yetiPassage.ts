@@ -134,6 +134,8 @@ export function outsideTrack(site: YetiGathering, member: CreatureMember, index:
       const along = Math.max(forward + MOUTH, -BACK - forward) - LEVIATHAN_ENVELOPE.length/2
       if (Math.hypot(Math.max(0, across), Math.max(0, along)) < radius + TYRES + path.ds) return
       if (point.x === path.x[i] && point.z === path.z[i]) continue
+      // The two rear rows spread into the gap between the arch and
+      // the sleds. Limit that excursion to the bent segment only.
       const distance = Math.hypot(u, v)
       if (distance < 1.6 + radius + path.ds || distance > 5.85) return
       track.x[i] = point.x
