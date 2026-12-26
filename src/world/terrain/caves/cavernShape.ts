@@ -1055,6 +1055,13 @@ function geologicalWallRelief(
     const scallop = 0.24 * Math.sin(s * 0.44 + y * 0.52 + (c.seed & 31) * 0.17)
     return strataAmp * strataWave + ribWave + scallop
   }
+  if (c.loops?.length && !c.yetiSanctuary) {
+    // Bedding breaks along larger vertical joints. Keep the modulation
+    // in the shared field so the drawn ledges and the collider agree.
+    const bed = noise3(s * 0.19, y * 0.7, t * 0.19, c.seed + 33)
+    const block = noise3(s * 0.24, y * 0.07, t * 0.24, c.seed + 18)
+    return strataAmp * strataWave + ribWave + bed * 0.58 + block * 0.54
+  }
   return strataAmp * strataWave + ribWave
 }
 

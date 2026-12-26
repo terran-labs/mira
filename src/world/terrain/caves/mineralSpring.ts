@@ -46,7 +46,7 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
         const cx = fx + c.dirX * lateral - c.dirZ * depth + 0.09 * Math.sin(f * 4 + a)
         const cz = fz + c.dirZ * lateral + c.dirX * depth + 0.1 * Math.cos(f * 5 + a)
         for (const sign of [-1, 1]) {
-          const w = width * sign * (0.75 + f * f * 0.6)
+          const w = width * sign * (0.56 + f * f * 0.92)
           vertex(cx + w * Math.cos(a), y, cz + w * Math.sin(a), 1 + y - p.surface, 0.6)
         }
         const k = xyz.length / 3 - 2
@@ -74,15 +74,25 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const f = attribute('springFlow', 'vec4')
   const radius = f.xy.length()
   const fall = f.z.clamp(0, 1)
+  const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
+  const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
   const ripples = sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2)))))
   const spray = float(1).sub(smoothstep(0.1, 2.1, radius)).mul(ripples.mul(0.22).add(0.5))
   const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(f.z.mul(3)).add(time.mul(17)))
-  const foam = mix(spray, streak.mul(0.24).add(0.76), fall)
+  const threads = sin(f.z.mul(7).add(f.y.mul(19)).add(time.mul(26)))
+  const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall)
   const facing = abs(normalView.dot(positionViewDirection)).clamp(0, 1)
   const fresnel = pow(float(1).sub(facing), 4)
-  mat.colorNode = mix(vec3(0.012, 0.058, 0.063), vec3(0.57, 0.74, 0.76), foam)
+  const slope = vec3(swell.add(ripples), cross.add(ripples), 0).mul(float(0.028).add(spray.mul(0.11)))
+  mat.normalNode = normalView.add(slope).normalize()
+  const caustic = pow(abs(cross.mul(0.55).add(swell.mul(0.45))), 7)
+  const mineral = vec3(0.01, 0.035, 0.036).mul(caustic.mul(0.8).add(0.78))
+  mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
+  // Pale rock reflected in the steep ripples under the falling water.
+  const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
+  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.34).add(caustic.mul(0.035)).add(spray.mul(0.2)))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
-  mat.opacityNode = mix(fresnel.mul(0.36).add(0.48).add(spray), foam.mul(0.52), fall).mul(f.w)
+  mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   applyCurve(mat)
   const mesh = new THREE.Mesh(geo, mat)
   mesh.name = 'cavern-spring'

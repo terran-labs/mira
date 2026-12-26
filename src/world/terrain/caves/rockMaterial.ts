@@ -232,7 +232,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const bandFine = sin(strataCoord.mul(5.7).add(sin(p.z.mul(0.4)).mul(0.7))).mul(0.5).add(0.5)
         const parting = smoothstep(0.09, 0.0, abs(fract(strataCoord.mul(0.55)).sub(0.5)))
         // Universal subtle sedimentary bedding contrast + recessed parting lines.
-        const strataGain = float(0.90).add(bandBroad.mul(0.14)).add(bandFine.mul(0.06)).sub(parting.mul(0.16))
+        const strataGain = float(0.81).add(bandBroad.mul(0.25)).add(bandFine.mul(0.11)).sub(parting.mul(0.22))
         rockCol.mulAssign(mix(float(1), strataGain, inside))
         // Layered sandstone and terracotta canyon bands on Desert, Badlands, and Mars.
         const canyonW = biomeA.w.mul(inside).toVar()
@@ -296,10 +296,11 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     If(archOn.not().and(inside.greaterThan(0.001)), () => {
       const ny = normalGeometry.y
       const dampFloor = smoothstep(0.28, 0.92, ny)
-      const seepage = smoothstep(0.45, 0.90, sin(p.x.mul(0.37).add(p.z.mul(0.31))).mul(cos(p.y.mul(0.65).sub(p.x.mul(0.19)))).mul(0.5).add(0.5))
+      const seepage = smoothstep(0.36, 0.87, sin(p.x.mul(3.7).add(p.z.mul(2.7)).add(sin(p.y.mul(0.45))))
+        .mul(cos(p.y.mul(0.18).sub(p.x.mul(0.85)))).mul(0.5).add(0.5))
       const frostGlint = biomeA.y.mul(0.42)
-      const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.35)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
-      baseRough.assign(mix(baseRough, float(0.34), wetW))
+      const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
+      baseRough.assign(mix(baseRough, float(0.19), wetW))
     })
     return baseRough
   })(), float(1))
@@ -369,6 +370,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const within = caveInside(access).mul(select(archOn, float(0), float(1)))
     const { form, floor: openFloor } = outdoorMinimum(normalView)
     out.addAssign(mix(openFloor, caveMinimumRadiance.mul(form), within))
+    // Indirect daylight from the open galleries. Modulate the dim floor
+    // by the actual bedding and surface orientation so the ribs stay legible.
+    const indirect = sunOnGround.g.clamp(0, 1).mul(within).mul(fill).mul(form)
+    out.addAssign(diffuseColor.rgb.mul(vec3(.22, .25, .28)).mul(indirect))
     // Ice scatters cool skylight between the lantern pools, even where
     // their warm contribution cancels the blue of the shaft.
     out.addAssign(vec3(.013, .022, .035).mul(frost).mul(fill).mul(inside).mul(form))
