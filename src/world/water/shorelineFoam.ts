@@ -299,12 +299,13 @@ export class ShorelineTile {
   get active() { return this.live || this.breaking }
 }
 
-/** One linearly filtered RG8 sample for both density and signed distance. */
-export function createShoreFoam(level: T.Node<'float'> & { value: number }) {
+/** Null level binds an inert texel for rivers. The zero window skips the sample. */
+export function createShoreFoam(level: { readonly value: number } | null) {
   let bed: WaterBed | undefined, coast = false, tile: ShorelineTile | undefined
   let map: T.DataTexture | undefined
   const state = new T.Vector4()
-  const window = uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene }) => {
+  const window = uniform(state).setGroup(renderGroup)
+  if (level) window.onRenderUpdate(({ camera, scene }) => {
     state.z = 0
     if (!map || !coast || !bed || !camera || !scene || !waterShoreFoamTile.value || qualityLevel.value < 3) return state
     const p = camera.position
@@ -323,7 +324,8 @@ export function createShoreFoam(level: T.Node<'float'> & { value: number }) {
     dispose() { map?.dispose(); tile = undefined; bed = undefined },
     foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>) {
       if (!map) {
-        map = new T.DataTexture(new Uint8Array(CELLS * 2), N, N, T.RGFormat)
+        const size = level ? N : 1
+        map = new T.DataTexture(new Uint8Array(size * size * 2), size, size, T.RGFormat)
         map.magFilter = map.minFilter = T.LinearFilter
         map.name = 'Shoreline foam'
         map.needsUpdate = true

@@ -802,7 +802,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     glacialGravel.value = Number(glacial)
   }) : null
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
-  const localFoam = mode === 'sea' && !still ? createShoreFoam(level) : null
+  // Keep the apron and river on one shader. Only the sea supplies a level to simulate.
+  const localFoam = mode !== 'still' && !still ? createShoreFoam(mode === 'sea' ? level : null) : null
   let foamInGraph = !!localFoam && qualityLevel.value >= 3
   if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
