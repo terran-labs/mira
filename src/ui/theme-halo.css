@@ -77,7 +77,7 @@
 /* Scoped to the in-game panels, so the lobby keeps its own buttons. Card headers and the
    editable numbers have their own rules below. :where keeps this just above exploration.css's
    all-buttons rule and below every specific rule here, such as .is-on. */
-.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease; }
+.mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)) { background: none; border: 1px solid var(--s3-line-quiet); border-radius: 999px; box-shadow: none; text-shadow: var(--halo-under); font-weight: 400; letter-spacing: .04em; -webkit-backdrop-filter: none; backdrop-filter: none; transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1); }
 .mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):hover:not(:disabled) { background: var(--btn-hover-bg); border-color: var(--btn-hover-border); box-shadow: var(--btn-hover-glow); color: #fff; }
 .mira-shell.exploration-ui.exploration-ui :where(.world-inspector, .race-hud, .match-hud, .performance-recommendation) button:where(:not(.wi-head, .wi-head-toggle, .wi-num, .liquid-glass)):active:not(:disabled) { background: var(--btn-active-bg); border-color: var(--btn-active-border); box-shadow: var(--btn-active-glow); transform: scale(.985); }
 .mira-shell.exploration-ui button:focus-visible, .mira-shell.exploration-ui input:focus-visible, .mira-shell.exploration-ui select:focus-visible { outline: 1px solid var(--s3-accent-2); outline-offset: 3px; }
@@ -256,11 +256,30 @@ body #mira-build-notice:hover, body .build-banner:hover { border-color: rgb(230 
 .mira-shell.exploration-ui .lobby-panels > section { max-width: 520px; }
 .mira-shell.exploration-ui :is(.lobby-panels > section, .in-play-about) h2 { font: 500 13px/1.2 system-ui, sans-serif; letter-spacing: .26em; text-indent: .26em; text-transform: uppercase; color: var(--s3-ink); }
 
-/* Header and footer remain reachable while the card stack scrolls on short screens. */
+/* Header and footer remain reachable while the card stack scrolls on short screens.
+   Expand the scrollport with equal padding and negative margin so soft outer drop shadows
+   on rail cards never clip sharply along the left, right, top, or bottom edges (#1353). */
 .mira-shell.exploration-ui .world-inspector .wi-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
+  --wi-shadow-bleed-x: 20px;
+  --wi-shadow-bleed-y: 16px;
+  padding: var(--wi-shadow-bleed-y) var(--wi-shadow-bleed-x) 24px;
+  margin-inline: calc(-1 * var(--wi-shadow-bleed-x));
+  margin-block: calc(-1 * var(--wi-shadow-bleed-y)) -24px;
+}
+@media (min-height: 701px) and (min-width: 701px) {
+  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
+    margin-top: calc(var(--edge-top) - 7px - var(--wi-shadow-bleed-y));
+  }
+}
+@media (max-width: 700px) {
+  .mira-shell.exploration-ui > .world-inspector:not(.lobby-settings) > .wi-cards {
+    --wi-shadow-bleed-x: 10px;
+  }
+}
 /* The foot only docks what comes and goes (the update chip, a slow-frames suggestion); empty, it
    takes no space. */
-.mira-shell.exploration-ui .world-inspector .rail-foot { display: flex; flex-direction: column; align-items: stretch; flex: 0 0 auto; gap: 5px; padding: 0; }
+.mira-shell.exploration-ui .world-inspector .rail-foot { position: relative; z-index: 2; display: flex; flex-direction: column; align-items: stretch; flex: 0 0 auto; gap: 5px; padding: 0; }
 .mira-shell.exploration-ui .world-inspector .rail-foot:not(:has(> :not([hidden]))) { display: none; }
 .mira-shell.exploration-ui .world-inspector .rail-foot .rail-update { margin: 0; }
 /* Players & session is a card (Shell.ts); its body sits in the card's own padding. */
@@ -385,11 +404,11 @@ body:has(> .mira-shell > .in-play-about[open]) > :is(.touch-controls, .mira-name
    drawn like a card's title row (the card glass, height, radius and title type), so the row
    reads as the first of the stack. Search takes the free width; Pause and Leave world are
    square icon buttons with the lobby gear's line and glow. */
-.mira-shell.exploration-ui .world-inspector .rail-command { flex: 0 0 auto; display: flex; align-items: stretch; gap: 7px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.mira-shell.exploration-ui .world-inspector .rail-command { position: relative; z-index: 2; flex: 0 0 auto; display: flex; align-items: stretch; gap: 7px; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
 :root .mira-shell.exploration-ui .world-inspector .rail-command > :is(button, input) {
   box-sizing: border-box; height: calc(var(--wi-head) + 2px); min-height: calc(var(--wi-head) + 2px); margin: 0;
   border: 1px solid var(--s3-line); border-radius: var(--halo-r); color: var(--s3-ink); text-shadow: var(--halo-under);
-  transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease, color .2s ease;
+  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), background-color 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 /* The field: the title type for its placeholder; typed text at 16 px on touch, below which
    Safari zooms the page. */

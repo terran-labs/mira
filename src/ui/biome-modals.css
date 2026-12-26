@@ -24,7 +24,9 @@ html .mira-shell.exploration-ui.is-playing :is(
   position: relative;
   isolation: isolate;
   overflow: hidden;
-  border: 1px solid transparent;
+  /* Zero CSS border so the ::before iridescent 1 px rim at inset: 0 sits flush on the exact outer
+     edge (matching .planet-card) instead of drawing 1 px inside a transparent border box (#1353). */
+  border: 0;
   border-radius: 18px;
   color: rgb(236 240 244 / .95);
   --rule-line: color-mix(in srgb, color-mix(in srgb, var(--world-air, rgb(232 232 232)) 55%, rgb(232 232 232)) 30%, transparent);
@@ -104,8 +106,8 @@ html .mira-shell.exploration-ui.is-playing #lobby-spotlight[open]::after {
       rgb(255 255 255 / .2) 46%,
       color-mix(in oklab, var(--world-land, #8fb4c8) 55%, transparent) 50%,
       transparent 60% 100%),
-    repeating-linear-gradient(0deg, rgb(255 255 255 / .05) 0 1px, transparent 1px 3px);
-  opacity: .22;
+    repeating-linear-gradient(0deg, rgb(255 255 255 / .045) 0 1px, transparent 1px 3px);
+  opacity: .2;
   mix-blend-mode: screen;
 }
 
@@ -189,7 +191,7 @@ html .mira-shell.exploration-ui.is-playing .exit-confirm button {
   font: 500 15px/1.25 system-ui, sans-serif;
   letter-spacing: .04em;
   white-space: nowrap;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui.is-playing .exit-confirm button.panel-action:not([hidden]):not(.is-danger),
 html .mira-shell.exploration-ui.is-playing .exit-confirm button:not(.is-danger) {

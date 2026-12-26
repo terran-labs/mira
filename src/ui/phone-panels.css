@@ -85,7 +85,7 @@ html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > :not(.is-
    nothing ever passes under the title and it needs no fill of its own: it is the card's own
    glass, no darker (the owner, 21 November 2026: "much darker bars than they should"). The
    stack itself has nothing left to scroll, so there is still one scrolling box on screen. */
-html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards { overflow: hidden; }
+html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards { overflow: visible; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open { min-height: 0; height: 100%; flex: 1 1 auto; display: flex; flex-direction: column; overflow: clip; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-body { flex: 1 1 auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; }
 html .mira-shell.exploration-ui .world-inspector.is-single .wi-cards > .wi-card.is-open > .wi-head { position: relative; background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; border-bottom: 0; }

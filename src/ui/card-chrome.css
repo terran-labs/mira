@@ -137,7 +137,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards :is(.wi-seg > button,
   font: 400 12.5px/1 system-ui, sans-serif; letter-spacing: .02em; color: var(--s3-soft); text-decoration: none; white-space: nowrap;
   background: transparent; box-shadow: none; border: 1px solid transparent; border-radius: 999px;
   outline: 1px solid transparent; outline-offset: -1px;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-vehicle-option {
   position: relative; flex: 0 0 auto; box-sizing: border-box; min-width: 0; width: auto; height: 32px; min-height: 32px; margin: 0; padding: 0 12px;
@@ -203,7 +203,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
   flex: 1 1 0; min-width: 0;
@@ -246,7 +246,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   background: transparent; border: 1px solid var(--s3-line-quiet, rgb(255 255 255 / .24));
   outline: 1px solid transparent; outline-offset: -1px; color: var(--s3-ink);
   text-shadow: none; filter: none;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-config-picker > .wi-config-option:hover:not([aria-checked="true"], :focus-visible) {
   background: var(--btn-hover-bg, rgb(255 255 255 / .09)); border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
@@ -287,7 +287,7 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   position: relative; box-sizing: border-box; background: transparent; box-shadow: none; text-shadow: inherit;
   border: 1px solid var(--s3-line-quiet); border-radius: 999px; outline: 1px solid transparent; outline-offset: -1px;
   color: var(--s3-ink); text-decoration: none;
-  transition: background-color .16s ease, border-color .16s ease, box-shadow .16s ease, color .16s ease, transform .12s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(label.wi-swatch, .wi-randomize, .wi-palette, [data-quality="reset-all"], .wi-res-auto:not(.is-on)):hover:not(:disabled) {
   border-color: var(--btn-hover-border, rgb(255 255 255 / .56)); background: var(--btn-hover-bg, rgb(255 255 255 / .09));

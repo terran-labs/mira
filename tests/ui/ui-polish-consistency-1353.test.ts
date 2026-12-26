@@ -215,7 +215,18 @@ describe('#1353 Holodeck default Glass Style and lobby hover/press parity', () =
     const lobbyCss = readFileSync('src/ui/lobby-settings.css', 'utf8')
     expect(lobbyCss).toContain('.lobby-quick-controls > button:hover:not(:disabled)')
     expect(lobbyCss).toContain('.lobby-quick-controls > button:active:not(:disabled)')
-    expect(lobbyCss).toContain('.lobby-settings-foot:hover')
+    expect(lobbyCss).toMatch(/button\.lobby-settings-foot:hover:not\(:disabled\)\s*\{[^}]*background:\s*transparent;[^}]*border:\s*0;[^}]*box-shadow:\s*none/)
+    // Neutral Lobby Holodeck vs biome-tinted in-world Holodeck (.is-playing)
+    expect(glassCss).toContain('html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing')
+    expect(glassCss).toContain('--holo-tint-land: var(--world-land')
+    expect(glassCss).toContain('--holo-float-surface')
+    // Unclipped rail drop shadow bleed & flush biome modal rim + generous Search Mira spacing
+    const haloCss = readFileSync('src/ui/theme-halo.css', 'utf8')
+    expect(haloCss).toContain('--wi-shadow-bleed-x:')
+    const biomeModalsCss = readFileSync('src/ui/biome-modals.css', 'utf8')
+    expect(biomeModalsCss).toMatch(/#lobby-spotlight\[open\][\s\S]*?border:\s*0;/)
+    const spotlightCss = readFileSync('src/ui/galaxy/lobby-spotlight.css', 'utf8')
+    expect(spotlightCss).toMatch(/#lobby-spotlight\s*>\s*header\s*\{[^}]*gap:\s*20px\s+12px/)
   })
 
   it('presents Auto resolution as a toggle switch above Frame rate cap and hides the manual slider while Auto is on', () => {

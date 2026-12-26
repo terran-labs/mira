@@ -135,6 +135,7 @@ function fill(values: number[][], percent: number) {
   return `rgb(${channel} ${channel} ${channel} / ${opacity})`
 }
 const key = 'mira.glassMaterial.v2'
+const holodeckRolloutKey = 'mira.glassMaterial.holodeckRollout.v1'
 /** `flat`: Flat glass for this visit only (?ui=flat), set before the listener that saves a choice. */
 let visitOnly = 0
 /** The player's style before a field switch made the glass Flat for the visit; null when none did. */
@@ -157,16 +158,29 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
   try {
     const coverage = localStorage.getItem('mira.surfaceCoverage')
     if (coverage !== null && /^\d{1,3}$/.test(coverage)) savedTint = Number(coverage)
+    const rolledOut = localStorage.getItem(holodeckRolloutKey) === '1'
     const saved = localStorage.getItem(key)
-    if (saved === 'Holodeck') savedStyle = GLASS_HOLODECK
-    else if (saved === 'Liquid') savedStyle = GLASS_LIQUID
-    else if (saved === 'Flat' || saved === 'Frost') savedStyle = GLASS_FLAT
-    else if (saved === null) {
-      const legacy = localStorage.getItem('mira.glassMaterial.v1')
-      if (legacy !== null && /^[0-3]$/.test(legacy)) savedStyle = legacy === '0' ? GLASS_LIQUID : GLASS_FLAT
-    }
-    if (savedStyle !== undefined && saved !== glassStyleChoice(savedStyle).label) {
-      localStorage.setItem(key, glassStyleChoice(savedStyle).label)
+    const legacy = saved === null ? localStorage.getItem('mira.glassMaterial.v1') : null
+    if (!rolledOut && !shortcut && !flat) {
+      // One-time rollout migration (#1353): move every returning player to Holodeck once,
+      // resetting stale Liquid tint defaults to Holodeck's 65% default, while respecting
+      // any style choice the player makes afterwards forever.
+      const hadNonHolodeck = (saved !== null && saved !== 'Holodeck') || (legacy !== null && /^[0-3]$/.test(legacy))
+      savedStyle = GLASS_HOLODECK
+      if (hadNonHolodeck) {
+        savedTint = undefined
+        localStorage.setItem(key, 'Holodeck')
+        localStorage.setItem('mira.surfaceCoverage', String(defaultTint(GLASS_HOLODECK)))
+      }
+      localStorage.setItem(holodeckRolloutKey, '1')
+    } else {
+      if (saved === 'Holodeck') savedStyle = GLASS_HOLODECK
+      else if (saved === 'Liquid') savedStyle = GLASS_LIQUID
+      else if (saved === 'Flat' || saved === 'Frost') savedStyle = GLASS_FLAT
+      else if (legacy !== null && /^[0-3]$/.test(legacy)) savedStyle = legacy === '0' ? GLASS_LIQUID : GLASS_FLAT
+      if (savedStyle !== undefined && saved !== glassStyleChoice(savedStyle).label) {
+        localStorage.setItem(key, glassStyleChoice(savedStyle).label)
+      }
     }
   } catch { /* Storage can be disabled. */ }
   params.set(glassStyle.def.id, shortcut ? GLASS_LIQUID : savedStyle ?? glassStyle.def.default)
@@ -178,13 +192,14 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
   let frame = 0
   let lastFlatFill = ''
   let lastHoloFill = ''
+  let lastHoloFloatFill = ''
   let lastFrostFill = ''
-  function holoFill(percent: number) {
+  function holoFill(percent: number, scale = 1) {
     const safe = Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : 0
     const t = safe / 25, i = Math.min(3, Math.floor(t)), fraction = t - i
     const [a] = flatFill[i], [b] = flatFill[i + 1]
-    const opacity = Math.min(0.96, a + (b - a) * fraction)
-    return `rgb(10 15 22 / ${opacity.toFixed(3)})`
+    const opacity = Math.min(0.96, (a + (b - a) * fraction) * scale)
+    return `rgb(9 11 15 / ${opacity.toFixed(3)})`
   }
   function paintFlatFill() {
     // Low tiers render a selected Liquid style with Flat's CSS face. Keep the
@@ -197,10 +212,15 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
       lastFlatFill = next
       document.documentElement.style.setProperty('--interface-tint', next)
     }
-    const nextHolo = holoFill(tint)
+    const nextHolo = holoFill(tint, 1.06)
     if (nextHolo !== lastHoloFill) {
       lastHoloFill = nextHolo
       document.documentElement.style.setProperty('--holo-fill', nextHolo)
+    }
+    const nextHoloFloat = holoFill(tint, 0.94)
+    if (nextHoloFloat !== lastHoloFloatFill) {
+      lastHoloFloatFill = nextHoloFloat
+      document.documentElement.style.setProperty('--holo-float-fill', nextHoloFloat)
     }
   }
   function paintTint() {
@@ -258,7 +278,10 @@ export function restoreGlassMaterial(shortcut: boolean, flat = false) {
         visitStyle = null
         if (flashSwitches.uiFlat && flashSwitches.post !== 'off') setFieldSwitch('uiFlat', false)
         if (changed) params.set(surfaceCoverage.def.id, defaultTint(style.value))
-        try { localStorage.setItem(key, style.label) } catch { /* Session only. */ }
+        try {
+          localStorage.setItem(key, style.label)
+          localStorage.setItem(holodeckRolloutKey, '1')
+        } catch { /* Session only. */ }
       }
     } else if (id === surfaceCoverage.def.id) {
       easeTint()

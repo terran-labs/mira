@@ -21,7 +21,8 @@ describe('the saved interface material', () => {
     params.set(qualityLevel.def.id, qualityLevel.def.default)
     vi.unstubAllGlobals()
   })
-  it.each([[0, 'liquid'], [1, 'flat'], [2, 'flat'], [3, 'flat']] as const)('migrates old stop %i to %s', (old, expected) => {
+  it.each([[0, 'liquid'], [1, 'flat'], [2, 'flat'], [3, 'flat']] as const)('migrates old stop %i to %s after rollout', (old, expected) => {
+    storage.set('mira.glassMaterial.holodeckRollout.v1', '1')
     storage.set('mira.glassMaterial.v1', String(old))
     storage.set('mira.surfaceCoverage', '43')
     stop = restoreGlassMaterial(false)
@@ -30,6 +31,40 @@ describe('the saved interface material', () => {
     expect(document.documentElement.dataset.glassMaterial).toBe(expected)
     expect(storage.get('mira.glassMaterial.v2')?.toLowerCase()).toBe(expected)
     expect(surfaceCoverage.value).toBe(43)
+  })
+  it('migrates existing Liquid players once to Holodeck on rollout and persists post-migration choices forever', () => {
+    storage.set('mira.glassMaterial.v2', 'Liquid')
+    storage.set('mira.surfaceCoverage', '25')
+    stop = restoreGlassMaterial(false)
+    expect(glassStyle.value).toBe(GLASS_HOLODECK)
+    expect(holodeckSelected()).toBe(true)
+    expect(surfaceCoverage.value).toBe(65)
+    expect(document.documentElement.dataset.glassMaterial).toBe('holodeck')
+    expect(storage.get('mira.glassMaterial.v2')).toBe('Holodeck')
+    expect(storage.get('mira.glassMaterial.holodeckRollout.v1')).toBe('1')
+    // Player switches back to Liquid after rollout -> must stay Liquid across reloads.
+    params.set(glassStyle.def.id, GLASS_LIQUID)
+    expect(storage.get('mira.glassMaterial.v2')).toBe('Liquid')
+    stop()
+    params.set(glassStyle.def.id, GLASS_HOLODECK)
+    stop = restoreGlassMaterial(false)
+    expect(glassStyle.value).toBe(GLASS_LIQUID)
+    expect(liquidSelected()).toBe(true)
+    expect(storage.get('mira.glassMaterial.v2')).toBe('Liquid')
+  })
+  it('migrates existing Flat and legacy v1 players once to Holodeck on rollout', () => {
+    storage.set('mira.glassMaterial.v2', 'Flat')
+    storage.set('mira.surfaceCoverage', '48')
+    stop = restoreGlassMaterial(false)
+    expect(glassStyle.value).toBe(GLASS_HOLODECK)
+    expect(storage.get('mira.glassMaterial.v2')).toBe('Holodeck')
+    expect(storage.get('mira.glassMaterial.holodeckRollout.v1')).toBe('1')
+    // Switching to Flat after rollout persists on reload.
+    params.set(glassStyle.def.id, GLASS_FLAT)
+    stop()
+    stop = restoreGlassMaterial(false)
+    expect(glassStyle.value).toBe(GLASS_FLAT)
+    expect(document.documentElement.dataset.glassMaterial).toBe('flat')
   })
   it('preserves Liquid across a drop, reload and return to Medium', () => {
     stop = restoreGlassMaterial(false)
@@ -98,7 +133,8 @@ describe('the saved interface material', () => {
     expect(holodeckBlurEligible(2)).toBe(true)
     expect(holodeckBlurEligible(3)).toBe(true)
   })
-  it('migrates a named Frost save and retains its stored tint', () => {
+  it('migrates a named Frost save after rollout and retains its stored tint', () => {
+    storage.set('mira.glassMaterial.holodeckRollout.v1', '1')
     storage.set('mira.glassMaterial.v2', 'Frost')
     storage.set('mira.surfaceCoverage', '42')
     stop = restoreGlassMaterial(false)
@@ -116,6 +152,7 @@ describe('the saved interface material', () => {
     expect(surfaceCoverage.value).toBe(41)
   })
   it('treats Flat as a visit override without saving it or changing the chosen tint', () => {
+    storage.set('mira.glassMaterial.holodeckRollout.v1', '1')
     storage.set('mira.glassMaterial.v2', 'Liquid')
     storage.set('mira.surfaceCoverage', '34')
     stop = restoreGlassMaterial(false, true)

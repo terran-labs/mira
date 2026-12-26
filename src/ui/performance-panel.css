@@ -26,7 +26,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   background: transparent;
   box-shadow: none;
   overflow: hidden;
-  transition: border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
+  transition: border-color 180ms cubic-bezier(.22, 1, .36, 1), background-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level:hover {
   border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
@@ -54,7 +54,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi
   box-shadow: none;
   color: var(--s3-ink);
   cursor: pointer;
-  transition: background-color .14s ease, color .14s ease, opacity .14s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), opacity 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .wi-level .wi-step[data-quality="down"] {
   border-right: 1px solid rgb(255 255 255 / .12);
