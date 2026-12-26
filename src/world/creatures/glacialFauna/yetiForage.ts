@@ -82,7 +82,7 @@ export function misses(path: Pick<CreaturePath, 'x' | 'z'> & { ds?: number }, p:
 }
 
 function part(path: CreaturePath, first: number, last: number): CreaturePath {
-  const { x, z, ds } = path
+  const { x, z, hx, hz, ds } = path
   const n = last - first + 1
   return { n, length: ds*(n-1), ds, u: new Float64Array(n),
     x: x.slice(first, last+1), z: z.slice(first, last+1),
@@ -202,7 +202,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
     function clear(path: CreaturePath) {
       if (plants.some(p => !misses(path, p, p.reach + radius)) ||
         chosen.some(r => !misses(path, r.goal, r.radius + radius))) return false
-      const { x, z, hx, hz, ds } = path
+      const { x, z, ds } = path
       for (let k = 0; k < path.n; k++) {
         if (k % 12 && !passable(x[k], z[k])) return false
         if ((k % 8 === 0 || k === path.n-1) && meadow.clear && !meadow.clear(x[k], z[k], radius + 4*ds)) return false
