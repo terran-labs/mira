@@ -72,6 +72,7 @@ function smile(x: number) {
 }
 
 const chin = -.153, crownX = 1.12
+const spyhopPitch = 1.135 // 65 degrees down from the upright body
 const lipRadius = (y: number, z: number) => Math.hypot((y-chin)/.024,z/.059)
 const crescent = (z: number) => .014*Math.min(1,(z/.07)**2)
 
@@ -158,7 +159,8 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
   const pearl = calf ? color(0x97a4ae) : cream, shadow = calf ? color(0x596d84) : blue
   const end = tusk ? -2.335 : -2.12
   const body = swimSpine(root,[.99,.74,.44,-.17,-.79,-1.42,end],2)
-  const head = body.spine[0], chest = body.spine[2]
+  const [head,neck,chest] = body.spine
+  const neckX = neck.position.x, headX = head.position.x
   const eyes = joint(head,'eyes',eyeX-.99,eyeY)
   const melon = tusk ? undefined : joint(head,'melon',.319,.105)
   const snout = tusk ? .754 : .781
@@ -340,8 +342,18 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       const wave = unit(p.stroke), phase = p.strokePhase
       const turn = signed(p.bend), rise = signed(p.arch)
       const limit = tusk ? .38 : .698
-      swimWave(body,phase,wave,turn,-limit*signed(p.headYaw/limit),.21*rise-limit*signed(p.headPitch/limit),-.52*rise)
+      const down = !tusk && p.headPitch > limit ? Math.min(p.headPitch,spyhopPitch) : limit*signed(p.headPitch/limit)
+      swimWave(body,phase,wave,turn,-limit*signed(p.headYaw/limit),.21*rise-down,-.52*rise)
       head.rotation.x = .45*signed(p.headRoll/.45)
+      if (!tusk) {
+        // Deep in the nod, roll both joints about a point lower in the throat.
+        // Each takes half the pitch. This gives the inside skin room to fold
+        // while the skull, eyes and lips keep their shape.
+        const depth = .16*smooth(down,limit,spyhopPitch)
+        const dx = depth*Math.sin(down/2), dy = depth*(Math.cos(down/2)-1)
+        neck.position.set(neckX+dx,dy,0)
+        head.position.set(headX+dx,dy,0)
+      }
       const blink = unit(p.blink)
       eyes.scale.set(1-.1*blink,1-.94*blink,1-.032*blink)
       // Lead the turn with the eyes. The two pupils slide opposite ways
