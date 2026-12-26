@@ -204,6 +204,8 @@ function makeKothRoomHarness() {
     setMatchState: () => {},
   })
 
+  // Tell RaceBridge the player is actively driving (not in the lobby, #944), matching real play.
+  net.configureRaces({ isDriving: () => true })
   // Connect initial socket and welcome into King of the Hill.
   net.conn.open()
   expect(sockets.length).toBe(1)
