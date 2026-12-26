@@ -35,11 +35,13 @@ export interface WorldFind {
   radius: number
   /** Reached by being on or over it, at any height. */
   over?: boolean
+  /** Whether a driver within `radius` has truly got there, where being that near is not enough: on an ice slab, not on the sea bed under it. */
+  there?: (at: { x: number; y: number; z: number }) => boolean
   /** What to follow live: an animal's registry id, one bot (`botKey`), or an ice slab (`SLAB_KEY`). */
   live?: string
   /** Follow the same member as the family's single minimap mark. */
   familyMark?: FamilyMark
-  /** It can go for good, as a bot or a slab does: the marker lets go of it then, and does not wait. */
+  /** It can go for good, as a bot does: the marker lets go of it then, and does not wait. Of slabs, only when no large one is left. */
   leaves?: boolean
 }
 
@@ -362,12 +364,17 @@ export function eachLargeSlab(terrain: FindTerrain, visit: (x: number, y: number
   }
 }
 
+/** A driver this far under a slab's top is below the ice, metres: one on it is above its top, even on its roof, and one beneath it is lower by the ice's own 2.2 m. */
+const SLAB_UNDER = 1
+
 /** The nearest large ice slabs. They drift, so ask again for each search; the marker follows one by SLAB_KEY. */
 export function slabFinds(terrain: FindTerrain, from: { x: number; z: number }): WorldFind[] {
   const out: WorldFind[] = []
+  // Asked of the ice where the driver is: a leaning slab has its low side metres under its middle.
+  const there: WorldFind['there'] = at => at.y > (terrain.floeTopAt?.(at.x, at.z) ?? -Infinity) - SLAB_UNDER
   eachLargeSlab(terrain, (x, y, z, reach) => out.push({
     id: '', name: 'Floating ice slab', kind: 'Ice floe', group: 'water', words: SLAB_WORDS,
-    x, y, z, radius: reach, over: true, live: SLAB_KEY, leaves: true,
+    x, y, z, radius: reach, over: true, there, live: SLAB_KEY, leaves: true,
   }))
   return nearestFirst(out, from, terrain.wrapSize ?? terrain.size).slice(0, HERDS_EACH).map((find, i) => ({ ...find, id: `${SLAB_KEY}:${i}` }))
 }

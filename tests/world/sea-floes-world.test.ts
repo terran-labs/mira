@@ -143,6 +143,22 @@ describe('floes on the Glacial worlds', () => {
       }
       expect(wander).toBeGreaterThan(1)
       expect(went, 'it went along with the slab').toBeGreaterThan(wander / 2)
+      // On the ice is there, on the low side of a slab leaning as far as one does too. On the sea bed under it is not.
+      const state = (slabs as unknown as { state: Float64Array }).state
+      state[most * state.length / plan.count + 1] = 0.2
+      marker.update(0.25, far, data.size)
+      const at = { ...marker.at }, tops: number[] = []
+      for (const side of [-0.9, 0, 0.9]) {
+        const x = at.x + side * slab.radius, top = slabs.topAt(x, at.z)
+        tops.push(top)
+        for (const [y, there] of [[sea - 11, false], [top - 3, false], [top + 0.6, true], [top + 40, true]] as const) {
+          const visit = new Waypoint((_key, look) => eachLargeSlab(terrain, look))
+          visit.toggle({ ...slab, ...at }, data.size)
+          for (let k = 0; k < 8; k++) visit.update(0.25, { x, y, z: at.z }, data.size)
+          expect(visit.arrived, `${(y - top).toFixed(1)} m over the ice, ${side} of the way out`).toBe(there)
+        }
+      }
+      expect(Math.max(...tops) - Math.min(...tops), 'it leans').toBeGreaterThan(4)
       // The open water freezes over.
       plan = emptyFloePlan(data.size, sea)
       expect(slabFinds(terrain, { x: 0, z: 0 })).toEqual([])
