@@ -56,13 +56,14 @@ type BootBeat = { time: number; sole: Point; toeDown?: number }
 // it inboard and below the cape. The same track is sampled in reverse on exit.
 const LEFT_SILL: readonly BootBeat[] = [
   { time: .49, sole: ROCKER },
-  { time: .64, sole: [-1.10, .54, -.38] },
-  { time: .78, sole: [-.76, .54, -.36] },
+  { time: .64, sole: [-1.10, .54, -.36] },
+  { time: .765, sole: [-.625, .54, -.33] },
+  { time: .93, sole: LEFT_INBOARD },
   { time: .98, sole: LEFT_INBOARD },
 ]
 const RIGHT_SILL: readonly BootBeat[] = [
   { time: .72, sole: RIGHT_LIFT },
-  { time: .84, sole: [-1.12, .55, -.13], toeDown: .24 },
+  { time: .865, sole: [-1.12, .55, -.13], toeDown: .24 },
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
   { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
@@ -83,7 +84,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: ROCKER, rightBoot: [-1.06, -.502, -.105], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     // Stay square to the side opening until the cape follows the shoulders through.
     // The fixed windshield header and B-pillar bow remain across the opened roof.
-    { time: .72, hips: [-1.06, .689, -.25], yaw: -Math.PI / 2, duck: 1.04,
+    { time: .72, hips: [-1.16, .70, -.25], yaw: -Math.PI / 2, duck: 1.04,
       leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
       leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
@@ -472,10 +473,10 @@ export class OmegaTransfer {
     // A forward bend drives the kneecaps through the paint. Open each
     // knee along the door, then lift it above the sill before turning in.
     const left = leg === this.rig.leftLeg
-    const lift = T.MathUtils.smoothstep(time, left ? .56 : .71, left ? .68 : .81)
+    const lift = T.MathUtils.smoothstep(time, left ? .61 : .67, left ? .73 : .83)
     const side = T.MathUtils.smoothstep(time, .04, .21)
-      * (1 - T.MathUtils.smoothstep(time, left ? .77 : .92, left ? .94 : 1.08))
-    this.pole.set((left ? -1 : 1) * side * (1 - .74 * lift), lift * side, 1.17 * side - 1).normalize()
+      * (1 - T.MathUtils.smoothstep(time, left ? .73 : .91, left ? .955 : 1.10))
+    this.pole.set((left ? -1 : 1) * side * (1 - .64 * lift), lift * side, 1.08 * side - 1).normalize()
     if (time < beats[0].time || time > beats[beats.length - 1].time) {
       this.foot(leg, a, b, blend)
       return
