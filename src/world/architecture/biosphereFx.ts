@@ -40,6 +40,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { applySpaceBaseNightFloor } from './spaceBaseNightFloor'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 import {
   archLampMask,
@@ -96,6 +97,7 @@ export function createSpaceBaseSolidMaterial(
   const own = holiday ? holidaySolidEmissive(baseOwn, baseCol, isLamp, surfAttr.z, pulse, gain, clock, holiday) : baseOwn
   // After dusk: landing lights along the glow inlays, holiday lamps (#1282), and the beacon (baseNight.ts). Nothing by day.
   mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z, holiday)) : own, vec3(0.0))
+  applySpaceBaseNightFloor(mat, finalColor)
   return mat
 }
 

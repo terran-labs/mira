@@ -1,10 +1,13 @@
 import { paintedTexture } from './mips'
+import { BarkMaterial, NightBarkLighting, barkForm } from '../barkGround'
 import * as T from 'three/webgpu'
 import {
   attribute,
   bumpMap,
   cameraPosition,
+  diffuseColor,
   float,
+  mix,
   normalViewGeometry,
   normalWorld,
   positionWorld,
@@ -211,9 +214,12 @@ export const bakedLights = (map: T.Texture) => {
   return shown(warmth.negate().clamp(0, 1), HALF_BRIGHT.embers).add(shown(warmth.max(0).mul(hotPaint(texture(map, uv()).r)), HALF_BRIGHT.heat))
 }
 
+/** Biome ground-bounce tint share for Fire vegetation at night (#1317). */
+export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
+
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
-  const material = new T.MeshStandardNodeMaterial({
+  const material = new BarkMaterial({
     side: T.DoubleSide,
     map,
     vertexColors: true,
@@ -222,9 +228,17 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     alphaToCoverage: true,
   })
   material.userData.foliage = true
-  // One pixel input for the three: a browser allows 16, and apart they were the last (#1067).
-  const carried = vec3(attribute('leaf', 'float'), attribute('warmth', 'float'), attribute('lodFade', 'float')).toVarying('vLeafWarmthFade')
+  // Pack leaf, warmth and lodFade with BarkMaterial's footSky in one pixel input (16-input WebGPU cap, #1015, #1067).
+  const carried = material.sharedInput(vec3(attribute('leaf', 'float'), attribute('warmth', 'float'), attribute('lodFade', 'float')))
   const leaf = carried.x, warmth = carried.y
+  // Blend volcanic soil onto trunks (like Desert/Mire/Tropic/Glacial, #1117) and bring both
+  // trunks and fronds into coherent Fire night lighting with warm ground bounce (#1317).
+  const wood = attribute('leaf', 'float').oneMinus().clamp(0, 1)
+  material.bark(wood, 0, dusk, { upright: float(1), top: 0.3, fade: 3.5 })
+  const fillWeight = mix(float(1), float(0.8), leaf)
+  const leafForm = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(1.1).add(0.45).clamp(0.55, 1.35)
+  const nightForm = mix(barkForm, leafForm, leaf)
+  material.setupLightingModel = () => new NightBarkLighting(dusk, fillWeight, nightForm, FIRE_FLORA_NIGHT_BOUNCE)
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
   const view = toEye.normalize()

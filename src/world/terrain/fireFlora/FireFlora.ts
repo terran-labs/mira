@@ -1,6 +1,6 @@
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
-import { attribute, positionGeometry, smoothstep } from 'three/tsl'
+import { attribute, normalView, positionGeometry, smoothstep, vec3 } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -16,16 +16,16 @@ import {
   type SolidTrunkSite,
   type SpringPlantSite,
 } from '../astraFloraPhysics'
-import { holdPlantAtNight } from '../barkGround'
 import { clearLandChainPatch, landChainPatch, landChainPosition, showStemBend, stationaryHistory } from '../chainSlots'
 import { impostorGeometry } from '../conifers/coniferImpostor'
 import { bakeFireImpostors, fireImpostorMaterial } from './fireImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
+import { outdoorMinimum } from '../alpineCliffs/surface'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, bakedLights, fireSurface } from './surface'
+import { atlas, bakedLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 const levels = ['hero', 'mid', 'far'] as const
 /**
@@ -136,8 +136,6 @@ export function createFireFlora(
   surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
   rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
-  // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
-  holdPlantAtNight(surface.material, surface.leaf)
   const tiers = species.map((kind) => {
     const meshed: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     const count = Math.max(1, sites.filter((p) => p.kind === kind).length)
@@ -176,6 +174,11 @@ export function createFireFlora(
     lodDitherKeep(attribute<'float'>('lodFade', 'float')),
     surface.flatLight,
   )
+  // Align distant Fire canopy impostors with the same Fire night floor and warm ground bounce
+  // as nearby Fire meshes so trees do not drop to black across the mesh-to-impostor boundary (#1317).
+  farMaterial.userData.ownNightMinimum = true
+  const farNightFloor = outdoorMinimum(normalView, farMaterial.colorNode, null, FIRE_FLORA_NIGHT_BOUNCE).floor.mul(0.82)
+  farMaterial.emissiveNode = farMaterial.emissiveNode ? vec3(farMaterial.emissiveNode as never).add(farNightFloor) : farNightFloor
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)
   impostors.name = 'Fire canopy impostors'
