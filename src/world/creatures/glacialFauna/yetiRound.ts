@@ -10,6 +10,7 @@ import { legDistance, legOn, sideTrip, turnOnSpot, type CreatureGroup, type Crea
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
+import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
@@ -192,6 +193,20 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     walk.home = turnOnSpot(spec, from.x, from.z, leave.hx, leave.hz, from.hx, from.hz, site.stop)
     duration = Math.max(duration, into.start + into.move)
     routes[i] = walk
+  }
+  // Reserve the entrance in seat order too. A shorter path on the
+  // outside of the file must not let a front sitter overtake somebody
+  // who still needs to pass their place. Leave a full coat between turns.
+  let previous = -1
+  for (const i of order) {
+    const { into } = routes[i]
+    if (previous >= 0) {
+      const lead = routes[previous].into
+      const gap = (coatRadius(i) + coatRadius(previous)) / Math.min(into.speed, lead.speed)
+      into.start = Math.max(into.start, lead.start + lead.move + gap + 2 - into.move)
+    }
+    duration = Math.max(duration, into.start + into.move)
+    previous = i
   }
   // Mirror the instant of the first and last moving footfall. Turning and
   // planting both feet can take different amounts of time at the two ends.

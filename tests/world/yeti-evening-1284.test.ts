@@ -1,0 +1,52 @@
+import { expect, it } from 'vitest'
+import { planResidents, Residents } from '../../src/world/creatures/glacialFauna/residents'
+import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
+import { sunDayLength } from '../../src/world/sky/skyParams'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+
+// A visitor joining the same evening ten seconds later could find three
+// walkers blocking each other all night. Plan once per world and replay
+// each arrival with a fresh crowd, including joins partway down the aisle.
+const seeds = [58, 1, 25, 2, 526290, 373048, 7, 44, 64, 91, 200, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+it.each(seeds)('seats the whole family by dusk regardless of join time on %i', seed => {
+  const saved = sunDayLength.value
+  try {
+    sunDayLength.value = 1200
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const plans = planResidents(data, sampler)
+    const { seats } = plans.gathering!
+    const group = plans.yeti!.group
+    const dusk = group.cycle + plans.campRest!.arrive - group.phase
+    for (const before of [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]) {
+      const family = new Residents(plans, sampler, data.size)
+      try {
+        const dt = .25
+        for (let tick = -before / dt; tick <= 0; tick++) {
+          const shown = dusk + tick * dt
+          family.watch([], shown, dt)
+          for (const one of family.yeti) {
+            family.advance(one, shown, shown, [], [])
+            const { pose: p, index: i } = one
+            for (let j = 0; j < i; j++) {
+              const q = family.yeti[j].pose
+              if ((p.x-q.x)**2 + (p.z-q.z)**2 < (coatRadius(i) + coatRadius(j) - 1e-9)**2)
+                throw Error(`Coats ${i} and ${j} touched at ${shown}, joined ${before} s before dusk`)
+            }
+          }
+        }
+        const away = family.yeti.map(({ pose: p, index: i }) => {
+          const distance = Math.hypot(p.x - seats[i].x, p.z - seats[i].z)
+          return distance > .01 || p.moving ? `${i} off by ${distance.toFixed(2)}` : ''
+        }).filter(Boolean)
+        expect(away, `joined ${before} s before dusk`).toEqual([])
+      } finally { family.dispose() }
+    }
+  } finally { sunDayLength.value = saved }
+}, 30_000)
