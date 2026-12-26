@@ -442,7 +442,7 @@ export function buildMixedSucculentLayout(
   sampler: HeightSampler,
   liquidTop: (x: number, z: number) => number,
   wet: (x: number, z: number) => boolean,
-  existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[]; planned?: number }[],
+  existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[] }[],
 ): MixedSucculentLayout {
   if (Math.round(data.settings.look) !== LOOK_MIRE) {
     return { paddles: [], rosettes: [], groveCenters: [] }
@@ -462,7 +462,7 @@ export function buildMixedSucculentLayout(
     const gz = (sampler.heightAt(x, z + d) - sampler.heightAt(x, z - d)) / (2 * d)
     return Math.hypot(gx, gz)
   }
-  const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[]; planned?: number }[] = existingGrottos
+  const grottoPoints: readonly { x: number; z: number; plants?: readonly unknown[] }[] = existingGrottos
     ?? buildGrottoLayout(data, (x, z) => sampler.heightAt(x, z), slopeAt, liquidTop, wet, 1, 0, 0.5)
   // Count the world's mushrooms when every site says how many it holds. A known count of zero
   // grows none; only a count that is unavailable (sites given without their plants) uses a default Mire's.
@@ -470,9 +470,7 @@ export function buildMixedSucculentLayout(
   for (let i = 0; i < grottoPoints.length; i++) {
     const plants = grottoPoints[i].plants
     if (!plants) { mushrooms = null; break }
-    // As planted, before any mushroom was removed for cutting through another plant (issue 1016),
-    // so a removal never changes how many succulents a world grows.
-    mushrooms += grottoPoints[i].planned ?? plants.length
+    mushrooms += plants.length
   }
   const instanceTarget = Math.floor((mushrooms ?? NOMINAL_MUSHROOMS) * SUCCULENT_SHARE_OF_MUSHROOMS)
   if (instanceTarget <= 0) return { paddles: [], rosettes: [], groveCenters: [] }
@@ -823,7 +821,7 @@ export class SucculentGroves implements System {
         for (const mesh of [m0, m1]) {
           const patch = landPartPatch()
           mesh.userData.partPatch = patch
-          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, key: landPartKey(patch, i), reach: r.canopyRadius }))
+          bucket.rosettes.forEach((r, i) => this.partList.push({ x: r.x, y: r.y, z: r.z, keys: [landPartKey(patch, i)], reach: r.canopyRadius }))
         }
         m1.visible = false
         root.add(m0, m1)

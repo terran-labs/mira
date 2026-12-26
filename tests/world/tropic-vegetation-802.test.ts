@@ -81,6 +81,42 @@ describe('Tropic procedural vegetation (#802)', () => {
     })
   })
 
+  it('keeps the same crown and fern scars through the first fade (#1015)', () => {
+    // One outer corner per frond captures its reach, height and colour even
+    // when the number of strips inside it changes. Leaves use the lower atlas
+    // row. A bark patch starts at the same UV as the trunk's first vertex.
+    function landmarks(kind: number, level: number) {
+      const g = grow(kind, level)
+      const { position, color, uv } = g.attributes
+      const leaves = new Set<string>(), scars = new Set<number>()
+      let right = 0, tip = 0
+      for (let i = 0; i < uv.count; i++) {
+        if (uv.getY(i) >= 0.5) continue
+        right = Math.max(right, uv.getX(i))
+        tip = Math.max(tip, uv.getY(i))
+      }
+      for (let i = 1; i < uv.count; i++) {
+        if (uv.getX(i) === right && uv.getY(i) === tip) {
+          const p = new THREE.Vector3().fromBufferAttribute(position, i)
+          const c = new THREE.Color().fromBufferAttribute(color, i)
+          leaves.add([...p.toArray(), ...c.toArray()].join(','))
+        }
+        if (kind === 0 && uv.getX(i) === uv.getX(0) && uv.getY(i) === uv.getY(0)) scars.add(position.getY(i))
+      }
+      g.dispose()
+      return { leaves, scars }
+    }
+    for (const kind of [0, 1]) {
+      const near = landmarks(kind, 0)
+      expect(near.leaves.size).toBeGreaterThan(0)
+      if (kind === 0) expect(near.scars.size).toBeGreaterThan(0)
+      expect(landmarks(kind, 1), species[kind]).toEqual(near)
+      const far = landmarks(kind, 2)
+      expect(far.leaves.size).toBeGreaterThan(0)
+      for (const leaf of far.leaves) expect(near.leaves.has(leaf), species[kind]).toBe(true)
+    }
+  })
+
   it('points every tube normal out of its tube, so stems, veins and stamens are lit and hazed from the side they face (#1013)', () => {
     species.forEach((name, kind) => {
       for (const lod of [0, 1, 2]) {
@@ -211,7 +247,7 @@ describe('Tropic procedural vegetation (#802)', () => {
     }
   })
 
-  it('loads on Tropic only, after entry, never draws past its room, and leaves nothing behind', () => {
+  it('loads on Tropic only, after entry, has room for every plant at every level, uses StreamDrawUsage, and leaves nothing behind', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 2000)
 
@@ -226,7 +262,7 @@ describe('Tropic procedural vegetation (#802)', () => {
     expect(flora.getStats().canopyPlanted).toBe(0)
     expect(flora.group.children.length).toBe(0)
 
-    // 2. Switch to live Tropic world: activates lazily with bounded Phone vs Desktop Hero counts
+    // 2. Switch to live Tropic world: activates lazily, with nothing drawn before entry
     applyPlanet('archipelago', 42)
     snapSeaLevel()
     const tropicData = generateTerrain(42, currentTerrainSettings())
@@ -256,7 +292,6 @@ describe('Tropic procedural vegetation (#802)', () => {
     const phoneStats = flora.getStats()
     expect(phoneStats.active).toBe(true)
     expect(phoneStats.atlasBytes).toBe(tropicAtlasByteSize(paintTropicAtlasLevels(1)))
-    expect(phoneStats.activeHeroTrees).toBeLessThanOrEqual(8)
 
     const origin = flora.getLayout().lagoon[0]
     camera.position.set(origin.x, 4, origin.z + 10)
@@ -266,16 +301,23 @@ describe('Tropic procedural vegetation (#802)', () => {
     flora.update(0)
     expect(TROPIC_UNIFORMS.time.value).toBe(time)
     const stats = flora.getStats()
-    expect(stats.activeHeroLagoon + stats.activeHeroTrees).toBeLessThanOrEqual(8)
     expect(stats.activeHeroLagoon + stats.activeMidLagoon + stats.activeFarLagoon).toBeGreaterThan(0)
+    expect(stats.drawCalls).toBeLessThanOrEqual(12)
     let submitted = 0
-    // Every instanced mesh is opaque, and none draws more than it has room for.
+    const { canopy, lagoon } = flora.getLayout()
+    // Every instanced mesh uses StreamDrawUsage, is opaque, and has room for every plant at every level.
     let instancedCount = 0
     flora.group.traverse((obj) => {
       if ((obj as THREE.InstancedMesh).isInstancedMesh) {
         const im = obj as THREE.InstancedMesh
         instancedCount++
         expect(im.count).toBeLessThanOrEqual(im.instanceMatrix.count)
+        expect(im.instanceColor!.usage).toBe(THREE.StreamDrawUsage)
+        // A plant picks its level by its own size on screen (#1015), so any number of them may
+        // share one. A level short of slots would leave plants out of a dense grove.
+        const kind = (species as readonly string[]).indexOf(im.name.replace(/ (hero|mid|far)$/, ''))
+        expect(kind, im.name).toBeGreaterThanOrEqual(0)
+        expect(im.instanceMatrix.count, im.name).toBeGreaterThanOrEqual(kind < 2 ? canopy.length : lagoon.length)
         if (im.visible) submitted += (im.geometry.index!.count / 3) * im.count
         expect((im.material as THREE.Material).transparent).toBe(false)
       }

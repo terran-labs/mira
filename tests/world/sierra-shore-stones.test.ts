@@ -88,7 +88,7 @@ describe('Alpine lake shore stones', () => {
     const meshes = [...stones.precompileMeshes()]
     expect(meshes.length).toBeGreaterThan(0)
     expect(validateShaderMesh(meshes[0])).toEqual([])
-    stones.update(0, -120)
+    stones.update({ x: 0, y: 0, z: -120 })
     stones.dispose()
   })
 
@@ -100,17 +100,18 @@ describe('Alpine lake shore stones', () => {
     stones.rebuild(planted, data.size)
     const drawnBoulders = () => {
       let n = 0
-      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.visible && !o.name.includes('cobble')) n += o.count })
+      stones.group.traverse(o => { if (o instanceof THREE.InstancedMesh && o.visible && !/cobble|shadow/.test(o.name)) n += o.count })
       return n
     }
     stones.setDrawDistance(data.size)
+    const middle = { x: 0, y: 0, z: 0 }
     params.set(terrainSierraShoreStones.def.id, 0)
-    stones.update(0, 0)
+    stones.update(middle)
     // Rank 0 is every solid stone and each islet's heart stone.
     expect(planted.filter(s => s.solid).every(s => s.rank === 0)).toBe(true)
     expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0 && s.rank === 0).length)
     params.set(terrainSierraShoreStones.def.id, 1)
-    stones.update(0, 0)
+    stones.update(middle)
     expect(drawnBoulders()).toBe(planted.filter(s => s.kind === 0).length)
     stones.dispose()
   })
@@ -143,7 +144,8 @@ describe('Alpine lake shore stones', () => {
         const matrix = new THREE.Matrix4(), vertex = new THREE.Vector3()
         world.forEachCollider(collider => {
           const center = collider.translation()
-          group.update(center.x, center.z)
+          // Long enough for a stone seen from afar a moment ago to finish both hand-overs.
+          for (let k = 0; k < 5; k++) group.update(center, 1)
           const meshes = [...group.precompileMeshes()].filter(m => m.visible) as THREE.InstancedMesh[]
           for (const mesh of meshes) for (let i = 0; i < mesh.count; i++) {
             mesh.getMatrixAt(i, matrix)
@@ -281,13 +283,15 @@ describe('Alpine lake shore stones', () => {
         expect(s.y - s.sy, `seed ${seed} stone grounded`).toBeLessThanOrEqual(h + 0.15)
       }
 
-      // Single shader pipeline + per-instance waterY precompiles cleanly.
+      // One shader for every stone drawn and one for every shadow, so none is built in view.
       const shore = new ShoreBoulders(new THREE.Scene())
       try {
         shore.rebuild(stones, data.size)
-        const arr = [...shore.precompileMeshes()]
+        const all = [...shore.precompileMeshes()], arr = all.filter(m => !m.castShadow), casters = all.filter(m => m.castShadow)
         expect(arr.length).toBeGreaterThan(0)
         expect(new Set(arr.map(m => m.material)).size).toBe(1)
+        expect(casters.length).toBe(new Set(boulders.map(s => s.form)).size)
+        expect(new Set(casters.map(m => m.material)).size).toBe(1)
         expect(arr[0].geometry.getAttribute('aStoneWaterY')).toBeDefined()
         expect(validateShaderMesh(arr[0])).toEqual([])
       } finally {

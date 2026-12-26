@@ -233,14 +233,15 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   }
 
   /**
-   * Two numbers a pixel reads, in one input with the foot's share of the sky. The Desert's and the Archipelago's
-   * plants have no input left for that alone. Call it before `rootInGround`, and read the pair in a pixel only: it
-   * is written once the vertex is placed.
+   * Three numbers a pixel reads, in one input with the foot's share of the sky. The Desert's, the Archipelago's and
+   * the Mire's plants have no input left for that alone, nor for how far they are through a change of shape
+   * (`lodFade`, #1015). Call it before `rootInGround`, and read the three in a pixel only: they are written once the
+   * vertex is placed.
    */
-  sharedInput(pair: N): N {
-    const input = varying(vec3(pair, footSkyAt))
-    this.footSky = input.z
-    return input.xy
+  sharedInput(own: N): N {
+    const input = varying(vec4(own, footSkyAt))
+    this.footSky = input.w
+    return input.xyz
   }
 
   // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.
