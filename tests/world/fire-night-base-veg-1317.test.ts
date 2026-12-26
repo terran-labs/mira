@@ -11,7 +11,7 @@
  *    terracotta on Fire (look 0) and cool/neutral on Alpine (look 2) and Glacial (look 4).
  */
 import * as THREE from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { attribute, uniform } from 'three/tsl'
 import { describe, expect, it } from 'vitest'
 import { createSpaceBaseSolidMaterial } from '../../src/world/architecture/biosphereFx'
 import { SPACE_BASE_NIGHT_BOUNCE } from '../../src/world/architecture/spaceBaseNightFloor'
@@ -19,6 +19,10 @@ import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildMergedSolidBuffer, buildSpaceBaseGeometry } from '../../src/world/architecture/meshBuilder'
 import { BarkMaterial, NightBarkLighting } from '../../src/world/terrain/barkGround'
 import { FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from '../../src/world/terrain/fireFlora/surface'
+import { fireImpostorMaterial } from '../../src/world/terrain/fireFlora/fireImpostor'
+import { impostorGeometry, type ImpostorAtlas } from '../../src/world/terrain/conifers/coniferImpostor'
+import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
+import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { grow } from '../../src/world/terrain/fireFlora/plants'
 import { starlightGroundTint } from '../../src/world/sky/starlightNight'
 import { luminance } from '../../src/world/sky/skyMath'
@@ -77,5 +81,38 @@ describe('Fire night lighting harmony for space bases and Fire vegetation (#1317
     expect(fire[0]).toBeGreaterThan(fire[2] * 1.5)
     expect(alpine[2]).toBeGreaterThan(alpine[0])
     expect(glacial[2]).toBeGreaterThan(glacial[0])
+  })
+
+  it('keeps distant Fire impostors on a single indirect night-floor fill matching near meshes', () => {
+    const tex = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1)
+    const baked = {
+      color: tex,
+      normal: tex,
+      variants: [{ radius: 1, halfWidth: 1, centerY: 1, col: 0, row: 0 }],
+      cols: 1,
+      rows: 1,
+      frame: 48,
+    } as unknown as ImpostorAtlas
+    const uniforms = { near: { value: 0 }, band: { value: 1 }, worldSize: { value: 0 }, far: { value: 900 } }
+    for (const mobile of [false, true]) {
+      const { material: nearMat, flatLight } = fireSurface(tex, mobile, new THREE.Vector3(0, -0.677, 0.736))
+      const farGeo = lodLevelMesh(impostorGeometry(1), nearMat, 1, 'far', { tinted: false }).mesh.geometry
+      const keep = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
+      const farMat = fireImpostorMaterial(baked, uniforms, mobile ? 2 : 3, keep, flatLight, {
+        bounce: FIRE_FLORA_NIGHT_BOUNCE,
+        leafFill: 0.8,
+      })
+      // Single night-floor path via holdPlantAtNight in model.indirect (same foliage flag as near
+      // meshes, never ownNightMinimum or a second unconditional emissive floor on top).
+      expect(farMat.userData.foliage).toBe(true)
+      expect(farMat.userData.ownNightMinimum).toBeFalsy()
+      expect(farMat.setupLightingModel).not.toBe(THREE.MeshStandardNodeMaterial.prototype.setupLightingModel)
+      const mesh = new THREE.Mesh(farGeo, farMat)
+      expect(validateShaderMesh(mesh), mobile ? 'mobile' : 'desktop').toEqual([])
+      farGeo.dispose()
+      farMat.dispose()
+      nearMat.dispose()
+    }
+    tex.dispose()
   })
 })
