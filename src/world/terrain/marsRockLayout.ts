@@ -75,7 +75,11 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
  * Plant all fractured dark basaltic float rocks and crater boulders for a Mars world.
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
-export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
+export function plantMarsRocks(
+  data: TerrainData,
+  sampler: HeightSampler,
+  options?: { unfiltered?: boolean },
+): MarsRock[] {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
 
   const worldSize = data.size
@@ -85,7 +89,17 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
   const seed = subSeed(data.seed, 486)
   const fieldSeed = subSeed(data.seed, 487)
 
-  const occupancy = structuralOccupancy(data)
+  // Place rocks against the pre-finalization road/terrain snapshot so saved Mars worlds
+  // keep every rock at its exact saved position, rotation, and size; then filter out only
+  // rocks that would stand on a newly connected road (#1325, #830).
+  const baseline = baselineTerrainOf(data)
+  const baseRoadDist = baseline?.roadDist ?? data.roadDist
+  const placeData = baseline?.heights
+    ? { ...data, heights: baseline.heights, roadDist: baseRoadDist }
+    : data
+  const placeSampler = baseline?.heights ? new HeightSampler(placeData) : sampler
+
+  const occupancy = structuralOccupancy(placeData)
   const solidOccupancy = new SceneryOccupancy(worldSize)
   const spawns = data.layout.spawns
   const padClearSq = MARS_ROCK_PAD_CLEAR * MARS_ROCK_PAD_CLEAR
@@ -94,15 +108,6 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
 
   const out: MarsRock[] = []
   let solidCount = 0
-
-  // Place rocks against the pre-finalization road/terrain snapshot so saved Mars worlds
-  // keep every rock at its exact saved position, rotation, and size; then filter out only
-  // rocks that would stand on a newly connected road (#1325, #830).
-  const baseline = baselineTerrainOf(data)
-  const baseRoadDist = baseline?.roadDist ?? data.roadDist
-  const placeSampler = baseline?.heights
-    ? new HeightSampler({ ...data, heights: baseline.heights, roadDist: baseRoadDist })
-    : sampler
 
   const isClear = (x: number, z: number, radius: number): boolean => {
     if (x * x + z * z > reachSq) return false
@@ -289,7 +294,7 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
     }
   }
 
-  if (baseline?.roadDist) {
+  if (baseline?.roadDist && !options?.unfiltered) {
     return out.filter(r => {
       if (data.roadDist[gridIndex(data, r.x, r.z)] < MARS_ROCK_ROAD_CLEAR + r.radius) return false
       const hNow = sampler.heightAt(r.x, r.z)

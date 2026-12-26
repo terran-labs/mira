@@ -60,6 +60,8 @@ export interface Road {
   points: RoadPoint[]
   /** Fords along this road, filled by the lava pass when `terrain.fords` is on. Usually empty. */
   fords: RoadFord[]
+  /** Original pre-finalization road index so downstream avenue hashing stays stable (#1325). */
+  origIndex?: number
 }
 
 /** Grade the volcano road is planned at, leaving room under the cap to smooth bumps. */

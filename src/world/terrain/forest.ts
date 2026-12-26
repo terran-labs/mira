@@ -701,18 +701,19 @@ export const forestPass: TerrainPass = {
         const trees: PlannedTree[] = []
         const seedA = kinds.seed + 171
         data.roads.forEach((road, r) => {
+          const key = road.origIndex ?? r
           const pts = road.points, count = road.closed ? pts.length : pts.length - 1
           const off = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF + SceneryCatalog.tree.clearance)
           for (const side of [1, -1]) {
             let k = 0, travelled = 0
-            let next = 4 + 18 * unit(hash2(r, side, seedA))
+            let next = 4 + 18 * unit(hash2(key, side, seedA))
             for (let i = 0; i < count; i++) {
               const a = pts[i], b = pts[(i + 1) % pts.length]
               const dx = wrapDelta(a.x, b.x, worldSize), dz = wrapDelta(a.z, b.z, worldSize)
               const len = Math.sqrt(dx * dx + dz * dz)
               if (!(len > 0)) continue
               while (next <= travelled + len) {
-                const t = (next - travelled) / len, h = hash2(r * 2 + (side > 0 ? 1 : 0), k++, seedA + 1)
+                const t = (next - travelled) / len, h = hash2(key * 2 + (side > 0 ? 1 : 0), k++, seedA + 1)
                 const scale = 0.84 + 0.36 * unit(h) * unit(h)
                 const out = off + REDWOOD_FLARE_RADIUS * scale + 0.4 + 2.6 * unit(h >>> 10)
                 const x = a.x + dx * t - dz / len * side * out, z = a.z + dz * t + dx / len * side * out

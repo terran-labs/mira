@@ -2050,6 +2050,18 @@ const pendingRampBundles = new WeakMap<TerrainData, PendingSiteBundle[]>()
 export const connectRampRoadsPass: TerrainPass = {
   name: 'connectRampRoads',
   run(data) {
+    // Tag every pre-finalization road with its stable original index before splicing unused
+    // dead-end approach tails so downstream avenue hashing stays bit-identical (#1325).
+    const origCount = data.roads.length
+    for (let i = 0; i < origCount; i++) {
+      if (data.roads[i].origIndex === undefined) data.roads[i].origIndex = i
+    }
+    const tagAddedRoads = () => {
+      let nextIdx = origCount
+      for (let i = 0; i < data.roads.length; i++) {
+        if (data.roads[i].origIndex === undefined) data.roads[i].origIndex = nextIdx++
+      }
+    }
     // Snapshot pre-finalization road layout (and Glacial/Mars height/roadDist) so downstream
     // flora/rock planners keep saved-world placements bit-identical while filtering final roads (#1325).
     const roadSnap = data.roads.map(r => ({ ...r, points: r.points }))
@@ -2083,7 +2095,10 @@ export const connectRampRoadsPass: TerrainPass = {
 
     // 2. Trim unused dead-end approach tails and close spillway/summit loops on still-free ground.
     finalizeRoads(data)
-    if (!bundles || bundles.length === 0) return
+    if (!bundles || bundles.length === 0) {
+      tagAddedRoads()
+      return
+    }
 
     const s = new HeightSampler(data)
     const poolGrid = buildLiquidGrid(data)
@@ -2330,5 +2345,6 @@ export const connectRampRoadsPass: TerrainPass = {
       }
       void reach
     }
+    tagAddedRoads()
   },
 }
