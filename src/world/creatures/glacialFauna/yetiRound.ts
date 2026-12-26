@@ -12,6 +12,7 @@ import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
 import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
+import { rackX } from '../../yetiCamp/layout'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
@@ -93,8 +94,12 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
   const { hearth, approach } = site
   const depth = site.seats.map(s => (s.x - hearth.x)*approach.x + (s.z - hearth.z)*approach.z)
   const across = (p: { x: number; z: number }) => (p.x - hearth.x)*approach.z - (p.z - hearth.z)*approach.x
-  // Clear the near file first. Otherwise a crossing walker can be
-  // penned in by the very neighbour it is waiting to pass at the start.
+  // A walker catching up from behind can cut through the shelter or
+  // get pinned behind the sleds. Only use a rear approach if the entire
+  // waiting file is already beyond the rack on the open side.
+  const stop = group.stops[site.stop]
+  const forward = (stop.x - hearth.x) * approach.x + (stop.z - hearth.z) * approach.z
+  if (forward < -1e-6 && starts.some(p => across(p) > rackX)) return
   const origin = starts[0], side = across(origin)
   const front = (origin.x - hearth.x)*approach.x + (origin.z - hearth.z)*approach.z
   const lateral = Math.abs(side) > Math.abs(front)

@@ -81,15 +81,7 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       original = false
       return false
     }
-    // A group waiting directly behind the camp can cut through the
-    // shelter when catching up. A diagonal approach has room to pass
-    // outside the screens if the file starts beyond the camp perimeter.
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
-      const stop = yeti.group.stops[site.stop]
-      const dx = stop.x - site.hearth.x, dz = stop.z - site.hearth.z
-      const forward = dx * site.approach.x + dz * site.approach.z
-      const across = dx * site.approach.z - dz * site.approach.x
-      if (forward < 0 && Math.abs(across) < 9.5) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
