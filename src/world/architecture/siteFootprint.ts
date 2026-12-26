@@ -219,7 +219,7 @@ export function laneDrives(height: (x: number, z: number) => number, { x, z }: {
 }
 
 /** Whether a vehicle set down here rests as it was placed, on ground about as high as the landing. */
-function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
+export function standsLevel(height: (x: number, z: number) => number, { x, z }: { x: number; z: number }, landing: number): boolean {
   const floor = height(x, z)
   if (Math.abs(floor - landing) > 1.5) return false
   // Level where it stands, and no bump or hollow under any wheel.

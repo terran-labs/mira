@@ -19,6 +19,7 @@
  * plants the same trees. No live settings, no Math.random, no Math.sin or Math.pow.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { shapedGround } from '../architecture/baseFootprint'
 import type { TerrainData } from './generate'
 import { hash2, pperlin, smoothstep, subSeed } from './noise'
 import { zoneTop } from './elevationZones'
@@ -452,7 +453,7 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   const keepOut: { x: number; z: number; r: number }[] = []
   for (const p of data.layout.spawns) keepOut.push({ x: p.x, z: p.z, r: PAD_GROVE_NEAR })
   for (const c of data.caves ?? []) keepOut.push({ x: c.x, z: c.z, r: c.clearRadius + 30 })
-  for (const b of data.spaceBases ?? []) keepOut.push({ x: b.x, z: b.z, r: Math.max(b.footprintRadius, b.gradeRadius ?? 0) + 40 })
+  for (const b of data.spaceBases ?? []) for (const d of shapedGround(b)) keepOut.push({ x: d.x, z: d.z, r: d.r + 40 })
   if (data.monument) keepOut.push({ x: data.monument.x, z: data.monument.z, r: data.monument.radius + 40 })
   // A cavern's pit is a sheltered hollow by every measure here, and nothing is planted over one.
   const blocked = (x: number, z: number) => keepOut.some(k => apart(x, z, k.x, k.z) < k.r) || nearCavern(data, x, z, 40)
