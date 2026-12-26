@@ -32,6 +32,9 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
     return part(ctx, pivot, name, (s, tier) => {
       const axis: [number, number, number] = [-side, 0, 0]
       const farHand = hand && tier === 2 && plum.tips.length > 0
+      // Keep the fan about one pixel deep edge on at a 50 px span.
+      // The close view resolves the thinner individual vanes.
+      const fanDepth = tier && hand && plum.tips.length ? plum.span / (2 * plum.length * 50) : 0
       // The far level's inner sheets are one span each: that pays for the folded wing there (`foldedWings`).
       const rows = tier === 2 ? (hand ? 3 : 1) : tier === 1 ? (segment ? 4 : 3) : (segment ? 6 : 4)
       const sections = []
@@ -70,8 +73,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
           a = plum.tips[1][0]
           b = plum.tips[plum.tips.length - 2][0]
         }
-        const h = farHand && i === rows ? .014
-          : (.042 - .035 * at) * (hand && i === rows ? .25 : lobe ? .4 : 1)
+        const h = Math.max(.042 - .035 * at, fanDepth) * (hand && i === rows && !fanDepth ? .25 : lobe ? .4 : 1)
         centers.push((a + b) * .5 - leading)
         sections.push([0, 0, span * (at - start), h, (a - b) * (lobe ? .5 * WING_LOBE_CHORD : .5)])
       }
@@ -132,7 +134,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
           const r = u === 1 ? .12 : 1 - .66 * u * u
           // Seen edge on, the curved vane needs depth almost to the tip.
           // A long linear taper broke into dots on the fastest strokes.
-          const depth = u === 1 ? .001 : .014 - .002 * u
+          const depth = u === 1 ? .001 : Math.max(.014 - .002 * u, fanDepth)
           return [0, up * u * u + .004, (root + (z - root) * u - start) * span, depth, width * r]
         }), (p, top, edge, along) => {
           const u = profile[Math.round(along * (profile.length - 1))]
