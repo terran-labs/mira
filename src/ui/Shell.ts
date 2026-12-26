@@ -1,5 +1,5 @@
 import { postAAMode, postTaauPreset, postTemporal } from "../fx/post/params"
-import { localHourOr } from "../world/sky/localHour"
+import { formatWorldRowSummary, localHourOr, solarClockMinute } from "../world/sky/localHour"
 import { cameraMediumFor } from "../world/water/underwater"
 import { onRescue } from "../core/rescueLog"
 import { composeBugshot, bugshotSections } from "./bugshot"
@@ -1802,12 +1802,12 @@ export class Shell implements System {
 
   private inspectorSummary(id: string): string {
     if (id === 'world') {
-      const hour = currentHour()
-      const h = Math.floor(hour) % 24, m = Math.floor((hour % 1) * 60), minKey = h * 60 + m
+      const planetHour = currentHour()
+      const minKey = solarClockMinute(localHourOr(planetHour))
       const wn = currentWorldName(), pl = currentPlanet().label
       if (minKey !== this.lastWorldSumMin || wn !== this.lastWorldSumName || pl !== this.lastWorldSumPlanet) {
         this.lastWorldSumMin = minKey; this.lastWorldSumName = wn; this.lastWorldSumPlanet = pl
-        this.lastWorldSumText = `${wn} · ${pl} · ${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+        this.lastWorldSumText = formatWorldRowSummary(wn, pl, planetHour)
       }
       return this.lastWorldSumText
     }
