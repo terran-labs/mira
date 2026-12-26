@@ -812,6 +812,14 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
     const calderaHardClear = Math.min(ctx.hardClear, ROAD_FLAT_HALF + ROAD_SHOULDER + 4)
     for (const plan of accepted) {
       if (plan.overflow && plan.routedStart === undefined) continue
+      if (!plan.seaMouth && !plan.tributary && plan.lakeRadius) {
+        let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
+        for (let pi = 0; pi < plan.pts.length; pi++) {
+          const p = plan.pts[pi]
+          bed = Math.min(s.heightAt(p.x, p.z) - CHANNEL_DEPTH, bed - 0.05)
+        }
+        plan.endSurface = bed + RIVER_LAVA_DEPTH
+      }
       const start = plan.routedStart ?? 0
       const tail = start > 0 ? plan.pts.slice(start) : plan.pts
       const hardClear = plan.overflow ? calderaHardClear : ctx.hardClear
@@ -1141,6 +1149,9 @@ export const lavaPass: TerrainPass = {
         }
         bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
+      }
+      if (!plan.seaMouth && !plan.tributary && plan.endSurface !== undefined) {
+        pool.surface = Math.min(pool.surface, plan.endSurface)
       }
       pool.surface = Math.min(pool.surface, points[points.length - 1].y)
       // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
