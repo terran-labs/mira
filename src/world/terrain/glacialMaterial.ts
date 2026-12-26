@@ -126,7 +126,7 @@ export function glacialSurface(
 
   const inhomogeneity = glacialInhomogeneity(signals).toVar()
   const view = toEye.normalize().toVar()
-  const n = normal.normalize().toVar()
+  const n = vec3(normal).normalize().toVar()
   const cosView = n.dot(view).clamp(0, 1).toVar()
   const lit = smoothstep(-0.04, 0.32, n.dot(sun)).toVar()
   // Reuse the glacier's flow coordinates. Both phases advance by whole turns at tile
@@ -134,14 +134,14 @@ export function glacialSurface(
   const flecks = Fn(() => {
     const out = vec2(0).toVar()
     const count = 3072, maxRadius = 0.30, cutoff = 0.30
-    const grid = signals.wz.mul(count / field.tau).toVar()
+    const grid = vec2(signals.wz).mul(count / field.tau).toVar()
     // Differentiate continuous coordinates before branching or taking the cell fraction.
-    const pixel = footprint(grid).length().toVar()
+    const pixel = float(footprint(grid).length()).toVar()
     // Glacial has no separate powder mask. Leave level meadows and open cracks quiet.
     const slope = smoothstep(0.004, 0.020, float(1).sub(n.y))
-    const light = slope.mul(lit).mul(smoothstep(0, 0.18, sun.y)).mul(float(1).sub(layers.x)).toVar()
+    const light = slope.mul(lit).mul(smoothstep(0, 0.18, float(sun.y))).mul(float(1).sub(layers.x)).toVar()
     If(signals.x.greaterThan(0).and(light.greaterThan(0)).and(pixel.lessThan(maxRadius * cutoff)), () => {
-      const id = cellNoise(grid.floor(), count, phases.y.mul(7)).toVar()
+      const id = float(cellNoise(grid.floor(), count, phases.y.mul(7))).toVar()
       // Tilt selects a reflection angle only. Blending a tilted surface normal at
       // the edge would bring back the bright rings fixed in #756.
       const tilt = vec2(id.mul(31.2).fract(), id.mul(17.9).fract()).sub(0.5).mul(0.64)
@@ -159,7 +159,8 @@ export function glacialSurface(
         const chip = float(1).sub(q.x.mul(4).add(centre.y.sub(0.5).mul(13)).abs()).max(0).mul(0.36)
         const edge = max(q.x.abs().add(across.abs().mul(0.74)), max(across.add(chip), across.negate()).mul(1.8))
         const shape = float(1).sub(smoothstep(0.43, 1, edge))
-        out.assign(vec2(shape.mul(resolved).mul(light).mul(flash).mul(id), id))
+        const weight = shape.mul(resolved).mul(light).mul(flash).mul(id)
+        out.assign(vec2(weight, id))
       })
     })
     return out
