@@ -234,19 +234,23 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   const v = body.linvel(point)
   const speed = v.x * nx + v.z * nz
   const inward = Math.max(0, speed)
-  const load = Math.min(1, Math.max(depth / travel, .5 - clearance / core))
+  const load = Math.min(1, Math.max(depth / travel, .42 - clearance / (2 * core)))
   // A fast hull needs the whole stroke for damping, even on the side
   // where the wood leans into its path. The damper cannot push at rest.
   const stroke = Math.max(load, 1 - clearance / travel)
   if (!load && !(stroke && inward)) return false
-  const remaining = Math.min(travel - depth, Math.max(0, clearance))
+  // Let the bark compress by up to five centimetres. Spread braking
+  // over the approach so the last fraction of a step cannot take it all.
+  const remaining = Math.min(travel - depth, Math.max(0, clearance + .05))
   const press = sceneryStemStrength.value * (22 * load + 8 * load ** 3)
-  const brake = inward * stroke * (4 + inward / Math.max(.05, 2 * remaining))
+  const brake = inward * (4 * stroke + Math.sqrt(stroke) * inward / Math.max(.05, 2 * remaining))
   // Do not spend more room than is left at the bonnet in this step.
   const take = Math.min(Math.max((press + brake) * dt, speed - remaining / dt), speed + Math.min(1.15, load * 2))
   // Both views see the impact and the sustained pressure. Only the owner
   // applies the level return impulse. Never add lift or steering torque.
-  const swing = Math.min(inward, Math.max(0, take)) / Math.max(1, chain.neck)
+  // The bumper loads the lower stem. Using the distant crown as the
+  // lever here made a fast blow look just like resting against the bark.
+  const swing = Math.min(inward, Math.max(0, take)) / Math.max(1, 2.5 * travel)
   entry.lean.vx += nx * swing
   entry.lean.vz += nz * swing
   entry.holdX += nx * load

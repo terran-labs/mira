@@ -459,11 +459,11 @@ it.each([
   }
 })
 
-it('the leaning side of the Sunscroll stays out of the Omega bonnet', () => {
+it.each([1.6, 8, Infinity])('the leaning Sunscroll stays out of the Omega bonnet at a target of %s m/s', target => {
   const h = harness()
   const { stand, tilt, shape } = sunscroll(h.world)
   try {
-    const car = new Omega(h.game, h.terrain, new Vector3(0, 1, 30), 0)
+    const car = new Omega(h.game, h.terrain, new Vector3(0, 1, target < 2 ? 7 : 30), 0)
     car.isLocal = false
     h.step(car, 50)
     const chain = plantChain(shape, 1, 1, 0)
@@ -471,7 +471,8 @@ it('the leaning side of the Sunscroll stays out of the Omega bonnet', () => {
     const centre = new Vector3(), bent = new Vector3(), q = new Quaternion()
     let worst = 0, parked = 0, closest = Infinity, peak = 0
     for (let i = 0; i < 340; i++) {
-      car.input.y = i < 240 ? 1 : 0
+      const speed = -car.body.linvel().z
+      car.input.y = i < 240 ? Math.min(target < 2 ? .32 : 1, Math.max(0, (target - speed) * .6)) : 0
       stand.stepSprings(car.body, h.world.timestep)
       h.step(car)
       const z = car.body.translation().z
@@ -497,7 +498,7 @@ it('the leaning side of the Sunscroll stays out of the Omega bonnet', () => {
         }
       }
     }
-    console.log('OMEGA', { closest, worst, parked, peak })
+    console.log('OMEGA', { target, closest, worst, parked, peak })
     expect(peak).toBeGreaterThan(0)
     expect(closest).toBeGreaterThan(0)
     expect(worst).toBeLessThan(.1)
