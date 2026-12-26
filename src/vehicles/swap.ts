@@ -142,6 +142,22 @@ function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, positi
 }
 
 const hasMotion = ({ x, y, z }: SwapPose['linvel']): boolean => x !== 0 || y !== 0 || z !== 0
+/** Outgoing speed (m/s) below which a grounded, quiet vehicle counts as standing on a bank (#1345). */
+const STANDING_SWAP_SPEED = 0.75
+
+function quietDriveControls({ x, y, z, w, zorb }: Vehicle['input']): boolean {
+  return Math.max(Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(w)) < 0.05 && !zorb
+}
+
+function shouldHoldStandingSwap(previous: Vehicle, pose: PlayerSwapPose, wasHeld: boolean, enteringTransfer: boolean): boolean {
+  if (enteringTransfer) return true
+  if (previous.zorbed) return false
+  if (previous instanceof Rey && (previous.isHoverboarding || previous.isGliding)) return false
+  const supported = wasHeld || pose.atRest || previous.wheelsGrounded > 0 || previous.standHold || previous.body.isSleeping()
+  if (!supported || !quietDriveControls(previous.input)) return false
+  const v = pose.linvel
+  return v.x * v.x + v.y * v.y + v.z * v.z < STANDING_SWAP_SPEED * STANDING_SWAP_SPEED
+}
 
 /** Sample before cancelling a scan, releasing a Zorb, or parking the outgoing rig. */
 export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held = false): PlayerSwapPose {
@@ -354,13 +370,16 @@ export function createVehicleSwapper(
       try {
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
+        const wasStanding = shouldHoldStandingSwap(previous, pose, Boolean(presentation?.wasHeld), false)
         const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
         let animateTransfer = transferPair && presentation?.permitted()
           && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
         const position = place.position
-        if (!pose.atRest && Number.isFinite(pose.position.y)) position.y = pose.position.y
+        if (!pose.atRest && Number.isFinite(pose.position.y)) {
+          position.y = wasStanding ? Math.max(pose.position.y, place.position.y - SWAP_CLEARANCE) : pose.position.y
+        }
         const { x, y, z, w } = pose.rotation
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
@@ -438,6 +457,7 @@ export function createVehicleSwapper(
               : null
           if (look) transfer = { look, presentation }
         }
+        next.standHold = wasStanding || Boolean(transfer?.look.entering)
         // A dismount already has a visible rider. Only the truck gets a beam.
         if (effect && (!transfer || transfer.look.entering)) {
           void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })

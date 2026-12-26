@@ -848,7 +848,7 @@ export class Hovercraft extends Vehicle {
       sit=this.skirtSat*this.skirtSat*(3-2*this.skirtSat)
     }else this.skirtRest=0
     // The pads: each pushes off the surface under it, at its own position.
-    let total=0,grounded=0,minPadGap=Infinity
+    let total=0,grounded=0,minPadGap=Infinity,anyPadLiquid=false
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     const avgNormal=this.avgNormal.set(0,0,0)
     const com=b.worldCom()
@@ -902,6 +902,7 @@ export class Hovercraft extends Vehicle {
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
       if(force>0){
         grounded++
+        if(this.hitLiquid)anyPadLiquid=true
         avgNormal.addScaledVector(n,force)
         const pfx=n.x*force,pfy=n.y*force,pfz=n.z*force
         sumFx+=pfx;sumFy+=pfy;sumFz+=pfz
@@ -1101,6 +1102,17 @@ export class Hovercraft extends Vehicle {
       }
       sumFx+=mass*ax;sumFz+=mass*az
     }else off.x=off.z=0
+    if(this.standHold&&total>0&&!anyPadLiquid){
+      // Cancel downhill gravity along the bank tangent and arrest landing drift until the driver
+      // touches a control (#1345), without interfering with vertical cushion settling.
+      const nx=avgNormal.x,ny=avgNormal.y,nz=avgNormal.z
+      const vn=v.x*nx+v.y*ny+v.z*nz
+      const vtx=v.x-vn*nx,vty=v.y-vn*ny,vtz=v.z-vn*nz
+      let ax=-g*nx*ny-10*vtx,ay=g*(1-ny*ny)-10*vty,az=-g*nz*ny-10*vtz
+      const cap=1.5*g,mag=Math.hypot(ax,ay,az)
+      if(mag>cap){const s=cap/mag;ax*=s;ay*=s;az*=s}
+      sumFx+=mass*ax;sumFy+=mass*ay;sumFz+=mass*az
+    }
     // The rear duct: thrust along the hull, or braking at the duct (trimmed down to CoM when airborne).
     const padDenom=Math.max(1,2*padWeight*.45)
     const frontSupport=THREE.MathUtils.clamp((forces[0]+forces[1])/padDenom,0,1)
