@@ -118,7 +118,7 @@ import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
 import { currentPlanet } from '../world/planets'
 import { applyRoomWorld, netExtrapolate, netInterpDelay, netMaxDelay, netProxyBlend, netProxyRadius, netSendRate } from './params'
-import { createWorldEntry, reseatPosition, seatAfterRebuild } from '../core/worldEntry'
+import { createWorldEntry, reseatPosition, seatAfterRebuild, worldIdentity } from '../core/worldEntry'
 import { RemotePlayer } from './RemotePlayer'
 import { pressHoldsFire } from './pointerFire'
 import { LocalSeat } from './LocalSeat'
@@ -128,6 +128,7 @@ import { type BotMatchInfo, bodyAlive, hillHold, liveBots, liveBotsInto } from '
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/wrap'
 import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
+import { TERRAIN_PARAM_IDS } from '../world/terrain/settings'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals, bodyWait } from './arrivals'
@@ -377,6 +378,13 @@ const LOCAL_STALL_MS = 250
 
 /** Seconds between rebuilds of the status lines, match state and name tag text. */
 const UI_INTERVAL = 0.2
+
+/** Compact signature of the terrain generator parameters that gateway rings sit on (#987). */
+function terrainGroundKey(): string {
+  const parts: string[] = []
+  for (const id of TERRAIN_PARAM_IDS) parts.push(`${id}=${params.get(id)?.value ?? ''}`)
+  return parts.join('&')
+}
 
 // Every vehicle kind the game can build must be one the server accepts.
 type KindsCovered = VehicleKind extends WireVehicleKind ? true : false
@@ -1400,7 +1408,7 @@ export class NetClient implements System {
    * Returning to the pad releases the player's gear. A vehicle swap keeps their attached
    * grapple because its owner and world anchor survive the switch.
    */
-  resetGear(scope: 'all' | 'own' | 'swap' = 'all'): void {
+  resetGear(scope: 'all' | 'own' | 'swap' = 'all', options: { keepPortals?: boolean } = {}): void {
     if (scope !== 'all') {
       // An attached cord resolves its hitch from the current player each step.
       if (scope !== 'swap' || !this.bungee.attached) this.bungee.letGo('released')
@@ -1416,7 +1424,8 @@ export class NetClient implements System {
     this.yoink.reset()
     this.bigRed.reset()
     this.pesters.reset()
-    this.portals?.clearAll()
+    if (options.keepPortals) this.portals?.resetCrossingTracking()
+    else this.portals?.clearAll()
     for (const controller of this.botGear.values()) controller.reset()
     // Tell the room each charge just dropped has ended, then forget the others': a new world.
     this.reportCharges()
@@ -1750,7 +1759,10 @@ export class NetClient implements System {
     // Exit world opens the lobby over a still running game: let go of everything on the way out.
     const driving = this.raceBridge.driving
     this.voice?.update(driving)
-    if (this.wasDriving && !driving) this.resetGear()
+    if (this.wasDriving && !driving) {
+      if (this.connected && this.portals?.state !== 'idle') this.portals?.clearOwn()
+      this.resetGear()
+    }
     this.wasDriving = driving
     for (const controller of this.botGear.values()) controller.update(dt)
     this.reportCharges()
@@ -3049,15 +3061,27 @@ export class NetClient implements System {
 
   /** True on the rebuild that brings a different world (see core/worldEntry.ts). */
   private readonly enteredWorld = createWorldEntry()
+  /** Ground parameters and world identity the current gateway pairs belong to (#987). */
+  private portalGroundKey = terrainGroundKey()
+  private portalWorldKey = worldIdentity()
 
   private onTerrainRegenerated(): void {
     // A new world (another planet, a new seed, the room's world on joining) is built in place,
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
+    // Gateway pairs belong to the ground they stand on (#987): keep them on a same-world,
+    // same-ground rebuild (such as a graphics quality step or a queued welcome rebuild), and
+    // forget only crossing history so re-seating the vehicle cannot trigger a phantom crossing.
     this.pendingPadStack = null
     this.shoves?.clear()
     if (this.flares) this.flares.length = 0
-    this.resetGear()
+    const entered = this.enteredWorld()
+    const groundKey = terrainGroundKey()
+    const worldKey = worldIdentity()
+    const sameGround = groundKey === this.portalGroundKey && worldKey === this.portalWorldKey
+    this.portalGroundKey = groundKey
+    this.portalWorldKey = worldKey
+    this.resetGear('all', { keepPortals: sameGround })
     // New ground: a stuck state from before is void (noticed afresh if it is still in the
     // lava), so the room counts the player on the hill again meanwhile.
     if (this.seat.rescue.stuck && this.connected) this.send({ type: 'freed' })
@@ -3065,7 +3089,6 @@ export class NetClient implements System {
     // The summit moved with the world: recompute the hill now, and the host resends it.
     this.zoneTimer = 0
     this.localZoneKey = ''
-    const entered = this.enteredWorld()
     // Same-world rebuilds (a terrain slider or seed; a graphics quality step never rebuilds the
     // terrain) temporarily respawn local bots onto the new ground; keep requested slots alive on
     // the server so room trait/kind overrides survive.
@@ -3491,6 +3514,8 @@ export class NetClient implements System {
         // not exempt the next deliberate world change from ordinary arrival placement.
         this.offlineArrival = this.offlineArrival === 'waiting' && this.ctx.terrain.ready === false ? 'rebuilding' : null
         this.roomPortals = msg.portalSync === true
+        this.portalGroundKey = terrainGroundKey()
+        this.portalWorldKey = worldIdentity()
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
           for (const entry of msg.portals) {
@@ -3639,7 +3664,8 @@ export class NetClient implements System {
         if (msg.y.s === 'grab' || msg.y.s === 'fling') this.onStruck(msg.y.to, msg.from)
         break
       case 'portal':
-        if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
+        if (msg.portal.slot === 'clear' && msg.from === this.id) this.portals?.forgetOwner(this.id)
+        else if (msg.from !== this.id && this.players.has(msg.from)) this.portals?.applyRemote(msg.from, msg.portal)
         break
       case 'portal-refused':
         this.portals?.refused(msg.slot, msg.p, msg.held)
@@ -3695,6 +3721,9 @@ export class NetClient implements System {
         longFrames.event('network.reset')
         // Defaults for whatever the server does not know, then the room's values.
         applyRoomWorld(msg.params)
+        this.portals?.clearAll()
+        this.portalGroundKey = terrainGroundKey()
+        this.portalWorldKey = worldIdentity()
         // The room forgot the old world's animal trips with it.
         resetCreatureEvents()
         this.zoneTimer = 0
