@@ -73,8 +73,9 @@ interface Level extends LodLevelMesh {
   /**
    * What a stone carries besides its pose (`aStoneSite`): x and z of the ground's normal under it, the ground plane's
    * distance, and its lake's level. One attribute for all of it: with `lodFade` and, at Cinematic and Ultra, the pose a
-   * frame ago, two came to nine vertex buffers, and WebGPU draws nothing from more than eight. Alpine's granite was gone
-   * there. three also lets meshes share a shader only up to eight, counting attributes, so interleaving is no way round.
+   * frame ago, two came to nine vertex buffers, and WebGPU draws nothing from more than eight: Alpine's small stones were
+   * gone there. three also lets meshes share a shader only up to eight, counting attributes, so interleaving is no way
+   * round.
    */
   site: THREE.InstancedBufferAttribute
 }
