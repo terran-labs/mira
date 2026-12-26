@@ -97,6 +97,8 @@ import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
+import { MIRE_LOOK } from '../weather/mireSporeVeil'
+import { aboveLiquid, flyReeds, mireFlyMaterial } from './mireFireflies'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { onCaptureClock } from '../../core/clock'
@@ -630,7 +632,7 @@ class Batch {
   private readonly origin: THREE.InstancedBufferAttribute
   private readonly param: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
-  private readonly ground: THREE.InstancedBufferAttribute
+  readonly ground: THREE.InstancedBufferAttribute
   readonly originArr: Float32Array
   readonly paramArr: Float32Array
   readonly tintArr: Float32Array
@@ -1785,6 +1787,15 @@ class Layer {
       const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
       field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
     }
+  }
+
+  updateMireFlies(eye: THREE.Vector3, clock: number, height: (x: number, z: number) => number, surface: (x: number, z: number) => number): void {
+    const batch = this.batches[0].near
+    if (!batch.drawn) return
+    flyReeds(batch, eye, clock, 40 * reachScale.value, height, surface)
+    batch.ground.clearUpdateRanges()
+    batch.ground.addUpdateRange(0, batch.drawn * 4)
+    batch.ground.needsUpdate = true
   }
 
   set visible(on: boolean) {
@@ -3072,6 +3083,7 @@ export class GroundCover implements System {
     private readonly mushroomFootprints?: () => SceneryOccupancy | undefined,
     /** Draw every plant layer in one call (MergedCover): on WebGPU where the vertex stage may read storage buffers (coverMergeSupported). */
     private readonly mergeDraws = false,
+    private readonly liquidAt: (x: number, z: number) => number = () => seaLevel(),
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -3751,7 +3763,7 @@ export class GroundCover implements System {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes
-        ? (this.flyLook ??= fireflyMaterial(reach, reachScale))
+        ? (this.flyLook ??= data.settings.look === MIRE_LOOK ? mireFlyMaterial() : fireflyMaterial(reach, reachScale))
         : this.material.find((x) => x.userData.reach === reach)
       if (!m) {
         const made = coverMaterial(reach, this.look, this.coverTex)
@@ -4375,6 +4387,13 @@ export class GroundCover implements System {
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
         : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
       const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
+      if (kind === 'motes' && this.sampler.data.settings.look !== 0 && this.sampler.data.settings.look !== 5) {
+        const dry = aboveLiquid(p, this.liquidAt)
+        l.visible = dry
+        if (dry && night > 0 && this.sampler.data.settings.look === MIRE_LOOK) {
+          l.updateMireFlies(p, this.clock, this.heightAtBound, this.liquidAt)
+        }
+      }
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true
