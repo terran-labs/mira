@@ -27,6 +27,7 @@ import {
   CLEAR_LANE_HALF, CLEAR_LANE_TOP, FLOOR_LIFT,
   centreline, floorAt, rockField, toWorld,
 } from '../../src/world/terrain/caves/cavernShape'
+import { nearVoxel } from '../../src/world/terrain/caves/Caverns'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings, realHoleSkinFor, surfaceField } from '../../src/world/terrain/caves/realHoles'
 import { buildAccessGrid, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
@@ -138,7 +139,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(hearthSky).toBeGreaterThan(0.85)
 
     // Built cavern volume has finite geometry, warm hearth glow baked on hall/chimney rock, and clear drive lane.
-    const vol = buildCavernVolume(data, yc, 1)
+    const vol = buildCavernVolume(data, yc, nearVoxel(yc))
     expect(vol.rock.indices.length).toBeGreaterThan(0)
     expect(vol.collider.indices.length).toBeGreaterThan(0)
     let maxGlow = 0
