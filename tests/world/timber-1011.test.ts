@@ -430,3 +430,69 @@ it('the upper stalk follows the bow and leaves its old place clear', () => {
     h.world.free()
   }
 })
+
+it.each([
+  { where: 'flyby', x: 3.5, z: 0, speed: 40 },
+  { where: 'upper stalk', x: .5, z: 1.8, speed: 8 },
+])('a Sunscroll sways after a $where pass above the bumper', ({ x, z, speed }) => {
+  const h = harness()
+  const { stand, tilt } = sunscroll(h.world)
+  try {
+    const plane = h.world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(x, 5, z))
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(.9, .5, .9), plane)
+    plane.setLinvel({ x: 0, y: 0, z: -speed }, true)
+    stand.stepSprings(plane, .02)
+    expect(tilt.angleTo(new Quaternion())).toBeGreaterThan(0)
+  } finally {
+    stand.dispose()
+    h.world.free()
+  }
+})
+
+it('the leaning side of the Sunscroll stays out of the Omega bonnet', () => {
+  const h = harness()
+  const { stand, tilt, shape } = sunscroll(h.world)
+  try {
+    const car = new Omega(h.game, h.terrain, new Vector3(0, 1, 30), 0)
+    car.isLocal = false
+    h.step(car, 50)
+    const chain = plantChain(shape, 1, 1, 0)
+    const p = timberOf(grow, 0).struts.find(t => t.role === 'trunk')!.points
+    const centre = new Vector3(), bent = new Vector3(), q = new Quaternion()
+    let worst = 0, parked = 0, closest = Infinity, peak = 0
+    for (let i = 0; i < 340; i++) {
+      car.input.y = i < 240 ? 1 : 0
+      stand.stepSprings(car.body, h.world.timestep)
+      h.step(car)
+      const z = car.body.translation().z
+      closest = Math.min(closest, z)
+      if (z > 6) continue
+      const a = tilt.angleTo(q), k = a ? a / Math.sin(.5 * a) : 0
+      peak = Math.max(peak, a)
+      // Sample the drawn rings independently of the pressure bands.
+      for (let j = 4; j < p.length && p[j - 3] < 2.5; j += 4) {
+        for (let n = 0; n < 12; n++) {
+          const lerp = (axis: number) => p[j - 4 + axis] + (p[j + axis] - p[j - 4 + axis]) * n / 12
+          centre.set(lerp(0), lerp(1), lerp(2))
+          if (centre.y < .25 || centre.y > 2.5) continue
+          chainBentPoint(chain, -tilt.z * k, tilt.x * k, centre, bent)
+          const ring = new RAPIER.Cylinder(.01, lerp(3))
+          for (let c = 0; c < car.body.numColliders(); c++) {
+            const part = car.body.collider(c)
+            if (part.isSensor()) continue
+            const overlap = -(part.contactShape(ring, bent, q, 0)?.distance ?? 0)
+            worst = Math.max(worst, overlap)
+            if (i >= 310) parked = Math.max(parked, overlap)
+          }
+        }
+      }
+    }
+    console.log('OMEGA', { closest, worst, parked, peak })
+    expect(peak).toBeGreaterThan(0)
+    expect(closest).toBeGreaterThan(0)
+    expect(worst).toBeLessThan(.1)
+  } finally {
+    stand.dispose()
+    h.world.free()
+  }
+})
