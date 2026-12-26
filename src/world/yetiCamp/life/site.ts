@@ -5,6 +5,7 @@ import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiL
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
 import { plantClearance, type WorldPlant } from '../../creatures/plantClearance'
+import type { CavernPlacement } from '../../terrain/caves/cavernShape'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, smoothstep } from '../../terrain/noise'
@@ -202,11 +203,22 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
   return { snowy, covered }
 }
 
-/** Keep the sill out of the driver's 30 degree arrival fan. */
-function facesMouth(cave: { x: number; z: number } | undefined, x: number, z: number, size: number, ax: number, az: number) {
+/** Keep the climb outside the driver's 30 degree arrival fan. A clear
+ * sill alone can still leave a crossing right at the foot of the bank. */
+function facesClimb(cave: CavernPlacement | undefined, x: number, z: number, size: number, ax: number, az: number) {
   if (!cave) return false
   const dx = nearestImage(cave.x, x, size) - x, dz = nearestImage(cave.z, z, size) - z
-  return dx * ax + dz * az >= Math.sqrt(.75 * (dx * dx + dz * dz))
+  const bank = cave.yetiSanctuary?.snowApproach
+  if (!bank) return dx * ax + dz * az >= Math.sqrt(.75 * (dx * dx + dz * dz))
+  const fx = dx + bank.startS * cave.dirX - bank.startT * cave.dirZ
+  const fz = dz + bank.startS * cave.dirX + bank.startT * cave.dirZ
+  const ahead = dx * ax + dz * az, footAhead = fx * ax + fz * az
+  if (Math.max(ahead, footAhead) <= 0) return false
+  // Both ends must clear the same side of the fan, with space for the bank.
+  const cross = (dx * az - dz * ax) * Math.sqrt(.75)
+  const footCross = (fx * az - fz * ax) * Math.sqrt(.75)
+  return Math.min(cross - ahead / 2, footCross - footAhead / 2) < bank.halfWidth &&
+    Math.min(-cross - ahead / 2, -footCross - footAhead / 2) < bank.halfWidth
 }
 
 function byMouth(cave: { x: number; z: number }, x: number, z: number, size: number) {
@@ -258,7 +270,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
           const front = Math.sqrt(1 - side * side)
           const fx = front * ox + side * oz, fz = front * oz - side * ox
           const parking = { x: x + PARK * fx, z: z + PARK * fz }
-          if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
+          if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
           const seats = circle(home, world, x, z, fx, fz)
           if (!seats) continue
           const stopOrder = stops.map((st, si) => {
@@ -304,7 +316,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
         yield
         const front = side === 0 ? 1 : .8
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
@@ -372,7 +384,7 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
       for (const [front, side] of turns) {
         yield
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (facesMouth(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
