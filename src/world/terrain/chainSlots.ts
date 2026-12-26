@@ -26,6 +26,10 @@ export const LAND_CHAIN_SLOTS = 16
 const leans = Array.from({ length: LAND_CHAIN_SLOTS }, () => new THREE.Vector4(0, 0, 0, -1))
 /** (root x, y, z in world metres, neck of the unit shape). */
 const roots = Array.from({ length: LAND_CHAIN_SLOTS }, () => new THREE.Vector4(0, 0, 0, 1))
+// Only the fern material needs these. The tips follow the stalk with a
+// short delay, estimated from its angular velocity in the fixed step.
+const rates = Array.from({ length: LAND_CHAIN_SLOTS }, () => new THREE.Vector2())
+const ratesU = (uniformArray(rates, 'vec2') as N).setGroup(renderGroup)
 const slotOf = new Map<number, number>()
 const leansU = (uniformArray(leans, 'vec4') as N).setGroup(renderGroup)
 const rootsU = (uniformArray(roots, 'vec4') as N).setGroup(renderGroup)
@@ -43,7 +47,8 @@ export const landChainKey = (patch: number, slot: number): number => patch * 409
  * Publish a plant's lean (radians) for its key, with its neck in metres and as drawn unscaled, and
  * its root in world metres; or free its slot when it stands upright.
  */
-export function setLandChainLean(key: number, x: number, z: number, neck: number, unitNeck: number, root: { x: number; y: number; z: number }): void {
+export function setLandChainLean(key: number, x: number, z: number, neck: number, unitNeck: number, root: { x: number; y: number; z: number },
+  rate?: { vx: number; vz: number }): void {
   let slot = slotOf.get(key)
   if (!(x * x + z * z > 1e-10) || !Number.isFinite(x + z + neck + unitNeck + root.x + root.y + root.z)) {
     if (slot !== undefined) { leans[slot].set(0, 0, 0, -1); slotOf.delete(key) }
@@ -55,6 +60,8 @@ export function setLandChainLean(key: number, x: number, z: number, neck: number
     slotOf.set(key, slot)
   }
   leans[slot].set(x, z, neck, key)
+  if (rate) rates[slot].set(rate.vx, rate.vz)
+  else rates[slot].set(0, 0)
   roots[slot].set(root.x, root.y, root.z, Math.max(1e-3, unitNeck))
 }
 
@@ -77,16 +84,24 @@ export function landChainLeanOf(key: number): THREE.Vector4 | undefined {
  * `material.stationaryPositionHistory` to `stationaryHistory(material)` alongside, so an upright
  * plant keeps its temporal history and only a bending one rejects it.
  */
-export function landChainPosition(): N {
+export function landChainPosition(frond?: N): N {
   const patch = (uniform(-1) as N).onObjectUpdate(({ object }: { object?: THREE.Object3D }) => (object?.userData.chainPatch as number | undefined) ?? -1)
   return Fn((_: unknown[], builder: N) => {
     const p = positionLocal.toVar()
     If(patch.greaterThanEqual(0), () => {
       const key = patch.mul(4096).add(float(instanceIndex)).toVar()
       const found = vec4(0, 0, 0, -1).toVar(), root = vec4(0, 0, 0, 1).toVar()
+      const rate = frond ? vec3(0, 0, 0).toVar() : undefined
       Loop(LAND_CHAIN_SLOTS, ({ i }: { i: N }) => {
         const lean = leansU.element(i)
-        If(lean.w.equal(key), () => { found.assign(lean); root.assign(rootsU.element(i)) })
+        If(lean.w.equal(key), () => {
+          found.assign(lean)
+          root.assign(rootsU.element(i))
+          if (rate) {
+            const speed = ratesU.element(i)
+            rate.assign(vec3(speed.x, 0, speed.y))
+          }
+        })
       })
       If(found.z.greaterThan(0), () => {
         const angle = found.xy.length().toVar()
@@ -94,6 +109,10 @@ export function landChainPosition(): N {
         // The neck's tip direction at the instance's height scale (neck metres over the unit neck).
         const column = vec3(dir.x.mul(sin(angle)), cos(angle), dir.y.mul(sin(angle))).mul(found.z.div(root.w))
         curveOntoSpring(p, positionGeometry.y.div(root.w).clamp(0, 1), root.w, true, { column, root: root.xyz.sub(modelPosition), tilted: false })
+        if (rate) {
+          // Leave the attachment still. Tips trail by about 60 ms.
+          p.subAssign(rate.mul(frond).mul(found.z).mul(.06))
+        }
       })
     })
     // The motion vectors see the plant where it is drawn now, as the reef's and mushrooms' do.

@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, springPressure } from '../../core/physics'
+import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN, TIMBER_GROUPS, springPressure } from '../../core/physics'
 import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import {
   floraBend, floraLaunch, floraFlip, floraWakeStrength, floraGearForce,
@@ -10,7 +10,7 @@ import {
   mushroomCapBounds, mushroomRestPoint, smallMushroom, type CapBounds, type MushroomContact,
 } from './mushroomContact'
 import { SceneryOccupancy } from './sceneryOccupancy'
-import { bendChainColliders, chainColliders, plantChainReach, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
+import { bendChainColliders, chainBentPoint, chainColliders, plantChainReach, plantChainSoftDrag, plantChainYield, type PlantChain } from './plantChain'
 import { newLean, recover, type Lean } from './sceneryContact'
 import type { FloraPick } from '../Terrain'
 
@@ -24,19 +24,20 @@ export interface FloraPlant {
   mushroom?: MushroomContact
   /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
   chain?: PlantChain
-  /** Radius of a flexible stem's rigid foot, measured in metres. */
-  core?: number
+  /** A firm foot and the measured centreline of the wood above it. */
+  stem?: { core: number; points: Float32Array }
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
   wake?: number
   shapes(): RAPIER.ColliderDesc[]
   /** Pose the drawing: its tilt about the root, and the same as a lean (x, z radians) for a drawing that bends itself. */
-  draw(tilt: THREE.Quaternion, lean?: Readonly<{ x: number; z: number }>): void
+  draw(tilt: THREE.Quaternion, lean?: Readonly<Lean>): void
   visible(): boolean
   /** Optional edge-triggered callback when a vehicle body first makes physical contact with this plant. */
   onContact?: (body: RAPIER.RigidBody) => void
 }
 interface Active {
   pressure?: RAPIER.Collider
+  joints?: THREE.Vector3[]
   plant: FloraPlant; hinge: RAPIER.RigidBody; colliders: RAPIER.Collider[]; lean: Lean
   x: number; z: number; yawSin: number; yawCos: number; touchingBodies: Set<number>
   mushroom?: MushroomContact; popArmed: boolean
@@ -55,7 +56,7 @@ interface Active {
   cap?: { bounds: CapBounds; end: number }
 }
 const MAX_LEAN_VEL = 18
-const NO_LEAN = Object.freeze({ x: 0, z: 0 })
+const NO_LEAN = Object.freeze({ x: 0, z: 0, vx: 0, vz: 0 })
 /** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
 const WHEEL_SLACK = 0.08
 const hub = new THREE.Vector3(), bodyPose = new THREE.Quaternion(), capCentre = new THREE.Vector3(), wheelPoint = new THREE.Vector3(), down = new THREE.Vector3(), capPoint = new THREE.Vector3()
@@ -134,6 +135,50 @@ const still = new THREE.Vector3()
 const pose = new THREE.Quaternion()
 // The cast reports a local-space witness; apply the impulse at that chassis point.
 const chassisScratch: RAPIER.Collider[] = []
+
+const stemStart = new THREE.Vector3(), stemEnd = new THREE.Vector3(), stemUp = new THREE.Vector3(0, 1, 0)
+
+// The bumper meets the yielding foot. Above it only the measured stalk is
+// solid. Follow the mushroom curve with a capsule between each pair of joints.
+function poseStem(entry: Active, world?: RAPIER.World) {
+  const { hinge, lean, chain, joints, colliders } = entry
+  const samples = entry.plant.stem!.points
+  for (let i = 0; i < joints!.length; i++) {
+    chainBentPoint(chain!, lean.x, lean.z, joints![i], stemEnd)
+    if (i) {
+      point.addVectors(stemStart, stemEnd).multiplyScalar(.5)
+      impulse.subVectors(stemEnd, stemStart)
+      const half = impulse.length() * .5
+      rotation.setFromUnitVectors(stemUp, impulse.normalize())
+      if (world) {
+        const j = samples.length - (joints!.length - i) * 4
+        const radius = (samples[j - 1] + samples[j + 3]) * .5 * chain!.girth
+        const desc = RAPIER.ColliderDesc.capsule(half, radius).setCollisionGroups(TIMBER_GROUPS)
+          .setTranslation(point.x, point.y, point.z).setRotation(rotation).setFriction(.05)
+        colliders.push(world.createCollider(desc, hinge))
+      } else {
+        colliders[i - 1].setTranslationWrtParent(point)
+        colliders[i - 1].setRotationWrtParent(rotation)
+      }
+    }
+    stemStart.copy(stemEnd)
+  }
+}
+
+function wakeStem(world: RAPIER.World, entry: Active) {
+  const { points, core } = entry.plant.stem!
+  const { girth, scale, yaw } = entry.chain!
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  entry.joints = []
+  for (let k = 0; k < points.length; k += 4) {
+    const x = points[k] * girth, y = points[k + 1] * scale, z = points[k + 2] * girth
+    if (y < 2.5 && k + 5 < points.length && points[k + 5] * scale <= 2.5) continue
+    entry.joints.push(new THREE.Vector3(x * c + z * s, Math.max(y, 2.5), z * c - x * s))
+  }
+  poseStem(entry, world)
+  entry.pressure = world.createCollider(RAPIER.ColliderDesc.cylinder(1.75, core)
+    .setTranslation(0, .75, 0).setSensor(true), entry.hinge)
+}
 
 // Pressure is measured from the unbent foot. Reading the moving fronds
 // instead feeds their own motion back into the spring and rattles a parked car.
@@ -540,7 +585,7 @@ export class SpringFlora {
       const yawSin = Math.sin(halfYaw), yawCos = Math.cos(halfYaw)
       const hinge = this.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased()
         .setTranslation(x, plant.y, z).setRotation(rotation.set(0, yawSin, 0, yawCos)))
-      const shapes = mushroom ? mushroomColliders(mushroom) : chain ? chainColliders(chain) : plant.shapes()
+      const shapes = mushroom ? mushroomColliders(mushroom) : chain && !plant.stem ? chainColliders(chain) : plant.shapes()
       const colliders: RAPIER.Collider[] = new Array(shapes.length)
       for (let s = 0; s < shapes.length; s++) {
         colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
@@ -552,12 +597,7 @@ export class SpringFlora {
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
       }
-      if (plant.core) {
-        // Match the upright safety core even on machines where the local
-        // driver is too far away to have streamed in that piece of timber.
-        entry.pressure = this.world.createCollider(
-          RAPIER.ColliderDesc.cylinder(1.75, plant.core).setTranslation(0, .75, 0).setSensor(true), hinge)
-      }
+      if (plant.stem) wakeStem(this.world, entry)
       this.active.set(plant, entry)
       this.byHandle.set(hinge.handle, entry)
       this.activeList.push(entry)
@@ -908,7 +948,8 @@ export class SpringFlora {
       if (!entry.yielding && entry.touchingBodies.size === 0) entry.pressed = 0
       const pressed = !!entry.pressure && !!(entry.holdX || entry.holdZ)
       if (pressed) {
-        const scale = chain!.bend / Math.max(1, Math.hypot(entry.holdX, entry.holdZ))
+        const load = Math.hypot(entry.holdX, entry.holdZ)
+        const scale = chain!.bend * (.9 + .1 * Math.min(1, load)) / Math.max(1, load)
         lean.vx += entry.holdX * scale * 180 * dt
         lean.vz += entry.holdZ * scale * 180 * dt
         entry.holdX = entry.holdZ = 0
@@ -925,6 +966,7 @@ export class SpringFlora {
       else recover(lean, dt, stiffness, damping, chain ? chain.bend : maxBend)
       const angle = setTiltQuat(lean, tilt)
       if (mushroom) bendMushroomColliders(hinge, mushroom, lean.x, lean.z, angle)
+      else if (entry.pressure) poseStem(entry)
       else if (chain) bendChainColliders(hinge, chain, lean.x, lean.z, angle)
       else {
         const yc = entry.yawCos, ys = entry.yawSin

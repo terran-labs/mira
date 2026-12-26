@@ -33,7 +33,7 @@ import {
 import { grow, species } from './tropicSpecies'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
+type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; motion?: { vx: number; vz: number } }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
@@ -208,7 +208,7 @@ export class TropicFlora implements System {
         const capacity = Math.min(lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
         const mesh = new THREE.InstancedMesh(geometry, this.materials[kind >> 1], capacity)
         mesh.name = name + ' ' + tier
-        if (kind === 0 && lod < 2) mesh.userData.chainPatch = landChainPatch()
+        if (kind === 0) mesh.userData.chainPatch = landChainPatch()
         mesh.frustumCulled = false
         mesh.receiveShadow = true
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
@@ -284,6 +284,7 @@ export class TropicFlora implements System {
           springs.push({
             wood: timberOf(grow, 0),
             bow: true,
+            motion: lean => { item.motion = lean },
             x: site.x,
             y: site.y,
             z: site.z,
@@ -547,7 +548,7 @@ export class TropicFlora implements System {
     let heroes = 0,
       total = 0
     for (let i = 0; i < end; i++) {
-      const { site, position, distance, tilt } = this.visible[i]
+      const { site, position, distance, tilt, motion } = this.visible[i]
       const land = 'y' in site
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
@@ -564,7 +565,7 @@ export class TropicFlora implements System {
         if (sinHalf > 1e-5) {
           const k = 2 * Math.atan2(sinHalf, tilt.w) / sinHalf
           setLandChainLean(landChainKey(patch, slot), -tilt.z * k, tilt.x * k,
-            this.fernNeck * site.scale, this.fernNeck, position)
+            this.fernNeck * site.scale, this.fernNeck, position, motion)
         }
       }
       composeTiltedMatrix(

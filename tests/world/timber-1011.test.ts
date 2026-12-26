@@ -12,6 +12,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
+import { chainBentPoint, plantChain } from '../../src/world/terrain/plantChain'
 import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
@@ -255,7 +256,7 @@ function sunscroll(world: RAPIER.World) {
     shape, wood: timberOf(grow, 0), bow: true,
   }])
   stand.syncColliders(0, 0)
-  return { stand, tilt }
+  return { stand, tilt, shape }
 }
 
 // The first fern stopped the bumper in a single step. A driver must feel
@@ -282,9 +283,6 @@ it.each([false, true])('the Sunscroll cushions the Buggy and releases it, full t
       }
       h.step(car)
       const p = body.translation()
-      if (since && [1, 4, 8, 16, 25, 50, 80, 99, 103, 110, 120, 135, 150, 190, 220].includes(since)) {
-        console.log('PRESS', full, since, [p.z, -body.linvel().z, -tilt.x * 115, car.input.y].map(x => +x.toFixed(3)).join(' '))
-      }
       rise = Math.max(rise, p.y - rest)
       closest = Math.min(closest, p.z)
       peak = Math.max(peak, -2 * Math.asin(tilt.x))
@@ -342,6 +340,54 @@ it('a parked visitor holds the same steady bow on both screens, then the fronds 
   } finally {
     local.stand.dispose()
     guest.stand.dispose()
+    h.world.free()
+  }
+})
+
+it('pressing the brake still holds a Buggy against a lightly loaded stem', () => {
+  const h = harness()
+  const { stand, tilt } = sunscroll(h.world)
+  try {
+    const car = new MiraBuggy(h.game, h.terrain, new Vector3(0, 1, 2.95), 0)
+    car.isLocal = false
+    car.input.brakes = true
+    for (let i = 0; i < 100; i++) {
+      stand.stepSprings(car.body, h.world.timestep)
+      h.step(car)
+    }
+    expect(car.brakes).toBe(true)
+    expect(car.drive).not.toBe('coast')
+    expect(tilt.x).toBeLessThan(0)
+    expect(Math.abs(car.body.linvel().z)).toBeLessThan(.1)
+  } finally {
+    stand.dispose()
+    h.world.free()
+  }
+})
+
+it('the upper stalk follows the bow and leaves its old place clear', () => {
+  const h = harness()
+  const { stand, tilt, shape } = sunscroll(h.world)
+  try {
+    const car = h.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(0, 1, 2))
+    h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
+    const chain = plantChain(shape, 1, 1, 0)
+    const p = timberOf(grow, 0).struts.find(t => t.role === 'trunk')!.points
+    const rest = new Vector3().fromArray(p, p.length - 4)
+    const solidAt = (point: Vector3) => {
+      let solid = false
+      h.world.forEachCollider(c => { if (!c.isSensor() && c.containsPoint(point)) solid = true })
+      return solid
+    }
+    for (let i = 0; i < 80; i++) {
+      stand.stepSprings(car, .02)
+      h.world.step()
+    }
+    const bent = chainBentPoint(chain, 0, 2 * Math.asin(tilt.x), rest, new Vector3())
+    expect(solidAt(bent)).toBe(true)
+    expect(solidAt(rest)).toBe(false)
+  } finally {
+    stand.dispose()
     h.world.free()
   }
 })

@@ -175,7 +175,8 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     material.normalNode = normalViewGeometry
   }
 
-  const bowed = landChainPosition()
+  const frondTip = leafAt.mul(smoothstep(2.0, 6.0, positionGeometry.xz.length()))
+  const bowed = landChainPosition(frondTip)
   // Gentle trade-wind sway derived analytically from height, radial frond reach, and `leaf`
   // (zero extra vertex buffers: keeps InstancedMesh strictly at 7 buffers <= WebGPU limit of 8!)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

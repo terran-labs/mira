@@ -1474,6 +1474,9 @@ export class MiraBuggy extends Vehicle {
     if (nextGen && compressed && !this.brakes && !this.serviceBrake && !this.handbrake &&
         !this.creep && Math.abs(this.input.y) <= THROTTLE_DEADZONE && Math.abs(vl.z) < HOLD_SPEED) {
       this.drive = 'coast'
+      // Once the wheels are free the contact patches cannot keep storing
+      // the forward drive force. Leaving it wound up pulls the car back in.
+      this.windZ.fill(0)
       this.motorSpeed = vl.z
     } else if (nextGen) this.drivetrain(dt, smoothed.y, vl.z)
     else {

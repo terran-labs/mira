@@ -65,6 +65,7 @@ export interface SpringPlantSite {
   wood?: HardShape
   /** A compressible stem with a firm, planted heart. */
   bow?: boolean
+  motion?: (lean?: { vx: number; vz: number }) => void
   shape: ChainShape
   /** Force sensor-chain soft yield + gentle brush drag (floating pads, lotuses, reeds, low rosettes). */
   soft?: boolean
@@ -229,12 +230,13 @@ export class AstraFloraPhysics {
         z: s.z,
         yaw: s.yaw,
         radius: s.radius,
-        core,
+        stem: core ? { core, points: s.wood!.struts.find(t => t.role === 'trunk')!.points } : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,
         shapes: () => [],
-        draw: (q) => {
+        draw: (q, lean) => {
+          s.motion?.(lean && (lean.x || lean.z) ? lean : undefined)
           const prev = s.tilt
           if (
             Math.abs(q.x - prev.x) > 1e-5 ||
