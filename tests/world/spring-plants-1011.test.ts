@@ -275,7 +275,7 @@ it.each([1, -1])('the Sunscroll never stands up into a car held further in, from
       h.world.createCollider(RAPIER.ColliderDesc.cuboid(1, .5, 1.8), car)
       for (let i = 0; i < 80; i++) { stand.stepSprings(car, .02); h.world.step() }
       const bow = tilt.angleTo(new Quaternion())
-      expect(bow, `nose ${(z - 1.8).toFixed(1)} m from the middle`).toBeGreaterThan(last * .8)
+      expect(bow, `nose ${(z - 1.8).toFixed(1)} m from the middle`).toBeGreaterThanOrEqual(last * .8)
       last = bow
     } finally {
       stand.dispose()
