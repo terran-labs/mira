@@ -134,7 +134,7 @@ export function mireSites(sampler: HeightSampler, level: Water, grottos: readonl
  * widest root of its widest level. The ground cover grows outside it, so no cattail comes up
  * through a flare. The lotus and the pad float.
  */
-export const FOOT = { spire: 1.95, crown: 1.75, lantern: .4, ripple: 1.35, catcher: 3.55 } as const
+export const FOOT = { spire: 1.95, crown: 2.5, lantern: .4, ripple: 1.35, catcher: 3.55 } as const
 
 const levels = ['hero', 'mid', 'far'] as const
 /**
