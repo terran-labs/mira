@@ -47,7 +47,7 @@
  * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, If, cos, float, floor, fract, max, min, mix, round, select, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl'
-import { BED_UNEVEN, BED_WAVE } from './cliffGeology'
+import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT } from './cliffGeology'
 
 export const BED_BREAK = {
   /** The strike's direction on the map (cos and sin of 35 degrees) and the dip's (cos and sin of 105). */
@@ -281,6 +281,54 @@ export function bandRun(phase: number, x: number, z: number, salt: number, grain
 
 /** Slope of a dip of `degrees`. */
 export const dipSlope = (degrees: number): number => Math.tan((Number.isFinite(degrees) ? degrees : 0) * Math.PI / 180)
+
+/**
+ * Ledge relief height (metres) for a broken bed, matching `ledge` in `src/world/terrain/material.ts` (#898).
+ * Continuous across bed boundaries (including hard/soft rib transitions, massive/thin pixel fades, and joints)
+ * so screen-space derivatives (dFdx/dFdy) never spike into 1-pixel dotted lines.
+ */
+export function bedLedgeHeight(
+  coord: number,
+  x: number,
+  z: number,
+  seed: number,
+  bedWidth: number,
+  foot: number,
+  cliff: number,
+  ribBand: number,
+  seam = 1,
+  jointRaw = 0,
+): number {
+  if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff + ribBand)) return 0
+  const bedPixel = foot / bedWidth * 1.3
+  const seenBase = 1 - smooth(0.25, 0.6, bedPixel / 3.7)
+  if (seenBase <= 0.001) return 0
+  const id = Math.floor(coord)
+  const hard = Math.sin(id * BED_HARD.k + BED_HARD.p) * 0.5 + 0.5
+  const rock = Math.max(cliff, ribBand * smooth(0.45, 0.7, hard))
+  if (seenBase * rock <= 0.002) return 0
+  const st = bedState(coord, x, z, seed)
+  const open = partingOpen(Math.floor(coord + 0.5), x, z, seam)
+  const through = coord - id
+  const u = through * 2 - 1, u2 = u * u
+  const tall = hard * 0.55 + 0.45
+  const thin = Math.min(st.thick, 1)
+  const edge = smooth(0, 1, Math.abs(u))
+  const edgeDist = Math.min(through, 1 - through)
+  const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
+  const baseNose = (1 - u2 * u2) * tall
+  const ribNose = baseNose * thin * bedFade
+  let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
+  const flat = 0.4 - edge * open * 0.4
+  nose = flat + (nose - flat) * bedFade
+  if (jointRaw > 0) {
+    const massExtra = (st.massive ? 0.85 : 0) * smooth(0, 0.12, edgeDist)
+    const joint = jointRaw * (massExtra + 0.15)
+    nose -= joint * 0.6 * (1 - smooth(JOINT_PIXELS.cut, JOINT_PIXELS.dark, foot))
+  }
+  const ribExtra = Math.max(0, rock - cliff)
+  return (nose * cliff + ribNose * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
+}
 
 // The shader's copy. `style` is vec4(slope, throw metres, joint darkness, seed).
 // Typed signatures, so each is one WGSL function however many places call it.
