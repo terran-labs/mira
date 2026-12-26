@@ -11,7 +11,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import { GroveSpacing, grovePoints, groveQuotas, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
 import type { HeightSampler } from '../sampler'
-import { glacialFootprint } from './plantFootprints'
+import { campPlantings, glacialFootprint } from './plantFootprints'
 import type { GlacialSpeciesKind } from './glacialSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -113,10 +113,10 @@ export function isGlacialWorld(data: Pick<TerrainData, 'settings'>): boolean {
  * Plan all Glacial flora placements deterministically from the world terrain and seed.
  * Returns an empty list immediately on any non-Glacial world.
  */
-export function planGlacialFlora(ground: HeightSampler): PlacedGlacialPlant[] {
+export function planGlacialFlora(ground: HeightSampler, changed?: () => void): PlacedGlacialPlant[] {
   if (!isGlacialWorld(ground.data)) return []
   const survey = glacialPlantingSurvey(ground)
-  const plants = planStands(survey)
+  const plants = planStands(survey, ground, changed)
   // Layout follows the original survey, but every root sits on today's ground.
   if (survey !== ground) {
     for (const p of plants) p.y += ground.heightAt(p.x, p.z) - survey.heightAt(p.x, p.z)
@@ -124,7 +124,7 @@ export function planGlacialFlora(ground: HeightSampler): PlacedGlacialPlant[] {
   return plants
 }
 
-function planStands(sampler: HeightSampler): PlacedGlacialPlant[] {
+function planStands(sampler: HeightSampler, ground: HeightSampler, changed?: () => void): PlacedGlacialPlant[] {
   const data = sampler.data
 
   const size = data.size
@@ -507,7 +507,7 @@ function planStands(sampler: HeightSampler): PlacedGlacialPlant[] {
   const plants = out.concat(yard.slice(0, GLACIAL_MAX_PLANTS - out.length))
   // Where a root shows its underside no ice tree stands (#1056). Taken out of the finished layout, so nothing else moves.
   if (glacialGroves.value < .5) return plants
-  return plants.filter(p => {
+  const holds = (p: PlacedGlacialPlant) => {
     const tree = p.kind === 'bristlecone'
     if (tree && rootSlope(sampler, p.x, p.z, ROOT_SPREAD * p.girth) >= TREE_STEEP) return false
     if (sampleGlacialField(p.x, p.z, size, phases) < .01) return true
@@ -521,5 +521,19 @@ function planStands(sampler: HeightSampler): PlacedGlacialPlant[] {
       if (petals && glacialFissure(p.x + dx * petals, p.z + dz * petals, size, phases)) return false
     }
     return true
+  }
+  const final = plants.filter(holds)
+  if (final.length) campPlantings.set(final[0], {
+    plants: final, changed,
+    move(i, x, z) {
+      const p = final[i], tree = p.kind === 'bristlecone', bell = p.kind === 'chimes'
+      const y = sampler.heightAt(x, z)
+      if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + (tree ? .6 : 0) || y > (tree ? bristleCeiling : flowerCeiling)) return null
+      if (within(yards, x, z) || within(built, x, z) || isExcluded(x, z, y)) return null
+      if (sampler.normalAt(x, z, n).y < (tree ? .72 : bell ? .82 : .78)) return null
+      const moved = { ...p, x, z, y: ground.heightAt(x, z) - (tree ? .35 : bell ? .13 : .1) * p.height }
+      return holds(moved) ? moved : null
+    },
   })
+  return final
 }

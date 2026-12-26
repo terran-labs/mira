@@ -21,7 +21,8 @@ import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
 import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
-import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import { clearCampViews } from '../../flora/campViews'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -59,14 +60,17 @@ const nobody = (spec: GroupSpec): CreatureGroup => ({ id: spec.id, stops: [], me
 export function planResidents(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null): ResidentPlans {
-  const survey = surveyResidents(data, sampler, clear, plants, leads)
+  // A repeat survey (for example after the sea ice changes) must choose
+  // the same home as the first one, before the arrival views were cleared.
+  const planting = campPlantings.get(plants[0])?.survey ?? plants
+  const survey = surveyResidents(data, sampler, clear, planting, leads)
   const yeti = yetiHome(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   const bears = bearHomes(data, sampler, survey, yeti, BEAR_FAMILIES.map((_, g) => (x: number, z: number) => bearGroup(g, { x, z }, linger)))
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof campRound>
   if (yeti) {
-    const clearPlants = campClearing(data.size, plants, survey.trunks)
+    const clearPlants = campClearing(data.size, planting, survey.trunks)
     // An open walking approach may require a different meadow. Preserve
     // the space base setback on alternate sites, including the local round.
     const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
@@ -134,7 +138,10 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       }
     }
   }
-  if (gathering && yeti) reserveSeats(gathering, yeti.group)
+  if (gathering && yeti) {
+    clearCampViews(gathering, sampler, plants)
+    reserveSeats(gathering, yeti.group)
+  }
   return {
     yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
