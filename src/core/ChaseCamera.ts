@@ -1499,11 +1499,13 @@ export class ChaseCamera implements System {
     const direct = best.score > -Infinity ? best.reach : 0
     const blocked = direct < length - 0.01 || best.ahead < length - 0.01
     if (blocked && (!manual || !direct)) {
-      // First follow the pitch of the road, then look below a lintel and
-      // above a rising bank. Near vertical is reserved for a backed-up hull.
+      // A pitch fan alone can miss a narrow, level exit between two samples.
+      // Always try the unlifted boom and the horizon before tilting further.
+      if (Math.abs(base) > 1e-4) this.tryBoom(vehicle, 0, 0, length, radius, forecast, underwater)
+      if (Math.abs(this.shownPitch) > 1e-4) this.tryBoom(vehicle, -this.shownPitch, 0, length, radius, forecast, underwater)
       for (const angle of ESCAPE_PITCHES) {
-        this.tryBoom(vehicle, base + angle, 0, length, radius, forecast, underwater)
         if (best.score > -Infinity && best.ahead >= length - 0.01) break
+        this.tryBoom(vehicle, base + angle, 0, length, radius, forecast, underwater)
       }
       if (best.score === -Infinity || best.ahead < length - 0.01 || Math.abs(best.pitch) > 0.3) {
         for (const side of ESCAPE_YAWS) this.tryBoom(vehicle, base, side, length, radius, forecast, underwater)
@@ -2564,7 +2566,9 @@ export class ChaseCamera implements System {
           appliedLift = Math.min(liftNeed, Math.max(0, ceil - 0.5))
         }
         const liftAdd = (1 - close) * appliedLift
-        this.lift = Math.min(10, this.lift + liftAdd)
+        // A correction to a ducked lens is not lift for the original boom.
+        // Feeding it back winds up the spring until it vaults the exit brow.
+        if (!corridor) this.lift = Math.min(10, this.lift + liftAdd)
         camera.position.y += appliedLift
         if (worldClipped && mode !== CAMERA_MODE.roam) {
           const probeRadius = Math.min(0.35, Math.max(0.18, clearance * (1 - close * 0.6) * 0.35))
