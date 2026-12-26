@@ -209,7 +209,10 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const glassW = biomeA.z.mul(inside).mul(smoothstep(.15, .86, fill))
   const warp = fastNoise3(q.mul(.69)).mul(.76).add(fastNoise3(q.mul(2.25)).mul(.18))
   const a = vec3(1.42, 1.85, .31), b = vec3(.17, -1.61, 1.53)
-  const joint = vec2(q.dot(a).add(warp), q.dot(b).sub(warp))
+  // Offset the cross faults independently so cracks split and taper
+  // instead of crossing at the same angle all the way around the vault.
+  const offset = fastNoise3(q.mul(.39)).mul(1.85).add(facets.mul(.22))
+  const joint = vec2(q.dot(a).add(warp), q.dot(b).add(offset).sub(warp.mul(.45)))
   const hotZone = smoothstep(-.12, .42, fastNoise3(q.mul(.23)))
   const gapWidth = hotZone.mul(.12).add(.06)
   const surfaceGap = min(abs(sin(joint.x)), abs(sin(joint.y)))

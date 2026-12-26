@@ -217,7 +217,12 @@ function verifyCarveCellsSafe(
           || floorAt(c, local.s) < floorAt(original, local.s)
         if (changed && !clearOfWorldHazards(data, wx, wz, false, minRoadPolyline)) return false
       }
-      if (insetCarveTooNearRoad(data, row + ix)) return false
+      if (insetCarveTooNearRoad(data, row + ix)) {
+        // Outside a portal the hill can already be below grade. Those
+        // cells stay untouched, including the protected road shoulder.
+        const outside = c.kind === 'through-tunnel' && (local.s < 0 || local.s > c.length)
+        if (!outside || data.heights[row + ix] > floorAt(c, local.s)) return false
+      }
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
       if (ldx * ldx + ldz * ldz <= minLakeSq) return false
     }

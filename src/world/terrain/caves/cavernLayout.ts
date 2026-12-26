@@ -19,6 +19,7 @@
 import { type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
+import { INSET_CARVE_ROAD_CLEAR } from '../terrainInsets'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
@@ -720,6 +721,7 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   // Keep the original banks close to carved spring outlets. A wide excavated ring leaves
   // a suspended strip of restored hillside when viewed from the fall.
   const isOutlet = isSpringOutlet(c)
+  const crossing = c.kind === 'through-tunnel' && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)
   const floorMargin = isOutlet ? 1 : FLOOR_MARGIN
   const pitEdge = isOutlet ? 6 : PIT_EDGE
   // Nearly every cell of this square is far from the cavity; the boxes answer those (#840).
@@ -735,11 +737,13 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
       if (d >= CAVERN_REACH) continue
       const i = iz * n + ix
       const before = data.heights[i]
-      if (c.through && c.loops?.length && !c.yetiSanctuary && !isPreSierraSavedAlpine(data.settings)) {
+      if (crossing) {
+        if (data.roadDist[i] < INSET_CARVE_ROAD_CLEAR) continue
         // The real opening restores the saved hillside. Ease its outer track
         // into both thresholds too, otherwise a lip comes back on restore.
         const out = Math.max(-local.s, local.s - c.length)
-        const mix = smoothstep(-5, -1, out) * smoothstep(23, 9, out)
+        const mix = smoothstep(INSET_CARVE_ROAD_CLEAR, INSET_CARVE_ROAD_CLEAR + 6, data.roadDist[i])
+          * smoothstep(-5, -1, out) * smoothstep(23, 9, out)
           * smoothstep(c.tunnelHalf + 5, 3.5, Math.abs(local.t))
         if (mix > 0) {
           const grade = floorAt(c, local.s) - Math.max(0, out) * 0.19
