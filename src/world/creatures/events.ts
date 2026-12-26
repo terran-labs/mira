@@ -21,7 +21,7 @@ import {
 import type { CreaturePlan } from './plan'
 import { creatureStanding, type CreatureSeat } from './pose'
 import { asideUntil, creatureOrigin, planAside } from './makeWay'
-import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planTrip, visitTarget, type CreatureVisit, type VisitParked } from './visit'
+import { ASIDE_TRIP, VISIT_SHARES, VISIT_TRIP, asideTarget, planStepAside, planTrip, planVisit, visitTarget, type CreatureVisit, type VisitParked } from './visit'
 
 /** What networking tells the animals about the room. Set from src/main.ts. */
 export interface CreatureRoom {
@@ -126,7 +126,17 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
   const herd = plan.groups[group]
   if (!herd || !herd.members[member]) return
   const start = Math.ceil(now * 2) / 2 + CREATURE_EVENT_LEAD
-  if (creatureStanding(plan, group, member, start, seat) - STOP_MARGIN <= 0) return
+  const spare = creatureStanding(plan, group, member, start, seat) - STOP_MARGIN
+  if (spare <= 0) return
+  if (herd.tripNeighbours) {
+    // Send the actual stop, including one around the side of the car.
+    // Anyone joining later only has to plan the walk to that point.
+    const trip = kind === CREATURE_VISIT
+      ? planVisit(herd, member, seat, start, x, z, spare, undefined, parked)
+      : planStepAside(herd, member, seat, start, x, z, spare)
+    if (trip) sendChosenTrip(target, planKey, group, kind, who, trip)
+    return trip
+  }
   // A visit tries shorter approaches where the ground will not allow the whole one, as planVisit
   // does; the record carries the target that planned, so every client builds exactly that trip.
   for (const share of kind === CREATURE_VISIT ? VISIT_SHARES : [1]) {
@@ -141,6 +151,15 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
       if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
       return trip
     }
+  }
+}
+
+/** Publish the stop already chosen. A long search must not run again
+ * on the proposing frame or use a different clock on a slower phone. */
+export function sendChosenTrip(target: CreatureRoom, plan: number, group: number, kind: number, who: number, trip: CreatureVisit) {
+  const { member, start, end, far } = trip
+  if (creatureTripFits({ kind, start, end })) {
+    target.send({ plan, group, member, kind, start, x: toQuarters(far.x), z: toQuarters(far.z), who, end })
   }
 }
 
