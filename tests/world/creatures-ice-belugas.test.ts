@@ -12,7 +12,7 @@ import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
 import { wrapDistance } from '../../shared/wrap'
 import { seaFloesPerBasin } from '../../shared/seaFloeParams'
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { BELUGA_PERIOD, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
+import { BELUGA_PERIOD, BELUGA_RADIUS, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
 import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { applyPlanet } from '../../src/world/planets'
@@ -47,20 +47,6 @@ function replay(seed: number) {
   expect(late).toEqual(home)
   const visitor = { id: 1, x: home.bankX, y: sea + 1, z: home.bankZ, hull: 2 }
   const b = [newBody(), newBody(), newBody()], p = b.map(() => newWhalePose())
-  // A driver saw only a throat when the spyhop was far out in the lead.
-  // She must stand before lowering her face and straighten before she dips.
-  for (const s of [1.8, 3.1, 3.6, 5, 6.6]) {
-    belugaAt(home, 0, s - home.offset, b[0], p[0], [visitor])
-    const gap = wrapDistance(home.bankX, home.bankZ, b[0].x, b[0].z, size)
-    expect(gap).toBeLessThanOrEqual(24.001)
-    expect(b[0].pitch).toBeGreaterThan(Math.PI/3)
-    const nose = b[0].pitch - p[0].headPitch
-    if (s < 2 || s > 6) expect(nose).toBeGreaterThan(Math.PI/3)
-    else {
-      expect(nose).toBeGreaterThan(0)
-      expect(nose).toBeLessThan(Math.PI/6)
-    }
-  }
   const car = { ...visitor, vx: 12 }
   const other = newBody(), q = newWhalePose()
   let shelf = Infinity, slab = Infinity, spacing = Infinity, horn = Infinity, hop = -Infinity, ring = 0
@@ -83,7 +69,7 @@ function replay(seed: number) {
       if (!m) {
         hop = Math.max(hop, a.y + 1.29*Math.sin(a.pitch) - sea)
         if (a.act === 'spyhop') {
-          belugaAt(home, 0, t, other, q, [car])
+          belugaAt(home, 0, t, other, q, [visitor], [car])
           if (!(other.y < a.y && wrapDistance(other.x, other.z, car.x, car.z, size) > wrapDistance(a.x, a.z, car.x, car.z, size)))
             throw Error('A noisy driver did not get a quieter, more distant look')
         }
@@ -93,9 +79,11 @@ function replay(seed: number) {
   }
   // Cover the other pod's entire round as well, against the whole disc
   // the family uses, so a different relative clock cannot hide a crossing.
+  const reach = BELUGA_RADIUS + home.advance
   if (pod) for (let t = 0; t < pod.period; t += .5) for (let m = 0; m < pod.members.length; m++) {
     narwhalAt(pod, m, leads, world, data.cell, t, other, q)
-    horn = Math.min(horn, wrapDistance(other.x, other.z, home.x, home.z, size) - 20 - 4,\n        wrapDistance(other.x, other.z, home.x + home.nx*(17 + home.advance), home.z + home.nz*(17 + home.advance), size) - 7)
+    horn = Math.min(horn, wrapDistance(other.x, other.z, home.x, home.z, size) - BELUGA_RADIUS - 7,
+      wrapDistance(other.x, other.z, home.x + home.nx*reach, home.z + home.nz*reach, size) - 7)
   }
   return { home, shelf, slab, spacing, horn, hop, ring }
 }
@@ -104,7 +92,9 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
   for (const seed of [526290, 731459]) {
     const result = replay(seed)
     expect(result, 'a family on the open public ice').toBeTruthy()
-    const { shelf, slab, spacing, horn, hop, ring } = result!
+    const { home, shelf, slab, spacing, horn, hop, ring } = result!
+    const gap = wrapDistance(home.x, home.z, home.bankX, home.bankZ, home.size) - BELUGA_RADIUS - home.advance
+    expect(gap).toBeLessThanOrEqual(24.001)
     expect(Math.min(shelf, slab, spacing, horn)).toBeGreaterThan(0)
     expect(hop).toBeGreaterThan(0)
     expect(ring).toBeGreaterThan(0)

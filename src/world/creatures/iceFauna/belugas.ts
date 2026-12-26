@@ -29,6 +29,8 @@ export const BELUGA_CALF = 2 / 3
 export const RING_TIMES = [12, 14.25] as const
 export const BELUGA_RADIUS = 17
 const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
+// The spyhop and the slope check use the same vertical travel.
+const WAIT_DEPTH = 2.24, STAND = .30
 // Equal steps along the four sides of a square. Normalising these
 // headings leaves only a few metres between candidates in a small basin.
 const SIDE = 16
@@ -64,7 +66,7 @@ function climb(leads: LeadPlan, world: IceWorld, pod: NarwhalPod | null, floes: 
     const up = i/10, reach = R + up*advance
     const px = x + nx*reach, pz = z + nz*reach
     // Allow for the collider grid interpolating the ragged shelf.
-    const need = 2.24 + 2.5 + .35 - 2.54*up
+    const need = WAIT_DEPTH + 2.5 + .35 - (WAIT_DEPTH + STAND)*up
     for (let side = -1; side <= 1; side++) {
       if (leadDepthAt(leads, world, px - side*nz, pz + side*nx, leads.cell) < need) return false
     }
@@ -169,8 +171,13 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
     // gaze. All drivers contribute so two equally close cars never swap.
     for (const v of people) {
       const vx = wrapDelta(x + reach*nx, v.x, size), vz = wrapDelta(z + reach*nz, v.z, size)
-      const near = smooth(Math.hypot(vx, vz, v.y - sea), BELUGA_NOTICE, BELUGA_NOTICE - 12)
-      const fast = smooth(Math.hypot(v.vx ?? 0, v.vz ?? 0), 1, 11)
+      const near = smooth(Math.hypot(vx, vz, v.y - sea), BELUGA_NOTICE, BELUGA_NOTICE/2)
+      if (near === 0) continue
+      // The people list carries each driver's heading and hull. Velocity
+      // comes from the physics list, which can also contain bots.
+      let moving = v
+      for (const car of vehicles) if (car.id === v.id) { moving = car; break }
+      const fast = smooth(Math.hypot(moving.vx ?? 0, moving.vz ?? 0), 1, 11)
       noise = Math.max(noise, near*fast)
       const interest = near*(1 - fast)*smooth(nx*vx + nz*vz, 0, 7)
       quiet += interest
@@ -197,15 +204,18 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   const up = (1 - duck)*(1 - noise)
   const watch = rise*up
   const show = watch*(.88 + .12*quiet)
-  b.x = wrapCoord(b.x + nx*home.advance*show, size)
-  b.z = wrapCoord(b.z + nz*home.advance*show, size)
+  // The clock carries her up the slope even with a passing engine.
+  // Otherwise pressing the accelerator can send her ten metres back.
+  const approach = home.advance*rise*(1 - duck)
+  b.x = wrapCoord(b.x + nx*approach, size)
+  b.z = wrapCoord(b.z + nz*approach, size)
   const air = m === 0 ? pulse(s,39,44,46,51) : pulse(s,1 + m*4,5 + m*4,7 + m*4,12 + m*4)
     + pulse(s,48 + m*3,52 + m*3,54 + m*3,59 + m*3)
   const breath = air*(1 - duck)
   const hold = pulse(s,-6,0,REST,REST + RAMP)
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
-  const depth = rest + (2.24 - rest)*bank + .68*noise*bank
-  b.y = sea - (depth + (2.95 - depth)*duck - (depth - .18)*breath - (depth + .30)*show)
+  const depth = rest + (WAIT_DEPTH - rest)*bank - .94*noise*rise
+  b.y = sea - (depth + (2.95 - depth)*duck - (depth - .18)*breath - (depth + STAND)*show)
   b.pitch = 1.36*show + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
   // Stand first. Only then bend the neck, hold the driver's gaze
   // through two small nods, and straighten before slipping back.
