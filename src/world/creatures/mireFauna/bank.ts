@@ -5,6 +5,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
+import { lobeSites } from '../../terrain/mireFlora/lobeSites'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
@@ -129,13 +130,17 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
 function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
-  if (grove) return { grottos: grove.grottos, plants: mireSites(sampler, grove.waterAt, grove.grottos) }
+  if (grove) {
+    const plants = mireSites(sampler, grove.waterAt, grove.grottos)
+    return { grottos: grove.grottos, plants, lobes: lobeSites(sampler, grove.waterAt, grove.grottos, plants) }
+  }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
   const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
-  return { grottos, plants: mireSites(sampler, level, grottos) }
+  const plants = mireSites(sampler, level, grottos)
+  return { grottos, plants, lobes: lobeSites(sampler, level, grottos, plants) }
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
@@ -164,13 +169,14 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const { seed, size } = data
   const water = worldLavaAltitude.value
   const ground = (x: number, z: number) => sampler.heightAt(x,z)
-  const { grottos, plants } = vegetation(ctx, water)
+  const { grottos, plants, lobes } = vegetation(ctx, water)
   yield
   const reserved = structuralOccupancy(data)
   const start = materializationPointOf(sampler)
   for (const p of [start, ...data.layout.spawns]) reserved.register({ ...p, category:'pad', radius:42, clearance:0 })
   for (const p of grottos) reserved.register({ x:p.x, z:p.z, category:'grotto', radius:28, clearance:0 })
   for (const p of plants) reserved.register({ x:p.x, z:p.z, category:'flora', radius:(p.floating ? 1.6 : 2.7)*p.scale, clearance:0 })
+  for (const p of lobes) reserved.register({ x:p.x, z:p.z, category:'flora', radius:p.radius, clearance:0 })
   const free = (x: number, z: number, r: number) =>
     !reserved.overlaps(x,z,r) && (!clear || clear(x,z,r)) && lavaSurfaceAt(data.lava,x,z,-Infinity) < ground(x,z)
 
