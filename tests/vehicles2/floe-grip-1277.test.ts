@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu'
 import { surfaceIceSlabFriction, surfaceIceSlabGrip, surfaceSeaIceFriction, surfaceSeaIceGrip } from '../../shared/params'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { gripAt } from '../../src/vehicles/surfaceGrip'
+import { floeHold } from '../../src/world/terrain/floes/Floes'
 import { createSeaIceCollider } from '../../src/world/terrain/seaIce'
 import { SEA, TOP, leanDeg, reach, scene } from './floe-scene'
 
@@ -29,6 +30,10 @@ function parked(kind: 'buggy' | 'omega' | 'cyber', share: number) {
 }
 
 describe('a slab adrift and the ice sheet beside it', () => {
+  it('keeps full traction through ordinary wave and vehicle tilts', () => {
+    for (const degrees of [3, 4, 5, 6]) expect(floeHold(degrees)).toBe(1)
+  })
+
   it('gives the slab more tyre and hull grip than the frozen sea', () => {
     const { s, grip, frictions, sheet } = parked('buggy', 0)
     expect(sheet).toBeCloseTo(surfaceSeaIceGrip.value, 6)

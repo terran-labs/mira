@@ -3,7 +3,7 @@
  * on them, and their drawing.
  *
  *  - Bodies. The floes nearest a vehicle this client simulates each have a kinematic body, the floe's
- *    outline as a solid (geometry.ts floeSolid) in the terrain's collision group with sea ice's friction. Every
+ *    outline as a solid (geometry.ts floeSolid) in the terrain's collision group with slab friction. Every
  *    vehicle's wheels and hull already collide with that group, so every vehicle drives on a floe
  *    with no code of its own. A kinematic body takes no impulse: the floe goes where its plan and
  *    its tilt say, and a vehicle on it rides, slides and falls off by ordinary contact. Every vehicle
@@ -713,8 +713,13 @@ export class Floes {
       s.body.setNextKinematicRotation(qNext)
       // Apply the same tilt curve to both solid faces. The keel stays frictionless.
       const lean = Math.acos(Math.max(-1, 1 - 2 * (qNext.x * qNext.x + qNext.z * qNext.z))) * 180 / Math.PI
-      const friction = surfaceIceSlabFriction.value * floeHold(lean), [top, slab] = s.colliders
-      if (Math.abs(top.friction() - friction) > 0.002) { top.setFriction(friction); slab.setFriction(friction) }
+      const hold = floeHold(lean), [top, slab] = s.colliders
+      // Skip small changes while tipping, but always return to full grip at Rapier's float precision.
+      const friction = Math.fround(surfaceIceSlabFriction.value * hold)
+      if (Math.abs(top.friction() - friction) > (hold === 1 ? 0 : 0.002)) {
+        top.setFriction(friction)
+        slab.setFriction(friction)
+      }
     }
   }
 
