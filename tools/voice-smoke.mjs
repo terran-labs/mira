@@ -138,7 +138,8 @@ try {
   await wait(2500)
   const afterMute = await rate(b, 'bytesReceived')
   const aStillSends = await rate(a, 'bytesSent')
-  check(afterMute < 200, `B's per-player mute of A stops delivery: B receives ${afterMute.toFixed(0)} B/s while A sends ${aStillSends.toFixed(0)} B/s`)
+  // Against what A sends, not a fixed number: a quiet microphone sends next to nothing by itself (#857).
+  check(afterMute < aStillSends / 4, `B's per-player mute of A stops delivery: B receives ${afterMute.toFixed(0)} B/s while A sends ${aStillSends.toFixed(0)} B/s`)
   await b.evaluate((id) => window.miraNet.chat.mute(id, false), aId)
 
   if (apart) {
