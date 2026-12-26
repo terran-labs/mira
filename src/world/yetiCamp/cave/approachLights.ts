@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, positionGeometry, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
@@ -41,7 +41,7 @@ function cairn(c: Camp, lamp: ApproachLamp, base: THREE.Vector3) {
     const x = base.x + radius * cos(a), z = base.z - radius * sin(a)
     const y = THREE.MathUtils.lerp(c.ground(x, z) - .09, base.y + h * .88, v)
     return new V(x, y + .045 * sin(a * 3 + phase) * sin(v * PI), z)
-  }, (_, v) => snow.clone().lerp(slate, .42 * (1 - v)), true)
+  }, (_, v) => snow.clone().lerp(slate, 1 - THREE.MathUtils.smoothstep(v, 0, .72)), true)
   // Allocate unequal sectors around the buried core. A broad slab anchors
   // one side, with smaller stones set at different depths between slabs.
   const random = rng(Math.floor(phase * 1e8))
@@ -174,15 +174,18 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
  * so the small bright centre and the long tail need no extra rings. */
 function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3) {
   const radius = lamp.li === 2 ? 4.6 : 3.1
+  const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
+  const rim = lamp.cairnRadius / radius
   c.frame.panel(20, 6, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
     return new V(x, c.ground(x, z) + .036, z)
   }, (u, v) => {
     const x = cos(tau * u) * v, z = sin(tau * u) * v
-    const distance = Math.hypot(centre.x + radius * x - base.x, centre.z + radius * z - base.z)
-    const contact = THREE.MathUtils.smoothstep(distance, .65 * lamp.cairnRadius, 1.15)
-    return new THREE.Color(x, z, contact)
+    // The wash sits above the ground and crosses the lowest stones. Carry
+    // the linear part of |offset + delta|² so the pixel can exclude the
+    // entire cairn even when its edge falls between two rings of the pool.
+    return new THREE.Color(x, z, 2 * (x * dx + z * dz) + dx * dx + dz * dz - rim * rim)
   })
 }
 
@@ -278,7 +281,8 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   const patch = attribute('color', 'vec3')
   const r2 = patch.xy.dot(patch.xy)
   const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
-  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(patch.z)
+  const contact = smoothstep(0, .035, r2.add(patch.z))
+  wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
   const light = new THREE.Mesh(pools.frame.geometry(), wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
