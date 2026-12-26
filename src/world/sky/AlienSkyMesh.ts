@@ -1734,19 +1734,19 @@ export class AlienSkyMesh extends Mesh {
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
         if (volcanic) {
-          // Leave the disc and the forward solar lobe intact. Darken the
-          // scattered column before the galaxy computes its contrast mask.
-          const upper = smoothstep(-0.08, 0.38, direction.y)
+          // The broad solar corona lives in sundiscColor, outside the daylight
+          // and twilight terms. Clear it above the rim but preserve the core.
+          const upper = smoothstep(-0.12, 0.27, direction.y)
           const keep = smoothstep(0.994, 1, cosTheta)
           const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
           const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
-          const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 0.96)
+          const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
           const vault = graded.mul(tint).add(bounce).add(vec3(0.002, 0.005, 0.016).mul(upper))
           const amount = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength).toVar()
           graded.assign(mix(graded, vault, amount))
-          // Twilight is accumulated separately from the daylight scattering.
-          // Keep the copper afterglow close to the limb.
-          night.mulAssign(mix(vec3(1), vec3(0.035, 0.105, 0.34), amount.mul(smoothstep(-0.22, 0.35, direction.y))))
+          const clear = mix(vec3(1), vec3(0.016, 0.071, 0.29), amount.mul(upper))
+          night.mulAssign(clear)
+          sundiscColor.mulAssign(clear)
         }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
@@ -2242,6 +2242,10 @@ export class AlienSkyMesh extends Mesh {
             If(glowClear.x.greaterThan(0.001), () => {
               clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
             })
+            if (volcanic && volcanic !== 4) {
+              const thin = volcanic === 1 ? float(1) : this.volcanicObsidian as N
+              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
+            }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
         })

@@ -55,20 +55,22 @@ function halos(rgb: N, d: N, vent: N, noise: Noise, secondary: boolean) {
       const level = p.y.add(eddy.mul(0.045)).add(warp).toVar()
       const ember = bell(x.add(warp.mul(0.42)).mul(5.5)).mul(fade(0.02, 1.1, p.y)).mul(smoothstep(-0.28, 0.17, p.y))
       rgb.addAssign(vec3(1.08, 0.21, 0.034).mul(ember.mul(weight)))
-      const shelf = smoothstep(0.83, 1.13, level).mul(fade(1.26, 1.38, level)).mul(fade(0.67, 2.45, abs(x)))
+      const shelf = smoothstep(0.81, 1.02, level).mul(fade(1.41, 1.49, level)).mul(fade(1.1, 2.75, abs(x)))
       const hot = bell(x.mul(1.42)).mul(fade(0.85, 1.39, level))
       const slate = vec3(0.03, 0.043, 0.084).mul(eddy.mul(0.35).add(1))
-      rgb.assign(mix(rgb, slate.add(vec3(0.55, 0.12, 0.035).mul(hot)), shelf.mul(weight)))
+      const curls = noise(vec2(x.mul(11), level.mul(19))).mul(0.55).add(eddy.mul(0.7)).add(0.83)
+      rgb.assign(mix(rgb, slate.add(vec3(0.55, 0.12, 0.035).mul(hot.mul(curls.max(0)))), shelf.mul(weight)))
     }
     for (const [height, radius] of secondary ? [[0.06, 0.32]] : [[0.62, 1.17], [0.35, 0.72], [0.17, 0.47]]) {
       const y = p.y.sub(height).add(eddy.mul(0.019)).toVar()
       const aspect = vent.y.add(height * 400).abs().div(dist).clamp(0.115, 0.28).toVar()
       const radial = length(vec2(x, y.div(aspect))).div(radius).toVar() as N
-      const rim = bell(radial.sub(1.03).mul(11))
-      const wave = fade(0.07, 0.235, abs(radial.sub(0.95).add(eddy.mul(0.047)))).mul(weight)
+      const rim = bell(radial.sub(1.03).mul(17)).mul(fade(-0.95, 0.93, x))
+      const wave = fade(0.116, 0.181, abs(radial.sub(0.95).add(eddy.mul(0.034)))).mul(weight)
       const bounce = fade(0.72, 1.03, radial).mul(0.72).add(fade(-0.12, 0.03, y).mul(0.28))
       const top = vec3(0.054, 0.07, 0.11).mul(eddy.mul(0.72).add(1)).add(vec3(0.12, 0.17, 0.28).mul(rim))
-      rgb.assign(mix(rgb, top.add(vec3(0.49, 0.09, 0.026).mul(bounce)), wave.mul(0.95)))
+      const lanes = sin(radial.mul(84).add(eddy.mul(4))).mul(0.085).add(eddy.mul(0.38)).add(0.93)
+      rgb.assign(mix(rgb, top.add(vec3(0.49, 0.09, 0.026).mul(bounce)).mul(lanes), wave.mul(0.95)))
     }
   })
 }
