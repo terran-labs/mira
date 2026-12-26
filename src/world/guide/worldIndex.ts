@@ -460,6 +460,9 @@ export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Part
   // A bot's kind is not part of its name: "dr" is on the way to a setting more often than to a driver.
   const title = tokens(find.group === 'driver' ? name : `${name} ${find.kind}`)
   if (words.every(w => says(title, w, 1))) return 2
+  // "friends" calls the visitors. Keep the singular "friend" for nearby wildlife
+  // without filling that command's results with every herd in the world.
+  if (typed === 'friends' && find.group === 'creature') return -1
   const also = tokens(find.words)
   return words.every(w => says(title, w, 1) || says(also, w, ASIDE_LETTERS)) ? 3 : -1
 }

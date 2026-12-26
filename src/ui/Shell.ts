@@ -964,7 +964,7 @@ export class Shell implements System {
       places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
-        // In a world, Search finds settings only: a saved or public world is the lobby's to open.
+        // Saved and public worlds can only be opened from the lobby.
         if (this.playing) return []
         try {
           return this.savedWorlds.read().entries.map(entry => ({
@@ -1540,13 +1540,22 @@ export class Shell implements System {
     if (canToggleFullscreen()) actions.push(command('fullscreen', 'Fullscreen', () => void toggleFullscreen()))
     if (!this.playing) {
       actions.push(command('keep', 'Keep Mira', () => this.showLobbyKeep()))
+      for (const world of this.galaxyWorlds) {
+        if (world.forming || world.id !== world.recipe) continue
+        actions.push(command('planet-' + world.id, world.label, () => {
+          if (this.twins) this.actOnTwin(world.id, 'choose')
+          else if (this.galaxy) this.galaxy.activate(world.id)
+          else this.activateGalaxyWorld(world, this.lobbySettings.search)
+        }, 'Choose planet'))
+      }
       return actions
     }
 
     const locked = () => !canEditWorld()
     const pauseThen = (run: () => void) => { this.requestPause(); if (this.userPaused) run() }
+    // "friends" can also mean Invite. A plain Enter in a world always calls first.
+    actions.unshift(callFriends)
     actions.push(
-      callFriends,
       command('vehicles', 'Switch vehicle', () => this.openVehicleSwitcher()),
       command('palette', 'Palette', () => this.openColorPalette()),
       command('randomize', 'Randomize colors', () => this.randomizeTint()),
