@@ -202,6 +202,13 @@ try {
       const log = document.querySelector('.wi-card[data-section="chat"] .chat-log')
       return log.scrollHeight - log.scrollTop - log.clientHeight < 3
     })
+    if (touch) {
+      await checkKeyboard()
+      const latest = await log.locator('.chat-line').last().boundingBox()
+      const history = await log.boundingBox()
+      assert.ok(latest.y >= history.y - 1 && latest.y + latest.height <= history.y + history.height + 1,
+        `${tag}: the latest message stays visible above a three-line draft`)
+    }
     await log.evaluate(el => { el.dispatchEvent(new WheelEvent('wheel')); el.scrollTop = 0 })
     await page.waitForFunction(() => document.querySelector('.wi-card[data-section="chat"] .chat-log').scrollTop < 2)
     await draft.fill('One line.')
