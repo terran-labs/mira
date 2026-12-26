@@ -1,0 +1,75 @@
+import { describe, expect, it, vi } from 'vitest'
+import * as T from 'three/webgpu'
+import { texture } from 'three/tsl'
+import { taau } from '../../src/fx/post/TAAUNode'
+import { animalAlpha, animalOutput } from '../../src/fx/post/animalHistory'
+import { materials, scenery } from '../../src/world/creatures/worldFauna/sculpt'
+
+describe('Thin moving wildlife beside a stationary camera (#1307)', () => {
+  it.each([true, false])('marks both opaque animal batches but leaves scenery alone (mobile %s)', mobile => {
+    const palette = materials(mobile, true)
+    for (const coat of [palette.fur, palette.polished]) {
+      expect(coat.transparent).toBe(false)
+      expect(coat.outputNode).toBe(animalOutput)
+    }
+    const plant = scenery(new T.MeshStandardNodeMaterial(), mobile)
+    expect(plant.outputNode).toBeNull()
+    plant.dispose()
+    palette.dispose()
+  })
+
+  it('reserves negative alpha only during the lifetime of a floating point depth-only scene', () => {
+    const scene = new T.RenderTarget(1, 1, { type: T.HalfFloatType })
+    const color = texture(scene.texture), depth = texture(new T.DepthTexture(1, 1))
+    const camera = new T.PerspectiveCamera()
+    const mrt = taau(color, depth, texture(new T.Texture()), camera)
+    expect(animalAlpha(scene.texture)).toBe(1)
+    mrt.dispose()
+    const temporal = taau(color, depth, null, camera)
+    const mark = animalAlpha(scene.texture)
+    expect(0.25 * mark + 0.75).toBeLessThan(0)
+    expect(0.5 + 0.5 * mark).toBeLessThan(0) // half-covered by glass
+    expect(animalAlpha()).toBe(1)
+    expect(animalAlpha(scene.texture.clone())).toBe(1)
+    scene.texture.type = T.UnsignedByteType
+    expect(animalAlpha(scene.texture)).toBe(1)
+    scene.texture.type = T.FloatType
+    expect(animalAlpha(scene.texture)).toBeLessThan(0)
+    temporal.dispose()
+    expect(animalAlpha(scene.texture)).toBe(1)
+    scene.dispose()
+  })
+
+  it.each([
+    ['WebGL2', T.GLSLNodeBuilder, false],
+    ['WebGPU', T.WGSLNodeBuilder, false],
+    ['WebGPU f16', T.WGSLNodeBuilder, true],
+  ] as const)('%s uses only the existing five colour samples and keeps the original blend outside wildlife', (_, Builder, half) => {
+    const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    Object.assign(renderer, { _bindings: undefined, hasCompatibility: () => false })
+    Object.assign(renderer.backend, { renderer })
+    renderer.hasFeature = name => half && name === 'shader-f16'
+    const camera = new T.PerspectiveCamera()
+    const color = texture(new T.Texture()), depth = texture(new T.DepthTexture(1, 1))
+    const temporal = taau(color, depth, null, camera, 0.75)
+    // The producer passes normally build in the parent graph. Compile just the actual resolve.
+    const inputs = [color, depth].map(node => vi.spyOn(node, 'build').mockReturnValue(''))
+    try { temporal.setup({ renderer }) } finally { inputs.forEach(spy => spy.mockRestore()) }
+    const quad = new T.QuadMesh(temporal['_resolveMaterial'])
+    const builder = new Builder(quad, renderer)
+    Object.assign(builder, { scene: new T.Scene(), camera })
+    builder.build()
+    const shader = builder.fragmentShader!
+    if (half) expect(shader).toContain('enable f16')
+    // Colour, depth and history. No wildlife sampler or extra neighbour fetch.
+    expect(shader.match(/:\s*texture_|uniform\s+(?:\w+\s+)?sampler2D\b/g)).toHaveLength(3)
+    expect(shader.match(/:\s*sampler\b/g)?.length ?? 0).toBeLessThanOrEqual(2)
+    expect(shader.match(/\b(?:textureLoad|texelFetch)\(/g)).toHaveLength(5)
+    // The override must be conditional. All ordinary coverage, including zero,
+    // must retain exactly the preceding temporal result.
+    const guard = shader.match(/if\s*\(([^{};]*?\.w[^{};]*?<\s*0\.0\s*\)*)\s*\{([^{}]+)\}/)
+    expect(guard?.[1].match(/\.w\b/g)).toHaveLength(5)
+    expect(guard?.[2]).toMatch(/\b(\w+)\s*=\s*mix\(\s*\1\s*,/)
+    temporal.dispose()
+  })
+})
