@@ -19,6 +19,7 @@ import { groundRoseOver, safeResumePosition, type ResumeSnapshot } from '../../s
 import { reseatPosition } from '../../src/core/worldEntry'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { LEVIATHAN_ENVELOPE } from '../../src/world/architecture/grammar'
+import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
 import { planCaveVillagers } from '../../src/world/creatures/glacialFauna/caveVillagers'
 import { newCreaturePose } from '../../src/world/creatures/pose'
 import { surveyResidents, yetiHome } from '../../src/world/creatures/glacialFauna/habitat'
@@ -304,6 +305,32 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
     }
   }, 45_000)
+
+  it('fits every villager before the first view of the hall and keeps the children posed on a camera turn', () => {
+    const { data, sampler } = buildGlacial(526290)
+    const cave = findYetiHomeCavern(data)!
+    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
+    camera.position.set(cave.x, cave.y, cave.z)
+    const game = { scene, camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
+    let visible = false
+    const family = createGlacialResidents({ data, sampler, game, liquidHeightAt: () => 0, interiorVisible: c => c === cave && visible })
+    try {
+      const villagers = family.group.children.filter(o => o.name.startsWith('Cavern Yeti') && !(o instanceof THREE.Mesh))
+      expect(villagers).toHaveLength(6)
+      for (const [i, open] of [false, true, false].entries()) {
+        visible = open
+        family.update(.25 * (i + 1))
+        for (const root of villagers) {
+          expect(root.visible, root.name).toBe(open)
+          root.updateWorldMatrix(true, true)
+          const bones = root.getObjectsByProperty('isBone', true)
+          expect(bones.length).toBeGreaterThan(0)
+          expect(bones.every(b => b.matrixWorld.elements.every(Number.isFinite)), root.name).toBe(true)
+          expect(root.userData.shieldBounds?.radius, root.name).toBeGreaterThan(0)
+        }
+      }
+    } finally { family.dispose() }
+  })
 
   it('keeps the approach and ridge smoke when turning away from the hall', () => {
     const { data, sampler } = buildGlacial(526290)
