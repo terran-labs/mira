@@ -1,7 +1,8 @@
 import * as T from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { wrapDistance } from '../../shared/wrap'
-import { FIXED_DT } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
@@ -16,9 +17,11 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { SpringFlora } from '../../src/world/terrain/springFlora'
+import { plantTimber, timberImpact } from '../../src/world/terrain/timber'
 import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { spawn } from '../vehicles/miraScenarios'
+import { harness } from '../vehicles2/harness'
 import { sharedTerrain } from './sharedTerrain'
 
 it('leaves existing crowns, clearings and roads free even across the world seam', () => {
@@ -290,3 +293,44 @@ for (const kind of ['ripple', 'catcher'] as const) {
     expect(scene.children).toHaveLength(0)
   })
 }
+
+// The bug this catches (#568): the low leaves and the ground were a wedge. An Omega that coasted in under one was pressed
+// half a metre into the ground, and no control it has could free it. A Cyber and Rey were caught too.
+it.each(['omega', 'cyber', 'buggy', 'rey'] as const)('lets a %s that drove in under a Ripple Pad back out again', async name => {
+  await initPhysics()
+  const { game, terrain, world, step } = harness(), springs = new SpringFlora(world, 4096)
+  // Eight ways round the plant: under a leaf, between two and against the trunk.
+  const sites = Array.from({ length: 8 }, (_, i) => ({ kind: 'ripple' as const, x: 128 * i - 448, y: 0, z: 0, scale: 1, yaw: i * Math.PI / 4 + .2, radius: 5.3 }))
+  const grove = lobeGrove(new T.Scene(), sites, 4096, new T.MeshBasicMaterial(), { field: new LodField(MIRE_LOD, sites.length), masked: false }, springs)
+  for (const p of sites) plantTimber(world, { ...p, radius: .74, height: 1.6 }, p.x, 0)
+  try {
+    for (const [i, { x }] of sites.entries()) {
+      const car = createVehicle(game, terrain, name, new T.Vector3(x + (i % 3 - 1) * 1.5, 1, 11))
+      const run = (seconds: number, throttle: number) => {
+        car.input.y = throttle
+        for (let t = 0; t < seconds; t += FIXED_DT) {
+          springs.step(car.body, FIXED_DT, undefined, () => car.getWaterWheels())
+          timberImpact(world, car.body, FIXED_DT, car.zorbed)
+          step(car)
+          low = Math.min(low, car.body.translation().y)
+        }
+      }
+      let low = Infinity
+      run(1, 0)
+      const rest = car.body.translation().y
+      car.body.setLinvel({ x: 0, y: 0, z: -8 }, true)
+      run(1, 1)
+      run(1.5, 0)
+      run(5, -1)
+      const at = car.body.translation()
+      expect(Math.hypot(at.x - x, at.z), `pad ${i}: metres from the trunk after 5 s of reverse`).toBeGreaterThan(6.5)
+      expect(rest - low, `pad ${i}: pressed into the ground`).toBeLessThan(.2)
+      car.dispose()
+      world.step()
+    }
+  } finally {
+    grove.dispose()
+    springs.dispose()
+    world.free()
+  }
+})

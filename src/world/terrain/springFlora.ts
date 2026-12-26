@@ -58,7 +58,16 @@ interface Active {
   curve?: MushroomContact
   /** A mushroom's cap: its pieces' bounding sphere and the index after its last piece. */
   cap?: { bounds: CapBounds; end: number }
+  /** A leaf a car can get its nose under (`LIFT`): the room a vehicle beneath it has, and steps since one stood on it, 0 when none did. */
+  leaf?: { lifting: boolean; angle: number; clear: number; borne: number }
 }
+/**
+ * A leaf low enough to drive under gives way to what is beneath it (a Ripple Pad's, #568). Held solid, the leaf and the
+ * ground were a wedge: an Omega that coasted in was pressed half a metre into the ground and no control freed it. So it
+ * pushes nothing below it. It rides up on the roof, `gap` metres clear, and settles when the vehicle has gone. What
+ * stands on it or runs into its rim meets it solid, as before. Radians, and radians a second up and down.
+ */
+const LIFT = { most: 0.9, up: 3, down: 1.2, gap: 0.05, over: 0.3 }
 const MAX_LEAN_VEL = 18
 const NO_LEAN = Object.freeze({ x: 0, z: 0, vx: 0, vz: 0 })
 /** A wheel counts as on a cap within this much of its tread: a suspension ray's hit lands within it. */
@@ -627,6 +636,30 @@ export class SpringFlora {
     return count
   }
 
+  /** Notes what of the vehicle in `chassisScratch` is beneath this leaf, and lets go of it if it is caught there. `capWorld` is the cap's middle. */
+  private feelBeneath(entry: Active, start: number, end: number, sweep: number): void {
+    const leaf = entry.leaf!
+    for (let i = 0; i < chassisScratch.length; i++) {
+      const chassis = chassisScratch[i], t = chassis.translation()
+      const reach = entry.cap!.bounds.r + 3 * LIFT.gap + sweep + chassisRadius(chassis)
+      const ex = t.x - capWorld.x, ey = t.y - capWorld.y, ez = t.z - capWorld.z
+      if (ex * ex + ey * ey + ez * ez > reach * reach) continue
+      for (let j = start; j < end; j++) {
+        if (!chassis.contactCollider(entry.colliders[j], 3 * LIFT.gap + sweep, hit)) continue
+        if (!leaf.lifting) {
+          // Beneath: the leaf lies over the point where they meet. A leaf that someone stands on holds.
+          if (hit.normal1.y < -LIFT.over) leaf.borne = 2
+          if (leaf.borne || !(hit.normal1.y > LIFT.over) || hit.distance > LIFT.gap + sweep) continue
+          const { x, z } = entry.cap!.bounds
+          leaf.lifting = true
+          leaf.angle = Math.max(0, -(entry.lean.x * x + entry.lean.z * z) / Math.max(1e-3, Math.hypot(x, z)))
+          for (let k = start; k < end; k++) entry.colliders[k].setSensor(true)
+        }
+        leaf.clear = Math.min(leaf.clear, hit.distance)
+      }
+    }
+  }
+
   /** Give a body to every plant within its wake of (px, py, pz). `own`: the player's body, which wakes every kind. */
   private wakeNear(px: number, py: number, pz: number, own: boolean): void {
     const size = this.size, half = this.halfSize
@@ -664,6 +697,8 @@ export class SpringFlora {
         touchingBodies: new Set(), mushroom, popArmed: true, chain, pressed: 0, lastBend: 0, holdX: 0, holdZ: 0, yielding: false,
         curve: mushroom ?? (chain ? { height: chain.height, stem: 0, cap: 0, scale: 1, neckHeight: chain.neck } : undefined),
         cap: mushroom ? { bounds: mushroomCapBounds(mushroom), end: MUSHROOM_CAP_COLLIDER + mushroomCapColliders(hinge, mushroom) } : undefined,
+        leaf: mushroom && !smallMushroom(mushroom) && plant.above !== undefined && plant.above < CAR_HIGH
+          ? { lifting: false, angle: 0, clear: Infinity, borne: 0 } : undefined,
       }
       if (plant.stem) wakeStem(this.world, entry)
       this.active.set(plant, entry)
@@ -772,6 +807,7 @@ export class SpringFlora {
               capWorld.set(cap.bounds.x, cap.bounds.y, cap.bounds.z).applyQuaternion(capPose.set(cr.x, cr.y, cr.z, cr.w))
               capWorld.x += ct.x; capWorld.y += ct.y; capWorld.z += ct.z
               capReachR = cap.bounds.r + Math.max(0.12, sweep) + 0.05
+              if (entry.leaf) this.feelBeneath(entry, capStart, capEnd, sweep)
             }
           }
           for (let i = 0; i < chassisScratch.length && !touching; i++) {
@@ -813,6 +849,7 @@ export class SpringFlora {
           }
         }
         const wasTouching = entry.touchingBodies.has(handle)
+        if (wheelCount && entry.leaf) entry.leaf.borne = 2
         if (wheelCount && !soft) {
           // Weight and landing on the cap's off-centre side tip it that way. The lever is the
           // contact's reach from the cap's axis as a share of the cap's radius.
@@ -884,7 +921,7 @@ export class SpringFlora {
             if (soft && smallPopUsed) entry.popArmed = false
             // The rebound lift answers the chassis striking the plant; wheels already stand on it.
             // A chained plant gives no launch: its bands stand in the way and bend, as a real plant does.
-            if (!chain && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
+            if (!chain && !entry.leaf?.lifting && !wasTouching && chassisTouch && liftBudget > 0 && (!soft || (entry.popArmed && !smallPopUsed && approachPop > 1))) {
               const desired = (soft
                 ? Math.min(16, approachPop) * floraLaunch.value * mushroomSpringPop.value
                 : (impact * floraLaunch.value) / resistance) * (mushroom?.pop ?? 1)
@@ -998,7 +1035,28 @@ export class SpringFlora {
     const maxBend = floraBend.value
     for (let k = 0; k < list.length; k++) {
       const entry = list[k]
-      const { plant, hinge, lean, mushroom, chain } = entry
+      const { plant, hinge, lean, mushroom, chain, leaf } = entry
+      if (leaf) {
+        const { clear, lifting } = leaf
+        leaf.clear = Infinity
+        if (leaf.borne) leaf.borne--
+        if (lifting) {
+          // Up while the roof is too close, down once there is room, and still between the two.
+          if (clear < LIFT.gap) leaf.angle = Math.min(LIFT.most, leaf.angle + LIFT.up * dt)
+          else if (clear > 2 * LIFT.gap) leaf.angle = Math.max(0, leaf.angle - LIFT.down * dt)
+          // The rim goes up as the leaf leans in over its own foot.
+          const { x, z } = entry.cap!.bounds, scale = leaf.angle / Math.max(1e-3, Math.hypot(x, z)), k = Math.min(1, 12 * dt)
+          lean.x += (-x * scale - lean.x) * k; lean.z += (-z * scale - lean.z) * k
+          lean.vx = lean.vz = 0
+          const angle = setTiltQuat(lean, tilt)
+          bendMushroomColliders(hinge, mushroom!, lean.x, lean.z, angle)
+          plant.draw(tilt, lean)
+          if (leaf.angle > 0 || angle > 0.02 || clear < 2 * LIFT.gap) continue
+          leaf.lifting = false
+          for (let j = MUSHROOM_CAP_COLLIDER; j < entry.cap!.end; j++) entry.colliders[j].setSensor(false)
+          continue
+        }
+      }
       // A yielded chain is solid again once nothing is in it and it has risen past half its bend.
       if (entry.yielding && entry.touchingBodies.size === 0) entry.yielding = false
       if (entry.yielding) {

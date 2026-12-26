@@ -1149,6 +1149,14 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       diffuseColor.rgb.mulAssign(crease.mul(footU.z.mul(SKIRT.shade)).oneMinus())
     }
   }
+  // The ground is matte and shows no sky in itself (#1322). A foot that did was a pale blue plate on it, plainest where
+  // it lies flat. Over the material's own rule, whichever that is.
+  const reflects = m.setupSpecular
+  m.setupSpecular = function rootedSpecular(this: N, ...args: unknown[]) {
+    reflects.apply(this, args)
+    const own = select(seen.w.greaterThan(1e-4).and(up.lessThan(round)), turned(), float(1)).toVar()
+    for (const share of [specularColor, specularColorBlended, specularF90]) share.mulAssign(own)
+  }
   // Round the finished light and not in the lighting model, which the shadows compare with three's own (terminatorNodes.ts).
   m.setupLighting = function rootedLighting(this: N, builder: unknown) {
     const onFoot = (): N => seen.w.greaterThan(1e-4).and(up.lessThan(round))
