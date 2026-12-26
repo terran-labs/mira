@@ -83,13 +83,6 @@ function clearOf(a: Pick<Walk, 'into' | 'radius' | 'outside'>, b: Walk, delay: n
 function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
-  // The last stop is also the waiting area. It needs to be in front
-  // of the hut and screens: a delayed walker cutting across a bend from
-  // behind the shelter otherwise enters through its back wall. Try the
-  // next surveyed bearing if the file cannot line up outside the opening.
-  const stop = group.stops[site.stop]
-  const forward = (stop.x - site.hearth.x)*site.approach.x + (stop.z - site.hearth.z)*site.approach.z
-  if (forward < 8) return
   const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
   const starts = group.members.map(m => end(m.legs.find(leg => leg.to === site.stop)!.path))
   const sizes = group.members.map(m => m.spec.scale * m.spec.species.radius)
@@ -359,12 +352,16 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
         // Each travel window keeps all ten original starts and speeds. Spread
         // surplus daylight across stops, repeating the round on longer days.
         const laps = Math.max(1, Math.floor(available / cycle))
-        const wait = (available / laps - minimum) / slots.length
+        // Wait together at the last stop. Give a walker who went round
+        // the back of the group time to rejoin before the file sets off.
+        const regroup = Math.min(36, available / laps - minimum)
+        const wait = (available / laps - minimum - regroup) / slots.length
         let time = duration
         for (let round = 0; round < laps; round++) for (const slot of slots) {
           time += wait + 3
           legs.push(shifted(slot.legs[i], time - slot.begin))
           time += slot.span
+          if (slot === slots[slots.length - 1]) time += regroup
         }
       }
       legs.push(shifted(into, daylight - duration))
