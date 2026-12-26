@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { attribute, diffuseColor, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, diffuseColor, mix, positionGeometry, smoothstep, uniform, vec3 } from 'three/tsl'
 import { scenery, type Ground } from '../../creatures/worldFauna/sculpt'
 import { FLOOR_LIFT, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { rng } from '../../terrain/noise'
@@ -172,16 +172,19 @@ function pendant(c: Camp, pivot: THREE.Vector3, lamp: ApproachLamp, far: boolean
 
 /** Project a unit disc onto the drift. Carry the two offsets to the pixel
  * so the small bright centre and the long tail need no extra rings. */
-function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3) {
+function pool(c: Camp, lamp: ApproachLamp, centre: THREE.Vector3, base: THREE.Vector3, facing: number[]) {
   const radius = lamp.li === 2 ? 4.6 : 3.1
   const dx = (centre.x - base.x) / radius, dz = (centre.z - base.z) / radius
   const rim = lamp.cairnRadius / radius
+  const projection = 1 / (rim * Math.hypot(dx, dz))
   c.frame.panel(20, 6, (u, v) => {
     const x = centre.x + cos(tau * u) * v * radius
     const z = centre.z + sin(tau * u) * v * radius
     return new V(x, c.ground(x, z) + .036, z)
   }, (u, v) => {
     const x = cos(tau * u) * v, z = sin(tau * u) * v
+    // Signed distance along the arm, in cairn radii. The front edge is +1.
+    facing.push(((x + dx) * dx + (z + dz) * dz) * projection)
     // The wash sits above the ground and crosses the lowest stones. Carry
     // the linear part of |offset + delta|² so the pixel can exclude the
     // entire cairn even when its edge falls between two rings of the pool.
@@ -198,6 +201,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       - home.hearthY - FLOOR_LIFT
   const camp = new Camp(ground, 1, mobile, 0)
   const pools = new Camp(ground, 2, mobile, 0)
+  const poolFacing: number[] = []
   const lamps = planApproachLamps(cave, seed, heightAt)
   const pendants = []
   let split = 0
@@ -216,7 +220,7 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
       const start = camp.frame.vertexCount
       const shape = pendant(camp, pivot, p, far)
       pendants.push({ ...shape, pivot, base, foot, start, end: camp.frame.vertexCount, phase: p.phase })
-      if (!far) pool(pools, p, shape.centre, base)
+      if (!far) pool(pools, p, shape.centre, base, poolFacing)
     }
   }
   yield
@@ -281,9 +285,15 @@ export function* approachLightSteps(group: THREE.Group, cave: CavernPlacement, s
   const patch = attribute('color', 'vec3')
   const r2 = patch.xy.dot(patch.xy)
   const fade = r2.oneMinus().clamp().div(r2.mul(12).add(1))
-  const contact = smoothstep(0, .035, r2.add(patch.z))
+  // Fade over 2 to 4 cm on the lit side. Only the lee of the stones
+  // casts a wider shadow. The unlit pool needs no surface normals.
+  const surface = pools.frame.geometry()
+  surface.deleteAttribute('normal')
+  surface.setAttribute('facing', new THREE.Float32BufferAttribute(poolFacing, 1))
+  const front = smoothstep(-.8, .05, attribute('facing', 'float'))
+  const contact = smoothstep(0, mix(.019, .0015, front), r2.add(patch.z))
   wash.colorNode = vec3(50, 24, 6).mul(intensity).mul(fade.mul(fade)).mul(contact)
-  const light = new THREE.Mesh(pools.frame.geometry(), wash)
+  const light = new THREE.Mesh(surface, wash)
   light.name = 'Lantern pools'
   light.renderOrder = -1
   group.add(posts, light)
