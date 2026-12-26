@@ -1,3 +1,4 @@
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { beforeAll, expect, it } from 'vitest'
 import { AstraFloraPhysics, forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPhysics'
 import { Quaternion, Vector3, Scene, PerspectiveCamera } from 'three/webgpu'
@@ -175,13 +176,22 @@ it('wakes the fig before a Buggy approaching at full throttle reaches it', () =>
 })
 
 it('streams the public coastal grove over several steps', () => {
-  applyPlanet('archipelago', 751482)
+  const seed = canonicalSeed('archipelago')
+  applyPlanet('archipelago', seed)
   snapSeaLevel()
-  const sampler = new HeightSampler(sharedTerrain(751482, currentTerrainSettings()))
+  const sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
   const flora = new TropicFlora(new Scene(), sampler, new PerspectiveCamera(), undefined, world)
   try {
-    const near = flora.getLayout().canopy.filter(t => Math.hypot(t.x + 398.7, t.z + 475.3) <= 90)
+    // Locate the most crowded fig rather than borrowing coordinates from
+    // the filmed world, which has a different coastline and fewer roots.
+    const canopy = flora.getLayout().canopy
+    const trees = canopy.filter(t => t.kind === 'cathedral-fig')
+    const count = (p: typeof trees[number], radius: number) =>
+      trees.filter(t => Math.hypot(t.x - p.x, t.z - p.z) <= radius).length
+    const [{ site }] = trees.map(site => ({ site, close: count(site, 30), total: count(site, 90) }))
+      .sort((a, b) => b.close - a.close || b.total - a.total)
+    const near = canopy.filter(t => Math.hypot(t.x - site.x, t.z - site.z) <= 90)
     const figs = near.filter(t => t.kind === 'cathedral-fig')
     expect(figs.length).toBeGreaterThan(1)
     // Ask the driver about every clear heading in the actual mixed stand.
@@ -195,8 +205,8 @@ it('streams the public coastal grove over several steps', () => {
     }
     const driver = new SolidAvoidBuffer()
     let openings = 0, formerlyBlocked = 0
-    for (let x = -420; x < -378; x += 2) {
-      for (let z = -495; z < -455; z += 2) {
+    for (let x = site.x - 20; x < site.x + 22; x += 2) {
+      for (let z = site.z - 20; z < site.z + 20; z += 2) {
         driver.collect(terrain, x, z, 16, 2.05)
         const spread: { x: number; z: number; radius: number }[] = []
         forEachAstraSolidTrunkNear(x, z, 16, (ox, oz, radius) => spread.push({ x: ox - x, z: oz - z, radius }))
@@ -221,7 +231,7 @@ it('streams the public coastal grove over several steps', () => {
     let peak = 0, steps = 0
     for (let i = 0; i <= near.length * 40; i++) {
       const before = world.colliders.len()
-      flora.syncColliders(-398.7, -475.3)
+      flora.syncColliders(site.x, site.z)
       const made = world.colliders.len() - before
       if (!made) break
       peak = Math.max(peak, made)
