@@ -57,6 +57,7 @@ import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
+import { lakeDeepShade } from './lakeShade'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -334,6 +335,30 @@ function seaweedPalette(look: number, t: number, huePick: number): {
   }
 }
 
+/** The seagrass shape's own colour at a blade's root and at its tip (buildSeagrassBase). */
+export const SEAGRASS_ROOT_COLOUR: readonly [number, number, number] = [0.09, 0.26, 0.14]
+export const SEAGRASS_TIP_COLOUR: readonly [number, number, number] = [0.28, 0.68, 0.44]
+
+/**
+ * The tint of a freshwater pondweed clump (#762, #1237): olive green, shaded with depth the way the
+ * lake bed beside it is (lakeShade.ts), read at the middle of the clump. It multiplies the seagrass
+ * shape's own colours, dark at the root and lighter to the tip, so the blades keep the reflectance of
+ * a real submerged leaf: about a tenth of green light at the tip, a few hundredths of red and blue.
+ *
+ * Until #1237 it was three times this with no shade for depth. Two metres down in an older Alpine lake
+ * the clumps stood out flat bright green against a bed that had darkened, as if no water lay over them.
+ * `brightRoll` and `tintShift` are the clump's own rolls, 0 to 1; `height` is its height in metres.
+ */
+export function pondweedTint(brightRoll: number, tintShift: number, depth: number, height: number): { r: number; g: number; b: number } {
+  const bright = 0.15 + 0.06 * brightRoll
+  const [sr, sg, sb] = lakeDeepShade(Math.max(0, depth - 0.5 * height))
+  return {
+    r: bright * (0.48 + 0.20 * tintShift) * sr,
+    g: bright * (0.86 + 0.18 * tintShift) * sg,
+    b: bright * (0.30 + 0.14 * (1 - tintShift)) * sb,
+  }
+}
+
 function lanternPalette(look: number, t: number, huePick: number): {
   r: number; g: number; b: number; glowR: number; glowG: number; glowB: number
 } {
@@ -515,17 +540,22 @@ export function* buildSeabedLifeLayoutSteps(
             const patch = fbm(x * 0.015, z * 0.015, meadowSeed, 2)
             if (canGrass && grassRoll < smoothstepNum(-0.18, 0.25, patch) * grassDepthMax) {
               const tintShift = unit(hash2(cx, cz, seed + 61))
-              const baseBright = 0.78 + 0.36 * unit(hash2(cx, cz, seed + 73))
+              const brightRoll = unit(hash2(cx, cz, seed + 73))
+              const baseBright = 0.78 + 0.36 * brightRoll
+              const scale = 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101))
               grass.push({
                 x,
                 y,
                 z,
                 yaw: unit(hash2(cx, cz, seed + 83)) * Math.PI * 2,
                 phase: unit(hash2(cx, cz, seed + 97)) * Math.PI * 2,
-                scale: 0.85 + 0.95 * unit(hash2(cx, cz, seed + 101)),
-                r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
-                g: baseBright * (0.95 + 0.2 * tintShift),
-                b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+                scale,
+                // A revision 0 Alpine lake is the world's sea: its grass is the lake's pondweed (#1237).
+                ...(freshWater ? pondweedTint(brightRoll, tintShift, depth, scale) : {
+                  r: baseBright * (tropical ? 0.85 + 0.2 * tintShift : 0.75 + 0.15 * tintShift),
+                  g: baseBright * (0.95 + 0.2 * tintShift),
+                  b: baseBright * (tropical ? 0.85 + 0.25 * (1 - tintShift) : 0.8 + 0.18 * (1 - tintShift)),
+                }),
               })
             }
 
@@ -708,7 +738,7 @@ export function* buildSeabedLifeLayoutSteps(
           if (roll < chance && totalPond < 1650) {
             if (!underLake) continue
             const tintShift = unit(hash2(px, pz, lkSeed + 41))
-            const bright = 0.50 + 0.20 * unit(hash2(px, pz, lkSeed + 53))
+            const brightRoll = unit(hash2(px, pz, lkSeed + 53))
             const rawScale = 1.05 + 1.25 * unit(hash2(px, pz, lkSeed + 89))
             const safeScale = Math.min(rawScale, Math.max(0.42, (depth - 0.35) * 0.72))
             grass.push({
@@ -716,9 +746,7 @@ export function* buildSeabedLifeLayoutSteps(
               yaw: unit(hash2(px, pz, lkSeed + 67)) * Math.PI * 2,
               phase: unit(hash2(px, pz, lkSeed + 79)) * Math.PI * 2,
               scale: safeScale,
-              r: bright * (0.48 + 0.20 * tintShift),
-              g: bright * (0.86 + 0.18 * tintShift),
-              b: bright * (0.30 + 0.14 * (1 - tintShift)),
+              ...pondweedTint(brightRoll, tintShift, depth, safeScale),
             })
             addedPond++
             totalPond++
@@ -776,17 +804,16 @@ export function* buildSeabedLifeLayoutSteps(
         const chance = 0.86 * depthWeight * smoothstepNum(-0.30, 0.18, clump)
         if (roll >= chance) continue
         const tintShift = unit(hash2(px, pz, pondSeed + 41))
-        const bright = 0.50 + 0.20 * unit(hash2(px, pz, pondSeed + 53))
+        const brightRoll = unit(hash2(px, pz, pondSeed + 53))
+        const scale = 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89))
         grass.push({
           x,
           y,
           z,
           yaw: unit(hash2(px, pz, pondSeed + 67)) * Math.PI * 2,
           phase: unit(hash2(px, pz, pondSeed + 79)) * Math.PI * 2,
-          scale: 1.05 + 1.25 * unit(hash2(px, pz, pondSeed + 89)),
-          r: bright * (0.48 + 0.20 * tintShift),
-          g: bright * (0.86 + 0.18 * tintShift),
-          b: bright * (0.30 + 0.14 * (1 - tintShift)),
+          scale,
+          ...pondweedTint(brightRoll, tintShift, depth, scale),
         })
         addedPond++
       }
@@ -1656,9 +1683,9 @@ export function buildKelpForms(): { plain: KelpForm; full: KelpForm } {
 /** Eight radiating curved seagrass blades (~24 triangles total) rooted at -0.08 m. */
 function buildSeagrassBase(): IndexedBase {
   const pos: number[] = [], nor: number[] = [], col: number[] = [], surf: number[] = []
-  const c0: [number, number, number] = [0.09, 0.26, 0.14]
+  const c0 = SEAGRASS_ROOT_COLOUR as [number, number, number]
   const c1: [number, number, number] = [0.16, 0.48, 0.26]
-  const c2: [number, number, number] = [0.28, 0.68, 0.44]
+  const c2 = SEAGRASS_TIP_COLOUR as [number, number, number]
   const BLADES = 8
   for (let i = 0; i < BLADES; i++) {
     const a = (i / BLADES) * Math.PI * 2 + (i % 2) * 0.22
