@@ -16,7 +16,7 @@ import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, inverseSqrt, max, min, mix, mod as wrap,
+  Fn, If, Loop, atan, attribute, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, color, cos, dot, float, floor, int, inverseSqrt, max, min, mix, mod as wrap,
   normalGeometry, normalView, normalViewGeometry, positionView, positionWorld, pow, renderGroup, select, sin, smoothstep, step, texture, time,
   uniform, uniformArray, vec2, vec3, vec4, viewportSize, wgslFn, length, round,
 } from 'three/tsl'
@@ -1013,22 +1013,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return v
   })
   /** (how far inside the nearest inland lake 0..1, height over its surface) at `at`. */
-  // JS-unrolled across INLAND_WATER_MAX slots (zero TSL Loop node so mobile High stays at 0 WGSL loops, #445/#762)
-  // and inlined at each call site (no Fn layout around renderGroup uniforms, keeping multi-material WGSL valid).
-  const inlandWaterAt = (at: GroundNode): GroundNode => Fn(() => {
+  // Keep the ground fragment unrolled (#445/#762). Flora vertices only need one copy of the
+  // same wrapped, feathered lookup, visiting active lakes in the same order to break ties.
+  const inlandWaterAt = (at: GroundNode, compact = false): GroundNode => Fn(() => {
     const out = vec2(0, 0).toVar()
+    const evalSlot = (i: GroundNode) => {
+      const b = (inlandWater.element(i) as GroundNode).toVar()
+      const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
+      d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
+      const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
+      out.assign(select(w.greaterThan(out.x), vec2(w, at.y.sub(b.w)), out))
+    }
+    if (compact) {
+      Loop({ start: 0, end: int(inlandCount), type: 'int', condition: '<' }, ({ i }) => evalSlot(i))
+      return out
+    }
     If(inlandCount.greaterThan(0.5), () => {
       for (let i = 0; i < INLAND_WATER_MAX; i++) {
-        const evalSlot = () => {
-          const b = (inlandWater.element(i) as GroundNode).toVar()
-          // Wrapped on the world's tile, as the ground itself.
-          const d = vec2(at.x.sub(b.x), at.z.sub(b.y)).toVar()
-          d.assign(d.sub(round(d.mul(uInvWorldSize)).mul(uWorldSize)))
-          const w = float(1).sub(smoothstep(b.z, b.z.add(INLAND_WATER_FEATHER), length(d)))
-          out.assign(select(w.greaterThan(out.x), vec2(w, at.y.sub(b.w)), out))
-        }
-        if (i === 0) evalSlot()
-        else If(inlandCount.greaterThan(i + 0.5), evalSlot)
+        if (i === 0) evalSlot(i)
+        else If(inlandCount.greaterThan(i + 0.5), () => evalSlot(i))
       }
     })
     return out
@@ -1037,9 +1040,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // The shaded point's, built once and shared by every use (one unrolled check per fragment).
   const inlandP = inlandWaterAt(p)
   const aboveWaterP = mix(p.y.sub(sea), inlandP.y, inlandP.x)
-  const aboveWaterAt = (at: GroundNode): GroundNode => {
+  const aboveWaterAt = (at: GroundNode, compact = false): GroundNode => {
     if (at === p) return aboveWaterP
-    const rel = inlandWaterAt(at)
+    const rel = inlandWaterAt(at, compact)
     return mix(at.y.sub(sea), rel.y, rel.x)
   }
   const uGlacialPhases = uniform(new THREE.Vector3())
@@ -4591,7 +4594,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           pal.groundLight,
           smoothstep(-1.1, 1.1, huge.mul(0.9).add(big.mul(0.45)).add(mid.mul(0.25))),
         ).toVar()
-        const strand = aboveWaterAt(at).add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
+        const above = aboveWaterAt(at, true).toVar()
+        const strand = above.add(big.mul(3.5).add(mid.mul(1.6)).add(grit.mul(0.5)).mul(uBlend)).toVar()
         If(strand.lessThan(uBlendHi.y), () => {
           col.assign(mix(col, pal.shore, float(1).sub(smoothstep(uBlendParams.z, uBlendHi.y, strand)).mul(0.9)))
         })
@@ -4603,7 +4607,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // A Sierra lake's bed is its dark wet silt, darker with depth (#1237). Without this, pondweed
         // rooted two metres down faded at its foot into the pale shore strand and stood on white blocks.
         If(uSierraLakeBed.greaterThan(0.5), () => {
-          const above = aboveWaterAt(at).toVar()
           const submerged = float(1).sub(smoothstep(-0.18, 0.06, above))
           col.assign(mix(col, lakeBedMean(above.negate(), mid, grit), submerged))
         })

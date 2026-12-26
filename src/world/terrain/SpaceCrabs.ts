@@ -1002,7 +1002,7 @@ export class SpaceCrabs implements System {
     game.scene.add(this.marks.mesh)
     // Pre-warm both water halves behind the loading and quality veils so the first mid-play burrow
     // never compiles the `crab burrow` shader or its `fx-beyond-water` pipeline during play (#1203).
-    this.unwarm = warmGear(game, [], undefined, () => [this.marks.mesh])
+    this.unwarm = warmGear(game, [], undefined, () => (this.agents.length > 0 ? [this.marks.mesh] : []))
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,

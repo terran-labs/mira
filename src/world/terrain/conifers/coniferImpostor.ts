@@ -14,7 +14,7 @@
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
-  Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
+  Fn, If, abs, array, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, int, max,
   normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
   length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
@@ -385,20 +385,23 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
   const far = uniform(uniforms.far.value).onRenderUpdate(() => uniforms.far.value)
   // Variant table as constants: radius, centre height and block per variant index.
   const table = atlas.variants
-  const pick = (f: (v: ImpostorVariant) => number): THREE.Node<'float'> => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    let node: any = float(f(table[0]))
-    for (let i = 1; i < table.length; i++) node = form.z.greaterThan(i - 0.5).select(float(f(table[i])), node)
-    return node as THREE.Node<'float'>
+  // The forest writes the integer variant index directly into form.z.
+  const variant = int(form.z)
+  const lookup = (values: THREE.Node<'vec4'>[]) => {
+    const rows = array(values)
+    // Three's toConst typing drops the array accessor.
+    return (rows.toConst() as unknown as typeof rows).element(variant)
   }
-  const radius = pick(v => v.radius), halfWidth = pick(v => v.halfWidth), centerY = pick(v => v.centerY)
-  const col = pick(v => v.col), row = pick(v => v.row)
+  const shape = lookup(table.map(v => vec4(v.radius, v.halfWidth, v.centerY, v.near ?? 0)))
+  const block = lookup(table.map(v => vec4(v.col, v.row, v.upright ? 1 : 0, 0)))
+  const radius = shape.x, halfWidth = shape.y, centerY = shape.z
+  const col = block.x, row = block.y
   // Where a variant has a mesh reach of its own its impostor starts there; an atlas with none
   // (every atlas before redwoods) keeps the one uniform.
-  const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, pick(v => v.near ?? 0)) : near
+  const meshReach = table.some(v => (v.near ?? 0) > 0) ? max(near, shape.w) : near
   // Every pictured tree's impostor is whole by the middle of the band, where its 3D mesh starts
   // to leave (coniferMaterial.ts leavesLate), so one of the two forms is always solid (#1109).
-  const upright = table.some(v => v.upright) ? pick(v => v.upright ? 1 : 0) : float(0)
+  const upright = table.some(v => v.upright) ? block.z : float(0)
   const riseBand = band.mul(0.5)
 
   // Three baked views round the true direction, blended by barycentric weight, so the
@@ -496,17 +499,17 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     if (twigs) {
       const levels = twigs.sprays.mipmaps as unknown as { data: ArrayLike<number>; width: number }[] | undefined
       const middles = table.map((_, i) => sprayMiddle(twigs.tiles[i] ?? 'fir', levels))
-      const of = (f: (i: number) => number) => pick(v => f(table.indexOf(v)))
-      twigTile!.assign(vec4(of(i => middles[i].u), of(i => middles[i].v), of(i => middles[i].width), of(i => middles[i].height)))
+      twigTile!.assign(lookup(middles.map(m => vec4(m.u, m.v, m.width, m.height))))
+      const detail = lookup(middles.map((m, i) =>
+        vec4(twigPush(m.mean, table[i].upright ? 0.68 : 1), m.mean, twigs.tiles[i] ? 1 : 0, 0)))
       twigAt!.assign(corner.mul(vec2(halfWidth, radius)).div(TWIG_LENGTH))
       // Pixels a texel covers up the tree. Twigs are whole from two and gone at one, where the
       // picture's own mips and coverageGain take over.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const projY = (cameraProjectionMatrix as any).element(1).element(1) as THREE.Node<'float'>
       const across = radius.mul(height).mul(2 / atlas.frame).mul(abs(projY)).mul(screenSize.y).mul(0.5).div(dist)
-      const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
-      twigHow!.assign(vec4(of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1)), of(i => middles[i].mean),
-        how, how.mul(log2(max(across, 1)).add(1))))
+      const how = smoothstep(1, 2, across).mul(twigStrength!).mul(detail.z)
+      twigHow!.assign(vec4(detail.xy, how, how.mul(log2(max(across, 1)).add(1))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
     // camera, but slowly at the distances impostors are drawn, so this keeps its history.
