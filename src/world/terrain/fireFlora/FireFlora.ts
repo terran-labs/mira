@@ -1,6 +1,6 @@
 import { timberSite, timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
-import { attribute, positionGeometry } from 'three/tsl'
+import { attribute, positionGeometry, smoothstep } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -123,8 +123,8 @@ export function createFireFlora(
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(material, batch)
   }
-  // Only the fern meshes carry a bend patch. Their leaf tips trail the stem.
-  surface.material.positionNode = landChainPosition(attribute('leaf', 'float').mul(positionGeometry.y.sub(4).clamp(0, 1)))
+  // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
+  surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
   rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
   // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
