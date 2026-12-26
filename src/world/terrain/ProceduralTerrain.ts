@@ -51,7 +51,7 @@ import { chimeObstacles, chimeSearchSteps, singerClearings } from '../chime/site
 import { monumentForceAt } from './monumentLayout'
 import { Monument } from './MonumentSystem'
 import { SpaceBaseSystem } from '../architecture/SpaceBaseSystem'
-import { spaceBaseSolids, spaceBaseTop } from '../architecture/baseFootprint'
+import { spaceBaseSolids, spaceBaseSteerSolids, spaceBaseTop } from '../architecture/baseFootprint'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -2964,6 +2964,33 @@ export class ProceduralTerrain implements Terrain {
       this.solidObstacleGridOutcroppings = outcroppingsOn
     }
     this.solidObstacleGrid.forEachNear(x, z, queryRadius, visit)
+    const bases = this.data.spaceBases
+    if (bases && bases.length > 0) {
+      const size = this.data.size, half = size * 0.5
+      for (let bi = 0; bi < bases.length; bi++) {
+        const sb = bases[bi]
+        const outer = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 12 + queryRadius
+        let bdx = sb.x - x
+        if (bdx > half || bdx < -half) bdx = wrapDelta(x, sb.x, size)
+        if (bdx > outer || bdx < -outer) continue
+        let bdz = sb.z - z
+        if (bdz > half || bdz < -half) bdz = wrapDelta(z, sb.z, size)
+        if (bdz > outer || bdz < -outer) continue
+        if (bdx * bdx + bdz * bdz > outer * outer) continue
+        const parts = spaceBaseSteerSolids(sb)
+        for (let pi = 0; pi < parts.length; pi++) {
+          const d = parts[pi]
+          const reach = queryRadius + d.r
+          let dx = d.x - x
+          if (dx > half || dx < -half) dx = wrapDelta(x, d.x, size)
+          if (dx > reach || dx < -reach) continue
+          let dz = d.z - z
+          if (dz > half || dz < -half) dz = wrapDelta(z, d.z, size)
+          if (dz > reach || dz < -reach) continue
+          if (dx * dx + dz * dz <= reach * reach) visit(x + dx, z + dz, d.r)
+        }
+      }
+    }
   }
 
   /**

@@ -175,20 +175,56 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const fd = new THREE.Vector3(), fu = new THREE.Vector3(), fr = new THREE.Vector3(), fNose = new THREE.Vector3(), fUp = new THREE.Vector3()
   const basis = new THREE.Matrix4(), qWant = new THREE.Quaternion(), localSpin = new THREE.Vector3()
 
+  // Cached list of non-groundOnly static obstacles (space bases, monuments, arches, caves) for
+  // airborne clearance lookahead without per-step allocations (#1200).
+  let cachedObsSrc: readonly { readonly x: number; readonly z: number; readonly radius: number; readonly topY: number; readonly groundOnly?: boolean }[] | undefined
+  let airObs: { x: number; z: number; r: number; r2: number; topY: number }[] = []
+  const obstacleTopAt = (x: number, z: number): number => {
+    const raw = terrain.staticObstacles?.()
+    if (!raw || raw.length === 0) return -Infinity
+    if (raw !== cachedObsSrc) {
+      cachedObsSrc = raw
+      airObs = []
+      for (let i = 0; i < raw.length; i++) {
+        const o = raw[i]
+        if (o.groundOnly || !(o.radius > 0)) continue
+        const r = o.radius + 8
+        airObs.push({ x: o.x, z: o.z, r, r2: r * r, topY: o.topY })
+      }
+    }
+    const wrap = terrain.wrapSize, half = wrap ? wrap * 0.5 : Infinity
+    let top = -Infinity
+    for (let i = 0; i < airObs.length; i++) {
+      const o = airObs[i]
+      if (o.topY <= top) continue
+      let dx = o.x - x
+      if (wrap && (dx > half || dx < -half)) dx = wrapDelta(x, o.x, wrap)
+      if (dx > o.r || dx < -o.r) continue
+      let dz = o.z - z
+      if (wrap && (dz > half || dz < -half)) dz = wrapDelta(z, o.z, wrap)
+      if (dz > o.r || dz < -o.r) continue
+      if (dx * dx + dz * dz <= o.r2) top = o.topY
+    }
+    return top
+  }
+
   const surface = (x: number, z: number) => {
     const rawGround = terrain.heightAt(x, z)
     const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
     return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
   }
-  // Still-surface lookup for high-altitude terrain clearance lookahead: skips 10-sine ocean wave math 30x/step.
+  // Still-surface lookup for high-altitude terrain & static-structure clearance lookahead:
+  // skips ocean wave math and includes space bases, monuments, and arches so jets climb over them (#1200).
   const stillSurface = (x: number, z: number) => {
     const rawGround = terrain.heightAt(x, z)
     const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z)
       ? undefined
       : (terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z))
-    return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    const base = liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    const obsTop = obstacleTopAt(x, z)
+    return obsTop > base ? obsTop : base
   }
 
   /**
