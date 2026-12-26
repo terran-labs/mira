@@ -73,5 +73,14 @@ describe('planet in flight', () => {
     expect(horizonState().R).toBeCloseTo(r, 9)
     expect(overHorizon(r * horizonDip(r, eye.y), 0, 0, 0)).toBe(false)
   })
-})
 
+  it('keeps terrain continuous where the vertex shader changes bend paths and spread bands', () => {
+    updateCurve(eye.set(0, 1000, 0), size)
+    const r = 1 / curveFactor()
+    for (const d of [LIMB_EASE_CLEAR, 0.25 * r, 3 * LIMB_EASE_CLEAR]) {
+      const left = offset(d - 1e-5, 600)
+      const right = offset(d + 1e-5, 600)
+      expect(left.distanceTo(right)).toBeLessThan(1e-4)
+    }
+  })
+})
