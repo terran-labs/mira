@@ -54,6 +54,7 @@ function roll(aim:number,left?:Stone[]) {
     const t=tick/120
     for (const b of bodies) {
       b.u+=b.du/120; b.v+=b.dv/120
+      if (b===ball && b.hit<0 && b.u>=1.81) { b.du=0; b.dv=0 }
       if (b.hit>=0) {
         b.du*=.976; b.dv*=.976
         if (b!==ball) b.fall=ease((t-b.hit)*4)
@@ -87,10 +88,13 @@ export function bowling(seed:number) {
       key=cycle
       const bits=hash2(seed,cycle,1389)
       const sign=bits&1 ? 1 : -1
-      const aim=sign*[.015,.025,.245,.49][(bits>>>1)%4]
+      const aim=sign*[0,.016,.074,.13,.19,.265,.34,.49][(bits>>>1)%8]
       const first=roll(aim), end=first[120]
       const standing=end.slice(1).filter(p=>p.hit<0)
-      const follow=standing.length ? standing[0].v+2 : -sign*.16
+      // Aim through the closest remaining pin. Correct for the longer
+      // diagonal to the back row when only one corner is left.
+      const target=standing[0]
+      const follow=target ? (target.v+2)*2.46/(target.u+1.55) : -sign*.16
       rolls=[first,roll(follow,standing.length ? end : undefined)]
     }
     return rolls[Number(second)][Math.round(Math.min(2,t)*60)]

@@ -242,7 +242,7 @@ describe('Desert lizards',()=>{
       else if (left===6) outcomes.add('gutter')
       else if (!count(8.4)) outcomes.add('spare')
     }
-    expect(outcomes.size).toBe(3)
+    expect([...outcomes]).toEqual(expect.arrayContaining(['strike','spare','gutter']))
     const throws=Array.from({length:4},(_,i)=>play(games,tossStart+i*3+2))
     const wide=throws.find(m=>m.miss)!
     expect(wide.joy).toBe(false)
