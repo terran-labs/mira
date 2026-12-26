@@ -324,6 +324,7 @@ const sampleAlbedoGrad = (packNode: GroundNode, uv: GroundNode, dx: GroundNode, 
  * For a reading at a point with no pixel to filter by, such as a plant's foot in the vertex stage
  * (#1067), where three's WGSL has no gradient sampling.
  */
+const CUT = (k: string): boolean => (globalThis as any).__cuts?.[k] ?? true
 const MEAN_MIP = 6
 const sampleAlbedoMean: typeof sampleAlbedoGrad = (packNode, uv, _dx, _dy, layer) =>
   pow(max(packNode.sample(uv).depth(layer).level(float(MEAN_MIP)).xyz, vec3(0.0001)), vec3(2.2))
@@ -642,8 +643,12 @@ export function pbrAlpineSurface(
     If(rockMask.greaterThan(0.002).and(graniteWeight.lessThan(1)), () => {
       const pMacro = vec3(pN).mul(0.0135).add(vec3(warp2.x, warp2.y, warp2.x.negate()).mul(0.05)).toVar()
       const pMed = vec3(pN).mul(0.068).add(vec3(warp2.y, warp2.x.negate(), warp2.y).mul(0.12)).toVar()
-      const faceMacro = triAlbedoGradFn(packNode, pMacro, gx.mul(0.0135), gy.mul(0.0135), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
-      const faceMed = triAlbedoGradFn(packNode, pMed, gx.mul(0.068), gy.mul(0.068), w, int(LAYER_CLIFF_ALBEDO), albedo).toVar()
+      // A mean tone is alike from every side, so it is read once from above and not from three sides.
+      const face = (at: GroundNode, k: number): GroundNode => meanTone && CUT('cliff')
+        ? albedo(packNode, at.xz, dxzX, dxzY, int(LAYER_CLIFF_ALBEDO))
+        : triAlbedoGradFn(packNode, at, gx.mul(k), gy.mul(k), w, int(LAYER_CLIFF_ALBEDO), albedo)
+      const faceMacro = face(pMacro, 0.0135).toVar()
+      const faceMed = face(pMed, 0.068).toVar()
       const boulderDetail = rich
         ? triAlbedoGradFn(packNode, vec3(pN).mul(0.24), gx.mul(0.24), gy.mul(0.24), w, int(LAYER_BOULDER_ALBEDO), albedo).toVar()
         : faceMed
@@ -678,10 +683,13 @@ export function pbrAlpineSurface(
       const stain = smoothstep(0.18, 0.62, float(mid).mul(0.7).sub(float(broad).mul(0.45)).add(hollow.mul(0.2)))
         .mul(smoothstep(0.2, 0.5, slope)).mul(0.55).toVar()
       finalCliff.assign(mix(finalCliff, finalCliff.mul(vec3(1.13, 0.98, 0.8)), stain))
+      // Dark lanes down walls: a plant's foot stands on none.
+      if (!meanTone || !CUT('cliff')) {
       const streakN = fastNoise3(vec3(pN.x.mul(0.1), float(pN.y).mul(0.0125), pN.z.mul(0.1)).add(vec3(warp2.x, 0, warp2.y).mul(0.3)))
       const lane = smoothstep(0.25, 0.65, streakN.add(float(fine).mul(0.15)))
         .mul(smoothstep(0.3, 0.62, slope)).mul(float(1).sub(alpineBand.mul(0.5))).toVar()
       finalCliff.assign(finalCliff.mul(float(1).sub(lane.mul(0.34))))
+      }
 
       // Mossy scree & lichen-flecked pockets right along the hillside rock-to-soil collar below snowline.
       const rockCollar = rockMask.mul(float(1).sub(rockMask)).mul(4).mul(float(1).sub(smoothstep(top.mul(0.40), top.mul(0.58), y)))
@@ -699,7 +707,7 @@ export function pbrAlpineSurface(
       const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
       const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
       const talusA = albedo(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
-      const talusB = albedo(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
+      const talusB = meanTone && CUT('talus') ? talusA : albedo(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
       const talusCol = toGranite(mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25)))
         .mul(mix(vec3(0.70, 0.69, 0.65), vec3(1.16, 1.13, 1.07), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4))))).toVar()
       const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
@@ -724,7 +732,7 @@ export function pbrAlpineSurface(
         const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
         const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
         const largeCob = albedo(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_ALBEDO)).toVar()
-        const smallCob = albedo(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const smallCob = meanTone && CUT('bed') ? largeCob : albedo(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
         const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7).add(luma(largeCob).sub(luma(smallCob)).mul(0.6))).toVar()
         const cobRaw = mix(smallCob, largeCob, cobBlend).toVar()
         const cobTone = luma(cobRaw)
@@ -736,7 +744,7 @@ export function pbrAlpineSurface(
         const cobMask = max(submerged, bankCobble).clamp(0, 1)
         const deep = smoothstep(0.06, 1.6, yW.negate())
         const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep)).toVar()
-        if (inlandWater) {
+        if (inlandWater && !(meanTone && CUT('bed'))) {
           // An inland lake runs 6 to 22 m deep: its bed goes on darkening into cold slate-teal silt to
           // some 10 m down, so from above it reads as deep water, never meadow (#762).
           const silt = smoothstep(1.6, 10.0, yW.negate()).mul(vec2(inlandWater).x)

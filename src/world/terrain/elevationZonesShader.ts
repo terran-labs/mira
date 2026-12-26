@@ -9,6 +9,7 @@ import type { GroundNode } from './material'
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_SHELTER, ZONE_WIND } from './elevationZones'
 import { graniteLedge } from './graniteRock'
 
+const CUT = (k: string): boolean => (globalThis as any).__cuts?.[k] ?? true
 const G = { group: 'Terrain' as const, scope: 'client' as const }
 /** Snow line on gentle ground, as a share of the summit (ground look only). */
 export const zoneSnowLine = defineParam({
@@ -91,6 +92,8 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
   broad: GroundNode, mid: GroundNode, fine: GroundNode,
   line: GroundNode, softness: GroundNode, aspect: GroundNode, iceLine: GroundNode, hold: GroundNode, scourAmount: GroundNode,
   ledges: GroundNode = float(0.75), phase: GroundNode = vec3(0), footprint: GroundNode = float(0),
+  /** Leave out the snow on faces too steep for full cover: for a plant's foot (#1067), and no tree stands on such a face. */
+  gentleOnly = false,
 ): GroundNode {
   return Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
@@ -133,7 +136,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       // as chalk scribbles. A shelf under about five pixels tall fades out: thinner, the wandering lip reads as a scrawl.
       const face = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.08), slope).mul(float(1).sub(smoothstep(0.74, 0.9, slope))).toVar()
       const ledge = float(0).toVar()
-      If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
+      if (!gentleOnly || !CUT('snow')) If(face.mul(band).mul(float(ledges)).greaterThan(0.01), () => {
         // graniteLedge: t runs from 0 at a band's foot to 1 at its lip, the lip a share of the band.
         const bands = vec4(graniteLedge(p, up, phase, broad))
         const shelf = smoothstep(float(1).sub(bands.y.mul(1.4)), float(1).sub(bands.y.mul(0.75)), bands.x)
@@ -154,7 +157,7 @@ export function zoneSnow(p: GroundNode, normal: GroundNode, summit: GroundNode, 
       // driveable cover, so snowCover.ts (the gentle cover's CPU mirror) is unchanged.
       const runnel = float(0).toVar()
       const steepish = smoothstep(holdLimit.mul(0.7), holdLimit.add(0.06), slope).mul(float(1).sub(smoothstep(0.6, 0.82, slope))).toVar()
-      If(steepish.mul(band).greaterThan(0.01), () => {
+      if (!gentleOnly || !CUT('snow')) If(steepish.mul(band).greaterThan(0.01), () => {
         const n = mx_noise_float(vec3(float(p.x).mul(0.3), float(p.y).mul(0.014), float(p.z).mul(0.3)).add(vec3(1.7, 0.3, 4.1)))
         const streak = smoothstep(0.15, 0.5, n.add(float(fine).mul(0.2)).add(float(mid).mul(0.1)))
         runnel.assign(smoothstep(0.35, 0.55, streak.mul(steepish).mul(band).mul(float(1).sub(scour.mul(0.7)))))

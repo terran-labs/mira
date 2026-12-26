@@ -4358,7 +4358,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const lying = vec4(0).toVar()
           If(zSnowOn.greaterThan(0.5), () => {
             lying.assign(zoneSnow(at, n, zTop, reading.cavity, big, mid, fine, zLine, zSoft, zAspect, zIce, zHold, zScour, zLedge,
-              uGlacialPhases, float(0.5)))
+              uGlacialPhases, float(0.5), true))
           })
           const land = pbrAlpineSurface(
             at, atN, vec3(0), vec3(0), n, summit, reading.cavity, big, mid, fine, smoothstep(0, 1, above), sunward,

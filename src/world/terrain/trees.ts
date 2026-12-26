@@ -318,6 +318,8 @@ export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
 /** What a tree can be planted in, on every world this system plants (#1067). */
 const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
+/** What the Alpine's own conifers and bank shrubs can be planted in: they grow nowhere else. */
+const SIERRA_GROUND: FootLayers = { alpine: true, shore: true }
 
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
@@ -1033,7 +1035,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
-      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
+      rootInGround(material, { layers: SIERRA_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
     }
@@ -1080,7 +1082,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
-      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus() })
+      rootInGround(material, { layers: SIERRA_GROUND, wood: attribute('leaf', 'float').oneMinus() })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material
