@@ -20,7 +20,6 @@ import * as THREE from 'three/webgpu'
 import { Fn, attribute, cameraViewMatrix, cos, float, normalize, sin, vec3, vec4 } from 'three/tsl'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
-import { nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
 import { wrapCoord } from '../../../../shared/wrap'
@@ -238,12 +237,9 @@ export class ReefDwellers {
     this.shade = new GroundShade(this.octopuses.flatMap(() => [
       { x: -.105, z: 0, long: .218, wide: .167, low: -.064, close: 1 },
       { x: .025, z: 0, long: .32, wide: .294, low: -.055, close: .82 },
-    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile)
+    ]), (x,z) => bed.y + (x-this.bedX)*bed.sx + (z-this.bedZ)*bed.sz, mobile, true)
     const shade = this.shade.mesh
     shade.name = 'Octopus shade'
-    const material = shade.material as THREE.MeshBasicNodeMaterial
-    const opacity = material.opacityNode as THREE.Node<'float'>
-    material.opacityNode = float(opacity).mul(nightVisNode.oneMinus())
     registerAcrossWater(shade, 'below')
     group.add(shade)
     this.meshes.push(shade)

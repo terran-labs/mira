@@ -152,7 +152,9 @@ export function whaleLight(coat: THREE.MeshStandardNodeMaterial, gloss: THREE.Me
   const shadow = grooves.mul(resolved)
   // Differentiate the unfiltered depth first. A derivative of the
   // pixel footprint itself would be undefined on both graphics paths.
-  const depth = grooves.mul(age === 'calf' ? .0055 : .022).add(slit.mul(aperture).mul(.3))
+  // A uniform, so one shader draws both ages (#1113).
+  const pleat = uniform(age === 'calf' ? .0055 : .022)
+  const depth = grooves.mul(pleat).add(slit.mul(aperture).mul(.3))
   const dx = positionView.dFdx(), dy = positionView.dFdy()
   const across = dy.cross(normalView), along = normalView.cross(dx)
   const det = dx.dot(across)

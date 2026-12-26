@@ -117,6 +117,8 @@ export interface FloeHooks {
   carried?(vehicle: Vehicle, dx: number, dz: number): void
   /** The camera, for levels of detail. */
   view(out: THREE.Vector3): THREE.Vector3
+  /** May the slabs be drawn yet? Asked once a frame, with the plan up to date. Not while their shader waits for a cover. */
+  drawable?(): boolean
 }
 
 /** What the minimap reads (Terrain.seaFloes): pooled arrays, stable order, no allocation on read. */
@@ -211,10 +213,16 @@ export class Floes {
   private readonly standingOn: number[] = []
   private readonly slots: Slot[] = []
   private readonly viewData: FloeView = { revision: 0, count: 0, x: new Float32Array(MAX_FLOES), z: new Float32Array(MAX_FLOES), radius: new Float32Array(MAX_FLOES), heading: new Float32Array(MAX_FLOES), shape: new Uint8Array(MAX_FLOES) }
-  private readonly material: THREE.MeshStandardNodeMaterial
+  private material?: THREE.MeshStandardNodeMaterial
 
-  /** `builds`: what `floeBuildSteps` gives, when it was made ahead of time. */
-  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null, builds: readonly FloeMeshData[] = floeBuilds()) {
+  /** `builds`: what `floeBuildSteps` gives, when it was made ahead of time. Without it the slabs are shaped for the first plan that has any (#1113). */
+  constructor(private readonly scene: THREE.Object3D, private readonly hooks: FloeHooks, private readonly world: RAPIER.World | null, builds?: readonly FloeMeshData[]) {
+    if (builds) this.shape(builds)
+  }
+
+  /** Make the slabs' meshes and their one shader, once. Most worlds never have a floe, and make neither. */
+  private shape(builds: readonly FloeMeshData[] = floeBuilds()): void {
+    if (this.material) return
     this.material = floeMaterial()
     for (let lod = 0; lod < FLOE_LODS; lod++) for (let shape = 0; shape < FLOE_SHAPES; shape++) {
       const d = builds[lod * FLOE_SHAPES + shape]
@@ -232,7 +240,7 @@ export class Floes {
       mesh.receiveShadow = true
       mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
       this.meshes.push(mesh)
-      scene.add(mesh)
+      this.scene.add(mesh)
     }
   }
 
@@ -851,9 +859,11 @@ export class Floes {
     const near = seaFloeNear.value, mid = Math.max(near, seaFloeMid.value)
     this.widest.fill(0)
     for (const mesh of this.meshes) mesh.count = 0
+    const drawn = this.hooks.drawable?.() ?? true, count = drawn ? plan.count : 0
+    if (count) this.shape()
     const sunk = seaLeadSlabs()
     let held = 0
-    for (let i = 0; i < plan.count; i++) {
+    for (let i = 0; i < count; i++) {
       this.poseAt(i, t, _pose)
       const r = plan.radius[i]
       // The image of the tile nearest the camera.
@@ -897,8 +907,8 @@ export class Floes {
     }
   }
 
-  /** Every build, so each pipeline is compiled under the loading cover and none in view. */
-  precompileMeshes(): Iterable<THREE.Mesh> { return this.meshes }
+  /** Every build, so each pipeline is compiled under the loading cover and none in view. Asked on a world that can have floes. */
+  precompileMeshes(): Iterable<THREE.Mesh> { this.shape(); return this.meshes }
 
   dispose(): void {
     this.forgetStanding()
@@ -908,6 +918,6 @@ export class Floes {
     this.slots.length = 0
     for (const mesh of this.meshes) { this.scene.remove(mesh); mesh.geometry.dispose(); mesh.dispose() }
     this.meshes.length = 0
-    this.material.dispose()
+    this.material?.dispose()
   }
 }

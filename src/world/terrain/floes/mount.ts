@@ -141,18 +141,19 @@ function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array
 const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift]
 const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare]
 
-/** What mountFloes needs that takes long to make: the slabs' builds, and the plan of one world with what it was made for. */
-export interface FloeStart { builds: FloeMeshData[]; planned: number[]; plan: FloePlan }
+/** What mountFloes needs that takes long to make: the slabs' builds, and the plan of one world with what it was made for.
+ * No builds on a world without open water: it has no slab to draw (#1113). */
+export interface FloeStart { builds?: FloeMeshData[]; planned: number[]; plan: FloePlan }
 
 /**
  * That work in pieces, for the start behind a lobby that keeps moving (#866). Done at the mount and
  * in the first frame after it, it held the page 14 ms and 24 ms (Nexus under load, 25 December 2026).
  */
 export function* floeStartSteps(world: FloeWorld): Generator<SliceStep, FloeStart> {
-  const builds = yield* floeBuildSteps()
   const leads = world.leads(), seed = world.seed(), data = world.data()
   const planned = [leads ? seaLeadRevision() : -1, leads?.count ?? 0, seed, ...PLANNED_BY.map(p => p.value)]
-  if (!leads) return { builds, planned, plan: emptyFloePlan() }
+  if (!leads?.count) return { planned, plan: emptyFloePlan(leads?.size, leads?.sea) }
+  const builds = yield* floeBuildSteps()
   const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
   yield
   return { builds, planned, plan: yield* planWorldFloesSteps(leads, seed, avoid) }
@@ -169,6 +170,8 @@ function changed(was: number[], k: number, now: number): boolean {
 export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart): System & { floes: Floes } {
   let plan: FloePlan = start?.plan ?? emptyFloePlan()
   let revision = 0
+  // Whether the last covered preparation built the slabs' shader, and whether one has been asked for.
+  let prepared = false, asked = false
   const planned: number[] = start?.planned ?? [], tuned: number[] = []
   // Asked many times a step (every wheel's grip, every slab's top), so it compares numbers and makes nothing.
   const refresh = (): number => {
@@ -201,8 +204,25 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     riders: () => hooks.riders(),
     carried: (vehicle, dx, dz) => { hooks.carried?.(vehicle, dx, dz) },
     view: (out: THREE.Vector3) => out.copy(game.camera.position),
+    /**
+     * A host who freezes the sea while people drive brings the first slabs of the visit into play. The settings veil
+     * covers that one build, as it does the lead water's (Volcanics.syncLeadWater). They are solid at once and drawn when it is done.
+     */
+    drawable: () => {
+      if (prepared || !plan.count || !game.quality) return true
+      if (!asked && game.worldInView) {
+        asked = true
+        game.quality.preparePostChange('Floating the ice', () => { asked = false; prepared = true })
+      }
+      return prepared
+    },
   }, game.world, start?.builds)
   active = floes
+  /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
+  const prepare = (): Iterable<THREE.Mesh> => {
+    prepared = !!hooks.leads()?.count
+    return prepared ? floes.precompileMeshes() : []
+  }
   return {
     floes,
     // Plan under the covered entry: a few hundred hashed tries, but not in the first frame of play.
@@ -210,11 +230,10 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
       await yieldFrame('ice floes')
       refresh()
     },
-    // The slabs' one shader is made here, at the mount, and prepared under the entry cover on every
-    // world, with or without floes: the first floes of a visit build nothing. A change of graphics
-    // level prepares it again behind its veil, shown or not.
-    precompileMeshes: () => floes.precompileMeshes(),
-    precompileQualityMeshes: () => floes.precompileMeshes(),
+    // A world with open water prepares the slabs' one shader under its entry cover, and again behind the
+    // veil of a change of graphics level, shown or not. Any other world has no slab and prepares nothing (#1113).
+    precompileMeshes: prepare,
+    precompileQualityMeshes: prepare,
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {
