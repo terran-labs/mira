@@ -73,7 +73,7 @@ export type Pulse = ReturnType<typeof pulse>
 /** Cache by mouth and pitch, leaving dynamics to the mixer. Wet reflections are
  * part of the same generated stereo buffer in the browser and in the WAV. */
 export const rate = 24000
-export function mouth(h: Hit) {
+export function mouth(h: Hit, forward = false) {
   const bass = h.role === 'bass', snap = h.role === 'snareClick', hat = h.role === 'hihat'
   const duration = bass ? .315 : hat ? .049 : snap ? .126 : .188
   const n = Math.round(duration * rate)
@@ -100,7 +100,12 @@ export function mouth(h: Hit) {
       : (.205 * Math.sin(phase + .67 * Math.sin(phase * 2)) + .07 * Math.sin(phase * 2) + .055 * air) *
         Math.exp(-t * 12) * (1 + .24 * Math.sin(t * 128))
     prev = noise
-    const v = body * Math.min(1, t * (bass || (!snap && !hat) ? 350 : 2900), (1 - u) * 9)
+    // Keep the throat's third and fourth partials audible on small speakers.
+    const close = !forward ? body : bass
+      ? body * .66 + (.155 * Math.sin(3*phase) + .093 * Math.sin(4*phase)) * Math.exp(-t * 7)
+      : snap ? 1.48 * Math.tanh(body + .19 * air * Math.exp(-t * 49))
+      : hat ? 1.6 * body : body
+    const v = close * Math.min(1, t * (bass || (!snap && !hat) ? 350 : 2900), (1 - u) * 9)
     left[i] = v * (1 - pan)
     right[i] = v * (1 + pan)
   }

@@ -13,7 +13,7 @@ export class GeckoBand {
   private through = 0
   private cheerUntil = -1
   private cheeringFrom = Infinity
-  constructor(readonly context: BaseAudioContext, output: AudioNode) {
+  constructor(readonly context: BaseAudioContext, output: AudioNode, private forward = false) {
     this.gain = context.createGain()
     this.gain.gain.value = 0
     this.filter = context.createBiquadFilter()
@@ -42,7 +42,7 @@ export class GeckoBand {
         const key = voiceKey(h)
         let buffer = this.samples.get(key)
         if (!buffer) {
-          const channels = mouth(h)
+          const channels = mouth(h, this.forward)
           buffer = ctx.createBuffer(2, channels[0].length, rate)
           channels.forEach((v, i) => buffer!.getChannelData(i).set(v))
           this.samples.set(key, buffer)

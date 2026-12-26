@@ -6,7 +6,8 @@ const browser = await chromium.launch({ channel: 'chrome' })
 try {
   const page = await browser.newPage()
   await page.goto(process.env.NEXUS_URL + 'src/audio/GeckoBand.ts')
-  const result = await page.evaluate(async () => {
+  for (const take of process.argv.includes('--compare') ? ['A', 'B'] : ['jam']) {
+  const result = await page.evaluate(async take => {
     const { GeckoBand, GeckoConcert } = await import('/src/audio/GeckoBand.ts')
     const { loop, step } = await import('/src/audio/geckoJam.ts')
     const hz = 48000
@@ -31,7 +32,7 @@ try {
       const bus = ctx.createGain()
       bus.gain.value = volume
       bus.connect(ctx.destination)
-      const band = new GeckoBand(ctx, bus)
+      const band = new GeckoBand(ctx, bus, take === 'B')
       band.mix(1, 0, loop)
       band.cheer(loop)
       band.mix(1, 0, seconds)
@@ -39,7 +40,7 @@ try {
     }
     const silent = await render(1, 0)
     const clean = [0, 1].every(i => silent.getChannelData(i).every(x => x === 0))
-    const audio = await render(24, 1)
+    const audio = await render(take === 'jam' ? 24 : 20, 1)
     const channels = [audio.getChannelData(0), audio.getChannelData(1)]
     const pcm = new Int16Array(audio.length * 2)
     let peak = 0, energy = 0, stereo = 0, down = 0, off = 0
@@ -59,7 +60,7 @@ try {
     const bytes = new Uint8Array(pcm.buffer)
     for (let i = 0; i < bytes.length; i += 24576) data += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)))
     return { data, peak, rms: Math.sqrt(energy / pcm.length), contrast: down / off, stereo, clean, hz }
-  })
+  }, take)
   const { data, hz, ...stats } = result
   console.log(stats)
   assert(stats.clean && stats.rms > .01 && stats.peak < 1 && stats.stereo > 0 && stats.contrast > 1)
@@ -67,5 +68,6 @@ try {
   header.write('RIFF'); header.write('WAVEfmt ', 8); header.write('data', 36)
   for (const [i, n] of [[4, pcm.length + 36], [16, 16], [24, hz], [28, hz * 4], [40, pcm.length]]) header.writeUInt32LE(n, i)
   for (const [i, n] of [[20, 1], [22, 2], [32, 4], [34, 16]]) header.writeUInt16LE(n, i)
-  await writeFile(process.env.NEXUS_OUT + '/gecko-jam.wav', Buffer.concat([header, pcm]))
+  await writeFile(process.env.NEXUS_OUT + '/gecko-' + take + '.wav', Buffer.concat([header, pcm]))
+  }
 } finally { await browser.close() }
