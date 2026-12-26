@@ -19,6 +19,7 @@ import { waterTime } from '../seaWaves'
 import { emptyPlan, type WhaleSharkPlan } from './plan'
 import { setActiveWhaleSharks } from './active'
 import { planWorldWhaleSharkSteps, whaleSharkOptions } from './world'
+import { warmSharkPoses } from './pose'
 import { WhaleSharks } from './WhaleSharks'
 
 export interface WhaleSharkGameHooks {
@@ -79,6 +80,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
       await runSliced(prepare())
+      if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },
     fixedUpdate: (dt: number) => { if (!game.isPaused) sharks.fixedUpdate(dt) },
     renderUpdate: (dt: number) => { if (!game.isPaused) sharks.update(dt) },

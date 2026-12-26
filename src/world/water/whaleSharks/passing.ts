@@ -187,8 +187,7 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
   return result
 }
 
-/** A cubic spline makes the start and end of each dive continuous in velocity. */
-export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: number, sample: Sample): number {
+function chartOf(plan: WhaleSharkPlan): Chart {
   let chart = charts.get(plan)
   if (!chart) {
     // Let the leaders of both families through first, then the next
@@ -202,6 +201,28 @@ export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: nu
     }
     charts.set(plan, chart = { index, samples: new Map(), windows: new Map(), dives: new Map() })
   }
+  return chart
+}
+
+// A single pose needs the whole pod and both sides of its depth spline.
+// Build one shared window at a time under the entry cover. The extra knot
+// at either end covers velocity samples that straddle a knot.
+export function* warmPassingSteps(plan: WhaleSharkPlan, t: number, sample: Sample): Generator<void> {
+  if (!plan.families.length || !Number.isFinite(t)) return
+  const chart = chartOf(plan), k = KNOT * Math.floor(t / KNOT)
+  for (let d = -REACH - 2; d <= REACH + 3; d++) {
+    windowAt(plan, chart, k + d * KNOT, sample)
+    yield
+  }
+  for (let d = -2; d <= 3; d++) {
+    dive(plan, chart, k + d * KNOT, sample)
+    yield
+  }
+}
+
+/** A cubic spline makes the start and end of each dive continuous in velocity. */
+export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: number, sample: Sample): number {
+  const chart = chartOf(plan)
   const i = chart.index[fi][mi], k = KNOT * Math.floor(t / KNOT), u = (t - k) / KNOT, v = 1 - u
   return (v ** 3 * dive(plan, chart, k - KNOT, sample)[i]
     + (4 - 6 * u * u + 3 * u ** 3) * dive(plan, chart, k, sample)[i]

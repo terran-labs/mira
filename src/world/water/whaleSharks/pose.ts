@@ -12,7 +12,7 @@
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { passingDepth } from './passing'
+import { passingDepth, warmPassingSteps } from './passing'
 import { hash2 } from '../../terrain/noise'
 import {
   BED_CLEARANCE, CURIOUS_SECONDS, MEET_LAG, RING_BLEND, cellOf,
@@ -442,6 +442,10 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   }
   familyCache.set(key, all)
   return all
+}
+
+export function warmSharkPoses(plan: WhaleSharkPlan, t: number): Generator<void> {
+  return warmPassingSteps(plan, t, (f, time) => familyAt(plan, f, cycleTime(plan, f, time), time, null))
 }
 
 // Reserve the undisturbed route before adding the room's optional visit.

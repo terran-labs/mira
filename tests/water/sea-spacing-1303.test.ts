@@ -94,12 +94,16 @@ function hull(p: WhaleSharkPose, length: number, stroke: number, cruise: number)
     const u = Math.max(0, Math.min(1, x))
     return u * u * (3 - 2 * u)
   }
-  return sections.map(({ a, along, x, y, r, span }) => {
+  let low = Infinity, high = -Infinity
+  const points = sections.map(({ a, along, x, y, r, span }) => {
     const wave = Math.sin(p.tail - a * 5) * smooth((a - .22) / .78) ** 2 * size
     const curve = turn * .6 * (a - .3) ** 2 * (smooth((a - .3) / .3) + .2)
     anchorOf(p, along * length, (x + wave + curve) * length, (y + span * lift) * length, 1, out)
+    low = Math.min(low, out.y - r * length)
+    high = Math.max(high, out.y + r * length)
     return { x: out.x - p.x, y: out.y - p.y, z: out.z - p.z, r: r * length }
   })
+  return { low, high, points }
 }
 
 // Read the game positions at the same room time as each shark. The public
@@ -109,7 +113,7 @@ function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number, strok
   function touches(dx: number, dy: number, dz: number, r: number) {
     if (dx * dx + dy * dy + dz * dz > (.72 * length + r) ** 2) return false
     body ??= hull(p, length, stroke, cruise)
-    return body.some(b => (dx - b.x) ** 2 + (dy - b.y) ** 2 + (dz - b.z) ** 2 < (r + b.r) ** 2)
+    return body.points.some(b => (dx - b.x) ** 2 + (dy - b.y) ** 2 + (dz - b.z) ** 2 < (r + b.r) ** 2)
   }
   for (let k = 0; k < field.jellyCount * 4; k += 4) {
     const a = field.jellyAt
@@ -117,6 +121,8 @@ function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number, strok
   }
   for (let k = 0; k < field.mantaCount * 4; k += 4) {
     const m = field.mantaAt, angle = field.mantaPose[k], scale = m[k + 3]
+    const reach = .72 * length + scale + .05
+    if (Math.abs(m[k] - p.x) > reach || Math.abs(m[k + 2] - p.z) > reach || Math.abs(m[k + 1] - p.y) > reach) continue
     for (let f = -.75; f <= .75; f += .25) {
       if (touches(m[k] - p.x + Math.cos(angle) * f * scale, m[k + 1] - p.y,
         m[k + 2] - p.z - Math.sin(angle) * f * scale, scale * .12 * (1 - Math.abs(f)) + .05)) return 'wing'
@@ -165,7 +171,10 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
           if (dx * dx + dz * dz + dy * dy > reach * reach) continue
           a.spine ??= hull(p, a.length, a.stroke, plan.cruise)
           b.spine ??= hull(b.p, b.length, b.stroke, plan.cruise)
-          for (const u of a.spine) for (const v of b.spine) {
+          // Most near neighbours are passing at distinct depths. Only
+          // compare the individual fin and body samples in shared water.
+          if (a.spine.high < b.spine.low || b.spine.high < a.spine.low) continue
+          for (const u of a.spine.points) for (const v of b.spine.points) {
             const x = dx + v.x - u.x, z = dz + v.z - u.z, y = dy + v.y - u.y
             if (x * x + z * z + y * y < (u.r + v.r) ** 2)
               throw Error(`Seed ${seed}, sharks ${a.fi}.${a.mi} and ${b.fi}.${b.mi} at ${t}, heights ${p.y} and ${b.p.y}`)
