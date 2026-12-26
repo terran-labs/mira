@@ -745,7 +745,11 @@ export class ProceduralTerrain implements Terrain {
         // float against the ground, so while the curve is on, the scene is walked every frame
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
-        updateCurve(game.camera.position, this.size)
+        // The clipmap sets the curve from its filtered ground sample in updateLod.
+        if (!this.clip) {
+          const eye = game.camera.position
+          updateCurve(eye, this.size, this.sampler.heightAt(eye.x, eye.z))
+        }
         // The open leads nearest the camera, for the ice's look (#892).
         { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
         // The caverns nearest the camera, for the shaders' sky access (#715).

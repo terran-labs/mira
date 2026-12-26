@@ -176,5 +176,10 @@ export function applyStartWorld(
       && params.get('terrain.alpineRelief')?.value === 0) {
     legacyAlpineHost = { room: exactPublicRoom(saved.room) ?? canonicalRoom(saved.room), seed: saved.seed }
   }
+  // Personal projection controls only. A comparison link cannot change the room.
+  for (const id of ['terrain.flightRadius', 'terrain.flightFanout', 'terrain.limbEase', 'terrain.limbEaseStart']) {
+    const raw = query.get('p.' + id)?.trim()
+    if (raw && Number.isFinite(Number(raw))) params.set(id, Number(raw), 'preset')
+  }
   return { saved, source, freshAlpineSelection }
 }

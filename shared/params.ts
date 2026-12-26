@@ -184,6 +184,14 @@ export const adaptiveTerrainDetail = defineParam({
 export const autoTerrainDetail = defineParam({
   id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,
 })
+export const flightRadius = defineParam<number>({
+  id: 'terrain.flightRadius', label: 'Planet radius in flight (multiplier)', group: 'Terrain', scope: 'client',
+  default: 1.95, min: 1, max: 2.6, step: 0.05,
+})
+export const flightFanout = defineParam<number>({
+  id: 'terrain.flightFanout', label: 'Mountain spread in flight (1 natural)', group: 'Terrain', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.05,
+})
 export const terrainLodRadius = defineParam<number>({
   id: 'terrain.lodRadius', label: 'Terrain ring radius (cells)', group: 'Terrain', scope: 'client',
   default: 32, min: 32, max: 96, step: 16, choices: TERRAIN_LOD_RADII,

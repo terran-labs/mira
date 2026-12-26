@@ -30,7 +30,7 @@ export {
   normalizeCameraMode,
   type CameraMode,
 }
-import { copyCurveState, curveOffset, curveOffsetAt, curveRadius, curveParam } from '../world/curve'
+import { chaseRadius, copyCurveState, curveOffset, curveOffsetAt } from '../world/curve'
 import { rigidCurve } from '../../shared/previewParams'
 
 /** Express a camera arm in the target tangent frame as a ground arc and radial altitude. */
@@ -1390,7 +1390,7 @@ export class ChaseCamera implements System {
       this.pivot.set(target.position.x, this.pivotY + distance * camHeight.value, target.position.z)
     }
     this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
-    const armRadius = rigidCurve.value ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+    const armRadius = rigidCurve.value ? chaseRadius(this.terrain.size) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
     const allowUnderwater = allowsUnderwaterLens(this.terrain, target.position, vehicle)
@@ -2133,7 +2133,7 @@ export class ChaseCamera implements System {
     } else if (mode === CAMERA_MODE.stationary && !first && !reset) this.desired.copy(camera.position)
     else this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const armRadius = rigidCurve.value && (first || mode === CAMERA_MODE.orbit)
-      ? curveRadius(this.terrain.size, curveParam.value) : Infinity
+      ? chaseRadius(this.terrain.size) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
     // At tight orbit zoom most of the arm is inside the buggy's footprint.

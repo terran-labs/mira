@@ -1,6 +1,6 @@
-import { Vector3, VelocityNode, type InstancedMesh, type NodeFrame, type NodeBuilder, type Object3D, type SkinnedMesh } from 'three/webgpu'
+import { Vector3, Vector4, VelocityNode, type InstancedMesh, type NodeFrame, type NodeBuilder, type Object3D, type SkinnedMesh } from 'three/webgpu'
 import { cameraViewMatrix, dot, float, instanceIndex, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
-import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
+import { batchCurvePivot, copyCurveState, copyLimbState, curveWorldOffset } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
 export const REJECT_HISTORY_VELOCITY = 4
@@ -20,6 +20,8 @@ export class CurvedVelocity extends VelocityNode {
   private readonly carried = uniform(1)
   private readonly currentState = new Vector3()
   private readonly previousState = new Vector3()
+  private readonly currentLimb = new Vector4()
+  private readonly previousLimb = uniform(new Vector4()).setGroup(renderGroup)
   private readonly currentBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.currentState)
   private readonly previousBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.previousState)
 
@@ -27,6 +29,9 @@ export class CurvedVelocity extends VelocityNode {
     super.update(frame)
     if (this.frame !== frame.frameId) {
       this.previousState.copy(this.currentState)
+      this.previousLimb.value.copy(this.currentLimb)
+      copyLimbState(this.currentLimb)
+      if (this.frame < 0) this.previousLimb.value.copy(this.currentLimb)
       copyCurveState(this.currentState)
       if (this.frame < 0) this.previousState.copy(this.currentState)
       this.frame = frame.frameId
@@ -83,7 +88,7 @@ export class CurvedVelocity extends VelocityNode {
     const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
     const previous: any = (hasHistory ? hasHistory.select(stayed, current) : stayed).toVar()
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
-    const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
+    const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix), this.previousLimb)), 1) : previous
     // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
     // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
     // Right-associate P * (V * pos) so the vertex shader performs two mat4*vec4 products instead of mat4*mat4 per vertex.

@@ -76,7 +76,7 @@ import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shado
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, lowestHeight, setWorldLowest } from './curve'
+import { curveFactor, getWorldLowest, lowestHeight, setWorldLowest } from './curve'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -924,6 +924,23 @@ export function createEnvironment(
     prepareReflections()
   }
   const prepareReflections = () => {
+    // Environment.update precedes the chase camera. Sample the finished
+    // bend before drawing the sky LUT, including a paused camera redraw.
+    const radius = atmoRadius(curveFactor())
+    const y = game.camera.position.y
+    const altitude = Math.max(y, ATMO_MIN_ALTITUDE)
+    if (atmoLive.on && (atmoLive.radius !== radius || atmoLive.altitude !== altitude)) {
+      const data = (_terrain as Terrain & { data?: Pick<TerrainData, 'settings'> }).data
+      const floor = skyFloorHeight((data?.settings.dry ?? 0) > 0, getWorldLowest(), seaLevel(), y, radius, _terrain.size / 2)
+      atmoLive.radius = radius
+      atmoLive.altitude = altitude
+      atmoLive.groundRadius = skyGroundRadius(radius, y, floor)
+      atmoLive.limb = limbSine(radius, altitude)
+    }
+    if (aerialLive.on) {
+      aerialLive.radius = radius
+      aerialLive.altitude = altitude
+    }
     sky.updateViewLut(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0

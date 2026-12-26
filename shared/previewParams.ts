@@ -126,7 +126,7 @@ export const skyNightGlowPlanetshine = defineParam<number>({
  * physics is untouched. Exactly 0 below an altitude
  * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
  * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
- * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * or make this adjustable". Both channels use 0.5. The shadow
  * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
  */
 export const terrainLimbEase = defineParam<number>({

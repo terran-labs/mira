@@ -10,9 +10,11 @@
  * point at ground distance d from the camera's ground point and height h above the sea:
  *
  *   angle round the planet   t = d / R
- *   along the ground         (R + h) * sin t
+ *   along the ground         (R + fan * h) * sin t
  *   up                       (R + h) * cos t - R
  *
+ * The flight adjustment leaves the sea and the 150 m chase ring at natural
+ * proportions (fan = 1). Elsewhere it reduces the spread of tall ridges.
  * So the horizon is where a real one would be (about sqrt(2 R eye) away), mountains rise
  * over it as you approach, and from high up the world is a ball. Points further than half
  * way round (t > pi) are gathered at the far pole, behind the planet. The wrapping tile
@@ -33,6 +35,8 @@ import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, t
 import { rigidCurve } from '../../shared/previewParams'
 import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { curveParam } from './curveParam'
+import { flightRadius, flightFanout } from '../../shared/params'
+import { flightBlend, fanWeight, FAN_START_SQ, FAN_END_SQ } from './terrain/limbEase'
 
 export { curveParam }
 
@@ -141,18 +145,18 @@ let cachedFinite = false
  * round the planet is drawn at y * (1 - w(t)). The land, a structure on it, rocks, plants and a
  * lake's surface at that place are all scaled alike, so they keep meeting. A rigid object (a
  * vehicle) is lowered as a whole by its pivot's share and keeps its shape. Drawn positions only:
- * physics and every queried height are the flat world's. With gain 0 (any camera below the floor,
- * and production) nothing is computed and the bend is exactly the shipped one.
+ * physics and every queried height are the flat world's. With gain 0 the outline is unchanged.
  * The clipmap's update sets it each frame (setLimbEase).
  */
-const limbState = new Vector3(0, 0, 1)
-/** (gain, angle where the ease begins, angle where it is full), radians round the planet. */
-export const limbEaseUniform = uniform(new Vector3(0, 0, 1)).setGroup(renderGroup).onRenderUpdate(() => limbState)
+const limbState = new Vector4(0, 0, 1, 0)
+/** Gain, start and end angles in radians, and the share of lateral spread removed. */
+export const limbEaseUniform = uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate(() => limbState)
+export function copyLimbState(out: Vector4): Vector4 { return out.copy(limbState) }
 export function setLimbEase(gain: number, from: number, to: number): void {
   const safeGain = Number.isFinite(gain) && gain > 0 ? gain : 0
   const safeFrom = Number.isFinite(from) ? from : 0
   const safeTo = Number.isFinite(to) && to > safeFrom ? to : safeFrom + 1e-3
-  limbState.set(safeGain, safeFrom, safeTo)
+  limbState.set(safeGain, safeFrom, safeTo, limbState.w)
 }
 /**
  * A flat height above the sphere as the outline ease draws it, at angle `t` (radians) round the
@@ -181,8 +185,11 @@ export function limbDrop(bend: Vector3, x: number, y: number, z: number): number
 }
 
 /** Call once per frame before rendering, with the camera's world position. */
-export function updateCurve(cameraPosition: Vector3, size: number): void {
-  const cv = curveParam.value
+export function updateCurve(cameraPosition: Vector3, size: number, groundHeight = 0): void {
+  const blend = flightBlend(cameraPosition.y, groundHeight)
+  flightScale = 1 + (flightRadius.value - 1) * blend
+  limbState.w = (1 - flightFanout.value) * blend
+  const cv = curveParam.value / flightScale
   // The camera is taken at least a metre above the floor, as it always was above height 0.
   const floor = viewFloor(cameraPosition.y)
   const eyeLow = floor + 1
@@ -230,6 +237,12 @@ export function floorEyeAngle(R: number, eye: number, floor: number): number {
   return Math.acos(Math.min(1, g / (R + eye))) + Math.acos(g / (R + 2)) - Math.acos(R / (R + 2))
 }
 
+let flightScale = 1
+/** The chase arm is solved before terrain follows this frame's camera. Use
+ * the last rendered scale with the current world's size and roundness. */
+export function chaseRadius(size: number): number {
+  return curveRadius(size, curveParam.value / flightScale)
+}
 let curveR = 0
 let eyeAngle = 0
 let eyeAngleMargin = 0.02
@@ -323,11 +336,15 @@ export function curveOffsetAt(bend: Vector3, x: number, y: number, z: number, ou
   const drop = limbDrop(bend, x, y, z)
   const t = Math.min(d * invR, Math.PI)
   const r = 1 / invR + y - drop
-  const k = r * Math.sin(t) / d - 1
+  const k = lateralRadius(r, y - drop, d) * Math.sin(t) / d - 1
   out.x = dx * k
   out.z = dz * k
   out.y = r * (Math.cos(t) - 1) - drop
   return out
+}
+
+function lateralRadius(r: number, h: number, d: number): number {
+  return limbState.w && h > 0 ? r - h * limbState.w * fanWeight(d * d) : r
 }
 
 /** How far below its true height a point on the sea surface at (x, z) is drawn, in metres. */
@@ -439,7 +456,7 @@ export function rigidCurveMatrix(bend: Vector3, pivot: Vector3, out: Matrix4): M
     // The outline ease lowers a rigid object as a whole by its pivot's share.
     const drop = limbDrop(bend, pivot.x, pivot.y, pivot.z)
     const r = 1 / invR + pivot.y - drop
-    const ok = r * s * invD - 1
+    const ok = lateralRadius(r, pivot.y - drop, d) * s * invD - 1
     offsetPivot.set(dx * ok, r * k - drop, dz * ok)
   } else {
     offsetPivot.set(0, 0, 0)
@@ -498,7 +515,7 @@ const previousRigid = uniform(new Vector4()).onObjectUpdate(({ object, frameId }
 
 /** Shared GPU mapping for visible geometry and its previous-frame projection. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
-export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any) {
+export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previous = false, pivot?: any, limb = limbEaseUniform) {
   return Fn(() => {
     const out = vec3(0, 0, 0).toVar()
     const invR = bend.z
@@ -512,21 +529,22 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
       If(enabled, () => { center.assign(vec3(pivot ?? root.xyz)) })
       // The outline ease (#607): lower the point and its anchor alike, bend, then report the drop.
       const drop = float(0).toVar()
-      If(limbEaseUniform.x.greaterThan(0).and(center.y.greaterThan(0)), () => {
-        const angle = vec2(center.x, center.z).sub(bend.xy).length().mul(invR)
-        drop.assign(center.y.mul(smoothstep(limbEaseUniform.y, limbEaseUniform.z, angle)).mul(limbEaseUniform.x))
+      const delta = center.xz.sub(bend.xy).toVar()
+      const d2 = delta.dot(delta).toVar()
+      If(limb.x.greaterThan(0).and(center.y.greaterThan(0)), () => {
+        const angle = d2.sqrt().mul(invR)
+        drop.assign(center.y.mul(smoothstep(limb.y, limb.z, angle)).mul(limb.x))
         center.assign(center.sub(vec3(0, drop, 0)))
         wp.assign(wp.sub(vec3(0, drop, 0)))
       })
-      const delta = vec2(center.x, center.z).sub(bend.xy).toVar()
-      const d2 = delta.dot(delta).toVar()
       const t2 = d2.mul(invR.mul(invR)).toVar()
       const r = R.add(center.y).toVar()
+      const lateral = center.y.sub(center.y.max(0).mul(limb.w).mul(smoothstep(FAN_START_SQ, FAN_END_SQ, d2))).toVar()
       // Within 0.25 rad (~192 m on a 2 km planet), degree-6 Horner series matches sin(t)/t and cos(t)-1
       // to <4e-10 (below float32 precision), skipping inverseSqrt, sin, and cos on ~80% of terrain/grass/sea vertices.
       If(enabled.not().and(t2.lessThanEqual(0.0625)), () => {
         const sTail = t2.mul(float(1 / 6).sub(t2.mul(float(1 / 120).sub(t2.mul(1 / 5040))))).toVar()
-        const yInvR = center.y.mul(invR).toVar()
+        const yInvR = lateral.mul(invR).toVar()
         const scale = yInvR.sub(float(1).add(yInvR).mul(sTail)).toVar()
         const ctm1 = t2.mul(float(-0.5).add(t2.mul(float(1 / 24).sub(t2.mul(1 / 720)))))
         out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
@@ -546,7 +564,7 @@ export function curveWorldOffset(worldPoint: any, bend: typeof curveState, previ
           st.assign(sin(t))
           ctm1.assign(cos(t).sub(1))
         })
-        const scale = r.mul(st).sub(d).mul(invD).toVar()
+        const scale = R.add(lateral).mul(st).sub(d).mul(invD).toVar()
         // (R + y) * cos(t) - R - y === r * (cos(t) - 1), avoiding R - R cancellation near camera.
         out.assign(vec3(delta.x.mul(scale), r.mul(ctm1), delta.y.mul(scale)))
         If(enabled, () => {
