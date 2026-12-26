@@ -29,6 +29,7 @@ import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
 import type { HeightSampler } from '../sampler'
+import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
@@ -625,7 +626,7 @@ export class Caverns implements System {
     private readonly sampler: HeightSampler,
     private readonly camera: THREE.Camera | undefined,
     private readonly look: TerrainMaterial,
-    /** The world's cave rock (rockMaterial.ts), shared with the spring caves. Not owned here. */
+    /** The world's cave rock (rockMaterial.ts). Not owned here. */
     private readonly caveRock: CaveRock,
     private readonly lazyNear: boolean = Boolean(camera),
     /** Defer non-nearest cavern far volumes from synchronous boot into warmCpuDuringBatch() (#151). */
@@ -1843,8 +1844,9 @@ export class Caverns implements System {
     this.sawUpdate = true
     this.nonUrgentRanThisFrame = false
     if ((this.pendingFar.length > 0 || this.farWork) && !this.holdFarFlush?.()) this.flushPendingFar()
-    if (Number.isFinite(dt) && dt > 0 && this.hasVolcanoChamber && !(this.sampler.data.caves?.length)) {
-      this.caveRock.clock.value += dt
+    if (this.hasVolcanoChamber) {
+      if (Number.isFinite(dt) && dt > 0) this.caveRock.clock.value += dt
+      this.caveRock.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
     }
     if (!this.cameraLed) this.place()
   }

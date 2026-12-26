@@ -44,7 +44,6 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
-import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
@@ -1223,12 +1222,15 @@ export class Volcanics implements System {
       const caves = data.caves ?? []
       for (const c of caves) {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
-          // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
-          // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
-          // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
-          // and mark `calm = true` so sheltered cave pools stay glassy calm.
+          // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
+          // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          if (calmLakes) {
+            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true)
+            this.hasStillMesh = true
+          } else {
+            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          }
           yield
         }
       }
@@ -1260,7 +1262,6 @@ export class Volcanics implements System {
       const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
-      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1283,7 +1284,7 @@ export class Volcanics implements System {
         if (riverLine.length < 2) continue
         // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
+        const carvedHead = r.headwater?.kind === 'portal' || r.headwater?.kind === 'cleft'
         const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
           halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
@@ -1304,6 +1305,18 @@ export class Volcanics implements System {
           if (liquidSheet !== sheet) sheet.dispose()
         }
         drawn.push({ ...pieces, width: r.width })
+        // The ribbon fades out in still water, which also ends its gravel field. Carry
+        // the stones through the submerged first reach so turf cannot show in the pool.
+        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+          const { x, z, surface: y, radius } = r.source
+          const { mouth, dirX, dirZ } = r.headwater
+          const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
+          if (run > 0) beds.push({
+            points: [{ x, y, z }, { x: x + dirX * run, y, z: z + dirZ * run }],
+            width: r.width,
+            halves: [{ left: radius, right: radius }, { left: r.width / 2, right: r.width / 2 }],
+          })
+        }
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
         yield
       }
