@@ -44,12 +44,12 @@ export function sastrugi(
       const b = at.dot(vec2(-wz, wx)).toVar()
       const field = fastNoise3(vec3(a.mul(0.62).add(mid), b.mul(1.94).add(fine.mul(0.95)), 7.7)).toVar()
       const crest = float(1).sub(smoothstep(0, 0.38, field.abs())).toVar()
-      const ripple = b.mul(17).add(a.mul(2.2)).add(fine.mul(6)).add(field.mul(3)).toVar()
-      const patch = smoothstep(-0.36, 0.36, fine.add(mid.mul(0.6))).toVar()
-      const resolved = patch.mul(float(1).sub(smoothstep(0.009, 0.034, pixel))).toVar()
+      const ripple = float(b.mul(17).add(a.mul(2.2)).add(fine.mul(6)).add(field.mul(3))).toVar()
+      const patch = smoothstep(-0.36, 0.36, float(fine.add(mid.mul(0.6)))).toVar()
+      const resolved = patch.mul(float(1).sub(smoothstep(0.009, 0.034, float(pixel)))).toVar()
       // Opposing tilts on the two flanks. Keep the raking light at night gentle
       // without dimming the lamp, the glaze or the individual crystals.
-      const strength = relief.mul(daylight.mul(0.75).add(0.25)).toVar()
+      const strength = relief.mul(float(daylight).mul(0.75).add(0.25)).toVar()
       const slope = field.mul(crest).mul(0.93).add(ripple.cos().mul(resolved).mul(0.044))
       const hollow = float(1).sub(smoothstep(0.12, 0.72, crest)).mul(patch).mul(glaze)
       const flash = float(0).toVar()
