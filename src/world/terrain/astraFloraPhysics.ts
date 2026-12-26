@@ -51,6 +51,8 @@ export interface SolidTrunkSite {
   radius: number
   /** Full vertical height (m) of the trunk capsule above `y`. */
   height: number
+  /** Optional live visibility gate: when false, trunk colliders and solid queries exclude this site (#1247). */
+  visible?: () => boolean
 }
 
 export interface SpringPlantSite {
@@ -74,6 +76,8 @@ export interface SpringPlantSite {
   softBend?: number
   /** Optional override for SpringFlora wake distance (m). */
   wake?: number
+  /** Optional live visibility gate: when false, spring colliders and solid queries exclude this plant (#1247). */
+  visible?: () => boolean
   /** Live root-pivot tilt updated in place by SpringFlora (identity at rest). */
   tilt: THREE.Quaternion
 }
@@ -135,6 +139,8 @@ export class AstraFloraPhysics {
   private maxTrunkRadius = 0
   private lastX = NaN
   private lastZ = NaN
+  private visibilityKey?: () => number
+  private lastVisKey = NaN
   private springs?: SpringFlora
   private springCount = 0
 
@@ -170,19 +176,23 @@ export class AstraFloraPhysics {
     worldSize: number,
     trunks: readonly SolidTrunkSite[],
     springPlants: readonly SpringPlantSite[],
+    visibilityKey?: () => number,
   ): void {
     this.clear()
     this.worldSize = worldSize
+    this.visibilityKey = visibilityKey
+    this.lastVisKey = NaN
     // Only a plant that bows builds wood; every other tree keeps its capsule (issue 1011).
     const sprung = scenerySpringPhysics.value > 0 && plantChainContact.value > 0
     const hearts = new Map<SpringPlantSite, number>(), standing: SolidTrunkSite[] = []
     for (const p of springPlants) {
       if (!p.bow || !p.wood?.struts.some(s => s.role === 'trunk')) continue
-      const site = timberSite(p, p.wood, p.girth, p.scale)
+      const site: SolidTrunkSite = timberSite(p, p.wood, p.girth, p.scale)
       // The approach still sees the full width. Only the inner fibres are
       // rigid. If springs are disabled keep the ordinary hard trunk instead.
       const core = sprung ? 0.14 * p.girth : 0
-      if (core) site.timber.core = core
+      if (core && site.timber) site.timber.core = core
+      if (p.visible) site.visible = p.visible
       standing.push(site)
       hearts.set(p, core)
     }
@@ -230,7 +240,7 @@ export class AstraFloraPhysics {
         stem: core ? { core, points: s.wood!.struts.find(t => t.role === 'trunk')!.points } : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
-        visible: () => true,
+        visible: s.visible ?? (() => true),
         shapes: () => [],
         draw: (q, lean) => {
           s.motion?.(lean && (lean.x || lean.z) ? lean : undefined)
@@ -255,19 +265,22 @@ export class AstraFloraPhysics {
   syncColliders(px: number, pz: number): void {
     const world = this.world
     if (!world || !this.trunks.length) return
-    if (!Number.isNaN(this.lastX)) {
+    const visKey = this.visibilityKey ? this.visibilityKey() : NaN
+    const visChanged = this.visibilityKey !== undefined && !Object.is(visKey, this.lastVisKey)
+    if (!visChanged && !Number.isNaN(this.lastX)) {
       const dpx = px - this.lastX
       const dpz = pz - this.lastZ
       if (dpx * dpx + dpz * dpz < TRUNK_HYSTERESIS_SQ) return
     }
     this.lastX = px
     this.lastZ = pz
+    this.lastVisKey = visKey
 
     const size = this.worldSize
     const half = size * 0.5
     const invSize = size > 0 ? 1 / size : 0
 
-    // 1. Prune active trunk capsules outside 65 m.
+    // 1. Prune active trunk capsules outside 65 m or hidden (e.g. submerged by rising lava, #1247).
     if (this.activeTrunks.size > 0) {
       for (const [i, existing] of this.activeTrunks) {
         const t = this.trunks[i]
@@ -277,7 +290,7 @@ export class AstraFloraPhysics {
           if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         }
-        if (dx * dx + dz * dz > TRUNK_WAKE_SQ) {
+        if (dx * dx + dz * dz > TRUNK_WAKE_SQ || (t.visible && !t.visible())) {
           for (const collider of existing.colliders) world.removeCollider(collider, true)
           this.activeTrunks.delete(i)
         }
@@ -294,6 +307,7 @@ export class AstraFloraPhysics {
       for (let b = 0; b < bucket.length; b++) {
         const i = bucket[b]
         const t = this.trunks[i]
+        if (t.visible && !t.visible()) continue
         let dx = t.x - px
         let dz = t.z - pz
         if (size > 0) {
@@ -366,6 +380,7 @@ export class AstraFloraPhysics {
         if (!bucket) continue
         for (let b = 0; b < bucket.length; b++) {
           const t = trunks[bucket[b]]
+          if (t.visible && !t.visible()) continue
           const r = t.radius
           if (r <= 0) continue
           const reach = queryRadius + r
@@ -396,6 +411,8 @@ export class AstraFloraPhysics {
     this.maxTrunkRadius = 0
     this.lastX = NaN
     this.lastZ = NaN
+    this.visibilityKey = undefined
+    this.lastVisKey = NaN
     this.springs?.dispose()
     this.springs = undefined
     this.springCount = 0

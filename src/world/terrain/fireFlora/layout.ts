@@ -1,12 +1,17 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { clearOfPlates, singerClearings } from '../../chime/sites'
+import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
+import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
+import { SEA_LEVEL } from '../generate'
+import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
 import { materializationPointOf } from '../spawn'
+import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { fireFootprint } from './plantFootprints'
 import type { GrottoSite } from '../Grottos'
 import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
@@ -25,6 +30,53 @@ export interface FireSite {
 
 /** Metres between a plant and the lava. Every bank look keeps less, so only a player's own slider for it can ask for more. */
 export const FIRE_BANK_MARGIN = 4
+
+/** Minimum metres above the live sea/lava surface for a Fire plant to stay visible and physical (#1247). */
+export const FIRE_SEA_CLEARANCE = 1.3
+
+/** Shared visibility and physics predicate for a Fire plant against the live sea/lava level (#1247). */
+export function firePlantAboveSea(y: number, sea: number): boolean {
+  return !(y < sea + FIRE_SEA_CLEARANCE)
+}
+
+interface FireBaseGround {
+  liquid: (x: number, z: number) => number
+  banks: BankSources
+}
+
+const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
+
+/**
+ * Fire's own base-sea liquid surface and lava banks (at `SEA_LEVEL = 0`), matching
+ * `ProceduralTerrain.liquidLevelAt` and `Volcanics.banks.current` at Fire's default sea level (#1247).
+ *
+ * Planning against this fixed baseline guarantees every client — early host or late joiner —
+ * builds the exact same Fire forest regardless of live `world.lavaAltitude`.
+ */
+export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBaseGround {
+  if (sea === SEA_LEVEL) {
+    const cached = baseGroundCache.get(sampler)
+    if (cached) return cached
+  }
+  const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
+  const lines = waterRiverLines(data, sampler, sea)
+  const seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
+  const strips = lava.rivers.flatMap((r, i) => {
+    const points = r.points.length < 2 ? [] : lines?.[i] ?? clipRiverAboveLevel(r.points, hot)
+    return points.length < 2 ? [] : [{ points, half: (r.width + 1.5) * 0.5 }]
+  })
+  const sources = lava.rivers.flatMap(({ source: p }) =>
+    p && (settings.dry > 0 || p.surface > hot + 0.02) && !data.caves?.some(c => c.poolRadius > 0 && c.poolX === p.x && c.poolZ === p.z) ? [p] : [])
+  const banks: BankSources = { worldSize: size, strips, discs: [...lava.pools, ...(lava.lake ? [lava.lake] : []), ...sources] }
+  const liquid = (px: number, pz: number) => {
+    const x = wrapCoord(px, size), z = wrapCoord(pz, size)
+    return cavernMagmaPoolSurfaceAt(data.caverns ?? [], x, z,
+      springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
+  }
+  const ground = { liquid, banks }
+  if (sea === SEA_LEVEL) baseGroundCache.set(sampler, ground)
+  return ground
+}
 
 const tallPlant = (kind: Species) => kind === 'araucaria' || kind === 'fern'
 export const fireRadius = (kind: Species, scale: number) => scale * (tallPlant(kind) ? 3 : kind === 'cycad' ? 1.65 : 1)
@@ -45,12 +97,18 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
 }
 
 /** `fireSites`, a grove at a time (#866). */
-export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: number) => number, banks: BankSources,
+export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: number) => number, banks: BankSources,
   margin: number, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
   const { data } = sampler,
     sites: FireSite[] = []
   if (data.settings.look !== 0) return sites
   const { size, layout, lava } = data
+  // Plan every player's Fire forest against Fire's own base sea level (SEA_LEVEL = 0) so early
+  // and late joiners always get the same plants in the same places (#1247). Submerged trees are
+  // then hidden visually and physically together against the live sea level.
+  const base = fireBaseGround(sampler)
+  const baseLiquid = base.liquid
+  const baseBanks = base.banks
   const random = rng(subSeed(data.seed, 802))
   const occupied = structuralOccupancy(data)
   // The setback for roads and structures would leave the understory bare
@@ -81,17 +139,17 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
-    if (!Number.isFinite(y) || y - liquid(x, z) < 1.3 || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
+    if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
       return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))
       return null
     const reach = FIRE_BANK_MARGIN + radius
-    if (bankAt(banks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
-    // Check the entire root neighbourhood against the actual sea and inland surface.
+    if (bankAt(baseBanks, x, z, reach, hit) || bankAt(planned, x, z, reach, hit)) return null
+    // Check the entire root neighbourhood against the base sea and inland surface.
     for (let i = 0; i < 8; i++) {
       const ax = x + reach * Math.cos((i * Math.PI) / 4),
         az = z + reach * Math.sin((i * Math.PI) / 4)
-      if (sampler.heightAt(ax, az) - liquid(ax, az) < 0.45) return null
+      if (sampler.heightAt(ax, az) - baseLiquid(ax, az) < 0.45) return null
     }
     return y
   }

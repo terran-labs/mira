@@ -123,7 +123,7 @@ import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
-import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
+import { FIRE_BANK_MARGIN, fireBaseGround, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
@@ -379,9 +379,10 @@ export class ProceduralTerrain implements Terrain {
     return body?.liquid === 'lava' || body?.frozen ? NaN : this.restSurface
   }
 
-  /** Fire's plants as every client plans them: a wider plant-free margin somebody sets for themselves moves no animal. */
+  /** Fire's plants as every client plans them: base sea level (SEA_LEVEL = 0) and standard bank margin move no animal or friend's forest (#1247). */
   private *firePlants(): Generator<SliceStep, WorldPlant[]> {
-    const sites = yield* fireSiteSteps(this.sampler, (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current,
+    const { liquid, banks } = fireBaseGround(this.sampler)
+    const sites = yield* fireSiteSteps(this.sampler, liquid, banks,
       FIRE_BANK_MARGIN, { grottos: this.grottos.layout() })
     return sites.map(fireFootprint)
   }
@@ -647,8 +648,9 @@ export class ProceduralTerrain implements Terrain {
     const buildFireFlora = () => {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
+      const { liquid, banks } = fireBaseGround(this.sampler)
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
-        (x, z) => this.liquidLevelAt(x, z), this.volcanics.banks.current, this.sunDirScratch, game.world, this.grottos.layout())
+        liquid, banks, this.sunDirScratch, game.world, this.grottos.layout())
     }
     const startFireFloraLoad = (): void => {
       if (this.data.settings.look !== 0 || !isFloraActive()) return
@@ -893,10 +895,13 @@ export class ProceduralTerrain implements Terrain {
       this.plantWaterAt, () => this.sunDirScratch.y, game.world), 'Mire flora')
     yield
     this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
-      () => ({
-        liquid: (x, z) => this.liquidLevelAt(x, z), banks: this.volcanics.banks.current,
-        animals: this.faunaGround && { clear: this.faunaGround, sea: worldLavaAltitude.value },
-      })), 'Obsidian flora')
+      () => {
+        const { liquid, banks } = fireBaseGround(this.sampler)
+        return {
+          liquid, banks,
+          animals: this.faunaGround && { clear: this.faunaGround, sea: worldLavaAltitude.value },
+        }
+      }), 'Obsidian flora')
     yield
     this.badlandsFlora = game.add(new BadlandsFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(), game.world, () => game.renderer?.coordinateSystem), 'Badlands flora')
     yield
@@ -1195,8 +1200,9 @@ export class ProceduralTerrain implements Terrain {
     this.mireFlora.syncColliders(px, pz)
     this.starBlooms?.physics.syncColliders(px, pz)
     this.badlandsFlora.syncColliders(px, pz)
+    const liveSea = seaLevel()
     this.biomeFlora.syncColliders(px, pz)
-    this.fireFlora?.syncColliders(px, pz)
+    this.fireFlora?.syncColliders(px, pz, liveSea)
     this.glacialFlora.syncColliders(px, pz)
     this.marsRocks.syncColliders(px, pz, otherBodies)
     this.moonMarker.syncColliders(px, pz)
@@ -1214,7 +1220,7 @@ export class ProceduralTerrain implements Terrain {
       this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
       this.starBlooms?.physics.stepSprings(f.player.body, dt, otherBodies)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
-      this.fireFlora?.stepSprings(f.player.body, dt, otherBodies)
+      this.fireFlora?.stepSprings(f.player.body, dt, otherBodies, liveSea)
       this.glacialFlora.stepSprings(f.player.body, dt, otherBodies)
       this.grottos.interact(f.player.body, dt, otherBodies, this.wheelsOf)
       this.seabed.interact(f.player.body, dt)

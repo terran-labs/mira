@@ -6,6 +6,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve, curveDrop } from '../../curve'
+import { seaLevel } from '../../seaLevel'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -19,7 +20,7 @@ import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/c
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
-import { fireSites } from './layout'
+import { firePlantAboveSea, fireSites } from './layout'
 import { grow, species, type Level } from './plants'
 import { atlas, emberLights, fireSurface } from './surface'
 
@@ -35,13 +36,14 @@ export interface FireFloraRecord {
   wasTilted: boolean
 }
 
-/** Build shared solid-trunk and spring-plant physics registrations for Fire flora (#710, #802). */
+/** Build shared solid-trunk and spring-plant physics registrations for Fire flora (#710, #802, #1247). */
 export function buildFireFloraPhysics(
   records: readonly FireFloraRecord[],
   midGeometries: readonly [T.BufferGeometry, T.BufferGeometry, T.BufferGeometry, T.BufferGeometry],
   world: RAPIER.World | undefined,
   size: number,
   onTiltDirty?: () => void,
+  getSea: () => number = seaLevel,
 ): AstraFloraPhysics {
   const physics = new AstraFloraPhysics(world, size, onTiltDirty)
   const trunks: SolidTrunkSite[] = []
@@ -52,6 +54,7 @@ export function buildFireFloraPhysics(
   for (const entry of records) {
     const p = entry.p
     const baseY = p.y - 0.08 * p.scale
+    const visible = () => firePlantAboveSea(p.y, getSea())
     if (p.kind === 'araucaria') {
       trunks.push({
         x: p.x,
@@ -59,6 +62,7 @@ export function buildFireFloraPhysics(
         z: p.z,
         radius: 0.44 * p.scale,
         height: 9.5 * p.scale,
+        visible,
       })
     } else if (p.kind === 'fern') {
       springs.push({
@@ -73,6 +77,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 3.4 * p.scale,
         shape: fernShape,
+        visible,
         tilt: entry.tilt,
       })
     } else if (p.kind === 'cycad') {
@@ -85,6 +90,7 @@ export function buildFireFloraPhysics(
         scale: p.scale,
         radius: 2.2 * p.scale,
         shape: cycadShape,
+        visible,
         tilt: entry.tilt,
       })
     } else {
@@ -99,11 +105,12 @@ export function buildFireFloraPhysics(
         shape: rosetteShape,
         soft: true,
         softBend: 0.75,
+        visible,
         tilt: entry.tilt,
       })
     }
   }
-  physics.setSites(size, trunks, springs)
+  physics.setSites(size, trunks, springs, getSea)
   return physics
 }
 
@@ -201,6 +208,7 @@ export function createFireFlora(
     wasTilted: false,
   }))
   let tiltDirty = false
+  let currentSea = seaLevel()
   const physics = buildFireFloraPhysics(
     records,
     [tiers[0][1].mesh.geometry, tiers[1][1].mesh.geometry, tiers[2][1].mesh.geometry, tiers[3][1].mesh.geometry],
@@ -209,6 +217,7 @@ export function createFireFlora(
     () => {
       tiltDirty = true
     },
+    () => currentSea,
   )
   const CELL = 32
   const cellsPerSide = Math.max(1, Math.round(size / CELL))
@@ -259,10 +268,12 @@ export function createFireFlora(
     colliderCount() {
       return physics.activeTrunkColliderCount
     },
-    syncColliders(px: number, pz: number) {
+    syncColliders(px: number, pz: number, sea = currentSea) {
+      currentSea = sea
       physics.syncColliders(px, pz)
     },
-    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
+    stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], sea = currentSea) {
+      currentSea = sea
       physics.stepSprings(body, dt, extraBodies)
     },
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
@@ -301,6 +312,7 @@ export function createFireFlora(
       yield warmImpostor
     },
     update(dt: number, camera: T.PerspectiveCamera, sea: number) {
+      currentSea = sea
       const eye = camera.position
       if (dt > 0) {
         surface.clock.value += dt
@@ -336,7 +348,7 @@ export function createFireFlora(
         for (let i = 0; i < list.length; i++) {
           const entry = list[i]
           const p = entry.p
-          if (p.y < sea + 1.3) continue
+          if (!firePlantAboveSea(p.y, sea)) continue
           entry.x = nearestImage(p.x, eye.x, size)
           entry.z = nearestImage(p.z, eye.z, size)
           const d2 = (entry.x - eye.x) ** 2 + (p.y - eye.y) ** 2 + (entry.z - eye.z) ** 2
