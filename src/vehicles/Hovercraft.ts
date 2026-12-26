@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER } from '../core/physics'
+import { GROUP_ALL, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, groups } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { seaFloeSkirt, seaFloeSlickAt } from '../../shared/seaFloeParams'
@@ -432,12 +432,18 @@ export class Hovercraft extends Vehicle {
       points.push(side * cabin.width * .5, b.max.y, (cabin.z0 + cabin.z1) / 2,
         side * .6, b.max.y, 1.55, side * .6, .58, b.max.z)
     }
+    // The full skid and bumper box is also the craft's rollover contact. Keep
+    // it for body collisions. Only suspension probes use the tapered upper hull.
     const bounce=hoverBounce.value
     this.lastBounce=bounce
-    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(points))!.setDensity(0)
+    const y0 = Math.max(0, b.min.y)
+    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid((b.max.x-b.min.x)/2,(b.max.y-y0)/2,(b.max.z-b.min.z)/2)
+      .setTranslation((b.min.x+b.max.x)/2,(y0+b.max.y)/2,(b.min.z+b.max.z)/2).setDensity(0)
       .setFriction(this.skidFriction).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
       .setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
-      .setCollisionGroups(Vehicle.chassisGroups()),this.body)
+      .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL & ~GROUP_WHEEL)),this.body)
+    this.game.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(points))!
+      .setDensity(0).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_WHEEL)).setSolverGroups(0), this.body)
     this.configureMass()
     this.applyColors()
   }
