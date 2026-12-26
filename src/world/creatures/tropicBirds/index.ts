@@ -154,6 +154,8 @@ function create(ctx: WorldFaunaContext) {
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
       await bodies.covered(yieldFrame, 'Building shore birds')
       await prepare()
+      // Pose them as they were last, so that those by the arrival are drawn and uploaded under the cover too.
+      if (Number.isFinite(frame.now)) update(frame.now)
     },
     dispose() {},
   }

@@ -14,7 +14,9 @@ import type { Game, System } from '../../src/core/Game'
 import { drain, LateJob } from '../../src/core/sliced'
 import { GroundShade } from '../../src/world/creatures/groundShade'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
+import { reef } from '../../src/world/creatures/seaFauna/reef'
 import { greatWhales } from '../../src/world/creatures/seaFauna/whales'
+import { createAlpineSky } from '../../src/world/creatures/skyFauna/alpineSky'
 import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
@@ -28,9 +30,9 @@ import { sharedTerrain } from './sharedTerrain'
 
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function stage(worldInView = false) {
-  const seed = canonicalSeed('archipelago')
-  applyPlanet('archipelago', seed)
+function stage(worldInView = false, planet: 'archipelago' | 'alpine' = 'archipelago') {
+  const seed = canonicalSeed(planet)
+  applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
   snapSeaLevel()
   const systems = new Set<System>()
   const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), isPaused: false, worldInView,
@@ -38,8 +40,13 @@ function stage(worldInView = false) {
   const data = sharedTerrain(seed, currentTerrainSettings())
   return { data, game, systems, prepare: async () => { for (const s of systems) await s.warmCpuDuringBatch?.(async () => {}) } }
 }
+const reefOf = (s: ReturnType<typeof stage>) => createTropicSea({ data: s.data, game: s.game as unknown as Game }, [reef])
 const whalesOf = (s: ReturnType<typeof stage>) => createTropicSea({ data: s.data, game: s.game as unknown as Game }, [greatWhales])
 const birdsOf = (s: ReturnType<typeof stage>) => TROPIC_SHORE_BIRDS.create({
+  data: s.data, sampler: new HeightSampler(s.data), clear: () => true, game: s.game,
+} as unknown as WorldFaunaContext)
+
+const eaglesOf = (s: ReturnType<typeof stage>) => createAlpineSky({
   data: s.data, sampler: new HeightSampler(s.data), clear: () => true, game: s.game,
 } as unknown as WorldFaunaContext)
 
@@ -57,8 +64,8 @@ const skins = (scene: THREE.Scene) => {
 }
 
 describe('animals sculpted while the shaders compile', () => {
-  it.each([['great whales', whalesOf, 3], ['shore birds', birdsOf, 1]] as const)('gives the %s the very shaders that were prepared for them', async (_, make, kinds) => {
-    const s = stage(), said = vi.spyOn(console, 'error').mockImplementation(() => {}), family = make(s)
+  it.each([['reef animals', reefOf, 1], ['great whales', whalesOf, 3], ['shore birds', birdsOf, 1], ['mountain birds', eaglesOf, 1]] as const)('gives the %s the very shaders that were prepared for them', async (who, make, kinds) => {
+    const s = stage(false, who === 'mountain birds' ? 'alpine' : 'archipelago'), said = vi.spyOn(console, 'error').mockImplementation(() => {}), family = make(s)
     try {
       const before = skins(s.game.scene)
       expect(before.animals).toEqual([])
@@ -88,8 +95,8 @@ describe('animals sculpted while the shaders compile', () => {
     } finally { family.dispose() }
   }, 30_000)
 
-  it.each([['great whales', whalesOf], ['shore birds', birdsOf]] as const)('still brings the %s when play opens without them', async (_, make) => {
-    const s = stage(true), family = make(s)
+  it.each([['reef animals', reefOf], ['great whales', whalesOf], ['shore birds', birdsOf], ['mountain birds', eaglesOf]] as const)('still brings the %s when play opens without them', async (who, make) => {
+    const s = stage(true, who === 'mountain birds' ? 'alpine' : 'archipelago'), family = make(s)
     try {
       family.update(1)
       expect(skins(s.game.scene).animals).toEqual([])
@@ -127,7 +134,7 @@ it('shares one room between the shades of any few animals, planted early or late
 
 describe('floating ice', () => {
   const sea = Number(worldLavaAltitude.value)
-  const water = (): LeadPlan => ({ ...emptyLeadPlan(2048, sea, 6), shelf: 6, count: 1, caps: Float64Array.of(0, 0, 0, 0, 60), shapes: Int32Array.of(0, 1), kinds: Uint8Array.of(LEAD_KIND.pool) })
+  const water = (): LeadPlan => ({ ...emptyLeadPlan(2048, sea, 6), shelf: 6, count: 1, caps: Float64Array.of(0, 0, 0, 0, 90), shapes: Int32Array.of(0, 1), kinds: Uint8Array.of(LEAD_KIND.basin) })
   function mounted() {
     let leads: LeadPlan | null = null
     const veils: (() => void)[] = []
@@ -135,6 +142,7 @@ describe('floating ice', () => {
       quality: { preparePostChange: (_: string, apply: () => void) => { veils.push(apply) } } }
     const hooks = { leads: () => leads, seed: () => 14, data: () => undefined, riders: () => [] }
     const start = drain(floeStartSteps(hooks)), system = mountFloes(game as unknown as Game, hooks, start)
+    game.camera.position.set(0, sea + 3, 0)
     const slabs = () => game.scene.children.filter(o => (o as THREE.Mesh).isMesh) as THREE.InstancedMesh[]
     return { system, veils, slabs, freeze: () => { leads = water() }, drawn: () => slabs().reduce((n, m) => n + m.count, 0) }
   }

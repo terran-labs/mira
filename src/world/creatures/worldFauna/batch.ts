@@ -384,6 +384,8 @@ export class FaunaBatch {
         // included. The mesh's own world matrix is applied after them, so it stays the identity or
         // that move counts twice and the coat is drawn a whole world away (#833).
         mesh.matrixWorldAutoUpdate = false
+        // Sculpted in the middle of a covered entry: not drawn before `sync` has put it in its place.
+        if (staged) mesh.visible = false
         top.add(mesh)
         animal.meshes.push(mesh)
       }

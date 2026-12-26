@@ -22,6 +22,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { perlin } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
+import type { SeaStage } from './family'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -179,14 +180,14 @@ interface Octopus {
 }
 
 /** The octopuses and their dens, a piece at a time (#866). */
-export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceStep, Octopus[]> {
+export function* octopusSteps(group: THREE.Group, coat: Coat, later: SeaStage['later'] = sculpt => sculpt()): Generator<SliceStep, Octopus[]> {
   const octopuses: Octopus[] = []
   for (let i = 0; i < OCTOPUSES; i++) {
     const den = new THREE.Group()
     den.name = `Octopus den ${i}`
     den.visible = false
     group.add(den)
-    octopusDen(coat, den)
+    later(() => octopusDen(coat, den))
     yield
 
     const root = new THREE.Group()
@@ -194,7 +195,7 @@ export function* octopusSteps(group: THREE.Group, coat: Coat): Generator<SliceSt
     root.visible = false
     group.add(root)
     const joints = octopusJoints(root, 1)
-    octopusSkin(coat, joints, 0)
+    later(() => octopusSkin(coat, joints, 0))
     octopuses.push({ root, den, joints, pose: newSwimPose(), shy: 0, rust: 0, slot: -1, visitor: NaN, x: 0, z: 0, coats: [] })
     yield
   }

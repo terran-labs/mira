@@ -80,6 +80,9 @@ export class LateJob {
     return more
   }
 
+  /** What is left of it, inside another job. */
+  *steps(): Generator<SliceStep, void> { while (this.step()) yield }
+
   now(): void { while (this.step()) { /* to the end */ } }
 
   /** For `System.warmCpuDuringBatch`: the page gets a turn whenever this has held it for `sliceMs`. */
@@ -94,8 +97,7 @@ export class LateJob {
 
   /** For play that opened without it, after an entry that ran out of time. Asked every frame, begun once. */
   sliced(budgetMs = 2): Promise<void> {
-    const rest = function* (this: LateJob): Generator<SliceStep, void> { while (this.step()) yield }
-    return this.inPlay ??= runSliced(rest.call(this), budgetMs).catch(error => { console.error('A late job failed', error) })
+    return this.inPlay ??= runSliced(this.steps(), budgetMs).catch(error => { console.error('A late job failed', error) })
   }
 
   /** It is no longer wanted. */
