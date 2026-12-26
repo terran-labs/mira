@@ -956,6 +956,7 @@ export class ProceduralTerrain implements Terrain {
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = snowF16
+    this.cover.feet = () => this.mireFlora.feet
     this.clip?.look.setCoverShade(this.look.coverShade)
     const scene = game.scene
     const coverVehicles: THREE.Object3D[] = []
@@ -1231,7 +1232,7 @@ export class ProceduralTerrain implements Terrain {
       // Giant ferns and Astra living biome flora on jointed springs (issue 710, #802).
       this.cascadeFerns.stepSprings(f.player.body, dt, otherBodies)
       this.tropicFlora.stepSprings(f.player.body, dt, otherBodies)
-      this.mireFlora.stepSprings(f.player.body, dt, otherBodies)
+      this.mireFlora.stepSprings(f.player.body, dt, otherBodies, this.wheelsOf)
       this.starBlooms?.physics.stepSprings(f.player.body, dt, otherBodies)
       this.biomeFlora.stepSprings(f.player.body, dt, otherBodies)
       this.fireFlora?.stepSprings(f.player.body, dt, otherBodies, liveSea)
