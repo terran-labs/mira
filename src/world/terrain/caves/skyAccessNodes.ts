@@ -90,6 +90,17 @@ const MIN_ATLAS_HEIGHT = 256
 const ATLAS_HEIGHT_STEP = 64
 
 /**
+ * The square of texels at the texture's origin that belongs to the caustics' shade map (#1085,
+ * water/sunCover.ts), not to a cave. It lives here because every lit shader that draws caustics already
+ * binds this texture: a texture of its own would be one more binding in materials that have none to
+ * spare. Caves are packed round it. All zero reads as nothing overhead.
+ */
+export const COVER_BLOCK = 64
+/** Counts every time the block's texels were cleared under its owner, who must then write them again. */
+let coverEpoch = 0
+export function coverBlockEpoch(): number { return coverEpoch }
+
+/**
  * Lay out a world's grids in the texture before any is built (#715): their sizes are known from
  * their frames. The texture starts all zero, which reads as open sky (sky access 1) everywhere,
  * so the world looks exactly as it would without caves until each grid is filled. Returns the
@@ -110,7 +121,7 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   }
   // Shelf packing, tallest first.
   const order = frames.map((_, i) => i).sort((a, b) => frames[b].nt - frames[a].nt)
-  let x = 0, y = 0, shelf = 0
+  let x = COVER_BLOCK + PAD, y = 0, shelf = COVER_BLOCK + PAD
   const width = Math.max(ATLAS_WIDTH, ...frames.map(f => f.ns + PAD))
   const at: { u0: number; v0: number }[] = new Array(frames.length)
   for (const i of order) {
@@ -123,6 +134,12 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   const height = y + shelf
   for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: NaN })
 
+  return layAtlas(width, height)
+}
+
+/** A cleared texture of at least `width` by `height`. Returns its bytes. */
+function layAtlas(width: number, height: number): number {
+  coverEpoch++
   // Fast path: reuse the live backing texture in place whenever the packed atlas fits.
   if (atlasTex && atlasData && width <= atlasWidth && height <= atlasHeight) {
     atlasData.fill(0)
@@ -155,6 +172,26 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   live.invSize.set(1 / allocWidth, 1 / allocHeight)
   return atlasData.byteLength
 }
+
+/** Have the texture ready for the shade map on a world with no caves, before play: it is never swapped in view. */
+export function ensureCoverBlock(): void {
+  if (!atlasTex) layAtlas(ATLAS_WIDTH, COVER_BLOCK)
+}
+
+/**
+ * Write the shade map's texels (COVER_BLOCK squared, four half floats each) into the texture's own copy,
+ * so a later upload of the whole texture, when a cave's grid lands, carries them too. The caller sends
+ * just the block to the GPU (water/sunCover.ts); returns the texture to send it to, null with none.
+ */
+export function writeCoverBlock(texels: Uint16Array): DataTexture | null {
+  if (!atlasData || !atlasTex) return null
+  const row = COVER_BLOCK * 4
+  for (let j = 0; j < COVER_BLOCK; j++) atlasData.set(texels.subarray(j * row, (j + 1) * row), j * atlasWidth * 4)
+  return atlasTex
+}
+
+/** The shade map at a cell, filtered between cells: the same texture binding as every cave read. */
+export const coverTexel = (cell: N): N => atlasNode.sample(cell.add(0.5).mul(skyParamsU.xy)).level(0)
 
 /** Read-only snapshot of the active Cave sky access texture binding, for lifecycle tests. */
 export function skyAccessTextureState(): { texture: DataTexture; version: number; width: number; height: number } {

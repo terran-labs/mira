@@ -24,6 +24,9 @@ import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } f
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { registerSunCover } from '../water/sunCover'
+import { onSeaSettled, seaLevel } from '../seaLevel'
+import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
 import {
@@ -149,6 +152,10 @@ export class SpaceBaseSystem implements System {
   private readonly entries: BaseEntry[] = []
   /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
   private humSites: BaseHumSite[] = []
+  /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
+  private releaseCover: (() => void) | null = null
+  private readonly built: { at: SpaceBasePlacement; plan: SpaceBasePlan }[] = []
+  private readonly unsubscribeSea: () => void
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -185,6 +192,8 @@ export class SpaceBaseSystem implements System {
     this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
+    // A sea moved in play floods or dries what stands under a deck.
+    this.unsubscribeSea = onSeaSettled(() => this.shadeWater())
   }
 
   setDrawDistance(distance: number): void {
@@ -315,6 +324,9 @@ export class SpaceBaseSystem implements System {
 
   private clear(): void {
     this.humSites = []
+    this.releaseCover?.()
+    this.releaseCover = null
+    this.built.length = 0
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -458,6 +470,7 @@ export class SpaceBaseSystem implements System {
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const hum = baseHumSite(p, plan)
       if (hum) this.humSites.push(hum)
+      this.built.push({ at: p, plan })
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -635,6 +648,7 @@ export class SpaceBaseSystem implements System {
       })
     }
 
+    this.shadeWater()
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
@@ -651,6 +665,14 @@ export class SpaceBaseSystem implements System {
     const size = this.sampler.data.size
     const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
     return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
+  }
+
+  /** Give every deck, ramp and bridge with water under it now its shade in the caustics, in place of what had it before. */
+  private shadeWater(): void {
+    this.releaseCover?.()
+    const sea = seaLevel()
+    const cover = this.built.flatMap(b => planCover(b.at, b.plan, (x, z) => this.sampler.heightAt(x, z) < sea))
+    this.releaseCover = cover.length > 0 ? registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } }) : null
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
@@ -940,6 +962,7 @@ export class SpaceBaseSystem implements System {
   }
 
   dispose(): void {
+    this.unsubscribeSea()
     this.clear()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()
