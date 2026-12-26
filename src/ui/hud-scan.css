@@ -6,6 +6,9 @@
     transition: none;
   }
   & > .world-inspector { translate: none; }
+  /* ContextHelp changes anchor partway through the scan. Keep the incoming
+     shortcuts clear of the outgoing keys until the last scan line passes. */
+  & .hud-help { opacity: 0; visibility: hidden; transition: none; }
   & .gs-detail > :not(.gs-held) { position: relative; }
   & :is(.rail-command, .wi-cards > .wi-card, .hud-accessories .acc-row:not(.has-gauge), .hud-chat, .gs-detail > :not(.gs-held))::after {
     content: ''; display: block; position: absolute; inset: 0; z-index: 8;

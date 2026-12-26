@@ -139,9 +139,9 @@ html .mira-shell.exploration-ui .wi-pill-field > input.wi-pill-input:focus,
 .mira-shell .world-inspector .wi-person-name { margin: 10px 0 8px; }
 html .mira-shell.exploration-ui .world-inspector .wi-person-name > input.wi-name-input { padding: 0 10px 0 6px; }
 html .mira-shell.exploration-ui .world-inspector .wi-person-name > button.wi-name-roll {
-  /* Balance the divider with one pixel inside the right edge. */
-  flex: 0 0 44px; display: grid; place-items: center;
-  width: 44px; min-width: 44px; height: 100%; min-height: 0; margin: 0; padding: 0 1px 0 0; box-sizing: border-box;
+  /* Leave a full 44px of centered content inside the divider. */
+  flex: 0 0 45px; display: grid; place-items: center;
+  width: 45px; min-width: 45px; height: 100%; min-height: 0; margin: 0; padding: 0; box-sizing: border-box;
   border: 0; border-left: 1px solid rgb(255 255 255 / .14); border-radius: 0; outline: 0;
   background: transparent; box-shadow: none; color: rgb(238 238 238 / .84); cursor: pointer;
   transition: background-color .14s ease, color .14s ease;

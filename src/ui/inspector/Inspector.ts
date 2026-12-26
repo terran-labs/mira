@@ -119,11 +119,11 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
   // The visit can end before its acknowledgement finishes (e.g. a terrain rebuild).
   // Reserve a short cooldown for accepted calls, never across a world exit.
   let cooldown: ReturnType<typeof setTimeout> | undefined
-  let erase: ReturnType<typeof setTimeout> | undefined
+  let phase: ReturnType<typeof setTimeout> | undefined
   let fade: Animation | undefined
   const stop = () => {
-    clearTimeout(erase)
-    if (fade) { fade.onfinish = null; fade.cancel(); fade = undefined }
+    clearTimeout(phase)
+    fade?.cancel(); fade = undefined
     button.classList?.toggle('is-pressing', false)
     button.classList?.toggle('is-signalling', false)
   }
@@ -159,14 +159,20 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
     const backspace = () => {
       if (--remaining > 0) {
         setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
-        erase = setTimeout(backspace, 80)
+        phase = setTimeout(backspace, 80)
         return
       }
       setLiveText(label, PHONE_HOME_BUSY)
-      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' })
-      fade.onfinish = signalFriends
+      // Craft preparation can stall the animation timeline. Finish on the same
+      // clock as the backspaces, restoring the fully opaque label before the beacon.
+      const duration = 240
+      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration, easing: 'ease-out' })
+      phase = setTimeout(() => {
+        fade?.cancel(); fade = undefined
+        signalFriends()
+      }, duration)
     }
-    erase = setTimeout(backspace, 1100)
+    phase = setTimeout(backspace, 1100)
   }
   signal.addEventListener('abort', () => { clearTimeout(cooldown); stop(); unsub() }, { once: true })
   const unsub = phoneHome.subscribe(sync)
