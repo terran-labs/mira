@@ -532,7 +532,7 @@ describe('a link to an animal', () => {
     }
   }, 120_000)
 
-  it('parks a visitor near enough for the Chime to answer, and pictures it singing', () => {
+  it('parks a visitor near enough for the Chime to answer, and pictures it singing, friends too', () => {
     const { fauna, ground, size, plates } = worldOf('volcanic')
     try {
       for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 6; i++) {
@@ -566,6 +566,19 @@ describe('a link to an animal', () => {
           expect(wrapDistance(x, z, by.x, by.z, size), `${who}: out of its hearing`).toBeLessThanOrEqual(by.within!)
           expect(wrapDistance(x, z, car.x, car.z, size), `${who}: on the first one's place`).toBeGreaterThan(6.5)
         }
+      }
+      // Friends with a number of their own were all sent to where it is seen singing and never answers them (25 December 2026). They ask
+      // at one moment, some before the plants stand and some after.
+      const at = fauna!.whereabouts('chime', T)!, bare = { ...ground, clear: undefined }
+      const cars = [ground, bare].map(land => Array.from({ length: 12 }, (_, slot) => meetReply('chime', t => fauna!.whereabouts('chime', t), T, land, slot % 2 ? 390 / 844 : 1.6, [], slot)))
+      for (const [early, all] of cars.entries()) for (const [slot, one] of all.entries()) {
+        const say = `number ${slot}, ${early ? 'before' : 'after'} the plants`
+        expect(one?.position, say).toBeDefined()
+        if (slot < 7) {
+          expect(wrapDistance(one!.position!.x, one!.position!.z, at.x, at.z, size), `${say}: out of its hearing`).toBeLessThanOrEqual(at.within!)
+          expect(one!.position && one!.pose, `${say}: no picture of it`).toBeDefined()
+        }
+        for (const [slot2, two] of [...cars[0].entries(), ...cars[1].entries()]) if (slot2 !== slot) expect(wrapDistance(one!.position!.x, one!.position!.z, two!.position!.x, two!.position!.z, size), `${say} and number ${slot2}`).toBeGreaterThan(6.9)
       }
     } finally { fauna?.dispose() }
   }, 60_000)
