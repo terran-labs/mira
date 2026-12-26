@@ -423,11 +423,12 @@ export function buildSpringHood(data: TerrainData, sampler: HeightSampler, c: Sp
       vx -= tnx * bankTuck
       vz -= tnz * bankTuck
     }
-    // The join: snapped onto the heightfield's own surface as the rock becomes the hill, then
-    // put just under it, so the hood's edge is in the ground on any slope, a cliff face too.
+    // The join: snapped onto the heightfield's own surface at the tucked vertex (never above either
+    // original or tucked ground on a sharp ridge), then put just under it so the edge stays buried.
     const snap = smoothstep(0.85, 1, s.skin)
-    y += (ground - c.y - y) * snap - JOIN_SINK * snap
-    if (s.skin > 0.999) joinGap = Math.max(joinGap, y + c.y - ground)
+    const groundAtV = s.skin > 0.65 ? Math.min(ground, sampler.heightAt(vx, vz)) : ground
+    y += (groundAtV - c.y - y) * snap - JOIN_SINK * snap
+    if (s.skin > 0.999) joinGap = Math.max(joinGap, y + c.y - groundAtV)
     pos[v3] = vx - c.x; pos[v3 + 1] = y + c.y; pos[v3 + 2] = vz - c.z
     nor[v3] = nX; nor[v3 + 1] = nY; nor[v3 + 2] = nZ
     vol[v] = sampleGrid(data, data.volcanic, wx, wz)

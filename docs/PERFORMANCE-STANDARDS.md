@@ -111,7 +111,7 @@ Settings each level owns, chosen for what they cost ("default" is the parameter'
 <!-- generated:presets (from PRESET_TABLE in src/core/quality.ts; do not edit, run: node tools/living-docs.mjs sync) -->
 | Setting | Minimal | Low | Medium | High | Cinematic | Ultra |
 |---|---|---|---|---|---|---|
-| `terrain.clipmapSpacing` | 4 | 4 | 2 | 2 | 1 | 0.5 |
+| `terrain.clipmapSpacing` | 4 | 4 | 2 | 1 | 1 | 0.5 |
 | `terrain.lodRadius` | 32 | 32 | 48 | 64 | 80 | 96 |
 | `terrain.lodMaxStep` | 0 | 0 | 64 | 32 | 16 | 16 |
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0.65 | 1 |

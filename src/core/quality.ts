@@ -219,7 +219,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
-  'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   // Enabled clipmaps start at this radius (cells) and outer-cell limit (metres, zero uncapped).
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
@@ -431,16 +431,17 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
-  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
-  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
-  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
+  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
+  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
+  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
   // clipmap handoff; spherical overHorizon culling in RtinTerrain keeps drawn chunks and triangles
   // within budget at world.curve = 0.75 (#762).
   'terrain.rtinFinest': [4, 2, 1, 1, 1, 1],
-  'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
+  'terrain.rtinPixels': [2.5, 2.0, 1.5, 1.15, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   'sky.atmoRaySteps': [4, 4, 4, 6, 8, 10],
