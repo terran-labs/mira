@@ -5,9 +5,12 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
 import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
-import { Group, Object3D, PerspectiveCamera, Scene } from 'three/webgpu'
+import { Group, Object3D, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { AcrossSurface, trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { buildBeluga } from '../../src/world/creatures/iceFauna/models/beluga'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
 import { wrapDistance } from '../../shared/wrap'
 import { seaFloesPerBasin } from '../../shared/seaFloeParams'
@@ -99,6 +102,37 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
     expect(hop).toBeGreaterThan(0)
     expect(ring).toBeGreaterThan(0)
   }
+})
+
+it('shows the face to a parked driver between rising and sinking', () => {
+  // Read the nose on the rig. A requested nod can exceed the neck's reach.
+  const home = { x: 0, z: 0, nx: .6, nz: .8, size: 2048, sea: 0, offset: 0, advance: 9,
+    bankX: .6*(BELUGA_RADIUS + 9 + 18), bankZ: .8*(BELUGA_RADIUS + 9 + 18) }
+  const visitor = { id: 1, x: home.bankX, y: home.sea + 1, z: home.bankZ, hull: 2 }
+  const palette = materials(false), batch = new FaunaBatch()
+  const b = newBody(), p = newWhalePose()
+  try {
+    const { root, model } = buildBeluga({ mobile: false, palette, batch, random: randomStream(1) })
+    const top = new Group()
+    top.add(root)
+    batch.build(top, palette.fur, palette.polished, false)
+    for (const s of [1.8, 3.1, 3.6, 5, 6.6]) {
+      const t = s - home.offset
+      belugaAt(home, 0, t, b, p, [visitor])
+      const gap = wrapDistance(home.bankX, home.bankZ, b.x, b.z, home.size)
+      expect(gap).toBeLessThanOrEqual(18.001)
+      expect(b.pitch).toBeGreaterThan(Math.PI/3)
+      root.rotation.set(b.roll, b.yaw, b.pitch, 'YZX')
+      model.pose(p, t)
+      top.updateMatrixWorld(true)
+      const nose = new Vector3(1,0,0).transformDirection(model.nose.matrixWorld)
+      if (s < 2 || s > 6) expect(nose.y).toBeGreaterThan(Math.sin(Math.PI/3))
+      else {
+        expect(nose.y).toBeGreaterThan(0)
+        expect(nose.x*home.nx + nose.z*home.nz).toBeGreaterThan(Math.cos(Math.PI/6))
+      }
+    }
+  } finally { batch.dispose(); palette.dispose() }
 })
 
 it('keeps the rings under the lead, behind the surface from the bank and in front when diving', () => {
