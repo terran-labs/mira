@@ -157,10 +157,12 @@ describe('biome-accented cloud palettes across all 9 atmospheric worlds (#677)',
     expect(ice.lit[2]).toBeGreaterThan(ice.lit[0])
     expect(ice.shade[2]).toBeGreaterThan(ice.shade[0] * 2)
 
-    // Mire (swamp): chartreuse-mist tops and humid jade-emerald bellies.
+    // Mire (swamp): Bioluminescent Spore-Veil pale-jade rims and deep cavern emerald-teal bellies (#1321).
     const mire = pal('swamp')
-    expect(mire.lit[1]).toBeGreaterThan(mire.lit[2] * 2)
+    expect(mire.lit[1]).toBeGreaterThan(mire.lit[0] * 2)
+    expect(mire.lit[2]).toBeGreaterThan(mire.lit[0] * 1.5)
     expect(mire.shade[1]).toBeGreaterThan(mire.shade[0] * 2)
+    expect(mire.shade[2]).toBeGreaterThan(mire.shade[0] * 2)
 
     // Alpine & Archipelago: warm sunlit peaks over cool cobalt/cerulean undersides.
     for (const id of ['alpine', 'archipelago'] as const) {
