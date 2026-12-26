@@ -1389,8 +1389,29 @@ class VehicleEffects {
     // Only sample terrain height at the vehicle center when landing puff or hover wash actually reads it.
     const needsHoverWash=hasAirWash&&(!this.wheeled||!grounded)&&this.dustTimer>=1/(50*rateScale)
     let ground=0,height=0,isDry=false
-    if(impact>2||needsHoverWash){
+    const lift = v.object.userData.thrusterJets?.belly ?? 0
+    const wash = lift > 0 && this.dustTimer >= 1/(13*rateScale) && this.q.x**2 + this.q.z**2 < .15
+    if(impact>2||needsHoverWash||wash){
       ground=this.terrain.supportBelow?this.terrain.supportBelow(p.x,p.y,p.z):this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
+      // Expand a low ring through the tyre dust pool. The same surface lookup
+      // keeps decks, bare rock and ice clean even during a full burn.
+      if(wash && isDry && height > 0 && height < 6){
+        const under=this.surfaceUnder(p,ground,7)
+        const strength=lift*(1-height/6)
+        const amount=this.dustAt(p.x,under,p.z,groundDust)
+        const count=Math.min(10,Math.floor(12*amount*strength+w.noise()))
+        const phase=w.noise()*Math.PI*2
+        // Low, dense cores shade themselves. Lighter wisps roll over their outer edge.
+        for(let i=0;i<count;i++){
+          const angle=phase+i*Math.PI*2/count, x=Math.cos(angle), z=Math.sin(angle)
+          const radius=.6+w.noise(), spread=(4+5*w.noise())*strength
+          const billow=i%2===0, size=(.55+.7*strength)*(billow?1.2:.85)
+          at.set(p.x+x*radius,under+size*.28,p.z+z*radius)
+          velocity.set(x*spread,(billow?2.4:.9)*strength+w.noise(),z*spread)
+          puffDust.copy(groundDust).multiplyScalar(billow?.88:.45)
+          w.dust.emit(at,velocity,.95+w.noise()*.45,size,size*1.85,puffDust)
+        }
+      }
       if(impact>2&&isDry){const under=this.surfaceUnder(p,ground,4);at.set(p.x,under+.15,p.z);const amount=this.dustAt(p.x,under,p.z,groundDust);if(amount>0)w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
     }
     this.pendingLanding=0
