@@ -799,7 +799,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
   const tries: readonly [distances: readonly number[], bench: number, lens: boolean, seen?: boolean][] = crowd
     ? [[heard, EASY, true], [beside, BENCH, true], [wide.filter(d => d <= CROWD_FAR), EASY, true], [wide, EASY, false]]
     : [[heard, BENCH, true], [heard, EASY, true], [beside, BENCH, true], [beside, EASY, true],
-      ...animal.shows !== undefined || animal.tall !== undefined && animal.tall < MEET_SMALL ? [[wide.filter(d => d < LINK_POSE_FAR), EASY, true]] as const : [], [wide, EASY, false], [wide, EASY, false, false]]
+      ...animal.shows !== undefined || animal.tall !== undefined && animal.tall < MEET_SMALL ? [[wide.filter(d => d < LINK_POSE_FAR), EASY, true] as [number[], number, boolean]] : [], [wide, EASY, false], [wide, EASY, false, false]]
   for (const lens of [true, false]) for (wet of [false, true]) for (const one of tries) if (one[2] === lens) {
     const spot = yield* look(...one)
     if (spot) return spot
