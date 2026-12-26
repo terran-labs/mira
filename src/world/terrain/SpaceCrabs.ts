@@ -46,6 +46,7 @@ import {
 import { CRAB_FAR, CRAB_NEAR, crabShape, type CrabDetail } from './crabShape'
 import { nightVisNode } from './bioGlow'
 import { ScorchMarks } from '../../gear/impact/ScorchMarks'
+import { warmGear } from '../../gear/warm'
 import { HeightSampler } from './sampler'
 import { structuralOccupancy } from './sceneryOccupancy'
 import { seaFrozen } from './seaIce'
@@ -929,6 +930,7 @@ export class SpaceCrabs implements System {
   private readonly near: CrabBatch
   private readonly far: CrabBatch
   private readonly marks = new ScorchMarks({ dark: worldCrabBurrowMark, name: 'crab burrow' })
+  private readonly unwarm: () => void
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
@@ -992,6 +994,9 @@ export class SpaceCrabs implements System {
     // `ScorchMarks` already attaches `marks.beyond` as a child of `marks.mesh` via `attachWaterHalf`.
     // Adding only `marks.mesh` keeps `marks.beyond` parented cleanly so hiding `marks.mesh` hides both.
     game.scene.add(this.marks.mesh)
+    // Pre-warm both water halves behind the loading and quality veils so the first mid-play burrow
+    // never compiles the `crab burrow` shader or its `fx-beyond-water` pipeline during play (#1203).
+    this.unwarm = warmGear(game, [], undefined, () => [this.marks.mesh])
 
     this.groundQuery = {
       size: terrain.data?.size ?? terrain.size ?? 2048,
@@ -1223,6 +1228,7 @@ export class SpaceCrabs implements System {
       this.game.scene.remove(mesh)
       mesh.geometry.dispose()
     }
+    this.unwarm()
     this.marks.dispose()
     this.material.dispose()
     this.agents = []
