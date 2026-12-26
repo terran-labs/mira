@@ -120,11 +120,13 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       // A second lookout beside the first one would keep both walkers
       // in the shared aisle almost to the end of their outings.
       const spread = Math.min(10, ...chosen.map(r => Math.hypot(x-r.goal.x, z-r.goal.z)))
-      const score = height(x + 10*hx, z + 10*hz) - height(x,z) - .08*length - spread
+      const score = height(x + 10*hx, z + 10*hz) - height(x,z) - .6*length - spread
       views.push({ x, z, hx, hz, score })
     }
     const rank = (a: Goal, b: Goal) => a.score - b.score
-    for (const goal of [...goals.sort(rank), ...views.sort(rank)]) {
+    for (const options of [goals.sort(rank), views.sort(rank)]) {
+      let fallback: CreaturePath | undefined
+      for (const goal of options) {
       const { x, z, hx, hz } = goal
       if (plants.some(p => (p.x-x)**2 + (p.z-z)**2 < (p.reach+radius)**2) ||
         chosen.some(r => !misses(r.path, goal, radius + r.radius))) continue
@@ -132,12 +134,8 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       if (d < 3 || dx*Math.cos(dir)+dz*Math.sin(dir) < -.2*d) continue
       // Ease away from the trodden path, bow round the patch and finish
       // facing the leaves. Try either side before giving up this goal.
-      const bends = [.14, -.14, .34, -.34, 0].map(bend => {
-        const x = gate.x + .45*dx - bend*dz, z = gate.z + .45*dz + bend*dx
-        const free = chosen.every(r => misses(r.path, { x, z }, r.radius + radius + 1))
-        return { x, z, free }
-      })
-      for (const mid of bends.sort((a, b) => Number(b.free) - Number(a.free))) {
+      for (const bend of [.14, -.14, .34, -.34, 0]) {
+        const mid = { x: gate.x + .45*dx - bend*dz, z: gate.z + .45*dz + bend*dx }
         const lead = Math.min(3, d*.27)
         const near = { x: x-lead*hx, z: z-lead*hz }
         // On the far side, turn round the outside of the patch first.
@@ -149,17 +147,28 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
         }
         const path = track([...approach, ...route, near, goal])
         if (!clear(path) || !safe(path)) continue
-        chosen.push({ path, radius, goal })
-        // Decide where to wait after every trail has been drawn. Friends
-        // can share the beginning, but each needs the last stretch alone.
-        return () => {
-          for (let length = d-3; length >= 1; length -= .5) {
-            const split = path.n - 1 - Math.floor(length/path.ds)
-            if (chosen.every(r => r.path === path || separate(path, split, r.path, radius+r.radius)))
-              return { back: part(path, 0, split), forage: part(path, split, path.n-1) }
-          }
-          return { back: path, forage: undefined }
+        fallback ??= path
+        if (chosen.every(r => separate(path, fork(path), r.path, r.radius+radius) &&
+          separate(r.path, fork(r.path), path, r.radius+radius))) return reserve(path)
+      }
+      }
+      if (fallback) return reserve(fallback)
+    }
+
+    function fork(p: CreaturePath) {
+      return Math.min(p.n-1, Math.ceil(18/p.ds))
+    }
+
+    function reserve(path: CreaturePath) {
+      const last = path.n-1
+      chosen.push({ path, radius, goal: { x: path.x[last], z: path.z[last] } })
+      // Choose the split after every route has been drawn.
+      return () => {
+        for (let split = Math.ceil(11/path.ds); split < last-20; split += 10) {
+          if (chosen.every(r => r.path === path || separate(path, split, r.path, radius+r.radius)))
+            return { back: part(path, 0, split), forage: part(path, split, last) }
         }
+        return { back: path, forage: undefined }
       }
     }
 
