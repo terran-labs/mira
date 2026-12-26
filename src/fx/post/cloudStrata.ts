@@ -27,7 +27,7 @@
  *
  * No textures are downloaded. Everything adjustable is on the registry (params.ts).
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, Break, abs, acos, clamp, dot, exp, float, floor, fract, getViewPosition,
   int, inverseSqrt, length, max, min, mix, pow, renderGroup, rtt,
@@ -41,6 +41,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHaze
 import { drawnSunHeight, placeLight, terminatorOn } from '../../world/sky/terminatorNodes'
 import { nightClouds } from '../../world/weather/params'
 import { neutralWeatherTexture } from '../../world/weather/weatherMap'
+import { mireMoodSpec } from '../../world/weather/mireMood'
 import type { CloudInputs } from '../../world/Environment'
 import type { SunSource } from './PostChain'
 import { cloudAtlas } from './cloudAtlas'
@@ -414,6 +415,9 @@ export function cloudVolumeStrata(
     driftTile: new Vector2(), atlasCoverBase: 0, atlasCoverScale: 0, atlasLiftScale: 0, atlasAnvilScale: 0, atlasMoistScale: 0,
     // Issue 438, stage 2. The slab the march covers, in shares of the deck from its base (0 and 1 with no spread).
     slabLow: 0, slabHigh: 1, spread: 0, breakup: 0, warp: 0,
+    mireMorph: new Vector4(0, 0, 0, 0),
+    mireRift: new Vector4(0, 0, 0, 0),
+    mireExtras: new Vector4(0, 1, 1, 0),
   }
   const extremes = { version: -1, revision: -1, spread: NaN, kind: NaN, weather: NaN, slab: [0, 1] as [number, number] }
   const shares = { sun: 0, moon: 0 }
@@ -424,8 +428,19 @@ export function cloudVolumeStrata(
     if (id !== undefined && id === s.id) return s
     s.id = id
     const clouds = source.clouds, sky = clouds.sky
+    const mire = mireMoodSpec(clouds.look)
+    if (mire) {
+      const cm = mire.cloudMorph
+      s.mireMorph.set(cm.flatten, cm.shear, cm.strataBands, cm.bellyContrast)
+      s.mireRift.set(cm.riftTint[0], cm.riftTint[1], cm.riftTint[2], cm.riftStrength)
+      s.mireExtras.set(cm.sheetForce, cm.hazeKeep, cm.stretch, 0)
+    } else {
+      s.mireMorph.set(0, 0, 0, 0)
+      s.mireRift.set(0, 0, 0, 0)
+      s.mireExtras.set(0, 1, 1, 0)
+    }
     s.strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
-    s.base = postCloudBase.value * (0.5 + clouds.elevation)
+    s.base = postCloudBase.value * (0.5 + clouds.elevation) * (mire ? mire.cloudMorph.baseScale : 1)
     s.thickness = deckThickness(postCloudDepth.value, s.strata, postCloudBillow.value)
     s.invThickness = 1 / Math.max(1e-6, s.thickness)
     strataAltitudes(s.base + s.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, s.altitude)
@@ -567,6 +582,10 @@ export function cloudVolumeStrata(
   type Frame = { renderId?: number }
   const frameNumber = (read: (state: typeof s) => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => read(refresh(frame)))
   const frameVec = (read: (state: typeof s) => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { self.value.copy(read(refresh(frame))) })
+  const frameVec4 = (read: (state: typeof s) => Vector4): N => uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { self.value.copy(read(refresh(frame))) })
+  const mireMorph = frameVec4(f => f.mireMorph)
+  const mireRift = frameVec4(f => f.mireRift)
+  const mireExtras = frameVec4(f => f.mireExtras)
 
   const planetCover = frameNumber(f => f.planetCover)
   const cover = frameNumber(f => f.cover)
@@ -806,6 +825,10 @@ export function cloudVolumeStrata(
       // The map is fixed to the ground, centred on the origin as the terrain is.
       const place01 = horizontal.mul(invTileSize).toVar()
       const weather = weatherNode.sample(place01.add(0.5)).level(float(0)).toVar()
+      If(mireExtras.x.greaterThan(0.001), () => {
+        weather.g.assign(mix(weather.g, float(0.06), mireExtras.x))
+        weather.r.assign(smoothstep(0.12, 0.88, weather.r))
+      })
       const sampleAfterColumn = (need: N, w: N, hb: N, kind: N, sheet: N, tower: N) => {
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
@@ -815,14 +838,27 @@ export function cloudVolumeStrata(
         If(breakup.greaterThan(0.0001), () => {
           moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
         })
-        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
+        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved).toVar()
         // A sheet's noise is flatter than a head's and a tower's taller: each kind has its own proportions.
-        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
+        const needUse = float(need).toVar()
+        If(mireMorph.x.greaterThan(0.001), () => {
+          const rx = placeXZ.x.mul(0.84).add(placeXZ.y.mul(0.54)).toVar()
+          const ry = placeXZ.y.mul(0.84).sub(placeXZ.x.mul(0.54)).toVar()
+          const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()
+          const rip = sin(ry.mul(4.5).add(hb.mul(5.0))).mul(0.16).mul(mireMorph.y)
+          const sx = rx.mul(invSt).add(hb.mul(mireMorph.y).mul(0.95)).add(rip).toVar()
+          const sy = ry.mul(mireExtras.z.mul(0.85)).add(hb.mul(mireMorph.y).mul(0.32)).toVar()
+          placeXZ.assign(vec2(sx.mul(0.84).sub(sy.mul(0.54)), sx.mul(0.54).add(sy.mul(0.84))))
+          upward.mulAssign(mireMorph.x)
+          const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(rx.mul(2.6))).mul(0.5).add(0.5)
+          needUse.addAssign(float(1).sub(bandWave).mul(0.105))
+        })
         const place = vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y).toVar()
         const shape = shapeNode.sample(place).level(float(0)).toVar()
         if (useF16) {
           const dense = (cloudAtlasShapeF16({
-            shape, needIn: need, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
+            shape, needIn: needUse, wIn: w, blur15: coarse ? float(0) : blur.mul(1.5),
           }) as N).toVar()
           If(dense.greaterThan(0), () => {
             if (coarse) {
@@ -838,13 +874,13 @@ export function cloudVolumeStrata(
             }
           })
         } else {
-          If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
+          If(shape.r.add(CREASE_CUT * 0.5).greaterThan(needUse), () => {
             const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
             // The base shape with creases cut into it by the cell noise.
             const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
-            If(body.greaterThan(need), () => {
+            If(body.greaterThan(needUse), () => {
               const edge = coarse ? w.mul(0.03).add(0.025) : w.mul(0.03).add(0.025).add(blur.mul(1.5))
-              const dense = smoothstep(need, need.add(edge), body).toVar()
+              const dense = smoothstep(needUse, needUse.add(edge), body).toVar()
               if (coarse) {
                 result.assign(dense.mul(deckDensity))
               } else {
@@ -1132,7 +1168,7 @@ export function cloudVolumeStrata(
           const pixelAngle = camera.projInv.element(1).y.mul(2).div(screenSize.y).toVar()
           // The horizon's haze lies under the deck: none of it is in the way from above.
           const underDeck = invHermite(origin.y, base, invThickness)
-          const deckHazeWeight = band.mul(underDeck).toVar()
+          const deckHazeWeight = band.mul(underDeck).mul(mireExtras.y).toVar()
           const hasDeckHaze = (air ? deckHazeWeight.greaterThan(0.001).and(air.strength.greaterThan(0)) : deckHazeWeight.greaterThan(0.001)).toVar()
           const hasLowSun = max(deckSun.r, max(deckSun.g, deckSun.b)).greaterThan(0.001).toVar()
           // Steps gather toward the camera when the deck starts close to it (inside a cloud, or about to be):
@@ -1248,7 +1284,18 @@ export function cloudVolumeStrata(
                   directLight.assign(lowSunForward.mul(expNegTau).add(lowSunDiffuse.mul(energy)))
                 }
               })
+              If(mireMorph.w.greaterThan(0.001), () => {
+                const bellyDark = lower.mul(lower).mul(mireMorph.w).mul(0.68).mul(float(1).sub(deckNight.mul(0.55))).toVar()
+                ambient.mulAssign(float(1).sub(bellyDark))
+                directLight.mulAssign(float(1).sub(bellyDark.mul(0.45)))
+              })
               const illumination = ambient.add(directLight).mul(albedo).add(starAdd).toVar()
+              If(mireRift.w.greaterThan(0.001), () => {
+                const thinEdge = smoothstep(0.015, 0.28, rho).mul(float(1).sub(smoothstep(0.28, 0.85, rho)))
+                const lowSky = invHermite(direction.y, 0.01, 1 / 0.56)
+                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.14)), float(0.045))
+                illumination.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(1.65))
+              })
               const alpha = float(1).sub(exp(rho.mul(stepHere).mul(-EXTINCTION))).toVar()
               const shaded = illumination.toVar()
               if (air) {

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import {
-  attribute, cameraPosition, cameraWorldMatrix, positionGeometry, sin, smoothstep, uniform,
+  attribute, cameraPosition, cameraWorldMatrix, mix, positionGeometry, select, sin, smoothstep, uniform,
   uv, varying, vec3, vec4,
 } from 'three/tsl'
 import { spindrift, worldSeed } from '../../../shared/params'
@@ -14,6 +14,7 @@ import { applyCurve } from '../curve'
 import { LOOK_GLACIAL } from '../terrain/glacialFields'
 import { rng } from '../terrain/noise'
 import { LOOK_ALPINE } from '../terrain/settings'
+import { MIRE_LOOK, mireMoodSpec } from './mireMood'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { prevailingWindHeading, prevailingWindStrength } from './wind'
 
@@ -25,7 +26,7 @@ const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
-type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'>
+type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
 /** Keep the stretch from the chase camera to the player clear. Ease back to
  * the usual foreground when framing a landscape or looking away from the car. */
@@ -183,6 +184,8 @@ export class Spindrift implements System {
   private readonly floor = uniform(0)
   private readonly unlisten?: () => void
   private readonly snow = uniform(0)
+  private readonly sporeMode = uniform(0)
+  private readonly sporeGlow = uniform(1)
   private disposed = false
 
   constructor(private readonly game: Pick<Game, 'scene' | 'camera'>, private readonly ground: Ground, private readonly sky: Sky) {
@@ -238,32 +241,70 @@ export class Spindrift implements System {
     g.setAttribute('flake', new T.InstancedBufferAttribute(Float32Array.from({ length: full.crystals * 4 }, random), 4))
     const m = this.motes.material
     const seed = attribute('flake', 'vec4')
-    const span = vec3(26, 13, 26)
+    const span = mix(vec3(26, 13, 26), vec3(38, 22, 38), this.sporeMode)
     // World-fixed volume. The last two metres on every face fade before recycling.
-    const flutter = sin(this.clock.mul(1.6).add(seed.x.mul(70)))
-    const local = seed.xyz.add(this.drift.sub(cameraPosition).add(vec3(flutter.mul(.27), 0, flutter.mul(.19))).div(span))
+    const flutter = sin(this.clock.mul(mix(1.6, 0.85, this.sporeMode)).add(seed.x.mul(70)))
+    const sway = mix(0.27, 0.72, this.sporeMode)
+    const local = seed.xyz.add(this.drift.sub(cameraPosition).add(vec3(flutter.mul(sway), 0, flutter.mul(sway.mul(0.7)))).div(span))
       .add(.5).fract().sub(.5)
     const delta = local.mul(span), centre = cameraPosition.add(delta)
     const distance = delta.length()
-    const fade = smoothstep(1.8, 3.8, distance).mul(smoothstep(9, 13, distance).oneMinus())
+    const farStart = mix(9, 13, this.sporeMode)
+    const farEnd = mix(13, 19, this.sporeMode)
+    const fade = smoothstep(1.8, 3.8, distance).mul(smoothstep(farStart, farEnd, distance).oneMinus())
       .mul(smoothstep(.32, .49, local.y.abs()).oneMinus()).mul(smoothstep(0, .4, centre.y.sub(this.floor)))
-    const size = seed.w.pow(3).mul(.018).add(.009).add(distance.mul(.0007))
+    const snowSize = seed.w.pow(3).mul(.018).add(.009).add(distance.mul(.0007))
+    const sporeSize = seed.w.pow(2).mul(.046).add(.022).add(distance.mul(.0016))
+    const size = mix(snowSize, sporeSize, this.sporeMode)
     const offset = cameraWorldMatrix.mul(vec4(positionGeometry.xy.mul(size), 0, 0)).xyz
     m.positionNode = centre.add(offset)
-    m.colorNode = this.lighting.at(centre).mul(2.6)
+    const pulse = sin(this.clock.mul(1.5).add(seed.y.mul(52))).mul(.38).add(.62)
+    const sporeHue = select(seed.w.greaterThan(.68), vec3(.76, 1.0, .30), vec3(.16, 1.0, .74))
+    const sporeCol = sporeHue.mul(pulse).mul(this.sporeGlow)
+    m.colorNode = mix(this.lighting.at(centre).mul(2.6), sporeCol, this.sporeMode)
     const spot = uv().sub(.5).mul(2)
-    m.opacityNode = spot.dot(spot).oneMinus().clamp().pow(2).mul(this.snow)
+    m.opacityNode = spot.dot(spot).oneMinus().clamp().pow(mix(2.0, 1.65, this.sporeMode)).mul(this.snow)
       .mul(varying(fade.mul(flutter.mul(.16).add(.62)).mul(seed.w.mul(.6).add(.4))))
   }
 
   private eligible() {
     const look = this.ground.lookIndex?.()
-    return !this.disposed && spindrift.value > 0 && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
+    if (this.disposed) return false
+    if (look === MIRE_LOOK) return true
+    return spindrift.value > 0 && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
   }
 
   update(dt: number) {
     const eye = this.game.camera.position
-    const alpine = this.ground.lookIndex?.() === LOOK_ALPINE
+    const look = this.ground.lookIndex?.()
+    const isMire = look === MIRE_LOOK
+    const mireSpores = isMire ? mireMoodSpec(look)?.spores : null
+    if (isMire) {
+      this.sporeMode.value = 1
+      this.ribbons.visible = false
+      const active = !this.disposed && Boolean(mireSpores?.enabled) && Number.isFinite(eye.x + eye.y + eye.z)
+      const height = active ? this.ground.heightAt(eye.x, eye.z) : NaN
+      const water = active ? this.ground.liquidHeightAt?.(eye.x, eye.z) ?? -Infinity : -Infinity
+      const above = eye.y - height
+      const inZone = active && above > -1 && above < 90 && eye.y > water
+      this.snow.value = inZone ? Math.min(1, this.snow.value + dt * 2.5) : Math.max(0, this.snow.value - dt * 2.5)
+      this.motes.visible = active && this.snow.value > 0 && eye.y > water
+      if (!this.motes.visible) return
+      const heading = prevailingWindHeading(), wind = prevailingWindStrength()
+      this.clock.value += dt
+      const speed = dt * (0.35 + wind * 0.65)
+      const shift = this.drift.value
+      shift.set(mod(shift.x + speed * Math.cos(heading), 38), mod(shift.y + dt * .24, 22), mod(shift.z + speed * Math.sin(heading), 38))
+      this.floor.value = Math.max(water, eye.y - 14)
+      const sunY = this.sky.sunDirection?.y ?? this.sky.lightDirection.y
+      const dayShare = T.MathUtils.smoothstep(sunY, -0.06, 0.34)
+      this.sporeGlow.value = 5.4 - 4.45 * dayShare
+      const g = this.motes.geometry as T.InstancedBufferGeometry
+      g.instanceCount = spindrift.value >= 2 ? mireSpores!.countDesktop : mireSpores!.countPhone
+      return
+    }
+    this.sporeMode.value = 0
+    const alpine = look === LOOK_ALPINE
     const enabled = this.eligible() && Number.isFinite(eye.x + eye.y + eye.z)
     const height = enabled ? this.ground.heightAt(eye.x, eye.z) : NaN
     const water = enabled ? this.ground.liquidHeightAt?.(eye.x, eye.z) ?? -Infinity : -Infinity
@@ -296,7 +337,7 @@ export class Spindrift implements System {
   prepareWorldCapture() { this.update(0) }
   *precompileMeshes() {
     if (this.eligible()) {
-      yield this.ribbons
+      if (this.ground.lookIndex?.() !== MIRE_LOOK) yield this.ribbons
       yield this.motes
     }
   }

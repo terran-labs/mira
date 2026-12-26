@@ -20,7 +20,7 @@
  * Storminess thickens it a little and lifts it a little.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, abs, asin, cameraPosition, cos, cameraWorldMatrix, clamp, min, dot, exp, float, inverseSqrt, max, mix, modelWorldMatrix, output, positionView, positionWorld, renderGroup, select, sin, smoothstep, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { defineParam, params } from '../../../shared/params'
 import { alpineRevisionParam, fogDayDensity, fogNightDensity, fogNightLight, fogValleyFalloff, weatherAlpineValleyMist } from '../../../shared/previewParams'
@@ -35,6 +35,7 @@ import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonW
 import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
 import { airVolumeOf } from './airVolume'
+import { mireMoodSpec } from './mireMood'
 
 type N = any // TSL node
 
@@ -1004,6 +1005,39 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const maxOpacity = Math.min(0.50, ALPINE_MIST_MAX_OPACITY * Math.min(1.6, strength))
     return valleyMistVec.set(ALPINE_MIST_DENSITY * strength, maxOpacity, ac, Math.exp(-ac))
   })
+  // Zero-sampler analytic rolling marsh mist for Mire atmosphere studies (#1321).
+  // Strictly zero on all non-Mire worlds and on Baseline (weather.mireMood === 0).
+  const mireMistVec = new THREE.Vector4(0, 0, 0, 1)
+  const mireMistShapeVec = new THREE.Vector4(0.04, 48, 1 / 140, 16)
+  const mireMistBandVec = new THREE.Vector4(1 / 40, 0.85, 0, 0.65)
+  const mireMistTintVec = new THREE.Vector3(0.6, 0.8, 0.7)
+  const mireMistU = live(mireMistVec, (frame?: { camera?: THREE.Camera | null; renderId?: number }) => {
+    const spec = atmosphereValue() > 0 ? mireMoodSpec() : null
+    if (!spec) return mireMistVec.set(0, 0, 0, 1)
+    const mm = spec.marshMist
+    const h = readHaze(frame)
+    const camY = frame?.camera ? frame.camera.matrixWorld.elements[13] : 0
+    const ac = Math.max(camY - h.sea, -5) / Math.max(mm.height, 1)
+    return mireMistVec.set(mm.density, mm.maxOpacity, ac, Math.exp(-ac))
+  })
+  const mireMistShapeU = live(mireMistShapeVec, () => {
+    const spec = mireMoodSpec()
+    if (!spec) return mireMistShapeVec
+    const mm = spec.marshMist
+    return mireMistShapeVec.set(1 / Math.max(mm.height, 1), mm.start, 1 / Math.max(mm.ramp - mm.start, 1), mm.bandLow)
+  })
+  const mireMistBandU = live(mireMistBandVec, () => {
+    const spec = mireMoodSpec()
+    if (!spec) return mireMistBandVec
+    const mm = spec.marshMist
+    return mireMistBandVec.set(1 / Math.max(mm.bandHigh - mm.bandLow, 1), 1 - mm.ridgeKeep, mm.nightGlow, mm.tintWeight)
+  })
+  const mireMistTintU = live(mireMistTintVec, () => {
+    const spec = mireMoodSpec()
+    if (!spec) return mireMistTintVec
+    const t = spec.marshMist.tint
+    return mireMistTintVec.set(t[0], t[1], t[2])
+  })
   // The fog banks' own optical depth, kept apart so a surface can treat the two layers apart.
   let tauBank: N = float(0)
   let evalBankDepth: ((len: N) => N) | null = null
@@ -1275,7 +1309,13 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       if (rid !== undefined && rid === lastBankRenderId) return bankLitValue
       if (rid !== undefined) lastBankRenderId = rid
       const sunY = sun.sunElevation ? sun.sunElevation() : sun.direction().y
-      return computeBankLitColor(sun.sky!(), sun.color(), sunY, fogLighting.scatter, sun.nightAmbient?.(), bankLitValue)
+      computeBankLitColor(sun.sky!(), sun.color(), sunY, fogLighting.scatter, sun.nightAmbient?.(), bankLitValue)
+      const mm = mireMoodSpec()
+      if (mm) {
+        const bt = mm.marshMist.bankTint
+        bankLitValue.set(bankLitValue.x * bt[0], bankLitValue.y * bt[1], bankLitValue.z * bt[2])
+      }
+      return bankLitValue
     })
   } else {
     bankColor = banks ? mix(vec3(dot(fogged, vec3(0.2126, 0.7152, 0.0722))), fogged, FOG_BANK_SATURATION).mul(vec3(...FOG_BANK_WARM)).mul(banks.glow) : fogged
@@ -1316,7 +1356,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAirBase = sun ? hasH.or(aerialOn) : hasH
-    const hasAir = (allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)) : hasAirBase).toVar() as N
+    const hasAir = (allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)).or(mireMistU.x.greaterThan(1e-6)) : hasAirBase).toVar() as N
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
     const separateOpenSky = Boolean(sun?.baseColorFn || sun?.floorFn)
@@ -1463,6 +1503,32 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
             const mistCol = mix(vec3(lum).mul(vec3(0.80, 0.93, 1.12)), L.openSkyHorizonColor, float(0.32)).mul(0.76)
             inscatter.assign(mix(inscatter, mistCol, mist))
           }
+        })
+      })
+      // Height-banded rolling swamp marsh mist for Mire atmosphere studies (#1321): zero extra samplers,
+      // keeps immediate foreground crisp, pools organically in valleys so foreground ridges silhouette cleanly.
+      if (allowValleyMist) If(mireMistU.x.greaterThan(1e-6), () => {
+        const dEff = L.dist.sub(mireMistShapeU.y).toVar() as N
+        If(dEff.greaterThan(0), () => {
+          const tOn = clamp(dEff.mul(mireMistShapeU.z), float(0), float(1)).toVar() as N
+          const onset = tOn.mul(tOn).mul(float(3).sub(tOn.mul(2)))
+          const relY = py.sub(sea).toVar() as N
+          const pathMean = meanExp(mireMistU.z, mireMistU.w, max(relY, float(-5)).mul(mireMistShapeU.x))
+          const tBand = clamp(relY.sub(mireMistShapeU.w).mul(mireMistBandU.x), float(0), float(1)).toVar() as N
+          const ridgeFade = float(1).sub(tBand.mul(tBand).mul(float(3).sub(tBand.mul(2))).mul(mireMistBandU.y))
+          const pxz = (at ? (at.world as N).xz : pXZ) as N
+          const billow = sin(pxz.x.mul(0.011).add(pxz.y.mul(0.007))).mul(cos(pxz.y.mul(0.013).sub(pxz.x.mul(0.006)))).mul(0.26).add(0.82)
+          const tauMist = mireMistU.x.mul(dEff).mul(onset).mul(pathMean).mul(ridgeFade).mul(billow)
+          const mist = min(float(1).sub(exp(tauMist.negate())), mireMistU.y).toVar() as N
+          If(mist.greaterThan(0.001), () => {
+            transmit.mulAssign(float(1).sub(mist))
+            if (scatter) {
+              const lum = dot(L.openSkyHorizonColor, vec3(0.2126, 0.7152, 0.0722))
+              const tinted = mireMistTintU.mul(lum.mul(0.86))
+              const mistCol = mix(L.openSkyHorizonColor.mul(0.82), tinted, mireMistBandU.w).add(mireMistTintU.mul(mireMistBandU.z))
+              inscatter.assign(mix(inscatter, mistCol, mist))
+            }
+          })
         })
       })
       // A fog bank lying across a shore reads the same on land and water, at the horizon too. (Easing it

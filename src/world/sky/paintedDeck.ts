@@ -34,7 +34,7 @@
  * module-private values in cloudStrata.ts. Once that file exports them, import them here.
  * tests/sky/painted-deck.test.ts fails if a mirrored number drifts in the meantime.
  */
-import { Vector2, Vector3 } from 'three/webgpu'
+import { Vector2, Vector3, Vector4 } from 'three/webgpu'
 import {
   Fn, If, Loop, abs, acos, clamp, dot, exp, float, int, inverseSqrt, length, max, min, mix, pow, renderGroup,
   select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, vec2, vec3, vec4, wgslFn,
@@ -61,6 +61,7 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted } from '../weather/haze
 import { nightClouds, sharedWeather } from '../weather/params'
 import { sharedTurn, sharedTurnKey } from '../weather/weatherStateNodes'
 import { neutralWeatherTexture } from '../weather/weatherMap'
+import { mireMoodSpec } from '../weather/mireMood'
 import { skyPaintedDeck, skyPaintedDeckSoftness } from './skyParams'
 import { drawnSunHeight, placeLight, terminatorOn } from './terminatorNodes'
 
@@ -275,8 +276,9 @@ const _span = { base: 0, top: 0, rise: 0 }
  * volume's own amount is taken at its registry default: the amount the marching level uses.
  */
 export function deckPlacement(clouds: DeckPlacementInputs, settings: DeckPlacementSettings = liveSettings(_settings), out = {} as DeckPlacement): DeckPlacement {
+  const mire = mireMoodSpec(clouds.look)
   const strata = strataFor(clouds.look ?? 2, clouds.atmosphere)
-  out.base = settings.base * (0.5 + clouds.elevation)
+  out.base = settings.base * (0.5 + clouds.elevation) * (mire ? mire.cloudMorph.baseScale : 1)
   out.thickness = deckThickness(settings.depth, strata, settings.billow)
   out.invTileSize = 1 / Math.max(1, clouds.worldSize)
   out.cells = Math.max(1, Math.round(clouds.worldSize * clouds.scale * (1 / 0.024)))
@@ -481,7 +483,10 @@ export function createPaintedDeck(): PaintedDeck {
   type Frame = { renderId?: number; camera?: { isPerspectiveCamera?: boolean; parent?: { type?: string } | null; matrixWorld?: { elements: ArrayLike<number> }; position?: { y?: number } } | null }
   const p = {} as DeckPlacement
   const light = createDeckLight()
-  const s = { id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0 }
+  const s = {
+    id: -1 as number | undefined, on: 0, invR: 0, radius: 1e6, invThickness: 1, cirrus: 0, speed: 0,
+    mireMorph: new Vector4(0, 0, 0, 0), mireRift: new Vector4(0, 0, 0, 0), mireExtras: new Vector4(0, 1, 1, 0),
+  }
   const altitude = { mid: 0, cirrus: 0 }
   const weatherNode: N = texture(neutralWeatherTexture())
   const shapeNode: N = texture3D(blankCloudVolume())
@@ -502,6 +507,17 @@ export function createPaintedDeck(): PaintedDeck {
     s.on = source && atlas ? mode : 0
     if (!source || !s.on) return s
     deckPlacement(source.clouds, undefined, p)
+    const mire = mireMoodSpec(source.clouds.look)
+    if (mire) {
+      const cm = mire.cloudMorph
+      s.mireMorph.set(cm.flatten, cm.shear, cm.strataBands, cm.bellyContrast)
+      s.mireRift.set(cm.riftTint[0], cm.riftTint[1], cm.riftTint[2], cm.riftStrength)
+      s.mireExtras.set(cm.sheetForce, cm.hazeKeep, cm.stretch, 0)
+    } else {
+      s.mireMorph.set(0, 0, 0, 0)
+      s.mireRift.set(0, 0, 0, 0)
+      s.mireExtras.set(0, 1, 1, 0)
+    }
     s.invThickness = 1 / Math.max(1e-6, p.thickness)
     strataAltitudes(p.base + p.thickness, postCloudMidHeight.value, postCloudCirrusHeight.value, altitude)
     s.cirrus = altitude.cirrus
@@ -516,6 +532,10 @@ export function createPaintedDeck(): PaintedDeck {
   }
   const num = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate((frame: Frame) => { refresh(frame); return read() ?? 0 })
   const vec = (read: () => Vector3): N => uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector3 }) => { refresh(frame); self.value.copy(read()) })
+  const vec4u = (read: () => Vector4): N => uniform(new Vector4()).setGroup(renderGroup).onRenderUpdate((frame: Frame, self: { value: Vector4 }) => { refresh(frame); self.value.copy(read()) })
+  const mireMorph = vec4u(() => s.mireMorph)
+  const mireRift = vec4u(() => s.mireRift)
+  const mireExtras = vec4u(() => s.mireExtras)
   const live = (read: () => number): N => uniform(0).setGroup(renderGroup).onRenderUpdate(read)
 
   const mode = num(() => s.on)
@@ -611,9 +631,13 @@ export function createPaintedDeck(): PaintedDeck {
       })
       const place01 = horizontal.mul(invTileSize).toVar()
       // Look 1 hands in the column's reference read: no second look at the weather map.
-      const weather = known ?? deckWeather(place01).toVar()
+      const weather = (known ? vec4(known) : deckWeather(place01)).toVar()
+      If(mireExtras.x.greaterThan(0.001), () => {
+        weather.g.assign(mix(weather.g, float(0.06), mireExtras.x))
+        weather.r.assign(smoothstep(0.12, 0.88, weather.r))
+      })
       /** The shape noise's place for this column, as the march moves and stretches it. */
-      const shapeAt = (kind: N, sheet: N, tower: N, hb: N): N => {
+      const shapeAt = (kind: N, sheet: N, tower: N, hb: N, needMod?: N): N => {
         const moved = vec2(0, 0).toVar()
         If(warp.greaterThan(0.0001), () => {
           const turn = place01.yx.mul(Math.PI * 2).add(vec2(1.7, 0.4))
@@ -622,8 +646,22 @@ export function createPaintedDeck(): PaintedDeck {
         If(breakup.greaterThan(0.0001), () => {
           moved.addAssign(vec2(kind.sub(0.5), weather.b.sub(0.5)).mul(WEATHER_WARP).add(vec2(WIND_LEAN[0], WIND_LEAN[1]).mul(hb)).mul(breakup))
         })
-        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved)
-        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH))))
+        const placeXZ = horizontal.mul(tileScale).add(driftTile).add(moved).toVar()
+        const upward = float(1).add(breakup.mul(sheet.mul(SHEET_FLATTEN).sub(tower.mul(TOWER_STRETCH)))).toVar()
+        If(mireMorph.x.greaterThan(0.001), () => {
+          const rx = placeXZ.x.mul(0.84).add(placeXZ.y.mul(0.54)).toVar()
+          const ry = placeXZ.y.mul(0.84).sub(placeXZ.x.mul(0.54)).toVar()
+          const invSt = float(1).div(mireExtras.z.max(0.5)).toVar()
+          const rip = sin(ry.mul(4.5).add(hb.mul(5.0))).mul(0.16).mul(mireMorph.y)
+          const sx = rx.mul(invSt).add(hb.mul(mireMorph.y).mul(0.95)).add(rip).toVar()
+          const sy = ry.mul(mireExtras.z.mul(0.85)).add(hb.mul(mireMorph.y).mul(0.32)).toVar()
+          placeXZ.assign(vec2(sx.mul(0.84).sub(sy.mul(0.54)), sx.mul(0.54).add(sy.mul(0.84))))
+          upward.mulAssign(mireMorph.x)
+          if (needMod) {
+            const bandWave = sin(hb.mul(Math.PI * 2).mul(mireMorph.z).add(rx.mul(2.6))).mul(0.5).add(0.5)
+            needMod.addAssign(float(1).sub(bandWave).mul(0.105))
+          }
+        })
         return shapeNode.sample(vec3(placeXZ.x, lift.mul(tileScale).mul(upward).add(evShape), placeXZ.y)).level(float(0))
       }
       if (useF16) {
@@ -634,10 +672,11 @@ export function createPaintedDeck(): PaintedDeck {
         within.assign(col.y)
         If(col.x.greaterThanEqual(0), () => {
           const kind = col.w, k2 = kind.mul(2)
-          const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z).toVar()
-          const dense = (paintedShapeF16({ shape, needIn: col.x, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
+          const needUse = float(col.x).toVar()
+          const shape = shapeAt(kind, float(1).sub(clamp(k2, 0, 1)), clamp(k2.sub(1), 0, 1), col.z, needUse).toVar()
+          const dense = (paintedShapeF16({ shape, needIn: needUse, wIn: col.y, blur15: blur ? blur.mul(1.5) : float(0) }) as N).toVar()
           If(dense.greaterThan(0), () => {
-            if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(col.x))
+            if (depth) depth.assign(shape.r.sub(float(1).sub(dot(shape.gba, OCTAVE_WEIGHTS)).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).sub(needUse))
             rho.assign(blur ? dense.mul(deckDensity).mul(col.z.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
           })
         })
@@ -670,14 +709,15 @@ export function createPaintedDeck(): PaintedDeck {
           const baseNeed = float(1).sub(local.mul(COVER_FILL)).add(float(1).sub(profile).mul(PROFILE_CUT))
           const need = (blur ? baseNeed.sub(blur.mul(0.5)) : baseNeed).toVar()
           If(need.lessThan(1 + CREASE_CUT * 0.5), () => {
-            const shape = shapeAt(kind, sheet, tower, hb).toVar()
-            If(shape.r.add(CREASE_CUT * 0.5).greaterThan(need), () => {
+            const needUse = float(need).toVar()
+            const shape = shapeAt(kind, sheet, tower, hb, needUse).toVar()
+            If(shape.r.add(CREASE_CUT * 0.5).greaterThan(needUse), () => {
               const cells3 = dot(shape.gba, OCTAVE_WEIGHTS)
               const body = shape.r.sub(float(1).sub(cells3).mul(CREASE_CUT)).add(CREASE_CUT * 0.5).toVar()
-              If(body.greaterThan(need), () => {
+              If(body.greaterThan(needUse), () => {
                 const edge = blur ? w.mul(0.03).add(0.025).add(blur.mul(1.5)) : w.mul(0.03).add(0.025)
-                const dense = smoothstep(need, need.add(edge), body)
-                if (depth) depth.assign(body.sub(need))
+                const dense = smoothstep(needUse, needUse.add(edge), body)
+                if (depth) depth.assign(body.sub(needUse))
                 rho.assign(blur ? dense.mul(deckDensity).mul(hb.min(1).mul(0.6).add(0.7)) : dense.mul(deckDensity))
               })
             })
@@ -863,7 +903,19 @@ export function createPaintedDeck(): PaintedDeck {
                 }
               })
               const starAdd = starTerm.mul(within.mul(0.55).add(0.45)).mul(albedo.mul(0.45).add(0.55))
-              radiance.addAssign(ambient.add(direct).mul(albedo).add(starAdd).mul(alpha).mul(transmission))
+              If(mireMorph.w.greaterThan(0.001), () => {
+                const bellyDark = lower.mul(lower).mul(mireMorph.w).mul(0.68).mul(float(1).sub(L.deckNight.mul(0.55))).toVar()
+                ambient.mulAssign(float(1).sub(bellyDark))
+                direct.mulAssign(float(1).sub(bellyDark.mul(0.45)))
+              })
+              const illum = ambient.add(direct).mul(albedo).add(starAdd).toVar()
+              If(mireRift.w.greaterThan(0.001), () => {
+                const thinEdge = smoothstep(0.015, 0.28, rho).mul(float(1).sub(smoothstep(0.28, 0.85, rho)))
+                const lowSky = invHermite(direction.y, 0.01, 1 / 0.56)
+                const riftLuma = max(dot(horizon, vec3(0.2126, 0.7152, 0.0722)).add(dot(L.deckSun, vec3(0.2126, 0.7152, 0.0722)).mul(0.14)), float(0.045))
+                illum.addAssign(mireRift.xyz.mul(mireRift.w).mul(thinEdge).mul(lowSky.mul(0.75).add(0.25)).mul(riftLuma).mul(1.65))
+              })
+              radiance.addAssign(illum.mul(alpha).mul(transmission))
               }
               transmission.mulAssign(float(1).sub(alpha))
             })

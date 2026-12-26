@@ -5,6 +5,7 @@
  * cloudStrata.ts builds the same formulas as nodes and takes the per-frame colours from here.
  */
 import { moonAmount, nightAmount, smoothstep, sunlightColor, type RGB, type SkyParams, type Vec3 } from '../../world/sky/skyMath'
+import { mireMoodSpec } from '../../world/weather/mireMood'
 
 /** What one planet's sky carries. Every amount is 0 for none. */
 export interface CloudStrata {
@@ -272,6 +273,8 @@ export function sierraCloudSheets(daylight: number, coverage: number, density: n
 /** A planet's strata. An airless world has none, whatever its look. */
 export function strataFor(look: unknown, atmosphere: number): Readonly<CloudStrata> {
   if (!(atmosphere > 0)) return NO_CLOUDS
+  const mire = mireMoodSpec(look)
+  if (mire) return mire.strata
   return (typeof look === 'number' && Number.isInteger(look) ? CLOUD_STRATA[look] : undefined) ?? CLOUD_STRATA[2]
 }
 

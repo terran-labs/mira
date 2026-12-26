@@ -4,6 +4,7 @@
  */
 import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
 import { marsForwardShare, marsSkyActive } from '../../world/sky/marsSky'
+import { mireMoodSpec } from '../../world/weather/mireMood'
 
 export type RGB = [number, number, number]
 
@@ -98,6 +99,10 @@ export function lookForKind(kind: unknown): Look {
 
 /** Worlds without a valid visual biome retain their terrain kind's original grade. */
 export function lookForScene(kind: unknown, terrainLook: unknown, biomeLooks: number): Look {
+  if (biomeLooks > 0) {
+    const mire = mireMoodSpec(terrainLook)
+    if (mire) return mire.look
+  }
   const recipe = biomeLooks > 0 ? recipeIdForLook(terrainLook) : null
   return recipe ? BIOME_LOOKS[recipe] : lookForKind(kind)
 }
