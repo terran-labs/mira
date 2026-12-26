@@ -33,7 +33,7 @@ import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/c
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
@@ -51,6 +51,31 @@ function world(planet: string, seed: number) {
   const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
   return data
 }
+
+describe('air in front of a cave (#1360)', () => {
+  const access = (d: number) => skyAccess(d, caveFalloff.def.default, caveFloor.def.default)
+  const wall = access(75)
+
+  it('keeps the same column of sunlit haze across the distant opening and hillside', () => {
+    // The Desert portal on 645987 is about 187 m from the reported camera.
+    for (const metres of [187, 300]) {
+      expect(caveFogAccess(1, wall, metres)).toBeCloseTo(caveFogAccess(1, 1, metres))
+      expect(caveFogAccess(1, 1, metres)).toBe(1)
+    }
+  })
+
+  it('retains the shadow close to the entrance', () => {
+    for (const d of [5, 10, 15]) expect(caveFogAccess(1, access(d), d)).toBe(access(d))
+  })
+
+  it('does not add outdoor sky to a deep view between two cave walls', () => {
+    for (const d of [30, 80, 300]) {
+      expect(caveFogAccess(access(55), wall, d)).toBe(wall)
+      expect(caveFogAccess(0, 0, d)).toBe(0)
+      expect(caveFogAccess(0, 1, d)).toBe(1)
+    }
+  })
+})
 
 describe('the sky access curve', () => {
   it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {

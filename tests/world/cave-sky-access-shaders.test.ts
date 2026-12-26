@@ -7,7 +7,8 @@
  */
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
-import { positionWorld, uniform, renderGroup, vec3, vec4, float } from 'three/tsl'
+import { attribute, positionWorld, uniform, renderGroup, vec3, vec4, float } from 'three/tsl'
+import { caveAccessAt, fogScaleAt } from '../../src/world/sky/terminatorNodes'
 import { caveSkyAccess, setTerrainSkyHeight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { ClipmapField } from '../../src/world/terrain/clipmapField'
 
@@ -29,6 +30,26 @@ function builder(Builder: typeof T.WGSLNodeBuilder | typeof T.GLSLNodeBuilder) {
     return { vertex: b.vertexShader, fragment: b.fragmentShader }
   }
 }
+
+it('uses the camera and ray length for haze while sharing the wall lookup (#1360)', () => {
+  // Distinct inputs let us see whether the real fog graph drops either
+  // term, independent of the names assigned to its uniforms by three.
+  const g = new T.PlaneGeometry()
+  for (const name of ['eyeAccess', 'rayMetres']) g.setAttribute(name, new T.Float32BufferAttribute([1, 1, 1, 1], 1))
+  const rock = new T.MeshBasicNodeMaterial(), fog = new T.MeshBasicNodeMaterial()
+  rock.colorNode = vec3(caveAccessAt(positionWorld))
+  const air = fogScaleAt(positionWorld, attribute('rayMetres', 'float'), attribute('eyeAccess', 'float'))
+  fog.colorNode = vec3(air, caveAccessAt(positionWorld), 0)
+  const reads = (code: string) => (code.match(/textureSampleLevel|textureLod/g) ?? []).length
+  for (const B of [T.WGSLNodeBuilder, T.GLSLNodeBuilder]) {
+    const build = builder(B)
+    const wall = build(new T.Mesh(g, rock))
+    const both = build(new T.Mesh(g, fog))
+    expect(both.vertex).toContain('eyeAccess')
+    expect(both.vertex).toContain('rayMetres')
+    expect(reads(both.fragment)).toBe(reads(wall.fragment))
+  }
+})
 
 it('declares every uniform it reads, in every material built after the first, in WGSL and GLSL', () => {
   const g = new T.PlaneGeometry()

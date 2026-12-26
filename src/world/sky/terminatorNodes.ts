@@ -23,7 +23,7 @@ import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
 import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
 import { isSelfLit } from './selfLit'
 
@@ -314,11 +314,14 @@ function getSharedTerminator(builder: NodeBuilder, world: N): SharedTerminatorTe
 }
 
 class SharedFogScaleNode extends ThreeNode {
-  constructor(private readonly world: N) { super() }
+  constructor(private readonly world: N, private readonly distance: N, private readonly outdoor: N) { super() }
   override getNodeType(): string { return 'float' }
   override setup(builder: NodeBuilder): ThreeNode {
-    // The fog inside a cave scatters only the sky light that reaches it (#715).
-    const access = caveAccessHere(builder, this.world)
+    // The wall can be dark behind a long column of sunlit air (#1360).
+    // Keep the wall's access for short and sheltered views, and for the
+    // surface lighting and minimum below. Only the air gets this lift.
+    const front = this.outdoor.mul(smoothstep(CAVE_FOG_NEAR, CAVE_FOG_FAR, this.distance))
+    const access = max(caveAccessHere(builder, this.world), front)
     const cached = sharedTerminatorByBuilder.get(builder)
     if (cached && cached.world === this.world) return (cached.terms.w as N).mul(access) as ThreeNode
     return (fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as N).mul(access) as ThreeNode
@@ -326,8 +329,8 @@ class SharedFogScaleNode extends ThreeNode {
 }
 
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
-export function fogScaleAt(world: N): N {
-  return nodeObject(new SharedFogScaleNode(world))
+export function fogScaleAt(world: N, distance: N, outdoor: N): N {
+  return nodeObject(new SharedFogScaleNode(world, distance, outdoor))
 }
 
 class CaveAccessNode extends ThreeNode {

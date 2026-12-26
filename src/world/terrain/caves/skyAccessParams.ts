@@ -239,6 +239,17 @@ export function cavernDepthCue(access: number): number {
   return t * t * (3 - 2 * t)
 }
 
+// A short view into the mouth takes its light from the rock. Beyond a
+// passage length, most of an outdoor sightline is in front of the hill.
+export const CAVE_FOG_NEAR = 15
+export const CAVE_FOG_FAR = 180
+
+/** CPU equivalent of the sky share of the air in SharedFogScaleNode (#1360). */
+export function caveFogAccess(camera: number, surface: number, metres: number): number {
+  const t = Math.min(1, Math.max(0, (metres - CAVE_FOG_NEAR) / (CAVE_FOG_FAR - CAVE_FOG_NEAR)))
+  return Math.max(surface, (1 - cavernDepthCue(camera)) * t*t*(3 - 2*t))
+}
+
 /** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
 export const ACCESS_CELL = 1
 /** Rock kept round the carved plan, so walls with relief past the plan still read the passage's value. */

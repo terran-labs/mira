@@ -46,6 +46,7 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { cavernDepthCue } from './terrain/caves/skyAccessParams'
 import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
@@ -781,7 +782,9 @@ export function createEnvironment(
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = evalFogBaseCol(view, distCam)
-  const fogPlaceScale = fogScaleAt(positionWorld).toVar()
+  let outdoor = 1
+  const outdoorU = live(1, () => outdoor)
+  const fogPlaceScale = fogScaleAt(positionWorld, distCam, outdoorU).toVar()
   /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
   let nightLevelNow = 1
   let dimLook = NaN
@@ -805,7 +808,7 @@ export function createEnvironment(
         (fogState.side.z - fogLighting.scatter.z) * nightLevelNow + fogLighting.scatter.z,
       ),
       place: fogPlaceScale,
-      placeFn: (world) => fogScaleAt(world ?? positionWorld),
+      placeFn: (world, dist) => fogScaleAt(world ?? positionWorld, dist, outdoorU),
       floorFn: (world) => caveFogFloorAt(world ?? positionWorld),
       fxColor: fogSide,
       fxColorRead: () => fogState.side,
@@ -1899,9 +1902,11 @@ export function createEnvironment(
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
+    const cameraAccess = skyAccessHere(camPos.x, camPos.y, camPos.z)
+    outdoor = 1 - cavernDepthCue(cameraAccess)
     scene.userData.headlightLevel = Math.max(
       daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost),
-      caveToHeadlights(skyAccessHere(camPos.x, camPos.y, camPos.z)),
+      caveToHeadlights(cameraAccess),
     )
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay

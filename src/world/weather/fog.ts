@@ -240,7 +240,7 @@ export interface FogSun {
    */
   place?: N
   /** Lazy builder for `place` so evalInScope skips fogScaleAt on zero-haze / airless fragments. */
-  placeFn?: (world?: N) => N
+  placeFn?: (world: N | undefined, dist: N) => N
   /** Lazy builder for a colour added to the fog's colour at a point: the cave minimum's floor (#715). */
   floorFn?: (world?: N) => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
@@ -1323,12 +1323,14 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const openSkyHorizonCol = (separateOpenSky ? vec3(0).toVar() : skyHorizonCol) as N
     if (scatter) If(hasAir, () => {
       dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
-      if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
-      const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : (color as N)).toVar() as N
-      if (separateOpenSky) openSkyHorizonCol.assign(rawSkyCol)
-      const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
-      const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
-      skyHorizonCol.assign(baseCol)
+      if (sun?.placeFn) placeVal.assign(sun.placeFn(at?.world, distL))
+      // Keep just the two colours needed later by the valley mist and veil.
+      openSkyHorizonCol.assign(sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : color)
+      if (separateOpenSky) {
+        const placed = sun?.baseColorFn ? openSkyHorizonCol.mul(placeVal) : openSkyHorizonCol
+        skyHorizonCol.assign(sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed)
+      }
+      const baseCol = skyHorizonCol
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
         fCol.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
