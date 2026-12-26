@@ -386,11 +386,12 @@ function applyArchitecturalSolidNodes(
       // trapped air through the ice with the stone's existing grain, in local metres so
       // a bed continues around a corner and never shifts as the world wraps.
       If(c.greaterThan((GLACIAL_ICE + 1) / 2), () => {
-        const bed = positionLocal.dot(vec3(0.46, 1, -0.32)).add(mottle.mul(5)).add(streak.mul(3)).toVar()
+        const bed = positionLocal.dot(vec3(0.46, 1, -0.32)).add(mottle.mul(3.4)).add(streak.mul(2)).toVar()
         const fold = sin(bed.mul(1.9).add(positionLocal.z.mul(0.63))).toVar()
         const seam = fract(bed.mul(0.74).add(fold.mul(0.23))).sub(0.5).abs()
-        const frost = float(1).sub(seam.mul(14)).clamp(0, 1).mul(0.45).add(fold.mul(0.14).add(0.15))
-        const blue = stone.mul(vec3(0.45, 0.78, 1.08))
+        const vein = float(1).sub(seam.mul(17)).clamp(0, 1).mul(fold.mul(0.12).add(0.21))
+        const frost = vein.add(fold.mul(0.075).add(0.095))
+        const blue = stone.mul(vec3(0.54, 0.88, 1.08))
         stone.assign(mix(stone, mix(blue, vec3(0.72, 0.96, 1), frost), w))
       }).ElseIf(c.greaterThan(0.001), () => {
         const row = fract(cut.mul(invSpacing).add(mx_noise_float(positionLocal.mul(0.25)).mul(0.03)))

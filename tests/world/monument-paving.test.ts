@@ -15,7 +15,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, RAPIER, initPhysics } from '../../src/core/physics'
 import { VEHICLE_KINDS, createVehicle } from '../../src/vehicles'
-import type { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { tyreGeometry, type MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { applyPlanet } from '../../src/world/planets'
 import { canonicalSeed } from '../../src/core/publicWorlds'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -234,6 +234,8 @@ const worst = (m: Misfit[]) => m.sort((a, b) => b.gap - a.gap).slice(0, 5).map(f
 
 describe('every surface a landmark or structure draws matches its solid colliders at all heights (#484, #491)', () => {
   it('keeps the Glacial core solid, the flutes open and the outer dial clear for driving (#1279)', () => {
+    const tyre = tyreGeometry(1)
+    const steeringWidth = 2 * (tyre.x + tyre.radius)
     // Nymlineth's monument sub-seed, then other cuts of the crown. A hull across a flute
     // would stop a probe in open air, while a triangle shell alone has a hollow centre.
     for (const seed of [884562705, 3, 977, 40213]) {
@@ -251,7 +253,7 @@ describe('every surface a landmark or structure draws matches its solid collider
             const a = i * Math.PI / 24, x = Math.cos(a), z = Math.sin(a)
             const ray = new RAPIER.Ray({ x: x * radius, y, z: z * radius }, { x: -x, y: 0, z: -z })
             const hit = solid.castRay(ray, radius, true)
-            expect(hit?.timeOfImpact).toBeGreaterThan(3)
+            expect(hit?.timeOfImpact).toBeGreaterThan(steeringWidth)
             // Above the high side of the paving, compare to the first visible face.
             if (y > 2) expect(hit!.timeOfImpact).toBeCloseTo(drawn.castRay(ray, radius, true)!.timeOfImpact, 3)
           }
