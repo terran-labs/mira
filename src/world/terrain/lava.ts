@@ -1299,12 +1299,13 @@ export function glacialPlantingSurvey(ground: HeightSampler): HeightSampler {
   const heights = data.heights.slice()
   for (const p of data.springClearings) {
     visitNearPolyline(data, [p, p], false, p.radius + SCORCH_RADIUS, (i, d) => {
-      if (d < p.radius) return
       const target = poolProfile(p.surface, d / poolBank(data, p, i))
       if (target < heights[i]) heights[i] += (target - heights[i]) * smoothstep(ROAD_FLAT_HALF + 1, ROAD_FLAT_HALF + 5.5, data.roadDist[i])
     })
   }
-  const survey = { ...data, heights }
+  // Only this private sampler sees the former banks. No water, ice or collider
+  // builder reads the planting survey.
+  const survey = { ...data, heights, lava: { ...data.lava, pools: poolLayoutDiscs(data) } }
   containBasins(survey, data.springClearings)
   return new HeightSampler(survey)
 }
