@@ -9,6 +9,7 @@
  * Stones are ranked: solid boulders always draw (rank 0), other boulders and shallows next,
  * and cobbles thin first when the quality preset's shore-boulder share lowers.
  */
+import { BANK_CLEARANCE, clearsWater, POOL_CLEARANCE } from './rockWater'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import { nearCavern } from './caves/cavernLayout'
@@ -135,7 +136,6 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
   const structures = structuralOccupancy(data)
   const occupied = new SceneryOccupancy(size)
   for (const rock of erratics) occupied.register({ x: rock.x, z: rock.z, radius: rock.radius, clearance: 0, category: 'erratic' })
-  const pools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
   const normal = { x: 0, y: 1, z: 0 }
   let solids = 0
 
@@ -148,11 +148,7 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
       const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 2.5
       if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
     }
-    for (const river of data.lava.rivers) {
-      const clear = river.width * 0.5 + radius + 1.5
-      if (distanceToPolylineCapped(river.points, false, x, z, clear) < clear) return false
-    }
-    if (pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + radius + 2)) return false
+    if (!clearsWater(data, x, z, radius)) return false
     for (const cave of data.caves ?? []) {
       if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return false
     }
@@ -240,7 +236,7 @@ export function plantAlpineShoreBoulders(data: TerrainData, sampler: HeightSampl
   /** A small stone lying in the apron. Cobbles may touch each other but not sit inside a boulder. */
   function cobble(x: number, z: number, s: number, bits: number, rank: number): void {
     if (cobbles.length >= SHORE_COBBLE_CAP) return
-    const radius = s * 1.1
+    const radius = s * 1.5
     if (!siteClear(x, z, radius) || occupied.overlaps(x, z, radius * 0.3, 0)) return
     const ground = sampler.heightAt(x, z)
     if (!Number.isFinite(ground) || ground > 1.4 || ground < -1.1) return
@@ -546,7 +542,7 @@ function* multiLakeShoreBoulderSteps(
 ): Generator<SliceStep, ShoreBoulder[]> {
   if (!hasMultiLakeShoreBoulders(data)) return []
   const lakes = collectMultiLakeTargets(data)
-  if (!lakes.length) return []
+  if (!lakes.length && !data.lava.rivers.length) return []
 
   const seed = subSeed(data.seed, 7622)
   const size = data.size, half = size / 2
@@ -556,7 +552,6 @@ function* multiLakeShoreBoulderSteps(
   const structures = structuralOccupancy(data)
   const occupied = new SceneryOccupancy(size)
   for (const rock of erratics) occupied.register({ x: rock.x, z: rock.z, radius: rock.radius, clearance: 0, category: 'erratic' })
-  const allPools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
   const normal = { x: 0, y: 1, z: 0 }
   let solids = 0
 
@@ -567,25 +562,23 @@ function* multiLakeShoreBoulderSteps(
     { x: [1.08, 1.36], z: [0.86, 1.10], y: [0.84, 1.10], tilt: 0.24 },
   ] as const
 
-  for (let li = 0; li < lakes.length; li++) {
+  // Reserve a share of the same batches for tributaries before the large lakes fill them.
+  for (let li = -1; li < lakes.length; li++) {
     const lake = lakes[li]
-    const waterY = lake.waterY
+    let waterY = lake?.waterY ?? 0
     const lSeed = subSeed(seed, li * 53 + 7)
     // Per-lake budget split: primary pad-side lake gets generous hero coverage, every secondary lake gets full shoreline framing.
     const remainingLakes = lakes.length - li
-    const lakeBoulderBudget = lake.primary
+    const lakeBoulderBudget = !lake ? 88 : lake.primary
       ? Math.min(130, Math.round(SHORE_BOULDER_CAP * 0.42))
       : Math.max(42, Math.floor((SHORE_BOULDER_CAP - boulders.length) / remainingLakes))
-    const lakeSolidBudget = lake.primary
+    const lakeSolidBudget = !lake ? 42 : lake.primary
       ? Math.min(62, Math.round(SHORE_SOLID_CAP * 0.40))
       : Math.max(20, Math.floor((SHORE_SOLID_CAP - solids) / remainingLakes))
-    const lakeCobbleBudget = lake.primary
+    const lakeCobbleBudget = !lake ? 300 : lake.primary
       ? Math.min(950, Math.round(SHORE_COBBLE_CAP * 0.38))
       : Math.max(280, Math.floor((SHORE_COBBLE_CAP - cobbles.length) / remainingLakes))
     let lakeBoulders = 0, lakeSolids = 0, lakeCobbles = 0
-
-    // Other water pools (excluding this lake itself) so we never block another pool's centre.
-    const otherPools = allPools.filter(p => Math.hypot(wrapDelta(p.x, lake.x, size), wrapDelta(p.z, lake.z, size)) > 16)
 
     const siteClear = (x: number, z: number, radius: number): boolean => {
       if (Math.abs(x) + radius > half - data.cell || Math.abs(z) + radius > half - data.cell) return false
@@ -595,11 +588,7 @@ function* multiLakeShoreBoulderSteps(
         const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 2.5
         if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return false
       }
-      for (const river of data.lava.rivers) {
-        const clear = river.width * 0.5 + radius + 1.5
-        if (distanceToPolylineCapped(river.points, false, x, z, clear) < clear) return false
-      }
-      if (otherPools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + radius + 2)) return false
+      if (!clearsWater(data, x, z, radius)) return false
       for (const cave of data.caves ?? []) {
         if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 2) return false
       }
@@ -663,7 +652,7 @@ function* multiLakeShoreBoulderSteps(
 
     const placeCobble = (x: number, z: number, s: number, bits: number, rank: number): void => {
       if (cobbles.length >= SHORE_COBBLE_CAP || lakeCobbles >= lakeCobbleBudget) return
-      const radius = s * 1.1
+      const radius = s * 1.5
       if (!siteClear(x, z, radius) || occupied.overlaps(x, z, radius * 0.3, 0)) return
       const ground = sampler.heightAt(x, z)
       const rel = ground - waterY
@@ -676,6 +665,55 @@ function* multiLakeShoreBoulderSteps(
         kind: 1, form: 0, solid: false, rank, waterY,
       })
       lakeCobbles++
+    }
+
+    if (!lake) {
+      // Shoulder blocks sit back from the water. Smaller stones trail toward the bend.
+      // Try both banks independently so a road on one never closes the other.
+      const cluster = (x: number, z: number, nx: number, nz: number, key: number) => {
+        const large = unit(key, 9) < 0.45
+        for (let j = 0; j < 7; j++) {
+          const bits = hash2(key, j, seed)
+          const scale = j === 0 && large ? 1.5 + unit(bits, 9) * 1.8
+            : j < 3 ? 0.46 + unit(bits, 9) * 0.65 : 0.12 + unit(bits, 9) * 0.22
+          const along = j === 0 ? 0 : (unit(bits, 16) - 0.5) * 8
+          const back = scale * 1.7 + unit(bits, 1) * 1.4
+          const px = x + nx * back - nz * along, pz = z + nz * back + nx * along
+          if (j < 3) placeBoulder(px, pz, scale, bits, 0.1, { minRel: 0, minNormal: 0.68 })
+          else placeCobble(px, pz, scale, bits, unit(bits, 22) * 0.5)
+        }
+      }
+      // Visit each reach once per round. No single long river gets the whole allowance.
+      const rivers = data.lava.rivers
+      for (let pass = 0; pass < 12 && lakeBoulders < lakeBoulderBudget; pass++) {
+        for (let ri = 0; ri < rivers.length; ri++) {
+          const river = rivers[ri], line = river.points
+          const key = hash2(ri, pass, seed)
+          if (pass < 3 && river.pool.radius > 0 && !river.seaMouth && !river.tributary) {
+            const pool = river.pool
+            const angle = (pass + unit(key, 6)) * TAU / 3
+            const nx = Math.cos(angle), nz = Math.sin(angle)
+            waterY = pool.surface
+            cluster(pool.x + nx * (pool.radius + POOL_CLEARANCE), pool.z + nz * (pool.radius + POOL_CLEARANCE), nx, nz, key)
+          }
+          if (line.length < 3) continue
+          const i = 1 + Math.floor(((pass * 0.618 + unit(hash2(ri, 0, seed), 3)) % 1) * (line.length - 2))
+          const a = line[i - 1], b = line[i], c = line[i + 1]
+          const dx = c.x - a.x, dz = c.z - a.z, length = Math.hypot(dx, dz)
+          if (length < 0.1 || Math.abs(c.y - a.y) > length * 0.4) continue
+          const outside = (b.x - a.x) * dz - (b.z - a.z) * dx > 0 ? -1 : 1
+          waterY = b.y
+          for (const side of [outside, -outside]) {
+            const nx = -dz / length * side, nz = dx / length * side
+            const offset = river.width * 0.5 + BANK_CLEARANCE
+            const before = boulders.length
+            cluster(b.x + nx * offset, b.z + nz * offset, nx, nz, key ^ side)
+            if (boulders.length > before) break
+          }
+        }
+        yield
+      }
+      continue
     }
 
     const lakeward = (x: number, z: number): [number, number] => {

@@ -54,6 +54,8 @@ import { resetWaterSight, waterSight } from './sight'
 import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, CAUSTIC_RIVER_SLOTS, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, CAUSTIC_WATERFALL_MAX_SLOPE, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterExposureScale, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
 import type { TerrainData } from '../terrain/generate'
+import { wetShare } from './projectedLight'
+import { alpineIceLine } from '../terrain/alpineIce'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 
@@ -268,24 +270,18 @@ const callCausticPattern = (proj: N, sunDisp: N, tNow: N): N => Fn((_: unknown[]
   return causticPatternFn(proj, sunDisp, tNow)
 })()
 
-/**
- * Pure shader helper for local river-channel caustic containment (#1315): returns the local sloped
- * river surface height if `pxz` lies strictly within capsule `(segA, segD)`, else CAUSTIC_NO_LEVEL.
- * Parameter names avoid all GLSL reserved words.
- */
-const riverSegLevelFn = Fn(([pxz, segA, segD]: [N, N, N]) => {
-  const out = float(CAUSTIC_NO_LEVEL).toVar()
-  const relative = pxz.sub(segA.xz).toVar()
-  const t = relative.dot(segD.xz).mul(segD.w).clamp(0, 1).toVar()
-  const offset = relative.sub(segD.xz.mul(t)).toVar()
-  If(offset.dot(offset).lessThan(segA.w), () => {
-    out.assign(segA.y.add(segD.y.mul(t)))
-  })
-  return out
+/** One depth per receiver. A zero-length reach is a pool. Taper the water column inside
+ * the rim before taking the union, so overlapping reaches cannot stamp rings on each other. */
+const inlandDepth = Fn(([at, a, d]: [N, N, N]) => {
+  const relative = at.xz.sub(a.xz).toVar()
+  const t = relative.dot(d.xz).mul(d.w).clamp(0, 1).toVar()
+  const offset = relative.sub(d.xz.mul(t)).toVar()
+  const wet = wetShare(a.w, offset.dot(offset))
+  return a.y.add(d.y.mul(t)).sub(at.y).mul(wet)
 }).setLayout({
-  name: 'causticRiverSegLevel',
+  name: 'inlandDepth',
   type: 'float',
-  inputs: [{ name: 'pxz', type: 'vec2' }, { name: 'segA', type: 'vec4' }, { name: 'segD', type: 'vec4' }],
+  inputs: [{ name: 'atPoint', type: 'vec3' }, { name: 'segA', type: 'vec4' }, { name: 'segD', type: 'vec4' }],
 })
 
 /** Pure WGSL helper for Mire night biofilm mats and overhang bounce. */
@@ -651,20 +647,17 @@ export class Underwater {
       // Caustics and above-water column absorption use the actual water surface directly above `p`
       // (#1315): global sea level, plus an elevated lake/pool disc or local river channel only inside
       // that body's true horizontal footprint so dry hillsides near waterfalls never receive caustics.
-      const bedLevel = float(bedSeaLevel).toVar()
+      const below = bedSeaLevel.sub(p.y).toVar()
       if (includeWater && !neverSubmerged) {
-        // An inactive disc or segment has zero squared radius and cannot pass '<'.
-        const delta = p.xz.sub(causticDisc.xy).toVar()
-        If(delta.dot(delta).lessThan(causticDisc.z), () => {
-          bedLevel.assign(max(bedLevel, causticDisc.w))
+        If(causticDisc.z.greaterThan(0), () => {
+          below.assign(max(below, inlandDepth(p, causticDisc.xwyz, vec4(0))))
         })
         If(riverSegCount.greaterThan(0.5), () => {
           for (let i = 0; i < CAUSTIC_RIVER_SLOTS; i++) {
-            bedLevel.assign(max(bedLevel, riverSegLevelFn(p.xz, riverSegA[i], riverSegD[i])))
+            below.assign(max(below, inlandDepth(p, riverSegA[i], riverSegD[i])))
           }
         })
       }
-      const below = bedLevel.sub(p.y).toVar()
       if (includeWater && receivesBedLight) {
         // How far the sun reaches into a cave (#1085): the sky access the lit shader already holds
         // (terminatorNodes.ts, one lookup a shader), 1 in open water and fading a few metres past a
@@ -1248,7 +1241,7 @@ export class Underwater {
     const lensInWater = (wet || waterCross) && kind === 'water'
     this.causticLevel.value = lensInWater ? surface : seaIsWater ? sl : CAUSTIC_NO_LEVEL
     this.bedSeaLevel.value = seaIsWater ? sl : leadWater && lensInWater ? surface : CAUSTIC_NO_LEVEL
-    this.updateElevatedCausticMask(p.x, p.z, wrap, terrainData, surface, lensInWater)
+    this.updateElevatedCausticMask(p.x, p.z, wrap, dry || seaKind !== 1 || this.seaFrozenParam?.value ? undefined : terrainData)
     if (waterField.live) {
       // The shared sea waves keep moving when the camera enters an inland lake.
       setWaterSplitSurface(true, seaIsWater || leadWater ? sl : waterField.maxLevel, seaIsWater, leadWater)
@@ -1383,37 +1376,35 @@ export class Underwater {
 
   /**
    * Populate elevated inland water containment uniforms (`causticDisc` + local non-waterfall river
-   * capsule segments) strictly when the camera lens enters or splits elevated water (#1315).
-   * Zero allocations on the hot path.
+   * capsule segments) independently of the lens. The lens still controls haze and shafts.
    */
   private updateElevatedCausticMask(
     camX: number,
     camZ: number,
     wrap: number,
     data: TerrainData | undefined,
-    camSurface: number,
-    lensInWater: boolean,
   ): void {
     const sea = this.bedSeaLevel.value
-    if (!lensInWater || !(camSurface > sea + 0.05) || !data?.lava || data.settings.kind === KIND_VOLCANIC) {
+    if (!data?.lava || data.settings.kind === KIND_VOLCANIC) {
       this.causticDisc.value.set(0, 0, 0, CAUSTIC_NO_LEVEL)
       this.riverSegCount.value = 0
       return
     }
     const size = wrap > 0 ? wrap : data.size
     // 1. Circular still body (lake, tarn, pond, pool, spring pool, or cave pool).
-    // Prefer a body containing the camera; else the nearest nearby plunge/summit pool at or below camSurface + 1 m.
+    // Prefer the body containing the camera, otherwise the nearest wet rim.
+    const iceLine = alpineIceLine(data)
     let bestInSurface = -Infinity, bestInX = 0, bestInZ = 0, bestInR = 0
     let bestNearDist = Infinity, bestNearX = 0, bestNearZ = 0, bestNearR = 0, bestNearSurface = CAUSTIC_NO_LEVEL
     const testDisc = (bx: number, bz: number, br: number, bsurf: number) => {
-      if (!(br > 0.4) || !(bsurf > sea + 0.05)) return
+      if (!(br > 0.4) || !(bsurf > sea + 0.05) || bsurf >= iceLine) return
       const wx = nearestImage(bx, camX, size)
       const wz = nearestImage(bz, camZ, size)
       const dx = camX - wx, dz = camZ - wz
       const d2 = dx * dx + dz * dz
       if (d2 < br * br) {
         if (bsurf > bestInSurface) { bestInSurface = bsurf; bestInX = wx; bestInZ = wz; bestInR = br }
-      } else if (bsurf <= camSurface + 1.0) {
+      } else {
         const edgeDist = Math.sqrt(d2) - br
         if (edgeDist < 45 && edgeDist < bestNearDist) {
           bestNearDist = edgeDist; bestNearX = wx; bestNearZ = wz; bestNearR = br; bestNearSurface = bsurf
@@ -1453,7 +1444,7 @@ export class Underwater {
     const wCamX = wrapCoord(camX, size), wCamZ = wrapCoord(camZ, size)
     for (let ri = 0; ri < rivers.length; ri++) {
       const r = rivers[ri]
-      const pad = r.width * 0.5 + 4
+      const pad = r.width * 0.5 + 32
       const b = r.bounds
       if (wCamX < b.minX - pad || wCamX > b.maxX + pad || wCamZ < b.minZ - pad || wCamZ > b.maxZ + pad) continue
       const pts = r.points
@@ -1466,7 +1457,7 @@ export class Underwater {
         if (d2 < bestDistSq) { bestDistSq = d2; bestRiverIdx = ri; bestPtIdx = pi }
       }
     }
-    if (bestRiverIdx < 0 || bestDistSq > (rivers[bestRiverIdx].width * 0.5 + 14) ** 2) {
+    if (bestRiverIdx < 0 || bestDistSq > (rivers[bestRiverIdx].width * 0.5 + 32) ** 2) {
       this.riverSegCount.value = 0
       return
     }
@@ -1522,7 +1513,7 @@ export class Underwater {
       const ay = ayRaw !== undefined && Number.isFinite(ayRaw) && ayRaw > sea + 0.05 ? ayRaw : my
       const by = byRaw !== undefined && Number.isFinite(byRaw) && byRaw > sea + 0.05 ? byRaw : my
       // Plunging waterfall segment: churned white water foam casts no caustics onto cliffs or hillsides.
-      if (Math.abs(by - ay) / len > CAUSTIC_WATERFALL_MAX_SLOPE) continue
+      if (Math.max(ay, by) >= iceLine || Math.abs(by - ay) / len > CAUSTIC_WATERFALL_MAX_SLOPE) continue
       // Probe actual wet cross-section width along the perpendicular so asymmetric banks never leak.
       const nx = -dz / len, nz = dx / len
       const probes = 4

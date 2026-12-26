@@ -12,6 +12,7 @@
  *  - Solid Rapier static colliders and bot obstacle entries for large boulders (`solid === true`),
  *    strictly cleared when `terrain.marsRealism === 0` or on non-Mars worlds.
  */
+import { clearsWater } from './rockWater'
 import * as THREE from 'three/webgpu'
 import {
   Fn, If, cameraPosition, color, float, mix, normalView, normalWorld, positionView, positionWorld, smoothstep as nodeSmoothstep, vec2, vec3, wgslFn,
@@ -259,7 +260,6 @@ export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler):
   const spawns = data.layout.spawns.filter(p => Math.hypot(p.x - PAD.x, p.z - PAD.z) > 1)
   const structures = structuralOccupancy({ ...data, layout: { ...data.layout, spawns } })
   const forest = forestOccupancy(data), occupied = new SceneryOccupancy(size)
-  const pools = data.lava.lake ? [data.lava.lake, ...data.lava.pools] : data.lava.pools
   const normal = { x: 0, y: 1, z: 0 }
   let solids = 0
 
@@ -280,11 +280,7 @@ export function plantGlacialErratics(data: TerrainData, sampler: HeightSampler):
       const clear = Math.max(ROAD_SHOULDER, ROAD_FLAT_HALF, road.width * 0.5) + radius + 3.2
       if (distanceToPolylineCapped(road.points, road.closed, x, z, clear) < clear) return
     }
-    if (pools.some(p => Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) < p.radius + radius + 2)) return
-    for (const river of data.lava.rivers) {
-      const clear = river.width * 0.5 + radius + 2
-      if (distanceToPolylineCapped(river.points, false, x, z, clear) < clear) return
-    }
+    if (!clearsWater(data, x, z, radius)) return
 
     const ground = sampler.heightAndNormalAt(x, z, normal)
     const dryFace = seat?.kind === 'dry-face'

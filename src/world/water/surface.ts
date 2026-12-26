@@ -833,13 +833,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const churn = vWaterRiverB.x
   const edge = vWaterRiverB.y
   const riverUv = vWaterRiverB.zw
-  // Thinning an end away only works where sheets blend. Where the water composites what is
-  // behind it itself (refraction.ts: WebGPU from Medium up) a sheet replaces the one under it,
-  // and a thinned ribbon would show the bare bed through the lake. There the ribbon is drawn
-  // whole instead: it is drawn after the lake (volcanics.ts) and settled it is shaded exactly
-  // as the lake is, so the same pixels come out and its end still cannot be seen.
+  // Refraction reconstructs the receiver, but still blends the result over the lake
+  // with coverage alpha. Let the confluence thin that second draw on every backend.
   const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
-  const thin: THREE.Node<'float'> = select(uIsRiver, max(thinAttr, whole), float(1))
+  const thin: THREE.Node<'float'> = select(uIsRiver, thinAttr, float(1))
 
   const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
   const invShoreFade = uniform(1 / Math.max(1e-3, waterShoreFade.value)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, waterShoreFade.value))
@@ -2106,8 +2103,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
       const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
-      return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
-        ripple, gain, stream, mix(float(1), streamFrequency, stream))
+      // Keep both wavelengths fixed in world space. Scaling the coordinates by settle
+      // squeezed hundreds of cycles into the last metres of a ribbon far from the origin.
+      return bedLight(point, submerged, seaNoiseTime, sunDir, liquidDaylightNode,
+        ripple, gain, stream, streamFrequency, stream.mul(flowSpeed).mul(0.16).min(1))
     },
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at

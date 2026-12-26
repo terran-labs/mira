@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { bedZones } from '../water/sediment'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
@@ -1046,14 +1047,10 @@ export function pbrAlpineSurface(
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
         const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
         const cobMask = max(submerged, bankCobble).clamp(0, 1)
-        const deep = smoothstep(0.06, 1.6, yW.negate())
-        const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep)).toVar()
-        if (inlandWater) {
-          // An inland lake runs 6 to 22 m deep: its bed goes on darkening into cold slate-teal silt to
-          // some 10 m down, so from above it reads as deep water, never meadow (#762).
-          const silt = smoothstep(1.6, 10.0, yW.negate()).mul(vec2(inlandWater).x)
-          bedCol.assign(mix(bedCol, vec3(luma(bedCol)).mul(vec3(0.42, 0.62, 0.64)).add(vec3(0.010, 0.022, 0.026)), silt.mul(0.85)))
-        }
+        const zones = bedZones(yW.negate(), slope, float(broad), float(mid))
+        const fines = mix(vec3(0.156, 0.127, 0.082), vec3(0.035, 0.043, 0.033), zones.silt)
+          .mul(float(fine).mul(0.12).add(float(mid).mul(0.23)).add(1))
+        const bedCol = mix(fines, cobCol.mul(0.76), zones.stone)
         outCol.assign(mix(outCol, bedCol, cobMask))
       })
     })
