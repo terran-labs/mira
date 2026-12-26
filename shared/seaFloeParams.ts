@@ -21,8 +21,7 @@ export const seaFloesPerLead = defineParam({ ...P, id: 'sea.floes.perLead', labe
 /** The widest floe's diameter, metres. Mediums are about half this, small ones about a quarter. */
 export const seaFloeGiant = defineParam({ ...P, id: 'sea.floes.giant', label: 'Giant floe diameter (m)', default: 80, min: 20, max: 140, step: 2 })
 /**
- * How far a floe leans, degrees, with a vehicle of `sea.floes.refMass` parked on its rim. Past
- * `sea.floes.slickAt` the ice has let go, and a braked vehicle slides off.
+ * How far a floe leans, degrees, with a vehicle of `sea.floes.refMass` parked on its rim.
  */
 export const seaFloeTipAtRim = defineParam({ ...P, id: 'sea.floes.tipAtRim', label: 'Giant floe lean at the rim (deg)', default: 8, min: 0, max: 14, step: 0.5 })
 /** The same for the smallest floes, which tip hard; sizes between lean between the two. */
@@ -39,30 +38,18 @@ export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label
  * its limit; at 0 every vehicle leans it alike. The default keeps heavier meaning further, gently.
  */
 export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', label: 'Floe lean by vehicle mass (0 alike, 1 true weight)', default: 0.35, min: 0, max: 1, step: 0.05 })
-/**
- * Hold on a tipped floe, as a share of level sea ice's: tyre grip (`surface.grip.seaIce`) and the
- * friction of hulls, skids and Zorbs (`surface.friction.seaIce`). Both hold a braked vehicle on a
- * slope of 20 degrees and more, so a slab that only leaned would never shed one: as a slab tips,
- * meltwater sheets across it and everything lets go. Level, a floe holds like the ice sheet (#1277).
- * At 0.06 a tipped slab has the tyre grip it had before the sheet's went from 0.35 to 0.90 (0.15 of that).
- */
-export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Hold on a tipped floe (share of sea ice\'s)', default: 0.06, min: 0.02, max: 1, step: 0.01 })
-/** The lean, degrees, at which a floe starts to lose its grip. */
-export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Floe lean where grip starts to go (deg)', default: 1.5, min: 0, max: 15, step: 0.5 })
-/** The lean, degrees, at which the grip is down to `sea.floes.slick`. */
-export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Floe lean where grip is gone (deg)', default: 4, min: 0.5, max: 20, step: 0.5 })
-/**
- * A hovercraft has no tyres, and the smallest lean would walk it off a slab. Left alone on one it sits
- * down on its skirt and holds, up to this many degrees past the lean at which tyres have let go
- * (`sea.floes.slickAt`): a slab sheds it a little after it sheds a buggy. On land it slides as it always
- * has (Hovercraft.ts).
- */
-export const seaFloeSkirt = defineParam({ ...P, id: 'sea.floes.skirt', label: 'Resting hovercraft holds past the slide angle by (deg)', default: 0.5, min: 0, max: 10, step: 0.5 })
+/** Tyres and hulls keep full traction through wave and driving tilts. Only steep slabs soften. */
+export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Grip retained on a steep slab', default: 0.8, min: 0.02, max: 1, step: 0.01 })
+export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Slab lean where grip starts to ease (deg)', default: 10, min: 0, max: 15, step: 0.5 })
+export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Slab lean at minimum grip (deg)', default: 14, min: 0.5, max: 20, step: 0.5 })
+
+/** Keep the hovercraft's skirt adjustment relative to its original four degrees, independent of tyre tuning. */
+export const seaFloeSkirt = defineParam({ ...P, id: 'sea.floes.skirt', label: 'Resting hovercraft hold adjustment from 4° (deg)', default: 0.5, min: -3.5, max: 10, step: 0.5 })
+export const skirtHoldDegrees = (): number => 4 + seaFloeSkirt.value
 /**
  * The swell every floe rocks in by itself, stated as the slope of the water it rides. Small floes
  * follow nearly all of it, giants average it out and take about a third (floes/plan.ts
- * floeSwellAt). Kept under the angle a parked vehicle slides at, so an empty slab is a safe place
- * to stand and only a player tips it far enough to slide.
+ * floeSwellAt).
  */
 export const seaFloeSwell = defineParam({ ...P, id: 'sea.floes.swell', label: 'Swell the ice floes rock in (deg)', default: 2.4, min: 0, max: 5, step: 0.1 })
 /** Seconds a giant takes to rock once. Smaller floes rock faster. */

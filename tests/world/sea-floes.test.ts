@@ -16,7 +16,7 @@ import {
   FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeMiddleY, floeRide, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
 } from '../../src/world/terrain/floes/tilt'
 import { floeHold } from '../../src/world/terrain/floes/Floes'
-import { surfaceSeaIceFriction } from '../../shared/params'
+import { surfaceIceSlabFriction } from '../../shared/params'
 import { seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloePeriod, seaFloeRefMass, seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 
 const SIZE = 2048, SEA = 10
@@ -40,7 +40,7 @@ const tuning = (): FloeTuning => ({
 })
 const pose: FloePose = { x: 0, z: 0, yaw: 0 }
 /** The pull down a slab leaning by `deg`, over what the ice still holds there: past 1 a braked hull slides. */
-const pull = (deg: number): number => Math.tan(deg * Math.PI / 180) / (surfaceSeaIceFriction.value * floeHold(deg))
+const pull = (deg: number): number => Math.tan(deg * Math.PI / 180) / (surfaceIceSlabFriction.value * floeHold(deg))
 const lean = (state: Float64Array, i: number): number => Math.atan(Math.hypot(state[i * FLOE_STATE + 1], state[i * FLOE_STATE + 2])) * 180 / Math.PI
 
 describe('the outline', () => {
@@ -121,11 +121,11 @@ describe('the tilt', () => {
   }
   const centred = (): FloePlan => { const p = plan(); p.homeX.fill(0); p.homeZ.fill(0); return p }
 
-  it('every floe, giant or small, leans past the angle a braked vehicle slides at under the reference vehicle on its rim', () => {
+  it('every floe, giant or small, tips toward a vehicle at its rim without forcing a braked hull to slide', () => {
     const p = centred()
     for (let i = 0; i < p.count; i++) {
       const state = hold(p, i, seaFloeRefMass.value, rimOf(p, i), 0, 30)
-      expect(pull(lean(state, i))).toBeGreaterThan(1.15)
+      expect(pull(lean(state, i))).toBeLessThan(1)
       // And down toward the weight: the top is lower there than at the centre.
       expect(state[i * FLOE_STATE + 1]).toBeLessThan(0)
     }
