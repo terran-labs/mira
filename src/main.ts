@@ -1056,10 +1056,10 @@ async function main(): Promise<void> {
   let lastHudMph = -1, lastHudFps = -1, lastHudBackend = '', lastHudNet = ''
   game.add({
     renderUpdate() {
-      if (recoveredRoom && sessionNetwork?.connected && gameOnScreen()) {
+      if (recoveredRoom && sessionNetwork?.connected && game.worldInView && gameOnScreen()) {
         if (joinedRoom === recoveredRoom) {
-          const status = createdPublicRoom(recoveredRoom) ? 'Opened a fresh room on this planet.' : 'Joined another room on this planet.'
-          shell.firstLook.tell([`That public room closed. ${status}`, { key: 'room-recovery', durationMs: 4500 }])
+          const status = createdPublicRoom(recoveredRoom) ? 'Room closed. Opened a new one.' : 'Room closed. Joined another.'
+          shell.firstLook.tell([status, { key: 'room-recovery', durationMs: 4500 }])
         }
         recoveredRoom = undefined
       }

@@ -110,6 +110,17 @@ describe('retired public world links', () => {
     expect(net.conn.open).not.toHaveBeenCalled()
     expect(publicWorldClaim(replacement)).toBeUndefined()
   })
+
+  it('rejects a mismatched welcome without accepting its world or making a reservation', () => {
+    const request = vi.fn()
+    vi.stubGlobal('fetch', request)
+    const net = connectedClient()
+    net.mics = new Map()
+    net.onMessage({ type: 'welcome', room: replacement, params: {} })
+    expect(net.stoppedHere).toHaveBeenCalledOnce()
+    expect(net.conn.open).not.toHaveBeenCalled()
+    expect(request).not.toHaveBeenCalled()
+  })
 })
 
 describe('generated public world identity', () => {

@@ -3374,7 +3374,8 @@ export class NetClient implements System {
         const room = this.ctx.room
         if (createdPublicRoom(room)) {
           if (msg.room !== room) {
-            this.stopExactJoin('This public planet is no longer available.')
+            // A mismatched welcome is not proof that the requested room retired.
+            this.stopExactJoin('The server sent a different room. Please rejoin from the galaxy.')
             break
           }
           clearPublicWorldClaim(room)
