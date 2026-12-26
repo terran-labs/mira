@@ -15,6 +15,17 @@ export const glassX = (z: number) => 0.895 - (0.1 * (z - 0.465)) / 0.41
 export const stockCrown = stockSpec.crown
 /** Front I-bar tips in the drawing frame, where the fixed roof sockets meet it. */
 export const FRONT_ROOF_BAR_TIPS = [0.611, -0.194] as const
+/** Inside of the fixed channel, outside the rigid edge of the sliding glass. */
+export const ROOF_GUIDE_X = 0.738
+export const SCREEN_CORNER_Y = 0.733
+/** The two centre bars have the same weather lip above the glass. Their
+ * webs stay inside the rigid pane edges for the whole vertical release. */
+export function roofBarSection(y: number, z: number, depth: number): Point[] {
+  return [
+    [-0.039, -depth], [0.039, -depth], [0.039, 0], [0.047, 0],
+    [0.043, 0.003], [-0.043, 0.003], [-0.047, 0], [-0.039, 0],
+  ].map(([x, dz]) => [x, y, z + dz])
+}
 /** Rear end of the door belt seal at the forward edge of the C-pillar. */
 export const CARGO_SAIL_BELT_Y = -1.016
 type Section = readonly (readonly [number, number])[]
@@ -24,6 +35,58 @@ export function fixedRoofZ(spec: OmegaShapeSpec, x: number, y: number) {
   return spec.crown(y) - 0.02 * (Math.min(Math.abs(x), 0.74) / 0.9) ** 2
     - 0.028 * (1 - smooth(0.72 - y, 0, 0.055))
     - 0.018 * smooth(y, spoiler + 0.04, spoiler)
+}
+
+/** Closed inner wings in the same frame as the arch profiles. Each end flares
+ * back out past the tyre shoulder to close the view behind the bumper. */
+export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
+  const tracks = OMEGA_BUILDS[spec.build].gear === 'tracks'
+  const tail = spec.axles[spec.axles.length - 1]
+  const nose = spec.axles[0]
+  const back = spec.rear + 0.105
+  // Half sections from the boxed frame up to the returns under the fenders.
+  // Keep the waist inboard of the largest turned tyre at full compression.
+  // A rocked track has a flatter, longer swept volume than a tyre.
+  const sections: Section = tracks
+    ? [[-0.445, 0.27], [0.09, 0.32], [0.16, 0.84], [0.215, 0.84]]
+    : [[-0.445, 0.128], [-0.12, 0.302], [0.06, 0.485], [0.137, 0.635], [0.16, 0.84], [0.215, 0.84]]
+  for (const frontWell of [true, false]) {
+    const aft = frontWell ? 0.64 : back
+    const first = frontWell ? nose : tail
+    const last = frontWell ? nose : spec.axles[1]
+    parts.rings('matte', sections.map(([z, x]) => {
+      // The lamp bar wraps around the nose. Neck down the core support
+      // behind it so the closing face cannot break through the grille.
+      const shoulder = tracks ? x : Math.min(0.84, x + 0.285)
+      const fore = frontWell ? mix(2.436, 2.382, smooth(z, -0.26, 0.05)) : -0.66
+      const rear = frontWell || tracks ? shoulder : Math.min(0.84, x + 0.155)
+      const front = frontWell ? Math.min(0.49, tracks ? x : x + 0.16) : shoulder
+      return [
+        [-rear, aft, z], [rear, aft, z], [x, first - 0.38, z], [x, last + 0.38, z],
+        [front, fore, z], [-front, fore, z], [-x, last + 0.38, z], [-x, first - 0.38, z],
+      ]
+    }), 32)
+  }
+  // Wrap the lining up the firewall into the arch. Taper the lower
+  // corners for steering. The longer track needs this entire recess.
+  if (!tracks) {
+    parts.rings('matte', [
+      [0.38, 1.085, -0.25], [0.605, 1.126, -0.083],
+      [0.716, 1.146, -0.016], [0.825, 1.205, 0.087], [0.84, 1.24, 0.17],
+    ].map(([x, y, z]) => [
+      [-x, 0.99, z], [x, 0.99, z], [x, y, z], [-x, y, z],
+    ]), 32)
+  }
+  // Two closed channels run through both wells. The lower stamping rises
+  // from the rails into the back of the existing silver recovery plate.
+  const rail = tracks ? 0.245 : 0.107
+  for (const side of [-1, 1]) {
+    parts.box('gloss', [0.078, 2.28 - back, 0.122], [side * (rail - 0.039), (back + 2.28) / 2, -0.46], 0, [0, 0, 0], 30)
+  }
+  parts.rings('matte', [[1.94, rail, -0.522], [2.23, rail + 0.06, -0.514], [2.435, 0.305, -0.468]]
+    .map(([y, width, floor]) => [
+      [-width, y, floor], [width, y, floor], [width, y, -0.402], [-width, y, -0.402],
+    ]), 25)
 }
 
 function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
@@ -36,19 +99,19 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
       xs.map((x) => profile.map(([u, v]) => [x, y + u, roofZ(x, y) + v])),
       38,
     )
-  across(
-    0.688,
-    [-0.77, -0.55, -0.28, 0, 0.28, 0.55, 0.77],
-    [
-      [-0.065, -0.045],
-      [0.048, -0.025],
-      [0.045, 0.008],
-      [-0.065, 0.006],
-    ],
-  )
+  // The front lip rolls down over the glass. At the sides it finishes
+  // inside the corner radius of the cant rail, above the pillar shoulder.
+  parts.rings('gloss', [-0.775, -0.52, -0.26, 0, 0.26, 0.52, 0.775].map(x => {
+    const z = roofZ(x, 0.616)
+    return [
+      [x, 0.616, z - 0.048], [x, SCREEN_CORNER_Y, z - 0.036],
+      [x, SCREEN_CORNER_Y, z - 0.017], [x, 0.708, z - 0.003],
+      [x, 0.616, z + 0.002],
+    ]
+  }), 38)
   across(
     -0.267,
-    [-0.78, -0.52, -0.26, 0, 0.26, 0.52, 0.78],
+    [-0.758, -0.52, -0.26, 0, 0.26, 0.52, 0.758],
     [
       [-0.055, -0.036],
       [0.055, -0.036],
@@ -78,45 +141,26 @@ function fixedRoof(parts: StockParts, spec: OmegaShapeSpec) {
 
   const half = glassX(0.88) + 0.014
   for (const side of [-1, 1]) {
-    const postCap = (stations: readonly Point[]) => {
-      parts.rings('gloss', stations.map(([y, low, high]) => {
-        const post = glassX(low), cap = glassX(high)
-        return [
-          [post - 0.017, low], [post + 0.010, low], [cap + 0.016, high - 0.011],
-          [cap + 0.008, high], [cap - 0.015, high], [cap - 0.017, high - 0.009],
-        ].map(([x, z]): Point => [side * x, y, z])
-      }), 38)
-    }
-    // The common pillars end below the fixed roof. Join only their tops to
-    // the B-pillar bow and the cargo deck, outboard of the sliding panes.
-    const bowSeat = roofZ(0.77, -0.267) - 0.006
-    postCap([-0.220, -0.245, -0.273].map((y): Point => [y, stockCrown(y) - 0.099, bowSeat]))
-    postCap([-1.138, -1.161, -1.196].map((y): Point => {
-      const postTop = mix(stockCrown(-0.96), stockCrown(-1.335), (-0.96 - y) / 0.375) - 0.09
-      return [y, postTop - 0.010, roofZ(0.77, y) - 0.019]
-    }))
-    // The fixed side rail begins behind the rear doors, at the cargo deck.
-    const rails = [-1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
-      const hw = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
+    // One fixed cant rail from the screen corner to the spoiler. The sloping
+    // outside follows the pillar rake. The return inside is the pane guide.
+    const rails = [SCREEN_CORNER_Y, 0.685, 0.616, 0.28, -0.267, -0.78, -1.154, quarter + 0.1, spoiler + 0.03].map((y) => {
+      const deck = smooth(-y, 1.154, 1.34)
+      const lip = smooth(y, 0.64, SCREEN_CORNER_Y)
+      const width = mix(half, 0.74, smooth(quarter + 0.08 - y, 0, quarter + 0.08 - spoiler))
+      const top = roofZ(0.74, y) + 0.003 + lip * 0.011
+      const foot = mix(spec.crown(y) - 0.095, top - 0.052, deck) + lip * 0.041
+      const outer = mix(glassX(foot) + 0.014, width, deck)
+      const inner = mix(ROOF_GUIDE_X, width - 0.062, deck)
       return [
-        [0, -0.052],
-        [0.012, -0.006],
-        [0.062, 0.002],
-        [0.062, -0.03],
-        [0.018, -0.052],
-      ].map(([u, v]): Point => [side * (hw - u), y, roofZ(hw * 0.94, y) + v])
+        [inner, top - 0.005], [inner + 0.006, top], [outer - 0.026, top - 0.001],
+        [outer - 0.014, top - 0.008], [outer, foot + 0.007], [outer - 0.005, foot],
+        [inner + 0.014, foot], [inner, foot + 0.012],
+      ].map(([x, z]): Point => [side * x, y, z])
     })
     parts.rings('gloss', rails, 38)
   }
 
-  const spine = [-0.267, -0.317, -0.68, -1.194].map((y) =>
-    [
-      [-0.04, -0.032],
-      [0.04, -0.032],
-      [0.034, 0.004],
-      [-0.034, 0.004],
-    ].map(([x, v]): Point => [x, y, roofZ(0, y) + v]),
-  )
+  const spine = [-0.267, -0.317, -0.68, -0.94, -1.194].map(y => roofBarSection(y, roofZ(0, y), 0.032))
   parts.rings('gloss', spine, 38)
 
   const stations = [
@@ -636,6 +680,7 @@ function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec) {
 
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
+  innerBody(parts, spec)
   fixedRoof(parts, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
