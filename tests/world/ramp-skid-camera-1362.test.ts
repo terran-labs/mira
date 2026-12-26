@@ -185,6 +185,31 @@ function driveRamp(opts: {
 }
 
 describe('high-speed ramp glide, CCD continuity, and chase camera stability (#1362)', () => {
+  it('keeps ordinary collision behavior under the bridge and after two vehicles share a ramp step', () => {
+    const { world, terrain, game } = makeRampWorld('spine-ramp')
+    const normal = world.integrationParameters.maxCcdSubsteps
+    const below = new MiraBuggy(game, terrain, new THREE.Vector3(0, 1, 0), -Math.PI / 2)
+    const pair = [-2, 2].map(x => new MiraBuggy(game, terrain, new THREE.Vector3(x, 1, -17), Math.PI))
+    try {
+      below.body.setLinvel({ x: 35, y: 0, z: 0 }, true)
+      below.fixedUpdate(FIXED_DT)
+      expect(world.integrationParameters.maxCcdSubsteps).toBe(normal)
+      for (const car of pair) {
+        car.body.setLinvel({ x: 0, y: 0, z: 35 }, true)
+        car.fixedUpdate(FIXED_DT)
+      }
+      expect(world.integrationParameters.maxCcdSubsteps).toBeGreaterThan(normal)
+      world.step()
+      below.postPhysics(FIXED_DT)
+      for (const car of pair) car.postPhysics(FIXED_DT)
+      expect(world.integrationParameters.maxCcdSubsteps).toBe(normal)
+    } finally {
+      below.dispose()
+      for (const car of pair) car.dispose()
+      world.free()
+    }
+  })
+
   it('glides Buggy across both ends of spine-ramp, launch-ramp, split-kickers, and off-center funnels at 25 to 45 m/s without CCD slow-motion clamping', () => {
     const cases: Array<{ name: string; ramp: ArchitectureKind; speed0: number; dirSign: 1 | -1; startX?: number; funnelGlance?: boolean }> = [
       { name: 'spine-ramp +Z 25 m/s', ramp: 'spine-ramp', speed0: 25, dirSign: 1 },

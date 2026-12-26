@@ -212,7 +212,7 @@ function addRampDeck(
     }, { capStart: true, capEnd: true, sectionAt: i => sections[i], capTriangles: LAUNCH_CAP })
     // Weld the driving surface through the slope breaks and transverse banks. The wheels
     // see the same triangles as the renderer, including the sloped edges and launch lip.
-    b.solidMesh(first)
+    b.solidMesh(first, { rampDeck: true })
   } else {
     const deckSections = hasFunnel ? samples.map(s => rampHullProfile(deckHalfWAt(s.z), deckThick)) : null
     const first = b.idx.length
@@ -226,7 +226,7 @@ function addRampDeck(
     )
     // One welded trimesh (FIX_INTERNAL_EDGES) keeps high-speed wheels and skids from catching
     // on inter-slice hull seams while matching the drawn deck surface 1:1 (#484, #1326).
-    b.solidMesh(first)
+    b.solidMesh(first, { rampDeck: true })
   }
 
   // Solid tapered structural foundation skirt rooted deeply underneath elevated segments.
@@ -381,7 +381,7 @@ function addRampDeck(
         // One welded trimesh (FIX_INTERNAL_EDGES) matches the flared guardrail 1:1 with zero
         // inter-segment seam snags and slick obsidian glancing friction so off-center entries
         // deflect cleanly onto the deck at speed (#484, #1326, #1362).
-        b.solidMesh(curbFirst, 0.08)
+        b.solidMesh(curbFirst, { friction: 0.08 })
       }
     }
   }

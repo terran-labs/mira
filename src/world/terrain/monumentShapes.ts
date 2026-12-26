@@ -71,6 +71,7 @@ export interface MonumentCollider {
   indices?: Uint32Array
   /** Optional surface friction override (defaults to 0.8 stone in MonumentSystem; low values keep glancing rails slick). */
   friction?: number
+  rampDeck?: boolean
 }
 
 /** Drawn geometry as indexed flat arrays: three floats a vertex, positions in placement metres. */
@@ -585,7 +586,7 @@ export class ShapeBuilder {
    * `fromIdx`, for non-convex fluted sweeps or dense repeating crowns where individual hulls
    * would bridge concave valleys or multiply collider counts (#491).
    */
-  solidMesh(fromIdx: number, friction?: number): this {
+  solidMesh(fromIdx: number, surface?: Pick<MonumentCollider, 'friction' | 'rampDeck'>): this {
     const end = this.idx.length
     const count = end - fromIdx
     if (count < 3) return this
@@ -639,7 +640,7 @@ export class ShapeBuilder {
       h: [1, 1, 1],
       points: verts.slice(0, unique * 3),
       indices: triIdx,
-      ...(friction !== undefined ? { friction } : {}),
+      ...surface,
     })
     return this
   }
