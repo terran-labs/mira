@@ -8,8 +8,8 @@ type WebKitDocument = Document & {
 type FullscreenRoot = HTMLElement & { webkitRequestFullscreen?: () => void | Promise<void> }
 type AppWindow = Window & { Capacitor?: { isNativePlatform?: () => boolean } }
 
-const EXPAND = 'M4 20L20 4M12 4H20V12M4 12V20H12'
-const COLLAPSE = 'M20 4L14 10M14 4V10H20M4 20L10 14M4 14H10V20'
+const EXPAND = 'M6 18L18 6M12 6H18V12M6 12V18H12'
+const COLLAPSE = 'M18 6L13.5 10.5M13.5 6V10.5H18M6 18L10.5 13.5M6 13.5H10.5V18'
 
 /** Both controls follow the document, including an exit through Escape or browser chrome. */
 export function fullscreenButton(place: 'lobby' | 'rail', signal: AbortSignal): HTMLButtonElement {

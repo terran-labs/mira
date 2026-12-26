@@ -88,6 +88,32 @@ describe('#1353 global no-hover-lift rule across src/ui/', () => {
   })
 })
 
+describe('Game and Vehicle Switcher glass controls', () => {
+  const me = readFileSync('src/ui/inspector/me-card.css', 'utf8')
+  const glass = readFileSync('src/ui/glass.css', 'utf8')
+  const chrome = readFileSync('src/ui/card-chrome.css', 'utf8')
+  const rows = readFileSync('src/ui/inspector/switch.css', 'utf8')
+
+  it('shares the mode icon inset across the paint cells and actions', () => {
+    expect(chrome).toMatch(/game\.mode[^{}]+> button \{[^}]+var\(--game-icon-inset\)/)
+    expect(me).toMatch(/wi-swatch input\[type=color\] \{[^}]+left: var\(--game-icon-inset\)/)
+    expect(me).toMatch(/wi-tint-actions button > svg \{[^}]+left: var\(--game-icon-inset\)/)
+  })
+
+  it('centers the name dice independently of the editable text', () => {
+    expect(me).toMatch(/button\.wi-name-roll \{[^}]+flex: 0 0 [^;]+;[^}]+place-items: center;/)
+  })
+
+  it('lets panel glass show through the input and group tracks', () => {
+    expect(glass).toMatch(/holodeck"\] .mira-shell .wi-pill-field \{[^}]+background: transparent;/)
+    expect(glass.match(/--seg-track-bg: [^;]+;/g)?.every(rule => rule.includes('transparent'))).toBe(true)
+  })
+
+  it('fades row highlights to transparent on both sides of the hit area', () => {
+    expect(rows).toMatch(/\.wi-hit, label\.s3-switch-field[^{}]+\{[^}]+linear-gradient\(90deg, transparent, var\(--row-shimmer\)[^;]+transparent\)/)
+  })
+})
+
 describe('#1353 Audio, Music, Bots, and Game -> Me row order', () => {
   it('renames Mute audio -> Audio, Mute music -> Music, and Bots may play with me -> Bots play with me', () => {
     expect(muted.def.label).toBe('Audio')

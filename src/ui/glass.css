@@ -503,9 +503,9 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui {
   --btn-active-bg: rgb(255 255 255 / .16);
   --btn-active-border: var(--holo-edge-active);
   --btn-active-glow: 0 0 12px rgb(255 255 255 / .18), inset 0 1px 2px rgb(0 0 0 / .24);
-  --seg-track-bg: rgb(6 8 12 / .56);
+  --seg-track-bg: transparent;
   --seg-track-border: rgb(236 240 246 / .2);
-  --seg-track-shadow: inset 0 1px 2px rgb(0 0 0 / .36);
+  --seg-track-shadow: none;
   --seg-active-bg: rgb(255 255 255 / .17);
   --seg-active-border: rgb(255 255 255 / .68);
   --seg-active-shadow: 0 0 10px rgb(255 255 255 / .12), inset 0 1px 0 rgb(255 255 255 / .24);
@@ -555,9 +555,7 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui.is-playing {
   --btn-active-bg: color-mix(in srgb, var(--holo-tint-air) 22%, rgb(255 255 255 / .08));
   --btn-active-border: var(--holo-edge-active);
   --btn-active-glow: 0 0 14px color-mix(in srgb, var(--holo-tint-air) 28%, transparent), inset 0 1px 2px rgb(0 0 0 / .24);
-  --seg-track-bg: color-mix(in srgb, var(--holo-tint-land) 5%, rgb(6 10 15 / .54));
   --seg-track-border: color-mix(in srgb, var(--holo-tint-air) 24%, rgb(255 255 255 / .13));
-  --seg-track-shadow: inset 0 1px 2px rgb(0 0 0 / .34);
   --seg-active-bg: color-mix(in srgb, var(--holo-tint-air) 24%, rgb(255 255 255 / .09));
   --seg-active-border: color-mix(in srgb, var(--holo-tint-air) 64%, rgb(255 255 255 / .56));
   --seg-active-shadow: 0 0 12px color-mix(in srgb, var(--holo-tint-air) 20%, transparent), inset 0 1px 0 rgb(255 255 255 / .24);
@@ -731,9 +729,9 @@ html[data-glass-material="holodeck"] .mira-shell.exploration-ui .world-inspector
   color: #fff;
 }
 html[data-glass-material="holodeck"] .mira-shell .wi-pill-field {
-  background-color: rgb(6 8 12 / .46);
+  background: transparent;
   border-color: var(--holo-edge-quiet);
-  box-shadow: inset 0 1px 2px rgb(0 0 0 / .32);
+  box-shadow: none;
   transition: background-color 180ms var(--holo-ease), border-color 180ms var(--holo-ease), box-shadow 180ms var(--holo-ease);
 }
 html[data-glass-material="holodeck"] .mira-shell .wi-pill-field > .wi-pill-label {
@@ -741,12 +739,12 @@ html[data-glass-material="holodeck"] .mira-shell .wi-pill-field > .wi-pill-label
 }
 html[data-glass-material="holodeck"] .mira-shell .wi-pill-field:hover {
   border-color: var(--holo-edge-hover);
-  background-color: color-mix(in srgb, var(--holo-edge-hover) 10%, rgb(10 14 20 / .52));
+  background-color: color-mix(in srgb, var(--holo-edge-hover) 10%, transparent);
   box-shadow: var(--btn-hover-glow);
 }
 html[data-glass-material="holodeck"] .mira-shell .wi-pill-field:focus-within {
   border-color: var(--holo-edge-active);
-  background-color: color-mix(in srgb, var(--holo-edge-hover) 12%, rgb(10 14 20 / .58));
+  background-color: color-mix(in srgb, var(--holo-edge-hover) 12%, transparent);
   box-shadow: var(--btn-hover-glow);
 }
 html[data-glass-material="holodeck"] .mira-shell .world-inspector .wi-person-name > button.wi-name-roll {

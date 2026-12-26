@@ -68,14 +68,21 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-switch > .
 }
 .mira-shell .world-inspector .wi-row.is-switch .wi-switch-state { text-align: left; padding-left: 2px; }
 .mira-shell .world-inspector .wi-row.is-switch.is-locked-row .wi-switch-state { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; line-height: 1.1; }
-.mira-shell .world-inspector :is(.wi-hit, label.s3-switch-field) {
-  border-radius: var(--s3-radius-small);
-  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
+/* Fade the ink in the middle of the row without drawing a rectangle at its edges. */
+@property --row-shimmer {
+  syntax: '<color>';
+  inherits: false;
+  initial-value: transparent;
 }
-.mira-shell .world-inspector :is(.wi-hit, label.s3-switch-field):hover:not(:has(:disabled, .reset-control:hover)) {
-  background-color: var(--btn-hover-bg, rgb(255 255 255 / .07));
+html .mira-shell.exploration-ui .world-inspector .wi-cards :is(
+  .wi-hit, label.s3-switch-field, .wi-row:not(.is-switch, [data-id="game.mode"]):not(:has(.s3-switch-field)),
+  .wi-group > summary, .score-row
+) {
+  background: linear-gradient(90deg, transparent, var(--row-shimmer) 28% 72%, transparent);
+  transition: --row-shimmer 180ms cubic-bezier(.22, 1, .36, 1);
+  &:hover:not(:has(.reset-control:hover), :disabled) { --row-shimmer: var(--btn-hover-bg, rgb(255 255 255 / .08)); }
 }
-.mira-shell .world-inspector .wi-row.is-switch.is-selected { background: none; }
+html .mira-shell.exploration-ui .world-inspector .wi-row.is-switch.is-selected { background: none; }
 .mira-shell .world-inspector :is(.wi-row.is-switch, label.s3-switch-field) > .reset-control:not(.is-live) { pointer-events: none; }
 :root .mira-shell .world-inspector label.s3-switch-field.has-reset > button.reset-control { min-height: 0; }
 

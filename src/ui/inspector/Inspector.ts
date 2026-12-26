@@ -115,7 +115,10 @@ const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria
   + `</svg>`
 
 export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
-  let lastBusy = phoneHome.busy
+  let lastBusy: boolean | undefined
+  // The visit can end before its acknowledgement finishes (e.g. a terrain rebuild).
+  // Reserve a short cooldown for accepted calls, never across a world exit.
+  let cooldown: ReturnType<typeof setTimeout> | undefined
   let erase: ReturnType<typeof setTimeout> | undefined
   let fade: Animation | undefined
   const stop = () => {
@@ -125,13 +128,20 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
     button.classList?.toggle('is-signalling', false)
   }
   const sync = () => {
-    const { busy, available } = phoneHome
+    const { available } = phoneHome
+    if (!available && cooldown) {
+      clearTimeout(cooldown)
+      cooldown = undefined
+    }
+    const busy = phoneHome.busy || cooldown !== undefined
     button.hidden = !busy && !available
     button.disabled = busy || !available
     button.setAttribute?.('aria-busy', String(busy))
     button.setAttribute?.('aria-label', busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
     button.classList?.toggle('is-busy', busy)
-    const entering = busy && !lastBusy
+    // Availability updates must not cancel the typing or restart the beacon.
+    if (lastBusy === busy) return
+    const entering = busy && lastBusy === false
     lastBusy = busy
     stop()
     const signalFriends = () => {
@@ -143,21 +153,22 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
       if (busy) signalFriends()
       return
     }
+    cooldown = setTimeout(() => { cooldown = undefined; sync() }, 5000)
     button.classList.toggle('is-pressing', true)
     let remaining = PHONE_HOME_READY.length
     const backspace = () => {
       if (--remaining > 0) {
         setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
-        erase = setTimeout(backspace, 24)
+        erase = setTimeout(backspace, 80)
         return
       }
       setLiveText(label, PHONE_HOME_BUSY)
       fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' })
       fade.onfinish = signalFriends
     }
-    erase = setTimeout(backspace, 24)
+    erase = setTimeout(backspace, 1100)
   }
-  signal.addEventListener('abort', () => { stop(); unsub() }, { once: true })
+  signal.addEventListener('abort', () => { clearTimeout(cooldown); stop(); unsub() }, { once: true })
   const unsub = phoneHome.subscribe(sync)
   button.addEventListener('click', () => {
     if (button.disabled || !phoneHome.available || phoneHome.busy) return

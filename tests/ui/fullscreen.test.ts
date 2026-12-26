@@ -49,14 +49,21 @@ it.each([false, true])('tracks entry and exit with WebKit prefix = %s', webkit =
   const event = webkit ? 'webkitfullscreenchange' : 'fullscreenchange'
   const arrow = (control: typeof button) => control.innerHTML.match(/<path d="([^"]+)"/)?.[1]
   const expand = arrow(button)
-  expect(expand).toBeTruthy()
+  // Both diagonal glyphs should leave breathing room inside the 24 unit view box.
+  function checkMargin(path: string | undefined) {
+    const coordinates = path?.match(/[\d.]+/g)?.map(Number) ?? []
+    expect(coordinates.length).toBeGreaterThan(0)
+    expect(Math.min(...coordinates)).toBeGreaterThan(4)
+    expect(Math.max(...coordinates)).toBeLessThan(20)
+  }
+  checkMargin(expand)
   lobby.dispatchEvent(new Event('click'))
   expect(request).toHaveBeenCalledOnce()
   doc[field] = root
   doc.dispatchEvent(new Event(event))
   for (const control of [button, lobby]) {
     expect(control.hidden).toBe(false)
-    expect(arrow(control)).toBeTruthy()
+    checkMargin(arrow(control))
     expect(arrow(control)).not.toBe(expand)
     expect(control.dataset.tip).toBe('Exit fullscreen')
     expect(control.setAttribute).toHaveBeenCalledWith('aria-label', 'Exit fullscreen')
