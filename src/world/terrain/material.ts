@@ -73,6 +73,7 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { flashSwitches } from '../../core/flashSwitches'
 import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
 import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
 
@@ -2419,7 +2420,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeVolcanicBands = false
   const wantWetShore = (lava = biomeLava) => wetShoresActive(wetShoresSetting(), lava, waterSeaFrozen.value === true) && params.get('terrain.dry')?.value !== true
   let biomeWetShore = wantWetShore(false)
-  let biomeDdgi = ddgiCompiledEnabled()
+  const wantDdgi = () => ddgiCompiledEnabled() && (flashSwitches.ddgi1 || resolvedQualityProfile() !== 'mobile')
+  let biomeDdgi = wantDdgi()
 
   /**
    * Photorealistic Mars surface fields (issue 486, `marsRegolith.ts`): compiled ONLY when
@@ -3905,15 +3907,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
       const nextGrain = wantGraniteGrain()
+      const nextDdgi = wantDdgi()
       // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
       // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
-      // switching qualityProfile updates cleanly. Granite grain latches the same way.
+      // switching qualityProfile updates cleanly. Granite grain and DDGI latch the same way.
       const profile = id === qualityProfile.def.id
       const leanMoves = profile ? nextLean !== leanMobile : (!nextLean && leanMobile)
       const grainMoves = profile ? nextGrain !== graniteGrainOn : (nextGrain && !graniteGrainOn)
-      if (leanMoves || grainMoves) {
+      const ddgiMoves = profile ? nextDdgi !== biomeDdgi : (nextDdgi && !biomeDdgi)
+      if (leanMoves || grainMoves || ddgiMoves) {
         if (leanMoves) leanMobile = nextLean
         if (grainMoves) graniteGrainOn = nextGrain
+        if (ddgiMoves) biomeDdgi = nextDdgi
         rebuild()
       }
       return
@@ -3925,8 +3930,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       return
     }
     if (id === gfxDdgi.def.id) {
-      const nextDdgi = ddgiCompiledEnabled()
-      if (nextDdgi !== biomeDdgi) { biomeDdgi = nextDdgi; rebuild() }
+      // One-way session latch (#408): uGlobal.x already gates DDGI at runtime with a warp-uniform
+      // early-out, so Auto drops (Desktop 3 -> 2 -> 1 -> 0) skip all DDGI reads immediately with
+      // zero mid-drive terrain recompile. Stepping upward (0 -> 1) latches and rebuilds cleanly.
+      const nextDdgi = wantDdgi()
+      if (nextDdgi && !biomeDdgi) { biomeDdgi = true; rebuild() }
       return
     }
     if (id === terrainWetShores.def.id || id === waterSeaFrozen.def.id || id === 'terrain.dry') {
