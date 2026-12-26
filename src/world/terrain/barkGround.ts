@@ -28,6 +28,7 @@ import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
 import { paletteFor } from './palettes'
+import { lightLeaf } from './surfaceLook'
 
 /** How far bark takes the colour of its ground. */
 export const barkGroundBlend = defineParam<number>({
@@ -140,9 +141,19 @@ export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T
 
 /** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */
 export class NightBarkLighting extends T.PhysicalLightingModel {
-  constructor(private readonly night: N, private readonly wood: N, private readonly form: N, private readonly groundBounce = 0) { super() }
+  constructor(
+    private readonly night: N,
+    private readonly wood: N,
+    private readonly form: N,
+    private readonly groundBounce = 0,
+    private readonly leafHighlight?: N,
+  ) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
-    super.direct(input, builder)
+    if (this.leafHighlight) {
+      lightLeaf((leaf) => super.direct(leaf, builder), input, this.leafHighlight)
+    } else {
+      super.direct(input, builder)
+    }
     lightBarkAtNight(input, this.night, builder)
   }
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }

@@ -107,6 +107,7 @@ export type FloraFeatureId =
 
 export type FaunaFeatureId =
   | 'fauna:alpine-valley-fauna'
+  | 'fauna:alpine-sky'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
@@ -115,6 +116,7 @@ export type FaunaFeatureId =
   | 'fauna:chime'
   | 'fauna:waft'
   | 'fauna:tropic-sea'
+  | 'fauna:tropic-shore-birds'
   | 'fauna:abyssal-fauna'
   | 'fauna:whale-sharks'
   | 'fauna:space-crabs'
@@ -312,6 +314,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:alpine-valley-fauna',
+      'fauna:alpine-sky',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -363,6 +366,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:tropic-sea',
+      'fauna:tropic-shore-birds',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -976,6 +980,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:alpine-valley-fauna':
+    case 'fauna:alpine-sky':
       // Requires Alpine look AND Sierra/glacial-basin traits; Sierra relief on another look never grants Alpine wildlife.
       break
 
@@ -989,6 +994,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:tropic-sea':
+    case 'fauna:tropic-shore-birds':
       if (ctx.dry || ctx.landlocked || ctx.freshwater || ctx.marsOceans || !ctx.hasLiquidWaterSea) return false
       break
 
@@ -1157,6 +1163,7 @@ export function riverDropExposure(
  */
 export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-valley-fauna': 'fauna:alpine-valley-fauna',
+  'alpine-sky': 'fauna:alpine-sky',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
@@ -1165,6 +1172,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   chime: 'fauna:chime',
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',
+  'tropic-shore-birds': 'fauna:tropic-shore-birds',
 }
 
 /** Complete list of all canonical feature IDs enforced by the Biome Canon Registry. */
@@ -1205,6 +1213,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'flora:seabed-marine-flora',
   'flora:seabed-freshwater-flora',
   'fauna:alpine-valley-fauna',
+  'fauna:alpine-sky',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
@@ -1213,6 +1222,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:chime',
   'fauna:waft',
   'fauna:tropic-sea',
+  'fauna:tropic-shore-birds',
   'fauna:abyssal-fauna',
   'fauna:whale-sharks',
   'fauna:space-crabs',

@@ -19,7 +19,6 @@ import {
   vec3,
 } from 'three/tsl'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
-import { useLeafLighting } from '../surfaceLook'
 
 export function random(seed: number) {
   return () => ((seed = (Math.imul(1664525, seed) + 1013904223) | 0) >>> 0) / 4294967296
@@ -238,7 +237,7 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const fillWeight = mix(float(1), float(0.8), leaf)
   const leafForm = diffuseColor.rgb.dot(vec3(0.2126, 0.7152, 0.0722)).max(0).sqrt().mul(1.1).add(0.45).clamp(0.55, 1.35)
   const nightForm = mix(barkForm, leafForm, leaf)
-  material.setupLightingModel = () => new NightBarkLighting(dusk, fillWeight, nightForm, FIRE_FLORA_NIGHT_BOUNCE)
+  material.setupLightingModel = () => new NightBarkLighting(dusk, fillWeight, nightForm, FIRE_FLORA_NIGHT_BOUNCE, leaf)
   const tex = texture(map, uv())
   const toEye = cameraPosition.sub(positionWorld)
   const view = toEye.normalize()
@@ -274,7 +273,6 @@ export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
     .mul(dusk)
     .mul(EMBER)
   material.emissiveNode = scatter(tex.rgb, leaf).add(FIRE_LIGHT.mul(heat.add(points)))
-  useLeafLighting(material, leaf)
   material.maskNode = lodDitherKeep(carried.z)
   // A leaf's own normal, on both of its sides, as the flat picture has it. Left alone, three.js turns the
   // normal round on the back of a leaf, and that side then takes the orange light off the ground: on

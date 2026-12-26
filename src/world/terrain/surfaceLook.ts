@@ -112,7 +112,7 @@ type DirectInput = any
  * the whole crown is one mirror at a grazing angle and goes white, so only this light's highlight is filtered. The
  * atlas and vertex shading keep the tips brighter than the dense core, even on baked trees.
  */
-function lightLeaf(physical: (input: DirectInput) => void, input: DirectInput, weight: N): void {
+export function lightLeaf(physical: (input: DirectInput) => void, input: DirectInput, weight: N): void {
   const { lightDirection, reflectedLight } = input
   const highlight = vec3(0).toVar()
   physical({ ...input, reflectedLight: { ...reflectedLight, directSpecular: highlight } })
