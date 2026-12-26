@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { applyChannelDefaults, params, sunPortal } from '../../shared/params'
+import { setCreatorSession } from '../../src/vehicles/available'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { Shell } from '../../src/ui/Shell'
 import { visitCreationVoid } from '../../src/ui/galaxy/creationPortal'
@@ -12,14 +13,17 @@ function addressFor(href: string) {
   return { address, location }
 }
 
-it('obeys the effective portal setting before starting the lazy visit', async () => {
+it('requires creator access regardless of the old Sun switch', async () => {
   const { address, location } = addressFor('https://mira.cc/?forge=1&gfx=4&wordmark=2#here')
   const shell = { menuVisible: true, transitioning: false, enterSun: vi.fn(async () => {}) }
   const visit = () => Shell.prototype.openForgeLink.call(shell as unknown as Shell, address)
   const previous = sunPortal.value
   try {
     applyChannelDefaults('production')
-    expect(sunPortal.value).toBe(true)
+    setCreatorSession(false)
+    expect(visit()).toBe(false)
+    setCreatorSession(true)
+    params.set('lobby.sunPortal', false)
     expect(visit()).toBe(true)
     expect(shell.enterSun).toHaveBeenCalledOnce()
     await Promise.resolve()
@@ -28,10 +32,10 @@ it('obeys the effective portal setting before starting the lazy visit', async ()
     expect(new URL(location.href).searchParams.get('gfx')).toBe('4')
     expect(visit()).toBe(false)
     expect(addressFor(location.href).address.playURL().searchParams.has('forge')).toBe(false)
-    params.set('lobby.sunPortal', false)
+    setCreatorSession(false)
     expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://beta.mira.cc/?forge=1').address)).toBe(false)
     expect(Shell.prototype.openForgeLink.call(shell as unknown as Shell, addressFor('https://mira.cc/?forge=1').address)).toBe(false)
-  } finally { applyChannelDefaults('production'); params.set(sunPortal.def.id, previous) }
+  } finally { setCreatorSession(null); applyChannelDefaults('production'); params.set(sunPortal.def.id, previous) }
 })
 
 it('holds the parent only at full cover and restores it when SolarForge closes', async () => {
@@ -54,7 +58,7 @@ it('holds the parent only at full cover and restores it when SolarForge closes',
     return undefined
   })
   try {
-    params.set(sunPortal.def.id, true)
+    setCreatorSession(true)
     await Shell.prototype['enterSun'].call(shell as unknown as Shell, undefined, new URL('https://mira.cc/?forge=1'))
     expect(visitCreationVoid).toHaveBeenCalledOnce()
     expect(audio.setLabAudioDuck.mock.calls).toEqual([[true], [false]])
@@ -63,6 +67,7 @@ it('holds the parent only at full cover and restores it when SolarForge closes',
     expect(galaxy.enabled).toBe(true)
   } finally {
     params.set(sunPortal.def.id, previous)
+    setCreatorSession(null)
     vi.unstubAllGlobals()
   }
 })
