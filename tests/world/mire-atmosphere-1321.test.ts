@@ -64,8 +64,8 @@ describe('Mire Bioluminescent Spore-Veil atmosphere (#1321)', () => {
     const rB = Number(params.get('sky.rayleighB')?.value)
     expect(rG).toBeGreaterThan(rR * 4)
     expect(rB).toBeGreaterThan(rR * 4)
-    expect(Number(PLANET_WEATHER.swamp['weather.fogBanks'])).toBeGreaterThanOrEqual(0.4)
-    expect(Number(PLANET_WEATHER.swamp['weather.fogAllDay'])).toBeGreaterThanOrEqual(0.5)
+    expect(Number(PLANET_WEATHER.swamp['weather.fogBanks'])).toBeGreaterThanOrEqual(0.25)
+    expect(Number(PLANET_WEATHER.swamp['weather.fogAllDay'])).toBeGreaterThanOrEqual(0.7)
 
     // Wispy vapour cloud strata with deep emerald-teal shadows and pale jade rims.
     const mireStrata = strataFor(MIRE_LOOK, 1.42)

@@ -78,7 +78,8 @@ describe('planet cards', () => {
     expect(fact('alpine', 'air').detail).toBe('Aurora 105%')
     expect(fact('alpine', 'weather').detail).toContain(`${Math.round(100 * ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'])}% cloud`)
     expect(fact('alpine', 'surface').value).not.toMatch(/sea/)
-    expect(fact('swamp', 'weather').detail).toMatch(/70% cloud$/)
+    const swampCloud = Math.round(100 * Number(PLANETS.find(p => p.id === 'swamp')!.values['weather.cloudCoverage']))
+    expect(fact('swamp', 'weather').detail).toContain(`${swampCloud}% cloud`)
     expect(fact('swamp', 'air').value).toMatch(/^Dense/)
   })
 
