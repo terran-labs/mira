@@ -276,6 +276,30 @@ export function plantChain(shape: ChainShape, girth: number, scale: number, yaw:
   }
 }
 
+/** Per shape, how its solid pieces widen with height at unit size: each entry is wider than every one below it. */
+const rims = new WeakMap<ChainShape, { y: number; r: number }[]>()
+
+/**
+ * How far out from its root a plant's solid pieces reach within `high` metres of the ground, metres. This is what a car meets: a
+ * cycad's foot is under half a metre and its arms are solid to more than two.
+ */
+export function plantChainReach(c: PlantChain, high: number): number {
+  let rim = rims.get(c.shape)
+  if (!rim) {
+    const points: { y: number; r: number }[] = []
+    for (const band of c.shape.bands) for (const { vertices: v } of band.pieces) {
+      for (let i = 0; i < v.length; i += 3) points.push({ y: v[i + 1] + band.at * c.shape.top, r: Math.hypot(v[i], v[i + 2]) })
+    }
+    rim = []
+    let widest = c.shape.foot
+    for (const p of points.sort((p, q) => p.y - q.y)) if (p.r > widest) { widest = p.r; rim.push(p) }
+    rims.set(c.shape, rim)
+  }
+  let r = c.shape.foot
+  for (const p of rim) { if (p.y * c.scale > high) break; r = p.r }
+  return r * c.girth
+}
+
 const a = new THREE.Vector3(), axis = new THREE.Vector3(), centre = new THREE.Vector3()
 const turn = new THREE.Quaternion()
 const sample = { offset: 0, height: 0, angle: 0 }

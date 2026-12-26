@@ -197,10 +197,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkMid': [90, 90, 120, 160, 160, 160],
   'water.whaleSharkFar': [220, 220, 260, 320, 320, 320],
   'water.whaleSharkBubbles': [0, 0, 0.34, 1, 1, 1],
-  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): none at Minimal; the horizon
-  // ring alone at Low, the whole coral chart from Medium. Three opaque instanced draws at most.
+  // The whales' sky floor (issue 1089, src/world/seabed/skyFloor/): the centre stone alone at Minimal;
+  // the horizon ring as well at Low, the whole coral chart from Medium. Five draws at most, and one
+  // for the lights that rise from the centre stone, which lead there at every level.
   'water.skyFloor': [0, 1, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 1, 1, 1, 1],
+  'water.skyFloorLights': [100, 140, 180, D, D, D],
   // The Mire's night glow under water (issue 402): fog-node work only while the lens is in the
   // Mire's water after dark. The two levels with the least to spare keep the dark water.
   'water.mireNightGlow': [0, 0, D, D, D, D],
@@ -365,6 +367,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Dust devils on Mars (src/world/weather/dustDevils.ts, issue 486): at most this many, one
   // instanced draw for all of them. None at Minimal and Low.
   'weather.dustDevilCount': [0, 0, 2, 3, D, D],
+  'weather.spindrift': [0, 0, 0, D, D, D],
   // Mars pebbles and cobbles (issue 486 Phase 2, src/world/terrain/MarsPebbles.ts): none at
   // Minimal and Low; two draws from Medium, more and farther each level up.
   'terrain.marsPebbleReach': [0, 0, 30, 40, 50, 60],
@@ -373,6 +376,12 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Mars Phase 2 (issue 486): the sky's thin ice wisps on Mars (src/world/sky/marsSky.ts). A few noise
   // lookups on sky pixels above the horizon, on Mars only; none at Minimal and Low.
   'sky.marsWispsDrawn': [0, 0, D, D, D, D],
+  // Cave glow worms (issue 1003, src/world/terrain/caves/glowWorms/): the share of a colony's lights
+  // drawn, the share of their silk drawn, and whether still water reflects them.
+  // Counts and visibility only: a change of level builds nothing.
+  'gfx.glowWormShare': [0.25, 0.35, 0.6, 0.8, D, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, D, D, D],
+  'gfx.glowWormMirror': [0, 0, D, D, D, D],
 }
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
@@ -382,6 +391,10 @@ export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TA
  * and introduces volumetric raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
+  // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
+  // as on a desktop (half the picture is in the water), with less silk.
+  'gfx.glowWormShare': [0.2, 0.3, 0.45, 0.6, 0.8, D],
+  'gfx.glowWormSilk': [0, 0, 0.6, 0.6, 0.8, D],
   // The full arrival cost a phone at High 2.2 ms a frame under 4x CPU throttling; its light on the
   // ground is one added quad, so a phone's arrival no longer stands in an unlit patch (#1029).
   'materialize.detail': [0, 1, 1, 1, 1, 1],
@@ -403,6 +416,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.whaleSharkBubbles': [0, 0, 0, 0.34, 1, 1],
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
+  'water.skyFloorLights': [80, 110, 140, 180, D, D],
   // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
   // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
   'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
@@ -487,6 +501,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.tundra': [0, 0, 0.4, 0.7, 0.85, 1],
   // Dust devils on Mars: from High on a phone, one level later than on a desktop.
   'weather.dustDevilCount': [0, 0, 0, 2, 3, D],
+  'weather.spindrift': [0, 0, 1, 1, 1, 1],
   // Mars pebbles: High on the reference phone is already over its GPU budget, so none below Cinematic.
   'terrain.marsPebbleReach': [0, 0, 0, 0, 40, 50],
   'terrain.marsPebbleShare': [0, 0, 0, 0, 0.7, 1],

@@ -8,6 +8,7 @@
 //   node tools/unshipped-report.mjs --untracked only branches not accounted for by beta or an open-issue state label
 //   node tools/unshipped-report.mjs --all      include branches already cleanly in the live beta and non-main lanes
 //   node tools/unshipped-report.mjs --json     machine-readable
+//     --patches=<file>  also save every patch identity read, for tools/lost-work-ledger.mjs
 //
 // A branch is accounted for when its issue is open and carries one of TRACKED_LABELS, or when it is
 // already in the live beta: since v26.12.1200 every beta ships from a release branch and main moves
@@ -19,7 +20,7 @@
 //   Parked: `<tip>` on `<branch>` (why it is kept)
 // It is listed in a group of its own and not counted, until the branch moves or the line is 14 days old.
 import { execFileSync } from 'node:child_process'
-import { realpathSync } from 'node:fs'
+import { realpathSync, writeFileSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
 const TRACKED_LABELS = ['ready-to-merge', 'built-unshipped', 'needs-owner', 'later']
@@ -208,6 +209,8 @@ export function issueOf(branch) {
   if (name in NAME_ISSUES) return NAME_ISSUES[name]
   // perf/wave-819 and perf/gpu-wave-52 carry performance wave numbers, not issue numbers.
   if (/^perf\/(gpu-)?wave-/.test(name)) return null
+  // preview/1224-everything-3 is the third build of 24 December with everything in it, not issue 1224.
+  if (/^preview\/\d{4}-everything/.test(name)) return null
   const leading = name.match(/^[^/]+\/([1-9]\d{0,3})(?=$|[/\-_])/)
   if (leading) return Number(leading[1])
   const match = name.match(/(?:^|[/\-_])(\d{2,4})(?=$|[/\-_])/)
@@ -231,12 +234,15 @@ try {
 
 const refs = run('git', [
   'for-each-ref', '--no-merged=origin/main',
-  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(subject)',
+  '--format=%(refname:short)\t%(objectname:short)\t%(committerdate:short)\t%(objectname)\t%(committerdate:unix)\t%(subject)',
   'refs/remotes/origin',
 ]).trim().split('\n').filter(Boolean).map((line) => {
-  const [branch, tip, date, subject] = line.split('\t')
-  return { branch, tip, date, subject }
+  const [branch, tip, date, sha, at, ...subject] = line.split('\t')
+  return { branch, tip, date, sha, at: Number(at), subject: subject.join('\t') }
 }).filter((r) => r.branch !== 'origin/HEAD' && (args.has('--all') || !NOT_FOR_MAIN.test(r.branch)))
+
+// Said first, on stderr: once, while git was repacking this repository, the reading took nine minutes.
+console.error(`unshipped-report: reading ${refs.length} branches, usually less than a minute`)
 
 // One request for every issue, open and closed, instead of one per branch.
 let issues = new Map()
@@ -265,22 +271,62 @@ if (liveBeta && isBetaLedgerRef(liveBeta.ref)) {
     if (record && run('git', ['rev-list', '--count', `${liveBeta.commit}..${record}`]).trim() === '1') liveTarget = record
   } catch { /* keep the beta's own commit as the only target */ }
 }
-const baseRef = releaseRef ?? liveTarget ?? 'origin/main'
+// By hash from here on: a tip that somebody fetches while this reads is not in what was read.
+const commitOf = (rev) => run('git', ['rev-parse', `${rev}^{commit}`]).trim()
+const live = liveTarget && commitOf(liveTarget), release = releaseRef && commitOf(releaseRef)
+const base = release ?? live ?? commitOf('origin/main')
+
+// Every commit these branches and the beta reach, read twice: once for its parents, once for the
+// identity of its patch (what `git cherry` compares). Asking `git cherry` and `git rev-list` about each
+// branch walked the same thousands of commits hundreds of times: 95 s here on 24 December 2026 (#1063).
+const reach = [base, live, ...refs.map((r) => r.sha)].filter(Boolean).join('\n') + '\n'
+const read = (command) => execFileSync('/bin/sh', ['-c', command], { input: reach, encoding: 'utf8', maxBuffer: 256 << 20 })
+  .trim().split('\n').filter(Boolean).map((line) => line.split(' '))
+const parents = new Map(read('git rev-list --parents --stdin').map(([commit, ...from]) => [commit, from]))
+const patches = new Map(read('git log --no-merges --no-ext-diff --no-textconv --format="commit %H" -p --stdin | git patch-id --stable').map(([id, commit]) => [commit, id]))
+const save = process.argv.find((a) => a.startsWith('--patches='))
+if (save) writeFileSync(save.slice('--patches='.length), [...new Set(patches.values())].join('\n'))
+
+/** `tip` and every ancestor of it, without entering `stop`. */
+function ancestors(tip, stop = new Set()) {
+  const seen = new Set(), queue = [tip]
+  while (queue.length) {
+    const commit = queue.pop()
+    if (seen.has(commit) || stop.has(commit) || !parents.has(commit)) continue
+    seen.add(commit)
+    queue.push(...parents.get(commit))
+  }
+  return seen
+}
+const patchesOf = (commits) => [...commits].filter((c) => parents.get(c).length < 2).map((c) => patches.get(c))
+/** Everything a target holds. One that was not read would hold nothing, and every branch would be called unshipped. */
+function reachOf(target) {
+  if (parents.has(target)) return ancestors(target)
+  console.error(`unshipped-report: FAILED, nothing was checked. Git did not list ${target}.`)
+  process.exit(2)
+}
 
 /** A test for "target already has this branch": its tip is an ancestor, or every commit is there by patch. */
 function holds(target) {
   if (!target) return () => false
-  const merged = new Set()
-  try {
-    for (const ref of run('git', ['for-each-ref', '--merged', target, '--format=%(refname:short)', 'refs/remotes/origin']).trim().split('\n')) merged.add(ref)
-  } catch { /* fall through to the patch check */ }
-  return ({ branch, tip }) => {
-    if (merged.has(branch)) return true
-    try { return !run('git', ['cherry', target, tip]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+  const inTarget = reachOf(target), everThere = new Set(patchesOf(inTarget))
+  return ({ sha }) => {
+    if (inTarget.has(sha)) return true
+    const own = patchesOf(ancestors(sha, inTarget))
+    // Git gives a commit that changes nothing no patch identity: it answers those itself.
+    if (own.includes(undefined)) {
+      try { return !run('git', ['cherry', target, sha]).split('\n').some((l) => l.startsWith('+')) } catch { return false }
+    }
+    if (!own.every((id) => everThere.has(id))) return false
+    // As in `git cherry`, only a commit the branch lacks counts: a patch put back after a revert is
+    // not mistaken for the one that was reverted.
+    const inBranch = ancestors(sha), theirs = new Set(patchesOf([...inTarget].filter((c) => !inBranch.has(c))))
+    return own.every((id) => theirs.has(id))
   }
 }
-const isLive = holds(liveTarget)
-const isOnRelease = holds(releaseRef)
+const isLive = holds(live)
+const isOnRelease = holds(release)
+const inBase = reachOf(base)
 
 const rows = refs.map((r) => {
   const number = issueOf(r.branch)
@@ -288,7 +334,7 @@ const rows = refs.map((r) => {
   const labels = issue ? issue.labels.map((l) => l.name) : []
   const beta = isLive(r) ? liveBeta.version : null
   const next = !beta && isOnRelease(r) ? releaseRef.replace(/^origin\//, '') : null
-  const ahead = beta || next ? 0 : Number(run('git', ['rev-list', '--count', `${baseRef}..${r.branch}`]).trim())
+  const ahead = beta || next ? 0 : ancestors(r.sha, inBase).size
   const { state, tracked } = stateOf(number, issue ? { state: issue.state, labels } : null, beta, issues.size > 0, next)
   return { ...r, ahead, issue: number, title: issue?.title ?? '', labels, beta, next, state, tracked }
 }).sort((a, b) => Number(a.tracked) - Number(b.tracked) || b.date.localeCompare(a.date))
@@ -297,8 +343,7 @@ const rows = refs.map((r) => {
 const shut = rows.filter((r) => r.state === 'ISSUE CLOSED, BRANCH UNMERGED')
 const lines = parkedLines(commentsOn([...new Set(shut.map((r) => r.issue))])).filter((l) => Date.now() - l.at <= PARKED_DAYS * 86_400_000).sort((x, y) => y.at - x.at)
 for (const r of shut) {
-  const here = lines.filter((l) => `origin/${l.branch}` === r.branch), sha = here.length ? run('git', ['rev-parse', r.branch]).trim() : ''
-  const line = here.find((l) => sha.startsWith(l.tip))
+  const line = lines.find((l) => `origin/${l.branch}` === r.branch && r.sha.startsWith(l.tip))
   if (line) Object.assign(r, { state: `ISSUE CLOSED, PARKED ${new Date(line.at).toLocaleDateString('sv-SE')}`, tracked: true, parkedAt: new Date(line.at).toISOString() })
 }
 

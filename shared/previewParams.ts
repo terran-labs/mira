@@ -632,16 +632,17 @@ export const mushroomSpringPop = defineParam<number>({
 })
 
 /**
- * How long a mushroom trip lasts (issue 999): each trip draws its own length, uniform between
- * these two, when it starts. Client scoped: a trip is drawn and played on each player's own
+ * The largest mushroom draws a duration uniformly between these limits (#999).
+ * Smaller mushrooms scale the same roll by their relative size (#1300).
+ * A trip is drawn and played on each player's own
  * screen and is never sent to the room. If the minimum is set above the maximum the two swap.
  */
 export const mushroomTripMin = defineParam<number>({
-  id: 'world.mushroomTripMin', label: 'Mushroom trip shortest (s)',
+  id: 'world.mushroomTripMin', label: 'Largest mushroom trip minimum (s)',
   group: 'World', scope: 'client', default: 20, min: 1, max: 600, step: 1,
 })
 export const mushroomTripMax = defineParam<number>({
-  id: 'world.mushroomTripMax', label: 'Mushroom trip longest (s)',
+  id: 'world.mushroomTripMax', label: 'Largest mushroom trip maximum (s)',
   group: 'World', scope: 'client', default: 90, min: 1, max: 600, step: 1,
 })
 /**

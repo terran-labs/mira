@@ -1,12 +1,14 @@
 /**
  * How many values a material hands from its vertex stage to its pixel stage in the game's own scene: the sun's
- * shadow cascades, the fog and the motion vectors a desktop draws with. A browser refuses a pipeline that takes
- * one too many and the thing is not drawn at all, so a bare `buildStages` count, without those three, reads low.
+ * shadow cascades, both headlights, the fog and the motion vectors a desktop draws with. A browser refuses a pipeline that takes
+ * one too many and the thing is not drawn at all, so a bare `buildStages` count, without those, reads low.
  */
 import * as T from 'three/webgpu'
 import { CSMShadowNode } from 'three/addons/csm/CSMShadowNode.js'
 import { mrt, nodeObject, output, uniform } from 'three/tsl'
 import { CurvedVelocity } from '../../src/fx/post/CurvedVelocity'
+import { HeadlightSpot } from '../../src/vehicles/effects/headlightSpot'
+import { TerminatorSkyLight, TerminatorSunLight } from '../../src/world/sky/terminatorNodes'
 import { heightFog, weatherFog } from '../../src/world/weather/fog'
 
 /** The most inputs WebGPU promises a pixel shader. Which side of a face it is on takes one of them. */
@@ -42,7 +44,7 @@ export function pixelInputs(mesh: T.Mesh, backend: 'webgpu' | 'webgl2'): { used:
   renderer.getRenderTarget = () => target
   const targets = mrt({ output, velocity: nodeObject(new CurvedVelocity() as N) as N })
   renderer.getMRT = () => targets
-  const scene = new T.Scene(), sky = new T.HemisphereLight(), sun = new T.DirectionalLight()
+  const scene = new T.Scene(), sky = new TerminatorSkyLight(), sun = new TerminatorSunLight(), lamps = [new HeadlightSpot(), new HeadlightSpot()]
   sun.castShadow = true
   const cascades = new CSMShadowNode(sun, { cascades: 3, maxFar: 400, mode: 'practical' })
   cascades.fade = true
@@ -51,11 +53,11 @@ export function pixelInputs(mesh: T.Mesh, backend: 'webgpu' | 'webgl2'): { used:
   const fog = weatherFog(heightFog(haze, uniform(0.0002), { direction: () => toSun, color: () => light, sky: () => sky.color, fxColor: haze } as N))
   scene.fogNode = fog
   mesh.receiveShadow = true
-  scene.add(mesh, sky, sun)
+  scene.add(mesh, sky, sun, ...lamps)
   try {
     const b = new (backend === 'webgpu' ? T.WGSLNodeBuilder : T.GLSLNodeBuilder)(mesh, renderer) as N
     b.getUniformBufferLimit = () => 65536
-    b.scene = scene; b.camera = new T.PerspectiveCamera(); b.lightsNode = new T.LightsNode().setLights([sky, sun]); b.fogNode = fog
+    b.scene = scene; b.camera = new T.PerspectiveCamera(); b.lightsNode = new T.LightsNode().setLights([sky, sun, ...lamps]); b.fogNode = fog
     b.build()
     const pixel: string = b.fragmentShader
     if (backend === 'webgpu') {

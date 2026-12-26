@@ -225,11 +225,10 @@ export interface Terrain {
    * water or lava, and ice where the sea is frozen. O(1) per call after a one-off bake.
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
-  /**
-   * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
-   * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
-   */
+  /** Live terrain and water state. Animals must react even while the sea is moving. */
   mapColourKey?(): string
+  /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
+  mapPictureKey?(): string
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -311,6 +310,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
+  setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
@@ -335,6 +336,12 @@ export interface Terrain {
    * saved spot at entry (terrain/treeClearance.ts), not for each frame.
    */
   forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
+  /**
+   * Every solid granite rock with stone within `reach` of (x, z) (cliffs, meadow rocks and their
+   * loose blocks), able to say what its own surface holds. For a saved spot at entry
+   * (terrain/rockClearance.ts), not for each frame.
+   */
+  rocksNear?(x: number, z: number, reach: number): readonly import('./terrain/graniteBoulders/rockShell').RockShell[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

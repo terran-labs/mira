@@ -425,7 +425,19 @@ trees have a separate light mesh before that picture takes over.
 The ring stump (seed 29) draws 1,524 triangles and 1,309 vertices throughout
 its mesh range. Its separate far model (468 triangles and 451 vertices) is
 available in the lab. Fuller crowns keep the previous triangle counts but cover
-more pixels. Their frame cost has not been measured.
+more pixels. Pixel 11 Pro, Chrome, 25 December 2026, `tools/device-bench.mjs` alpine-grove,
+Medium at render scale 0.9, heat status 0: 10.81 to 11.53 ms of graphics time in the
+grove (`f33391309`, three blocks) against 11.08 to 11.86 on the open meadow at the same
+place (`b3df2228d`, three blocks), a tie within the spread. High held at render scale
+1.25, same phone, browser, scene and night, heat status 0, four blocks each in the order
+before, after, after, before: 18.09 to 19.20 ms in the grove against 18.42 to 19.53 on the
+open meadow, a tie within the spread. Both are over the 14 ms the graphics chip may take, at
+49 to 53 frames a second. Triangles 444,000 against 320,000. On a warm phone (heat status 1),
+after a minute of play that began at High with automatic quality on, the grove read about
+1.6 ms above the meadow in both pairs, one reading each. Automatic quality had changed the
+settings by then: the first pair ended at Medium, render scale 0.9 (14.35 against 12.78 ms),
+the second at High, 0.85 in the grove and 1 on the meadow (15.07 against 13.43 ms). Warm
+blocks at a held level are still to be measured. Night has not been measured.
 
 **Terrain rings.** In the clipmap (`terrain.clipmap`, on by default), High-res distance controls the half-width of the
 central grid around the camera. Its displayed reach is the ring radius times the selected
@@ -511,6 +523,12 @@ within 60 m, 0 to 114 within the near 16 m; planting cost 0.013 ms a cell on ave
 budgets are caps well above these. Frame cost has not been measured on any device.
 
 ## 5. Transparency
+
+Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
+single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High
+and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
+25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
+texture or a render pass. Sustained phone cost has not been measured.
 
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
@@ -730,6 +748,14 @@ on the Fold8 at High the synchronous build of 165 draws' pipelines held the GPU 
 (startup phase "frame 1 render end to GPU work done"), during which it presented nothing and the
 lobby stood frozen for about 16 s after it appeared (4 December 2026, `window.miraStartup`).
 The WebGL 2 path has no asynchronous request and draws as before.
+
+**The lobby opens before the first world exists.** The loading screen lifts as soon as the lobby can
+be used. The terrain worker makes the first world's ground, and the main thread builds the rest a piece
+at a time with a frame of the lobby between pieces (`src/world/terrain/firstWorld.ts`, #866, 24 December
+2026). A piece ends at the first pause after 10 ms while nobody waits, and after 100 ms once a player has
+asked to enter. A new part of the world gives the build a pause (`yield`) before any work that would hold
+the lobby still, and every other caller runs the same steps at once. A tap on another world drops the
+build and makes the tapped world the first one. A plain first visit builds the public world it enters.
 
 Cold entry overlaps tread hull preparation with fleet prefetch and staging, then joins that work before it needs the vehicle draw (#151, 12 December 2026).
 

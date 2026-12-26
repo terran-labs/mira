@@ -1,16 +1,16 @@
-/** The three arrows of the guide marker (#1155, #1271) must agree on which way the target is,
+/** The three arrows of the guide marker (#1155, #1089, #1271) must agree on which way the target is,
  *  and the 3D golden arrow must point along the exact straight line to its rendered target
  *  (including downward through a curved planet's horizon) with zero skyward bias. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { RIM, UNITS, cameraHeading, placeMark, turnOffset } from '../../src/ui/Minimap'
-import { dartTurn } from '../../src/ui/finder/WorldFinder'
+import { dartTurn, guideTurn } from '../../src/ui/finder/WorldFinder'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { applyCurve, curveOffsetAt, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { GuideArrow, arrowAim, arrowPose, buildGuideArrowGeometry, curvedAimVector, undoLocalCurveTilt } from '../../src/world/guide/GuideArrow'
 import { Waypoint } from '../../src/world/guide/waypoint'
-import type { WorldFind } from '../../src/world/guide/worldIndex'
+import { isBelow, whereWord, type WorldFind } from '../../src/world/guide/worldIndex'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
 
 const savedCurve = curveParam.value
@@ -91,15 +91,6 @@ describe('the way every arrow points', () => {
       const aim = arrowAim(dx, dy, dz)
       expect(aim.pitch).toBeCloseTo(Math.asin(want.y), 5)
     }
-    // Nearly straight-down target keeps exact nose aim while rolling its broad face toward the camera from any angle.
-    const downDir = new THREE.Vector3(3, -60, 4), downWant = downDir.clone().normalize()
-    for (let k = 0; k < 24; k++) {
-      const a = k / 24 * 2 * Math.PI, v = new THREE.Vector3(Math.sin(a), -0.25, -Math.cos(a)).normalize()
-      const q = arrowPose(downDir, new THREE.Quaternion(), v)
-      const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q), face = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
-      expect(nose.angleTo(downWant)).toBeLessThan(NEAR)
-      expect(Math.abs(face.dot(v))).toBeGreaterThan(0.6)
-    }
     // Degenerate zero-length and non-finite inputs never produce NaN or alter an existing valid pose.
     const keep = arrowPose(new THREE.Vector3(1, 0, -1), new THREE.Quaternion(), view)
     const before = keep.clone()
@@ -157,6 +148,29 @@ describe('the way every arrow points', () => {
       (noseFlat.z + offN.z) - (arrowFlat.z + offA.z),
     ).normalize()
     expect(renderedNose.angleTo(want)).toBeLessThan(0.015) // within <1 deg (remaining O(y/R) spherical shell stretch)
+  })
+})
+
+// A boat over the sky floor was told "61 m below" by the word while both arrows pointed elsewhere (#1089).
+describe('a place far more down than along', () => {
+  it('is pointed at by the word, the chip and the arrow alike, from every side', () => {
+    expect(whereWord(true, 3, 4)).toBe('below'); expect(guideTurn(true, 3, 4, 1)).toBe(180)
+    const dir = new THREE.Vector3(3, -60, 4), want = dir.clone().normalize()
+    for (let k = 0; k < 24; k++) {
+      const a = k / 24 * 2 * Math.PI, view = new THREE.Vector3(Math.sin(a), -0.25, -Math.cos(a)).normalize()
+      const q = arrowPose(dir, new THREE.Quaternion(), view)
+      const nose = new THREE.Vector3(0, 0, -1).applyQuaternion(q), face = new THREE.Vector3(0, 1, 0).applyQuaternion(q)
+      expect(nose.angleTo(want)).toBeLessThan(1e-5)
+      expect(-nose.y).toBeGreaterThan(Math.sin(70 * Math.PI / 180))
+      expect(Math.abs(face.dot(view))).toBeGreaterThan(0.6) // Never its thin edge.
+    }
+  })
+  it('does not flip back and forth at the edge; overhead, or meant from over it, a place keeps its bearing', () => {
+    let was = false, turns = 0
+    for (let i = 0; i < 200; i++) { const now = isBelow({}, 40 + Math.sin(i) * 3, -60, was); if (now !== was) turns++; was = now }
+    expect(was).toBe(true); expect(turns).toBe(1)
+    expect(isBelow({}, 200, -60, was)).toBe(false)
+    expect(isBelow({}, 1, 60)).toBe(false); expect(isBelow({ over: true }, 0, -60)).toBe(false)
   })
 })
 

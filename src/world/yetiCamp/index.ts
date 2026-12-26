@@ -5,6 +5,7 @@ import { defineParam, sunSpatialScale } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { GlacialResidentsHandle } from '../creatures/glacialFauna'
 import type { WorldFaunaContext, WorldFaunaHandle } from '../creatures/worldFauna'
 import { atFire, gatheringWeight } from '../creatures/glacialFauna/yetiLife'
@@ -14,11 +15,13 @@ import { hourWhere } from '../sky/hourWhere'
 import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { addFootprints } from './footprints'
-import { createCampFire } from './fire'
+import { createCampFire, hearthSteps } from './fire'
+import { createContactShadows } from './contactShadows'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { createCampCelebration } from './celebration'
+import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import { glacialDeclinationAt } from './sky'
 
@@ -26,10 +29,15 @@ const fireLook = defineParam({
   id: 'fauna.yetiFireLook', label: 'Hearth (1 coals, 2 gold, 3 spiral)', group: 'World: Animals',
   scope: 'client', default: 2, min: 1, max: 3, step: 1,
 })
-type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
+export type Camp = Pick<WorldFaunaHandle, 'update' | 'dispose'>
 const empty: Camp = { update() {}, dispose() {} }
 
 export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Camp {
+  return drain(yetiCampSteps(ctx, family))
+}
+
+/** `createYetiCamp` in pieces. Until its last one there is nothing to take down (#866). */
+export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidentsHandle): Generator<SliceStep, Camp> {
   const { data, sampler, game, drawnGround } = ctx
   const home = family?.plans.yeti
   const plan = family?.plans.gathering
@@ -44,12 +52,13 @@ export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidents
     hearth.x + x * approach.z + z * approach.x,
     hearth.z - x * approach.x + z * approach.z,
   ) - hearth.y
+  const stones = yield* hearthSteps({ seed, mobile, ground })
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
   const objects = createCampObjects({ seed, mobile, ground, glyph: yetiGlyph })
-  const fire = createCampFire({ seed, mobile, ground, worldSize: size,
-    surface: drawnGround && { ...drawnGround, hearth, approach, cell: data.cell } })
+  const surface = drawnGround && { ...drawnGround, hearth, approach, cell: data.cell }
+  const fire = createCampFire({ seed, mobile, ground, worldSize: size, stones, surface })
   const celebration = createCampCelebration({
     seed,
     mobile,
@@ -60,7 +69,12 @@ export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidents
       markStaticCurveTree(rebuilt)
     },
   })
-  camp.add(objects.root, celebration.root, fire.root)
+  const shade = createContactShadows(ground, surface, family, game.scene, size)
+  let holiday = celebration.stats.activeId
+  const paint = () => shade.rebuild([fire.stones, ...objects.contactGeometry, ...celebration.contactGeometry])
+  paint()
+  const air = createCampAir(ground)
+  camp.add(objects.root, celebration.root, fire.root, shade.mesh, air.mesh)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
@@ -131,8 +145,15 @@ export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidents
     const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
     objects.update(room, night, detail, look)
-    celebration.update(room, night, detail, keystoneCelebrationFor('glacial-yeti'))
+    const cycle = keystoneCelebrationFor('glacial-yeti')
+    celebration.update(room, night, detail, cycle)
+    if (holiday !== (cycle?.id ?? null)) {
+      holiday = cycle?.id ?? null
+      paint()
+    }
+    air.update(room, night, distance, cycle)
     fire.update(room, night, detail, look)
+    shade.update(x, z, distance, night, fire.tint.value.x)
 
     const shown = family.shownSeconds
     const state = family.gatheringState
@@ -171,7 +192,9 @@ export function createYetiCamp(ctx: WorldFaunaContext, family?: GlacialResidents
       camp.removeFromParent()
       retire(camp)
       prints?.dispose()
+      shade.dispose()
       fire.dispose()
+      air.dispose()
       celebration.dispose()
       objects.dispose()
       camp.clear()
