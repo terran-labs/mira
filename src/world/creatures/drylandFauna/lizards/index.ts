@@ -45,7 +45,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   made.drop=dispose
   function group(site:Site) {
-    const arena=court(top,site,drawn,mobile)
+    const arena=court(top,site,drawn,mobile,ctx.drawnGround)
     drop.push(arena.dispose)
     const animals=Array.from({length:4},(_,i)=>{
       const root=joint(top,'Desert lizard '+i)
@@ -58,11 +58,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     })
     const games=schedule(site.seed)
     let start=-Infinity, alarm=-Infinity, stop=-Infinity, near=false, last=-Infinity
-    let lastSound=0, sign=1
+    let lastSound=0, sign=1, now=0
     const reaches=[0,0]
     const mark=()=>site
     const at=new T.Vector3()
     const hit:Strike=(x,y,z,side,yaw)=>{
+      arena.strike(x+offsetX,y,z+offsetZ,now)
       waterStep(game,at.set(x+offsetX,y,z+offsetZ),yaw,side)
       emitCreatureSound(CREATURE_SOUND_SLAP,x,y,z)
     }
@@ -74,6 +75,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       for (const {p} of animals) visit(p.x,p.y+.11,p.z,.4,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
     }))
     function update(t:number) {
+      now=t
       const eye=game.camera.position
       offsetX=nearestImage(site.x,eye.x,size)-site.x
       offsetZ=nearestImage(site.z,eye.z,size)-site.z
@@ -85,6 +87,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const shown=range>0 && d<(mobile ? 48 : 78)*range+24
       arena.group.visible=range>0 && d<42*range
       if (!shown && t>=last && t-last<.2) {
+        arena.foam(t)
         for (const a of animals) a.root.visible=false
         return
       }
@@ -126,6 +129,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       }
       arena.group.position.set(offsetX,0,offsetZ)
       arena.draw(match,animals,hiding)
+      arena.foam(t)
       last=t
     }
     return {site,animals,arena,update}

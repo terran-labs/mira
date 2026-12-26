@@ -1,4 +1,5 @@
 import * as T from 'three/webgpu'
+import type { WorldFaunaContext } from '../../worldFauna'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
 import { ease } from './motion'
 import { world, type Site } from './habitat'
@@ -9,7 +10,7 @@ const sides=[-1,1]
 
 /** The courts share three draws. A low ridge on each side of a
  * darker trench makes a scratch legible even in overhead sun. */
-export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
+export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean, drawn?:WorldFaunaContext['drawnGround']) {
   const group=joint(top,'Lizard Games')
   const field=joint(group,'Sand court',site.x,0,site.z)
   field.rotation.y=-Math.atan2(site.dz,site.dx)
@@ -19,7 +20,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   }
   const positions:number[]=[], colors:number[]=[], indices:number[]=[]
   const tint=new T.Color()
-  function line(x:number,z:number,b:number,d:number,width=.033) {
+  function line(x:number,z:number,b:number,d:number,width=.046) {
     const len=Math.hypot(x-b,z-d), n=Math.ceil(len/.1)
     for (let i=0;i<=n;i++) {
       const f=i/n
@@ -27,10 +28,10 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
         const w=width*(j*.56+.08*Math.sin(i*4))
         const u=x+f*(b-x)+w*(z-d)/len, v=z+f*(d-z)+w*(b-x)/len
         const k=positions.length/3
-        positions.push(u,sand(u,v)+(Math.abs(j)===1 ? .023 : .008),v)
-        tint.set(j===0 ? 0x4e271c : Math.abs(j)===1 ? 0xd89548 : 0xf2ba6e)
+        positions.push(u,sand(u,v)+(Math.abs(j)===1 ? .025 : .008),v)
+        tint.set(j===0 ? 0x35180f : Math.abs(j)===1 ? 0xd89548 : 0xf2ba6e)
         colors.push(tint.r,tint.g,tint.b)
-        if (i && j>-2) indices.push(k-6,k-1,k,k-6,k,k-5)
+        if (i && j>-2) indices.push(k-6,k,k-1,k-6,k-5,k)
       }
     }
   }
@@ -47,13 +48,14 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   }
   line(-1.59,-2.45,-1.59,-1.55)
   const geometry=new T.BufferGeometry()
+  const patch={spacing:0,relief:0,morph:0}
   geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3))
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3))
   geometry.setIndex(indices)
   geometry.computeVertexNormals()
   const grooves=new T.Mesh(geometry,scenery(new T.MeshStandardNodeMaterial({vertexColors:true,roughness:1}),mobile))
   const stone=scenery(new T.MeshStandardNodeMaterial({ roughness:.36 }),mobile)
-  const pebbles=new T.InstancedMesh(new T.SphereGeometry(1,12,8),stone,64)
+  const pebbles=new T.InstancedMesh(new T.SphereGeometry(1,16,10),stone,64)
   // Pierced, rounded sandstone slabs. The high ends face outwards.
   const slab=new T.Shape()
   slab.moveTo(-.34,-.265); slab.lineTo(.34,-.265)
@@ -66,13 +68,39 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   slab.holes.push(hole)
   const boards=new T.InstancedMesh(new T.ExtrudeGeometry(slab,{depth:.057,bevelThickness:.013,bevelSize:.013,bevelSegments:2,curveSegments:10}).rotateX(-Math.PI/2),stone,2)
   const obj=new T.Object3D(), point=new T.Vector3()
-  for (let i=0;i<2;i++) {
-    const s=sides[i]
-    obj.position.set(s*1.48,sand(s*1.48,2)+.105,2)
-    obj.rotation.z=s*.225
-    obj.updateMatrix()
-    boards.setMatrixAt(i,obj.matrix)
-    boards.setColorAt(i,tint.set(0xc46b33))
+  // The shared wave field carries the wake. These tiny, broken rims
+  // of froth stay legible even where a whole foot is below one texel.
+  const rims=new T.InstancedMesh(new T.TorusGeometry(1,.055,5,26,5.48).rotateX(-Math.PI/2),stone,24)
+  const impacts=Array.from({length:12},()=>({x:0,y:0,z:0,time:-Infinity}))
+  let cursor=0
+  rims.frustumCulled=false
+  rims.visible=false
+  top.add(rims)
+  function strike(x:number,y:number,z:number,time:number) {
+    const hit=impacts[cursor++%impacts.length]
+    hit.x=x; hit.y=y; hit.z=z; hit.time=time
+  }
+  function foam(time:number) {
+    let n=0
+    for (const hit of impacts) {
+      const age=time-hit.time
+      if (age<0 || age>.34) continue
+      for (let i=0;i<2;i++) {
+        const r=.054+age*.64+i*.038
+        obj.position.set(hit.x,hit.y+.014,hit.z)
+        obj.scale.set(r,.41*(1-age/.34),r*.86)
+        obj.rotation.set(0,hit.time%6+i*3,0)
+        obj.updateMatrix()
+        rims.setMatrixAt(n,obj.matrix)
+        rims.setColorAt(n++,tint.set(0xbaf6ff))
+      }
+    }
+    rims.count=n
+    rims.visible=n>0
+    if (n) {
+      rims.instanceMatrix.needsUpdate=true
+      rims.instanceColor!.needsUpdate=true
+    }
   }
   const meshes=[grooves,boards,pebbles]
   for (const mesh of meshes) {
@@ -93,17 +121,41 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   function rock(x:number,z:number,h:number,r:number,color:number) {
     put(x,sand(x,z)+h,z,r,r,r,color)
   }
-  for (const s of sides) {
-    const x=2.42*s, h=sand(x,0)
-    for (let i=0;i<4;i++) {
-      const r=.24-.041*i
-      put(x+.032*Math.sin(i),h+.07+i*(.173-.013*i),0,r,r*.52,r*.82,i===3 ? jade : i%2 ? quartz : 0x89412a,.06*i,i)
+  // The terrain mesh changes as the camera approaches. Re-seat the
+  // scratches and the fixed stones together when its local patch changes.
+  function settle() {
+    const p=geometry.attributes.position
+    for (let i=0;i<p.count;i++) {
+      const lip=i%5===1 || i%5===3
+      p.setY(i,sand(p.getX(i),p.getZ(i))+(lip ? .026 : .009)+.025*patch.morph)
     }
-    for (let i=-1;i<=1;i++) {
-      const v=s*2.79
-      put(.47*i,sand(.47*i,v)+.055,v,.23,.091,.15,0x924b2c,0,.1*i)
+    p.needsUpdate=true
+    geometry.computeVertexNormals()
+    geometry.computeBoundingSphere()
+    count=0
+    for (let i=0;i<2;i++) {
+      const s=sides[i]
+      obj.position.set(s*1.48,sand(s*1.48,2)+.105,2)
+      obj.rotation.set(0,0,s*.225)
+      obj.scale.setScalar(1)
+      obj.updateMatrix()
+      boards.setMatrixAt(i,obj.matrix)
+      boards.setColorAt(i,tint.set(0xc46b33))
     }
+    for (const s of sides) {
+      const x=2.42*s, h=sand(x,0)
+      for (let i=0;i<4;i++) {
+        const r=.24-.041*i
+        put(x+.032*Math.sin(i),h+.075+i*(.219-.021*i),0,r,r*.52,r*.82,i===3 ? jade : i%2 ? quartz : 0x89412a,.06*i,i)
+      }
+      for (let i=-1;i<=1;i++) {
+        const v=s*2.79
+        put(.47*i,sand(.47*i,v)+.055,v,.23,.091,.15,0x924b2c,0,.1*i)
+      }
+    }
+    boards.instanceMatrix.needsUpdate=true
   }
+  settle()
   const fixed=count
   function draw(m:Match,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean) {
     const runner=animals[m.runner]
@@ -111,6 +163,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
     const carry=!away && (m.game==='chase' || picked) && runner.root.visible
     group.visible ||= carry
     if (!group.visible) return
+    if (drawn?.patchAt(site.x,site.z,4,patch)) settle()
     count=fixed
     const bowling=m.game==='bowling', reset=bowling ? ease((m.bowl-3.64)*1.84) : 1
     for (const [i,p] of m.pins.entries()) {
@@ -139,7 +192,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
         const player=animals[turn%2]
         player.rig.jaw.getWorldPosition(point)
         field.worldToLocal(point)
-        put(point.x,point.y,point.z,.106,.053,.091,turn%2 ? quartz : basalt)
+        put(point.x,point.y,point.z,.064,.041,.061,turn%2 ? quartz : basalt)
       }
       const sweep=ease((m.t-56.7)/.87)
       for (let i=0;sweep<1 && i<m.placed;i++) {
@@ -150,8 +203,8 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
     }
     if (carry) {
       field.worldToLocal(runner.rig.jaw.getWorldPosition(point))
-      put(point.x,point.y,point.z,.074,.059,.067,coral,.2)
-    } else if (m.game==='huddle') rock(0,0,.064,.075,coral)
+      put(point.x,point.y,point.z,.03,.024,.028,coral,.2)
+    } else if (m.game==='huddle') rock(0,0,.035,.038,coral)
     pebbles.count=count
     pebbles.instanceMatrix.needsUpdate=true
     pebbles.instanceColor!.needsUpdate=true
@@ -159,9 +212,10 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean) {
   function* warm() { yield* meshes }
   function dispose() {
     for (const mesh of meshes) mesh.geometry.dispose()
+    rims.removeFromParent(); rims.geometry.dispose(); rims.dispose()
     boards.dispose(); pebbles.dispose()
     grooves.material.dispose(); stone.dispose()
     group.removeFromParent()
   }
-  return { group,draw,warm,dispose }
+  return { group,draw,warm,dispose,strike,foam }
 }

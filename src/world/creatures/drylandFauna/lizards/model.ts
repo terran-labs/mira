@@ -41,12 +41,12 @@ export function scales(mobile: boolean) {
 export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]) {
   const frame = skeleton(root), hip = joint(frame,'hips',0,7)
   const ribs = joint(hip,'ribs',10), neck = joint(ribs,'neck',10,1)
-  const head = joint(neck,'head',5,2), jaw = joint(head,'pebble grip',10,-1)
+  const head = joint(neck,'head',5,2), jaw = joint(head,'pebble grip',10.9,-1.55)
   const tail: T.Group[] = []
   for (let i=0;i<7;i++) tail.push(joint(tail[i-1] ?? hip,'whip '+i,i ? -7.6 : -2))
   const legs = sides.flatMap(s => [
-    leg(frame,hip,false,s,V(0,-.8,3*s),V(-5,0,9*s),11,11.5,1.35),
-    leg(frame,ribs,true,s,V(6,0,s*3),V(18,0,s*8),6.1,6.7,.94),
+    leg(frame,hip,false,s,V(0,-.8,3*s),V(-5,-12,9*s),11,11.5,1.35),
+    leg(frame,ribs,true,s,V(6,0,s*3),V(18,-4,s*8),6.1,6.7,.94),
   ])
   const sockets = legs.map(l => l.fore ? socket(l,16,5,3.2,1.6,1.4) : socket(l,0,4.7,3.4,2.3,1.9))
   const spine = strand(frame,hip,[
@@ -69,20 +69,24 @@ export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]
     const band = Math.cos(p.x*(p.x<0 ? .95 : 1.42)+h*2)
     let tint = mix(back,gold,.29+band*.27+.37*smooth(h,.54,.94))
     if (p.x>17 && p.x<24) tint = p.x<19 || p.x>22.5 ? dark : collar
-    else if (p.x<18) tint = mix(tint,gold,.96*smooth(.22-Math.abs(h-.29),0,.16))
+    else if (p.x<18) {
+      tint = mix(tint,gold,.96*smooth(.22-Math.abs(h-.29),0,.16))
+      const spot=Math.cos(p.x*2.5)+Math.cos((h-.07)*15)
+      tint = mix(tint,milk,smooth(spot,1.32,1.93))
+    }
     else if (p.x<31) tint = mix(tint,dark,smooth(.38-Math.abs(h-.19),0,.27))
     return mix(tint,milk,smooth(-h,.22,.75))
   },{ sockets,rings:14,nearRings:20,steps:3,fixedUp:[0,1,0],grain:.062 })
   for (const [i,l] of legs.entries()) {
-    const {x,z} = l.foot
+    const {x,y,z} = l.foot
     paw(body,spine,l,sockets[i],l.fore ? 1.38 : 2.4,l.fore ? 1.75 : 2.8,back,gold)
     body.over(fixed(frame,l.paw))
     for (let j=-2;j<=2;j++) {
       const end = x+(l.fore ? 5 : 9)-Math.abs(j)*1.14
-      body.loft([[x+.6,.43,z,.45],[x+2,.38,z+.49*j,.35],[end-.6,.23,z+1.39*j,.22],
-        [end,.1,z+1.54*j,.04]],gold,{near:true,rings:5,steps:1})
-      if (!l.fore) for (const side of sides) body.loft([[x+2,.34,z+.47*j,.14],
-        [end-1.5,.24,z+j*1.14+side*.36,.1,.27],[end-.7,.15,z+j*1.39,.01]],milk,{near:'only',rings:5,steps:1})
+      body.loft([[x+.6,y+.43,z,.45],[x+2,y+.38,z+.49*j,.35],[end-.6,y+.23,z+1.39*j,.22],
+        [end,y+.1,z+1.54*j,.04]],gold,{near:true,rings:5,steps:1})
+      if (!l.fore) for (const side of sides) body.loft([[x+2,y+.34,z+.47*j,.14],
+        [end-1.5,y+.24,z+j*1.14+side*.36,.1,.27],[end-.7,y+.15,z+j*1.39,.01]],milk,{near:'only',rings:5,steps:1})
     }
   }
   body.over(fixed(frame,head))
@@ -96,8 +100,6 @@ export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]
     body.loft([[26,9.1,4.1*s,.05],[29,8.54,3.85*s,.16],[32,8.71,2.82*s,.14],
       [34.5,9,1.55*s,.07]],dark,{near:true,rings:6})
     body.oval([33.1,10.65,s*2.24],[.49,.25,.19],dark,-.17,7,true)
-    for (let i=0;i<7;i++) body.oval([i*2.4,7.55,(i<3 ? 4.04 : 4.27)*s],
-      [.48,.45,.26],milk,0,6,'only')
   }
   body.finish()
   const blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
@@ -105,14 +107,14 @@ export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]
     onSand(frame,p)
     const { phase, run, wet, pitch, bob, glance, tilt, joy } = p
     const swing = Math.sin(phase)*run
-    hip.position.y = (wet ? 16 : 7)+bob+run*1.13*Math.abs(swing)
+    hip.position.y = (wet ? 15 : 6)+bob+run*1.13*Math.abs(swing)
     hip.rotation.set(0,.19*swing,pitch,'YZX')
     ribs.rotation.y = -.32*swing+.15*glance
     neck.rotation.set(tilt*.32,.27*glance,-pitch*.48,'YZX')
     head.rotation.set(tilt,.58*glance+.12*swing,.08-pitch*.48+.04*bob,'YZX')
     blink(Math.max(0,1-Math.abs(p.blink)*17))
     for (const [i,b] of tail.entries()) {
-      b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(wet ? -.15 : .134-run*.11)
+      b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(wet ? -.1 : .11-run*.09)
       b.rotation.y = (.065+.21*run+.19*joy)*Math.sin(phase-i*.86)
     }
     for (const l of legs) {
