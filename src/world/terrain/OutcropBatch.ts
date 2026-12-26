@@ -43,7 +43,7 @@ export class OutcropBatch extends THREE.Mesh {
     }
     this.maxTriangles = largest / 3
     this.source = geometry.index!.array.slice() as Uint16Array | Uint32Array
-    geometry.index!.setUsage(THREE.DynamicDrawUsage)
+    geometry.index!.setUsage(THREE.StreamDrawUsage)
     geometry.setDrawRange(0, 0)
   }
 

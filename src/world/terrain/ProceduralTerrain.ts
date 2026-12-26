@@ -1478,7 +1478,7 @@ export class ProceduralTerrain implements Terrain {
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
         if ('data' in result) {
           let sites: PreparedSites | undefined
-          if (MARS_OUTCROP_RECIPE.matches(result.data)) {
+          if (this.outcroppings && MARS_OUTCROP_RECIPE.matches(result.data)) {
             try { sites = this.outcroppings.prepareSites(result.data) }
             catch (error) { console.warn('Mars rock preparation failed. Rebuilding with the terrain.', error) }
           }

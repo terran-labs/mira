@@ -24,7 +24,7 @@ import type { OutcropRecipe, TerrainOutcropping, TerrainOutcroppings } from './T
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
 function enabled(data: TerrainData) {
-  return Math.round(data.settings.look) === LOOK_MARS && (data.settings.marsButtes ?? 1) > 0
+  return Math.round(data?.settings?.look ?? -1) === LOOK_MARS && (data.settings.marsButtes ?? 1) > 0
 }
 
 export function plantMarsButtes(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
