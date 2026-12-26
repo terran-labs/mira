@@ -114,6 +114,24 @@ describe('lily pads part for a vehicle (#1011)', () => {
   })
 })
 
+// Every world steps every biome's plants. A pad grid with no size once looped for ever on all but the Tropic.
+it.each(['ice', 'swamp', 'volcanic'] as const)('stepping the Tropic plants on %s, where none grow, returns', planet => {
+  applyPlanet(planet, canonicalSeed(planet))
+  snapSeaLevel()
+  const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+  const flora = new TropicFlora(new Scene(), new HeightSampler(sharedTerrain(canonicalSeed(planet), currentTerrainSettings())), new PerspectiveCamera(), undefined, world)
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(300, 2, -120))
+  world.createCollider(RAPIER.ColliderDesc.cuboid(1, 0.5, 2), body)
+  world.step()
+  flora.stepSprings(body, 1 / 60)
+  expect(flora.pads.looked).toBe(0)
+  flora.dispose()
+  const bare = new FloatingPads(0, open)
+  bare.setPads(0, [newPad(0, 0, 1)])
+  expect(bare.step(1 / 60, [mover(fleet[0], 300, -120, 0, 5)])).toBeTypeOf('boolean')
+  world.free()
+})
+
 describe.each(['archipelago', 'swamp'] as const)('on the public %s', planet => {
   it('pads part for every vehicle and stay off the shore and each other', () => {
     const seed = canonicalSeed(planet)
