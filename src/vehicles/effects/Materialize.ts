@@ -789,13 +789,13 @@ export class Materialize implements System {
    */
   private occupiedRoofSpill(hold:Hold):void {
     if(!hold.holds||hold.departing||hold.linvel.lengthSq()>0)return
-    const world=this.game.world,size=this.terrain.wrapSize??0,p=hold.point
+    const world=this.game.world,scene=this.game.scene,size=this.terrain.wrapSize??0,p=hold.point
     let nearestDistSq=3.2*3.2,dxBest=0,dzBest=0,found=false
     for(const other of activeVehicles){
       if(other===hold.vehicle||other.detached)continue
+      if(other.object.parent!==scene||(other as unknown as {game?:Game}).game?.world!==world)continue
       const ob=other.body
-      if(!ob||typeof ob.isValid==='function'&&!ob.isValid()||!ob.isEnabled())continue
-      if(world.getRigidBody(ob.handle)!==ob)continue
+      if(!ob||world.getRigidBody(ob.handle)!==ob||!ob.isEnabled())continue
       const op=ob.translation()
       const dy=p.y-op.y
       if(!(dy>0&&dy<3.5))continue

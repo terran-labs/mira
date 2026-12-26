@@ -17,6 +17,7 @@ import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { NetClient } from '../../src/net'
 import { RemotePlayer } from '../../src/net/RemotePlayer'
 import { createVehicle, type VehicleKind } from '../../src/vehicles'
+import { activeVehicles } from '../../src/vehicles/Vehicle'
 import { Materialize, worldEntryMaterializeOptions } from '../../src/vehicles/effects/Materialize'
 import { HUMAN_CLEAR_RADIUS } from '../../src/world/terrain/spawn'
 import { harness } from '../vehicles2/harness'
@@ -325,4 +326,33 @@ describe.each(['buggy', 'omega', 'cyber'] as const)('%s parked arrival is not bu
       h.world.free()
     }
   })
+})
+
+it('ignores stale vehicles from another freed physics world during Materialize release (#1197)', () => {
+  const stale = harness()
+  const leaked = createVehicle(stale.game, stale.terrain, 'buggy', new THREE.Vector3(0, 1.0, 0), 0)
+  // Simulate a freed physics world whose vehicle was not disposed before another world releases a hold.
+  stale.world.free()
+  const live = harness()
+  const arriving = createVehicle(live.game, live.terrain, 'buggy', new THREE.Vector3(0, 1.0, 0), 0)
+  arriving.isLocal = false
+  const mat = new Materialize(live.game, live.terrain)
+  try {
+    void mat.begin(arriving, { ...worldEntryMaterializeOptions(), stagedArrival: false, holdSeconds: 0.1 })
+    for (let i = 0; i < 12; i++) {
+      mat.fixedUpdate(FIXED_DT)
+      arriving.fixedUpdate(FIXED_DT)
+      live.world.step()
+      mat.postPhysics()
+      arriving.postPhysics(FIXED_DT)
+    }
+    expect(mat.isHeld(arriving)).toBe(false)
+    expect(Number.isFinite(arriving.body.translation().y)).toBe(true)
+  } finally {
+    mat.dispose()
+    arriving.dispose()
+    live.world.free()
+    // Clean the intentionally leaked vehicle out of activeVehicles without touching its freed world.
+    activeVehicles.delete(leaked)
+  }
 })
