@@ -5,7 +5,7 @@ import { vec3 } from 'three/tsl'
 // @ts-expect-error internal renderer module
 import RenderContexts from 'three/src/renderers/common/RenderContexts.js'
 import { params, type Param, type ParamValue } from '../../shared/params'
-import type { QualityLevel } from '../../src/core/quality'
+import { qualityProfile, type QualityLevel } from '../../src/core/quality'
 import { FOCUS_BILINEAR_OFFSET, FOCUS_FULL, PostChain as LivePostChain, postDisplayMapping, type PostGraphPreset, updateFocusPass } from '../../src/fx/post/PostChain'
 import { addFroxelLamp, beginFroxelLamps, froxelLampsActive } from '../../src/fx/post/froxelLamps'
 import * as P from '../../src/fx/post/params'
@@ -16,6 +16,32 @@ import { liveGrade, liveTone } from '../../src/world/terrain/caves/skyAccessPara
 import { Underwater } from '../../src/world/water/underwater'
 
 describe('post chain hook', () => {
+  it('keeps desktop HDR history out of WebGL and mobile graphs even at the same render scale', () => {
+    const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+    const scene = new THREE.Scene()
+    const chain = new LivePostChain({ quality: { postTier: 'full' } }, { sunDirection: new THREE.Vector3(0, 1, 0) })
+    const preset: PostGraphPreset = {
+      level: 5, tier: 'full',
+      value: id => id === P.postAAMode.def.id ? 1 : id === P.postTaauScale.def.id ? 0.67 : undefined,
+    }
+    const graph = () => chain['describeGraph'](renderer, scene, 'full', preset)
+    const saved = qualityProfile.value
+    try {
+      qualityProfile.value = 2
+      expect(graph().hdrTaau).toBe(false)
+      Object.assign(renderer.backend, { device: {} })
+      const desktop = graph()
+      expect(desktop.hdrTaau).toBe(true)
+      qualityProfile.value = 1
+      const phone = graph()
+      expect(phone.hdrTaau).toBe(false)
+      expect(phone.key).not.toBe(desktop.key)
+    } finally {
+      qualityProfile.value = saved
+      chain.dispose()
+    }
+  })
+
   it('encodes AgX output for an sRGB display even when the post pipeline builds with linear output', () => {
     const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
     renderer.outputColorSpace = THREE.SRGBColorSpace

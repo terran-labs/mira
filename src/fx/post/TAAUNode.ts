@@ -679,7 +679,7 @@ export class TAAUNode extends Node {
             const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
             blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
           }
-          if (depthHistory) {
+          if (previous) {
             // A much nearer surface occupied this footprint in the last frame.
             // Fade the rejection with inverse distance so that distant trees
             // flickering across the sky still benefit from temporal filtering.
@@ -703,7 +703,7 @@ export class TAAUNode extends Node {
         })
       })
 
-      return vec4(hdr ? roundHistory({ rgb: blended }) : blended, depthHistory ? depth.oneMinus() : 1.0)
+      return vec4(hdr ? roundHistory({ rgb: blended }) as N : blended, depthHistory ? depth.oneMinus() : 1.0)
     })
 
     this._resolveMaterial.fragmentNode = resolve()
