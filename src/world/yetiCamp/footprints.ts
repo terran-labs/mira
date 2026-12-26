@@ -160,9 +160,9 @@ function snowAt(ctx: Snow) {
   }
 }
 
-function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]) {
+function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], keepEmpty = false) {
   const trails = foragingTrails(ctx, site, members)
-  if (!trails.length) return
+  if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
   const pos: number[] = [], coords: number[] = [], axes: number[] = [], indices: number[] = []
@@ -221,7 +221,7 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
       if (i && j) indices.push(k - 4, k - 3, k, k - 4, k, k - 1)
     }
   }
-  if (!pos.length) return
+  if (!pos.length && !keepEmpty) return
   const geometry = new THREE.BufferGeometry()
   const positions = new THREE.Float32BufferAttribute(pos, 3)
   geometry.setAttribute('position', positions)
@@ -258,10 +258,14 @@ function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[]
 
 export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
   webgpu: boolean, warmth?: THREE.Node<'vec3'>, syncCamp?: () => void) {
-  let tracks = trackGeometry(ctx, site, members)
+  if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
+  // A camp may open at a stopped dusk with no outings. Keep the same vertex
+  // layout ready for warmup and listen for the clock starting again.
+  let tracks = trackGeometry(ctx, site, members, !!syncCamp)
   if (!tracks) return
   const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
   mesh.name = 'Yeti foraging trails'
+  mesh.visible = tracks.runs.length > 0
   camp.add(mesh)
   registerAcrossWater(mesh, 'above')
 
@@ -284,7 +288,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members:
   const surface = ctx.drawnGround
   return {
     update(distance: number, eye: THREE.Vector3) {
-      if (!tracks) return
+      if (!tracks?.runs.length) return
       const { reach, runs, seat } = tracks
       mesh.visible = distance < reach + fadeEnd
       if (!mesh.visible || !surface) return

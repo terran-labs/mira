@@ -1,7 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { beforeAll, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { sunDayLength } from '../../src/world/sky/dayParams'
+import { sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { hourWhere } from '../../src/world/sky/hourWhere'
 import { wrapDelta } from '../../shared/wrap'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
@@ -24,7 +25,7 @@ function publicMeadow() {
   const plants = planGlacialFlora(sampler).map(glacialFootprint)
   const ctx = { data, sampler, plants, liquidHeightAt: () => SEA_LEVEL }
   const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
-  return { ctx, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
+  return { ctx, homeX: plans.yeti!.x, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
 }
 
 let meadow: ReturnType<typeof publicMeadow>
@@ -101,6 +102,34 @@ it('leaves the walkers’ own footprints in both directions and stops at the lea
       }
     }
   } finally { layer.dispose() }
+})
+
+it('shows tracks when the clock starts after opening at a stopped dusk', () => {
+  const { ctx, site, members, homeX, syncCamp } = meadow
+  const day = sunDayLength.value, hour = sunTimeOfDay.value
+  const camp = new THREE.Group()
+  let layer: ReturnType<typeof addFootprints>
+  try {
+    params.set(sunDayLength.def.id, 0)
+    sunTimeOfDay.value = (19 - (hourWhere(homeX, ctx.data.size) - hour) + 24) % 24
+    syncCamp()
+    expect(foragingTrails(ctx, site, members)).toHaveLength(0)
+    layer = addFootprints(camp, ctx, site, members, true, undefined, syncCamp)
+    const mesh = camp.children[0] as THREE.Mesh
+    layer!.update(0, camp.position)
+    expect(mesh.visible).toBe(false)
+    expect(mesh.geometry.getAttribute('position').count).toBe(0)
+    params.set(sunDayLength.def.id, 1200)
+    layer!.update(0, camp.position)
+    expect(camp.children).toHaveLength(1)
+    expect(mesh.visible).toBe(true)
+    expect(mesh.geometry.getAttribute('position').count).toBeGreaterThan(0)
+  } finally {
+    layer?.dispose()
+    sunTimeOfDay.value = hour
+    params.set(sunDayLength.def.id, day)
+    syncCamp()
+  }
 })
 
 it('drops cancelled walks when the room supplies a shorter day after camp construction', () => {
