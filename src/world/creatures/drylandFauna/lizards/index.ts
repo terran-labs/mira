@@ -18,7 +18,7 @@ import { joint, randomStream } from '../../worldFauna/sculpt'
 import { clearance, footprints, gather, makeRoom, stride } from './traffic'
 import { court, courtMaterials } from './court'
 import { blend, chaseSeconds, courtStart, period, play, schedule, tagRound } from './games'
-import { desert, territories, type Site } from './habitat'
+import { desert, territories, world, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
 import { attention, newPose, stand, visit, watch, type Move, type Strike } from './motion'
 
@@ -60,6 +60,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return { root,rig,p, drawn:undefined as Move|undefined, from:undefined as Move|undefined }
     })
     const games=schedule(site.seed)
+    function height(move:Move) {
+      const {x,z}=world(site,move.u,move.v)
+      return Math.max(drawn(x,z),ctx.liquidHeightAt(x,z))+move.hop
+    }
     let start=-Infinity, horn=-Infinity, invited=-Infinity, frozen=-Infinity, near=false, last=-Infinity
     let mode='game', changed=-Infinity
     let lastSound=0, now=0, rushing=false
@@ -138,7 +142,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         makeRoom(move,hulls)
         if (continuous && a.drawn) {
           if (a.from && t>=changed && t-changed<.5) blend(move,a.from,(t-changed)*2)
-          stride(move,a.drawn,t-last,hulls)
+          stride(move,a.drawn,t-last,hulls,height)
         }
         a.drawn=move
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)

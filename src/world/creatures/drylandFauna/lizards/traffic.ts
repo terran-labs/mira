@@ -83,7 +83,7 @@ function keepClear(m:Move,hulls:readonly Hull[]) {
 // A handoff target can be moving at full sprint. Limit the distance
 // covered, including the catch-up after the blend ends. Keep a little
 // of the 30 m/s budget for the rise over the sand and the landing.
-export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[]) {
+export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],height:(m:Move)=>number) {
   if (!dt) { Object.assign(m,previous); keepClear(m,hulls); return }
   const limit=28*dt
   const gap=Math.hypot(m.u-previous.u,m.v-previous.v,m.hop-previous.hop)
@@ -111,4 +111,18 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[]) {
     }
   }
   keepClear(m,hulls)
+  // The margin can move under a paw when a car arrives. Recover it
+  // over several steps unless a real hull is already over the animal.
+  const step=Math.hypot(m.u-previous.u,m.v-previous.v)
+  if (step<dt*12 || hulls.some(h=>clearance(h,previous.u,previous.v)<0)) return
+  const y=height(previous)
+  for (let i=0;i<4;i++) {
+    const distance=Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-y)
+    if (distance<=30*dt) break
+    const k=limit/distance
+    m.u=previous.u+(m.u-previous.u)*k
+    m.v=previous.v+(m.v-previous.v)*k
+    m.hop=previous.hop+(m.hop-previous.hop)*k
+    m.speed=28
+  }
 }
