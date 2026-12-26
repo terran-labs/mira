@@ -407,10 +407,10 @@ export const waterSideCatch = defineParam({ ...WS, id: 'water.skip.sideCatch', l
 const SIDE_CATCH_SLIP_LO = 0.55
 const SIDE_CATCH_SLIP_HI = 0.85
 /** Lateral water-catch drag coefficients at full broadside catch: linear (1/s) and quadratic (1/m). */
-const SIDE_CATCH_LIN = 0.45
-const SIDE_CATCH_QUAD = 0.055
-/** Lower-sidewall catch drop below `bottom` in tyre radii, bridging hullBottom to the suspended tyre sidewall/tread. */
-const SIDE_CATCH_DROP_RADII = 0.55
+const SIDE_CATCH_LIN = 1.1
+const SIDE_CATCH_QUAD = 0.16
+/** Lower-sidewall catch drop below `bottom` in tyre radii, matching the suspended tyre tread/sidewall below COM. */
+const SIDE_CATCH_DROP_RADII = 0.95
 /** Multiple of the planing speed above which each tyre's torque cap eases off (as the square of planing over speed). */
 export const TYRE_TORQUE_SPEED = 3
 /** Seconds a tyre must be clear of the water before touching it again counts as a new strike (splash and sound). */
@@ -521,9 +521,9 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   const vCatchHi = Math.max(vCatchLo + 4, 1.6 * planing)
   let catchUpright = 0
   if (sideCatch > 0) {
-    if (tyreUp.y >= 0.35) catchUpright = 1
-    else if (tyreUp.y > -0.15) {
-      const tu = (tyreUp.y + 0.15) * 2
+    if (tyreUp.y >= 0.15) catchUpright = 1
+    else if (tyreUp.y > -0.25) {
+      const tu = (tyreUp.y + 0.25) * 2.5
       catchUpright = tu * tu * (3 - 2 * tu)
     }
   }
@@ -625,8 +625,8 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
               const ts = (absSide - vCatchLo) / (vCatchHi - vCatchLo)
               speedFactor = ts * ts * (3 - 2 * ts)
             }
-            const inDepth = Math.min(1, depth / Math.max(0.1, tyres.radius * 0.45))
-            const dOutLo = tyres.radius * 2.0 + 0.3, dOutHi = tyres.radius * 3.5 + 0.8
+            const inDepth = Math.min(1, depth / Math.max(0.1, tyres.radius * 0.4))
+            const dOutLo = tyres.radius * 2.5 + 0.5, dOutHi = tyres.radius * 4.0 + 1.0
             let outDepth = 1
             if (depth >= dOutHi) outDepth = 0
             else if (depth > dOutLo) {
