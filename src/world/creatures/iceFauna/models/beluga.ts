@@ -73,31 +73,35 @@ function smile(x: number) {
 
 const chin = -.153, crownX = 1.12
 const lipRadius = (y: number, z: number) => Math.hypot((y-chin)/.024,z/.059)
-const crescent = (z: number) => .017*Math.min(1,(z/.075)**2)
+const crescent = (z: number) => .011*Math.min(1,(z/.075)**2)
 
 function belugaLatitude(angle: number, around: number, x: number, y: number, h: number) {
-  if (x <= .99 || x >= 1.752) return angle
+  if (x <= .81 || x >= 1.75) return angle
   const sign = angle > Math.PI ? -1 : 1
   const a = sign < 0 ? 2*Math.PI-angle : angle
   const i = Math.round(a*around/(2*Math.PI)), last = around/2
-  // Keep samples across the little valve, even in the distant skin.
-  if (x < 1.224) {
-    const n = Math.floor(around/8)
-    const theta = i <= n ? i*.25/n : .25+(Math.PI-.25)*(i-n)/(last-n)
-    return sign*(a+(theta-a)*smooth(x,.99,1.087)*(1-smooth(x,1.153,1.224)))
-  }
-  const lip = Math.round(.35*around)
+  // Bring the rows together gradually on both sides of the valve.
+  // A sudden sideways change here turns a triangle inside out as it shuts.
+  const n = Math.max(2,Math.round(.1*around))
+  const crown = i <= n ? i*.26/n : .26+(Math.PI-.26)*(i-n)/(last-n)
+  const t = a+(crown-a)*smooth(x,.81,1.08)
+  if (x <= 1.16) return sign*t
+  const lip = Math.round(.32*around)
   const jaw = Math.acos(signed((smile(x)-y)/h))
-  const upper = jaw-Math.min(.021/h,.20*jaw)
-  const lower = jaw+Math.min(.022/h,.38*(Math.PI-jaw))
-  let theta = i < lip ? upper*i/(lip-1) : i === lip ? jaw
-    : lower+(Math.PI-lower)*(i-lip-1)/(last-lip-1)
-  if (i < lip && x < 1.51) {
-    const pupil = lip-2, centre = Math.acos(signed((eyeY-y)/h))
-    const arc = i < pupil ? (centre-.028/h)*i/(pupil-1) : i === pupil ? centre : centre+.027/h
-    theta += (arc-theta)*(1-smooth(x,1.36,1.51))
+  let theta = i < lip ? jaw*i/lip : jaw+(Math.PI-jaw)*(i-lip)/(last-lip)
+  if (around >= 20) {
+    const upper = jaw-Math.min(.026/h,.22*jaw)
+    const lower = jaw+Math.min(.03/h,.42*(Math.PI-jaw))
+    if (i < lip) theta = upper*i/(lip-1)
+    if (i > lip) theta = lower+(Math.PI-lower)*(i-lip-1)/(last-lip-1)
+    if (i < lip && x < 1.51) {
+      const pupil = lip-2, centre = Math.acos(signed((eyeY-y)/h))
+      const arc = i < pupil ? (centre-.031/h)*i/(pupil-1) : i === pupil ? centre : centre+.029/h
+      theta += (arc-theta)*(1-smooth(x,1.36,1.51))
+    }
   }
-  return sign*(a+(theta-a)*smooth(x,1.224,1.29)*(1-smooth(x,1.665,1.752)))
+  theta += (a-theta)*smooth(x,1.615,1.75)
+  return sign*(t+(theta-t)*smooth(x,1.16,1.29))
 }
 
 function belugaContour(p: Vector3, top: number, side: number) {
@@ -108,12 +112,12 @@ function belugaContour(p: Vector3, top: number, side: number) {
     const local = (1-smooth(Math.abs(u),.032,.09))*(1-smooth(Math.abs(z),.059,.116))
     // Curl the crown back into a shallow crescent. The dark floor and
     // both edges are neighbouring rows of the same skin.
-    p.x += local*(crescent(z)-.48*u)
-    p.y += local*(.005-.018*(1-smooth(Math.abs(u),0,.029)))
+    p.x += local*crescent(z)
+    p.y += local*(.003-.011*(1-smooth(Math.abs(u),0,.031)))
   }
   if (x > 1.33 && x < 1.731) {
     const gap = y-smile(x)
-    const rolls = .007*(1-smooth(Math.abs(gap),.018,.065))-.016*(1-smooth(Math.abs(gap),0,.018))
+    const rolls = .003*(1-smooth(Math.abs(gap),.022,.072))-.007*(1-smooth(Math.abs(gap),0,.025))
     p.z += side*rolls*smooth(x,1.33,1.4)*(1-smooth(x,1.665,1.731))
   }
 }
@@ -121,7 +125,7 @@ function belugaContour(p: Vector3, top: number, side: number) {
 // The cheek gets sixteen sides even at a distance. Spare rings come
 // from the long taper of the stock and the small folds around the eye.
 function keepBelugaRow(level: number, row: number, steps: number) {
-  if (level === 2) return ![5,7,9,11,16,21,22,24,33].includes(row)
+  if (level === 2) return ![5,7,9,11,16,22,24,29,33].includes(row)
   if (level === 1) return row !== 7
   const station = Math.floor(row/steps)
   return station < 5 || station >= (steps === 3 ? 13 : 11) || row%steps !== 1
@@ -176,7 +180,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
       skin = mix(pearl,shadow,.16+.37*smooth(-y,.047,.42)+.074*patch)
       const ridge = smooth(x,-1.61,-.78)*(1-smooth(x,-.78,.28))
       skin.lerp(pewter,.45*ridge*smooth(top,.91,1))
-      if (x > .61 && x < 1.08) skin.lerp(warm,.34*fold(x,y))
+      if (x > .61 && x < 1.08) skin.lerp(calf ? pewter : warm,.26*fold(x,y))
       // Two weathered pale lines run back from the shoulder.
       const scar = (h: number) => 1-smooth(Math.abs(y-h-.18*x-.041*x*x),.003,.063)
       const length = smooth(x,-.84,-.58)*(1-smooth(x,.08,.34))
@@ -184,7 +188,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     }
     if (!tusk && y > .27 && Math.abs(x-crownX) < .08) {
       const u = Math.abs(x-crownX-crescent(z))
-      const slit = (1-smooth(u,.003,.015))*(1-smooth(Math.abs(z),.036,.079))
+      const slit = (1-smooth(u,.002,.019))*(1-smooth(Math.abs(z),.036,.079))
       return skin.lerp(slate,slit)
     }
     if (x < 1.08) return skin
@@ -193,7 +197,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     if (!tusk) {
       const radius = lipRadius(y,z)
       const opening = smooth(x,1.69,1.734)*(1-smooth(radius,.94,1.21))
-      const crease = smooth(x,1.32,1.39)*(1-smooth(Math.abs(y-smile(x)),.001,.017))
+      const crease = smooth(x,1.32,1.395)*(1-smooth(Math.abs(y-smile(x)),.001,.022))
       skin.lerp(pewter,lid).lerp(rim,.32*smooth(x,1.7,1.76))
       return skin.lerp(mouth,Math.max(.78*crease,opening))
     }
@@ -242,7 +246,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     [1.573,.008,.277,.236],[1.627,-.048,.194,.183],[1.665,-.105,.135,.156],
     // Turn the muzzle inwards at the rim. The last cap is the floor
     // of the mouth, behind the lips even when they form a small O.
-    [1.725,-.136,.094,.113],[1.754,chin,.05,.085],[1.771,chin,.032,.073],
+    [1.723,-.125,.10,.119],[1.758,-.144,.069,.094],[1.771,chin,.038,.073],
     [1.765,chin,.019,.052],[1.741,chin,.012,.038],
   ]
   if (calf) {
@@ -274,9 +278,9 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
     middleUV:!!tusk,
     nearUV:tusk ? (x,y,z)=>[x+.31*z+shift-5,transverse(y,z)] : undefined,
     flex:melon && [
-      {bone:vent,weight:(x,y,z)=>.94*smooth(y,.27,.32)*(1-smooth(Math.abs(x-crownX),.02,.062))
-        *(1-smooth(Math.abs(z),.044,.079))},
-      {bone:lips,weight:(x,y,z)=>.97*smooth(x,1.6,1.735)*(1-smooth(lipRadius(y,z),1.31,4.8))},
+      {bone:vent,weight:(x,y,z)=>.94*smooth(y,.27,.32)*(1-smooth(Math.abs(x-crownX),.038,.083))
+        *(1-smooth(Math.abs(z),.047,.126))},
+      {bone:lips,weight:(x,y,z)=>.97*smooth(x,1.6,1.766)*(1-smooth(lipRadius(y,z),1,3.45))},
       {bone:melon,weight:(x,y)=>smooth(x,1.18,1.398)*smooth(y,.015,.273)},
     ],
   })
@@ -354,7 +358,7 @@ function* whaleSteps(ctx: Coat, scale: number, tusk: ((skull: Sculpt) => void) |
         const gather = smooth(purse,0,.67)
         lips.position.x = snout+.042*gather
         lips.scale.set(1,.18+1.34*smooth(purse,.34,1),1-.39*gather)
-        vent.scale.x = .18+1.12*breath
+        vent.scale.x = .2+.68*breath
         vent.position.y = crown-.016+.004*breath
       }
       for (const {s,arm,tip} of paddles) {
