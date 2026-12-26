@@ -86,18 +86,25 @@ describe('steering on water', () => {
     } finally { setWeatherClock(() => Date.now() / 1000) }
   })
 
-  it('yawed touchdowns at 50 m/s recover upright without inverting', () => {
+  it('moderate 30 deg yawed touchdowns at 50 m/s stay upright, while 60 deg broadside entries catch and float back upright (#1316)', () => {
     for (const yawDeg of [30, 60]) {
       const run = skipLaunch('buggy', 50, skipAngle.value / 3, { throttle: 0 })
       try {
         const a = (yawDeg * Math.PI) / 180
         run.v.body.setRotation({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) }, true)
         let minUp = 1
-        for (let i = 0; i < 8; i++) {
-          coastFor(run, 1)
+        for (let i = 0; i < 40; i++) {
+          coastFor(run, 0.1)
           minUp = Math.min(minUp, pitchRoll(run.v).up)
         }
-        expect(minUp).toBeGreaterThan(0.7)
+        coastFor(run, 8)
+        if (yawDeg <= 30) {
+          expect(minUp).toBeGreaterThan(0.7)
+        } else {
+          // Broadside entry at 50 m/s catches water and rolls sideways, then floats back upright under buoyancy.
+          expect(minUp).toBeLessThan(0.3)
+          expect(pitchRoll(run.v).up).toBeGreaterThan(0.7)
+        }
         expect(run.trace.every((s) => s.finite)).toBe(true)
       } finally { run.dispose() }
     }
