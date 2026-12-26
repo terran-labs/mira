@@ -76,7 +76,7 @@ async function prepare(atXZ) {
   const still = async () => { await step(1, true); return png(await g.captureFrame('rgba')) }
   const e = g.input.external
   const park = async (u, outward) => {
-    e.z = 0; e.x = 0; e.brakes = true
+    e.y = 0; e.x = 0; e.brakes = true
     s.player.teleport(at(u, 0, 1.2), heading(outward))
     await step(120)
   }
@@ -108,13 +108,14 @@ async function prepare(atXZ) {
       while (turn > Math.PI) turn -= 2 * Math.PI
       while (turn < -Math.PI) turn += 2 * Math.PI
       e.x = Math.max(-1, Math.min(1, -turn * 1.6))
-      // Under FULL_STROKE (0.75, src/core/Input.ts): a full stroke latches the throttle on, and the
+      // The drive axis every vehicle reads (the Omega reads no other), under FULL_STROKE (0.75,
+      // src/core/Input.ts): a full stroke latches the throttle on, and the
       // first version of this drive reached 17 m/s on its way out, a run-up and not walking pace.
-      e.z = w.speed < 6 ? 0.7 : 0
+      e.y = w.speed < 6 ? 0.7 : 0
       if (i % 30 === 0) trace.push([+w.u.toFixed(1), +w.t.toFixed(1), +w.speed.toFixed(1)])
       await step(1)
     }
-    e.z = 0; e.x = 0; e.brakes = true
+    e.y = 0; e.x = 0; e.brakes = true
     await step(30)
     return { goal, reached: +bestU.toFixed(1), made: outward ? bestU >= goal : bestU <= goal, finite, trace }
   }
