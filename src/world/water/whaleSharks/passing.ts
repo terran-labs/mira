@@ -75,7 +75,7 @@ function sounding(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample)
     }
   }
   const result = { bodies, crossings }
-  if (chart.samples.size >= 32) chart.samples.delete(chart.samples.keys().next().value!)
+  if (chart.samples.size >= 48) chart.samples.delete(chart.samples.keys().next().value!)
   chart.samples.set(t, result)
   return result
 }
@@ -93,10 +93,11 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
     limit[i] = Infinity
   }
   // Hold the crossing for two seconds on either side, then ease back over
-  // seven. Resolve earlier swimmers first so three abreast also have room.
+  // twelve. A young animal can be passing several adults at a shared
+  // stop. Start early enough for the last swimmer to descend gradually.
   const requests: { upper: number; required: number; weight: number }[][] = []
-  for (let d = -8; d <= 8; d++) {
-    const u = Math.min(1, (9 - Math.abs(d)) / 7)
+  for (let d = -13; d <= 13; d++) {
+    const u = Math.min(1, (14 - Math.abs(d)) / 12)
     const w = u * u * (3 - 2 * u)
     const here = sounding(plan, chart, t + d, sample)
     // The whole spline span must fit over a shelf. Start levelling off

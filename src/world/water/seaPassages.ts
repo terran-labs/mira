@@ -35,12 +35,14 @@ export function* chartPassages(data: TerrainData, plan: WhaleSharkPlan): Generat
   for (const family of plan.families) {
     const length = Math.max(...family.members.map(m => m.length))
     const width = Math.max(...family.members.map(m => Math.abs(m.slotX))) + length
-    // Leave room for the migrating formation, including a second animal
-    // passing beneath it. At a stop, include the excursion round the vent.
+    // Two crescent tails can pass one above the other in transit. At
+    // a shared vent the adults and young circle on separate rings, and
+    // another family can be crossing both rings at once. Reserve the
+    // extra tiers only near stops, not along the entire migration.
     const margin = length * .65
     for (const leg of family.legs) {
       if (leg.kind === 'linger') {
-        stamp(leg.x, leg.z, width + leg.ringR * 2, plan.sea - leg.y + margin)
+        stamp(leg.x, leg.z, width + leg.ringR * 2, plan.sea - leg.y + 3 * margin)
         continue
       }
       for (let k = 1; k < leg.cum.length; k++) {

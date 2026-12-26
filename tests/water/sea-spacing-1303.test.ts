@@ -12,7 +12,7 @@ import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/se
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { AbyssalField } from '../../src/world/water/AbyssalFauna'
 import { SWIM_CELL } from '../../src/world/water/seaPassages'
-import { newPose, whaleSharkPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { anchorOf, newPose, whaleSharkPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 import { bodySection } from '../../src/world/water/whaleSharks/shape'
 import { planWorldWhaleSharks, whaleSharkOptions, whaleSharkWorldOf } from '../../src/world/water/whaleSharks/world'
 import { sharedTerrain } from '../world/sharedTerrain'
@@ -60,28 +60,55 @@ it('leaves each great whale its full reach through a day of swims and night watc
   }
 })
 
-// Compare the actual broad head and narrowing body, including a nose passing
-// through another shark when the centres are more than half a length apart.
-const sections = Array.from({ length: 12 }, (_, i) => {
-  const a = .04 + i * .06
-  return { ...bodySection(a), along: .5 - a }
-})
-function hull(p: WhaleSharkPose, length: number) {
-  const x = Math.sin(p.yaw), z = Math.cos(p.yaw), c = Math.cos(p.pitch), s = Math.sin(p.pitch)
-  return sections.flatMap(({ along, w, h }) => [-1, 0, 1].map(side => {
-    const across = side * Math.max(0, w - h)
-    return { x: (x * c * along + z * across) * length, y: s * along * length,
-      z: (z * c * along - x * across) * length, r: h * length }
-  }))
+// Inscribed samples of the body, fins and swept tail from shape.ts.
+// The upper lobe can reach another animal long before the spines meet.
+function sharkSections() {
+  const points: { a: number; along: number; x: number; y: number; r: number; span: number }[] = []
+  const add = (a: number, x: number, y: number, r: number, span = 0, along = .5 - a) =>
+    points.push({ a, along, x, y, r, span })
+  for (let i = 0; i < 12; i++) {
+    const a = .04 + i * .06, { w, h, lift } = bodySection(a)
+    for (const side of [-1, 0, 1]) add(a, side * Math.max(0, w - h), lift, h)
+  }
+  for (let i = -6; i <= 6; i++) {
+    const u = Math.abs(i / 6)
+    const along = -.47 - .12 * u ** 1.3 * (i >= 0 ? 1.15 : .9) - .0425 * (1 - .85 * u) + .03 * (1 - u)
+    add(.92 + .08 * u, 0, .012 + u * (i >= 0 ? .26 * .92 : -.17 * .85), .012 * (1 - u * .7), 0, along)
+  }
+  for (let i = 1; i <= 4; i++) {
+    const u = i / 4, d = .465 + .08 * u * u, back = bodySection(d)
+    add(d, 0, back.lift + .92 * back.h + .11 * u, .01 * (1 - .75 * u), u)
+    const a = .27 + .16 * u * u, gill = bodySection(a)
+    for (const side of [-1, 1])
+      add(a, side * (.875 * gill.w + .152 * u), gill.lift - .284 * gill.h - .0496 * u - .01 * u * u, .01 * (1 - .75 * u), u)
+  }
+  return points
+}
+
+const sections = sharkSections()
+function hull(p: WhaleSharkPose, length: number, stroke: number, cruise: number) {
+  const out = newPose(), turn = Math.max(-1, Math.min(1, p.turn))
+  const size = (.05 + .035 * Math.min(1, p.speed / Math.max(1, cruise))) * stroke
+  const lift = .012 * Math.sin(p.tail * .5 + 1.3)
+  function smooth(x: number) {
+    const u = Math.max(0, Math.min(1, x))
+    return u * u * (3 - 2 * u)
+  }
+  return sections.map(({ a, along, x, y, r, span }) => {
+    const wave = Math.sin(p.tail - a * 5) * smooth((a - .22) / .78) ** 2 * size
+    const curve = turn * .6 * (a - .3) ** 2 * (smooth((a - .3) / .3) + .2)
+    anchorOf(p, along * length, (x + wave + curve) * length, (y + span * lift) * length, 1, out)
+    return { x: out.x - p.x, y: out.y - p.y, z: out.z - p.z, r: r * length }
+  })
 }
 
 // Read the game positions at the same room time as each shark. The public
 // survey also samples the animals on independent clocks.
-function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number) {
+function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number, stroke: number, cruise: number) {
   let body: ReturnType<typeof hull> | undefined
   function touches(dx: number, dy: number, dz: number, r: number) {
-    if (dx * dx + dy * dy + dz * dz > (.55 * length + r) ** 2) return false
-    body ??= hull(p, length)
+    if (dx * dx + dy * dy + dz * dz > (.72 * length + r) ** 2) return false
+    body ??= hull(p, length, stroke, cruise)
     return body.some(b => (dx - b.x) ** 2 + (dy - b.y) ** 2 + (dz - b.z) ** 2 < (r + b.r) ** 2)
   }
   for (let k = 0; k < field.jellyCount * 4; k += 4) {
@@ -101,8 +128,8 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
   for (const seed of seeds) {
     const { data, sea, field } = tropic(seed)
     const plan = planWorldWhaleSharks(data, sea, whaleSharkOptions())
-    const sharks = plan.families.flatMap((family, fi) => family.members.map(({ length }, mi) =>
-      ({ fi, mi, length, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
+    const sharks = plan.families.flatMap((family, fi) => family.members.map(({ length, stroke }, mi) =>
+      ({ fi, mi, length, stroke, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
     expect(plan.families.length).toBeGreaterThan(1)
     expect(plan.watch).toBeDefined()
     // A discrete switch of depth at the edge of a ring could cross a
@@ -124,17 +151,17 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
         const p = whaleSharkPose(plan, a.fi, a.mi, t, a.p)
         // One camera per family, without reactions from lenses or vehicles.
         if (!a.mi) field.step(.1, p, [], 1, data.size, t)
-        const hit = neighbour(field, p, a.length)
+        const hit = neighbour(field, p, a.length, a.stroke, plan.cruise)
         if (hit) throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} meets a ${hit} at ${t} in ${p.x},${p.y},${p.z}`)
         a.spine = null
         if (wrapDistance(p.x, p.z, watch.x, watch.z, plan.size) < watch.radius + .5 * a.length)
           throw Error(`Seed ${seed}, shark ${i} enters the great whales' orbit at ${t}`)
         for (let j = 0; j < i; j++) {
           const b = sharks[j], dx = wrapDelta(p.x, b.p.x, plan.size), dz = wrapDelta(p.z, b.p.z, plan.size)
-          const dy = b.p.y - p.y, reach = .55 * (a.length + b.length)
+          const dy = b.p.y - p.y, reach = .72 * (a.length + b.length)
           if (dx * dx + dz * dz + dy * dy > reach * reach) continue
-          a.spine ??= hull(p, a.length)
-          b.spine ??= hull(b.p, b.length)
+          a.spine ??= hull(p, a.length, a.stroke, plan.cruise)
+          b.spine ??= hull(b.p, b.length, b.stroke, plan.cruise)
           for (const u of a.spine) for (const v of b.spine) {
             const x = dx + v.x - u.x, z = dz + v.z - u.z, y = dy + v.y - u.y
             if (x * x + z * z + y * y < (u.r + v.r) ** 2)
