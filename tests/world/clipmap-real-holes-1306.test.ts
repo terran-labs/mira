@@ -30,6 +30,7 @@ function terrainFor(data: TerrainData) {
   const look = createTerrainMaterial()
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data, look, detail: 1, syncFireHistory() {},
+    groundReader: { follow() {} },
   }) as ProceduralTerrain
   const meshes = terrain['makeMeshes']()
   const clip = terrain['clip']!
