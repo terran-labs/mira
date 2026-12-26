@@ -641,7 +641,8 @@ export class SpringFlora {
       const colliders: RAPIER.Collider[] = new Array(shapes.length)
       for (let s = 0; s < shapes.length; s++) {
         colliders[s] = this.world.createCollider(shapes[s].setFriction(0.45)
-          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
+          // Upright stems should never act as ground for tyres or hover pads.
+          .setCollisionGroups(chain && !chain.soft ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL)), hinge)
       }
       const entry: Active = {
         plant, hinge, colliders, x, z, yawSin, yawCos, lean: newLean(),

@@ -125,6 +125,7 @@ import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { FIRE_BANK_MARGIN, fireSiteSteps } from './fireFlora/layout'
 import { MarsPebbles } from './MarsPebbles'
+import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
 import type { createFireFlora } from './fireFlora/FireFlora'
 import { plantedSolidWithin } from './plantedSolids'
@@ -1225,6 +1226,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
+    for (const body of this.partBodies) timberImpact(this.game.world, body, dt)
     otherBodies.length = 0
   }
 

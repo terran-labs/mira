@@ -72,8 +72,11 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
       const a = tau * i / 8, reach = 1.55 + random() * .72
       const rib = (v: number, s: number) => {
         const crest = 1 - s * s
+        // The short crown has buttresses up to the neck. Keep their toes buried
+        // and the edges down on the ground, with bark above bumper height.
+        const shoulder = tall ? 0 : 1.7 * crest * (1 - v * v)
         return polar(a + .77 * (1 - v), .15 + reach * v ** 1.6 + .23 * crest,
-          .55 * crest * sin(v * PI) - .24, s * (.19 + .23 * sin(v * PI))).add(axis(.42 * (1 - v) ** 2))
+          .55 * crest * sin(v * PI) - .24 + shoulder, s * (.19 + .23 * sin(v * PI))).add(axis(.42 * (1 - v) ** 2))
       }
       measure?.record('root', v => rib(v, 0), v => .19 + .23 * sin(v * PI))
       patch(pick(8, 4, 0), pick(10, 5, 0), (u, v) => {

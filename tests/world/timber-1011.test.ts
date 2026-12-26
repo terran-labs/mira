@@ -2,12 +2,13 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { beforeAll, expect, it } from 'vitest'
 import { AstraFloraPhysics, cachedAstraChainShape, forEachAstraSolidTrunkNear } from '../../src/world/terrain/astraFloraPhysics'
 import { Quaternion, Vector3, Scene, PerspectiveCamera } from 'three/webgpu'
-import { initPhysics, RAPIER, WHEEL_GROUND_GROUPS } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, RAPIER, TIMBER_GROUPS, WHEEL_GROUND_GROUPS } from '../../src/core/physics'
 import { Cyber } from '../../src/vehicles/cyber/Cyber'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { Hovercraft } from '../../src/vehicles/Hovercraft'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
-import { plantTimber, timberOf, timberSite } from '../../src/world/terrain/timber'
+import { grow as mire } from '../../src/world/terrain/mireFlora/flora'
+import { plantTimber, timberImpact, timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { harness } from '../vehicles2/harness'
 import { SolidAvoidBuffer } from '../../src/bots/mind/obstacleSteer'
@@ -110,6 +111,44 @@ it('sees the foot of a root on a bank even when approaching from above or below'
     stand.dispose()
     world.free()
   }
+})
+
+// The low ribs of the Mire crown used to pitch a Buggy onto its roof.
+// Drive the line that flipped it, then let go without steering or resetting it.
+it('meets a low crown root without vaulting over it', () => {
+  function run(crown: boolean) {
+    const h = harness()
+    try {
+      if (crown) {
+        const site = timberSite({ x: 0, y: 0, z: 0, yaw: Math.PI / 4 }, timberOf(mire, 'crown'), 1)
+        plantTimber(h.world, site, 0, 0)
+      } else {
+        h.world.createCollider(RAPIER.ColliderDesc.cuboid(40, 4, 1)
+          .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05).setRestitution(0))
+      }
+      const car = new MiraBuggy(h.game, h.terrain, new Vector3(.5, 1.5, 30), 0)
+      car.isLocal = false
+      h.step(car, 60)
+      const rest = car.body.translation().y
+      let rise = 0, upright = 1, touched = false
+      for (let i = 0; i < 430; i++) {
+        car.input.y = i < 330 ? 1 : 0
+        if (crown) timberImpact(h.world, car.body, FIXED_DT)
+        h.step(car)
+        const q = car.body.rotation()
+        upright = Math.min(upright, 1 - 2 * (q.x * q.x + q.z * q.z))
+        rise = Math.max(rise, car.body.translation().y - rest)
+        touched ||= car.touchingSolid(true)
+      }
+      expect(touched).toBe(true)
+      expect(upright).toBeGreaterThan(0)
+      expect(car.wheelsGrounded).toBeGreaterThan(0)
+      return rise
+    } finally {
+      h.world.free()
+    }
+  }
+  expect(run(true)).toBeLessThanOrEqual(Math.min(1.6, run(false) + .2))
 })
 
 // Sloping root faces threw the Buggy eight metres up at ordinary speeds.

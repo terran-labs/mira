@@ -165,3 +165,32 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
 export function plantTimber(world: RAPIER.World, site: Site, wx: number, wz: number) {
   return Array.from(timberSteps(world, site, wx, wz))
 }
+
+// A hard strike on a narrow piece of wood can pitch the hull over its nose.
+// Take the fast part of that impact at the centre of mass, horizontally.
+// Leave the final contact, tangential movement and suspension to Rapier.
+const isWood = (c: RAPIER.Collider) => c.collisionGroups() === TIMBER_GROUPS && !c.isSensor()
+export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number) {
+  if (!body.isDynamic()) return
+  const v = body.linvel()
+  const limit = 1.5
+  if (v.x * v.x + v.z * v.z <= limit * limit) return
+  let soonest = Infinity, nx = 0, nz = 0
+  for (let i = 0; i < body.numColliders(); i++) {
+    const c = body.collider(i)
+    if (c.isSensor() || !c.isEnabled()) continue
+    const hit = world.castShape(c.translation(), c.rotation(), v, c.shape, 0, dt, false,
+      RAPIER.QueryFilterFlags.EXCLUDE_DYNAMIC, undefined, undefined, body, isWood)
+    if (!hit || hit.time_of_impact >= soonest) continue
+    const n = hit.normal1, length = Math.hypot(n.x, n.z)
+    if (length < 0.5) continue
+    soonest = hit.time_of_impact
+    nx = n.x / length
+    nz = n.z / length
+  }
+  const closing = -(v.x * nx + v.z * nz)
+  if (closing > limit) {
+    const j = body.mass() * (closing - limit)
+    body.applyImpulse({ x: nx * j, y: 0, z: nz * j }, true)
+  }
+}
