@@ -153,6 +153,8 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .shell-speed { display: flex; align-items: baseline; gap: 8px; padding-bottom: 6px; }
 .shell-speed strong { font: 600 44px/1 var(--font-condensed); }
 .shell-speed span { font-size: 13px; color: var(--s3-dim); }
+/* Launch mode (#922): the touch BRAKE button reads LAUNCH in amber while armed. */
+.touch-actions button.launch-armed { color: #edac73; }
 .hud-scoreboard { max-height: 180px; overflow: hidden; }
 .hud-scoreboard .score-row { font-size: 14px; padding: 4px; }
 .hud-scoreboard .score-detail { font-size: 10px; }
