@@ -11,6 +11,7 @@ import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
 import { GroveSpacing, grovePoints, groveQuotas, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
 import type { HeightSampler } from '../sampler'
+import { glacialFootprint } from './plantFootprints'
 import type { GlacialSpeciesKind } from './glacialSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -502,8 +503,12 @@ export function planGlacialFlora(sampler: HeightSampler): PlacedGlacialPlant[] {
     if (sampleGlacialField(p.x, p.z, size, phases) < .01) return true
     if (glacialFissure(p.x, p.z, size, phases)) return false
     const radius = (tree ? ROOT_SPREAD : .8) * p.girth
+    // Sunrose petals lie flat on the snow, beyond the reach of the roots.
+    const petals = p.kind === 'sunrose' ? glacialFootprint(p).reach : 0
     for (let i = 0; i < ROUND.length; i += 2) {
-      if (glacialFissure(p.x + ROUND[i][0] * radius, p.z + ROUND[i][1] * radius, size, phases)) return false
+      const [dx, dz] = ROUND[i]
+      if (glacialFissure(p.x + dx * radius, p.z + dz * radius, size, phases)) return false
+      if (petals && glacialFissure(p.x + dx * petals, p.z + dz * petals, size, phases)) return false
     }
     return true
   })
