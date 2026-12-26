@@ -2919,7 +2919,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   forEachTreeSolidNear(x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void): void {
-    forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit)
+    forEachTreeSolidNear(this.data, Boolean(scenerySpringPhysics.value), x, z, reach, visit, this.trees.tops)
   }
 
   rocksNear(x: number, z: number, reach: number): readonly RockShell[] {

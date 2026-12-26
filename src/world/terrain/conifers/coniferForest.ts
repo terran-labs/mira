@@ -101,7 +101,7 @@ export interface PlantedConifer { x: number; y: number; z: number; yaw: number; 
 interface Built {
   /** Untrimmed redwood cards transferred by the worker for the first bake only. */
   picture?: RawMesh
-  base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
+  base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number; top: number
   /** A light mesh drawn from the level's mesh reach out to `farReach` (a giant redwood), or none. */
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
@@ -142,7 +142,7 @@ export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]>
     if (detail) { detail.computeBoundingBox(); box.union(detail.boundingBox!) }
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
-    made.push({ picture: pair?.picture, base, detail, radius, centerY, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
+    made.push({ picture: pair?.picture, base, detail, radius, centerY, top: box.max.y, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
     // Wrapping the worker's is quick, and it hands them over only once: no pause a dropped world could end at.
     if (!pair) yield
   }

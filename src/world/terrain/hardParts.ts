@@ -12,6 +12,8 @@ export interface HardShape {
   struts: readonly HardStrut[]
   /** Metres from the root to the top of the tallest trunk or stem, at unit scale. */
   height: number
+  /** Highest drawn vertex when a tree continues above the measured wood. */
+  crownTop?: number
 }
 
 /** Samples kept along a strut: shared by contact and plant profiles. */

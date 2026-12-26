@@ -98,13 +98,15 @@ export function hullGap(x: number, z: number, fx: number, fz: number, hl: number
 function depthIn(parts: readonly Part[], at: Point, turn: Turn, solid: Readonly<TreeSolid>): number {
   let depth = 0
   // The vehicle's own middle inside the solid: plain arithmetic, whatever the engine makes of the shapes.
-  const tall = solid.shape === 'capsule' ? solid.half * Math.abs(solid.ay) + solid.radius : solid.shape === 'cylinder' ? solid.half : solid.radius
+  const tall = solid.shape === 'capsule' ? solid.half * Math.abs(solid.ay) + solid.radius : solid.shape === 'ball' ? solid.radius : solid.half
   if (Math.abs(at.y - solid.y) < tall) {
     const o = outlineOf(solid)
-    depth = Math.max(0, solid.radius - toLine(at.x, at.z, o.ax, o.az, o.bx, o.bz))
+    const radius = solid.shape === 'cone' ? solid.radius * (solid.y + tall - at.y) / (2 * tall) : solid.radius
+    depth = Math.max(0, radius - toLine(at.x, at.z, o.ax, o.az, o.bx, o.bz))
   }
   // Each of its colliders against the solid, as the engine would meet them.
   const shape = solid.shape === 'capsule' ? new RAPIER.Capsule(Math.max(0, solid.half), solid.radius)
+    : solid.shape === 'cone' ? new RAPIER.Cone(solid.half, solid.radius)
     : solid.shape === 'cylinder' ? new RAPIER.Cylinder(solid.half, solid.radius) : new RAPIER.Ball(solid.radius)
   const solidRot = solid.shape === 'capsule' ? solidTurn.setFromUnitVectors(UP, axis.set(solid.ax, solid.ay, solid.az)) : UPRIGHT
   bodyTurn.set(turn.x, turn.y, turn.z, turn.w)

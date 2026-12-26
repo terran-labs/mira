@@ -1,3 +1,4 @@
+import type { BufferGeometry } from 'three/webgpu'
 import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { BUMPER, HardParts, type HardShape } from './hardParts'
 
@@ -5,18 +6,23 @@ type Grow<K, G> = (kind: K, tier: 0, seed: number, measure?: HardParts) => G
 const measured = new WeakMap<object, Map<string, HardShape>>()
 
 /** Record the wood while growing the close model. Camera distance never changes contact. */
-export function growTimber<K extends string | number, G>(grow: Grow<K, G>, kind: K, seed = 802): G {
+export function growTimber<K extends string | number, G extends BufferGeometry>(grow: Grow<K, G>, kind: K, seed = 802): G {
   let shapes = measured.get(grow)
   if (!shapes) measured.set(grow, shapes = new Map())
   const key = kind + ':' + seed
   if (shapes.has(key)) return grow(kind, 0, seed)
   const sample = new HardParts()
   const geometry = grow(kind, 0, seed, sample)
-  shapes.set(key, sample.shape())
+  const shape = sample.shape()
+  if (shape.struts.some(s => s.role === 'trunk')) {
+    if (!geometry.boundingBox) geometry.computeBoundingBox()
+    shape.crownTop = geometry.boundingBox!.max.y
+  }
+  shapes.set(key, shape)
   return geometry
 }
 
-export function timberOf<K extends string | number>(grow: Grow<K, { dispose(): void }>, kind: K, seed = 802): HardShape {
+export function timberOf<K extends string | number>(grow: Grow<K, BufferGeometry>, kind: K, seed = 802): HardShape {
   const key = kind + ':' + seed
   // A physics-only world may not have drawn the plant yet.
   if (!measured.get(grow)?.has(key)) growTimber(grow, kind, seed).dispose()
@@ -159,6 +165,18 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
     desc.setTranslation(wx + x + dx / 2, site.y + bottom + half, wz + z + dz / 2)
       .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05).setRestitution(0)
     yield world.createCollider(desc)
+  }
+  // Continue only the main post into the crown. Prop roots and side branches
+  // must never turn into extra towers. Flexible stems already have a chain.
+  const wood = site.timber
+  if (!wood || wood.core || !wood.shape.crownTop) return
+  const leader = parts.find(p => p.bottom === -1 && p.top === site.height)
+  const extra = wood.shape.crownTop * wood.scale - site.height
+  if (leader && extra > 0.001) {
+    const half = extra / 2
+    yield world.createCollider(RAPIER.ColliderDesc.cone(half, leader.r)
+      .setTranslation(wx + leader.x + leader.dx / 2, site.y + site.height + half, wz + leader.z + leader.dz / 2)
+      .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05))
   }
 }
 

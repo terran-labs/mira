@@ -176,9 +176,32 @@ export function treeContact(species: number, scale: number, springs: boolean): '
   return stems[species] || species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? 'solid' : 'none'
 }
 
-/** One solid a planted tree puts in the physics world: an upright cylinder, a capsule along an axis, or a ball. */
+// Standalone queries (no Trees renderer) still need a crown. Live worlds pass
+// the measured height of the exact variant, including legacy bank substitutions.
+const patchTops = new Map<number, number>()
+function unitTop(species: number, scale: number, hash: number, altitude: number, sierra: boolean): number {
+  if (sierra || PLANTED_KIND[species]) {
+    const kind = PLANTED_KIND[species] ?? standKind(species)
+    const variant = plantedConiferVariant(kind, scale, hash >>> 20, altitude)
+    return coniferVariants(!!coniferDeepCrowns.value)[variant].top
+  }
+  let top = patchTops.get(species)
+  if (top === undefined) {
+    const g = GEOMETRY[species]()
+    g.computeBoundingBox()
+    patchTops.set(species, top = g.boundingBox!.max.y)
+    g.dispose()
+  }
+  return top
+}
+
+function standKind(species: number): ConiferKind {
+  return species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+}
+
+/** One piece of the solid wood. Leaves beyond the central leader stay soft. */
 export interface TreeSolid {
-  shape: 'capsule' | 'cylinder' | 'ball'
+  shape: 'capsule' | 'cylinder' | 'cone' | 'ball'
   /** Its centre. */
   x: number; y: number; z: number
   /** A capsule's unit axis. A cylinder stands upright. */
@@ -188,7 +211,7 @@ export interface TreeSolid {
   radius: number
 }
 export const blankSolid = (): TreeSolid => ({ shape: 'ball', x: 0, y: 0, z: 0, ax: 0, ay: 1, az: 0, half: 0, radius: 0 })
-const SOLIDS: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
+const SOLIDS = [blankSolid(), blankSolid(), blankSolid()]
 function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number, z: number, ax: number, ay: number, az: number, half: number, radius: number): void {
   o.shape = shape; o.x = x; o.y = y; o.z = z; o.ax = ax; o.ay = ay; o.az = az; o.half = half; o.radius = radius
 }
@@ -201,7 +224,7 @@ function setSolid(o: TreeSolid, shape: TreeSolid['shape'], x: number, y: number,
  */
 export function treeSolidsOf(
   data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed'>, i: number, x: number, z: number, sierraWorld: boolean,
-  out: [TreeSolid, TreeSolid] = SOLIDS,
+  out: TreeSolid[] = SOLIDS, drawnTop?: number,
 ): number {
   const { trees, treeOriginalSlots, seed } = data
   const k = i * TREE_STRIDE, species = trees[k + 4], scale = trees[k + 3], ground = trees[k + 1]
@@ -226,14 +249,25 @@ export function treeSolidsOf(
   // The same bark and lean the driver sees at bumper height, with vertical sides.
   const hash = hash2(treeOriginalSlots?.[i] ?? i, 7, seed)
   const { x: dx, z: dz, radius, girth } = stemCircle(species, scale, hash, sierraWorld)
-  const top = (stem.height - FOOT_SINK[species]) * scale
-  setSolid(out[0], 'cylinder', x + dx, ground + (top - 1) / 2, z + dz, 0, 1, 0, (top + 1) / 2, radius)
-  // A giant redwood's foot: an upright cylinder round its flare, from under the ground to the foot's top.
+  const sink = FOOT_SINK[species]
+  const height = species === SPECIES.cactus || species === SPECIES.snag ? stem.height
+    : drawnTop || unitTop(species, scale, hash, ground, sierraWorld)
+  const top = (height - sink) * scale
+  // A small tree must still present a vertical wall at bonnet height. Start
+  // the taper inside the post's footprint, without an overhanging shelf.
+  const join = Math.min(top, Math.max(1.55, (stem.height - sink) * scale))
+  setSolid(out[0], 'cylinder', x + dx, ground + (join - 1) / 2, z + dz, 0, 1, 0, (join + 1) / 2, radius)
+  let count = 1
   const foot = feet[species]
-  if (!foot) return 1
-  const footTop = foot.height * girth
-  setSolid(out[1], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
-  return 2
+  if (foot) {
+    const footTop = foot.height * girth
+    setSolid(out[count++], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
+  }
+  if (top > join) {
+    const crown = out[count++] ??= blankSolid()
+    setSolid(crown, 'cone', x + dx, ground + (join + top) / 2, z + dz, 0, 1, 0, (top - join) / 2, radius)
+  }
+  return count
 }
 
 const capsuleAxis = new THREE.Vector3()
@@ -243,6 +277,7 @@ export function treeCollider(solid: Readonly<TreeSolid>, standing: boolean): RAP
   const shape = solid.shape === 'capsule'
     ? RAPIER.ColliderDesc.capsule(solid.half, solid.radius)
       .setRotation(capsuleQuat.setFromUnitVectors(capsuleUp, capsuleAxis.set(solid.ax, solid.ay, solid.az)))
+    : solid.shape === 'cone' ? RAPIER.ColliderDesc.cone(solid.half, solid.radius)
     : solid.shape === 'cylinder' ? RAPIER.ColliderDesc.cylinder(solid.half, solid.radius) : RAPIER.ColliderDesc.ball(solid.radius)
   return shape.setTranslation(solid.x, solid.y, solid.z).setFriction(standing ? 0.05 : 0.25).setCollisionGroups(standing ? TIMBER_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL))
 }
@@ -257,7 +292,7 @@ const SOLID_REACH = Math.max(REDWOOD_LOG.half, REDWOOD_LOG.rootRadius - REDWOOD_
  */
 export function forEachTreeSolidNear(
   data: Pick<TerrainData, 'trees' | 'treeOriginalSlots' | 'seed' | 'size' | 'settings'>, springs: boolean,
-  x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void,
+  x: number, z: number, reach: number, visit: (solid: Readonly<TreeSolid>) => void, tops?: Float32Array,
 ): void {
   const { trees, size } = data, half = size * 0.5, sierraWorld = sierraForestActive(data)
   for (let i = 0, k = 0; k < trees.length; i++, k += TREE_STRIDE) {
@@ -268,7 +303,7 @@ export function forEachTreeSolidNear(
     if (dz > half || dz < -half) dz -= size * Math.round(dz / size)
     const far = reach + SOLID_REACH * Math.max(1, scale)
     if (dx * dx + dz * dz > far * far) continue
-    const count = treeSolidsOf(data, i, x + dx, z + dz, sierraWorld)
+    const count = treeSolidsOf(data, i, x + dx, z + dz, sierraWorld, SOLIDS, tops?.[i])
     for (let s = 0; s < count; s++) visit(SOLIDS[s])
   }
 }
@@ -586,8 +621,10 @@ export class Trees implements System {
   /** Each springy species' chain, cut once from its drawn shape (issue 710). */
   private readonly chains = new Map<number, ChainShape>()
   private readonly chainPatches: number[] = []
-  private readonly capsules = new Map<number, { collider: RAPIER.Collider; foot?: RAPIER.Collider; wx: number; wz: number }>()
-  private readonly solids: [TreeSolid, TreeSolid] = [blankSolid(), blankSolid()]
+  private readonly capsules = new Map<number, { pieces: RAPIER.Collider[]; wx: number; wz: number }>()
+  private readonly solids = [blankSolid(), blankSolid(), blankSolid()]
+  /** Mesh-space tops shared by collision streaming and saved-pose clearance. */
+  tops = new Float32Array(0)
   private lastX = Infinity
   private lastZ = Infinity
   private patches: THREE.InstancedMesh[] = []
@@ -780,6 +817,7 @@ export class Trees implements System {
     if (scenerySpringPhysics.value) this.springs = new SpringFlora(this.world, data.size)
     const trees = data.trees
     this.count = trees.length / TREE_STRIDE
+    this.tops = new Float32Array(this.count)
     if (!this.count) return
     const half = data.size * 0.5
     const invCell = PATCHES / data.size
@@ -875,6 +913,8 @@ export class Trees implements System {
       const casts = isCanopy || glacialWillow ? this.shadowKind(species, geometry, mesh.material as THREE.Material) : -1
       const box = new THREE.Box3()
       const sink = FOOT_SINK[species] ?? 0.4
+      if (stems[species] && !geometry.boundingBox) geometry.computeBoundingBox()
+      const top = shapeBounds?.max.y ?? geometry.boundingBox?.max.y ?? 0
       let willowBendPad = 0
       for (let k = 0; k < list.length; k++) {
         const i = list[k]
@@ -890,6 +930,7 @@ export class Trees implements System {
         const drawHeight = glacialWillow ? sierraHeadlandWillowHeight(x, z, s) : s
         m.compose(p.set(x, y - sink * s, z), q, sc.set(girth, drawHeight, girth))
         mesh.setMatrixAt(k, m)
+        this.tops[i] = top
         if (casts >= 0) this.shadows.plant(casts, x, p.y, z, halfYaw * 2, girth, drawHeight)
         if (this.springs && treeContact(species, s, true) === 'spring') {
           const isBush = species === SPECIES.bush
@@ -972,7 +1013,7 @@ export class Trees implements System {
       const halfYaw = species === SPECIES.alpineKrum ? krumHalfYaw(h, true) : (h & 255) * Math.PI / 255
       // A log keeps its proportions: its collider is cut to them.
       const girth = species === SPECIES.redwoodLog || species === SPECIES.redwoodStump ? s : s * (0.85 + 0.3 * (((h >>> 8) & 255) / 255))
-      let kind: ConiferKind = species === SPECIES.alpineKrum ? 'krum' : species === SPECIES.alpineHemlock ? 'pine' : species === SPECIES.broadleaf ? 'alder' : 'fir'
+      let kind = standKind(species)
       let yaw = halfYaw * 2
       // Riparian broadleaves (Track 1): drawing only, see riparianKindFor.
       let variant: number
@@ -1013,7 +1054,8 @@ export class Trees implements System {
       this.coniferMaterial = material
     }
     // Grown or wrapped here once, so the forest finds them made.
-    yield* coniferVariantSteps(!!coniferDeepCrowns.value)
+    const variants = yield* coniferVariantSteps(!!coniferDeepCrowns.value)
+    for (let j = 0; j < slots.length; j++) this.tops[slots[j]] = variants[planted[j].variant].top
     this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
     // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
     const prep = conifersPrepTiming
@@ -1183,7 +1225,8 @@ export class Trees implements System {
     const sierraWorld = sierraForestActive(data)
     const half = size * 0.5
     const invSize = 1 / size
-    // 1. Prune active capsules that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
+    // Stream the entire vertical column. A climb in place never needs a resync.
+    // 1. Prune active trees that have moved beyond the 65 m radius (~15-30 entries vs ~4,000 trees).
     if (this.capsules.size > 0) {
       for (const [i, existing] of this.capsules) {
         const k = i * TREE_STRIDE
@@ -1191,8 +1234,7 @@ export class Trees implements System {
         if (dx > half || dx < -half) dx -= size * Math.round(dx * invSize)
         if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         if (dx * dx + dz * dz > 4225) {
-          this.world.removeCollider(existing.collider, true)
-          if (existing.foot) this.world.removeCollider(existing.foot, true)
+          for (const piece of existing.pieces) this.world.removeCollider(piece, true)
           this.capsules.delete(i)
         }
       }
@@ -1226,17 +1268,15 @@ export class Trees implements System {
           const x = px + dx, z = pz + dz
           const existing = this.capsules.get(i)
           if (existing && existing.wx === x && existing.wz === z) continue
-          const count = treeSolidsOf(data, i, x, z, sierraWorld, solids)
+          const count = treeSolidsOf(data, i, x, z, sierraWorld, solids, this.tops[i])
           if (!count) continue
           if (existing) {
             existing.wx = x; existing.wz = z
-            existing.collider.setTranslation(solids[0])
-            if (count > 1) existing.foot?.setTranslation(solids[1])
+            for (let j = 0; j < count; j++) existing.pieces[j].setTranslation(solids[j])
           } else {
-            this.capsules.set(i, {
-              collider: this.world.createCollider(treeCollider(solids[0], !!stems[species])),
-              foot: count > 1 ? this.world.createCollider(treeCollider(solids[1], !!stems[species])) : undefined, wx: x, wz: z,
-            })
+            const pieces: RAPIER.Collider[] = []
+            for (let j = 0; j < count; j++) pieces.push(this.world.createCollider(treeCollider(solids[j], !!stems[species])))
+            this.capsules.set(i, { pieces, wx: x, wz: z })
           }
         }
       }
@@ -1493,8 +1533,7 @@ export class Trees implements System {
       retire(p)
     }
     for (const entry of this.capsules.values()) {
-      this.world.removeCollider(entry.collider, true)
-      if (entry.foot) this.world.removeCollider(entry.foot, true)
+      for (const piece of entry.pieces) this.world.removeCollider(piece, true)
     }
     this.capsules.clear()
     this.lastX = this.lastZ = Infinity
