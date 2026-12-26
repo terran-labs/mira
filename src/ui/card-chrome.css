@@ -179,9 +179,9 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice {
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-label { flex: 1 1 7em; min-width: 0; }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-choice > .wi-seg { flex: 0 1 auto; margin-left: auto; }
 
-/* Game card Mode selector matches the full-width outlined vehicle switcher row. */
+/* Each mode has room for its goal beside the icon. */
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] {
-  padding-right: 0; align-items: stretch;
+  padding-inline: 0; align-items: stretch;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-label {
   flex: 1 1 auto; min-height: 32px; display: flex; align-items: center; padding-right: var(--reset-slot, 24px);
@@ -190,11 +190,8 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
   top: 0; bottom: auto; height: 32px; min-height: 32px;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg {
-  flex: 1 0 100%; width: 100%; margin-left: 0; display: flex; flex-wrap: nowrap; gap: 4px; padding: 3px;
-  border: 1px solid var(--seg-track-border, var(--s3-line-quiet)); border-radius: 999px;
-  background: var(--seg-track-bg, rgb(255 255 255 / .045));
-  box-shadow: var(--seg-track-shadow, inset 0 1px 2px rgb(0 0 0 / .24));
-  justify-content: stretch; container-type: inline-size;
+  flex: 1 0 100%; width: 100%; margin: 0; display: grid; grid-template-columns: minmax(0, 1fr);
+  gap: 6px; padding: 0; border: 0; background: none; box-shadow: none;
 }
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) :is(.wi-vehicle-picker > .wi-vehicle-option, .wi-row[data-id="game.mode"] > .wi-seg > button) {
   min-height: var(--vehicle-option-height, 44px); height: auto; padding: 6px 6px; gap: 6px;
@@ -206,7 +203,8 @@ html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialo
   transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), border-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1), color 180ms cubic-bezier(.22, 1, .36, 1), transform 140ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
-  flex: 1 1 0; min-width: 0;
+  width: 100%; min-width: 0; padding: 8px 16px; gap: 12px;
+  justify-content: flex-start; text-align: left; line-height: 1.25;
 }
 /* Vehicle picker options wrap cleanly to 2 balanced rows instead of squeezing or truncating (#482). */
 html .mira-shell.exploration-ui :is(.world-inspector .wi-cards, .play-help-dialog) .wi-vehicle-picker > button.wi-vehicle-option {
@@ -268,15 +266,10 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game
   flex: 0 0 auto; width: 16px; height: 16px; fill: currentColor; opacity: .9;
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button span {
-  overflow-wrap: normal; white-space: nowrap;
+  white-space: normal; font-weight: 500;
 }
-@container (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button {
-    flex-direction: column; gap: 3px; padding: 6px 4px; font-size: 12px;
-  }
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button span {
-    white-space: normal; text-align: center;
-  }
+html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="game.mode"] > .wi-seg > button small {
+  display: block; margin-top: 2px; font: 400 12px/1.25 system-ui, sans-serif; letter-spacing: normal; color: var(--s3-dim);
 }
 
 /* ---- Actions (Swatch pills, Randomize, Palette, Reset all, Auto when off): one resting look,

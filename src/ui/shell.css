@@ -24,6 +24,7 @@
 .mira-shell [hidden], .touch-controls[hidden], .mira-advanced[hidden] { display: none !important; }
 .has-game-shell { overscroll-behavior: none; }
 .has-game-shell #hud { display: none; }
+.mira-shell :is(.world-inspector, .lobby-settings, .wi-cards, .wi-body, .lobby-panels, .modal-card, .lobby-sheet, dialog, [role="dialog"]) { touch-action: pan-y; }
 .shell-overlay { position: fixed; inset: 0; z-index: 30; display: flex; padding: max(12px, env(safe-area-inset-top)) 24px max(12px, env(safe-area-inset-bottom)); background: var(--s3-space); overflow: hidden; touch-action: pan-y; perspective: 1500px; }
 /* Everything in the lobby hangs on one stage that leans a degree or two toward the pointer. */
 .lobby-stage { position: relative; flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; flex-direction: column; transform: rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)); transition: transform .7s cubic-bezier(.2,.7,.2,1); }

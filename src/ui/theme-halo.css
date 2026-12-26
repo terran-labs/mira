@@ -495,19 +495,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-
   border-top: 1px solid transparent;
   border-image: var(--rule) 1;
 }
-.mira-shell.exploration-ui .world-inspector .wi-static-group + .wi-static-group {
-  margin-top: 6px;
-  padding-top: 4px;
-}
-.mira-shell.exploration-ui .world-inspector .wi-static-group > .wi-group-heading {
-  font: 500 11px/1.2 system-ui, sans-serif;
-  letter-spacing: .16em;
-  text-transform: uppercase;
-  color: var(--s3-dim);
-  padding: 10px 2px 4px;
-}
-.mira-shell.exploration-ui .world-inspector .wi-static-group:first-of-type > .wi-group-heading {
-  padding-top: 6px;
+.mira-shell .wi-group[open] > summary > .wi-fold-value,
+.mira-shell .wi-group:not([open]) > summary:has(.wi-fold-value) > small { display: none; }
+.mira-shell .wi-group summary .wi-fold-value {
+  margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 400 12px system-ui, sans-serif; letter-spacing: normal; text-transform: none; color: var(--s3-dim);
 }
 
 /* Slick procedural Halo-glass Phone Home button at the bottom of the Game card (#1329, #1353). */
@@ -615,10 +607,15 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector bu
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui .world-inspector button.panel-action.wi-phone-home.is-busy:not([hidden]) {
   opacity: .96;
-  border-color: rgb(162 246 232 / .72);
+  --pending-ink: rgb(162 246 232 / .72);
+  color: var(--pending-ink);
+  border-color: var(--pending-ink);
   background:
     linear-gradient(125deg, rgb(104 236 226 / .24) 0%, rgb(168 138 255 / .22) 52%, rgb(122 224 255 / .24) 100%),
     rgb(12 20 28 / .64);
+  text-shadow: none;
+}
+.mira-shell .wi-phone-home.is-signalling {
   animation: wi-ph-aurora 2.4s ease-in-out infinite;
 }
 html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-inspector button.panel-action.wi-phone-home:not([hidden])::after {
@@ -674,19 +671,19 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   stroke-width: 1.25;
   opacity: .6;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-ph-wave-1 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-ph-wave-1 {
   animation: wi-ph-wave 1.5s ease-in-out infinite;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-ph-wave-2 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-ph-wave-2 {
   animation: wi-ph-wave 1.5s ease-in-out .28s infinite;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-busy .wi-ph-l1 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-ph-l1 {
   animation: wi-ph-light 1.2s ease-in-out infinite;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-busy .wi-ph-l2 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-ph-l2 {
   animation: wi-ph-light 1.2s ease-in-out .25s infinite;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-busy .wi-ph-l3 {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-ph-l3 {
   animation: wi-ph-light 1.2s ease-in-out .5s infinite;
 }
 
@@ -715,7 +712,8 @@ html:is([data-glass-material], *) .mira-shell.exploration-ui.has-touch .world-in
   opacity: 0;
   pointer-events: none;
 }
-.mira-shell.exploration-ui .world-inspector .wi-phone-home:is(:hover, :active, .is-pressing, .is-busy) .wi-phone-home-beacon::after {
+.mira-shell.exploration-ui .world-inspector .wi-phone-home:not(.is-signalling) .wi-phone-home-beacon { visibility: hidden; }
+.mira-shell.exploration-ui .world-inspector .wi-phone-home.is-signalling .wi-phone-home-beacon::after {
   animation: wi-ph-ripple 1.8s cubic-bezier(.15, .6, .35, 1) infinite;
 }
 

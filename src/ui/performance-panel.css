@@ -252,7 +252,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .pe
   padding: 2px 0;
   gap: 10px;
   font-size: 13px;
-  transition: padding-right .15s ease;
+  transition: background-color 180ms cubic-bezier(.22, 1, .36, 1);
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards .performance-card .performance-primary label:is(.wi-auto, .wi-res-auto-switch).s3-switch-field .s3-switch-word {
   width: 2.2em;

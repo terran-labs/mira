@@ -47,14 +47,17 @@ it.each([false, true])('tracks entry and exit with WebKit prefix = %s', webkit =
   const { button, lobby, click, doc, request, exit, root } = setup({ webkit })
   const field = webkit ? 'webkitFullscreenElement' : 'fullscreenElement'
   const event = webkit ? 'webkitfullscreenchange' : 'fullscreenchange'
-  const expand = button.innerHTML
+  const arrow = (control: typeof button) => control.innerHTML.match(/<path d="([^"]+)"/)?.[1]
+  const expand = arrow(button)
+  expect(expand).toBeTruthy()
   lobby.dispatchEvent(new Event('click'))
   expect(request).toHaveBeenCalledOnce()
   doc[field] = root
   doc.dispatchEvent(new Event(event))
   for (const control of [button, lobby]) {
     expect(control.hidden).toBe(false)
-    expect(control.innerHTML).not.toBe(expand)
+    expect(arrow(control)).toBeTruthy()
+    expect(arrow(control)).not.toBe(expand)
     expect(control.dataset.tip).toBe('Exit fullscreen')
     expect(control.setAttribute).toHaveBeenCalledWith('aria-label', 'Exit fullscreen')
     expect(control.setAttribute).toHaveBeenLastCalledWith('aria-pressed', 'true')
@@ -65,7 +68,7 @@ it.each([false, true])('tracks entry and exit with WebKit prefix = %s', webkit =
   doc.dispatchEvent(new Event(event))
   for (const control of [button, lobby]) {
     expect(control.hidden).toBe(false)
-    expect(control.innerHTML).toBe(expand)
+    expect(arrow(control)).toBe(expand)
     expect(control.dataset.tip).toBe('Enter fullscreen')
     expect(control.setAttribute).toHaveBeenLastCalledWith('aria-pressed', 'false')
   }

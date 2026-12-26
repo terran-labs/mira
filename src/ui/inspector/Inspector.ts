@@ -7,7 +7,7 @@ import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
-import { modeChoices } from '../modeAvailability'
+import { modeChoices, modeName } from '../modeAvailability'
 import { CAMERA_MODE_CHOICES, normalizeCameraMode } from '../../core/cameraModes'
 /**
  * The world inspector: every property of the world and of your own settings, in play, as a
@@ -114,30 +114,53 @@ const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria
   + `</svg>`
 
 export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
-  let pressTimer: ReturnType<typeof setTimeout> | null = null
-  const clearPress = () => {
-    if (pressTimer !== null) { clearTimeout(pressTimer); pressTimer = null }
+  let lastBusy = phoneHome.busy
+  let erase: ReturnType<typeof setTimeout> | undefined
+  let fade: Animation | undefined
+  const stop = () => {
+    clearTimeout(erase)
+    fade?.cancel()
     button.classList?.toggle('is-pressing', false)
+    button.classList?.toggle('is-signalling', false)
   }
   const sync = () => {
     const { busy, available } = phoneHome
-    const hidden = !busy && !available, disabled = busy || !available
-    if (button.hidden !== hidden) button.hidden = hidden
-    if (button.disabled !== disabled) button.disabled = disabled
-    button.classList?.toggle('is-busy', busy)
+    button.hidden = !busy && !available
+    button.disabled = busy || !available
     button.setAttribute?.('aria-busy', String(busy))
-    setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+    button.setAttribute?.('aria-label', busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+    button.classList?.toggle('is-busy', busy)
+    const entering = busy && !lastBusy
+    lastBusy = busy
+    stop()
+    const signalFriends = () => {
+      button.classList?.toggle('is-pressing', false)
+      button.classList?.toggle('is-signalling', true)
+    }
+    if (!entering || !label.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
+      if (busy) signalFriends()
+      return
+    }
+    button.classList.toggle('is-pressing', true)
+    let remaining = PHONE_HOME_READY.length
+    const backspace = () => {
+      if (--remaining > 0) {
+        setLiveText(label, PHONE_HOME_READY.slice(0, remaining))
+        erase = setTimeout(backspace, 24)
+        return
+      }
+      setLiveText(label, PHONE_HOME_BUSY)
+      fade = label.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 240, easing: 'ease-out' })
+      fade.onfinish = signalFriends
+    }
+    erase = setTimeout(backspace, 24)
   }
-  signal.addEventListener('abort', () => { clearPress(); unsub() }, { once: true })
+  signal.addEventListener('abort', () => { stop(); unsub() }, { once: true })
   const unsub = phoneHome.subscribe(sync)
   button.addEventListener('click', () => {
     if (button.disabled || !phoneHome.available || phoneHome.busy) return
-    // Tactile press pulse when summoning friends (#1353).
-    clearPress()
-    button.classList?.toggle('is-pressing', true)
-    pressTimer = setTimeout(() => { pressTimer = null; button.classList?.toggle('is-pressing', false) }, 360)
     phoneHome.call()
-    sync()
   }, { signal })
   button.addEventListener('keydown', event => {
     if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
@@ -252,7 +275,7 @@ interface RowReset {
 }
 interface RowChoices {
   name: string
-  options: readonly { value: number; label: string; glyph?: string }[]
+  options: readonly { value: number; label: string; glyph?: string; description?: string }[]
   selected?(value: number): number
   /** Left out, every option is offered. Given, an option's button shows only while this is true for the row's current value. */
   offered?(value: number, current: number, left: number | null): boolean
@@ -683,7 +706,17 @@ export class Inspector {
     for (let i = 0; i < rows.length; i++) {
       const entry = rows[i]!
       const text = entry.extra ? entry.extra.summary() : this.options.summary(entry.id) || entry.fallback
-      if (text !== entry.lastText) { entry.lastText = text; setLiveText(entry.sum, text) }
+      if (text === entry.lastText) continue
+      entry.lastText = text
+      setLiveText(entry.sum, text)
+      if (entry.id === 'game') {
+        const vehicle = this.options.vehicles()
+        const me = [this.options.playerName?.(), vehicle.options.find(v => v.id === vehicle.current)?.label].filter(Boolean).join(' · ')
+        const mode = modeName(Number(params.get('game.mode')?.value ?? 2))
+        for (const summary of entry.sum.closest('.wi-card')!.querySelectorAll<HTMLElement>('.wi-fold-value')) {
+          setLiveText(summary, summary.dataset.group === 'Me' ? me : mode)
+        }
+      }
     }
     // The stored hour is the day clock's anchor; the row shows the hour now (dayCycle.ts).
     const clock = this.clockRow
@@ -859,8 +892,14 @@ export class Inspector {
     }
     for (const part of section.parts) {
       const groups = part.groups.filter(group => !LIQUID_TUNING_GROUPS.includes(group.name))
-      const container = part.static ? this.staticGroup(part.title) : this.fold(part.title, part.count, part.open)
-      if (section.id === 'game' && part.title === 'Me') container.append(this.vehicleControl, this.nameControl)
+      const container = this.fold(part.title, part.count, part.open)
+      if (section.id === 'game') {
+        const value = document.createElement('span')
+        value.className = 'wi-fold-value'
+        value.dataset.group = part.title
+        container.querySelector('summary')!.append(value)
+        if (part.title === 'Me') container.append(this.vehicleControl, this.nameControl)
+      }
       const where = `${part.title} ${part.aliases}`
       const fill = (into: HTMLElement, group: GroupNode) => {
         const handling = this.presetRow(group.name); if (handling) into.append(handling)
@@ -920,15 +959,6 @@ export class Inspector {
     summary.querySelector('span')!.textContent = name; summary.querySelector('small')!.textContent = String(count)
     fold.append(summary)
     return fold
-  }
-  /** A static, non-collapsible internal section heading over its rows (#1329). */
-  private staticGroup(name: string): HTMLDivElement {
-    const group = document.createElement('div'); group.className = 'wi-group wi-static-group'; group.dataset.group = name
-    const heading = document.createElement('div'); heading.className = 'wi-group-heading'
-    heading.setAttribute('role', 'heading'); heading.setAttribute('aria-level', '4')
-    const title = document.createElement('span'); title.textContent = name
-    heading.append(title); group.append(heading)
-    return group
   }
   /**
    * The Liquid style's tuning (frost width, tint strength, the lens and the rest), as one
@@ -1361,6 +1391,11 @@ export class Inspector {
           const icon = document.createElementNS(svgNS, 'svg'); icon.setAttribute('viewBox', '0 0 20 20'); icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('focusable', 'false')
           const path = document.createElementNS(svgNS, 'path'); path.setAttribute('d', option.glyph); icon.append(path)
           const text = document.createElement('span'); text.textContent = option.label
+          if (option.description) {
+            const detail = document.createElement('small')
+            detail.textContent = option.description
+            text.append(detail)
+          }
           button.append(icon, text)
         } else {
           button.textContent = option.label
@@ -1390,14 +1425,13 @@ export class Inspector {
       const box = document.createElement('input'); box.setAttribute('aria-label', def.label)
       const set = bindSwitch(box, { signal: this.abort.signal })
       box.addEventListener('change', () => params.set(def.id, inverted ? !box.checked : box.checked, 'local'))
-      // The track stays small; the label around it is the 44 px target a thumb can hit, and
-      // the row's own label text toggles it too.
-      const hit = document.createElement('label'); hit.className = 'wi-hit'; hit.append(box)
-      label.addEventListener('click', () => { if (!box.disabled) box.click() })
-      // Shown only while a guest is held by the host's lock, so a locked switch never reads as off.
+      // A single native label owns the entire row. A live reset sits above it as a sibling.
+      const hit = document.createElement('label'); hit.className = 'wi-hit'
       const lock = document.createElement('span'); lock.className = 'wi-lock'; lock.textContent = 'host'; lock.hidden = true
-      const word = document.createElement('span'); output.append(word, lock)
-      row.classList.add('is-switch'); row.append(label, hit, output)
+      const word = document.createElement('span'); word.className = 's3-switch-word'
+      const state = document.createElement('span'); state.className = 'wi-switch-state'; state.append(word, lock)
+      hit.append(label, box, state)
+      row.classList.add('is-switch'); row.append(hit)
       format = value => switchDisplayState(def.id, Boolean(value)).word
       sync = value => {
         const display = switchDisplayState(def.id, Boolean(value))

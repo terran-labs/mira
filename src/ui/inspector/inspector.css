@@ -89,8 +89,6 @@ html[data-gfx="0"] .mira-shell[data-glass] .wi-glass { -webkit-backdrop-filter: 
 .mira-shell .wi-group summary::before { content: ""; width: 0; height: 0; border: 4px solid transparent; border-left: 6px solid var(--s3-dim); transition: rotate .2s; transform-origin: 3px 50%; }
 .mira-shell .wi-group[open] > summary::before { rotate: 90deg; }
 .mira-shell .wi-group summary small { margin-left: auto; color: var(--s3-soft); font-size: 12px; }
-.mira-shell .wi-static-group > .wi-group-heading { display: flex; align-items: center; padding: 10px 2px 4px; font-weight: 500; cursor: default; user-select: none; }
-.mira-shell .wi-static-group:first-of-type > .wi-group-heading { padding-top: 6px; }
 /* Rows out of view are not laid out or painted (owner, 30 November 2026: search was slow on an
    iPhone; a search opens every card with a match, hundreds of rows at once). The browser keeps
    each row's last height so the scroll does not jump. */
@@ -332,6 +330,7 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
     row-gap: 0;
   }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row.is-switch {
+    padding-inline-start: 0;
     grid-template-columns: minmax(0, 1fr) var(--wi-hit, 44px) minmax(2.4em, auto);
     column-gap: 6px;
   }
