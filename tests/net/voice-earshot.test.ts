@@ -14,7 +14,7 @@ import { Room, type Peer } from '../../server/room'
 import { PROTOCOL_VERSION, encodeState, type ServerMessage } from '../../shared/protocol'
 import { VOICE_EARSHOT_ADD_M, VOICE_EARSHOT_DROP_M, VOICE_EARSHOT_LINGER_MS, VOICE_EARSHOT_SWEEP_MS } from '../../shared/voice'
 import { voiceRange } from '../../shared/params'
-import { VOICE_RETRY_MS } from '../../server/voice'
+import { VOICE_RETRY_MS, VOICE_SLOW_TURNS, VOICE_TRIES } from '../../server/voice'
 import { type VoiceProvider, VoiceProviderError } from '../../server/voiceProvider'
 import { emptyInputLike } from './helpers'
 
@@ -185,12 +185,29 @@ describe('voice earshot', () => {
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const before = asked()
     // Many sweeps before the first retry is due: more than there are tries.
-    for (let i = 0; i < 12; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
+    for (let i = 0; i < VOICE_TRIES + 5; i++) { f.place(b, INSIDE); await f.settle([a, b]) }
     expect(asked()).toBe(before)
     f.sfu.empty = false // they have connected
     await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS)
     await f.settle([a, b])
     expect(b.hears).toEqual([a.id])
+  })
+
+  it('still hears a speaker whose slow network connects at 4 s, 8 s, 15 s or 25 s without manual unmute', async () => {
+    for (const delayMs of [4_000, 8_000, 15_000, 25_000]) {
+      vi.useFakeTimers()
+      const f = fixture()
+      const [a, b] = [f.join(), f.join()]
+      f.sfu.empty = true
+      await f.speak(a); await f.speak(b)
+      await vi.advanceTimersByTimeAsync(delayMs)
+      f.sfu.empty = false // they have connected at last
+      await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS * VOICE_SLOW_TURNS)
+      await f.settle([a, b])
+      expect(b.hears, `delay ${delayMs}ms`).toEqual([a.id])
+      expect(a.hears, `delay ${delayMs}ms`).toEqual([b.id])
+      vi.useRealTimers()
+    }
   })
 
   it('hears a newcomer at once while another speaker is still connecting', async () => {
@@ -216,12 +233,12 @@ describe('voice earshot', () => {
     await f.speak(a); await f.speak(b)
     f.send(b, { type: 'voice-range', m: RANGE })
     f.place(a, 0)
-    // Every retry asks again until the room gives up on the speaker.
-    const retry = async () => { f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
-    for (let i = 0; i < 12; i++) await retry()
+    // Every retry asks again until the room gives up on the speaker, who keeps moving: the room drops a silent player.
+    const retry = async () => { f.place(a, 0); f.place(b, INSIDE); await f.settle([a, b]); await vi.advanceTimersByTimeAsync(VOICE_RETRY_MS) }
+    for (let i = 0; i < VOICE_TRIES * VOICE_SLOW_TURNS; i++) await retry()
     const asked = () => f.sfu.subscribed.filter(s => s.session === 'session2').length
     const gaveUp = asked()
-    await retry()
+    for (let i = 0; i < VOICE_SLOW_TURNS; i++) await retry() // long enough for one more ask, if any were to come
     expect(asked()).toBe(gaveUp)
     f.sfu.empty = false
     f.place(b, BEYOND); await f.settle([a, b])
