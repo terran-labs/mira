@@ -12,6 +12,7 @@ import {rideLampPose,rideLampView} from './rideLamp'
 import {CAMERA_MODE,normalizeCameraMode} from '../../core/cameraModes'
 import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMount} from './headlampOptics'
 import { fishLamp } from '../../world/water/fishLamp'
+import { clearCaveHeadlight, setCaveHeadlight } from '../../world/terrain/caves/caveHeadlight'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
 import {clearActivePoolLight} from './poolLight'
@@ -626,19 +627,43 @@ class EffectWorld implements System {
     // off (Desktop Medium and Mobile Low..High), gated independently of mist cones (#549).
     const localPoolFallback=!enabled && twilightOn>0 && lvl>0 && this.maxConeLevel>0 && headlightBrightness.value>0
     const localBoost=localPoolFallback?twilightBeamBoost(twilightOn,this.game.renderer.toneMappingExposure):1
+    clearCaveHeadlight()
+    const terrain=this.terrain
     if(this.maxConeLevel>0&&(poolGain>0||localPoolFallback))for(let i=0;i<list.length;i++){
       const item=list[i]
       if(item.isLocal){
         if(localPoolFallback&&item.coneLevel>0){
           const pool=item.poolSource(item.coneLevel*headlightBrightness.value*localBoost,true)
-          if(pool)sources.push(pool)
+          if(pool){
+            sources.push(pool)
+            if(pool.strength>0.002&&pool.object.visible){
+              const o=pool.object, pose=pool.pose
+              const qx=o.quaternion.x, qy=o.quaternion.y, qz=o.quaternion.z, qw=o.quaternion.w
+              const uyX=2*(qx*qy-qw*qz), uyY=1-2*(qx*qx+qz*qz), uyZ=2*(qy*qz+qw*qx)
+              const uzX=2*(qx*qz+qw*qy), uzY=2*(qy*qz-qw*qx), uzZ=1-2*(qx*qx+qy*qy)
+              const py=pose.y*pool.size, pz=pose.z*pool.size
+              const lx=o.position.x+uyX*py+uzX*pz
+              const ly=o.position.y+uyY*py+uzY*pz
+              const lz=o.position.z+uyZ*py+uzZ*pz
+              let scale=1
+              if(underwaterReachScale.value>1&&terrain){
+                this.poolSampleX=Number.NaN
+                const level=this.poolHeight(lx,lz)
+                if(level>ly&&level>this.poolGround(lx,lz)+.01)scale=lampRangeScale(level-ly)
+              }
+              lampAxis(pose,coneAxis,scale)
+              const ax=uyX*coneAxis.y+uzX*coneAxis.z
+              const ay=uyY*coneAxis.y+uzY*coneAxis.z
+              const az=uyZ*coneAxis.y+uzZ*coneAxis.z
+              setCaveHeadlight(lx,ly,lz,ax,ay,az,pose.spread,pose.reach*scale,pool.strength,pose.x*pool.size,pool.near0,pool.near1)
+            }
+          }
         }
       }else if(poolGain>0){
         const level=item.fade.value??(enabled?nightRamp:0)
         if(level>0){const pool=item.poolSource(level*poolGain);if(pool)sources.push(pool)}
       }
     }
-    const terrain=this.terrain
     if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
@@ -674,7 +699,7 @@ class EffectWorld implements System {
     this.stats.emitted=this.dust.emitted+this.sparks.emitted+this.redSparks.emitted+this.fire.emitted+this.embers.emitted+this.crustSparks.emitted
     this.stats.updateMs=performance.now()-start;this.stats.peakUpdateMs=Math.max(this.stats.peakUpdateMs,this.stats.updateMs)
   }
-  dispose(){clearDynamicSnowIndents();this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.dispose();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.dispose();this.conesBeyond.dispose();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
+  dispose(){clearDynamicSnowIndents();clearCaveHeadlight();this.unwarm?.();this.pools.dispose();this.headlamps.dispose();this.lamps.removeFromParent();this.lamps.dispose();this.lamps.geometry.dispose();this.lamps.material.dispose();this.cones.removeFromParent();this.conesBeyond.removeFromParent();this.cones.dispose();this.conesBeyond.dispose();this.cones.geometry.dispose();(this.cones.material as T.Material).dispose();(this.conesBeyond.material as T.Material).dispose();for(let i=0;i<this.vehicleList.length;i++)this.vehicleList[i].dispose();this.vehicles.clear();this.vehicleList.length=0;this.vehicleKeys.length=0;for(const b of [this.dust,this.sparks,this.redSparks,this.fire,this.embers,this.crustSparks,this.marks,this.trails])b.dispose();delete this.game.scene.userData.vehicleEffects}
 }
 function worldFor(game:Game){let w=worlds.get(game);if(!w){w=new EffectWorld(game);worlds.set(game,w);game.add(w, 'Vehicle effects');w.registerWarm()}return w}
 
@@ -855,7 +880,7 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,local:false}
+    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -930,7 +955,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;local:boolean}
+  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;local:boolean;skipCaveFloor:boolean}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -1018,7 +1043,9 @@ class VehicleEffects {
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
     this.pool.pose=rideLampPose(lampPoseFor(this.vehicle.kind),ride)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
-    this.pool.local=this.local&&allowLocal
+    const isLocalPool=this.local&&allowLocal
+    this.pool.local=isLocalPool
+    this.pool.skipCaveFloor=isLocalPool
     return this.pool
   }
   writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3,waterSplit=true):number {
