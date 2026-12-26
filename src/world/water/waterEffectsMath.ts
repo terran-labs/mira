@@ -239,3 +239,63 @@ export function causticSkyReach(access: number): number {
   const t = Math.min(1, (access - CAUSTIC_SKY_FROM) / (CAUSTIC_SKY_TO - CAUSTIC_SKY_FROM))
   return t * t * (3 - 2 * t)
 }
+
+/** Max local elevated river capsule segments packed into shared renderGroup uniforms (#1315). */
+export const CAUSTIC_RIVER_SLOTS = 4
+/** River drop slope (|dy| / horizontal length) above which a segment is a plunging waterfall and casts no caustics (#1315). */
+export const CAUSTIC_WATERFALL_MAX_SLOPE = 0.55
+/** Sentinel water height when no water surface covers a point. */
+export const CAUSTIC_NO_LEVEL = -1e9
+
+export interface CausticDiscMask {
+  cx: number
+  cz: number
+  radiusSq: number
+  surface: number
+}
+
+export interface CausticRiverSegmentMask {
+  ax: number
+  ay: number
+  az: number
+  hwSq: number
+  dx: number
+  dy: number
+  dz: number
+  invLenSq: number
+}
+
+/**
+ * Water surface elevation directly above world (px, pz) for underwater bed caustics (#1315),
+ * mirroring the shader's sea level + elevated inland disc + local river capsule checks.
+ * Returns CAUSTIC_NO_LEVEL when no water body covers (px, pz).
+ */
+export function causticBedLevelAt(
+  px: number,
+  pz: number,
+  seaLevel: number,
+  disc: Readonly<CausticDiscMask> | null = null,
+  riverSegs: readonly Readonly<CausticRiverSegmentMask>[] = [],
+): number {
+  let level = seaLevel
+  if (disc && disc.radiusSq > 0) {
+    const dx = px - disc.cx
+    const dz = pz - disc.cz
+    if (dx * dx + dz * dz < disc.radiusSq && disc.surface > level) level = disc.surface
+  }
+  for (let i = 0; i < riverSegs.length; i++) {
+    const s = riverSegs[i]
+    if (!(s.hwSq > 0)) continue
+    const rx = px - s.ax
+    const rz = pz - s.az
+    const rawT = (rx * s.dx + rz * s.dz) * s.invLenSq
+    const t = rawT < 0 ? 0 : rawT > 1 ? 1 : rawT
+    const cx = rx - s.dx * t
+    const cz = rz - s.dz * t
+    if (cx * cx + cz * cz < s.hwSq) {
+      const sy = s.ay + s.dy * t
+      if (sy > level) level = sy
+    }
+  }
+  return level
+}
