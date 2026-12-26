@@ -1305,6 +1305,18 @@ export class Volcanics implements System {
           if (liquidSheet !== sheet) sheet.dispose()
         }
         drawn.push({ ...pieces, width: r.width })
+        // The ribbon fades out in still water, which also ends its gravel field. Carry
+        // the stones through the submerged first reach so turf cannot show in the pool.
+        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+          const { x, z, surface: y, radius } = r.source
+          const { mouth, dirX, dirZ } = r.headwater
+          const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
+          if (run > 0) beds.push({
+            points: [{ x, y, z }, { x: x + dirX * run, y, z: z + dirZ * run }],
+            width: r.width,
+            halves: [{ left: radius, right: radius }, { left: r.width / 2, right: r.width / 2 }],
+          })
+        }
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
         yield
       }
