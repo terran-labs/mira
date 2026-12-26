@@ -463,6 +463,9 @@ async function main(): Promise<void> {
       const entered = enteredWorld()
       // Any new heightfield invalidates a flight planned against the previous terrain.
       if (ufoSession && shell.playing) ufoSession.cancel()
+      // A late welcome replaces the ground under a live drive. The network listener clears
+      // the new surface in place, without starting a second arrival (#1234).
+      if (sessionNetwork?.rebuildingLateArrival) return
       if (entered) freshVehicle(slot.current, game.input, { daydream: bots.daydream, materialize })
       seatAfterRebuild(slot.current, terrain, entered, 0)
       // A room can move the player to another planet without opening the galaxy.
