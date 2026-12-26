@@ -120,7 +120,7 @@ const REACH_SLACK = 3
  * What each kind of trip may be, shared by the client that plans it and the room that checks it:
  *  - `least`: the fewest seconds it stands at the far end, so the shortest trip there can be;
  *  - `most`: the longest trip the room holds an animal for;
- *  - `cooldown`: seconds after it ends before the same person may claim that animal again;
+ *  - `cooldown`: wait before another claim involving a visit, in seconds;
  *  - `reach`: the farthest its target can be from the person or vehicle concerned, metres, plus
  *    `reachSeconds` times that vehicle's speed.
  * A visit's cool-down lets another player have the fawn. Steps aside can repeat as soon
@@ -135,7 +135,7 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
   // vehicle is within ASIDE_NEAR of the animal, which walks its paces away from it; the vehicle
   // may have gone on at its speed for the lead and the room's window.
   [CREATURE_ASIDE]: {
-    least: 1, most: 40, cooldown: 0,
+    least: 1, most: 40, cooldown: 30,
     reach: ASIDE_NEAR + ASIDE_WALK + ASIDE_WALK_PER_SCALE * CREATURE_SCALE_MAX + REACH_SLACK,
     reachSeconds: CREATURE_EVENT_LEAD + CREATURE_EVENT_WINDOW,
   },

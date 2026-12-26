@@ -512,8 +512,8 @@ export class Room {
    * handed to newcomers until it ends, since every client present is still playing it.
    */
   private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
-  /** Last visit and recent step reservations per animal. A step lasts at least one second. */
-  private readonly cooldowns = new Map<number, { who: number; until: number }>()
+  /** Last claim and recent step reservations per animal. A step lasts at least one second. */
+  private readonly cooldowns = new Map<number, { who: number; kind: number; until: number }>()
   private readonly asides = new Map<number, { who: number; start: number; end: number }[]>()
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
@@ -2625,7 +2625,10 @@ export class Room {
     for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
     if (mine >= CREATURE_LIVE_PER_PERSON) return false
     const held = this.cooldowns.get(key)
-    if (held && held.who === e.who && held.until > now) return false
+    // Bypass the rest only between steps. Switching to a visit could otherwise
+    // keep the same animal unavailable to another player for two full trips.
+    if (held && held.who === e.who && held.until > now &&
+      (held.kind !== CREATURE_ASIDE || e.kind !== CREATURE_ASIDE)) return false
     if (e.kind === CREATURE_ASIDE) {
       // The room reserves the animal now, including the lead before it moves. Occupancy
       // can only increase during this reservation, so check the window ending at its end.
@@ -2638,9 +2641,8 @@ export class Room {
       if (used > ASIDE_BUDGET) return false
       recent.push({ who: e.who, start: now, end: e.end })
       this.asides.set(key, recent)
-    } else {
-      this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
     }
+    this.cooldowns.set(key, { who: e.who, kind: e.kind, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
     this.creatures.set(key, { e, blocking: true })
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
     return true
