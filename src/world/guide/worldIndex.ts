@@ -94,9 +94,9 @@ export function creatureName(label: string): string {
 }
 
 export function creatureFinds(sources: readonly WildlifeSource[], from: { x: number; z: number }, size: number): WorldFind[] {
-  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark }
+  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark; activity?: string }
   const kinds = new Map<string, Herd[]>()
-  for (const source of sources) source((x, y, z, _radius, _buffer, id, label, _admirable, _notices, familyMark) => {
+  for (const source of sources) source((x, y, z, _radius, _buffer, id, label, _admirable, _notices, familyMark, activity) => {
     const name = creatureName(label ?? id ?? '')
     if (!name || !Number.isFinite(x + y + z)) return
     let herds = kinds.get(name)
@@ -109,7 +109,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const d = wrapDistance(from.x, from.z, x, z, size)
     // A herd stands where its nearest animal does, so the marker is always on one.
     const near = herds.find(h => wrapDistance(h.x, h.z, x, z, size) < HERD)
-    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, familyMark })
+    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, familyMark, activity })
     else if (d < near.d) { near.live = id ?? label!; near.x = x; near.y = y; near.z = z; near.d = d }
   })
   const out: WorldFind[] = []
@@ -117,7 +117,7 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const lower = name.toLowerCase()
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
-      id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
+      id: `creature:${lower}:${i}`, name, kind: h.activity ?? 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
       x: h.x, y: h.y, z: h.z, radius: 11, live: h.live, familyMark: h.familyMark,
     }))
   }

@@ -1,0 +1,176 @@
+/** The same shade map puts ferns under the redwoods and keeps Bigfoot among them. */
+import { BIGFOOT_ASIDE_SECONDS } from '../../../shared/creatureEvents'
+import { wrapDelta } from '../../../shared/wrap'
+import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
+import { hourWhere } from '../sky/hourWhere'
+import { sunDayEpoch, sunTimeOfDay } from '../sky/skyParams'
+import { groveShade, SPECIES, TREE_STRIDE } from '../terrain/forest'
+import { freshwaterLakesOf } from '../terrain/forestLayout'
+import { stemCircle } from '../terrain/forestWood'
+import { hash2 } from '../terrain/noise'
+import { SceneryCatalog } from '../terrain/sceneryCatalog'
+import { buildSolidObstacleGrid } from '../terrain/solidObstacleGrid'
+import { bigfootSpecies } from './bigfoot'
+import { buildGridSteps, legOn, prepareReturns, sideTrip, turnOnSpot,
+  type CreatureGroup, type CreatureLeg, type CreatureStop, type CreatureWorld } from './plan'
+import type { WorldFaunaContext } from './worldFauna'
+
+type Point = { x: number; z: number }
+export type Giant = Point & { radius: number; bark: number }
+const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
+const gap = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.z - b.z)
+const mod = (x: number, n: number) => ((x % n) + n) % n
+
+export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWorld, seed: number) {
+  const shade = groveShade(data)
+  if (!shade) return
+  const { size, trees } = data
+  const lakes = freshwaterLakesOf(data)
+  const giants: Giant[] = []
+  for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+    if (trees[i+4] !== SPECIES.redwood) continue
+    const slot = data.treeOriginalSlots?.[i/TREE_STRIDE] ?? i/TREE_STRIDE
+    const stem = stemCircle(SPECIES.redwood, trees[i+3], hash2(slot, 7, data.seed), true)
+    giants.push({ x: trees[i], z: trees[i+2], radius: SceneryCatalog.redwood.foot.radius * stem.girth, bark: stem.radius })
+  }
+  if (!giants.length) return
+  yield
+  const solids = buildSolidObstacleGrid(data, true)
+  let blocked = false
+  function hit() { blocked = true }
+  function clear(x: number, z: number, r: number) {
+    blocked = false
+    solids.forEachNear(x, z, r + .42, hit)
+    return !blocked && (ground.clear?.(x, z, r) ?? true)
+  }
+  const world: CreatureWorld = { ...ground, clear, clearPath(path, r) {
+    for (let i = 0; i < path.n; i += 3) if (!clear(path.x[i], path.z[i], r + .05)) return false
+    return clear(path.x[path.n-1], path.z[path.n-1], r)
+  } }
+  const species = bigfootSpecies(), gait = species.walk
+  const spec = { species, scale: 1, side: 0, lag: 0 }
+  // Prefer a sheltered stand within walking distance of fresh water. A lake's
+  // bounding circle ranks sites only. A drink needs actual water beside it.
+  const candidates: (Point & { score: number })[] = []
+  for (const tree of giants) {
+    yield
+    for (let j = 0; j < 8; j++) {
+      const x = tree.x + 6 * Math.cos(j*Math.PI/4), z = tree.z + 6 * Math.sin(j*Math.PI/4)
+      const cover = shade.at(x, z)
+      if (cover < .65 || !clear(x, z, 2)) continue
+      let shore = size
+      for (const lake of lakes) shore = Math.min(shore,
+        Math.max(0, Math.hypot(wrapDelta(x,lake.x,size), wrapDelta(z,lake.z,size)) - lake.radius))
+      candidates.push({ x, z, score: shore + (1-cover)*65 })
+    }
+  }
+  candidates.sort((a,b) => a.score - b.score)
+  const tried: Point[] = []
+  for (const home of candidates) {
+    if (tried.some(p => gap(p, home) < 16)) continue
+    tried.push(home)
+    const { x, z } = home
+    const redwoods = giants.map(t => ({ ...t, x: x + wrapDelta(x,t.x,size), z: z + wrapDelta(z,t.z,size) }))
+      .filter(t => gap(t, home) < 100)
+    const stops: CreatureStop[] = [{ x, z, activity: 'rest' }]
+    const legs: CreatureLeg[] = []
+    const member = { x, z, hx: 1, hz: 0, spec, seed, legs }
+    const group: CreatureGroup = { id: 1099, stops, members: [member], cycle: 0, phase: 0,
+      aside: { pace: gait.speed, maxSeconds: BIGFOOT_ASIDE_SECONDS } }
+    group.grid = yield* buildGridSteps(world, { home: { x,z,radius: 84 }, cell: 1, maxSlope: .34 })
+    const { n, clearance, corner, cell } = group.grid
+    const sites: Record<CreatureStop['activity'], (Point & { score: number })[]> = { rest: [], graze: [], drink: [], look: [] }
+    const height = world.ground(x,z)
+    for (let k = 0; k < clearance.length; k++) {
+      if (k % 256 === 0) yield
+      if (clearance[k] < 1.4) continue
+      const px = corner[0] + (k%n+.5)*cell, pz = corner[1] + (Math.floor(k/n)+.5)*cell
+      const d = Math.hypot(px-x,pz-z)
+      if (d < 9 || d > 68) continue
+      const cover = shade.at(px,pz), y = world.ground(px,pz)
+      const add = (kind: CreatureStop['activity'], score: number) => sites[kind].push({ x:px, z:pz, score })
+      if (cover > .72 && d < 25 && redwoods.some(tree => Math.hypot(tree.x-px,tree.z-pz)<8))
+        add('rest', Math.abs(16-d) - 5*cover)
+      if (cover > .18) continue
+      if (clearance[k] > 3 && d > 16) {
+        add('graze', d + Math.abs(y-height))
+        if (y > height + 2) add('look', height-y + d*.075)
+      }
+      for (const lake of lakes) {
+        if (y < lake.elevation + .15 || y > lake.elevation + 1.4) continue
+        const dx = wrapDelta(px,lake.x,size), dz = wrapDelta(pz,lake.z,size), dist = Math.hypot(dx,dz)
+        if (dist < 4 || dist > lake.radius + 4) continue
+        if (world.ground(px+4*dx/dist,pz+4*dz/dist) < lake.elevation && dist-4 < lake.radius)
+          add('drink', d + 5*(y-lake.elevation))
+      }
+    }
+
+    // Both directions must be walkable. A stop on the wrong bank, across a
+    // road or up a cliff doesn't earn a place on the timetable.
+    function* route(activity: CreatureStop['activity']) {
+      const ranked = sites[activity].sort((a,b) => a.score-b.score)
+      const checked: Point[] = []
+      for (const p of ranked) {
+        if (checked.some(q => gap(p,q) < 4)) continue
+        if (checked.length >= 16) break
+        checked.push(p)
+        yield
+        const d = gap(home,p), dx = (p.x-x)/d, dz = (p.z-z)/d
+        const there = sideTrip(group,0,x,z,dx,dz,p.x,p.z,d*1.7)
+        if (!there) continue
+        yield
+        const back = sideTrip(group,0,p.x,p.z,-dx,-dz,x,z,d*1.7)
+        if (!back) continue
+        if (activity === 'rest' && [there,back].some(path =>
+          path.x.some((v,i) => shade!.at(v,path.z[i]) < .5))) continue
+        stops.push({ x:p.x, z:p.z, activity })
+        return [legOn(there,gait,1,gait.speed,stops.length-1),legOn(back,gait,1,gait.speed,0)] as const
+      }
+    }
+    const patrol = yield* route('rest')
+    if (!patrol) continue
+    const trips = []
+    for (const kind of ['graze','drink','look'] as const) {
+      const pair = yield* route(kind)
+      if (pair) trips.push({ pair, hour: kind === 'drink' ? 17.8 : kind === 'look' ? 22 : 13 })
+    }
+    if (!trips.length && tried.length < 3) continue
+    if (!trips.length) trips.push({ pair: patrol, hour: 13 })
+    // Give each outing its own day. Reserve enough complete solar days for
+    // both walks and the stop to occupy at most 15% even on a fast clock.
+    const schedule = trips.map(({ pair, hour }) => {
+      const walks = [pair[0], pair[1], { ...patrol[0] }, { ...patrol[1] }]
+      legs.push(...walks)
+      return { hour, walks }
+    })
+    for (const [i,leg] of legs.entries()) {
+      const prev = legs[mod(i-1,legs.length)], a = prev.path, b = leg.path
+      leg.turn = turnOnSpot(spec,b.x[0],b.z[0],a.hx[a.n-1],a.hz[a.n-1],b.hx[0],b.hz[0],prev.to)
+    }
+    yield* prepareReturns(group,0)
+    const minimum = Math.max(420,...schedule.map(({walks}) => (span(walks[0])+span(walks[1])+24)/.15))
+    function sync() {
+      const day = effectiveDayLength(), epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value
+      const offset = hourWhere(x,size,epoch) - anchor
+      const period = day ? Math.ceil(minimum/day)*day : minimum
+      group.cycle = period*schedule.length
+      group.phase = cyclePhaseFromSolarHour(anchor)*day - epoch%group.cycle
+      for (const [i,{ hour, walks }] of schedule.entries()) {
+        const [out,back,across,homeward] = walks
+        const phase = cyclePhaseFromSolarHour(hour-offset)
+        const noon = cyclePhaseFromSolarHour(12-offset)
+        const arrival = i*period + (day ? (noon+mod(phase-noon+.5,1)-.5)*day : period/3)
+        out.start = arrival - span(out)
+        back.start = arrival + 18
+        across.start = arrival + .24*period
+        homeward.start = across.start + span(across) + 58
+        for (const leg of walks) {
+          leg.start = mod(leg.start,group.cycle)
+          if (leg.turn) leg.turn.start = mod(leg.start-span(leg.turn)-.1,group.cycle)
+        }
+      }
+    }
+    sync()
+    return { redwoods, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
+  }
+}

@@ -17,6 +17,7 @@ import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
+import { redwoodWalk } from './bigfootGrove'
 import { creatureOrigin, planAside } from './makeWay'
 import { MEET_LATER, type Whereabouts } from './meet'
 import { buildGridSteps, legOn, prepareReturns, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
@@ -370,6 +371,9 @@ export const bigfootSeed = (seed: number) => hash2(1099, 1, seed)
 /** The walker crosses into the trees at local dusk. Even a stopped sun
  * leaves the clock running, so a fixed evening can keep the same walk. */
 function* chooseWalk(ctx: Habitat, water: number) {
+  const home = yield* redwoodWalk(ctx.data, groundAt(ctx, water).world, bigfootSeed(ctx.data.seed))
+  if (home) return home
+  // Older worlds and sparse custom forests may have no walkable redwoods.
   const edge = yield* forestEdge(ctx, water)
   if (!edge) return
   const { from, to, line, world, half } = edge
@@ -450,7 +454,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield
   planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
   yield
-  return { ...edge, length, plan, member, group, sync, crossing, dusk, visitHour, beyond: yield* continuation(group, edge) }
+  return { redwoods: undefined, ...edge, length, plan, member, group, sync, crossing, dusk, visitHour, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the

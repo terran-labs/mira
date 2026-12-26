@@ -104,7 +104,7 @@ import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
 import { dayNow, setDayClock } from './world/sky/dayCycle'
 import { wrapHour } from './world/sky/skyMath'
 import { screenEdgesLine } from './ui/screenEdges'
-import { restoreHeadlightPreferences } from './vehicles/effects/headlights'
+import { headlightsEnabled, restoreHeadlightPreferences } from './vehicles/effects/headlights'
 import { sessionStore } from './core/safeStorage'
 import { takeUfoVisit } from './world/ufo/motion/opalVisitSwitch'
 import { phoneHome } from './world/ufo/phoneHome'
@@ -1120,6 +1120,8 @@ async function main(): Promise<void> {
       })
     }
     person(net?.id ?? 0, slot.current)
+    landPeople[0].honked = game.input.gentleHonk
+    landPeople[0].headlights = headlightsEnabled.value && slot.current.object.userData.headlightFade?.value > .2
     if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
     return landPeople
   })

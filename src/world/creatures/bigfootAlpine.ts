@@ -146,7 +146,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     // A driver who beat the search into the meadow must never get a
     // marker for a walker still waiting to appear out of sight.
-    if (introduced) guards.update(pose, dt, seconds, vehicles)
+    if (introduced) guards.update(pose, dt, seconds, vehicles, walker.activity)
     batch.sync()
   }
 

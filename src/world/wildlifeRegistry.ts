@@ -38,6 +38,7 @@ export type WildlifeVisitor = (
   admirable: boolean | undefined,
   notices: number,
   familyMark?: FamilyMark,
+  activity?: string,
 ) => void
 
 /**

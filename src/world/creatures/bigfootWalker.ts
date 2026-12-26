@@ -1,17 +1,19 @@
 /** The forest walk and any short trips agreed by the room. */
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT, VISIT_FAR, VISIT_KEEPS, VISIT_NEAR,
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT,
   GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import type { BigfootTrail } from './bigfootTrail'
-import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, type CreatureTripState } from './events'
+import { peekAt } from './bigfootGreeting'
+import { newYetiCue } from './glacialFauna/yetiLife'
+import { creatureKept, creatureRoom, followCreatureTrip, planHold, sendChosenTrip, type CreatureTripState } from './events'
 import { followGaze } from './gaze'
 import { yetiLookAtRest } from './glacialFauna/yeti'
 import { creatureOrigin, heedVehicle, planAside, type Parked } from './makeWay'
 import { creaturePose, creatureStanding, newCreaturePose } from './pose'
-import { planVisit, visitPose } from './visit'
+import { planVisit, visitPlay, visitPose } from './visit'
 import { smooth } from './worldFauna/sculpt'
 
 const key = CREATURE_PLANS.alpineBigfoot
@@ -22,7 +24,7 @@ export const bigfootNotice = 55
 /** One introduction per quiet stop. The first time he comes only a couple
  * of metres closer. Later visits still leave room for the vehicle. */
 export function approach(distance: number, visits: number) {
-  return Math.min(distance, VISIT_KEEPS + 2 + Math.min(visits, 3)*.8)
+  return Math.max(0, Math.min(distance - 7.4, 2 + Math.min(visits, 3)*.8 + Math.max(0, distance-13)))
 }
 
 interface Guest { x: number; z: number; since: number; last: number; visits: number; met: boolean }
@@ -32,6 +34,10 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const pose = newCreaturePose(member.spec.species.legs.length)
   const look = yetiLookAtRest(), state: CreatureTripState = {}
   const seat = { x: 0, z: 0, hx: 1, hz: 0 }
+  const cue = look.cue = newYetiCue()
+  let activity = 'In the redwoods'
+  let hiding: ReturnType<typeof peekAt>, lastTrip: CreatureTripState['trip']
+  let nextHide = -Infinity
   const guests = new Map<number, Guest>()
   const parked: Parked[] = []
   let nextCheck = -Infinity, awaiting = -Infinity, last = NaN
@@ -43,7 +49,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     if (!trip) return
     const record: CreatureEvent = {
       plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who, start, end: trip.end, x, z,
-      from: [toQuarters(seat.x), toQuarters(seat.z)], after: 0,
+      from: [toQuarters(seat.x), toQuarters(seat.z)], after: origin.prior?.start ?? 0,
     }
     // Rebuild for the room's exact end using the same quarter-metre
     // target. The origin already holds both ways for this departure.
@@ -61,7 +67,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     if (speed < .5 || state.trip) return
     // Drivers aim for the last visible trunk. The resting place is several
     // metres behind it, too far for a collision prediction to notice.
-    if (trail.beyond && !pose.moving && Math.hypot(pose.x - trail.to.x, pose.z - trail.to.z) < .1) {
+    if (!trail.redwoods && trail.beyond && !pose.moving && Math.hypot(pose.x - trail.to.x, pose.z - trail.to.z) < .1) {
       const trunk = trail.cover[1]
       const x = trunk.x - pose.x - dx, z = trunk.z - pose.z - dz
       const ahead = (x*vx + z*vz) / speed
@@ -88,7 +94,33 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
   }
 
-  function makeRoom(t: number, vehicles: readonly WorldPerson[]) {
+  function hide(v: WorldPerson, dx: number, dz: number, distance: number, t: number, start: number) {
+    if (!trail.redwoods || distance > 26 || distance < 1 || t < nextHide) return
+    const closing = -(dx*(v.vx ?? 0) + dz*(v.vz ?? 0))/distance
+    const beam = v.headlights && dx*Math.sin(v.heading ?? 0)+dz*Math.cos(v.heading ?? 0) > distance*.88
+    const rush = closing > 5
+    if (state.trip && (!rush || !hiding || pose.moving || distance > 10)) return
+    if (!rush && (distance > 15 || v.honked || (!beam && (closing < .7 || Math.sin(t/48 + member.seed%67) > 0)))) return
+    nextHide = t + 1.5
+    const origin = creatureOrigin(group,0,state.trip,start), p = origin.seat
+    const near = trail.redwoods.filter(tree => Math.hypot(tree.x-p.x,tree.z-p.z) < 13)
+      .sort((a,b) => Math.hypot(a.x-p.x,a.z-p.z)-Math.hypot(b.x-p.x,b.z-p.z))
+    for (const tree of near) {
+      if (hiding?.tree === tree) continue
+      const x = tree.x-pose.x-dx, z = tree.z-pose.z-dz, d = Math.hypot(x,z)
+      if (d < tree.radius || (state.trip && d < distance+1)) continue
+      const side = x*(p.z-tree.z)-z*(p.x-tree.x) > 0 ? 1 : -1
+      for (const sign of [side,-side]) {
+        const depth = tree.radius+1.85, offset = tree.bark*sign
+        const tx = tree.x + (depth*x-offset*z)/d, tz = tree.z + (depth*z+offset*x)/d
+        if (Math.hypot(tx-p.x,tz-p.z) < 1 || Math.hypot(tx-p.x,tz-p.z) > GOAT_ASIDE_WALK) continue
+        const trip = detour(origin,start,start+28,v.id,tx,tz)
+        if (trip) return trip
+      }
+    }
+  }
+
+  function makeRoom(t: number, vehicles: readonly WorldPerson[], people: readonly WorldPerson[]) {
     const room = creatureRoom()
     parked.length = 0
     for (const v of vehicles) {
@@ -105,7 +137,9 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       const start = Math.ceil(t*2)/2 + (room ? CREATURE_EVENT_LEAD : 0)
       const since = room ? creatureKept(key, 0, 0, v.id, t, start) : start
       if (since === undefined) continue
-      let trip = passingCar(v, dx, dz, t, start)
+      const driver = people.find(p => p.id === v.id)
+      let trip = driver && hide({ ...driver, vx:v.vx, vz:v.vz },dx,dz,distance,t,start)
+      trip ??= passingCar(v, dx, dz, t, start)
       if (!trip) {
         const passing = { x: pose.x + dx, z: pose.z + dz, vx: v.vx ?? 0, vz: v.vz ?? 0 }
         const until = heedVehicle(group, 0, state.trip, t, passing, .5, parked)
@@ -121,20 +155,26 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   }
 
   function visit(t: number, person: WorldPerson, guest: Guest, distance: number) {
-    if (state.trip || state.pending || t < awaiting || guest.met || t - guest.since < 4 || pose.moving ||
-        distance < VISIT_NEAR || distance > VISIT_FAR) return
+    const wait = person.honked ? 0 : Math.sin(t/48+member.seed%67) > 0 ? 2.5 : 6
+    if (state.trip || state.pending || t < awaiting || guest.met || t - guest.since < wait || pose.moving ||
+        distance < Math.max(9, (person.hull ?? 2)+4) || distance > 17) return
     const room = creatureRoom()
     if (room && !room.speaksFor(person.id)) return
     const start = Math.ceil(t*2)/2 + (room ? CREATURE_EVENT_LEAD : 0)
     const spare = creatureStanding(plan, 0, 0, start, seat) - 3
     if (spare < 10) return
-    const f = approach(distance, guest.visits) / distance
-    const x = seat.x + wrapDelta(seat.x, person.x, size)*f
-    const z = seat.z + wrapDelta(seat.z, person.z, size)*f
-    if (room) proposeCreatureTrip(plan, key, 0, 0, CREATURE_VISIT, t, x, z, person.id)
-    else {
-      state.trip = planVisit(group, 0, seat, start, x, z, spare)
-      if (state.trip) state.visitor = person.id
+    const x = seat.x + wrapDelta(seat.x, person.x, size)
+    const z = seat.z + wrapDelta(seat.z, person.z, size)
+    const trip = planVisit(group,0,seat,start,x,z,spare,{
+      far:17, keeps: Math.max(7.4,(person.hull ?? 2)+3), maxWalk:approach(distance,guest.visits),
+    })
+    if (trip && [trip.out,trip.back].every(({path}) => !path.x.some((px,i) =>
+      parked.some(p => Math.hypot(px-p.x,path.z[i]-p.z) < p.hull+2)))) {
+      if (room) sendChosenTrip(room,key,0,CREATURE_VISIT,person.id,trip)
+      else {
+        state.trip = trip
+        state.visitor = person.id
+      }
     }
     // A blocked path is no reason to search the grid every frame.
     guest.met = true
@@ -148,7 +188,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     if (dt < 0) {
       guests.clear()
       state.pending = state.trip = state.visitor = state.tripEnd = undefined
-      nextCheck = awaiting = -Infinity
+      nextCheck = awaiting = nextHide = -Infinity
     }
     last = t
     trail.sync()
@@ -160,11 +200,16 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     }
     followCreatureTrip(plan, key, 0, 0, t, state)
     const visiting = state.trip ? visitPose(group, state.trip, t, world.ground, pose) : -1
-    if (visiting < 0) creaturePose(plan, 0, 0, t, world.ground, pose)
+    const purpose = visiting < 0 ? creaturePose(plan, 0, 0, t, world.ground, pose) : undefined
+    if (state.trip !== lastTrip) {
+      lastTrip = state.trip
+      hiding = lastTrip && trail.redwoods ? peekAt(lastTrip,trail.redwoods,member) : undefined
+    }
+    const peek = hiding?.poseAt(t,world.ground,pose) ?? 0
     const check = t >= nextCheck
     if (check) {
       nextCheck = t + .2
-      if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles)
+      if (t >= awaiting && !state.pending && !(state.trip && t < state.trip.start)) makeRoom(t, vehicles, people)
       for (const [id, g] of guests) if (t - g.last > 600) guests.delete(id)
     }
     let angle = 0, best = bigfootNotice, nearest = Infinity, passed = 0
@@ -186,7 +231,9 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
         guest = { x: v.x, z: v.z, since: t, last: t, visits: 0, met: false }
         guests.set(v.id, guest)
       }
-      if (t - guest.last > 1 || Math.hypot(v.vx ?? 0, v.vz ?? 0) > .5 ||
+      const car = vehicles.find(p => p.id === v.id) ?? v
+      const speed = Math.hypot(car.vx ?? 0, car.vz ?? 0)
+      if (t - guest.last > 1 || speed > .5 ||
           Math.hypot(wrapDelta(guest.x, v.x, size), wrapDelta(guest.z, v.z, size)) > 1) {
         guest.since = t
         guest.x = v.x
@@ -194,12 +241,12 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
         guest.met = false
       }
       guest.last = t
-      visit(t, v, guest, distance)
+      if (speed <= .5) visit(t, v, guest, distance)
     }
     // At first the walker looks along the edge. Let the vehicle fall
     // behind before the eyes lead the head and shoulders round.
     const past = smooth(passed, -1, 4) * (1 - smooth(passed, 7, 12))
-    const glance = pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
+    const glance = hiding ? 1 : pose.moving ? past * (1 - smooth(Math.abs(angle), 2.2, 2.68)) : .72
     const noticed = 1 - smooth(best, gazeFull, bigfootNotice)
     const watch = Math.max(visiting, glance) * noticed
     look.gaze = followGaze(look.gaze, angle*watch, 1.85, dt > 0 ? dt : Infinity)
@@ -213,10 +260,27 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
     const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled * (1 - attention)
     look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
-    look.alert = 1 - .74 * quiet
+    const wave = state.trip ? visitPlay(state.trip,t) : 0
+    const forage = visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0
+    const stars = trail.redwoods ? pose.look : 0
+    look.wave = wave
+    look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
+    look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
+    look.sit = .36*forage
+    cue.lean = .44*forage
+    cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
+    if (hiding || forage || stars) look.glance = 0
+    look.alert = hiding ? 1 : 1 - .74 * quiet
+    activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'
+      : hiding ? peek ? 'Peeking around a redwood' : 'Slipping behind a redwood'
+      : !trail.redwoods ? 'At the forest edge'
+      : purpose === 'drink' ? 'Visiting the lake for a drink'
+      : purpose === 'look' ? 'Watching the sky from the ridge'
+      : purpose === 'graze' ? 'Foraging at the meadow edge'
+      : pose.moving ? 'Walking through the redwoods' : 'Resting among the ferns'
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed
   }
-  return { advance, pose, look, state }
+  return { advance, pose, look, state, get activity() { return activity } }
 }

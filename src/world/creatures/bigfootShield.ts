@@ -20,13 +20,14 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
   const visual = new CreatureShieldVisual(game.scene)
   visual.resetForPool()
   let now = 0, step = 0, pulse = 0, warmed = false, active = false
+  let activity: string | undefined
   let body: CreaturePose | undefined
 
   const unregister = registerWildlifeSource(visit => {
     // The shared pose is still current when the camera is on the other
     // side of the world. Bots give him room without stopping at his tree.
     if (body && faunaRange.value)
-      visit(body.x, body.y + 1.32, body.z, radius, 5.4, 'bigfoot', 'Bigfoot', false, bigfootNotice)
+      visit(body.x, body.y + 1.32, body.z, radius, 5.4, 'bigfoot', 'Bigfoot', false, bigfootNotice, undefined, activity)
   })
   const mark: WildlifeMark = { kind: 'bigfoot', x: 0, z: 0 }
   const unmark = registerWildlifeMarkSource(emit => {
@@ -43,7 +44,8 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
   const shot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     absorbCreatureShieldShot(state, actor, x, y, z, vx, vy, vz, step, now, size)
   }
-  function update(pose: CreaturePose, dt: number, seconds: number, vehicles: readonly WorldPerson[]) {
+  function update(pose: CreaturePose, dt: number, seconds: number, vehicles: readonly WorldPerson[], doing?: string) {
+    activity = doing
     body = pose
     now = seconds
     step = dt

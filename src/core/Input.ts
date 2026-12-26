@@ -543,16 +543,27 @@ export class Input {
   /** The horn starts (`down`) or stops. The shell sets this to the audio's horn. It changes nothing about the drive. */
   onHorn?: (down: boolean) => void
   /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
+  private hornStarted = -Infinity
+  private lastToot = -Infinity
+  /** Keep even a short tap until the next wildlife observation. */
+  get gentleHonk() { return performance.now() - this.lastToot < 900 }
   private readonly hornHolds = new Set<HornHold>()
   /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
   pressHorn(by: HornHold): void {
     // Pressed twice with no release between: that release was lost, so this is a new horn.
     this.releaseHorn(by)
     this.hornHolds.add(by)
-    if (this.hornHolds.size === 1) this.onHorn?.(true)
+    if (this.hornHolds.size === 1) {
+      this.hornStarted = performance.now()
+      this.onHorn?.(true)
+    }
   }
   releaseHorn(by: HornHold): void {
-    if (this.hornHolds.delete(by) && !this.hornHolds.size) this.onHorn?.(false)
+    if (this.hornHolds.delete(by) && !this.hornHolds.size) {
+      const now = performance.now()
+      if (now - this.hornStarted < 650) this.lastToot = now
+      this.onHorn?.(false)
+    }
   }
   /** Everything lets go at once: a pause, a menu, typing, another window. A key still down honks again only on its next press. */
   private endHorn(): void {
