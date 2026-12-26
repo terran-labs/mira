@@ -77,13 +77,14 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     const member = { x, z, hx: 1, hz: 0, spec, seed, legs }
     const group: CreatureGroup = { id: 1099, stops, members: [member], cycle: 0, phase: 0,
       aside: { pace: gait.speed, maxSeconds: BIGFOOT_ASIDE_SECONDS } }
-    group.grid = yield* buildGridSteps(world, { home: { x,z,radius: 84 }, cell: 1, maxSlope: .34 })
+    // Leave an extra half-step around roots for the rounded corners of a detour.
+    group.grid = yield* buildGridSteps({ ...world, clear: (x,z,r) => clear(x,z,r+.55) }, { home: { x,z,radius: 84 }, cell: 1, maxSlope: .34 })
     const { n, clearance, corner, cell } = group.grid
     const sites: Record<CreatureStop['activity'], (Point & { score: number })[]> = { rest: [], graze: [], drink: [], look: [] }
     const height = world.ground(x,z)
     for (let k = 0; k < clearance.length; k++) {
       if (k % 256 === 0) yield
-      if (clearance[k] < 1.4) continue
+      if (clearance[k] < 1) continue
       const px = corner[0] + (k%n+.5)*cell, pz = corner[1] + (Math.floor(k/n)+.5)*cell
       const d = Math.hypot(px-x,pz-z)
       if (d < 9 || d > 68) continue
@@ -158,7 +159,7 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
       for (const [i,{ hour, walks }] of schedule.entries()) {
         const [out,back,across,homeward] = walks
         const phase = cyclePhaseFromSolarHour(hour-offset)
-        const noon = cyclePhaseFromSolarHour(12-offset)
+        const noon = cyclePhaseFromSolarHour(17-offset)
         const arrival = i*period + (day ? (noon+mod(phase-noon+.5,1)-.5)*day : period/3)
         out.start = arrival - span(out)
         back.start = arrival + 18

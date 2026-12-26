@@ -42,11 +42,11 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
   const parked: Parked[] = []
   let nextCheck = -Infinity, awaiting = -Infinity, last = NaN
 
-  function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number) {
+  function detour(origin: ReturnType<typeof creatureOrigin>, start: number, until: number, who: number, tx: number, tz: number, minimumHold = 0) {
     const { seat } = origin
     const x = toQuarters(tx), z = toQuarters(tz)
     const trip = planAside(group, 0, origin, start, x/4, z/4, { until })
-    if (!trip) return
+    if (!trip || trip.hold < minimumHold) return
     const record: CreatureEvent = {
       plan: key, group: 0, member: 0, kind: CREATURE_ASIDE, who, start, end: trip.end, x, z,
       from: [toQuarters(seat.x), toQuarters(seat.z)], after: origin.prior?.start ?? 0,
@@ -114,7 +114,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
         const depth = tree.radius+1.85, offset = tree.bark*sign
         const tx = tree.x + (depth*x-offset*z)/d, tz = tree.z + (depth*z+offset*x)/d
         if (Math.hypot(tx-p.x,tz-p.z) < 1 || Math.hypot(tx-p.x,tz-p.z) > GOAT_ASIDE_WALK) continue
-        const trip = detour(origin,start,start+28,v.id,tx,tz)
+        const trip = detour(origin,start,start+38,v.id,tx,tz,11)
         if (trip) return trip
       }
     }
