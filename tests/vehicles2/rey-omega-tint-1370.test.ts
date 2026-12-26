@@ -17,8 +17,9 @@ function packedColours(mesh: T.Mesh): number[] {
   expect(material.userData.ownNightLook).toBe(true)
   expect(material.emissiveNode).toBeTruthy()
   const matrices = new Set<T.Matrix4>()
+  const frame = Object.assign(new T.NodeFrame(), { object: mesh })
   material.colorNode!.traverse(node => {
-    if (node.updateType === 'object') node.update({ object: mesh } as T.NodeFrame)
+    if (node.updateType === 'object') node.update(frame)
     if ('value' in node && node.value instanceof T.Matrix4) matrices.add(node.value)
   })
   const colours: number[] = []
