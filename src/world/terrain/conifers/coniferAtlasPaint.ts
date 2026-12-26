@@ -63,6 +63,22 @@ export function sprayUV(tile: SprayTile, u: number, v: number): [number, number]
   return [x / ATLAS_W, y / ATLAS_H]
 }
 
+/**
+ * The leafy middle of a spray tile, for breaking a distant tree's edge into twigs (coniferImpostor.ts):
+ * its rectangle in atlas UV, clear of the tile's empty rim, and the mean alpha inside it, read from the
+ * painted levels at an eighth of their size. Half where nothing is painted yet.
+ */
+export function sprayMiddle(tile: SprayTile, levels?: readonly { data: ArrayLike<number>; width: number }[]):
+  { u: number; v: number; width: number; height: number; mean: number } {
+  const r = SPRAY[tile], x = r.x + r.w * 0.08, y = r.y + r.h * 0.18, w = r.w * 0.84, h = r.h * 0.64
+  const level = levels?.[3], k = (level?.width ?? 0) / ATLAS_W
+  let sum = 0, n = 0
+  if (level && k > 0) for (let j = Math.round(y * k); j < (y + h) * k; j++) for (let i = Math.round(x * k); i < (x + w) * k; i++) {
+    sum += level.data[(j * level.width + i) * 4 + 3] / 255; n++
+  }
+  return { u: x / ATLAS_W, v: y / ATLAS_H, width: w / ATLAS_W, height: h / ATLAS_H, mean: n ? sum / n : 0.5 }
+}
+
 /** Atlas UV for bark. u wraps once round the stem; v runs one tile height and is clamped by the caller. */
 export function barkUV(tile: BarkTile, u: number, v: number): [number, number] {
   const r = BARK[tile]
