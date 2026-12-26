@@ -1,4 +1,5 @@
 import { noticeIcon } from '../core/noticeAction'
+import { settingWords } from './searchVocabulary'
 import { downloadShot } from './screenshot'
 import './performance-panel.css'
 import { formatDecimal, formatInt } from './formatNumber'
@@ -194,6 +195,8 @@ export class PerformancePanel {
       <span data-performance="copy-status" role="status"></span>
       <textarea data-performance="copy-text" aria-label="Diagnostics report" rows="8" readonly hidden></textarea><dl></dl><p class="performance-recovery" role="status"></p>
       <button type="button" class="panel-action" data-performance="reload" hidden>${noticeIcon('reload')}Reload to recover</button></div></details>`
+    this.element.querySelector<HTMLElement>('.performance-hero')!.dataset.search = 'quality ' + settingWords('quality')
+    this.element.querySelector<HTMLElement>('.performance-primary')!.dataset.search = settingWords('frame-cap') + ' ' + settingWords('resolution')
     this.select = this.element.querySelector('.wi-level-select')!
     this.levelMeterEl = this.element.querySelector('.performance-level-meter')!
     this.diagnostics = this.element.querySelector('details')!
