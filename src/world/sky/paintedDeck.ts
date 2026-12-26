@@ -50,7 +50,7 @@ import {
   cloudStarlightViewShare, cloudZenith, deckThickness, fullNightMoonShare, layerLightShares, layerSunlight, nightAmbientShare, octaveShare,
   strataAltitudes, strataFor, sunriseGlowGain, type CloudPalette, type CloudSky,
 } from '../../fx/post/cloudLook'
-import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode, cloudVisibilityNode } from '../../fx/post/cloudOrbit'
 import {
   postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudBreakup, postCloudCirrusHeight, postCloudDepth, postCloudFill, postCloudFromGround,
   postCloudFromSpace, postCloudLimbRing, postCloudMidHeight, postCloudMultiScatter, postCloudPowder, postCloudSilver, postCloudStarlight,
@@ -697,11 +697,7 @@ export function createPaintedDeck(): PaintedDeck {
       // The march stops where the planet's body is in the way, and at its own reach (cloudOrbit.ts).
       const stop = cloudDeckRayLimit(float(1e9), origin.y, deckTop, invR).toVar()
       If(curved.and(direction.y.lessThan(0)), () => {
-        const disc = b.mul(b).sub(relSq.sub(radius.mul(radius)))
-        If(disc.greaterThanEqual(0), () => {
-          const near = b.negate().sub(sqrt(max(disc, 0)))
-          If(near.greaterThan(0), () => { stop.assign(min(stop, near)) })
-        })
+        stop.assign(cloudPlanetRayLimitNode(stop, origin.y, b, radius))
         If(orbitBlend.greaterThan(0), () => {
           visibility.mulAssign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz), limbRing))
         })

@@ -34,7 +34,7 @@ import {
   screenCoordinate, screenSize, select, sin, smoothstep, sqrt, texture, texture3D, time, uniform, uv, vec2, vec3, vec4, wgslFn,
 } from 'three/tsl'
 import { cloudMarchJitter } from './cloudTemporal'
-import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudVisibilityNode } from './cloudOrbit'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode, cloudVisibilityNode } from './cloudOrbit'
 import { marchSetting } from './cloudHandover'
 import { curveFactor } from '../../world/curve'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../../world/weather/haze'
@@ -1005,10 +1005,7 @@ export function cloudVolumeStrata(
         relSq.assign(rSq); b.assign(bVal)
         // Compute planet body occlusion once (only downward rays can hit the planet).
         If(direction.y.lessThan(0), () => {
-          const planet = sphereHitsFrom(bVal, rSq, radius).toVar()
-          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => {
-            deckStop.assign(min(deckStop, planet.x))
-          })
+          deckStop.assign(cloudPlanetRayLimitNode(deckStop, origin.y, bVal, radius))
           If(orbitBlend.greaterThan(0), () => {
             deckVisibility.mulAssign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz), limbRing))
           })
