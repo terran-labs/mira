@@ -2121,11 +2121,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const id = floor(s.add(row.mul(0.5))).mul(0.125).fract()
         const shade = sin(id.mul(23).add(row.mul(4.2))).mul(0.44).add(0.5).toVar()
         // Crescent chips on the glass face. Fade the narrowest marks first.
-        const arc = vec2(u.add(shade), v.sub(0.58)).length().sub(0.72).abs()
+        const arc = vec2(u.add(shade), v.sub(0.58)).length().sub(0.72).add(fine.mul(0.055)).abs()
         const chip = invHermite(arc, 0.003, 52).mul(invHermite(foot, 0.007, 38))
-          .mul(hermite(shade, 0.52, 3)).mul(float(1).sub(kerb))
+          .mul(hermite(shade, 0.6, 3)).mul(invHermite(u.abs(), 0.12, 3)).mul(float(1).sub(kerb))
         const bevel = float(1).sub(smoothstep(0, aa.add(0.067), gap)).mul(float(0.06).div(aa).min(1))
-        cut.assign(max(bevel, chip.mul(0.42)).mul(reveal))
+        cut.assign(max(bevel, chip.mul(0.24)).mul(reveal))
         tone.assign(mix(tone, mix(shade, sin(floor(s.mul(2)).mul(Math.PI * 0.75)).mul(0.4).add(0.5), kerb), reveal))
       })
       // This continuous rebate and the kerb survive beyond the rolling phase field.
@@ -2144,7 +2144,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const dust = float(0.79).sub(weight.mul(0.12)).sub(pat.x.mul(0.17))
       const glass = mix(dust, float(0.19).add(pat.x.mul(0.09)), polish)
       const rough = mix(mix(glass, float(0.68), pat.w), float(0.97), pat.y)
-      const ember = hermite(pat.y, 0.7, 1 / 0.3).mul(hermite(mid.add(fine.mul(0.35)), 0.12, 4))
+      const ember = hermite(pat.y, 0.54, 1 / 0.4).mul(hermite(mid.add(fine.mul(0.35)), 0.04, 4))
         .mul(float(pat.w).mul(0.78).add(0.22)).mul(float(pat.z))
       out.assign(vec4(rough, 0, ember, polish))
     })
@@ -2152,14 +2152,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   })().toVar()
 
   const basaltColour = (ground: GroundNode, pat: GroundNode, aux: GroundNode, grit: GroundNode) => {
-    const stone = mix(color(0x28262c), color(0x616773), pat.x)
-    const ash = mix(color(0x69615e), routePal.passLight, float(0.25))
+    const stone = mix(color(0x131318), color(0x393745), pat.x)
+    const ash = mix(color(0x403935), routePal.passLight, float(0.12))
     const dusty = mix(stone, ash, float(0.32).sub(weight.mul(0.17)))
     const worn = mix(dusty, stone.mul(vec3(0.54, 0.61, 0.72)), aux.w)
-    const kerb = mix(color(0x625e60), color(0x928c85), pat.x)
+    const kerb = mix(color(0x484144), color(0x726861), pat.x)
     const bevel = pat.y.mul(float(1).sub(pat.y)).mul(1.65)
-    const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.32).add(1).add(bevel))
-    return mix(ground, mix(slab, routePal.joint, hermite(pat.y, 0.38, 1 / 0.52)), pat.z)
+    const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.75).add(1).add(bevel))
+    return mix(ground, mix(slab, routePal.joint.mul(0.48), hermite(pat.y, 0.38, 1 / 0.52)), pat.z)
   }
 
   let curLookPat: GroundNode = vec4(0, 0, 0, 0)
@@ -3466,7 +3466,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
-    if (includeBasalt) em = vec3(0.21, 0.049, 0.007).mul(curLookAux.z)
+    if (includeBasalt) {
+      // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
+      const rim = curLookPat.w.mul(curLookPat.z).mul(float(1).sub(curLookPat.y))
+      em = vec3(0.023, 0.014, 0.012).mul(rim).add(vec3(0.29, 0.065, 0.008).mul(curLookAux.z))
+    }
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
