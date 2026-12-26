@@ -245,7 +245,7 @@ describe('bots playing with people', () => {
       hostTerm: 1,
       mode: 2,
       players,
-      chat: { lines: [], subscribe: () => () => {} },
+      chat: { lines: [], onHear: () => () => {} },
       displayName: () => 'Sam',
       vehicleOf: (id: number) => (id === 1 ? v : null),
       botGearHooks: { act: () => false },

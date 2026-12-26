@@ -253,7 +253,10 @@ export class PlayDirector {
     for (const t of play.tugs.values()) {
       if (!t.finished) { done = false; break }
     }
-    if (done || now - play.attachedAt >= hold || (play.attachedAt === -Infinity && now - play.started > REACH_S)) this.end(play.attachedAt !== -Infinity)
+    const timedOut = play.attachedAt === -Infinity
+      ? now - play.started > REACH_S
+      : now - play.attachedAt >= hold
+    if (done || timedOut) this.end(play.attachedAt !== -Infinity)
     this.persons.get(play.person)!.lastPlay = now
   }
 
