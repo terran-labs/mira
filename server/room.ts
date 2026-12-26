@@ -115,7 +115,8 @@ import {
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
-  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
+  type CreatureEvent, type CreatureEventWire,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -169,8 +170,12 @@ export interface RoomOptions {
   reportPlayer?: ReportSender | null
 }
 
+const CHIME_KEY = creatureKey({ plan: CREATURE_PLANS.fireChime, group: 0, member: 0 })
+
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
+  /** A driver can change vehicles while the Chime is still answering the first one. */
+  chime?: { e: CreatureEventWire; vehicle: WireVehicleKind; blocking: boolean }
   /** Defaults for the current world, even if a socket joins through a different hostname. */
   channel?: Channel
   createdWorld?: CreatedPublicWorld
@@ -1184,7 +1189,11 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   snapshot(): RoomSnapshot {
+    const chime = this.creatures.get(CHIME_KEY)
     return {
+      ...(chime?.e.chimeVehicle && chime.e.end > this.now() / 1000 ? {
+        chime: { e: encodeCreatureEvent(chime.e), vehicle: chime.e.chimeVehicle, blocking: chime.blocking },
+      } : {}),
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
@@ -1305,6 +1314,15 @@ export class Room {
     this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
+    if (s.chime) {
+      const e = agreedCreatureEvent(s.chime.e, s.chime.vehicle)
+      const now = this.now() / 1000
+      // The final syllable still belongs to the same visit even if too short for a new one.
+      if (e?.chimeVehicle && !isBotId(e.who) && e.end > now && e.start <= now + CREATURE_EVENT_WINDOW && creatureTripFits(e)) {
+        this.creatures.set(CHIME_KEY, { e, blocking: s.chime.blocking === true })
+        this.cooldowns.set(CHIME_KEY, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
+      }
+    }
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) {
       const botId = Number(id)
@@ -1731,6 +1749,7 @@ export class Room {
       horn: true,
       tunes: true,
       creatures: this.liveCreatures(),
+      chimeVehicle: this.creatures.get(CHIME_KEY)?.e.chimeVehicle,
       portalSync: true,
       portals: this.livePortals(),
       floes: true,
@@ -1748,6 +1767,7 @@ export class Room {
       // Only current clients read animals' trips, and they all take the large welcome.
       const savedPortals = welcome.portals ?? []
       delete welcome.creatures
+      delete welcome.chimeVehicle
       delete welcome.portals
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
@@ -2711,7 +2731,8 @@ export class Room {
       for (const [key, held] of this.cooldowns) if (held.until <= now) this.cooldowns.delete(key)
     }
     const key = creatureKey(e)
-    if (this.creatures.get(key)?.blocking) return
+    const previous = this.creatures.get(key)
+    if (previous?.blocking) return
     // Every map here holds at most one entry per real animal. Bounds per person: a few trips
     // at once, and no claiming the same animal again straight after its last trip for you.
     let mine = 0
@@ -2719,9 +2740,12 @@ export class Room {
     if (mine >= CREATURE_LIVE_PER_PERSON) return
     const held = this.cooldowns.get(key)
     if (held && held.who === e.who && held.until > now) return
+    // Read the room's vehicle now, never a claimed kind or the driver's next vehicle.
+    if (key === CHIME_KEY && e.kind === CREATURE_VISIT) e.chimeVehicle = player.info.kind
     this.creatures.set(key, { e, blocking: true })
     this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
-    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+    if (e.chimeVehicle || previous?.e.chimeVehicle) this.persist()
+    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e), chimeVehicle: e.chimeVehicle })
   }
 
   /**
