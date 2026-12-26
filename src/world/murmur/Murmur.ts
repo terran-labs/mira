@@ -124,7 +124,6 @@ export class Murmur {
     g.setAttribute('murmurA', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 4), 4))
     g.setAttribute('murmurB', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 4), 4))
     this.vehicle = new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 3), 3)
-    this.vehicle.setUsage(THREE.DynamicDrawUsage)
     g.setAttribute('murmurVehicle', this.vehicle)
     g.setAttribute('murmurArrow', new THREE.InstancedBufferAttribute(new Float32Array(MURMUR_CAPACITY * 3), 3))
     g.instanceCount = 0
