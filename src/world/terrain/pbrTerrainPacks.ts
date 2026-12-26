@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
-  Fn, If, cameraPosition, color, dot, float, int, max, mix, pow, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4,
+  Fn, If, Loop, cameraPosition, color, cos, dot, float, floor, int, inverseSqrt, max, min, mix, pow, renderGroup, select, sin, smoothstep, texture, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { defineParam, params } from '../../../shared/params'
 import { onFieldSwitches } from '../../core/fieldSwitches'
@@ -353,22 +353,27 @@ const triAlbedoGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode,
   return x.mul(w.x).add(y.mul(w.y)).add(z.mul(w.z))
 }
 
-/** Triplanar world-space normal perturbation (xyz) + roughness (w) with explicit gradients. */
-const triNormalRoughGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, n: GroundNode, w: GroundNode, layer: GroundNode) => {
-  const p = vec3(pos), gx = vec3(dpx), gy = vec3(dpy)
-  const sx = sampleNormRoughGrad(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer).toVar()
-  const sy = sampleNormRoughGrad(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer).toVar()
-  const sz = sampleNormRoughGrad(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer).toVar()
+/** Pure-math triplanar tangent-normal combiner (zero textures/uniforms; shared across cliff octaves). */
+const triCombineNormFn = Fn(([sx, sy, sz, n, w]: [GroundNode, GroundNode, GroundNode, GroundNode, GroundNode]) => {
   const nx = sx.xy.mul(2).sub(1)
   const ny = sy.xy.mul(2).sub(1)
   const nz = sz.xy.mul(2).sub(1)
-  const signX = select(vec3(n).x.greaterThanEqual(0), float(1), float(-1))
-  const signZ = select(vec3(n).z.greaterThanEqual(0), float(1), float(-1))
+  const signX = select(n.x.greaterThanEqual(0), float(1), float(-1))
+  const signZ = select(n.z.greaterThanEqual(0), float(1), float(-1))
   const dx = vec3(0, nx.y, nx.x.mul(signX)).mul(w.x)
   const dy = vec3(ny.x, 0, ny.y).mul(w.y)
   const dz = vec3(nz.x.mul(signZ), nz.y, 0).mul(w.z)
   const rough = sx.z.mul(w.x).add(sy.z.mul(w.y)).add(sz.z.mul(w.z))
   return vec4(dx.add(dy).add(dz), rough)
+}, { sx: 'vec3', sy: 'vec3', sz: 'vec3', n: 'vec3', w: 'vec3', return: 'vec4' })
+
+/** Triplanar world-space normal perturbation (xyz) + roughness (w) with explicit gradients. */
+const triNormalRoughGradFn = (packNode: GroundNode, pos: GroundNode, dpx: GroundNode, dpy: GroundNode, n: GroundNode, w: GroundNode, layer: GroundNode) => {
+  const p = vec3(pos), gx = vec3(dpx), gy = vec3(dpy)
+  const sx = sampleNormRoughGrad(packNode, vec2(p.z, p.y), vec2(gx.z, gx.y), vec2(gy.z, gy.y), layer)
+  const sy = sampleNormRoughGrad(packNode, vec2(p.x, p.z), vec2(gx.x, gx.z), vec2(gy.x, gy.z), layer)
+  const sz = sampleNormRoughGrad(packNode, vec2(p.x, p.y), vec2(gx.x, gx.y), vec2(gy.x, gy.y), layer)
+  return triCombineNormFn(sx, sy, sz, vec3(n), vec3(w))
 }
 
 /** Triplanar linear albedo (uniform control flow, used by boulder materials). */
@@ -409,6 +414,125 @@ const toGranite = (c: GroundNode) => mix(vec3(c), vec3(luma(c)), 0.70).mul(vec3(
 // Terrain pixels supply measured texture luminance. Plant vertices use the mean
 // of the turf layer after the same 2.2 conversion (0.11718 at 1k, 0.11735 at 512).
 const TURF_MEAN_LUMA = 0.1173
+
+// --- Stochastic simplex/hex anti-tiling (#1323) ---
+// Equilateral triangle lattice (dual Voronoi hexagons, 3 vertices per fragment) with a
+// trig-free per-vertex hash, per-hex random UV offset and full [0, 2pi) rotation, exact
+// analytic rotated gradients (zero mip-seam lines on WebGPU and WebGL 2), rotated tangent
+// normal reconstruction, and variance-preserving blending (Heitz & Neyret / Mikkelsen).
+export const HEX_TILING = {
+  skewX: 1.1547005383792517, // 2 / sqrt(3)
+  skewY: 0.5773502691896258, // 1 / sqrt(3)
+  unskewX: 0.8660254037844386, // sqrt(3) / 2
+  weightCut: 0.005, // Smooth zero-crossing at b <= 0.266 -> avg ~1.63 active taps/pixel
+  twoPi: 6.283185307179586,
+  turfUvScale: 0.42, // ~2.38 m turf tile
+  turfLatticeScale: 0.36, // ~2.78 m hex edge (non-commensurate with turfUvScale)
+  turfMicroScale: 0.96, // ~1.04 m close-up micro detail on rich tiers
+  gritUvScale: 1.04, // ~0.96 m close soil pebble scatter on rich tiers
+  talusUvScale: 0.22, // ~4.55 m talus rock field
+  talusLatticeScale: 0.18, // ~5.56 m talus hex edge
+  // Fixed 63 deg offset rotation for secondary micro/grit reads reusing the primary hex hashes.
+  microRotCos: 0.4539904997395468,
+  microRotSin: 0.8910065241883679,
+  gritRotCos: -0.4539904997395468,
+  gritRotSin: 0.8910065241883679,
+  invStdCap: 1.45, // Keeps 3-way hex junctions crisp without dark/bright contrast overshoot
+} as const
+
+/** CPU mirror of the GPU trig-free hash for anti-tiling invariant tests (#1323). */
+export function hexHash32Cpu(vx: number, vy: number): readonly [number, number, number] {
+  const fract = (x: number) => x - Math.floor(x)
+  let p0 = fract(vx * 0.1031)
+  let p1 = fract(vy * 0.1030)
+  let p2 = fract(vx * 0.0973)
+  const d = p0 * (p1 + 33.33) + p1 * (p2 + 33.33) + p2 * (p0 + 33.33)
+  p0 += d
+  p1 += d
+  p2 += d
+  return [fract((p0 + p1) * p2), fract((p0 + p2) * p1), fract((p1 + p2) * p0)]
+}
+
+/** CPU mirror of the GPU equilateral simplex/hex weights for invariant tests (#1323). */
+export function stochasticHexLattice(px: number, py: number): {
+  vertices: readonly [readonly [number, number], readonly [number, number], readonly [number, number]]
+  weights: readonly [number, number, number]
+  invStd: number
+} {
+  const sx = px * HEX_TILING.skewX
+  const sy = py + px * HEX_TILING.skewY
+  const ix = Math.floor(sx)
+  const iy = Math.floor(sy)
+  const fx = sx - ix
+  const fy = sy - iy
+  const lower = fx >= fy
+  const vertices: readonly [readonly [number, number], readonly [number, number], readonly [number, number]] = lower
+    ? [[ix, iy], [ix + 1, iy], [ix + 1, iy + 1]]
+    : [[ix, iy], [ix, iy + 1], [ix + 1, iy + 1]]
+  const b0 = 1 - Math.max(fx, fy)
+  const b1 = Math.abs(fx - fy)
+  const b2 = Math.min(fx, fy)
+  const r0 = Math.max(b0 * b0 * b0 * b0 - HEX_TILING.weightCut, 0)
+  const r1 = Math.max(b1 * b1 * b1 * b1 - HEX_TILING.weightCut, 0)
+  const r2 = Math.max(b2 * b2 * b2 * b2 - HEX_TILING.weightCut, 0)
+  const sum = Math.max(r0 + r1 + r2, 1e-5)
+  const w0 = r0 / sum
+  const w1 = r1 / sum
+  const w2 = r2 / sum
+  const invStd = Math.min(1 / Math.sqrt(Math.max(w0 * w0 + w1 * w1 + w2 * w2, 1e-4)), HEX_TILING.invStdCap)
+  return { vertices, weights: [w0, w1, w2], invStd }
+}
+
+/**
+ * Pure-math typed TSL helpers for stochastic hex-tiling (#1323): zero textures or uniforms
+ * inside typed Fn bodies so WebGPU main pass, normals pre-pass, and WebGL 2 all validate cleanly
+ * while keeping Phone Medium/High WGSL strictly smaller than the procedural fallback.
+ */
+const rot2Fn = Fn(([u, cs]: [GroundNode, GroundNode]) =>
+  vec2(u.x.mul(cs.x).sub(u.y.mul(cs.y)), u.x.mul(cs.y).add(u.y.mul(cs.x))),
+{ u: 'vec2', cs: 'vec2', return: 'vec2' })
+
+/** Rotate a 2D vector by (c, s): u' = (c*x - s*y, s*x + c*y). */
+const rot2 = (u: GroundNode, c: GroundNode, s: GroundNode) => rot2Fn(u, vec2(c, s))
+
+/** Inverse-rotate a tangent-space normal XY back to world XZ: n = R^T * t = (c*tx + s*ty, -s*tx + c*ty). */
+const rot2T = (t: GroundNode, c: GroundNode, s: GroundNode) => rot2Fn(t, vec2(c, s.negate()))
+
+const hexSkewBaseFn = Fn(([xz, mb]: [GroundNode, GroundNode]) => {
+  const hexWarp = vec2(mb.x.mul(0.32).add(mb.y.mul(0.24)), mb.y.mul(0.28).sub(mb.x.mul(0.26)))
+  const pLat = xz.mul(HEX_TILING.turfLatticeScale).add(hexWarp)
+  const sk = vec2(pLat.x.mul(HEX_TILING.skewX), pLat.y.add(pLat.x.mul(HEX_TILING.skewY))).toVar()
+  const base = floor(sk)
+  const f = sk.sub(base)
+  return vec4(base.x, base.y, f.x, f.y)
+}, { xz: 'vec2', mb: 'vec2', return: 'vec4' })
+
+const hexVertexTransformFn = Fn(([vi]: [GroundNode]) => {
+  const p3 = vec3(vi.x, vi.y, vi.x).mul(vec3(0.1031, 0.1030, 0.0973)).fract().toVar()
+  p3.addAssign(dot(p3, vec3(p3.y, p3.z, p3.x).add(33.33)))
+  const h = vec3(p3.x.add(p3.y).mul(p3.z), p3.x.add(p3.z).mul(p3.y), p3.y.add(p3.z).mul(p3.x)).fract()
+  const ang = h.z.mul(HEX_TILING.twoPi)
+  return vec4(h.x, h.y, cos(ang), sin(ang))
+}, { vi: 'vec2', return: 'vec4' })
+
+const hexBaryWeightsFn = Fn(([f]: [GroundNode]) => {
+  const b = vec3(float(1).sub(max(f.x, f.y)), f.x.sub(f.y).abs(), min(f.x, f.y)).toVar()
+  const b2 = b.mul(b).toVar()
+  const rw = max(b2.mul(b2).sub(HEX_TILING.weightCut), vec3(0)).toVar()
+  const w = rw.div(rw.x.add(rw.y).add(rw.z).max(1e-5)).toVar()
+  const invStd = inverseSqrt(dot(w, w).max(1e-4)).min(HEX_TILING.invStdCap)
+  return vec4(w.x, w.y, w.z, invStd)
+}, { f: 'vec2', return: 'vec4' })
+
+const hexRotUvFn = Fn(([vi, baseUv, tr, cellToUv]: [GroundNode, GroundNode, GroundNode, GroundNode]) => {
+  const ctr = vec2(vi.x.mul(HEX_TILING.unskewX), vi.y.sub(vi.x.mul(0.5)))
+  return rot2Fn(baseUv.sub(ctr.mul(cellToUv)), tr.zw).add(tr.xy)
+}, { vi: 'vec2', baseUv: 'vec2', tr: 'vec4', cellToUv: 'float', return: 'vec2' })
+
+const hexPickViFn = Fn(([sb, idx]: [GroundNode, GroundNode]) => {
+  const step1 = select(sb.z.greaterThanEqual(sb.w), vec2(1, 0), vec2(0, 1))
+  return sb.xy.add(select(idx.equal(0), vec2(0, 0), select(idx.equal(1), step1, vec2(1, 1))))
+}, { sb: 'vec4', idx: 'int', return: 'vec2' })
 
 function alpineTurf(
   turfLuma: GroundNode, y: GroundNode, top: GroundNode, hollow: GroundNode,
@@ -549,7 +673,7 @@ export function pbrAlpineSurface(
   const hollow = float(cavity).max(0).toVar()
   const w = triWeights(up).toVar()
   const camD = cameraPosition.sub(p).length().toVar()
-  const closeGroundFade = float(1).sub(smoothstep(28, 95, camD)).toVar()
+  const closeGroundFade = float(1).sub(smoothstep(16, 56, camD)).toVar()
   const detailFade = float(1).sub(smoothstep(120, 320, camD)).toVar()
   const normalFade = float(1).sub(smoothstep(550, 1450, camD)).toVar()
   const gx = vec3(dpx).toVar()
@@ -568,12 +692,9 @@ export function pbrAlpineSurface(
   const cliffExposure = smoothstep(PBR_ROCK.lo, PBR_ROCK.hi, slope.add(seamBreak)).mul(float(bareGround)).toVar()
   const rockMask = max(cliffExposure, alpineBand.mul(PBR_ROCK.high)).clamp(0, 1).toVar()
 
-  // Subtle domain warp from shared low-frequency fields so large faces never show tiled repeats.
+  // Subtle domain warp from shared low-frequency fields.
   const warp2 = vec2(float(broad).mul(0.18).add(float(mid).mul(0.06)), float(mid).mul(0.14).sub(float(broad).mul(0.08))).toVar()
   const xz = vec2(pN.x, pN.z).toVar()
-  const turfUvB = vec2(xz.x.mul(0.39).sub(xz.y.mul(0.16)), xz.x.mul(0.16).add(xz.y.mul(0.39))).add(warp2.mul(0.28)).toVar()
-  const turfDxB = vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39)))
-  const turfDyB = vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39)))
 
   // Shared talus & bank masks (computed once for both albedo and normal/roughness passes).
   // The numbers are rockCover.ts's, which keeps plants off this stone (#1035).
@@ -587,35 +708,64 @@ export function pbrAlpineSurface(
   const bankPebble = smoothstep(0.12, 0.58, float(mid).mul(0.5).add(float(fine).mul(0.5)))
     .mul(float(0.26).add(slope.mul(1.3)).add(float(1).sub(smoothstep(0.0, 2.2, yW)).mul(0.45))).clamp(0, 0.72).toVar()
 
+  const cellToUv = float(HEX_TILING.turfUvScale / HEX_TILING.turfLatticeScale)
+  const cellToMicro = float(HEX_TILING.turfMicroScale / HEX_TILING.turfLatticeScale)
+
   const colMask = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
 
-    // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): rich woodland moss, dark chocolate
-    // humus, warm needle duff, and scattered soil pebbles across valleys, hillsides, and banks.
-    const turfUvA = xz.mul(0.14).add(warp2.mul(0.42)).toVar()
-    // #1035: with distance the two repeating reads blur toward the picture's mean, so no tile grid shows on a far slope.
-    const grainGone = camD.sub(turfGrainU.x).mul(turfGrainU.y).clamp(0, 1).toVar()
-    const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
-    const turfA = albedo(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
-    const turfB = albedo(packNode, turfUvB, turfDxB.mul(grainSpread), turfDyB.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
-    const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
-
-    if (rich) {
-      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
-        const turfC = albedo(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_ALBEDO)).toVar()
-        const microGain = smoothstep(0.06, 0.36, luma(turfC)).mul(0.75).add(0.62)
-        turfRaw.assign(mix(turfRaw, turfRaw.mul(microGain).mul(0.55).add(turfC.mul(0.55)), closeGroundFade.mul(0.65)))
+    // 1. Layer 3 (+ close Layer 2 pebble grit on rich tiers): stochastic hex-tiled turf (#1323)
+    // with per-hex random offset + rotation, exact rotated analytic gradients, and variance-
+    // preserving luma blending around TURF_MEAN_LUMA. Skipped on pure cliff rock (rockMask >= 0.995).
+    const turfLuma = float(TURF_MEAN_LUMA).toVar()
+    if (meanTone) {
+      turfLuma.assign(luma(albedo(packNode, xz.mul(HEX_TILING.turfUvScale).add(warp2.mul(0.28)), vec2(0), vec2(0), int(LAYER_TURF_ALBEDO))))
+    } else {
+      If(rockMask.lessThan(0.995), () => {
+        const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
+        const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
+        const microFade = rich ? closeGroundFade.mul(float(1).sub(smoothstep(0.82, 0.95, rockMask))).toVar() : float(0)
+        const sb = hexSkewBaseFn(xz, vec2(float(mid), float(broad))).toVar()
+        const hw = hexBaryWeightsFn(sb.zw).toVar()
+        const baseUv = xz.mul(HEX_TILING.turfUvScale).toVar()
+        const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(grainSpread).toVar()
+        const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(grainSpread).toVar()
+        const lumaAcc = float(0).toVar()
+        Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'hexAlb' } as never, (inputs: unknown) => {
+          const { hexAlb } = inputs as { hexAlb: GroundNode }
+          const wi = select(hexAlb.equal(0), hw.x, select(hexAlb.equal(1), hw.y, hw.z)).toVar()
+          If(wi.greaterThan(0), () => {
+            const vi = hexPickViFn(sb, hexAlb).toVar()
+            const tr = hexVertexTransformFn(vi).toVar()
+            const uvR = hexRotUvFn(vi, baseUv, tr, cellToUv)
+            const lBase = luma(sampleAlbedoGrad(packNode, uvR, rot2Fn(dux, tr.zw), rot2Fn(duy, tr.zw), int(LAYER_TURF_ALBEDO)))
+            if (rich) {
+              const lV = lBase.toVar()
+              If(microFade.greaterThan(0.01), () => {
+                const csM = rot2Fn(tr.zw, vec2(HEX_TILING.microRotCos, HEX_TILING.microRotSin)).toVar()
+                const uvM = hexRotUvFn(vi, xz.mul(HEX_TILING.turfMicroScale), vec4(tr.y.add(0.37), tr.x.add(0.71), csM.x, csM.y), cellToMicro)
+                const lM = luma(sampleAlbedoGrad(packNode, uvM, rot2Fn(dxzX.mul(HEX_TILING.turfMicroScale), csM), rot2Fn(dxzY.mul(HEX_TILING.turfMicroScale), csM), int(LAYER_TURF_ALBEDO)))
+                const microGain = float(0.55).add(lM.div(TURF_MEAN_LUMA).clamp(0.45, 1.85).mul(0.45))
+                lV.assign(mix(lV, lV.mul(microGain), microFade.mul(0.65)))
+              })
+              lumaAcc.addAssign(lV.mul(wi))
+            } else {
+              lumaAcc.addAssign(lBase.mul(wi))
+            }
+          })
+        })
+        const lumaVP = float(TURF_MEAN_LUMA).add(lumaAcc.sub(TURF_MEAN_LUMA).mul(hw.w)).clamp(0.002, 0.95)
+        turfLuma.assign(lumaVP.mul(float(1).add(float(mid).mul(0.12)).add(float(broad).mul(0.08))).clamp(0.002, 0.95))
       })
     }
-
-    const turfLuma = luma(turfRaw).toVar()
     const { turfCol, turfVal, humusPocket } = alpineTurf(turfLuma, y, top, hollow, broad, mid, fine, sunward)
 
-    // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 95 m on rich tiers).
+    // Crisp cool-granite mineral pebble & gravel scatter in exposed soil pockets and banks (< 56 m on rich tiers).
     if (rich) {
-      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.92)).and(yW.greaterThan(-0.1)), () => {
-        const gritUv = xz.mul(1.08).add(warp2.mul(0.22))
-        const gritCob = albedo(packNode, gritUv, dxzX.mul(1.08), dxzY.mul(1.08), int(LAYER_COBBLE_ALBEDO)).toVar()
+      If(closeGroundFade.mul(bankPebble).greaterThan(0.01).and(rockMask.lessThan(0.92)).and(yW.greaterThan(-0.1)), () => {
+        const gC = float(HEX_TILING.gritRotCos), gS = float(HEX_TILING.gritRotSin)
+        const gritUv = rot2(xz.mul(HEX_TILING.gritUvScale), gC, gS).add(warp2.mul(0.55))
+        const gritCob = albedo(packNode, gritUv, rot2(dxzX.mul(HEX_TILING.gritUvScale), gC, gS), rot2(dxzY.mul(HEX_TILING.gritUvScale), gC, gS), int(LAYER_COBBLE_ALBEDO)).toVar()
         const gritLuma = luma(gritCob)
         const gritCol = mix(gritCob, vec3(gritLuma), 0.62).mul(vec3(0.68, 0.71, 0.66))
           .mul(mix(float(0.45), float(1.38), smoothstep(0.05, 0.25, gritLuma)))
@@ -694,12 +844,9 @@ export function pbrAlpineSurface(
     // 3. Layer 1: Talus & scree fans on mid-steep slopes and high alpine fell-field, with subtle
     // mossy pockets at lower elevations so rocky hillsides knit into woodland slopes.
     If(talusAmt.greaterThan(0.005), () => {
-      const talusUvA = xz.mul(0.11).add(warp2.mul(0.4)).toVar()
-      const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
-      const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
-      const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
-      const talusA = albedo(packNode, talusUvA, dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
-      const talusB = albedo(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_ALBEDO))
+      const talusCs = vec2(0.21, -0.14)
+      const talusA = albedo(packNode, xz.mul(0.11).add(warp2.mul(0.4)), dxzX.mul(0.11), dxzY.mul(0.11), int(LAYER_BOULDER_ALBEDO))
+      const talusB = albedo(packNode, rot2Fn(xz, talusCs), rot2Fn(dxzX, talusCs), rot2Fn(dxzY, talusCs), int(LAYER_BOULDER_ALBEDO))
       const talusCol = toGranite(mix(talusA, talusB, smoothstep(-0.4, 0.4, float(mid)).mul(0.5).add(0.25)))
         .mul(mix(vec3(0.70, 0.69, 0.65), vec3(1.16, 1.13, 1.07), smoothstep(-0.45, 0.45, float(broad).mul(0.6).add(float(mid).mul(0.4))))).toVar()
       const lowMoss = float(1).sub(smoothstep(top.mul(0.32), top.mul(0.50), y))
@@ -719,12 +866,9 @@ export function pbrAlpineSurface(
 
       const shorePebble = float(1).sub(smoothstep(-0.22, 0.56, edge)).toVar()
       If(shorePebble.greaterThan(0.002), () => {
-        const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
-        const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
-        const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
-        const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
-        const largeCob = albedo(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_ALBEDO)).toVar()
-        const smallCob = albedo(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const cobCs = vec2(0.74 * 0.54, 0.67 * 0.54)
+        const largeCob = albedo(packNode, rot2Fn(xz, cobCs).add(warp2.mul(0.35)), rot2Fn(dxzX, cobCs), rot2Fn(dxzY, cobCs), int(LAYER_COBBLE_ALBEDO)).toVar()
+        const smallCob = albedo(packNode, xz.mul(1.22).add(warp2.mul(0.2)), dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_ALBEDO)).toVar()
         const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7).add(luma(largeCob).sub(luma(smallCob)).mul(0.6))).toVar()
         const cobRaw = mix(smallCob, largeCob, cobBlend).toVar()
         const cobTone = luma(cobRaw)
@@ -753,20 +897,59 @@ export function pbrAlpineSurface(
   if (meanTone) return { colour: colMask.xyz, normalDelta: vec3(0), roughness: float(0.9), rockExposure: colMask.w }
 
   const normRough = Fn(() => {
-    // Crisp tactile normal relief on mossy turf & forest floors (0.42 scale on all tiers, plus
-    // 0.94 close micro-relief + pebble scatter bump < 95 m on rich tiers, AA-faded cleanly).
-    const turfNR = sampleNormRoughGrad(packNode, turfUvB, turfDxB, turfDyB, int(LAYER_TURF_NORM)).toVar()
-    const outNorm = vec3(turfNR.x.mul(2).sub(1), 0, turfNR.y.mul(2).sub(1)).mul(1.25).mul(detailFade).toVar()
-    const outRough = float(turfNR.z).clamp(0.80, 0.96).toVar()
+    // Stochastic hex-tiled normal relief + roughness (#1323), sharing pure-math helpers with albedo
+    // so the normals pre-pass skips albedo taps completely while matching every hex rotation.
+    const outNorm = vec3(0).toVar()
+    const outRough = float(0.9).toVar()
+    If(rockMask.lessThan(0.995), () => {
+      const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)
+      const normSpread = grainGone.mul(grainGone).mul(24).add(1).toVar()
+      const microFade = rich ? closeGroundFade.mul(float(1).sub(smoothstep(0.82, 0.95, rockMask))).toVar() : float(0)
+      const sb = hexSkewBaseFn(xz, vec2(float(mid), float(broad))).toVar()
+      const hw = hexBaryWeightsFn(sb.zw).toVar()
+      const baseUv = xz.mul(HEX_TILING.turfUvScale).toVar()
+      const dux = dxzX.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
+      const duy = dxzY.mul(HEX_TILING.turfUvScale).mul(normSpread).toVar()
+      const nrAcc = vec3(0).toVar()
+      Loop({ start: 0, end: 3, type: 'int', condition: '<', name: 'hexNrm' } as never, (inputs: unknown) => {
+        const { hexNrm } = inputs as { hexNrm: GroundNode }
+        const wi = select(hexNrm.equal(0), hw.x, select(hexNrm.equal(1), hw.y, hw.z)).toVar()
+        If(wi.greaterThan(0), () => {
+          const vi = hexPickViFn(sb, hexNrm).toVar()
+          const tr = hexVertexTransformFn(vi).toVar()
+            const uvR = hexRotUvFn(vi, baseUv, tr, cellToUv)
+            const nr = sampleNormRoughGrad(packNode, uvR, rot2Fn(dux, tr.zw), rot2Fn(duy, tr.zw), int(LAYER_TURF_NORM)).toVar()
+            const nBase = rot2T(nr.xy.mul(2).sub(1), tr.z, tr.w)
+            const rBase = float(nr.z).clamp(0.80, 0.96)
+            if (rich) {
+              const nW = nBase.toVar()
+              const rW = rBase.toVar()
+              If(microFade.greaterThan(0.01), () => {
+                const csM = rot2Fn(tr.zw, vec2(HEX_TILING.microRotCos, HEX_TILING.microRotSin)).toVar()
+                const uvM = hexRotUvFn(vi, xz.mul(HEX_TILING.turfMicroScale), vec4(tr.y.add(0.37), tr.x.add(0.71), csM.x, csM.y), cellToMicro)
+                const nrM = sampleNormRoughGrad(packNode, uvM, rot2Fn(dxzX.mul(HEX_TILING.turfMicroScale), csM), rot2Fn(dxzY.mul(HEX_TILING.turfMicroScale), csM), int(LAYER_TURF_NORM)).toVar()
+                nW.addAssign(rot2T(nrM.xy.mul(2).sub(1), csM.x, csM.y).mul(microFade.mul(0.95)))
+                rW.assign(mix(rW, float(nrM.z).clamp(0.80, 0.96), microFade.mul(0.45)))
+              })
+              nrAcc.addAssign(vec3(nW.x, nW.y, rW).mul(wi))
+            } else {
+              nrAcc.addAssign(vec3(nBase.x, nBase.y, rBase).mul(wi))
+            }
+        })
+      })
+      outNorm.assign(vec3(nrAcc.x.mul(hw.w), 0, nrAcc.y.mul(hw.w)).mul(1.25).mul(detailFade))
+      outRough.assign(nrAcc.z.clamp(0.80, 0.96))
+    })
 
     if (rich) {
-      If(closeGroundFade.greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
-        const closeNR = sampleNormRoughGrad(packNode, xz.mul(0.94).add(warp2.mul(0.15)), dxzX.mul(0.94), dxzY.mul(0.94), int(LAYER_TURF_NORM)).toVar()
-        const gritNR = sampleNormRoughGrad(packNode, xz.mul(0.88).add(warp2.mul(0.22)), dxzX.mul(0.88), dxzY.mul(0.88), int(LAYER_COBBLE_NORM)).toVar()
-        const closeDelta = vec3(closeNR.x.mul(2).sub(1), 0, closeNR.y.mul(2).sub(1)).mul(1.35)
-        const gritDelta = vec3(gritNR.x.mul(2).sub(1), 0, gritNR.y.mul(2).sub(1)).mul(0.95).mul(bankPebble)
-        outNorm.addAssign(closeDelta.add(gritDelta).mul(closeGroundFade))
-        outRough.assign(mix(outRough, mix(closeNR.z.clamp(0.80, 0.96), gritNR.z.clamp(0.68, 0.90), bankPebble.mul(0.5)), closeGroundFade.mul(0.55)))
+      If(closeGroundFade.mul(bankPebble).greaterThan(0.01).and(rockMask.lessThan(0.95)), () => {
+        const gC = float(HEX_TILING.gritRotCos), gS = float(HEX_TILING.gritRotSin)
+        const gritUv = rot2(xz.mul(HEX_TILING.gritUvScale), gC, gS).add(warp2.mul(0.55))
+        const gritNR = sampleNormRoughGrad(packNode, gritUv, rot2(dxzX.mul(HEX_TILING.gritUvScale), gC, gS), rot2(dxzY.mul(HEX_TILING.gritUvScale), gC, gS), int(LAYER_COBBLE_NORM)).toVar()
+        const gN = rot2T(gritNR.xy.mul(2).sub(1), gC, gS)
+        const gritDelta = vec3(gN.x, 0, gN.y).mul(0.95).mul(bankPebble)
+        outNorm.addAssign(gritDelta.mul(closeGroundFade))
+        outRough.assign(mix(outRough, float(gritNR.z).clamp(0.68, 0.90), bankPebble.mul(closeGroundFade).mul(0.28)))
       })
     }
 
@@ -786,10 +969,8 @@ export function pbrAlpineSurface(
     })
 
     If(talusAmt.greaterThan(0.005), () => {
-      const talusUvB = vec2(xz.x.mul(0.21).add(xz.y.mul(0.14)), xz.y.mul(0.21).sub(xz.x.mul(0.14))).toVar()
-      const talusDxB = vec2(dxzX.x.mul(0.21).add(dxzX.y.mul(0.14)), dxzX.y.mul(0.21).sub(dxzX.x.mul(0.14)))
-      const talusDyB = vec2(dxzY.x.mul(0.21).add(dxzY.y.mul(0.14)), dxzY.y.mul(0.21).sub(dxzY.x.mul(0.14)))
-      const talusNR = sampleNormRoughGrad(packNode, talusUvB, talusDxB, talusDyB, int(LAYER_BOULDER_NORM)).toVar()
+      const talusCs = vec2(0.21, -0.14)
+      const talusNR = sampleNormRoughGrad(packNode, rot2Fn(xz, talusCs), rot2Fn(dxzX, talusCs), rot2Fn(dxzY, talusCs), int(LAYER_BOULDER_NORM)).toVar()
       const talusDelta = vec3(talusNR.x.mul(2).sub(1), 0, talusNR.y.mul(2).sub(1)).mul(0.85).mul(normalFade)
       outNorm.assign(mix(outNorm, talusDelta, talusAmt))
       outRough.assign(mix(outRough, talusNR.z, talusAmt))
@@ -803,17 +984,11 @@ export function pbrAlpineSurface(
 
       const shorePebble = float(1).sub(smoothstep(-0.22, 0.56, edge)).toVar()
       If(shorePebble.greaterThan(0.002), () => {
-        const rotUv = vec2(xz.x.mul(0.74).sub(xz.y.mul(0.67)), xz.x.mul(0.67).add(xz.y.mul(0.74))).mul(0.54).add(warp2.mul(0.35)).toVar()
-        const rotDx = vec2(dxzX.x.mul(0.74).sub(dxzX.y.mul(0.67)), dxzX.x.mul(0.67).add(dxzX.y.mul(0.74))).mul(0.54)
-        const rotDy = vec2(dxzY.x.mul(0.74).sub(dxzY.y.mul(0.67)), dxzY.x.mul(0.67).add(dxzY.y.mul(0.74))).mul(0.54)
-        const fineUv = xz.mul(1.22).add(warp2.mul(0.2)).toVar()
-        const nLarge = sampleNormRoughGrad(packNode, rotUv, rotDx, rotDy, int(LAYER_COBBLE_NORM)).toVar()
-        const nSmall = sampleNormRoughGrad(packNode, fineUv, dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_NORM)).toVar()
+        const cobCs = vec2(0.74 * 0.54, 0.67 * 0.54)
+        const nLarge = sampleNormRoughGrad(packNode, rot2Fn(xz, cobCs).add(warp2.mul(0.35)), rot2Fn(dxzX, cobCs), rot2Fn(dxzY, cobCs), int(LAYER_COBBLE_NORM)).toVar()
+        const nSmall = sampleNormRoughGrad(packNode, xz.mul(1.22).add(warp2.mul(0.2)), dxzX.mul(1.22), dxzY.mul(1.22), int(LAYER_COBBLE_NORM)).toVar()
         const cobBlend = smoothstep(-0.35, 0.45, float(mid).mul(0.7)).toVar()
-        const nRotXY = vec2(
-          nLarge.x.mul(2).sub(1).mul(0.74).add(nLarge.y.mul(2).sub(1).mul(0.67)),
-          nLarge.x.mul(2).sub(1).mul(-0.67).add(nLarge.y.mul(2).sub(1).mul(0.74)),
-        )
+        const nRotXY = rot2Fn(nLarge.xy.mul(2).sub(1), vec2(0.74, -0.67))
         const nCobXY = mix(nSmall.xy.mul(2).sub(1), nRotXY, cobBlend)
         const cobDelta = vec3(nCobXY.x, 0, nCobXY.y).mul(1.15).mul(detailFade)
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
