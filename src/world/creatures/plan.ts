@@ -790,7 +790,6 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
 function* spaceWalkerSteps(built: CreatureMember[], s: number): Generator<SliceStep, boolean> {
   let clear = true
   for (let m = 0; m < built.length; m++) {
-    yield
     const leg = built[m].legs[s]
     // Set off after the usual pause, or later still if that would put this animal
     // inside one that has already been given its start.
@@ -804,9 +803,8 @@ function* spaceWalkerSteps(built: CreatureMember[], s: number): Generator<SliceS
       const mTurnSpan = leg.turn ? leg.turn.pre + leg.turn.move + leg.turn.post + .2 : 0
       options.push(arrived + 1, arrived + 3, arrived + mTurnSpan + 1, arrived + mTurnSpan + 3)
       let bestWait = wait, bestScore = Infinity
-      for (let i = 0; i < options.length; i++) {
-        if (i && i % 8 === 0) yield
-        const option = options[i]
+      for (const option of options) {
+        yield
         const sVal = crowds(built, s, m, option, bestScore)
         if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
       }
