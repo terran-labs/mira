@@ -1,0 +1,15 @@
+/* On narrow phones let the placeholder use the empty clear button's space.
+   Once typing starts, keep the clear target and reclaim the magnifier's space. */
+@media (max-width: 375px) {
+  :root .mira-shell .world-inspector .rail-command:has(> .rail-fullscreen:not([hidden])) {
+    & > .rail-search-icon { left: 10px; }
+    & > input.wi-search[type=search]:placeholder-shown {
+      padding-inline: 32px 8px;
+    }
+    & > input.wi-search::placeholder { letter-spacing: .1em; }
+    & > input.wi-search[type=search]:not(:placeholder-shown) {
+      padding-left: 12px;
+    }
+    & > input:not(:placeholder-shown) + .rail-search-icon { display: none; }
+  }
+}
