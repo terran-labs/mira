@@ -582,9 +582,15 @@ export class Shell implements System {
 
   private readonly shaderCovered: () => boolean
 
+  /** Whether shader work runs behind opaque cover (a quality veil or a world's loading screen), not in view (#719, #1079). */
+  isShaderCovered(): boolean {
+    return (this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil')))
+      || (this.game.holdDraws && Boolean(this.overlay && !this.overlay.hidden && this.overlay.style?.opacity !== '0'))
+  }
+
   constructor(private readonly game: Game, readonly audio: GameAudio, entryName?: string | null) {
-    // Match tools/gl-error-probe.mjs: covered only while quality work runs behind a mounted veil (#719).
-    this.shaderCovered = () => this.game.isApplyingQuality && Boolean(this.qualityVeil?.isConnected && this.qualityVeil.matches('.quality-change-veil'))
+    // Covered while quality work runs behind a mounted veil (#719) or while a world prepares behind its loading cover (#1079).
+    this.shaderCovered = () => this.isShaderCovered()
     setShaderCoveredPredicate(this.shaderCovered)
     this.previousSuspended = game.input.suspended; game.input.suspended = true
     this.element.className = 'mira-shell exploration-ui'
