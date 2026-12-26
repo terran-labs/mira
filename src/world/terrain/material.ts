@@ -11,7 +11,6 @@ import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpa
 import { RUT_HALF_TRACK } from './ruts'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
-import { midPassCopyAllowed, midPassCopyNode } from '../../core/midPassCopy'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import * as THREE from 'three/webgpu'
@@ -3156,7 +3155,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const sunward = granitic ? smoothstep(0.08, 0.83, surfaceNormal.dot(sunDir)).mul(sunDaylight) : undefined
           const colour = sierraLandColour(p, surfaceNormal, summit, ascentStone, bakedCavity, big, mid, fine,
             worldFoot, withSnow ? snowLine : null, granitic, shelfSnow, sunward, sierraCloseGrain, face,
-            granitic ? clipmap?.canopy : undefined, zTop, zOn)
+            granitic ? clipmap?.canopy : undefined, zTop, zOn, inlandP)
           out.assign(mix(out, shadeCover ? shadeCover(p, colour) : colour, natural))
           if (zoneSnowCover) {
             // Band colours on gentle ground (#762): forest floor, parkland, talus. Rock faces (stone exposure) and
@@ -3220,7 +3219,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
           pixel: pDx.dot(pDx).mul(pDy.dot(pDy)).sqrt().sqrt(), lean: isLeanMobile,
-          dapple: resolvedQualityProfile() === 'mobile' ? float(1) : midPassCopyAllowed() ? null : float(1).sub(midPassCopyNode),
           shaded: pN,
         })
       }
