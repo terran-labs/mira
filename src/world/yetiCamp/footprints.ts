@@ -1,8 +1,15 @@
 import * as THREE from 'three/webgpu'
 import { attribute, cameraPosition, min, mix, modelViewMatrix, normalViewGeometry, positionWorld, smoothstep, storage, uint, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { params } from '../../../shared/params'
+import { sunDayLength, sunNightShare } from '../sky/dayParams'
 import { wrapDelta } from '../../../shared/wrap'
 import type { YetiGathering } from '../creatures/glacialFauna/yetiLife'
-import { YETI, YETI_FAMILY, YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
+import type { Hall } from '../creatures/glacialFauna/yetiHallWalk'
+import type { ResidentPlans } from '../creatures/glacialFauna/residents'
+import type { CreatureMember, CreaturePath } from '../creatures/plan'
+import { newCreaturePose, pathSeat, walkPose } from '../creatures/pose'
+import { coatRadius } from '../creatures/glacialFauna/yetiCrowd'
+import { YETI_MAX_SLOPE } from '../creatures/glacialFauna/yetiSpecies'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { applyCurve } from '../curve'
 import type { GroundPatch } from '../terrain/groundPatch'
@@ -13,97 +20,58 @@ import { rng, smoothstep as ease } from '../terrain/noise'
 import { shelterBack, shelterFront, sleds } from './layout'
 
 type Site = Pick<YetiGathering, 'hearth' | 'approach' | 'seed' | 'seats'>
-type Snow = Pick<WorldFaunaContext, 'data' | 'plants' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
+type Snow = Pick<WorldFaunaContext, 'data' | 'sampler' | 'drawnGround' | 'liquidHeightAt'>
 type Step = { x: number; z: number; heading: number; side: number; scale: number; depth: number; drag: number }
-type Trail = { steps: Step[]; target?: THREE.Vector3 }
-const point = (x: number, z: number) => new THREE.Vector3(x, 0, z)
+type Trail = { steps: Step[]; member: CreatureMember; path: CreaturePath }
 const fadeEnd = 44
-const adolescent = YETI_FAMILY.find(m => m.age === 'adolescent')!.spec.scale
-const child = YETI_FAMILY.find(m => m.age === 'young')!.spec.scale
+const printBudget = 245 // 2,940 triangles, the original public meadow mesh.
 
-/** Metres in the camp frame. Soft plants are the edible ones. Group companions
- * before picking destinations so two routes never visit the same clump. */
-export function foragingTrails(ctx: Snow, site: Site): Trail[] {
-  if (ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return []
+/** Trace the same planted feet as creaturePose, once at camp construction.
+ * Repeated daytime visits share a path. The return has its own gait phase. */
+export function foragingTrails(ctx: Snow, site: Site, members: readonly CreatureMember[]): Trail[] {
+  if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return []
   const { hearth: h, approach: a } = site
-  const dice = rng(site.seed), wear = rng(site.seed ^ 0x1286)
-  const nearby: THREE.Vector3[] = []
-  for (const p of ctx.plants ?? []) {
-    const dx = wrapDelta(h.x, p.x, ctx.data.size), dz = wrapDelta(h.z, p.z, ctx.data.size)
-    if (dx * dx + dz * dz < 70 ** 2 && !p.trunkRadius) nearby.push(point(dx * a.z - dz * a.x, dx * a.x + dz * a.z))
-  }
-  nearby.sort((p, q) => p.lengthSq() - q.lengthSq())
+  const wear = rng(site.seed ^ 0x1286)
   const trails: Trail[] = []
-  const visited: THREE.Vector3[] = []
-
-  function walk(path: THREE.CatmullRomCurve3, scale: number, offset = 0) {
-    const steps: Step[] = []
-    const length = path.getLength()
-    let side = dice() < .5 ? -1 : 1
-    for (let d = 0; d < length; d += YETI.walk.stride * scale * (.47 + .06 * dice())) {
-      const t = d / length, p = path.getPointAt(t), dir = path.getTangentAt(t)
-      const across = side * scale * (.2 + .045 * dice()) + offset + (offset ? .28 * Math.sin(.84 * d) : 0)
-      const x = p.x - across * dir.z, z = p.z + across * dir.x
+  const local = (x: number, z: number) => {
+    const dx = wrapDelta(h.x, x, ctx.data.size), dz = wrapDelta(h.z, z, ctx.data.size)
+    return new THREE.Vector3(dx * a.z - dz * a.x, 0, dx * a.x + dz * a.z)
+  }
+  const pose = newCreaturePose(2)
+  const flat = () => 0 // Height never affects a planted foot's horizontal position.
+  for (const member of members) {
+    const { legs, spec: { species, scale } } = member
+    const seen = new Set<CreaturePath>()
+    function print(x: number, z: number, heading: number, side: number): Step {
       const depth = (.84 + .16 * wear()) * (1 - .43 * ease(16, 62, Math.hypot(x, z)))
-      const drag = wear() < .065 ? .072 : 0
-      steps.push({ x, z, side, scale, depth, drag, heading: Math.atan2(dir.z, dir.x) + side * (.03 + .18 * dice()) })
-      side = -side
+      return { x, z, heading, side, scale, depth, drag: wear() < .065 ? .072 : 0 }
     }
-    return steps
-  }
-
-  function walkable(steps: Step[]) {
-    let last = h.y
-    for (const step of steps) {
-      const x = h.x + step.x * a.z + step.z * a.x, z = h.z - step.x * a.x + step.z * a.z
-      const y = ctx.sampler.heightAt(x, z)
-      if (!Number.isFinite(y) || y <= ctx.liquidHeightAt(x, z) || Math.abs(y - last) > .48) return false
-      last = y
+    for (const [i, leg] of legs.entries()) {
+      const { path, gait } = leg
+      if (leg.still || seen.has(path)) continue
+      seen.add(path)
+      const previous = legs[(i + legs.length - 1) % legs.length]
+      const start = pathSeat(leg.turn ? path : previous.path, !leg.turn, { x: 0, z: 0, hx: 0, hz: 0 })
+      const steps: Step[] = []
+      // Resolve each stance even at full speed, ignoring feet in the air.
+      const count = Math.ceil(leg.move * leg.speed * 5 / (gait.stride * scale))
+      const last: Step[] = []
+      for (let k = 0; k <= count; k++) {
+        const t = leg.pre + (k === count ? leg.move + leg.post : leg.move * k / count)
+        walkPose(member, leg, t, start, flat, pose)
+        for (const [j, foot] of pose.feet.entries()) {
+          if (!foot.stance) continue
+          const { x, z } = local(foot.x, foot.z)
+          if (last[j]?.x === x && last[j].z === z) continue
+          const heading = Math.atan2(foot.hx * a.x + foot.hz * a.z, foot.hx * a.z - foot.hz * a.x)
+          last[j] = print(x, z, heading, Math.sign(species.legs[j].footZ))
+          steps.push(last[j])
+        }
+      }
+      // The shared route already bends around the leaves and ends at the
+      // picking spot. A separate circle here would invent a second outing.
+      trails.push({ member, path, steps })
     }
-    return true
-  }
-
-  for (const target of nearby) {
-    if (visited.length === 2) break
-    if (visited.some(p => p.distanceTo(target) < 13)) continue
-    const group = nearby.filter(p => p.distanceTo(target) < 10)
-    const centre = new THREE.Box3().setFromPoints(group).getCenter(new THREE.Vector3())
-    const spread = Math.max(...group.map(p => p.distanceTo(centre)))
-    const dir = centre.clone().normalize(), across = point(-dir.z, dir.x)
-    const turn = dir.x > 0 ? 1 : -1
-    // Leave through the gap between the drying rack or sleds and the fire.
-    const path = [point(turn * 1.9, .8), point(turn * 4, 2.6), point(turn * 8, 3.3)]
-    if (dir.z < -.35) {
-      path.push(point(turn * 10, -.5), point(turn * 10, -6))
-    } else if (dir.z > .7) {
-      path.splice(1, 2, point(turn * 2.4, 5), point(turn * 1.8, 9))
-    }
-    const radius = 2.25 + spread + dice() * .4
-    const bend = (d: number, drift: number) => dir.clone().multiplyScalar(d).addScaledVector(across, drift)
-    const distance = centre.length()
-    if (distance > 24) path.push(bend(distance * .56, turn * (1.5 + dice() * 2)))
-    path.push(bend(distance - 5, -turn * radius))
-    // Enter tangentially, then walk almost a full turn around the flower.
-    for (let i = 0; i <= 14; i++) {
-      const angle = i * Math.PI / 8, r = radius + .16 * Math.sin(3 * angle)
-      path.push(bend(distance + Math.sin(angle) * r, -turn * Math.cos(angle) * r))
-    }
-    const curve = new THREE.CatmullRomCurve3(path)
-    const steps = walk(curve, 1)
-    if (!walkable(steps)) continue
-    visited.push(target)
-    trails.push({ target, steps })
-    if (trails.length === 1) {
-      const young = walk(curve, adolescent, -.96 * turn)
-      if (walkable(young)) trails.push({ target, steps: young })
-    }
-  }
-  // The family sits between the shelter and the hearth. Keep the short
-  // trips in the front opening and let them diverge beyond the seats.
-  for (const side of [-1, 1]) {
-    const path = [point(.3 * side, 2.1), point(.32 * side, 4), point(1.35 * side, 6.7)]
-    if (side > 0) path.reverse()
-    trails.push({ steps: walk(new THREE.CatmullRomCurve3(path), side > 0 ? child : 1) })
   }
   return trails
 }
@@ -187,40 +155,73 @@ function snowAt(ctx: Snow) {
   const phases = glacialFieldPhases(seed)
   const normal = new THREE.Vector3()
   const minY = 1 / Math.hypot(1, YETI_MAX_SLOPE)
-  return (x: number, z: number) => {
-    if (ctx.sampler.heightAt(x, z) <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
+  return (x: number, z: number, access?: Hall) => {
+    // Only visiting walkers use the cut apron. The outdoor heightfield
+    // continues over the aisle, where their soles are on the floor below.
+    if (access?.inside(x, z)) return false
+    const y = ctx.sampler.heightAt(x, z)
+    if (access && access.floorAt(x, z) < y) return false
+    if (y <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
     if (sampleGlacialField(x, z, size, phases) < .5) return false
     return !glacialFissure(x, z, size, phases)
   }
 }
 
-export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: boolean, warmth?: THREE.Node<'vec3'>) {
-  const trails = foragingTrails(ctx, site)
-  if (!trails.length) return
+function trackGeometry(ctx: Snow, site: Site, members: readonly CreatureMember[], hall?: ResidentPlans['hall'], keepEmpty = false) {
+  const trails = foragingTrails(ctx, site, members)
+  if (!trails.length && !keepEmpty) return
   const { approach: a, hearth: h } = site
   const snow = snowAt(ctx)
   const pos: number[] = [], coords: number[] = [], axes: number[] = [], indices: number[] = []
   const seats = site.seats.map(s => {
     const dx = wrapDelta(h.x, s.x, ctx.data.size), dz = wrapDelta(h.z, s.z, ctx.data.size)
-    return point(dx * a.z - dz * a.x, dx * a.x + dz * a.z)
+    return { x: dx * a.z - dz * a.x, z: dx * a.x + dz * a.z }
   })
-  // Start the longer trails outside the ring, including room for the family
-  // to step out for a parked car. Leave a coat and a whole sole at each seat.
-  const ring = Math.max(0, ...seats.map(s => s.length())) + 2.5
-  for (const { steps, target } of trails) for (const step of steps) {
+  // Several walkers share the approaches. Give each direction a chance to
+  // leave a mark before an earlier walker covers the whole stretch.
+  const ring = Math.max(0, ...seats.map(s => Math.hypot(s.x, s.z))) + 2.5
+  const stamped: { x: number; z: number; scale: number }[] = []
+  const kept = new Set<Step>()
+  function stamp(step: Step, access?: Hall) {
     const r = Math.hypot(step.x, step.z)
-    if (r < (target ? ring : 1.72)) continue
-    if (r < ring && seats.some(s => Math.hypot(step.x - s.x, step.z - s.z) < 1.5 + .47 * step.scale)) continue
-    if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) continue
-    if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) continue
+    // Beside a parked car the outermost seats shift away from the lane.
+    if (r < 1.72 || (r < ring && (step.z < 0 || Math.abs(step.x) > 1.35))) return false
+    if (seats.some((seat, i) => Math.hypot(step.x - seat.x, step.z - seat.z) < coatRadius(i) + .47 * step.scale)) return false
+    if (Math.abs(step.x) < 4 && step.z <= shelterFront + .4 && step.z >= shelterBack - .4) return false
+    if (sleds.some(s => Math.hypot(step.x - s.across, step.z - s.along) < 1.4 * s.size)) return false
     const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
-    // Sample both sides from the heel to the toes before committing a print.
+    // Check the full quad at the entrance so even a corner stays off the sill.
     const onSnow = (u: number, v: number) => {
       const x = step.x + v * dx - u * dz, z = step.z + v * dz + u * dx
-      return snow(h.x + x * a.z + z * a.x, h.z - x * a.x + z * a.z)
+      return snow(h.x + x * a.z + z * a.x, h.z - x * a.x + z * a.z, access)
     }
-    if (!onSnow(0, .15) || !onSnow(-.15, -.09 - step.drag) || !onSnow(.15, -.09 - step.drag) ||
-      !onSnow(-.15, .39) || !onSnow(.15, .39)) continue
+    const edge = access ? .2 : .15, heel = (access ? -.21 : -.09) - step.drag, toe = access ? .42 : .39
+    if (!onSnow(0, .15) || !onSnow(-edge, heel) || !onSnow(edge, heel) ||
+      !onSnow(-edge, toe) || !onSnow(edge, toe)) return false
+    const x = step.x + .15 * dx, z = step.z + .15 * dz
+    if (stamped.some(p => (p.x - x) ** 2 + (p.z - z) ** 2 < (.29 * (step.scale + p.scale)) ** 2)) return false
+    stamped.push({ x, z, scale: step.scale })
+    kept.add(step)
+    return true
+  }
+  // Advance to the next clear print on each leg in turn. Never revisit
+  // a rejected step or spend the budget twice on a shared footprint.
+  const walks = trails.map(({ steps, member }) => ({
+    steps: steps.values(),
+    access: hall?.trip.active && hall.trip.includes(members.indexOf(member)) ? hall.access : undefined,
+  }))
+  while (walks.length && kept.size < printBudget) {
+    for (let i = walks.length - 1; i >= 0 && kept.size < printBudget; i--) {
+      const { steps, access } = walks[i]
+      let next = steps.next()
+      while (!next.done && !stamp(next.value, access)) next = steps.next()
+      if (next.done) walks.splice(i, 1)
+    }
+  }
+  // Keep neighbours in the same clipmap run even though the walks took turns.
+  for (const { steps } of trails) for (const step of steps) {
+    if (!kept.has(step)) continue
+    const dx = Math.cos(step.heading) * step.scale, dz = Math.sin(step.heading) * step.scale
     for (let j = 0; j <= 3; j++) for (let i = 0; i <= 2; i++) {
       const u = (i - 1) * .2, v = (j - 1) * .21
       const k = pos.length / 3
@@ -231,18 +232,13 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
       if (i && j) indices.push(k - 4, k - 3, k, k - 4, k, k - 1)
     }
   }
-  if (!pos.length) return
+  if (!pos.length && !keepEmpty) return
   const geometry = new THREE.BufferGeometry()
   const positions = new THREE.Float32BufferAttribute(pos, 3)
   geometry.setAttribute('position', positions)
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(coords, 2))
   geometry.setAttribute('soleAxis', new THREE.Float32BufferAttribute(axes, 4))
   geometry.setIndex(indices)
-  const mesh = new THREE.Mesh(geometry, snowIndent(webgpu, warmth))
-  mesh.name = 'Yeti foraging trails'
-  camp.add(mesh)
-  registerAcrossWater(mesh, 'above')
-
   const surface = ctx.drawnGround
   // Only moving clipmap strips need continuous re-seating. Keep distant
   // stretches out of that work even while the nearest step is under the lens.
@@ -268,8 +264,43 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
   seat(h.x, h.z, 0, positions.count)
   geometry.computeBoundingSphere()
   const reach = geometry.boundingSphere!.center.length() + geometry.boundingSphere!.radius
+  return { geometry, reach, runs, seat }
+}
+
+export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, members: readonly CreatureMember[],
+  webgpu: boolean, warmth?: THREE.Node<'vec3'>, { syncCamp, hall }: Pick<ResidentPlans, 'syncCamp' | 'hall'> = {}) {
+  if (!members.length || ctx.data.settings.look !== LOOK_GLACIAL || !ctx.liquidHeightAt) return
+  // A camp may open at a stopped dusk with no outings. Keep the same vertex
+  // layout ready for warmup and listen for the clock starting again.
+  let tracks = trackGeometry(ctx, site, members, hall, !!syncCamp)
+  if (!tracks) return
+  const mesh = new THREE.Mesh(tracks.geometry, snowIndent(webgpu, warmth))
+  mesh.name = 'Yeti foraging trails'
+  mesh.visible = tracks.runs.length > 0
+  camp.add(mesh)
+  registerAcrossWater(mesh, 'above')
+
+  // The room can shorten the provisional day after camp construction and
+  // cancel an outing. Keep the warmed material and replace only the snow.
+  // Pausing the sun for a picture should leave the day's tracks intact.
+  const unsubscribe = syncCamp && params.onChange(id => {
+    if (id !== sunDayLength.def.id && id !== sunNightShare.def.id) return
+    if (sunDayLength.value === 0) return
+    syncCamp()
+    tracks = trackGeometry(ctx, site, members, hall)
+    if (!tracks) {
+      mesh.visible = false
+      return
+    }
+    mesh.geometry.dispose()
+    mesh.geometry = tracks.geometry
+  })
+
+  const surface = ctx.drawnGround
   return {
     update(distance: number, eye: THREE.Vector3) {
+      if (!tracks?.runs.length) return
+      const { reach, runs, seat } = tracks
       mesh.visible = distance < reach + fadeEnd
       if (!mesh.visible || !surface) return
       const { x, z } = camp.position
@@ -280,8 +311,9 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
       }
     },
     dispose() {
+      unsubscribe?.()
       unregisterAcrossWater(mesh)
-      geometry.dispose()
+      mesh.geometry.dispose()
       mesh.material.dispose()
     },
   }

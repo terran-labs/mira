@@ -358,6 +358,7 @@ export function campArrivalSlots(
   about?: MeetAbout,
   aspect: number = MEET_ASPECT,
   hero?: { x: number; z: number },
+  limit: number = CAMP_ARC_TARGET,
 ): Place[] {
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
@@ -406,7 +407,7 @@ export function campArrivalSlots(
     for (const delta of CAMP_ARC_OFFSETS) {
       const radius = baseRadius + delta
       for (const deg of CAMP_ARC_ANGLES) {
-        if (slots.length >= CAMP_ARC_TARGET) return slots
+        if (slots.length >= limit) return slots
         const way = line + deg * Math.PI / 180
         const x = near(camp.hearth.x + Math.sin(way) * radius)
         const z = near(camp.hearth.z + Math.cos(way) * radius)

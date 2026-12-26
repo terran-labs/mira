@@ -22,12 +22,15 @@ import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
 import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
-import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import { clearCampViews } from '../../flora/campViews'
+import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
 import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type ResidentHome, type ResidentSurvey } from './habitat'
+import { yetiHallAccess } from '../../yetiCamp/cave/access'
+import type { Hall, HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
 import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
 import { yetiCrowd } from './yetiCrowd'
@@ -41,6 +44,7 @@ export interface ResidentPlans {
   yeti?: ResidentHome
   /** The camp, chosen once for the whole cast and the family. */
   gathering?: YetiGathering
+  hall?: { access: Hall; trip: HallTrip }
   /** Whole-family rest in the group clock, including a stopped evening. */
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
@@ -67,7 +71,8 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants?: readonly WorldPlant[], leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
   plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
-  const survey = yield* surveyResidentSteps(data, sampler, clear, plants, leads)
+  const planting = campPlantings.get(plants[0])?.survey ?? plants
+  const survey = yield* surveyResidentSteps(data, sampler, clear, planting, leads)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -75,10 +80,14 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
+  let hall: ResidentPlans['hall']
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
-    const meadow = { plants, seed: data.seed, ground: world.ground, clear }
-    const clearPlants = campClearing(data.size, plants, survey.trunks)
+    // The old walk decides whether a site fits. Clearing its view earlier
+    // could make a previously rejected site win and move the camp.
+    const before = { ...yeti.group, members: yeti.group.members.map(m => ({ ...m })), stops: yeti.group.stops.slice() }
+    const meadow = { plants: planting, seed: data.seed, ground: world.ground, clear }
+    const clearPlants = campClearing(data.size, planting, survey.trunks)
     // An open walking approach may require a different meadow. Preserve
     // the space base setback on alternate sites, including the local round.
     const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
@@ -153,10 +162,31 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
         round = localRound(yeti, gathering, data.size)
       }
     }
+    if (gathering) {
+      yield
+      const moved = yield* clearCampViews(gathering, sampler, plants)
+      yield
+      if (moved && !gathering.local) {
+        yeti.group = before
+        round = yield* campRoundSteps(yeti, gathering, data.size, undefined, { ...meadow, plants }, true)
+        if (!round) {
+          gathering.local = true
+          round = localRound(yeti, gathering, data.size)
+        }
+      }
+    }
+    if (gathering && round) {
+      yield
+      const access = yetiHallAccess(data, sampler)
+      if (access) {
+        const trip = yield* round.connect(gathering, { ...meadow, plants }, access)
+        if (trip) hall = { access, trip }
+      }
+    }
   }
   if (gathering && yeti) reserveSeats(gathering, yeti.group)
   return {
-    yeti, bears, shores: survey.shores, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, gathering, hall, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -220,6 +250,10 @@ export class Residents {
     }
     // The first adolescent visits while the small children stay with the elder.
     add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 2)
+    const hall = plans.hall
+    if (hall) for (const one of this.yeti) {
+      if (hall.trip.includes(one.index)) one.ground = (x, z) => hall.trip.active ? hall.access.floorAt(x, z) : land(x, z)
+    }
     this.separate = yetiCrowd(this.yeti, plans.gathering)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
@@ -274,6 +308,10 @@ export class Residents {
       pose.graze = pose.look = 0
     }
     one.visiting = -1; one.play = 0
+    // The hall seats and the walk through the entrance are reserved.
+    // The outdoor visit grid describes the mountain above the hall.
+    if (one.kind === 'yeti' && this.plans.hall?.trip.active && this.plans.hall.trip.includes(index) &&
+      this.plans.hall.access.inside(pose.x, pose.z)) return
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
     // A resident starts sitting down on return, even if its scheduled rest

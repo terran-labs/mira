@@ -9,6 +9,7 @@ import { legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreatureP
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
 import type { YetiGathering } from './yetiLife'
+import { hallTripSteps, type Hall, type HallTrip, type Trail } from './yetiHallWalk'
 import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
 import { meadowTrails, misses, type Meadow } from './yetiForage'
@@ -66,6 +67,14 @@ const rows: Record<number, Offset[]> = {
   8: [],
 }
 
+function entrance(site: YetiGathering, i: number) {
+  const { hearth: h, approach: a } = site, seat = site.seats[i]
+  const sign = Math.sign((seat.x-h.x)*a.z - (seat.z-h.z)*a.x)
+  const point = (u: number, v: number) => ({ x: h.x + sign*u*a.z + v*a.x, z: h.z + v*a.z - sign*u*a.x })
+  const approach = [seat, ...rows[i].map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), point(4.55, 8.55)]
+  return { approach, point }
+}
+
 function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
   report?: (reason: string) => void) {
   if (!group.grid || group.members.some(m => !m.legs.length)) return
@@ -80,9 +89,7 @@ function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow:
     const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
     const speed = Math.min(.84, gait.speed * scale)
     const leg = (path: CreaturePath, to: number) => legOn(path, gait, scale, speed, to)
-    const sign = Math.sign((seat.x-h.x)*a.z - (seat.z-h.z)*a.x)
-    const point = (u: number, v: number) => ({ x: h.x + sign*u*a.z + v*a.x, z: h.z + v*a.z - sign*u*a.x })
-    const approach = [seat, ...rows[i].map(([u,v]) => point(u,v)), point(2.52, 4.35), point(2.4, 6.95), point(4.55, 8.55)]
+    const { approach, point } = entrance(site, i)
     const body = species.radius * scale
     const { n, cell, corner, clearance, clearPath } = group.grid!
     const onGrid = (px: number, pz: number) => {
@@ -151,7 +158,8 @@ function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
 }
 
 function campClock(home: ResidentHome, size: number, plan: (day: number, daylight: number, phase: number,
-  frozenDay: boolean, rest: { arrive: number; leave: number }) => void) {
+  frozenDay: boolean, rest: { arrive: number; leave: number }, trip?: HallTrip) => void, trails: Trail[] = []) {
+  let trip: HallTrip | undefined
   const rest = { arrive: 0, leave: 0 }
   let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN
   function sync() {
@@ -170,10 +178,25 @@ function campClock(home: ResidentHome, size: number, plan: (day: number, dayligh
     const dusk = cyclePhaseFromSolarHour(17 - (local - start))
     const daylight = ((dusk - dawn + 1) % 1) * day
     const phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
-    plan(day, daylight, phase, !day && local >= 7 && local < 17, rest)
+    // A shortened day must still leave time for a real visit and for
+    // night at the camp. Otherwise keep the ordinary meadow timetable.
+    const visit = trip && day * 2/3 >= trip.outward + trip.inward + 34 ? trip : undefined
+    plan(day, daylight, phase, !day && local >= 7 && local < 17, rest, visit)
+    if (trip) trip.active = !!visit
+    visit?.install(home.group, 2, rest.arrive-2)
   }
   sync()
-  return { rest, sync }
+  return { rest, sync, *connect(site: YetiGathering, meadow: Meadow, hall: Hall) {
+    const group = home.group, camp = group.stops.length - 1
+    trip = yield* hallTripSteps(group, site, hall, meadow, size, i => entrance(site, i).approach, reverse, camp + 1, camp, trails)
+    if (trip) {
+      // The last stop always means home, including when the day is shortened.
+      group.stops.splice(camp, 0, { ...hall.hearth, activity: 'rest' })
+      lastDay = NaN
+      sync()
+    }
+    return trip
+  } }
 }
 
 /** When the file cannot reach the fire, keep each walker in its own part
@@ -183,7 +206,8 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
   const { group } = home
   group.grid = campGrid(group, site)
   group.stops = (['look', 'graze', 'rest'] as const).map(activity => ({ ...site.hearth, activity }))
-  return campClock(home, size, (day, daylight, phase, frozenDay, rest) => {
+  return campClock(home, size, (day, daylight, phase, frozenDay, rest, trip) => {
+    if (trip) daylight = Math.max(daylight, trip.outward + trip.inward + 34)
     group.cycle = day || 90
     group.phase = phase
     const awake = frozenDay ? group.cycle : daylight
@@ -197,7 +221,7 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
       const side = member.seed & 1 ? .8 : -.8
       const dx = .6 * hx - side * hz, dz = .6 * hz + side * hx
       const out = turnOnSpot(member.spec, x, z, hx, hz, dx, dz, i % 2)!
-      const back = turnOnSpot(member.spec, x, z, dx, dz, hx, hz, 2)!
+      const back = turnOnSpot(member.spec, x, z, dx, dz, hx, hz, group.stops.length - 1)!
       const rounds = Math.min(12, Math.max(1, Math.floor(awake / 70)))
       const span = awake / rounds
       for (let n = 0; n < rounds; n++) {
@@ -234,10 +258,12 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
   const turnTime = (leg?: CreatureLeg) => leg ? span(leg) + .1 : 0
   const slot = ({ back, face }: typeof routes[number]) =>
     tick(span(back) + Math.max(turnTime(back.turn), turnTime(face)) + 2.2)
-  return campClock(home, size, (day, daylight, offset, frozenDay, rest) => {
+  return campClock(home, size, (day, daylight, offset, frozenDay, rest, trip) => {
     // Use twilight on shorter days, sharing the extra time evenly between
     // dawn and dusk. Keep a third of the day for rest even on long detours.
-    const need = routes.reduce((sum, route) => sum + 2 * slot(route), 24)
+    const file = trip ? routes.filter(r => !trip.includes(r.i)) : routes
+    const need = Math.max(trip ? 34 + trip.outward + trip.inward : 0,
+      file.reduce((sum, route) => sum + 2 * slot(route), 24 + (trip ? trip.shared.leave + trip.shared.arrive : 0)))
     const extra = Math.max(0, Math.min(day * 2 / 3, need) - daylight)
     daylight += extra
     offset += extra / 2
@@ -249,12 +275,13 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
       const { x, z, hx, hz } = site.seats[i]
       Object.assign(member, { x, z, hx, hz, legs: [] })
     })
-    let left = 2, right = Math.floor(daylight * 60) / 60 - 2
+    let left = 2 + (trip?.shared.leave ?? 0)
+    let right = Math.floor(daylight * 60) / 60 - 2 - (trip?.shared.arrive ?? 0)
     // Reverse order on departure. On a short day the deeper seats stay
     // occupied instead of shortening the turns or making anyone run.
-    for (let k = routes.length - 1; k >= 0; k--) {
-      const { i, back, into, face, forage } = routes[k]
-      const duration = slot(routes[k])
+    for (let k = file.length - 1; k >= 0; k--) {
+      const { i, back, into, face, forage } = file[k]
+      const duration = slot(file[k])
       if (!frozenDay && right - left < 2 * duration + 10) break
       const member = group.members[i], { spec } = member
       const legs: CreatureLeg[] = []
@@ -263,7 +290,7 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
         const turn = turnOnSpot(spec, before.x, before.z, before.hx, before.hz,
           leg.path.hx[0], leg.path.hz[0], leg.to)
         if (turn) turn.start = start - turnTime(turn)
-        legs.push({ ...leg, start, turn })
+        legs.push({ ...leg, start, turn, to: leg === into ? group.stops.length - 1 : leg.to })
       }
       if (!frozenDay) {
         const leave = shifted(back, left + turnTime(back.turn))
@@ -288,10 +315,10 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
       }
       if (!frozenDay) {
         add(into, right, legs.at(-1)!)
-        if (face) legs.push(shifted(face, right + span(into) + .1))
+        if (face) legs.push({ ...shifted(face, right + span(into) + .1), to: group.stops.length - 1 })
       } else if (!legs.length) Object.assign(member, end(back.path))
       member.legs = legs
     }
-    if (left === 2) rest.arrive = 0
-  })
+    if (left === 2 && !trip) rest.arrive = 0
+  }, routes)
 }

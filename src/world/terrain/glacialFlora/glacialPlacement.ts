@@ -15,7 +15,7 @@ import type { HeightSampler } from '../sampler'
 import type { GrottoSite } from '../Grottos'
 import { reserveMushrooms } from '../plantOrder'
 import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
-import { glacialFootprint } from './plantFootprints'
+import { campPlantings, glacialFootprint } from './plantFootprints'
 import type { GlacialSpeciesKind } from './glacialSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -30,7 +30,7 @@ export interface PlacedGlacialPlant {
   kind: GlacialSpeciesKind
 }
 
-interface PlanOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
+interface PlanOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean; changed?: () => void }
 
 export function glacialPlantStack(p: PlacedGlacialPlant) {
   const id = 'glacial:' + p.kind
@@ -135,7 +135,7 @@ export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptio
   const groves = glacialGroves.value >= 0.5
   const survey = glacialPlantingSurvey(ground)
   yield
-  const plants = yield* standSteps(survey, options, groves)
+  const plants = yield* standSteps(survey, options, groves, ground)
   // Layout follows the original survey, but every root sits on today's ground.
   if (survey !== ground) {
     for (const p of plants) p.y += ground.heightAt(p.x, p.z) - survey.heightAt(p.x, p.z)
@@ -143,7 +143,7 @@ export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptio
   return plants
 }
 
-function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boolean): Generator<SliceStep, PlacedGlacialPlant[]> {
+function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boolean, ground: HeightSampler): Generator<SliceStep, PlacedGlacialPlant[]> {
   const data = sampler.data
 
   const size = data.size
@@ -579,5 +579,15 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       return { ...p, x, z, y: y - (tree ? .35 : bell ? .13 : .1) * p.height }
     },
   }
-  return yield* seatSteps(planted, landKinds.glacial, p => p.kind, glacialPlantStack, space, slide)
+  const final = yield* seatSteps(planted, landKinds.glacial, p => p.kind, glacialPlantStack, space, slide)
+  if (groves && final.length) campPlantings.set(final[0], {
+    plants: final, changed: options.changed,
+    move(i, x, z) {
+      const p = slide.moved(final[i], x, z)
+      if (!p || !space.mayStand(glacialPlantStack(p))) return null
+      if (ground !== sampler) p.y += ground.heightAt(x, z) - sampler.heightAt(x, z)
+      return p
+    },
+  })
+  return final
 }
