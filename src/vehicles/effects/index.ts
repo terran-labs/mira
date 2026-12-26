@@ -65,6 +65,7 @@ import {windDrift} from '../../world/weather'
 import {warmGear} from '../../gear/warm'
 import {MK2_FITTINGS} from '../jetgen/shipped'
 import {hoverPadRange} from '../Hovercraft'
+import {localBox} from '../../world/water/vehicleWaterFx'
 import {defineParam} from '../../../shared/params'
 
 let camModeParam:ReturnType<typeof params.get>
@@ -130,11 +131,87 @@ const FLAME_MOTION={drag:1.2,fire:true} as const
 const EMBER_MOTION={lift:.9,drag:.7,wander:.55,streak:.05,fire:true} as const
 const SPARK_MOTION={lift:-6,drag:.5,streak:.06,aspect:1,fire:true} as const
 /**
- * How far below its origin each kind reaches (wheels, skirt, the wash under a hovering craft),
- * and its half width and half length, metres. A vehicle floats on lava, so most of the time it
- * only just touches: anything within this reach of the surface burns.
+ * Fallback hull outline (metres) used only for minimal stand-in vehicles in tests that have
+ * neither bounded colliders nor reported water wheels (#982). Real vehicles measure their own
+ * solid colliders, water wheels, rest height, and `liquidAir` contract without any kind table.
  */
-const LAVA_HULLS:Record<string,readonly [number,number,number]>={buggy:[1.1,1.15,1.5],tank:[1.1,1.5,2.1],hovercraft:[1.3,1.5,2.1],jet:[1.5,2.2,2.9]}
+const DEFAULT_LAVA_BOX = { halfW: 1.15, halfL: 1.5, centerX: 0, centerF: 0, colliderBelow: 0 } as const
+const DEFAULT_LAVA_BELLY = 1.1
+const ZERO_COLLIDER_OFFSET = { x: 0, y: 0, z: 0 } as const
+
+export interface LavaHullFootprint {
+  readonly belly: number
+  readonly halfW: number
+  readonly halfL: number
+  readonly centerX: number
+  readonly centerF: number
+}
+
+interface LavaHullBox {
+  readonly halfW: number
+  readonly halfL: number
+  readonly centerX: number
+  readonly centerF: number
+  readonly colliderBelow: number
+}
+
+type HullMeasurable = Pick<Vehicle, 'body'> & Partial<Pick<Vehicle, 'getWaterWheels' | 'restHeight' | 'liquidAir'>>
+
+function measureHullBox(vehicle: HullMeasurable): LavaHullBox {
+  const body = vehicle.body as {
+    numColliders?(): number
+    collider?(i: number): { shape: unknown; isSensor?(): boolean; translationWrtParent?(): { x: number; y: number; z: number } | null }
+  } | undefined
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, z0 = Infinity, z1 = -Infinity
+  const n = typeof body?.numColliders === 'function' ? body.numColliders() : 0
+  for (let i = 0; i < n; i++) {
+    const col = body!.collider!(i)
+    if (col.isSensor?.()) continue
+    const box = localBox(col)
+    if (!box) continue
+    const t = col.translationWrtParent?.() ?? ZERO_COLLIDER_OFFSET
+    const cx = t.x + box.c.x, cy = t.y + box.c.y, cz = t.z + box.c.z
+    x0 = Math.min(x0, cx - box.h.x); x1 = Math.max(x1, cx + box.h.x)
+    y0 = Math.min(y0, cy - box.h.y)
+    z0 = Math.min(z0, cz - box.h.z); z1 = Math.max(z1, cz + box.h.z)
+  }
+  const wheels = typeof vehicle.getWaterWheels === 'function' ? vehicle.getWaterWheels() : undefined
+  if (wheels) {
+    for (let i = 0; i < wheels.length; i++) {
+      const wh = wheels[i]
+      if (!(wh.radius > 0)) continue
+      const hw = (wh.width > 0 ? wh.width : wh.radius) * 0.5
+      x0 = Math.min(x0, wh.x - hw); x1 = Math.max(x1, wh.x + hw)
+      y0 = Math.min(y0, wh.y - wh.radius)
+      z0 = Math.min(z0, wh.z - wh.radius); z1 = Math.max(z1, wh.z + wh.radius)
+    }
+  }
+  const halfW = (x1 - x0) * 0.5, halfL = (z1 - z0) * 0.5
+  if (!(halfW > 0 && halfL > 0)) return DEFAULT_LAVA_BOX
+  // Local -Z is forward (fireForward), so forward centre offset is -(z0 + z1) / 2.
+  return {
+    halfW,
+    halfL,
+    centerX: (x0 + x1) * 0.5,
+    centerF: -(z0 + z1) * 0.5,
+    colliderBelow: Number.isFinite(y0) ? Math.max(0, -y0) : 0,
+  }
+}
+
+/**
+ * Generic lava-contact hull footprint derived strictly from a vehicle's own solid colliders,
+ * water wheels, rest height, and `liquidAir` contract (#498, #982).
+ */
+export function lavaHullFootprint(vehicle: HullMeasurable): LavaHullFootprint {
+  const box = measureHullBox(vehicle)
+  const restH = typeof vehicle.restHeight === 'function' ? vehicle.restHeight() : NaN
+  const air = typeof vehicle.liquidAir === 'function' ? vehicle.liquidAir() : null
+  const airReach = air === 'cushion' ? 0.4 : air === 'downwash' ? 0.25 : 0
+  const baseReach = Number.isFinite(restH) && restH > 0
+    ? Math.max(restH, box.colliderBelow)
+    : box.colliderBelow > 0 ? box.colliderBelow : DEFAULT_LAVA_BELLY
+  return { belly: baseReach + airReach, halfW: box.halfW, halfL: box.halfL, centerX: box.centerX, centerF: box.centerF }
+}
 const FIRE_WHITE=new T.Color(1,1,1),SOOT=new T.Color(.05,.04,.04)
 /** Shares of the wind velocity given to a new dust particle and to exhaust and energy trails. */
 export const DUST_WIND=.6,EXHAUST_WIND=.3
@@ -733,6 +810,26 @@ class VehicleEffects {
   /** Reports per-wheel contacts (Vehicle.getWheelEffects), and how many wheels' worth of marks it lays. */
   private readonly wheeled:boolean
   private readonly wheelSlots:number
+  private hullBoxCache:LavaHullBox|null=null
+  private hullBoxColliders=-1
+  private hullBoxWheelKey=-1
+  private hullBox():LavaHullBox{
+    const v=this.vehicle
+    const body=v.body as {numColliders?():number}|undefined
+    const n=typeof body?.numColliders==='function'?body.numColliders():0
+    const wheels=typeof v.getWaterWheels==='function'?v.getWaterWheels():undefined
+    let wheelKey=0
+    if(wheels&&wheels.length>0){
+      const w0=wheels[0],wN=wheels[wheels.length-1]
+      wheelKey=wheels.length*100000
+        +Math.round((w0.radius+w0.width+Math.abs(w0.x)+Math.abs(w0.z))*100)*100
+        +Math.round((wN.radius+Math.abs(wN.z))*100)
+    }
+    if(this.hullBoxCache&&n===this.hullBoxColliders&&wheelKey===this.hullBoxWheelKey)return this.hullBoxCache
+    this.hullBoxColliders=n
+    this.hullBoxWheelKey=wheelKey
+    return (this.hullBoxCache=measureHullBox(v))
+  }
   constructor(private readonly world:EffectWorld,private readonly terrain:Terrain,private readonly vehicle:EffectsVehicle,private readonly local:boolean,sharedSpots?:T.SpotLight[]){
     this.ownsSpots=!sharedSpots
     this.buggy=vehicle.kind.startsWith('buggy')
@@ -1184,7 +1281,8 @@ class VehicleEffects {
     this.syncLampPose()
     this.lastPosition.copy(p);this.q.copy(v.object.quaternion)
     rawVelocity.set(raw.x,raw.y,raw.z)
-    this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,v.kind==='hovercraft'?v.input.y:v.input.z),Math.min(1,dt*10))
+    const air=typeof v.liquidAir==='function'?v.liquidAir():null
+    this.throttle=T.MathUtils.lerp(this.throttle,Math.max(0,air==='cushion'?v.input.y:v.input.z),Math.min(1,dt*10))
     const trailAccent = fxLuminousEnergy.value > 0 && typeof v.energyTint === 'function' ? v.energyTint() : v.colors.accent
     if(trailAccent!==this.lastAccent){this.lastAccent=trailAccent;this.color.set(trailAccent)}
     const braking=Boolean(v.input.brakes)
@@ -1250,8 +1348,11 @@ class VehicleEffects {
     this.dustTimer+=dt;this.trailTimer+=dt
     const grounded=v.wheelsGrounded>0
     const impact=this.pendingLanding||(!this.buggy&&grounded&&!this.wasGrounded?-this.lastVertical:0)
+    // Hover/downwash dust follows the vehicle's own `liquidAir()` contract (#498, #982), never kind names.
+    const downwashActive=air==='downwash'&&(v.hoverMode??!v.input.special)
+    const hasAirWash=air==='cushion'||downwashActive
     // Only sample terrain height at the vehicle center when landing puff or hover wash actually reads it.
-    const needsHoverWash=!this.buggy && v.kind!=='tank' && (v.kind==='hovercraft'||(v.kind==='jet'&&!v.input.special)) && this.dustTimer>=1/(50*rateScale)
+    const needsHoverWash=hasAirWash&&(!this.wheeled||!grounded)&&this.dustTimer>=1/(50*rateScale)
     let ground=0,height=0,isDry=false
     if(impact>2||needsHoverWash){
       ground=this.terrain.supportBelow?this.terrain.supportBelow(p.x,p.y,p.z):this.terrain.heightAt(p.x,p.z);height=p.y-ground;isDry=liquid<ground-.01
@@ -1436,23 +1537,31 @@ class VehicleEffects {
           }
         }
       }
-      if(this.dustTimer>=dustInterval)this.dustTimer=0
-    }else if(needsHoverWash&&height<(v.kind==='hovercraft'?hoverPadRange.value:20)&&height>0&&isDry){
-      const maxDust=v.kind==='hovercraft'?hoverPadRange.value:20
-      this.dustTimer=0;const strength=clamp(1-height/maxDust,0,1)*(v.kind==='jet'?this.throttle:1)
-      if(strength>.02){const a=w.noise()*Math.PI*2,r=(v.kind==='hovercraft'?1.9:2.2)*w.noise()
-        // The surface under the craft (the ground, or a deck or cave rock over it) colours the
-        // dust and says how much of it there is (#725).
-        const under=this.surfaceUnder(p,ground,maxDust+1)
-        at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
-        const amount=this.dustAt(at.x,under,at.z,groundDust)
-        if(w.noise()<Math.min(.75,amount*.75)){
-          const life=2.0+w.noise()*.8
-          const birth=.48+strength*.52
-          const grow=(birth*1.9)/life
-          velocity.set(Math.cos(a)*strength*3.6,.75+w.noise()*.55,Math.sin(a)*strength*3.6)
-          w.dust.emit(at,velocity,life,birth,grow,groundDust)
-        }}
+      if(this.dustTimer>=dustInterval&&(grounded||!hasAirWash))this.dustTimer=0
+    }
+    if(needsHoverWash&&height>0&&isDry){
+      const maxDust=air==='cushion'?hoverPadRange.value:20
+      if(height<maxDust){
+        this.dustTimer=0
+        const strength=clamp(1-height/maxDust,0,1)*(air==='downwash'?this.throttle:1)
+        if(strength>.02){
+          const box=this.hullBox()
+          const washRadius=clamp(Math.sqrt(4*box.halfW*box.halfL/Math.PI),.65,2.8)
+          const a=w.noise()*Math.PI*2,r=washRadius*w.noise()
+          // The surface under the craft (the ground, or a deck or cave rock over it) colours the
+          // dust and says how much of it there is (#725).
+          const under=this.surfaceUnder(p,ground,maxDust+1)
+          at.set(p.x+Math.cos(a)*r,under+.45,p.z+Math.sin(a)*r)
+          const amount=this.dustAt(at.x,under,at.z,groundDust)
+          if(w.noise()<Math.min(.75,amount*.75)){
+            const life=2.0+w.noise()*.8
+            const birth=.48+strength*.52
+            const grow=(birth*1.9)/life
+            velocity.set(Math.cos(a)*strength*3.6,.75+w.noise()*.55,Math.sin(a)*strength*3.6)
+            w.dust.emit(at,velocity,life,birth,grow,groundDust)
+          }
+        }
+      }
     }
     // Issues 658 & 675: Jet, Hovercraft, and Cyber draw primary thruster plumes procedurally
     // (JetPlume / GameHover / CyberSkin); legacy trailing puff-flame particle emission is deleted fleet-wide.
@@ -1505,7 +1614,8 @@ class VehicleEffects {
    */
   private placeLavaPoint(
     out:T.Vector3,t:Terrain & {liquidKindAt?(x:number,z:number):string|null},
-    p:T.Vector3,surface:number,halfW:number,halfL:number,flat:number,dirX:number,dirZ:number,
+    p:T.Vector3,surface:number,halfW:number,halfL:number,centerX:number,centerF:number,round:boolean,
+    flat:number,dirX:number,dirZ:number,
     wheels:readonly WheelEffectContact[]|undefined,lead:number,
   ){
     const w=this.world
@@ -1527,16 +1637,25 @@ class VehicleEffects {
     }
     const c=Math.cos(a),s=Math.sin(a)
     fireOut.set(fireRight.x*c+fireForward.x*s,0,fireRight.z*c+fireForward.z*s)
-    out.set(p.x+fireRight.x*c*halfW+fireForward.x*s*halfL,0,p.z+fireRight.z*c*halfW+fireForward.z*s*halfL)
+    // A zorb burns around a true circle; a vehicle hull follows a rounded-box outline so long
+    // trucks (Cyber Leviathan, Omega 6x6) burn cleanly along their fenders and bed corners (#982).
+    const sx=round?c:Math.sign(c)*Math.pow(Math.abs(c),.45)
+    const sz=round?s:Math.sign(s)*Math.pow(Math.abs(s),.45)
+    const ox=centerX+sx*halfW,of=centerF+sz*halfL
+    out.set(p.x+fireRight.x*ox+fireForward.x*of,0,p.z+fireRight.z*ox+fireForward.z*of)
     const h=t.liquidHeightAt?.(out.x,out.z)??surface
     out.y=(Number.isFinite(h)?h:surface)+.06
     return out
   }
   private lavaFire(dt:number,raw:{x:number;y:number;z:number},speed:number,surface:number,rateScale:number,knownKind?:string|null){
     const v=this.vehicle,w=this.world,p=v.object.position
-    const hull=LAVA_HULLS[this.buggy?'buggy':v.kind]??LAVA_HULLS.buggy
     const zorb=v.zorbed?Math.max(1,v.zorb?.radius??1.8):0
-    const belly=zorb||hull[0]*this.size
+    const box=zorb?null:this.hullBox()
+    const air=zorb?null:(typeof v.liquidAir==='function'?v.liquidAir():null)
+    const airReach=air==='cushion'?.4:air==='downwash'?.25:0
+    const restH=!zorb&&typeof v.restHeight==='function'?v.restHeight():NaN
+    const baseReach=box?(Number.isFinite(restH)&&restH>0?Math.max(restH,box.colliderBelow):box.colliderBelow>0?box.colliderBelow:DEFAULT_LAVA_BELLY):zorb
+    const belly=zorb||baseReach+airReach
     // Metres of the vehicle under the surface, and that as a share of a full sinking.
     const sunk=surface-(p.y-belly)
     if(!(sunk>0)||!Number.isFinite(surface)){this.inLava=false;return}
@@ -1545,7 +1664,9 @@ class VehicleEffects {
     const kind=knownKind!==undefined?knownKind:t.liquidKindAt?.(p.x,p.z)
     if(!(amount>0||sparks>0)||kind!=='lava'){this.inLava=false;return}
     const depth=clamp(sunk/(belly*1.8),0,1)
-    const halfW=zorb||hull[1]*this.size,halfL=zorb||hull[2]*this.size
+    const halfW=zorb||box!.halfW,halfL=zorb||box!.halfL
+    const centerX=zorb?0:box!.centerX,centerF=zorb?0:box!.centerF
+    const round=zorb>0
     const tall=flameHeight.value
     const fq=v.object.quaternion
     fireForward.set(-2*(fq.x*fq.z+fq.w*fq.y),0,-(1-2*(fq.x*fq.x+fq.y*fq.y)))
@@ -1554,7 +1675,7 @@ class VehicleEffects {
     const flat=Math.sqrt(raw.x*raw.x+raw.z*raw.z)
     let dirX=0,dirZ=0
     if(flat>.5){const invFlat=1/flat;dirX=raw.x*invFlat;dirZ=raw.z*invFlat}
-    // A buggy burns at each wheel that is in the lava; everything else, and a buggy sunk past its wheels, round the hull.
+    // A wheeled vehicle burns at each grounded wheel in shallow lava; sunk past its wheels, round its measured hull.
     const wheels=!zorb&&this.wheeled&&depth<.7?v.getWheelEffects?.():undefined
     // How hard the vehicle is going through the lava for flecks: lava is thick, so 7 m/s is a hard drive.
     const churn=clamp(speed*(1/7),0,2)
@@ -1567,7 +1688,7 @@ class VehicleEffects {
       const blow=clamp((Math.max(0,-this.lastVertical)+flat*.5)/9,0.25,2.2)
       const push=.3+blow*.5
       for(let i=Math.ceil(3*blow*amount*rateScale);i>0;i--){
-        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,0)
+        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,0)
         const carry=.06+w.noise()*.08,out=(creep+push)*(.4+w.noise()*.9)
         velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
         const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*zorbGasScale)
@@ -1577,7 +1698,7 @@ class VehicleEffects {
       }
       const burstUp=3+blow*4.5,burstOut=1.5+blow*3.5
       for(let i=Math.round(28*blow*sparks*rateScale);i>0;i--){
-        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,.5)
+        this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,.5)
         velocity.set(raw.x*.45+fireOut.x*burstOut*hurl*(.4+w.noise()),burstUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*burstOut*hurl*(.4+w.noise()))
         w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
       }
@@ -1586,7 +1707,7 @@ class VehicleEffects {
     this.fireDue+=dt*(3+3*Math.min(1,churn))*(.5+.5*depth)*amount*rateScale
     for(let n=Math.min(3,Math.floor(this.fireDue));n>0;n--){
       this.fireDue--
-      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.55)
+      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,-.55)
       const carry=.06+w.noise()*.08,out=creep*(.4+w.noise()*.9)
       velocity.set(raw.x*carry+fireOut.x*out,0,raw.z*carry+fireOut.z*out)
       const big=w.noise(),quad=wispQuad(gasWidth*(.7+big*big*.9)*zorbGasScale)
@@ -1600,14 +1721,14 @@ class VehicleEffects {
     const throwUp=2.2+churn*3,throwOut=1+churn*2.5
     for(let n=Math.min(12,Math.floor(this.sparkDue));n>0;n--){
       this.sparkDue--
-      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,.85)
+      this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,.85)
       velocity.set(raw.x*.45+fireOut.x*throwOut*hurl*(.4+w.noise()),throwUp*hurl*(.45+w.noise()*.75),raw.z*.45+fireOut.z*throwOut*hurl*(.4+w.noise()))
       w.crustSparks.emit(fireAt,velocity,(.7+w.noise()*1.1)*glow,(.05+w.noise()*.08)*fleck,0,FIRE_WHITE)
     }
     this.sparkDue=Math.min(this.sparkDue,1)
     this.emberDue+=dt*(3+10*churn)*sparks*rateScale
     for(let n=Math.min(4,Math.floor(this.emberDue));n>0;n--){
-      this.emberDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.8)
+      this.emberDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,-.8)
       velocity.set(raw.x*.25+fireOut.x*.5,(.9+w.noise()*1.6)*tall,raw.z*.25+fireOut.z*.5)
       w.embers.emit(fireAt,velocity,1.6+w.noise()*1.8,.045+w.noise()*.06,0,FIRE_WHITE)
     }
@@ -1615,7 +1736,7 @@ class VehicleEffects {
     // Dark smoke only off a vehicle that is moving: at rest it stood round the hull as a dirty ring.
     this.sootDue+=dt*3*Math.min(1,churn)*amount*rateScale
     for(let n=Math.min(2,Math.floor(this.sootDue));n>0;n--){
-      this.sootDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,flat,dirX,dirZ,wheels,-.7);fireAt.y+=.9*tall
+      this.sootDue--;this.placeLavaPoint(fireAt,t,p,surface,halfW,halfL,centerX,centerF,round,flat,dirX,dirZ,wheels,-.7);fireAt.y+=.9*tall
       velocity.set(raw.x*.2,1.6+w.noise()*1.2,raw.z*.2)
       w.dust.emit(fireAt,velocity,1.5+w.noise()*.8,.8+w.noise()*.6,1.5,SOOT)
     }
