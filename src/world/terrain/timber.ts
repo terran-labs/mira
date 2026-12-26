@@ -195,7 +195,9 @@ export function struckTimber(body: RAPIER.RigidBody) {
 // Take the fast part of that impact at the centre of mass, horizontally.
 // Leave the final contact, tangential movement and suspension to Rapier.
 const isWood = (c: RAPIER.Collider) => c.collisionGroups() === TIMBER_GROUPS && !c.isSensor()
-export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number, zorbed = false) {
+export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number, zorbed = false,
+  strike?: (wood: RAPIER.Collider, ix: number, iz: number) => void,
+) {
   struck.delete(body)
   // The ball must keep its speed until Rapier can bounce it off the bark.
   if (zorbed || !body.isDynamic()) return
@@ -203,6 +205,7 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
   const limit = 1.5
   if (v.x * v.x + v.z * v.z <= limit * limit) return
   let soonest = Infinity, nx = 0, nz = 0
+  let wood: RAPIER.Collider | undefined
   for (let i = 0; i < body.numColliders(); i++) {
     const c = body.collider(i)
     if (c.isSensor() || !c.isEnabled()) continue
@@ -212,6 +215,7 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
     const n = hit.normal1, length = Math.hypot(n.x, n.z)
     if (length < 0.5) continue
     soonest = hit.time_of_impact
+    wood = hit.collider
     nx = n.x / length
     nz = n.z / length
   }
@@ -220,5 +224,6 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
     struck.add(body)
     const j = body.mass() * (closing - limit)
     body.applyImpulse({ x: nx * j, y: 0, z: nz * j }, true)
+    if (wood) strike?.(wood, -nx * j, -nz * j)
   }
 }

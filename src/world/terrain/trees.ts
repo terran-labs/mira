@@ -1,4 +1,5 @@
 import { stems, FOOT_SINK, stemCircle, krumHalfYaw, flare } from './forestWood'
+import { TreeFlex, treeFlex } from './treeFlex'
 import { SpringFlora, instanceTilt, shrubShapes } from './springFlora'
 import { clearLandChainPatch, landChainKey, landChainPatch, landChainPosition, setLandChainLean, stationaryHistory } from './chainSlots'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
@@ -671,6 +672,8 @@ export class Trees implements System {
   private drawDistance = 1600
   /** Alpine conifers drawn per tree with hero, mid and impostor levels (issue 762). */
   private conifers?: ConiferForest
+  private coniferSlots: readonly number[] = []
+  private readonly flex = new TreeFlex()
   /** Large ferns on a redwood grove's floor (#1044); only on a world with redwoods. */
   private ferns?: GroveFerns
   private fernMaterial?: THREE.MeshStandardNodeMaterial
@@ -1056,6 +1059,7 @@ export class Trees implements System {
     // Grown or wrapped here once, so the forest finds them made.
     const variants = yield* coniferVariantSteps(!!coniferDeepCrowns.value)
     for (let j = 0; j < slots.length; j++) this.tops[slots[j]] = variants[planted[j].variant].top
+    this.coniferSlots = slots
     this.conifers = new ConiferForest(planted, data.size, this.coniferMaterial, !!coniferDeepCrowns.value)
     // Field evidence for the trees' startup: main-thread planting, and what the worker took off it.
     const prep = conifersPrepTiming
@@ -1182,7 +1186,22 @@ export class Trees implements System {
     this.cullDirty = true
   }
 
+  // Only the player's swept impact can wake a tree. Use the existing small
+  // set of streamed colliders instead of scanning the forest every step.
+  readonly strike = (wood: RAPIER.Collider, ix: number, iz: number): void => {
+    if (!this.conifers || !this.springs || !treeFlex.value) return
+    if (treeFlex.value === 1 && resolvedQualityProfile() === 'mobile') return
+    for (const [i, tree] of this.capsules) {
+      if (!tree.pieces.includes(wood)) continue
+      if (!stems[this.sampler.data.trees[i * TREE_STRIDE + 4]]) return
+      const index = this.coniferSlots.indexOf(i)
+      if (index >= 0) this.flex.strike(index, ix, iz)
+      return
+    }
+  }
+
   interact(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
+    if (this.flex.size) this.flex.step(dt)
     this.springs?.step(body, dt, extraBodies)
   }
 
@@ -1356,7 +1375,10 @@ export class Trees implements System {
         if (camInv[i] !== this.lastCamMat[i]) { changed = true; break }
       }
     }
-    if (!changed) return
+    if (!changed) {
+      if (this.flex.size && this.conifers) this.flex.draw(this.conifers)
+      return
+    }
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       const forestProfile = resolvedQualityProfile()
@@ -1370,6 +1392,7 @@ export class Trees implements System {
         shadowReach: shadowLevel > 0 ? 26 + 24 * shadowLevel : 0, shadows: shadowLevel > 0,
         far: coniferImpostorFar(forestProfile === 'mobile', drawDist),
       })
+      if (this.flex.size) this.flex.draw(this.conifers)
       this.ferns?.update(this.camera, hasFrustum ? this.frustumFor() : null, coniferMidReach.value)
     }
     this.cullDirty = false
@@ -1540,6 +1563,8 @@ export class Trees implements System {
     this.patches = []
     this.shadows.clear()
     this.shadowKinds.clear()
+    this.flex.clear()
+    this.coniferSlots = []
     this.conifers?.dispose()
     this.conifers = undefined
     this.ferns?.dispose()

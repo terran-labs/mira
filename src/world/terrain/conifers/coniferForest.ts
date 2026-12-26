@@ -653,6 +653,25 @@ export class ConiferForest {
     mesh.setMatrixAt(slot, this.m)
   }
 
+  /** Shear just the up column of the existing instances. The buried root stays
+   * put and the displacement grows with height, including on the shadow mesh.
+   * Resolve slots after selection since a tree can change levels while bending. */
+  flex(i: number, x: number, z: number): void {
+    const variant = this.data[i * STRIDE + 7]
+    const height = this.data[i * STRIDE + 5]
+    for (const level of [this.hero, this.mid, this.midShadow, this.farOf]) {
+      const mesh = level[variant]
+      if (!mesh) continue
+      const slot = this.slots.get(mesh)?.of.get(i)
+      if (slot === undefined) continue
+      const m = mesh.instanceMatrix, up = slot * 16 + 4
+      m.array[up] = height * x
+      m.array[up + 2] = height * z
+      m.addUpdateRange(up, 4)
+      m.needsUpdate = true
+    }
+  }
+
   dispose(): void {
     for (const list of [this.hero, this.mid, this.midShadow, this.far, this.warm]) {
       for (const mesh of list) mesh.dispose()

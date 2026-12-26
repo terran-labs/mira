@@ -12,8 +12,9 @@ import { grow as tropic } from '../../src/world/terrain/tropicFlora/tropicSpecie
 import { grow as fire } from '../../src/world/terrain/fireFlora/plants'
 import { grow as mire } from '../../src/world/terrain/mireFlora/flora'
 import { grow as desert } from '../../src/world/terrain/biomeFlora/desertSpecies'
-import { plantTimber, timberImpact, timberOf, timberSite } from '../../src/world/terrain/timber'
+import { plantTimber, struckTimber, timberImpact, timberOf, timberSite } from '../../src/world/terrain/timber'
 import { blankSolid, treeCollider, treeShape, treeSolidsOf, type TreeSolid } from '../../src/world/terrain/trees'
+import { TreeFlex } from '../../src/world/terrain/treeFlex'
 import { harness } from '../vehicles2/harness'
 
 beforeAll(initPhysics)
@@ -30,7 +31,8 @@ function fly(h: ReturnType<typeof harness>, top: number, name: string, ground = 
       for (let i = 0; i < 22; i++) {
         timberImpact(h.world, jet.body, FIXED_DT)
         h.world.step()
-        touched ||= jet.touchingSolid(true)
+        // A swept hit can brake the hull before Rapier emits a solver contact.
+        touched ||= struckTimber(jet.body) || jet.touchingSolid(true)
         expect(Number.isFinite(jet.body.linvel().z)).toBe(true)
       }
       expect(touched, name + ' at ' + fraction).toBe(true)
@@ -82,4 +84,28 @@ it('biome timber reaches the rendered crowns without projecting the branches ont
     expect(wood.crownTop).toBeGreaterThan(0)
     fly(h, wood.crownTop!, name)
   }
+})
+
+it('a clipped tree sways with the impulse, settles exactly and leaves no permanent tilt', () => {
+  function run() {
+    const flex = new TreeFlex()
+    const history: number[] = []
+    const forest = { flex(_i: number, x: number, z: number) {
+      expect(Number.isFinite(x + z)).toBe(true)
+      expect(z).toBeCloseTo(-x, 8)
+      history.push(x)
+    } }
+    flex.strike(1, 4000, -4000)
+    flex.strike(1, NaN, Infinity)
+    for (let i = 0; i < 500 && flex.size; i++) {
+      flex.step(FIXED_DT)
+      flex.draw(forest)
+    }
+    expect(history[0]).toBeGreaterThan(0)
+    expect(Math.min(...history)).toBeLessThan(0)
+    expect(history.at(-1)).toBe(0)
+    expect(flex.size).toBe(0)
+    return history
+  }
+  expect(run()).toEqual(run())
 })

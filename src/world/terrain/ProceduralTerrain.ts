@@ -1241,7 +1241,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
-    timberImpact(this.game.world, f.player.body, dt, f.player.zorbed)
+    timberImpact(this.game.world, f.player.body, dt, f.player.zorbed, this.trees.strike)
     for (const v of others) {
       if (v !== f.player && v.body.isValid()) timberImpact(this.game.world, v.body, dt, v.zorbed)
     }
