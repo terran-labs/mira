@@ -517,23 +517,25 @@ function pursue(g: Grid, points: number[], sx: number, sz: number, hx: number, h
   }
   const total = cum[count - 1]
   const gx = points[2 * count - 2], gz = points[2 * count - 1]
-  let seg = 0
-  function at(q: number): [number, number] {
+  // Keep the lookahead coordinates local. A blocked visit can sample
+  // thousands of points while trying the two sides of the herd.
+  let seg = 0, tx = 0, tz = 0
+  function at(q: number): void {
     while (seg < count - 2 && cum[seg + 1] < q) seg++
     while (seg > 0 && cum[seg] > q) seg--
     const span = cum[seg + 1] - cum[seg]
     const t = span > 0 ? Math.min(1, Math.max(0, (q - cum[seg]) / span)) : 0
-    return [points[2 * seg] + (points[2 * seg + 2] - points[2 * seg]) * t,
-      points[2 * seg + 1] + (points[2 * seg + 3] - points[2 * seg + 1]) * t]
+    tx = points[2 * seg] + (points[2 * seg + 2] - points[2 * seg]) * t
+    tz = points[2 * seg + 1] + (points[2 * seg + 3] - points[2 * seg + 1]) * t
   }
   const xs = bank ? [bank.x, sx] : [sx], zs = bank ? [bank.z, sz] : [sz]
   let x = sx, z = sz, q = 0
   const limit = Math.ceil((3 * total + 12 * turn + 4) / ds)
   for (let step = 0; step < limit; step++) {
-    let [tx, tz] = at(q)
+    at(q)
     while (q < total && (tx - x) ** 2 + (tz - z) ** 2 < look * look) {
-      q = Math.min(total, q + ds * .5);
-      [tx, tz] = at(q)
+      q = Math.min(total, q + ds * .5)
+      at(q)
     }
     const dx = tx - x, dz = tz - z
     const d = Math.sqrt(dx * dx + dz * dz)

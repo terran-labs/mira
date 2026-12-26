@@ -256,9 +256,10 @@ export function* visitSteps(group: CreatureGroup, index: number, home: CreatureS
 /** Only the amount of work done this frame depends on the machine.
  * Leave room in the millisecond for the last piece to finish. */
 export function advanceVisit(search: ReturnType<typeof visitSteps>) {
-  const until = performance.now() + .25
+  // Coarse clocks can report the same time for a whole frame of work.
+  const until = performance.now() + .2
   let step = search.next()
-  while (!step.done && performance.now() < until) step = search.next()
+  for (let i = 1; i < 24 && !step.done && performance.now() < until; i++) step = search.next()
   return step
 }
 

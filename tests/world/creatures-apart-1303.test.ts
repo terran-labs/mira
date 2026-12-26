@@ -12,7 +12,7 @@ import { planIce } from '../../src/world/creatures/iceFauna/plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, penguinAt, sealAt } from '../../src/world/creatures/iceFauna/pose'
 import { bodiesOverlap, planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
-import { planVisit, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
+import { advanceVisit, visitSteps, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { evaluateRiverOtterPose, newAquaticPose, resolveFreshwaterHabitat } from '../../src/world/creatures/worldFauna/lakeHabitat'
 import { beaverSteps, besideDeer, besideOtters } from '../../src/world/creatures/worldFauna/lakeTraffic'
 import { homeIn, SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
@@ -98,7 +98,10 @@ async function atLake(seed: number) {
       const spare = creatureStanding(plan, 0, 1, t, seat) - 3
       if (spare > 9) {
         const angle = t % 8 === 0 ? Math.atan2(bodies[2].z-seat.z, bodies[2].x-seat.x) : t
-        trip = planVisit(herd, 1, seat, t, seat.x + 8*Math.cos(angle), seat.z + 8*Math.sin(angle), spare)
+        const search = visitSteps(herd, 1, { ...seat }, t, seat.x + 8*Math.cos(angle), seat.z + 8*Math.sin(angle), spare)
+        let choice = advanceVisit(search)
+        while (!choice.done) choice = advanceVisit(search)
+        trip = choice.value
         if (trip) {
           visits++
           // A late visitor knows only the agreed stop and clock. The
