@@ -79,7 +79,7 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   margin: 0 10px 3px; color: var(--s3-soft); font: 500 11px/1.4 system-ui, sans-serif;
   letter-spacing: .16em; text-transform: uppercase;
 }
-#lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; }
+#lobby-spotlight [role=row] { min-width: 0; border-radius: 12px; transition: background-color 180ms ease; }
 #lobby-spotlight [role=row]:is(:hover, :focus-within) { background-color: rgb(255 255 255 / .06); }
 #lobby-spotlight [role=row][aria-selected=true] {
   background: linear-gradient(105deg, rgb(255 225 183 / .095), rgb(228 232 255 / .04));
@@ -170,6 +170,8 @@ html[data-focus-by="keyboard"] #lobby-spotlight .spotlight-field > :is(select, i
   letter-spacing: normal; background: transparent; border: 0; border-radius: inherit;
   box-shadow: none; text-shadow: none; cursor: pointer; overflow-wrap: anywhere;
 }
+#lobby-spotlight .spotlight-destination:is(:hover, :focus-visible) { transform: none; }
+#lobby-spotlight .spotlight-destination:disabled { color: var(--s3-dim); cursor: default; }
 #lobby-spotlight .spotlight-destination small { color: var(--s3-dim); font: 400 12px/1.35 system-ui, sans-serif; }
 #lobby-spotlight .spotlight-destination:focus-visible { outline: 2px solid var(--s3-accent-2); outline-offset: -2px; }
 @media (forced-colors: active) {

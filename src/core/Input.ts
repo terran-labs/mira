@@ -122,7 +122,17 @@ export class Input {
     this.clearListeners.add(listener)
     return () => { this.clearListeners.delete(listener) }
   }
+  private crabTapUntil = 0
+  private crabDirection = 0
+
+  /** A single press from Search yields to held controls and ends on any input reset. */
+  tapCrab(direction: -1 | 1): void {
+    this.crabDirection = direction
+    this.crabTapUntil = performance.now() + 250
+  }
+
   private notifyClear(): void {
+    this.crabTapUntil = 0
     this.endHorn()
     for (const fn of this.clearListeners) fn()
   }
@@ -493,6 +503,10 @@ export class Input {
     if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
     if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
     if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    if (this.crabTapUntil) {
+      if (s.w || performance.now() >= this.crabTapUntil) this.crabTapUntil = 0
+      else s.w = this.crabDirection
+    }
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes

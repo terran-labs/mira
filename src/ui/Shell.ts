@@ -14,7 +14,7 @@ import { liquidSelected } from './glassMaterial'
 import { CREATOR_KEY_EVENT } from '../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED, PORTAL_TITLE } from './creatorKeyRow'
-import { bindPortalHeading, matchesPortalSearch, openPortal, PORTAL_SEARCH_DETAIL, PORTAL_SEARCH_ID, PORTAL_SEARCH_KEYWORDS } from './creatorReveal'
+import { bindPortalHeading, matchesPortalSearch, openPortal, PORTAL_SEARCH_DETAIL, PORTAL_SEARCH_ID } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
@@ -78,7 +78,9 @@ import { lobbyLook } from '../world/lobbyLook'
 import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
-import { mountFullscreen } from './fullscreen'
+import { command, callFriends, searchText, type SearchAction } from './searchVocabulary'
+import { accessoriesOf, newAccessoryState } from '../vehicles/accessories'
+import { canToggleFullscreen, toggleFullscreen, mountFullscreen } from './fullscreen'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -785,13 +787,7 @@ export class Shell implements System {
         again.addEventListener('click', () => { this.tips.forget(); this.inspector.setStatus('Tips will show again for each vehicle.') })
         row.append(again); return row
       },
-      searchActions: [{
-        id: PORTAL_SEARCH_ID,
-        label: PORTAL_TITLE,
-        detail: PORTAL_SEARCH_DETAIL,
-        match: matchesPortalSearch,
-        activate: () => this.openPortalFromSearch(),
-      }],
+      searchActions: () => this.searchCommands(),
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
       startOpen: this.touch.layout || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
       startClosed: true,
@@ -958,8 +954,9 @@ export class Shell implements System {
           this.syncPanels()
         }
       },
-      settings: () => [...this.lobbySettings.spotlightSettings(), this.portalSpotlightResult()],
-      placeholder: () => this.playing ? 'Creatures, places, settings' : 'Settings, worlds, players',
+      settings: () => this.lobbySettings.spotlightSettings(),
+      actions: () => this.searchCommands(),
+      placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
@@ -1521,17 +1518,92 @@ export class Shell implements System {
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
-  /** Universal Search entry that opens the Dimensional portal from Lobby or in-world Search (#1367). */
-  private portalSpotlightResult(): SpotlightResult {
-    return {
-      kind: 'setting',
-      id: PORTAL_SEARCH_ID,
-      label: PORTAL_TITLE,
-      detail: PORTAL_SEARCH_DETAIL,
-      keywords: PORTAL_SEARCH_KEYWORDS,
-      match: matchesPortalSearch,
-      activate: () => this.openPortalFromSearch(),
+  /** Build from live choices. The same commands serve the rail and Search Mira. */
+  private searchCommands(): SearchAction[] {
+    const actions: SearchAction[] = [
+      { id: PORTAL_SEARCH_ID, label: PORTAL_TITLE, detail: PORTAL_SEARCH_DETAIL,
+        match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
+      command('settings', 'Settings', () => this.playing ? this.showCard('performance') : this.lobbySettings.open()),
+      command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
+      command('updates', 'Updates', () => this.showUpdates()),
+      command('invite', 'Invite players', () => this.openJoin()),
+      command('presentation', 'Presentation', () => this.setPresentation(!this.presentation)),
+    ]
+    for (const [key, name, id] of [['audio', 'audio', 'audio.muted'], ['music', 'music', 'audio.musicMuted']]) {
+      const setting = params.get(id)
+      if (setting) actions.push(command(key, setting.value ? 'Unmute ' + name : 'Mute ' + name, () => params.set(id, !setting.value)))
     }
+    if (canToggleFullscreen()) actions.push(command('fullscreen', 'Fullscreen', () => void toggleFullscreen()))
+    if (!this.playing) {
+      actions.push(command('keep', 'Keep Mira', () => this.showLobbyKeep()))
+      return actions
+    }
+
+    const locked = () => !canEditWorld()
+    const pauseThen = (run: () => void) => { this.requestPause(); if (this.userPaused) run() }
+    actions.push(
+      callFriends,
+      command('vehicles', 'Switch vehicle', () => this.openVehicleSwitcher()),
+      command('palette', 'Palette', () => this.openColorPalette()),
+      command('randomize', 'Randomize colors', () => this.randomizeTint()),
+      command('pause', 'Pause', () => this.requestPause()),
+      command('daydream', 'Daydream', () => pauseThen(() => this.startDaydreamFromPause())),
+      command('photo', 'Photo Camera', () => this.enterLivePhoto()),
+      command('shot', 'Screenshot', () => pauseThen(() => void this.takeShot())),
+      command('ultrashot', 'UltraShot', () => pauseThen(() => void this.takeShot('ultrashot'))),
+      command('bugshot', 'BugShot', () => pauseThen(() => void this.takeShot('bugshot'))),
+      command('report', 'Report a bug', () => pauseThen(() => void this.reportSheet.open())),
+      command('players', 'Players', () => this.showCard('players')),
+      command('game', 'Game', () => this.showCard('game')),
+      command('world', 'World', () => this.showCard('world')),
+      command('save', 'Save current world', () => this.saveWorld()),
+      command('leave', 'Leave world', () => this.askExit()),
+    )
+    if (chatLink.available) actions.push(command('chat', 'Chat', () => chatLink.open()))
+    for (const { label, value } of modeChoices) {
+      actions.push(command('mode-' + value, label, () => params.set('game.mode', value),
+        locked() ? 'Locked by host' : 'Game mode', locked, label.toLowerCase()))
+    }
+    const race = params.get('race.auto')
+    if (race) actions.push(command('race', 'Landmark races', () => params.set('race.auto', !race.value),
+      locked() ? 'Locked by host' : race.value ? 'Turn off automatic races' : 'Turn on automatic races', locked))
+
+    for (const { id, label } of playVehicles()) {
+      const unavailable = () => !playVehicles().some(vehicle => vehicle.id === id)
+      actions.push(command(id, label, () => this.switchVehicle(id), 'Switch vehicle', unavailable))
+      for (const build of vehicleConfigs(id)) {
+        const config = command(id + '-' + build.id, build.name, () => this.switchVehicle(id, build.id),
+          label, unavailable, build.name.toLowerCase())
+        actions.push({ ...config, match: query => {
+          const q = searchText(query), prefix = searchText(label) + ' '
+          return config.match(q.startsWith(prefix) ? q.slice(prefix.length) : q)
+        } })
+      }
+    }
+    const vehicle = this.drivenVehicle
+    if (vehicle) for (const item of accessoriesOf(vehicle.kind)) {
+      if (item.shown && !item.shown(vehicle)) continue
+      const unavailable = () => vehicle !== this.drivenVehicle || item.shown?.(vehicle) === false ||
+        !!item.read(vehicle, this.game.input.state, newAccessoryState()).unavailable
+      if (item.id === 'crab') {
+        // Q and E are holds. A search press is a short tap and never latches steering.
+        for (const direction of [-1, 1] as const) {
+          const side = direction < 0 ? 'left' : 'right'
+          actions.push(command('crab-' + side, 'Crab Walk ' + side, () => this.game.input.tapCrab(direction),
+            direction < 0 ? 'Hold Q' : 'Hold E', unavailable, 'crab'))
+        }
+      } else {
+        actions.push(command(item.id, item.id === 'flip' ? 'Flip upright' : item.name,
+          () => item.toggle(this.game.input), item.cap, unavailable))
+      }
+    }
+    const rack = this.gearSource()
+    if (rack) for (const id of rack.list()) {
+      const label = rack.labelOf?.(id) ?? id
+      actions.push(command('gear-' + id, id === 'portal' ? 'Equip ' + label : label, () => rack.select(id),
+        'Equip', () => !rack.list().includes(id), id === 'portal' ? 'portal-gun' : id))
+    }
+    return actions
   }
   /** Open the Dimensional portal from Lobby or in-world Search, suspending in-play controls while open (#1367). */
   private openPortalFromSearch(): void {

@@ -1,10 +1,12 @@
+import { bindSearchState, rankedActions, settingWords, type SearchAction } from '../searchVocabulary'
 import { CARD_CLOSE } from '../cardClose'
 import { SEARCH_TOOLS, bindSearchClear } from '../searchField'
 import { foldPublicSearch, PUBLIC_SEARCH_QUERY_MAX, publicPlayerQuery } from '../../../shared/publicSearch'
 import './lobby-spotlight.css'
 
 export interface SpotlightResult {
-  kind: 'place' | 'setting' | 'saved' | 'world' | 'player'
+  action?: SearchAction
+  kind: 'action' | 'place' | 'setting' | 'saved' | 'world' | 'player'
   id: string
   label: string
   detail: string
@@ -16,6 +18,7 @@ export interface SpotlightResult {
 }
 
 interface SpotlightOptions {
+  actions?(): readonly SearchAction[]
   settings(): readonly SpotlightResult[]
   controlsMounted?(): void
   /** What the field invites a search for (the lobby searches worlds and players too; a world, settings only). */
@@ -27,12 +30,12 @@ interface SpotlightOptions {
   closed?(): void
 }
 
-const GROUPS = { place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
+const GROUPS = { action: 'Actions', place: 'In this world', setting: 'Settings', saved: 'Saved worlds', world: 'Worlds', player: 'Players' } as const
 
 /** Found on this device, so a public search's answer never redraws them. */
-const local = (kind: SpotlightResult['kind']) => kind === 'place' || kind === 'setting'
+const local = (kind: SpotlightResult['kind']) => kind === 'action' || kind === 'place' || kind === 'setting'
 
-export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords' | 'match'>>(
+export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | 'detail' | 'keywords' | 'match'> & { id?: string }>(
   items: readonly T[], query: string,
 ): T[] {
   const phrase = foldPublicSearch(query)
@@ -42,8 +45,10 @@ export function rankSpotlightResults<T extends Pick<SpotlightResult, 'label' | '
     if (item.match && !item.match(query)) return []
     const label = foldPublicSearch(item.label)
     const labelWords: string[] = label.match(/[\p{L}\p{N}]+/gu) ?? []
-    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''}`)
+    const text = foldPublicSearch(`${item.label} ${item.detail} ${item.keywords ?? ''} ${settingWords(item.id ?? '')}`)
     if (phrase === label) return [{ item, rank: 0 }]
+    if (phrase.length < 3) return []
+    if (label.startsWith(phrase)) return [{ item, rank: 0.5 }]
     if (words.every(word => labelWords.includes(word))) return [{ item, rank: 1 }]
     if (words.every(word => label.includes(word))) return [{ item, rank: 2 }]
     if (words.every(word => text.includes(word))) return [{ item, rank: 3 }]
@@ -63,6 +68,7 @@ export class LobbySpotlight {
   private rows: HTMLElement[] = []
   private readonly borrowed = new Map<HTMLElement, Comment>()
   private selected = -1
+  private actionBindings?: AbortController
   private request?: AbortController
   private validation?: AbortController
   private delay?: ReturnType<typeof setTimeout>
@@ -180,7 +186,10 @@ export class LobbySpotlight {
       this.render(quick, '')
       return
     }
-    const matches = [...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
+    const actions = rankedActions(this.options.actions?.() ?? [], query).map((action): SpotlightResult => ({
+      kind: 'action', action, id: action.id, label: action.label, detail: action.detail ?? '', activate: action.activate,
+    }))
+    const matches = [...actions, ...(this.options.places?.(query) ?? []), ...rankSpotlightResults(settings, query), ...rankSpotlightResults(this.savedWorlds, query)]
     const request = this.request = new AbortController()
     this.render(matches, 'Searching public worlds…')
     this.delay = setTimeout(async () => {
@@ -211,6 +220,8 @@ export class LobbySpotlight {
       this.rows.length = count
       for (const group of this.list.querySelectorAll('[data-directory]')) group.remove()
     } else {
+      this.actionBindings?.abort()
+      this.actionBindings = new AbortController()
       this.results = []
       this.rows = []
       this.list.replaceChildren()
@@ -259,7 +270,8 @@ export class LobbySpotlight {
           button.type = 'button'
           button.className = 'spotlight-destination'
           const label = document.createElement('span')
-          label.textContent = item.label
+          if (item.action) bindSearchState(item.action, button, label, this.actionBindings!.signal)
+          else label.textContent = item.label
           const detail = document.createElement('small')
           detail.textContent = item.detail
           button.append(label, detail)
@@ -293,7 +305,7 @@ export class LobbySpotlight {
 
   private async activate(index: number): Promise<void> {
     const result = this.results[index]
-    if (!result) return
+    if (!result || result.action?.disabled?.()) return
     if (result.control) { result.activate(); return }
     if (result.confirm) {
       if (this.validation) return

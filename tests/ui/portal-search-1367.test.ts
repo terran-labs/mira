@@ -13,6 +13,8 @@ import {
   PORTAL_SEARCH_KEYWORDS,
 } from '../../src/ui/creatorReveal'
 import { LobbySpotlight, rankSpotlightResults, type SpotlightResult } from '../../src/ui/galaxy/LobbySpotlight'
+import { callFriends, command } from '../../src/ui/searchVocabulary'
+import { phoneHome } from '../../src/world/ufo/phoneHome'
 import { Inspector } from '../../src/ui/inspector/Inspector'
 
 class FakeClassList {
@@ -511,12 +513,74 @@ describe('#1367 in-world sidebar Inspector SEARCH opens Dimensional portal', () 
   })
 })
 
+describe('Phone Home from Search', () => {
+  it.each(['ufo', 'alien', 'saucer', 'phone home', 'friends'])('calls once and reflects the live visit for %s', query => {
+    const { shell, flushRaf } = stubDom()
+    const load = vi.fn(async () => ({}))
+    const session = phoneHome.mount({ playable: () => true, load, hold: vi.fn() })
+    const hover = vi.fn()
+    const inspector = new Inspector(shell as unknown as HTMLElement, {
+      summary: () => '', vehicles: () => ({ options: [], current: '' }), onVehicle() {}, sections: [], deferBuild: true,
+      searchActions: () => [callFriends, command('hovercraft', 'Hovercraft', hover)],
+    })
+    try {
+      const el = inspector.element as unknown as FakeElement
+      const input = el.querySelector('.wi-search')!
+      const search = (value: string) => { input.value = value; input.dispatchEvent(new Event('input')) }
+      const enter = () => input.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter' }))
+      search('hovercraft')
+      search(query)
+      if (query === 'saucer') { flushRaf(); el.querySelector('.wi-search-action')!.click() }
+      else enter()
+      expect(hover).not.toHaveBeenCalled()
+      expect(load).toHaveBeenCalledOnce()
+      expect(input.value).toBe('')
+      search(query)
+      flushRaf()
+      const pending = el.querySelector('.wi-search-action')!
+      expect(pending.children[0].textContent).toBe('Friends are on their way.')
+      expect(pending).toHaveProperty('disabled', true)
+      enter()
+      expect(load).toHaveBeenCalledOnce()
+      expect(input.value).toBe(query)
+      session.cancel()
+      expect(pending).toHaveProperty('disabled', false)
+      expect(pending.children[0].textContent).toBe('Phone Home')
+    } finally { inspector.dispose(); session.dispose() }
+  })
+
+  it('offers the same action in the in-world shortcut and updates a mounted result', () => {
+    const { shell } = stubDom()
+    const abort = new AbortController()
+    const load = vi.fn(async () => ({}))
+    const session = phoneHome.mount({ playable: () => true, load, hold: vi.fn() })
+    try {
+      const spotlight = new LobbySpotlight(shell as unknown as HTMLElement, abort.signal, {
+        actions: () => [callFriends], settings: () => [], savedWorlds: () => [], publicResults: async () => [],
+      })
+      spotlight.show(shell as unknown as HTMLElement)
+      const input = spotlight.element.querySelector('input')!
+      input.value = 'alien'
+      input.dispatchEvent(new Event('input'))
+      const button = spotlight.element.querySelector<HTMLButtonElement>('.spotlight-destination')!
+      phoneHome.call()
+      expect(button.disabled).toBe(true)
+      session.cancel()
+      expect(button.disabled).toBe(false)
+      button.click()
+      expect(load).toHaveBeenCalledTimes(2)
+      expect(spotlight.open).toBe(false)
+    } finally { abort.abort(); session.dispose() }
+  })
+})
+
 describe('#1367 Shell wiring contract', () => {
   it('wires portal search into both LobbySpotlight and in-world Inspector while keeping 5-tap heading triggers', () => {
     const shellSrc = readFileSync('src/ui/Shell.ts', 'utf8')
     const lobbySettingsSrc = readFileSync('src/ui/LobbySettings.ts', 'utf8')
-    expect(shellSrc).toContain('this.portalSpotlightResult()')
-    expect(shellSrc).toContain('searchActions: [{')
+    expect(shellSrc).toContain('actions: () => this.searchCommands()')
+    expect(shellSrc).toContain('searchActions: () => this.searchCommands()')
+    expect(shellSrc).toContain('match: matchesPortalSearch')
     expect(shellSrc).toContain('this.lobbySpotlight?.close(false)')
     expect(shellSrc).toContain('this.inspector.clearSearch()')
     expect(shellSrc).toContain('bindPortalHeading(aboutHeading')

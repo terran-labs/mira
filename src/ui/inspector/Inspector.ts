@@ -39,6 +39,7 @@ import { cardsToClose, shareHeights, type FitCard } from './cardFit'
 import './me-card.css'
 import { restorePlayerName, savedPlayerName, savePlayerName } from '../playerName'
 import { gravityPresets } from './gravity'
+import { bindSearchState, rankedActions, settingWords, PHONE_HOME_BUSY, type SearchAction } from '../searchVocabulary'
 import { phoneHome } from '../../world/ufo/phoneHome'
 /** The master volume's parameter, whose row carries the mute button (#747). */
 const MASTER_VOLUME_ID = 'audio.master'
@@ -100,7 +101,7 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `</div></div>`
 
 const PHONE_HOME_READY = 'Phone home'
-const PHONE_HOME_BUSY = 'Friends are on their way.'
+
 /** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
 const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
   + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
@@ -222,19 +223,13 @@ export interface InspectorOptions {
   /** Controls a group ends with, built by the caller (Input's Show tips again). Null for none. */
   groupActions?(group: string): HTMLElement | null
   /** Search-only actions offered when the sidebar search matches them (#1367). */
-  searchActions?: readonly InspectorSearchAction[]
+  searchActions?: readonly SearchAction[] | (() => readonly SearchAction[])
   /** Start closed and parked, deferring the initial DOM build until first open or rebuild(). */
   startClosed?: boolean
   /** Defer building cards until rebuild(), open = true, or an explicit query while shown. */
   deferBuild?: boolean
 }
-export interface InspectorSearchAction {
-  readonly id: string
-  readonly label: string
-  readonly detail?: string
-  readonly match: (query: string) => boolean
-  readonly activate: () => void
-}
+export type InspectorSearchAction = SearchAction
 /** One row's reset, as the inspector keeps it. */
 interface RowReset {
   def: PropertyDef
@@ -416,7 +411,8 @@ export class Inspector {
   private lastWords = ''
   /** Search-only action list shown above matching cards when a search matches an action (#1367). */
   private readonly searchActionsEl = document.createElement('div')
-  private matchedSearchActions: InspectorSearchAction[] = []
+  private matchedSearchActions: SearchAction[] = []
+  private actionBindings?: AbortController
   /** Each row's and hand-built control's lower-case search text, built once (search). */
   private hay = new WeakMap<HTMLElement, string>()
   /** The number being typed into, if any, and how to finish it. */
@@ -442,7 +438,7 @@ export class Inspector {
 
   constructor(parent: HTMLElement, private readonly options: InspectorOptions) {
     this.element.className = 'world-inspector'; this.element.setAttribute('aria-label', 'World inspector')
-    this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Search" aria-label="Find a setting" autocomplete="off" spellcheck="false">
+    this.element.innerHTML = `<div class="wi-top wi-glass"><input class="wi-search" type="search" placeholder="Search" aria-label="Find actions, places and settings" autocomplete="off" spellcheck="false">
       </div>
       <div class="wi-cards"></div>
       <div class="wi-detail wi-glass" hidden></div>
@@ -552,27 +548,43 @@ export class Inspector {
       if (searchInput.value !== this.pendingQuery) syncSearch()
     }, { signal })
     searchInput.addEventListener('keydown', event => {
-      if (event.isComposing || event.defaultPrevented || !this.matchedSearchActions.length) return
+      if (event.isComposing || event.defaultPrevented || !['Enter', 'ArrowDown', 'ArrowUp'].includes(event.key)) return
+      // A fast Enter can beat the coalesced input frame. Never run the previous query.
+      this.search(searchInput.value)
+      if (!this.matchedSearchActions.length) return
       if (event.key === 'Enter' && !event.repeat) {
         event.preventDefault()
         this.activateSearchAction(this.matchedSearchActions[0]!)
-      } else if (event.key === 'ArrowDown') {
-        event.preventDefault()
-        this.searchActionsEl.querySelector<HTMLButtonElement>('.wi-search-action')?.focus()
+      } else if (event.key !== 'Enter') {
+        const buttons = [...this.searchActionsEl.querySelectorAll<HTMLButtonElement>('.wi-search-action')].filter(b => !b.disabled)
+        const button = event.key === 'ArrowDown' ? buttons[0] : buttons.at(-1)
+        if (button) { event.preventDefault(); button.focus() }
       }
     }, { signal })
     this.searchActionsEl.addEventListener('keydown', event => {
-      const buttons = [...this.searchActionsEl.querySelectorAll<HTMLButtonElement>('.wi-search-action')]
+      if (event.isComposing) return
+      if (event.key === 'Escape') {
+        event.preventDefault(); event.stopPropagation()
+        this.clearSearch(); searchInput.focus()
+        return
+      }
+      if (event.key === 'Enter' || event.key === ' ') {
+        if (event.repeat) event.preventDefault()
+        event.stopPropagation()
+        return
+      }
+      const buttons = [...this.searchActionsEl.querySelectorAll<HTMLButtonElement>('.wi-search-action')].filter(b => !b.disabled)
       const at = buttons.indexOf(document.activeElement as HTMLButtonElement)
       if (at < 0 || (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')) return
       event.preventDefault(); event.stopPropagation()
-      if (event.key === 'ArrowUp' && at === 0) searchInput.focus()
-      else buttons[Math.min(buttons.length - 1, at + (event.key === 'ArrowDown' ? 1 : -1))]?.focus()
+      const next = buttons[at + (event.key === 'ArrowDown' ? 1 : -1)]
+      if (next) next.focus()
+      else searchInput.focus()
     }, { signal })
     window.addEventListener('keydown', event => {
       if (event.code === 'Escape' && event.target === searchInput && !event.isComposing && searchInput.value) {
         searchInput.value = ''
-        syncSearch()
+        searchInput.dispatchEvent(new Event('input', { bubbles: true }))
       }
     }, { capture: true, signal })
     // Typing here must not drive the vehicle.
@@ -2153,19 +2165,25 @@ export class Inspector {
   clearSearch(): void {
     const search = this.element.querySelector<HTMLInputElement>('.wi-search')
     if (search) {
-      if (search.value) search.value = ''
+      if (search.value) {
+        search.value = ''
+        search.dispatchEvent(new Event('input', { bubbles: true }))
+      }
       search.blur()
     }
     this.pendingQuery = ''
     if (this.searchFrame) { cancelAnimationFrame(this.searchFrame); this.searchFrame = 0 }
     this.search('')
   }
-  private activateSearchAction(action: InspectorSearchAction): void {
+  private activateSearchAction(action: SearchAction): void {
+    if (action.disabled?.()) return
     this.clearSearch()
     action.activate()
   }
   private renderSearchActions(query: string): number {
-    const actions = query ? (this.options.searchActions ?? []).filter(action => action.match(query)) : []
+    this.actionBindings?.abort()
+    const source = this.options.searchActions
+    const actions = query && source ? rankedActions(typeof source === 'function' ? source() : source, query) : []
     this.matchedSearchActions = actions
     if (!actions.length) {
       this.searchActionsEl.hidden = true
@@ -2173,8 +2191,9 @@ export class Inspector {
       return 0
     }
     if (!this.searchActionsEl.parentElement) {
-      this.element.querySelector('.wi-cards')?.before(this.searchActionsEl)
+      this.element.querySelector('.world-finder, .wi-cards')?.before(this.searchActionsEl)
     }
+    const bindings = this.actionBindings = new AbortController()
     const buttons = actions.map(action => {
       const button = document.createElement('button')
       button.type = 'button'
@@ -2182,7 +2201,7 @@ export class Inspector {
       button.dataset.searchAction = action.id
       const label = document.createElement('span')
       label.className = 'wi-search-action-label'
-      label.textContent = action.label
+      bindSearchState(action, button, label, bindings.signal)
       button.append(label)
       if (action.detail) {
         const detail = document.createElement('small')
@@ -2207,7 +2226,8 @@ export class Inspector {
     // Toggle a dedicated class instead of `[hidden]` because WebKit invalidates `:has(... [hidden])` across the shell (~30 ms per row).
     const hide = (el: HTMLElement, hidden: boolean) => { if (el.classList.contains('is-search-hidden') !== hidden) el.classList.toggle('is-search-hidden', hidden) }
     const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
-    const matches = (text: string) => words.every(word => text.includes(word))
+    const brief = key.length > 0 && key.length < 3
+    const matches = (text: string) => brief ? text === key : words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
     const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('details.wi-group')]
     if (active && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
@@ -2222,7 +2242,9 @@ export class Inspector {
         let cardHits = headingHit ? 1 : 0
         for (const control of card.querySelectorAll<HTMLElement>('[data-search]')) {
           if (control.closest('.wi-group.is-absent')) { hide(control, true); continue }
-          const hit = headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`))
+          // Phone Home already has a command. Avoid an identical second button below.
+          const duplicate = control === this.phoneHomeButton && this.matchedSearchActions.some(a => a.id === 'phone-home')
+          const hit = !duplicate && (headingHit || matches(haystack(control, () => `${control.dataset.search} ${control.textContent}`)))
           hide(control, words.length > 0 && !hit)
           if (hit && !control.hidden) cardHits++
         }
@@ -2232,11 +2254,9 @@ export class Inspector {
           // not searched while the group is absent.
           for (const row of fold.querySelectorAll<HTMLElement>('.wi-row')) {
             if (row.closest('.wi-group.is-absent')) continue
-            const hit = headingHit || matches(haystack(row, () => {
-              const def = this.rows.get(row.dataset.id!)!.def
-              const clockControls = def.id === sunTimeOfDay.def.id ? 'your local time pause time' : ''
-              return `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${clockControls}`
-            }))
+            const def = this.rows.get(row.dataset.id!)!.def
+            const hit = headingHit || (brief ? def.label.toLowerCase() === key : matches(haystack(row, () =>
+              `${def.label} ${def.group} ${def.id} ${row.dataset.where ?? ''} ${describe(def)} ${settingWords(def.id)}`)))
             hide(row, words.length > 0 && !hit); if (hit) hits++
           }
           // Controls built by hand in a section (the vehicle picker and Name in Game > Me) match by
@@ -2363,6 +2383,7 @@ export class Inspector {
     if (this.revealFrame) { cancelAnimationFrame(this.revealFrame); this.revealFrame = 0 }
     this.fitQueued = false
     this.contentWatch?.disconnect()
+    this.actionBindings?.abort()
     this.panelMotion?.(); this.glideStop?.(); this.visibilityMotion?.cancel(); this.settle(); this.unsubscribe(); this.abort.abort()
     clearTimeout(this.armed); clearTimeout(this.tooltipTimer)
     for (const timer of this.activeTimers) clearTimeout(timer); this.activeTimers.clear()

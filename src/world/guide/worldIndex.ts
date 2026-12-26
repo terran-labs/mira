@@ -65,7 +65,7 @@ const CREATURE_WORDS = 'creature animal wildlife fauna critter beast being livin
 
 /** What an animal answers to besides its name, by a word in the name. An entry may be here before its animal is. */
 const ALSO: readonly (readonly [RegExp, string])[] = [
-  [/\b(bigfoot|sasquatch)/, 'sasquatch big foot forest alpine'],
+  [/\b(bigfoot|sasquatch)/, 'sasquatch big foot forest alpine yeti abominable snowman'],
   [/\byeti/, 'abominable snowman sasquatch bigfoot tribe family camp'],
   [/\bbear/, 'cub ursine'], [/\bpolar bear/, 'ice white'],
   [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
@@ -73,12 +73,16 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/^great whale$/, 'giant stargazer constellation sky watcher'],
   [/\bwhale shark/, 'fish'], [/\bmanta/, 'ray stingray'], [/\bjelly(fish)?/, 'jellyfish jellies glowing'],
   [/\boctopus/, 'squid tentacle cephalopod'], [/\bpuffer(fish)?/, 'fish blowfish'],
-  [/\bcrab/, 'crustacean shell'], [/\b(turtle|tortoise)/, 'turtle tortoise shell reptile'],
+  [/\bcrab/, 'crustacean shell claw pincers'], [/\b(turtle|tortoise)/, 'turtle tortoise shell reptile'],
   [/\belk/, 'moose stag antler deer wapiti bull herd'], [/\bmoose/, 'elk antler bull'], [/\bdeer/, 'buck doe fawn stag antler herd'],
   [/\bgoat/, 'ibex sheep ram kid horn herd'], [/\b(sheep|bighorn)/, 'goat ram lamb horn herd'],
   [/\bfox/, 'vixen cub'], [/\bwol[fv]/, 'dog howl pack'], [/\botter/, 'weasel'], [/\bbeaver/, 'lodge dam'],
   [/\b(cottontail|rabbit|hare)/, 'rabbit bunny hare'], [/\bchipmunk/, 'squirrel'], [/\bjerboa/, 'mouse rodent hopping'],
   [/\bprairie dog/, 'gopher marmot meerkat burrow'], [/\bcapybara/, 'rodent guinea pig'], [/\bfrog/, 'toad amphibian'],
+  [/\b(gecko|lizard|iguana|skink)/, 'gecko lizard reptile'],
+  [/\b(eel|trout|salmon|carp|bass|koi)/, 'fish freshwater'],
+  [/\b(beluga|humpback)/, 'whale cetacean pod'], [/\bwhale\b(?! shark)/, 'cetacean pod'],
+  [/\b(newt|salamander)/, 'amphibian'], [/\b(bat|bats)\b/, 'flying cave'],
   [/\bchime/, 'glass singer bell song obsidian'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
@@ -191,15 +195,15 @@ export function cavernSearchFeature(input: {
   return raw in CAVES ? (raw as CavernSearchKey) : 'inland'
 }
 const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>, readonly [string, FindGroup, string, number]> = {
-  base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad', 45],
+  base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad hangar settlement', 45],
   sanctuary: ['Desert sanctuary', 'base', 'base temple oasis palace dome minaret spire', 45],
   shipwreck: ['Sunken wreck', 'landmark', 'shipwreck ship boat starship spaceship wreckage ruin crash underwater', 25],
   // The Tropic whales' chart of the sky (#1089). It answers to "whales".
   skyfloor: ['Sky floor', 'landmark', 'star map chart whales seabed constellation stones underwater', 14],
   monument: ['Monument', 'landmark', 'monolith spire obelisk tower ruin statue landmark', 25],
-  grove: ['Elder grove', 'landmark', 'mushroom forest trees woods', 25],
+  grove: ['Elder grove', 'landmark', 'mushroom forest trees woods woodland redwoods', 25],
   spring: ['Hot spring', 'water', 'water pool geothermal bath', 18],
-  ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad', 18],
+  ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad takeoff ski jump', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
 }
 const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
@@ -208,7 +212,7 @@ const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   mesa: ['Mesa', 'peak', 'mountain plateau butte cliff'], crater: ['Crater', 'peak', 'mountain rim'],
   lake: ['Lake', 'water', 'water tarn pond swim'], 'lava-lake': ['Lava lake', 'landmark', 'volcano crater magma'],
   isle: ['Island', 'landmark', 'beach shore coast land'], waterfall: ['Waterfall', 'water', 'cascade river stream falls'],
-  lavafall: ['Lavafall', 'landmark', 'waterfall cascade river lava'],
+  lavafall: ['Lavafall', 'landmark', 'waterfall cascade river lava magma'],
   icefall: ['Icefall', 'water', 'frozen cascade glacier ice falls'],
 }
 
@@ -230,7 +234,7 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     const y = l.passage?.y ?? terrain.heightAt(l.x, l.z)
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
-    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway'; radius = 20 }
+    if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway overpass crossing'; radius = 20 }
     else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
@@ -450,6 +454,7 @@ export function findRank(find: Pick<WorldFind, 'name' | 'kind' | 'words'> & Part
   if (!words.length) return -1
   const name = fold(find.name), typed = words.join(' ')
   if (singular(name) === singular(typed)) return 0
+  if (typed.length < 3 && typed !== 'ai') return -1
   if (name.startsWith(singular(typed))) return 1
   // Every word must begin a word of the find, so "base" is not "Basement" nor "ray" an "array".
   // A bot's kind is not part of its name: "dr" is on the way to a setting more often than to a driver.
@@ -492,7 +497,10 @@ export function searchFinds(finds: readonly WorldFind[], query: string, from: { 
   }
   const named = new Set(near.filter(e => e.rank < 3 && e.find.group !== 'driver').map(e => e.find.group))
   const aside = (e: typeof near[number]) => Number(e.rank === 3 ? named.size > 0 && !named.has(e.find.group) : e.find.group === 'driver')
-  return near.sort((a, b) => aside(a) - aside(b)).slice(0, limit).map(e => e.find)
+  // Preserve nearest-first category searches (including burrows among caves).
+  // A species named directly beats a nearer animal sharing a nickname.
+  const species = (e: typeof near[number]) => e.find.group === 'creature' && e.rank === 3 ? 1 : 0
+  return near.sort((a, b) => aside(a) - aside(b) || species(a) - species(b)).slice(0, limit).map(e => e.find)
 }
 
 const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const
