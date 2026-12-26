@@ -55,7 +55,12 @@
   filter: brightness(1.18);
 }
 .mira-shell .pause-veil:hover .pause-how { text-shadow: 0 0 10px currentColor; }
-.mira-shell :is(.room-notice-actions button, .entry-wait-retry, .update-banner-actions button, [data-performance="reload"]):not([hidden]) {
+.mira-shell :is(.updates-retry, .updates-reload, .entry-wait-retry):is(:hover, :focus-visible) {
+  background-color: var(--btn-hover-bg, rgb(255 255 255 / .12));
+  box-shadow: var(--btn-hover-glow, 0 0 12px rgb(255 255 255 / .16));
+}
+.mira-shell :is(.room-notice-actions button, .entry-wait-retry, .update-banner-actions button, .updates-retry,
+    .updates-reload, .biome-banner-more, .biome-banner-entry-notice button, [data-performance="reload"]):not([hidden]) {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px;
 }
 

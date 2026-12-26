@@ -5,6 +5,7 @@
  * Updates fetches the release feed the first time it is opened.
  */
 import { ACCORDION_ARROW } from '../accordionArrow'
+import { noticeIcon } from '../../core/noticeAction'
 import { DayPager, planUpdates, RELEASES_URL, type DayEntry, type DaySummaries, type ReleaseEntry } from './days'
 import { loadFeedInfo, loadOlder, pinnedVersion, runningVersion, type Release } from './feed'
 import { renderMarkdown } from './markdown'
@@ -62,7 +63,10 @@ const githubLink = (href: string, label: string, className: string) => {
 
 /** A button in the house glass (glass.css .liquid-glass), as the lobby's own buttons are. */
 const houseButton = (label: string, className: string) => {
-  const b = text('button', label, `${className} liquid-glass`) as HTMLButtonElement; b.type = 'button'; return b
+  const b = text('button', label, `${className} liquid-glass`) as HTMLButtonElement
+  b.type = 'button'
+  b.insertAdjacentHTML('afterbegin', noticeIcon('reload'))
+  return b
 }
 
 /**

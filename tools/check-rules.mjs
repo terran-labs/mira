@@ -36,7 +36,7 @@ export function checkActionStyles(file, source) {
     || file === 'src/ui/flashCounter.ts' || file === 'src/ui/brand/mira/logoTuner.ts') return []
   const errors = []
   const report = (offset, why) => errors.push(file + ':' + source.slice(0, offset).split('\n').length + ': ' + why)
-  for (const match of source.matchAll(/<(?:button|a)\s[^>]*?\s?style\s*=/gi)) {
+  for (const match of source.matchAll(/<(?:button|a)\b[^>]*?\sstyle\s*=/gi)) {
     report(match.index, 'Use a class instead of an inline action style')
   }
   if (source.includes('cssText')) {
@@ -62,6 +62,20 @@ export function checkActionStyles(file, source) {
         report(left.start, 'Use a CSS class for action states. Cannot verify a non-action target for cssText')
       },
     }).visit(parseSync(file, source).program)
+  }
+  if (file === 'src/core/noticeAction.ts') {
+    const css = source.replace(/\/\*[\s\S]*?\*\//g, '')
+    const base = css.match(/\.mira-notice-action\s*\{([^{}]+)\}/)?.[1] ?? ''
+    const hover = css.match(/\.mira-notice-action:hover[^{]*\{([^{}]+)\}/)?.[1] ?? ''
+    if (!/display:\s*inline-flex\b/.test(base) || !/align-items:\s*center\b/.test(base)) {
+      errors.push(file + ': Center the notice icon and label with inline flex')
+    }
+    if (!/(?:background(?:-color)?|box-shadow):\s*(?!none\b)\S+/.test(hover)) {
+      errors.push(file + ': Notice actions need visible hover feedback')
+    }
+    if (!/<svg\b[^>]*aria-hidden="true"/.test(source) || !/\.innerHTML\s*=\s*noticeIcon\(/.test(source)) {
+      errors.push(file + ': Include the notice action icon')
+    }
   }
   if (file.endsWith('.css') || source.includes('.mira-notice-action')) {
     const css = source.replace(/\/\*[\s\S]*?\*\//g, '')
@@ -127,5 +141,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const errors = checkRules()
   for (const message of errors) console.error(message)
   if (errors.length) process.exitCode = 1
-  else console.log('Repository map, guide sizes, tracked assets and guarded catches passed.')
+  else console.log('Repository map, guide sizes, tracked assets, button styles and guarded catches passed.')
 }

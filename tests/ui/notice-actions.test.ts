@@ -6,6 +6,11 @@ import { checkActionStyles, checkRules } from '../../tools/check-rules.mjs'
 
 it('keeps player actions out of inline styles, including links and short variable names', () => {
   expect(checkRules()).toEqual([])
+  const file = 'src/core/noticeAction.ts'
+  const source = readFileSync(file, 'utf8')
+  for (const removed of ['display: inline-flex', 'align-items: center', ':hover', '<svg']) {
+    expect(checkActionStyles(file, source.replace(removed, '')), removed).not.toEqual([])
+  }
   const check = (source: string) => checkActionStyles('src/ui/Example.ts', source)
   for (const tag of ['button', 'a']) {
     const create = "const b = document.createElement('" + tag + "')"
