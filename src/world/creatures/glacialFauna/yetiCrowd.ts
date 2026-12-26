@@ -209,7 +209,8 @@ function yieldTrack(w: Walker, family: Walker[], dt: number) {
 
 // A late forager can be fenced out of its waiting place by the ones
 // already there. Part the file along the missing walker's line of travel.
-// Keep that line fixed until it rejoins so nobody changes sides halfway.
+// Keep a stable line while the walker makes progress. If it stalls again,
+// the waiting group may have changed shape or the walk home may have begun.
 function openLane(w: Walker, walkers: Walker[]) {
   const dx = w.rawX - w.x, dz = w.rawZ - w.z, length = Math.hypot(dx, dz)
   const ux = dx / length, uz = dz / length
@@ -222,11 +223,14 @@ function openLane(w: Walker, walkers: Walker[]) {
     const shift = (side < 0 ? -1 : 1) * Math.max(0, width - Math.abs(side) / 2)
     return { x: b.x - shift * uz, z: b.z + shift * ux }
   })
-  return { leader: w, aside }
+  return { leader: w, aside, opened: w.time }
 }
 
 export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
   const hearth = site?.hearth
+  // Only foragers outside camp can request or give way. A delayed walker
+  // may still be at the gathering stop when its planned position is inside.
+  const outside = (x: number, z: number) => hearth && Math.hypot(x - hearth.x, z - hearth.z) > 13
   // Reserve the full stone ring and another 60 cm for swinging sleeves.
   const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
   const fixed: Disc[] = []
@@ -252,13 +256,13 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
       frame = shown
       if (lane) {
         const b = lane.leader
-        if (b.time !== previous || b.one.trip || Math.hypot(b.vx, b.vz) > .01 ||
+        if (b.time !== previous || b.one.trip || !outside(b.x, b.z) ||
+          (b.stalled > 2 && previous - lane.opened > 2) ||
           Math.hypot(b.x - b.rawX, b.z - b.rawZ) < .4) lane = undefined
       }
-      if (!lane && hearth && Number.isFinite(previous)) {
+      if (!lane && Number.isFinite(previous)) {
         const late = walkers.find(b => b.stalled > 2 && !b.one.trip &&
-          Math.hypot(b.vx, b.vz) < .01 && Math.hypot(b.x - b.rawX, b.z - b.rawZ) > 2 &&
-          Math.hypot(b.rawX - hearth.x, b.rawZ - hearth.z) > 13)
+          Math.hypot(b.x - b.rawX, b.z - b.rawZ) > 2 && outside(b.x, b.z))
         if (late) lane = openLane(late, walkers)
       }
       for (const w of walkers) { w.oldX = w.x; w.oldZ = w.z }
@@ -290,7 +294,11 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
       if (dt > 0 && !one.yielding) steer(w, b, shown - b.time)
       others.push(b)
     }
-    const back = yieldTrack(w, walkers, dt) ?? (!p.moving && !one.trip && !one.yielding ? lane?.aside[one.index] : undefined)
+    // A stationary neighbor has no prints to retrace. Step to the side,
+    // even when the blocked walker's timetable has already moved on.
+    const aside = lane && !p.moving && !one.trip && !one.yielding && outside(x, z)
+      ? lane.aside[one.index] : undefined
+    const back = yieldTrack(w, walkers, dt) ?? aside
     move(w, others, dt, back)
     w.stalled = dt > 0 && !back && Math.hypot(w.x - w.rawX, w.z - w.rawZ) > .3 &&
       Math.hypot(w.x - w.oldX, w.z - w.oldZ) < .08 * dt ? w.stalled + dt : 0

@@ -11,7 +11,7 @@ import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 // A visitor joining the same evening ten seconds later could find three
 // walkers blocking each other all night. Plan once per world and replay
 // each arrival with a fresh crowd, including joins partway down the aisle.
-const seeds = [58, 1, 25, 2, 526290, 373048, 7, 44, 64, 91, 200, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+const seeds = [58, 1, 25, 2, 22, 28, 526290, 373048, 7, 44, 64, 91, 200, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
 it.each(seeds)('seats the whole family by dusk regardless of join time on %i', seed => {
   const saved = sunDayLength.value
   try {
@@ -35,6 +35,8 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     // could get trapped outside the waiting group for the entire evening.
     const joins = [130, 110, 120, 150, 140, 100, 90, 75, 60, 45, 30, 15]
     if ([58, 91, 2, 13, 16, 526290].includes(seed)) joins.push(200, 300, 450, 600, 750, 900, 1000)
+    // Include the departure past neighbors who have no recent steps to retrace.
+    if (seed === 22 || seed === 28) joins.push(170, 250, 350, 520, 680, 820, 1150)
     for (const before of joins) {
       const family = new Residents(plans, sampler, data.size)
       try {
