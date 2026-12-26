@@ -734,6 +734,14 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
+  // Parking and the sight lines must agree even while the terrain is
+  // still planting. Numbered friends reserve places from that early view.
+  const solids = about?.solids
+  if (solids?.length) {
+    const clear = ground.clear
+    ground = { ...ground, clear: (x,z,r) => !solids.some(p =>
+      Math.hypot(near(p.x-x),near(p.z-z)) < p.radius+r) && clear?.(x,z,r) !== false }
+  }
   // One that answers only a near visitor is met by the nearer lens, so that the vehicle behind that lens is near enough.
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
@@ -756,7 +764,6 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
       if (family.some(one => within(one, MEET_HERD)) || walked.some(one => within(one, WAY_ROOM))) continue
       // The camp's own ground, its hut and its sleds, with the whole of the vehicle off it.
       if (camp && within(camp.hearth, CAMP_GROUND + HULL)) continue
-      if (about?.solids?.some(p => within(p, p.radius + MEET_BERTH))) continue
       // The nose to the animal, and the chase camera's line off it, so that the animal shows left of the vehicle.
       const heading = way, line = way - asideAt(distance, aspect)
       if (!cameraRoom(ground, x, y, z, line)) continue
