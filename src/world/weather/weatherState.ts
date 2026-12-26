@@ -267,6 +267,7 @@ export interface WeatherFrame {
   banks: { strength: number; coast: number; valley: number; allDay: number }
   /** The local hour at a place at room second `t`. */
   hourAt(t: number, x: number, z: number): number
+  sunriseAt?(t: number, z: number): number
 }
 
 export interface WeatherAt extends WeatherColumn {
@@ -311,7 +312,7 @@ export function weatherAt(f: WeatherFrame, x: number, z: number, t: number, out:
   if (f.fog && f.banks.strength > 0) {
     sampleFogMap(f.fog, x, z, _fog)
     const hour = f.hourAt(t, x, z)
-    fogHourWeights(Number.isFinite(hour) ? hour : 12, f.banks.allDay, _hours)
+    fogHourWeights(Number.isFinite(hour) ? hour : 12, f.banks.allDay, _hours, f.sunriseAt?.(t, z))
     const coast = _fog.coast * f.banks.coast * _hours.coast, valley = _fog.valley * f.banks.valley * _hours.valley
     out.fog = Math.min(1, (coast + valley) * f.banks.strength * Math.min(1, f.air))
     out.fogTop = f.fog.sea + (coast + valley > 0 ? _fog.top * valley / (coast + valley) : 0)

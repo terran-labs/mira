@@ -4,7 +4,7 @@ import { sunSpatialScale } from '../../../../shared/params'
 import { sunDayEpoch, sunNightShare } from '../../sky/dayParams'
 import { sunTimeOfDay } from '../../sky/skyParams'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../../sky/dayCycle'
-import { hourWhere } from '../../sky/hourWhere'
+import { dailyLightAt, hourWhere } from '../../sky/hourWhere'
 import { legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreaturePath } from '../plan'
 import { pathSeat } from '../pose'
 import type { ResidentHome } from './habitat'
@@ -161,11 +161,13 @@ function campClock(home: ResidentHome, size: number, plan: (day: number, dayligh
   frozenDay: boolean, rest: { arrive: number; leave: number }, trip?: HallTrip) => void, trails: Trail[] = []) {
   let trip: HallTrip | undefined
   const rest = { arrive: 0, leave: 0 }
-  let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN
+  let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN, lastSunset = NaN
   function sync() {
     const day = effectiveDayLength()
-    if (lastDay === day && start === sunTimeOfDay.value && epoch === sunDayEpoch.value &&
+    const { sunrise, sunset } = dailyLightAt(home, size)
+    if (lastSunset === sunset && lastDay === day && start === sunTimeOfDay.value && epoch === sunDayEpoch.value &&
       night === sunNightShare.value && spatial === sunSpatialScale.value) return
+    lastSunset = sunset
     lastDay = day
     start = sunTimeOfDay.value
     epoch = sunDayEpoch.value
@@ -174,14 +176,14 @@ function campClock(home: ResidentHome, size: number, plan: (day: number, dayligh
     // At the day clock's anchor we know the solar hour and can read the
     // family's longitude offset, including when the world clock is stopped.
     const local = hourWhere(home.x, size, epoch)
-    const dawn = cyclePhaseFromSolarHour(6.75 - (local - start))
-    const dusk = cyclePhaseFromSolarHour(17 - (local - start))
-    const daylight = ((dusk - dawn + 1) % 1) * day
+    const leave = sunrise + .75, gather = sunset - 1
+    const dawn = cyclePhaseFromSolarHour(leave - (local - start))
+    const daylight = Math.max(0, gather - leave) * day / 24
     const phase = day ? ((cyclePhaseFromSolarHour(start) - dawn + 2) * day - epoch % day) % day : 0
     // A shortened day must still leave time for a real visit and for
     // night at the camp. Otherwise keep the ordinary meadow timetable.
     const visit = trip && day * 2/3 >= trip.outward + trip.inward + 34 ? trip : undefined
-    plan(day, daylight, phase, !day && local >= 7 && local < 17, rest, visit)
+    plan(day, daylight, phase, !day && local >= leave && local < gather, rest, visit)
     if (trip) trip.active = !!visit
     visit?.install(home.group, 2, rest.arrive-2)
   }
