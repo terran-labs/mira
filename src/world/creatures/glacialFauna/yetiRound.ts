@@ -92,7 +92,12 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
   // Keep the seats and the room indices fixed, only change who goes first.
   const { hearth, approach } = site
   const depth = site.seats.map(s => (s.x - hearth.x)*approach.x + (s.z - hearth.z)*approach.z)
-  const order = starts.map((_, i) => i).sort((a, b) => depth[a] - depth[b] || a - b)
+  const across = (p: { x: number; z: number }) => (p.x - hearth.x)*approach.z - (p.z - hearth.z)*approach.x
+  // Clear the near file first. Otherwise a crossing walker can be
+  // penned in by the very neighbour it is waiting to pass at the start.
+  const coast = Math.sign(across(starts[0]))
+  const rank = site.seats.map((seat, i) => Math.floor(depth[i]) * 2 + (across(seat)*coast < 0 ? 1 : 0))
+  const order = starts.map((_, i) => i).sort((a, b) => rank[a] - rank[b] || a - b)
   let duration = 0, previous = -1
   for (const i of order) {
     const member = group.members[i]
@@ -161,10 +166,7 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
           Math.min(into.speed, routes[previous].into.speed)
         // A walker coming from the other side has to circle the stones
         // before the following neighbour can turn into the same opening.
-        const crossing = previous >= 0 && group.members[previous].spec.scale > .8 &&
-          ((starts[previous].x - hearth.x)*approach.z - (starts[previous].z - hearth.z)*approach.x) *
-          ((site.seats[previous].x - hearth.x)*approach.z - (site.seats[previous].z - hearth.z)*approach.x) < 0
-        const row = duration + gap + (crossing ? 7 : 0) - into.move
+        const row = duration + gap - into.move
         let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
         // One timetable for both paths, independent of traffic on this client.

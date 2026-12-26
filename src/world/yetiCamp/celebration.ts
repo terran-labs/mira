@@ -852,7 +852,7 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
           [-4.98, 5.94], [4.98, 5.94],
           ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
           [-3.15, -5.92], [3.15, -5.92],
-          [6.45, .65], [-6.19, 1.04],
+          [6.45, .65], [-6.28, .84],
         ]
       for (let i = 0; i < lampSpots.length; i++) {
         addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)
