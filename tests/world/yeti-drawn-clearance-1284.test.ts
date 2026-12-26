@@ -70,7 +70,19 @@ function silhouette(meshes: THREE.SkinnedMesh[]) {
 // together for the many frames when nobody is within reach of that prop.
 function furniture(camp: THREE.Object3D) {
   type Box = { l: number; r: number; b: number; t: number; name: string }
-  const bins = new Map<string, Box & { faces: Box[] }>()
+  type Face = Box & { mesh: THREE.Mesh; k: number }
+  const bins = new Map<string, Box & { faces: Face[] }>()
+  const triangle = new THREE.Triangle(), point = new THREE.Vector3(), nearest = new THREE.Vector3()
+  function toFace(face: Face, x: number, z: number) {
+    const { index, attributes: { position } } = face.mesh.geometry
+    let k = face.k
+    for (const vertex of [triangle.a, triangle.b, triangle.c]) {
+      vertex.fromBufferAttribute(position, index?.getX(k) ?? k).y = 0
+      k++
+    }
+    point.set(x, 0, z)
+    return triangle.closestPointToPoint(point, nearest).distanceToSquared(point)
+  }
   camp.traverseVisible(mesh => {
     if (!(mesh instanceof THREE.Mesh) || !/^(Yeti camp (frame|wool|festive)|Hearth stones)/.test(mesh.name)) return
     const { index, attributes: { position: p } } = mesh.geometry
@@ -84,7 +96,7 @@ function furniture(camp: THREE.Object3D) {
       const bin = bins.get(key)!
       bin.l = Math.min(bin.l, l); bin.r = Math.max(bin.r, r)
       bin.b = Math.min(bin.b, b); bin.t = Math.max(bin.t, t)
-      bin.faces.push({ l, r, b, t, name: mesh.name })
+      bin.faces.push({ l, r, b, t, name: mesh.name, mesh, k })
     }
   })
   const groups = [...bins.values()]
@@ -98,8 +110,8 @@ function furniture(camp: THREE.Object3D) {
       const margin = bin.name.startsWith('Hearth') ? .6 : .05
       const limit = (coatRadius(i) - .025 + margin)**2
       if (distance2(bin, x, z) >= limit) continue
-      for (const face of bin.faces) if (distance2(face, x, z) < limit)
-        throw Error(`Walker ${i} at ${x},${z} within ${margin} of ${face.name} at ${time}: ${JSON.stringify(face)}`)
+      for (const face of bin.faces) if (distance2(face, x, z) < limit && toFace(face, x, z) < limit)
+        throw Error(`Walker ${i} at ${x},${z} within ${margin} of ${face.name} at ${time}: ${nearest.x},${nearest.z}`)
     }
   }
 }

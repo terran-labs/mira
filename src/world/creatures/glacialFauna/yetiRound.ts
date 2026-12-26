@@ -95,9 +95,17 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
   const across = (p: { x: number; z: number }) => (p.x - hearth.x)*approach.z - (p.z - hearth.z)*approach.x
   // Clear the near file first. Otherwise a crossing walker can be
   // penned in by the very neighbour it is waiting to pass at the start.
-  const coast = Math.sign(across(starts[0]))
-  const rank = site.seats.map((seat, i) => Math.floor(depth[i]) * 2 + (across(seat)*coast < 0 ? 1 : 0))
-  const order = starts.map((_, i) => i).sort((a, b) => rank[a] - rank[b] || a - b)
+  const origin = starts[0], side = across(origin)
+  const front = (origin.x - hearth.x)*approach.x + (origin.z - hearth.z)*approach.z
+  const order = starts.map((_, i) => i).sort((a, b) => {
+    // A side approach shares one turn. Walkers coming around the
+    // back or from the front can instead use both sides in depth order.
+    if (Math.abs(side) > Math.abs(front) && Math.abs(depth[a] - depth[b]) < 1) {
+      const near = (i: number) => across(site.seats[i])*side > 0 ? 0 : 1
+      if (near(a) !== near(b)) return near(a) - near(b)
+    }
+    return depth[a] - depth[b] || a - b
+  })
   let duration = 0, previous = -1
   for (const i of order) {
     const member = group.members[i]
