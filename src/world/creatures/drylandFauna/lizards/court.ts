@@ -183,7 +183,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   let previous=''
   function topple(id:number,x:number,z:number,r:number,hulls:readonly Hull[],time:number) {
     if (strikes[id]===-Infinity && hulls.some(h=>clearance(h,x,z)<r)) strikes[id]=time
-    return ease((time-strikes[id])*3.4)
+    return Number.isFinite(strikes[id]) ? ease((time-strikes[id])*3.4) : 0
   }
   function draw(m:Match,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean,hulls:readonly Hull[],time:number) {
     const runner=animals[m.runner]
