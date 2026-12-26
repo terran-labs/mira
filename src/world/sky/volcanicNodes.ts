@@ -1,6 +1,6 @@
 /** Volcanic skies share the dome's view ray, exposure, extinction and horizon veil.
  * Only the chosen branch is assembled. Distances in the plume are in units of 400 m. */
-import { Break, If, Loop, abs, cos, dot, exp, float, length, max, min, mix, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
+import { Break, If, Loop, abs, dot, exp, float, length, max, mix, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import type { VolcanicSky } from '../weather/volcanicSky'
 
@@ -38,8 +38,8 @@ function section(d: N, vent: N) {
   const axis = vent.xz.div(dist).toVar()
   const facing = dot(axis, d.xz).toVar() as N
   const along = dist.div(max(0.08, facing)).toVar()
-  const p = vec2(dot(d.xz, vec2(axis.y, axis.x.negate())).mul(along), d.y.mul(along).sub(vent.y)).mul(0.0025).toVar() as N
-  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(fade(1000, 1600, dist)).toVar()
+  const p = vec2(d.x.mul(axis.y).sub(d.z.mul(axis.x)).mul(along), d.y.mul(along).sub(vent.y)).mul(0.0025).toVar() as N
+  const weight = smoothstep(0.08, 0.28, facing).mul(smoothstep(40, 180, dist)).mul(fade(1000, 1600, dist)).toVar() as N
   return { p, weight, dist }
 }
 
