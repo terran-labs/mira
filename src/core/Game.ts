@@ -2091,6 +2091,7 @@ export class Game {
         // Use exact destination targets. Minimal shares Low's (#1252), so it asks only for its own simpler looks.
         if (!chain?.warmCovered || !governor?.auto || governor.levelPinned) return
         const entryLevel = governor.level
+        const entryShade = Math.max(0, Math.min(3, Math.round(vehicleShading.value)))
         // Cinematic and Ultra change cascade counts; phones/tablets and severely throttled devices
         // only pre-warm their immediate lower relief level to avoid long hot shader-compile boots.
         const mobile = deviceClassSync() !== 'desktop'
@@ -2101,16 +2102,17 @@ export class Game {
           const preset = this.quality.renderPreset(level, true)
           const shade = Number(preset.value(vehicleShading.def.id))
           // Uncovered Auto drops from Medium+ clamp gfx.vehicleShading to an already-warmed tier
-          // (QualityController.resolveVehicleShading, #408), and manual switches to Low run behind
-          // the quality veil. Skip compiling unused shade = 0 Low fleet pipelines during cold entry
-          // while still warming the lower level's PostChain (base/off) and world passes (#151).
-          const skipLowShade = entryLevel >= 2 && shade === 0
+          // (QualityController.resolveVehicleShading, #408), while manual switches run behind the
+          // quality veil. Skip compiling lower shading tiers (shade < entryShade) during Medium+
+          // cold entry so Desktop High Auto drops keep tier 2 under High's latched CloudBackdrop
+          // graph and Minimal's direct-to-canvas warm matches the exact tier kept at Minimal (#962, #151).
+          const skipLowerShade = entryLevel >= 2 && shade < entryShade
           const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
           const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
-          const drawVariants = () => (!skipLowShade && (shade === 0 || shade === 1 || shade === 2))
+          const drawVariants = () => (!skipLowerShade && (shade === 0 || shade === 1 || shade === 2))
             ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
           // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
-          const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
+          const fleet = !skipLowerShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
             ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
           let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
           const targetKey = chain.coveredVariantKey?.(preset)
@@ -2135,7 +2137,7 @@ export class Game {
             await chain.warmCovered({ yieldFrame, draw: level === 0 ? submit : () => withGear(submit) }, target)
           }
           preparedLevels.add(level)
-          if (!skipLowShade) preparedShades.add(shade)
+          if (!skipLowerShade) preparedShades.add(shade)
         }
       }
       // Longest-Job-First async discovery: dispatch heavy lower-level relief PostChain + world
