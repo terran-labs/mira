@@ -4,7 +4,7 @@ import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { Choir } from '../../src/world/chime/choir'
-import { figureFor, plateTuning } from '../../src/world/chime/figure'
+import { ASH_REACH, figureFor, plateTuning } from '../../src/world/chime/figure'
 import { chimeSites, chimeObstacles, singerPlace, TABLE_HEIGHT } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planets'
@@ -30,7 +30,7 @@ describe('Chime sanctuary', () => {
     const plates = new ChimePlates({scene, world} as Game, {data})
     try {
       const sites = chimeSites(data), site = sites.find(s => s.sanctuary)!
-      expect(site?.sanctuary).toBeDefined()
+      expect(sites.filter(s => s.sanctuary)).toHaveLength(1)
       const { choir, stones } = site.sanctuary!
       expect(choir.length).toBeGreaterThanOrEqual(4)
       expect(choir.length).toBeLessThanOrEqual(7)
@@ -57,7 +57,7 @@ describe('Chime sanctuary', () => {
           let face = 0, foot = 0
           for (let j = 0; j < position.count; j++) {
             const p = new Vector3().fromBufferAttribute(position,j).applyMatrix4(mesh.matrixWorld)
-            if (Math.hypot(uv.getX(j),uv.getY(j)) < .94) {
+            if (Math.hypot(uv.getX(j),uv.getY(j)) <= ASH_REACH + 1e-6) {
               face++
               if (Math.abs(p.y - drums[i].y - TABLE_HEIGHT) > .00001) throw Error('Tilted ash bed')
             }

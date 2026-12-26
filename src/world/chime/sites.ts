@@ -78,7 +78,7 @@ export function clearOfPlates<P extends { x: number; z: number }>(data: TerrainD
 /** Leave the courtyard and its entrance open to drivers. */
 export function plateClearings(data: TerrainData): { x: number; z: number; radius: number }[] {
   return chimeSites(data).flatMap(site => site.sanctuary
-    ? [{ x: site.x, z: site.z, radius: 17 }]
+    ? [{ x: site.x, z: site.z, radius: 17 }, { ...site.sanctuary.choir[0], radius: 17 }]
     : site.plates.map(p => ({ x: p.x, z: p.z, radius: 2.5 })))
 }
 
@@ -268,9 +268,14 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     const candidate = court(site, p)
     if (candidate) { home = p; chosen = candidate }
   }
-  if (home && chosen) sites[home.site] = chosen
+  // Commit the court only after the spiral has had its chance. Otherwise
+  // a nearer replacement in a different slot leaves an empty second court.
+  const finish = () => {
+    if (home && chosen) sites[home.site] = chosen
+    return { sites, home }
+  }
   const original = home ? distance(home) : Infinity
-  if (original <= 400) return { sites, home }
+  if (original <= 400) return finish()
 
   // Spiral out from the base. The end of a row plus its singer is at
   // most ten metres from its centre. Start just past the longest preset
@@ -299,5 +304,5 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     sites[index] = candidate
     return { sites, home: near }
   }
-  return { sites, home }
+  return finish()
 }

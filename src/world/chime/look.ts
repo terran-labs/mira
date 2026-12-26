@@ -68,14 +68,14 @@ const SLAB_NEAR: readonly (readonly [number, number])[] = [
   [0.92, 0.003], [0.94, 0.01], [0.96, 0.018], [0.98, 0.022], [0.995, 0.014], [1, -0.004], [0.99, -0.028], [0.95, -0.046],
   [0.8, -0.072], [0.5, -0.1], [0.2, -0.114],
 ]
-const SLAB_FAR: readonly (readonly [number, number])[] = [[0.93, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
+const SLAB_FAR: readonly (readonly [number, number])[] = [[0.9, 0], [1, 0.006], [0.95, -0.046], [0.5, -0.1]]
 /** Rings of the section that are the ash face. */
 const FACE_RINGS = { near: 7, far: 1 } as const
 
 interface Soup { position: number[]; normal: number[]; uv: number[]; index: number[] }
 
 /**
- * How far this plate's edge strays from the true rounded square at `theta`, as a share of its
+ * How far this plate's edge strays from a true circle at `theta`, as a share of its
  * size: poured by hand, no two alike. Only the rim strays; the ash face keeps its measure.
  */
 function pour(theta: number, variant: number): number {

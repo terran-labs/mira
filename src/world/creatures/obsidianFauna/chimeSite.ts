@@ -128,7 +128,7 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
   // Search can find the planned place before the first draw. Once
   // walking, the same entry follows the singer even beyond sight.
   const unregister = registerWildlifeSource(visit => {
-    if (present()) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime','Chime',true,CHIME_NOTICE)
+    if (present()) visit(liveX,floor+1.5,liveZ,CHIME_RADIUS,5.4,'fire-chime',choir ? 'Chime Sanctuary' : 'Chime',true,CHIME_NOTICE)
   })
   const mark: WildlifeMark = { kind: 'chime', x, z }
   const unmark = registerWildlifeMarkSource(emit => {
@@ -232,7 +232,11 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
         const d = i*CHIME_STEP
         way.push({x:x+d*c,z:z-d*s},{x:x+d*s,z:z+d*c})
       }
-      return { home:x, way }
+      const solids = choir && [
+        ...choir.site.plates, ...choir.site.sanctuary!.stones,
+        ...choir.seats.slice(1).map(seat => ({...seat, radius: CHIME_RADIUS})),
+      ]
+      return { home:x, way, solids }
     // Its plates stand in a row behind it with their writing to one side: from there both are seen.
     }, aside: ASIDE, keep: 12, lensDistance: 6.5, within: VISIT_FAR - .5,
       best: { hx:c*along+s*towards, hz:c*towards-s*along } }
