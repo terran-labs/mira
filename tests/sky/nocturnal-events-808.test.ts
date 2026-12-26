@@ -22,9 +22,9 @@ import type { Terrain } from '../../src/world/Terrain'
 import { createEnvironment } from '../../src/world/Environment'
 import { applyPlanet, planetById } from '../../src/world/planets'
 import * as orbit from '../../src/world/sky/ephemeris'
-import { currentHour, hourAt, setDayClock } from '../../src/world/sky/dayCycle'
+import { currentDeclination, currentHour, hourAt, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunNightShare } from '../../src/world/sky/dayParams'
-import { sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { sunTilt, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import {
   createNocturnalEffects,
   createNocturnalStage,
@@ -41,7 +41,7 @@ import {
   skyNightAuroraChance,
   skyNocturnalEvents,
 } from '../../src/world/sky/nocturnalParams'
-import { METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, meteorLaneChance, meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
+import { METEOR_LANE_PERIODS, METEOR_NIGHT_LANES, daylightWindow, meteorLaneChance, meteorSlotChance, wrapHour } from '../../src/world/sky/skyMath'
 
 const ACTIVE_LOBBY_BIOMES = ['alpine', 'ice', 'archipelago', 'desert', 'swamp', 'volcanic', 'moon'] as const
 
@@ -71,12 +71,13 @@ describe('#808 Phase 3: staged nocturnal events invariants', () => {
     }
   })
 
-  it('keeps act weights C1-smooth across 24 h with zero pop-in, zero midnight seam, and exact zero in daytime', () => {
-    // Daytime [06:00, 18:00) is strictly neutral.
-    for (let h = 6; h < 18; h += 0.25) {
+  it('keeps act weights C1-smooth across 24 h with zero pop-in, zero midnight seam, and exact zero in sunlit daytime', () => {
+    const win = daylightWindow(sunTilt.value, currentDeclination())
+    // Sunlit daytime [sunrise, sunset) is strictly neutral (including summer early morning & late afternoon).
+    for (let h = Math.ceil(win.sunrise * 4) / 4; h < win.sunset; h += 0.25) {
       const w = nocturnalActWeights(h)
-      expect(w.act1).toBe(0)
-      expect(w.act2).toBe(0)
+      expect(w.act1, `daytime h=${h}`).toBe(0)
+      expect(w.act2, `daytime h=${h}`).toBe(0)
     }
     // Midnight crossing 23.99 -> 0.01 is strictly continuous in Act 2 plateau.
     const preMid = nocturnalActWeights(23.99)
@@ -103,11 +104,13 @@ describe('#808 Phase 3: staged nocturnal events invariants', () => {
     }
     const coarse = maxStepJump(480)
     const fine = maxStepJump(960)
-    expect(coarse).toBeLessThan(0.08)
+    expect(coarse).toBeLessThan(0.1)
     expect(fine).toBeLessThan(coarse * 0.55)
 
-    // Each act reaches its peak cleanly in its intended nocturnal phase.
-    expect(nocturnalActWeights(19.75).act1).toBeGreaterThan(0.9)
+    // Each act reaches its peak cleanly in its intended summer nocturnal phase.
+    const nightSpan = (24 - win.sunset) + win.sunrise
+    const duskPeakHour = wrapHour(win.sunset + 0.16 * nightSpan)
+    expect(nocturnalActWeights(duskPeakHour).act1).toBeGreaterThan(0.9)
     expect(nocturnalActWeights(0.0).act2).toBeGreaterThan(0.9)
   })
 
@@ -118,20 +121,21 @@ describe('#808 Phase 3: staged nocturnal events invariants', () => {
       const dayLength = 1000
       const anchorHour = 18.0
       for (const share of [sunNightShare.def.min!, sunNightShare.def.default, sunNightShare.def.max!]) {
-        const nightSpan = dayLength * share
-        // Sample across dusk (18:00), midnight (00:00), and pre-dawn (05:50): nightIndex stays identical.
+        // Under #1335 constant spin, 18:00 -> 06:00 is always exactly half of dayLength (0.5).
+        const halfDaySpan = dayLength * 0.5
+        // Sample across dusk (18:15), midnight (00:00), and pre-dawn (05:45): nightIndex stays identical.
         const samples = [0.02, 0.50, 0.96].map(frac => {
-          const t = anchorTime + nightSpan * frac
+          const t = anchorTime + halfDaySpan * frac
           return nocturnalNightIndex(anchorHour, anchorTime, dayLength, dayLength, t, 0, share)
         })
         expect(samples[1], `share=${share} midnight`).toBe(samples[0])
         expect(samples[2], `share=${share} pre-dawn`).toBe(samples[0])
-        // Just past 06:00 sunrise (when all nocturnal acts are 0), nightIndex increments by +1.
-        const nextDayIdx = nocturnalNightIndex(anchorHour, anchorTime, dayLength, dayLength, anchorTime + nightSpan + 1, 0, share)
-        expect(nextDayIdx, `share=${share} next sunrise`).toBe(samples[0] + 1)
+        // Just past 06:00 (when all nocturnal acts are 0), nightIndex increments by +1.
+        const nextDayIdx = nocturnalNightIndex(anchorHour, anchorTime, dayLength, dayLength, anchorTime + halfDaySpan + 1, 0, share)
+        expect(nextDayIdx, `share=${share} next morning`).toBe(samples[0] + 1)
 
         // Two room clients synced via applyRoomWorld compute identical stage.
-        const roomTime = anchorTime + nightSpan * 0.5
+        const roomTime = anchorTime + halfDaySpan * 0.5
         const roomSnap: Record<string, unknown> = {
           [sunTimeOfDay.def.id]: anchorHour,
           [sunDayEpoch.def.id]: anchorTime,

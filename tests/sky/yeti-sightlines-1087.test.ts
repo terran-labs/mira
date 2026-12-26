@@ -48,9 +48,9 @@ it.each([0, 4])('matches the Glacial sky at hearth longitude with a year of %i d
     const hour = wrapHour(hourAt(17, epoch, 600, now) + 3)
     expect(view.localHour).toBeCloseTo(hour)
     const sun: Vec3 = [0, 0, 0]
-    const bodies = surfaceSky('ice', now, hour, 54, 37, sun).filter(p => p.kind === 'neighbour')
+    const bodies = surfaceSky('ice', now, hour, view.latitudeDeg, 37, sun).filter(p => p.kind === 'neighbour')
     near(view.sun.direction, sun)
-    near(sunDirection(hour, 54, 37, undefined, glacialDeclinationAt(now)), sun)
+    near(sunDirection(hour, view.latitudeDeg, 37, undefined, glacialDeclinationAt(now)), sun)
     expect(view.neighbours.length).toBeGreaterThan(0)
     expect(view.neighbours.map(p => p.id)).toEqual(bodies.map(p => p.id))
     view.neighbours.forEach((p, i) => {
@@ -63,7 +63,7 @@ it.each([0, 4])('matches the Glacial sky at hearth longitude with a year of %i d
   const view = hearthSightlines(eye, plain, glacialSkyAt(now))
   expect(view.neighbours).toEqual([])
   const sun: Vec3 = [0, 0, 0]
-  surfaceSky('ice', now, view.localHour, 54, 37, sun)
+  surfaceSky('ice', now, view.localHour, view.latitudeDeg, 37, sun)
   near(view.sun.direction, sun)
 })
 
@@ -83,11 +83,10 @@ it('uses the day clock for lighting and hides all neighbours when the lobby sky 
 })
 
 it('points at the upper rotation pole in either hemisphere, independent of season and time', () => {
-  for (const z of [-128, 128]) {
-    const sign = z < 0 ? 1 : -1
+  for (const sign of [1, -1]) {
     for (const hour of [0, 13]) {
-      const sky = { ...glacialSkyAt(epoch), hour, azimuth: 37, tilt: 54, scale: 1, declination: .3 }
-      const view = hearthSightlines({ ...eye, z }, plain, sky)
+      const sky = { ...glacialSkyAt(epoch), hour, azimuth: 37, tilt: sign * 54, scale: 1, declination: .3 }
+      const view = hearthSightlines({ ...eye, z: 0 }, plain, sky)
       const frame = starFrame((h, dec, out) => sunDirection(h, sign * 54, 37, out, dec), view.localHour)
       near(view.pole.direction, [sign * frame[6], sign * frame[7], sign * frame[8]])
       expect(view.pole.elevationDeg).toBeCloseTo(54)
@@ -97,7 +96,7 @@ it('points at the upper rotation pole in either hemisphere, independent of seaso
 })
 
 it('waits for the rising centre to clear a ridge in the rotated east and ignores sunset', () => {
-  const sky = { ...glacialSkyAt(epoch), scale: 0, azimuth: 90, curve: 0, declination: 0 }
+  const sky = { ...glacialSkyAt(epoch), scale: 0, tilt: 0, azimuth: 90, curve: 0, declination: 0 }
   const ridge = { ...plain, heightAt: (x: number, z: number): number =>
     Math.abs(x - eye.x) < 1 && Math.abs(z - eye.z + 20) < 2 ? 8 : 0 }
   const view = (hour: number, terrain = ridge) =>
