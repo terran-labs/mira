@@ -9,7 +9,8 @@ import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { LOBBY_POPULATION_DAY_MS, type PopulationSql } from '../../server/lobbyPopulation'
 import {
-  COOKIE_MAX_AGE_S, MAX_REPORT_KEYS, PLAYERS_TODAY_DAY_MS, PLAYERS_TODAY_FRESH_MS, PLAYERS_TODAY_HEADER, PLAYERS_TODAY_PUSH_MS,
+  COOKIE_MAX_AGE_S, MAX_REPORT_KEYS, PLAYERS_TODAY_DAY_MS, PLAYERS_TODAY_FRESH_MS, PLAYERS_TODAY_HEADER,
+  PLAYERS_TODAY_PRESENCE_WAIT_MS, PLAYERS_TODAY_PUSH_MS, PLAYERS_TODAY_READ_MS,
   PlayersTodayDO, PlayersTodayStore, SharedPlayersToday, newPlayerId, playerCookie, playersTodayDigest, readPlayerId,
 } from '../../server/playersToday'
 import { Room, type Peer } from '../../server/room'
@@ -27,7 +28,7 @@ const sqlOf = (database: DatabaseSync): PopulationSql => ({
 })
 const digest = (n: number) => playersTodayDigest(n.toString(16).padStart(32, '0'))
 
-afterEach(() => { vi.restoreAllMocks() })
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('the Players today cookie', () => {
   const id = 'ab'.repeat(16)
@@ -338,6 +339,188 @@ describe('two hosts sharing one counter', () => {
     const host = registry()
     await host.report('room', [digest(1)])
     expect(await host.population()).toEqual({ online: 1, today: 1 })
+  })
+})
+
+describe('cold /presence bounded shared counter read (#1314)', () => {
+  function controlledRegistry(onFetch: (req: Request) => Promise<Response>) {
+    const database = new DatabaseSync(':memory:')
+    const pending: Promise<unknown>[] = []
+    const kv = new Map<string, unknown>()
+    const state = {
+      id: '#status',
+      storage: {
+        sql: sqlOf(database), get: async (k: string) => kv.get(k), put: async (k: string, v: unknown) => { kv.set(k, v) },
+        getAlarm: async () => null, setAlarm: async () => {}, deleteAll: async () => {},
+        transactionSync<T>(fn: () => T): T { database.exec('BEGIN'); try { const r = fn(); database.exec('COMMIT'); return r } catch (e) { database.exec('ROLLBACK'); throw e } },
+      },
+      getWebSockets: () => [], blockConcurrencyWhile: async (fn: () => Promise<void>) => fn(), waitUntil: (p: Promise<unknown>) => { pending.push(p) },
+    }
+    const env = {
+      ROOMS: { idFromName: (n: string) => n },
+      PLAYERS_TODAY: { idFromName: (n: string) => n, get: () => ({ fetch: onFetch }) },
+    }
+    const reg = new RoomDO(state as never, env as never)
+    return {
+      reg,
+      presence: async () => (await (await reg.fetch(new Request('https://registry/presence'))).json()).population,
+      settle: async () => { while (pending.length) await pending.shift() },
+      close: () => database.close(),
+    }
+  }
+
+  it('returns today on the very first cold /presence and again immediately after a 3-minute quiet spell', async () => {
+    let now = Date.UTC(2026, 11, 25, 21, 56)
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let count = 11
+    let calls = 0
+    const host = controlledRegistry(async () => { calls++; return Response.json({ today: count }) })
+    try {
+      expect(await host.presence()).toEqual({ online: 0, today: 11 })
+      expect(calls).toBe(1)
+
+      // After PLAYERS_TODAY_FRESH_MS (3 minutes) of quiet, sharedToday.today(now) expires;
+      // the first /presence awaits the fresh count rather than returning a blank day.
+      count = 14
+      now += PLAYERS_TODAY_FRESH_MS
+      expect(await host.presence()).toEqual({ online: 0, today: 14 })
+      expect(calls).toBe(2)
+    } finally {
+      host.close()
+    }
+  })
+
+  it('coalesces concurrent cold /presence requests onto a single PlayersTodayDO read', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 21, 56))
+    let calls = 0
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    let release!: (res: Response) => void
+    const host = controlledRegistry(() => {
+      calls++
+      markStarted()
+      return new Promise<Response>(resolve => { release = resolve })
+    })
+    try {
+      const first = host.presence()
+      const second = host.presence()
+      const third = host.presence()
+      await started
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(calls).toBe(1)
+      release(Response.json({ today: 19 }))
+      expect(await Promise.all([first, second, third])).toEqual([
+        { online: 0, today: 19 },
+        { online: 0, today: 19 },
+        { online: 0, today: 19 },
+      ])
+      expect(calls).toBe(1)
+    } finally {
+      host.close()
+    }
+  })
+
+  it('never blocks /report, /assign, or /totals while PlayersTodayDO is pending, and coalesces /presence onto /report\'s in-flight flush', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 21, 56))
+    let calls = 0
+    let release!: (res: Response) => void
+    const host = controlledRegistry(() => {
+      calls++
+      return new Promise<Response>(resolve => { release = resolve })
+    })
+    try {
+      const reportRes = await host.reg.fetch(new Request('https://registry/report', {
+        method: 'POST', body: JSON.stringify({ room: 'world', players: 1, active: 1, populationKeys: [digest(1)] }),
+      }))
+      expect(reportRes.status).toBe(204)
+      expect(calls).toBe(1)
+
+      // /totals and /assign also return immediately while PlayersTodayDO is stalled.
+      const totalsRes = await host.reg.fetch(new Request('https://registry/totals'))
+      expect(totalsRes.status).toBe(200)
+      const assignRes = await host.reg.fetch(new Request('https://registry/assign', {
+        method: 'POST', body: JSON.stringify({ base: 'alpine' }),
+      }))
+      expect(assignRes.status).toBe(200)
+
+      // A cold /presence arriving now joins /report's in-flight flush without a second RPC.
+      const presencePromise = host.presence()
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(calls).toBe(1)
+      release(Response.json({ today: 8 }))
+      expect(await presencePromise).toEqual({ online: 1, today: 8 })
+      expect(calls).toBe(1)
+    } finally {
+      host.close()
+    }
+  })
+
+  it('does not delay warm /presence requests when a background refresh is due', async () => {
+    let now = Date.UTC(2026, 11, 25, 21, 56)
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    let calls = 0
+    let releaseRefresh!: (res: Response) => void
+    const host = controlledRegistry(() => {
+      calls++
+      if (calls === 1) return Promise.resolve(Response.json({ today: 11 }))
+      return new Promise<Response>(resolve => { releaseRefresh = resolve })
+    })
+    try {
+      expect(await host.presence()).toEqual({ online: 0, today: 11 })
+      // Past PLAYERS_TODAY_READ_MS (20s) but inside PLAYERS_TODAY_FRESH_MS (3m):
+      // returns cached 11 immediately while refreshing in the background.
+      now += PLAYERS_TODAY_READ_MS
+      expect(await host.presence()).toEqual({ online: 0, today: 11 })
+      expect(calls).toBe(2)
+      releaseRefresh(Response.json({ today: 12 }))
+      await host.settle()
+      expect(await host.presence()).toEqual({ online: 0, today: 12 })
+    } finally {
+      host.close()
+    }
+  })
+
+  it('bounds cold /presence wait to PLAYERS_TODAY_PRESENCE_WAIT_MS and lets the background read finish warming the cache', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(Date.UTC(2026, 11, 25, 21, 56))
+    let markStarted!: () => void
+    const started = new Promise<void>(resolve => { markStarted = resolve })
+    let release!: (res: Response) => void
+    const host = controlledRegistry(() => {
+      markStarted()
+      return new Promise<Response>(resolve => { release = resolve })
+    })
+    try {
+      let settled = false
+      const first = host.presence().then(p => { settled = true; return p })
+      await started
+      await vi.advanceTimersByTimeAsync(PLAYERS_TODAY_PRESENCE_WAIT_MS - 1)
+      expect(settled).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await first).toEqual({ online: 0 })
+
+      // When the slow counter read finally answers in waitUntil, subsequent /presence calls see it.
+      release(Response.json({ today: 23 }))
+      await host.settle()
+      expect(await host.presence()).toEqual({ online: 0, today: 23 })
+    } finally {
+      host.close()
+    }
+  })
+
+  it('falls back immediately to omitting today on HTTP error without stalling follow-up requests during backoff', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 21, 56))
+    let calls = 0
+    const host = controlledRegistry(async () => { calls++; return new Response('boom', { status: 500 }) })
+    try {
+      expect(await host.presence()).toEqual({ online: 0 })
+      expect(calls).toBe(1)
+      // During PLAYERS_TODAY_PUSH_MS failure backoff, follow-up /presence skips the counter immediately.
+      expect(await host.presence()).toEqual({ online: 0 })
+      expect(calls).toBe(1)
+    } finally {
+      host.close()
+    }
   })
 })
 

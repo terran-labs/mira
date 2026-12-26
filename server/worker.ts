@@ -26,8 +26,8 @@ import {
 import { PresenceReporter } from './presenceReporter'
 import { LOBBY_POPULATION_DAY_MS, LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
 import {
-  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday, newPlayerId, playerCookie,
-  playersTodayDigest, readPlayerId, readPlayersTodayDigest,
+  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_PRESENCE_WAIT_MS, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday,
+  newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
 import { ATTACHMENT_PAUSE_MS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
@@ -1110,20 +1110,51 @@ export class RoomDO {
   private populationStoreFailed = false
   /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
   private readonly sharedToday = new SharedPlayersToday()
+  private sharedTodayFlush: Promise<void> | null = null
   private sharedBackfilled = false
 
-  /** Send what the shared counter is owed, in the background; never awaited by a room or the lobby. */
-  private flushSharedToday(now: number): void {
+  /**
+   * Send what the shared counter is owed (or read its total) in the background, coalescing
+   * concurrent callers onto one in-flight request. Never awaited by `/report`, `/assign`, or room paths.
+   */
+  private flushSharedToday(now: number): Promise<void> | null {
+    if (this.sharedTodayFlush) return this.sharedTodayFlush
     const counter = this.env.PLAYERS_TODAY
-    if (!counter || !this.sharedToday.due(now)) return
+    if (!counter || !this.sharedToday.due(now)) return null
     const stub = counter.get(counter.idFromName(PLAYERS_TODAY_ID))
-    this.state.waitUntil(this.sharedToday.flush(now, async entries => {
+    const flight = this.sharedToday.flush(now, async entries => {
       const res = await stub.fetch(entries
         ? new Request('https://players-today/report', { method: 'POST', body: JSON.stringify({ entries }), signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) })
         : new Request('https://players-today/count', { signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) }))
       if (!res.ok) throw new Error(`players today ${res.status}`)
       return (await res.json() as { today?: unknown }).today as number
-    }).catch(() => logEvent('error', { where: 'players_today' })))
+    }).catch(() => logEvent('error', { where: 'players_today' })).finally(() => {
+      if (this.sharedTodayFlush === flight) this.sharedTodayFlush = null
+    })
+    this.sharedTodayFlush = flight
+    this.state.waitUntil(flight)
+    return flight
+  }
+
+  /**
+   * Read the shared day total for `/presence` (#1314). Warm totals return immediately while any due
+   * refresh runs in the background; when cold or past `PLAYERS_TODAY_FRESH_MS`, await the coalesced
+   * flush up to `PLAYERS_TODAY_PRESENCE_WAIT_MS` before falling back to omitting `today`.
+   */
+  private async readSharedToday(now: number): Promise<number | null> {
+    const flight = this.flushSharedToday(now)
+    const warm = this.sharedToday.today(now)
+    if (warm !== null || !flight) return warm
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        flight,
+        new Promise<void>(resolve => { timer = setTimeout(resolve, PLAYERS_TODAY_PRESENCE_WAIT_MS) }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    return this.sharedToday.today(now)
   }
 
   private populationStore(): LobbyPopulationStore | null {
@@ -1174,7 +1205,7 @@ export class RoomDO {
     }
   }
 
-  private populationSnapshot(now: number, hasKnownRooms: boolean) {
+  private async populationSnapshot(now: number, hasKnownRooms: boolean) {
     if (this.populationStoreFailed) return undefined
     if (!this.population) {
       try {
@@ -1185,8 +1216,7 @@ export class RoomDO {
           if (!this.env.PLAYERS_TODAY) return { online: 0, today: 0 }
           // An empty host bound to the shared counter: its live zero is exact, but the day is the
           // counter's (other hosts may have counted players today), so it is read, never assumed 0.
-          this.flushSharedToday(now)
-          const today = this.sharedToday.today(now)
+          const today = await this.readSharedToday(now)
           return today === null ? { online: 0 } : { online: 0, today }
         }
         this.population = store.load(now)
@@ -1203,11 +1233,14 @@ export class RoomDO {
     // Shared: the day's count is the counter's, or left out while it cannot be read. Never this
     // host's own smaller number in its place. The live count stays this host's. The read is kept
     // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
-    this.flushSharedToday(now)
-    const today = this.sharedToday.today(now)
     // A live room whose players' keys are unknown never reached the counter either: its day would
-    // undercount, so it is withheld (still warmed) until fresh complete reports or the lease's end.
-    if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
+    // undercount, so it is withheld (still warmed in the background) until fresh complete reports or the lease's end.
+    if (local.today === undefined) {
+      this.flushSharedToday(now)
+      return local.online !== undefined ? online : undefined
+    }
+    const today = await this.readSharedToday(now)
+    if (today === null) return local.online !== undefined ? online : undefined
     return { ...online, today }
   }
   /** Only on the registry instance: the overflow runtime flag (ON by default unless killed via /overflow, #1274). */
@@ -1438,9 +1471,10 @@ export class RoomDO {
     }
     const now = Date.now()
     const presence = path === '/presence' ? registry.presence(now) : null
-    return new Response(JSON.stringify(presence
-      ? { ...presence, population: this.populationSnapshot(now, presence.byRecipe.length > 0) }
-      : registry.totals(now)), {
+    const body = presence
+      ? { ...presence, population: await this.populationSnapshot(now, presence.byRecipe.length > 0) }
+      : registry.totals(now)
+    return new Response(JSON.stringify(body), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
