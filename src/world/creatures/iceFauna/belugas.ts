@@ -19,7 +19,8 @@ import type { IceBody } from './pose'
 export interface BelugaHome {
   /** Centre of the swim, outward unit normal and the place on firm ice facing the spyhop. */
   x: number; z: number; nx: number; nz: number; bankX: number; bankZ: number
-  sea: number; size: number; offset: number
+  /** Metres the watcher can follow the shelf up from the deep round. */
+  advance: number; sea: number; size: number; offset: number
 }
 
 export const BELUGA_PERIOD = 90
@@ -27,7 +28,7 @@ export const BELUGA_NOTICE = 48
 export const BELUGA_CALF = 2 / 3
 export const RING_TIMES = [12, 14.25] as const
 export const BELUGA_RADIUS = 17
-const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 4.6
+const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
 // Equal steps along the four sides of a square. Normalising these
 // headings leaves only a few metres between candidates in a small basin.
 const SIDE = 16
@@ -36,9 +37,9 @@ const TAU = 2 * Math.PI
 
 /** Keep even the far shore of the narwhals' run free. Each cross section
  * spans both possible banks, the central lane and the paths between them. */
-function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes?: FloePlan): boolean {
+function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes?: FloePlan, room = ROOM): boolean {
   if (floes) for (let i = 0; i < floes.count; i++) {
-    if (wrapDistance(x, z, floes.homeX[i], floes.homeZ[i], size) < ROOM + floes.radius[i] + floes.amp[i] + 2) return false
+    if (wrapDistance(x, z, floes.homeX[i], floes.homeZ[i], size) < room + floes.radius[i] + floes.amp[i] + 2) return false
   }
   if (pod) {
     for (let i = 0; i < pod.line.length; i += 2) {
@@ -46,7 +47,26 @@ function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes
       let span = 0
       for (const shore of pod.shores) span = Math.max(span, wrapDistance(a, b, shore[i], shore[i + 1], size))
       // Turns, the outer swimmer's excursion, tusk and the gaps between samples.
-      if (wrapDistance(x, z, a, b, size) < ROOM + span + 17) return false
+      if (wrapDistance(x, z, a, b, size) < room + span + 17) return false
+    }
+  }
+  return true
+}
+
+/** Swim up the slope only as the tail rises off the bottom. Check the
+ * approach and both sides of the flukes. A second, smaller reservation
+ * covers the whole excursion beyond the deep circle. */
+function climb(leads: LeadPlan, world: IceWorld, pod: NarwhalPod | null, floes: FloePlan | undefined,
+  x: number, z: number, nx: number, nz: number, advance: number): boolean {
+  const mid = R + advance/2
+  if (!apart(x + mid*nx, z + mid*nz, leads.size, pod, floes, advance/2 + 4)) return false
+  for (let i = 0; i <= 10; i++) {
+    const up = i/10, reach = R + up*advance
+    const px = x + nx*reach, pz = z + nz*reach
+    // Allow for the collider grid interpolating the ragged shelf.
+    const need = 2.24 + 2.5 + .35 - 2.54*up
+    for (let side = -1; side <= 1; side++) {
+      if (leadDepthAt(leads, world, px - side*nz, pz + side*nx, leads.cell) < need) return false
     }
   }
   return true
@@ -61,7 +81,7 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
   const { size, sea, caps, cell } = leads
   const water = waterBodiesForData(data, sea)
   const inset = ROOM + RAGGED_AMP * leads.ragged + cell + DEPTH * leads.shelf / SHELF_DROP
-  let home: BelugaHome | null = null, best = Infinity
+  let home: BelugaHome | null = null, best = Infinity, nearest = Infinity
   // Sample each round end. Use the endpoint furthest
   // along the bearing so the length of a lead never hides the bank.
   for (let i = 0; i < caps.length; i += 5) {
@@ -75,16 +95,31 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
       const len = Math.sqrt(u*u + v*v), nx = u/len, nz = v/len
       const end = (caps[i + 2] - caps[i])*nx + (caps[i + 3] - caps[i + 1])*nz > 0 ? i + 2 : i
       const x = wrapCoord(caps[end] + nx*(r - inset), size), z = wrapCoord(caps[end + 1] + nz*(r - inset), size)
-      const bankX = wrapCoord(x + nx*(inset + 5), size), bankZ = wrapCoord(z + nz*(inset + 5), size)
+      // Stop at the first car length of solid ice, with a clear run in.
+      let back = 0
+      while (back <= 8 && leadEdgeAt(leads, x + nx*(inset + back), z + nz*(inset + back)) < 2.75) back += .5
+      if (back > 8) continue
+      const bankX = wrapCoord(x + nx*(inset + back), size), bankZ = wrapCoord(z + nz*(inset + back), size)
       const d = wrapDistance(arrival?.x ?? 0, arrival?.z ?? 0, bankX, bankZ, size)
-      if (d >= best || leadEdgeAt(leads, bankX, bankZ) < 3 || !flatIce(world, bankX, bankZ)) continue
+      if ((nearest <= 18 && d >= best) || !flatIce(world, bankX, bankZ) ||
+        !flatIce(world, bankX + nx*6, bankZ + nz*6)) continue
       if (leadOpenAt(leads, x, z, DEPTH) < ROOM - .001 || !apart(x, z, size, pod, floes)) continue
       const deepX = x - R*nx, deepZ = z - R*nz
       const depth = leadDepthAt(leads, world, deepX, deepZ, cell)
       const zone = waterPropertiesAt(water, deepX, deepZ, { body: SEA_BODY, level: sea, depth })
       if (!zone?.habitat.whales || zone.class !== 'ocean' || zone.temperature !== 'cold' || zone.salinityProxy !== 1) continue
-      best = d
-      home = { x, z, nx, nz, bankX, bankZ, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }
+      // Prefer a close bank near the landing. Outside the preferred
+      // distance, take the shortest view available up to 24 metres.
+      const start = inset + back - R
+      for (let gap = Math.max(14, Math.ceil(start - 10)); gap <= Math.min(24, Math.max(nearest, 18)); gap++) {
+        if (gap > start || (gap === nearest && d >= best)) break
+        const advance = start - gap
+        if (!climb(leads, world, pod, floes, x, z, nx, nz, advance)) continue
+        nearest = gap
+        best = d
+        home = { x, z, nx, nz, bankX, bankZ, advance, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }
+        break
+      }
     }
   }
   return home
@@ -126,13 +161,14 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   const phase = s * TAU / BELUGA_PERIOD
   const turn = along * TAU / (run - RAMP) - (m ? .64 + .075*Math.sin(phase) : 0) - (m === 2 ? .21 : 0)
   const a = Math.cos(turn), c = Math.sin(turn), dx = nx*a - nz*c, dz = nz*a + nx*c
-  const bank = m === 0 ? pulse(s, -6, 1, 14, 21) : 0
+  const bank = m === 0 ? pulse(s, -7, 0, 14, 21) : 0
+  const reach = R + home.advance
   let quiet = 0, noise = 0, look = 0
   if (bank) {
     // Linger facing the bank even while alone. A parked car draws the
     // gaze. All drivers contribute so two equally close cars never swap.
     for (const v of people) {
-      const vx = wrapDelta(x + R*nx, v.x, size), vz = wrapDelta(z + R*nz, v.z, size)
+      const vx = wrapDelta(x + reach*nx, v.x, size), vz = wrapDelta(z + reach*nz, v.z, size)
       const near = smooth(Math.hypot(vx, vz, v.y - sea), BELUGA_NOTICE, BELUGA_NOTICE - 12)
       const fast = smooth(Math.hypot(v.vx ?? 0, v.vz ?? 0), 1, 11)
       noise = Math.max(noise, near*fast)
@@ -149,36 +185,48 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
 
   // Give up the surface well before a hull reaches this part of the
   // swim. Only the animal moves, never the car or the ice it rests on.
+  const rise = m === 0 ? pulse(s, -5, 1.8, 6.6, 11.9) : 0
   let duck = 0
   for (const v of vehicles) {
-    const gap = wrapDistance(b.x, b.z, v.x, v.z, size) - (v.hull ?? v.radius ?? 2)
-    duck = Math.max(duck, smooth(gap, 12, 3)*smooth(Math.abs(v.y - sea), 10, 4))
+    // Test the whole climb so a dive cannot pull her back through a hull.
+    const vx = wrapDelta(b.x, v.x, size), vz = wrapDelta(b.z, v.z, size)
+    const along = Math.max(0, Math.min(home.advance*rise, vx*nx + vz*nz))
+    const gap = Math.hypot(vx - nx*along, vz - nz*along) - (v.hull ?? v.radius ?? 2)
+    duck = Math.max(duck, smooth(gap, 10, 3)*smooth(Math.abs(v.y - sea), 10, 4))
   }
   const up = (1 - duck)*(1 - noise)
-  const watch = m === 0 ? pulse(s,-4,2,6,11)*up : 0
-  const show = watch*(.7 + .3*quiet)
+  const watch = rise*up
+  const show = watch*(.88 + .12*quiet)
+  b.x = wrapCoord(b.x + nx*home.advance*show, size)
+  b.z = wrapCoord(b.z + nz*home.advance*show, size)
   const air = m === 0 ? pulse(s,39,44,46,51) : pulse(s,1 + m*4,5 + m*4,7 + m*4,12 + m*4)
     + pulse(s,48 + m*3,52 + m*3,54 + m*3,59 + m*3)
   const breath = air*(1 - duck)
   const hold = pulse(s,-6,0,REST,REST + RAMP)
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
-  const depth = rest + (2.24 - rest)*bank + 1.2*noise*bank
-  b.y = sea - (depth + (3.8 - depth)*duck - (depth - .18)*breath - (depth - .08)*show)
-  b.pitch = 1.14*show + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
-  b.yaw = -Math.atan2(nz,nx) - turn - Math.PI/2 + bank*(Math.PI/2 - .6*look)
-  b.roll = .09*Math.sin(phase*5 + m) - .14*watch
+  const depth = rest + (2.24 - rest)*bank + .68*noise*bank
+  b.y = sea - (depth + (2.95 - depth)*duck - (depth - .18)*breath - (depth + .30)*show)
+  b.pitch = 1.36*show + .12*breath + .24*bank*up*(1 - watch) + .04*Math.sin(phase*4 + m)*(1 - hold)
+  // Stand first. Only then bend the neck, hold the driver's gaze
+  // through two small nods, and straighten before slipping back.
+  const nod = m === 0 ? pulse(s,1.8,3.05,5.35,6.6)*show : 0
+  const tilt = Math.sin(Math.max(0, Math.min(2, (s - 3.05)/1.15))*Math.PI)
+  const glance = .4*look + .055*Math.sin(s*1.2)*(1 - pulse(s,8,11,15,16))
+  const head = glance*(1 - watch) + .03*tilt*nod
+  b.yaw = -Math.atan2(nz,nx) - turn - Math.PI/2 + bank*(Math.PI/2 - look + head)
+  b.roll = .09*Math.sin(phase*5 + m)*(1 - watch)
   const time = s + 8
   const push = m === 0 ? (pulse(s,10.85,12,12.2,13.2) + pulse(s,13.25,14.25,14.45,15.4))*up : 0
   b.act = duck > .5 || bank*noise > .5 ? 'dip' : show > .35 ? 'spyhop' : push > .2 ? 'blow ring' :
     breath > .75 ? 'breathe' : hold > .8 ? 'wait' : 'swim'
-  p.headYaw = bank*(.4*look + .055*Math.sin(s*1.2)*(1 - pulse(s,8,11,15,16)))
-  p.headPitch = -.13*watch - .09*push
-  p.headRoll = -.22*watch
+  p.headYaw = bank*head
+  p.headPitch = nod*(.98 + .14*tilt*tilt) - .09*push
+  p.headRoll = .09*nod*tilt
   p.blink = pulse((time + 3*m) % 9, 3,3.2,3.25,3.63)
   p.strokePhase = strokePhase(s, (m === 2 ? 51 : 40)/BELUGA_PERIOD, m*.37)
   p.stroke = .14 + .58*(1 - hold) + .13*show
   p.bend = .19*(1 - hold)
-  p.arch = .18*show + .07*push
+  p.arch = .07*push
   p.flipperL = .4 + .24*hold + .17*show
   p.flipperR = .4 + .24*hold - .13*show
   p.melon = push + .2*show
