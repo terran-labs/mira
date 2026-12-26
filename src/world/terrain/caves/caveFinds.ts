@@ -49,7 +49,7 @@ const hex = (h: number): RGB => { const c = new THREE.Color(h); return { r: c.r,
 const PALETTES: Record<number, readonly RGB[]> = {
   0: [hex(0xf2a74b), hex(0xe86b7a), hex(0xa86de0), hex(0xffd27a)],
   1: [hex(0xf0b854), hex(0xb47ce8), hex(0x52c4cc), hex(0xfae09e)],
-  2: [hex(0x8fd8ff), hex(0x56d89e), hex(0xa68cf5), hex(0xd8f0ff)],
+  2: [hex(0xb3bfcd), hex(0x9783b4), hex(0xc7b09c), hex(0xd8e0e7)],
   3: [hex(0x3cd9a8), hex(0x46c8e8), hex(0xf5b858), hex(0x66e088)],
   4: [hex(0x58b8ff), hex(0x6ef0e8), hex(0x9e94ff), hex(0xdaf4ff)],
   5: [hex(0xa368f2), hex(0x6d8ef7), hex(0xd49eff), hex(0x5ec7e6)],
@@ -318,10 +318,11 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   const seg = lod === 0 ? 28 : 14
   const ax = Math.sqrt(form.aspect), az = 1 / ax
   // The broken rim: its radius and height wander round the circle.
-  const rimR = (a: number) => R * (1 + form.rimAmp * ringNoise(f.seed ^ 0x51, a, form.rimFreq))
+  const rimR = (a: number) => R * (1 + (0.17 + form.rimAmp) * ringNoise(f.seed ^ 0x51, a, form.rimFreq)
+    + 0.08 * ringNoise(f.seed, a * 4, 3))
   // The nodule stands well proud of the wall, so the hollow inside it never reaches back to the
   // wall (#724 frames: the cave rock showed through the bottom of a deep hollow as a black hole).
-  const rimH = (a: number) => R * (0.78 + 0.1 * ringNoise(f.seed ^ 0x93, a, 3))
+  const rimH = (a: number) => R * (0.76 + 0.19 * ringNoise(f.seed ^ 0x93, a, 5))
   const ang = (j: number) => (j / seg) * Math.PI * 2
   const ring = (j: number, k: number, h: number) => { const a = ang(j); return at(fr, Math.cos(a) * k * ax, h, Math.sin(a) * k * az) }
   const stone = scaleRGB(STONE, 0.95)
@@ -354,8 +355,7 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   }
   gridSurface(bd, holRows, seg, true, holAt,
     (i, j) => lerpRGB(lerpRGB(lerpRGB(f.colour, WHITE, 0.12), deep, i / (holRows - 1)), scaleRGB(deep, 0.7), 0.25 + 0.25 * ringNoise(f.seed ^ (i * 31), ang(j) * 3, 4)),
-    i => [1, 0.3 + 0.7 * (i / (holRows - 1)), 0.6, 0.37], true)
-  if (lod === 1) return
+    i => [1, 0.3 + 0.7 * (i / (holRows - 1)), 0.6, 0.37])
   // 4. A lining of stubby crystals packed shoulder to shoulder, growing inward from the hollow's
   //    wall, larger and more crowded the further back they stand (#724 frames: sparse thin needles
   //    radiating from one point read as a starburst in a bowl, not a druse).
@@ -370,7 +370,7 @@ function buildGeode(bd: Builder, f: CaveFind, lod: 0 | 1): void {
       const inward = centre.clone().sub(p).normalize().add(jitter).normalize()
       const len = R * (form.pMin + (form.pMax - form.pMin) * Math.pow(t, 1.2)) * (0.55 + 0.7 * rand())
       const col = lerpRGB(lerpRGB(f.colour, WHITE, 0.2 * (1 - t)), deep, t * 0.5 + rand() * 0.2)
-      prism(bd, p.clone().addScaledVector(inward, -0.015), inward, len, len * (0.3 + rand() * 0.14), len < 0.12 * R ? 4 : 6, col, rand(), rand() * Math.PI)
+      prism(bd, p.clone().addScaledVector(inward, -0.015), inward, len, len * (0.38 + rand() * 0.12), len < 0.12 * R ? 4 : 6, col, rand(), rand() * Math.PI)
     }
   }
 }
@@ -419,7 +419,7 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   })
   const crackAt = (u: number, w: number) => cracks.reduce((m, c) => Math.min(m, Math.abs(-(u - c.cu) * c.dw + (w - c.cw) * c.du)), Infinity)
   const rows = lod === 0 ? 7 : 4, cols = lod === 0 ? 36 : 16
-  const edge = (a: number) => 1 + 0.2 * ringNoise(f.seed ^ 0x2f, a, 5)
+  const edge = (a: number) => 1 + 0.38 * ringNoise(f.seed ^ 0x2f, a, 7)
   const uw = (i: number, j: number): [number, number, number] => {
     const r = i / (rows - 1), a = (j / cols) * Math.PI * 2, k = r * edge(a)
     return [Math.cos(a) * k * L * 0.5, Math.sin(a) * k * W * 0.5, r]
@@ -437,7 +437,7 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
   }, (i, j) => {
     const [u, w, r] = uw(i, j)
     return [1, crackAt(u, w) < 0.03 ? 0.15 : 0.8 * (1 - r), 0.45, 0.5]
-  })
+  }, true) // Radius increases outwards here. The angular tangent crosses it into the wall.
   if (lod === 1 || !form.veins) return
   // Fine veins running on along the bedding beyond the band's ends, flush on the rock.
   for (let v = 0; v < form.veins; v++) {
@@ -448,7 +448,7 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
       const u = dir * (L * 0.42 + (i / steps) * len)
       const wid = 0.018 * (1 - (i / steps) * 0.7)
       return onRock(u, w0 + (rand() - 0.5) * 0.004 + (j - 1) * wid, 0.02 - 0.03 * (i / steps))
-    }, () => milky, () => [1, 0.3, 0.6, 0.5])
+    }, () => milky, () => [1, 0.3, 0.6, 0.5], dir > 0)
   }
 }
 
@@ -640,7 +640,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster'
         ? (inCathedral ? 0.65 + rand() * 0.45 : 0.32 + rand() * 0.38)
-        : family === 'geode' ? 0.45 + rand() * 0.5 : 0.9 + rand() * 1.1
+        : family === 'geode' ? 0.32 + rand() * 0.32 : 0.9 + rand() * 1.1
       const find: CaveFind = {
         family, x, y, z, nx, ny, nz, size, twist: family === 'slab' ? (rand() - 0.5) * 0.5 : rand() * Math.PI * 2,
         colour: palette[ci], accent: palette[(ci + 1 + Math.floor(rand() * 2)) % palette.length], seed: (c.seed ^ (k * 0x9e3779b1) ^ v) >>> 0,

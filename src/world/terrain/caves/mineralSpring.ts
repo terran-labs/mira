@@ -77,7 +77,7 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   const swell = sin(f.x.mul(7).add(time).add(sin(f.y.mul(5).sub(time))))
   const cross = sin(f.y.mul(13).add(f.x.mul(4)).sub(time.mul(1.7)).add(swell))
   const ripples = sin(radius.mul(18).sub(time.mul(5)).add(sin(f.x.mul(3).add(f.y.mul(2)))))
-  const spray = float(1).sub(smoothstep(0.1, 2.1, radius)).mul(ripples.mul(0.22).add(0.5))
+  const spray = float(1).sub(smoothstep(0.1, 2.1, radius.add(swell.mul(0.25)))).mul(ripples.mul(0.13).add(0.5))
   const streak = sin(f.x.mul(47).add(f.y.mul(31)).add(f.z.mul(3)).add(time.mul(17)))
   const threads = sin(f.z.mul(7).add(f.y.mul(19)).add(time.mul(26)))
   const foam = mix(spray, streak.mul(0.23).add(threads.mul(0.16)).add(0.61), fall)
@@ -96,7 +96,7 @@ export function mineralSpring(c: CavernPlacement, volume: CavernVolume) {
   mat.colorNode = mix(mineral, vec3(0.54, 0.68, 0.7), foam)
   // Pale rock reflected in the steep ripples under the falling water.
   const glint = pow(fresnel.add(slope.x).clamp(0, 1), 3)
-  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.13)))
+  mat.emissiveNode = vec3(0.12, 0.18, 0.22).mul(glint.mul(0.48).add(caustic.mul(0.09)).add(spray.mul(0.32)).add(foam.mul(0.24)))
   mat.roughnessNode = foam.mul(0.28).add(ripples.mul(0.035)).add(0.11)
   mat.opacityNode = mix(fresnel.mul(0.48).add(0.33).add(spray), foam.mul(0.52), fall).mul(f.w)
   applyCurve(mat)

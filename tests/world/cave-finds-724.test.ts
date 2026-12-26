@@ -8,6 +8,7 @@
  *    from one another, and a cave with more than one mixes the families.
  * The clear lane over every find's drawn vertices is held by cave-clear-lane-705.
  */
+import { Ray, Vector3 } from 'three'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { terrainCaves } from '../../shared/previewParams'
@@ -30,6 +31,27 @@ function world(planet: string, seed: number): TerrainData {
 }
 
 describe('cave light comes from something visible; finds are few and varied (#724)', () => {
+  it.each(['slab', 'geode'] as const)('shows the centre of a %s to the driver with backface culling', family => {
+    const colour = { r: 0.65, g: 0.64, b: 0.7 }
+    const ray = new Ray(new Vector3(0.035, 0.013, 2), new Vector3(0, 0, -1))
+    for (const lod of [0, 1] as const) {
+      const g = buildFindGeometry([{
+        family, x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 1,
+        size: 1, twist: 0, colour, accent: colour, seed: 42, variant: 0,
+      }], lod)
+      const point = (i: number) => new Vector3().fromArray(g.positions, g.indices[i] * 3)
+      const hit = new Vector3()
+      let visible = false
+      for (let i = 0; i < g.indices.length; i += 3) {
+        if (ray.intersectTriangle(point(i), point(i + 1), point(i + 2), true, hit) && hit.z > 0) {
+          visible = true
+          break
+        }
+      }
+      expect(visible, `LOD ${lod}`).toBe(true)
+    }
+  })
+
   it("the owner's Alpine 373048 chamber, and every cave of a cold world, emits no glow", () => {
     for (const [planet, seed] of [['alpine', 373048], ['alpine', 7], ['ice', 7]] as const) {
       const data = world(planet, seed)
