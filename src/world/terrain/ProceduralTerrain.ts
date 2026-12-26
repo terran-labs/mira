@@ -12,7 +12,7 @@ import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { meetReply, type MeetGround, type MeetReply } from '../creatures/meet'
+import { meetReply, meetSteps, type MeetGround, type MeetReply } from '../creatures/meet'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
@@ -195,6 +195,10 @@ export function configureWorldWater(size: number, seed: number): void {
 export function waterLevelMapWanted(flowsAreLava: boolean, waterSea: boolean, inland: boolean): boolean {
   return waterSea || (!flowsAreLava && inland)
 }
+
+/** What a link's start was asked, to tell one question from another: people to the metre, since they settle on their wheels meanwhile. */
+const meetAsked = (animal: string, aspect?: number, others: readonly { x: number; z: number }[] = [], slot?: number, mine?: { x: number; z: number }): string =>
+  JSON.stringify([animal, aspect, slot, mine && [Math.round(mine.x), Math.round(mine.z)], others.map(one => `${Math.round(one.x)} ${Math.round(one.z)}`).sort()])
 
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
@@ -2530,9 +2534,22 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
-  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot)
+  meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
+    const found = this.meetFound
+    if (found && found.data === this.data && found.asked === meetAsked(animal, aspect, others, slot, mine) && Math.abs(dayNow() - found.at) < 3) { this.meetFound = undefined; return found.reply }
+    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
   }
+
+  /**
+   * Look for that start a few milliseconds a frame, under the arrival's cover. The next `meetStart` that asks the same is given what was
+   * found. One that asks something else, since somebody was heard from meanwhile, looks for itself.
+   */
+  async meetSettle(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Promise<void> {
+    const { data } = this, at = dayNow(), asked = meetAsked(animal, aspect, others, slot, mine), look = meetSteps(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), at, this.meetGround(), aspect, others, slot, mine)
+    const keep = (reply: MeetReply | undefined) => { this.meetFound = { data, asked, at, reply } }
+    await runSliced((function* () { keep(yield* look) })())
+  }
+  private meetFound?: { data: TerrainData; asked: string; at: number; reply: MeetReply | undefined }
 
   /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
   meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.whereabouts?.(animal, dayNow()) }

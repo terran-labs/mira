@@ -199,9 +199,12 @@ export interface Terrain {
   /**
    * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
-   * `others` are the people who stand somewhere already.
+   * `others` are the people who stand somewhere already, `slot` the visitor's own number in the room, and `mine` where their
+   * vehicle stands when it is asked once more: it stays there while the place is clear.
    */
-  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** Look for that start in pieces, so that no frame waits for it. The next `meetStart` that asks the same has it at once. */
+  meetSettle?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Promise<void>
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
