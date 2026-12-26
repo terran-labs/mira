@@ -746,8 +746,7 @@ export class Minimap {
     // a map that has moved MOVE_REDRAW_PX under the player is redrawn, both layers in one draw.
     if (this.scrolled() || (Math.abs(wrapAngle(this.turn - this.drawnTurn)) > REDRAW_TURN && now - this.lastDraw >= TURN_REDRAW_MS)) { this.lastDraw = now; this.draw(now) }
     else this.placeNorth()
-    // The map's colours follow the sea: a gliding sea level or a freezing sea changes the
-    // hook's key. Checked twice a second, rebaked at most once a second while it moves.
+    // Only a complete picture changes the key, so we can keep scrolling during a sea glide.
     if (now - this.keyChecked > 500) {
       this.keyChecked = now
       const key = this.colourKey()
@@ -767,7 +766,7 @@ export class Minimap {
     return dx * dx + dz * dz >= MOVE_REDRAW_PX * MOVE_REDRAW_PX
   }
   /** Changes whenever Terrain.mapColourAt would answer differently; cheap, never bakes. */
-  private colourKey(): string | undefined { return this.terrain.mapColourKey?.() }
+  private colourKey(): string | undefined { return this.terrain.mapPictureKey?.() ?? this.terrain.mapColourKey?.() }
   /**
    * The world wraps, so the map does too: the player is always at the centre, north is up,
    * and the terrain scrolls under them, repeating at the edges. Everything else is drawn at

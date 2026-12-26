@@ -1153,7 +1153,7 @@ export class AlienSkyMesh extends Mesh {
     const safeX = Number.isFinite(x) ? x : 0
     const safeZ = Number.isFinite(z) ? z : 0
     this.orbitTile.value.set(safeX, safeZ, 1 / Math.max(1, terrain.size))
-    const key = terrain.mapColourKey?.()
+    const key = terrain.mapPictureKey?.() ?? terrain.mapColourKey?.()
     if (!terrain.mapColourAt || key === this.mapKey) return
     this.mapKey = key
     const { width, height } = this.orbitMap.image
