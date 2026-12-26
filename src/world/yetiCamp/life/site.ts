@@ -363,6 +363,27 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
   const limit = outer ? inner + YETI_HOME_RADIUS : inner
   const round = roundBounds(home)
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
+  // A local family stays at the hearth. Its unused walking circuit may cross
+  // the graded arrival, so try the terrace without that constraint before
+  // aiming parking at the nearest stop on the circuit.
+  const terrace = cave?.yetiSanctuary
+  if (!outer && cave && terrace) {
+    const x = nearestImage(terrace.terraceX, home.x, data.size)
+    const z = nearestImage(terrace.terraceZ, home.z, data.size)
+    if (Math.hypot(x - home.x, z - home.z) <= limit && byMouth(cave, x, z, data.size) && apron(world, x, z)) {
+      for (const side of [0, .12, -.12, .25, -.25]) {
+        yield
+        const front = Math.sqrt(1 - side * side)
+        const fx = front * terrace.outX + side * terrace.outZ, fz = front * terrace.outZ - side * terrace.outX
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
+        const seats = circle(home, world, x, z, fx, fz)
+        if (!seats) continue
+        const site: YetiGathering = { seed, phase, stop: 0, seats, approach: { x: fx, z: fz },
+          hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
+        yield { site, clearRound: false }
+      }
+    }
+  }
   const diagonal = Math.SQRT1_2
   const turns = [[1, 0], [diagonal, diagonal], [diagonal, -diagonal], [0, 1], [0, -1],
     [-diagonal, diagonal], [-diagonal, -diagonal], [-1, 0]]
