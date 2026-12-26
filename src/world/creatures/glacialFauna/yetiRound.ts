@@ -151,7 +151,10 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         foundPath = true
         const into = legOn(path, gait, scale, speed, camp)
         const candidate = { into, outside, radius: sizes[i] }
-        let delay = spec.lag
+        // The front pair close the entrance. Give the last shoulders
+        // passing through it a whole body length before filling that row.
+        const row = depth[i] > 3 ? duration + 4 - into.move : 0
+        let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
         // One timetable for both paths, independent of traffic on this client.
         // Allow at most five extra .8 s beats after the first ordinary opening.

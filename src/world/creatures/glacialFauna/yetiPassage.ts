@@ -22,7 +22,7 @@ const places: readonly [number, number, number?, number?][] = [
   [4.48, 2.09],
   [-4.64, 1.64],
   [2.23, 3.44, 3.43, 4.33],
-  [-2.14, 3.45, -3.45, 4.34],
+  [-2.65, 3.85, -3.45, 4.34],
 ]
 
 export function seatFamily(site: YetiGathering, ground: (x: number, z: number) => number) {
