@@ -101,7 +101,7 @@ export function motionBlurred(colorTex: N, depthTex: N, uvN: N, u: MotionUniform
         const assignDepthMotion = () => {
           const view = getViewPosition(uvN, depth, u.projInv).toVar()
           const local = u.invVehicleView.mul(vec4(view, 1)).toVar()
-          const outside = abs(local.xyz).sub(u.vehicleHalfExtents).toVar()
+          const outside = abs(vec3(local.xyz)).sub(u.vehicleHalfExtents).toVar()
           If(max(max(outside.x, outside.y), outside.z).lessThanEqual(0), () => {
             motion.assign(uvN.sub(getScreenPositionFromClip(u.prevVehicleClip.mul(local))))
           }).Else(() => {
