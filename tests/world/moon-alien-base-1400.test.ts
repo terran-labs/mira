@@ -109,6 +109,7 @@ it('Rapier hits each blade, the level deck and a continuous buried lip across th
       for (let i = 0; i <= 72; i++) {
         const r = i * (lip - .02) / 72
         const hit = world.castRay(new RAPIER.Ray({ x: x + lap, y: y + 3, z: z + r }, { x: 0, y: -1, z: 0 }), 8, true)!
+        expect(hit, 'missing deck contact at radius ' + r + ' on lap ' + lap).toBeTruthy()
         const top = y + 3 - hit.timeOfImpact
         expect(Math.abs(top - previous)).toBeLessThan(.1)
         if (r < deck) expect(top).toBeCloseTo(y, 3)

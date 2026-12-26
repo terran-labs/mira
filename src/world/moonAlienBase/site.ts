@@ -4,9 +4,9 @@ import { designedArrival } from '../terrain/spawn'
 import { orbitsAlpine } from '../terrain/worldTraits'
 import type { TerrainLandmark } from '../Terrain'
 
-export const deck = 13, lip = 19
+export const deck = 13, lip = 22
 export function alienMark({ x, z }: Vec3Like): TerrainLandmark {
-  return { x, z, kind: 'base', feature: 'alien', color: '#73f5e6' }
+  return { x, z, kind: 'base', baseKind: 'alien', color: '#73f5e6' }
 }
 
 /** Start at the opposite corner of the wrapped tile. Favour level regolith
@@ -42,7 +42,8 @@ export function alienSite(ground: HeightSampler, stone?: Vec3Like | null): Vec3L
       if (roadDist[at] < 56) continue
       const distance = (p: { x: number; z: number }) => wrapDistance(x, z, p.x, p.z, size)
       const far = Math.min(distance(home), bases.length ? distance(bases[0]) : Infinity)
-      if (far < target * .72 || avoid.some(p => distance(p) < p.radius + 58)) continue
+      const travelCost = Math.abs(far - target) / 65
+      if (far < target * .79 || travelCost >= least || avoid.some(p => distance(p) < p.radius + 58)) continue
       // Inspect the actual grid vertices, including one cell past the rim.
       // This bounds the ground between samples too, since Rapier uses triangles.
       let high = heights[at], low = high, outerHigh = high, outerLow = high
@@ -51,14 +52,14 @@ export function alienSite(ground: HeightSampler, stone?: Vec3Like | null): Vec3L
         const r2 = (i * i + j * j) * cell * cell
         if (r2 > 43 ** 2) continue
         const h = heights[index(x + i * cell, z + j * cell)]
-        if (r2 <= (lip + 1.42 * cell) ** 2) {
+        if (r2 <= (deck + 1.42 * cell) ** 2) {
           high = Math.max(high, h)
           low = Math.min(low, h)
         }
         outerLow = Math.min(outerLow, h)
         outerHigh = Math.max(outerHigh, h)
       }
-      const cost = Math.abs(far - target) / 80 + 4 * (high - low) + .8 * (outerHigh - outerLow)
+      const cost = travelCost + 4 * (high - low) + .8 * (outerHigh - outerLow)
       if (cost >= least) continue
       least = cost
       best = { x, y: high + .18, z }

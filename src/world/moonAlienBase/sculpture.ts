@@ -67,7 +67,7 @@ export function sculpture(ground: (x: number, z: number) => number) {
     const m = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide })
     m.forceSinglePass = true
     const strength = uniform(0)
-    const fringe = sin(uv().y.mul(44).add(clock.mul(4))).pow(2)
+    const fringe = sin(uv().y.mul(44).add(clock.mul(4))).abs().pow(2)
     m.colorNode = mix(vec3(.15, .34, 1), vec3(.27, 1.8, 1.5), uv().y)
     m.opacityNode = strength.mul(fringe.mul(.32).add(.68)).mul(uv().y.mul(.6).add(.4))
     const cone = add(new T.CylinderGeometry(i ? .16 : .41, 1, 1, 48, 1, true), 'scan', root, m)
@@ -97,7 +97,9 @@ export function sculpture(ground: (x: number, z: number) => number) {
       cone.visible = !i || focus > 0
       strength.value = (i ? 0 : .1) + focus * .32
       cone.position.set(0, i ? -.95 : -1.7, i ? 0 : -2).applyQuaternion(craft.quaternion).add(pos)
-      axis.set(dx + Math.sin(3 * t) * 2.3, player.y - pos.y - 1, dz)
+      axis.copy(player).sub(cone.position)
+      axis.x += Math.sin(3 * t) * 2.3
+      axis.y -= 1
       axis.multiplyScalar(focus).addScaledVector(down, (1 - focus) * (pos.y - ground(pos.x, pos.z)))
       cone.position.addScaledVector(axis, .5)
       cone.scale.set(4, axis.length(), 4)

@@ -35,7 +35,9 @@ export interface TerrainLandmark {
   /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
   kind?: LandmarkKind
   /** Personal map layer for places sharing a host category and icon. */
-  feature?: 'alien' | 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  /** Search distinguishes the alien court while both bases share the map layer. */
+  baseKind?: 'alien'
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */

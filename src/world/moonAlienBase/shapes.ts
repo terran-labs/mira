@@ -65,12 +65,15 @@ export function court(ground: Ground) {
   const hull = new Shell(), trim = new Shell()
   // Wind the top face upwards. Its last ring runs under the dust so there's
   // no vertical edge, even on the downhill side.
-  const n = 112, rows = 5
-  const disc = new T.BufferGeometry(), points = [0, 0, 0], index: number[] = []
+  const n = 112, rows = 8
+  const disc = new T.BufferGeometry(), points = [.31, 0, -.37], index: number[] = []
   for (let i = 0; i <= rows; i++) for (let j = 0; j < n; j++) {
-    const r = deck + (lip - deck) * i / rows, a = j * turn / n
+    const r = deck + (lip - deck) * i / rows, a = (j + .5) * turn / n
     const x = r * cos(a), z = r * sin(a)
-    points.push(x, (ground(x, z) - .06) * i / rows, z)
+    // Follow the rim along a straight grade. Carry small rises under the
+    // apron with the surface, then bury the last few centimetres.
+    const slope = (ground(lip * cos(a), lip * sin(a)) - .06) * i / rows
+    points.push(x, Math.max(slope, ground(x, z) + .09 - .15 * i / rows), z)
     const v = 1 + i * n + j, next = 1 + i * n + (j + 1) % n
     if (!i) index.push(0, next, v)
     else index.push(v - n, next - n, v, next - n, next, v)
