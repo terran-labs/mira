@@ -286,7 +286,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         warmMesh.instanceMatrix.needsUpdate = true
       }
       yield* warmMeshes
-      yield geckos.warm(matrix)
+      yield* geckos.warm(matrix, camera)
     },
     update(dt: number, eye: Vec3Like, sun: number, fov = LOD_REFERENCE_FOV, frustum?: T.Frustum, driver?: Vec3Like) {
       if (dt > 0) {

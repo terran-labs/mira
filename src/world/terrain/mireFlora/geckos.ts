@@ -10,6 +10,7 @@ import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { Perch } from './flora'
 import type { Plant } from './grove'
+import { createMoss, mossWave } from './geckoMoss'
 import { dayNow } from '../../sky/dayCycle'
 import { fitWall, type Circle } from './geckoSites'
 
@@ -18,7 +19,6 @@ const tau = PI * 2
 const up = new T.Vector3(0, 1, 0)
 const colors = [0x21ffcf, 0xffac45, 0x86ff61, 0xc48aff, 0x43dbff]
 const backs = [0x038f72, 0x27a654, 0x087e89, 0x3154ae, 0x0fb28e]
-const moss = [0x24ffe3, 0x9bff36, 0xb161ff]
 type Host = { p: Plant; tilt: T.Quaternion; tiers: { mesh: T.InstancedMesh }[] }
 
 export function performanceAt(beat: Pulse, role: Role, angle: number) {
@@ -163,13 +163,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
-  const stages = sites.map(site => {
+  const moss = createMoss(scene, sites, random)
+  const stages = sites.map((site, index) => {
     const floor = (x: number, z: number) => site.ground(site.x + x, site.z + z) - site.y
-    const pads = Array.from({ length: 66 }, (_, j) => {
-      const a = j * 2.39996, r = j < 12 ? .72 * random() : 2.05 + .75 * random()
-      const x = cos(a) * r, z = sin(a) * r
-      return { a, x, y: floor(x, z), z, radius: .185 + .267 * random(), hue: moss[j % 3] }
-    })
+    const pads = moss.pads[index]
     const players = roles.map((role, i) => {
       const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
       const n = new T.Vector3(floor(x - .5, z) - floor(x + .5, z), 1,
@@ -180,32 +177,26 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   })
   return {
     sites, stages, climbs, concert, searchMs,
-    warm(matrix: T.Matrix4) {
+    *warm(matrix: T.Matrix4, _camera: T.Camera) {
+      yield moss.warm(matrix)
       warm.setMatrixAt(0, matrix)
       warm.instanceMatrix.needsUpdate = true
-      return warm
+      yield warm
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       mesh.count = 0
       const clock = concert.clock()
       const { seconds, cheering } = clock
       const beat = pulse(seconds, cheering)
+      mossWave(beat, moss.wave.value)
       for (const { site, pads, players } of stages) {
+        pads.visible = false
         const x = nearestImage(site.x, eye.x, size), z = nearestImage(site.z, eye.z, size)
         const distance = Math.hypot(x - eye.x, z - eye.z, site.y - eye.y)
         if (distance > (small ? 47 : 69) || mesh.count > 1150) continue
         if (frustum && !frustum.intersectsSphere(bounds.set(base.set(x, site.y, z), 3.6))) continue
-        root.makeTranslation(x, site.y, z)
-        for (const pad of pads) {
-          const { x, y, z, a, radius: r, hue } = pad
-          const { glow } = performanceAt(beat, 'bass', a)
-          bulb(x, y, z, r, r * .53, r * .91, 0x219269, .55 + glow * .4, 0, 0, 2)
-          for (let j = 0; j < (distance > 22 ? 1 : 5); j++) {
-            const u = a + j * 2.4
-            bulb(x + .52*r*cos(u), y + .41*r, z + .52*r*sin(u), .33*r, (.19 + .1*sin(4*u))*r, .38*r,
-              hue, glow * (1.05 + .34 * cos(u)), .29, u, 2)
-          }
-        }
+        pads.position.set(x, site.y, z)
+        pads.visible = true
         for (const [i, p] of players.entries()) {
           root.makeRotationY(-p.a).premultiply(p.tilt).setPosition(x + p.x, site.y + p.y, z + p.z)
           gecko(i, beat, seconds, 0, false, distance < 18)
@@ -247,6 +238,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     dispose() {
       for (const off of stop) off()
       concert.dispose()
+      moss.dispose()
       warm.removeFromParent()
       warm.dispose()
       mesh.removeFromParent()

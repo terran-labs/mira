@@ -75,14 +75,14 @@ export function sculptGecko(ctx: Coat) {
       [x-.105*e,.118,.311*s,.049],[x-.054*e,.086,.327*s,.043],
       [x+.035*e,.047,.331*s,.032],[x+.075*e,.026,.336*s,.024,.04],
       [x+.1*e,.021,.36*s,.019,.047],[x+.124*e,.019,.38*s,0],
-    ], (_,top,_,t) => mix(top < 0 ? cream : dorsal, sea, t*t), { rings: 11, fixedUp: [0,1,0] })
+    ], (_,top,_side,t) => mix(top < 0 ? cream : dorsal, sea, t*t), { rings: 11, fixedUp: [0,1,0] })
     for (let k = -2; k <= 2; k++) {
       const angle = .77 + k*.59, length = .144 - .009*k*k
       const toe = (d: number, y: number, h: number, w: number) =>
         [x + e*(.093 + d*length*Math.cos(angle)), y, s*(.355 + d*length*Math.sin(angle)), h, w]
       skin.loft([toe(.03,.021,.012,.014),toe(.42,.026,.011,.012),toe(.7,.014,.009,.011),
         toe(.86,.01,.01,.024),toe(.965,.009,.008,.019),toe(1.02,.009,0,0)],
-      (_,top,_,t) => mix(dorsal, top < 0 ? cream : sea, t), { rings: 7, steps: 1, fixedUp: [0,1,0] })
+      (_,top,_side,t) => mix(dorsal, top < 0 ? cream : sea, t), { rings: 7, steps: 1, fixedUp: [0,1,0] })
     }
   }
   const eyes = new Sculpt(ctx, root, 'Iris and pupil', true)
