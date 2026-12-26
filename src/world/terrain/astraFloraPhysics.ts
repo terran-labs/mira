@@ -62,6 +62,8 @@ export interface SpringPlantSite {
   /** Horizontal reach / wake bounding radius (m). */
   radius: number
   wood?: HardShape
+  /** Drawing follows the curved spring from a fixed foot. */
+  bow?: boolean
   shape: ChainShape
   /** Force sensor-chain soft yield + gentle brush drag (floating pads, lotuses, reeds, low rosettes). */
   soft?: boolean
@@ -170,11 +172,11 @@ export class AstraFloraPhysics {
     this.worldSize = worldSize
     // A woody plant still senses a brush and sways. Only the wood blocks the hull.
     const standing: SolidTrunkSite[] = []
-    const woody = new Set<SpringPlantSite>()
+    const woody = new Map<SpringPlantSite, number>()
     for (const p of springPlants) {
       if (p.wood && p.wood.height * p.scale >= 2 && p.wood.struts.some(s => s.role === 'trunk')) {
+        woody.set(p, trunks.length + standing.length)
         standing.push(timberSite(p, p.wood, p.girth, p.scale))
-        woody.add(p)
       }
     }
     trunks = trunks.concat(standing)
@@ -203,9 +205,12 @@ export class AstraFloraPhysics {
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
-      if (woody.has(s)) {
+      const trunk = woody.get(s)
+      if (trunk !== undefined) {
         chain.soft = true
-        chain.bend = Math.min(chain.bend, 0.08)
+        // A curved stem can give at the crown without sliding its roots.
+        // The chain already measures resistance from the drawn height and volume.
+        chain.bend = Math.min(chain.bend, s.bow ? 0.24 / Math.max(1, Math.sqrt(chain.resistance / 4)) : 0.08)
       } else if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
@@ -217,6 +222,7 @@ export class AstraFloraPhysics {
         z: s.z,
         yaw: s.yaw,
         radius: s.radius,
+        bark: s.bow && trunk !== undefined ? () => this.activeTrunks.get(trunk)?.colliders : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,

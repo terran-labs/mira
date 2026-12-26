@@ -24,6 +24,8 @@ export interface FloraPlant {
   mushroom?: MushroomContact
   /** A plant cut into jointed bands from its own shape (plantChain.ts, issue 710). */
   chain?: PlantChain
+  /** Solid core of a flexible trunk. Read on demand as the stand streams in and out. */
+  bark?: () => readonly RAPIER.Collider[] | undefined
   /** Metres from a vehicle, level, inside which it has a body; 65 when not given. A dense stand keeps it near. */
   wake?: number
   shapes(): RAPIER.ColliderDesc[]
@@ -126,6 +128,7 @@ const tilt = new THREE.Quaternion(), rotation = new THREE.Quaternion(), invTilt 
 const pos = new THREE.Vector3(), velocity = new THREE.Vector3(), impulse = new THREE.Vector3(), point = new THREE.Vector3()
 const tiltMat = new THREE.Matrix4(), tiltQuat = new THREE.Quaternion()
 const anchorScratch = new THREE.Vector3()
+const TRUNK_GIVE = 0.25
 const hit = new RAPIER.ShapeContact(0, new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3())
 const still = new THREE.Vector3()
 const pose = new THREE.Quaternion()
@@ -584,7 +587,8 @@ export class SpringFlora {
         const { plant, lean, mushroom, chain } = entry
         const soft = Boolean(mushroom && smallMushroom(mushroom))
         // Solid stems take the approach and a brush; a sensor stalk takes the whole push.
-        const firm = Boolean((mushroom && !soft) || (chain && !chain.soft))
+        const bark = plant.bark?.()
+        const firm = Boolean(bark || (mushroom && !soft) || (chain && !chain.soft))
         let dx = bpx - entry.x
         if (size > 0 && (dx > half || dx < -half)) dx = wrapDelta(entry.x, bpx, size)
         let dz = bpz - entry.z
@@ -604,7 +608,10 @@ export class SpringFlora {
               if (!col.isSensor()) chassisScratch.push(col)
             }
           }
-          const plantColliders = entry.colliders
+          // Leaves can brush a roof without braking it. A bowed tree presses
+          // against the same upright wood that ultimately stops the hull.
+          const plantColliders = bark ?? entry.colliders
+          const giveRoom = bark ? TRUNK_GIVE : 0.12
           const pcLen = plantColliders.length
           // A cap is many pieces (issue 625). Query them only for a chassis collider whose bounding
           // sphere reaches the cap's; the stem's capsules are always queried, as before.
@@ -631,8 +638,8 @@ export class SpringFlora {
             for (let j = 0; j < pcLen; j++) {
               if (skipCap && j >= capStart && j < capEnd) continue
               const col = plantColliders[j]
-              if (!chassis.contactCollider(col, Math.max(0.12, sweep), hit)) continue
-              if (hit.distance > 0.12) {
+              if (!chassis.contactCollider(col, Math.max(giveRoom, sweep), hit)) continue
+              if (hit.distance > giveRoom) {
                 // Rapier CCD stops a solid cap. Sensors have no solver response, so
                 // sample the same chassis shape along its next fixed-step travel.
                 const crossing = chassis.castCollider(v, col, still, 0, dt, true, this.castHit)
@@ -789,7 +796,22 @@ export class SpringFlora {
           // A soft chain (a fern stand or hydrothermal tube-worm cluster, issue 710): the body pushes
           // through, held back a little by the plant's size. Only ever slows, level, at most a twentieth a step.
           if (chain && chain.soft) {
-            const take = Math.min(0.05, 0.3 * plantChainSoftDrag.value * Math.sqrt(this.inertiaOf(entry)) * dt)
+            // A standing trunk compresses over its last quarter metre. Oppose
+            // only inward travel, never sideways motion, lift or reverse. Read
+            // velocity again in case another plant has just taken some of it.
+            if (bark) {
+              const nx = hit.normal1.x, nz = hit.normal1.z
+              const velocityNow = b.linvel(velocity)
+              const inward = velocityNow.x * nx + velocityNow.z * nz
+              const compression = Math.min(1, Math.max(0, 1 - hit.distance / TRUNK_GIVE))
+              const rate = 12 * Math.sqrt(chain.resistance)
+              if (inward > 0 && compression > 0) {
+                const push = -inward * Math.min(1, dt * rate * compression) * b.mass()
+                impulse.set(nx * push, 0, nz * push)
+                if (Number.isFinite(impulse.x + impulse.z)) b.applyImpulse(impulse, true)
+              }
+            }
+            const take = plant.bark ? 0 : Math.min(0.05, 0.3 * plantChainSoftDrag.value * Math.sqrt(this.inertiaOf(entry)) * dt)
             if (take > 0) {
               if (bodyMass < 0) bodyMass = b.mass()
               impulse.set(-v.x * take * bodyMass, 0, -v.z * take * bodyMass)
