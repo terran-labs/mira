@@ -445,13 +445,17 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   share.
 - **Solid kinds get no screen mask on phones by default** until a device run shows what it costs.
   A mask discards pixels, which gives up some of the hidden surface removal a phone's GPU does
-  for free. Plants with leaf cutouts already discard. Each kind needs its own run. Fire's lava
-  stones have had theirs and fade on phones: Pixel 11 Pro, Chrome 159 with WebGPU, High held at
-  render scale 1.25, 26 December 2026, heat status 1, 37.8 to 39.7 C, 234 stones in view, four
-  standing readings of 30 s each way: 10.68 to 10.88 ms of GPU time without the fade, 10.81 with
-  it, or 0.15 ms more with every reading brought to one graphics clock. Both held 60 frames a
-  second; one reading with the fade had a single 100 ms frame. Near stones filling the screen,
-  what the fade adds to loading, other levels and other phones were not measured (#1015).
+  for free. Plants with leaf cutouts already discard. Each kind needs its own run.
+  Fire's lava stones have had theirs, so they fade on phones too. Phones draw them at Medium and
+  up only. Pixel 11 Pro, Chrome 159 with WebGPU, High held at render scale 1.25, 26 December
+  2026, heat status 1 (#1015). Standing, with 234 stones in view, all small in the picture and
+  none changing shape, four readings of 30 s each way, battery 37.8 to 39.4 C: 10.68 to 10.88 ms
+  of GPU time without the mask, 10.81 with it. Brought to one graphics clock, the medians differ
+  by 0.15 ms. That is the cost of the mask at rest. Driving past stones as they change, two runs
+  of 4 s each way, battery to 39.7 C: 12.65 and 12.65 ms without, 13.11 and 12.32 with, too short
+  to settle a difference. All held 60 frames a second. The slowest single frame while standing
+  took 41.6 ms without and 100 ms with. Near stones filling the screen, what the fade adds to
+  loading, other levels and other phones were not measured.
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 

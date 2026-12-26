@@ -225,7 +225,7 @@ interface Block { x: number; y: number; z: number; radius: number; first: number
 export class LavaBankRocks {
   readonly group = new THREE.Group()
   private readonly material: THREE.MeshStandardNodeMaterial
-  /** Whether stones hand over through a screen mask; the material is built once, so this is settled with it. Timed on a phone: about 0.1 ms a frame. */
+  /** Whether stones hand over through a screen mask; the material is built once, so this is settled with it. Timed on a phone: the mask costs about 0.15 ms a frame. */
   private readonly masked = solidMask(resolvedQualityProfile() === 'mobile', true)
   private levels: LodLevelMesh[] = []
   private field = new LodField(LAVA_STONE_LOD, 0)
