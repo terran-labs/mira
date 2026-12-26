@@ -2103,7 +2103,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const kerb = smoothstep(aa.negate(), aa, lip).toVar()
       const cover = float(1).sub(smoothstep(float(edge).sub(aa), float(edge).add(aa), d))
       const reveal = phase.y.mul(invHermite(foot, 0.09, 5)).toVar()
-      const tone = float(0.48).toVar()
+      // Past the phase field only the outer few metres of distance are reliable.
+      // Keep a course of ash by the kerb and vary the glass with the local rock.
+      const ash = hermite(d, edge - 2.45, 1.5).mul(invHermite(d, edge - 1.24, 2))
+      const tone = mid.mul(0.58).add(fine.mul(0.36)).add(0.36).add(ash.mul(0.36)).clamp(0.04, 0.94).toVar()
       const cut = float(0).toVar()
       If(reveal.greaterThan(0.001), () => {
         // Eight 2 m stones per phase. Stagger the joints, clipping the corners of each
@@ -2144,7 +2147,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const dust = float(0.79).sub(weight.mul(0.12)).sub(pat.x.mul(0.17))
       const glass = mix(dust, float(0.19).add(pat.x.mul(0.09)), polish)
       const rough = mix(mix(glass, float(0.68), pat.w), float(0.97), pat.y)
-      const ember = hermite(pat.y, 0.54, 1 / 0.4).mul(hermite(mid.add(fine.mul(0.35)), 0.04, 4))
+      // Retain partial coverage as the rebate narrows below one pixel.
+      const ember = float(pat.y).mul(float(pat.y)).mul(hermite(mid.add(fine.mul(0.35)), 0.06, 4))
         .mul(float(pat.w).mul(0.78).add(0.22)).mul(float(pat.z))
       out.assign(vec4(rough, 0, ember, polish))
     })
@@ -3468,8 +3472,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
     if (includeBasalt) {
       // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
-      const rim = curLookPat.w.mul(curLookPat.z).mul(float(1).sub(curLookPat.y))
-      em = vec3(0.023, 0.014, 0.012).mul(rim).add(vec3(0.29, 0.065, 0.008).mul(curLookAux.z))
+      const face = curLookPat.z.mul(float(1).sub(curLookPat.y))
+      const rim = curLookPat.w.mul(curLookPat.x.mul(0.8).add(0.7))
+      const scattered = vec3(0.011, 0.013, 0.017).mul(curLookPat.x).mul(float(1).sub(curLookAux.w))
+      em = vec3(0.031, 0.016, 0.011).mul(rim).add(scattered).mul(face)
+        .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
     }
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
