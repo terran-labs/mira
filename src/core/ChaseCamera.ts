@@ -1428,7 +1428,11 @@ export class ChaseCamera implements System {
     const inside = this.terrain.isInsideEnclosureAt ?? this.terrain.isInsideCavernAt
     if (!inside || !this.game.world) return false
     const p = vehicle.object.position
-    const back = this.trialDir.set(0, 0, distance).applyQuaternion(this.rotation)
+    // Include the footprint of the lens ring and the pitch samples. When
+    // ducking, the arm can extend farther horizontally than its old pitch.
+    const back = this.trialDir.set(Math.sin(this.shownYaw), 0, Math.cos(this.shownYaw))
+      .multiplyScalar(Math.max(7, distance) + 3)
+    if (inside.call(this.terrain, p.x + this.steady.x * 0.35, p.y, p.z + this.steady.z * 0.35)) return true
     for (let i = 0; i <= 4; i++) {
       const t = i * 0.25
       if (inside.call(this.terrain, p.x + back.x * t, p.y, p.z + back.z * t)) return true
@@ -2299,6 +2303,7 @@ export class ChaseCamera implements System {
       this.pivot.y = this.pivotY + distance * camHeight.value
     }
 
+    this.tunnel = !!corridor && this.crossesPortal(corridor, distance)
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s when auto-follow is enabled.
     // In Orbit mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
     const autoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
@@ -2335,7 +2340,9 @@ export class ChaseCamera implements System {
         const uw = allowUnderwater
         const skipLiq = cameraIgnoresLiquid(this.terrain, subLava, uw)
         const pitchRefY = unified ? p.y : undefined
-        const air = clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw, pitchRefY, subLava) - 2) * 0.25, 0, 1)
+        // At a portal the difference between the two ground samples may be
+        // the entire roof. Use smoothed travel to read the lane there.
+        const air = this.tunnel ? 1 : clamp((p.y - surfaceHeightKnown(this.terrain, p.x, p.z, skipLiq, uw, pitchRefY, subLava) - 2) * 0.25, 0, 1)
         if (air < 1) {
           const flatSq = this.direction.x * this.direction.x + this.direction.z * this.direction.z
           const invFlat = flatSq > 0 ? 1 / Math.sqrt(flatSq) : 1
@@ -2421,7 +2428,6 @@ export class ChaseCamera implements System {
       }
     }
     if (corridor) {
-      this.tunnel = this.crossesPortal(corridor, distance)
       // A spring lagging a fast climb can put its pivot underground.
       this.pivot.y = Math.max(this.pivot.y, target.position.y + radius)
       this.lowerPivot(corridor, distance, radius, dt, skipHistory)
