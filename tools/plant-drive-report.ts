@@ -36,7 +36,7 @@ type Stem = { wood?: HardShape; mesh?: THREE.BufferGeometry; radius?: number; bo
 
 function plants(planet: string) {
   const seed = canonicalSeed(planet)
-  applyPlanet(planet, seed, { nameSeed: canonicalNameSeed(planet), source: 'preset', resetWorld: true })
+  applyPlanet(planet, seed, { fresh: planet === 'alpine', nameSeed: canonicalNameSeed(planet), source: 'preset', resetWorld: true })
   snapSeaLevel()
   const data = generateTerrain(seed, currentTerrainSettings())
   const sampler = new HeightSampler(data)
@@ -203,6 +203,7 @@ function plants(planet: string) {
       },
     })
   }
+  if (planet === 'alpine' && !bySpecies.size) throw Error('Alpine was planned without its forest')
   return specimens
 }
 
@@ -261,7 +262,7 @@ function drive(kind: VehicleKind, plant: Specimen, turn: number, fast: boolean) 
       closest = Math.min(closest, Math.hypot(p.x, p.z))
     }
     target.done()
-    return { rise, peak, held, end, pace, closest, support, down: supported === 10 && end < 45, hit }
+    return { rise, peak, held, end, pace, closest, support, down: supported === 10 && end < 28, hit }
   } finally {
     h.world.free()
   }
@@ -280,7 +281,7 @@ const wall: Specimen = {
   },
 }
 await initPhysics()
-let drives = 0,
+let wobble = 0, drives = 0,
   faults = 0,
   checked = 0,
   controls = 0
@@ -291,7 +292,7 @@ for (const planet of requested.length
   const samples = plants(planet)
   console.log('WORLD', planet, canonicalSeed(planet), samples.length)
   if (!samples.length) continue
-  const reference = new Map<string, number>()
+  const reference = new Map<string, number[]>()
   for (const plant of [wall, ...samples])
     for (const { kind } of VEHICLE_KINDS)
       for (const fast of [false, true]) {
@@ -323,12 +324,13 @@ for (const planet of requested.length
           rows.filter((r) => r.hit).length,
         )
         const key = kind + (fast ? 'full' : 'walk')
-        if (plant === wall) reference.set(key, Math.max(...rows.map((r) => r.rise)))
-        const limit = Math.min(reference.get(key)! + 0.2, kind === 'jet' ? Infinity : 1.6)
+        if (plant === wall) reference.set(key, rows.map((r) => r.rise))
         rows.forEach((r, turn) => {
+          const limit = Math.min(reference.get(key)![turn] + 0.2, kind === 'jet' ? Infinity : 1.6)
           if (plant === wall) controls++
           else drives++
           if (r.rise > limit || !r.down) faults++
+          if (plant !== wall && r.held > 28) wobble++
           if (r.pace < 1 || !r.support || r.held > 28) checked++
           if (r.rise > limit || !r.down || r.pace < 1 || !r.support || r.held > 28)
             console.log(
@@ -344,4 +346,4 @@ for (const planet of requested.length
       }
 }
 
-console.log('DONE', { drives, controls, faults, checked })
+console.log('DONE', { drives, controls, faults, checked, wobble })

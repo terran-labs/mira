@@ -137,7 +137,7 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       expect(grove!.springPlantCount).toBe(grove!.sites.length)
       expect(grove!.floraSprings).toBeDefined()
       // A spring can sway even if the grove forgot to stream the solid roots.
-      // Probe each rib where it first rises to bumper height, outside the trunk.
+      // Probe each rib at bumper height. Some of the ribs also overlap the trunk.
       const bumper = new RAPIER.Ball(0.01)
       const vehicle = groups(GROUP_VEHICLE, GROUP_ALL)
       for (const kind of ['spire', 'crown'] as const) {

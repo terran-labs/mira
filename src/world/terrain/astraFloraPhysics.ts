@@ -11,7 +11,7 @@
 import * as THREE from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
-import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
+import { chainShape, geometryPoints, plantChain, plantChainContact, plantChainReach, type ChainShape } from './plantChain'
 import { barkDiscs, timberSteps, timberSite, type Timber } from './timber'
 import type { HardShape } from './hardParts'
 import { SpringFlora } from './springFlora'
@@ -185,6 +185,12 @@ export class AstraFloraPhysics {
         // rigid. If springs are disabled keep the ordinary hard trunk instead.
         const core = p.bow && sprung ? 0.14 * p.girth : 0
         if (core) site.timber.core = core
+        // On short stems the crown itself reaches a visitor's car. Keep the
+        // old berth for arrivals even when only the stem resists a driver.
+        if (p.bow && site.height < 2) {
+          const chain = plantChain(p.shape, p.girth, p.scale, p.yaw)
+          site.radius = Math.max(site.radius, plantChainReach(chain, 2.2))
+        }
         standing.push(site)
         woody.set(p, core)
       }
