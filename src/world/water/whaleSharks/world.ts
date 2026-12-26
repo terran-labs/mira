@@ -10,6 +10,9 @@
  * Every input is a pure function of the generated world and the settled sea level, so every
  * client builds the same plan.
  */
+import { tropicWhaleLength } from '../../../../shared/faunaParams'
+import { RECIPE_IDS } from '../../../../shared/recipes'
+import { findWhaleSiteSteps, WHALE_RADIUS } from '../../creatures/seaFauna/whaleSite'
 import { wrapCoord } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import {
@@ -27,8 +30,9 @@ import { centreline, chamberCentreS, hasChamber, toWorld } from '../../terrain/c
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { springCavePoolSurfaceAt } from '../../terrain/springCaveLayout'
 import { buildSunkenLayout, SUNKEN_KIND_HEIGHT } from '../../terrain/sunkenStructures'
-import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharks, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
-import { vetPlan } from './pose'
+import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharkSteps, type WhaleSharkPlan, type WhaleSharkPlanOptions, type WhaleSite, type WhaleSharkWorld } from './plan'
+import { vetPlanSteps } from './pose'
+import { chartPassages } from '../seaPassages'
 import { inlandBodyClaims, waterBodiesForData } from '../waterProperties'
 
 /** Rough standing height of a reef formation per unit of its vertical scale, metres. Generous: it only keeps routes above. */
@@ -210,6 +214,24 @@ export function whaleSharkOptions(): WhaleSharkPlanOptions {
 
 /** Every family of a world, planned and checked against its water. */
 export function planWorldWhaleSharks(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions = DEFAULT_PLAN_OPTIONS): WhaleSharkPlan {
-  if (!(o.families > 0) || !hasMarineEcosystem(data)) return emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
-  return vetPlan(planWhaleSharks(whaleSharkWorldOf(data, s), o))
+  return drain(planWorldWhaleSharkSteps(data, s, o))
+}
+
+/** The local swimmers and the migrating families consult the same settled chart. */
+export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
+  const live = s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
+  if (!live) {
+    const empty = emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
+    yield* chartPassages(data, empty)
+    return empty
+  }
+  const world = yield* whaleSharkWorldSteps(data, s)
+  const site = Math.round(data.settings.look) === RECIPE_IDS.indexOf('archipelago')
+    ? yield* findWhaleSiteSteps(data, world, tropicWhaleLength.value) : null
+  const reserve = site ? { x: site.x, z: site.z, radius: WHALE_RADIUS * site.scale } : undefined
+  const plan = yield* planWhaleSharkSteps(world, o, reserve)
+  plan.watch = reserve
+  yield* vetPlanSteps(plan)
+  yield* chartPassages(data, plan)
+  return plan
 }

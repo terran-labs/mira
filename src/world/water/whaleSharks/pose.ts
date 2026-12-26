@@ -11,6 +11,8 @@
  * so a shark always faces the way it moves and turns as smoothly as its route does.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { passingDepth } from './passing'
 import { hash2 } from '../../terrain/noise'
 import {
   BED_CLEARANCE, CURIOUS_SECONDS, RING_BLEND, cellOf,
@@ -508,10 +510,23 @@ function familyAt(plan: WhaleSharkPlan, fam: WhaleSharkFamily, tau: number, t: n
   return all
 }
 
+// Reserve the undisturbed route before adding the room's optional visit.
+// The route check below runs on the itinerary, before this chart is built.
+function passUnder(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, t: number, p: Placed): number {
+  const drop = passingDepth(plan, fam.index, mi, t, (f, time) => familyAt(plan, f, cycleTime(plan, f, time), time, null))
+  if (!drop) return 0
+  const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
+  return Math.min(drop, Math.max(0, p.y - bed - .12 * fam.members[mi].length - BED_CLEARANCE * .25))
+}
+
 /** Borrow the same separated positions as the drawn poses, without sampling velocity or turn. */
 export function familyPositions(plan: WhaleSharkPlan, fi: number, t: number, interest: WhaleSharkInterest | null = null): readonly Readonly<Placed>[] {
   const family = plan.families[fi]
-  return familyAt(plan, family, cycleTime(plan, family, t), t, interest)
+  const at = familyAt(plan, family, cycleTime(plan, family, t), t, interest)
+  return at.map((p, i) => {
+    const drop = passUnder(plan, family, i, t, p)
+    return drop ? { ...p, y: p.y - drop } : p
+  })
 }
 
 /** Member `mi` of its family at one moment, kept clear of the rest (`familyAt`). */
@@ -527,6 +542,11 @@ export function whaleSharkPose(
   plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
   interest: WhaleSharkInterest | null = null,
 ): WhaleSharkPose {
+  return samplePose(plan, fi, mi, t, out, interest, true)
+}
+
+function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
+  interest: WhaleSharkInterest | null, passing: boolean): WhaleSharkPose {
   const fam = plan.families[fi]
   const tau = cycleTime(plan, fam, t)
   placeClear(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
@@ -534,6 +554,11 @@ export function whaleSharkPose(
   placeClear(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
   placeClear(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
   placeClear(plan, fam, mi, tau, t, interest, p0)
+  if (passing) {
+    p0.y -= passUnder(plan, fam, mi, t, p0)
+    qm.y -= passUnder(plan, fam, mi, t - HV, qm)
+    qp.y -= passUnder(plan, fam, mi, t + HV, qp)
+  }
   const size = plan.size
   // Heading and turn over the long window, on the wrapping world.
   const ax = wrapDelta(p0.x, pm.x, size), az = wrapDelta(p0.z, pm.z, size)
@@ -559,7 +584,9 @@ export function whaleSharkPose(
   }
   // d(yaw)/dt for yaw = atan2(vx, vz).
   out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
-  out.pitch = Math.max(-1.35, Math.min(1.35, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
+  // Change depth with the broad body nearly level. Only the launch rears up.
+  const pitchLimit = p0.mood === 'breach' ? 1.35 : .12
+  out.pitch = Math.max(-pitchLimit, Math.min(pitchLimit, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
   // A visible roll into every turn, as a heavy body leans on the water.
   out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
   const m = fam.members[mi]
@@ -679,13 +706,17 @@ export function bodyPointOf(pose: WhaleSharkPose, x: number, y: number, z: numbe
  * vets the same way.
  */
 export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
+  return drain(vetPlanSteps(plan, step))
+}
+
+export function* vetPlanSteps(plan: WhaleSharkPlan, step = 2): Generator<SliceStep, WhaleSharkPlan> {
   const pose = newPose()
   const unsound = new Set<number>()
   for (let fi = 0; fi < plan.families.length; fi++) {
     const fam = plan.families[fi]
     let sound = false
     for (let pass = 0; pass < 4; pass++) {
-      const bad = firstFault(plan, fi, step, pose)
+      const bad = yield* firstFaultSteps(plan, fi, step, pose)
       if (!bad) { sound = true; break }
       if (bad.event) fam.events = fam.events.filter(e => e !== bad.event)
       else if (bad.leg) {
@@ -698,7 +729,7 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
       } else break
     }
     // A sound one has just been followed through its whole cycle, and nothing has changed since (#1113).
-    if (!sound && firstFault(plan, fi, step, pose)) unsound.add(fi)
+    if (!sound && (yield* firstFaultSteps(plan, fi, step, pose))) unsound.add(fi)
   }
   if (!unsound.size) return plan
   // A family that still leaves its water is not drawn at all: a shark is never shown over land.
@@ -716,12 +747,18 @@ export function vetPlan(plan: WhaleSharkPlan, step = 2): WhaleSharkPlan {
 /** The first place a member is out of its water, with what put it there. Null when the whole cycle is sound. */
 export function firstFault(plan: WhaleSharkPlan, fi: number, step: number, pose = newPose()):
   { t: number; member: number; event: WhaleSharkEvent | null; leg: WhaleSharkLeg | null } | null {
+  return drain(firstFaultSteps(plan, fi, step, pose))
+}
+
+function* firstFaultSteps(plan: WhaleSharkPlan, fi: number, step: number, pose: WhaleSharkPose): Generator<SliceStep, ReturnType<typeof firstFault>> {
   const fam = plan.families[fi]
+  let n = 0
   for (let t = 0; t < plan.cycle; t += step) {
+    if (++n % 24 === 0) yield
     // Evaluate at room time t - phase so the cycle time runs 0..cycle.
     const room = t - fam.phase
     for (let mi = 0; mi < fam.members.length; mi++) {
-      whaleSharkPose(plan, fi, mi, room, pose, null)
+      samplePose(plan, fi, mi, room, pose, null, false)
       if (soundAt(plan, pose, fam.members[mi].length)) continue
       const tau = cycleTime(plan, fam, room)
       // A roam of its own (solo, or a curious visit's lazy lobe) is dropped; a breach only rises.
