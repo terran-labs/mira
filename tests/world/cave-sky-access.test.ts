@@ -281,7 +281,7 @@ describe('emissive output keeps its light', () => {
   it('never darkens the magma glow with the cave', () => {
     // It scales only the sunlight bounced in through the mouth, never the magma glow.
     const rock = readFileSync(new URL('../../src/world/terrain/caves/rockMaterial.ts', import.meta.url), 'utf8')
-    const magma = rock.slice(rock.indexOf('const g = glow.mul(lavaGlow)'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
+    const magma = rock.slice(rock.indexOf('.mul(lavaGlow).toVar()'), rock.indexOf('// Sunlight bounced in through a dry cavern'))
     expect(magma).toContain('lavaGlow')
     expect(magma).not.toMatch(/reach|caveSkyAccess/)
   })
