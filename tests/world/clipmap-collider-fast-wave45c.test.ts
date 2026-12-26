@@ -19,6 +19,7 @@ import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { permitsRoot } from '../../src/world/terrain/surface'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -268,6 +269,7 @@ function referenceForestPass(data: TerrainData): Float32Array {
       const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
       if (data.roadDist[i] < ROAD_CLEARANCE) continue
       if (respectVolcanic && data.volcanic[i] > 0.75) continue
+      if (species !== SPECIES.crystal && !permitsRoot(s, x, z)) continue
       if (lake && y < lakeSurfacePad && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lakeEdgeR2) continue
       let clear = true
       for (let si = 0; si < spawns.length; si++) {

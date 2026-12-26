@@ -25,7 +25,9 @@ import {
   ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL, SPOT_CLEAR,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
-import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
+import { ROOT_SOIL, obsidianCountry } from '../../src/world/terrain/regionalGeology'
+import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -169,10 +171,20 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     expect(wrong).toEqual([])
   })
 
-  it('stands plants on black glass only, never on red soil or through a tree or fern that Fire already grows', () => {
+  it('roots every tree and understory plant in ash, including the gardens inside obsidian country', () => {
+    const roots = [...sites, ...forest]
+    const { trees } = sampler.data
+    for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+      if (trees[i + 4] !== SPECIES.crystal) roots.push({ x: trees[i], z: trees[i + 2], radius: 0 })
+    }
+    expect(roots.length).toBeGreaterThan(0)
+    expect(roots.filter(p => !(volcanicSoilShareAt(sampler, p.x, p.z) >= ROOT_SOIL))).toEqual([])
+  })
+
+  it('keeps the native plants in their province and clear of Fire trees and ferns', () => {
     const { size, settings } = sampler.data, wrong: string[] = []
     for (const s of sites) {
-      if (!(obsidianCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} off the glass`)
+      if (!(obsidianCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} outside obsidian country`)
       if (forest.some(o => wrapDistance(o.x, o.z, s.x, s.z, size) < o.radius + s.radius)) wrong.push(`${s.kind} through a Fire plant`)
     }
     expect(wrong).toEqual([])

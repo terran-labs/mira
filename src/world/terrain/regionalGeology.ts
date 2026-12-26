@@ -25,17 +25,39 @@ export const KALRAITH_GLASS_COVER = 0.95
 
 /** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching #696 `palettes.ts`). */
 export const KALRAITH_OBSIDIAN_COLORS = {
-  groundDark: 0x262133,
-  groundLight: 0x453d56,
-  rockDark: 0x1d1927,
-  rockLight: 0x4d4460,
-  facetDeep: 0x13101c,
-  facetEdge: 0x5c5378,
+  groundDark: 0x252728,
+  groundLight: 0x454a4c,
+  rockDark: 0x171a1c,
+  rockLight: 0x484e52,
+  facetDeep: 0x101314,
+  facetEdge: 0x777f82,
   /** Compacted dark crushed obsidian / slate-basalt gravel for roads crossing obsidian provinces (#690). */
   roadDark: 0x3b3449,
   roadLight: 0x564c68,
-  seamGlow: 0xff3278,
 } as const
+
+/** sRGB, from the cooling walls to the narrow pool at the bottom of a fracture. */
+export const RIFT = { ember: 0xa52203, molten: 0xff6904, core: 0xffbd35 } as const
+
+/** Ash settles on low, gentle ground. Inside a flow province only the lowest shelves
+ * retain it. The volcanic grid already includes lava banks and cone flanks (lava.ts).
+ * Build the same expression with numbers for roots and TSL nodes for the terrain. */
+export function soilClassifier<T>(
+  ramp: (low: number, high: number, value: T) => T,
+  mul: (a: T, b: T) => T,
+  invert: (a: T) => T,
+) {
+  return (y: T, up: T, volcanic: T, flow: T): T => {
+    const basin = invert(ramp(34, 62, y))
+    const deposit = ramp(0.91, 0.985, up)
+    const weathered = invert(ramp(0.16, 0.62, volcanic))
+    const exposedFlow = mul(flow, ramp(12, 21, y))
+    return mul(mul(basin, deposit), mul(weathered, invert(exposedFlow)))
+  }
+}
+
+export const volcanicSoilShare = soilClassifier<number>(smooth, (a, b) => a * b, a => 1 - a)
+export const ROOT_SOIL = 0.94
 
 /** Compacted dark volcanic earth / ash tones for roads across Kalraith's Martian-rust soil provinces (#690). */
 export const KALRAITH_SOIL_ROAD_COLORS = {

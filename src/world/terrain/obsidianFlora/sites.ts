@@ -20,6 +20,7 @@ import { SEA_LEVEL, type TerrainData } from '../generate'
 import { bankAt, type BankSources } from '../lavaBanks'
 import { fbm, hash2, rng, subSeed } from '../noise'
 import type { HeightSampler } from '../sampler'
+import { permitsRoot } from '../surface'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
@@ -180,6 +181,7 @@ export function* obsidianPlantSiteSteps(
     const lean = Math.sqrt(leanX * leanX + leanZ * leanZ)
     const radius = scale * (shape.radius + lean * shape.height * tall)
     if (obsidianCountry(look, x, z, size) <= WELL_INSIDE) return null
+    if (!permitsRoot(sampler, x, z)) return null
     if (planted.overlaps(x, z, radius, 0.04)) return null
     const drawn = kind === 'moss' ? SPREAD : 1
     if (inTheWay(x, z, radius * drawn, shape.height * scale * tall * drawn)) return null

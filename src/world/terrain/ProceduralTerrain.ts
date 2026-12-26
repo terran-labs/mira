@@ -106,7 +106,7 @@ import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
 import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
 import { faunaGround } from './faunaGround'
-import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN, kalraithObsidianZone } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
@@ -1442,7 +1442,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       q.waterDepth = 0
     }
-    q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
+    q.obsidianZone = look === LOOK_KALRAITH || look === LOOK_OBSIDIAN ? kalraithObsidianZone(x, z, data.size) : 0
     const rev = alpineRevision(data.settings)
     const zt = look === 2 && rev >= 1 ? zoneTop(data) : 0
     q.alpineRev = rev

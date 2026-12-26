@@ -8,25 +8,15 @@
 import * as T from 'three/webgpu'
 import type { TerrainData } from '../generate'
 import { paletteFor } from '../palettes'
-import { KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, LOOK_KALRAITH, LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
 
-/**
- * Plants stand only where the ground is more glass than this. Below it Fire's red soil shows through the
- * glass (material.ts), and the copper ferns are lost against it.
- */
+/** Regional habitat only. The soil test in sites.ts decides where a plant can root within it. */
 export const WELL_INSIDE = 0.8
 
-/**
- * The mean colour of the glass underfoot, mixed from the ground shader's own colours in its own shares
- * (`obsGround` in ../material.ts, well inside a vein). What a plant's foot fades into. On Fire the red
- * soil shows through the glass a little, which is what turns it from slate to wine.
- */
-export function glassTone(onFire = true): T.Color {
-  const { groundDark, groundLight, rockDark } = KALRAITH_OBSIDIAN_COLORS
-  const glass = new T.Color(groundDark).lerp(new T.Color(groundLight), 0.5).lerp(new T.Color(rockDark), 0.42)
-  if (!onFire) return glass
-  const soil = paletteFor(LOOK_KALRAITH)
-  return glass.lerp(new T.Color(soil.groundDark).lerp(new T.Color(soil.groundLight), 0.5), 1 - KALRAITH_GLASS_COVER)
+/** Match the foot to the ash in a pocket within the glass province. */
+export function soilTone(onFire = true): T.Color {
+  const soil = paletteFor(onFire ? LOOK_KALRAITH : LOOK_OBSIDIAN)
+  return new T.Color(soil.groundDark).lerp(new T.Color(soil.groundLight), 0.5)
 }
 
 /** Metres from the edge of the glass at which its growth has reached full strength. */

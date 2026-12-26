@@ -10,6 +10,7 @@ import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBa
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import type { HeightSampler } from '../sampler'
+import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { fireFootprint } from './plantFootprints'
@@ -140,6 +141,7 @@ export function* fireSiteSteps(sampler: HeightSampler, _liquid: (x: number, z: n
     hit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   function rooted(x: number, z: number, tall: boolean, radius: number) {
     const y = sampler.heightAt(x, z)
+    if (!permitsRoot(sampler, x, z)) return null
     if (!Number.isFinite(y) || y - baseLiquid(x, z) < FIRE_SEA_CLEARANCE || sampler.normalAt(x, z, normal).y < (tall ? 0.85 : 0.93))
       return null
     if (occupied.overlaps(x, z, radius, Math.max(3, data.cell * 0.75)) || nearCavern(data, x, z, 8 + radius))

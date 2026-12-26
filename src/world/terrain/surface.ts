@@ -11,6 +11,8 @@ import { wrapCoord } from '../../../shared/wrap'
 import { ZONE_BANDS } from './elevationZones'
 import type { TerrainData } from './generate'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
+import { kalraithObsidianZone, ROOT_SOIL, volcanicSoilShare } from './regionalGeology'
+import type { HeightSampler } from './sampler'
 import { SNOW_SURFACE_THRESHOLD } from './snowCover'
 
 export const SURFACE_KINDS = [
@@ -140,9 +142,25 @@ export function classifySurface(i: SurfaceInput): SurfaceKind {
       return 'dust'
     }
   }
-  // Kalraith regional obsidian provinces classify flat volcanic glass as 'glass', while Martian soil stays 'dust' (#690).
-  if (i.look === 0 && (i.obsidianZone ?? 0) > 0.55) return 'glass'
+  if ((i.look === 0 || i.look === OBSIDIAN) && i.obsidianZone !== undefined) {
+    return volcanicSoilShare(i.height, 1 - i.slope, i.volcanic, i.obsidianZone) < 0.5 ? 'glass' : 'dust'
+  }
   return BASE[i.look] ?? 'dust'
+}
+
+const rootNormal = { x: 0, y: 1, z: 0 }
+
+/** Use the interpolated basalt grid even for tiny groundcover. A nearest cell
+ * can lie across a lava bank. The root threshold keeps the mixed scoria apron bare. */
+export function volcanicSoilShareAt(sampler: HeightSampler, x: number, z: number): number {
+  const { data } = sampler
+  const y = sampler.heightAndNormalAt(x, z, rootNormal)
+  return volcanicSoilShare(y, rootNormal.y, sampleGrid(data, data.volcanic, x, z), kalraithObsidianZone(x, z, data.size))
+}
+
+export function permitsRoot(sampler: HeightSampler, x: number, z: number): boolean {
+  const look = sampler.data.settings.look
+  return (look !== 0 && look !== OBSIDIAN) || volcanicSoilShareAt(sampler, x, z) >= ROOT_SOIL
 }
 
 let lastGridCell = -1

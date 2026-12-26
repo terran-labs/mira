@@ -33,6 +33,7 @@ import { ALPINE_CANOPY_SPACING, ALPINE_CROWN_RADIUS, alpineCanopyClear, alpineCa
 import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
+import { permitsRoot } from './surface'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 import { forestFamilyFor, resolveBiomeContext } from '../biomeCanon'
 
@@ -1328,6 +1329,7 @@ export const forestPass: TerrainPass = {
         const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
         if (data.roadDist[i] < ROAD_CLEARANCE) continue
         if (respectVolcanic && data.volcanic[i] > 0.75) continue
+        if (species !== SPECIES.crystal && !permitsRoot(s, x, z)) continue
         if (lake && y < lakeSurfacePad) {
           let ldx = x - lake.x; if (ldx > half) ldx -= worldSize; else if (ldx < -half) ldx += worldSize
           let ldz = z - lake.z; if (ldz > half) ldz -= worldSize; else if (ldz < -half) ldz += worldSize
