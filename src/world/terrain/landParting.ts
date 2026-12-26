@@ -443,13 +443,13 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
             const tA = abs(dir.x).greaterThan(1e-4).select(max(halfL.sub(along.mul(sa)), 0).div(max(abs(dir.x), 1e-4)), 1e9)
             const tS = abs(dir.y).greaterThan(1e-4).select(max(halfW.sub(across.mul(ss)), 0).div(max(abs(dir.y), 1e-4)), 1e9)
             const t = tA.min(tS)
-            // Press across the edge, not a further 30 cm ahead of it. A rosette still
-            // needs the full sideways push at the edge to clear the bodywork.
-            const coverEdge = (half: N, distance: N) => float(1).sub(mode === 'press'
-              ? smoothstep(half.sub(0.1), half, abs(distance))
+            // Finish pressing at the tyre line. A rosette still needs the full
+            // sideways push at the edge to clear the bodywork.
+            const coverEdge = (solid: N, half: N, distance: N) => float(1).sub(mode === 'press'
+              ? smoothstep(solid, half, abs(distance))
               : smoothstep(half, half.add(0.3), abs(distance)))
-            const inA = coverEdge(halfL, along)
-            const inS = coverEdge(halfW, across)
+            const inA = coverEdge(b.z, halfL, along)
+            const inS = coverEdge(b.w, halfW, across)
             // Nothing past the far face moves: dragging it back across the hull would put it inside.
             const nearA = abs(dir.x).greaterThan(1e-4).select(along.mul(sa).greaterThanEqual(halfL.negate()).select(1, 0), 1)
             const nearS = abs(dir.y).greaterThan(1e-4).select(across.mul(ss).greaterThanEqual(halfW.negate()).select(1, 0), 1)
@@ -512,10 +512,10 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const tA = Math.abs(dirA) > 1e-4 ? Math.max(halfL - along * sa, 0) / Math.abs(dirA) : 1e9
   const tS = Math.abs(dirS) > 1e-4 ? Math.max(halfW - across * ss, 0) / Math.abs(dirS) : 1e9
   const t = Math.min(tA, tS)
-  const edge = (half: number, d: number) => 1 - (mode === 'press'
-    ? smooth(half - 0.1, half, Math.abs(d))
+  const edge = (solid: number, half: number, d: number) => 1 - (mode === 'press'
+    ? smooth(solid, half, Math.abs(d))
     : smooth(half, half + 0.3, Math.abs(d)))
-  const inA = edge(halfL, along), inS = edge(halfW, across)
+  const inA = edge(h.halfLength, halfL, along), inS = edge(h.halfWidth, halfW, across)
   const nearA = Math.abs(dirA) > 1e-4 ? (along * sa >= -halfL ? 1 : 0) : 1
   const nearS = Math.abs(dirS) > 1e-4 ? (across * ss >= -halfW ? 1 : 0) : 1
   if (mode === 'press') {
