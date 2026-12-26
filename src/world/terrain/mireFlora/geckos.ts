@@ -9,8 +9,9 @@ import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { Perch } from './flora'
-import type { Plant, Water } from './grove'
-import { circles, fitWall, type Circle } from './geckoSites'
+import type { Plant } from './grove'
+import { dayNow } from '../../sky/dayCycle'
+import { fitWall, type Circle } from './geckoSites'
 
 const { sin, cos, PI } = Math
 const tau = PI * 2
@@ -32,11 +33,14 @@ export function performanceAt(beat: Pulse, role: Role, angle: number) {
 
 /** One batch for all the moving parts, including the cushions. Bright instance
  * colours carry light in the cave without allocating a point light per singer. */
-export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Water, items: Host[],
-  caves?: Pick<import('../caves/Caverns').Caverns, 'interiorRock'>) {
+export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
+  prepared: { circles: Circle[]; bank: ReadonlyMap<string, AudioBuffer>; searchMs: number },
+  caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>) {
   const { size, seed } = sampler.data
-  const sites = circles(sampler, level, items.map(i => i.p))
-  const concert = new GeckoConcert(sites, size)
+  const { circles: sites, bank, searchMs } = prepared
+  const concert = new GeckoConcert(sites, size, bank, dayNow)
+  const stop = sites.flatMap(site => site.wall && caves
+    ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock))] : [])
   const random = rng(seed ^ 1388)
   const climbs: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
   for (const site of sites) if (site.wall) climbs.push({ site, perch: site.wall, phase: random() * tau })
@@ -175,7 +179,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     return { site, pads, players }
   })
   return {
-    sites, stages, climbs, concert,
+    sites, stages, climbs, concert, searchMs,
     warm(matrix: T.Matrix4) {
       warm.setMatrixAt(0, matrix)
       warm.instanceMatrix.needsUpdate = true
@@ -183,7 +187,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
     },
     update(dt: number, eye: Vec3Like, small: boolean, target = eye, frustum?: T.Frustum) {
       mesh.count = 0
-      const clock = concert.clock(dt)
+      const clock = concert.clock()
       const { seconds, cheering } = clock
       const beat = pulse(seconds, cheering)
       for (const { site, pads, players } of stages) {
@@ -218,10 +222,6 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
           composeTiltedMatrix(parent, x, y, z, yaw, s, s, s, host.tilt)
         } else {
           parent.makeTranslation(x - origin.x, 0, z - origin.z)
-          if (site?.wall && caves) {
-            const rock = caves.interiorRock(site.wall.cave)
-            if (rock) fitWall(site, rock)
-          }
         }
         const t = seconds + phase
         const dart = .5 + .5 * Math.tanh(9 * sin(t * .67))
@@ -245,6 +245,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, level: Wate
       }
     },
     dispose() {
+      for (const off of stop) off()
       concert.dispose()
       warm.removeFromParent()
       warm.dispose()

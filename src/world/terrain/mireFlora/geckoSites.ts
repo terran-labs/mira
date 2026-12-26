@@ -21,6 +21,7 @@ export function fitWall(site: Circle, rock: Mesh) {
   const wall = site.wall
   if (!wall || wall.meshId === rock.id) return
   wall.meshId = rock.id
+  rock.updateWorldMatrix(true, false)
   const c = wall.cave, side = Math.sign(c.bend || 1)
   const dx = rock.position.x - c.centreX, dz = rock.position.z - c.centreZ
   const ray = new Raycaster(new Vector3(), new Vector3(-side * c.dirZ, 0, side * c.dirX), 0, 38)
@@ -37,12 +38,13 @@ export function fitWall(site: Circle, rock: Mesh) {
   wall.end.copy(centre).addScaledVector(up, .18)
 }
 
-export function circles(sampler: HeightSampler, water: Water, plants: readonly Plant[]) {
+export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[]) {
   const { data } = sampler, { size, cell } = data
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
   const normal = new Vector3()
   for (const c of data.caverns ?? []) {
+    yield
     if (isSubmergedCavern(c) || hasLiftedRockFloor(c)) continue
     const s = c.through && !hasChamber(c) ? c.length / 2 : chamberCentreS(c)
     const middle = centreline(c, s)
@@ -82,7 +84,9 @@ export function circles(sampler: HeightSampler, water: Water, plants: readonly P
   let reefs = 0
   // Follow a lily pool up onto its bank, checking the entire dance floor.
   for (const p of plants) {
-    if (!p.floating || reefs >= 6) continue
+    if (reefs >= 6) break
+    if (!p.floating) continue
+    yield
     if (sites.some(q => wrapDistance(q.x, q.z, p.x, p.z, size) < 105)) continue
     for (let i = 0; i < 72; i++) {
       const a = i * 2.39996, r = 5 + i * .16

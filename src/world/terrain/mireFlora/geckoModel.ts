@@ -16,7 +16,8 @@ export function geckoPalette(mobile: boolean): Coat['palette'] {
   map.wrapS = map.wrapT = T.RepeatWrapping
   map.magFilter = T.LinearFilter
   map.minFilter = T.LinearMipmapLinearFilter
-  map.generateMipmaps = map.needsUpdate = true
+  map.generateMipmaps = true
+  map.needsUpdate = true
   const fur = scenery(new T.MeshStandardNodeMaterial({ name: 'Mire scales', vertexColors: true,
     map, roughness: .53, bumpMap: mobile ? null : map, bumpScale: .00032 }), mobile)
   const polished = scenery(new T.MeshStandardNodeMaterial({ name: 'Gecko eyes', vertexColors: true, roughness: .16 }), mobile)
@@ -100,7 +101,7 @@ export function sculptGecko(ctx: Coat) {
     // Trace the lip at the intersection of each snout section and the jaw.
     const edge = profile.slice(18).map(([x,y,,h,w]) => {
       const lip = .264 + .008 * Math.max(0, (.56-x)/.05) + .016*smooth(x,.68,.77)
-      return [x, lip, s*(w ?? h)*Math.sqrt(Math.max(0,1-((lip-y)/h)**2)),.0036]
+      return [x, lip, s*(w ?? h)*Math.sqrt(Math.max(0,1-((lip-y)/Math.max(h,.001))**2)),.0036]
     })
     edge[edge.length-1] = [.769,.28,0,.0036]
     eyes.loft(edge,0x183029,{rings:6,axis:[0,1,0]})

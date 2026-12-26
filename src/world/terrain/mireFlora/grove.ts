@@ -20,6 +20,9 @@ import type { HeightSampler, Vec3Like } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { grow, species, type Kind } from './flora'
+import { drain } from '../../../core/sliced'
+import { prepareVoices } from '../../../audio/GeckoBand'
+import { circleSteps } from './geckoSites'
 import { createGeckos } from './geckos'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
@@ -146,10 +149,25 @@ export const MIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
 })
 
-export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
-  world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'interiorRock'>) {
+export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[]) {
   const sites = mireSites(sampler, level, grottos)
   if (!sites.length) return null
+  const search = circleSteps(sampler, level, sites)
+  let searchMs = 0
+  for (;;) {
+    const t = performance.now()
+    const part = search.next()
+    searchMs += performance.now() - t
+    if (part.done) return { sites, circles: part.value, searchMs, bank: yield* prepareVoices() }
+    yield
+  }
+}
+
+export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water, grottos: readonly Site[],
+  world?: RAPIER.World, caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
+  prepared = drain(prepareGrove(sampler, level, grottos))) {
+  if (!prepared) return null
+  const { sites } = prepared
   const size = sampler.data.size, atlas = paintVeins(802)
   const masked = solidMask(resolvedQualityProfile() === 'mobile'), skin = surface(atlas, masked)
   // Pads and lotuses ride the drawn water, which the land plants' shader has no need to read.
@@ -175,7 +193,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckos = createGeckos(scene, sampler, level, items, caves)
+  const geckos = createGeckos(scene, sampler, items, prepared, caves)
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
   // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
