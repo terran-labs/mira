@@ -23,10 +23,10 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
-  deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
-  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  stepWordmarkWipe, surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER,
-  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
+  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc, type WordmarkWipeState,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
@@ -2965,8 +2965,10 @@ export class Galaxy {
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
-  /** The wordmark's dissolve as drawn: it chases the camera's height through the plane (chaseWipe). */
+  /** The wordmark's dissolve as drawn: unified eased sweep for camera tilt and globe clearance (#1320). */
   private markWipe = NaN
+  /** Monotonic downward-pan wipe tracker for stepMark (#1320). */
+  private markWipeState?: WordmarkWipeState
   /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
@@ -5200,7 +5202,7 @@ export class Galaxy {
     const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
     if (overview && !this.returningHome) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
-    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.wake = 2 }
+    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.markWipeState = undefined; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
     // in the startup diagnostics. Neither time nor precision decides this: an 8-bit field
@@ -5304,13 +5306,22 @@ export class Galaxy {
       ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
       : lifted
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
-    // Ease the tilt trigger in both directions. Globe approach still responds on the live projection.
+    // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
+    // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
     const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    this.markWipe = chaseWipe(this.markWipe, tiltWipe, elapsed, held)
-    // Globes keep clear of the part the plane dissolve still draws, by its own eased wipe (whole
-    // when a study turns the plane dissolve off), never this combined wipe.
-    const planeDrawn = import.meta.env.DEV ? mix(1, this.markWipe, this.markStudyBlend.dissolve) : this.markWipe
-    const wipe = projectedBox ? Math.min(this.markWipe, wordmarkGlobeWipe(projectedBox, discs, wordmarkDrawnShare(planeDrawn))) : 1
+    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+    const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
+    const prevWipeState = Number.isFinite(this.markWipe)
+      ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
+      : undefined
+    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
+    const wipeStep = stepWordmarkWipe(prevWipeState, {
+      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+    }, chaseWipe)
+    this.markWipeState = wipeStep.state
+    this.markWipe = wipeStep.wipe
+    const wipe = wipeStep.wipe
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
@@ -5318,7 +5329,7 @@ export class Galaxy {
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
-      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || this.markWipe !== tiltWipe || opacity < 1 || this.liftShown !== liftGoal, layout }
+      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || wipeStep.pending || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
     const { depth, facing } = this.markStudyBlend
