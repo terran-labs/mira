@@ -156,6 +156,41 @@ describe('materialize hold in networking', () => {
     expect(place).toHaveBeenCalledTimes(1)
   })
 
+  it("puts nobody anywhere while a link's start is looked for, and at once when the entry waits no longer (#1065)", async () => {
+    for (const hurry of [false, true]) {
+      const { net } = fixture(), at = (x: number) => ({ position: { x, y: 2, z: 3, clone: () => ({ x, y: 2, z: 3 }) }, heading: 0, beside: [] }), ends: (() => void)[] = []
+      const place = vi.fn((_pad: unknown, _occupants: unknown[]) => ({ x: 1, y: 2, z: 3 })), fresh = vi.fn(), look = vi.fn((_others: readonly unknown[], _again?: boolean | string) => new Promise<void>(done => { ends.push(done) }))
+      const alone = at(1), clear = at(20), input = { x: 0, y: 0, z: 0, w: 0, brakes: false, special: false, fire: false }
+      Object.assign(net, {
+        conn: { state: 'open' }, arrivalSpawnNeeded: true, pendingPadStack: null, players: new Map([1, 2].map(id => [id, { id }])),
+        ctx: { ...net.ctx, terrain: {}, restoreArrivalPose: () => false, onFreshArrival: fresh, arrivalLook: look, arrivalStart: (_others: unknown, again?: boolean) => again ? clear : alone },
+        placePlayerAtMaterialization: place, spawnRemote: () => ({ push: () => {} }), sendState: () => {}, sendHeartbeat: () => {},
+      })
+      net.placeArrivalAfterWelcome()
+      net.placeArrivalAfterWelcome() // As every frame asks.
+      expect([place.mock.calls.length, fresh.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([0, 1, 1, true])
+      if (!hurry) {
+        ends[0]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone])
+        // Somebody is heard from: looked for again, and no place is given out before that is over either.
+        net.onState(encodeState({ id: 2, t: 1, p: [1, 2, 3], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input }).buffer)
+        expect([place.mock.calls.length, look.mock.calls.length, net.arrivalPlacementPending]).toEqual([1, 2, true])
+        ends[1]()
+        await new Promise(done => setTimeout(done))
+        expect(place.mock.calls.map(call => call[0])).toEqual([alone, clear])
+      } else {
+        net.finishArrivalPlacement()
+        expect(place.mock.calls[0][0]).toBe(alone)
+        const before = place.mock.calls.length
+        for (const end of ends) end()
+        await new Promise(done => setTimeout(done))
+        expect(place, 'the look ends after the car was put down').toHaveBeenCalledTimes(before)
+      }
+      expect(net.arrivalPlacementPending).toBe(false)
+    }
+  })
+
   it('stops waiting for someone who never says where they are', () => {
     const { net } = fixture()
     let clock = 1000

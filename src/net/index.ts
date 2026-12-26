@@ -261,8 +261,8 @@ export interface NetContext {
    * it back for the pad. 'lifting': the same, as the cover lifts.
    */
   arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
-  /** Look in pieces for the start `arrivalStart` will be asked for as the cover lifts. */
-  arrivalSettle?(others: readonly { x: number; y: number; z: number }[]): Promise<void> | undefined
+  /** Look in pieces for the start `arrivalStart` is about to be asked for. Undefined where there is none to look for. */
+  arrivalLook?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): Promise<void> | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -830,7 +830,7 @@ export class NetClient implements System {
       onTransit: (rot, pos) => {
         this.ctx.onPortalTransit?.(rot, pos)
         this.ctx.game.invalidatePostHistory?.()
-        if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalSpawnNeeded && !this.pendingPadStack) {
+        if (this.connected && !this.heartbeat.paused && !document.hidden && !this.arrivalPlacementPending) {
           this.sendTimer = 0
           this.sendState()
         }
@@ -1069,10 +1069,31 @@ export class NetClient implements System {
     }
   }
 
-  get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || this.pendingPadStack !== null }
+  get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || !!this.pendingPadStack || this.looking !== undefined }
+
+  /** A link's start is being looked for in pieces, and what comes when it is found. */
+  private looking?: { go(): void }
+  /** Nothing waits any more: a look is finished where it is asked for. */
+  private hurried = false
+  /** Have the link's start looked for, a little in every frame, then go on. At once where there is none to look for. */
+  private afterLook(again: boolean, occupants: readonly MaterializationOccupant[], go: () => void): void {
+    const job = this.hurried ? undefined : this.ctx.arrivalLook?.(occupants.filter(o => o.human), again)
+    if (!job) { this.looking = undefined; go(); return }
+    const look = this.looking = { go }
+    // Whatever went wrong in it, the visitor is put somewhere: the start is asked for all the same.
+    const over = (): void => { if (this.looking === look) { this.looking = undefined; go() } }
+    void job.then(over, error => { console.error('Mira: the look for a start failed', error); over() })
+  }
 
   /** Finish before the lobby reveals play, including a room that could not answer in time. */
   finishArrivalPlacement(): void {
+    this.hurried = true
+    try { this.finishArrivalNow() } finally { this.hurried = false }
+  }
+  private finishArrivalNow(): void {
+    const look = this.looking
+    this.looking = undefined
+    look?.go()
     if (this.arrivalSpawnNeeded) {
       if (this.connected) this.placeArrivalAfterWelcome()
       else {
@@ -1119,6 +1140,7 @@ export class NetClient implements System {
     this.welcomed = false
     this.everWelcomed = false
     this.arrivalSpawnNeeded = true
+    this.looking = undefined
     this.pendingPadStack = null
     this.helloSent = false
     this.welcomedAt = -Infinity
@@ -1625,9 +1647,14 @@ export class NetClient implements System {
       if (this.ctx.terrain.ready === false) return
       this.placeArrivalAfterWelcome()
     }
+    if (this.looking) {
+      this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      return
+    }
     if (this.pendingPadStack) {
       if (this.padWaitOver()) {
         this.finishPadStack()
+        if (this.looking) return
       } else {
         this.ctx.player.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
         return
@@ -2960,7 +2987,7 @@ export class NetClient implements System {
   }
 
   private sendHeartbeat(): void {
-    if (!this.connected || this.arrivalSpawnNeeded) return
+    if (!this.connected || this.arrivalSpawnNeeded || this.looking) return
     if (this.pendingPadStack) {
       // A hidden page draws no frames, so nothing blocks it: one heartbeat, a second apart, is the whole wait.
       if (performance.now() - this.pendingPadStack.counted < PAD_WAIT_MS) return
@@ -3051,10 +3078,11 @@ export class NetClient implements System {
     return occupants
   }
 
-  /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. */
+  /** The look for what `placeAsCoverLifts` will ask, in pieces. */
   settleAsCoverLifts(): Promise<void> | undefined {
-    return this.besideStart ? this.ctx.arrivalSettle?.(this.arrivalOccupants().filter(o => o.human)) : undefined
+    return this.besideStart ? this.ctx.arrivalLook?.(this.arrivalOccupants().filter(o => o.human), 'lifting') : undefined
   }
+  /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. */
   placeAsCoverLifts(): void {
     if (!this.besideStart) return
     const occupants = this.arrivalOccupants(), start = this.askedStart(occupants, 'lifting')
@@ -3062,9 +3090,13 @@ export class NetClient implements System {
   }
 
   private placeArrivalAfterWelcome(): void {
-    this.arrivalSpawnNeeded = false
-    if (this.ctx.restoreArrivalPose?.(false)) return
+    if (this.looking) return
+    if (this.ctx.restoreArrivalPose?.(false)) { this.arrivalSpawnNeeded = false; return }
     this.ctx.onFreshArrival?.()
+    this.afterLook(false, this.arrivalOccupants(), () => this.placeFirst())
+  }
+  private placeFirst(): void {
+    this.arrivalSpawnNeeded = false
     const occupants = this.arrivalOccupants()
     const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
@@ -3103,7 +3135,11 @@ export class NetClient implements System {
     this.pendingPadStack = null
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
     // Also re-check if the room host just adjusted the solar hour before reveal (#1274).
-    const again = this.besideStart && (pending.occupants.some(o => o.human) || pending.clockChanged) ? this.askedStart(pending.occupants, true) : undefined
+    if (this.besideStart && (pending.occupants.some(o => o.human) || pending.clockChanged)) this.afterLook(true, pending.occupants, () => this.standDown(pending, this.askedStart(pending.occupants, true)))
+    else this.standDown(pending)
+  }
+  /** Put the car where it is to be seen, and say so. */
+  private standDown(pending: { pad: THREE.Vector3; heading: number; occupants: readonly MaterializationOccupant[] }, again?: { position: THREE.Vector3; heading: number }): void {
     const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
     if (!this.connected) return
@@ -3345,8 +3381,10 @@ export class NetClient implements System {
           if (this.pendingPadStack) this.pendingPadStack.clockChanged = true
           else {
             const occupants = this.meetClockOccupants()
-            const again = this.askedStart(occupants, true)
-            if (again) this.placePlayerAtMaterialization(again, occupants)
+            this.afterLook(true, occupants, () => {
+              const again = this.askedStart(occupants, true)
+              if (again) this.placePlayerAtMaterialization(again, occupants)
+            })
           }
         }
         break
