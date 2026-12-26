@@ -842,6 +842,7 @@ export class MergedCover {
   /** Rows written for the last draw, and the vertices it drew: for tests and the lab. */
   private rowCount = 0
   private drawn = 0
+  private disposed = false
   private readonly sortKey: Uint8Array
   private readonly counts = new Int32Array(KEYS)
   private readonly scratch: Float32Array
@@ -1106,7 +1107,9 @@ export class MergedCover {
   }
   get drawnVertices(): number { return this.drawn }
 
-  dispose(): void {
+  dispose(deferMaterial = false): void {
+    if (this.disposed) return
+    this.disposed = true
     for (const b of this.batches) b.merged = null
     this.mesh.onBeforeRender = () => {}
     // StorageBufferAttributes are bound via storage() nodes rather than BufferGeometry attributes,
@@ -1114,7 +1117,18 @@ export class MergedCover {
     ;(this.plants as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
     ;(this.shapes as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
     this.geometry.dispose()
-    this.material.dispose()
+    if (deferMaterial) {
+      // Stop live param/biome listeners now, and let retire() free the material with the mesh
+      // once the replacement meadow has drawn and reused its pipeline (#1133).
+      ;(this.material.userData.stopCoverListeners as (() => void) | undefined)?.()
+      const onMeshDispose = () => {
+        this.mesh.removeEventListener('dispose', onMeshDispose)
+        this.material.dispose()
+      }
+      this.mesh.addEventListener('dispose', onMeshDispose)
+    } else {
+      this.material.dispose()
+    }
   }
 }
 
@@ -2779,10 +2793,15 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     if (id === vegBlend.def.id) rebuildCoverGraph()
   })
   const stopBiome = look?.onGroundBiomeChange?.(rebuildCoverGraph)
-  material.addEventListener('dispose', () => {
+  let listenersStopped = false
+  const stopListeners = () => {
+    if (listenersStopped) return
+    listenersStopped = true
     stopVegParam()
     stopBiome?.()
-  })
+  }
+  material.userData.stopCoverListeners = stopListeners
+  material.addEventListener('dispose', stopListeners)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -3528,7 +3547,7 @@ export class GroundCover implements System {
     // New layers start with their slots at the map's own grid.
     this.coverOff.x = 0; this.coverOff.z = 0
     ;(coverShift.value as THREE.Vector2).set(0, 0)
-    this.disposeLayers()
+    this.disposeLayers(true)
     this.clearCover()
     const data = this.sampler.data
     const flora = floraForLook(data.settings.look)
@@ -4522,9 +4541,11 @@ export class GroundCover implements System {
     return { bend: swish.bendAt(x, z), push: swish.pushAt(x, z) }
   }
 
-  private disposeLayers(): void {
+  private disposeLayers(deferMergedMaterial = false): void {
     if (this.merged) {
-      this.group.remove(this.merged.mesh); retire(this.merged.mesh); this.merged.dispose()
+      this.group.remove(this.merged.mesh)
+      this.merged.dispose(deferMergedMaterial)
+      retire(this.merged.mesh)
       this.merged = null
     }
     for (const l of this.layers) {
