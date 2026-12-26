@@ -83,6 +83,13 @@ function clearOf(a: Pick<Walk, 'into' | 'radius' | 'outside'>, b: Walk, delay: n
 function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
+  // The last stop is also the waiting area. It needs to be in front
+  // of the hut and screens: a delayed walker cutting across a bend from
+  // behind the shelter otherwise enters through its back wall. Try the
+  // next surveyed bearing if the file cannot line up outside the opening.
+  const stop = group.stops[site.stop]
+  const forward = (stop.x - site.hearth.x)*site.approach.x + (stop.z - site.hearth.z)*site.approach.z
+  if (forward < 8) return
   const camp = group.stops.length, routes = new Array<Walk>(group.members.length)
   const starts = group.members.map(m => end(m.legs.find(leg => leg.to === site.stop)!.path))
   const sizes = group.members.map(m => m.spec.scale * m.spec.species.radius)
