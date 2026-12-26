@@ -1,4 +1,11 @@
 import * as T from 'three/webgpu'
+import { initPhysics } from '../../src/core/physics'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { harness } from '../vehicles2/harness'
+import { period } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
@@ -73,6 +80,58 @@ describe('Desert lizards',()=>{
     }
     expect(wildlifeSourceCount()).toBe(before)
     expect(scene.children).toHaveLength(0)
+  })
+
+  it.each([MiraBuggy,Omega])('never overlaps or pushes a parked %s over a whole game cycle',async Vehicle=>{
+    await initPhysics()
+    const bed=harness(), car=new Vehicle(bed.game,bed.terrain,new T.Vector3(0,1,0),0)
+    const plan=car.standingPlan()
+    const data=sharedTerrain(856324,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data)
+    const ctx={data,sampler,...faunaGround(sampler,0),liquidHeightAt:()=>0}
+    const scene=new T.Scene(), camera=new T.PerspectiveCamera()
+    let clock=0, bounces=0
+    setDayClock(()=>clock)
+    setVehicleDeflector(()=>{ bounces++; return true })
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[0]
+      const bank=group.site
+      let edge=0
+      while(edge<22) {
+        const q=world(bank,edge,0)
+        if(sampler.heightAt(q.x,q.z)<=0) break
+        edge+=.1
+      }
+      for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
+        const q=world(bank,u,v)
+        const parked={id:1,...plan,...q,heading,y:Math.max(0,sampler.heightAt(q.x,q.z))+.7}
+        setWorldVehicles(()=>[parked])
+        camera.position.set(q.x,parked.y+2,q.z+4)
+        const c=Math.cos(heading),s=Math.sin(heading)
+        for (const hz of [20,30,60]) {
+          let least=Infinity
+          for (let n=0;n<period*hz;n++) {
+            clock+=1/hz
+            system.update(clock)
+            for (const {p} of group.animals) {
+              const dx=p.x-q.x,dz=p.z-q.z, z=dx*s+dz*c
+              least=Math.min(least,Math.max(Math.abs(dx*c-dz*s)-plan.beam,z-plan.tail,-z-plan.nose))
+              if (u===0 && p.speed!==0) throw Error('parked guest caused a sprint')
+            }
+          }
+          expect(least).toBeGreaterThan(.55)
+          expect(bounces).toBe(0)
+        }
+      }
+    } finally {
+      system.dispose()
+      setWorldVehicles(()=>[])
+      setVehicleDeflector(()=>false)
+      setDayClock(()=>Date.now()/1000)
+      car.dispose()
+      bed.world.free()
+    }
   })
 
   it('peeks at a parked car, steps closer, then makes way for fast traffic',()=>{

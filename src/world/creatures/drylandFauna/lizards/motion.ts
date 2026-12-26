@@ -78,7 +78,7 @@ export function visit(site:Site, people:readonly WorldPerson[], size:number) {
     const speed=Math.hypot(p.vx??0,p.vz??0)
     const d=Math.hypot(x,z,p.y-site.y)-(p.hull??p.radius??1)
     if (Math.abs(p.y-site.y)>7 || d>attention) continue
-    const fast=d<1.65 || (d<10 && speed>5) || (d<6 && !!p.driving && speed>2)
+    const fast=(d<1.65 && speed>.6) || (d<10 && speed>5) || (d<6 && !!p.driving && speed>2)
     if ((!fast && rush) || (fast===rush && d>=nearest)) continue
     nearest=d; rush=!!fast
     u=x*site.dx+z*site.dz; v=z*site.dx-x*site.dz

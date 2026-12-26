@@ -15,6 +15,7 @@ import { guardBodies } from '../../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
+import { clearance, footprints, gather, makeRoom } from './traffic'
 import { court } from './court'
 import { period, play, scatter, schedule } from './games'
 import { desert, territories, type Site } from './habitat'
@@ -92,7 +93,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         return
       }
       const vehicles=worldVehicles()
-      const visitor=visit(site,vehicles.length ? vehicles : worldPeople(),size)
+      const people=vehicles.length ? vehicles : worldPeople()
+      const visitor=visit(site,people,size)
+      const hulls=footprints(site,people,size)
+      const guest=hulls.find(h=>h.parked && clearance(h,0,0)<2.35)
       if (visitor.near && !near) start=t
       near=visitor.near
       // A parked visitor can briefly pause a local game. Keep the pack
@@ -108,15 +112,17 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         stop=(visitor.rush ? t : alarm)+3.9
       }
       const hiding=t<stop && t>=stop-3.9
-      const audible=t>last && t-last<.2 && !hiding
+      const audible=!guest && t>last && t-last<.2 && !hiding
       if (audible && match.sound && lastSound!==match.sound)
         emitCreatureSound(match.sound,site.x,site.y,site.z)
       lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
         const move=match.moves[i]
-        if (hiding) scatter(move,i,t-stop+3.9,sign)
+        if (guest) gather(move,guest,i,t)
+        else if (hiding) scatter(move,i,t-stop+3.9,sign)
         else if (match.game!=='chase' && move.speed<4) watch(move,visitor,age,t+i)
+        makeRoom(move,hulls)
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
@@ -128,7 +134,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         rig.pose(p)
       }
       arena.group.position.set(offsetX,0,offsetZ)
-      arena.draw(match,animals,hiding)
+      arena.draw(match,animals,!!guest)
       arena.foam(t)
       last=t
     }
@@ -137,8 +143,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const groups:ReturnType<typeof group>[]=[]
   for (const site of sites) { groups.push(group(site)); yield }
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,drawn)
-  // The run is their first defence. The same field as the tortoises
-  // covers a shot or a driver faster than the sprint.
+  // Keep shot absorption. Animals yield to vehicles, never bounce them.
   const first=groups[0].animals[0]
   const bounds=batch.fitEllipsoid(first.root,[0,1,2,3].flatMap(q=>[true,false].map(wet=>()=>{
     first.rig.pose({...newPose(),wet,run:1,pitch:wet ? 1.04 : .09,phase:q*Math.PI*.5})
@@ -165,7 +170,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     previous=seconds
     for (const g of groups) g.update(last)
     batch.sync()
-    guards.update(dt,seconds,worldVehicles(),top.position)
+    guards.update(dt,seconds,[],top.position)
   }
   top.userData.fauna={groups,batch}
   update(0)
