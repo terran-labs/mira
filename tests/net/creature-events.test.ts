@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { type Peer, Room, type RoomSnapshot } from '../../server/room'
 import { planCreatures, type GroupSpec } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
+import { asideUntil } from '../../src/world/creatures/makeWay'
+import { SIERRA_BANK_BEAVER } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { visitPose } from '../../src/world/creatures/visit'
 import { SIERRA_DEER_FAMILY } from '../../src/world/creatures/worldFauna/species'
 import { bearGroup } from '../../src/world/creatures/glacialFauna/bearFamily'
@@ -338,6 +340,63 @@ describe('creature records in the room', () => {
     // Exactly as much old time expires as the new step adds.
     const again = step(a, 120, 10)
     expect(heard(b.peer).at(-1)).toEqual(again)
+  })
+
+  it.each(['before leaving', 'on the way out', 'while waiting'])('keeps the same deer on both screens when refused %s', when => {
+    // The Alpine herd chooses a stop clear of the beaver before sending it.
+    const ground = () => 10, key = CREATURE_PLANS.sierraDeer
+    const plan = planCreatures({ seed: 373048, ground, water: 0 }, [
+      { ...SIERRA_DEER_FAMILY, drinks: false, linger: [300, 300] }, { ...SIERRA_BANK_BEAVER, drinks: false },
+    ])
+    const [herd, bank] = plan.groups
+    herd.tripNeighbours = bank
+    const seat = { x: 0, z: 0, hx: 1, hz: 0 }, limit = now() + herd.cycle
+    while (now() < limit && creatureStanding(plan, 0, 0, now(), seat) < 100) clock += 1000
+    expect(now()).toBeLessThan(limit)
+    const driver = join('Driver'), friend = join('Friend')
+    const a: CreatureTripState = {}, b: CreatureTripState = {}
+    const gap = (t: number) => {
+      const [here, there] = [a, b].map(state => {
+        followCreatureTrip(plan, key, 0, 0, t, state)
+        const pose = newCreaturePose(4)
+        creaturePose(plan, 0, 0, t, ground, pose)
+        if (state.trip) visitPose(herd, state.trip, t, ground, pose)
+        return pose
+      })
+      return Math.hypot(here.x - there.x, here.z - there.z)
+    }
+    resetCreatureEvents()
+    try {
+      // The proposal beats the first vehicle update to the room. Delay only the reply.
+      setCreatureRoom({ active: () => true, speaksFor: id => id === driver.id, send: e => offer(driver.peer, e) })
+      for (let i = 0; i < 8 && !a.pending; i++) {
+        const angle = i * Math.PI / 4
+        a.pending = proposeCreatureTrip(plan, key, 0, 0, CREATURE_ASIDE, now(),
+          seat.x + 4 * Math.cos(angle), seat.z + 4 * Math.sin(angle), driver.id)
+      }
+      expect(driver.peer.all('creature-refused')).toHaveLength(1)
+      expect(heard(friend.peer)).toHaveLength(0)
+      const reply = decodeCreatureEvent(driver.peer.all('creature-refused')[0].e)!
+      const step = a.pending!, { start, end, hold } = step
+      const arrived = asideUntil(step) - hold
+      if (when === 'before leaving') {
+        refuseCreatureEvent(reply)
+        expect(gap(now())).toBe(0)
+        expect(gap(arrived)).toBe(0)
+      } else {
+        const at = when === 'while waiting' ? arrived + hold / 2 : arrived - step.out.post - step.out.move / 2
+        const before = gap(at)
+        expect(before).toBeGreaterThan(0)
+        refuseCreatureEvent(reply)
+        expect(gap(at)).toBeCloseTo(before)
+        const leave = Math.max(arrived, at)
+        const far = gap(leave)
+        expect(gap(leave + step.back.pre + step.back.move / 2)).toBeLessThan(far)
+        const home = end - (arrived + hold - leave)
+        expect(step.end).toBeCloseTo(home)
+        expect(gap(home)).toBeCloseTo(0)
+      }
+    } finally { setCreatureRoom(undefined); resetCreatureEvents() }
   })
 
   it('keeps both views together on four passes of every deer, bear and Yeti at 8 and 20 m/s', () => {
