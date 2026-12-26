@@ -44,6 +44,27 @@ function spawnStandard() {
 }
 
 describe('Cyber Standard thrusters stop when the control is let go (#970)', () => {
+  it('does not burn through a Space tap or a menu that fit between physics steps', () => {
+    const { v, input, frames, key } = spawnStandard()
+    frames(90)
+    key('keydown', 'Space')
+    key('keyup', 'Space')
+    frames(2)
+    expect(v.thrusterMode).toBe('off')
+    key('keydown', 'Space')
+    frames(4)
+    expect(v.thrusterMode).toBe('lift')
+    input.suspended = true
+    input.suspended = false
+    frames(2)
+    expect(v.thrusterMode).toBe('off')
+    key('keyup', 'Space')
+    key('keydown', 'Space')
+    frames(2)
+    expect(v.thrusterMode).toBe('lift')
+    v.dispose()
+  })
+
   it('gamepad Y is a hold: releasing it ends the burn and the tank refills', () => {
     const { v, input, frames } = spawnStandard()
     const y = { pressed: false, value: 0 }
