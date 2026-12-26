@@ -76,7 +76,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.is-switch > .
 }
 html .mira-shell.exploration-ui .world-inspector .wi-cards :is(
   .wi-hit, label.s3-switch-field, .wi-row:not(.is-switch, [data-id="game.mode"]):not(:has(.s3-switch-field)),
-  .wi-group > summary, .score-row
+  .wi-group > summary, .score-row, .wi-res-manual, .wi-framecap
 ) {
   background: linear-gradient(90deg, transparent, var(--row-shimmer) 28% 72%, transparent);
   transition: --row-shimmer 180ms cubic-bezier(.22, 1, .36, 1);
