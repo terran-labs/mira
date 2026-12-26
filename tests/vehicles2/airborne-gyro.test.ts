@@ -49,26 +49,26 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
     expect(Math.abs(buggy.body.angvel().x)).toBeLessThan(1e-4)
   })
 
-  it('pitches nose UP on forward throttle and nose DOWN on braking/reverse progressively on real jumps', () => {
-    const { world: wUp, buggy: bUp } = makeAirborneBuggy(0, 0, -20, 15)
-    armAirControl(bUp)
-    bUp.input.y = 1
+  it('pitches the nose down on forward throttle or braking and up on reverse', () => {
+    const { world: wFwd, buggy: bFwd } = makeAirborneBuggy(0, 0, -20, 15)
+    armAirControl(bFwd)
+    bFwd.input.y = 1
     // Armed, it acts from the first step (#712); the full jump (42 steps = 0.70 s) builds strongly.
     for (let i = 0; i < 14; i++) {
-      bUp.fixedUpdate(FIXED_DT)
-      wUp.step()
+      bFwd.fixedUpdate(FIXED_DT)
+      wFwd.step()
     }
-    const earlyWx = bUp.body.angvel().x
+    const earlyWx = bFwd.body.angvel().x
     for (let i = 0; i < 28; i++) {
-      bUp.fixedUpdate(FIXED_DT)
-      wUp.step()
+      bFwd.fixedUpdate(FIXED_DT)
+      wFwd.step()
     }
-    const qUp = bUp.body.rotation()
-    const noseUp = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(qUp.x, qUp.y, qUp.z, qUp.w))
-    expect(bUp.wheelsGrounded).toBe(0)
-    expect(earlyWx).toBeGreaterThan(0)
-    expect(bUp.body.angvel().x).toBeGreaterThan(0.5)
-    expect(noseUp.y).toBeGreaterThan(0.08)
+    const qFwd = bFwd.body.rotation()
+    const noseFwd = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(qFwd.x, qFwd.y, qFwd.z, qFwd.w))
+    expect(bFwd.wheelsGrounded).toBe(0)
+    expect(earlyWx).toBeLessThan(0)
+    expect(bFwd.body.angvel().x).toBeLessThan(-0.5)
+    expect(noseFwd.y).toBeLessThan(-0.08)
 
     const { world: wBrake, buggy: bBrake } = makeAirborneBuggy(0, 0, -20, 22)
     armAirControl(bBrake)
@@ -89,7 +89,7 @@ describe('mid-air wheeled vehicle gyroscopic pitch/roll & max-reach 4WS (#513, #
       bRev.fixedUpdate(FIXED_DT)
       wRev.step()
     }
-    expect(bRev.body.angvel().x).toBeLessThan(-0.4)
+    expect(bRev.body.angvel().x).toBeGreaterThan(0.4)
   })
 
   it('unlocks max-reach 4WS at high speed while airborne and rolls left/right smoothly', () => {

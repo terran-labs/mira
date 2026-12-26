@@ -1259,8 +1259,8 @@ export class Omega extends Vehicle {
       tx += ary * ffz - arz * ffy; ty += arz * ffx - arx * ffz; tz += arx * ffy - ary * ffx
       tx += r01 * fin.yawTorque; ty += r11 * fin.yawTorque; tz += r21 * fin.yawTorque
     }
-    // In the air the wheels' motors turn the body the other way (#513, #570, chassis airborneGyro):
-    // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
+    // In the air, forward lowers the nose and reverse lifts it (#1361).
+    // Steering the spinning front wheels rolls the truck a little.
     // A banked truck can steer in free air. Only a shoulder that actually met
     // the ground or an active recovery assist takes precedence over the gyro.
     const creepBlocked = this.creep && (p.y - this.terrain.heightAt(p.x, p.z) - this.restHeight()) <= AIR_ROLL_CLEARANCE_LO

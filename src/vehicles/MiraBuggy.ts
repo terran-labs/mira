@@ -1636,7 +1636,7 @@ export class MiraBuggy extends Vehicle {
       wheelsAreTouchingGround = true
       grounded++
       // Match free-air wheel spin to ground speed on first touchdown when wheels were spun opposite
-      // to forward travel (e.g. after pitching nose-down with S in mid-air) so landing never slams
+      // to forward travel (e.g. after pulling the nose up with S in mid-air) so landing never slams
       // reverse brakes when coasting or resuming forward throttle (#692).
       if (wasAirborne && grounded === 1 && nextGen && vl.z > 2 && this.motorSpeed < 0) {
         this.motorSpeed = this.motorStep = vl.z
@@ -1873,7 +1873,7 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.throttle = gyroThrottle
     // Braking spinning wheels in mid-air arrests wheel angular momentum and tugs the nose down,
     // but holding brakes on already-stopped wheels must not invent continuous pitch torque and
-    // front-flip an airborne buggy onto its roof (reverse throttle S drives active nose-down pitch).
+    // front-flip an airborne buggy onto its roof.
     const wheelsSpinning = Math.abs(prevMotorSpeed) > 1 || Math.abs(this.motorSpeed) > 1
     BUGGY_GYRO_IN.brakes = gyroBrakes && wheelsSpinning
     BUGGY_GYRO_IN.steerRate = 0

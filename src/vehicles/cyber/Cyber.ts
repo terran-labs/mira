@@ -1281,9 +1281,8 @@ export class Cyber extends Vehicle {
     fx += thr.fx; fy += thr.fy; fz += thr.fz
     tx += thr.tx; ty += thr.ty; tz += thr.tz
 
-    // Shared ECU contact gate + progressive drivetrain spin-up airborneGyro (#570) on non-thruster configs
-    // (or once a thruster tank runs dry) so Standard Cyber never pitches nose-up at 0.18..0.30 s before
-    // ThrusterPack pitches nose-down under +W at 0.30 s.
+    // Both controllers pitch the same way. Let only one apply torque, keeping the
+    // wheel gyro for builds without thrusters and for an empty tank.
     const thrusterControlled = this.hasThrusters && this.thrusterFuel > 0
     const gyroAirborne = airArmable && !thrusterControlled
     stepAirArming(this.airGyro, gyroAirborne, dt, ARM_IN)

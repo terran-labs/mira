@@ -37,7 +37,7 @@ describe.each(vehicles)('%s airborne contact and drive', (kind, config) => {
       v.input.y = -1
       h.step(v)
       const m = sound(v)
-      expect(v.airAttitude!.pitch).toBeLessThan(0)
+      expect(v.airAttitude!.pitch).toBeGreaterThan(0)
       // Omega reports the absolute peak across its rims, the other two report signed speed.
       if (kind !== 'omega') expect(v.unloadedWheelSpeed).toBeLessThan(before)
       expect(m.airSpool).toBeGreaterThan(0)
@@ -85,7 +85,7 @@ describe.each(vehicles)('%s airborne contact and drive', (kind, config) => {
       expect(sound(v)).toMatchObject({ grounded: true, airborne: false, airSpool: 0 })
       expect(v.airAttitude!.pitch).toBe(0)
       step(up, 1)
-      expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      expect(v.airAttitude!.pitch).toBeLessThan(0)
       expect(sound(v).airSpool).toBeGreaterThan(0)
       step(down, 1)
       expect(v.airAttitude!.pitch).toBe(0)
@@ -108,7 +108,7 @@ describe.each(vehicles)('%s airborne contact and drive', (kind, config) => {
       v.input.y = 1
       h.step(v)
       expect(v.wheelsGrounded).toBe(0)
-      expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      expect(v.airAttitude!.pitch).toBeLessThan(0)
       expect(sound(v).airSpool).toBeGreaterThan(0)
     } finally { v.dispose(); h.world.free() }
   })
@@ -135,7 +135,7 @@ describe.each(vehicles)('%s airborne contact and drive', (kind, config) => {
       v.body.setTranslation({ x: 0, y: 30, z: 0 }, true)
       v.input.y = 1
       h.step(v)
-      expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+      expect(v.airAttitude!.pitch).toBeLessThan(0)
       expect(sound(v).airSpool).toBeGreaterThan(0)
     } finally { v.dispose(); h.world.free() }
   })
@@ -154,12 +154,12 @@ it.each(['dry shore', 'high over water'])('ends the water skip hold on exit to %
     v.input.y = -1
     run.step()
     expect(v.liquidState.skimT).toBe(0)
-    expect(v.airAttitude!.pitch).toBeLessThan(0)
+    expect(v.airAttitude!.pitch).toBeGreaterThan(0)
     expect(sound(v).airSpool).toBeGreaterThan(0)
     v.input.y = 1
     run.step()
     expect(v.wheelsGrounded).toBe(0)
-    expect(v.airAttitude!.pitch).toBeGreaterThan(0)
+    expect(v.airAttitude!.pitch).toBeLessThan(0)
     expect(sound(v).airDrive).toBe(1)
     expect(sound(v).airSpool).toBeGreaterThan(0)
   } finally { run.dispose() }

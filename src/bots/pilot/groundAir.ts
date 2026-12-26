@@ -94,7 +94,9 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
   // the attitude. A command that differs from it is itself the change the vehicle arms on, so it
   // goes straight through; one that matches it lets go for a step first (that release arms) and
   // then presses, the same release and retap a player makes.
-  function pedal(y: number) {
+  function pedal(noseUp: number) {
+    // Convert the desired rotation to the driver's pedal before comparing it with takeoff.
+    const y = -noseUp
     const arm = vehicle.airAttitude
     if (!arm || airThrottleArmed(arm, y)) return y
     return Math.abs(y - arm.heldThrottle) >= vehicleAirArmChange.value ? y : 0
@@ -199,13 +201,13 @@ export function createGroundAirPilot(vehicle: Vehicle, terrain: Terrain) {
 
       const timeLeft = contactAt - age
       // Reverse is the weaker pitch brake on this drivetrain. As closing speed rises, require
-      // longer in the final upright window, especially when stopping a backflip with reverse.
-      const stopAuthority = (direction: number) => gain * (direction > 0 ? 0.76 : 0.93)
+      // longer in the final upright window, especially when stopping a front flip with reverse.
+      const stopAuthority = (direction: number) => gain * (direction < 0 ? 0.76 : 0.93)
       // Boldness (bots.flipBoldness) spends part of the fixed settling margin on a deliberate flip, so
       // a long standard-gravity flight can fit a full turn. The impact margin stays whole: a hard
       // landing still needs its time to arrest the rotation. At 0 the margins are the original ones.
       const spend = 1 - BOLD_MARGIN_SPEND * botFlipBoldness.value
-      const impactReserve = (direction: number) => Math.max(0, closing - HARD_CONTACT_SPEED) / Math.max(1, gravity) * (direction > 0 ? 0.32 : 0.14)
+      const impactReserve = (direction: number) => Math.max(0, closing - HARD_CONTACT_SPEED) / Math.max(1, gravity) * (direction < 0 ? 0.32 : 0.14)
       if (!chosen && age >= 0.1) {
         chosen = true
         if (allowStunt && groundedLaunch && reachable && Math.abs(rightY) < 0.18 && Math.abs(pitch) < 0.8) {

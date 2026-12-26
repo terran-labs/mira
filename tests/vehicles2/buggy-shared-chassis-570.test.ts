@@ -186,11 +186,11 @@ describe('#570 Stage 1: Buggy on shared chassis & airtime-gated airborneGyro', (
     expect(omega.wheelsGrounded).toBe(0)
     expect(Math.abs(omega.body.angvel().x)).toBeLessThan(1e-3)
 
-    // Armed, as a release and press would: nose pitches UP.
+    // Armed, as a release and press would: nose pitches down.
     armAirControl(omega)
     step(omega, 28)
     expect(omega.wheelsGrounded).toBe(0)
-    expect(omega.body.angvel().x).toBeGreaterThan(0.2)
+    expect(omega.body.angvel().x).toBeLessThan(-0.2)
     omega.dispose()
   })
 

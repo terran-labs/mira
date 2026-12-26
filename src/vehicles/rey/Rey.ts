@@ -29,6 +29,7 @@ import type { Terrain } from '../../world/Terrain'
 import { Vehicle, activeVehicles, createWaterWheels, vehicleDetail, type Footfall, type WaterWheel } from '../Vehicle'
 import { BodyWriter } from '../bodyWrite'
 import { RayCaster } from '../rayCast'
+import { airThrottleArmed, createAirGyroState, resetAirGyroState, stepAirArming } from '../chassis/BrushDrivetrain'
 import { castWheelGround } from '../chassis/WheelContact'
 import {
   maglevPadBias,
@@ -166,6 +167,8 @@ export class Rey extends Vehicle {
   private lastClearance = 0
   private bankRad = 0
   private pitchRad = 0
+  private readonly boardArming = createAirGyroState()
+  private readonly boardPedal = { throttle: 0, brakes: false }
   private glideBlend = 0
   private wasGlidingTimer = 0
   private crouchPulse = 0
@@ -454,6 +457,7 @@ export class Rey extends Vehicle {
   protected override applyForces(dt: number): void {
     const kinematic = this.stepPreReady ? this.stepKinematic : this.body.isKinematic()
     if (kinematic || this.zorbed) {
+      resetAirGyroState(this.boardArming)
       if (this.zorbed) {
         this.boardActive = false
         this.wingsOpen = false
@@ -579,6 +583,10 @@ export class Rey extends Vehicle {
     const forwardVel = v.x * fx + v.z * fz
     const lateralVel = v.x * rx + v.z * rz
     const inDeepLiquid = Number.isFinite(liquidY) && liquidY > p.y - 0.55
+
+    // Carrying a paddle stroke over a lip must not start a flip (#1361).
+    this.boardPedal.throttle = this.input.y
+    stepAirArming(this.boardArming, this.boardActive && !this.groundedNow && !this.isWakeboarding, dt, this.boardPedal)
 
     // --- 4. Locomotion: On-Foot vs Energy Hoverboard ---
     if (!this.boardActive) {
@@ -827,13 +835,15 @@ export class Rey extends Vehicle {
         // Automatically square up board attitude before touchdown so landings feel buttery!
         this.stabilizeUpright(dt, -steer * 1.8, 12, isLiquid ? surfNx : 0, isLiquid ? surfNy : 1, isLiquid ? surfNz : 0)
       } else {
-        const tx = pitchIn * spinRad * 0.65
+        // Pitch about the board's right axis, whichever way the rider is facing.
+        const pitch = airThrottleArmed(this.boardArming, pitchIn) ? -pitchIn * spinRad * 0.65 : 0
+        const right = this.tmpRight
         const ty = -steer * spinRad * 0.85
         const tz = -edgeCut * spinRad * 0.55
         const mix = 1 - Math.exp(-5.5 * dt)
-        this.tmpAng.x = w.x + (tx - w.x) * mix
-        this.tmpAng.y = w.y + (ty - w.y) * mix
-        this.tmpAng.z = w.z + (tz - w.z) * mix
+        this.tmpAng.x = w.x + (right.x * pitch - w.x) * mix
+        this.tmpAng.y = w.y + (right.y * pitch + ty - w.y) * mix
+        this.tmpAng.z = w.z + (right.z * pitch + tz - w.z) * mix
         this.writer.setAngvel(this.tmpAng, true)
       }
       this.bankRad *= Math.exp(-4 * dt)
@@ -1122,12 +1132,14 @@ export class Rey extends Vehicle {
   }
 
   protected override onTeleportPose(_linvel: THREE.Vector3): void {
+    resetAirGyroState(this.boardArming)
     this.resetMotion = true
     this.towTimer = 0
   }
 
   override resetForWorld(): void {
     super.resetForWorld()
+    resetAirGyroState(this.boardArming)
     this.resetMotion = true
     this.boardActive = false
     this.autoBoardTimer = 0
