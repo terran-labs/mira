@@ -10,11 +10,15 @@
  *
  * Every vehicle wears it all the time, the player's own too, and a whole shadow is the same shader
  * with a share of 1: nothing is built the first time a shadow fades.
+ *
+ * Dropping texels costs a phone's GPU work it saves by itself, and that is not measured for shadow
+ * maps, so where `lod.solidMask` keeps masks off solid shapes a shadow still goes in one frame.
  */
 import type * as THREE from 'three/webgpu'
 import { Fn, uniform, vec4 } from 'three/tsl'
 import { ditherThreshold } from '../world/lod/ditherThreshold'
-import { lodFadeSeconds } from '../world/lod/lodTransitions'
+import { resolvedQualityProfile } from '../core/quality'
+import { lodFadeSeconds, solidMask } from '../world/lod/lodTransitions'
 
 type ShadowCall = THREE.Object3D['onBeforeShadow']
 type ShadowMaterial = THREE.Material & { colorNode?: unknown }
@@ -28,10 +32,12 @@ const dissolved = Fn(() => {
 
 /** The shadow pass's own output, put back after each part. Parts are drawn one after another, so one slot is enough. */
 let plain: unknown = null
+/** Whether shadows dissolve on this device: read by every vehicle's step, before any shadow is drawn. */
+let soft = false
 const before = (...call: Parameters<ShadowCall>) => {
   const material = call[5] as ShadowMaterial
   plain = material.colorNode
-  material.colorNode = dissolved
+  if (soft) material.colorNode = dissolved
 }
 const after = (...call: Parameters<ShadowCall>) => { (call[5] as ShadowMaterial).colorNode = plain }
 
@@ -42,7 +48,8 @@ export class VehicleShadowFade {
 
   /** One frame toward whole or gone. True while the vehicle casts at all. A vehicle seen for the first time starts at its end state. */
   step(dt: number, gone: boolean): boolean {
-    const end = gone ? 0 : 1, seconds = lodFadeSeconds.value
+    soft = solidMask(resolvedQualityProfile() === 'mobile')
+    const end = gone ? 0 : 1, seconds = soft ? lodFadeSeconds.value : 0
     if (!this.started || !(seconds > 0)) this.share = end
     else this.share = gone ? Math.max(0, this.share - dt / seconds) : Math.min(1, this.share + dt / seconds)
     this.started = true
