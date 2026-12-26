@@ -670,6 +670,7 @@ export class Omega extends Vehicle {
   /** Only the driver is absent. Keep suspension and liquid physics running
    * throughout arrival without letting a held throttle move the boarding step. */
   boarding = false
+  protected override get holdLocked(): boolean { return this.boarding }
   private readonly boardingControls = emptyInput()
   private readonly neutralControls = emptyInput()
 
@@ -980,7 +981,7 @@ export class Omega extends Vehicle {
       let beltSpeed = vF
       if (serviceBrakeFront) beltSpeed = vF * (1 - 0.18 * frontBrakeBias)
       else if (serviceBrake) beltSpeed = vF * 0.35
-      else if (fullBrake || rearLoose) beltSpeed = 0
+      else if (this.standHold || fullBrake || rearLoose) beltSpeed = 0
       else if (rawThrottle > DEADZONE) beltSpeed = Math.max(vF, rawThrottle * 4)
       else if (rawThrottle < -DEADZONE) beltSpeed = Math.min(vF, rawThrottle * 4)
       // A pod rocks to lie along the ground and its belt runs with the driven traction; a wheel turns.
@@ -1001,9 +1002,9 @@ export class Omega extends Vehicle {
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
       let side = brushForce(this.windS, i, vS, dt, share, BRUSH)
       let along: number
-      // A vertical arrival on a bank can put all four tyres above HOLD_SPEED
-      // before Rey reaches the step. Keep the parking brake on during the climb.
-      const hold = this.boarding || fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      // One unified standing hold (#1345) covers both standing switches and Rey's boarding climb,
+      // keeping all tyres braked across the drop and landing until the driver touches a control.
+      const hold = this.standHold || fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
       // As the tail steps out under rear handbrake, progressively recover rear grip and let the
       // rear tyres roll again so the drift catches smoothly instead of whipping into a 180 spinout.
       let recovery = 0

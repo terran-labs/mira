@@ -585,6 +585,15 @@ export abstract class Vehicle implements System {
     return groups(GROUP_VEHICLE, GROUP_ALL)
   }
 
+  /**
+   * Standing arrival hold (#1345): keeps a vehicle parked on banks up to 25 degrees after a
+   * standing switch or a vehicle call from Rey, across the arrival drop and any boarding climb,
+   * until the driver touches a control. Never engaged during normal driving or coasting.
+   */
+  standHold = false
+  /** Subclasses whose driver is still climbing in keep `standHold` locked until seated. */
+  protected get holdLocked(): boolean { return false }
+
   /** Controllers with altitude hold can release it so materialization ends in a drop. */
   releaseHoverHold?(): void
 
@@ -682,6 +691,12 @@ export abstract class Vehicle implements System {
     if (!Number.isFinite(inp.y)) inp.y = 0
     if (!Number.isFinite(inp.z)) inp.z = 0
     if (!Number.isFinite(inp.w)) inp.w = 0
+    if (this.standHold && !this.holdLocked && (
+      Math.abs(inp.x) >= 0.05 || Math.abs(inp.y) >= 0.05 || Math.abs(inp.z) >= 0.05 || Math.abs(inp.w) >= 0.05
+      || inp.brakes || inp.special || inp.zorb
+    )) {
+      this.standHold = false
+    }
     this.body.resetForces(true)
     this.body.resetTorques(true)
     // Before the controller, so its guards see this step's ball. Messaging.js 67: no zorbing
@@ -1268,6 +1283,7 @@ export abstract class Vehicle implements System {
   /** Park a cached player body without releasing its shaders or stepping its controller. */
   setParked(parked: boolean): void {
     if (parked) {
+      this.standHold = false
       this.surfaceResponse.reset()
       this.resetLiquidState(true)
       this.landedThisStep = false

@@ -582,7 +582,7 @@ export class Rey extends Vehicle {
 
     // --- 4. Locomotion: On-Foot vs Energy Hoverboard ---
     if (!this.boardActive) {
-      this.stepOnFoot(dt, m, g, fx, fz, rx, rz, v, forwardVel, lateralVel, liquidY, inDeepLiquid, jumpPressed)
+      this.stepOnFoot(dt, m, g, fx, fz, rx, rz, nx, ny, nz, v, forwardVel, lateralVel, liquidY, inDeepLiquid, jumpPressed)
     } else {
       this.stepHoverboard(dt, m, g, fx, fz, rx, rz, v, w, forwardVel, lateralVel, clearance, isLiquid, nx, ny, nz, surfaceVy, wakeRamp, jumpPressed)
     }
@@ -598,6 +598,7 @@ export class Rey extends Vehicle {
   private stepOnFoot(
     dt: number, m: number, g: number,
     fx: number, fz: number, rx: number, rz: number,
+    nx: number, ny: number, nz: number,
     v: { x: number; y: number; z: number },
     forwardVel: number, lateralVel: number,
     liquidY: number, inDeepLiquid: boolean, jumpPressed: boolean,
@@ -625,6 +626,17 @@ export class Rey extends Vehicle {
       this.tmpImpulse.x = m * (wantVx - v.x) * swimGain * dt
       this.tmpImpulse.y = m * buoyAccel * dt
       this.tmpImpulse.z = m * (wantVz - v.z) * swimGain * dt
+      this.writer.applyImpulse(this.tmpImpulse, true)
+      return
+    }
+
+    if (this.standHold && this.groundedNow) {
+      // Hold Rey in place on banks up to 25 degrees after a standing switch until input arrives (#1345).
+      const vn = v.x * nx + v.y * ny + v.z * nz
+      const vtx = v.x - vn * nx, vty = v.y - vn * ny, vtz = v.z - vn * nz
+      this.tmpImpulse.x = m * (-vtx - g * nx * ny * dt)
+      this.tmpImpulse.y = m * (-vty + g * (1 - ny * ny) * dt)
+      this.tmpImpulse.z = m * (-vtz - g * nz * ny * dt)
       this.writer.applyImpulse(this.tmpImpulse, true)
       return
     }

@@ -419,8 +419,8 @@ export class Jet extends Vehicle {
       if (strutLoad > 0 && liftUnload > 0) {
         // Resist lateral velocity and cross-slope gravity projection (+g * try_ opposes -g * try_ downhill).
         side = (-vSide * share * 9.0 + share * g * try_) * liftUnload
-        if (this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
-          const brakeGain = this.input.brakes ? 4.5 : 3.0
+        if (this.standHold || this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
+          const brakeGain = this.standHold || this.input.brakes ? 6.0 : 3.0
           along = (-vFwd * share * brakeGain + share * g * tfy) * liftUnload
         } else {
           along = -vFwd * share * 0.15 * liftUnload
@@ -582,7 +582,7 @@ export class Jet extends Vehicle {
   private neutralThrottle(p: RAPIER.Vector, kinematic: boolean, getGroundY: () => number):void {
     if(!this.hoverMode&&this.input.z>0&&!this.object.userData.materializing)this.holdReleased=false
     // A latched idle (Q twice) is a real zero, not hands off.
-    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.throttleLatchState!==null||
+    if(!this.isLocal||this.hoverMode||this.zorbed||this.input.z!==0||this.input.brakes||this.standHold||this.throttleLatchState!==null||
       this.game.input.suspended||this.object.userData.autopilot||this.object.userData.materializing||
       kinematic||this.holdReleased)return
     // Opposing held throttle keys mean an intentional zero, not hands off.
@@ -638,7 +638,7 @@ export class Jet extends Vehicle {
     gq.size=this.size;gq.position=posNow;gq.velocity=velNow;gq.terrain=this.footing
     gq.groundY=!this.zorbed&&!prevGearContact?getGroundY():undefined
     const wantGear=shouldDeployJetGear(gq)
-    this.gearAmount=clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
+    this.gearAmount=this.standHold&&wantGear?1:clamp(this.gearAmount+(wantGear?dt:-dt),0,1)
     // The materializer holds the body kinematically; observe its flag before returning.
     if(this.object.userData.materializing)this.releaseHoverHold()
     // Reshape the gear collider only while the gear moves. Replacing the shape every step made
@@ -704,7 +704,7 @@ export class Jet extends Vehicle {
       // Rapier contacts still describe the previous position on the first step after a teleport.
       if(this.holdReleased&&!this.object.userData.materializing&&(this.input.z>0||(!this.freshHoldRelease&&effectiveGearContact)))this.holdReleased=false
       this.freshHoldRelease=false
-      if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased){
+      if(!submerged&&this.input.z===0&&!this.zorbed&&!this.holdReleased&&!this.standHold){
         // Half throttle balances weight (hoverThrustFactor 2), corrected for tilt, so hands-off
         // the jet keeps the vertical speed the thrusters gave it (owner, 30 Nov 2026: "It's more
         // fun if it continues moving up and down after I apply the thrusters"). jet.hoverHold
