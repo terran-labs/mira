@@ -1,5 +1,6 @@
 import { Fn, If, float, mix, renderGroup, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { snowGlaze, snowGlints, snowRidges } from '../../../shared/params'
+import { fastNoise3 } from '../../core/shaderF16'
 import { ZONE_WIND } from './elevationZones'
 import type { GroundNode } from './material'
 
@@ -11,7 +12,7 @@ export const acrossWind = vec3(-wz, 0, wx)
 
 // The spot is entirely inside its cell, even at maximum jitter. Fade it before a pixel
 // can span the core. Both the cell and its tilt stay fixed on the snow as the eye moves.
-export const CRYSTAL = { cellsPerMetre: 12, radius: 0.18, jitter: 0.24, fadeStart: 0.036, fadeEnd: 0.11 }
+export const CRYSTAL = { cellsPerMetre: 16, radius: 0.13, jitter: 0.31, fadeStart: 0.032, fadeEnd: 0.095 }
 
 function crystal(at: GroundNode, span: GroundNode, view: GroundNode) {
   const grid = at.mul(CRYSTAL.cellsPerMetre).toVar()
@@ -29,7 +30,7 @@ function crystal(at: GroundNode, span: GroundNode, view: GroundNode) {
  * Pixel width comes from the unbranched world derivatives, in metres. */
 export function sastrugi(
   at: GroundNode, cover: GroundNode, up: GroundNode, toEye: GroundNode,
-  distance: GroundNode, pixel: GroundNode, mid: GroundNode, fine: GroundNode,
+  distance: GroundNode, pixel: GroundNode, mid: GroundNode, fine: GroundNode, daylight: GroundNode,
 ) {
   return Fn(() => {
     const result = vec4(0).toVar()
@@ -37,16 +38,19 @@ export function sastrugi(
       .mul(float(1).sub(smoothstep(14, 36, distance)))
       .mul(float(1).sub(smoothstep(0.024, 0.076, pixel))).toVar()
     If(weight.greaterThan(0), () => {
-      // Bend the long drifts with the ground's two existing noise octaves. A shorter
-      // train crosses them obliquely and dies away in sheltered patches.
+      // Fold a stretched noise field along its zero contours. A periodic wave here
+      // made evenly spaced bars across the headlight beam, even with stable normals.
+      const a = at.dot(vec2(wx, wz)).toVar()
       const b = at.dot(vec2(-wz, wx)).toVar()
-      const phase = b.mul(6.8).add(mid.mul(10)).add(fine.mul(3.4)).toVar()
-      const crest = phase.sin().mul(0.5).add(0.5).toVar()
-      const ripple = b.mul(17).add(at.dot(vec2(wx, wz)).mul(2.2)).add(fine.mul(6)).toVar()
+      const field = fastNoise3(vec3(a.mul(0.62).add(mid), b.mul(1.94).add(fine.mul(0.95)), 7.7)).toVar()
+      const crest = float(1).sub(smoothstep(0, 0.38, field.abs())).toVar()
+      const ripple = b.mul(17).add(a.mul(2.2)).add(fine.mul(6)).add(field.mul(3)).toVar()
       const patch = smoothstep(-0.36, 0.36, fine.add(mid.mul(0.6))).toVar()
       const resolved = patch.mul(float(1).sub(smoothstep(0.009, 0.034, pixel))).toVar()
-      // Crosswind slope of a squared crest, without differentiating the LOD mask.
-      const slope = phase.cos().mul(crest).mul(0.145).add(ripple.cos().mul(resolved).mul(0.064))
+      // Opposing tilts on the two flanks. Keep the raking light at night gentle
+      // without dimming the lamp, the glaze or the individual crystals.
+      const strength = relief.mul(daylight.mul(0.75).add(0.25)).toVar()
+      const slope = field.mul(crest).mul(0.93).add(ripple.cos().mul(resolved).mul(0.044))
       const hollow = float(1).sub(smoothstep(0.12, 0.72, crest)).mul(patch).mul(glaze)
       const flash = float(0).toVar()
       const span = pixel.mul(CRYSTAL.cellsPerMetre).toVar()
@@ -56,7 +60,7 @@ export function sastrugi(
       // The real lamps light the crystals. Keep the specular lobe wide enough for motion.
       const tone = crest.sub(0.5).mul(0.092).add(ripple.sin().mul(resolved).mul(0.019))
       const roughness = mix(mix(float(0.85), float(0.31), hollow), float(0.26), flash)
-      result.assign(vec4(slope.mul(relief), tone.mul(relief).add(flash.mul(0.48)), weight, roughness))
+      result.assign(vec4(slope.mul(strength), tone.mul(strength).add(flash.mul(0.48)), weight, roughness))
     })
     return result
   })().toVar()

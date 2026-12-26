@@ -18,7 +18,7 @@ describe('wind-carved snow (#1281)', () => {
     const mesh = new T.Mesh(new T.PlaneGeometry(), mat)
     const eye = cameraPosition.sub(positionWorld)
     const width = max(positionWorld.dFdx().length(), positionWorld.dFdy().length())
-    const snow = sastrugi(positionWorld.xz, float(1), float(1), eye, eye.length(), width, positionWorld.x, positionWorld.z)
+    const snow = sastrugi(positionWorld.xz, float(1), float(1), eye, eye.length(), width, positionWorld.x, positionWorld.z, float(1))
     mat.colorNode = vec3(snow.x, snow.y, snow.w).mul(snow.z)
     try {
       for (const [builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
