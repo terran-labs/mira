@@ -14,7 +14,8 @@ import { sharedTerrain } from './sharedTerrain'
 const glacial = settingsForRecipe(planetById('ice')!)
 const springs = (data: TerrainData) => data.lava.pools.filter(p => p.hotSpring)
 
-it('removes only the optional springs from the public Glacial world without moving the camp or groves', () => {
+// On seed 1, freeing a single former bank moved the base and put the hearth in its yard.
+it.each([526290, 1])('removes only optional springs without moving the base, camp or groves on Glacial seed %i', seed => {
   // Reproduce the former survey on the same Glacial ground. Only the water pass
   // gets permission to place springs, then every later planner sees Glacial again.
   const withSprings: TerrainPass = {
@@ -27,8 +28,8 @@ it('removes only the optional springs from the public Glacial world without movi
     },
   }
   const passes = passesForWorld({ settings: glacial }).map(pass => pass === lavaPass ? withSprings : pass)
-  const before = generateTerrain(526290, glacial, { passes })
-  const after = generateTerrain(526290, glacial)
+  const before = generateTerrain(seed, glacial, { passes })
+  const after = generateTerrain(seed, glacial)
   expect(springs(before).length).toBeGreaterThan(0)
   expect(springs(after)).toEqual([])
   expect(after.lava).toEqual({ ...before.lava, pools: before.lava.pools.filter(p => !p.hotSpring) })
@@ -44,7 +45,7 @@ it('removes only the optional springs from the public Glacial world without movi
     expect(camp).toBeDefined()
     // Roots follow the restored ground wherever the former banks changed elevation.
     const flora = planGlacialFlora(sampler).map(({ y, ...plant }) => plant)
-    return { hearth: camp!.hearth, parking: camp!.parking, flora }
+    return { hearth: camp!.hearth, approach: camp!.approach, parking: camp!.parking, flora }
   }
   expect(placements(after)).toEqual(placements(before))
 })
