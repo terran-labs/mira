@@ -309,7 +309,7 @@ describe('stochastic grass anti-tiling (#1323)', () => {
           expect(fragment, `${label} ${hasF16 ? 'f16' : 'f32'}: no hex skew in mobile WGSL`).not.toContain('1.1547005383792517')
           expect(fragment, `${label} ${hasF16 ? 'f16' : 'f32'}: no hexAlb loop on mobile`).not.toContain('hexAlb')
           expect(fragment, `${label} ${hasF16 ? 'f16' : 'f32'}: no hexNrm loop on mobile`).not.toContain('hexNrm')
-          expect(fragment, `${label} ${hasF16 ? 'f16' : 'f32'}: mobile normal distance early-out`).toContain('smoothstep( 55.0, 145.0')
+          if (level > 3) expect(fragment, `${label} ${hasF16 ? 'f16' : 'f32'}: mobile normal distance early-out`).toContain('smoothstep( 55.0, 145.0')
           expect(turfAlbGrads, `${label} ${hasF16 ? 'f16' : 'f32'}: <=2 static turf albedo reads`).toBeLessThanOrEqual(2)
           expect(turfNrmGrads, `${label} ${hasF16 ? 'f16' : 'f32'}: exactly 1 static turf normal read`).toBe(1)
           expect(forLoops, `${label} ${hasF16 ? 'f16' : 'f32'}: zero turf loops`).toBeLessThanOrEqual(hasF16 ? 2 : 3)

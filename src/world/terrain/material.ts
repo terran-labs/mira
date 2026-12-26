@@ -4059,6 +4059,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         curPbrAlpine = pbrAlpineSurface(
           p, pN, pDx, pDy, surfaceNormal, summit, bakedCavity, big, mid, fine, bareGround, sunward,
           clipmap?.canopy, zTop, zOn, zTalusU, zTintU, curZoneSnow, richGranite, graniteWeight, inlandP,
+          false, leanMobile,
         )
         curAscentGranite = null
         curGraniteGrain = null
