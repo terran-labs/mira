@@ -55,6 +55,7 @@ import {
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { CloudBackdrop } from './CloudBackdrop'
+import { animalHistoryTargets } from './animalHistory'
 import { rgbToYCoCg, yCoCgToRgb } from './temporalColor'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -222,6 +223,7 @@ export class TAAUNode extends Node {
     this.beautyNode = beautyNode
     this.depthNode = depthNode
     this.velocityNode = velocityNode
+    if (!velocityNode && beautyNode.value) animalHistoryTargets.add(beautyNode.value)
     this.camera = camera as TAAUNode['camera']
     this.renderScale = Math.max(0.5, Math.min(1, renderScale))
     this._isSubRes.value = this.renderScale < 0.999 ? 1 : 0
@@ -492,7 +494,8 @@ export class TAAUNode extends Node {
       const currentUv = uvNode.add(this._sceneOffsetUv).toVar()
 
       // The same linear sample aligns the scene at native scale and upsamples it below 1x.
-      const currentRgb = max(this.beautyNode.sample(currentUv).level(float(0)).rgb, vec3(0)).toVar()
+      const current = this.beautyNode.sample(currentUv).level(float(0)).toVar()
+      const currentRgb = max(current.rgb, vec3(0)).toVar()
       const blended = vec3(currentRgb).toVar()
       // Guard reprojection, 4-tap neighborhood loads, and Catmull-Rom history fetches behind _hasHistory.
       If(this._hasHistory.greaterThan(0.5), () => {
@@ -572,10 +575,14 @@ export class TAAUNode extends Node {
             y0 = by.sub(int(1)).max(int(0)).toVar(); y1 = by.add(int(1)).min(lowMaxI.y).toVar()
           }
           // Current sample and its four axial neighbors form the YCoCg variance box.
-          const n0 = max(this.beautyNode.load(ivec2(x0, by)).rgb, vec3(0)).toVar()
-          const n1 = max(this.beautyNode.load(ivec2(x1, by)).rgb, vec3(0)).toVar()
-          const n2 = max(this.beautyNode.load(ivec2(bx, y0)).rgb, vec3(0)).toVar()
-          const n3 = max(this.beautyNode.load(ivec2(bx, y1)).rgb, vec3(0)).toVar()
+          const left = this.beautyNode.load(ivec2(x0, by)).toVar()
+          const right = this.beautyNode.load(ivec2(x1, by)).toVar()
+          const up = this.beautyNode.load(ivec2(bx, y0)).toVar()
+          const down = this.beautyNode.load(ivec2(bx, y1)).toVar()
+          const n0 = max(left.rgb, vec3(0)).toVar()
+          const n1 = max(right.rgb, vec3(0)).toVar()
+          const n2 = max(up.rgb, vec3(0)).toVar()
+          const n3 = max(down.rgb, vec3(0)).toVar()
           if (useF16) {
             // validUv guarantees historyUv is already within [0, 1].
             // Check RGB edge contrast in f16 only on sub-res moving pixels so native 1.0x and stationary
@@ -643,6 +650,15 @@ export class TAAUNode extends Node {
             const blendCur = numCur.div(max(numCur.add(numHist), float(1e-5)))
             blended.assign(mix(clampedHistRgb, currentRgb, blendCur))
           }
+          // A wing can cross several pixels while the camera stands still.
+          // Use the same five reads on both precision paths. The neighbours
+          // clear the previous silhouette as well as catching thin new tips.
+          if (!this.velocityNode) {
+            const mark = min(current.a, min(min(left.a, right.a), min(up.a, down.a)))
+            If(mark.lessThan(0), () => {
+              blended.assign(mix(blended, currentRgb, 0.92))
+            })
+          }
         })
       })
 
@@ -655,6 +671,7 @@ export class TAAUNode extends Node {
   }
 
   dispose(): void {
+    if (!this.velocityNode) animalHistoryTargets.delete(this.beautyNode.value)
     this.cloudBackdrop?.dispose()
     deferTextureDispose(this._targets[0])
     deferTextureDispose(this._targets[1])
