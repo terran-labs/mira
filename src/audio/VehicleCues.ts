@@ -198,3 +198,50 @@ export function synthHoverJump(
   }
   return stop
 }
+
+/**
+ * A hovercraft caught by its cushion after a real drop (#1159): one soft push of air, squeezed out low and falling
+ * away, over a low sag in the hull. It only ever falls in pitch. The jump rises, and one must not sound like the other.
+ */
+export function synthHoverLanding(
+  context: BaseAudioContext, airOutput: AudioNode, hullOutput: AudioNode, noise: AudioBuffer,
+  strength: number, onEnd: () => void = NOOP, level = 1,
+): () => void {
+  const at = context.currentTime, hard = Number.isFinite(strength) ? Math.min(1, Math.max(0, strength)) : 0
+  const trim = Number.isFinite(level) ? Math.min(1, Math.max(0, level)) : 0
+  // A harder landing is louder, a little brighter and takes longer to settle.
+  const end = at + 0.42 + 0.2 * hard
+  const hiss = context.createBufferSource(), band = context.createBiquadFilter(), air = context.createGain()
+  const sag = context.createOscillator(), hull = context.createGain()
+  const nodes: AudioNode[] = [hiss, band, air, sag, hull]
+  let ended = false
+  const stop = () => {
+    if (ended) return
+    ended = true
+    try { hiss.stop() } catch { /* Already ended. */ }
+    try { sag.stop() } catch { /* Already ended. */ }
+    for (const node of nodes) node.disconnect()
+    onEnd()
+  }
+  hiss.buffer = noise
+  hiss.loop = true
+  band.type = 'lowpass'
+  band.Q.value = 0.7
+  band.frequency.setValueAtTime(420 + 380 * hard, at)
+  band.frequency.exponentialRampToValueAtTime(130, end)
+  air.gain.setValueAtTime(0, at)
+  air.gain.linearRampToValueAtTime((0.16 + 0.3 * hard) * trim, at + 0.045)
+  air.gain.linearRampToValueAtTime((0.05 + 0.1 * hard) * trim, at + 0.2)
+  air.gain.linearRampToValueAtTime(0, end)
+  hiss.connect(band).connect(air).connect(airOutput)
+  sag.frequency.setValueAtTime(96, at)
+  sag.frequency.exponentialRampToValueAtTime(52, at + 0.24)
+  hull.gain.setValueAtTime(0, at)
+  hull.gain.linearRampToValueAtTime((0.08 + 0.2 * hard) * trim, at + 0.03)
+  hull.gain.linearRampToValueAtTime(0, at + 0.36)
+  sag.connect(hull).connect(hullOutput)
+  hiss.onended = stop
+  hiss.start(at); hiss.stop(end)
+  sag.start(at); sag.stop(at + 0.36)
+  return stop
+}
