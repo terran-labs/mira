@@ -39,6 +39,8 @@ export interface WorldFind {
   there?: (at: { x: number; y: number; z: number }) => boolean
   /** What to follow live: an animal's registry id, one bot (`botKey`), or an ice slab (`SLAB_KEY`). */
   live?: string
+  /** A sighting can change while its search result stays open. */
+  activity?: () => string
   /** Follow the same member as the family's single minimap mark. */
   familyMark?: FamilyMark
   /** It can go for good, as a bot does: the marker lets go of it then, and does not wait. Of slabs, only when no large one is left. */
@@ -94,7 +96,7 @@ export function creatureName(label: string): string {
 }
 
 export function creatureFinds(sources: readonly WildlifeSource[], from: { x: number; z: number }, size: number): WorldFind[] {
-  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark; activity?: string }
+  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark; activity?: () => string }
   const kinds = new Map<string, Herd[]>()
   for (const source of sources) source((x, y, z, _radius, _buffer, id, label, _admirable, _notices, familyMark, activity) => {
     const name = creatureName(label ?? id ?? '')
@@ -110,14 +112,14 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     // A herd stands where its nearest animal does, so the marker is always on one.
     const near = herds.find(h => wrapDistance(h.x, h.z, x, z, size) < HERD)
     if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, familyMark, activity })
-    else if (d < near.d) { near.live = id ?? label!; near.x = x; near.y = y; near.z = z; near.d = d }
+    else if (d < near.d) { near.live = id ?? label!; near.activity = activity; near.x = x; near.y = y; near.z = z; near.d = d }
   })
   const out: WorldFind[] = []
   for (const [name, herds] of kinds) {
     const lower = name.toLowerCase()
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
-      id: `creature:${lower}:${i}`, name, kind: h.activity ?? 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
+      id: `creature:${lower}:${i}`, name, kind: 'Creature', activity: h.activity, group: 'creature', words: `${CREATURE_WORDS} ${also}`,
       x: h.x, y: h.y, z: h.z, radius: 11, live: h.live, familyMark: h.familyMark,
     }))
   }

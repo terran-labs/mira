@@ -8,6 +8,8 @@ import { asideUntil } from '../../src/world/creatures/makeWay'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
+import { hourWhere } from '../../src/world/sky/hourWhere'
+import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { groveShade } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
@@ -39,18 +41,38 @@ it.each([856324,373048,894493,4242])('keeps Bigfoot under real redwood cover bet
     samples++
     if (!Number.isFinite(pose.x+pose.y+pose.z+pose.yaw)) throw Error('Invalid walk')
   }
-  console.log(seed, group.stops, home/samples)
+  console.log(seed, home/samples, group.stops.map(p => p.activity))
   expect(home/samples).toBeGreaterThanOrEqual(.85)
   const away = member.legs.filter(l => group.stops[l.to].activity !== 'rest')
   expect(away.length).toBeGreaterThan(0)
   for (const leg of away) {
     const goal = group.stops[leg.to]
     expect(shade.at(goal.x,goal.z)).toBeLessThan(.5)
+    const hour = hourWhere(member.x,data.size,leg.start+leg.pre+leg.move+leg.post-group.phase)
+    if (goal.activity === 'look') {
+      expect(world.ground(goal.x,goal.z)).toBeGreaterThan(world.ground(member.x,member.z))
+      expect(hour >= 20 || hour < 5).toBe(true)
+    } else if (goal.activity === 'graze') expect(hour > 7 && hour < 17).toBe(true)
     const next = member.legs[member.legs.indexOf(leg)+1]
     expect(next.to).toBe(0)
     expect(next.path.x.at(-1)).toBeCloseTo(member.x)
     expect(next.path.z.at(-1)).toBeCloseTo(member.z)
   }
+})
+
+it('stops on dry ground within reach of lake water at twilight', () => {
+  const { trail, data } = valley(1)
+  const { member, world, group } = trail
+  const stop = group.stops.findIndex(s => s.activity === 'drink')
+  expect(stop).toBeGreaterThan(0)
+  const { x,z } = group.stops[stop]
+  const lake = freshwaterLakesOf(data).find(l => Math.hypot(l.x-x,l.z-z) <= l.radius+4)!
+  const d = Math.hypot(lake.x-x,lake.z-z)
+  expect(world.ground(x,z)).toBeGreaterThan(lake.elevation)
+  expect(world.ground(x+4*(lake.x-x)/d,z+4*(lake.z-z)/d)).toBeLessThan(lake.elevation)
+  const leg = member.legs.find(l => l.to === stop)!
+  const hour = hourWhere(member.x,data.size,leg.start+leg.pre+leg.move+leg.post-group.phase)
+  expect(Math.abs(hour-18)).toBeLessThan(2)
 })
 
 it.each(['rush','toot','park'])('replays a %s on the same feet and with the same gesture for a late observer', action => {

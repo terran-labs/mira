@@ -20,7 +20,7 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
   const visual = new CreatureShieldVisual(game.scene)
   visual.resetForPool()
   let now = 0, step = 0, pulse = 0, warmed = false, active = false
-  let activity: string | undefined
+  let activity: (() => string) | undefined
   let body: CreaturePose | undefined
 
   const unregister = registerWildlifeSource(visit => {
@@ -44,7 +44,7 @@ export function guardWalker(game: Game, top: THREE.Group, root: THREE.Group, rad
   const shot = (x: number, y: number, z: number, vx: number, vy: number, vz: number) => {
     absorbCreatureShieldShot(state, actor, x, y, z, vx, vy, vz, step, now, size)
   }
-  function update(pose: CreaturePose, dt: number, seconds: number, vehicles: readonly WorldPerson[], doing?: string) {
+  function update(pose: CreaturePose, dt: number, seconds: number, vehicles: readonly WorldPerson[], doing?: () => string) {
     activity = doing
     body = pose
     now = seconds

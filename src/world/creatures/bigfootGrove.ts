@@ -3,7 +3,7 @@ import { BIGFOOT_ASIDE_SECONDS, GOAT_ASIDE_WALK, toQuarters } from '../../../sha
 import { wrapDelta } from '../../../shared/wrap'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
 import { hourWhere } from '../sky/hourWhere'
-import { sunDayEpoch, sunTimeOfDay } from '../sky/skyParams'
+import { cloudCoverage, sunDayEpoch, sunNightShare, sunTimeOfDay } from '../sky/skyParams'
 import { groveShade, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { freshwaterLakesOf } from '../terrain/forestLayout'
 import { stemCircle } from '../terrain/forestWood'
@@ -69,13 +69,13 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
   const tried: Point[] = []
   for (const home of candidates) {
     if (tried.some(p => gap(p, home) < 9)) continue
-    tried.push(home)
     const { x, z } = home
     const redwoods = giants.map(t => ({ ...t, x: x + wrapDelta(x,t.x,size), z: z + wrapDelta(z,t.z,size) }))
       .filter(t => gap(t, home) < 100)
     redwoods.sort((a,b) => gap(home,a)-gap(home,b))
     const nearest = redwoods[0]
-    if (!nearest || gap(home,nearest) + hidingDepth(nearest) > GOAT_ASIDE_WALK-.2) continue
+    if (!nearest) continue
+    tried.push(home)
     const stops: CreatureStop[] = [{ x, z, activity: 'rest' }]
     const legs: CreatureLeg[] = []
     const member = { x, z, hx: 1, hz: 0, spec, seed, legs }
@@ -143,6 +143,7 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
       yield
       const tx = toQuarters(nearest.x+hidingDepth(nearest)*dx-sign*nearest.bark*dz)/4
       const tz = toQuarters(nearest.z+hidingDepth(nearest)*dz+sign*nearest.bark*dx)/4
+      if (Math.hypot(tx-x,tz-z) > GOAT_ASIDE_WALK) continue
       const out = sideTrip(group,0,x,z,back.hx[last],back.hz[last],tx,tz,30)
       if (out && sideTrip(group,0,tx,tz,out.hx[out.n-1],out.hz[out.n-1],x,z,30)) {
         cover = true
@@ -150,48 +151,69 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
       }
     }
     if (!cover && tried.length < 6) continue
-    const trips = []
+    const trips: { pair: readonly [CreatureLeg, CreatureLeg]; hour: number }[] = []
     for (const kind of ['graze','drink','look'] as const) {
       const pair = yield* route(kind)
       if (pair) trips.push({ pair, hour: kind === 'drink' ? 17.8 : kind === 'look' ? 22 : 13 })
     }
-    if (!trips.length && tried.length < 3) continue
     if (!trips.length) trips.push({ pair: patrol, hour: 13 })
     // Give each outing its own day. Reserve enough complete solar days for
     // both walks and the stop to occupy at most 15% even on a fast clock.
-    const schedule = trips.map(({ pair, hour }) => {
-      const walks = [pair[0], pair[1], { ...patrol[0] }, { ...patrol[1] }]
-      legs.push(...walks)
-      return { hour, walks }
-    })
-    for (const [i,leg] of legs.entries()) {
-      const prev = legs[mod(i-1,legs.length)], a = prev.path, b = leg.path
-      leg.turn = turnOnSpot(spec,b.x[0],b.z[0],a.hx[a.n-1],a.hz[a.n-1],b.hx[0],b.hz[0],prev.to)
-    }
-    yield* prepareReturns(group,0)
-    const minimum = Math.max(420,...schedule.map(({walks}) => (span(walks[0])+span(walks[1])+24)/.15))
+    const minimum = Math.max(420, ...trips.map(({ pair }) => (span(pair[0])+span(pair[1])+24)/.15))
+    let priorDay = NaN, priorHour = NaN, priorShare = NaN, priorSky = false
     function sync() {
       const day = effectiveDayLength(), epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value
-      const offset = hourWhere(x,size,epoch) - anchor
-      const period = day ? Math.ceil(minimum/day)*day : minimum
-      group.cycle = period*schedule.length
-      group.phase = cyclePhaseFromSolarHour(anchor)*day - epoch%group.cycle
-      for (const [i,{ hour, walks }] of schedule.entries()) {
-        const [out,back,across,homeward] = walks
-        const phase = cyclePhaseFromSolarHour(hour-offset)
+      const local = hourWhere(x,size,epoch), offset = local-anchor
+      const clearSky = cloudCoverage.value < .72
+      const changed = priorDay !== day || priorHour !== local || priorShare !== sunNightShare.value || clearSky !== priorSky
+      if (changed) {
+        priorDay = day
+        priorHour = local
+        priorShare = sunNightShare.value
+        priorSky = clearSky
+        // When the sun is pinned, keep walking, but only make trips that
+        // suit that hour. Even at night, no stargazing under cloud cover.
+        const schedule = trips.filter(({ pair }) => {
+          const kind = stops[pair[0].to].activity
+          if (kind === 'look') return clearSky && (day || local >= 20 || local < 5)
+          if (day) return true
+          if (kind === 'drink') return Math.abs(local-6) < 2 || Math.abs(local-18) < 2
+          return local > 7 && local < 17
+        })
+        if (!schedule.length) schedule.push({ pair: patrol, hour: 13 })
+        const period = day ? Math.ceil(minimum/day)*day : minimum
+        group.cycle = period*schedule.length
         const centre = cyclePhaseFromSolarHour(17-offset)
-        const arrival = i*period + (day ? (centre+mod(phase-centre+.5,1)-.5)*day : period/3)
-        out.start = arrival - span(out)
-        back.start = arrival + 18
-        across.start = arrival + .24*period
-        homeward.start = across.start + span(across) + 58
-        for (const leg of walks) {
+        const arrivals = schedule.map(({hour},i) => i*period + (day
+          ? (centre + mod(cyclePhaseFromSolarHour(hour-offset)-centre+.5,1)-.5)*day : period/3))
+        legs.length = 0
+        for (const [i,{pair:[out,back]}] of schedule.entries()) {
+          const arrival = arrivals[i]
+          legs.push({ ...out, start: arrival-span(out) }, { ...back, start: arrival+18 })
+          // Fill the time until the next outing with short walks between
+          // fern beds. Share the sampled paths, including on very long days.
+          const next = (arrivals[i+1] ?? arrivals[0]+group.cycle)
+          const leave = next-span(schedule[(i+1)%schedule.length].pair[0])
+          const homeAgain = arrival+18+span(back)
+          const free = leave-homeAgain
+          const pathTime = span(patrol[0])+span(patrol[1])
+          const rounds = Math.floor(free/(pathTime+125))
+          for (let j=0; j<rounds; j++) {
+            const start = homeAgain + j*free/rounds + (free/rounds-pathTime)*.3
+            legs.push({ ...patrol[0], start }, { ...patrol[1], start:start+span(patrol[0])+52 })
+          }
+        }
+        for (const [i,leg] of legs.entries()) {
+          const prev = legs[mod(i-1,legs.length)], a = prev.path, b = leg.path
+          leg.turn = turnOnSpot(spec,b.x[0],b.z[0],a.hx[a.n-1],a.hz[a.n-1],b.hx[0],b.hz[0],prev.to)
           leg.start = mod(leg.start,group.cycle)
           if (leg.turn) leg.turn.start = mod(leg.start-span(leg.turn)-.1,group.cycle)
         }
       }
+      group.phase = cyclePhaseFromSolarHour(anchor)*day - epoch%group.cycle
     }
     sync()
+    yield* prepareReturns(group,0)
     return { redwoods, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
   }
 }

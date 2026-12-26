@@ -206,7 +206,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
       lastTrip = state.trip
       hiding = lastTrip && trail.redwoods ? peekAt(lastTrip,trail.redwoods,member) : undefined
     }
-    const peek = hiding?.poseAt(t,world.ground,pose) ?? 0
+    const lean = hiding?.poseAt(t,world.ground,pose) ?? 0
     const check = t >= nextCheck
     if (check) {
       nextCheck = t + .2
@@ -261,24 +261,29 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
     const quiet = (pose.rest + pose.look) * smooth(best, 13, 25) * settled * (1 - attention)
     look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
+    // Draw back into cover if the car closes in, even if there isn't
+    // another reachable tree beyond this one.
+    const duck = hiding ? smooth(best,5,10) : 1
+    const peek = lean*duck
     const wave = state.trip ? visitPlay(state.trip,t) : 0
     const forage = visiting < 0 && trail.redwoods ? pose.drink + pose.graze : 0
     const stars = trail.redwoods ? pose.look : 0
     look.wave = wave
     look.tilt = .84*peek + wave*(.48+.17*Math.sin(2.6*t-.9))
     look.rock = .43*peek + .07*wave*Math.sin(2.6*t-.6)
-    look.sit = .36*forage
+    look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
     if (hiding || forage || stars) look.glance = 0
     look.alert = hiding ? 1 : 1 - .74 * quiet
+    const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'
-      : hiding ? peek ? 'Peeking around a redwood' : 'Slipping behind a redwood'
+      : hiding ? peek ? 'Peeking past the bark' : 'Slipping behind a redwood'
       : !trail.redwoods ? 'At the forest edge'
-      : purpose === 'drink' ? 'Visiting the lake for a drink'
-      : purpose === 'look' ? 'Watching the sky from the ridge'
-      : purpose === 'graze' ? 'Foraging at the meadow edge'
-      : pose.moving ? 'Walking through the redwoods' : 'Resting among the ferns'
+      : purpose === 'drink' ? pose.moving ? 'Walking to the lake' : 'Drinking at the lake'
+      : purpose === 'look' ? pose.moving ? 'Climbing the ridge' : 'Watching the stars'
+      : purpose === 'graze' ? pose.moving ? 'Heading to the glade' : 'Foraging in the glade'
+      : headingHome ? 'On redwood patrol' : 'Resting in the ferns'
     look.turn = look.gaze.head
     look.stride = pose.stride
     look.pace = pose.speed / member.spec.species.walk.speed

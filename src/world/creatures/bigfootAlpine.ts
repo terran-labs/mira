@@ -96,11 +96,17 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const { plan, world, line, visitHour } = trail
     const at = planWhereabouts(plan, 0, 0, t, world.ground)
     if (!at) return
+    if (walker && introduced && game.worldInView) {
+      const { x, y, z, hx, hz } = walker.pose
+      Object.assign(at, { x, y, z, hx, hz })
+    }
     return {
       ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
       about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground) }),
     }
   }
+
+  const activity = () => walker?.activity ?? ''
 
   function update(seconds: number) {
     if (disposed || ctx.sampler.data !== data || !Number.isFinite(seconds)) return
@@ -146,7 +152,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     // A driver who beat the search into the meadow must never get a
     // marker for a walker still waiting to appear out of sight.
-    if (introduced) guards.update(pose, dt, seconds, vehicles, walker.activity)
+    if (introduced) guards.update(pose, dt, seconds, vehicles, activity)
     batch.sync()
   }
 
