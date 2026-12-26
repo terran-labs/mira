@@ -1577,7 +1577,7 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): { road
   const uSummit = u
   points = [{ ...last }]
   curve(u, side * 0.11 * R, u + 0.035 * R, side * 0.2 * R, u + 0.06 * R, side * 0.29 * R)
-  const deferSummitRim = style === 3
+  const deferSummitRim = style === 3 || data.settings.look === 9
   if (!deferSummitRim && !isLegacyAlpineSave(data) && !alpineAscentActive(data)) {
     // High mountain massifs (style 1/2) close the summit rim inside massifRoads so
     // gradeMassifBanks, flattenRoads, and sub-summit mountain cavern roofs cover it (#1325).

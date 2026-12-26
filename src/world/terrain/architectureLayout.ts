@@ -2050,10 +2050,10 @@ const pendingRampBundles = new WeakMap<TerrainData, PendingSiteBundle[]>()
 export const connectRampRoadsPass: TerrainPass = {
   name: 'connectRampRoads',
   run(data) {
-    // Snapshot pre-finalization road layout (and Glacial height/roadDist) so sequential-RNG
-    // flora planners keep their global dice stream bit-identical while filtering final roads (#1325).
+    // Snapshot pre-finalization road layout (and Glacial/Mars height/roadDist) so downstream
+    // flora/rock planners keep saved-world placements bit-identical while filtering final roads (#1325).
     const roadSnap = data.roads.map(r => ({ ...r, points: r.points }))
-    if (data.settings.look === LOOK_GLACIAL) {
+    if (data.settings.look === LOOK_GLACIAL || data.settings.look === 9) {
       recordBaselineTerrain(data, roadSnap, data.heights.slice(), data.roadDist.slice())
     } else {
       recordBaselineTerrain(data, roadSnap)
