@@ -293,14 +293,12 @@ export interface Terrain {
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
-   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level sea ice's (`surface.grip.seaIce`):
-   * 1 on a level slab, less on a tipped one, and 0 where no slab is under the point.
+   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level slab grip (`surface.grip.iceSlab`):
+   * 1 on a level slab, less at extreme lean, and 0 where no slab is under the point.
    */
   slabGripAt?(x: number, y: number, z: number): number
   /**
-   * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
-   * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of
-   * Glacial land snow/ice (`surface.grip.ice`).
+   * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */

@@ -2099,13 +2099,13 @@ export class ProceduralTerrain implements Terrain {
     return this.surfaceAt(x, z)
   }
 
-  /** Tyre grip on a slab adrift as a share of level sea ice's, 0 where there is none (#1019, Floes.gripOn). */
+  /** Tyre grip on a slab adrift as a share of level slab grip, 0 where there is none (#1019, Floes.gripOn). */
   slabGripAt(x: number, y: number, z: number): number {
     if (!(this.iceTop > -Infinity)) return 0
     return activeFloes()?.gripOn(x, y, z) ?? 0
   }
 
-  /** True when (x, y, z) sits on the floating sea-ice sheet rather than land terrain (#1277). */
+  /** True when (x, y, z) sits on the fixed sea-ice sheet rather than land terrain (#1277). */
   isSeaIceAt(x: number, z: number, y?: number): boolean {
     if (!(this.iceTop > -Infinity)) return false
     if (!Number.isFinite(x) || !Number.isFinite(z)) return false
