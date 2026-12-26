@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { bindPhoneHomeButton } from '../../src/ui/inspector/Inspector'
 
 const controller = vi.hoisted(() => {
@@ -28,12 +28,22 @@ beforeEach(() => {
   vi.restoreAllMocks()
 })
 
-function mount() {
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals() })
+
+function mount(animated = false) {
   const lifetime = new AbortController()
   const button = Object.assign(new EventTarget(), { disabled: false, hidden: false }) as unknown as HTMLButtonElement
   const label = { firstChild: null, textContent: '' } as unknown as HTMLElement
+  const classes = new Set<string>()
+  const fade = { cancel: vi.fn() }
+  if (animated) {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }))
+    Object.assign(button, { classList: { toggle(name: string, on: boolean) { if (on) classes.add(name); else classes.delete(name) } } })
+    // No animation frames arrive while the GPU prepares the craft.
+    Object.assign(label, { animate: () => fade })
+  }
   bindPhoneHomeButton(button, label, lifetime.signal)
-  return { button, label, click: () => button.dispatchEvent(new Event('click')), dispose: () => lifetime.abort() }
+  return { button, label, classes, fade, click: () => button.dispatchEvent(new Event('click')), dispose: () => lifetime.abort() }
 }
 
 it('disables immediately after an accepted call and permits another after the encounter clears', () => {
@@ -79,4 +89,49 @@ it('leaves the action ready when the controller declines a call', () => {
   expect(button.disabled).toBe(false)
   expect(label.textContent).toBe('Phone home')
   dispose()
+})
+
+it('finishes the press, deletion and fade despite repeated notifications and a short visit', () => {
+  vi.useFakeTimers()
+  const { button, label, classes, fade, click, dispose } = mount(true)
+  click()
+  expect(classes.has('is-pressing')).toBe(true)
+  expect(label.textContent).toBe('Phone home')
+  vi.advanceTimersByTime(500)
+  controller.emit()
+  expect(label.textContent).toBe('Phone home')
+  vi.advanceTimersByTime(900)
+  expect(label.textContent).toBe('Phone ')
+  controller.state.busy = false
+  controller.emit()
+  expect(button.disabled).toBe(true)
+  expect(label.textContent).toBe('Phone ')
+  vi.advanceTimersByTime(500)
+  expect(label.textContent).toBe('Friends are on their way.')
+  expect(classes.has('is-signalling')).toBe(false)
+  vi.advanceTimersByTime(500)
+  expect(classes.has('is-signalling')).toBe(true)
+  expect(fade.cancel).toHaveBeenCalledOnce()
+  vi.advanceTimersByTime(1600)
+  expect(label.textContent).toBe('Friends are on their way.')
+  expect(button.disabled).toBe(true)
+  vi.runAllTimers()
+  expect(button.disabled).toBe(false)
+  expect(label.textContent).toBe('Phone home')
+  dispose()
+})
+
+it('keeps the beacon until departure for a long visit and cancels pending timers on disposal', () => {
+  vi.useFakeTimers()
+  const { button, classes, click, dispose } = mount(true)
+  click()
+  vi.runAllTimers()
+  expect(button.disabled).toBe(true)
+  expect(classes.has('is-signalling')).toBe(true)
+  controller.state.busy = false
+  controller.emit()
+  expect(button.disabled).toBe(false)
+  click()
+  dispose()
+  expect(vi.getTimerCount()).toBe(0)
 })

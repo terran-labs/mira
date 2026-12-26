@@ -103,8 +103,6 @@ html:root .mira-shell.mira-shell.is-paused > .bottom-stack.bottom-stack { bottom
 .mira-shell .pause-actions[hidden] { display: none; }
 .mira-shell .pause-captures { display: grid; gap: 8px; justify-items: center; width: 100%; }
 .mira-shell .pause-utility { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
-/* The rows under the captures are one group only where they hang below the mic button (further down). */
-.mira-shell .pause-lower { display: contents; }
 html .mira-shell .pause-actions button {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 9px; box-sizing: border-box;
   min-width: 0; min-height: 46px; height: 46px; padding: 0 20px; margin: 0;
@@ -169,34 +167,30 @@ html .mira-shell .pause-captures button { width: 190px; max-width: 100%; }
   .mira-shell .pause-utility .pause-long { display: none; }
 }
 /* An upright phone in voice: while driving, the mic button stands above the thumb controls, and a
-   pause must not move it. So the strip keeps that place: the captures stand above the button, the
-   other rows hang below it, and the words are centred in what is left above the captures (270px is
-   the button, the captures with their status line, and the gaps). */
+   pause keeps it there. The four captures and status sit above the mic, the utilities below. */
 @media (max-width: 800px) and (min-height: 501px) {
   html:root .mira-shell.mira-shell.has-touch.is-paused > .bottom-stack.bottom-stack:has(> .voice-chip:not([hidden])) {
     bottom: var(--notice-bottom);
     & > .pause-actions { position: static; }
-    & .pause-lower {
+    & .pause-utility {
       position: absolute; top: calc(100% + 12px); left: 50%; translate: -50%;
-      display: grid; gap: inherit; justify-items: center;
       width: max-content; max-width: calc(100vw - var(--edge-left) - var(--edge-right));
     }
   }
-  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 270px); }
+  html .mira-shell.exploration-ui.has-touch.is-paused:has(> .bottom-stack > .voice-chip:not([hidden])) .pause-veil { padding-block-end: calc(var(--notice-bottom) + 322px); }
 }
-/* Landscape phones (#714): lay captures in one horizontal row and keep utility/photo compact
+/* Landscape phones (#714): keep the capture row and utilities compact
    so PAUSED and Tap to resume stay cleanly centered above the action stack with zero overlap. */
 @media (max-height: 480px) and (min-width: 521px) {
   .mira-shell.exploration-ui .pause-veil { padding-block-end: calc(184px + var(--pause-chip, 0px) + var(--edge-bottom, 16px)); }
   .mira-shell .pause-actions { gap: 6px; }
-  .mira-shell .pause-capture-status { grid-template-rows: 20px; }
-  .mira-shell .pause-captures { display: flex; flex-wrap: nowrap; justify-content: center; gap: 6px; width: auto; }
+  .mira-shell .pause-capture-status { grid-template-rows: 20px; flex-basis: 100%; }
+  .mira-shell .pause-captures { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
   .mira-shell .pause-utility { gap: 6px; }
   html .mira-shell .pause-actions button {
     height: 38px; min-height: 38px; padding: 0 12px; gap: 6px; font-size: 11px; letter-spacing: .08em;
   }
-  html .mira-shell .pause-captures button,
-  html .mira-shell .pause-photo-row .pause-photo { width: auto; }
+  html .mira-shell .pause-captures button { width: auto; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -226,9 +220,6 @@ html .mira-shell.exploration-ui.is-paused:has(dialog[open], .exit-confirm:not([h
 }
 
 /* ---- Live Photo Camera (#597): opt-in free camera while the world keeps moving ---- */
-.mira-shell .pause-photo-row { display: flex; justify-content: center; width: 100%; }
-html .mira-shell .pause-photo-row .pause-photo { width: 190px; max-width: 100%; }
-
 .mira-shell.is-live-photo > :not(.live-photo-bar, .live-photo-restore, .shell-toast, .exit-confirm, .in-play-about, .report-sheet, dialog[open]),
 .mira-shell.is-live-photo ~ :is(.touch-controls, .mira-nametags, .daydream-pill),
 .mira-shell.is-live-photo .touch-controls {
