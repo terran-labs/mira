@@ -68,7 +68,7 @@ export class ScorchMarks {
     // Guard heat exp() behind live && age < 1.8 s (exp(-12) < 6.2e-6) and guard view length sqrt behind live.
     const heat: N = Fn(() => {
       const h = float(0).toVar()
-      If(liveBool.and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
+      If(burrow.not().and(liveBool).and(age.lessThan(1.8)), () => { h.assign(exp(age.mul(-1 / 0.15))) })
       return h
     })()
     const fade: N = Fn(() => {
@@ -86,7 +86,7 @@ export class ScorchMarks {
     const dark: N = uniform(darkSource.value).onFrameUpdate(() => darkSource.value)
     const closeGrain: N = Fn(() => {
       const f = float(0).toVar()
-      If(liveBool, () => {
+      If(burrow.not().and(liveBool), () => {
         const d2 = positionView.dot(positionView).toVar()
         If(d2.lessThan(6400), () => {
           If(d2.greaterThan(1600), () => {
@@ -141,7 +141,7 @@ export class ScorchMarks {
         const r2v: N = pv.dot(pv).toVar()
         If(burrow, () => {
           const opacity = burrowShade(vHole.xy, vHole.zw, vScorch.w)
-          out.assign(vec4(0, 0, 0, opacity.mul(vScorch.y).mul(waterHalfWeight(positionWorld, half))))
+          out.assign(vec4(0, 0, 0, opacity.mul(vScorch.y).min(.985).mul(waterHalfWeight(positionWorld, half))))
         }).ElseIf(vScorch.x.add(vScorch.y).greaterThan(0.001).and(r2v.lessThan(1.0)), () => {
           const hw = waterHalfWeight(positionWorld, half).toVar()
           If(hw.greaterThan(0.001), () => {

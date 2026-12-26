@@ -1118,6 +1118,8 @@ export class MergedCover {
   }
 }
 
+type BurrowSites = readonly { x: number; z: number; radius: number }[]
+
 class Layer {
   /**
    * One pair per shape the layer grows: the full shape, and the cheaper one for distant plants
@@ -1556,8 +1558,40 @@ class Layer {
   /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
   private get margin(): number { return BLOCK * this.spec.spacing }
 
+  // A crab may dig under an existing tuft. Omit just the roots inside
+  // the opening, leaving the seeded planting intact for when it fills in.
+  private mouths: BurrowSites = []
+  private readonly buried = new Set<number>()
+
+  setBurrows(sites: BurrowSites): void {
+    if (this.kind !== 'grass') return
+    this.mouths = sites
+    const hadGrass = this.buried.size > 0
+    this.findBuried()
+    if (hadGrass || this.buried.size) this.redraw()
+  }
+
+  private findBuried(): void {
+    const { n, spacing } = this.spec
+    this.buried.clear()
+    for (const { x, z, radius } of this.mouths) {
+      const r = radius + .12
+      for (let j = Math.floor((z - r) / spacing); j <= (z + r) / spacing; j++) {
+        const row = wrapIndex(j + this.slotOffZ, n) * n
+        for (let i = Math.floor((x - r) / spacing); i <= (x + r) / spacing; i++) {
+          const slot = row + wrapIndex(i + this.slotOffX, n)
+          if (this.activePos[slot] < 0) continue
+          const dx = this.slotOrigin[slot * 3] - x, dz = this.slotOrigin[slot * 3 + 2] - z
+          if (dx * dx + dz * dz < r * r) this.buried.add(slot)
+        }
+      }
+    }
+  }
+
   /** Copy the slots where something grows into the instance attributes, and draw only those. */
   private compact(camX: number, camZ: number): void {
+    if (this.mouths.length) this.findBuried()
+    const skip = this.buried.size ? this.buried : null
     this.drawnX = camX
     this.drawnZ = camZ
     const { batches, activeCount } = this
@@ -1603,6 +1637,7 @@ class Layer {
         let fk = 0
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
+          if (skip?.has(s)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           const d2 = dx * dx + dz * dz
@@ -1639,6 +1674,7 @@ class Layer {
       } else {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
+          if (skip?.has(s)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           if (dx * dx + dz * dz > far2) continue
@@ -1659,6 +1695,7 @@ class Layer {
     for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
+      if (skip?.has(s)) continue
       const s3 = s * 3
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
@@ -3187,6 +3224,12 @@ export class GroundCover implements System {
     else for (const l of this.layers) l.redraw()
   }
 
+  private mouths: BurrowSites = []
+  setBurrows(sites: BurrowSites): void {
+    this.mouths = sites
+    for (const layer of this.layers) layer.setBurrows(sites)
+  }
+
   /**
    * The vehicles whose wheels and wash bend the grass: called every frame, so it should
    * return the live objects without allocating.
@@ -4079,6 +4122,7 @@ export class GroundCover implements System {
         },
       }
       const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt)
+      if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }

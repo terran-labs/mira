@@ -48,7 +48,7 @@ export class CrabBurrows extends ScorchMarks {
       }
       return
     }
-    if (owner.marked || this.limit <= 0) return
+    if (owner.marked || this.limit <= 0 || owner.y <= (terrain.liquidHeightAt?.(x, z) ?? sea)) return
     owner.marked = true
     const seed = (owner.seed >>> 7) % 997 / 997
     const radius = size * (.205 + seed * .016)
@@ -76,7 +76,8 @@ export class CrabBurrows extends ScorchMarks {
       this.holes.splice(i, 1)
       this.dirty = true
     }
-    if (!this.dirty && this.pitch === pitch) return
+    if (!this.dirty && (this.pitch === pitch || !this.holes.length)) return
+    terrain.setBurrows?.(this.holes)
     this.pitch = pitch
     this.dirty = false
     const height = (x: number, z: number) => terrain.renderHeightAt?.(x, z) ?? terrain.heightAt(x, z)

@@ -897,6 +897,7 @@ export interface SpaceCrabsTerrain {
   readonly data?: TerrainData
   readonly size?: number
   heightAt(x: number, z: number): number
+  setBurrows?(sites: readonly { x: number; z: number; radius: number }[]): void
   renderHeightAt?(x: number, z: number): number
   liquidHeightAt?(x: number, z: number): number
   meetClear?(x: number, z: number, radius: number): boolean
@@ -1049,6 +1050,7 @@ export class SpaceCrabs implements System {
     this.far.geometry.instanceCount = 0
     // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
     this.marks.clear()
+    this.terrain.setBurrows?.([])
     if (!data || !enabled) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
@@ -1183,7 +1185,7 @@ export class SpaceCrabs implements System {
       const drawX = size > 0 ? nearestImage(a.x, cam.x, size) : a.x
       const drawZ = size > 0 ? nearestImage(a.z, cam.z, size) : a.z
       if (a.burrowProgress > 0) {
-        if (a.marked || this.groundQuery.normalYAt!(a.x, a.z) >= CRAB_MIN_NORMAL_Y) {
+        if (a.marked || (this.groundQuery.normalYAt?.(a.x, a.z) ?? 1) >= CRAB_MIN_NORMAL_Y) {
           this.marks.dive(a, drawX, drawZ, CRAB_MARK_SIZE * a.scale, this.terrain, sea)
         }
       } else a.marked = false
@@ -1222,6 +1224,7 @@ export class SpaceCrabs implements System {
       this.game.scene.remove(mesh)
       mesh.geometry.dispose()
     }
+    this.terrain.setBurrows?.([])
     this.marks.dispose()
     this.material.dispose()
     this.agents = []

@@ -2037,6 +2037,8 @@ export class ProceduralTerrain implements Terrain {
     return this.sampleHeightWrapped(wx, wz) < top
   }
 
+  setBurrows(sites: readonly { x: number; z: number; radius: number }[]): void { this.cover.setBurrows(sites) }
+
   renderHeightAt(x: number, z: number): number {
     return Math.max(this.meshes.heightAt(x, z), this.inlandIceHeightAt(x, z))
   }
