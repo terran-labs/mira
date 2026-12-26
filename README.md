@@ -187,7 +187,7 @@ device:
 | `?tune=1` | `1` | A panel of sliders for every "Lobby logo" setting (src/ui/brand/mira/logoTuner.ts, loaded only with this switch). |
 | `?mark=ID`, `?worlds=N` | a candidate mark; a count | Development builds only: a candidate wordmark, and a galaxy crowded with N repeats of each planet. |
 
-Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
+Open SolarForge at `/forge`, or go straight to a section with `/forge?section=vehicles`. Open Hidden Gems at `/forge?section=hidden-gems` to copy an invite for a wildlife encounter, a Cybertruck landing on Mars or a lab. From the game, the Sun still opens SolarForge and brings you back to the Galaxy when you close it.
 
 Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for **In This Build**. An unknown destination also opens In This Build.
 

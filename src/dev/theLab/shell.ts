@@ -74,6 +74,10 @@ async function mount() {
     const { mountShowcase } = await import('./showcaseView')
     if (signal.aborted) return
     mountShowcase(query, portal, signal)
+  } else if (section === 'Hidden Gems') {
+    const { mountHiddenGems } = await import('./hiddenGems')
+    if (signal.aborted) return
+    mountHiddenGems(main, signal)
   } else if (section === 'Scenes') {
     const panel = document.createElement('section')
     panel.id = 'scene-panel'
