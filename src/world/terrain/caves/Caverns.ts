@@ -111,8 +111,6 @@ function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number)
 export const NEAR_LRU_CAP = 4
 
 export { nearVoxel }
-/** Protect any built cavern with an active mover within `clearRadius + MOVER_OCCUPIED_MARGIN` from LRU eviction. */
-const MOVER_OCCUPIED_MARGIN = 30
 /** Materialize near mesh + trimesh when any bot or remote vehicle is within clearRadius + this distance (m). */
 const MOVER_BUILD_MARGIN = 160
 /**
@@ -140,8 +138,10 @@ const HELD_SWAP = 150
  * Outside this urgent band, distant pre-warm builds are sliced incrementally across frames.
  */
 export const URGENT_COLLIDER_MARGIN = 55
-/** Per-frame CPU budget (ms) for slicing non-urgent distant cavern volume construction (#408). */
-export const NON_URGENT_SLICE_BUDGET_MS = 3.5
+/** Per-frame CPU budget (ms) for distant volumes, mesh preparation and collider tiles. */
+export const NON_URGENT_SLICE_BUDGET_MS = 2
+/** Check the clock between batches of vertices or triangles, including on the clipmap path. */
+const MESH_BATCH = 2048
 /**
  * Per-frame CPU budget (ms) for upgrading an urgent-approach cavern already protected by its
  * temporary 2 m surface (`coarse`) so large #805 multi-branch networks
@@ -155,8 +155,6 @@ export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
 export const FAR_WARM_BUDGET_MS = 24
 /** How often (ms) the warm-up looks for a cave from the worker when there is nothing else to build. */
 const WORKER_LOOK_MS = 8
-/** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
-const MOVER_POLL_TICKS = 15
 
 interface PreparedNearMeshes {
   near: CavernLevel
@@ -171,6 +169,7 @@ interface PendingNearBuild {
   stepper: CavernVolumeStepper | null
   volume: CavernVolume | null
   wondersPlan: CavernWondersPlan | null
+  preparing: Generator<void, PreparedNearMeshes> | null
   prepared: PreparedNearMeshes | null
   /** The 1 m collider's tiles as they are made, still switched off (#1130). */
   surface: CaveSurface | null
@@ -334,11 +333,12 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
  * surface). Positions are metres from (wx, 0, wz).
  */
-function insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array): THREE.BufferGeometry {
+function* insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array): Generator<void, THREE.BufferGeometry> {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
+    if (i % MESH_BATCH === 0) yield
     // Only over the pit itself: the carve also sinks a broad ring round it by up to 1.2 m
     // (cavernLayout.ts RING_DEPTH), where the atlas still describes this surface well enough; taking
     // nothing there drew the whole ring pale (a smooth dome round the first shelter, #762).
@@ -396,7 +396,7 @@ export { OUTER_ROCK_ISO }
  * the rim follows the rock's geology cleanly with zero jagged saw-tooth voxel triangles and zero
  * cracks (#762). Keeps base typed arrays unboxed and builds `rockGeometry` once (#408).
  */
-function buildSplitRockGeometries(
+function* buildSplitRockGeometries(
   v: CavernVolume,
   placement: CavernPlacement,
   sampler: HeightSampler,
@@ -404,7 +404,7 @@ function buildSplitRockGeometries(
   wz: number,
   useCavityAO: boolean,
   submerged: boolean,
-): { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null } {
+): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null }> {
   const rk = v.rock
   const idx = rk.indices
   const baseCount = rk.skin.length
@@ -420,6 +420,7 @@ function buildSplitRockGeometries(
   const local = { s: 0, t: 0 }
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
+    if (i % MESH_BATCH === 0) yield
     let s = rk.skin[i]
     if (wrap) {
       // A vertical or inverted face can still see daylight. Carry the same
@@ -490,6 +491,7 @@ function buildSplitRockGeometries(
 
   const inner: number[] = [], outer: number[] = []
   for (let t = 0; t < idx.length; t += 3) {
+    if (t % (3 * MESH_BATCH) === 0) yield
     const a = idx[t], b = idx[t + 1], c = idx[t + 2]
     const oa = outerScore[a] >= OUTER_ROCK_ISO
     const ob = outerScore[b] >= OUTER_ROCK_ISO
@@ -515,6 +517,7 @@ function buildSplitRockGeometries(
     return { rockGeo: rockGeometry(v, useCavityAO, submerged), outerGeo: null }
   }
 
+  yield
   const total = nextVert
   const positions = new Float32Array(total * 3)
   positions.set(bPos, 0); positions.set(ePos, baseCount * 3)
@@ -552,7 +555,9 @@ function buildSplitRockGeometries(
       ao: aoF, fill: fillF, mouth: mouthF, glow: glowF, indices: new Uint32Array(inner),
     },
   }
+  yield
   const rockGeo = rockGeometry(clippedVol, useCavityAO, submerged)
+  yield
   if (wrap) {
     // Use the final light after rockGeometry combines depth and AO.
     const data = rockGeo.getAttribute('cavernData')
@@ -567,6 +572,7 @@ function buildSplitRockGeometries(
   const order: number[] = []
   const outerIdx = new Uint32Array(outer.length)
   for (let i = 0; i < outer.length; i++) {
+    if (i % (3 * MESH_BATCH) === 0) yield
     const vi = outer[i]
     let r = remap[vi]
     if (r < 0) { r = order.length; remap[vi] = r; order.push(vi) }
@@ -578,6 +584,7 @@ function buildSplitRockGeometries(
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
   for (let i = 0; i < oCount; i++) {
+    if (i % MESH_BATCH === 0) yield
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
     oPos[i3] = positions[vi3]; oPos[i3 + 1] = positions[vi3 + 1]; oPos[i3 + 2] = positions[vi3 + 2]
     oNor[i3] = normals[vi3]; oNor[i3 + 1] = normals[vi3 + 1]; oNor[i3 + 2] = normals[vi3 + 2]
@@ -586,7 +593,7 @@ function buildSplitRockGeometries(
     oAo[i] = cover ? throatShade : aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
   }
-  const outerGeo = insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover)
+  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover)
   return { rockGeo, outerGeo }
 }
 
@@ -775,7 +782,7 @@ export class Caverns implements System {
     return out
   }
 
-  private buildLevelMeshes(
+  private *buildLevelMeshes(
     volume: CavernVolume,
     placement: CavernPlacement,
     voxel: number,
@@ -785,7 +792,7 @@ export class Caverns implements System {
     outletPilot = false,
     submerged = false,
     addToGroup = true,
-  ): CavernLevel {
+  ): Generator<void, CavernLevel> {
     const isMobile = resolvedQualityProfile() === 'mobile'
     // With terrain.clipmap active on both Desktop and Mobile, reuse caveRock.material with skin=1
     // and pre-carve #428 cavity AO so cold entry avoids compiling a redundant 144 KB non-clipmap
@@ -799,13 +806,13 @@ export class Caverns implements System {
     // the cave keeps its own rock material. A spring outlet's pilot keeps its own.
     const meshGround = !outletPilot ? this.groundMaterial() : null
     const ground = meshGround
-      ? new THREE.Mesh(insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
+      ? new THREE.Mesh(yield* insetGeometry('cavern-ground', volume.ground.positions, volume.ground.normals, volume.ground.indices, this.sampler, wx, wz, volume.ground.ao), meshGround)
       : new THREE.Mesh(groundGeometry(volume, useCaveRock, useCavityAO), useCaveRock ? this.caveRock.material : this.look.material)
     if (meshGround) ground.userData.clipmapInset = 1
     let rockGeo: THREE.BufferGeometry
     let outerGeo: THREE.BufferGeometry | null = null
     if (meshGround) {
-      const split = buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
+      const split = yield* buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
     } else {
@@ -874,7 +881,7 @@ export class Caverns implements System {
     if (!movers || movers.length === 0) return false
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     const c = entry.placement
-    const occR = c.clearRadius + MOVER_OCCUPIED_MARGIN
+    const occR = c.clearRadius + URGENT_COLLIDER_MARGIN
     const occRSq = occR * occR
     for (let j = 0; j < movers.length; j++) {
       const body = movers[j]
@@ -888,6 +895,12 @@ export class Caverns implements System {
       if (dx * dx + dz * dz <= occRSq) return true
     }
     return false
+  }
+
+  private occupied(entry: CavernEntry, px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): boolean {
+    const c = entry.placement, size = this.sampler.data.size
+    const dx = wrapDelta(px, c.centreX, size), dz = wrapDelta(pz, c.centreZ, size)
+    return dx * dx + dz * dz <= (c.clearRadius + URGENT_COLLIDER_MARGIN) ** 2 || this.hasActiveMoverInside(entry, movers)
   }
 
   /**
@@ -914,7 +927,7 @@ export class Caverns implements System {
   private canEvictFor(out: number, px: number, pz: number, movers?: readonly RAPIER.RigidBody[]): boolean {
     if (!this.lazyNear || this.nearBuiltCount < NEAR_LRU_CAP) return true
     let farthest = -Infinity
-    for (const e of this.entries) if (e.near && !this.hasActiveMoverInside(e, movers)) farthest = Math.max(farthest, this.useOf(e, px, pz, movers))
+    for (const e of this.entries) if (e.near && !this.occupied(e, px, pz, movers)) farthest = Math.max(farthest, this.useOf(e, px, pz, movers))
     if (farthest > PLAYER_RING + RING_KEEP) return true
     // Two caves close together do not take turns either, but one the vehicle is in never waits for that.
     return out <= URGENT_COLLIDER_MARGIN && farthest > out + (out > 0 ? ENTRY_LEAD : 0)
@@ -929,7 +942,7 @@ export class Caverns implements System {
     while (this.nearBuiltCount > cap) {
       let past: CavernEntry | null = null, farthest: CavernEntry | null = null, use = -Infinity
       for (const e of this.entries) {
-        if (e === keep || !e.near || this.hasActiveMoverInside(e, movers)) continue
+        if (e === keep || !e.near || this.occupied(e, px, pz, movers)) continue
         const u = this.useOf(e, px, pz, movers)
         if (u > use) { use = u; farthest = e }
         if (u > PLAYER_RING + RING_KEEP && (!past || e.lastUsedTick < past.lastUsedTick)) past = e
@@ -979,22 +992,23 @@ export class Caverns implements System {
     const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, pending.entry.placement)
       ?? pending.stepper?.finish() ?? buildCavernVolume(this.sampler.data, pending.entry.placement, nearVoxel(pending.entry.placement))
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
-    this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, pending.prepared, pending.surface)
+    const prepared = pending.preparing ? drain(pending.preparing) : pending.prepared
+    this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, prepared, pending.surface)
   }
 
   /**
    * Build the 1 m near visual meshes and dripstone off-scene so
    * mesh/split work runs on its own frame separate from Rapier trimesh BVH construction (#408).
    */
-  private prepareNearMeshes(
+  private *prepareNearMeshes(
     entry: CavernEntry,
     volume: CavernVolume,
     wondersPlan: CavernWondersPlan | null,
     wx: number,
     wz: number,
-  ): PreparedNearMeshes {
+  ): Generator<void, PreparedNearMeshes> {
     const submerged = isSubmergedCavern(entry.placement)
-    const near = this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -1038,7 +1052,7 @@ export class Caverns implements System {
       return false
     }
     if (!entry.farCollider) return false
-    // Keep the caves that are solid within NEAR_LRU_CAP before adding one.
+    // If every full-detail place is occupied, the extra vehicle still gets solid ground.
     if (this.lazyNear && this.solidCaves >= NEAR_LRU_CAP) this.enforceNearLru(entry, px, pz, movers, NEAR_LRU_CAP - 1)
     entry.coarse ??= new CaveSurface(this.world, entry.farCollider, wx, wz, COARSE_TILE)
     entry.coarse.show(wx, wz)
@@ -1064,7 +1078,7 @@ export class Caverns implements System {
       entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
-    const pack = prepared ?? this.prepareNearMeshes(entry, volume, wondersPlan, wx, wz)
+    const pack = prepared ?? drain(this.prepareNearMeshes(entry, volume, wondersPlan, wx, wz))
     const { near, wonders } = pack
     if (pack.wx !== wx || pack.wz !== wz) {
       for (const mesh of [near.ground, near.rock]) {
@@ -1126,7 +1140,7 @@ export class Caverns implements System {
       yield
       const plan = planCavernWonders(data, c, near)
       yield
-      const prepared = this.prepareNearMeshes(entry, near, plan, c.centreX, c.centreZ)
+      const prepared = yield* this.prepareNearMeshes(entry, near, plan, c.centreX, c.centreZ)
       let attached = false
       try {
         yield
@@ -1151,7 +1165,7 @@ export class Caverns implements System {
 
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
-    const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
+    const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c)))
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
@@ -1338,8 +1352,6 @@ export class Caverns implements System {
     this.sunCursor = 0
     this.lastSyncX = NaN
     this.lastSyncZ = NaN
-    this.moverSyncTick = 0
-    this.lastMoverCount = 0
     markStaticCurveTree(this.group)
     this.place()
   }
@@ -1349,8 +1361,6 @@ export class Caverns implements System {
   /** Where the vehicle is heading, as a unit vector: 0, 0 until it has moved. */
   private wayX = 0
   private wayZ = 0
-  private moverSyncTick = 0
-  private lastMoverCount = 0
   private pendingBuild: PendingNearBuild | null = null
   /** Caves whose switched-off tiles are made or kept outside their ring (#1130), at most HELD_CAP. */
   private readonly held = new Map<CavernEntry, HeldSurface>()
@@ -1388,33 +1398,16 @@ export class Caverns implements System {
     const sdx = px - this.lastSyncX, sdz = pz - this.lastSyncZ
     const moved = !(sdx * sdx + sdz * sdz < 36)
     const moverCount = movers?.length ?? 0
-    let hasUnbuilt = false
-    for (let i = 0; i < this.entries.length; i++) {
-      if (this.entries[i].near === null) { hasUnbuilt = true; break }
-    }
-    if (!moved && !this.pendingBuild && !this.hasDeferredNear && !this.heldUnderWay) {
-      if (!hasUnbuilt || moverCount === 0) {
-        this.lastMoverCount = moverCount
-        return
-      }
-      if (moverCount === this.lastMoverCount) {
-        if (++this.moverSyncTick < MOVER_POLL_TICKS) return
-        this.moverSyncTick = 0
-      } else {
-        this.lastMoverCount = moverCount
-        this.moverSyncTick = 0
-      }
-    } else if (moved) {
+    // A bot can reach a new cave between steps even if the player hasn't moved.
+    if (!moved && !this.pendingBuild && !this.hasDeferredNear && !this.heldUnderWay &&
+        (!moverCount || this.nearBuiltCount === this.entries.length)) return
+    if (moved) {
       // The way it is going. A jump across the map is no way.
       const went = Math.hypot(sdx, sdz)
       this.wayX = went < 100 ? sdx / went : 0
       this.wayZ = went < 100 ? sdz / went : 0
       this.lastSyncX = px
       this.lastSyncZ = pz
-      this.moverSyncTick = 0
-      this.lastMoverCount = moverCount
-    } else {
-      this.lastMoverCount = moverCount
     }
     const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
     let didUrgentBuild = false
@@ -1479,12 +1472,12 @@ export class Caverns implements System {
         let nonUrgentWx = wx, nonUrgentWz = wz, nonUrgentDSq = dSq, playerRange = false, urgentApproach = false, eligible = false
         // Player in the urgent approach ring outside the cavity: the 2 m surface is switched on, so
         // roof and walls are solid at once, and the 1 m one goes on in slices (#408).
-        if (dSq <= urgentRSq && this.canEvictFor(out, px, pz, movers)) {
+        if (dSq <= urgentRSq) {
           if (!spanStart) spanStart = longFrames.start()
           if (this.showCoarse(entry, wx, wz, px, pz, movers)) {
             didUrgentBuild = true
           }
-          eligible = true
+          eligible = this.canEvictFor(out, px, pz, movers)
           playerRange = true
           urgentApproach = true
         } else if (dSq <= (entry.nearBuildD + keep) ** 2 && this.canEvictFor(out, px, pz, movers)) {
@@ -1513,12 +1506,12 @@ export class Caverns implements System {
               triggeredInside = true
               break
             }
-            if (!urgentApproach && mdSq <= urgentRSq && this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)) {
+            if (!urgentApproach && mdSq <= urgentRSq) {
               if (!spanStart) spanStart = longFrames.start()
               if (this.showCoarse(entry, mwx, mwz, px, pz, movers)) {
                 didUrgentBuild = true
               }
-              eligible = true
+              eligible = this.canEvictFor(Math.sqrt(mdSq) - c.clearRadius, px, pz, movers)
               urgentApproach = true
               nonUrgentWx = mwx
               nonUrgentWz = mwz
@@ -1559,7 +1552,7 @@ export class Caverns implements System {
           )) {
             bestNonUrgent = { entry, wx: nonUrgentWx, wz: nonUrgentWz, dSq: nonUrgentDSq, by, playerRange, urgentApproach }
           }
-        } else this.removeColliders(entry)
+        } else if (!urgentApproach) this.removeColliders(entry)
         if (!entry.coarse?.solid) {
           entry.colX = wx
           entry.colZ = wz
@@ -1620,6 +1613,7 @@ export class Caverns implements System {
       if ((inHand ?? this.held.get(entry)?.surface)?.whole) toCoarse = null
     }
     // Advance at most one time-sliced cavern build stage per visual frame when no urgent build ran (#408).
+    if (didUrgentBuild) this.nonUrgentRanThisFrame = true
     const allowNonUrgent = !didUrgentBuild && (!this.sawUpdate || !this.nonUrgentRanThisFrame)
     if (allowNonUrgent && toCoarse) {
       // Ahead of any full detail: this is what the vehicle stands on if it gets there first.
@@ -1640,6 +1634,7 @@ export class Caverns implements System {
           stepper: null,
           volume: held?.volume ?? null,
           wondersPlan: null,
+          preparing: null,
           prepared: null,
           surface: held?.surface ?? null,
           wx: bestNonUrgent.wx,
@@ -1670,7 +1665,18 @@ export class Caverns implements System {
         } else if (pending.wondersPlan === null) {
           pending.wondersPlan = planCavernWonders(this.sampler.data, pending.entry.placement, pending.volume)
         } else if (pending.prepared === null) {
-          pending.prepared = this.prepareNearMeshes(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz)
+          // The clipmap split runs inside this same physics span. On Glacial it could
+          // take longer than all the tiles made in any single turn (#1413).
+          const work = pending.preparing ??= this.prepareNearMeshes(pending.entry, pending.volume, pending.wondersPlan, pending.wx, pending.wz)
+          const until = performance.now() + NON_URGENT_SLICE_BUDGET_MS
+          do {
+            const turn = work.next()
+            if (turn.done) {
+              pending.prepared = turn.value
+              pending.preparing = null
+              break
+            }
+          } while (performance.now() < until)
         } else if ((pending.surface ??= new CaveSurface(this.world, pending.volume!.collider, pending.wx, pending.wz)).step(NON_URGENT_SLICE_BUDGET_MS)) {
           this.pendingBuild = null
           this.attachNear(pending.entry, pending.volume!, pending.wondersPlan, pending.wx, pending.wz, true, movers, pending.prepared, pending.surface)

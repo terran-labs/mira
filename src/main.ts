@@ -1003,7 +1003,10 @@ async function main(): Promise<void> {
     // A link's start may have been chosen before the plants were set out. They stand now, so it is asked for once more.
     if (first && linkHold) sessionNetwork?.placeAsCoverLifts()
     preparedArrival = true
-    if (first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)) {
+    const restored = first && linkStart.orSaved(() => sessionResume?.restoreOnEntry(true) === true)
+    const arrival = slot.current.body.translation()
+    terrain.prepareArrivalColliders?.(arrival.x, arrival.z)
+    if (restored) {
       shell.entryTint(saved?.colors)
       return
     }
