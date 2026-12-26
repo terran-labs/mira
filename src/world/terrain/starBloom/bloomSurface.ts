@@ -1,3 +1,4 @@
+import { landChainPosition } from '../chainSlots'
 import * as T from 'three/webgpu'
 import {
   attribute, cos, float, mix, normalGeometry, normalize, positionGeometry, positionLocal, positionViewDirection,
@@ -99,7 +100,9 @@ export function bloomSurface(atlas: T.Texture) {
   const turn = (v: T.Node<'vec3'>) => vec3(
     v.x.mul(cos(plant.x)).sub(v.z.mul(sin(plant.x))), v.y,
     v.z.mul(cos(plant.x)).add(v.x.mul(sin(plant.x))))
-  material.positionNode = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  // Open the petals in the plant's own frame, then bow the whole flower at its neck.
+  const placed = positionLocal.sub(positionGeometry).add(turn(local).mul(plant.y))
+  material.positionNode = landChainPosition(undefined, placed, local.y)
   const N = normalize(varying(transformNormalToView(turn(mix(normalGeometry, attribute('openNormal', 'vec3'), f)))))
   const facing = N.dot(positionViewDirection)
   material.normalNode = N.mul(facing.sign())

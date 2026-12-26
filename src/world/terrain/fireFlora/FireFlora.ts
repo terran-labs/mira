@@ -1,5 +1,6 @@
+import { timberOf, growTimber } from '../timber'
 import * as T from 'three/webgpu'
-import { attribute } from 'three/tsl'
+import { attribute, positionGeometry, smoothstep } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -13,7 +14,7 @@ import {
   type SpringPlantSite,
 } from '../astraFloraPhysics'
 import { holdPlantAtNight } from '../barkGround'
-import { stationaryHistory } from '../chainSlots'
+import { clearLandChainPatch, landChainPatch, landChainPosition, showStemBend, stationaryHistory } from '../chainSlots'
 import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/coniferImpostor'
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
@@ -30,6 +31,7 @@ export interface FireFloraRecord {
   z: number
   d: number
   tilt: T.Quaternion
+  motion?: { vx: number; vz: number }
   wasTilted: boolean
 }
 
@@ -60,6 +62,9 @@ export function buildFireFloraPhysics(
       })
     } else if (p.kind === 'fern') {
       springs.push({
+        wood: timberOf(grow, p.kind),
+        bow: true,
+        motion: lean => { entry.motion = lean },
         x: p.x,
         y: baseY,
         z: p.z,
@@ -124,6 +129,8 @@ export function createFireFlora(
     Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(material, batch)
   }
+  // Fronds droop below the crown. Use reach so each leaflet trails with its stalk.
+  surface.material.positionNode = landChainPosition(smoothstep(2, 4.5, positionGeometry.xz.length()))
   rootInGround(surface.material, { layers: { fire: true }, wood: attribute('leaf', 'float').oneMinus() })
   prepare(surface.material, 'instance')
   // The share the pixels have already: sent a second time it takes the last input a browser allows (#1067).
@@ -131,9 +138,10 @@ export function createFireFlora(
   const tiers = species.map((kind) => {
     const levels: Level[] = kind === 'rosette' ? [0, 1, 2] : [0, 1]
     return levels.map((lod) => {
-      const geometry = grow(kind, lod, 802)
+      const geometry = lod === 0 ? growTimber(grow, kind) : grow(kind, lod, 802)
       const mesh = new T.InstancedMesh(geometry, surface.material, [18, 64, 60][lod])
       mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
+      if (kind === 'fern') mesh.userData.chainPatch = landChainPatch()
       mesh.name = 'Fire ' + kind + ' ' + ['hero', 'mid', 'far'][lod]
       mesh.frustumCulled = false
       mesh.visible = false
@@ -177,7 +185,12 @@ export function createFireFlora(
   impostors.receiveShadow = true
   scene.add(impostors)
   const matrix = new T.Matrix4()
-  const records = sites.map((p, index) => ({
+  const root = new T.Vector3()
+  const fernNeck = cachedAstraChainShape('fire:fern', tiers[1][1].mesh.geometry).neck
+  function clearFernBends() {
+    for (const { mesh } of tiers[1]) clearLandChainPatch(mesh.userData.chainPatch)
+  }
+  const records: FireFloraRecord[] = sites.map((p, index) => ({
     p,
     index,
     variant: species.indexOf(p.kind),
@@ -304,6 +317,7 @@ export function createFireFlora(
       )
         return
       tiltDirty = false
+      clearFernBends()
       lastX = eye.x
       lastY = eye.y
       lastZ = eye.z
@@ -391,7 +405,10 @@ export function createFireFlora(
         if (lod === 2 && batch.count >= (small ? 20 : 60)) continue
         const { mesh, indices } = batch,
           i = batch.count++
-        const tilted = entry.tilt.w < 0.9999995 || entry.tilt.x !== 0 || entry.tilt.z !== 0
+        const patch = mesh.userData.chainPatch
+        const baseY = p.y - 0.08 * p.scale
+        if (patch !== undefined) showStemBend(patch, i, entry.tilt, fernNeck, p.scale, root.set(x, baseY, z), entry.motion)
+        const tilted = patch === undefined && (entry.tilt.w < 0.9999995 || entry.tilt.x !== 0 || entry.tilt.z !== 0)
         if (
           tilted ||
           entry.wasTilted ||
@@ -400,7 +417,7 @@ export function createFireFlora(
           mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)
         ) {
           entry.wasTilted = tilted
-          composeTiltedMatrix(matrix, x, p.y - 0.08 * p.scale, z, p.yaw, p.scale, p.scale, p.scale, entry.tilt)
+          composeTiltedMatrix(matrix, x, baseY, z, p.yaw, p.scale, p.scale, p.scale, tilted ? entry.tilt : undefined)
           mesh.setMatrixAt(i, matrix)
           indices[i] = index
           batch.dirty = true
@@ -422,6 +439,7 @@ export function createFireFlora(
       }
     },
     dispose() {
+      clearFernBends()
       physics.dispose()
       if (warmMesh) {
         warmMesh.removeFromParent()

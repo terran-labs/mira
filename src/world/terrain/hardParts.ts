@@ -1,3 +1,5 @@
+export const BUMPER = 0.5
+
 export type HardRole = 'trunk' | 'stem' | 'root'
 
 export interface HardStrut {
@@ -12,7 +14,7 @@ export interface HardShape {
   height: number
 }
 
-/** Samples kept along a strut: used only while generating plant profiles. */
+/** Samples kept along a strut: shared by contact and plant profiles. */
 export const HARD_SAMPLES = 7
 
 /** Collects a generator's hard parts while it grows. */

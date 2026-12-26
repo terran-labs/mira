@@ -1,3 +1,5 @@
+import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
+import { timberOf, growTimber } from '../timber'
 import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
@@ -34,7 +36,7 @@ import { padMovers } from '../padMovers'
 import { structuralOccupancy, type SceneryOccupancy } from '../sceneryOccupancy'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; pad?: Pad }
+type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; pad?: Pad; motion?: { vx: number; vz: number } }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
@@ -82,6 +84,7 @@ export class TropicFlora implements System {
   private readonly lastCamera = new THREE.Matrix4()
   private readonly sphere = new THREE.Sphere()
   private readonly matrix = new THREE.Matrix4()
+  private fernNeck = 0
   private readonly color = new THREE.Color()
   private readonly scale = new THREE.Vector3()
   private readonly warmPos = new THREE.Vector3()
@@ -192,6 +195,7 @@ export class TropicFlora implements System {
     this.warmMeshes = []
     for (const tiers of this.batches)
       for (const { mesh } of tiers) {
+        if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
         mesh.dispose()
         mesh.geometry.dispose()
       }
@@ -220,13 +224,14 @@ export class TropicFlora implements System {
     ]
     this.batches = species.map((name, kind) =>
       ['hero', 'mid', 'far'].map((tier, lod) => {
-        const geometry = grow(kind, lod)
+        const geometry = lod === 0 ? growTimber(grow, kind, 802 + kind) : grow(kind, lod)
         // The cheapest mesh costs 290 triangles. Even a single-species vista cannot
         // fill more slots than the frame budget allows.
         const cost = geometry.index!.count / 3
         const capacity = Math.min(lod === 0 ? 16 : Infinity, Math.floor(this.budget() / cost))
         const mesh = new THREE.InstancedMesh(geometry, this.materials[kind >> 1], capacity)
         mesh.name = name + ' ' + tier
+        if (kind === 0) mesh.userData.chainPatch = landChainPatch()
         mesh.frustumCulled = false
         mesh.receiveShadow = true
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
@@ -287,6 +292,7 @@ export class TropicFlora implements System {
     const sunscrollShape = this.batches[0]?.[1]
       ? cachedAstraChainShape('tropic:sunscroll', this.batches[0][1].mesh.geometry)
       : null
+    this.fernNeck = sunscrollShape?.neck ?? 0
     for (const item of this.candidates) {
       const site = item.site
       if ('y' in site) {
@@ -300,6 +306,9 @@ export class TropicFlora implements System {
           })
         } else if (sunscrollShape) {
           springs.push({
+            wood: timberOf(grow, 0),
+            bow: true,
+            motion: lean => { item.motion = lean },
             x: site.x,
             y: site.y,
             z: site.z,
@@ -531,7 +540,11 @@ export class TropicFlora implements System {
       }
     }
     this.visible.sort((a, b) => a.distance - b.distance)
-    for (const tiers of this.batches) for (const { mesh } of tiers) mesh.count = 0
+    // Sorting by distance can give an old slot to a different fern.
+    for (const tiers of this.batches) for (const { mesh } of tiers) {
+      if (mesh.userData.chainPatch !== undefined) clearLandChainPatch(mesh.userData.chainPatch)
+      mesh.count = 0
+    }
 
     // Reserve distant silhouettes first, then spend the remaining budget on
     // nearby heroes and mid detail. One shared cap across land and lagoon.
@@ -546,7 +559,7 @@ export class TropicFlora implements System {
     let heroes = 0,
       total = 0
     for (let i = 0; i < end; i++) {
-      const { site, position, distance, tilt, pad } = this.visible[i]
+      const { site, position, distance, tilt, pad, motion } = this.visible[i]
       const land = 'y' in site
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
@@ -557,6 +570,8 @@ export class TropicFlora implements System {
       if (!lod) heroes++
       const { mesh, cost } = tiers[lod]
       const slot = mesh.count++
+      const patch = mesh.userData.chainPatch
+      if (patch !== undefined) showStemBend(patch, slot, tilt, this.fernNeck, site.scale, position, motion)
       composeTiltedMatrix(
         this.matrix,
         position.x,
@@ -566,7 +581,7 @@ export class TropicFlora implements System {
         site.scale,
         site.scale,
         site.scale,
-        tilt,
+        land ? undefined : tilt,
       )
       mesh.setMatrixAt(slot, this.matrix)
       mesh.setColorAt(slot, this.color.setScalar(site.tint))

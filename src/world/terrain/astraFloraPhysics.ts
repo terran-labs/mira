@@ -11,6 +11,8 @@
 import * as THREE from 'three/webgpu'
 import { RAPIER, groups, GROUP_ALL, GROUP_TERRAIN } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
+import { timberSite, timberSteps, type Timber } from './timber'
+import type { HardShape } from './hardParts'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
 import { SpringFlora } from './springFlora'
 
@@ -43,6 +45,8 @@ export interface SolidTrunkSite {
   x: number
   y: number
   z: number
+  /** Only a plant that bows has this: its solid is the firm heart of its stem, in place of the capsule. */
+  timber?: Timber
   /** Capsule radius (m) matching the solid central trunk. */
   radius: number
   /** Full vertical height (m) of the trunk capsule above `y`. */
@@ -58,6 +62,11 @@ export interface SpringPlantSite {
   scale: number
   /** Horizontal reach / wake bounding radius (m). */
   radius: number
+  /** A stem that gives under a bumper and presses back, round a firm, planted heart. It needs its `wood`. */
+  bow?: boolean
+  wood?: HardShape
+  /** How fast the stem is leaning, for tips that trail behind it. */
+  motion?: (lean?: { vx: number; vz: number }) => void
   shape: ChainShape
   /** Force sensor-chain soft yield + gentle brush drag (floating pads, lotuses, reeds, low rosettes). */
   soft?: boolean
@@ -70,7 +79,7 @@ export interface SpringPlantSite {
 }
 
 interface ActiveTrunk {
-  collider: RAPIER.Collider
+  colliders: RAPIER.Collider[]
   wx: number
   wz: number
 }
@@ -164,6 +173,20 @@ export class AstraFloraPhysics {
   ): void {
     this.clear()
     this.worldSize = worldSize
+    // Only a plant that bows builds wood; every other tree keeps its capsule (issue 1011).
+    const sprung = scenerySpringPhysics.value > 0 && plantChainContact.value > 0
+    const hearts = new Map<SpringPlantSite, number>(), standing: SolidTrunkSite[] = []
+    for (const p of springPlants) {
+      if (!p.bow || !p.wood?.struts.some(s => s.role === 'trunk')) continue
+      const site = timberSite(p, p.wood, p.girth, p.scale)
+      // The approach still sees the full width. Only the inner fibres are
+      // rigid. If springs are disabled keep the ordinary hard trunk instead.
+      const core = sprung ? 0.14 * p.girth : 0
+      if (core) site.timber.core = core
+      standing.push(site)
+      hearts.set(p, core)
+    }
+    trunks = trunks.concat(standing)
     this.trunks = trunks
     this.cellsPerSide = Math.max(1, Math.round(worldSize / TRUNK_CELL))
     const half = worldSize * 0.5
@@ -182,14 +205,18 @@ export class AstraFloraPhysics {
     this.lastZ = NaN
 
     if (!this.world || !springPlants.length) return
-    if (scenerySpringPhysics.value <= 0 || plantChainContact.value <= 0) return
+    if (!sprung) return
 
     const springs = new SpringFlora(this.world, worldSize)
     const onDirty = this.onTiltDirty
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
-      if (s.soft) {
+      const core = hearts.get(s)
+      if (core) {
+        chain.soft = true
+        chain.bend = Math.min(chain.bend, 0.43)
+      } else if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
         else chain.bend = Math.max(chain.bend, 0.55)
@@ -200,11 +227,13 @@ export class AstraFloraPhysics {
         z: s.z,
         yaw: s.yaw,
         radius: s.radius,
+        stem: core ? { core, points: s.wood!.struts.find(t => t.role === 'trunk')!.points } : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,
         shapes: () => [],
-        draw: (q) => {
+        draw: (q, lean) => {
+          s.motion?.(lean && (lean.x || lean.z) ? lean : undefined)
           const prev = s.tilt
           if (
             Math.abs(q.x - prev.x) > 1e-5 ||
@@ -249,7 +278,7 @@ export class AstraFloraPhysics {
           if (dz > half || dz < -half) dz -= size * Math.round(dz * invSize)
         }
         if (dx * dx + dz * dz > TRUNK_WAKE_SQ) {
-          world.removeCollider(existing.collider, true)
+          for (const collider of existing.colliders) world.removeCollider(collider, true)
           this.activeTrunks.delete(i)
         }
       }
@@ -277,8 +306,12 @@ export class AstraFloraPhysics {
         const existing = this.activeTrunks.get(i)
         if (existing) {
           if (existing.wx === wx && existing.wz === wz) continue
-          world.removeCollider(existing.collider, true)
+          for (const collider of existing.colliders) world.removeCollider(collider, true)
           this.activeTrunks.delete(i)
+        }
+        if (t.timber) {
+          this.activeTrunks.set(i, { colliders: [...timberSteps(world, t, wx, wz)], wx, wz })
+          continue
         }
         const halfH = Math.max(0.15, (t.height - t.radius * 2) * 0.5)
         const desc = RAPIER.ColliderDesc.capsule(halfH, t.radius)
@@ -287,7 +320,7 @@ export class AstraFloraPhysics {
           .setFriction(0.15)
           .setRestitution(0.15)
         const collider = world.createCollider(desc)
-        this.activeTrunks.set(i, { collider, wx, wz })
+        this.activeTrunks.set(i, { colliders: [collider], wx, wz })
       }
     }
     if (all) {
@@ -354,7 +387,7 @@ export class AstraFloraPhysics {
     activeFloraPhysics.delete(this)
     if (this.world && this.activeTrunks.size > 0) {
       for (const existing of this.activeTrunks.values()) {
-        this.world.removeCollider(existing.collider, true)
+        for (const collider of existing.colliders) this.world.removeCollider(collider, true)
       }
     }
     this.activeTrunks.clear()

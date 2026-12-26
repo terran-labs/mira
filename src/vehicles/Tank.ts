@@ -3,7 +3,7 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER } from '../core/physics'
+import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type WaterWheel, createWaterWheels } from './Vehicle'
@@ -234,7 +234,8 @@ export class Tank extends Vehicle {
         position.y+r10*lx+r11*CAST_Y+r12*lz,
         position.z+r20*lx+r21*CAST_Y+r22*lz,
       )
-      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,undefined,undefined,this.body)
+      // A track stands on anything solid but standing timber (physics.ts, `TIMBER_GROUPS`).
+      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,WHEEL_ANY_GROUPS,undefined,this.body)
       let nx=0,ny=0,nz=0,touching=false
       if(hit){
         const hn=hit.normal1
