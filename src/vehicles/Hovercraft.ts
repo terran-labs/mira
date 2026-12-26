@@ -29,6 +29,10 @@ import {
   type HoverTransitionInput, type HoverTransitionOut,
   type MaglevPadBiasInput, type MaglevPadBiasOut, type MaglevRollTorqueInput,
 } from './chassis/ChassisStability'
+import {
+  armedAirInput, createAirGyroState, resetAirGyroState, stepAirArming,
+  type AirArmInput,
+} from './chassis/BrushDrivetrain'
 import { castWheelGround } from './chassis/WheelContact'
 import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
 
@@ -181,6 +185,13 @@ const HOVER_TRANSITION_OUT: HoverTransitionOut = {
   descentLevel: 0, passiveLevel: 0, levelStrength: 0,
   levelStiffness: 0, levelDamping: 0, levelLimit: 0,
 }
+const HOVER_ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const HOVER_ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
+/** Steep-dune / shoreline bow cushion lookahead and closing impact damper headroom (#1366). */
+export const hoverDuneCushion = defineParam({
+  id: 'hover.duneCushion', label: 'Dune & landing cushion', group: 'Hovercraft',
+  scope: 'world', default: 1, min: 0, max: 2, step: 0.05,
+})
 export const hoverBrakeTurnBoost = defineParam({ id: 'hover.brakeTurnBoost', label: 'Brake steering multiplier', group: 'Hovercraft', scope: 'world', default: 1.75, min: 1, max: 4, step: .05 })
 const hoverBrakeGripScale = defineParam({ id: 'hover.brakeGripScale', label: 'Sideways grip at full brake steer', group: 'Hovercraft', scope: 'world', default: .48, min: 0, max: 1, step: .05 })
 // Start just behind the pad so a slope that crossed it this step still has a front face.
@@ -281,7 +292,7 @@ export function hoverCoastDecel(speed: number, scale = 1): number {
  * registry, for a world whose gravity is `scale` times Earth's (see `gravityScale`).
  */
 let cachedPadRange = NaN, cachedPadExp = NaN, cachedRangePow = 0, cachedInvDampSpan = 0
-export function padForce(gap: number, rate = 0, scale = 1): number {
+export function padForce(gap: number, rate = 0, scale = 1, closingHeadroom = 0): number {
   const range = hoverPadRange.value
   if (!(gap < range)) return 0
   const n = hoverPadExponent.value, g = Math.max(gap, .05)
@@ -296,7 +307,10 @@ export function padForce(gap: number, rate = 0, scale = 1): number {
   const spring = Math.min(max, hoverPadStrength.value * (g ** -n - cachedRangePow))
   // Damping fades out over the last 30% of the range, so the push is continuous at its edge.
   const damping = rate === 0 ? 0 : hoverPadDamping.value * rate * THREE.MathUtils.clamp((range - gap) * cachedInvDampSpan, 0, 1)
-  return THREE.MathUtils.clamp(spring - damping, 0, max) * scale
+  // On dry hard/angled landings (`rate < 0`), preserve purely dissipative closing damping above
+  // the static spring cap so the cushion catches impacts before the cuboid hull slaps (#1366).
+  const cap = rate < 0 && closingHeadroom > 0 ? max * (1 + closingHeadroom) : max
+  return THREE.MathUtils.clamp(spring - damping, 0, cap) * scale
 }
 
 /**
@@ -381,6 +395,11 @@ export class Hovercraft extends Vehicle {
   /** Current temporally smoothed ground-to-air transition factor (0 ground effect, 1 high air). */
   get airTransitionBlend(): number { return this.airBlend }
   private airTime = 0
+  /** Shared air-arming latch (#712, #1312, #1366): throttle held continuously off a dune crest does not front-flip the craft. */
+  private readonly airArm = createAirGyroState()
+  private wasHoverAirborne = false
+  private cliffDropLaunch = false
+  private readonly duneNormal = new THREE.Vector3(0, 1, 0)
   private yawCmd = 0
   private yawBrakeRelease = false
   private lastRevEngage = 0
@@ -530,6 +549,69 @@ export class Hovercraft extends Vehicle {
     return force
   }
 
+  /**
+   * Analytical dry-terrain / shoreline lookahead cushion (#1366): senses sustained steep rising
+   * dunes and water-to-shore beaches just ahead of the pads so the cushion pre-lifts smoothly along
+   * the bank without bow over-pitch or rigid hull nose/tail snags. Zero effect on flat ground,
+   * gentle rolling bumps (< 15 deg), or open water.
+   */
+  private terrainApproachForce(
+    at: THREE.Vector3, vx: number, vy: number, vz: number, dt: number, mass: number,
+    maxForce: number, surfaceForce: number, leadSec: number, cushionStrength: number, isFront: boolean,
+  ): number {
+    const hSpeedSq = vx * vx + vz * vz
+    if (!(cushionStrength > 0) || !(leadSec > 0) || hSpeedSq < 100) return 0
+    const hSpeed = Math.sqrt(hSpeedSq)
+    const invH = 1 / hSpeed
+    const hx = vx * invH, hz = vz * invH
+    // Front pads look slightly further ahead; rear pads follow closely so the hull aligns to the
+    // slope instead of wheelie-ing past it and tail-slapping at the foot of a steep dune.
+    const distScale = isFront ? 1.0 : 0.65
+    const nearDist = THREE.MathUtils.clamp(hSpeed * leadSec * 0.34 * distScale, 1.1, 3.0)
+    const farDist = THREE.MathUtils.clamp(hSpeed * leadSec * 0.66 * distScale, 2.2, 5.6)
+    const t = this.terrain
+    const hNow = t.heightAt(at.x, at.z)
+    const liqNow = t.liquidKindAt && !t.liquidKindAt(at.x, at.z) ? undefined : t.liquidHeightAt?.(at.x, at.z)
+    const surfNow = Math.max(Number.isFinite(hNow) ? hNow : -Infinity, liqNow !== undefined && Number.isFinite(liqNow) ? liqNow : -Infinity)
+    const hNear = t.heightAt(at.x + hx * nearDist, at.z + hz * nearDist)
+    const hFar = t.heightAt(at.x + hx * farDist, at.z + hz * farDist)
+    // Require a sustained monotonic climb (filters out short-wavelength low rolling bumps).
+    if (!Number.isFinite(hNear) || !Number.isFinite(hFar) || !(hFar > hNear + 0.16) || !(hFar > surfNow + 0.35)) return 0
+    let bestForce = 0
+    let bestNx = 0, bestNy = 1, bestNz = 0
+    for (let k = 0; k < 2; k++) {
+      const dist = k === 0 ? nearDist : farDist
+      const ax = at.x + hx * dist, az = at.z + hz * dist
+      const th = k === 0 ? hNear : hFar
+      // Only dry rising ground (steep dunes, banks, sandy beaches) triggers approach cushion.
+      const liq = t.liquidKindAt && !t.liquidKindAt(ax, az) ? undefined : t.liquidHeightAt?.(ax, az)
+      if (liq !== undefined && Number.isFinite(liq) && liq > th + 0.02) continue
+      t.normalAt(ax, az, this.duneNormal)
+      const nx = this.duneNormal.x, ny = this.duneNormal.y, nz = this.duneNormal.z
+      // Require genuinely steep slope (>= ~15 deg, ny < 0.966) so ordinary rolling bumps never launch.
+      if (!(ny > 0.55) || ny > 0.966) continue
+      const closing = -(vx * nx + vy * ny + vz * nz)
+      if (!(closing > 3.2)) continue
+      const tHit = dist * invH
+      const projY = at.y + vy * tHit
+      const clearAhead = projY - th
+      if (clearAhead > 1.1) continue
+      const prox = 1 - THREE.MathUtils.smoothstep(clearAhead, 0.15, 1.1)
+      const gain = isFront ? 0.78 : 0.92
+      const f = Math.min(maxForce, (mass * 0.25 * closing * gain) / Math.max(dt * 2.2, tHit)) * prox * cushionStrength
+      if (f > bestForce) { bestForce = f; bestNx = nx; bestNy = ny; bestNz = nz }
+    }
+    if (bestForce > surfaceForce) {
+      const blend = THREE.MathUtils.clamp((bestForce - surfaceForce) / Math.max(1, bestForce), 0.35, 0.85)
+      this.hitNormal.set(
+        THREE.MathUtils.lerp(this.hitNormal.x, bestNx, blend),
+        THREE.MathUtils.lerp(this.hitNormal.y, bestNy, blend),
+        THREE.MathUtils.lerp(this.hitNormal.z, bestNz, blend),
+      ).normalize()
+    }
+    return bestForce
+  }
+
   private structureHit(x:number,y:number,z:number,d:THREE.Vector3,range:number) {
     const world=this.game.world
     if(typeof world?.castRayAndGetNormal !== 'function') return null
@@ -673,7 +755,7 @@ export class Hovercraft extends Vehicle {
     const forces=this.padForces
     if (this.jumpCooldown > 0) this.jumpCooldown = Math.max(0, this.jumpCooldown - dt)
     // Inside a zorb ball the craft rides passively: the ball carries it.
-    if(this.zorbed){this.clearSubDiveTransition();this.returningToHover=false;this.airBlend=0;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
+    if(this.zorbed){this.clearSubDiveTransition();this.returningToHover=false;this.airBlend=0;resetAirGyroState(this.airArm);this.wasHoverAirborne=false;this.cliffDropLaunch=false;this.wasZorbed=true;this.wheelsGrounded=0;this.airTime=0;this.yawCmd=0;this.yawBrakeRelease=false;this.lastRevEngage=0;this.lastFrontGlow=0;this.lastLeftGlow=0;this.landingFlare=0;forces.fill(0);return}
     if (!this.specialSynced || this.wasZorbed) {
       this.lastSpecial = this.input.special
       this.specialSynced = true
@@ -756,6 +838,9 @@ export class Hovercraft extends Vehicle {
         this.wheelsGrounded = 0
         this.airBlend = 0
         this.airTime = 0
+        resetAirGyroState(this.airArm)
+        this.wasHoverAirborne = false
+        this.cliffDropLaunch = false
         this.yawCmd = 0
         this.yawBrakeRelease = false
         this.lastRevEngage = 0
@@ -857,6 +942,8 @@ export class Hovercraft extends Vehicle {
     const maxPadForce=hoverPadMaxForce.value*scale
     const padCount=this.pads.length<4?this.pads.length:4
     const rampLead=hoverRampLead.value
+    const duneCushion=Math.max(0,hoverDuneCushion.value)
+    const closingHeadroom=0.75*duneCushion
     const canApproach=tiltScale>0&&rampLead>0
     for(let i=0;i<padCount;i++){
       const pad=this.pads[i]
@@ -870,11 +957,15 @@ export class Hovercraft extends Vehicle {
       const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
       const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
       const liquidRise=this.hitLiquid?(this.terrain.liquidVerticalSpeedAt?.(this.hitX,this.hitZ)??0):0
-      // Real normal pad velocity without finite-difference dt aliasing; horizontal terrain-slope term widens slightly over steep surf waves.
-      const slopeCap=this.hitLiquid?10:6
-      const rate=THREE.MathUtils.clamp((vpy-liquidRise)*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-slopeCap,slopeCap),-40,40)
+      // Real normal pad velocity without finite-difference dt aliasing; widen closing slope damping
+      // on genuinely steep dry dunes (> 14 deg) while keeping shallow rolling bumps calm (#1366).
+      const steepSlope = this.hitLiquid ? 0 : THREE.MathUtils.smoothstep(0.97 - n.y, 0, 0.04)
+      const slopeOpenCap=this.hitLiquid?10:6
+      const slopeCloseCap=this.hitLiquid?10:6+10*duneCushion*steepSlope
+      const rate=THREE.MathUtils.clamp((vpy-liquidRise)*n.y+THREE.MathUtils.clamp(vpx*n.x+vpz*n.z,-slopeCloseCap,slopeOpenCap),-40,40)
       // Sitting, each pad pushes as if it stood that much higher, so the hull comes down.
-      let rawForce=padForce(gap+SKIRT_DROP*sit,rate,scale)
+      const dryCloseHeadroom = this.hitLiquid ? 0 : closingHeadroom * Math.max(steepSlope, THREE.MathUtils.smoothstep(-vpy, 3, 8))
+      let rawForce=padForce(gap+SKIRT_DROP*sit,rate,scale,dryCloseHeadroom)
       if(this.hitStructure && n.y>.55 && vpx*n.x+vpz*n.z < -1){
         // Deck seams change slope within a step. Arrest inward pad motion over the
         // remaining normal clearance, allowing for the nose beyond the front pads.
@@ -882,6 +973,24 @@ export class Hovercraft extends Vehicle {
         if(closing>0){
           const clearance=Math.max(0,-gap*n.dot(down)-PAD_RAY_BIAS)
           rawForce=Math.max(rawForce,mass*.25*closing/Math.max(dt,2*clearance/closing))
+        }
+      } else if (!this.hitLiquid && !this.hitStructure && duneCushion > 0 && n.y > 0.55 && gap < 1.9) {
+        // Purely dissipative dry-terrain closing arrest (#1366): cushions hard angled touchdowns
+        // (vertical closing) and steep dune-foot kinks (slope closing on > 14 deg banks) before
+        // the outer skirt/hull edge can slap the slope. Bounded by realClosing so an already-climbing
+        // craft is never catapulted, and gated by steepSlope so shallow rolling bumps stay calm.
+        const realClosing = -(vpx * n.x + vpy * n.y + vpz * n.z)
+        if (realClosing > 3.0) {
+          const vertClosing = Math.max(0, -vpy * n.y)
+          const slopeClosing = steepSlope > 0 ? Math.max(0, -(vpx * n.x + vpz * n.z)) * steepSlope : 0
+          const closing = Math.min(realClosing, vertClosing + slopeClosing)
+          if (closing > 3.0) {
+            const clearance = Math.max(0.06, -gap * n.dot(down) - 0.24)
+            const blend = THREE.MathUtils.smoothstep(closing, 3.0, 7.0) * (1 - THREE.MathUtils.smoothstep(gap, 0.85, 1.9))
+            const arrest = (mass * 0.25 * closing) / Math.max(dt * 1.4, (2 * clearance) / closing)
+            const arrestCap = maxPadForce * (1 + 1.45 * duneCushion)
+            rawForce = Math.max(rawForce, Math.min(arrestCap, arrest * blend * Math.min(1.5, duneCushion)))
+          }
         }
       }
       if(hasRevTilt&&rawForce>0){
@@ -893,10 +1002,15 @@ export class Hovercraft extends Vehicle {
         const frontSign = pad.z < 0 ? 1 : -1
         const leftSign = pad.x < 0 ? 1 : -1
         const mul = THREE.MathUtils.clamp(1 + frontSign * pBias + leftSign * padBias.rollBias, .25, 1.85)
-        rawForce = Math.min(maxPadForce, rawForce * mul)
+        const biasCap = rate < 0 && !this.hitLiquid && closingHeadroom > 0 ? maxPadForce * (1 + closingHeadroom) : maxPadForce
+        rawForce = Math.min(biasCap, rawForce * mul)
       }
       const surfaceForce=this.hitLiquid?Math.min(rawForce,this.padLiquidCap(gap,padWeight,scale)):rawForce
-      const approach=canApproach?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce,rampLead):0
+      const structApproach=canApproach?this.approachForce(at,vpx,vpy,vpz,dt,mass,surfaceForce,rampLead):0
+      const duneApproach=canApproach&&duneCushion>0
+        ? this.terrainApproachForce(at,vpx,vpy,vpz,dt,mass,maxPadForce*(1+0.25*duneCushion),Math.max(surfaceForce,structApproach),rampLead,duneCushion,pad.z<0)
+        : 0
+      const approach=Math.max(structApproach,duneApproach)
       const force=Math.max(surfaceForce,approach)*tiltScale
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
@@ -952,6 +1066,26 @@ export class Hovercraft extends Vehicle {
     }
     const airTarget = hoverAirTarget(alt, cushion, inLiquid, DEFAULT_HOVER_TRANSITION)
     this.airBlend = inLiquid ? 0 : stepHoverAirBlend(this.airBlend, airTarget, dt, DEFAULT_HOVER_TRANSITION)
+    // Shared air-arming latch (#712, #1312, #1366): throttle held continuously across a dune crest
+    // counts as coasting rather than nose-down stunt pitch until released or changed in the air.
+    // Only driving straight off a sheer cliff edge (alt > 12 m immediately on takeoff with vy < 2)
+    // retains held-throttle cliff stunt flips.
+    const hoverAirborne = !inLiquid && cushion < 0.15 && alt > DEFAULT_HOVER_TRANSITION.roofClearLo
+    if (!hoverAirborne) {
+      this.cliffDropLaunch = false
+    } else if (!this.wasHoverAirborne) {
+      this.cliffDropLaunch = alt > 12 && v.y < 2
+    }
+    this.wasHoverAirborne = hoverAirborne
+    HOVER_ARM_IN.throttle = Math.abs(this.input.y) > 0.05 ? this.input.y : 0
+    HOVER_ARM_IN.brakes = this.input.brakes
+    stepAirArming(this.airArm, hoverAirborne, dt, HOVER_ARM_IN)
+    if (this.cliffDropLaunch && hoverAirborne && this.airBlend > 0.65 && Math.abs(HOVER_ARM_IN.throttle) > 0) {
+      if (HOVER_ARM_IN.throttle > 0) this.airArm.forwardArmed = true
+      else this.airArm.reverseArmed = true
+    }
+    const armedAir = armedAirInput(this.airArm, HOVER_ARM_IN, HOVER_ARM_OUT)
+    const armedAirPitch = armedAir.throttle
     const lead = (hoverLandingLead.value * DEFAULT_HOVER_TRANSITION.leadScale) / rootScale
     let tImpact = Infinity, lx = pos.x, lz = pos.z
     if (!inLiquid && hoverLandingAssist.value > 0 && cushion < .85 && v.y < -.4 * rootScale && alt > DEFAULT_HOVER_TRANSITION.roofClearLo) {
@@ -974,7 +1108,7 @@ export class Hovercraft extends Vehicle {
     HOVER_TRANSITION_IN.rootScale = rootScale
     HOVER_TRANSITION_IN.landingAssist = hoverLandingAssist.value
     HOVER_TRANSITION_IN.stunts = hoverStunts.value
-    HOVER_TRANSITION_IN.controlDemand = Math.max(Math.abs(this.input.y), Math.abs(this.input.x))
+    HOVER_TRANSITION_IN.controlDemand = Math.max(Math.abs(armedAirPitch), Math.abs(this.input.x))
     HOVER_TRANSITION_IN.maglevFeel = maglevFeel
     HOVER_TRANSITION_IN.inLiquid = inLiquid
     const env = hoverTransitionEnvelope(HOVER_TRANSITION_IN, DEFAULT_HOVER_TRANSITION, HOVER_TRANSITION_OUT)
@@ -1216,9 +1350,9 @@ export class Hovercraft extends Vehicle {
       }
     }
     if (env.airControlGain > 0) {
-      const pitch = -this.input.y * hoverAirPitch.value * THREE.MathUtils.DEG2RAD * env.airRateScale
+      const pitch = -armedAirPitch * hoverAirPitch.value * THREE.MathUtils.DEG2RAD * env.airRateScale
       const roll = this.input.x * hoverAirRoll.value * THREE.MathUtils.DEG2RAD * env.airRateScale
-      pitchT += (pitch - pitchRate) * Math.abs(this.input.y) * env.airControlGain * I.x
+      pitchT += (pitch - pitchRate) * Math.abs(armedAirPitch) * env.airControlGain * I.x
       rollT += (roll - rollRate) * Math.abs(this.input.x) * env.airControlGain * I.z
     }
     if (hoverAirPitchGuard.value > 0 && up.y > .15 && env.lowAirGuard > 0) {
@@ -1595,6 +1729,9 @@ export class Hovercraft extends Vehicle {
     this.jumpFlare = 0
     this.airBlend = 0
     this.airTime = 0
+    resetAirGyroState(this.airArm)
+    this.wasHoverAirborne = false
+    this.cliffDropLaunch = false
     this.yawCmd = 0
     this.yawBrakeRelease = false
     this.lastRevEngage = 0
