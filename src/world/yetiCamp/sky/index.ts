@@ -36,9 +36,9 @@ function surfaceSystem() {
   return system
 }
 
-/** Solar declination in radians for camp lighting. The usual equinox needs no orbit lookup. */
+/** Solar declination in radians for camp lighting: fixed mild summer tilt with seasons off (#1335). */
 export function glacialDeclinationAt(roomSeconds: number): number {
-  if (!seasonsOn()) return 0
+  if (!seasonsOn()) return currentDeclination(roomSeconds)
   if (lobbyCelestial.value <= 0) return currentDeclination(roomSeconds)
   const { ice } = surfaceSystem()
   return solarDeclination(ice.positionAt(seasonOrbitTime(roomSeconds, ice, 'ice')))
