@@ -47,6 +47,7 @@ export class FootColour extends THREE.Node {
   readonly quad: THREE.QuadMesh
   private readonly paint = new THREE.NodeMaterial()
   private last = -Infinity
+  private state?: THREE.RendererUtils.RendererState
   private disposed = false
 
   constructor(private readonly ground: FootGround, layers: FootLayers) {
@@ -83,12 +84,12 @@ export class FootColour extends THREE.Node {
     this.centre.value.set(x, z)
     this.floor.value = this.ground.heightAt?.(x, z) ?? 0
     this.last = time
-    const state = THREE.RendererUtils.resetRendererState(renderer)
+    this.state = THREE.RendererUtils.resetRendererState(renderer, this.state!)
     try {
       renderer.setRenderTarget(this.target)
       renderer.render(this.quad, camera)
     } finally {
-      THREE.RendererUtils.restoreRendererState(renderer, state)
+      THREE.RendererUtils.restoreRendererState(renderer, this.state)
     }
   }
 
