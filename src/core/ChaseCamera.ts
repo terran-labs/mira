@@ -1408,6 +1408,9 @@ export class ChaseCamera implements System {
   private duck = 0
   private escapePitch = 0
   private escapeYaw = 0
+  private aimPitch = 0
+  private aimYaw = 0
+  private readonly aimRates = [0, 0]
   private recovery = 0
   private readonly best = { pitch: 0, yaw: 0, reach: 0, floor: 0, ahead: 0, score: 0 }
   private readonly lensPivot = new THREE.Vector3()
@@ -1549,8 +1552,19 @@ export class ChaseCamera implements System {
     const pitch = clamp(this.shownPitch + best.pitch, -1.53, 1.53)
     this.desired.set(0, 0, length).applyQuaternion(this.aheadRotation.setFromEuler(
       this.aheadEuler.set(pitch, this.shownYaw + best.yaw, this.shownRoll, 'YXZ'))).add(this.pivot)
-    if (!manual || !direct) {
-      this.rotation.copy(this.aheadRotation)
+    // A hard contact can invalidate an intermediate eye position. The
+    // line of sight can still turn smoothly from that safe position.
+    if (reset || manual) {
+      this.aimRates.fill(0)
+      this.aimPitch = manual && direct ? 0 : best.pitch
+      this.aimYaw = manual && direct ? 0 : best.yaw
+    } else {
+      this.aimPitch = this.damp(this.aimPitch, best.pitch, this.aimRates, 0, 0.14, dt, false)
+      this.aimYaw = this.damp(this.aimYaw, best.yaw, this.aimRates, 1, 0.14, dt, true)
+    }
+    if (this.aimPitch || this.aimYaw) {
+      this.rotation.setFromEuler(this.euler.set(clamp(this.shownPitch + this.aimPitch, -1.53, 1.53),
+        this.shownYaw + this.aimYaw, this.shownRoll, 'YXZ'))
       this.lastRotPitch = NaN
     }
     camera.position.lerpVectors(this.pivot, this.desired, this.arm)
@@ -2224,7 +2238,8 @@ export class ChaseCamera implements System {
     const radius = Math.max(0.32, nearCornerFactor(Math.max(camera.fov, camFov.value), camera.aspect)
       * Math.min(camRockNearMin.value, camClearance.value / 2) + camRockSkin.value + 0.03)
     if (skipHistory || !corridor) {
-      this.escapePitch = this.escapeYaw = this.recovery = this.duck = 0
+      this.aimPitch = this.aimYaw = this.escapePitch = this.escapeYaw = this.recovery = this.duck = 0
+      this.aimRates.fill(0)
       this.escapeRates.fill(0)
     }
     // A link's first picture holds an arm of its own in place of the player's distance (holdArm, #1065).
