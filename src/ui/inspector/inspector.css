@@ -129,21 +129,11 @@ html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row > .wi-gravity
 html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row[data-id="world.gravity"] > button.reset-control {
   top: 0; bottom: auto; height: var(--wi-row, 44px); min-height: var(--wi-row, 44px);
 }
-/* A narrow World card (a 320 px phone): the slider rows' three-column grid left the name a track a
-   couple of pixels wide, so "Gravity (m/s²)" stacked one character per line (#757). There the name
-   takes its own line across the row and the slider and its number share the line below; the empty
-   leading reset slot gives most of its width back. The reset stays beside the name, the presets
-   stay centred on the row, and wider cards keep the usual layout. */
+/* A narrow phone (360 px and below): the gravity presets reach past the row's box once the
+   narrow-phone row rule below reclaims the leading reset slot, and content-visibility: auto paints
+   a row only inside its box, which cut the chosen Earth's and Moon's outlines (#757). Paint this
+   one row normally and keep the line, focus ring included, inside the card body's clip. */
 @media (max-width: 360px) {
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) {
-    grid-template-columns: minmax(0, 1fr) var(--wi-num, 50px); column-gap: 6px; row-gap: 0; padding-inline-start: 12px;
-  }
-  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-label {
-    grid-column: 1 / -1; padding-block: 8px 0;
-  }
-  /* The presets reach past the row's box here, and content-visibility: auto paints a row only
-     inside its box: it cut the chosen Earth's and Moon's outlines. Paint this one row normally
-     and keep the line, focus ring included, inside the card body's clip. */
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row[data-id="world.gravity"] { content-visibility: visible; }
   html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card[data-section="world"] .wi-row:has(> input[type="range"]) > .wi-gravity-presets {
     margin-inline: -17px calc(-1 * var(--reset-slot, 24px) - 5px);
@@ -305,4 +295,34 @@ html .mira-shell.exploration-ui:has(dialog[open], .exit-confirm:not([hidden]), .
   .mira-shell .wi-row.has-mute, .mira-shell.exploration-ui .world-inspector .wi-cards .wi-row.has-mute { grid-template-columns: minmax(0, 1fr) 28px 80px var(--wi-num, 50px); }
   .mira-shell .wi-row.has-mute > .wi-row-mute { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
   .mira-shell .wi-row.has-mute > .wi-row-mute::before { inset: -8px 0 -8px -16px; }
+}
+
+/* Narrow phones (360 px and below): give every Settings card's rows room for whole-word names
+   (#757, #1249), not only World. Reclaim the empty leading reset slot, stack slider/number names
+   above their control and readout (including Master volume with its mute button, keeping single-word
+   Tint on one line), and size switch columns to the 44 px switch target + on/off readout rather than
+   the 100 px slider track. Placed after the 420 px mute override so it wins in Sound too; wider
+   screens (> 360 px) stay unchanged. */
+@media (max-width: 360px) {
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row {
+    padding-inline-start: 12px;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row:has(> input[type="range"], > input[type="number"]):not(.tint-row) {
+    grid-template-columns: minmax(0, 1fr) var(--wi-num, 50px);
+    column-gap: 6px;
+    row-gap: 0;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row:has(> input[type="range"], > input[type="number"]):not(.tint-row) > .wi-label {
+    grid-column: 1 / -1;
+    padding-block: 8px 0;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row.has-mute:has(> input[type="range"]) {
+    grid-template-columns: 28px minmax(0, 1fr) var(--wi-num, 50px);
+    column-gap: 6px;
+    row-gap: 0;
+  }
+  html .mira-shell.exploration-ui .world-inspector .wi-cards .wi-card .wi-row.is-switch {
+    grid-template-columns: minmax(0, 1fr) var(--wi-hit, 44px) minmax(2.4em, auto);
+    column-gap: 6px;
+  }
 }
