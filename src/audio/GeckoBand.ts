@@ -1,13 +1,13 @@
 import { kRate } from './kRate'
-import { loop, mouth, rate, score, voiceKey } from './geckoJam'
+import { mouth, rate, strut, voiceKey, type Score } from './geckoJam'
 import { nearestImage } from '../../shared/wrap'
 
 /** AudioBuffers can be made before the user unlocks the context. */
-export function* prepareVoices(forward = false, bank = new Map<string, AudioBuffer>()) {
-  if (typeof AudioBuffer !== 'undefined') for (const h of score) {
+export function* prepareVoices(score: Score, bank = new Map<string, AudioBuffer>()) {
+  if (typeof AudioBuffer !== 'undefined') for (const h of score.notes) {
     const key = voiceKey(h)
     if (bank.has(key)) continue
-    const channels = mouth(h, forward)
+    const channels = mouth(h)
     const buffer = new AudioBuffer({ numberOfChannels: 2, length: channels[0].length, sampleRate: rate })
     channels.forEach((v, i) => buffer.getChannelData(i).set(v))
     bank.set(key, buffer)
@@ -30,7 +30,7 @@ export class GeckoBand {
   private through = 0
   private cheerUntil = -1
   private cheeringFrom = Infinity
-  constructor(readonly context: BaseAudioContext, output: AudioNode, private samples: ReadonlyMap<string, AudioBuffer>) {
+  constructor(readonly context: BaseAudioContext, output: AudioNode, private samples: ReadonlyMap<string, AudioBuffer>, readonly score: Score) {
     this.gain = context.createGain()
     this.gain.gain.value = 0
     this.filter = context.createBiquadFilter()
@@ -39,7 +39,7 @@ export class GeckoBand {
     this.filter.connect(this.pan).connect(this.gain).connect(output)
   }
   cheering(t: number) { return t >= this.cheeringFrom && t < this.cheerUntil }
-  cheer(seconds = loop / 2) {
+  cheer(seconds = this.score.loop / 2) {
     const start = Math.max(this.through, this.context.currentTime)
     if (start > this.cheerUntil) this.cheeringFrom = start
     this.cheerUntil = Math.max(this.cheerUntil, start + seconds)
@@ -59,10 +59,11 @@ export class GeckoBand {
     }
     // Skip the missed notes after a stall. Never replay a backlog of clicks.
     // Carry the horizon in room seconds so small clock corrections cannot double a note.
+    const { loop, notes, gain } = this.score
     const end = room + (until - now)
     const from = this.scheduledRoom > end ? room : Math.max(room, this.scheduledRoom)
     for (let start = Math.floor(from / loop) * loop; start < end; start += loop) {
-      for (const h of score) {
+      for (const h of notes) {
         const note = start + h.at
         const at = now + (note - room)
         if (note < from || note >= end || (h.fill && !this.cheering(at))) continue
@@ -70,7 +71,7 @@ export class GeckoBand {
         if (!buffer) continue
         const source = ctx.createBufferSource(), level = ctx.createGain()
         source.buffer = buffer
-        level.gain.value = h.level
+        level.gain.value = h.level * gain
         source.connect(level).connect(this.filter)
         source.start(at)
       }
@@ -90,7 +91,7 @@ export class GeckoConcert {
   private band?: GeckoBand
   private distance = Infinity
   constructor(private sites: readonly Point[], private size: number,
-    private bank: ReadonlyMap<string, AudioBuffer>, private roomTime: () => number) {}
+    private bank: ReadonlyMap<string, AudioBuffer>, private roomTime: () => number, readonly score: Score = strut) {}
   clock() {
     // The score is shared. Only the parked or honking listener gets the extra fills.
     return { seconds: this.roomTime(), cheering: this.band?.cheering(this.band.context.currentTime) ?? false }
@@ -111,7 +112,7 @@ export class GeckoConcert {
     this.distance = d
     const near = Math.max(0, Math.min(1, (76 - d) / 65)) ** 2
     if (this.band && this.band.context !== ctx) this.dispose()
-    if (near && !this.band) this.band = new GeckoBand(ctx, music, this.bank)
+    if (near && !this.band) this.band = new GeckoBand(ctx, music, this.bank, this.score)
     if (parked && d < 18) this.band?.cheer(.4)
     if (near || wasNear) this.band?.mix(near, pan, ctx.currentTime + .17, this.roomTime())
     return near

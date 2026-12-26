@@ -28,12 +28,18 @@ it.each(['buggy','omega'] as const)('a climber cannot push a parked %s at any fr
   try {
     for (const fps of [20,30,60]) {
       body.sleep()
-      let drift = 0
+      climber.root.position.copy(start)
+      let drift = 0, u = 0
       for (let i=0;i<fps*30;i++) {
         const dt = 1/fps, t = i*dt
         wildlife.approach(dt)
         const near = climber.close
-        const u = near ? climbProgress(t,start.distanceToSquared(near),end.distanceToSquared(near)) : climbProgress(t)
+        u = near ? climbProgress(u,dt,t,start.distanceToSquared(near),end.distanceToSquared(near)) : climbProgress(u,dt,t)
+        if (i === 0) {
+          expect(u).toBeGreaterThan(0)
+          expect(u).toBeLessThan(1)
+          expect(climbProgress(u,0,t,1,0)).toBe(u)
+        }
         climber.root.position.lerpVectors(start,end,u)
         wildlife.contact(dt,t)
         if (!body.isSleeping()) h.world.step()

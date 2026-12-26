@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { attribute, uniform, positionGeometry, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
-import type { Pulse } from '../../../audio/geckoJam'
+import { roles, isBelly, type Pulse } from '../../../audio/geckoJam'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { applyCurve } from '../../curve'
 import type { Circle } from './geckoSites'
@@ -94,6 +94,20 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
     const u = x+spread*cos(a), v = z+spread*sin(a)
     return { x:u,z:v, angle:Math.atan2(v,u), size:(i===0 ? .6 : .19+.31*random())*(n===5 ? .65 : 1) }
   }))
+  // Keep tuft crowns beside the three expanding bellies.
+  for (const [i,role] of roles.entries()) {
+    if (!isBelly(role)) continue
+    const a = 2*PI*i/roles.length
+    const x = 1.48*sin(a), z = -1.48*cos(a)
+    for (const patch of patches) {
+      const dx = patch.x-x, dz = patch.z-z, r = Math.hypot(dx,dz)
+      const space = .49+patch.size
+      if (r >= space) continue
+      patch.x = x+dx*space/r
+      patch.z = z+dz*space/r
+      patch.angle = Math.atan2(patch.z,patch.x)
+    }
+  }
   const count = patches.length
   const angles: number[] = [], hues: number[] = []
   for (let j = 0; j < count; j++) {

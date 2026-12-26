@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { afterEach, expect, it } from 'vitest'
-import { loop, mouth, pulse, roles, score, step } from '../../src/audio/geckoJam'
+import { bellies, isBelly, mouth, pulse, roles, scores, strut } from '../../src/audio/geckoJam'
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -15,6 +15,8 @@ import { GeckoConcert } from '../../src/audio/GeckoBand'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
+
+const { notes: score, step } = strut
 
 function terrain(id: 'swamp' | 'alpine' | 'ice') {
   applyPlanet(id, 1)
@@ -98,7 +100,7 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(cast[0].sac.scale.x).toBe(downbeat)
   game.isPaused = false
   grove.geckos.update(.016,second.site,true)
-  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false),'bass',0).throat)
+  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false),'low',0).throat)
   expect(cast[0].sac.scale.x).toBeLessThan(downbeat)
   grove.dispose()
   expect(wildlifeSourceCount()).toBe(sources)
@@ -125,6 +127,49 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
   expect(scene.children).toHaveLength(0)
 })
 
+it('stretches the weighted skin above the floor and keeps each singer planted', () => {
+  const scene = new T.Scene()
+  const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
+  const {cast,stages,concert} = grove.geckos
+  const stage = stages.find(s => s.site.kind === 'reef')!
+  let seconds = 0
+  concert.clock = () => ({seconds,cheering:false})
+  try {
+    for (const role of bellies) {
+      const i = roles.indexOf(role), singer = cast[i]
+      const note = score.find(h => h.role === role)!
+      const at = (time: number) => {
+        seconds = time
+        grove.geckos.update(1/30,stage.site,true)
+        scene.updateMatrixWorld(true)
+        return singer.legs.map(leg => leg.foot.getWorldPosition(new T.Vector3()))
+      }
+      const resting = at(note.at-.23)
+      const width = singer.belly.scale.z
+      const planted = at(note.at)
+      expect(singer.belly.scale.z).toBeGreaterThan(width)
+      for (const [j,foot] of planted.entries()) {
+        expect(foot.distanceTo(resting[j])).toBeLessThan(1e-5)
+      }
+      let vertices = 0, clearance = Infinity
+      const v = new T.Vector3()
+      scene.traverseVisible(mesh => {
+        if (!(mesh instanceof T.SkinnedMesh) || !mesh.skeleton.bones.some(b=>b.id===singer.belly.id)) return
+        const p = mesh.geometry.attributes.position
+        for (let j=0;j<p.count;j++) {
+          v.fromBufferAttribute(p,j)
+          if (Math.abs(v.x+.05)>.13 || v.y>.18) continue
+          mesh.applyBoneTransform(j,v)
+          clearance = Math.min(clearance,v.y-stage.site.ground(v.x,v.z))
+          vertices++
+        }
+      })
+      expect(vertices).toBeGreaterThan(0)
+      expect(clearance).toBeGreaterThanOrEqual(0)
+    }
+  } finally { grove.dispose() }
+})
+
 it('joins the room mid bar even when one listener has no audio context', () => {
   let now = 1_800_000_000
   const early = new GeckoConcert([], 100, new Map(), () => now)
@@ -136,16 +181,26 @@ it('joins the room mid bar even when one listener has no audio context', () => {
 })
 
 it('inflates each mouth on its note and keeps the moss and dancers on the downbeat across the loop', () => {
-  for (const hit of score) {
-    const beat = pulse(hit.at + loop, true)
+  for (const song of scores) for (const hit of song.notes) {
+    const beat = pulse(hit.at + song.loop, true, song)
     expect(beat[hit.role]).toBeGreaterThan(0)
     expect(performanceAt(beat, hit.role, 0).throat).toBeGreaterThan(1)
     const angle = hit.at * 1.73
     const light = mossWave(beat,new T.Vector3()).dot(new T.Vector3(1,Math.cos(angle),Math.sin(angle)))
     expect(light).toBeCloseTo(performanceAt(beat, hit.role, angle).glow)
+    if (!isBelly(hit.role)) continue
+    const who = hit.role
+    const pressure = (t: number) => pulse(t,false,song).belly[who]
+    expect(bellies.filter(b => beat.belly[b] >= 1-1e-6)).toEqual([who])
+    expect(pressure(hit.at)).toBeCloseTo(beat.belly[who])
+    expect(pressure(hit.at-1/30)).toBeLessThan(pressure(hit.at))
+    expect(pressure(hit.at+1/30)).toBeLessThan(pressure(hit.at))
+    const origin = 2*Math.PI*roles.indexOf(who)/roles.length-Math.PI/2
+    expect(Math.cos(beat.wave-origin)).toBeCloseTo(1)
   }
-  const kick = performanceAt(pulse(loop, false), 'bass', 0)
-  const rest = performanceAt(pulse(loop + 2 * step, false), 'bass', 0)
+  const {loop} = strut
+  const kick = performanceAt(pulse(loop, false), 'low', 0)
+  const rest = performanceAt(pulse(loop + 2 * step, false), 'low', 0)
   expect(kick.glow).toBeGreaterThan(rest.glow)
   expect(kick.hop).toBeGreaterThan(rest.hop)
   expect(kick.throat).toBeGreaterThan(rest.throat)
@@ -153,9 +208,9 @@ it('inflates each mouth on its note and keeps the moss and dancers on the downbe
   expect(pulse(fill.at, true)[fill.role]).toBeGreaterThan(pulse(fill.at, false)[fill.role])
 })
 
-it('generates deterministic, distinct stereo sounds for all four mouths', () => {
+it('generates deterministic, distinct stereo sounds for all singing roles', () => {
   const energies = new Set<number>()
-  for (const role of roles.slice(0, 4)) {
+  for (const role of roles.filter(r => r !== 'dancer')) {
     const hit = score.find(h => h.role === role)!
     const [left, right] = mouth(hit)
     const [mouthCopy] = mouth(hit)
@@ -165,5 +220,5 @@ it('generates deterministic, distinct stereo sounds for all four mouths', () => 
     expect(left.some((v, i) => v !== right[i])).toBe(true)
     energies.add(energy)
   }
-  expect(energies.size).toBe(4)
+  expect(energies.size).toBe(roles.length-1)
 })

@@ -32,7 +32,6 @@ export function storeMuted(on: boolean, storage: Pick<Storage, 'setItem' | 'remo
 }
 if (storedMuted()) params.set(muted.def.id, true)
 params.onChange((id, value) => { if (id === muted.def.id) storeMuted(value === true) })
-export const geckoClicks = defineParam({ id: 'audio.geckoClicks', label: 'Forward gecko clicks on entry', group: 'Audio', scope: 'client', default: false })
 /** Silences score and arrival music while keeping vehicle, world, and voice audio active. */
 export const musicMuted = defineParam({ id: 'audio.musicMuted', label: 'Mute music', group: 'Audio', scope: 'client', default: false })
 export const masterVolume = mix('master', 'Master volume', 0.8)

@@ -1,79 +1,75 @@
-// Run against the capture server. Both the WAV and the silent control use the game graph.
-import { chromium } from 'playwright-core'
-import { writeFile } from 'node:fs/promises'
-import assert from 'node:assert/strict'
-const browser = await chromium.launch({ channel: 'chrome' })
-try {
-  const page = await browser.newPage()
-  await page.goto(process.env.NEXUS_URL + 'src/audio/GeckoBand.ts')
-  for (const take of process.argv.includes('--compare') ? ['A', 'B'] : ['jam']) {
-    const result = await page.evaluate(async take => {
-      const { GeckoBand, GeckoConcert, prepareVoices } = await import('/src/audio/GeckoBand.ts')
-      const { loop, step } = await import('/src/audio/geckoJam.ts')
-      const voices = prepareVoices(take === 'B')
-      let part = voices.next()
-      while (!part.done) part = voices.next()
-      const bank = part.value
-      const hz = 48000
-      // Exercise the same distance, parking and horn path as the listener.
-      const test = new OfflineAudioContext(2, hz, hz)
-      const sites = [{ x: 0, y: 0, z: 0 }]
-      const concert = new GeckoConcert(sites, 2048, bank, () => 0)
-      const music = test.createGain()
-      const approach = x => concert.listen(test, music, { x, y: 0, z: 0 }, 1, 0)
-      const far = approach(120), middle = approach(42), close = approach(5)
-      if (far !== 0 || !(middle > 0 && close > middle) || concert.clock().cheering) throw Error('approach')
-      concert.honk()
-      await test.startRendering()
-      if (!concert.clock().cheering) throw Error('no reply to horn')
-      concert.dispose()
-      // A fresh arrival starts at zero on the suspended offline clock.
-      const parked = new GeckoConcert(sites, 2048, bank, () => 0)
-      const arrival = new OfflineAudioContext(2, hz, hz)
-      parked.listen(arrival, arrival.createGain(), sites[0], 1, 0, true)
-      if (!parked.clock().cheering) throw Error('no parked fill')
-      parked.dispose()
-      async function render(seconds, volume) {
-        const ctx = new OfflineAudioContext(2, seconds * hz, hz)
-        const bus = ctx.createGain()
-        bus.gain.value = volume
-        bus.connect(ctx.destination)
-        const band = new GeckoBand(ctx, bus, bank)
-        band.mix(1, 0, loop)
-        band.cheer(loop)
-        band.mix(1, 0, seconds)
-        return ctx.startRendering()
-      }
-      const silent = await render(1, 0)
-      const clean = [0, 1].every(i => silent.getChannelData(i).every(x => x === 0))
-      const audio = await render(take === 'jam' ? 24 : 20, 1)
-      const channels = [audio.getChannelData(0), audio.getChannelData(1)]
-      const pcm = new Int16Array(audio.length * 2)
-      let peak = 0, energy = 0, stereo = 0, down = 0, off = 0
-      for (let i = 0; i < audio.length; i++) {
-        const beat = Math.floor(i / hz / step)
-        for (let c = 0; c < 2; c++) {
-          const x = channels[c][i]
-          peak = Math.max(peak, Math.abs(x))
-          energy += x * x
-          if (beat % 16 === 0) down += x * x
-          if (beat % 16 === 1) off += x * x
-          pcm[2 * i + c] = Math.round(x * 32767)
-        }
-        stereo += Math.abs(channels[0][i] - channels[1][i])
-      }
-      let data = ''
-      const bytes = new Uint8Array(pcm.buffer)
-      for (let i = 0; i < bytes.length; i += 24576) data += btoa(String.fromCharCode(...bytes.subarray(i, i + 24576)))
-      return { data, peak, rms: Math.sqrt(energy / pcm.length), contrast: down / off, stereo, clean, hz }
-    }, take)
-    const { data, hz, ...stats } = result
-    console.log(stats)
-    assert(stats.clean && stats.rms > .01 && stats.peak < 1 && stats.stereo > 0 && stats.contrast > 1)
-    const pcm = Buffer.from(data, 'base64'), header = Buffer.alloc(44)
-    header.write('RIFF'); header.write('WAVEfmt ', 8); header.write('data', 36)
-    for (const [i, n] of [[4, pcm.length + 36], [16, 16], [24, hz], [28, hz * 4], [40, pcm.length]]) header.writeUInt32LE(n, i)
-    for (const [i, n] of [[20, 1], [22, 2], [32, 4], [34, 16]]) header.writeUInt16LE(n, i)
-    await writeFile(process.env.NEXUS_OUT + '/gecko-' + take + '.wav', Buffer.concat([header, pcm]))
+// Node with native TypeScript support. Render one exact loop including tails
+// from the previous bar. No browser, downloaded sounds or audio dependencies.
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { scores, mouth, isBelly, voiceKey, rate } from '../src/audio/geckoJam.ts'
+
+const out = process.argv[2] ?? process.env.NEXUS_OUT ?? '.'
+await mkdir(out,{recursive:true})
+const results = [], onsets = []
+const svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="672" viewBox="0 0 1290 672"><rect width="100%" height="100%" fill="#071d1b"/>']
+// BS.1770 K weighting at the synthesis rate, then absolute and relative
+// loudness gates on overlapping 400 ms windows.
+function weighted(samples) {
+  function filter(x,f,q,g) {
+    const k=Math.tan(Math.PI*f/rate), z=1+k/q+k*k, a=2*(k*k-1)/z, b=(1-k/q+k*k)/z
+    const v=10**(g/20), m=v**.4996667741545416
+    const c=g ? (v+m*k/q+k*k)/z : 1, d=g ? 2*(k*k-v)/z : -2, e=g ? (v-m*k/q+k*k)/z : 1
+    let u=0,w=0
+    return x.map(value=>{const y=c*value+u; u=d*value-a*y+w; w=e*value-b*y; return y})
   }
-} finally { await browser.close() }
+  return filter(filter(samples,1681.97445,.707175,3.99984),38.13547,.500327,0)
+}
+const mean = xs=>xs.reduce((x,y)=>x+y,0)/xs.length
+function loudness(stereo) {
+  const [l,r]=stereo.map(weighted), energy=[], n=rate*.4
+  for(let i=0;i+n<=l.length;i+=n/4){
+    let sum=0
+    for(let j=i;j<i+n;j++)sum+=l[j]**2+r[j]**2
+    if(sum/n>1.17e-7)energy.push(sum/n)
+  }
+  const gate=mean(energy)*.1
+  return -.691+10*Math.log10(mean(energy.filter(e=>e>=gate)))
+}
+for(const [index,s] of scores.entries()){
+  const n=Math.round(rate*s.loop), stereo=[new Float32Array(n),new Float32Array(n)], cache=new Map()
+  const notes=s.notes.filter(h=>!h.fill), bass=notes.filter(h=>isBelly(h.role))
+  onsets.push(new Set(notes.map(h=>Math.round(h.at/s.step)).filter(k=>k<128)))
+  for(const h of notes){
+    const key=voiceKey(h)
+    if(!cache.has(key))cache.set(key,mouth(h))
+    const voice=cache.get(key), at=Math.round(h.at*rate)
+    for(let c=0;c<2;c++)for(let i=0;i<voice[c].length;i++)stereo[c][(at+i)%n]+=voice[c][i]*h.level*s.gain
+  }
+  const lufs=loudness(stereo), gain=10**((-22-lufs)/20), bytes=Buffer.alloc(44+4*n)
+  bytes.write('RIFF'); bytes.write('WAVEfmt ',8); bytes.write('data',36)
+  for(const [i,v] of [[4,bytes.length-8],[16,16],[24,rate],[28,4*rate],[40,4*n]])bytes.writeUInt32LE(v,i)
+  for(const [i,v] of [[20,1],[22,2],[32,4],[34,16]])bytes.writeUInt16LE(v,i)
+  let peak=0
+  const wave=new Float32Array(1200)
+  for(let i=0;i<n;i++)for(let c=0;c<2;c++){
+    const x=stereo[c][i]*gain, k=Math.floor(i*wave.length/n)
+    if(!Number.isFinite(x)||Math.abs(x)>=1)throw Error('Invalid peak in '+s.name)
+    peak=Math.max(peak,Math.abs(x))
+    wave[k]=Math.max(wave[k],Math.abs(x))
+    bytes.writeInt16LE(Math.round(32767*x),44+4*i+2*c)
+  }
+  const file=s.name+'.wav'
+  await writeFile(join(out,file),bytes)
+  const y=96+index*162
+  svg.push('<text fill="#e4fff1" font-family="sans-serif" font-size="23" x="45" y="'+(y-55)+'">'+s.name+' · '+s.bpm+' BPM · '+s.bars+' bars</text>')
+  for(let j=0;j<=s.bars;j++){
+    const x=45+1200*j/s.bars
+    svg.push('<path stroke="#649387" d="M'+x+' '+(y-48)+'v108"/>')
+  }
+  let line=''
+  wave.forEach((v,i)=>{const h=(v*78).toFixed(1);line+='M'+(45+i)+' '+(y-h)+'v'+2*h})
+  svg.push('<path stroke="#7df8c5" d="'+line+'"/>')
+  for(const h of bass)svg.push('<path stroke="#ffc675" stroke-width="3" d="M'+(45+1200*h.at/s.loop)+' '+(y+52)+'h'+(1200*h.duration/s.loop)+'"/>')
+  results.push({file,bpm:s.bpm,bars:s.bars,seconds:n/rate,bassPerBar:bass.length/s.bars,meanDuration:mean(bass.map(h=>h.duration)),peak,rawLUFS:lufs,gain,LUFS:lufs+20*Math.log10(gain)})
+}
+for(const [i,s] of results.entries())s.overlap=onsets.map(b=>[...onsets[i]].filter(x=>b.has(x)).length/new Set([...onsets[i],...b]).size)
+await writeFile(join(out,'waves.svg'),svg.join('')+'</svg>')
+await writeFile(join(out,'measurements.json'),JSON.stringify(results,null,2))
+console.table(results)
+console.log(results.map(s=>s.overlap))

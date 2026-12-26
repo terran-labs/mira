@@ -60,6 +60,7 @@ export function geckoPalette(mobile: boolean) {
   // Each skinned mesh supplies its singer's throat pressure and colour.
   const quiet = new T.Vector4(0,0,0,0)
   const voice = uniform(quiet).onObjectUpdate(({object}) => object?.userData.geckoVoice ?? quiet)
+  const pressure = uniform(0).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.pressure ?? 0))
   const pigment = attribute<'vec3'>('color','vec3')
   const scales = texture(map,uv())
   const coat = blend(scales.rgb,vec3(2.9,.62,.085),scales.a.oneMinus().mul(pigment.g.sub(pigment.r).mul(2).clamp(0,1)))
@@ -73,11 +74,16 @@ export function geckoPalette(mobile: boolean) {
   // keeps the same iris and catchlight even on a very small ring of vertices.
   const eye = uv().x.lessThan(-4)
   const irisColor = texture(lens,uv().add(vec2(8,0))).rgb
-  fur.colorNode = eye.select(irisColor,coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus()))
+  const side = smoothstep(.05,.31,p.x.add(.05).abs()).oneMinus().mul(smoothstep(.15,.31,p.y).oneMinus())
+  const stretch = side.mul(pressure)
+  const skin = coat.mul(lip.mul(.74).add(nostril.mul(.93)).oneMinus())
+  fur.colorNode = eye.select(irisColor,skin.mul(stretch.mul(.65).add(1)))
   // Radiance fades to zero before the pouch meets the jaw. Scales cast tiny shadows across it.
   const radial = p.x.sub(.35).div(.151).abs().pow(2).add(p.z.div(.143).abs().pow(2))
   const pouch = smoothstep(.01,1,radial).oneMinus().mul(smoothstep(.14,.24,p.y).oneMinus())
-  fur.emissiveNode = eye.select(irisColor.mul(.35),voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)))
+  const flash = smoothstep(.9,1,pressure).mul(side.pow(2)).mul(smoothstep(.075,.18,p.y).oneMinus())
+  const warm = vec3(1,.48,.12).mul(flash).mul(scales.r).mul(.68)
+  fur.emissiveNode = eye.select(irisColor.mul(.35),warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11))))
   const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
   fur.maskNode = polished.maskNode = lodDitherKeep(fade)
   polished.map = lens
@@ -111,6 +117,7 @@ export function* sculptGecko(ctx: Coat) {
   root.userData.bellyShade = true
   root.name = 'Mire gecko'
   const hips = joint(root, 'hips', -.29,.159)
+  const belly = joint(hips, 'belly', .235,.04)
   const chest = joint(hips, 'chest', .43,.034)
   const neck = joint(chest, 'neck', .13,.059)
   const skull = joint(neck, 'skull', .09,.04)
@@ -134,17 +141,21 @@ export function* sculptGecko(ctx: Coat) {
   const spine = strand(root,tail[4],[cut(tail[3],-1.08,.085),cut(tail[2],-.94,.13),
     cut(tail[1],-.65,.16),cut(hips,-.42,.14),cut(chest,-.08,.2),cut(neck,.21,.09),cut(skull,.34,.075)])
   const body: Hold = {
-    root, bones: [...spine.bones,sac,jaw],
+    root, bones: [...spine.bones,sac,jaw,belly],
     weigh(p,amount,shares) {
       const chin = smooth(p.x,.46,.57)*(1-smooth(p.y,.251,.282))
       const pouch = smooth(p.x,.17,.32)*(1-smooth(p.x,.4,.51))*(1-smooth(p.y,.167,.248))
       if (chin) shares.set(jaw,amount*chin)
       if (pouch) shares.set(sac,amount*pouch)
-      spine.weigh(p,amount*(1-chin-pouch),shares)
+      // Taper to the shoulder and hip sockets and leave the dorsal line supple.
+      const flank = smooth(p.x,-.34,-.11)*(1-smooth(p.x,.015,.195))*(1-smooth(p.y,.19,.33))
+      const rest = amount*(1-chin-pouch)
+      if (flank) shares.set(belly,rest*flank)
+      spine.weigh(p,rest*(1-flank),shares)
     },
   }
   const skin = new Sculpt(ctx, root, 'Gecko skin',false,body)
-  skin.loft(profile, paint, { rings: 16, nearRings: ctx.mobile ? 21 : 26, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
+  skin.loft(profile, paint, { rings: 22, nearRings: ctx.mobile ? 26 : 30, steps: 3, grain: 1.8, fixedUp: [0,1,0], sockets: legs.map(l => l.socket) })
   for (const { socket, side: s, end: e, x, shoulder, elbow, foot } of legs) {
     yield
     skin.over(strand(root,shoulder,[
@@ -211,5 +222,5 @@ export function* sculptGecko(ctx: Coat) {
       uv.setXY(i,.5+a/3-(level ? 8 : 0),.5+b/3)
     }
   })
-  return { root, hips, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
+  return { root, hips, belly, chest, neck, skull, sac, jaw, tail: tail.slice(1), legs }
 }
