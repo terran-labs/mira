@@ -76,10 +76,11 @@ export class CurvedVelocity extends VelocityNode {
     if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
     const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
     // Instances keep their previous matrices in a buffer only the shader reads, so leave out unseen meshes or new slots.
+    // Keep the predicate inline inside `previous` (no `.toVar()` around `positionPrevious`/`positionLocal`) so TSL
+    // evaluates it strictly in the vertex stage for `vVelPrev` instead of leaking two extra pixel varyings (#1067, #1231).
     const instanced = (builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh
-    const hasHistory = instanced ? this.carried.greaterThan(0.5).and(instanceIndex.lessThan(this.known)).toVar() : null
-    const before: any = hasHistory ? hasHistory.select(positionPrevious, positionLocal).toVar() : positionPrevious
-    const stayed: any = this.previousModelWorldMatrix.mul(vec4(before, 1))
+    const hasHistory = instanced ? this.carried.greaterThan(0.5).and(instanceIndex.lessThan(this.known)) : null
+    const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
     const previous: any = (hasHistory ? hasHistory.select(stayed, current) : stayed).toVar()
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
     const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
@@ -91,8 +92,8 @@ export class CurvedVelocity extends VelocityNode {
     if (stationaryHistory) {
       // This material carries its current deformation to positionPrevious. That is exact
       // at rest. During motion encode the normal rejection in the same clip varying.
-      const change = before.sub(positionLocal).toVar()
-      const reject = stationaryHistory.and(dot(change, change).greaterThan(1e-10))
+      const change = positionPrevious.sub(positionLocal).toVar()
+      const reject = (hasHistory ? hasHistory.and(stationaryHistory) : stationaryHistory).and(dot(change, change).greaterThan(1e-10))
       prior = reject.select(vec4(currentClip.xy.sub(currentClip.w.mul(REJECT_HISTORY_VELOCITY)), currentClip.zw), prior)
     }
     const previousClip: any = prior.toVarying('vVelPrev')
