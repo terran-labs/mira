@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { groundRoseOver, parseResume, safeResumePosition, prepareResume, resumesHere, ResumeSession, RESUME_MAX_AGE, type ResumeSnapshot } from '../../src/core/resume'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { floorAt, FLOOR_LIFT, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { findYetiHomeCavern } from '../../src/world/terrain/caves/yetiHomeCave'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
@@ -37,6 +44,50 @@ describe('resume validation', () => {
     expect(safeResumePosition({...s,p:[90,12,20]},terrain)).toBe(false)
     expect(safeResumePosition({...s,p:[10,NaN,20]},terrain)).toBe(false)
     expect(safeResumePosition(s,{...terrain,heightAt:()=>NaN})).toBe(false)
+  })
+  it('puts a buried hilltop save on the snow but keeps a save in the hall directly below (#1272)', () => {
+    vi.stubGlobal('window', new EventTarget())
+    vi.stubGlobal('document', new EventTarget())
+    const seed = 526290
+    params.set('world.seed', seed)
+    const data = generateTerrain(seed, settingsForRecipe(planetById('ice')!))
+    sealSeam(data)
+    applyRealHoleOpenings(data)
+    const sampler = new HeightSampler(data)
+    const terrain = {
+      data, size: data.size,
+      heightAt: (x: number, z: number) => sampler.heightAt(x, z),
+      supportBelow: (x: number, y: number, z: number) => supportBelowAt(data, x, y, z, sampler.heightAt(x, z)).y,
+    }
+    const cave = findYetiHomeCavern(data)!
+    const hall = cave.yetiSanctuary!
+    // Stay to one side of the chimney so the two layers have solid rock between them.
+    const { x, z } = toWorld(cave, hall.hallS, hall.hallT + hall.hallWide * .55, { x: 0, z: 0 })
+    const floor = floorAt(cave, hall.hallS) + FLOOR_LIFT
+    const snow = terrain.heightAt(x, z)
+    const buried = (floor + hall.hallHeight + snow) / 2
+    expect(buried).toBeLessThan(snow - 1)
+    expect(terrain.supportBelow(x, buried, z)).toBeCloseTo(floor)
+    const restore = (y: number) => {
+      const s = { ...saved(), seed, p: [x, y, z] }
+      const teleport = vi.fn()
+      const player = {
+        kind: s.kind, colors: s.colors, teleport, restHeight: () => .8, getState: () => s,
+        body: { setRotation: vi.fn(), setLinvel: vi.fn(), setAngvel: vi.fn() },
+        postPhysics: vi.fn(), input: {}, setColors: vi.fn(),
+      }
+      const session = new ResumeSession({
+        game: { input: { state: {} } }, player, terrain, room: 'lobby', saved: s,
+        storage: { setItem: vi.fn() }, toast: vi.fn(),
+      } as any)
+      try {
+        expect(session.restoreOnEntry(true)).toBe(true)
+        return teleport.mock.calls[0][0].toArray()
+      } finally { session.dispose() }
+    }
+    expect(restore(buried)).toEqual([x, snow + .8, z])
+    expect(restore(floor + .8)).toEqual([x, floor + .8, z])
+    expect(restore(floor - 1)[1]).toBeCloseTo(floor + .8)
   })
   it('explicit navigation wins and only world settings can be restored', () => {
     defineParam({id:'resume.test.client',label:'test',group:'test',scope:'client',default:0})
