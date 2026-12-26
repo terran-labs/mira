@@ -7,8 +7,8 @@ const release = 0.8
 const INV_RELEASE = 1 / release
 
 /**
- * Psychedelic trip started by physical contact with a large mushroom (#801). Each trip draws its
- * own length between the registry's shortest and longest, and its strength follows one curve
+ * Physical contact with any grotto mushroom starts a trip (#801, #1300). Its share of the
+ * planet's largest scale shortens the random roll. Strength still follows one curve
  * over that whole length (#999): zero when it starts, full at the middle, zero when it ends, with
  * no fade of fixed seconds anywhere. A long trip therefore rises and falls as slowly as it is
  * long. Everything a trip does (the screen shimmer, the vehicle's paint) reads `strength`.
@@ -51,11 +51,14 @@ export class MushroomTrip {
    * trip keeps its one curve, so its strength can never jump, and the next touch after it ends
    * starts a new one.
    */
-  trigger(): void {
+  trigger(relativeScale = 1): void {
     if (this.remaining > 0) return
     const shortest = mushroomTripShortest()
     const r = this.random()
-    this.duration = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+    const roll = shortest + (mushroomTripLongest() - shortest) * (r > 0 ? (r < 1 ? r : 1) : 0)
+    // Keep even a tiny cap perceptible at the shortest supported setting.
+    const share = relativeScale > 0 ? Math.min(1, relativeScale) : 0
+    this.duration = Math.max(mushroomTripMin.def.min!, roll * share)
     this.elapsed = 0
     this.remaining = this.duration
     this.strength = 0
@@ -151,13 +154,13 @@ let localMushroomHandle: number | null = null
 /** Read-only live local player trip readout for PostChain.ts (zero allocations). */
 export const localMushroomTrip = { strength: 0, elapsed: 0 }
 
-export function triggerMushroomTrip(bodyHandle: number): void {
+export function triggerMushroomTrip(bodyHandle: number, relativeScale = 1): void {
   let trip = mushroomTrips.get(bodyHandle)
   if (!trip) {
     trip = new MushroomTrip()
     mushroomTrips.set(bodyHandle, trip)
   }
-  trip.trigger()
+  trip.trigger(relativeScale)
   if (bodyHandle === localMushroomHandle) {
     localMushroomTrip.strength = trip.strength
     localMushroomTrip.elapsed = trip.elapsed

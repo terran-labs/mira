@@ -345,6 +345,14 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 }
 `)
 
+interface StaticMushroom {
+  collider?: RAPIER.Collider
+  brush?: { shapes: RAPIER.ColliderDesc[]; visible: () => boolean }
+  x: number; y: number; z: number; wx: number; wz: number
+  scale: number; radius: number; halfHeight: number
+  touching: Set<number>
+}
+
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
@@ -388,7 +396,8 @@ export class Grottos implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
-  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number; radius: number; halfHeight: number; touching: Set<number> }[] = []
+  private colliders: StaticMushroom[] = []
+  private planetMaxScale = 0
   private springs?: SpringFlora
   private readonly springTilt = new Map<GrottoPlant, THREE.Quaternion>()
   private contacts?: SceneryOccupancy<Footprint & { plant: GrottoPlant }>
@@ -740,8 +749,9 @@ export class Grottos implements System {
     this.contactTouching.clear()
     this.lean.clear()
     this.slots.clear()
-    for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+    for (const c of this.colliders) if (c.collider?.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
+    this.planetMaxScale = 0
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
     this.sites = []
@@ -838,6 +848,10 @@ export class Grottos implements System {
     if (added) markStaticCurveTree(this.group)
   }
 
+  private startTrip(handle: number, scale: number): void {
+    triggerMushroomTrip(handle, scale / this.planetMaxScale)
+  }
+
   /** Lazily register SpringFlora / contact / Rapier stem capsules for one stand (#151). */
   private ensureStandPhysics(s: Stand): void {
     if (s.physicsBuilt) return
@@ -854,7 +868,7 @@ export class Grottos implements System {
         const mushroom = flex ? this.contactShape(style, plant, data.seed, s.girth, s.tall) : undefined
         this.springs.register({
           ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
-          onContact: plant.scale >= SOLID_SCALE ? body => triggerMushroomTrip(body.handle) : undefined,
+          onContact: body => this.startTrip(body.handle, plant.scale),
           shapes: () => mushroomShapes(height, stem, cap),
           draw: tilt => {
             const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
@@ -880,21 +894,36 @@ export class Grottos implements System {
     // The elder's inner core catches fast chassis after the spring has begun to bend.
     const size = data.size, halfSize = size * 0.5, invSize = 1 / size
     const hasSync = Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)
-    for (const pl of s.site.plants) {
+    for (const [index, pl] of s.site.plants.entries()) {
       const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
-      if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
-      const radius = GROTTO_BUILD[style].stem * pl.scale * s.girth * coreShare
-      const halfHeight = GROTTO_HEIGHT * pl.scale * s.tall * 0.36
+      if (coreShare <= 0) continue
+      const stem = GROTTO_BUILD[style].stem * pl.scale * s.girth
+      const height = GROTTO_HEIGHT * pl.scale * s.tall
+      const halfHeight = height * 0.36
       let wx = pl.x, wz = pl.z
       if (hasSync) {
         const dcx = pl.x - this.syncX, dcz = pl.z - this.syncZ
         wx = dcx > halfSize || dcx < -halfSize ? pl.x - size * Math.round(dcx * invSize) : pl.x
         wz = dcz > halfSize || dcz < -halfSize ? pl.z - size * Math.round(dcz * invSize) : pl.z
       }
-      const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
-        .setTranslation(wx, pl.y + halfHeight, wz)
-      this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz, radius, halfHeight, touching: new Set() })
+      const radius = stem * coreShare
+      const c: StaticMushroom = { x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz, radius, halfHeight, scale: pl.scale, touching: new Set() }
+      if (pl.scale >= SOLID_SCALE) {
+        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
+          .setTranslation(wx, c.y, wz)
+        c.collider = this.world.createCollider(desc)
+      }
+      if (!this.springs) {
+        // No springs means no young stems or caps in Rapier. Query their resting
+        // shapes directly so a brush never adds a solid or hits a hidden plant.
+        const cap = GROTTO_BUILD[style].cap * pl.scale * s.girth
+        const shapes = mushroomShapes(height, stem, cap)
+        if (c.collider) shapes.shift() // The solid stem already detects contact.
+        c.brush = { shapes, visible: () => s.level[index] >= 0 }
+        c.radius = cap
+      }
+      this.colliders.push(c)
     }
   }
 
@@ -920,6 +949,8 @@ export class Grottos implements System {
     const groundY = this.sampler.heightAt(site.x, site.z)
     let minY = groundY, maxY = groundY + 4, boundRadius = 4
     for (const plant of site.plants) {
+      // Count every planted stand, including distant ones with no physics yet.
+      this.planetMaxScale = Math.max(this.planetMaxScale, plant.scale)
       const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
       this.footprints!.register(footprint)
       variantRooms[plant.variant]++
@@ -1106,14 +1137,11 @@ export class Grottos implements System {
       const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx; c.wz = wz
-      if (c.collider.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
+      if (c.collider?.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
     }
   }
 
-  /**
-   * Detect physical contact between vehicles and static solid mushroom stem colliders (used when
-   * spring flex is disabled or for elder inner cores). Fast-exits when no solid colliders exist.
-   */
+  /** Static stems, elder cores and the passable shapes used with springs off. */
   checkColliderContacts(body: RAPIER.RigidBody, extraBodies?: readonly RAPIER.RigidBody[]): void {
     const cols = this.colliders
     if (cols.length === 0) return
@@ -1130,20 +1158,33 @@ export class Grottos implements System {
         const reach = c.radius + 6
         const dx = bp.x - c.wx, dz = bp.z - c.wz
         let touching = false
-        if (dx * dx + dz * dz < reach * reach && Math.abs(bp.y - c.y) < c.halfHeight + 6 && c.collider.isValid()) {
+        if (dx * dx + dz * dz < reach * reach && Math.abs(bp.y - c.y) < c.halfHeight + 6) {
+          const solid = c.collider?.isValid() ? c.collider : undefined
+          const brush = c.brush?.visible() ? c.brush.shapes : undefined
           for (let j = 0; j < numCol; j++) {
             const chassis = b.collider(j)
             if (chassis.isSensor()) continue
-            if (chassis.contactCollider(c.collider, 0.12, this.contactHit)) {
+            if (solid && chassis.contactCollider(solid, 0.12, this.contactHit)) {
               touching = true
               break
             }
+            if (!brush) continue
+            const pos = this.colPos
+            pos.x = c.wx; pos.z = c.wz
+            for (const part of brush) {
+              pos.y = c.y - c.halfHeight + part.translation.y
+              if (chassis.contactShape(part.shape, pos, part.rotation, 0.12, this.contactHit)) {
+                touching = true
+                break
+              }
+            }
+            if (touching) break
           }
         }
         if (touching) {
           if (!wasTouching) {
             c.touching.add(handle)
-            triggerMushroomTrip(handle)
+            this.startTrip(handle, c.scale)
           }
         } else if (wasTouching) {
           c.touching.delete(handle)
@@ -1185,14 +1226,12 @@ export class Grottos implements System {
             lean.vz += force.bendZ
             this.lean.set(pl, lean)
           }
-          if (pl.scale >= SOLID_SCALE) {
-            this.hitPlantsScratch.add(pl)
-            let set = this.contactTouching.get(pl)
-            if (!set) { set = new Set(); this.contactTouching.set(pl, set) }
-            if (!set.has(handle)) {
-              set.add(handle)
-              triggerMushroomTrip(handle)
-            }
+          this.hitPlantsScratch.add(pl)
+          let set = this.contactTouching.get(pl)
+          if (!set) { set = new Set(); this.contactTouching.set(pl, set) }
+          if (!set.has(handle)) {
+            set.add(handle)
+            this.startTrip(handle, pl.scale)
           }
         }
         if (this.contactTouching.size > 0) {

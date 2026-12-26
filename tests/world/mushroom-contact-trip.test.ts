@@ -1,13 +1,4 @@
-/**
- * Large-mushroom contact psychedelic trip invariants (#801).
- *
- * Physical contact with any large grotto mushroom (`scale >= SOLID_SCALE`) triggers an
- * psychedelic trip of a randomly drawn length (#999: between the registry's shortest and
- * longest, its strength one curve that peaks at the middle) that wears off smoothly even after driving
- * away, without affecting young/small mushrooms (`scale < SOLID_SCALE`) or corrupting
- * original vehicle paint across repeated bumps, overlapping monolith visits, rebuilds, or
- * vehicle disposal.
- */
+/** Mushroom trips from physical contact (#801), the strength curve (#999) and size scaling (#1300). */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { Color, Vector3 } from 'three/webgpu'
@@ -28,6 +19,7 @@ import {
   mushroomTripFor,
   mushroomTripLongest,
   mushroomTripShortest,
+  stepMushroomTrip,
   triggerMushroomTrip,
 } from '../../src/world/terrain/sanctuaryVisit'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -42,23 +34,6 @@ afterEach(() => {
   applyPlanet('volcanic', 1)
   for (const p of params.all()) params.set(p.def.id, p.def.default)
 })
-
-function mireGrottos(world: RAPIER.World) {
-  applyPlanet('swamp', 1)
-  params.set(worldGrottos.def.id, 1)
-  const data = sharedTerrain(1, currentTerrainSettings())
-  const sampler = new HeightSampler(data)
-  const scene = new THREE.Scene()
-  const grottos = new Grottos(
-    scene,
-    world,
-    sampler,
-    undefined,
-    () => 0,
-    (x, z) => sampler.heightAt(x, z) < 0,
-  )
-  return { grottos, sampler }
-}
 
 const QUICK_TRIP = 5
 /** Steps to the middle of a quick trip, where it is at full strength. */
@@ -87,7 +62,7 @@ describe('mushroom contact trip (#801)', () => {
     return { seconds: steps * FIXED_DT, peak, jump }
   }
 
-  it('every trip ends, and lasts between the registry shortest and longest (#999)', () => {
+  it('a full size trip ends within the registry limits (#999)', () => {
     // The ends and the middle of the draw, then the same again with the two settings swapped
     // and with them equal, so no setting of the pair can make a trip that never ends.
     const pairs: [number, number][] = [
@@ -180,62 +155,76 @@ describe('mushroom contact trip (#801)', () => {
     expect(trip.active).toBe(true)
   })
 
-  it('triggers immediately on contact with a large spring mushroom, and ignores small/young mushrooms', () => {
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const { grottos } = mireGrottos(world)
-    try {
-      const sites = grottos.layout()
-      const large = sites.flatMap(s => s.plants).find(p => p.scale >= SOLID_SCALE)!
-      const small = sites.flatMap(s => s.plants).find(p => p.scale < SOLID_SCALE && p.scale <= 0.85)!
-      expect(large).toBeDefined()
-      expect(small).toBeDefined()
-
-      const body = world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setTranslation(small.x, small.y + 0.8, small.z),
-      )
-      world.createCollider(RAPIER.ColliderDesc.cuboid(1.0, 0.5, 1.8).setMass(30), body)
-
-      // Small/young mushroom contact must NOT trigger a trip.
-      grottos.syncColliders(small.x, small.z)
-      for (let i = 0; i < 6; i++) {
-        body.setTranslation({ x: small.x, y: small.y + 0.8, z: small.z }, true)
-        body.setLinvel({ x: 6, y: 0, z: 0 }, true)
-        world.step()
-        grottos.interact(body, FIXED_DT)
+  it('scales each random roll continuously down to the supported floor (#1300)', () => {
+    const min = mushroomTripShortest(), max = mushroomTripLongest()
+    const floor = mushroomTripMin.def.min!
+    for (const roll of [0, 0.37, 1]) {
+      const full = min + (max - min) * roll
+      let last = 0
+      for (const share of [0, 0.001, 0.12, 0.48, 0.5, 0.95, 1]) {
+        const trip = new MushroomTrip(() => roll)
+        trip.trigger(share)
+        expect(trip.duration).toBeCloseTo(Math.max(floor, full * share), 9)
+        expect(trip.duration).toBeGreaterThanOrEqual(last)
+        last = trip.duration
+        trip.step(last / 2)
+        expect(trip.strength).toBeCloseTo(1)
+        trip.trigger(1)
+        expect(trip.duration).toBe(last)
+        expect(trip.step(last / 2)).toBe(false)
       }
-      expect(mushroomTripFor(body.handle)).toBeUndefined()
-
-      // Large mushroom contact triggers immediately (propagate teleported collider pose via one step).
-      grottos.syncColliders(large.x, large.z)
-      body.setTranslation({ x: large.x, y: large.y + 1.2, z: large.z }, true)
-      body.setLinvel({ x: 5, y: 0, z: 0 }, true)
-      world.step()
-      grottos.interact(body, FIXED_DT)
-      const trip = mushroomTripFor(body.handle)
-      expect(trip).toBeDefined()
-      expect(trip!.active).toBe(true)
-    } finally {
-      grottos.dispose()
-      world.free()
+    }
+    for (const share of [NaN, Infinity, -1, 1.2]) {
+      const trip = new MushroomTrip()
+      trip.trigger(share)
+      expect(trip.duration).toBeGreaterThanOrEqual(floor)
+      expect(trip.duration).toBeLessThanOrEqual(max)
     }
   })
 
-  it('triggers on static solid stem collider contact when spring physics are disabled', () => {
-    params.set(scenerySpringPhysics.def.id, 0)
-    params.set(mushroomSpringUpgrade.def.id, 0)
-    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-    const { grottos } = mireGrottos(world)
+  it.each([
+    ['swamp', 1, 1, 1],
+    ['ice', 526290, 1, 1],
+    ['swamp', 1, 1, 0],
+    ['swamp', 1, 0, 0],
+  ] as const)('sizes a single trip per brush on %s seed %i, springs %i, flex %i', (planet, seed, springs, flex) => {
+    applyPlanet(planet, seed)
+    params.set(worldGrottos.def.id, 1)
+    params.set(scenerySpringPhysics.def.id, springs)
+    params.set(mushroomSpringUpgrade.def.id, flex)
+    params.set('gfx.quality', 4)
+    // Pin the draw, not the size. A distant elder still sets the scale before it has colliders.
+    params.set(mushroomTripMin.def.id, mushroomTripMax.value)
+    const full = mushroomTripLongest()
+    const sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
+    const world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const grottos = new Grottos(new THREE.Scene(), world, sampler, undefined, () => 0,
+      (x, z) => sampler.heightAt(x, z) < 0, true)
     try {
-      const large = grottos.layout().flatMap(s => s.plants).find(p => p.scale >= SOLID_SCALE)!
-      expect(large).toBeDefined()
-      const body = world.createRigidBody(
-        RAPIER.RigidBodyDesc.dynamic().setTranslation(large.x, large.y + 1.5, large.z),
-      )
-      world.createCollider(RAPIER.ColliderDesc.cuboid(1.0, 0.5, 1.8).setMass(30), body)
-      grottos.syncColliders(large.x, large.z)
-      world.step()
-      grottos.checkColliderContacts(body)
-      expect(mushroomTripFor(body.handle)?.active).toBe(true)
+      const plants = grottos.layout().flatMap(s => s.plants).sort((a, b) => a.scale - b.scale)
+      const largest = plants[plants.length - 1]
+      const young = plants[0], grown = plants.find(p => p.scale >= SOLID_SCALE)!
+      expect(young.scale).toBeLessThan(SOLID_SCALE)
+      expect(grown).toBeDefined()
+      const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic())
+      world.createCollider(RAPIER.ColliderDesc.ball(0.28), body)
+      const touch = () => springs ? grottos.interact(body, FIXED_DT) : grottos.checkColliderContacts(body)
+      for (const plant of [young, grown, largest]) {
+        grottos.syncColliders(plant.x, plant.z)
+        body.setTranslation({ x: plant.x, y: plant.y + 0.45, z: plant.z }, true)
+        world.step()
+        touch()
+        const trip = mushroomTripFor(body.handle)
+        expect(trip?.active).toBe(true)
+        expect(trip!.duration).toBeCloseTo(full * plant.scale / largest.scale, 6)
+        stepMushroomTrip(body.handle, full, true)
+        // Staying put through expiry cannot start a second trip.
+        touch()
+        expect(mushroomTripFor(body.handle)).toBeUndefined()
+        body.setTranslation({ x: plant.x, y: plant.y + 100, z: plant.z }, true)
+        world.step()
+        touch()
+      }
     } finally {
       grottos.dispose()
       world.free()
