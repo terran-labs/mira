@@ -69,7 +69,7 @@ export interface PlateFrame {
 }
 
 export class AshPlate {
-  /** Stands on its own origin, leaning toward its own +z. Place and turn this. */
+  /** The ash lies in XZ. Only the yaw may change when placing a drum. */
   readonly group = new THREE.Group()
   readonly near: THREE.Mesh
   readonly far: THREE.Mesh
@@ -91,6 +91,7 @@ export class AshPlate {
     private readonly tuning: PlateTuning,
     geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry },
     private readonly grainSeed: number,
+    private readonly maxSpan = Infinity,
   ) {
     this.from = this.to = figureFor(tuning, [])
     this.near = new THREE.Mesh(geometries.near, look.plate)
@@ -146,7 +147,7 @@ export class AshPlate {
         this.pending = null
         // A note from long ago (a player who has just arrived) is already written.
         this.at = now - start > 30 ? now - 30 : start
-        this.span = this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS
+        this.span = Math.min(this.maxSpan, this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS)
         this.filled = ''
       }
     }
@@ -167,7 +168,9 @@ export class AshPlate {
     d.meta.x = t * t * (3 - 2 * t)
     d.meta.y = this.from.count ? 1 : 0
     d.meta.z = this.to.count ? 1 : 0
-    d.grain.x = since
+    // Grain delays are authored in seconds for the ordinary drums. Keep
+    // them in step with the faster face blend on the master.
+    d.grain.x = since * ((this.to.count ? GATHER_SECONDS : LOOSEN_SECONDS) / this.span)
     d.grain.y = this.from.count ? 0 : 1
     d.grain.z = this.to.count ? 0 : 1
   }

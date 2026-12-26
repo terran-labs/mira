@@ -39,6 +39,8 @@ describe('Chime sanctuary', () => {
     camera.position.set(x,car.y,z)
     const game = { scene: new Scene(), camera, add() {}, remove() {} } as unknown as Game
     const cast = mountChime(game, ground, data.size, place, { seed: data.seed, choir })
+    let now = 49
+    const drums = new ChimePlates(game, { data }, { roomTime: () => now })
     const hits: number[] = []
     setWorldVehicles(() => [car])
     setVehicleDeflector(id => { hits.push(id); return true })
@@ -46,12 +48,31 @@ describe('Chime sanctuary', () => {
       for (let frame = 0; frame <= 30 * 30; frame++) cast.update(frame / 30)
       expect(hits).toEqual([])
       expect(chimeStage.part?.choir).toBe(choir)
+      // A honk just after the rest begins used to leave the table blank
+      // for the entire reply, even though the choir was singing.
+      drums.update(.02)
+      now = 52
+      drums.update(.02)
+      choir.horn(52.2, car, 392)
+      choir.horn(53.4, car, 440)
+      const answer = choir.perform(55.1,[car])
+      expect(answer?.gain).toBeGreaterThan(0)
+      now = 55.1
+      drums.update(.02)
+      const master = drums.sites.find(d => d.site === place.site && d.index === 3)!
+      const bed = game.scene.getObjectByName('chime-plates')!.children.find(g => g.position.x === master.x &&
+        g.position.z === master.z && g.getObjectByName('chime-plate'))!
+      const meta = bed.getObjectByName('chime-plate')!.userData.chime.meta
+      expect(meta.z).toBe(1)
+      expect(meta.x).toBeGreaterThan(.9)
+      choir.perform(57, [car])
       const silent = Object.create(GameAudio.prototype) as GameAudio
       silent.remoteHornDown(car.id, () => car, 392)
       expect(choir.pitches).toEqual([196, 490, 588])
     } finally {
       setWorldVehicles(() => [])
       setVehicleDeflector(() => false)
+      drums.dispose()
       cast.dispose()
     }
   })

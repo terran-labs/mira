@@ -31,6 +31,7 @@ import { chimeStage } from '../../audio/song/chimeStage'
 import { resonanceStones, stoneMaterials } from './stone'
 import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
 import { chimeAshGrains, chimeGlow, chimeGrainPlates, chimePlates } from './params'
+import { CHIME_INTAKE } from './singer'
 import { AshPlate } from './plate'
 import { SITE_PLATES, SKIRT_DEPTH, TABLE_HEIGHT, chimeSites } from './sites'
 
@@ -110,7 +111,11 @@ export class ChimePlates implements System {
     sites.forEach((site, s) => {
       this.words.push(wordFor(data.seed, s))
       site.plates.forEach((at, index) => {
-        const plate = new AshPlate(this.look!, tuning, this.geometries[index], s * SITE_PLATES + index)
+        // Even a horn at the start of a rest must find loose ash by the
+        // end of the intake, or its reply can end before the figure forms.
+        const master = site.sanctuary && index === SITE_PLATES - 1
+        const plate = new AshPlate(this.look!, tuning, this.geometries[index], s * SITE_PLATES + index,
+          master ? CHIME_INTAKE : undefined)
         plate.group.position.set(at.x, at.y, at.z)
         plate.group.rotation.y = site.yaw
         plate.group.scale.set(at.radius / PLATE_HALF, 1, at.radius / PLATE_HALF)
@@ -124,7 +129,7 @@ export class ChimePlates implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(.4)
             .setTranslation(at.x, at.y + (TABLE_HEIGHT - SKIRT_DEPTH)/2, at.z)))
         }
-        if (site.sanctuary && index === SITE_PLATES - 1) {
+        if (master) {
           this.stoneLook ??= stoneMaterials()
           this.court = resonanceStones(site, this.stoneLook, ({ centre, turn, radius, height }) => {
             if (world) colliders.push(world.createCollider(RAPIER.ColliderDesc.cylinder(height/2, radius)

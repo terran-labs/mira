@@ -2,6 +2,7 @@ import { isBotId } from '../../../shared/protocol'
 import { wrapDistance } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
 import { chimeCue, type ChimeCue } from '../creatures/obsidianFauna/chimeEncounter'
+import { CHIME_INTAKE } from './singer'
 import type { ChimeSite } from './sites'
 import { pitchOf, wordFor } from './figure'
 
@@ -60,8 +61,8 @@ export class Choir {
 
   /** The master retains a note until the next attack, then relaxes in the rest. */
   writing(now: number) {
-    if (this.echo && now >= this.echo.start + 1.42 && now < this.echo.start + REPLY_SECONDS) {
-      return { at: this.echo.start+1.42, notes: this.echo.notes }
+    if (this.echo && now >= this.echo.start + CHIME_INTAKE && now < this.echo.start + REPLY_SECONDS) {
+      return { at: this.echo.start + CHIME_INTAKE, notes: this.echo.notes }
     }
     const start = Math.floor(now / 30)*30, t = now-start
     if (t >= 22) return { at: start+22, notes: [] }
