@@ -1897,6 +1897,9 @@ export function createEnvironment(
     skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
     skyAccessLight.keyDir.copy(lightDirection)
     skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
+    const bounceTint = starlightGroundTint(lookIdx)
+    const bounceLum = Math.max(0.2126 * bounceTint[0] + 0.7152 * bounceTint[1] + 0.0722 * bounceTint[2], 1e-4)
+    skyAccessLight.groundTint.set(bounceTint[0] / bounceLum, bounceTint[1] / bounceLum, bounceTint[2] / bounceLum)
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
     scene.userData.headlightLevel = Math.max(

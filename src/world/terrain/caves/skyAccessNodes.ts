@@ -392,7 +392,7 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
@@ -423,9 +423,14 @@ export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
 }
 const nightUpValue = new Vector3()
 /** Straight up in view space. */
-const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+export const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightUpValue.set(0, 1, 0)
   return frame.camera ? nightUpValue.transformDirection(frame.camera.matrixWorldInverse) : nightUpValue
+})
+const nightGroundBounceTintValue = new Vector3(...CAVE_MIN_TINT)
+/** Unit-luminance biome night ground-bounce tint (starlightGroundTint, #1317): warm terracotta on Fire, cool slate/ice on Alpine and Glacial. */
+export const nightGroundBounceTintU: N = uniform(nightGroundBounceTintValue).setGroup(renderGroup).onRenderUpdate(() => {
+  return nightGroundBounceTintValue.copy(skyAccessLight.groundTint)
 })
 /**
  * How many times the ground's night minimum a surface takes: 1 on the darkest, more on paler ground (#1035), and

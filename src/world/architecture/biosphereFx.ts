@@ -40,6 +40,7 @@ import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { applySpaceBaseNightFloor } from './spaceBaseNightFloor'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
 
 const _sampleFloatUniform = () => uniform(0)
@@ -86,6 +87,7 @@ export function createSpaceBaseSolidMaterial(
   const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
   mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))
+  applySpaceBaseNightFloor(mat, weathered)
   return mat
 }
 

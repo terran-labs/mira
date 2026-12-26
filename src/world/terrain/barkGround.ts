@@ -87,12 +87,12 @@ export function lightBarkAtNight(input: N, night: N, builder: T.NodeBuilder): vo
  * there is enough. What glows is added after this. By day it does nothing. `wood` is 1 on bark, and `form` its own
  * ribs and rings round 1 (`barkForm`), or a trunk held up by this would be one flat tone.
  */
-export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
+export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N, groundBounce = 0): void {
   const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
   const bark = aboveFoot(builder, wood).toVar()
   If(bark.greaterThan(0), () => {
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
-    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
+    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form), groundBounce).floor.mul(form).mul(bark))
   })
 }
 
@@ -110,7 +110,7 @@ export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T
 
 /** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */
 export class NightBarkLighting extends T.PhysicalLightingModel {
-  constructor(private readonly night: N, private readonly wood: N, private readonly form: N) { super() }
+  constructor(private readonly night: N, private readonly wood: N, private readonly form: N, private readonly groundBounce = 0) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
     super.direct(input, builder)
     lightBarkAtNight(input, this.night, builder)
@@ -118,7 +118,7 @@ export class NightBarkLighting extends T.PhysicalLightingModel {
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
   override indirect(builder: T.NodeBuilder): void {
     super.indirect(builder)
-    if (this.wood) fillBarkToGround(builder, this.wood, this.form)
+    if (this.wood) fillBarkToGround(builder, this.wood, this.form, this.groundBounce)
   }
 }
 

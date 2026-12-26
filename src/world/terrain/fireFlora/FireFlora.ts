@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute } from 'three/tsl'
+import { attribute, normalView, vec3 } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
@@ -17,9 +17,10 @@ import { bakeImpostors, impostorGeometry, impostorMaterial } from '../conifers/c
 import type { BankSources } from '../lavaBanks'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
+import { outdoorMinimum } from '../alpineCliffs/surface'
 import { fireSites } from './layout'
 import { grow, species, type Level } from './plants'
-import { atlas, emberLights, fireSurface } from './surface'
+import { atlas, emberLights, FIRE_FLORA_NIGHT_BOUNCE, fireSurface } from './surface'
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
@@ -166,6 +167,11 @@ export function createFireFlora(
     mobile ? 2 : 3,
     surface.flatEmbers,
   )
+  // Align distant Fire canopy impostors with the same Fire night floor and warm ground bounce
+  // as nearby Fire meshes so trees do not drop to black across the mesh-to-impostor boundary (#1317).
+  farMaterial.userData.ownNightMinimum = true
+  const farNightFloor = outdoorMinimum(normalView, farMaterial.colorNode, null, FIRE_FLORA_NIGHT_BOUNCE).floor.mul(0.82)
+  farMaterial.emissiveNode = farMaterial.emissiveNode ? vec3(farMaterial.emissiveNode as never).add(farNightFloor) : farNightFloor
   prepare(farMaterial)
   const impostors = new T.Mesh(farGeometry, farMaterial)
   impostors.name = 'Fire canopy impostors'
