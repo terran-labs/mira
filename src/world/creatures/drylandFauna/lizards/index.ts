@@ -95,14 +95,16 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // Freeze the current move for one curious beat. Catch up smoothly
       // with the room clock so no visitor can shift the next game.
       const age=t-start
-      const offset=creatureRoom() ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
+      const offset=creatureRoom() || !Number.isFinite(age) || start%64<18 ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
       const clock=t-offset
       const match=play(games,clock)
       if ((visitor.rush || alarm>stop) && t>=stop) {
         sign=visitor.v>0 ? -1 : 1
-        stop=t+3.9
+        // A horn already has a room timestamp, even if the first
+        // update after it arrives late.
+        stop=(visitor.rush ? t : alarm)+3.9
       }
-      const hiding=t<stop
+      const hiding=t<stop && t>=stop-3.9
       const audible=t>last && t-last<.2 && !hiding
       if (audible && match.sound && lastSound!==match.sound)
         emitCreatureSound(match.sound,site.x,site.y,site.z)
