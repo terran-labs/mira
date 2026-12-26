@@ -29,7 +29,7 @@ export interface YetiCaveVillageHandle {
   dispose(): void
 }
 
-type VillageContext = Pick<WorldFaunaContext, 'data' | 'sampler'> & {
+type VillageContext = Pick<WorldFaunaContext, 'data' | 'sampler' | 'interiorVisible'> & {
   game: Pick<WorldFaunaContext['game'], 'camera' | 'scene'>
 }
 
@@ -44,7 +44,7 @@ export function* caveVillageSteps(
 
 function* buildVillage(
   made: { drop(): void },
-  { data, sampler, game }: VillageContext,
+  { data, sampler, game, interiorVisible }: VillageContext,
   family?: GlacialResidentsHandle,
 ): Generator<SliceStep, YetiCaveVillageHandle | null> {
   const cavern: CavernPlacement | undefined = findYetiHomeCavern(data)
@@ -79,7 +79,10 @@ function* buildVillage(
 
   made.drop = () => { chimney.dispose(); fire.dispose(); village.dispose() }
   yield
-  root.add(village.root, fire.root, chimney.mesh)
+  const hall = new THREE.Group()
+  hall.name = 'Hall'
+  hall.add(village.root, fire.root)
+  root.add(hall, village.exterior, chimney.mesh)
   markStaticCurveTree(root)
 
   const meshes: THREE.Mesh[] = []
@@ -114,8 +117,9 @@ function* buildVillage(
     // Keep the interior cavern hearth brightly burning even at noon (cave interior is sheltered!).
     const interiorNight = Math.max(0.72, night)
     village.update(roomSeconds, detail)
-    fire.update(roomSeconds, interiorNight, detail, look)
-    chimney.update(roomSeconds, night)
+    hall.visible = interiorVisible?.(cavern) !== false
+    if (hall.visible) fire.update(roomSeconds, interiorNight, detail, look)
+    chimney.update(roomSeconds, night, hall.visible)
   }
 
   return {

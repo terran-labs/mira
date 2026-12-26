@@ -556,6 +556,20 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
     toWorld(cavern, s, t, point)
     const { lx, lz } = cavernOffsetToHearthLocal(s - home.hearthS, t - home.hearthT)
     const base = new V(lx, heightAt(point.x, point.z) - home.hearthY - FLOOR_LIFT, lz)
+    if (li === 2) {
+      // From the meadow the portal can be off the edge of a narrow phone
+      // view. A pair of high lamps marks the start of the climb above the flowers.
+      const top = base.clone().add(new V(0, 3.25, 0))
+      c.rod([base.clone().add(new V(0, -.4, 0)), top], .16, pineWarm)
+      const arm = top.clone().add(new V(0, .2, 1.65))
+      c.rod([top, arm], .11, bark)
+      c.rod([top.clone().add(new V(0, -.75, 0)), top.clone().lerp(arm, .45)], .075, pineWarm)
+      addIceLantern(c, glow, top.clone().add(new V(0, .52, 0)), .43, phase)
+      const lamp = arm.clone().add(new V(0, -.76, 0))
+      c.rod([arm, lamp], .035, cord)
+      addIceLantern(c, glow, lamp, .36, phase + 1.7)
+      continue
+    }
     const top = base.clone().add(new V(0, 1.22, 0))
     c.rod([base.clone().add(new V(0, -0.5, 0)), top], 0.14, pineWarm)
     const armTip = top.clone().add(new V(-sideSign * 0.45, 0.08, 0))
@@ -567,6 +581,7 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
 }
 
 export interface InteriorVillageObjects {
+  exterior: THREE.Group
   root: THREE.Group
   plan: InteriorVillagePlan
   stats: { drawCalls: number; triangles: number }
@@ -627,6 +642,22 @@ export function* interiorVillageSteps(
     .add(1.0)
   lanternMat.emissiveNode = vec3(gColor).mul(float(2.15)).mul(flicker)
 
+  // The lanterns on the bank must remain visible when the cave is hidden.
+  const exterior = new THREE.Group()
+  exterior.name = 'Snow approach'
+  if (heightAt && cavern.yetiSanctuary.snowApproach) {
+    yield
+    const bank = new Camp(ground, 0, mobile, phase)
+    const lights = new GlowSurface()
+    approachLanterns(bank, lights, cavern, heightAt, phase)
+    const posts = new THREE.Mesh(bank.frame.geometry(), timber)
+    const lanterns = new THREE.Mesh(lights.geometry(), lanternMat)
+    posts.name = 'Lantern posts'
+    lanterns.name = 'Lanterns'
+    posts.receiveShadow = !mobile
+    exterior.add(posts, lanterns)
+  }
+
   // Build every distance before the covered draw, including hidden huts.
   const levels: THREE.Mesh[][] = []
   for (const detail of [0, 1, 2] as const) {
@@ -664,9 +695,6 @@ export function* interiorVillageSteps(
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
-    if (heightAt) approachLanterns(c, glow, cavern, heightAt, phase)
-
-    yield
     const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
     yield
     meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
@@ -688,7 +716,7 @@ export function* interiorVillageSteps(
   let shown: 0 | 1 | 2 = 0
 
   return {
-    root,
+    root, exterior,
     plan,
     stats: { drawCalls: 3, triangles: Math.round(nearTris) },
     update(seconds: number, detail: 0 | 1 | 2) {
@@ -699,6 +727,9 @@ export function* interiorVillageSteps(
       shown = detail
     },
     dispose() {
+      exterior.removeFromParent()
+      for (const mesh of exterior.children) if (mesh instanceof THREE.Mesh) mesh.geometry.dispose()
+      exterior.clear()
       root.removeFromParent()
       for (const meshes of levels) for (const m of meshes) m.geometry.dispose()
       root.clear()

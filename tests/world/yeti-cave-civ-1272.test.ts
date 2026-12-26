@@ -152,7 +152,7 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
     expect(access.inside(access.sill.x, access.sill.z)).toBe(true)
     expect(access.inside(access.lane[0].x, access.lane[0].z)).toBe(false)
     expect(access.seats).toHaveLength(3)
-    const coat = 1.425
+    const coat = 1.475
     for (const [i, seat] of access.seats.entries()) {
       for (const p of [...access.lane, ...seat.path]) {
         expect(access.clear(p.x, p.z, coat), JSON.stringify(p)).toBe(true)
@@ -292,6 +292,31 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
     }
   }, 45_000)
+
+  it('keeps the approach and ridge smoke when turning away from the hall', () => {
+    const { data, sampler } = buildGlacial(526290)
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera() }
+    const cave = findYetiHomeCavern(data)!
+    game.camera.position.set(cave.x, cave.y, cave.z)
+    let visible = false
+    const village = drain(caveVillageSteps({ data, sampler, game, interiorVisible: c => c === cave && visible }))!
+    try {
+      village.mount()
+      const drawn = () => {
+        const names: string[] = []
+        village.root.traverseVisible(o => { if (o instanceof THREE.Mesh) names.push(o.name) })
+        return names
+      }
+      for (visible of [false, true, false]) {
+        village.update(1, 1, 2)
+        const names = drawn()
+        expect(names).toContain('Lantern posts')
+        expect(names).toContain('Yeti chimney convection plume')
+        expect(names.some(n => n.startsWith('Yeti cave village'))).toBe(visible)
+        expect(names.some(n => n.startsWith('Hearth'))).toBe(visible)
+      }
+    } finally { village.dispose() }
+  })
 
   it('leaves no fire or chimney in the next world when entry is cancelled', () => {
     const { data, sampler } = buildGlacial(526290)

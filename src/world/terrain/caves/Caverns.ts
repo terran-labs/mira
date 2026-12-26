@@ -82,6 +82,13 @@ class CavernView {
     this.right.set(f.x * slope - f.z, f.z * slope + f.x).normalize()
   }
 
+  seesRock(level: CavernLevel, dx: number, dz: number): boolean {
+    if (!this.sees(level.rock.geometry.boundingBox!, dx, dz)) return false
+    const bounds = level.rockProfile
+    return !bounds || (profileReaches(this.front, bounds, dx, dz) &&
+      profileReaches(this.left, bounds, dx, dz) && profileReaches(this.right, bounds, dx, dz))
+  }
+
   sees(box: THREE.Box3, dx: number, dz: number): boolean {
     return reaches(this.front, box, dx, dz) && reaches(this.left, box, dx, dz) && reaches(this.right, box, dx, dz)
   }
@@ -142,7 +149,37 @@ interface PendingNearBuild {
   wz: number
 }
 
+// The enlarged vault and the opposite portal make a very wide box. Its
+// empty corners can enter a phone view when the entire rock is offscreen.
+// Keep the Z extents of each metre of X, including the outer cliff mesh.
+function rockProfile(geometry: THREE.BufferGeometry, outer: THREE.BufferGeometry | null) {
+  const strips = new Map<number, { x: number; low: number; high: number }>()
+  for (const geo of [geometry, outer]) {
+    if (!geo) continue
+    const p = geo.getAttribute('position')
+    for (let i = 0; i < p.count; i++) {
+      const x = Math.floor(p.getX(i)), z = p.getZ(i)
+      const strip = strips.get(x)
+      if (!strip) strips.set(x, { x, low: z, high: z })
+      else if (z < strip.low) strip.low = z
+      else if (z > strip.high) strip.high = z
+    }
+  }
+  return [...strips.values()]
+}
+
+// Test one plane at a time so triangles spanning two strips cannot disappear.
+// Camera placement runs on every turn. Half a metre brings rock back early.
+function profileReaches(n: THREE.Vector2, strips: ReturnType<typeof rockProfile>, dx: number, dz: number) {
+  const base = n.x * dx + n.y * dz + Math.max(0, n.x) + .5
+  for (const strip of strips) {
+    if (base + n.x * strip.x + n.y * (n.y < 0 ? strip.low : strip.high) >= 0) return true
+  }
+  return false
+}
+
 interface CavernLevel {
+  rockProfile?: ReturnType<typeof rockProfile>
   ground: THREE.Mesh
   rock: THREE.Mesh
 }
@@ -668,7 +705,7 @@ export class Caverns implements System {
     }
     ground.name = `cavern-ground-${voxel}m`
     rock.name = `cavern-rock-${voxel}m`
-    return { ground, rock }
+    return { ground, rock, rockProfile: placement.yetiSanctuary ? rockProfile(rockGeo, outerGeo) : undefined }
   }
 
   private evictNear(entry: CavernEntry): void {
@@ -1461,7 +1498,7 @@ export class Caverns implements System {
         }
         // Ground can extend past the collar. Cull it separately, leaving LRU and physics alone.
         level.ground.visible = useNear && this.view.sees(level.ground.geometry.boundingBox!, dx, dz)
-        const rockOn = useNear && rockInRange && this.view.sees(level.rock.geometry.boundingBox!, dx, dz)
+        const rockOn = useNear && rockInRange && this.view.seesRock(level, dx, dz)
         if (level.rock.visible !== rockOn) level.rock.visible = rockOn
         if (entry.wonders) {
           if (rockOn && (entry.wonders.position.x !== wx || entry.wonders.position.z !== wz)) {
@@ -1486,7 +1523,7 @@ export class Caverns implements System {
         }
       }
       entry.far.ground.visible = farOn && this.view.sees(entry.far.ground.geometry.boundingBox!, dx, dz)
-      const farRockOn = farOn && rockInRange && this.view.sees(entry.far.rock.geometry.boundingBox!, dx, dz)
+      const farRockOn = farOn && rockInRange && this.view.seesRock(entry.far, dx, dz)
       if (entry.far.rock.visible !== farRockOn) entry.far.rock.visible = farRockOn
     }
   }

@@ -5,7 +5,7 @@ import { createWorld, initPhysics } from '../../src/core/physics'
 import { qualityProfile } from '../../src/core/quality'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { Caverns, nearVoxel } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
@@ -28,8 +28,8 @@ it('skips offscreen cave draws on a phone and restores both portals on a station
   const caves = new Caverns(new THREE.Scene(), world, new HeightSampler(data), camera, look, rock, false, false, () => clip)
   try {
     const meshes = [...caves.precompileMeshes()]
-    const near = meshes.find(m => m.name === 'cavern-rock-1m')!
-    const ground = meshes.find(m => m.name === 'cavern-ground-1m')!
+    const near = meshes.find(m => m.name === `cavern-rock-${nearVoxel(c)}m`)!
+    const ground = meshes.find(m => m.name === `cavern-ground-${nearVoxel(c)}m`)!
     for (const m of meshes.filter(m => m.name.startsWith('cavern-rock-'))) expect(m.castShadow).toBe(false)
     const collider = world.colliders.getAll()[0]
     expect(collider).toBeDefined()

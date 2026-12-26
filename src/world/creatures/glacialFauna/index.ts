@@ -202,7 +202,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
   }), mobile)
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
-  const cavePlan = gathering && planCaveVillagers(findYetiHomeCavern(data))
+  const cavern = findYetiHomeCavern(data)
+  const cavePlan = gathering && planCaveVillagers(cavern)
   const caveHomeIdx = homes.length
   if (cavePlan) homes.push({ x: cavePlan.hearthX, z: cavePlan.hearthZ, radius: cavePlan.radius })
   const bodies: Body[] = []
@@ -655,7 +656,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       o.x = wrapSize ? nearestImage(home.x, eye.x, wrapSize) - home.x : 0
       o.z = wrapSize ? nearestImage(home.z, eye.z, wrapSize) - home.z : 0
       const margin = drawn + home.radius + 12 - Math.hypot(home.x + o.x - eye.x, home.z + o.z - eye.z)
-      o.near = group.visible && margin > 0
+      o.near = group.visible && margin > 0 &&
+        (h !== caveHomeIdx || !cavern || ctx.interiorVisible?.(cavern) !== false)
       if (h === 0) gatheringMargin = o.near ? margin : 0
       anyNear ||= o.near
     }

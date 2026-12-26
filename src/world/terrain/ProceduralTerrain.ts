@@ -422,6 +422,7 @@ export class ProceduralTerrain implements Terrain {
     const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
     yield
     this.fauna = yield* castSteps({
+      interiorVisible: placement => this.caverns.interiorVisible(placement),
       data: this.data,
       game: this.game,
       sampler: this.sampler,
