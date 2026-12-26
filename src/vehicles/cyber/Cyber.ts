@@ -11,7 +11,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { headlightLevel } from '../../world/headlightDaylight'
@@ -335,8 +335,10 @@ const THRUST_ATTITUDE_COST = 0.15
 const THRUST_RATE_DAMP = 2.2
 const THRUST_SAS_DAMP = 2.0
 
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
-const CLIMB_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
+const RAY_GROUPS = WHEEL_GROUND_GROUPS
+const CLIMB_GROUPS = WHEEL_CLIMB_GROUPS
+/** What the body itself rests on or clears, roof down or in the air: timber counts (issue 1011). */
+const BODY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const CLIMB_REACH = 1.15
 const CLIMB_SLOT = 7
 const UP_AXIS = new THREE.Vector3(0, 1, 0)
@@ -1258,7 +1260,7 @@ export class Cyber extends Vehicle {
       } else {
         ORIGIN.x = p.x; ORIGIN.y = p.y; ORIGIN.z = p.z
         FWD.x = 0; FWD.y = -1; FWD.z = 0
-        roofGrounded = this.rays.cast(this.game.world, ORIGIN, FWD, 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
+        roofGrounded = this.rays.cast(this.game.world, ORIGIN, FWD, 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT) !== null
       }
     }
     // Dedicated air-arming latch (#712, #778) for cold-gas thrusters so throttle or brakes held
@@ -1307,7 +1309,7 @@ export class Cyber extends Vehicle {
         if (clearance > AIR_ROLL_CLEARANCE_LO) {
           ORIGIN.x = p.x; ORIGIN.y = p.y; ORIGIN.z = p.z
           FWD.x = 0; FWD.y = -1; FWD.z = 0
-          const hit = this.rays.cast(this.game.world, ORIGIN, FWD, restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT)
+          const hit = this.rays.cast(this.game.world, ORIGIN, FWD, restH + AIR_ROLL_CLEARANCE_HI, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, BODY_GROUPS, b, CLIMB_SLOT)
           if (hit) clearance = Math.min(clearance, hit.timeOfImpact - restH)
         }
         GYRO_IN.groundClearance = clearance

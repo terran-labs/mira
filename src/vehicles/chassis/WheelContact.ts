@@ -10,11 +10,12 @@
  * contact geometry evolves independently of shock/spring tuning (#688).
  */
 import { defineParam } from '../../../shared/params'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { RAPIER, WHEEL_GROUND_GROUPS } from '../../core/physics'
 import type { RayCaster, ShapeCaster } from '../rayCast'
 import type { TyreSample } from './WheelSuspension'
 
-const GROUND_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+/** Ground to a wheel: everything in the terrain group but standing timber (physics.ts, `TIMBER_GROUPS`). */
+const GROUND_GROUPS = WHEEL_GROUND_GROUPS
 const SQRT1_2 = Math.SQRT1_2
 /** Minimum dot(contactNormal, chassisUp) accepted as drivable ground rather than a vertical wall scrape. */
 export const DEFAULT_GROUND_MIN = 0.25

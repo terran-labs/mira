@@ -23,7 +23,7 @@ import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import type { Game } from '../core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -584,7 +584,7 @@ function moveToward(v: number, target: number, step: number): number {
 
 const UP = new THREE.Vector3(0, 1, 0)
 /** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
-const RAY_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
+const RAY_GROUPS = WHEEL_GROUND_GROUPS
 
 /**
  * One wheel of a wheeled vehicle's layout (issue 450). The suspension, tyres, steering, drive
@@ -1787,7 +1787,7 @@ export class MiraBuggy extends Vehicle {
     // Front track wall & vehicle climbing (Cyber Tracks): protruding leading front track pods bite
     // vertical walls, steep rocks, and other vehicles under forward throttle.
     if (this.chassis.wallClimb && !this.zorbed && !this.brakes && smoothed.y > THROTTLE_DEADZONE) {
-      const climbGroups = groups(GROUP_ALL, GROUP_TERRAIN | GROUP_VEHICLE)
+      const climbGroups = WHEEL_CLIMB_GROUPS
       const climbReach = 1.15
       const dir = this.v1.set(-ub.r02 * 0.98 + ub.r01 * 0.2, -ub.r12 * 0.98 + ub.r11 * 0.2, -ub.r22 * 0.98 + ub.r21 * 0.2)
       const g = -ub.world.gravity.y

@@ -1,3 +1,4 @@
+import { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 
@@ -23,6 +24,16 @@ interface Point {
   spill?: number
 }
 
+
+const neck = (v: number) => .225 + .49 * pow(1 - v, 5) + .38 * pow(v, 6)
+const stemY = (v: number) => 1.99 * v - .06
+
+/** Only the fluted neck resists a car. The flower above it can open freely. */
+export function bloomStem() {
+  const parts = new HardParts()
+  parts.record('trunk', v => ({ x: 0, y: stemY(v), z: 0 }), neck, .21, 12)
+  return parts.shape()
+}
 
 /** Both poses use the same topology. Each ring starts opening after its enclosing sepals. */
 export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
@@ -52,12 +63,11 @@ export function bloomGeometry(level: 'hero' | 'mid' | 'far', seed = 802) {
   }
 
   // The flutes spiral into the throat. Roots spread further between the flutes.
-  const neck = (v: number) => .225 + .49 * pow(1 - v, 5) + .38 * pow(v, 6)
   grid(hero ? 48 : far ? 8 : 32, hero ? 11 : far ? 3 : 6, (u, v) => {
     const a = u * tau + v * .73
     const flute = pow(.5 + .5 * cos(8 * tau * u), 3)
     return {
-      bud: radial(a, neck(v) * (.94 + .27 * flute), 1.99 * v - .06),
+      bud: radial(a, neck(v) * (.94 + .27 * flute), stemY(v)),
       pigment: C(0x102032).lerp(C(0x49aa87), flute * (.4 + .6 * v)),
       light: C(0x37efdd).multiplyScalar(flute ** 6 * v ** 4 * .7), vein: -1,
     }
