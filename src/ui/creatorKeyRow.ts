@@ -33,7 +33,8 @@ export function creatorKeyRow(signal: AbortSignal): HTMLElement {
       event.preventDefault()
       // Set first: a stored key redraws every row (CREATOR_KEY_EVENT), this one with the note.
       note = SAVED
-      const ok = storeCreatorKey(input.value)
+      // Before entering a room the Vite preview has no welcome yet.
+      const ok = storeCreatorKey(input.value, import.meta.env.DEV)
       // The field is emptied either way: the key is never left on screen or in the DOM.
       input.value = ''
       if (ok) row.dispatchEvent(new Event(PORTAL_OPENED, { bubbles: true }))

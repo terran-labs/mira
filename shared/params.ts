@@ -188,8 +188,9 @@ export const planetaryAmbienceDensity = defineParam<number>({
   id: 'audio.planetaryAmbienceDensity', label: 'Planetary micro-bed event density', group: 'Audio', scope: 'client',
   default: 1, min: 0, max: 2, step: 0.05, hidden: true,
 })
+// Retain the old preference for saved settings. The Dimensional portal now controls access.
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', hidden: true, group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 
