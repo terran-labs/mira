@@ -1,3 +1,4 @@
+import { sleds } from '../../yetiCamp/layout'
 import { settlePose } from '../pose'
 import type { YetiGathering } from './yetiLife'
 import type { Resident } from './residents'
@@ -210,6 +211,19 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
   const hearth = site?.hearth
   // Reserve the full stone ring and another 60 cm for swinging sleeves.
   const fire = hearth && { x: hearth.x, z: hearth.z, oldX: hearth.x, oldZ: hearth.z, radius: 1.99 }
+  const fixed: Disc[] = []
+  if (fire && site) {
+    fixed.push(fire)
+    // Keep the outside shoulder off the upturned sled runners on the
+    // carrier's side of the hearth. The rack on the far side sits farther out.
+    const { approach: a } = site, sled = sleds[0]
+    for (const offset of [-1.1, -.45, .15, .8, 1.45]) {
+      const u = sled.across + offset * Math.sin(sled.angle)
+      const v = sled.along + offset * Math.cos(sled.angle)
+      const x = fire.x + u*a.z + v*a.x, z = fire.z + v*a.z - u*a.x
+      fixed.push({ x, z, oldX: x, oldZ: z, radius: .9 })
+    }
+  }
   const walkers = family.map(walker)
   const others: Disc[] = []
   let frame = NaN, previous = NaN
@@ -225,17 +239,7 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
     // The foot path is allowed closer to the fire than the coat. Aim
     // around its rim before contact so crossing walkers keep their pace.
     let x = p.x, z = p.z
-    if (fire && site) {
-      const { approach: a } = site
-      const side = (x - fire.x)*a.z - (z - fire.z)*a.x
-      const along = (x - fire.x)*a.x + (z - fire.z)*a.z
-      // The sled and rack narrow the two sides of the ring. Bring the
-      // wider coats inside their ends before turning to face the fire.
-      if (Math.abs(side) < 5.8 && Math.abs(along) < 2) {
-        const excess = Math.max(0, Math.abs(side) + w.radius - 5.86)
-        x -= Math.sign(side)*a.z*excess
-        z += Math.sign(side)*a.x*excess
-      }
+    if (fire) {
       const dx = x - fire.x, dz = z - fire.z
       const r = Math.hypot(dx, dz), reach = fire.radius + w.radius
       if (r > 0 && r < reach) {
@@ -248,7 +252,7 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
     w.time = shown; w.rawX = x; w.rawZ = z
     w.steerX = w.steerZ = 0
     others.length = 0
-    if (fire) others.push(fire)
+    for (const obstacle of fixed) others.push(obstacle)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
       if (dt > 0) steer(w, b, shown - b.time)
