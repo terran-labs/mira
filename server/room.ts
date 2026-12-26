@@ -38,7 +38,7 @@ import '../src/world/chime/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {
-  BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotTraits,
+  BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotPlayState, type BotTraits,
   type ClientMessage,
   type GameState,
   type ParamWireValue,
@@ -173,6 +173,17 @@ export interface RoomOptions {
 }
 
 const CHIME_KEY = creatureKey({ plan: CREATURE_PLANS.fireChime, group: 0, member: 0 })
+const BOT_PLAY_COOLDOWN_S = 600
+const BOT_PLAY_MAX_BREAKS = 10
+const BOT_PLAY_MAX_ENTRIES = 64
+
+interface StoredBotPlay {
+  stopped?: true
+  /** Server epoch seconds (`this.now() / 1000`) when the play cooldown expires. */
+  cooldownUntil?: number
+  played?: true
+  breaks?: number
+}
 
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
@@ -185,6 +196,8 @@ export interface RoomSnapshot {
   botTraits?: Record<number, BotTraits>
   /** Bots' vehicle overrides by bot id (onBotKindChange). */
   botKinds?: Record<number, BotVehicleKind>
+  /** Per-player playful-bot consent and cooldown expiry, by player id (#978). */
+  botPlay?: Record<number, StoredBotPlay>
   params: Record<string, ParamWireValue>
   it: number
   scores: Record<number, number>
@@ -516,6 +529,8 @@ export class Room {
   private readonly onBanishes?: (list: Banish[]) => void
   /** Bots' personality overrides by bot id (shared/protocol.ts BOT_TRAITS), kept across host changes. */
   private readonly botTraits = new Map<number, BotTraits>()
+  /** Per-player playful-bot consent and cooldown expiry by player id, kept across host changes (#978). */
+  private readonly botPlay = new Map<number, StoredBotPlay>()
   /** Why the host is leaving right now, for the host event (set only during an eject). */
   private leaving: 'ejected' | null = null
   private readonly maxPlayers: number
@@ -889,6 +904,9 @@ export class Room {
       case 'bot-kind':
         this.onBotKindChange(player, msg.bot, msg.kind)
         break
+      case 'bot-play':
+        this.onBotPlay(player, msg.player, msg)
+        break
       case 'banishes':
         if (this.mayModerateHere(player)) this.sendTo(peer, { type: 'banishes', list: this.banished.list() })
         break
@@ -1180,6 +1198,7 @@ export class Room {
     delete this.koth.out[id]
     this.holdFrac.delete(id)
     this.lastContact.delete(id)
+    this.botPlay.delete(id)
     for (const other of this.players.values()) {
       other.shoved.delete(id)
       other.gusted.delete(id)
@@ -1188,6 +1207,7 @@ export class Room {
       this.roomMuted.clear()
       this.holdFrac.clear()
       this.lastContact.clear()
+      this.botPlay.clear()
       this.koth.out = {}
     }
     this.broadcast({ type: 'leave', id })
@@ -1220,6 +1240,7 @@ export class Room {
 
   snapshot(): RoomSnapshot {
     const chime = this.creatures.get(CHIME_KEY)
+    const botPlay = this.persistedBotPlay()
     return {
       ...(chime?.e.chimeVehicle && chime.e.end > this.now() / 1000 ? {
         chime: { e: encodeCreatureEvent(chime.e), vehicle: chime.e.chimeVehicle, blocking: chime.blocking },
@@ -1227,7 +1248,7 @@ export class Room {
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1377,6 +1398,29 @@ export class Room {
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
       const botId = Number(id), kind = cleanBotKind(rawKind)
       if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
+    }
+    this.botPlay.clear()
+    if (s.botPlay && typeof s.botPlay === 'object') {
+      const nowSec = this.now() / 1000
+      for (const [rawId, rawEntry] of Object.entries(s.botPlay)) {
+        if (this.botPlay.size >= BOT_PLAY_MAX_ENTRIES) break
+        const id = Number(rawId)
+        if (!Number.isInteger(id) || id <= 0 || isBotId(id) || !rawEntry || typeof rawEntry !== 'object') continue
+        const entry = rawEntry as Partial<StoredBotPlay>
+        const stopped = entry.stopped === true
+        const played = entry.played === true
+        const breaks = typeof entry.breaks === 'number' && Number.isInteger(entry.breaks) ? Math.max(0, Math.min(BOT_PLAY_MAX_BREAKS, entry.breaks)) : 0
+        const cooldownUntil = typeof entry.cooldownUntil === 'number' && Number.isFinite(entry.cooldownUntil) && entry.cooldownUntil > nowSec
+          ? Math.min(nowSec + BOT_PLAY_COOLDOWN_S, entry.cooldownUntil)
+          : undefined
+        if (!stopped && !played && !breaks && cooldownUntil === undefined) continue
+        this.botPlay.set(id, {
+          ...(stopped ? { stopped: true as const } : {}),
+          ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+          ...(played ? { played: true as const } : {}),
+          ...(breaks > 0 ? { breaks } : {}),
+        })
+      }
     }
     if (s.params && typeof s.params === 'object') {
       for (const id in s.params) {
@@ -1865,6 +1909,7 @@ export class Room {
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
+      botPlay: this.liveBotPlay(),
       ...(this.voice.configured ? { voice: true as const } : {}),
       ...(this.reportSender ? { canReport: true as const } : {}),
     }
@@ -1878,6 +1923,7 @@ export class Room {
       delete welcome.creatures
       delete welcome.chimeVehicle
       delete welcome.portals
+      delete welcome.botPlay
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -2228,10 +2274,28 @@ export class Room {
     if (t) player.info.trim = t
     else delete player.info.trim
     player.info.name = n
+    const wasPlayOff = player.info.play === false
     if (mayPlay) delete player.info.play
     else player.info.play = false
     player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
+    // Toggling "Bots may play with me" off and back on clears any session stop, even across host gaps (#978).
+    if (wasPlayOff && mayPlay) {
+      const existing = this.botPlay.get(player.info.id)
+      if (existing && (existing.stopped || existing.breaks)) {
+        const nowSec = this.now() / 1000
+        const cooldownUntil = existing.cooldownUntil !== undefined && existing.cooldownUntil > nowSec ? existing.cooldownUntil : undefined
+        const next: StoredBotPlay = {
+          ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+          ...(existing.played ? { played: true as const } : {}),
+        }
+        const wire = this.wireBotPlay(next, nowSec)
+        if (wire) this.botPlay.set(player.info.id, next)
+        else this.botPlay.delete(player.info.id)
+        this.broadcast({ type: 'bot-play', player: player.info.id, state: wire })
+        this.persist()
+      }
+    }
   }
 
   /**
@@ -3375,6 +3439,76 @@ export class Room {
     this.broadcast({ type: 'bot-kind', bot: bot.info.id, kind: clean })
     this.broadcast({ type: 'profile', player: bot.info })
     this.persist()
+  }
+
+  private onBotPlay(actor: Player, targetId: unknown, raw: { stopped?: unknown; cooldown?: unknown; played?: unknown; breaks?: unknown }): void {
+    if (actor.info.id !== this.host || actor.heldUntil) return
+    if (typeof targetId !== 'number' || !Number.isInteger(targetId) || targetId <= 0 || isBotId(targetId)) return
+    const target = this.byId(targetId)
+    if (!target || target.info.bot) return
+    const nowSec = this.now() / 1000
+    const stopped = raw.stopped === true
+    const played = raw.played === true
+    const breaks = typeof raw.breaks === 'number' && Number.isInteger(raw.breaks) ? Math.max(0, Math.min(BOT_PLAY_MAX_BREAKS, raw.breaks)) : 0
+    const cooldown = typeof raw.cooldown === 'number' && Number.isFinite(raw.cooldown) ? Math.max(0, Math.min(BOT_PLAY_COOLDOWN_S, raw.cooldown)) : 0
+    const cooldownUntil = cooldown > 0 ? nowSec + cooldown : undefined
+    const entry: StoredBotPlay = {
+      ...(stopped ? { stopped: true as const } : {}),
+      ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+      ...(played ? { played: true as const } : {}),
+      ...(breaks > 0 ? { breaks } : {}),
+    }
+    const wire = this.wireBotPlay(entry, nowSec)
+    if (wire) this.botPlay.set(targetId, entry)
+    else this.botPlay.delete(targetId)
+    this.broadcast({ type: 'bot-play', player: targetId, state: wire })
+    this.persist()
+  }
+
+  private wireBotPlay(entry: StoredBotPlay, nowSec: number): BotPlayState | null {
+    const cooldown = entry.cooldownUntil !== undefined && entry.cooldownUntil > nowSec
+      ? Math.max(0, Math.round((entry.cooldownUntil - nowSec) * 10) / 10)
+      : 0
+    const state: BotPlayState = {
+      ...(entry.stopped ? { stopped: true } : {}),
+      ...(cooldown > 0 ? { cooldown } : {}),
+      ...(entry.played ? { played: true } : {}),
+      ...(entry.breaks && entry.breaks > 0 ? { breaks: entry.breaks } : {}),
+    }
+    return state.stopped || state.cooldown || state.played || state.breaks ? state : null
+  }
+
+  private liveBotPlay(): Record<number, BotPlayState> {
+    const nowSec = this.now() / 1000
+    const out: Record<number, BotPlayState> = {}
+    for (const [id, entry] of [...this.botPlay]) {
+      const target = this.byId(id)
+      if (!target || target.info.bot) continue
+      const wire = this.wireBotPlay(entry, nowSec)
+      if (wire) out[id] = wire
+      else this.botPlay.delete(id)
+    }
+    return out
+  }
+
+  private persistedBotPlay(): Record<number, StoredBotPlay> | undefined {
+    const nowSec = this.now() / 1000
+    const out: Record<number, StoredBotPlay> = {}
+    let count = 0
+    for (const [id, entry] of this.botPlay) {
+      const target = this.byId(id)
+      if (!target || target.info.bot) continue
+      const cooldownUntil = entry.cooldownUntil !== undefined && entry.cooldownUntil > nowSec ? entry.cooldownUntil : undefined
+      if (!entry.stopped && !entry.played && !(entry.breaks && entry.breaks > 0) && cooldownUntil === undefined) continue
+      out[id] = {
+        ...(entry.stopped ? { stopped: true as const } : {}),
+        ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+        ...(entry.played ? { played: true as const } : {}),
+        ...(entry.breaks && entry.breaks > 0 ? { breaks: entry.breaks } : {}),
+      }
+      count++
+    }
+    return count > 0 ? out : undefined
   }
 
   private broadcastGame(event: TagEvent | undefined, actor?: number, target?: number, extra: { from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean } = {}): void {
