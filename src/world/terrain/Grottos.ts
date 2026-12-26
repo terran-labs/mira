@@ -13,8 +13,8 @@ import { SceneryCatalog } from './sceneryCatalog'
  *
  * A grotto is a find, not ground cover: a handful of seeded stands a world, each a dozen or
  * so large mushrooms on flat dry ground away from the roads and the landmark. By day they
- * are matte, earthy forms; after dark their gills breathe light (`fungalGlow`, the light the
- * sea mushrooms had), each cap on its own clock.
+ * are earthy, or frosted on Glacial. After dark their gills breathe light,
+ * each cap on its own clock.
  *
  * A treatment of zero disables grottos. Fresh glacial lakes exclude them even if
  * a host carries a mushroom setting from another biome.
@@ -46,7 +46,7 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalViewGeometry, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
   time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
@@ -61,6 +61,9 @@ import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
+import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
+import { glacialGroundColour } from './glacialGround'
+import { iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
@@ -273,6 +276,7 @@ interface StandLook {
 interface Stand {
   site: GrottoSite
   standLook: StandLook
+  roots?: { colour: THREE.Color; normal: THREE.Vector3 }[]
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
@@ -360,6 +364,8 @@ export function grottoWithin(sites: readonly GrottoSite[], world: { size: number
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
+  private readonly setFinish: (ice: boolean) => void
+  private icy = false
   private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
   private tended: readonly GrottoPlant[] = []
   private planted?: GrottoSite
@@ -594,7 +600,6 @@ export class Grottos implements System {
       }
       return paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
     })() as THREE.Node<'vec3'>
-    this.material.colorNode = skipInNormalsPrePass(grottoColor, vec3(0.5))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -605,12 +610,13 @@ export class Grottos implements System {
     // guarded by nightScaleV > 0.001 so daytime mushroom vertices skip sin(), fract(), and colour mix.
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
     const nightScaleV = nightVisNode.mul(grottoGlowU)
-    const vGrottoEmber = Fn(() => {
+    const emberFor = (ice: boolean) => Fn(() => {
       const res = vec4(0, 0, 0, 0).toVar()
       const ns = nightScaleV.toVar()
       If(ns.greaterThan(0.001), () => {
         const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
-        const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+        const emberColV = ice ? mix(glowC, vec3(0.3, 0.94, 1), 0.72)
+          : mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
         res.assign(vec4(emberColV.mul(ns), grottoBreathV))
       })
       return res
@@ -629,7 +635,8 @@ export class Grottos implements System {
       })
       return glow
     })().toVarying('vWaftLight')
-    this.material.emissiveNode = skipInNormalsPrePass(Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    const vGrottoEmber = emberFor(false)
+    const woodlandLight = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
       const res = vec3(0, 0, 0).toVar()
@@ -691,9 +698,22 @@ export class Grottos implements System {
       })
       // The dark ribs in the dome paint absorb lamplight too.
       return res.add(vec3(.72, .335, .101).mul(borrowed).mul(marked.mul(.7).oneMinus()))
-    })(), vec3(0))
+    })()
 
+    // Select once under the world cover. Ice replaces the woodland paint and
+    // lanterns so the phone never compiles both finishes into the same shader.
     this.material.positionNode = mushroomBendNode(bio, pattern.w)
+    this.setFinish = ice => {
+      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
+      // Ice has no baked woodland shade. Leave the white vertex buffer unbound.
+      this.material.vertexColors = !ice
+      this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
+      this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
+      this.material.roughnessNode = frost ? skipInNormalsPrePass(frost.roughness, float(1)) : null
+      this.material.normalNode = frost ? skipInNormalsPrePass(frost.normal, normalViewGeometry) : null
+      this.material.needsUpdate = true
+    }
+
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
@@ -758,7 +778,7 @@ export class Grottos implements System {
     const id = (style * GROTTO_VARIANTS + plant.variant) * GROTTO_LODS
     let profile = this.profiles.get(id)
     if (!profile) {
-      const contact = buildGrottoContactShape(style, plant.variant, seed)
+      const contact = buildGrottoContactShape(style, plant.variant, seed, this.icy)
       profile = contact.profile
       this.profiles.set(id, profile)
       // The contact samples come from the finest level, so its mesh is the one made with them.
@@ -800,14 +820,18 @@ export class Grottos implements System {
         const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
         let geometry = this.geometries.get(id)
         if (!geometry) {
-          geometry = solidGeometry(buildGrottoShroom(style, variant, seed, lod), true)
+          geometry = solidGeometry(buildGrottoShroom(style, variant, seed, lod, this.icy), true)
           this.geometries.set(id, geometry)
         }
         const mesh = new THREE.InstancedMesh(geometry, this.material, room)
-        // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
+        // Bind ground data to the mesh, since different stands share the same geometry.
+        if (s.roots) {
+          mesh.userData.iceGround = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+          mesh.userData.iceNormal = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+        }
         for (let k = 0; k < room; k++) {
           mesh.setMatrixAt(k, this.hiddenMatrix)
-          mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
+          if (!s.roots) mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
         }
         mesh.count = 0
         mesh.visible = false
@@ -902,6 +926,13 @@ export class Grottos implements System {
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
       pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
+    // Read each root's colour and slope once, without a terrain texture.
+    const phases = this.icy ? glacialFieldPhases(data.seed) : null
+    const roots = phases ? site.plants.map(({ x, z }) => {
+      const normal = this.sampler.normalAt(x, z, new THREE.Vector3())
+      const cover = sampleGlacialField(x, z, data.size, phases)
+      return { normal, colour: tone(glacialGroundColour(cover, 1 - normal.y, [0, 0, 0])) }
+    }) : undefined
     const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
     let youngTotal = 0
     const groundY = this.sampler.heightAt(site.x, site.z)
@@ -921,7 +952,7 @@ export class Grottos implements System {
     }
     const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
     this.stands.push({
-      site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      site, standLook, roots, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
       builtMaxLod: -1, physicsBuilt: false,
       level: new Int8Array(site.plants.length).fill(-1),
       x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
@@ -937,8 +968,18 @@ export class Grottos implements System {
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data
-    // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
-    if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
+    const ice = Math.round(data.settings.look) === LOOK_GLACIAL
+    // A change of planet can keep the seed. Discard frosted shades on the way out too.
+    if (data.seed !== this.builtSeed || ice !== this.icy) {
+      for (const g of this.geometries.values()) g.dispose()
+      this.geometries.clear()
+      if (data.seed !== this.builtSeed) this.profiles.clear()
+      this.builtSeed = data.seed
+    }
+    if (!this.material.emissiveNode || ice !== this.icy) {
+      this.icy = ice
+      this.setFinish(ice)
+    }
     const n = new THREE.Vector3()
     this.sites = buildGrottoLayout(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
@@ -1435,6 +1476,12 @@ export class Grottos implements System {
       if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
+      if (s.roots) {
+        const { colour, normal } = s.roots[i]
+        mesh.userData.iceGround.setXYZ(slot, colour.r, colour.g, colour.b)
+        mesh.userData.iceNormal.setXYZ(slot, normal.x, normal.y, normal.z)
+        continue
+      }
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
       // elders deeper and duller. And each a shade of its own.
       const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
@@ -1445,6 +1492,10 @@ export class Grottos implements System {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = true
+      if (s.roots) {
+        mesh.userData.iceGround.needsUpdate = true
+        mesh.userData.iceNormal.needsUpdate = true
+      }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     }
   }
