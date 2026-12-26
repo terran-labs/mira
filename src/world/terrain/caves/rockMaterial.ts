@@ -162,12 +162,14 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   const light = cavernData.y
   const glow = cavernData.z
   const volcanic = cavernData.w
-  // The cavity fill (#602) has its own vertex value. It must never share one with the mask: the GPU
-  // blends vertex values across each triangle, so a packed value unpacked with floor() steps into
-  // contour lines wherever two corners differ. Arches carry no fill and their material never reads it.
-  const fill = isArch ? float(0) : attribute('caveFill', 'float')
-  // Where the rock's sky light is the mouth's (#644); arches carry none.
-  const mouthW = isArch ? float(0) : attribute('caveMouth', 'float')
+  // Keep fill, mouth light and unsigned glow in separate channels of
+  // one varying. Three scalar locations overflow Ultra's 16 input limit.
+  const caveLight = varying(vec3(
+    isArch ? float(0) : attribute('caveFill', 'float'),
+    isArch ? float(0) : attribute('caveMouth', 'float'),
+    abs(glow),
+  ), 'vCaveLight')
+  const fill = caveLight.x, mouthW = caveLight.y
   // Frost fills sediment seams. Sample the same rock at metre scale
   // in all three world axes so the flat floor has grain without stripes.
   const frost = biomeA.y.mul(archOn.select(float(0), float(1)))
@@ -303,7 +305,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     const out = vec3(0).toVar()
     // Interpolate intensity separately from the signed colour. A triangle
     // spanning firelit snow and blue ice otherwise has a black seam.
-    const g = varying(abs(glow)).mul(lavaGlow).toVar()
+    const g = caveLight.z.mul(lavaGlow).toVar()
     If(g.greaterThan(0.001), () => {
       // Fade interior magma bounce past 120..260 m so distant mountain caves never
       // read as a bright floating disc across a dark valley at night (#615).
