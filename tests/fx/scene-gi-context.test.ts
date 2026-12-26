@@ -17,6 +17,6 @@ it('keeps filtered scene lighting out of the fullscreen pass that produces it', 
     builder.build()
     return builder.fragmentShader
   }
-  expect(compile(new QuadMesh(material))).not.toContain('textureSample')
-  expect(compile(new Mesh(new PlaneGeometry(), material))).toContain('textureSample')
+  expect(compile(new QuadMesh(material))).not.toMatch(/\btexture(?:Sample|Load)\w*\(/)
+  expect(compile(new Mesh(new PlaneGeometry(), material))).toMatch(/\btexture(?:Sample|Load)\w*\(/)
 })
