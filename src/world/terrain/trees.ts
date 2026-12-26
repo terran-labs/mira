@@ -15,9 +15,10 @@ import { scenerySpringPhysics } from '../../../shared/previewParams'
  * like the terrain chunks, so forest continues across the seam.
  */
 import * as THREE from 'three/webgpu'
-import { vertexColor } from 'three/tsl'
+import { attribute, vertexColor } from 'three/tsl'
+import type { FootLayers } from './material'
 import { CANOPY_GREEN, CANOPY_SHARE, LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
-import { usePlantIrradiance, useRoughEnvironment } from './vegBlend'
+import { rootInGround, usePlantIrradiance, useRoughEnvironment } from './vegBlend'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
@@ -48,7 +49,7 @@ import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
 import { ConiferForest, coniferHandoverBand, coniferImpostorFar, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
-import { BARK_RELIEF, coniferMaterial } from './conifers/coniferMaterial'
+import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
 import { LOOK_DESERT } from './biomeFlora/desertLayout'
 
@@ -314,6 +315,9 @@ export function treeUsesCanopy(data: Pick<TerrainData, 'settings'>, species: num
 /** Species that are stone, not plants: the owner's rule on vegetation (issue 533) is not theirs. */
 export const TREE_MINERALS: readonly number[] = [SPECIES.crystal]
 
+/** What a tree can be planted in, on every world this system plants (#1067). */
+const TREE_GROUND: FootLayers = { alpine: true, badlands: true, shore: true }
+
 /** Continuous fluted root flare. Analytic slope keeps lighting continuous across rings. */
 function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const b = new Builder()
@@ -322,12 +326,10 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
   const drBase = (tip - radius) * invHeight
   const leanSlope = lean * invHeight
   const rings = [-0.5, 0, 0.28, 0.65, 1.2, height]
-  const soil = C(0x493b2b)
-  const sr = soil.r, sg = soil.g, sb = soil.b
   const br = bark.r, bg = bark.g, bb = bark.b
   const cr = crown.r, cg = crown.g, cb = crown.b
   const pos = b.pos, nor = b.nor, col = b.col, idx = b.idx
-  function vertex(y: number, side: number, expY: number, soilW: number) {
+  function vertex(y: number, side: number, expY: number) {
     const a = side * (Math.PI / 6)
     const ca = Math.cos(a), sa = Math.sin(a)
     const root = radius * 0.65 * (1 + 0.45 * Math.cos(3 * a)) * expY
@@ -342,17 +344,14 @@ function rooted(species: number, bark: THREE.Color, crown = bark): Builder {
     pos.push(leanSlope * y + r * ca, y, r * sa)
     nor.push(nx * invN, ny * invN, nz * invN)
     const tCrown = y > 0 ? y * invHeight : 0
-    const mr = br + (cr - br) * tCrown
-    const mg = bg + (cg - bg) * tCrown
-    const mb = bb + (cb - bb) * tCrown
-    col.push(mr + (sr - mr) * soilW, mg + (sg - mg) * soilW, mb + (sb - mb) * soilW)
+    // Bark all the way down: the ground's colour at the foot is the shader's (rootInGround, #1067).
+    col.push(br + (cr - br) * tCrown, bg + (cg - bg) * tCrown, bb + (cb - bb) * tCrown)
   }
   const base = pos.length / 3
   for (let row = 0; row < rings.length; row++) {
     const y = rings[row]
     const expY = Math.exp(-y * 2)
-    const soilW = expY < 1 ? expY : 1
-    for (let i = 0; i < 12; i++) vertex(y, i, expY, soilW)
+    for (let i = 0; i < 12; i++) vertex(y, i, expY)
   }
   for (let row = 1; row < rings.length; row++) {
     const rLo = base + (row - 1) * 12
@@ -695,6 +694,7 @@ export class Trees implements System {
     // Bushes and small cacti bend on their springs (issue 710): only meshes with a chain patch look
     // their instances up; every other tree is placed as before and keeps its temporal history.
     this.material.positionNode = landChainPosition()
+    rootInGround(this.material, { layers: TREE_GROUND })
     Object.assign(this.material, { stationaryPositionHistory: stationaryHistory() })
     applyCurve(this.material, 'instance')
     applyCurve(this.glow, 'instance')
@@ -737,6 +737,7 @@ export class Trees implements System {
       useRoughEnvironment(material)
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       material.positionNode = landChainPosition()
+      rootInGround(material, { layers: TREE_GROUND })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.needleMaterial = material
@@ -1021,6 +1022,7 @@ export class Trees implements System {
     // their pixel size it is invisible and it adds three texture reads.
     if (!this.coniferMaterial) {
       const material = coniferMaterial(this.coniferAtlasTexture, { fade: true, relief: resolvedQualityProfile() === 'mobile' ? 0 : BARK_RELIEF })
+      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus(), trunk: trunkFoot })
       prepare(material)
       this.coniferMaterial = material
     }
@@ -1061,6 +1063,7 @@ export class Trees implements System {
       if (resolvedQualityProfile() === 'mobile') material.userData.leanFog = 'fx'
       usePlantIrradiance(material)
       material.positionNode = landChainPosition()
+      rootInGround(material, { layers: TREE_GROUND, wood: attribute('leaf', 'float').oneMinus() })
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material, 'instance')
       this.shrubMaterial = material
