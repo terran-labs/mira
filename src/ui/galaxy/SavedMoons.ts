@@ -1,3 +1,4 @@
+import { isMergedWorld, worldIdOf } from '../../../shared/recipes'
 import { planetById } from '../../world/planets'
 import { captionBlocked, discClearance, type ScreenBox, type ScreenDisc } from './labels'
 import { savedName, type SavedWorld } from './savedWorlds'
@@ -53,9 +54,9 @@ export class SavedMoons {
     for (let i = 0; i < entryCount; i++) {
       const entry = this.entries[i]
       const button = this.buttons[i]
-      const legacy = entry.recipeId === 'badlands' || entry.recipeId === 'ares'
+      const legacy = isMergedWorld(entry.recipeId)
       // The orbit is a display anchor. The button still opens the original saved record.
-      const anchorId = legacy ? 'desert' : entry.recipeId
+      const anchorId = worldIdOf(entry.recipeId)
       const anchor = places.find(place => place.id === anchorId && place.visible)
       const parents = legacy
         ? [...(anchor ? [anchor] : []), ...places.filter(place => place.visible && place !== anchor)]
