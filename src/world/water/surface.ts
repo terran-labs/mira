@@ -65,7 +65,8 @@ import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { createShoreFoam } from './shorelineFoam'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface } from './mobileSea'
@@ -801,6 +802,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     glacialGravel.value = Number(glacial)
   }) : null
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
+  const localFoam = mode === 'sea' && !still && qualityLevel.value >= 3 ? createShoreFoam(level) : null
+  if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
@@ -1619,6 +1622,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
         sFoam.assign(profile.mul(profile).mul(broken).mul(shoreFoam).mul(mix(float(0.8), float(1), isSeaF)))
       })
+      if (localFoam) {
+        const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
+        sFoam.assign(max(sFoam, localFoam.foam(p.xz, lace).mul(shoreFoam)))
+      }
       If(isSea, () => {
         const d = depth.toVar()
         If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)).and(breakup.greaterThan(0.3)), () => {
@@ -1744,7 +1751,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${localFoam ? ':shore' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -2111,12 +2118,16 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
 
   return {
     material,
-    ...(canopyBed ? { setCanopy: canopyBed.setCanopy } : {}),
+    ...(canopyBed || localFoam ? { setCanopy(data: CanopyWorld) {
+      canopyBed?.setCanopy(data)
+      localFoam?.setWorld(data)
+    } } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
+      localFoam?.setBed(bed)
       if (canopyBed) canopyBed.setBed(bed)
       else bedMap.value = bed.texture
       const w = bed.texture.image.width
