@@ -11,7 +11,7 @@ import { paletteFor } from '../palettes'
 import { LOOK_KALRAITH, LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
 
 /** Regional habitat only. The soil test in sites.ts decides where a plant can root within it. */
-export const WELL_INSIDE = 0.8
+const WELL_INSIDE = 0.8
 
 /** Match the foot to the ash in a pocket within the glass province. */
 export function soilTone(onFire = true): T.Color {
@@ -31,7 +31,7 @@ export function glassRichness(look: number, x: number, z: number, size: number):
   if (look === LOOK_OBSIDIAN) return 1
   let sum = 0
   for (const [dx, dz] of ROUND) sum += obsidianCountry(look, x + dx * EDGE, z + dz * EDGE, size)
-  return Math.max(0, (sum / ROUND.length - 0.33) / 0.67)
+  return Math.min(1, sum / ROUND.length * 2)
 }
 
 /** Does this world have any obsidian country to plant? Looks at a coarse grid, so it is cheap enough to ask at boot. */

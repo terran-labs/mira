@@ -23,8 +23,8 @@ import type { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_OBSIDIAN, obsidianCountry } from '../regionalGeology'
-import { WELL_INSIDE, glassRichness, hasGlassCountry } from './country'
+import { LOOK_OBSIDIAN } from '../regionalGeology'
+import { glassRichness, hasGlassCountry } from './country'
 
 export const OBSIDIAN_KINDS = ['spire', 'globe', 'reed', 'fern', 'moss'] as const
 export type ObsidianKind = typeof OBSIDIAN_KINDS[number]
@@ -180,7 +180,6 @@ export function* obsidianPlantSiteSteps(
     const shape = OBSIDIAN_SHAPE[kind]
     const lean = Math.sqrt(leanX * leanX + leanZ * leanZ)
     const radius = scale * (shape.radius + lean * shape.height * tall)
-    if (obsidianCountry(look, x, z, size) <= WELL_INSIDE) return null
     if (!permitsRoot(sampler, x, z)) return null
     if (planted.overlaps(x, z, radius, 0.04)) return null
     const drawn = kind === 'moss' ? SPREAD : 1
@@ -206,7 +205,8 @@ export function* obsidianPlantSiteSteps(
     if (occupied.overlaps(x, z, radius, 2) || forest.overlaps(x, z, radius)) return null
     if (nearEnclosurePlan(data, x, z, radius + 6, y)) return null
     if (bankAt(banks, x, z, LAVA_CLEAR + radius, bank)) return null
-    // Thinner toward the edge of the glass, by a chance that comes from the place itself.
+    // Seek ash pockets within or beside glass flows. The regional check samples
+    // the surroundings, never requiring glass under the root itself.
     if (hash2(Math.floor(x * 8), Math.floor(z * 8), data.seed) / 4294967296 >= glassRichness(look, x, z, size)) return null
     const site: ObsidianSite = {
       x, y, z, kind, scale, tall, yaw, radius, leanX, leanZ, tint,
@@ -368,7 +368,7 @@ export function* obsidianPlantSiteSteps(
     const x = -half + (cx + 0.2 + 0.6 * random()) * CELL, z = -half + (cz + 0.2 + 0.6 * random()) * CELL
     const roll = random(), pick = random(), big = random()
     const patch = fbm(x * 0.0061 + 3.7, z * 0.0061 - 9.2, data.seed ^ 0x86, 3)
-    if (roll > 0.12 + 1.9 * patch || obsidianCountry(look, x, z, size) <= WELL_INSIDE) continue
+    if (roll > 0.12 + 1.9 * patch || glassRichness(look, x, z, size) <= 0) continue
     const y = ground(x, z)
     if (!(y > SEA_LEVEL + SHORE_CLEAR)) continue
     const dx = wrapDelta(start.x, x, size), dz = wrapDelta(start.z, z, size)
