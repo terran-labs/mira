@@ -47,7 +47,8 @@ const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 
 const LEFT_INBOARD: Point = [-.58, .12, -.32]
-const RIGHT_LIFT: Point = [-1.06, .06, -.13]
+// Sweep the trailing heel behind the tail root as the pelvis clears the door.
+const RIGHT_LIFT: Point = [-1.06, .06, -.09]
 const RIGHT_INBOARD: Point = [-.54, .15, -.09]
 const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
 
@@ -63,7 +64,7 @@ const LEFT_SILL: readonly BootBeat[] = [
 ]
 const RIGHT_SILL: readonly BootBeat[] = [
   { time: .72, sole: RIGHT_LIFT },
-  { time: .865, sole: [-1.12, .55, -.13], toeDown: .24 },
+  { time: .865, sole: [-1.12, .55, -.065], toeDown: .24 },
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
   { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
