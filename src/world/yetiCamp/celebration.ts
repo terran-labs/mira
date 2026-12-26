@@ -35,11 +35,11 @@ import { ash, bark, cord, cos, PI, sin, V } from './objects/surface'
 
 /** Single source of truth shared by festive visuals (`celebration.ts`) and solid colliders (`solids.ts`). */
 export const FESTIVE_CAMP_LAYOUT = {
-  presentHut: { x: -5.55, z: 3.45, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
+  presentHut: { x: -6.72, z: 4.12, angle: .86, halfW: 1.15, halfD: .88, height: 1.72 },
   leftTent: { x: -4.85, z: -7.25, doorYaw: .62, radius: 1.30, height: 2.35 },
   rightTent: { x: 6.95, z: -5.25, doorYaw: -.95, radius: 1.30, height: 2.35 },
-  starTree: { x: -4.75, z: 1.35, radius: .52, height: 1.66 },
-  snowYeti: { x: 5.35, z: 1.85, facing: -2.15, radius: .42, height: 1.50 },
+  starTree: { x: -6.18, z: -.65, radius: .52, height: 1.66 },
+  snowYeti: { x: 6.37, z: 1.81, facing: -2.15, radius: .42, height: 1.50 },
 } as const
 
 export type FestiveSolidKind = keyof typeof FESTIVE_CAMP_LAYOUT
@@ -847,12 +847,12 @@ export function createCampCelebration({ seed, mobile, ground, initialCycle, onRe
     // 7. Silhouette-adapting glowing cultural lamps flanking the entrance, hut, and shelter!
     if (cycle.campProps.lanterns || cycle.campProps.diyas) {
       const lampSpots: readonly [number, number][] = detail === 0
-        ? [[-4.35, 5.25], [4.35, 5.25], [-3.15, -5.45], [3.15, -5.45]]
+        ? [[-4.98, 5.94], [4.98, 5.94], [-3.15, -5.92], [3.15, -5.92]]
         : [
-          [-4.35, 5.25], [4.35, 5.25],
-          ...(activeSet.has('presentHut') ? [[-4.40, 2.45], [-6.40, 4.40]] as [number, number][] : []),
-          [-3.15, -5.45], [3.15, -5.45],
-          [4.85, 1.45], [-4.45, .65],
+          [-4.98, 5.94], [4.98, 5.94],
+          ...(activeSet.has('presentHut') ? [[-5.95, 2.86], [-7.56, 5.14]] as [number, number][] : []),
+          [-3.15, -5.92], [3.15, -5.92],
+          [5.92, .65], [-6.19, 1.04],
         ]
       for (let i = 0; i < lampSpots.length; i++) {
         addCulturalLamp(frame, glow, ground, lampSpots[i][0], lampSpots[i][1], cycle, phase + i * 1.7)
