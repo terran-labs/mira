@@ -46,13 +46,13 @@ export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N,
       const drift = smoothstep(0.01, 0.1, y.sub(0.13).abs()).oneMinus()
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
       const stalk = stem.mul(fibre.mul(0.26).add(0.31)).add(vec3(0.09, 0.14, 0.17).mul(drift))
-      paint.assign(vec4(mix(ground, stalk, rise), mix(0.88, 0.55, rise)))
+      paint.assign(vec4(vec3(mix(ground, stalk, rise)), mix(0.88, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
       const dome = mix(rim, cap, smoothstep(3.25, 4.9, zone))
       const deep = mix(gill, dome, smoothstep(1.35, 2.8, zone)).mul(cloud.mul(0.21).add(0.38))
       const clear = mix(deep, cap.mul(0.76), edge)
-      paint.assign(vec4(mix(clear, mark, frost), float(0.49).sub(edge.mul(0.2)).add(frost.mul(0.27))))
+      paint.assign(vec4(vec3(mix(clear, mark, frost)), float(0.49).sub(edge.mul(0.2)).add(frost.mul(0.27))))
     })
     return paint
   })().toVar()
