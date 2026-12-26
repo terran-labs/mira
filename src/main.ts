@@ -217,6 +217,12 @@ async function main(): Promise<void> {
   const { saved, source, freshAlpineSelection } = applyStartWorld(resumeQuery, reloaded && !localView && !query.has('forge') ? sessionStore() : null,
     navigator.webdriver ? () => 1 : randomSeed, destination.world, Boolean(publicWorldClaim(destination.room)))
   if (saved && recoveredRoom && destination.world?.seed === saved.seed) saved.room = recoveredRoom
+  // Expand the invitation only in memory. A reload keeps the vehicle the driver switched to.
+  const direct = !saved && linkStart.direct
+  if (direct) {
+    query.set('autoplay', '1')
+    query.set('vehicle', direct.vehicle)
+  }
   // A plain first visit enters a planet's public world: build that one, not the random draw (#866).
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
@@ -432,7 +438,7 @@ async function main(): Promise<void> {
     // An explicit vehicle wins, then a matching resume or the saved vehicle preference.
     const choice = readVehicleChoice()
     const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
-    const initialConfig = resolveVehicleConfig(kind, choice.vehicleConfigs?.[kind] ?? 0)
+    const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true

@@ -6,6 +6,7 @@
 import { type BuildAction, type BuildFeature, buildManifest, issueURL, playtestURL } from './buildManifest'
 import { FEEDBACK_KEY, VERDICTS, allMarkdown, cardMarkdown, feedbackEvent, loadFeedback, reviewedCount, saveFeedback, setNote, toggleVerdict } from './sunFeedback'
 import { specimenPrint } from './specimenPrint'
+import { copyText } from './clipboard'
 import { sectionLink } from './routes'
 import type { VignetteFrame } from './vignetteRenderer'
 
@@ -14,21 +15,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
   if (className) node.className = className
   if (text) node.textContent = text
   return node
-}
-
-/** The clipboard, or the old way where a frame is not allowed it. Resolves false when neither works. */
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true } catch { /* fall through */ }
-  const area = el('textarea')
-  area.value = text
-  area.setAttribute('readonly', '')
-  area.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0'
-  document.body.append(area)
-  area.select()
-  let done = false
-  try { done = document.execCommand('copy') } catch { /* no clipboard at all */ }
-  area.remove()
-  return done
 }
 
 /** Verdicts and notes to the game's own event endpoint: never awaited, never retried, silent offline. */
