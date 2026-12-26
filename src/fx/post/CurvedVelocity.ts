@@ -8,12 +8,16 @@ export const REJECT_HISTORY_VELOCITY = 4
 /** Object and instance history projected with the same planet bend as the visible mesh. */
 export class CurvedVelocity extends VelocityNode {
   private frame = -1
-  /** Pictures drawn so far, the last of them that each object and each skeleton was in, and how many instances an object had then. */
+  /**
+   * Pictures drawn so far, the last of them that each object and each skeleton was in, and how many instances
+   * an object had then (#820, #1231). `carried` is 1 when the object was drawn in the previous frame, else 0.
+   */
   private pictures = 0
-  private readonly drawnIn = new WeakMap<object, number>()
+  private readonly drawn = new WeakMap<object, { at: number; carried: boolean }>()
   private readonly drawnCount = new WeakMap<object, number>()
   /** How many instances of the object being drawn were in the picture before. */
   private readonly known = uniform(0, 'uint')
+  private readonly carried = uniform(1)
   private readonly currentState = new Vector3()
   private readonly previousState = new Vector3()
   private readonly currentBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.currentState)
@@ -32,19 +36,21 @@ export class CurvedVelocity extends VelocityNode {
     return undefined
   }
 
-  /** Whether this was in the picture before, asked once or more in each picture it is in. */
+  /** Whether this was in the picture before; repeated draws in the same frame keep the first draw's answer. */
   private stayed(thing: object): boolean {
-    const last = this.drawnIn.get(thing)
-    this.drawnIn.set(thing, this.pictures)
-    return last !== undefined && last >= this.pictures - 1
+    let seen = this.drawn.get(thing)
+    if (!seen) this.drawn.set(thing, seen = { at: -1, carried: false })
+    if (seen.at !== this.pictures) { seen.carried = seen.at === this.pictures - 1; seen.at = this.pictures }
+    return seen.carried
   }
 
   /**
    * Three remembers where a thing was drawn last, however long ago that is. One that was hidden and comes back somewhere else, as pooled effects, levels
-   * of detail and vehicles do, would cross the screen in its first picture and smear whatever is behind it. It starts out at rest instead (#820).
+   * of detail and vehicles do, would cross the screen in its first picture and smear whatever is behind it. It starts out at rest instead (#820, #1231).
    */
   private startAtRest(object: Object3D): void {
     const stayed = this.stayed(object)
+    this.carried.value = stayed ? 1 : 0
     if (!stayed) this.previousModelWorldMatrix.value.copy(object.matrixWorld)
     const { skeleton } = object as Partial<SkinnedMesh>
     // The levels of an animal share its bones: they stay in the picture while one level takes over from another.
@@ -69,8 +75,12 @@ export class CurvedVelocity extends VelocityNode {
     const stationaryHistory = material.stationaryPositionHistory
     if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
     const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
-    const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
-    const previous: any = ((builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh ? instanceIndex.lessThan(this.known).select(stayed, current) : stayed).toVar()
+    // Instances keep their previous matrices in a buffer only the shader reads, so leave out unseen meshes or new slots.
+    const instanced = (builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh
+    const hasHistory = instanced ? this.carried.greaterThan(0.5).and(instanceIndex.lessThan(this.known)).toVar() : null
+    const before: any = hasHistory ? hasHistory.select(positionPrevious, positionLocal).toVar() : positionPrevious
+    const stayed: any = this.previousModelWorldMatrix.mul(vec4(before, 1))
+    const previous: any = (hasHistory ? hasHistory.select(stayed, current) : stayed).toVar()
     const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
     const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
     // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
@@ -81,7 +91,7 @@ export class CurvedVelocity extends VelocityNode {
     if (stationaryHistory) {
       // This material carries its current deformation to positionPrevious. That is exact
       // at rest. During motion encode the normal rejection in the same clip varying.
-      const change = positionPrevious.sub(positionLocal).toVar()
+      const change = before.sub(positionLocal).toVar()
       const reject = stationaryHistory.and(dot(change, change).greaterThan(1e-10))
       prior = reject.select(vec4(currentClip.xy.sub(currentClip.w.mul(REJECT_HISTORY_VELOCITY)), currentClip.zw), prior)
     }
