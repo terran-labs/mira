@@ -52,7 +52,7 @@ import { sealTrail } from './sealTrail'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
-import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
+import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
@@ -441,14 +441,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!pod || !leadsNow || !pod.members[m]) { hide(a); continue }
       const n = a.notice, planX = a.body.x, planZ = a.body.z
       approach(n, a.body.x, a.body.z, a.body.yaw, m === looker ? lookAt : undefined, deepWater, dt)
-      if (n.interest > 0) {
-        a.body.x += (n.x - a.body.x) * n.lean; a.body.z += (n.z - a.body.z) * n.lean
-        a.body.y += (pod.sea - 1.1 - a.body.y) * n.interest
-        a.body.yaw += n.turn
-        a.body.pitch *= 1 - n.interest
-        a.pose.stroke *= 1 - 0.8 * n.interest
-        if (n.interest > 0.5) a.body.act = 'look'
-      }
+      narwhalVisit(pod, m, shown, a.body, a.pose, n)
       if (!place(a, NARWHAL_LEVELS, reach, size)) continue
       if (!paused) syncField(a, NARWHAL_FIELD, a.body.y, dt, last, vehicles, mobile)
       a.model.pose(a.pose, shown)

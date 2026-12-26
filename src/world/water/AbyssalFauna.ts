@@ -466,7 +466,7 @@ function fitCircuit(water: FaunaWater, x0: number, z0: number, cell: number, cei
   const wing = m.scale + .1
   const rx = Math.hypot(m.a * m.ct, m.b * m.st), rz = Math.hypot(m.a * m.st, m.b * m.ct)
   const fit = Math.min(1, (cell * .5 - wing) / Math.max(rx, rz))
-  for (let scale = fit; scale >= .2; scale *= .8) {
+  circuit: for (let scale = fit; scale >= .2; scale *= .8) {
     const cx = inset(m.cx, x0, cell, rx * scale + wing), cz = inset(m.cz, z0, cell, rz * scale + wing)
     const a = m.a * scale, b = m.b * scale
     let floor = -Infinity, top = Infinity
@@ -474,12 +474,12 @@ function fitCircuit(water: FaunaWater, x0: number, z0: number, cell: number, cei
       const u = k * Math.PI / 8, ex = a * Math.cos(u), ez = b * Math.sin(u)
       const x = cx + ex * m.ct - ez * m.st, z = cz + ex * m.st + ez * m.ct
       const depth = waterDepthAt(water, x, z)
-      if (depth < MANTA_MIN_DEPTH - 3) { floor = Infinity; break }
+      if (depth < MANTA_MIN_DEPTH - 3) continue circuit
       const sea = still(water, x, z)
       floor = Math.max(floor, sea - depth + 3)
       top = Math.min(top, sea - SURFACE_CLEAR - 1)
     }
-    if (top - floor < 1) continue
+    if (!(top - floor >= 1)) continue
     const heave = Math.min(m.heave, .4 * (top - floor))
     const y = Math.max(floor + heave, Math.min(m.y, top - heave, ceiling - heave - .5))
     if (water.isInsideCavernAt?.(cx, y, cz)) continue

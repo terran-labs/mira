@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest'
 import { Line3, Vector3, type Object3D } from 'three/webgpu'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
+import { approach, newAttention } from '../../src/world/creatures/iceFauna/attention'
 import { buildNarwhal } from '../../src/world/creatures/iceFauna/models'
-import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { leadDepthAt, narwhalAt, narwhalVisit, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -44,7 +45,7 @@ function swimmer(batch: FaunaBatch, palette: ReturnType<typeof materials>, scale
     tusk.start.set(.57, .017, -.09).applyMatrix4(head.matrixWorld)
     tusk.end.set(2.683, .017, -.09).applyMatrix4(head.matrixWorld)
   }
-  return { body, pose, place, balls, tusk, ivory: .012 * scale }
+  return { body, pose, notice: newAttention(), place, balls, tusk, ivory: .012 * scale }
 }
 
 type Swimmer = ReturnType<typeof swimmer>
@@ -61,13 +62,28 @@ function intersects(a: Swimmer, b: Swimmer) {
   if (a.tusk.distanceSqToLine3(b.tusk) < (a.ivory + b.ivory) ** 2) return ['tusk (head)', 'tusk (head)']
 }
 
-it('keeps the narwhal family apart through a day of turns, breaths and greetings', () => {
+// Park beside the seam where two adults kept turning through each other.
+// With the camera at the origin each adult sees the car on its own map
+// image. Only the nearest adult within 14 m gets a new target this step.
+function parkedVisitor(family: Swimmer[], size: number) {
+  let nearest = 14 ** 2, m = -1, x = 0, z = 0
+  for (let i = 0; i < 3; i++) {
+    const b = family[i].body
+    const px = -1021.25 - Math.round(-b.x / size) * size
+    const pz = -723.75 - Math.round(-b.z / size) * size
+    const d = (px - b.x) ** 2 + (pz - b.z) ** 2
+    if (d < nearest) { nearest = d; m = i; x = px; z = pz }
+  }
+  return { m, x, z }
+}
+
+it('keeps the narwhal family apart through a day of turns, breaths, greetings and visits', () => {
   const batch = new FaunaBatch(), palette = materials(false)
   // Count an uninterrupted contact once per pair, even when the bones
-  // involved change. Finish both days so the first encounter hides none.
+  // involved change. Finish every day so the first encounter hides none.
   const encounters: string[] = [], step = .25
   try {
-    for (const seed of [526290, 731459]) {
+    for (const [seed, parked] of [[526290, false], [731459, false], [526290, true]] as const) {
       applyPlanet('ice', seed)
       snapSeaLevel()
       const data = sharedTerrain(seed, currentTerrainSettings()), keeper = new LeadKeeper()
@@ -77,10 +93,20 @@ it('keeps the narwhal family apart through a day of turns, breaths and greetings
       expect(pod.members).toHaveLength(4)
       const family = pod.members.map(m => swimmer(batch, palette, m.scale))
       const day = effectiveDayLength(), active = new Set<number>()
+      const deepWater = (x: number, z: number) => leadDepthAt(leads, world, x, z, data.cell) > 3.5
+      let visited = false
       for (let dt = 0; dt < day; dt += step) {
         const t = 1_800_000_000 + dt
+        for (const [m, a] of family.entries()) narwhalAt(pod, m, leads, world, data.cell, t, a.body, a.pose)
+        const car = parked && parkedVisitor(family, data.size)
         for (const [m, animal] of family.entries()) {
-          narwhalAt(pod, m, leads, world, data.cell, t, animal.body, animal.pose)
+          if (car) {
+            const { body, pose, notice } = animal
+            const { x, z, yaw } = body
+            approach(notice, x, z, yaw, m === car.m ? car : undefined, deepWater, dt ? step : 30)
+            narwhalVisit(pod, m, t, body, pose, notice)
+            if (body.act === 'look' && (body.yaw !== yaw || pose.headYaw !== 0)) visited = true
+          }
           animal.place(t)
           for (let j = 0; j < m; j++) {
             const pair = m * family.length + j, other = family[j], hit = intersects(other, animal)
@@ -88,11 +114,12 @@ it('keeps the narwhal family apart through a day of turns, breaths and greetings
             if (active.has(pair)) continue
             active.add(pair)
             const u = (t + pod.offset) % pod.period
-            encounters.push(`Seed ${seed}, ${t}, ${(u - pod.out).toFixed(2)} s from greeting, ` +
+            encounters.push(`Seed ${seed} ${parked ? 'parked' : 'free'}, ${t}, ${(u - pod.out).toFixed(2)} s from greeting, ` +
               `${j} ${other.body.act} ${hit[0]} meets ${m} ${animal.body.act} ${hit[1]}`)
           }
         }
       }
+      if (parked) expect(visited, 'The parked visitor never drew a look').toBe(true)
     }
     expect(encounters.length, encounters.join('\n')).toBe(0)
   } finally {

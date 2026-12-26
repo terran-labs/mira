@@ -105,6 +105,18 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
       ({ fi, mi, length, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
     expect(plan.families.length).toBeGreaterThan(1)
     expect(plan.watch).toBeDefined()
+    // A discrete switch of depth at the edge of a ring could cross a
+    // neighbour between samples. No swimmer travels a cm in 20 microseconds.
+    for (const { fi, mi } of sharks) {
+      const family = plan.families[fi]
+      for (const leg of family.legs) {
+        const edge = leg.start - family.phase
+        const a = whaleSharkPose(plan, fi, mi, edge - .00001, newPose())
+        const b = whaleSharkPose(plan, fi, mi, edge + .00001, newPose())
+        if (Math.hypot(wrapDistance(a.x, a.z, b.x, b.z, plan.size), a.y - b.y) > .01)
+          throw Error(`Seed ${seed}, shark ${fi}.${mi} jumps at a ${leg.kind} boundary at ${edge}`)
+      }
+    }
     const watch = plan.watch!, start = 1_800_000_000
     for (let t = start; t < start + effectiveDayLength(); t += .5) {
       for (let i = 0; i < sharks.length; i++) {
@@ -168,6 +180,7 @@ it('keeps neighbouring jelly bells apart through their entire drift', () => {
 it('leaves a wing between neighbouring manta circuits and a clear way past the swarm all day', () => {
   let shared = 0
   for (const { x, z, width, day, mantas, jellies } of homes()) for (const m of mantas) {
+    if (!Number.isFinite(m.y + m.heave)) throw Error(`A ray lost its depth near ${x},${z}`)
     const rx = Math.hypot(m.a * m.ct, m.b * m.st), rz = Math.hypot(m.a * m.st, m.b * m.ct)
     const edge = Math.min(m.cx - x - rx, x + width - m.cx - rx, m.cz - z - rz, z + width - m.cz - rz)
     if (edge < .8 * m.scale) throw Error('a wing enters the next circuit')

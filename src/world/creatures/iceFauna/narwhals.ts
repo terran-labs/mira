@@ -35,6 +35,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../../terrain/noise'
 import { SHELF_DROP, leadEdgeAt, type LeadPlan } from '../../terrain/seaLeads'
 import { strokePhase } from '../seaFauna/swimBody'
+import type { Attention } from './attention'
 import type { WhalePose } from './models/types'
 import { flatIce, type IceWorld } from './plan'
 import type { IceBody } from './pose'
@@ -673,6 +674,60 @@ function heading(a: Lap, b: Lap, out: Lap): void {
 function halfway(a: Lap, b: Lap, out: Lap): void {
   const hx = a.hx + b.hx, hz = a.hz + b.hz, l = Math.sqrt(hx * hx + hz * hz)
   if (l > 1e-6) { out.hx = hx / l; out.hz = hz / l }
+}
+
+/**
+ * Fit the eased approach to this member's share of the water. The previous
+ * visitor may still be turning home. Reserve both halves of every gap even
+ * when the pod is lying still, without looking up anyone else's pose.
+ */
+export function narwhalVisit(pod: NarwhalPod, m: number, t: number, body: IceBody, pose: WhalePose, notice: Readonly<Attention>): void {
+  const member = pod.members[m]
+  if (!notice.interest || member.calf) return
+  const u = wrap(t + pod.offset, pod.period), edge = pod.edge
+  const toRest = Math.max(pod.out - u, u - pod.out - pod.rest)
+  // The greeting needs the full length and width of every lane. On the
+  // return leg the pod also swims diagonally as it fans out for each turn.
+  if (edge) wayAt(pod, u, under)
+  const d = edge ? under.d : (u < pod.out ? u : Math.max(pod.out, u - pod.rest)) * NARWHAL_SPEED - member.back
+  loopAt(pod, d, member.lane, scratch2)
+  const { hx, hz, at } = scratch2, length = (edge ?? pod).length
+  const returning = edge && d >= length + SHORE_TURN && d < 2 * length + SHORE_TURN
+  // The home stop is just beyond the turn. They are abreast again by
+  // then, even though the line has only advanced a couple of metres.
+  const run = edge ? Math.min(RUN_IN, length / 3) : NARWHAL_SPEED * RAMP
+  const near = edge && !returning ? edge.stops[0] : run
+  const room = ease(Math.min(toRest / RAMP, at / near, (length - at) / run))
+
+  // Use the component along the lane. The adult on the open flank can
+  // also swim out sideways. A pod without a shore has a follower astern,
+  // so each keeps half the spare length of that gap.
+  const nx = -hz * pod.hand, nz = hx * pod.hand
+  const dx = (notice.x - body.x) * notice.lean, dz = (notice.z - body.z) * notice.lean
+  const along = dx * hx + dz * hz, outward = m === 1 ? Math.max(0, -dx * nx - dz * nz) : 0
+  const travel = edge ? room : room / Math.max(1, Math.hypot(along, outward))
+  body.x += (hx * along - nx * outward) * travel
+  body.z += (hz * along - nz * outward) * travel
+
+  // In local metres the flukes reach .62 sideways and 2.7 aft. The tusk
+  // starts .09 off centre and reaches 3.8 forward. Sideways sweep is at
+  // most reach times the angle in radians. Allow for the bend in the
+  // spine and turn the neck for the part the tail cannot follow.
+  const half = (ADULT_GAP / 2 + outward * travel) / member.scale
+  const skew = Math.abs(nx * Math.cos(body.yaw) - nz * Math.sin(body.yaw)) + .25 * Math.abs(pose.bend)
+  const tail = Math.max(0, (half - .62) / 2.7 - skew)
+  const tusk = Math.max(0, (half - .1) / 3.8 - skew)
+  const want = Math.abs(notice.turn)
+  // Let the look pass through neutral when the visitor passes behind.
+  const side = Math.sign(notice.turn) * ease((Math.PI - want) / 1.2) * room
+  const look = Math.min(want, tusk), turn = Math.min(look, tail)
+  body.yaw += side * turn
+  pose.headYaw = -side * (look - turn)
+  const rise = room * notice.interest
+  body.y += (pod.sea - 1.1 - body.y) * rise
+  body.pitch *= 1 - rise
+  pose.stroke *= 1 - .8 * rise
+  if (notice.interest > .5) body.act = 'look'
 }
 
 /** One narwhal at time t. */

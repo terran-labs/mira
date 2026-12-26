@@ -160,11 +160,16 @@ function travelEnd(leg: WhaleSharkLeg, end: boolean): [number, number] {
 }
 
 /** How much of the ring a linger leg's window gives at cycle time tau (wrapping). */
-function ringWindow(plan: WhaleSharkPlan, leg: WhaleSharkLeg, tau: number): number {
+function ringWindow(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleSharkLeg, tau: number): number {
   let d = tau - leg.start
   if (d < -plan.cycle / 2) d += plan.cycle
   else if (d > plan.cycle / 2) d -= plan.cycle
-  return smooth(-RING_BLEND, RING_BLEND, d) * (1 - smooth(leg.duration - RING_BLEND, leg.duration + RING_BLEND, d))
+  // Two neighbouring stops can be less than a pair of blends apart.
+  // Finish leaving the first ring before joining the second.
+  const k = fam.legs.indexOf(leg), n = fam.legs.length
+  const enter = Math.min(RING_BLEND, fam.legs[(k + n - 1) % n].duration * .5)
+  const leave = Math.min(RING_BLEND, fam.legs[(k + 1) % n].duration * .5)
+  return smooth(-enter, enter, d) * (1 - smooth(leg.duration - leave, leg.duration + leave, d))
 }
 
 /** Ring centre of a linger leg at cycle time tau: the stop, or for a meeting, its side of the stop as the two rings orbit. */
@@ -179,7 +184,7 @@ function ringCentre(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleShark
   if (d < -plan.cycle / 2) d += plan.cycle
   // One slow turn of the pair about the stop through the meeting; both partners see the same angle.
   const theta = TAU * d / Math.max(60, leg.duration) + (leg.side > 0 ? 0 : Math.PI)
-  const w = ringWindow(plan, leg, tau)
+  const w = ringWindow(plan, fam, leg, tau)
   out.x += Math.cos(theta) * sep * w
   out.z += Math.sin(theta) * sep * w
 }
@@ -205,7 +210,9 @@ function placeAt(
     // Depth is continuous across the stops: leave at the depth of the stop behind and arrive at
     // the depth of the stop ahead, easing to and from the route's cruising depth on the ramps.
     const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
-    const u = tau - leg.start, ramp = Math.max(10, 2 * leg.ramp)
+    // On a short leg the old stop's depth must reach zero weight by
+    // arrival, or the family jumps vertically as the new ring takes over.
+    const u = tau - leg.start, ramp = Math.min(leg.duration, Math.max(10, 2 * leg.ramp))
     const pv = leg.pathY, last = pv.length - 1
     if (prev.kind === 'linger') frame.cy += (prev.y - pv[0]) * (1 - smooth(0, ramp, u))
     if (next.kind === 'linger') frame.cy += (next.y - pv[last]) * smooth(leg.duration - ramp, leg.duration, u)
@@ -235,11 +242,11 @@ function placeAt(
   // Ring: the linger leg this time belongs to, or the neighbouring one blending in.
   let ring = 0
   let ringLeg: WhaleSharkLeg | null = null
-  if (leg.kind === 'linger') { ringLeg = leg; ring = ringWindow(plan, leg, tau) }
+  if (leg.kind === 'linger') { ringLeg = leg; ring = ringWindow(plan, fam, leg, tau) }
   else {
     const prev = legs[(k - 1 + L) % L], next = legs[(k + 1) % L]
-    const wp = prev.kind === 'linger' ? ringWindow(plan, prev, tau) : 0
-    const wn = next.kind === 'linger' ? ringWindow(plan, next, tau) : 0
+    const wp = prev.kind === 'linger' ? ringWindow(plan, fam, prev, tau) : 0
+    const wn = next.kind === 'linger' ? ringWindow(plan, fam, next, tau) : 0
     if (wp >= wn && wp > 0) { ringLeg = prev; ring = wp } else if (wn > 0) { ringLeg = next; ring = wn }
   }
   out.mood = leg.mood
@@ -723,7 +730,7 @@ function* firstFaultSteps(plan: WhaleSharkPlan, fi: number, step: number, pose: 
       // A roam of its own (solo, or a curious visit's lazy lobe) is dropped; a breach only rises.
       const event = fam.events.find(e => e.member === mi && e.mood !== 'breach' && posMod(tau - e.start, plan.cycle) <= e.duration) ?? null
       const leg = fam.legs[legIndexAt(fam, tau)]
-      const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, l, tau) > 0) ?? null)
+      const near = leg.kind === 'linger' ? leg : (fam.legs.find(l => l.kind === 'linger' && ringWindow(plan, fam, l, tau) > 0) ?? null)
       return { t, member: mi, event, leg: event ? null : near }
     }
   }
