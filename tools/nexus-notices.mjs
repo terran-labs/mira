@@ -137,6 +137,24 @@ function threadRecord(id) {
   return null
 }
 
+/**
+ * The thread an id in the queue stands for. Some Antigravity threads queue under the id of their session and not their
+ * Vorteo id: on 25 and 26 December 2026 sixteen of them did, and were not told of 77 jobs, 61 of them failed. Vorteo's
+ * record of a thread holds both. An id that fits no thread, or more than one, stays as it is.
+ */
+function threadOf(id) {
+  if (!THREAD.test(id ?? '') || threadRecord(id)) return id
+  const found = []
+  for (const folder of readdirSync(join(STATE, 'agents'), { withFileTypes: true })) if (folder.isDirectory()) for (const name of readdirSync(join(STATE, 'agents', folder.name))) {
+    if (!THREAD.test(name.replace(/\.json$/, ''))) continue
+    try {
+      const text = readFileSync(join(STATE, 'agents', folder.name, name), 'utf8'), known = text.includes(id) && JSON.parse(text).persistence
+      if (known && [known.sessionId, known.metadata?.pluginProviderPersistence?.data?.sessionId].includes(id)) found.push(name.slice(0, -5))
+    } catch { /* being written now, or gone */ }
+  }
+  return found.length === 1 ? found[0] : id
+}
+
 /** What stands against a message to this thread: { skip: why }, { wait: why } or {}. A message would bring an archived thread back. */
 function against(thread, providers, accounts) {
   if (!thread) return { skip: 'Vorteo has no such thread' }
@@ -198,12 +216,13 @@ async function turn(dir, sender) {
     if (state.silent) say(`Nexus answers again, after ${age(started - state.silent)}.`)
     if (state.cursor === null) say(`Starts at ${cursor}. What ended before is not told.`)
     const good = jobs.filter((j) => /^[\w.~-]{1,80}$/.test(j?.id)), seen = new Set([...state.told, ...state.waiting.map((j) => j.id)])
-    const fresh = good.filter((j) => !seen.has(j.id) && seen.add(j.id))
+    const repeated = good.filter((j) => seen.has(j.id) || !seen.add(j.id)), names = new Map(), name = (id) => { if (!names.has(id)) names.set(id, threadOf(id)); return names.get(id) }
+    const fresh = good.filter((j) => !repeated.includes(j)).map((j) => ({ ...j, by: name(j.by), ended_by: name(j.ended_by) }))
     const quiet = readRecord(join(dir, 'quiet.json')), why = (j) => untold(j) ?? unwanted(j, quiet), skipped = fresh.filter(why)
     if (fresh.length && !quiet && existsSync(join(dir, 'quiet.json'))) say('quiet.json could not be read, so every thread is told everything.')
     if (cursor !== state.cursor || state.silent || fresh.length) keep({ cursor, silent: null, told: knowing(skipped), waiting: [...state.waiting, ...(state.cursor === null ? [] : fresh.filter((j) => !why(j)))] })
     if (good.length < jobs.length) say(`Skipped ${jobs.length - good.length} jobs whose id could not be read.`)
-    if (fresh.length < good.length) say(`Skipped ${ids(good.filter((j) => !fresh.includes(j)))}: the queue has given it before.`)
+    if (fresh.length < good.length) say(`Skipped ${ids(repeated)}: the queue has given it before.`)
     for (const job of skipped) say(`Skipped ${job.id}: ${why(job)}.`)
   } catch (error) {
     if (!state.silent) { say(`Nexus gave no usable answer, so nothing new is told: ${error.message}`); keep({ silent: started }) }

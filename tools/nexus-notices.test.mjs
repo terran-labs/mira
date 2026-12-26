@@ -143,6 +143,19 @@ test('a job without a thread, an archived thread and an account that is out are 
   queue([], 24); vorteo(); late('loading'); assert.match(turn(), /waits/); late('available'); turn(); assert.deepEqual([messages().length, messages().at(-1).to], [4, id(6)])
 }))
 
+// Bug this guards: sixteen Antigravity threads queued under their session's id, and were not told when their jobs failed.
+test('a job queued under the id of a session is told to the thread of that session, by the rules for that thread', () => world(({ out, queue, thread, turn, messages, start }) => {
+  const plugin = (session) => ({ persistence: { sessionId: `plugin:{"data":{"sessionId":"${session}"}}`, metadata: { pluginProviderPersistence: { data: { sessionId: session } } } } })
+  thread(1, plugin(id(51))); thread(2, { persistence: { sessionId: id(52) } }, 'two'); thread(3, plugin(id(53))); thread(4, plugin(id(53)))
+  thread(5, { ...plugin(id(55)), archivedAt: '2026-12-24T00:00:00Z' }); thread(6, { resultSummary: `queued as ${id(56)}` }); thread(7, plugin(id(57)))
+  start()
+  writeFileSync(join(out, 'quiet.json'), JSON.stringify({ [id(7)]: { never: ['x-7'] } }))
+  queue([job(1, id(51), { rc: 1 }), job(2, id(52)), job(3, id(53)), job(5, id(55)), job(6, id(56)), job(7, id(57)), job(8, id(51), { rc: 'dropped', ended_by: id(1) })], 20)
+  const said = turn()
+  assert.deepEqual(messages().map((m) => [m.to, m.text.filter((l) => l.startsWith('Job')).length]), [[id(1), 1], [id(2), 1]])
+  for (const [n, why] of [[3, 'no such thread'], [5, 'its thread is archived'], [6, 'no such thread'], [7, 'asked never to hear'], [8, 'dropped, and']]) assert.match(said, new RegExp(`Skipped 1224-${n}-run-aaaaaaaaa: .*${why}`))
+}))
+
 // Bug this guards: a rule for fewer messages also swallows a failure, outlives its end, or lets a thread sleep on that waits for a pass.
 test('what passed can be left out for one thread or until a date for everyone, but never a failure, a suite or a job somebody waits for', () => world(({ out, queue, thread, turn, messages, start }) => {
   const told = () => messages().map((m) => [m.to, m.text.filter((l) => l.startsWith('Job')).map((l) => Number(l.split('-')[1]))]), note = () => messages().at(-1).text.at(-1)
