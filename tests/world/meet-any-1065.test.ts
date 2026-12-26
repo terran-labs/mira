@@ -696,6 +696,18 @@ describe('a link to an animal', () => {
       const [p, q] = [one!.position!, two!.position!]
       expect(Math.hypot(p.x - q.x, p.z - q.z), `visitors ${a} and ${b}`).toBeGreaterThan(6.9)
     }
+    // The goats walk, the clocks of twelve are up to three seconds apart, and each has heard of another one or of nobody: still no two together.
+    const walks = (t: number, name = 'goat') => { const at = ask(t, name), way = (t % 40) / 40 * 2 * Math.PI, k = names.indexOf(name); return at && { ...at, x: at.x + 4 * Math.cos(way + k), z: 4 * Math.sin(way + k), hx: -Math.sin(way + k), hz: Math.cos(way + k) } }
+    let shared = 0
+    for (let round = 0; round < 12; round++) {
+      const at = T + round * 30 + 3 + round * 2, look = (slot: number, others: Car[]) => meetReply('goat', walks, at + slot * .25, ground, slot % 2 ? 390 / 844 : 1.6, others, slot)?.position
+      const alone = Array.from({ length: 12 }, (_, slot) => look(slot, []))
+      for (const heard of [0, 1, 5, 7]) {
+        const all = alone.map((one, slot) => { const friend = alone[(slot * heard + heard) % 12]; return heard && friend && friend !== one ? look(slot, [{ x: friend.x, y: friend.y, z: friend.z }]) : one })
+        all.forEach((p, a) => all.forEach((q, b) => { if (b > a && p && q && Math.hypot(p.x - q.x, p.z - q.z) < 6.9) shared++ }))
+      }
+    }
+    expect(shared, 'pairs on one spot').toBe(0)
     // The first friends to come are together, and one who has heard of them finds the same place.
     expect(cars[1]!.animal.x, 'the second beside the first').toBe(cars[0]!.animal.x)
     const there = cars.slice(0, 3).map(car => ({ ...car!.position! })), late = meetReply('goat', ask, T, ground, 390 / 844, there, 3)!.position!
