@@ -17,7 +17,7 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { clearance, footprints, gather, makeRoom } from './traffic'
 import { court, courtMaterials } from './court'
-import { period, play, scatter, schedule } from './games'
+import { chaseSeconds, courtStart, period, play, schedule, tagRound } from './games'
 import { desert, territories, type Site } from './habitat'
 import { basilisk, morphs, scales } from './model'
 import { attention, newPose, stand, visit, watch, type Strike } from './motion'
@@ -60,8 +60,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       return { root,rig,p }
     })
     const games=schedule(site.seed)
-    let start=-Infinity, alarm=-Infinity, stop=-Infinity, near=false, last=-Infinity
-    let lastSound=0, sign=1, now=0
+    let start=-Infinity, horn=-Infinity, invited=-Infinity, frozen=-Infinity, near=false, last=-Infinity
+    let lastSound=0, now=0, rushing=false
     const reaches=[0,0]
     const mark=()=>site
     const at=new T.Vector3()
@@ -72,7 +72,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     }
     let offsetX=0,offsetZ=0
     const hear=onWildlifeHorn(pos=>{
-      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) alarm=dayNow()
+      if (Math.abs(pos.y-site.y)<8 && wrapDistance(site.x,site.z,pos.x,pos.z,size)<20) horn=dayNow()
     })
     drop.push(hear,registerWildlifeSource(visit=>{
       for (const {p} of animals) visit(p.x,p.y+.11,p.z,.4,3.4,'desert-lizards','Desert Lizards · Lizard Games',true,attention,mark)
@@ -104,25 +104,28 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       // A parked visitor can briefly pause a local game. Keep the pack
       // running over water and never shift a shared room's timetable.
       const age=t-start
-      const offset=creatureRoom() || !Number.isFinite(age) || start%period<18 ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
-      const clock=t-offset
-      const match=play(games,clock)
-      if ((visitor.rush || alarm>stop) && t>=stop) {
-        sign=visitor.v>0 ? -1 : 1
-        // A horn already has a room timestamp, even if the first
-        // update after it arrives late.
-        stop=(visitor.rush ? t : alarm)+3.9
+      const offset=creatureRoom() || !Number.isFinite(age) || start%period<courtStart ? 0 : Math.max(0,Math.min(age,1.1,(3.3-age)*.5))
+      // A toot or a fast arrival invites the pack into tag. Keep the
+      // pebble in play through the run, then laugh and catch breath.
+      if (horn>invited || (visitor.rush && !rushing && t-invited>tagRound)) {
+        invited=horn>invited ? horn : t
       }
-      const hiding=t<stop && t>=stop-3.9
-      const audible=!guest && t>last && t-last<.2 && !hiding
+      rushing=visitor.rush
+      const elapsed=t-invited
+      const extra=elapsed>=0 && elapsed<chaseSeconds+2.6
+      const watching=extra ? undefined : guest
+      if (!watching) frozen=-Infinity
+      else if (!Number.isFinite(frozen)) frozen=t-offset
+      const clock=extra ? Math.floor(invited/period)*period+1+elapsed : watching ? frozen : t-offset
+      const match=play(games,clock)
+      const audible=!watching && t>last && t-last<.2
       if (audible && match.sound && lastSound!==match.sound)
         emitCreatureSound(match.sound,site.x,site.y,site.z)
       lastSound=match.sound
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
         const move=match.moves[i]
-        if (guest) gather(move,guest,i,t)
-        else if (hiding) scatter(move,i,t-stop+3.9,sign)
+        if (watching) gather(move,watching,i,t)
         else if (match.game!=='chase' && move.speed<4) watch(move,visitor,age,t+i)
         makeRoom(move,hulls)
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
@@ -136,7 +139,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         rig.pose(p)
       }
       arena.group.position.set(offsetX,0,offsetZ)
-      arena.draw(match,animals,!!guest)
+      arena.draw(match,animals,!!watching,hulls,t)
       arena.foam(t)
       last=t
     }

@@ -29,12 +29,12 @@ export function track(metres: number) {
 
 export function newPose() {
   return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,run:0,
-    pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1 }
+    rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1 }
 }
 export type Pose = ReturnType<typeof newPose>
 export interface Move {
   u:number; v:number; heading:number; speed:number; hop:number
-  joy:number; tilt:number; nod:number; look:number
+  lean?:number; joy:number; tilt:number; nod:number; look:number
 }
 export type Strike = (x:number,y:number,z:number,side:number,yaw:number)=>void
 
@@ -53,7 +53,25 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.joy=move.joy
   const beat=t*18
   p.phase=p.run ? beat*Math.PI : t*(1.6+9*p.joy)
-  p.pitch=p.wet ? 1.04 : .035+.082*move.nod+.06*p.run
+  p.lean=move.lean??0
+  // Sample both sides of the current stride so a late join sees the
+  // same rise as a continuous run. A foot only splashes on actual water.
+  let rise=p.wet ? 1 : 0
+  if (!p.wet && move.speed>4) for (const direction of [-1,1]) {
+    const reach=direction*.15*move.speed
+    const wetAt=(f:number)=>water(x+dx*f*reach,z+dz*f*reach)>=ground(x+dx*f*reach,z+dz*f*reach)
+    if (!wetAt(1)) continue
+    let lo=0,hi=1
+    for (let i=0;i<6;i++) {
+      const mid=(lo+hi)*.5
+      if (wetAt(mid)) hi=mid
+      else lo=mid
+    }
+    rise=Math.max(rise,ease(1-lo))
+  }
+  p.rise=rise
+  const flat=.035+.082*move.nod+.06*p.run
+  p.pitch=flat+(1.04-flat)*rise
   p.bob=move.nod*1.55+.26*Math.sin(t*4)+p.joy*Math.sin(24*t)
   p.blink=t%3.4-1.7
   p.glance=move.look

@@ -4,7 +4,7 @@ import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
-import { period } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { period, courtStart, tossStart, tagRound, chaseSeconds, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -14,7 +14,7 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
-import { matchbook, play, scatter, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { matchbook, play, schedule, toss, winner } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { lap, track, newPose, stand, visit, watch } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -94,7 +94,7 @@ describe('Desert lizards',()=>{
       const height=(name:string)=>root.getObjectByName(name).getWorldPosition(new T.Vector3()).y-root.position.y
       root.visible=true
       for (const phase of [0,Math.PI]) {
-        rig.pose({...newPose(),wet:true,pitch:1.04,run:1,phase})
+        rig.pose({...newPose(),wet:true,rise:1,pitch:1.04,run:1,phase})
         scene.updateMatrixWorld(true)
         const planted=phase ? 'left' : 'right'
         expect(height(planted+' hind paw')).toBeCloseTo(0,3)
@@ -169,15 +169,14 @@ describe('Desert lizards',()=>{
   })
 
   it('peeks at a parked car, steps closer, then makes way for fast traffic',()=>{
-    const car={id:1,x:7,y:1,z:0,vx:0}, m=play(games,61).moves[0], u=m.u
+    const car={id:1,x:7,y:1,z:0,vx:0}, m=play(games,period-3).moves[0], u=m.u
     const calm=visit(site,[car],1024)
     expect(calm.rush).toBe(false)
     watch(m,calm,1,1)
     expect(m.tilt).not.toBe(0)
     expect(m.u).toBeGreaterThan(u)
     expect(visit(site,[{...car,vx:-18}],1024).rush).toBe(true)
-    scatter(m,0,.8,1)
-    expect(m.speed).toBeGreaterThan(4)
+    expect(play(games,1.8).moves[0].speed).toBeGreaterThan(4)
   })
 
   it('rears up over a pool, working alternate feet at the waterline, then lands',()=>{
@@ -202,18 +201,53 @@ describe('Desert lizards',()=>{
   })
 
   it('huddles and laughs after a chase and hands the pebble to a different runner',()=>{
-    const chase=play(games,2), huddle=play(games,4)
+    const chase=play(games,2), huddle=play(games,chaseSeconds+1.8)
     expect(chase.moves.every(m=>m.speed>0)).toBe(true)
     expect(huddle.joy && huddle.sound>0).toBe(true)
     expect(huddle.moves.every(m=>Math.hypot(m.u,m.v)<1)).toBe(true)
-    expect(play(games,8).runner).not.toBe(chase.runner)
+    expect(play(games,tagRound+2).runner).not.toBe(chase.runner)
     expect(play(games,2)).toEqual(chase)
   })
 
   it('scatters the rack on impact and resets it before the next bowl',()=>{
-    const rack=play(games,19).pins.slice(1), scattered=play(games,20.6).pins.slice(1)
+    const rack=play(games,courtStart+1).pins.slice(1)
+    const scattered=Array.from({length:12},(_,i)=>play(games,period*i+courtStart+2.6).pins.slice(1))
+      .find(pins=>pins.some(p=>p.hit>=0))!
     expect(scattered.some((p,i)=>p.hit>=0 && p.v!==rack[i].v)).toBe(true)
-    expect(play(games,23).pins.slice(1)).toEqual(rack)
+    expect(play(games,period+courtStart+1).pins.slice(1)).toEqual(rack)
+  })
+
+  it('leans into slower turns and changes pitch continuously on a straight bank',()=>{
+    expect(pace(0).speed).toBeLessThan(pace(chaseSeconds/16).speed)
+    expect(play(games,1+chaseSeconds/4).moves.some(m=>Math.abs(m.lean??0)>.05)).toBe(true)
+    const p=newPose(), move=play(games,2).moves[0]
+    Object.assign(move,{heading:0,v:0,speed:20})
+    for (const hz of [20,30,60]) {
+      let pitch=0
+      for (let i=0;i<=hz;i++) {
+        move.u=i/hz*20-10
+        stand(p,site,move,i/hz,x=>Math.abs(x)-2,()=>0)
+        expect(Math.abs(p.pitch-pitch)).toBeLessThan(.55)
+        pitch=p.pitch
+      }
+    }
+  })
+
+  it('varies rolls by cycle, including a gutter, a strike and a spare',()=>{
+    const outcomes=new Set<string>()
+    for(let i=0;i<24;i++) {
+      const count=(t:number)=>play(games,i*period+courtStart+t).pins.slice(1).filter(p=>!p.removed && p.hit<0).length
+      const left=count(3.4)
+      if (!left) outcomes.add('strike')
+      else if (left===6) outcomes.add('gutter')
+      else if (!count(8.4)) outcomes.add('spare')
+    }
+    expect(outcomes.size).toBe(3)
+    const throws=Array.from({length:4},(_,i)=>play(games,tossStart+i*3+2))
+    const wide=throws.find(m=>m.miss)!
+    expect(wide.joy).toBe(false)
+    expect(Math.abs(toss(1.6,wide.side,wide.miss).v-2)).toBeGreaterThan(.27)
+    expect(throws.some(m=>m.joy)).toBe(true)
   })
 
   it('lobs both directions, clearing the board before dropping through the hole',()=>{

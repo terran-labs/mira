@@ -105,24 +105,25 @@ export function basilisk(coat: Coat, root: T.Group, morph: typeof morphs[number]
   const blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
   function pose(p: Pose) {
     onSand(frame,p)
-    const { phase, run, wet, pitch, bob, glance, tilt, joy } = p
+    const { phase, run, rise, pitch, bob, glance, tilt, joy } = p
     const swing = Math.sin(phase)*run
-    hip.position.y = (wet ? 15 : 6)+bob+run*1.13*Math.abs(swing)
-    hip.rotation.set(0,.19*swing,pitch,'YZX')
+    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)
+    hip.rotation.set(p.lean,.19*swing,pitch,'YZX')
     ribs.rotation.y = -.32*swing+.15*glance
     neck.rotation.set(tilt*.32,.27*glance,-pitch*.48,'YZX')
     head.rotation.set(tilt,.58*glance+.12*swing,.08-pitch*.48+.04*bob,'YZX')
     blink(Math.max(0,1-Math.abs(p.blink)*17))
     for (const [i,b] of tail.entries()) {
-      b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(wet ? -.1 : .11-run*.09)
+      b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.y = (.065+.21*run+.19*joy)*Math.sin(phase-i*.86)
     }
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
-      if (wet && l.fore) l.plant(16+step*3,26+lift*5,8*l.side,-.84,0,1)
-      else l.plant(l.foot.x+step*(l.fore ? 5 : 10),lift*(wet ? 13 : 5),l.foot.z,-lift*.51,0,.92)
+      if (l.fore) l.plant((l.foot.x+step*5)*(1-rise)+(16+step*3)*rise,
+        lift*5+26*rise,l.foot.z*(1-rise)+8*l.side*rise,-lift*.51*(1-rise)-.84*rise,0,.92+.08*rise)
+      else l.plant(l.foot.x+step*10,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
     }
   }
   return { pose,jaw,frame }
