@@ -15,6 +15,7 @@ import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMic
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
 import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass, onCliffFace } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { crownReach, hasGlassCrown } from '../../src/world/terrain/massif'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
@@ -85,6 +86,8 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const canopy = bakeCanopyCover(data)
   const twoCell = 2 * data.cell, rangeM1 = 1023, halfOffset = 0.5 * rangeM1
+  const v = data.layout.volcano
+  const rim = hasGlassCrown(data.layout, data.settings) ? crownReach(v) + twoCell : -1
   for (let z = 0; z < n; z++) {
     const zRow = z * row
     const zmRow = (z === 0 ? n - 1 : z - 1) * row
@@ -101,7 +104,8 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = Math.abs(nx) + twoCell + Math.abs(nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20
+      const radius = Math.hypot(x * data.cell - data.size / 2 - v.x, z * data.cell - data.size / 2 - v.z)
+      const smooth = roadDist[i] > 20 && radius > rim
       rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + 1024 * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
         for (let j = -1; j <= 1; j++) {
