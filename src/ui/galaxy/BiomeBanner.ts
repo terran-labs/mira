@@ -721,7 +721,7 @@ export class BiomeBanner {
     this.more.hidden = this.cursor === null && !this.failed
     this.more.textContent = this.failed ? 'Try again' : this.request ? 'Loading worlds…' : 'More worlds'
     this.more.setAttribute('aria-disabled', String(!!this.request))
-    this.status.textContent = this.failed ? 'Could not refresh public worlds.' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
+    this.status.textContent = this.failed ? 'Offline · solo play available' : !this.hasPage && this.request ? 'Finding public worlds…' : ''
     const anchorItem = anchor && this.controls.get(anchor.id)?.item
     if (anchor && anchorItem) {
       scrollBox.scrollTop += anchorItem.getBoundingClientRect().top - scrollBox.getBoundingClientRect().top - anchor.delta

@@ -60,6 +60,7 @@ import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
 import { createdPublicRoom, exactPublicBase, exactPublicRoom, MEET_ROOM_SOFT_CAP, publicRoomAddress, publicRoomId, type PublicRoomRow } from '../../shared/publicRooms'
 import { BIOME_CHOICE_NAMES, RECIPE_IDS, cleanRecipeId, type RecipeId } from '../../shared/recipes'
 import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
+import { parallelRoomName } from '../net/parallel'
 import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
 import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
@@ -2177,9 +2178,9 @@ export class Shell implements System {
     const joinBy = performance.now() + 8000
     const net = this.sessionNet()
     if (this.leftWorld && !rejoined) net?.returnToWorld(true)
-    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && performance.now() < joinBy) await frame()
+    while (net && (!net.connected || net.arrivalPlacementPending) && !net.joinStatus && !net.offlineSolo && performance.now() < joinBy) await frame()
     // Match the loop's exit order even if the last frame crossed the deadline.
-    recordEntryStep(!net ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
+    recordEntryStep(!net || net.offlineSolo ? 'join skipped' : (net.connected && !net.arrivalPlacementPending) ? 'join connected' : net.joinStatus ? 'join failed' : 'join timed out')
     await frame()
     recordEntryStep('required frame')
     while (this.ground?.ready === false) await this.ground.whenReady?.()
@@ -3976,6 +3977,58 @@ export class Shell implements System {
     return entered
   }
 
+  /**
+   * Launch a proposed biome world locally in solo mode with bots when the backend cannot
+   * reserve a public world (offline, unreachable, or broken server, #1332).
+   */
+  private async enterOfflineSoloWorld(recipe: RecipeId, proposal: NewWorldProposal): Promise<boolean> {
+    if (this.dropping || this.savedEntering) return false
+    const room = parallelRoomName()
+    const timeOfDay = this.lobbySolarHour(recipe)
+    const flight = !!this.galaxy?.live && !matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (!this.started) {
+      recordStartupPlayRequest()
+      this.requestEntryCursor()
+    }
+    this.stopAttract()
+    this.biomeBanner?.close(false)
+    let entered = false
+    const join = () => {
+      if (this.started) {
+        const net = this.sessionNet()
+        if (net) {
+          net.switchRoom(room, () => {
+            applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true, resetWorld: true })
+          })
+          net.enterOfflineSolo()
+        } else {
+          applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true, resetWorld: true })
+        }
+        this.roomInput.value = room
+        this.lobbyAddress?.showPlay(room, encodeWorld())
+        entered = true
+        return true
+      }
+      this.roomInput.value = room
+      applyPlanet(recipe, proposal.seed, { nameSeed: proposal.nameSeed, timeOfDay, source: 'preset', fresh: true })
+      this.begin()
+      this.onPlay?.({ timeOfDay })
+      this.sessionNet()?.enterOfflineSolo()
+      this.lobbyAddress?.showPlay(room, encodeWorld())
+      entered = true
+      return true
+    }
+    if (flight) {
+      const release = recipe === 'alpine' ? this.galaxy?.savedWorldTarget(recipe, proposal.seed, freshAlpineSettings(), room) : undefined
+      try { await this.descent(recipe, join, proposal.seed, recipe === 'alpine') } finally { release?.() }
+    } else {
+      this.galaxy?.setSurfaceWorld(recipe)
+      await this.enterWithoutFlight(join, true)
+    }
+    if (entered) this.say('Playing solo with bots while offline.')
+    return entered
+  }
+
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
   private refreshOpenBiomeBanner?: () => void
@@ -4447,9 +4500,12 @@ export class Shell implements System {
                 return
               }
             }
-            this.say(error instanceof PublicWorldError && error.code === 'capacity'
-              ? 'This biome has no room for a new public world right now.'
-              : 'The new public world could not open. Try again.')
+            if (error instanceof PublicWorldError && error.code === 'capacity') {
+              this.say('This biome has no room for a new public world right now.')
+              return
+            }
+            // Backend is offline, unreachable, or broken: never trap the player in the lobby (#1332).
+            return this.enterOfflineSoloWorld(recipe, selected.proposal)
           }).finally(() => { this.openingPublicWorld = false })
         }
         if (this.deferEntry?.(open)) this.chooseFirst()

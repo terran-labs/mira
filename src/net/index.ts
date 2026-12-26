@@ -393,6 +393,8 @@ export class NetClient implements System {
   private readonly raceBridge: RaceBridge
   readonly conn: Connection
   private localAfterFull = false
+  /** True while playing solo with local bots because the backend is offline or unreachable (#1332). */
+  private localOffline = false
   joinStatus = ''
   /** Overflow public room handed out by the Worker ('lobby#2', 'public-alpine#2', etc.), when active. */
   private assignedRoom: string | null = null
@@ -916,6 +918,12 @@ export class NetClient implements System {
       this.dropReport = null
     }
     this.conn.onFailedAttempt = (inARow) => {
+      if (!this.connected && !this.outsideWorld && !this.localOffline) {
+        this.localOffline = true
+        this.updateBotRole()
+        this.syncBotPlayerCount()
+        this.uiDirty = true
+      }
       reportEvent('ws_fail', inARow)
       if (inARow === 3) reportCrash('ws_connect', new Error('no connection after 3 attempts'))
     }
@@ -1039,6 +1047,7 @@ export class NetClient implements System {
   private exitWorld(deliberate: boolean, resetMode = false): void {
     if (this.outsideWorld || this.localAfterFull) return
     this.outsideWorld = true
+    this.localOffline = false
     this.pendingPadStack = null
     this.closeRoom(deliberate)
     this.onDisconnect(false)
@@ -1121,6 +1130,7 @@ export class NetClient implements System {
     this.helloSent = false
     this.welcomedAt = -Infinity
     this.localAfterFull = false
+    this.localOffline = false
     this.hostThroughDrop = false
     this.joinStatus = ''
     this.roomKind = null
@@ -1216,6 +1226,20 @@ export class NetClient implements System {
 
   get connected(): boolean {
     return this.conn.state === 'open' && this.welcomed
+  }
+
+  /** True while playing solo with local bots because the backend is offline or unreachable (#1332). */
+  get offlineSolo(): boolean {
+    return !this.connected && this.localOffline
+  }
+
+  /** Immediately activate local solo play with bots when entering while the backend is unreachable (#1332). */
+  enterOfflineSolo(): void {
+    if (this.connected || this.outsideWorld) return
+    this.localOffline = true
+    this.updateBotRole()
+    this.syncBotPlayerCount()
+    this.uiDirty = true
   }
 
   /** A room that accepts animals' trips is connected. */
@@ -2023,7 +2047,7 @@ export class NetClient implements System {
 
   private readonly creatureTowHooks: CreatureTowHooks = {
     tryTow: (vehicle, tail) => {
-      const local = !this.connected && this.localAfterFull && this.bots?.remote === false
+      const local = !this.connected && (this.localAfterFull || this.localOffline) && this.bots?.remote === false
       if ((!this.isHost && !local) || this.mode !== MODE_EXPLORE || materializing(vehicle)) return null
       const id = this.vehicleIdOfBody(vehicle.body.handle)
       if (id === null || !isBotId(id) || this.creatureGearVehicle(id) !== vehicle) return null
@@ -2040,7 +2064,7 @@ export class NetClient implements System {
 
   private creatureGearVehicle(id: number): Vehicle | undefined {
     if (this.isHost) return this.vehicleOf(id)
-    if (this.connected || !this.localAfterFull || this.bots?.remote !== false) return undefined
+    if (this.connected || (!this.localAfterFull && !this.localOffline) || this.bots?.remote !== false) return undefined
     const bot = this.bots.vehicles[id - BOT_ID_BASE]
     return bot && bodyAlive(this.ctx.game.world, bot) ? bot : undefined
   }
@@ -2264,7 +2288,7 @@ export class NetClient implements System {
     // short drop (which players saw as every bot leaving and new ones joining). If the room
     // handed the host to someone else meanwhile, the welcome makes us a guest and only then are
     // our bots cleared; the room's hold and handover rules stay the authority.
-    const host = this.isHost || this.localAfterFull || this.hostThroughDrop
+    const host = Boolean(this.isHost || this.localAfterFull || this.hostThroughDrop || this.localOffline)
     if (host === this.wasHost) return
     this.wasHost = host
     if (!host) {
@@ -3223,6 +3247,7 @@ export class NetClient implements System {
         this.chargeAim.reset()
         this.botChargeAim.clear()
         this.localAfterFull = false
+        this.localOffline = false
         // From here the room says who hosts (see updateBotRole).
         this.hostThroughDrop = false
         this.joinStatus = ''
@@ -3819,6 +3844,7 @@ export class NetClient implements System {
   private stoppedHere(status: string): void {
     this.players.clear()
     this.localAfterFull = true
+    this.localOffline = false
     this.joinStatus = status
     this.updateBotRole()
     this.syncBotPlayerCount()
@@ -3998,8 +4024,14 @@ export class NetClient implements System {
     const lines: string[] = []
     if (this.joinStatus) lines.push(this.joinStatus)
     if (!this.connected) {
-      const wait = Math.max(0, Math.ceil((this.conn.retryAt - performance.now()) / 1000))
-      if (!this.localAfterFull) lines.push(this.conn.state === 'connecting' ? `net: connecting to ${roomLabel(this.ctx.room)}` : `net: offline, retry in ${wait}s (${roomLabel(this.ctx.room)})`)
+      if (!this.localAfterFull) {
+        if (this.conn.waitingForOnline) {
+          lines.push(`net: offline · solo with bots (${roomLabel(this.ctx.room)})`)
+        } else {
+          const wait = Math.max(0, Math.ceil((this.conn.retryAt - performance.now()) / 1000))
+          lines.push(this.conn.state === 'connecting' ? `net: connecting to ${roomLabel(this.ctx.room)}` : `net: offline, retry in ${wait}s (${roomLabel(this.ctx.room)})`)
+        }
+      }
     } else {
       // A parked (hidden tab) player is held still, so its delay is not one anybody sees.
       const delays = [...this.remotes.values()].filter((r) => !r.paused).map((r) => r.delay)
