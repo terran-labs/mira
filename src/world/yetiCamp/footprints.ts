@@ -111,7 +111,7 @@ function soleRelief() {
     field[k + 1] = (field[k + 4] - field[k - 4]) / (2 * pitch)
     field[k + 2] = (field[k + width * 4] - field[k - width * 4]) / (2 * pitch)
   }
-  const samples = storage(buffer, 'vec4', buffer.count).toReadOnly()
+  const samples = storage(buffer, 'vec4').toReadOnly()
   const q = uv().sub(vec2(0, .105)).div(pitch).add(vec2(width / 2, rows / 2))
   const cell = q.floor(), w = q.sub(cell)
   const k = uint(cell.y).mul(width).add(uint(cell.x))

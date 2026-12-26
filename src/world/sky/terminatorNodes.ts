@@ -449,7 +449,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
   }
   override setupDirect(builder?: NodeBuilder) {
     const base = (DirectionalLightNode.prototype.setupDirect as unknown as (this: unknown) => unknown).call(this) as { lightDirection: N; lightColor: N }
-    const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowColorNode: N | null; shadowNode: N | null }
+    const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowNode: N | null }
     // The plain colour, and the shadow three multiplied into it (or none).
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
@@ -461,9 +461,9 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
     // per-place colour instead (below), as three composes it with the plain one.
-    const ctxShadow = shadowed && self.colorNode !== self.shadowColorNode
-      ? (builder.context as { getShadow?: (light: unknown, builder: NodeBuilder) => N }).getShadow
-      : undefined
+    const { shadow, shadowLight } = builder.context as { shadow?: N; shadowLight?: unknown }
+    const contact = shadow && shadowLight === this.light ? shadow : null
+    const withShadow = (colour: N) => contact ? colour.mul(self.shadowNode).mul(contact) : colour.mul(self.shadowNode)
     const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
@@ -528,11 +528,11 @@ class TerminatorSunLightNode extends DirectionalLightNode {
               : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
             : nl.greaterThan(0)
           If(needsLight, () => {
-            out.assign(ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode))
+            out.assign(withShadow(colour))
           })
           return out
         })()
-      : (shadowed ? (ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode)) : colour)
+      : (shadowed ? withShadow(colour) : colour)
     return { lightDirection: dirVar, lightColor: inDimLight(builder, lightColor) }
   }
 }
@@ -577,7 +577,7 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

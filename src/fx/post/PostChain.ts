@@ -443,9 +443,7 @@ const SHED_GI_TEX = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1, 
 SHED_GI_TEX.minFilter = SHED_GI_TEX.magFilter = THREE.LinearFilter
 SHED_GI_TEX.needsUpdate = true
 function makeWhiteTexNode(tex: THREE.DataTexture): N {
-  const node = texture(tex)
-  node.updateMatrix = false
-  return node
+  return texture(tex, uv())
 }
 
 interface GraphSpec {
@@ -2199,7 +2197,7 @@ export class PostChain {
       prePass.setMRT(giOn ? this.sharedGiMrt : this.sharedNormalsMrt)
       // The source pass must never inherit the final pass's screen-space lighting:
       // that would feed its own GI/contact textures back into their input.
-      prePass.contextNode = context({ normalsOnly: !giOn, getAO: () => null, getGI: () => null, getShadow: ({ shadowColorNode }: N) => shadowColorNode })
+      prePass.contextNode = context({ normalsOnly: !giOn, ao: null, indirectDiffuse: null, shadow: null })
       // Always give prePass its own Lighting instance so Three allocates a dedicated
       // RenderList for (scene, camera, prePass.lighting). Without this on Ultra (giOn),
       // prePass shares scenePass's RenderList and hiding skipSet shrinks renderList.opaque
@@ -2272,8 +2270,7 @@ export class PostChain {
       giNode.resolutionScale = aoScale
       giNode.sliceCount.value = 2
       giNode.stepCount.value = 6
-      const filter = denoise(giNode.getGINode(), sourceDepth, normals, camera)
-      filter.radius.value = 3
+      const filter = denoise(giNode.getGINode(), { depth: sourceDepth, normal: normals, camera, quality: 'fast' })
       const camNear = reference('near', 'float', camera)
       const camFar = reference('far', 'float', camera)
       const filtered: N = rtt(

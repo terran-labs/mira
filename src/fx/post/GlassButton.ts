@@ -55,19 +55,25 @@ export function readGlassTint(value: string): [number, number, number, number] |
   return rgb ? [+rgb[1] / 255, +rgb[2] / 255, +rgb[3] / 255, +rgb[4]] : null
 }
 
+// These uniform arrays always have a CPU backing store.
+function slots<T extends number | Vector4>(values: T[], type: 'float' | 'vec4') {
+  const node = uniformArray(values, type)
+  return node as typeof node & { array: T[] }
+}
+
 /** The opt-in uses one fixed buffer layout from covered entry to exit. Spare
  * slots cost a box test, but showing a control never changes the shader graph. */
 export class GlassButton {
-  readonly boxes = uniformArray(vectors(gameplayGlassSlots), 'vec4')
-  readonly radii = uniformArray(vectors(gameplayGlassSlots), 'vec4')
-  readonly bodies = uniformArray(vectors(gameplayGlassSlots), 'vec4')
-  readonly filters = uniformArray(vectors(gameplayGlassSlots), 'vec4')
-  readonly clips = uniformArray(vectors(gameplayGlassSlots), 'vec4')
-  readonly presentation = uniformArray(vectors(gameplayGlassSlots), 'vec4')
+  readonly boxes = slots(vectors(gameplayGlassSlots), 'vec4')
+  readonly radii = slots(vectors(gameplayGlassSlots), 'vec4')
+  readonly bodies = slots(vectors(gameplayGlassSlots), 'vec4')
+  readonly filters = slots(vectors(gameplayGlassSlots), 'vec4')
+  readonly clips = slots(vectors(gameplayGlassSlots), 'vec4')
+  readonly presentation = slots(vectors(gameplayGlassSlots), 'vec4')
   readonly surfaceCount = uniform(0, 'int')
   /** Union AABB (minX, minY, maxX, maxY) in CSS points over all active glass surfaces (inverted when empty). */
   readonly bounds = uniform(new Vector4(1e6, 1e6, -1e6, -1e6))
-  readonly nativeSlots = uniformArray(Array<number>(gameplayGlassSlots).fill(0), "float")
+  readonly nativeSlots = slots(Array<number>(gameplayGlassSlots).fill(0), "float")
   readonly nativeClip = new Vector4()
   readonly nativeCards = new Map<HTMLElement, HTMLElement>()
   readonly viewport = uniform(new Vector4())

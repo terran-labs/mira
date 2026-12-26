@@ -1179,7 +1179,7 @@ export class AlienSkyMesh extends Mesh {
     material.name = 'sky-dome'
     // The dome emits sky radiance. Surface AO would sample the beauty pass's
     // screen texture even though the unlit output never reads ambient occlusion.
-    material.contextNode = context({ getAO: () => null })
+    material.contextNode = context({ ao: null, indirectDiffuse: null })
     super(new BoxGeometry(1, 1, 1), material)
 
     this.orbitMap.colorSpace = SRGBColorSpace

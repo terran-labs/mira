@@ -761,7 +761,7 @@ export class Underwater {
           water.assign(mix(scatteredWater(tint.rgb, shafts), absorbed, select(emerges, kept, residual)))
           // The Mire by night: the water's own light along the sight line.
           if (includeMire) If(mire.greaterThan(0.001), () => {
-            const isSurf = float(waterSurfaceMaterials.has(builder.material) ? 1 : 0)
+            const isSurf = float(builder.material && waterSurfaceMaterials.has(builder.material) ? 1 : 0)
             const glow = callMireWaterGlow(cameraPosition, view, waterDist, causticLevel, kept, extinction, emergesFlag, isSurf, time).toVar()
             // Vents: wisps of glowing gas over the bed's fissures, the nearest few.
             // Uniform-guard inverseSqrt and the vent loop when no nearby Mire vent is active.

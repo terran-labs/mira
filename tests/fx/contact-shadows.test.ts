@@ -10,7 +10,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
-import { Node, DepthTexture, DirectionalLight, GLSLNodeBuilder, HalfFloatType, NodeMaterial, PerspectiveCamera, QuadMesh, Scene, Texture, Vector3, Vector4, WebGPUCoordinateSystem, WebGPURenderer, WGSLNodeBuilder, type NodeBuilder } from 'three/webgpu'
+import { Node, DepthTexture, DirectionalLight, GLSLNodeBuilder, HalfFloatType, NodeMaterial, PerspectiveCamera, QuadMesh, RenderTarget, Scene, Texture, Vector3, Vector4, WebGPUCoordinateSystem, WebGPURenderer, WGSLNodeBuilder, type NodeBuilder } from 'three/webgpu'
 import { lightPosition, lightTargetPosition, texture } from 'three/tsl'
 import { contactJitter, contactOcclusion, viewPosition, type ContactSettings, type DepthBuffer } from '../../src/fx/post/contactShadowModel'
 import { ContactShadowNode } from '../../src/fx/post/ContactShadowNode'
@@ -201,9 +201,8 @@ describe('contact shadow inputs', () => {
   }
   const fragment = (r: WebGPURenderer, Builder: typeof WGSLNodeBuilder | typeof GLSLNodeBuilder) => {
     const camera = new PerspectiveCamera()
-    const depth = new DepthTexture(16, 16), normals = new Texture()
-    depth.isRenderTargetTexture = true
-    normals.isRenderTargetTexture = true
+    const depth = new DepthTexture(16, 16)
+    const normals = new RenderTarget(16, 16, { depthTexture: depth }).texture
     const node = new ContactShadowNode(texture(depth), texture(normals), camera, new DirectionalLight(), { temporal: true })
     const reader = new Builder(new QuadMesh(new NodeMaterial()), r)
     Object.assign(reader, { camera, scene: new Scene() })

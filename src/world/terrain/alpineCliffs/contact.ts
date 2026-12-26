@@ -72,7 +72,7 @@ export function* bakeContactShade(sampler: HeightSampler, sites: readonly Terrai
 /** One read per vertex, independent of camera culling, tile copies and instance order. */
 export function contactTable(p: GroundNode) {
   const buffer = new THREE.StorageBufferAttribute(MAX_PIECES * CONTACT_STRIDE, 4)
-  const table = storage(buffer, 'vec4', buffer.count).toReadOnly()
+  const table = storage(buffer, 'vec4').toReadOnly()
   const sample = Fn((_: unknown[], builder: GroundNode) => {
     const ground = attribute('cliffGround', 'vec4')
     if (builder.isAvailable('storageBuffer')) {

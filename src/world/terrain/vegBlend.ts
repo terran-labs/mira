@@ -1019,7 +1019,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const height = (trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb)
       up.assign(mix(height, height.max(skirt ? 4 : 2), colour.distant(at.xz)))
       If(up.lessThan(skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
-        seen.assign(vec4(colour.sample(at.xz), 1))
+        seen.assign(vec4(colour.sampleGround(at.xz), 1))
         lean.assign(footLean(ground.normal))
         skyAt.assign(ground.occlusion)
       })

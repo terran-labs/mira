@@ -1,14 +1,21 @@
 import { expect, it } from 'vitest'
-import { float, vec3 } from 'three/tsl'
-import { Mesh, NodeMaterial, QuadMesh, type NodeBuilder } from 'three/webgpu'
+import { screenUV, texture, vec4 } from 'three/tsl'
+import { DataTexture, Mesh, NodeMaterial, PerspectiveCamera, PlaneGeometry, QuadMesh, Scene, WebGPURenderer, WGSLNodeBuilder, type Node } from 'three/webgpu'
 import { sceneGIContext } from '../../src/fx/post/sceneGIContext'
 
 it('keeps filtered scene lighting out of the fullscreen pass that produces it', () => {
-  type LightingInput = Pick<NodeBuilder, 'object' | 'material'>
-  const lighting = sceneGIContext(float(1), vec3(1)).value as Record<'getAO' | 'getGI', (input: null, builder: LightingInput) => unknown>
+  const renderer = new WebGPURenderer({ canvas: {} as HTMLCanvasElement })
+  renderer.hasFeature = () => false
+  const sample = texture(new DataTexture()).sample(screenUV)
+  const lighting = sceneGIContext(sample.a, sample.rgb).value as { ao: Node<'float'>; indirectDiffuse: Node<'vec4'> }
   const material = new NodeMaterial()
-  for (const sample of [lighting.getAO, lighting.getGI]) {
-    expect(sample(null, { object: new QuadMesh(material), material })).toBeNull()
-    expect(sample(null, { object: new Mesh(), material })).toBeTruthy()
+  material.fragmentNode = vec4(lighting.indirectDiffuse.rgb, lighting.ao)
+  const compile = (mesh: Mesh) => {
+    const builder = new WGSLNodeBuilder(mesh, renderer)
+    Object.assign(builder, { scene: new Scene(), camera: new PerspectiveCamera() })
+    builder.build()
+    return builder.fragmentShader
   }
+  expect(compile(new QuadMesh(material))).not.toContain('textureSample')
+  expect(compile(new Mesh(new PlaneGeometry(), material))).toContain('textureSample')
 })

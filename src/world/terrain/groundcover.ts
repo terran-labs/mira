@@ -890,8 +890,8 @@ export class MergedCover {
     const rowsNode: any = uniformArray(this.rows, 'vec4')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const reachNode: any = uniformArray(this.reachRows, 'vec4')
-    const plantNode = storage(this.plants, 'vec4', this.plants.count).toReadOnly()
-    const shapeNode = storage(this.shapes, 'vec4', this.shapes.count).toReadOnly()
+    const plantNode = storage(this.plants, 'vec4').toReadOnly()
+    const shapeNode = storage(this.shapes, 'vec4').toReadOnly()
     // Which row this vertex belongs to: the last row starting at or before it, by binary
     // search (row starts never decrease; row 0 starts at 0).
     const found = Fn(() => {

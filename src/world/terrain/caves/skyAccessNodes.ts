@@ -17,7 +17,7 @@
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
-import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -74,17 +74,6 @@ let atlasData: Uint16Array | null = null
 let atlasWidth = 1
 let atlasHeight = 1
 let atlasTex: DataTexture | null = null
-/**
- * Monotonically increasing initial texture version so every allocated backing DataTexture gets
- * a strictly unique WebGPU `textureData.generation` (`blank` starts at 1). Three.js WebGPU
- * `_createBindings()` does not add new bind groups to `textureData.bindGroups`, and
- * `Bindings._update()` only rebuilds a bind group when `binding.generation !== generation`:
- * without a unique version per replacement texture, a new `DataTexture` (version 1) collides
- * with a disposed texture's generation (1) and leaves stale bind groups referencing a
- * destroyed GPUTexture.
- */
-let nextAtlasVersion = 1
-
 /** Quantize atlas height to 64-row steps (256-row floor = 2 MiB at 1024 px wide) so normal world switches reuse one GPU texture in place. */
 const MIN_ATLAS_HEIGHT = 256
 const ATLAS_HEIGHT_STEP = 64
@@ -145,10 +134,7 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   tex.minFilter = LinearFilter
   tex.wrapS = tex.wrapT = ClampToEdgeWrapping
   tex.generateMipmaps = false
-  nextAtlasVersion = Math.max(nextAtlasVersion, old.version)
-  tex.version = nextAtlasVersion
-  tex.needsUpdate = true
-  nextAtlasVersion = tex.version
+  stampSwappableTexture(tex, true, old.version)
   atlasTex = tex
   atlasNode.value = tex
   if (old !== blank) deferTextureDispose(old)
@@ -281,7 +267,7 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
   const slots = Math.max(1, Math.min(ACCESS_SLOTS, maxSlots))
   const compactWgsl = useShaderF16(builder)
   If(countU.greaterThan(0.5), () => {
-    const sampleNative = terrainSkyHeight.get(builder.material)
+    const sampleNative = builder.material && terrainSkyHeight.get(builder.material)
     const nativeY = sampleNative ? float(0).toVar() : null
     const sampled = sampleNative ? bool(false).toVar() : null
     for (let k = 0; k < slots; k++) {

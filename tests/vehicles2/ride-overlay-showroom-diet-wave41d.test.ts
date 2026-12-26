@@ -125,7 +125,7 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         const ride = built.disposables.find((node): node is THREE.RTTNode =>
           node instanceof THREE.RTTNode && node.name === 'Ride hull, atmosphere and contour',
         )
-        if (!ride) throw new Error(`Missing Ride layer on the ${tier} graph`)
+        if (!ride?.node) throw new Error(`Missing Ride layer on the ${tier} graph`)
         return {
           final: compileNode(built.pipeline.outputNode),
           ride: compileNode(ride.node),

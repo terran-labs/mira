@@ -298,7 +298,7 @@ describe('trunks rooted in the ground (#1067)', () => {
     const material = coniferMaterial(atlas(), { fade: true })
     rootInGround(material, { layers: layerSets.trees })
     const mesh = planted(material)
-    const sample = vi.spyOn(FootColour.prototype, 'sample')
+    const sample = vi.spyOn(FootColour.prototype, 'sampleGround')
     try {
       const { vertex } = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
       // Compiling the Alpine surface again for each tree pipeline delayed first play on Pixel (#1310).
