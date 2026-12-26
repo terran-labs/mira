@@ -22,6 +22,23 @@ die() { say "ERROR: $*"; exit 2; }
 
 # killtree <pid>: a process we started and its descendants, by recorded PID only.
 killtree() { local c; for c in $(pgrep -P "$1" 2>/dev/null); do killtree "$c"; done; kill "$1" 2>/dev/null || true; }
+# endtree <pid>: the same, and KILL for whichever of them still runs END_WAITS_S later, with what it started since it was asked. A
+# capture that ignored the first stood still for half an hour after its five minutes on 25 December 2026. A process is known by its
+# number and the moment it began, so a number that has gone to somebody else's process meanwhile is left alone. For <pid> itself this
+# shell is asked, not the number: a server that died hours ago is no running child any more, whoever has its number now.
+running_child() { jobs -rp | grep -qx "$1"; }
+born() { echo $(ps -o lstart= -p "$1" 2>/dev/null); }  # without quotes: one space between its words
+tree_of() { local c at; at="$(born "$1")"; [ -z "$at" ] || echo "$1 $at"; for c in $(pgrep -P "$1" 2>/dev/null); do tree_of "$c"; done; }
+still() { local p at; while read -r p at; do [ -n "$p" ] && [ "$(born "$p")" = "$at" ] && echo "$p"; done <<< "$1"; return 0; }
+endtree() {
+  running_child "$1" || return 0
+  local all left p end; all="$(tree_of "$1")"; end=$((SECONDS + ${END_WAITS_S:-10})); killtree "$1"
+  while left="$(still "$all")"; { [ -n "$left" ] || running_child "$1"; } && [ "$SECONDS" -lt "$end" ]; do sleep 1; done
+  ! running_child "$1" || left="$1 $left"
+  [ -n "$left" ] || return 0
+  left="$(for p in $left; do echo "$p"; tree_of "$p" | cut -d' ' -f1; done | awk '!seen[$0]++')"
+  say "did not stop when asked, ended for certain: $(echo $left)"; kill -9 $left 2>/dev/null || true
+}
 
 # deadline <seconds>: tells what starts from here on when it will be stopped, in epoch seconds, as MIRA_HEAVY_DEADLINE. Whatever
 # can stop a job lowers it and nothing raises it, so a production tier sees the limit that will really meet it (#1103).
@@ -32,7 +49,7 @@ limit() {
   local max="$1" pid end; shift
   "$@" & pid=$!; end=$((SECONDS + max))
   while kill -0 "$pid" 2>/dev/null; do
-    [ "$SECONDS" -lt "$end" ] || { say "stopped after $max s: $*"; killtree "$pid"; wait "$pid" 2>/dev/null; return 124; }
+    [ "$SECONDS" -lt "$end" ] || { say "stopped after $max s: $*"; endtree "$pid"; wait "$pid" 2>/dev/null; return 124; }
     sleep 1
   done
   wait "$pid"
@@ -44,7 +61,7 @@ limit() {
 # release operator's jobs or one marked `first`, and nothing on another Mac. A job marks its end with ENDED=1; one that was
 # stopped leaves nothing to keep. Whoever takes a kept checkout looks first, and throws it away when anything is odd.
 export NEXUS_CHECKOUT=fresh  # or reused: nexus-result.py writes it down, and a release reads only a suite that says fresh
-WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=8
+WT=""; ENDED=""; KEPT="$TREES/kept"; KEEP_MOST=7
 remove_tree() { git -C "$HOME/mira" worktree remove --force "$1" 2>/dev/null || say "could not remove $1"; rm -f "$KEPT/$(basename "$1").stamp"; }
 # What tools keep for themselves among the packages. No job's checkout begins with any of it, fresh or used. The store had
 # 4,183 such files on 24 December 2026, of 10,376 in all, from checkouts elsewhere that link to it. Vitest names an entry
@@ -131,7 +148,11 @@ make_tree() {
     short=tree  # it will hold other commits as well
   fi
   WT="$(mktemp -d "$TREES/$short-$$-XXXX")" || die "no folder for a worktree"  # a kept one outlives its job, whose number macOS gives out again
-  git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" || die "no worktree for ${SHA:0:9}"
+  # Git first reads its notes on every other worktree, and gives up on one that another job is writing at that moment.
+  local try; for try in 1 2 3; do
+    git -C "$HOME/mira" worktree add -q --detach "$WT" "$SHA" && break
+    [ "$try" -lt 3 ] || die "no worktree for ${SHA:0:9}"; sleep 1
+  done
   # One install per lockfile, then a copy-on-write clone, so two jobs never write to one folder.
   lock="$(shasum -a 256 "$WT/package-lock.json" | cut -c1-16)"; store="$HOME/mira-nm/$lock"
   if [ ! -d "$store" ]; then

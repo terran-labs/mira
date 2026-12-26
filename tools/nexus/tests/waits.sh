@@ -2,6 +2,7 @@
 # waits.sh <nexus-queue.py>: `wait` for several jobs returns with the first and names the rest, refuses a thread's second ssh
 # connection and any beyond our share, and ends when its connection is gone. In a throwaway home folder; the "ssh
 # sessions" are shells that carry that name.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"
 export HOME="$H" NEXUS_SESSIONS=1000 NEXUS_SESSION_LOOK_S=1 NEW; mkdir -p "$H/mira-queue"
 git init -q "$H/mira"; C=$(git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a; git -C "$H/mira" rev-parse HEAD)
@@ -32,3 +33,4 @@ ok 'a wait without a connection is never refused' '[ "$(cat "$H/plain.rc")" = 0 
 ok 'something that is not an id is refused' '[ "$(cat "$H/odd.rc")" = 1 ] && grep -q "not the id of a job" "$H/odd.txt"'
 [ "$F" -eq 0 ] && echo "WAITS TEST PASS $N/$N" || echo "WAITS TEST FAIL $((N - F))/$N"
 export HOME="$REAL_HOME"
+[ "$F" -eq 0 ]

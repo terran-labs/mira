@@ -42,6 +42,17 @@ Two things no capture on Nexus can do. WebKit crashes there: use `--away`. And t
 refuses pointer lock, on the M5 as well, so a check that needs it (`cursor`, `gear-wired`) fails there on every commit.
 Run such a check with the installed Google Chrome.
 
+**A capture starts only with its room server.** The dev server starts one beside itself, and it answers within a second.
+Three times on 24 December 2026 it never did and printed nothing, and one of those captures waited 150 seconds for a page
+that had no room. Now a silent one is started once more after 20 seconds, and a second silence of 60 ends the job:
+
+- `NO ROOM SERVER`: it runs and does not answer. Most likely the machine's fault: add the job again. A commit that loops while
+  it loads looks the same, but its processes show processor time in the lines above.
+- `THE ROOM SERVER ENDED BY ITSELF`: its error is in the lines above. The commit is the likely cause: read them before you add it again.
+
+A capture with `--server` of its own, and a commit whose `vite.config.ts` does not name `MIRA_ROOM_PORT` (before 22 November
+2026), are not waited for. Held by `tests/room.sh`.
+
 A commit must be on Nexus before a job names it: `~/mira-runner/nexus-fetch.sh <bundle>`. It tries a failed fetch once
 more, prints each ref with the hash the repository now has, and exits 1 if one did not arrive: read that
 line before you add a job.
@@ -56,6 +67,74 @@ put a speaking name in the folder, not in the file. The Mac's disk is cleared by
 archive matches nothing there (#1063):
 
     mkdir -p .runtime/nexus/<what it shows> && scp nexus:mira-queue/results/<id>.tgz .runtime/nexus/<what it shows>/
+
+**A capture's folder goes ten minutes after its job.** Then `~/mira-out/<name>` is removed, when its archive holds every file of it, byte for
+byte. So look at pictures in the archive. The folder stays when somebody has put a file of their own in it, and while a waiting or running job names it: in its command, or in a
+file of our home folder that the command names. A script inside the commit is not read. A command that only says
+`~/mira-out/$n` keeps every folder until it has run, so write the names out. The archive
+stays. `~/mira-queue/tidied.tsv` says which archive has a folder that is gone, and `nexus-tidy.py` how to unpack it: do that
+in the command of a job that compares with an old picture. Held by `tests/tidy.sh`.
+
+**Two jobs of one name never run at once**, here or on another Mac, because both write `~/mira-out/<name>`: on 25 December 2026 a before and after
+pair ran side by side and left two equal archives, a perfect comparison of one build with itself. Give each a name of its own and they run together.
+What an earlier job left in the folder is under `earlier/` in the next one's archive, and a line of the log says so: under `out/` is only what that
+job wrote, so a picture that it failed to make is missing there instead of being the old one. `list` says which job one waits for. Held by `tests/pair.sh`.
+
+**A large archive loses its pictures and clips after twelve hours** (the owner, 24 December 2026). Only one over 10 MB does, and only these go: every
+log, measurement and small archive stays. The rest is then `<id>.no-pictures.tar.gz` and `<id>.tgz` is gone, so a job that still wants the pictures
+stops with "no such file" and never compares nothing with nothing. `PICTURES-REMOVED.txt`, the first file in it, says what went and how the job was
+asked for, so that the same pictures can be made again. The clock stands still while no worker runs, during a drain, and while a measurement has the
+machine alone. It goes on while busy cores hold the line, because results can be fetched then, and during a disk stop, because the cleaning is what
+ends one (the coordinator, 25 December 2026). Four things keep one whole:
+
+- `keep`, below, for one that must stay,
+- a lock that somebody put on it by hand (`chflags uchg`),
+- a waiting or running job that needs it. An id that stands in the command, or in a script or list that it names, counts by itself, also when the
+  job that makes it still waits. Any other is named: `add --needs <id>[,<id>...] ...`. A job that speaks of `~/mira-queue` in any other way than by
+  a whole id, such as `results/$i.tgz`, is refused until it says so or says `--needs none`. A script that lies right in that folder is read for
+  what it says itself. For that it has to be there already, and its path has to be written out: `~/mira-queue/<script>`, or all of it. What a
+  release writes into `suites` is no reach for old results,
+- a commit that is on no branch here, because then nobody could make them again.
+
+Five ways to read an old result are not seen, so say `--needs` yourself: a script of the commit that another script of the commit imports or
+starts, a script of our home folder that is not there yet or that stands more than five scripts deep, one behind a variable, such as
+`$D/any.sh` (in a script of our home folder only when that is another folder than its own or one it goes to), one after a second `cd` that starts from the first, and a path that is put together without the words `mira-queue`.
+
+Post or copy the pictures that somebody has to judge while they are there. Held by `tests/thin.sh`.
+
+**A build stays two hours.** After that `~/mira-builds/<commit>` goes, because `nexus-build.sh <commit>` makes it again in a
+few minutes, and before that when ten newer ones are there or all of them take more than 8 GiB. It stays when the commit was released, when a waiting or running job names it (seven letters are enough), and when
+something of ours uses it. So let a script that needs a build call `nexus-build.sh` and take the folder it prints; do
+not count on one that was there this morning. What was packed there by hand stays, and so does a build into which somebody put or
+changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
+
+**When the disk is short, nothing new starts.** On 24 December 2026 it had hours left, and the owner asked that this never happens again. A job
+starts only while 30 GiB are free (or 15 percent of a disk so small that this is less), what the running jobs may still write counted as
+gone, and while our whole home folder is under its limit, whoever put the things there. What runs finishes, what waits keeps its place, and
+that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
+once when this happens. It never removes what it has a reason to keep, whatever a limit says; then the thread that the coordinator has named
+hears it with the sizes, and somebody decides:
+
+    python3 ~/mira-runner/nexus-queue.py space                                          # free, ours by size, limits, who is told
+    python3 ~/mira-runner/nexus-queue.py space set home_gib=100 -- <whose word>         # each machine has limits of its own
+    python3 ~/mira-runner/nexus-queue.py space tell <thread id>
+    python3 ~/mira-runner/nexus-queue.py space pass <job id> <whose word>               # this one job starts all the same
+
+Folders that a lane makes by hand count as well, and nothing removes them but that lane. Delete yours when the work is done. On another Mac
+the runner looks only at the free space, because the home folder there is not ours alone. Held by `tests/space.sh`.
+
+**Keep a file that must not go.** For a result, a packed build or a bundle that is the only copy:
+
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> <job id>[=<sha256>] bundles/<file>[=<sha256>] mira-builds/<file> -- <why>
+    python3 ~/mira-runner/nexus-queue.py keep --by <thread id> --release <file> -- <why>
+
+It ends 0 when all of them are kept, and otherwise keeps none and says why. `keep` alone lists them. A kept file is locked: an upload under its name,
+`mv` and `rm` end with "Operation not permitted" until the last thread has released it. No cleaning by us, by a script or by hand, takes a file on that list, and the runner removes nothing at all while the list is missing or not whole. Held by `tests/tidy.sh`.
+
+**Keep the disk small.** Save wide picture sweeps as `.jpg` at a quality of 90 or so, and `.png` only for comparisons pixel by
+pixel and for the final pictures: on 24 December 2026 one job of 1,665 lossless pictures took 2.8 GiB. Put a checkout
+you make by hand into a folder whose name ends in `.noindex`, such as `~/alpine.noindex/wt1009`. macOS reads every new file
+anywhere else for its search, and a checkout has some 16,000.
 
 **Pushed a new tip?** Add the job again under the same name and do not `drop` the old one: on the same branch the new one
 replaces it and takes its place. Under another name use `--replaces <id>`: same thread, same issue, same kind. One rule for
@@ -104,7 +183,8 @@ The report never decides a promotion; somebody reads its line first. Held by `te
   oldest first. The list says who set the mark and when.
 - `next by age`: any job that has waited three hours. It goes right behind the marked ones, the oldest first. What cannot
   wait for a mark's turn is the coordinator's decision: a branch on the list `urgent`, or a thread on the list
-  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`.
+  `operator`, whose jobs may be marked `first`. Held by `tests/mark.sh`. While a marked film waits for its place, no capture
+  behind it starts beside two others, so it begins when enough of them have ended. Held by `tests/film.sh`.
 - `to accept`: its issue or its own id is on the `accept` list. `to accept by age` is any job that has waited 90
   minutes.
 - `in turn`: everything else. It counts as 30 minutes younger than it is, so accepted work that arrives
@@ -156,7 +236,8 @@ take 9 seconds in the middle case and 25 in the slowest tenth (148 captures, 24 
     add capture <commit> 954-storm --limit 1800 -- 'node tools/a.mjs && node tools/b.mjs'
 
 `--limit` is the time the command has, in seconds: 900 without it, and 10800 (three hours) at most. The command can read it as `MIRA_HEAVY_TIMEOUT_S`, and the moment
-it will be stopped, in epoch seconds, as `MIRA_HEAVY_DEADLINE`. Setting up the worktree does not count. A stopped job starts from zero, so ask for enough.
+it will be stopped, in epoch seconds, as `MIRA_HEAVY_DEADLINE`. Setting up the worktree does not count. A stopped job starts from zero, so ask for enough. At its limit a job is asked to
+stop, and what still runs ten seconds later is ended for certain, with everything it started. Held by `tests/limit.sh`.
 
 ## The gate: when no new job starts
 
@@ -277,9 +358,9 @@ Nexus`, with the time and the memory it took. Held by `tests/short.sh`.
 
 ## The night: when long measurements run
 
-The owner, 24 December 2026: "Long measurements wait for the night". The queue holds them, so nobody has to remember.
-They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends before 7:00. A cost run
-counts there with the 9 minutes it usually takes and not with its limit, so one that starts late can run past 7:00.
+The owner's overnight rule for long measurements, 24 December 2026: they wait for the night. The queue holds them, so
+nobody has to remember. They start between midnight and 7:00 AM (America/Los_Angeles), and only when their limit ends
+before 7:00. A cost run counts there with the 9 minutes it usually takes and not with its limit, so one that starts late can run past 7:00.
 
 | Waits for midnight | Runs by day |
 |---|---|
@@ -309,7 +390,7 @@ the cursor is a place in it. Held by `tests/ended.sh`.
 A job used to unpack 5,300 files and copy 11,300 of packages, and delete them all at its end. macOS reports every one of
 those files to a service that watches for changes, and on 24 December 2026 that service had stopped keeping up on Nexus.
 So a checkout is now cleaned at the end of a job and given to a later one, which only moves it to its own commit. At most
-eight are kept, in `~/mira-wt.noindex/kept`.
+seven are kept, in `~/mira-wt.noindex/kept`.
 
 Nobody has to trust it. The next job looks before it takes one, and throws it away when a package file has changed or is
 gone, when git finds anything but the commit, when a file is hidden from git or a merge is open, when a program still works
@@ -326,6 +407,21 @@ ones. Nothing sweeps those. With the queue drained and no job running, this clea
 
     git -C ~/mira worktree list | awk '$1 ~ /mira-wt.noindex/ { print $1 }' | while read -r d; do git -C ~/mira worktree remove --force "$d"; done
     rm -r ~/mira-wt.noindex/kept
+
+## Chrome is asked to draw with metal
+
+A script that starts Chrome without a graphics switch has its page drawn on the processor: 10 to 11 cores a job, and under 30
+frames a second. In a capture and in `rest`, `nexus-chrome-exec` adds `--use-angle=metal --enable-gpu --ignore-gpu-blocklist` to
+such a start. A script's own `--use-angle`, `--use-gl` or `--disable-gpu` stays. WebKit, Firefox, runs, cost runs and jobs added
+with `--alone` are left as they were.
+
+**This changes what a capture covers.** On 25 December 2026 a script that names no renderer drew the game with WebGL at Medium,
+aiming for 2 frames a second; with metal the same script got WebGPU at High. A check that is about WebGL asks for it with
+`?webgl=1`. A picture from before cannot be compared with one from after, unless the job says `NEXUS_METAL=0`.
+
+The log ends with what Chrome was asked for, such as `Chrome started 3 times, asked to draw with metal`. That is the request, and
+only the page can say what it got. For a pair whose first half was drawn on the processor: `-- 'NEXUS_METAL=0 node tools/shots.mjs'`.
+Held by `tests/metal.sh`.
 
 ## No quiet times
 
@@ -416,21 +512,32 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
-    bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 16/16
+    bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 20/20
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
-    bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 10/10
-    bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 18/18
+    bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
+    bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
+    bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96
+    bash tools/nexus/tests/fast.sh "$PWD/tools/nexus/nexus-queue.py"    # ends FAST TEST PASS 12/12
+    bash tools/nexus/tests/pair.sh "$PWD/tools/nexus/nexus-queue.py"    # ends PAIR TEST PASS 13/13
+    bash tools/nexus/tests/stale.sh "$PWD/tools/nexus/nexus-queue.py"   # ends STALE TEST PASS 20/20
     bash tools/nexus/tests/age.sh "$PWD/tools/nexus/nexus-queue.py"     # ends AGE TEST PASS 9/9
-    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 32/32
+    bash tools/nexus/tests/away.sh "$PWD/tools/nexus/nexus-queue.py"    # ends AWAY TEST PASS 38/38
     bash tools/nexus/tests/short.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SHORT TEST PASS 12/12
+    bash tools/nexus/tests/metal.sh "$PWD/tools/nexus/nexus-queue.py"   # ends METAL TEST PASS 23/23
     bash tools/nexus/tests/fetch.sh "$PWD/tools/nexus/nexus-queue.py"   # ends FETCH TEST PASS 3/3
     bash tools/nexus/tests/strays.sh "$PWD/tools/nexus/nexus-queue.py"  # ends STRAYS TEST PASS
     bash tools/nexus/tests/result.sh "$PWD/tools/nexus/nexus-queue.py"  # ends RESULT TEST PASS
-    bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # prints no Error or Traceback line
+    bash tools/nexus/tests/limit.sh "$PWD/tools/nexus/nexus-queue.py"   # ends LIMIT TEST PASS 5/5
+    bash tools/nexus/tests/film.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends FILM TEST PASS 4/4
+    bash tools/nexus/tests/all.sh   "$PWD/tools/nexus/nexus-queue.py"   # ends ALL TEST PASS 49/49 on Nexus, 44/44 elsewhere; its seven refuse to run alone
 
 Then ship the commit to Nexus (`nexus-ship.sh` on the host, `nexus-fetch.sh` there) and install it:
 
     bash ~/mira-runner/install-runner.sh <commit>
+
+On a machine that has no `~/mira-queue/keep.jsonl` yet, nothing is cleaned until a thread keeps its first file, and no archive loses its
+pictures before its queue has gone on for twelve hours (`~/mira-queue/open.json`). Its limits begin as they stand in
+`nexus_space.py`: name who is told, look at the sizes after the first measurement, and set `home_gib` for that machine.
 
 A running worker keeps the code it started with: `drain`, then start a new `work`.
 

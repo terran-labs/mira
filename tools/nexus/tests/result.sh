@@ -2,8 +2,9 @@
 # result.sh <nexus-queue.py>: what nexus-result.py writes for a suite is what the release accepts
 # (tools/release-tiers.mjs checkNexusSuite), for the exact commit and no other, and what it writes for the
 # cave driving report is what a promotion reads (readNexusCaveReport). In a throwaway home folder.
+. "$(dirname "$0")/own-folder.sh"
 SRC="$(cd "$(dirname "$1")" && pwd)"; TIERS="$SRC/../release-tiers.mjs"; H="$(mktemp -d)"; REAL_HOME="$HOME"
-export HOME="$H" NEXUS_QUEUE_JOB=test-job; mkdir -p "$H/mira-runner" "$H/logs"
+export HOME="$H" NEXUS_QUEUE_JOB=test-job; mkdir -p "$H/mira-runner" "$H/logs"; unset NEXUS_CHECKOUT  # a job of the queue has it, and it changes the name of the result
 git init -q "$H/mira"; git -C "$H/mira" -c user.name=t -c user.email=t@t commit -q --allow-empty -m a
 A=$(git -C "$H/mira" rev-parse HEAD); TREE=$(git -C "$H/mira" rev-parse 'HEAD^{tree}')
 L="$H/logs/suite-x"
@@ -27,7 +28,6 @@ OK="$(check "$A" "$TREE")"; OTHER="$(check "$(printf 'c%.0s' $(seq 1 40))" "$TRE
 printf ' Test Files  1 failed | 299 passed (300)\n      Tests  2 failed | 894 passed | 4 skipped (900)\n' > "$L-vitest.log"
 python3 -I "$SRC/nexus-result.py" "$A" FAIL 0 1 0 "$L" 80 > /dev/null
 BAD="$(check "$A" "$TREE")"
-echo "$OK"; echo "$OTHER"; echo "$BAD"
 ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; FAILED=1; fi; }
 FAILED=0
 ok "the result is written where the release instructions say" '[ -f "$R" ] && grep -q "NEXUS SUITE RESULT $R" "$H/out.txt"'
@@ -55,10 +55,12 @@ CAVE_OK="$(cave "$A" "$TREE")"; CAVE_OTHER="$(cave "$(printf 'c%.0s' $(seq 1 40)
 printf '| alpine 7 | 9.81 | 12 | 60 | 3 | 31 |\n' >> "$CAVE"
 python3 -I "$SRC/nexus-result.py" report cave-drive-report "$A" 1 "$CAVE" 55 > /dev/null
 CAVE_BAD="$(cave "$A" "$TREE")"
-echo "$CAVE_OK"; echo "$CAVE_OTHER"; echo "$CAVE_BAD"
 ok "a report is written under its own name for the commit" '[ -f "$C" ] && grep -q "NEXUS REPORT RESULT $C" "$H/out2.txt"'
 ok "the promotion reads it as NOTE, counted from its table, with the job" '[[ "$CAVE_OK" == "NOTE  cave-drive-report"*"2 worlds, 100 drives, 0 stopped short (53.0 s)"*"[Nexus job test-job, "*"(report only)" ]]'
 ok "a report for another commit reads LOOK and is not counted" '[[ "$CAVE_OTHER" == "LOOK  cave-drive-report"*"did not run"*"the Nexus report is for commit"* ]]'
 ok "a report with drives that stopped short reads LOOK" '[[ "$CAVE_BAD" == "LOOK  cave-drive-report"*"3 stopped short"* ]]'
+# The samples read like real refusals, so they are shown only when something is wrong.
+[ $FAILED = 0 ] || printf '%s\n' "$OK" "$OTHER" "$BAD" "$CAVE_OK" "$CAVE_OTHER" "$CAVE_BAD"
 echo "RESULT TEST $([ $FAILED = 0 ] && echo PASS || echo FAIL)"
 export HOME="$REAL_HOME"
+[ $FAILED = 0 ]

@@ -16,6 +16,8 @@ NAME="cost-$(basename "$A")-$(basename "$B")-$(date +%m%d-%H%M%S)"
 case "${1:---}" in --*) ;; *) NAME="$1"; shift ;; esac
 case "$NAME" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._~-]*) echo "the name is one folder name" >&2; exit 2 ;; esac
 OUT="$HOME/mira-out/$NAME"; mkdir -p "$OUT"
+# An earlier run of this name left its verdict here. This one may end before it measures anything.
+rm -f "$OUT/cost.md" "$OUT/summary.json"
 . "$R/nexus-lib.sh"
 # The measuring tool comes from one fixed checkout, so both builds are timed by the same code.
 TOOLS=d4ad795a3f89658312b2faf355cbb7e9705b7225 # 031574f57 plus the pass timing hook (#709)
