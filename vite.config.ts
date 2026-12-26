@@ -1,7 +1,8 @@
 import './tools/lib/legacy-env.mjs' // legacy environment names, see docs/NAMES.md
 import { createHash } from 'node:crypto'
 import { execFileSync, execSync, spawn, type ChildProcess } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
 import { cpus } from 'node:os'
 import { type Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
@@ -18,6 +19,44 @@ import { shareCardAsset } from './tools/brand/share-card.mjs'
 // When launched by the preview broker, PASEO_PREVIEW_ORIGIN is the HTTPS origin the owner
 // opens. Hot reload has to connect back through it over WSS.
 const origin = process.env.PASEO_PREVIEW_ORIGIN ? new URL(process.env.PASEO_PREVIEW_ORIGIN) : null
+
+function threertDemoEntry(): Plugin {
+  const runtimeDir = resolve(process.env.MIRA_THREERT_RUNTIME_DIR || '.runtime/threert-web')
+  const mime: Record<string, string> = { '.js': 'text/javascript; charset=utf-8', '.wasm': 'application/wasm' }
+  const install = (middlewares: { use: (fn: (req: { url?: string; method?: string }, res: { writeHead: (code: number, headers: Record<string, string | number>) => void; end: (body?: string) => void }, next: () => void) => void) => void }) => {
+    middlewares.use((req, res, next) => {
+      if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) return next()
+      const { pathname, search, searchParams } = new URL(req.url, 'http://vite.local')
+      if (pathname.startsWith('/rt-runtime/')) {
+        const rel = normalize(decodeURIComponent(pathname.slice('/rt-runtime/'.length))).replace(/^(\.\.[/\\])+/, '')
+        const full = join(runtimeDir, rel)
+        if (!full.startsWith(runtimeDir) || !existsSync(full)) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' })
+          res.end('ThreeRT runtime not built yet. Run: node tools/build-threert-web.mjs')
+          return
+        }
+        const size = statSync(full).size
+        res.writeHead(200, {
+          'content-type': mime[extname(full)] ?? 'application/octet-stream',
+          'content-length': size,
+          'cache-control': 'no-cache',
+        })
+        if (req.method === 'HEAD') { res.end(); return }
+        createReadStream(full).pipe(res as unknown as NodeJS.WritableStream)
+        return
+      }
+      const wantRt = ((pathname === '/' || pathname === '/index.html') && searchParams.get('rt') === '1')
+        || pathname === '/rt-demo' || pathname === '/rt-demo/'
+      if (wantRt) req.url = `/rt-demo.html${search}`
+      next()
+    })
+  }
+  return {
+    name: 'mira-threert-demo',
+    configureServer(server) { install(server.middlewares) },
+    configurePreviewServer(server) { install(server.middlewares) },
+  }
+}
 
 function forgeEntry(): Plugin {
   return {
@@ -94,7 +133,7 @@ function sourceCommit(): string | null {
 }
 
 const CREATION_PAGES = ['lab.html', 'vehicle-lab.html'] as const
-const LAB_ONLY_MODULE = /\/src\/(?:dev\/(?:theLab|vehicleLab)\/|ui\/galaxy\/(?:creationPortal|solarCorona)\.)/
+const LAB_ONLY_MODULE = /\/src\/(?:dev\/(?:theLab|vehicleLab|rtDemo)\/|ui\/galaxy\/(?:creationPortal|solarCorona)\.)/
 const INDEX_ENTRY_MODULE = /(?:^|\/)(?:index\.html|src\/main\.ts)$/
 
 function createStartupReachability() {
@@ -210,7 +249,7 @@ export default defineConfig({
   // rapierWasmAsset: the physics engine's WebAssembly ships as its own hashed file, preloaded.
   // bootBytes: the startup set's byte total, written into index.html for the veil's progress bar.
   // Last: it measures the page as written, after every other plugin has changed it.
-  plugins: [glassNotices(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
+  plugins: [glassNotices(), threertDemoEntry(), forgeEntry(), roomServer(), manualReload(), releaseFeed(), tweakpaneWithoutBitmap(), terrainBasisTranscoder(), rapierWasmAsset(), shareCardAsset(), archipelagoInviteAsset(), installIcons(), frozenCreationDocuments(), bootBytes()],
   server: {
     host: '127.0.0.1',
     port: 5173,
@@ -245,9 +284,10 @@ export default defineConfig({
         index: 'index.html',
         lab: 'lab.html',
         'vehicle-lab': 'vehicle-lab.html',
+        'rt-demo': 'rt-demo.html',
       },
       output: {
-        entryFileNames: chunk => (chunk.name === 'lab' || chunk.name === 'vehicle-lab')
+        entryFileNames: chunk => (chunk.name === 'lab' || chunk.name === 'vehicle-lab' || chunk.name === 'rt-demo')
           ? 'assets/lab/[name]-[hash].js'
           : 'assets/[name]-[hash].js',
         chunkFileNames: chunk => chunk.moduleIds.length > 0

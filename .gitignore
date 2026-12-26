@@ -16,3 +16,4 @@ __pycache__/
 # Local Worker secrets for wrangler dev (room voice keys); never committed.
 .dev.vars
 .dev.vars.*
+.runtime/

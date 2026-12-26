@@ -109,6 +109,10 @@ import { consumeLocalReloadView, consumeUpdateReload, openUpdatesWhenReady } fro
 import { airVolumeStats } from './world/weather/airVolume'
 
 async function main(): Promise<void> {
+  if (new URLSearchParams(location.search).get('rt') === '1') {
+    location.replace(`/rt-demo.html${location.search}`)
+    return
+  }
   initializeFrozenResources(location.href)
   pwaInstall.init()
   restoreHeadlightPreferences()
