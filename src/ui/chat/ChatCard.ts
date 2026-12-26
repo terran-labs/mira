@@ -560,6 +560,9 @@ export class ChatCard {
       return
     }
 
+    // In a short landscape viewport, keep Send beside the scrolling draft and leave
+    // one message visible. Measure wrapping at the narrower width in that layout.
+    const compact = form.classList.contains('is-compact')
     const viewport = window.visualViewport
     const visibleTop = viewport?.offsetTop ?? 0
     const visibleBottom = visibleTop + (viewport?.height ?? window.innerHeight)
@@ -568,10 +571,12 @@ export class ChatCard {
     const top = Math.max(visibleTop, this.body.getBoundingClientRect().top)
     const padding = (parseFloat(fieldStyle.paddingTop) || 0) + (parseFloat(fieldStyle.paddingBottom) || 0)
     // Keep room for Send, the divider and some history before giving more lines to the draft.
-    const historyFloor = 72 // The inspector uses the same minimum for a growing log.
-    const room = bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
-    const cap = Math.max(3, Math.min(5, Math.floor(room / lineHeight)))
-    const lines = Math.min(cap, Math.max(2, countLines(formWidth)))
+    const historyFloor = compact ? 32 : 72 // One line with padding, or the inspector's usual minimum.
+    const room = compact
+      ? this.messagesPane.clientHeight - gap - 1 - historyFloor - padding
+      : bottom - top - this.send.offsetHeight - 2 * gap - historyFloor - padding
+    const cap = Math.max(compact ? 1 : 3, Math.min(5, Math.floor(room / lineHeight)))
+    const lines = Math.min(cap, Math.max(2, countLines(compact ? formWidth - sendWidth - gap : formWidth)))
     field.style.height = `${Math.ceil(lines * lineHeight + padding)}px`
     if (document.activeElement === field && field.selectionStart === field.value.length) {
       field.scrollTop = field.scrollHeight
@@ -586,14 +591,23 @@ export class ChatCard {
   private followKeyboard(on: boolean): void {
     this.keyboardOff?.(); this.keyboardOff = undefined
     const panel = this.card.closest<HTMLElement>('.world-inspector')
-    panel?.style.removeProperty?.('max-height')
+    const reset = () => {
+      panel?.style.removeProperty?.('max-height')
+      this.form.classList.remove('is-compact')
+      this.resizeComposer()
+    }
     const vv = window.visualViewport
-    if (!on || !vv || !panel) { this.resizeComposer(); return }
+    if (!on || !vv || !panel) return reset()
+    // On the Pixel in #1228 the keyboard began 24 CSS px above Chrome's reported
+    // bottom. Leave the usual 8 px gap alone outside Android Chrome.
+    const clearance = 8 + (/\bAndroid\b.*\bChrome\//.test(navigator.userAgent) ? 24 : 0)
     const sync = () => {
       const covered = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop))
-      if (!covered) { panel.style.removeProperty('max-height'); this.resizeComposer(); return }
+      if (!covered) return reset()
       const top = panel.getBoundingClientRect().top
-      panel.style.maxHeight = `${Math.max(120, vv.offsetTop + vv.height - top - 8)}px`
+      panel.style.maxHeight = `${Math.max(120, vv.offsetTop + vv.height - top - clearance)}px`
+      // A stacked three-line draft, Send and one log entry need about 175 px.
+      this.form.classList.toggle('is-compact', panel.classList.contains('is-single') && this.messagesPane.clientHeight < 175)
       this.resizeComposer()
       this.form.scrollIntoView({ block: 'nearest' })
     }

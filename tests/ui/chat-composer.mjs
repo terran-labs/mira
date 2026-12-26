@@ -14,7 +14,10 @@ const browser = await chromium.launch({ channel: 'chrome', headless: true })
 try {
   for (const [width, height, touch] of sizes) {
     const tag = `${width}x${height}`
-    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch })
+    const context = await browser.newContext({
+      viewport: { width, height }, deviceScaleFactor: 1, hasTouch: touch, isMobile: touch,
+      userAgent: touch ? 'Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Chrome/146.0.0.0 Mobile Safari/537.36' : undefined,
+    })
     const page = await context.newPage()
     await page.goto(`${base}?autoplay=1&vehicle=buggy&room=composer-${tag}-${Date.now()}`)
     await page.waitForFunction(() => window.mira?.game.tick > 30 && window.miraChat, null, { timeout: 120000 })
@@ -126,11 +129,23 @@ try {
     })).then(states => assert.ok(states.every(Boolean), `${tag}: threshold draft stays expanded`))
     assert.equal(await draft.inputValue(), threshold)
 
-    if (touch) await draft.evaluate(el => {
-      const viewport = window.visualViewport
-      Object.defineProperty(viewport, 'height', { configurable: true, value: innerHeight - (innerWidth > innerHeight ? 145 : 300) })
-      viewport.dispatchEvent(new Event('resize'))
-    })
+    // #1228: Chrome reported 460 px on the Pixel, but the keyboard in the
+    // screenshot started at 436. Checking against visualViewport alone missed it.
+    const [reported, keyboardTop] = width > height ? [245, 221] : [460, 436]
+    const checkKeyboard = async () => {
+      const box = await card.boundingBox()
+      const field = await layout()
+      assert.ok(box.y + box.height < keyboardTop && field.bottom < keyboardTop && field.sendBottom < keyboardTop,
+        `${tag}: the card, draft and Send must clear the keyboard at ${keyboardTop}`)
+    }
+    if (touch) {
+      await draft.fill('drive to the red rocks')
+      await page.evaluate(height => {
+        Object.defineProperty(visualViewport, 'height', { configurable: true, value: height })
+        visualViewport.dispatchEvent(new Event('resize'))
+      }, reported)
+      await checkKeyboard()
+    }
     await draft.fill('One\nTwo\nThree')
     const three = await layout()
     assert.ok(three.height > two.height, `${tag}: draft grows to at least three lines`)
@@ -143,11 +158,7 @@ try {
     assert.ok(overflow.height >= three.height && overflow.height <= Math.ceil(overflow.line * 5 + overflow.padding), `${tag}: draft stops growing after three to five lines ${JSON.stringify(overflow)}`)
     assert.ok(overflow.scrollHeight > overflow.clientHeight && overflow.scrollTop > 0, `${tag}: caret can scroll past the visible rows`)
     await frame('overflow')
-    if (touch) {
-      const visibleBottom = await page.evaluate(() => visualViewport.offsetTop + visualViewport.height)
-      const fieldBox = await layout()
-      assert.ok(fieldBox.sendBottom <= visibleBottom + 1, `${tag}: field stays above the simulated keyboard ${JSON.stringify(fieldBox)}`)
-    }
+    if (touch) await checkKeyboard()
     const cap = Math.round((overflow.height - overflow.padding) / overflow.line)
     await draft.fill(Array.from({ length: cap }, (_, i) => `Line ${i + 1}`).join('\n'))
     const max = await layout()
