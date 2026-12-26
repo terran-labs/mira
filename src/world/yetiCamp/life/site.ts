@@ -1,10 +1,11 @@
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
-import { DRIVE_SLOPE, type ResidentHome } from '../../creatures/glacialFauna/habitat'
-import { scoreCampVista, yetiStructuresClear } from '../../creatures/glacialFauna/yetiVista'
+import type { ResidentHome } from '../../creatures/glacialFauna/habitat'
+import { DRIVE_SLOPE } from '../../creatures/glacialFauna/yetiVista'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
 import { plantClearance, type WorldPlant } from '../../creatures/plantClearance'
+import type { CavernPlacement } from '../../terrain/caves/cavernShape'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, smoothstep } from '../../terrain/noise'
@@ -18,11 +19,7 @@ const RING = 3.8
 // fore and aft and 1.37 m sideways. Keep space beyond its corners while it turns.
 const PARK = 12, BUGGY = 3.3
 
-type Waters = Pick<TerrainData, 'size' | 'lava'> & Partial<Pick<TerrainData, 'architectures' | 'monument' | 'spaceBases' | 'layout'>>
-
-function isFullTerrain(data: Waters): data is TerrainData {
-  return data.layout !== undefined
-}
+type Waters = Pick<TerrainData, 'size' | 'lava'> & Partial<Pick<TerrainData, 'caverns'>>
 
 /** The circle includes the shelter and 1.5 m beyond. The driver's lane
  * includes both stopping distances and room for the parked buggy. */
@@ -137,7 +134,11 @@ function roundBounds(home: ResidentHome) {
 
 /** Keep every body clear of the fire, objects and parked vehicle, even between
  * samples. Protect both the parking mark and the earlier 10 m approach point. */
-function offRound(round: ReturnType<typeof roundBounds>, x: number, z: number, ax: number, az: number): boolean {
+export function offRound(home: ResidentHome, x: number, z: number, ax: number, az: number): boolean {
+  return missesRound(roundBounds(home), x, z, ax, az)
+}
+
+function missesRound(round: ReturnType<typeof roundBounds>, x: number, z: number, ax: number, az: number): boolean {
   for (const { member, body, blocks } of round) {
     const inside = (u: number, v: number) => u * u + v * v < (5.6 - body) ** 2
     const gap = (u: number, v: number) => u * ax + v * az > 0 && Math.abs(u * az - v * ax) < 4 - body
@@ -202,6 +203,31 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
   return { snowy, covered }
 }
 
+/** Keep the climb outside the driver's 30 degree arrival fan. A clear
+ * sill alone can still leave a crossing right at the foot of the bank. */
+function facesClimb(cave: CavernPlacement | undefined, x: number, z: number, size: number, ax: number, az: number) {
+  if (!cave) return false
+  const dx = nearestImage(cave.x, x, size) - x, dz = nearestImage(cave.z, z, size) - z
+  const ahead = dx * ax + dz * az
+  if (ahead <= 0) return false
+  if (ahead >= Math.sqrt(.75 * (dx * dx + dz * dz))) return true
+  const bank = cave.yetiSanctuary?.snowApproach
+  if (!bank) return false
+  const fx = dx + bank.startS * cave.dirX - bank.startT * cave.dirZ
+  const fz = dz + bank.startS * cave.dirZ + bank.startT * cave.dirX
+  const footAhead = fx * ax + fz * az
+  if (footAhead <= 0) return false
+  // Project the foot onto the inward normal of the nearer boundary ray.
+  const side = Math.sign(dx * az - dz * ax)
+  const clearance = side * (fx * az - fz * ax) * Math.sqrt(.75) - footAhead * .5
+  return clearance < bank.halfWidth + BUGGY
+}
+
+function byMouth(cave: { x: number; z: number }, x: number, z: number, size: number) {
+  const distance = Math.hypot(x - nearestImage(cave.x, x, size), z - nearestImage(cave.z, z, size))
+  return distance >= 40 - 1e-8 && distance <= 60 + 1e-8
+}
+
 /** Give the original site first refusal so returning drivers keep their camp.
  * Only search for a snowy alternative if the walk to that site failed. */
 export function* gatheringSites(...args: Parameters<typeof gatheringSiteSteps>): Generator<YetiGathering, undefined> {
@@ -220,51 +246,58 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
   const round = roundBounds(home)
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   const { snowy, covered } = snowSurvey(seed, data.size, world)
-  // On full generated terrain (#1276), rank valid snowy meadow camp orientations by open vista,
-  // majestic mountain framing, distant space base harmony, and ramp/monument exclusion.
-  if (isFullTerrain(data)) {
-    const ranked: { site: YetiGathering; score: number; order: number }[] = []
-    const first = hash2(1087, 2, seed) % 32
-    for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
-      for (let k = 0; k < 32; k++) {
-        if (k % 8 === 0) yield
-        const i = (first + 13 * k) % 32, edge = i % 8 - 4
-        const u = i < 8 ? edge : i < 16 ? 4 : i < 24 ? -edge : -4
-        const v = i < 8 ? 4 : i < 16 ? -edge : i < 24 ? -4 : edge
-        const length = Math.sqrt(u * u + v * v), ax = u / length, az = v / length
-        const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
+  let original: YetiGathering | undefined
+  // When anchored to the grand Glacial Yeti home cave (#1272), try the curated outdoor welcome
+  // terrace right outside the cave mouth first so visitors see outdoor hearth + huts + glowing
+  // cave entrance + ridge convection chimney smoke in one frame.
+  const cave = data.caverns?.find(c => c.yetiSanctuary)
+  const sanctuary = cave?.yetiSanctuary
+  if (cave && sanctuary) {
+    const tx = nearestImage(sanctuary.terraceX, home.x, data.size)
+    const tz = nearestImage(sanctuary.terraceZ, home.z, data.size)
+    if (Math.hypot(tx - home.x, tz - home.z) <= limit + 24) {
+      const ox = sanctuary.outX, oz = sanctuary.outZ
+      const offsets: readonly [number, number][] = [
+        [0, 0], [3, 0], [-3, 0], [0, 3], [0, -3], [5, 3], [-5, 3], [5, -3], [-5, -3],
+        [8, 0], [-8, 0], [0, 8], [0, -8], [10, 6], [-10, 6], [10, -6], [-10, -6],
+      ]
+      for (const [u, v] of offsets) {
+        yield
+        const x = tx + u * oz + v * ox, z = tz - u * ox + v * oz
+        if (!byMouth(cave, x, z, data.size)) continue
         if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
-        if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
         if (!apron(world, x, z)) continue
-        const y = world.ground(x, z)
-        const onSnow = snowy(x, z, y)
-        let allSnow: boolean | undefined
-        // Evaluate 8 compass rotations around the hearth so the camp frames the mountains and distant space base cleanly.
-        const diag = Math.SQRT1_2
-        for (const [c, s] of [[1, 0], [diag, diag], [0, 1], [-diag, diag], [-1, 0], [-diag, -diag], [0, -1], [diag, -diag]] as const) {
+        for (const side of [0, .12, -.12, .25, -.25]) {
           yield
-          const fx = c * ax - s * az, fz = s * ax + c * az
-          if (!openApproach(world, x, z, fx, fz) || !offRound(round, x, z, fx, fz)) continue
+          const front = Math.sqrt(1 - side * side)
+          const fx = front * ox + side * oz, fz = front * oz - side * ox
+          const parking = { x: x + PARK * fx, z: z + PARK * fz }
+          if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
           const seats = circle(home, world, x, z, fx, fz)
           if (!seats) continue
-          const parking = { x: x + PARK * fx, z: z + PARK * fz }
-          const site: YetiGathering = { seed, phase, stop, hearth: { x, y, z }, approach: { x: fx, z: fz }, parking, seats }
-          if (accept && !accept(site)) continue
-          const vista = scoreCampVista(data, world.ground, site.hearth, site.approach)
-          if (!Number.isFinite(vista)) continue
-          allSnow ??= onSnow && covered(x, z, FOOTPRINT)
-          const snowBonus = allSnow && seats.every(s => snowy(s.x, s.z, s.y)) && covered(parking.x, parking.z, BUGGY) ? 6 : onSnow ? 2 : 0
-          ranked.push({ site, score: vista + snowBonus - d * 0.015, order: ranked.length })
+          const stopOrder = stops.map((st, si) => {
+            const dx = st.x - x, dz = st.z - z
+            const d = Math.hypot(dx, dz)
+            // Prefer stops >= 16 m away on the open approach side (matching the regular loop's clean entry geometry).
+            const frontBias = (dx * fx + dz * fz) >= 0 ? 0 : 20
+            const tooClose = d < 16 ? (16 - d) * 4 : 0
+            return { si, sc: d + frontBias + tooClose }
+          }).sort((a, b) => a.sc - b.sc)
+          let yielded = false
+          for (const { si: stop } of stopOrder) {
+            const site: YetiGathering = {
+              seed, phase, stop, hearth: { x, y: world.ground(x, z), z },
+              approach: { x: fx, z: fz }, parking, seats,
+            }
+            if (accept && !accept(site)) continue
+            yield site
+            yielded = true
+          }
+          if (yielded && u === 0 && v === 0 && side === 0) break
         }
       }
     }
-    if (ranked.length) {
-      ranked.sort((a, b) => b.score - a.score || a.order - b.order)
-      for (const entry of ranked) yield entry.site
-      return
-    }
   }
-  let original: YetiGathering | undefined
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
   for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
@@ -276,6 +309,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
       const length = Math.sqrt(u * u + v * v), ax = u / length, az = v / length
       const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
       if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
+      if (cave && !byMouth(cave, x, z, data.size)) continue
       if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
       if (original && !snowy(x, z)) continue
       if (!apron(world, x, z)) continue
@@ -284,7 +318,7 @@ export function* gatheringSiteSteps(seed: number, home: ResidentHome | undefined
         yield
         const front = side === 0 ? 1 : .8
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (!openApproach(world, x, z, fx, fz) || !offRound(round, x, z, fx, fz)) continue
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz) || !missesRound(round, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const parking = { x: x + PARK * fx, z: z + PARK * fz }
@@ -324,10 +358,32 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
   // Beyond the walking grid only a local family can settle. Search one
   // more home radius at a coarser spacing, only after the first pass fails.
   const outer = band === 'outer'
+  const cave = data.caverns?.find(c => c.yetiSanctuary)
   const step = outer ? 4 : 2
   const limit = outer ? inner + YETI_HOME_RADIUS : inner
   const round = roundBounds(home)
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
+  // A local family stays at the hearth. Its unused walking circuit may cross
+  // the graded arrival, so try the terrace without that constraint before
+  // aiming parking at the nearest stop on the circuit.
+  const terrace = cave?.yetiSanctuary
+  if (!outer && cave && terrace) {
+    const x = nearestImage(terrace.terraceX, home.x, data.size)
+    const z = nearestImage(terrace.terraceZ, home.z, data.size)
+    if (Math.hypot(x - home.x, z - home.z) <= limit && byMouth(cave, x, z, data.size) && apron(world, x, z)) {
+      for (const side of [0, .12, -.12, .25, -.25]) {
+        yield
+        const front = Math.sqrt(1 - side * side)
+        const fx = front * terrace.outX + side * terrace.outZ, fz = front * terrace.outZ - side * terrace.outX
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
+        const seats = circle(home, world, x, z, fx, fz)
+        if (!seats) continue
+        const site: YetiGathering = { seed, phase, stop: 0, seats, approach: { x: fx, z: fz },
+          hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
+        yield { site, clearRound: false }
+      }
+    }
+  }
   const diagonal = Math.SQRT1_2
   const turns = [[1, 0], [diagonal, diagonal], [diagonal, -diagonal], [0, 1], [0, -1],
     [-diagonal, diagonal], [-diagonal, -diagonal], [-1, 0]]
@@ -337,7 +393,7 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
       const d2 = u*u + v*v
       if (d2 > limit*limit || (outer && d2 <= inner*inner)) continue
       const x = home.x + u, z = home.z + v
-      if (isFullTerrain(data) && !yetiStructuresClear(data, x, z)) continue
+      if (cave && !outer && !byMouth(cave, x, z, data.size)) continue
       if (!apron(world, x, z)) continue
       let distance = Infinity, stop = 0, ax = 0, az = 1
       for (const [i, p] of home.group.stops.entries()) {
@@ -351,12 +407,12 @@ export function* nearbySiteSteps(seed: number, home: ResidentHome, survey: Creat
       for (const [front, side] of turns) {
         yield
         const fx = front * ax + side * az, fz = front * az - side * ax
-        if (!openApproach(world, x, z, fx, fz)) continue
+        if (facesClimb(cave, x, z, data.size, fx, fz) || !openApproach(world, x, z, fx, fz)) continue
         const seats = circle(home, world, x, z, fx, fz)
         if (!seats) continue
         const site: YetiGathering = { seed, phase, stop, seats, approach: { x: fx, z: fz },
           hearth: { x, y: world.ground(x, z), z }, parking: { x: x + PARK * fx, z: z + PARK * fz } }
-        yield { site, clearRound: !outer && offRound(round, x, z, fx, fz) }
+        yield { site, clearRound: !outer && missesRound(round, x, z, fx, fz) }
       }
     }
   }

@@ -25,7 +25,7 @@ function publicMeadow() {
   const plants = planGlacialFlora(sampler).map(glacialFootprint)
   const ctx = { data, sampler, plants, liquidHeightAt: () => SEA_LEVEL }
   const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
-  return { ctx, homeX: plans.yeti!.x, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
+  return { ctx, hall: plans.hall, homeX: plans.yeti!.x, syncCamp: plans.syncCamp!, site: plans.gathering!, plan: plans.yetiPlan, members: plans.yeti!.group.members }
 }
 
 let meadow: ReturnType<typeof publicMeadow>
@@ -44,7 +44,7 @@ it('leaves the walkers’ own footprints in both directions and stops at the lea
 
   // Check the actual mesh, including the toe edge. A clear path centre can
   // still leave a print underneath a sitter after the alternating offsets.
-  const layer = addFootprints(camp, ctx, site, members, true)!
+  const layer = addFootprints(camp, ctx, site, members, true, undefined, { hall: meadow.hall })!
   try {
     const p = (camp.children[0] as THREE.Mesh).geometry.getAttribute('position')
     expect(p.count / 12).toBeLessThanOrEqual(245)
@@ -74,7 +74,17 @@ it('leaves the walkers’ own footprints in both directions and stops at the lea
     // at a picking stop would leave extra prints beyond the end of the walk.
     for (let i = 4; i < p.count; i += 12) {
       const x = p.getX(i), z = p.getZ(i)
-      expect(trails.some(t => t.steps.some(s => Math.hypot(x - s.x, z - s.z) < .0001))).toBe(true)
+      const trail = trails.find(t => t.steps.some(s => Math.hypot(x - s.x, z - s.z) < .0001))
+      expect(trail).toBeDefined()
+      const hall = meadow.hall
+      if (!hall?.trip.active || !hall.trip.includes(members.indexOf(trail!.member))) continue
+      // Even the toes of a visitor must stay off the roof and the cut entrance.
+      for (let j = i - 4; j < i + 8; j++) {
+        const wx = h.x + p.getX(j) * a.z + p.getZ(j) * a.x
+        const wz = h.z - p.getX(j) * a.x + p.getZ(j) * a.z
+        expect(hall.access.inside(wx, wz)).toBe(false)
+        expect(hall.access.floorAt(wx, wz)).toEqual(ctx.sampler.heightAt(wx, wz))
+      }
     }
     // Compare with the live animation at room time. Checking only distance
     // to the centreline would miss a swapped foot or an adult stride on a child.
@@ -114,7 +124,7 @@ it('shows tracks when the clock starts after opening at a stopped dusk', () => {
     sunTimeOfDay.value = (19 - (hourWhere(homeX, ctx.data.size) - hour) + 24) % 24
     syncCamp()
     expect(foragingTrails(ctx, site, members)).toHaveLength(0)
-    layer = addFootprints(camp, ctx, site, members, true, undefined, syncCamp)
+    layer = addFootprints(camp, ctx, site, members, true, undefined, { syncCamp, hall: meadow.hall })
     const mesh = camp.children[0] as THREE.Mesh
     layer!.update(0, camp.position)
     expect(mesh.visible).toBe(false)
@@ -139,7 +149,7 @@ it('drops cancelled walks when the room supplies a shorter day after camp constr
   const setDay = (seconds: number) => params.set(sunDayLength.def.id, seconds)
   setDay(1620)
   syncCamp()
-  const layer = addFootprints(camp, ctx, site, members, true, undefined, syncCamp)!
+  const layer = addFootprints(camp, ctx, site, members, true, undefined, { syncCamp, hall: meadow.hall })!
   const mesh = camp.children[0] as THREE.Mesh
   const positions = () => mesh.geometry.getAttribute('position').array
   const before = positions()
@@ -148,7 +158,7 @@ it('drops cancelled walks when the room supplies a shorter day after camp constr
     const settled = positions()
     expect(settled).not.toEqual(before)
     const reference = new THREE.Group()
-    const short = addFootprints(reference, ctx, site, members, true)!
+    const short = addFootprints(reference, ctx, site, members, true, undefined, { hall: meadow.hall })!
     try {
       expect(settled).toEqual((reference.children[0] as THREE.Mesh).geometry.getAttribute('position').array)
     } finally { short.dispose() }
@@ -162,11 +172,11 @@ it('drops cancelled walks when the room supplies a shorter day after camp constr
 })
 
 it.each([true, false])('follows drawn snow in one mesh with no texture sampling (WebGPU %s)', webgpu => {
-  const { members } = meadow
+  const { members, site: { hearth } } = meadow
   const data = generateTerrain(526290, settingsForRecipe(planetById('ice')!), { resolution: 65 })
-  const site = { seats: [], hearth: { x: -580.5, y: 12, z: -199.48 }, approach: { x: .6, z: .8 }, seed: data.seed }
+  const site = { seats: [], hearth: { ...hearth, y: 12 }, approach: { x: .6, z: .8 }, seed: data.seed }
   const camp = new THREE.Group()
-  camp.position.set(-580.5, 12, -199.48)
+  camp.position.set(hearth.x, 12, hearth.z)
   let lift = 0
   const heightAt = (x: number, z: number) => 12 + .08 * (x - site.hearth.x) - .09 * (z - site.hearth.z) + lift
   data.heights.fill(12)
@@ -186,7 +196,11 @@ it.each([true, false])('follows drawn snow in one mesh with no texture sampling 
     layer.update(0, camp.position)
     for (let i = 0; i < p.count; i++) {
       const x = p.getX(i), z = p.getZ(i)
-      const bias = p.getY(i) + 12 - heightAt(site.hearth.x + .8*x + .6*z, site.hearth.z - .6*x + .8*z)
+      // The walk to the hall extends past the fade distance. Approach
+      // each strip before checking that it follows a clipmap change.
+      const wx = hearth.x + .8*x + .6*z, wz = hearth.z - .6*x + .8*z
+      if (i % 12 === 0) layer.update(0, new THREE.Vector3(wx, 12, wz))
+      const bias = p.getY(i) + 12 - heightAt(wx, wz)
       expect(bias).toBeGreaterThan(0)
       expect(bias).toBeLessThan(.01)
     }

@@ -262,6 +262,7 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game
   sampler: HeightSampler

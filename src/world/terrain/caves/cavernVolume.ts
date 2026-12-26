@@ -233,6 +233,13 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (ch.t + padT > t1) t1 = ch.t + padT
     if (ch.height > maxCavityH) maxCavityH = ch.height
   }
+  for (const sk of c.skylights ?? []) {
+    const pad = sk.radius * 1.5 + VOLUME_MARGIN
+    if (sk.s - pad < s0) s0 = sk.s - pad
+    if (sk.s + pad > s1) s1 = sk.s + pad
+    if (sk.t - pad < t0) t0 = sk.t - pad
+    if (sk.t + pad > t1) t1 = sk.t + pad
+  }
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
@@ -315,9 +322,9 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   }
   const nonSkyYTopLim = yTop - 1
   if (skylights && skylights.length > 0) {
-    const skyMaxY = Math.max(yTop, baseYTop + 34)
+    const skyMaxY = Math.max(yTop, baseYTop + (c.yetiSanctuary ? 74 : 34))
     for (let si = 0; si < skylights.length; si++) {
-      const needY = skylights[si].rimY + 4
+      const needY = skylights[si].rimY + (c.yetiSanctuary ? 6 : 4)
       if (needY > yTop) yTop = needY < skyMaxY ? needY : skyMaxY
     }
   }
@@ -589,18 +596,31 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // Out of the rock, turned from the cavern's frame into the world's.
           let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
           let vx = world.x, vz = world.z
-          if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
+          if (hillSkin > 0 || (c.yetiSanctuary && y > original - 6) || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
             normalBefore(world.x, world.z, nb)
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
-            const surfaceFade = isOutlet && !onFloor && !underFloor
-              ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
-              : 0
+            const home = c.yetiSanctuary
+            let surfaceFade = 0, snowCap = 0
+            if (home && !onFloor && !underFloor) {
+              const atVent = y > home.hearthY + 12 &&
+                Math.hypot(s - home.hearthS, t - home.hearthT) < home.chimneyRadius + 6
+              // The steep entrance has more vertical cover than the ridge.
+              // Roll the snow down the first metres of the flue, carrying
+              // the bank normal across the thin, steep cut at its crest.
+              const depth = Math.abs(y - original)
+              if (atVent) snowCap = 1 - smoothstep(1.7, 5.5, depth)
+              surfaceFade = atVent ? 1 - smoothstep(.6, 2.1, depth) : 1 - smoothstep(1.45, 5.5, depth)
+            } else if (isOutlet && !onFloor && !underFloor) {
+              surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
+            }
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
-            skin = Math.max(skin, surfaceFade)
-            const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
+            // A full skin value transfers the triangle to HoleSkin. Keep
+            // the bevel in the rock mesh even when it has pure snow colour.
+            skin = Math.max(skin, c.yetiSanctuary ? .95 * surfaceFade : surfaceFade)
+            const normalBlend = Math.max(hillSkin, snowCap, surfaceFade * smoothstep(-0.05, 0.7, aligned))
             nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
             nX *= invL; nY *= invL; nZ *= invL
@@ -680,6 +700,50 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
+          // The signed glow channel interpolates continuously between ice
+          // and the fire. No colour threshold around the hearth.
+          const yeti = c.yetiSanctuary
+          if (yeti && skin < 0.72) {
+            const dsH = s - yeti.hearthS
+            const dtH = t - yeti.hearthT
+            const dyH = y - (yeti.hearthY + 1.8)
+            const distH = Math.hypot(dsH, dtH, dyH * 0.85)
+            const rockMask = 1 - smoothstep(.02, .63, skin)
+            // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
+            const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
+            const wall = 1 - smoothstep(.52, .94, Math.abs(nY))
+            const grain = noise3(s * .43, y * .55, t * .43, c.seed + 1272)
+            // The draft lifts heat into the funnel. Snow light catches only
+            // the rock high in the flue, leaving a dark throat between them.
+            const rise = y - yeti.hearthY
+            const radial = Math.hypot(dsH, dtH)
+            const shaft = smoothstep(19, 30, rise) *
+              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 5, radial))
+            const snow = smoothstep(yeti.chimneyRimY - 19, yeti.chimneyRimY - 3, y)
+            const vault = smoothstep(.4, 4, rise) * smoothstep(4, 15, distIn)
+            const hallGlow = (.195 + .02 * grain) * facingHearth / (1 + .026 * distH * distH)
+            let ice = (.037 + wall * (.013 + .012 * grain)) * (1 - .91 * vault)
+              + shaft * (.012 + .14 * snow)
+            for (const b of c.branches ?? []) {
+              const step = b.length * .64
+              const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
+              ice += .05 * (1 - smoothstep(1, 14, r))
+            }
+            // Lanterns at the jambs, with a broad pool extending down the ramp.
+            const throat = Math.abs(t - centreline(c, Math.max(0, s)))
+            const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
+            const low = 1 - smoothstep(2, 7.5, y - floorY)
+            const lamp = (.2 + .14 * low) / (1 + .042 * jamb * jamb) * (1 - smoothstep(7, 18, jamb))
+            const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
+            const spill = .105 * low * (1 - smoothstep(4, 19, Math.abs(s - c.portal - 3)))
+              * (1 - smoothstep(c.tunnelHalf * .85, c.tunnelHalf * 2.3, throat))
+            const reflected = vault * facingHearth * (.078 + .018 * grain) *
+              (1 - smoothstep(4, 24, radial)) * (1 - smoothstep(15, 24, rise))
+            const heat = hallGlow * (1 - shaft) + reflected + lamp + spill
+            vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
+            const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
+            if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
+          }
           if (volcanicGlow > 0 && skin < 0.5) {
             const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
             if (depthFactor > 0.001) {

@@ -6,6 +6,8 @@ import type { Game, System } from './Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
 import type { Terrain } from '../world/Terrain'
+import type { TerrainData } from '../world/terrain/generate'
+import { buriedInCaveRock } from '../world/terrain/caves/realHoles'
 import { currentHour } from '../world/sky/dayCycle'
 import { normalizeCameraMode } from './cameraModes'
 import { headingOf, reseatPosition } from './worldEntry'
@@ -119,7 +121,7 @@ export function resumesHere(saved: ResumeSnapshot | null, room: string, kind: st
     && saved.seed === worldSeed.value && normalizeKind(saved.kind) === normalizeKind(kind)
 }
 
-type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'>
+type ResumeGround = Pick<Terrain, 'size' | 'heightAt' | 'supportBelow'> & { data?: TerrainData }
 /** The ground at a saved position. Under a roof (#705 trial) it is the floor beneath, not the hill above. */
 const savedGround = ({ p: [x, y, z] }: ResumeSnapshot, terrain: ResumeGround): number =>
   terrain.supportBelow ? terrain.supportBelow(x, y, z) : terrain.heightAt(x, z)
@@ -143,7 +145,15 @@ export function safeResumePosition(saved: ResumeSnapshot, terrain: ResumeGround)
  * saved (the owner, 24 December 2026, #1054), so a hill may have grown where a player parked.
  */
 export function groundRoseOver(saved: ResumeSnapshot, terrain: ResumeGround): boolean {
-  return saved.p[1] < savedGround(saved, terrain) + 0.2
+  return raisedLayer(saved, terrain) !== null
+}
+
+function raisedLayer(saved: ResumeSnapshot, terrain: ResumeGround): 'support' | 'surface' | null {
+  const [x, y, z] = saved.p
+  if (y < savedGround(saved, terrain) + 0.2) return 'support'
+  if (!terrain.data || !terrain.supportBelow) return null
+  const h = terrain.heightAt(x, z)
+  return y < h - 0.2 && buriedInCaveRock(terrain.data, x, y, z, h) ? 'surface' : null
 }
 /** The pose to resume in: where the slab it rested on has taken it, if that slab is in this world, else the pose as saved. */
 export function resumePose(saved: ResumeSnapshot, terrain: Pick<Terrain, 'icePose'>): Pick<ResumeSnapshot, 'p' | 'q' | 'v' | 'w'> {
@@ -214,11 +224,14 @@ export class ResumeSession implements System {
     if (s && restore) {
       const at = resumePose(s, o.terrain)
       const q = new Quaternion(...at.q).normalize()
-      const heading = headingOf(q), seat = (x: number, z: number) => reseatPosition({ x, y: s.p[1], z }, o.terrain, o.player.restHeight())
+      const heading = headingOf(q)
       // Its ice slab first (#1019): what now stands on the saved spot is not where that slab has drifted to.
       const ashore = at === s
       // The same spot on the new surface, upright, still and facing the same way, as after a rebuild in play.
-      const raised = ashore && groundRoseOver(s, o.terrain) ? seat(s.p[0], s.p[2]) : null
+      const layer = ashore ? raisedLayer(s, o.terrain) : null
+      // A saved height inside solid rock would select the tunnel floor again.
+      const seat = (x: number, z: number) => reseatPosition(layer === 'surface' ? { x, z } : { x, y: s.p[1], z }, o.terrain, o.player.restHeight())
+      const raised = layer ? seat(s.p[0], s.p[2]) : null
       // A tree planted on the spot since (#1044): the shortest way out of it, set down the same way.
       // Null for a spot clear of trees, which then comes back exactly as it was saved.
       const beside = ashore ? clearOfTrees(o.player.body, o.terrain, raised ?? { x: s.p[0], y: s.p[1], z: s.p[2] }, raised ? uprightAt(heading) : q, heading, seat) : null

@@ -37,7 +37,7 @@ const T = 1_800_000_000
 const MIN_APART = 6.99
 
 describe('Glacial Yeti camp crowd capacity (#1274)', () => {
-  const SEEDS = [canonicalSeed('ice'), 373048, 1]
+  const SEEDS = [canonicalSeed('ice'), 373048, 1, 17, 32]
   type Family = ReturnType<typeof createGlacialResidents>
   const worlds: { seed: number; family: Family; ground: MeetGround; size: number }[] = []
   const savedHour = sunTimeOfDay.value

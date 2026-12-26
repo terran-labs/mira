@@ -21,8 +21,9 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { planCreatureSteps, type CreatureGroup, type CreatureWorld, type GroupSpec } from '../plan'
 import { plantClearance, type WorldPlant } from '../plantClearance'
+import { offRound } from '../../yetiCamp/life/site'
+import { nearOneCavern } from '../../terrain/caves/cavernLayout'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { nearCavern } from '../../terrain/caves/cavernLayout'
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../terrain/glacialFields'
 import { hash2, subSeed } from '../../terrain/noise'
@@ -30,12 +31,10 @@ import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import type { HeightSampler } from '../../terrain/sampler'
 import { leadsNear, nearestLead, RAGGED_AMP, type LeadPlan, type LeadPoint } from '../../terrain/seaLeads'
 import { BEAR_HOME_RADIUS } from './bearFamily'
-import { yetiMeadowSteps } from './yetiVista'
 
-/** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
-const FLOOD_STEP = 8
-/** The steepest a vehicle is asked to climb to reach a home, rise over run. */
-export const DRIVE_SLOPE = .5
+import { drivableReachSteps, iceOrLand, reachable, type Reach } from './yetiVista'
+export { DRIVE_SLOPE, drivableReach, iceOrLand, reachable, type Reach } from './yetiVista'
+
 /** Homes keep this far from the arrival pad, metres: nobody materialises into a family. */
 export const RESIDENT_PAD_CLEAR = 150
 /** The bears keep this far from the Yeti, and from each other, metres. */
@@ -49,56 +48,6 @@ const LEAD_MATTERS = BEAR_HOME_RADIUS + 20
 
 type Clear = (x: number, z: number, radius: number) => boolean
 export interface ResidentHome { x: number; z: number; kind: 'cave' | 'bowl' | 'open' | 'shore'; group: CreatureGroup; spec: GroupSpec }
-
-/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */
-export interface Reach { n: number; step: number; half: number; open: Uint8Array }
-
-/** The ground a vehicle or a bear meets: the land, or the top of the frozen sea, whichever is higher. */
-export const iceOrLand = (h: number) => h > SEA_LEVEL ? h : SEA_LEVEL
-
-export function drivableReach(data: TerrainData, sampler: HeightSampler): Reach {
-  return drain(drivableReachSteps(data, sampler))
-}
-
-function* drivableReachSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, Reach> {
-  const half = data.size / 2, n = Math.max(8, Math.floor(data.size / FLOOD_STEP)), step = data.size / n
-  const height = new Float32Array(n * n)
-  for (let j = 0; j < n; j++) {
-    if (j && j % 16 === 0) yield
-    for (let i = 0; i < n; i++) height[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
-  }
-  const open = new Uint8Array(n * n)
-  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
-  const at = (x: number, z: number) => {
-    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / step)))
-    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / step)))
-    return j * n + i
-  }
-  const queue = new Int32Array(n * n)
-  let head = 0, tail = 0
-  queue[tail++] = at(start.x, start.z)
-  open[queue[0]] = 1
-  const most = DRIVE_SLOPE * step
-  while (head < tail) {
-    if (head % 4096 === 0) yield
-    const k = queue[head++], i = k % n, j = (k - i) / n
-    // The world wraps, so a node on one edge neighbours the one on the other.
-    for (let d = 0; d < 4; d++) {
-      const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n, nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
-      const m = nj * n + ni
-      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
-      open[m] = 1
-      queue[tail++] = m
-    }
-  }
-  return { n, step, half, open }
-}
-
-export function reachable(reach: Reach, size: number, x: number, z: number): boolean {
-  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
-  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
-  return reach.open[j * reach.n + i] === 1
-}
 
 /** Eight ways round a point. */
 const ROUND = [[1, 0], [.7, .7], [0, 1], [-.7, .7], [-1, 0], [-.7, -.7], [0, -1], [.7, -.7]] as const
@@ -124,7 +73,6 @@ export interface ResidentSurvey {
   /** Every shore a bear group was planned at, taken or not: the places where a lead could change the answer. */
   shores: { x: number; z: number }[]
   trunks?: ReturnType<typeof plantClearance>
-  flora?: ReturnType<typeof plantClearance>
   /** The world a group plans on at a home: `ice` lets it walk out onto the frozen sea, round the open leads near `home`. */
   worldAt(ice: boolean, home?: { x: number; z: number }): CreatureWorld
   /** Whether a disc is clear of roads, the pad and everything built. */
@@ -162,7 +110,7 @@ export function* surveyResidentSteps(data: TerrainData, sampler: HeightSampler, 
     for (const p of pads) if (apart(x, z, p.x, p.z) < 40 + r) return false
     for (const b of built) if (apart(x, z, b.x, b.z) < b.r + r) return false
     // A cavern's floor is walkable ground with a roof over it: the family lives at its mouth, not in it.
-    if (nearCavern(data, x, z, 2 + r)) return false
+    if (data.caverns?.some(c => nearOneCavern(data, c, x, z, 2 + r))) return false
     return clear?.(x, z, r) ?? true
   }
   const land = (x: number, z: number) => sampler.heightAt(x, z)
@@ -178,8 +126,7 @@ export function* surveyResidentSteps(data: TerrainData, sampler: HeightSampler, 
     }
   }
   const trunks = plants && plantClearance(size, plants.filter(p => p.trunkRadius > 0), 'trunkRadius')
-  const flora = plants && plantClearance(size, plants, 'reach')
-  return { reach, shores: [], worldAt, free, road, apart, trunks, flora }
+  return { reach, shores: [], worldAt, free, road, apart, trunks }
 }
 
 /**
@@ -225,9 +172,9 @@ function* roundAt(survey: ResidentSurvey, ice: boolean, spec: GroupSpec): Genera
 
 /** Best first, each planned in turn, until one holds a whole round for every member. */
 function* settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x: number, z: number) => GroupSpec,
-  ok: (site: Site) => boolean): Generator<SliceStep, ResidentHome | undefined> {
+  ok: (site: Site) => boolean, fits?: (home: ResidentHome) => boolean): Generator<SliceStep, ResidentHome | undefined> {
   sites.sort((a, b) => b.score - a.score || a.order - b.order)
-  let tries = 0
+  let tries = 0, fallback: ResidentHome | undefined
   for (const site of sites) {
     if (tries >= TRIES) break
     if (!ok(site)) continue
@@ -237,8 +184,11 @@ function* settle(survey: ResidentSurvey, sites: Site[], ice: boolean, specAt: (x
     const group = yield* roundAt(survey, ice, spec)
     // A group that found no round stands where it is for ever: that is not a home.
     if (group.stops.length < 3 || group.members.length !== spec.members.length || !group.members[0].legs.length) continue
-    return { x: site.x, z: site.z, kind: site.kind, group, spec }
+    const home = { x: site.x, z: site.z, kind: site.kind, group, spec }
+    if (!fits || fits(home)) return home
+    fallback ??= home
   }
+  return fallback
 }
 
 /**
@@ -257,50 +207,60 @@ export function* yetiHomeSteps(data: TerrainData, sampler: HeightSampler, survey
   const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
   const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
   const sites: Site[] = []
-  const meadow = yield* yetiMeadowSteps(data, land, survey.road, pad, seed, survey.flora ?? survey.trunks, survey.free)
-  for (const m of meadow) sites.push({ x: m.x, z: m.z, kind: m.kind, order: sites.length, score: 20 + m.score })
-  if (!meadow.length) {
-    /** How much of the ground round a point the family could stand on, 0 to 1, and how far below its surroundings it lies. */
-    const lie = (x: number, z: number) => {
-      const h = land(x, z)
-      if (!(h > SEA_LEVEL + 3)) return { h, room: 0, hollow: 0 }
-      let level = 0, ring = 0
-      for (const [dx, dz] of ROUND) {
-        for (const r of [8, 18, 30]) if (Math.abs(land(x + r * dx, z + r * dz) - h) < .28 * r) level++
-        ring += land(x + 34 * dx, z + 34 * dz)
-      }
-      return { h, room: level / (3 * ROUND.length), hollow: ring / ROUND.length - h }
+  /** How much of the ground round a point the family could stand on, 0 to 1, and how far below its surroundings it lies. */
+  const lie = (x: number, z: number) => {
+    const h = land(x, z)
+    if (!(h > SEA_LEVEL + 3)) return { h, room: 0, hollow: 0 }
+    let level = 0, ring = 0
+    for (const [dx, dz] of ROUND) {
+      for (const r of [8, 18, 30]) if (Math.abs(land(x + r * dx, z + r * dz) - h) < .28 * r) level++
+      ring += land(x + 34 * dx, z + 34 * dz)
     }
-    const add = (x: number, z: number, kind: Site['kind'], bonus: number, lay = lie(x, z)) => {
-      const { h, room, hollow } = lay
-      if (!(h > SEA_LEVEL + 3) || room < .55) return
-      const snow = sampleGlacialField(x, z, size, phases)
-      // Near enough to a road to be noticed from it, and a walk from the pad, not a journey.
-      const seen = 1 - Math.min(1, Math.max(0, (survey.road(x, z) - 30) / 34))
-      const walk = survey.apart(x, z, pad.x, pad.z)
-      const near = 1 - Math.min(1, Math.abs(walk - 320) / 500)
-      sites.push({ x, z, kind, order: sites.length, score: bonus + 1.2 * room + .6 * snow + .8 * seen + near + Math.min(1, Math.max(0, hollow / 8)) })
-    }
-    const caverns = data.caverns ?? []
-    for (let k = 0; k < caverns.length; k++) {
-      const c = caverns[k]
-      // Out in front of the mouth, clear of its cut.
-      const out = c.apron + 20
-      add(wrapCoord(c.x - c.dirX * out, size), wrapCoord(c.z - c.dirZ * out, size), 'cave', 3 + .3 * luck(k, 1))
-    }
-    // Snow bowls and open benches off the height grid, one candidate per patch, so a big world costs no more.
-    const patch = 48, cells = Math.floor(size / patch)
-    for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
-      if ((j * cells + i) % 128 === 0) yield
-      const x = -half + (i + .2 + .6 * luck(j * cells + i, 2)) * patch, z = -half + (j + .2 + .6 * luck(j * cells + i, 3)) * patch
-      const lay = lie(x, z), { h, room, hollow } = lay
-      if (!(h > SEA_LEVEL + 3) || room < .7) continue
-      add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
-    }
+    return { h, room: level / (3 * ROUND.length), hollow: ring / ROUND.length - h }
   }
+  const add = (x: number, z: number, kind: Site['kind'], bonus: number, lay = lie(x, z)) => {
+    const { h, room, hollow } = lay
+    if (!(h > SEA_LEVEL + 3) || room < .55) return
+    const snow = sampleGlacialField(x, z, size, phases)
+    // Near enough to a road to be noticed from it, and a walk from the pad, not a journey.
+    const seen = 1 - Math.min(1, Math.max(0, (survey.road(x, z) - 30) / 34))
+    const walk = survey.apart(x, z, pad.x, pad.z)
+    const near = 1 - Math.min(1, Math.abs(walk - 320) / 500)
+    sites.push({ x, z, kind, order: sites.length, score: bonus + 1.2 * room + .6 * snow + .8 * seen + near + Math.min(1, Math.max(0, hollow / 8)) })
+  }
+  const caverns = data.caverns ?? []
+  for (let k = 0; k < caverns.length; k++) {
+    const c = caverns[k]
+    if (c.yetiSanctuary) {
+      // Anchor the Glacial Yeti civilization to the largest cave opening's welcome terrace (#1272).
+      // Offer open snowfield centres 24..40 m off the terrace so the 10-Yeti family gets a roomy,
+      // gentle daytime walking round while keeping the welcome terrace well inside YETI_HOME_RADIUS.
+      const { terraceX, terraceZ, outX, outZ } = c.yetiSanctuary
+      for (const [i, [d, lateral]] of [[28, 0], [38, 0], [34, 10], [34, -10], [44, 0]].entries()) {
+        add(wrapCoord(terraceX + d * outX + lateral * outZ, size),
+          wrapCoord(terraceZ + d * outZ - lateral * outX, size), 'cave', 100 - 5 * i)
+      }
+    }
+    // Out in front of the mouth, clear of its cut.
+    const out = c.apron + 20
+    add(wrapCoord(c.x - c.dirX * out, size), wrapCoord(c.z - c.dirZ * out, size), 'cave', 3 + .3 * luck(k, 1))
+  }
+  // Snow bowls and open benches off the height grid, one candidate per patch, so a big world costs no more.
+  const patch = 48, cells = Math.floor(size / patch)
+  for (let j = 0; j < cells; j++) for (let i = 0; i < cells; i++) {
+    if ((j * cells + i) % 128 === 0) yield
+    const x = -half + (i + .2 + .6 * luck(j * cells + i, 2)) * patch, z = -half + (j + .2 + .6 * luck(j * cells + i, 3)) * patch
+    const lay = lie(x, z), { h, room, hollow } = lay
+    if (!(h > SEA_LEVEL + 3) || room < .7) continue
+    add(x, z, hollow > 2.5 ? 'bowl' : 'open', hollow > 2.5 ? 1.6 : 0, lay)
+  }
+  const a = caverns.find(c => c.yetiSanctuary)?.yetiSanctuary
+  // Try another walk before moving the family fire out of its protected clearing.
   yield
   return yield* settle(survey, sites, false, specAt, site =>
-    reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6))
+    reachable(survey.reach, size, site.x, site.z) && survey.apart(site.x, site.z, pad.x, pad.z) > RESIDENT_PAD_CLEAR && survey.free(site.x, site.z, 6),
+    a ? home => survey.apart(home.x, home.z, a.terraceX, a.terraceZ) <= home.spec.home.radius - 10 &&
+      offRound(home, a.terraceX, a.terraceZ, a.outX, a.outZ) : undefined)
 }
 
 /**

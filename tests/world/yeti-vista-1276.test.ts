@@ -26,9 +26,12 @@ import {
 } from '../../src/world/creatures/glacialFauna/yetiVista'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
+import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
 import { SEA_LEVEL, generateTerrain } from '../../src/world/terrain/generate'
 import { glacialFieldPhases, sampleGlacialField } from '../../src/world/terrain/glacialFields'
+import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
+import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFootprints'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 
 const glacial = planetById('ice')!
@@ -72,8 +75,8 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
       expect(behind30, `seed ${seed}: sheer cliff 30 m behind camp`).toBeLessThan(18)
       expect(behind45, `seed ${seed}: sheer cliff 45 m behind camp`).toBeLessThan(26)
 
-      // 3. Smooth drivable approach apron out to 40 m (supports #1275 drive-up suspense).
-      for (const d of [12, 24, 36]) {
+      // 3. Smooth drivable approach apron through the full approach (supports #1275 drive-up suspense).
+      for (const d of [12, 24, 36, 44, 48, 52]) {
         const px = hearth.x + d * approach.x, pz = hearth.z + d * approach.z
         const gy = land(px, pz)
         expect(gy, `seed ${seed}: approach ${d} m above sea level`).toBeGreaterThan(SEA_LEVEL + 0.5)
@@ -121,12 +124,23 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
     sealSeam(data)
     applyRealHoleOpenings(data)
     const sampler = new HeightSampler(data)
-    const plans = planResidents(data, sampler)
+    // Check the finished layout. Spacing can move a stem after its initial placement.
+    const plants = planGlacialFlora(sampler).map(glacialFootprint)
+    expect(plants.length).toBeGreaterThan(0)
+    expect(plants.filter(p => nearCavern(data, p.x, p.z, 10))).toEqual([])
+    const plans = planResidents(data, sampler, 1, undefined, undefined, plants)
     const gathering = plans.gathering!
     expect(gathering).toBeDefined()
     expect(gathering.local, 'public Glacial family walks its daytime round and gathers at dusk').not.toBe(true)
 
     const { hearth, approach } = gathering
+    // A new grove must not shift the public hearth or turn its approach.
+    for (const site of [gathering, planResidents(data, sampler, 1, undefined, undefined, []).gathering!]) {
+      expect(site.hearth.x).toBeCloseTo(-580.5, 5)
+      expect(site.hearth.z).toBeCloseTo(-199.4774941164094, 5)
+      expect(site.hearth.y).toBeCloseTo(4.024149512164896, 5)
+      expect(site.approach).toEqual({ x: 0, z: -1 })
+    }
     const snow = sampleGlacialField(hearth.x, hearth.z, data.size, glacialFieldPhases(PUBLIC_GLACIAL_SEED))
     expect(snow, 'public Glacial camp sits on bright white glacial snow, not bare brown lunar rock').toBeGreaterThanOrEqual(0.85)
     const land = (x: number, z: number) => sampler.heightAt(x, z)
@@ -147,6 +161,6 @@ describe('Glacial Yeti colony open-meadow vista (#1276)', () => {
     const bdx = wrapDelta(hearth.x, b.x, data.size) / dist
     const bdz = wrapDelta(hearth.z, b.z, data.size) / dist
     const offDeg = Math.acos(Math.max(-1, Math.min(1, vx * bdx + vz * bdz))) * (180 / Math.PI)
-    expect(offDeg, 'space base lies within the forward vista from the camp approach').toBeLessThan(85)
+    expect(offDeg, 'space base lies within the forward vista from the camp approach').toBeLessThan(35)
   }, 120_000)
 })
