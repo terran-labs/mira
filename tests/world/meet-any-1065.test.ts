@@ -678,7 +678,7 @@ describe('a link to an animal', () => {
       expect(met(undefined, []), 'the rule for a herd that names nobody takes it: else this test asks nothing').toBe('goat:1')
       const car = meetReply('goat', ask(['goat:2', 'goat:3']), T, FLAT, aspect)!.position!
       for (const others of [[], [car], [car, { x: 0, y: 0, z: 9 }]]) for (const instead of [['goat:2', 'goat:3'], []]) {
-        expect(met(instead, others), `${aspect.toFixed(1)}, ${others.length} there, ${instead.length} named`).not.toBe('goat:1')
+        expect(['goat', 'goat:2', 'goat:3'], `${aspect.toFixed(1)}, ${others.length} there, ${instead.length} named`).toContain(met(instead, others))
       }
     }
   })
@@ -706,6 +706,41 @@ describe('a link to an animal', () => {
         }
       }
       expect(fits, 'both a shelf with room for two and one without').toEqual(new Set([true, false]))
+    }
+  })
+
+  // A pod breathes a few seconds in every minute, each time further on: a lens that went with the plan would leave for the next place.
+  it('waits from the shore for one that comes up in the water, with a lens over the water that stays where it comes up', () => {
+    // Open water up to 12.5 m from where it comes up, and ice from there on.
+    const lead: MeetGround = { ...FLAT, heightAt: (_x, z) => z > 12.5 ? .1 : -6, liquidHeightAt: (_x, z) => z > 12.5 ? -Infinity : 0 }
+    const every = 50, blow = (t: number) => Math.ceil((t - T) / every) * every + T
+    const whale = (t: number) => ({ ...hare, tall: 1.8, long: 4.2, keep: 10, x: (blow(t) - T) * 1.5, shows: blow(t) })
+    for (const aspect of [1.6, 390 / 844]) for (const ahead of [5, 30, 49]) {
+      const now = T + every - ahead, met = whale(now + MEET_LATER), start = meetReply('hare', whale, now, lead, aspect), pose = start?.position && start.pose, say = `${aspect.toFixed(1)}, up in ${ahead} s`
+      expect(start?.position, say).toBeDefined()
+      expect(start!.position!.z, `${say}: parked in the water`).toBeGreaterThan(12.5)
+      expect(pose, `${say}: no lens`).toBeDefined()
+      expect(pose!.z, `${say}: the lens is not over the water`).toBeLessThan(12.5)
+      expect(pose!.y, `${say}: the lens is in the water`).toBeGreaterThan(1)
+      expect(start!.position && start!.follow, `${say}: the lens goes with a plan`).toBeUndefined()
+      const { at, up, ahead: before } = meetThrough(pose!, met.x, 0, 0, aspect)
+      expect(before > 0 && at > .2 && at < .8 && up > .2 && up < .7, `${say}: it comes up out of the picture`).toBe(true)
+    }
+    // Anybody else is still met from dry ground only.
+    const dry = meetReply('hare', () => ({ ...hare, tall: 1.8, keep: 10 }), T, lead, 1.6)
+    expect(dry?.position && dry.pose).toBeUndefined()
+  })
+
+  // Two in ten starts beside the seals and the narwhals stood with a wheel over ice that lies a few centimetres under the water.
+  it('parks on dry ground where there is any with a picture, and in a film of water only where there is none', () => {
+    // A film of water all round, from 6 m off the animal out to `to`.
+    const wet = (x: number, z: number, to: number) => Math.hypot(x, z) > 6 && Math.hypot(x, z) < to
+    const ground = (to: number): MeetGround => ({ ...FLAT, heightAt: (x, z) => wet(x, z, to) ? -.05 : .1, liquidHeightAt: (x, z) => wet(x, z, to) ? 0 : -Infinity })
+    const ask = () => ({ ...hare, tall: 1.2, long: 2, keep: 7 })
+    for (const aspect of [1.6, 390 / 844]) {
+      const off = (to: number) => { const start = meetReply('hare', ask, T, ground(to), aspect); expect(start?.position && start.pose, `${aspect}, water out to ${to} m: no lens`).toBeDefined(); return Math.hypot(start!.position!.x, start!.position!.z) }
+      expect(off(Infinity), `${aspect}: wet all over`).toBeLessThan(10)
+      expect(off(10), `${aspect}: a wheel in the water`).toBeGreaterThan(11)
     }
   })
 

@@ -261,7 +261,8 @@ describe('on Glacial', () => {
 
   it('finds a Yeti on its morning walk and a polar bear, with a start off their way', () => {
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
-      if (MEET[animal].planet !== 'ice') continue
+      // The two families this file builds. Every animal is asked for in the whole world it lives in by meet-any-1065.test.ts.
+      if (animal !== 'yeti' && animal !== 'polar-bear') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()

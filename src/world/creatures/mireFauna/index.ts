@@ -24,10 +24,12 @@ import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
 import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
-import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
+import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, heronPlace, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
 const CAPYBARA_TALL = .76
+/** And a great blue heron, with its neck up. */
+const HERON_TALL = 1.03
 
 const mod = (v: number, d: number) => ((v%d)+d)%d
 
@@ -252,11 +254,32 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   update(0)
 
   const places = family.map((_,i) => capybaraPlace(plan,i)), {model} = family[0]
-  /** For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. */
+  const wading = heronPlace(plan,1), second = (at: number) => mod(at+plan!.offset,ROUND)
+  /** Where some of them go in the next minute: a visitor is not parked on their way. */
+  const wayOf = (walks: readonly ((t: number, out: {x: number; z: number}) => number)[], t: number) => {
+    const way: {x: number; z: number}[] = []
+    for (const walk of walks) for (let s=0; s<=60; s+=2) {
+      const p = {x:0,z:0}
+      walk(second(t+s),p)
+      const before = way[way.length-1]
+      if (!before || Math.hypot(p.x-before.x,p.z-before.z)>=.5) way.push(p)
+    }
+    return way
+  }
+  /**
+   * For `?meet=capybara`: the grown one without a passenger, who grazes on the lawn in the first view where there is one. For
+   * `?meet=heron`: the one that wades and never flies off to ride a capybara.
+   */
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (disposed || worldSeaKind.value!==1) return undefined
+    if (animal==='heron') {
+      const at = {x:0,z:0}, yaw = wading(second(t),at), bed = sampler.heightAt(at.x,at.z), y = Math.max(bed,plan!.water)
+      // It stands on the bed, and is seen from the water up.
+      return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:HERON_TALL-(y-bed),about:() => ({home:at.x,way:wayOf([wading,...places],t)})}
+    }
     const which = memberOf(animal,'capybara')
-    if (disposed || which===undefined || !places[which] || worldSeaKind.value!==1) return undefined
-    const second = (at: number) => mod(at+plan!.offset,ROUND), herd = [0,1,2].filter(i => i!==which).map(i => {
+    if (which===undefined || !places[which]) return undefined
+    const herd = [0,1,2].filter(i => i!==which).map(i => {
       const p = {x:0,z:0}
       places[i](second(t),p)
       return p
@@ -264,16 +287,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const at = {x:0,z:0}, yaw = places[which](second(t),at), scale = CAPYBARA_SCALE[which]
     // In the pool she floats, with her feet off the bed.
     const y = Math.max(sampler.heightAt(at.x,at.z),plan!.water-(model.waterline+model.stand)*scale)
-    const about = (): MeetAbout => {
-      const way: {x: number; z: number}[] = []
-      for (const place of places) for (let s=0; s<=60; s+=2) {
-        const p = {x:0,z:0}
-        place(second(t+s),p)
-        const before = way[way.length-1]
-        if (!before || Math.hypot(p.x-before.x,p.z-before.z)>=.5) way.push(p)
-      }
-      return {home:at.x,way}
-    }
+    const about = (): MeetAbout => ({home:at.x,way:wayOf(places,t)})
     return {...at,y,hx:Math.cos(yaw),hz:-Math.sin(yaw),tall:CAPYBARA_TALL*scale,herd,about}
   }
   const handle = {plan,roots,triangles,update,dispose,whereabouts}
