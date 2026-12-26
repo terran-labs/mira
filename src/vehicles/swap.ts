@@ -370,13 +370,16 @@ export function createVehicleSwapper(
       try {
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
+        const wasStanding = shouldHoldStandingSwap(previous, pose, Boolean(presentation?.wasHeld), false)
         const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
         let animateTransfer = transferPair && presentation?.permitted()
           && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
         const position = place.position
-        if (!pose.atRest && Number.isFinite(pose.position.y)) position.y = pose.position.y
+        if (!pose.atRest && Number.isFinite(pose.position.y)) {
+          position.y = wasStanding ? Math.max(pose.position.y, place.position.y - SWAP_CLEARANCE) : pose.position.y
+        }
         const { x, y, z, w } = pose.rotation
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
@@ -438,7 +441,6 @@ export function createVehicleSwapper(
         const oldDetach = detach
         detach = attachEffects(next)
         oldDetach()
-        const wasStanding = shouldHoldStandingSwap(previous, pose, Boolean(presentation?.wasHeld), false)
         try {
           game.input.cancelThrottle?.()
           slot.set(next)
