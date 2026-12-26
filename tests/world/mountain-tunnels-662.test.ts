@@ -394,12 +394,17 @@ describe('Valley-to-valley mountain tunnels & cathedral crystal caverns (#662)',
           const hit = physics.castRay(new RAPIER.Ray({ x: w0.x, y: y0, z: w0.z }, { x: dx / dist, y: dy / dist, z: dz / dist }), dist, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
           expect(hit, `${planet} grand-cathedral centreline s=${s} must stay open`).toBeNull()
         }
-        const midS = chamberCentreS(grand)
-        toWorld(grand, midS, centreline(grand, midS), w0)
-        const roofY = cavernRoofAt(data, grand, w0.x, w0.z)
-        const hitRoof = physics.castRay(new RAPIER.Ray({ x: w0.x, y: roofY + 40, z: w0.z }, { x: 0, y: -1, z: 0 }), 120, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
-        expect(hitRoof, `${planet} solid exterior mountain roof`).not.toBeNull()
-        expect(Math.abs((roofY + 40 - hitRoof!.timeOfImpact) - roofY)).toBeLessThan(1.2)
+        const checkRoof = (s: number) => {
+          toWorld(grand, s, centreline(grand, s), w0)
+          const roofY = cavernRoofAt(data, grand, w0.x, w0.z)
+          const hitRoof = physics.castRay(new RAPIER.Ray({ x: w0.x, y: roofY + 40, z: w0.z }, { x: 0, y: -1, z: 0 }), 120, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, filter)
+          const label = `${planet} solid exterior mountain roof at s=${s}`
+          expect(hitRoof, label).not.toBeNull()
+          expect(Math.abs(40 - hitRoof!.timeOfImpact), label).toBeLessThan(1.2)
+        }
+        checkRoof(chamberCentreS(grand))
+        // A chimney lip can cut into the ridge several metres off the chamber midpoint.
+        for (let s = grand.portal + 12; s < grand.exitPortal! - 12; s += 2) checkRoof(s)
       } finally {
         physics.free()
       }

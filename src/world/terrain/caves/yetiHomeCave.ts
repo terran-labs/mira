@@ -531,6 +531,8 @@ export function upgradeGlacialYetiHomeCave(
       floorY: bestHall.hearthY,
       rimY: Math.ceil(bestHall.chimneyRimY + 6),
     }
+    // Preserve the public landmark's existing opening and snow rim.
+    if (!candidate.preserve) chimney.boreSide = bestHall.side
     // Retain vents behind the new hall. A side gallery's old skylight
     // can otherwise leave a second glowing hole on the arrival face.
     const others = (c.skylights ?? []).filter(sk =>

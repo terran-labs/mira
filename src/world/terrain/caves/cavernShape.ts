@@ -105,6 +105,8 @@ export interface CavernChamber {
 export interface CavernSkylight {
   /** Depth of the bell-shaped vault leading into the narrower smoke vent. */
   funnel?: number
+  /** Side of the bore on which the upper flue must stay clear of the tunnel roof. */
+  boreSide?: 1 | -1
   /** Cavern-local `(s, t)` centre of the chimney throat. */
   s: number
   t: number
@@ -1169,7 +1171,7 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
       const span = Math.max(4, sk.rimY - capY)
       const frac = y <= capY ? 0 : y >= sk.rimY ? 1 : (y - capY) / span
       const effR = ventRadius(sk.radius, frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
-      const chimney = smoothMax(r - effR, capY - y, 1.5)
+      const chimney = smoothMax(ventWall(sk, frac, dt, r - effR), capY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }
   }
@@ -1296,6 +1298,16 @@ function ventRadius(radius: number, frac: number, flare: number, ds: number, dt:
   const wear = .44 * Math.sin(3 * rim + frac) + .21 * Math.cos(7 * rim - frac * 4)
   return radius + wear + flare * (1 - smoothstep(.08, .5, frac)) + 1.25 * smoothstep(.82, 1, frac)
 }
+
+// Leave the bell open over the fire. As it narrows, round the near wall
+// away from the bore so the 4 m snow bevel and wall relief cannot cut
+// into the ridge above the centreline, even where the tunnel bends.
+function ventWall(sk: CavernSkylight, frac: number, across: number, wall: number) {
+  if (!sk.boreSide || frac <= .35) return wall
+  const shoulder = 4.5 - sk.boreSide * across
+  return wall + (smoothMax(wall, shoulder, 3) - wall) * smoothstep(.35, .78, frac)
+}
+
 const colSkIndex = new Uint8Array(COL_MAX_SK)
 const colSkR = new Float64Array(COL_MAX_SK)
 const colSkRadius = new Float64Array(COL_MAX_SK)
@@ -1551,7 +1563,7 @@ export function rockFieldColumn(
       const frac = y <= skyCapY ? 0 : y >= rimY ? 1 : (y - skyCapY) / colSkSpan[si]
       const sk = c.skylights![colSkIndex[si]]
       const effR = ventRadius(colSkRadius[si], frac, sk.funnel ?? 0, s - sk.s, t - sk.t)
-      const chimney = smoothMax(colSkR[si] - effR, skyCapY - y, 1.5)
+      const chimney = smoothMax(ventWall(sk, frac, dt, colSkR[si] - effR), skyCapY - y, 1.5)
       cavity = smoothMin(cavity, chimney, 2.0)
     }
     const under = tubeBase - y
