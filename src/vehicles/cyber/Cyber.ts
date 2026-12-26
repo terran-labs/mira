@@ -42,6 +42,7 @@ import { finStability, reliefArm, type FinOut, type FinState, type FinTune } fro
 import { DEFAULT_THRUSTERS, ThrusterPack, type ThrusterInput, type ThrusterTune } from '../chassis/ThrusterPack'
 import {
   CYBER_CONFIG, CYBER_REST_HEIGHT, LEVIATHAN_REST_HEIGHT,
+  cyberCornerGrip, cyberLeviathanCornerGrip, cyberRearSteerFade, cyberSteerFloor, cyberSteerRate, cyberTurnShare,
   cyberAirRoll, cyberFrontBrakeBias, cyberLandingRebound, cyberPower, cyberSuspensionLift, cyberThrusterAccel, cyberThrusterBoost,
   cyberThrusterBurn, cyberThrusterRecharge, cyberThrusterSteer, cyberTireScale, cyberTopSpeed,
   type CyberConfigId,
@@ -786,7 +787,8 @@ export class Cyber extends Vehicle {
     }
 
     const ease = Math.min(1, dt * INPUT_SMOOTHING)
-    this.steerInput += (clamp(this.input.x, -1, 1) - this.steerInput) * ease
+    const steerEase = build.isTracks ? ease : Math.min(1, dt * cyberSteerRate.value)
+    this.steerInput += (clamp(this.input.x, -1, 1) - this.steerInput) * steerEase
     this.crabInput += (clamp(this.input.w, -1, 1) - this.crabInput) * ease
     const rawY = clamp(this.input.y, -1, 1)
     if (rawY !== 0 && this.throttle * rawY < 0) this.throttle = rawY * ease
@@ -869,7 +871,9 @@ export class Cyber extends Vehicle {
     STEER_LIMITS.rearSteer = (this.creep || brakeLock) && !build.isTracks ? Math.min(20, build.rearSteerDeg + 6) : build.rearSteerDeg
     STEER_LIMITS.crabAngle = build.maxSteerDeg
     STEER_LIMITS.grip = grip
-    STEER_LIMITS.floorDeg = (this.creep || brakeLock) ? lockCapDeg : 3.5
+    STEER_LIMITS.turnShare = build.isTracks ? LEGACY_TURN_SHARE : cyberTurnShare.value
+    STEER_LIMITS.floorDeg = (this.creep || brakeLock) ? lockCapDeg : build.isTracks ? 3.5 : cyberSteerFloor.value
+    STEER_LIMITS.rearFadeTo = build.isTracks ? 30 : cyberRearSteerFade.value
     STEER_LIMITS.airReach = this.airReach
     // On Cyber Tracks, Q/E puts all four pods in pure in-phase diagonal crab walk at full TRACK_POD_MAX_STEER_DEG.
     const trackMaxYaw = build.isTracks ? build.maxSteerDeg * (Math.PI / 180) : Infinity
@@ -902,6 +906,11 @@ export class Cyber extends Vehicle {
 
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
+    // At full lock the tyres already saturate. Widen only the lateral axis of the
+    // friction circle at road speed, retaining the motor and brake force limits.
+    const cornerGrip = build.is6x6 ? cyberLeviathanCornerGrip.value : cyberCornerGrip.value
+    const blend = build.isTracks || brakes ? 0 : THREE.MathUtils.smoothstep(forward, 10, 28)
+    const sideScale = grip / THREE.MathUtils.lerp(grip, cornerGrip, blend)
     const creepCurvature = this.creep && this.hubZ > 1e-4
       ? (Math.tan(this.steer[0]) - Math.tan(this.steer[n - 1])) / (2 * this.hubZ)
       : 0
@@ -1081,7 +1090,7 @@ export class Cyber extends Vehicle {
         this.windS[i] *= BRAKE_OUT.sideKeep
         this.windF[i] *= BRAKE_OUT.alongKeep
       } else {
-        const keep = frictionCircle(side, along, cap)
+        const keep = frictionCircle(side * sideScale, along, cap)
         if (keep < 1) {
           side *= keep; along *= keep
           this.windS[i] *= keep; this.windF[i] *= keep
