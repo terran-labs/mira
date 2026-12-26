@@ -51,13 +51,18 @@ const aliases: Record<string, string> = {
   audio: 'mute|unmute|sound|audio|quiet|silence|toggle audio|mute audio|unmute audio',
   music: 'music|soundtrack|songs|radio|toggle music|mute music|unmute music|score',
   invite: 'invite|share|share world|qr|qr code|link|multiplayer|join|coop|co op|invite friends|copy link',
+  voice: 'voice|mic|microphone|talk out loud|push to talk',
+  'view-orbit': 'orbit|orbit camera|chase camera|third person|follow camera',
+  'view-ride': 'ride|ride camera|cockpit|first person|driver view',
+  'view-stationary': 'stationary|fixed camera|tripod',
+  'view-roam': 'roam camera|roaming camera',
   chat: 'talk|message|messages|say|text|send message',
   players: 'roster|people|session|bots|bot count|mute player|eject|ban|moderation|report player|room',
   leave: 'leave|exit|lobby|galaxy|planets|home|main menu|quit|return to lobby',
   about: 'welcome|about|help|controls|keys|how to play|keyboard|shortcuts|guide|steer|brake|drive|gamepad|controller|tutorial',
   updates: 'patch notes|release notes|what s new|changelog|version',
   keep: 'install|pwa|add to home screen|newsletter',
-  settings: 'preferences|options|setup|configuration',
+  settings: 'preferences|options|setup|configuration|copy settings|paste settings|reset settings|diagnostics|hitch log|field switches|benchmark',
   save: 'save world|save game|bookmark|save planet',
   presentation: 'hide hud|show hud|hide interface|clean screen|presentation mode',
   world: 'world settings|world editor|copy world|paste world|reset world|world json',
@@ -87,8 +92,11 @@ export function command(id: string, label: string, activate: () => void, detail 
       const q = searchText(raw)
       if (!q) return false
       // Deliberate abbreviations (ET, EV, QR, 4K) are exact only.
-      return title === q || terms.includes(q) || (q.length >= 3 &&
-        (title.startsWith(q) || terms.some(term => term.startsWith(q) && (!term.includes(' ') || q.includes(' ') || q === term.split(' ')[0]))))
+      if (title === q || terms.includes(q)) return true
+      if (q.length < 3) return false
+      // "fly" calls for a Jet. Wait for "flying s" before suggesting a flying saucer.
+      return title.startsWith(q) || terms.some(term =>
+        term.startsWith(q) && (!term.includes(' ') || q.includes(' ') || term.startsWith(q + ' ')))
     },
     activate() { if (!disabled?.()) activate() },
   }
@@ -148,10 +156,36 @@ const settings: Record<string, string> = {
   'world.seaKind': 'water lava magma ocean',
   'map.show': 'radar minimap mini map navigation gps',
   'map.landmarks': 'points of interest poi markers',
-  'camera.mode': 'first person third person cockpit chase cam behind front rear view ride perspective',
+  'camera.mode': 'orbit stationary roam first person third person cockpit chase cam behind front rear view ride perspective',
   'camera.autoFollow': 'follow vehicle recenter orbit',
   'touch.leftHanded': 'lefty southpaw swap hands joystick thumb',
   'touch.pinchSpeed': 'zoom sensitivity pinch',
+  'bots.difficulty': 'opponents challenge skill ai robots',
+  'bots.playWithMe': 'robot interactions grab friendly bots',
+  'bots.chatter': 'banter bot messages robot chat',
+  'chat.hideBots': 'hide robot messages silence bots',
+  'help.tips': 'key hints how to drive controls tutorial tooltips',
+  'help.disableContextTips': 'hints advice prompts',
+  'jet.doubleTap': 'throttle lock cruise control',
+  'touch.cameraGestures': 'swipe fingers zoom pan rotate gestures',
+  'touch.aimRadius': 'joystick range thumbstick distance',
+  'touch.aimCurve': 'joystick sensitivity response',
+  'gfx.frameCap': performanceWords, 'gfx.quality': performanceWords,
+  'gfx.shadowQuality': 'shadows shade shadow detail',
+  'post.aaMode': 'anti aliasing antialiasing jagged edges smoothing taa',
+  'post.bloom': 'glow halo glare brightness',
+  'post.ao': 'ambient occlusion contact shading',
+  'audio.voice': 'speech player chat volume',
+  'audio.hrtf': 'headphones spatial sound stereo surround binaural',
+  'audio.hornLevel': 'honk beep volume',
+  'audio.wildlife': 'creatures animals sounds volume',
+  'audio.musicMuted': 'mute songs soundtrack silence radio',
+  'audio.muted': 'silence sound quiet unmute',
+  'map.bases': 'outpost station landing pads',
+  'map.players': 'drivers friends icons radar',
+  'map.minorFeatures': 'small landmarks sights',
+  'net.interpDelay': 'latency lag jitter buffering multiplayer',
+  'net.sendRate': 'bandwidth packets network multiplayer',
   'touch.aimSpeed': 'look sensitivity thumb stick',
   'chat.on': 'messages text talk',
   'chat.show': 'hide messages conversation',

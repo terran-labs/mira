@@ -1,7 +1,44 @@
-import { expect, it, vi } from 'vitest'
-import { callFriends, command, rankedActions, settingWords } from '../../src/ui/searchVocabulary'
+import { afterEach, expect, it, vi } from 'vitest'
+import { Shell } from '../../src/ui/Shell'
+import { callFriends, command, rankedActions, settingWords, type SearchAction } from '../../src/ui/searchVocabulary'
 import { rankSpotlightResults } from '../../src/ui/galaxy/LobbySpotlight'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
+
+afterEach(() => vi.unstubAllGlobals())
+
+it('offers commands for the current scene and runs the registered control behind each one', () => {
+  vi.stubGlobal('window', {})
+  vi.stubGlobal('document', { documentElement: {} })
+  const switchVehicle = vi.fn(), askExit = vi.fn(), openJoin = vi.fn(), openPortalFromSearch = vi.fn()
+  const requestPause = vi.fn(), takeShot = vi.fn(), select = vi.fn()
+  const shell = Object.assign(Object.create(Shell.prototype), {
+    started: true, menuVisible: false, switchVehicle, askExit, openJoin, openPortalFromSearch,
+    requestPause, takeShot, userPaused: true,
+    gearSource: () => ({ list: () => ['bungee'], select }),
+  }) as { searchCommands(): SearchAction[]; menuVisible: boolean }
+  const actions = shell.searchCommands()
+  const first = (q: string) => rankedActions(actions, q)[0]
+  expect(first('ufo')).toBe(callFriends)
+  expect(first('fly').id).toBe('jet')
+  first('airplane').activate()
+  expect(switchVehicle).toHaveBeenCalledWith('jet')
+  first('tow').activate()
+  expect(select).toHaveBeenCalledWith('bungee')
+  first('4K').activate()
+  expect(requestPause).toHaveBeenCalledOnce()
+  expect(takeShot).toHaveBeenCalledWith('ultrashot')
+  first('exit').activate()
+  expect(askExit).toHaveBeenCalledOnce()
+  first('QR').activate()
+  expect(openJoin).toHaveBeenCalledOnce()
+  first('admin').activate()
+  expect(openPortalFromSearch).toHaveBeenCalledOnce()
+  for (const q of ['a', 'it', 'on', 'zxqv']) expect(rankedActions(actions, q)).toEqual([])
+  shell.menuVisible = true
+  const lobby = shell.searchCommands()
+  for (const q of ['alien', 'plane', 'leave', 'photo']) expect(rankedActions(lobby, q)).toEqual([])
+  expect(rankedActions(lobby, 'creator')[0].id).toBe('creator-portal')
+})
 
 it.each([
   ['phone-home', 'alien|aliens|ufo|saucer|flying saucer|mothership|abduct|ET|E.T.|friends|call friends|spaceship|summon|extraterrestrial|beam'],

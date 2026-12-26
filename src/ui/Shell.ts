@@ -111,7 +111,7 @@ import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
-import { CAMERA_MODE } from '../core/cameraModes'
+import { CAMERA_MODE, CAMERA_MODE_CHOICES } from '../core/cameraModes'
 import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
@@ -954,7 +954,11 @@ export class Shell implements System {
           this.syncPanels()
         }
       },
-      settings: () => this.lobbySettings.spotlightSettings(),
+      settings: () => {
+        const results = this.lobbySettings.spotlightSettings()
+        if (this.playing) this.inspector.addSearchSettings(results, id => this.showCard(id))
+        return results
+      },
       actions: () => this.searchCommands(),
       placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
@@ -1559,7 +1563,14 @@ export class Shell implements System {
       command('save', 'Save current world', () => this.saveWorld()),
       command('leave', 'Leave world', () => this.askExit()),
     )
-    if (chatLink.available) actions.push(command('chat', 'Chat', () => chatLink.open()))
+    if (chatLink.available && params.get('chat.show')?.value) {
+      if (params.get('chat.on')?.value) actions.push(command('chat', 'Chat', () => chatLink.open()))
+      if (chatLink.voice) actions.push(command('voice', 'Voice chat', chatLink.voice))
+    }
+    for (const { value, label } of CAMERA_MODE_CHOICES) {
+      actions.push(command('camera-' + value, 'View from ' + label, () => params.set(camMode.def.id, value),
+        'View', undefined, 'view-' + label.toLowerCase()))
+    }
     for (const { label, value } of modeChoices) {
       actions.push(command('mode-' + value, label, () => params.set('game.mode', value),
         locked() ? 'Locked by host' : 'Game mode', locked, label.toLowerCase()))
@@ -3532,7 +3543,9 @@ export class Shell implements System {
   private keydown(event: KeyboardEvent): void {
     if (this.lobbySpotlight?.open) return
     if (this.creationOpen) return
-    if (event.target instanceof Element && event.target.closest('.creator-portal')) return
+    // The rail handles navigation on its own buttons. This listener runs in capture
+    // phase, before their Escape handler and before arrows can capture the cursor.
+    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
     // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,

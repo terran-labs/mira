@@ -21,6 +21,8 @@ export const chatLink = {
   /** The chat surface registers how to open itself and focus its field; null to unregister. */
   setOpener(fn: (() => void) | null): void { opener = fn },
 
+  /** Opens the Voice tab without enabling the microphone. */
+  voice: null as (() => void) | null,
   get available(): boolean { return opener !== null },
 
   /** Open chat and focus its field. False when nothing has registered to handle it. */

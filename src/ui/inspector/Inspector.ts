@@ -1,4 +1,5 @@
 import { DEFAULT_TRIM } from '../../../shared/protocol'
+import type { SpotlightResult } from '../galaxy/LobbySpotlight'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
@@ -101,7 +102,6 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
   + `</div></div>`
 
 const PHONE_HOME_READY = 'Phone home'
-
 /** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
 const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
   + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
@@ -1045,6 +1045,32 @@ export class Inspector {
     this.dirty = false
     this.build()
   }
+  /** Spotlight links to live in-world rows without taking a control out of the sidebar. */
+  addSearchSettings(results: SpotlightResult[], show: (card: string) => void): void {
+    this.ensureBuilt()
+    const indexed = new Set(results.map(item => item.id))
+    for (const [id, { def, row }] of this.rows) {
+      if (indexed.has(id) || def.hidden || row.hidden || !this.rowActive(row)) continue
+      const card = row.closest<HTMLElement>('.wi-card')?.dataset.section
+      if (!card) continue
+      results.push({
+        kind: 'setting', id, label: row.querySelector('.wi-label')?.textContent?.trim() || def.label, detail: def.group,
+        keywords: `${id} ${row.dataset.where ?? ''} ${describe(def)}`,
+        activate: () => {
+          this.clearSearch()
+          show(card)
+          const current = this.rows.get(id)?.row
+          if (!current) return
+          for (let node = current.parentElement; node && node !== this.element; node = node.parentElement) {
+            if (node instanceof HTMLDetailsElement) node.open = true
+          }
+          current.querySelector<HTMLElement>('input:enabled, select:enabled, button:enabled')?.focus({ preventScroll: true })
+          current.scrollIntoView({ block: 'center' })
+        },
+      })
+    }
+  }
+
   /** Open one card (leaving the others as they are), easing as a header click does. */
   revealCard(id: string): void {
     this.ensureBuilt()

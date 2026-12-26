@@ -64,6 +64,7 @@ export class LobbySpotlight {
   private readonly status: HTMLElement
   private readonly refresh: HTMLButtonElement
   private savedWorlds: readonly SpotlightResult[] = []
+  private settings: readonly SpotlightResult[] = []
   private results: SpotlightResult[] = []
   private rows: HTMLElement[] = []
   private readonly borrowed = new Map<HTMLElement, Comment>()
@@ -142,6 +143,9 @@ export class LobbySpotlight {
     if (this.open) return
     this.opener = opener
     this.savedWorlds = this.options.savedWorlds()
+    // Take one snapshot per opening. Building the entire in-world settings index
+    // on every keystroke would also re-read controls temporarily lent to this dialog.
+    this.settings = this.options.settings()
     this.input.value = ''
     this.input.placeholder = this.options.placeholder?.() ?? 'Settings, worlds, players'
     this.element.showModal()
@@ -154,6 +158,7 @@ export class LobbySpotlight {
     this.cancelSearch()
     this.composing = false
     this.savedWorlds = []
+    this.settings = []
     this.element.close()
     this.restoreControls()
     this.render([], '')
@@ -180,7 +185,7 @@ export class LobbySpotlight {
     this.cancelSearch()
     const query = this.input.value.trim()
     this.restoreControls()
-    const settings = this.options.settings()
+    const settings = this.settings
     if (!query) {
       const quick = ['audio.master', 'audio.music', 'frame-cap'].flatMap(id => settings.filter(item => item.id === id))
       this.render(quick, '')
