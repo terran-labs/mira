@@ -10,14 +10,14 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed } from '../../shared/params'
+import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
 import { readFlashSwitches } from './flashSwitches'
 import { directMeet } from '../world/meetLinks'
 import { noteNewerWorld } from './newerLink'
-import { linkSeed, prepareResume, type ResumeSnapshot } from './resume'
+import { linkSeed, linkWorld, prepareResume, type ResumeSnapshot } from './resume'
 import { sessionStore } from './safeStorage'
 import { canonicalNameSeed, canonicalSeed, isNamedWorldRoom, joinRoom, publicRecipeOf } from './publicWorlds'
 import { createdPublicRoom, exactPublicRoom } from '../../shared/publicRooms'
@@ -75,6 +75,7 @@ export function applyStartWorld(
   // fresh seed). Both go through the parameter registry, so the room shares them.
   const shared = query.get('world')
   const direct = directMeet(query)
+  const sharedWorld = linkWorld(query)
   const roomRecipe = publicRecipeOf(query.get('room'))
   const created = createdPublicRoom(query.get('room'))
   const asked = roomFromQuery(query)
@@ -116,11 +117,15 @@ export function applyStartWorld(
   if (direct) resumeQuery.set('planet', direct.planet)
   if (namedAlpine) resumeQuery.delete('planet')
   const saved = prepareResume(resumeQuery, storage)
-  if (saved?.wasHost && (namedAlpine || source === 'fresh')) {
+  // Reloading the same page that wrote this host snapshot (same ?world= code, or neither having one)
+  // means saved.world is newer than the entry URL and holds every non-default world value (#973).
+  const sameEntryWorld = Boolean(sharedWorld && saved?.wasHost && saved.entryWorld === sharedWorld)
+  const sameEntry = Boolean(saved?.wasHost && (sharedWorld ? saved.entryWorld === sharedWorld : saved.entryWorld === null))
+  if (saved?.wasHost && (namedAlpine || source === 'fresh' || sameEntry)) {
     // A host save leaves out every setting at its registry default. Resolve those against the
-    // registry, not against what this page drew above: a named room's Alpine proposal has no
-    // authority over that world, and neither has the fresh Volcanic draw, whose random name and
-    // coastal fog used to be offered to the vacant room as if the host had chosen them (#963).
+    // registry, not against what this page drew above: a named room's Alpine proposal, a fresh
+    // Volcanic draw, or a stale ?world= link written at entry has no authority over host edits
+    // (#963, #973).
     const world = Object.fromEntries(params.all().filter(p => p.def.scope === 'world')
       .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
     params.applySnapshot({ ...world, 'world.seed': saved.seed, 'sun.timeOfDay': saved.timeOfDay, 'sun.dayEpoch': 0 }, 'preset')
@@ -138,9 +143,22 @@ export function applyStartWorld(
       // Whoever ran the room brings its hour back; a guest gets the room's with welcome.
       ...(saved?.wasHost ? { timeOfDay: saved.timeOfDay } : {}),
     })
+    if (saved?.wasHost && saved.seed === worldSeed.value) {
+      // Public recipe selection overwrites every recipe key. Restore all host-saved world settings
+      // (gravity, day length, sky, weather, water, game settings) while keeping canonical seed and name (#973).
+      const restored: Record<string, ParamValue> = sameEntry
+        ? Object.fromEntries(params.all()
+            .filter(p => p.def.scope === 'world' && p.def.id !== worldSeed.def.id && p.def.id !== worldNameSeed.def.id)
+            .map(({ def }) => [def.id, saved.world[def.id] ?? def.default]))
+        : Object.fromEntries(Object.entries(saved.world)
+            .filter(([id]) => id !== worldSeed.def.id && id !== worldNameSeed.def.id && params.get(id)?.def.scope === 'world'))
+      restored['sun.timeOfDay'] = saved.timeOfDay
+      restored['sun.dayEpoch'] = 0
+      params.applySnapshot(restored, 'preset')
+    }
   }
   const resumeRecipe = currentPlanet()
-  if (resumeRecipe.id === 'alpine' && saved?.wasHost && saved.seed === worldSeed.value) {
+  if (resumeRecipe.id === 'alpine' && saved?.wasHost && saved.seed === worldSeed.value && !sameEntry) {
     // Sparse host saves predate these launch settings. Resolve omissions against the
     // old recipe and registry, never against a previously previewed Sierra world.
     for (const id of [...Object.keys(ALPINE_SIERRA_SETTINGS), 'sun.dayLength']) {
@@ -150,8 +168,9 @@ export function applyStartWorld(
       params.set(id, value, 'preset')
     }
   }
-  // A link's explicit preview settings win even when its seed matches a saved session.
-  if (saved && linkedPreviewValues) params.applySnapshot(linkedPreviewValues, 'preset')
+  // A link's explicit preview settings win even when its seed matches a saved session, unless
+  // this is a reload of the same ?world= link the host was already running (#973).
+  if (saved && linkedPreviewValues && !sameEntryWorld) params.applySnapshot(linkedPreviewValues, 'preset')
   if (created && publicWorld) {
     const { seed, nameSeed } = publicWorld
     if (currentPlanet().id !== created.recipeId) applyPlanet(created.recipeId, seed, { nameSeed, source: 'preset' })
@@ -173,11 +192,11 @@ export function applyStartWorld(
   const gravityId = worldGravity.def.id
   const savedGravity = saved?.wasHost ? saved.world[gravityId] : undefined
   const planet = currentPlanet()
-  if (linkedGravity && (!created || (publicWorld?.seed === linkedGravity.seed && created.recipeId === linkedGravity.recipe))) {
+  if (linkedGravity && !sameEntryWorld && (!created || (publicWorld?.seed === linkedGravity.seed && created.recipeId === linkedGravity.recipe))) {
     params.set(gravityId, linkedGravity.value, 'preset')
   } else if (typeof savedGravity === 'number') {
     const sameRoom = saved?.room === joinRoom(roomFromQuery(query), planet.id).room
-    const sameWorld = !linkedGravity && sameRoom && saved?.seed === worldSeed.value && (!created || publicWorld !== undefined)
+    const sameWorld = (!linkedGravity || sameEntryWorld) && sameRoom && saved?.seed === worldSeed.value && (!created || publicWorld !== undefined)
     params.set(gravityId, sameWorld ? savedGravity : planet.values[gravityId] ?? worldGravity.def.default, 'preset')
   }
   if (saved?.wasHost && saved.seed === worldSeed.value && planet.id === 'alpine'
