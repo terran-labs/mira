@@ -24,6 +24,7 @@ import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, om
 import { gripAt } from '../surfaceGrip'
 import { inHullBand } from '../lava'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
+import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
 import type { ChassisSpec, SkinFactory, WheelSpec } from '../MiraBuggy'
@@ -367,6 +368,7 @@ const FIN_OUT: FinOut = { side: 0, yawTorque: 0 }
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0, airTime: 0, spool: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const LAUNCH_IN: LaunchInput = { brakes: false, throttle: 0, human: false, ready: false, wet: false, speed: 0 }
 const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const THRUST_IN: ThrusterInput = { x: 0, y: 0, w: 0, space: false, lift: false }
 const CYBER_OMNI_CTX = {} as OmniTireContext
@@ -434,6 +436,8 @@ export class Cyber extends Vehicle {
   get handbraking(): boolean { return this.handbrake }
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
+  /** Launch mode (#922): the squat and the surge of a standing start. */
+  readonly launch = new LaunchState()
   /** Slow-speed Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -799,6 +803,7 @@ export class Cyber extends Vehicle {
     if (this.zorbed) {
       this.handbrake = false
       this.creep = false
+      this.launch.reset()
       this.airReach = 0
       this.omniTireContacts = 0
       this.omniTireDepth = 0
@@ -843,11 +848,23 @@ export class Cyber extends Vehicle {
     const horizSpeed = Math.sqrt(horizSpeedSq)
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
-    const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
+    let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
+    // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
+    // the truck instead of creeping, squats it (launchSpringOffset) and, on release, scales the motor's pull and the tyres' bite.
+    const launchLiquid = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
+    LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
+    LAUNCH_IN.wet = this.inLiquid || ((launchLiquid === 'water' || launchLiquid === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight())
+    LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet && this.thrusterActive === 0
+    stepLaunch(this.launch, LAUNCH_IN, dt)
+    // The surge holds the pedal down for its own short life, so a tapped throttle still launches.
+    if (this.launch.pedal > 0 && this.launch.pedal > throttle) {
+      throttle = this.launch.pedal
+      this.throttle = Math.max(this.throttle, throttle)
+    }
     const handbrakeGate = this.creep ? Math.max(HANDBRAKE_STOP, CYBER_CREEP_SPEED + 1) : HANDBRAKE_STOP
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
-    this.creep = brakes && !this.handbrake && human && Math.abs(rawThrottle) > DEADZONE
+    this.creep = brakes && !this.handbrake && !this.launch.holding && human && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - HANDBRAKE_EASE : 1
     this.driftTrial.step(CYBER_DRIFT_BUILD[build.config] ?? null, this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
@@ -903,6 +920,9 @@ export class Cyber extends Vehicle {
     const power = Math.max(0.2, cyberPower.value) * build.powerScale * BASE_SPECIFIC_POWER * share
     SUSP_TUNE.damping = build.damping
     springRates(share, travel, Math.max(1, gravity), SUSP_TUNE, 1, RATES)
+    // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
+    // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
+    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
 
     const freeRoll = this.thrusterMode === 'boost'
     const creepBaseTarget = this.creep ? Math.sign(rawThrottle) * CYBER_CREEP_SPEED : 0
@@ -1012,6 +1032,8 @@ export class Cyber extends Vehicle {
       grounded++
       const dropNow = clamp(bestDrop, 0, travel + droop)
       this.drop[i] = dropNow
+      // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.
+      if (driven && launchDrop > 0) bestDrop += launchSpringOffset(bestDrop, travel, wheel.front ? launchFront : launchDrop)
       const squeeze = travel - bestDrop
 
       eff.grounded = true
@@ -1072,7 +1094,7 @@ export class Cyber extends Vehicle {
         if (rawThrottle !== 0 && rawThrottle * vF < -0.5) {
           along = Math.sign(rawThrottle) * share * G0 * REVERSE_BRAKE_G
         } else {
-          along = motorForce(throttle, vF, share, G0, top, power, MOTOR)
+          along = motorForce(throttle, vF, share, G0, top, power, MOTOR) * this.launch.forceScale
         }
       }
 
@@ -1081,7 +1103,7 @@ export class Cyber extends Vehicle {
         : HANDBRAKE_GRIP
       const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? cyberFrontBrakeBias.value : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1565,7 +1587,9 @@ export class Cyber extends Vehicle {
     if (this.zorbed || !this.hasThrusters) this.setThrust('off', 0)
     const skin = this.skin
     if (skin) {
-      const brakes = this.input.brakes
+      const brakes = this.launch.lamp(this.input.brakes)
+      // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
+      skin.object.position.y += this.launch.trembleStep(this.game.time)
       const headOn = !this.zorbed
       const night = headlightLevel(this.game.scene)
       const drl = headlightDrl.value
@@ -1591,6 +1615,7 @@ export class Cyber extends Vehicle {
     this.handbrake = false
     this.driftTrial.reset()
     this.creep = false
+    this.launch.reset()
     this.airReach = 0
     this.airTime = 0
     this.impactSpeed = 0
