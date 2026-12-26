@@ -1,4 +1,4 @@
-import { Fn, If, atan, float, max, mix, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3, vec4 } from 'three/tsl'
+import { Fn, If, atan, float, instanceColor, max, mix, normalViewGeometry, positionGeometry, positionView, sin, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 
 // TSL node expressions, as in Grottos.
@@ -12,21 +12,32 @@ function hoarfrost(bio: N, pattern: N, cloud: N): N {
   return Fn(() => {
     const ice = float(0).toVar()
     If(zone.greaterThan(2.85).and(zone.lessThan(4.75)), () => {
+      // Wrap before seeding the feathers so the atan seam is an ordinary gap.
       const turn = atan(bio.w, bio.y.add(1e-5)).mul(1 / (2 * Math.PI))
-      const inward = zone.sub(3).max(0).toVar()
-      // Each angular sector holds a single frond. Offset its spine as it grows.
-      const sector = turn.mul(pattern.z).add(pattern.x).add(cloud.mul(0.14)).toVar()
-      const side = sector.fract().sub(0.5).abs().toVar()
-      const length = sin(sector.floor().mul(2 * Math.PI * 7).div(pattern.z)).mul(0.34).add(1.32).toVar()
-      const t = inward.div(length).toVar()
-      const taper = smoothstep(0.15, 1, t).oneMinus().toVar()
-      // Pairs of angled barbs, with progressively shorter branches near the tip.
-      const tooth = inward.mul(8).sub(side.mul(3.7)).add(cloud.mul(0.26)).fract().sub(0.5).abs()
-      const barbs = smoothstep(0.025, 0.18, tooth).oneMinus().mul(smoothstep(0.05, 0.44, side.div(taper.max(0.04))).oneMinus())
-      const spine = smoothstep(0.01, 0.055, side).oneMinus()
-      const frond = max(spine, barbs).mul(taper).mul(smoothstep(2.88, 3.18, zone))
-      const fringe = smoothstep(0.012, 0.09, zone.sub(3.15).add(cloud.mul(0.22)).abs()).oneMinus()
-      ice.assign(max(frond, fringe).mul(smoothstep(20, 55, positionView.z.negate()).oneMinus()))
+      const h = zone.sub(3.12).max(0).toVar()
+      const sector = turn.add(pattern.x).fract().mul(pattern.z.mul(2)).toVar()
+      const seed = sin(sector.floor().add(pattern.x).mul(73.17)).mul(437.31).fract().toVar()
+      // A dense fringe of short crystals and a few long, leaning plumes.
+      const length = seed.mul(seed).mul(seed).mul(1.19).add(0.35).toVar()
+      const taper = smoothstep(0.14, length, h).oneMinus().toVar()
+      const lean = seed.mul(23).fract().sub(0.5).mul(h).mul(0.46)
+      const x = sector.fract().sub(seed.mul(7).fract().mul(0.42).add(0.29)).add(lean).add(cloud.mul(0.09)).toVar()
+      const side = x.abs().toVar()
+      // Stagger the two sides. Each side shoot carries smaller crystal tips.
+      const row = h.mul(seed.mul(5).add(9)).add(x.sign().mul(seed)).sub(side.mul(seed.mul(2).add(2.7))).toVar()
+      const shoot = row.fract().sub(0.5).toVar()
+      const reach = row.floor().mul(0.618).add(seed).fract().mul(0.25).add(0.16).mul(taper)
+      const tips = side.mul(13).sub(shoot.abs().mul(1.7)).fract().sub(0.5).abs()
+      const twigs = smoothstep(0, 0.18, tips).oneMinus().mul(smoothstep(0.07, 0.38, shoot.abs()).oneMinus())
+      const branch = max(smoothstep(0, 0.14, shoot.abs()).oneMinus(), twigs.mul(0.7))
+        .mul(smoothstep(0, reach.add(0.001), side).oneMinus())
+      const spine = smoothstep(0, 0.054, side).oneMinus()
+      const plume = max(spine, branch).mul(taper).mul(smoothstep(3, 3.22, zone))
+      // A scattering of crystals along the lip with bare ice between them.
+      const chip = sector.mul(6).add(cloud).fract().sub(0.5).abs().add(cloud.mul(0.42))
+      const edge = zone.sub(3.18).add(cloud.mul(0.22)).abs().mul(3.6)
+      const fringe = smoothstep(0.05, 0.55, edge.add(chip)).oneMinus()
+      ice.assign(max(plume, fringe).mul(smoothstep(20, 55, positionView.z.negate()).oneMinus()))
     })
     return ice
   })().toVar()
@@ -34,35 +45,39 @@ function hoarfrost(bio: N, pattern: N, cloud: N): N {
 
 /** Use the same frost for pigment, roughness and relief. Evaluate derivatives
  * outside the zone branches so all four fragments in a quad participate. */
-export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N, ground: N) {
+export function iceSurface(bio: N, pattern: N, stem: N, cap: N, rim: N, gill: N, mark: N) {
   const zone = bio.x
-  const cloud = fastNoise3(positionGeometry.mul(3.6).add(pattern.x)).toVar()
+  const cloud = fastNoise3(positionGeometry.mul(9).add(pattern.x)).toVar()
   const frost = hoarfrost(bio, pattern, cloud)
   const surface = Fn(() => {
     const paint = vec4(0).toVar()
     If(zone.lessThan(1), () => {
-      const y = positionGeometry.y.div(bio.z.max(0.1)).add(cloud.mul(0.035)).toVar()
-      const rise = smoothstep(0, 0.21, y).toVar()
-      const drift = smoothstep(0.01, 0.1, y.sub(0.13).abs()).oneMinus()
+      const y = positionGeometry.y.div(bio.z.max(0.1)).add(cloud.mul(0.018)).toVar()
+      const rise = smoothstep(0.015, 0.21, y).toVar()
+      const drift = smoothstep(0, 0.027, y.sub(0.024).abs()).oneMinus()
       const fibre = fastNoise3(positionGeometry.mul(vec3(9, 0.85, 9))).toVar()
-      const stalk = stem.mul(fibre.mul(0.26).add(0.31)).add(vec3(0.09, 0.14, 0.17).mul(drift))
-      paint.assign(vec4(vec3(mix(ground, stalk, rise)), mix(0.88, 0.55, rise)))
+      const stalk = stem.mul(fibre.mul(0.19).add(0.27))
+      // The foot sits in the cap's shade. Only the low drift catches white frost.
+      const snow = instanceColor.mul(0.54).add(mark.mul(drift.mul(0.062)))
+      paint.assign(vec4(vec3(mix(snow, stalk, rise)), mix(0.9, 0.55, rise)))
     }).Else(() => {
       const edge = smoothstep(0.08, 0.8, zone.sub(3).abs()).oneMinus().toVar()
-      const dome = mix(rim, cap, smoothstep(3.25, 4.9, zone))
-      const deep = mix(gill, dome, smoothstep(1.35, 2.8, zone)).mul(cloud.mul(0.21).add(0.38))
-      const clear = mix(deep, cap.mul(0.76), edge)
+      const thick = smoothstep(3.28, 4.95, zone)
+      const dome = mix(cap.mul(0.42), rim.mul(vec3(0.37, 0.49, 0.63)), thick).add(cloud.mul(0.035))
+      const deep = mix(gill.mul(0.38), dome, smoothstep(2, 3, zone))
+      const clear = mix(deep, cap.mul(0.68), edge)
       paint.assign(vec4(vec3(mix(clear, mark, frost)), float(0.49).sub(edge.mul(0.2)).add(frost.mul(0.27))))
     })
     return paint
   })().toVar()
-  const relief = frost.mul(0.004).add(cloud.mul(0.003)).toVar()
+  const relief = frost.mul(0.003).add(cloud.mul(0.0007).mul(smoothstep(2.9, 3.3, zone))).toVar()
   const sx = positionView.dFdx().toVar(), sy = positionView.dFdy().toVar()
   const n = normalViewGeometry
   const t = sy.cross(n).toVar(), b = n.cross(sx)
   const det = sx.dot(t).toVar()
   const slope = t.mul(relief.dFdx()).add(b.mul(relief.dFdy())).mul(det.sign()).div(max(det.abs(), 1e-10))
-  return { color: surface.xyz, roughness: surface.w, normal: n.sub(slope).normalize() }
+  // The standard material multiplies by the instance colour after colorNode.
+  return { color: surface.xyz.div(instanceColor.max(0.001)), roughness: surface.w, normal: n.sub(slope).normalize() }
 }
 
 /** The warmer core is just where the gills meet the stem. Break the aqua

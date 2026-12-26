@@ -265,7 +265,6 @@ const GROTTO_MOVER_POLL_TICKS = 15
  * metre, ribs round the cap).
  */
 interface StandLook {
-  ground?: THREE.Color
   stem: THREE.Color; cap: THREE.Color; rim: THREE.Color; gill: THREE.Color; glow: THREE.Color; mark: THREE.Color
   marking: THREE.Vector4
   pattern: THREE.Vector4
@@ -275,6 +274,7 @@ interface StandLook {
 interface Stand {
   site: GrottoSite
   standLook: StandLook
+  ground?: THREE.Color[]
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
@@ -685,7 +685,7 @@ export class Grottos implements System {
     // Select once under the world cover. Ice replaces the woodland paint and
     // lanterns so the phone never compiles both finishes into the same shader.
     this.setFinish = ice => {
-      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC, of(new THREE.Color(), l => l.ground!)) : null
+      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
       this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
       this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
       this.material.roughnessNode = frost?.roughness ?? null
@@ -902,13 +902,14 @@ export class Grottos implements System {
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
       pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
-    // Small stands share the ground tone at their centre. Use the same
-    // glacier field and slope as the surrounding plants, without a texture.
-    if (this.icy) {
-      const cover = sampleGlacialField(site.x, site.z, data.size, glacialFieldPhases(data.seed))
-      const slope = 1 - this.sampler.normalAt(site.x, site.z, new THREE.Vector3()).y
-      standLook.ground = tone(glacialGroundColour(cover, slope, [0, 0, 0]))
-    }
+    // As on the ice trees, carry the ground at each root in the existing
+    // instance colour. A stand can straddle the edge of the glacier.
+    const phases = this.icy ? glacialFieldPhases(data.seed) : null
+    const ground = phases ? site.plants.map(({ x, z }) => {
+      const cover = sampleGlacialField(x, z, data.size, phases)
+      const slope = 1 - this.sampler.normalAt(x, z, this.p).y
+      return tone(glacialGroundColour(cover, slope, [0, 0, 0]))
+    }) : undefined
     const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
     let youngTotal = 0
     const groundY = this.sampler.heightAt(site.x, site.z)
@@ -928,7 +929,7 @@ export class Grottos implements System {
     }
     const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
     this.stands.push({
-      site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      site, standLook, ground, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
       builtMaxLod: -1, physicsBuilt: false,
       level: new Int8Array(site.plants.length).fill(-1),
       x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
@@ -1452,11 +1453,14 @@ export class Grottos implements System {
       if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
+      if (s.ground) {
+        mesh.setColorAt(slot, s.ground[i])
+        continue
+      }
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
       // elders deeper and duller. And each a shade of its own.
       const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
-      mesh.setColorAt(slot, this.icy ? this.tint.setRGB(shade, shade, shade)
-        : this.tint.setRGB(shade * (1 + 0.05 * young), shade * (1 + 0.02 * young), shade * (1 - 0.08 * young)))
+      mesh.setColorAt(slot, this.tint.setRGB(shade * (1 + 0.05 * young), shade * (1 + 0.02 * young), shade * (1 - 0.08 * young)))
     }
     for (let mi = 0; mi < allMeshes.length; mi++) {
       const mesh = allMeshes[mi]
