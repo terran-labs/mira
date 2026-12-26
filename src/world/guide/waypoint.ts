@@ -5,7 +5,9 @@
  * An animal is followed live. Sources know kinds, not individuals, so the marker holds on to the
  * one nearest where it last was; that is the same animal, or one walking beside it. While none can
  * be found (it dived, or the world has not placed it yet) the marker waits at its last place and
- * takes hold again when one of its kind appears. A bot that has left is let go.
+ * takes hold again when one of its kind appears. A bot that has left is let go. An ice slab adrift
+ * is followed the same way. Only a changed setting can take one away: the marker goes on to the nearest
+ * large slab left, and is let go when there is none.
  *
  * Pure: no renderer and no DOM.
  */
@@ -144,7 +146,7 @@ export class Waypoint {
     this.distance = toGo(t, flat, this.offset.y)
     this.below = isBelow(t, flat, this.offset.y, this.below)
     if (this.arrived) return
-    this.dwell = this.distance <= t.radius ? this.dwell + step : 0
+    this.dwell = this.distance <= t.radius && (t.there?.(player) ?? true) ? this.dwell + step : 0
     if (this.dwell >= ARRIVE_DWELL) this.arrived = true
   }
 }
