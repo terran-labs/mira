@@ -59,6 +59,19 @@ function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes
   return true
 }
 
+// Before turning up the shelf either adult can pass the bank on the
+// outer track, swimming as deep as 2.45 m. Keep a full half length
+// beneath that track, checking the actual ice and bed every half metre.
+function deepRound(world: IceWorld, top: (x: number, z: number) => number, sea: number, x: number, z: number): boolean {
+  const steps = Math.ceil(TAU * R / .5)
+  for (let i = 0; i < steps; i++) {
+    const angle = i * TAU / steps
+    const px = x + R*Math.cos(angle), pz = z + R*Math.sin(angle)
+    if (sea - Math.max(top(px, pz), world.ground(px, pz)) < 2.45 + 2.5 + .1) return false
+  }
+  return true
+}
+
 /** The chest comes up first, with the flukes trailing back down the
  * slope. A sphere round the whole body would put her tail under the
  * bank. Follow the belly, the stock and both sides of the flukes on
@@ -132,6 +145,7 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
         const advance = start - gap
         if (sea - top(bankX - nx*gap, bankZ - nz*gap) < CHEST_WATER) continue
         if (!climb(top, sea, x, z, nx, nz, advance)) continue
+        if (!deepRound(world, top, sea, x, z)) break
         nearest = gap
         best = d
         home = { x, z, nx, nz, bankX, bankZ, advance, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }

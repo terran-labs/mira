@@ -123,9 +123,9 @@ function replay(seed: number) {
 }
 
 it('keeps the calf, the bank and the other pod clear through the round, even for late arrivals', () => {
-  for (const seed of [526290, 731459]) {
+  for (const seed of [526290, 731459, 6]) {
     const result = replay(seed)
-    expect(result, 'a family on the open public ice').toBeTruthy()
+    expect(result, `a family on open ice in seed ${seed}`).toBeTruthy()
     const { home, shelf, slab, spacing, horn, hop, ring } = result!
     const gap = wrapDistance(home.x, home.z, home.bankX, home.bankZ, home.size) - BELUGA_RADIUS - home.advance
     expect(gap).toBeLessThanOrEqual(12.001)
