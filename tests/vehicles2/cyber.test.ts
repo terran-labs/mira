@@ -12,7 +12,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_HZ, initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
 import { params } from '../../shared/params'
 import { cleanKind } from '../../shared/protocol'
@@ -127,6 +127,34 @@ describe('the Cyber truck on its wheels', () => {
     expect(finite()).toBe(true)
     expect(up()).toBeGreaterThan(0.5)
   })
+
+  it.each([CYBER_CONFIG.standard, CYBER_CONFIG.knobby, CYBER_CONFIG.leviathan])(
+    'config %i follows both legs of a fast S-turn without spinning or rolling over',
+    config => {
+      const { h, v, input, up, finite } = truck(config)
+      try {
+        h.step(v, FIXED_HZ)
+        v.body.setLinvel({ x: 0, y: 0, z: -40 }, true)
+        input.state.y = 1
+        for (const direction of [1, -1, 1, -1]) {
+          input.state.x = direction
+          for (let i = 0; i < FIXED_HZ; i++) {
+            h.step(v)
+            const q = v.body.rotation(), velocity = v.body.linvel()
+            const noseX = -2 * (q.x * q.z + q.w * q.y)
+            const noseZ = 2 * (q.x * q.x + q.y * q.y) - 1
+            expect(finite() && v.steer.every(Number.isFinite)).toBe(true)
+            expect(up()).toBeGreaterThan(0)
+            expect(noseX * velocity.x + noseZ * velocity.z).toBeGreaterThan(0)
+          }
+          expect(-direction * v.body.angvel().y).toBeGreaterThan(0)
+        }
+      } finally {
+        v.dispose()
+        h.world.free()
+      }
+    },
+  )
 
   it('has no wings: Space opens nothing', () => {
     const { h, v, input } = truck()
