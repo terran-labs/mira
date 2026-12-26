@@ -33,6 +33,64 @@ function sweater(mesh: THREE.SkinnedMesh, posed = false) {
   return [panel(), panel(), panel()]
 }
 
+// Bind each covered skin vertex to the triangle above it on the actual sweater.
+// Follow that triangle through the pose, including the dip at the throat.
+// The outward normal comes from the bind ray, independent of index winding.
+function coveredSkin(mesh: THREE.SkinnedMesh, bare: THREE.BufferGeometry, target: YetiWardrobeTarget,
+  panels: ReturnType<typeof sweater>) {
+  const { position, skinIndex } = bare.attributes
+  const probes: { vertex: number; panel: number; face: number; weights: THREE.Vector3; sign: number }[] = []
+  const point = new V(), hit = new V(), normal = new V(), ray = new THREE.Ray()
+  for (const vertex of new Set(bare.index!.array.subarray(0, bare.userData.bodyLocks.start))) {
+    const bone = mesh.skeleton.bones[skinIndex.getX(vertex)]
+    const panel = 1 + target.bones.arms.findIndex(a => a.upper === bone || a.lower === bone || a.foot === bone)
+    const { axis, triangles, bounds } = panels[panel]
+    point.fromBufferAttribute(position, vertex)
+    if (point.y < bounds.min.y || point.y > bounds.max.y) continue
+    ray.origin.set(axis.x, point.y, axis.z)
+    ray.direction.subVectors(point, ray.origin).normalize()
+    const face = triangles.findIndex(f => ray.intersectTriangle(f.a, f.b, f.c, false, hit))
+    if (face < 0) continue
+    const f = triangles[face], weights = new V()
+    f.getBarycoord(hit, weights)
+    probes.push({ vertex, panel, face, weights, sign: Math.sign(f.getNormal(normal).dot(ray.direction)) })
+  }
+  expect(probes.length).toBeGreaterThan(0)
+  return (posed: ReturnType<typeof sweater>) => {
+    const place = skinPlacer(mesh, new THREE.Matrix4())
+    const visible = new Set(mesh.geometry.index!.array.subarray(0, mesh.geometry.drawRange.count))
+    let outside = 0
+    for (const { vertex, panel, face, weights, sign } of probes) {
+      if (!visible.has(vertex)) continue
+      const f = posed[panel].triangles[face]
+      hit.copy(f.a).multiplyScalar(weights.x).addScaledVector(f.b, weights.y).addScaledVector(f.c, weights.z)
+      if (place(vertex, point).sub(hit).dot(f.getNormal(normal)) * sign > 1e-5) outside++
+    }
+    return outside
+  }
+}
+
+// Clothing must not cut a band out of the hood, legs or forearms.
+// Each guard has three private vertices, so its tip identifies it exactly.
+function exposedRoots(mesh: THREE.SkinnedMesh, bare: THREE.BufferGeometry, target: YetiWardrobeTarget,
+  panels: ReturnType<typeof sweater>) {
+  const { position, skinIndex } = bare.attributes
+  const { start, end } = bare.userData.bodyLocks
+  const index = bare.index!.array
+  const shown = new Set(mesh.geometry.index!.array.subarray(0, mesh.geometry.drawRange.count))
+  let missing = 0
+  for (let i = start; i < end; i += 3) {
+    const bone = mesh.skeleton.bones[skinIndex.getX(index[i])]
+    const arm = target.bones.arms.findIndex(a => a.upper === bone || a.lower === bone || a.foot === bone)
+    const { bounds } = panels[arm + 1]
+    const y = (position.getY(index[i]) + position.getY(index[i + 1])) / 2
+    if (y > bounds.max.y || y < bounds.min.y) {
+      if (!shown.has(index[i + 2])) missing++
+    }
+  }
+  return missing
+}
+
 // Identify the comb's triangles from their UVs, independently of how the
 // wardrobe hides them. Both corners have the same U and the tip runs along U.
 function inspect(mesh: THREE.SkinnedMesh, target: YetiWardrobeTarget, panels: ReturnType<typeof sweater>, posed = false) {
@@ -73,7 +131,7 @@ function inspect(mesh: THREE.SkinnedMesh, target: YetiWardrobeTarget, panels: Re
   return { locks, outside }
 }
 
-it.each([true, false])('keeps guard hairs inside the sweater and restores them on undressing (mobile %s)', mobile => {
+it.each([true, false])('keeps skin and guard hairs inside the sweater and restores them on undressing (mobile %s)', mobile => {
   const group = new THREE.Group(), batch = new FaunaBatch(), palette = materials(mobile)
   const shapes: Record<string, object> = {}
   const poseModels: ((look: YetiLook) => void)[] = []
@@ -123,10 +181,14 @@ it.each([true, false])('keeps guard hairs inside the sweater and restores them o
         if (!panels) { expect(m.geometry === original[i][j]).toBe(true); continue }
         const { locks, outside } = inspect(m, t, panels)
         expect(locks).toBeGreaterThan(0)
+        expect(exposedRoots(m, original[i][j], t, panels)).toBe(0)
         if (outside) failures.push(i + ' ' + m.name + ' ' + outside)
       }
     })
-    for (const pose of [{ wave: 1 }, { sit: .5 }, { sit: 1, huddle: 1 }, { sit: 1 }, { sit: 1, pat: true },
+    const skin = coats.map((pair, i) => wearing(i) ? pair.map((mesh, j) =>
+      coveredSkin(mesh, original[i][j], targets[i], sweater(wardrobe.meshes[i]))) : [])
+    for (const pose of [{}, { alert: 1, turn: .7 }, { alert: 1, turn: -.7 }, { wave: .6 }, { wave: 1 },
+      { sit: .5 }, { sit: 1, huddle: 1 }, { sit: 1 }, { sit: 1, pat: true },
       { sit: .92, wave: .75 }, { pace: 1, stride: .25 }, { pace: 1, stride: .75 }]) {
       for (const apply of poseModels) apply({ ...yetiLookAtRest(), ...pose })
       group.updateMatrixWorld(true)
@@ -134,13 +196,28 @@ it.each([true, false])('keeps guard hairs inside the sweater and restores them o
       for (const [i, t] of targets.entries()) {
         if (!wearing(i)) continue
         const panels = sweater(wardrobe.meshes[i], true)
-        for (const m of coats[i]) {
+        for (const [j, m] of coats[i].entries()) {
+          const exposed = skin[i][j](panels)
+          if (exposed) failures.push(i + ' ' + m.name + ' skin ' + exposed + ' ' + JSON.stringify(pose))
           const { outside } = inspect(m, t, panels, true)
           if (outside) failures.push(i + ' ' + m.name + ' ' + outside + ' ' + JSON.stringify(pose))
         }
       }
     }
     expect(failures).toEqual([])
+    // Taking a sweater off while seated restores every triangle, including
+    // the bent knees. Standing up then gives back the untouched source mesh.
+    for (const apply of poseModels) apply({ ...yetiLookAtRest(), sit: 1 })
+    wardrobe.sync(cycle)
+    wardrobe.sync(null)
+    coats.forEach((pair, i) => pair.forEach((mesh, j) => {
+      expect(mesh.geometry.index === original[i][j].index).toBe(true)
+      expect(mesh.geometry.drawRange.count).toBe(original[i][j].index!.count)
+    }))
+    for (const apply of poseModels) apply(yetiLookAtRest())
+    wardrobe.sync(null)
+    restored()
+    wardrobe.sync(cycle)
     for (const t of targets) t.root.userData.dist2 = (YETI_OUTFIT_RANGE + 1) ** 2
     wardrobe.sync(cycle)
     restored()
