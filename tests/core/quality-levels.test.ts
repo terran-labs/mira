@@ -15,18 +15,18 @@ const store = (seed: Record<string, string> = {}): Store => {
   return { entries, getItem: k => entries.get(k) ?? null, setItem: (k, v) => { entries.set(k, v) }, removeItem: k => { entries.delete(k) } }
 }
 const metrics = (frameMs: number, fresh = 0) => ({ frameMs, fps: 1000 / frameMs, physicsMs: 1, drawCalls: 100, triangles: 1000, firstFrameMs: 1, pipelinesLive: 10, pipelinesFresh: fresh })
-interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none' }
+interface Device { local?: Store; session?: Store; search?: string; memoryGB?: number; dpr?: number; adapter?: 'available' | 'fallback' | 'none'; userAgent?: string; /** Opened in a background tab. */ hidden?: boolean }
 /** A controller on a stubbed browser. `adapter` shapes what the WebGPU probe finds. */
 async function boot(device: Device = {}) {
-  const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = []
-  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener() {}, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
-  vi.stubGlobal('document', { hidden: false, addEventListener() {}, removeEventListener() {} })
+  const local = device.local ?? store(), session = device.session ?? store(), events: unknown[] = [], heard = new Map<string, () => void>()
+  vi.stubGlobal('window', { localStorage: local, sessionStorage: session, devicePixelRatio: device.dpr ?? 2, addEventListener: (type: string, hear: () => void) => { heard.set(type, hear) }, removeEventListener() {}, dispatchEvent: (e: { detail: unknown }) => { events.push(e.detail); return true } })
+  vi.stubGlobal('document', { hidden: device.hidden ?? false, addEventListener: (type: string, hear: () => void) => { heard.set(type, hear) }, removeEventListener() {} })
   const gpu = device.adapter === 'none' ? undefined : { requestAdapter: async () => ({ isFallbackAdapter: device.adapter === 'fallback', limits: { maxTextureDimension2D: 16384 } }) }
-  vi.stubGlobal('navigator', { userAgent: 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
+  vi.stubGlobal('navigator', { userAgent: device.userAgent ?? 'anything', maxTouchPoints: 5, deviceMemory: device.memoryGB, gpu })
   vi.stubGlobal('location', { search: device.search ?? '' })
   const c = new QualityController()
   await c.initialize()
-  return { c, local, session, events }
+  return { c, local, session, events, heard }
 }
 /** Feed play frames for `ms` of simulated time. */
 function play(c: QualityController, ms: number, frameMs = VSYNC, judge = true) { for (let t = 0; t < ms; t += frameMs) c.frame(metrics(frameMs), judge) }
@@ -243,6 +243,168 @@ describe('choosing the starting level', () => {
     expect(session.entries.get(LOAD_KEY)).toBe('4')
     play(c, 100); expect(session.entries.has(LOAD_KEY)).toBe(false)
     c.dispose()
+  })
+  describe('after an automatic drop (#1226)', () => {
+    const PHONE = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
+    const saved = (local: Store) => JSON.parse(local.entries.get(STATE_KEY)!)
+    const state = (level: number, more = {}) => store({ [STATE_KEY]: JSON.stringify({ level, auto: true, pinned: false, overrides: {}, dropped: true, ...more }) })
+    /** A save from before #1226: it does not say why its level is low. */
+    const older = (level: number, more = {}) => state(level, { dropped: undefined, ...more })
+    const slow = (c: QualityController, to: number) => { for (let i = 0; i < 60 && c.getQualityState().level > to; i++) play(c, 10_000, 45) }
+    /** The player switches away from the page, or back to it. */
+    const show = (b: { heard: Map<string, () => void> }, shown: boolean) => { (document as unknown as { hidden: boolean }).hidden = !shown; b.heard.get('visibilitychange')!() }
+    /** The page is closed or reloaded: a browser sends pagehide, then hides the page. */
+    const leave = (b: { c: QualityController; heard: Map<string, () => void> }) => { b.heard.get('pagehide')!(); show(b, false); b.c.dispose() }
+    /** Open the game in a new tab (no crash marker of its own) on a phone, up to the galaxy. */
+    const open = async (device: Device) => { const b = await boot({ adapter: 'available', userAgent: PHONE, ...device }); b.c.finishLobbyLoad(); return b }
+    /** One visit that enters a world: the level it opened at. `crash` ends it while the world loads, with no goodbye from the page. */
+    const visit = async (device: Device, crash = false) => {
+      const { c } = await open(device), { level } = c.getQualityState()
+      c.beginEntryLoad(); if (!crash) c.finishEntryLoad()
+      c.dispose(); return level
+    }
+
+    it('brings a phone that ran hot once back to its normal start, one level a visit', async () => {
+      const first = await open({}), local = first.local
+      first.c.beginEntryLoad(); first.c.finishEntryLoad()
+      expect(first.c.getQualityState().level).toBe(2)
+      slow(first.c, 0); expect(saved(local)).toMatchObject({ level: 0, dropped: true })
+      first.c.dispose()
+      expect(await visit({ local })).toBe(1)
+      expect(await visit({ local })).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 2, dropped: false })
+      expect(await visit({ local })).toBe(2)
+    })
+    it('keeps #932 in-session thermal and slow-frame step-down intact while letting the next visit recover', async () => {
+      const first = await open({}), local = first.local
+      // Mirror Game's #932 rule: only a level just dropped from may climb visibly in play.
+      first.c.governor.canClimbVisible = level => level <= 1
+      first.c.beginEntryLoad(); first.c.finishEntryLoad()
+      expect(first.c.getQualityState().level).toBe(2)
+      slow(first.c, 0)
+      expect(first.c.getQualityState().level).toBe(0)
+      expect(saved(local)).toMatchObject({ level: 0, dropped: true })
+      // Twenty cool minutes in the same visit climb at most to 1 (#932), never to 2 in view.
+      play(first.c, 20 * 60_000, VSYNC)
+      expect(first.c.getQualityState().level).toBe(1)
+      expect(saved(local)).toMatchObject({ level: 1, dropped: true })
+      first.c.dispose()
+      // Fresh visit recovers cleanly to Medium (2) and commits it after entry load.
+      expect(await visit({ local })).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 2, dropped: false })
+    })
+    it('never starts a phone that is always slow above its normal start', async () => {
+      const local = store()
+      for (let n = 0; n < 3; n++) {
+        const { c } = await open({ local })
+        expect(c.getQualityState().level).toBe(2)
+        c.beginEntryLoad(); c.finishEntryLoad()
+        slow(c, 1); expect(saved(local)).toMatchObject({ level: 1, dropped: true }); c.dispose()
+      }
+    })
+    it('keeps the lower level in the save until a world has loaded at the higher one', async () => {
+      const { c, local } = await open({ local: state(1) })
+      expect(c.getQualityState().level).toBe(2)
+      expect(saved(local)).toMatchObject({ level: 1, dropped: true })
+      c.beginEntryLoad(); expect(saved(local)).toMatchObject({ level: 1, crashed: 2 })
+      c.finishEntryLoad(); expect(saved(local)).toMatchObject({ level: 2, dropped: false }); expect(saved(local)).not.toHaveProperty('crashed')
+      c.dispose()
+    })
+    it('never tries a level again after it crashed, in a new tab or in the same one', async () => {
+      for (const from of [state, older]) for (const sameTab of [true, false]) {
+        const local = from(1), session = store()
+        expect(await visit({ local, session }, true)).toBe(2)
+        for (let n = 0; n < 3; n++) expect(await visit({ local, session: sameTab && n === 0 ? session : store() })).toBe(1)
+      }
+    })
+    it('remembers a crash through a later drop', async () => {
+      const local = store()
+      await visit({ local, session: store({ [LOAD_KEY]: '2' }) }) // Medium did not finish loading: this visit is at Low.
+      expect(saved(local)).toMatchObject({ level: 1, dropped: false, crashed: 2 })
+      const hot = await open({ local }); slow(hot.c, 0); expect(saved(local)).toMatchObject({ level: 0, dropped: true, crashed: 2 }); hot.c.dispose()
+      for (let n = 0; n < 4; n++) expect(await visit({ local })).toBe(1)
+    })
+    it('counts leaving or hiding the page during a load as no crash, and a lost graphics device as one', async () => {
+      const left = await open({ local: state(1) }); left.c.beginEntryLoad(); leave(left)
+      expect(await visit({ local: left.local }), 'left').toBe(2)
+      const hidden = await open({ local: state(1) }); hidden.c.beginEntryLoad(); show(hidden, false); hidden.c.dispose()
+      expect(await visit({ local: hidden.local }), 'hidden').toBe(2)
+      // A phone may take the device back while the page is hidden. Only a loss in view speaks of the level,
+      // and it still does when the player reads the notice, looks at another app and comes back.
+      for (const [story, next] of [['lost in view', 1], ['lost in view, then away and back', 1], ['lost while away', 2]] as const) {
+        const renderer = { _isDeviceLost: false, backend: { isWebGPUBackend: true }, setPixelRatio() {} }, b = await open({ local: state(1) })
+        b.c.attachRenderer(renderer as unknown as Parameters<QualityController['attachRenderer']>[0])
+        b.c.beginEntryLoad()
+        if (story === 'lost while away') show(b, false)
+        renderer._isDeviceLost = true
+        if (story === 'lost in view, then away and back') show(b, false)
+        if (story !== 'lost in view') show(b, true)
+        if (story === 'lost while away') expect(b.session.entries.has(LOAD_KEY), 'lost while away keeps no load marker on return').toBe(false)
+        leave(b)
+        for (let n = 0; n < 2; n++) expect(await visit({ local: b.local, session: n === 0 ? b.session : store() }), story).toBe(next)
+      }
+      // On a first visit too, clicking Reload after a device loss in view during entry load drops one level.
+      const renderer = { _isDeviceLost: false, backend: { isWebGPUBackend: true }, setPixelRatio() {} }, first = await open({})
+      first.c.attachRenderer(renderer as unknown as Parameters<QualityController['attachRenderer']>[0])
+      first.c.beginEntryLoad()
+      renderer._isDeviceLost = true
+      leave(first)
+      expect(first.session.entries.get(LOAD_KEY)).toBe('2')
+      expect(await visit({ local: first.local, session: first.session })).toBe(1)
+      expect(await visit({ local: first.local })).toBe(1)
+    })
+    it('does not take a hidden tab the phone closed for a crash, on a first visit or a later one', async () => {
+      for (const make of [() => store(), () => state(1)]) for (const hidden of [false, true]) {
+        const local = make(), session = store(), b = await boot({ adapter: 'available', userAgent: PHONE, local, session, hidden })
+        expect(b.c.getQualityState().level).toBe(2)
+        if (!hidden) { expect(session.entries.get(LOAD_KEY)).toBe('2'); b.c.beginEntryLoad(); show(b, false) } else b.c.beginEntryLoad()
+        expect(session.entries.has(LOAD_KEY)).toBe(false); expect(saved(local)).not.toHaveProperty('crashed')
+        b.c.dispose() // Closed without a word. The browser opens the same tab again, with its own notes.
+        expect(await visit({ local, session })).toBe(2)
+      }
+      // A tab opened hidden and closed before the graphics probe has answered: the constructor alone must leave no marker.
+      const session = store(); (await boot({ userAgent: PHONE, session, hidden: true })).c.dispose()
+      session.entries.clear(); const early = new QualityController(); expect(session.entries.has(LOAD_KEY)).toBe(false); early.dispose()
+    })
+    it('counts a crash after the player came back to the page', async () => {
+      for (const local of [store(), state(1)]) {
+        const session = store(), b = await open({ local, session })
+        b.c.beginEntryLoad(); show(b, false); show(b, true); b.c.dispose()
+        expect(await visit({ local, session })).toBe(1)
+        expect(saved(local)).toMatchObject({ level: 1, crashed: 2 })
+        expect(await visit({ local })).toBe(1)
+      }
+    })
+    it('brings the level back after Auto was off for a while', async () => {
+      const local = state(1, { auto: false })
+      expect(await visit({ local })).toBe(1)
+      const { c } = await open({ local }); c.setAuto(true); expect(c.getQualityState().level).toBe(1); c.dispose()
+      expect(await visit({ local })).toBe(2)
+    })
+    it('raises a save from before this once, unless the player held its level', async () => {
+      expect(await visit({ local: older(1) })).toBe(2)
+      expect(await visit({ local: older(1, { auto: false }) })).toBe(1)
+      expect(await visit({ local: older(1, { pinned: true }) })).toBe(1)
+    })
+    it('leaves a level the player chose after a drop, and one held with Auto off', async () => {
+      const { c, local } = await open({})
+      slow(c, 1); c.setLevel(1); c.setAuto(true); c.dispose()
+      expect(await visit({ local })).toBe(1)
+      expect(await visit({ local: state(1, { auto: false }) })).toBe(1)
+      expect(await visit({ local: state(1, { pinned: true }) })).toBe(1)
+    })
+    it('lets the player choose a level that crashed, and forgets the crash once they do', async () => {
+      const { c, local } = await open({ local: state(1, { crashed: 2 }) })
+      c.setLevel(0); expect(saved(local)).toMatchObject({ level: 0, crashed: 2 })
+      c.setLevel(2); expect(saved(local)).toMatchObject({ level: 2, pinned: true }); expect(saved(local)).not.toHaveProperty('crashed')
+      c.dispose()
+    })
+    it('goes no higher than the start this graphics stack allows', async () => {
+      const start = async (device: Device) => visit({ userAgent: 'anything', ...device })
+      expect(await start({ local: state(0), adapter: 'fallback' })).toBe(0)
+      expect(await start({ local: state(1), adapter: 'none' })).toBe(2)
+      expect(await start({ local: state(2) })).toBe(3)
+    })
   })
   it('takes a level from the address for one page load without saving it', async () => {
     const { c, local } = await boot({ adapter: 'available', search: '?gfx=1' })
