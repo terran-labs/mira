@@ -21,6 +21,8 @@ export const WILDLIFE_SWERVE_SIN = WILDLIFE_SWERVES.map(a => Math.sin(a))
 export const WILDLIFE_GENTLE_SPEED = 2.4
 /** Distance (metres) inside which bots always stay below 3.5 m/s so wildlife stays calm. */
 export const WILDLIFE_GENTLE_RING = 11.5
+/** Preferred lateral clearance (metres) when open ground allows bypassing the slow gentle ring (#1346). */
+export const WILDLIFE_PASS_RING = WILDLIFE_GENTLE_RING + 1.0
 
 /** Extra lateral envelope (metres) added on top of an animal's hard safety halo for sweeping clear. */
 export function wildlifeVehiclePad(kind: Vehicle['kind']): number {
@@ -145,29 +147,32 @@ export class WildlifeAvoidBuffer {
   }
 
   /**
-   * Distance along unit ray `(ux, uz)` to the first animal's steering bubble (`steerR`) out to
-   * `length`, or `Infinity` when the corridor is clear. Headings pointing cleanly away from an
-   * animal we are already near are accepted so the bot can always arc smoothly outward.
+   * Distance along unit ray `(ux, uz)` to the first animal's steering bubble out to `length`, or
+   * `Infinity` when the corridor is clear. Pass `wide = true` to prefer bypassing outside
+   * `WILDLIFE_PASS_RING` (`12.5 m`) so cruising vehicles do not clip the slow `WILDLIFE_GENTLE_RING`
+   * when open ground allows a wide arc (#1346). Headings pointing cleanly away from an animal we
+   * are already near are accepted so the bot can always arc smoothly outward.
    */
-  firstHit(ux: number, uz: number, length: number): number {
+  firstHit(ux: number, uz: number, length: number, wide = false): number {
     const n = this.count
     if (n === 0) return Infinity
     let best = Infinity
     for (let i = 0; i < n; i++) {
       const { px, pz, steerR, dist } = this.pool[i]
+      const r = wide && WILDLIFE_PASS_RING > steerR ? WILDLIFE_PASS_RING : steerR
       const along = px * ux + pz * uz
       // Moving cleanly away from this animal is always allowed.
       if (along <= 0) continue
-      if (along > length + steerR) continue
+      if (along > length + r) continue
       const perp = px * uz - pz * ux
       const absPerp = perp < 0 ? -perp : perp
-      if (absPerp >= steerR) continue
-      if (dist <= steerR) {
-        // Already inside the outer steering halo: reject any ray that brings us closer.
+      if (absPerp >= r) continue
+      if (dist <= r) {
+        // Already inside the steering halo: reject any ray that brings us closer.
         if (along > 0.05) return 0
         continue
       }
-      const chord = Math.sqrt(steerR * steerR - perp * perp)
+      const chord = Math.sqrt(r * r - perp * perp)
       const hit = along - chord
       if (hit > length) continue
       const clamped = hit > 0 ? hit : 0
@@ -181,8 +186,8 @@ export class WildlifeAvoidBuffer {
    * corridor and the turn-in midpoint chord over the first ~9 m so vehicles with a finite turning
    * radius never cut a corner across an animal's personal space.
    */
-  arcHit(fx: number, fz: number, ux: number, uz: number, length: number): number {
-    let best = this.firstHit(ux, uz, length)
+  arcHit(fx: number, fz: number, ux: number, uz: number, length: number, wide = false): number {
+    let best = this.firstHit(ux, uz, length, wide)
     const dot = fx * ux + fz * uz
     if (dot < 0.97 && dot > -0.35) {
       const mx = fx * 0.45 + ux * 0.55
@@ -191,7 +196,7 @@ export class WildlifeAvoidBuffer {
       if (mLen > 0.1) {
         const inv = 1 / mLen
         const turnCheck = length < 9 ? length : 9
-        const midHit = this.firstHit(mx * inv, mz * inv, turnCheck)
+        const midHit = this.firstHit(mx * inv, mz * inv, turnCheck, wide)
         if (midHit < best) best = midHit
       }
     }
@@ -265,9 +270,16 @@ export class WildlifeAvoidBuffer {
         }
         if (cap < out.speedLimit) out.speedLimit = cap
       } else if (headingInto > 0.08 || closing > 0.25) {
-        // Smooth braking runway outside 11.5 m so high-speed bots enter the 10 m ring already < 3.5 m/s.
-        const cap = WILDLIFE_GENTLE_SPEED + (dist - WILDLIFE_GENTLE_RING) * 0.9
-        if (cap < out.speedLimit) out.speedLimit = cap
+        // Smooth braking runway outside 11.5 m when either heading or velocity actually aims into
+        // the gentle ring, so high-speed bots enter the 10 m ring already < 3.5 m/s while vehicles
+        // already bypassing cleanly outside 11.5 m keep cruising pace (#1346).
+        const perpHeading = Math.abs(px * fz - pz * fx)
+        const spd = Math.sqrt(vx * vx + vz * vz)
+        const perpVel = spd > 0.5 ? Math.abs(px * vz - pz * vx) / spd : perpHeading
+        if (perpHeading < WILDLIFE_GENTLE_RING || perpVel < WILDLIFE_GENTLE_RING) {
+          const cap = WILDLIFE_GENTLE_SPEED + (dist - WILDLIFE_GENTLE_RING) * 0.9
+          if (cap < out.speedLimit) out.speedLimit = cap
+        }
       }
 
       if (dist <= stopLine && (headingInto > 0.05 || closing > 0.15)) {
