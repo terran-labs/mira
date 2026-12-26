@@ -177,6 +177,7 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
   const bones = new Uint16Array(totalVerts * 4)
   const weights = new Float32Array(totalVerts * 4)
   const indices = totalVerts > 65535 ? new Uint32Array(totalIndices) : new Uint16Array(totalIndices)
+  const merged = coat(positions, normals, colors, uvs, bones, weights, indices)
   let vBase = 0, iOff = 0
   for (let bone = 0; bone < parts.length; bone++) {
     const part = parts[bone]
@@ -212,10 +213,13 @@ function merge(parts: Part[], slots: number[][], glossy: boolean, level: number)
       weights[k] = 1
     }
     const index = geometry.index!.array
+    // A sweater can hide body hair independently of the face and the underlying skin.
+    const first = geometry.userData.bodyLocks
+    if (first !== undefined) merged.userData.bodyLocks = { start: iOff + first, end: iOff + index.length }
     for (let i = 0; i < index.length; i++) indices[iOff++] = vBase + index[i]
     vBase += count
   }
-  return coat(positions, normals, colors, uvs, bones, weights, indices)
+  return merged
 }
 
 /**

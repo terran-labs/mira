@@ -60,6 +60,7 @@ export interface YetiWardrobeTarget {
   readonly bones: YetiSkeleton
   readonly age: YetiAge | 'baby'
   readonly carries: boolean
+  readonly look?: { readonly sit: number }
   readonly seed: number
 }
 
@@ -254,12 +255,73 @@ function addPatch(
   void pts
 }
 
+interface SweaterCut {
+  short: boolean
+  hem: number
+  collar: number
+  cuff: number
+  fold: number
+  shoulder: number
+}
+
+/** Keep the undercoat. Omit a whole lock if any of it reaches the covered
+ * stretch of its limb in the bind pose. Its roots then stay hidden as the
+ * joints turn, even when a hanging tip has a different weight from its root.
+ * Only the index changes. A bare sibling still wears the original geometry. */
+function underSweater(mesh: THREE.SkinnedMesh, rig: YetiSkeleton, cut: SweaterCut) {
+  const bare = mesh.geometry
+  const { start, end } = bare.userData.bodyLocks
+  const index = bare.index!.array
+  const { position, skinIndex } = bare.attributes
+  const sleeve = mesh.skeleton.bones.map((bone: THREE.Object3D) => rig.arms.some(a =>
+    bone === a.upper || bone === a.lower || bone === a.foot))
+  const leg = mesh.skeleton.bones.map((bone: THREE.Object3D) => rig.limbs.some(l =>
+    bone === l.upper || bone === l.lower))
+  const kept = index.slice()
+  let count = start, tail = index.length
+  for (let i = start; i < end; i += 3) {
+    const a = index[i], b = index[i + 1], tip = index[i + 2]
+    const arm = sleeve[skinIndex.getX(a)]
+    const low = arm ? cut.cuff : cut.hem, high = arm ? cut.shoulder : cut.collar
+    const u = position.getY(a), v = position.getY(b), w = position.getY(tip)
+    // Leave a little room for the ribbing to fold at a bent elbow or waist.
+    if (Math.max(u, v, w) >= low - .035 && Math.min(u, v, w) <= high + .035) continue
+    // Knees fold under the hem and the inside of a forearm meets the
+    // cuff. Put these locks last so they stay on the walker.
+    const front = Math.max(position.getX(a), position.getX(b))
+    const knee = leg[skinIndex.getX(a)] && front > 0 && Math.max(u, v) > .3
+    const elbow = arm && (front > -.04 || Math.max(u, v) > cut.fold)
+    if (knee || elbow) {
+      kept[--tail] = tip
+      kept[--tail] = b
+      kept[--tail] = a
+      continue
+    }
+    kept[count++] = a
+    kept[count++] = b
+    kept[count++] = tip
+  }
+  kept.set(index.subarray(end), count)
+  count += index.length - end
+  kept.copyWithin(count, tail)
+  const faces = new THREE.BufferAttribute(kept.subarray(0, count + index.length - tail), 1)
+  const layer = (n: number) => {
+    const geometry = new THREE.BufferGeometry()
+    for (const [key, attr] of Object.entries(bare.attributes)) geometry.setAttribute(key, attr)
+    geometry.setIndex(faces)
+    geometry.setDrawRange(0, n)
+    return geometry
+  }
+  return { standing: layer(faces.count), seated: layer(count) }
+}
+
 function buildYetiOutfitGeometry(
   target: YetiWardrobeTarget,
   restPos: ReadonlyMap<THREE.Object3D, THREE.Vector3>,
   cycle: CelebrationCycle,
   mobile: boolean,
-): { geometry: THREE.BufferGeometry; bones: THREE.Object3D[] } {
+): { geometry: THREE.BufferGeometry; bones: THREE.Object3D[]; sweater?: SweaterCut } {
+  let sweater: SweaterCut | undefined
   const profile = AGE_PROFILES[target.age]
   const g = profile.girth * 1.03
   const b = target.bones
@@ -308,6 +370,11 @@ function buildYetiOutfitGeometry(
         const sh = at(arm.upper), el = at(arm.lower), wr = at(arm.foot)
         const cuffY = short ? THREE.MathUtils.lerp(sh.y, el.y, .72) : THREE.MathUtils.lerp(el.y, wr.y, .58)
         const topY = sh.y + .06 * profile.arm
+        // The nape folds onto the collar in a wave. A child's forearm
+        // doubles back under the short sleeve when sitting at the fire.
+        const fold = THREE.MathUtils.lerp(el.y, wr.y, .62)
+        sweater = { short, hem: b.height(hLow), collar: b.height(hHigh) + .28 * profile.head,
+          cuff: cuffY, fold: fold - .035, shoulder: topY }
         addPatch(mb, sleeveCols, sleeveRows, (u, v) => {
           const a = u * 2 * PI
           const y = THREE.MathUtils.lerp(cuffY, topY, v)
@@ -419,7 +486,7 @@ function buildYetiOutfitGeometry(
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mb.skinWeights, 4))
   geometry.setIndex(mb.indices)
   geometry.computeVertexNormals()
-  return { geometry, bones }
+  return { geometry, bones, sweater }
 }
 
 export interface YetiCelebrationHandle {
@@ -446,13 +513,21 @@ export function createYetiCelebrationWardrobe(
 ): YetiCelebrationHandle {
   // Capture rest-pose bone positions and inverse bind matrices once before animation poses the skeletons,
   // so toggling celebrations live at runtime still skins cleanly with zero distortion!
+  // The family and the hall share a mould per age. Reuse its index for each
+  // sleeve length, including across live changes to the holiday calendar.
+  const longSleeves = new Map<THREE.BufferGeometry, ReturnType<typeof underSweater>>()
+  const shortSleeves = new Map<THREE.BufferGeometry, ReturnType<typeof underSweater>>()
+  const coats = group.children.filter((m): m is THREE.SkinnedMesh =>
+    m instanceof THREE.SkinnedMesh && m.geometry.userData.bodyLocks !== undefined)
   const restRig = targets.map(t => {
     const profile = AGE_PROFILES[t.age]
     const g = profile.girth * 1.03
     const restPos = captureRestPositions(t.bones)
     const { bones } = makeHold(t.bones, profile, g, restPos)
     const inverses = bones.map(bone => restOf(bone, t.root).invert())
-    return { target: t, restPos, bones, inverses }
+    const layers = coats.filter(m => m.skeleton.bones.some((bone: THREE.Object3D) => bone === t.bones.pelvis))
+      .map(mesh => ({ mesh, bare: mesh.geometry, tucked: undefined as ReturnType<typeof underSweater> | undefined }))
+    return { target: t, restPos, bones, inverses, layers }
   })
 
   let activeCycle: CelebrationCycle | null = null
@@ -462,6 +537,7 @@ export function createYetiCelebrationWardrobe(
   let triangles = 0
 
   function clearMeshes(): void {
+    for (const { layers } of restRig) for (const layer of layers) layer.mesh.geometry = layer.bare
     for (const m of meshes) {
       m.removeFromParent()
       m.geometry.dispose()
@@ -483,8 +559,15 @@ export function createYetiCelebrationWardrobe(
     if (!knit) knit = createFestiveKnitMaterial(mobile, cycle)
     else knit.applyCelebration(cycle)
 
-    for (const { target, restPos, bones, inverses } of restRig) {
-      const { geometry } = buildYetiOutfitGeometry(target, restPos, cycle, mobile)
+    for (const { target, restPos, bones, inverses, layers } of restRig) {
+      const { geometry, sweater } = buildYetiOutfitGeometry(target, restPos, cycle, mobile)
+      if (sweater) {
+        const cache = sweater.short ? shortSleeves : longSleeves
+        for (const layer of layers) {
+          layer.tucked = cache.get(layer.bare) ?? underSweater(layer.mesh, target.bones, sweater)
+          cache.set(layer.bare, layer.tucked)
+        }
+      }
       const skeleton = new THREE.Skeleton(
         bones as unknown as THREE.Bone[],
         inverses.map(m => m.clone()),
@@ -525,7 +608,13 @@ export function createYetiCelebrationWardrobe(
         // so visitors arriving ~53 m away see the family dressed on Minimal/Low/Medium presets too.
         const dist2 = root.userData.dist2 as number | undefined
         const inRange = dist2 !== undefined ? dist2 <= YETI_OUTFIT_RANGE_SQ : (root.userData.level ?? 0) < 2
-        mesh.visible = root.visible && inRange
+        const visible = root.visible && inRange
+        mesh.visible = visible
+        const { layers, target } = restRig[i]
+        const seated = (target.look?.sit ?? 0) > .2
+        for (const { mesh: body, bare, tucked } of layers) {
+          if (tucked) body.geometry = !visible ? bare : seated ? tucked.seated : tucked.standing
+        }
       }
     },
     dispose() {
@@ -533,6 +622,13 @@ export function createYetiCelebrationWardrobe(
       knit?.dispose()
       knit = null
       activeCycle = null
+      for (const cache of [longSleeves, shortSleeves]) {
+        for (const pair of cache.values()) {
+          pair.seated.dispose()
+          pair.standing.dispose()
+        }
+        cache.clear()
+      }
     },
   }
 }
