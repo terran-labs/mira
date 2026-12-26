@@ -2303,12 +2303,8 @@ export class ChaseCamera implements System {
       this.pivot.y = this.pivotY + distance * camHeight.value
     }
 
-    // The approach cut can extend well past the nominal exit. If the height
-    // grid still puts the previous eye underground, its ring would instantly
-    // hoist the camera onto the hill. Stay on mesh casts until it agrees.
-    const eye = camera.position
-    this.tunnel = !!corridor && (this.crossesPortal(corridor, distance)
-      || (this.tunnel && !skipHistory && ringHeight(this.terrain, eye.x, eye.z, 1.2, subLava, eye.y, allowUnderwater) >= eye.y))
+    const leavingCut = this.tunnel && !skipHistory
+    this.tunnel = !!corridor && this.crossesPortal(corridor, distance)
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s when auto-follow is enabled.
     // In Orbit mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
     const autoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
@@ -2461,6 +2457,15 @@ export class ChaseCamera implements System {
       ? curveRadius(this.terrain.size, curveParam.value) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
     const clearance = camClearance.value
+    // A hillside cut extends past the labelled exit. The eye can already
+    // be in the open while the middle of the arm is still below that hill.
+    // Hand back to the height grid only when it accepts the entire boom.
+    if (corridor && leavingCut && !this.tunnel) {
+      const end = this.desired
+      const clear = constrainCamera(this.terrain, this.pivot, end, radius, 0.12, this.trial, subLava, allowUnderwater)
+      this.tunnel = clear.distanceToSquared(end) > 1e-6 ||
+        ringHeight(this.terrain, end.x, end.z, 1.2, subLava, end.y, allowUnderwater) > end.y
+    }
     // At tight orbit zoom most of the arm is inside the buggy's footprint.
     // Skip that ground and keep the full clearance margin at the lens.
     const close = mode === CAMERA_MODE.orbit && !first && (vehicle?.kind === 'buggy' || vehicle?.kind === 'buggy-syn3h')
