@@ -89,7 +89,7 @@ const WORLD_ACTIONS = `<div class="wi-world-actions" role="group" aria-label="Wo
   + `<button type="button" data-wi="reset" class="panel-action wi-reset" aria-label="Reset world to defaults" data-tip="Reset world to defaults">${GLYPH('M3 8a5 5 0 1 0 1.5-3.6M3 2.5V5h2.5')}<span>Reset</span></button></div>`
 
 /**
- * Settings' own copy and paste, at the top of its registry sections like World's: your
+ * Settings' own copy and paste, placed cleanly at the bottom of the Settings card: your
  * settings on this device as JSON, to carry to another browser. No reset here; each row and
  * section has its own (resetControl).
  */
@@ -101,6 +101,17 @@ const SETTINGS_ACTIONS = `<div class="wi-world-actions wi-settings-actions" role
 
 const PHONE_HOME_READY = 'Phone home'
 const PHONE_HOME_BUSY = 'Friends are on their way.'
+/** Inline vector UFO saucer with beacon signal arcs and beam for Phone home (#1329). */
+const PHONE_HOME_SVG = `<svg class="wi-phone-home-icon" viewBox="0 0 28 24" aria-hidden="true" focusable="false">`
+  + `<path class="wi-ph-wave wi-ph-wave-2" d="M8.5 5.2a7.5 7.5 0 0 1 11 0"/>`
+  + `<path class="wi-ph-wave wi-ph-wave-1" d="M10.8 7.8a4.4 4.4 0 0 1 6.4 0"/>`
+  + `<path class="wi-ph-beam" d="M10.5 16.5L7.6 22.4h12.8L17.5 16.5Z"/>`
+  + `<path class="wi-ph-dome" d="M9.6 13.2a4.4 4.1 0 0 1 8.8 0"/>`
+  + `<ellipse class="wi-ph-hull" cx="14" cy="14.2" rx="9.5" ry="2.8"/>`
+  + `<circle class="wi-ph-light wi-ph-l1" cx="9.2" cy="14.2" r="0.85"/>`
+  + `<circle class="wi-ph-light wi-ph-l2" cx="14" cy="14.9" r="0.9"/>`
+  + `<circle class="wi-ph-light wi-ph-l3" cx="18.8" cy="14.2" r="0.85"/>`
+  + `</svg>`
 
 export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElement, signal: AbortSignal): void {
   const sync = () => {
@@ -108,6 +119,8 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
     const hidden = !busy && !available, disabled = busy || !available
     if (button.hidden !== hidden) button.hidden = hidden
     if (button.disabled !== disabled) button.disabled = disabled
+    button.classList?.toggle('is-busy', busy)
+    button.setAttribute?.('aria-busy', String(busy))
     setLiveText(label, busy ? PHONE_HOME_BUSY : PHONE_HOME_READY)
   }
   signal.addEventListener('abort', phoneHome.subscribe(sync), { once: true })
@@ -125,13 +138,19 @@ export function bindPhoneHomeButton(button: HTMLButtonElement, label: HTMLElemen
 function makePhoneHomeButton(signal: AbortSignal): HTMLButtonElement {
   const button = document.createElement('button')
   button.type = 'button'; button.className = 'panel-action wi-phone-home'
-  button.dataset.search = 'phone home summon ufo friends settings'
-  const icon = document.createElement('span')
-  icon.setAttribute('aria-hidden', 'true'); icon.textContent = '🚀'
+  button.dataset.search = 'phone home summon ufo friends game'
+  const emblem = document.createElement('span')
+  emblem.className = 'wi-phone-home-emblem'
+  emblem.setAttribute('aria-hidden', 'true')
+  emblem.innerHTML = PHONE_HOME_SVG
   const label = document.createElement('span'); label.className = 'wi-phone-home-label'
   const size = document.createElement('span'); size.className = 'wi-phone-home-size'
   size.setAttribute('aria-hidden', 'true'); size.textContent = PHONE_HOME_BUSY
-  button.append(icon, size, label)
+  const beacon = document.createElement('span')
+  beacon.className = 'wi-phone-home-beacon'
+  beacon.setAttribute('aria-hidden', 'true')
+  beacon.innerHTML = '<i></i>'
+  button.append(emblem, size, label, beacon)
   bindPhoneHomeButton(button, label, signal)
   return button
 }
@@ -715,10 +734,11 @@ export class Inspector {
         const parts = document.createElement('div')
         parts.className = 'wi-parts'
         this.fillParts(section, parts)
-        if (section.id === 'performance') {
-          parts.querySelector(':scope > .wi-blurb')?.insertAdjacentHTML('afterend', SETTINGS_ACTIONS)
-        }
         slot?.append(parts)
+        if (section.id === 'performance') {
+          body?.querySelector(':scope > .wi-settings-actions')?.remove()
+          body?.insertAdjacentHTML('beforeend', SETTINGS_ACTIONS)
+        }
         continue
       }
       const card = document.createElement('section'); card.className = 'wi-card wi-glass'; card.dataset.section = section.id
@@ -745,7 +765,12 @@ export class Inspector {
         saveRow.append(save)
         body.append(saveRow)
       }
-      body.append(foot); card.append(head, this.panelClose(), body); cards.append(card); this.watchContent(card)
+      body.append(foot)
+      if (section.id === 'game') {
+        const phoneHomeButton = (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
+        body.append(phoneHomeButton)
+      }
+      card.append(head, this.panelClose(), body); cards.append(card); this.watchContent(card)
       if (open.has(section.id)) this.toggle(card, true)
     }
     // Extra cards are the same elements across rebuilds, so they keep their open state.
@@ -824,8 +849,8 @@ export class Inspector {
     }
     for (const part of section.parts) {
       const groups = part.groups.filter(group => !LIQUID_TUNING_GROUPS.includes(group.name))
-      const fold = this.fold(part.title, part.count, part.open)
-      if (section.id === 'game' && part.title === 'Me') fold.append(this.vehicleControl, this.nameControl)
+      const container = part.static ? this.staticGroup(part.title) : this.fold(part.title, part.count, part.open)
+      if (section.id === 'game' && part.title === 'Me') container.append(this.vehicleControl, this.nameControl)
       const where = `${part.title} ${part.aliases}`
       const fill = (into: HTMLElement, group: GroupNode) => {
         const handling = this.presetRow(group.name); if (handling) into.append(handling)
@@ -835,25 +860,25 @@ export class Inspector {
         }
         const actions = this.options.groupActions?.(group.name); if (actions) into.append(actions)
       }
-      if (part.flat || groups.length === 1) for (const group of groups) fill(fold, group)
+      if (part.flat || groups.length === 1) for (const group of groups) fill(container, group)
       else {
         // Groups given one shown name (Vehicle looks and Vehicle paint) share a fold.
         const subs = new Map<string, HTMLDetailsElement>()
         for (const group of groups) {
           const title = part.titles[group.name] ?? group.name
           let sub = subs.get(title)
-          if (!sub) { sub = this.fold(title, 0, false); sub.classList.add('wi-subgroup'); subs.set(title, sub); fold.append(sub) }
+          if (!sub) { sub = this.fold(title, 0, false); sub.classList.add('wi-subgroup'); subs.set(title, sub); container.append(sub) }
           fill(sub, group)
           const small = sub.querySelector(':scope > summary > small')!; small.textContent = String(Number(small.textContent) + group.properties.length)
         }
       }
-      body.append(fold)
+      body.append(container)
     }
   }
   /** Which groups are open, where the stack and each card are scrolled, and what has focus. */
   private captureView() {
     const groupKey = (fold: Element) => `${fold.closest<HTMLElement>('.wi-card')?.dataset.section ?? ''}/${(fold as HTMLElement).dataset.group ?? ''}`
-    const folds = new Map([...this.element.querySelectorAll<HTMLDetailsElement>('.wi-cards .wi-group[data-group]')].map(fold => [groupKey(fold), fold.open]))
+    const folds = new Map([...this.element.querySelectorAll<HTMLDetailsElement>('.wi-cards details.wi-group[data-group]')].map(fold => [groupKey(fold), fold.open]))
     const stack = this.element.querySelector<HTMLElement>('.wi-cards')
     const bodies = new Map([...this.element.querySelectorAll<HTMLElement>('.wi-cards > .wi-card')].map(card => [card.dataset.section ?? '', card.querySelector<HTMLElement>(':scope > .wi-body')?.scrollTop ?? 0]))
     const active = document.activeElement instanceof HTMLElement && this.element.contains(document.activeElement) ? document.activeElement : null
@@ -862,7 +887,7 @@ export class Inspector {
     return { folds, groupKey, scroll: stack?.scrollTop ?? 0, bodies, focus }
   }
   private restoreView(view: ReturnType<Inspector['captureView']>): void {
-    for (const fold of this.element.querySelectorAll<HTMLDetailsElement>('.wi-cards .wi-group[data-group]')) {
+    for (const fold of this.element.querySelectorAll<HTMLDetailsElement>('.wi-cards details.wi-group[data-group]')) {
       const was = view.folds.get(view.groupKey(fold)); if (was !== undefined && fold.open !== was) fold.open = was
     }
     for (const card of this.element.querySelectorAll<HTMLElement>('.wi-cards > .wi-card.is-open')) {
@@ -885,6 +910,15 @@ export class Inspector {
     summary.querySelector('span')!.textContent = name; summary.querySelector('small')!.textContent = String(count)
     fold.append(summary)
     return fold
+  }
+  /** A static, non-collapsible internal section heading over its rows (#1329). */
+  private staticGroup(name: string): HTMLDivElement {
+    const group = document.createElement('div'); group.className = 'wi-group wi-static-group'; group.dataset.group = name
+    const heading = document.createElement('div'); heading.className = 'wi-group-heading'
+    heading.setAttribute('role', 'heading'); heading.setAttribute('aria-level', '4')
+    const title = document.createElement('span'); title.textContent = name
+    heading.append(title); group.append(heading)
+    return group
   }
   /**
    * The Liquid style's tuning (frost width, tint strength, the lens and the rest), as one
@@ -921,16 +955,8 @@ export class Inspector {
     const head = document.createElement('button'); head.type = 'button'; head.className = 'wi-head'; head.dataset.wi = 'toggle'; head.setAttribute('aria-expanded', 'false')
     head.innerHTML = CARD_HEAD; head.querySelector('h3')!.textContent = title
     body.classList.add('wi-body'); body.hidden = true; body.inert = true
-    const phoneHomeButton = id === 'performance'
-      ? (this.phoneHomeButton ??= makePhoneHomeButton(this.abort.signal))
-      : undefined
-    if (phoneHomeButton) body.append(phoneHomeButton)
     card.append(head, this.panelClose(), body)
-    const fill = phoneHomeButton ? () => {
-      options.fill?.()
-      if (body.lastElementChild !== phoneHomeButton) body.append(phoneHomeButton)
-    } : options.fill
-    this.extras.set(id, { ...options, id, card, summary, fill })
+    this.extras.set(id, { ...options, id, card, summary })
     // Rebuild so the ids it owns leave their old cards, then place and fill it.
     // While closed or deferred before first open, place the card shell only and build once on open.
     if (!this.shown || this.dirty) {
@@ -2098,7 +2124,7 @@ export class Inspector {
     const haystack = (el: HTMLElement, make: () => string) => { let text = this.hay.get(el); if (text === undefined) { text = make().toLowerCase(); this.hay.set(el, text) } return text }
     const matches = (text: string) => words.every(word => text.includes(word))
     // A search opens whatever holds a match. Remember how things were, and put them back after.
-    const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('.wi-group')]
+    const cards = [...this.element.querySelectorAll<HTMLElement>('.wi-card')], folds = [...this.element.querySelectorAll<HTMLDetailsElement>('details.wi-group')]
     if (active && !this.beforeSearch) this.beforeSearch = { cards: cards.map(card => card.classList.contains('is-open')), folds: folds.map(fold => fold.open) }
     this.element.classList.toggle('is-searching', active)
     this.element.querySelector<HTMLInputElement>('.wi-search')?.classList.toggle('is-active', active)
@@ -2115,7 +2141,7 @@ export class Inspector {
           hide(control, words.length > 0 && !hit)
           if (hit && !control.hidden) cardHits++
         }
-        for (const fold of card.querySelectorAll<HTMLDetailsElement>('.wi-group:not(.is-absent)')) {
+        for (const fold of card.querySelectorAll<HTMLElement>('.wi-group:not(.is-absent)')) {
           let hits = 0
           // A group inside a group (Liquid glass in Interface) counts towards both; its rows are
           // not searched while the group is absent.
@@ -2132,7 +2158,7 @@ export class Inspector {
           // their data-search words, set above: a match keeps their section showing and open.
           if (words.length) for (const control of fold.querySelectorAll<HTMLElement>(':scope > [data-search]')) if (!control.classList.contains('is-search-hidden') && !control.hidden) hits++
           hide(fold, words.length > 0 && hits === 0)
-          if (words.length && fold.open !== hits > 0) fold.open = hits > 0
+          if (fold instanceof HTMLDetailsElement && words.length && fold.open !== hits > 0) fold.open = hits > 0
           if (!fold.parentElement?.closest('.wi-group')) cardHits += hits
         }
         hide(card, words.length > 0 && cardHits === 0)

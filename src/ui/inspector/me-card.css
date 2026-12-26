@@ -89,9 +89,11 @@
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-dice { transition: transform .25s ease; }
 .mira-shell .world-inspector .wi-name-roll { width: 44px; padding: 0; margin: 0; flex: 0 0 auto; }
 
-/* The name: reads as text until touched, then as a field. */
+/* The name: reads as text until touched, then as a field. Indented by --reset-slot inside
+   .wi-group so its label sits flush on the exact same left column as the toggles below (#1329). */
 .mira-shell .world-inspector .wi-person-name { display: flex; align-items: center; gap: 8px; min-height: 44px; margin: 8px 0; }
-.mira-shell .world-inspector .wi-name-label { flex: 0 0 auto; font-size: 13px; color: var(--s3-soft, #989898); }
+:root .mira-shell .world-inspector .wi-group .wi-person-name { padding-inline-start: var(--reset-slot, 24px); }
+.mira-shell .world-inspector .wi-name-label { flex: 0 0 auto; font-size: 13px; color: var(--s3-ink, #f4f4f4); }
 .mira-shell .world-inspector .wi-name-input {
   flex: 1 1 auto; min-width: 0; height: 40px; margin: 0; padding: 0 10px; box-sizing: border-box; text-align: right;
   font: inherit; font-size: 16px; color: var(--s3-ink, #efefef); background: transparent;
