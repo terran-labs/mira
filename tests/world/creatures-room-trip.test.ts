@@ -6,7 +6,7 @@ import { defaultTerrainSettings, KIND_ALPINE, LOOK_ALPINE } from '../../src/worl
 import { planCreatures } from '../../src/world/creatures/plan'
 import { creaturePose, creatureStanding, newCreaturePose } from '../../src/world/creatures/pose'
 import { visitPose } from '../../src/world/creatures/visit'
-import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
+import { creatureTrip, followCreatureTrip, proposeCreatureTrip, receiveCreatureEvent, refuseCreatureEvent, resetCreatureEvents, setCreatureRoom, type CreatureTripState } from '../../src/world/creatures/events'
 import { CREATURE_ASIDE, CREATURE_PLAN_SHAPES, CREATURE_SCALE_MAX, CREATURE_PLANS, CREATURE_TRIP_LIMITS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { SIERRA_DEER_FAMILY, SIERRA_PAD_KEEP_OUT } from '../../src/world/creatures/worldFauna/species'
 
@@ -78,18 +78,26 @@ it('plays one record as the same trip on two clients, at the same room times', (
         expect(q, `room time ${t}`).toEqual(p)
       }
       if (kind === CREATURE_ASIDE && !asides) {
-        // The room refuses or never answers: the near player still sees the animal make room,
-        // at the start it proposed, and nobody else is sent anything.
-        const refused: CreatureTripState = { pending: built }
-        followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start - 0.25, refused)
-        expect(refused.trip).toBeUndefined()
-        followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start, refused)
-        expect(refused.trip).toBe(built)
+        // An unanswered step starts locally. A late refusal skips the remaining wait,
+        // leaving the rest of the walk intact and the feet in exactly the same place.
+        const local: CreatureTripState = { pending: built }
+        followCreatureTrip(sender.plan, record.plan, 0, fawn, record.start, local)
+        expect(local.trip).toBe(built)
+        const { out, hold, end } = built
+        const halfway = built.start + out.pre + out.move + out.post + hold / 2
+        visitPose(sender.plan.groups[0], built, halfway, sender.ground, p)
+        refuseCreatureEvent(record)
+        followCreatureTrip(sender.plan, record.plan, 0, fawn, halfway, local)
+        expect(local.trip).toBe(built)
+        expect(built.end).toBeCloseTo(end - hold / 2)
+        visitPose(sender.plan.groups[0], built, halfway, sender.ground, q)
+        expect(q.x).toBeCloseTo(p.x)
+        expect(q.z).toBeCloseTo(p.z)
         // The room agrees: the record is what plays, the same trip.
         receiveCreatureEvent(record)
-        const agreed: CreatureTripState = { pending: built }
+        const agreed: CreatureTripState = { pending: mine }
         followCreatureTrip(sender.plan, CREATURE_PLANS.sierraDeer, 0, fawn, record.start - 0.25, agreed)
-        expect(agreed.trip).toEqual(built)
+        expect(agreed.trip).toEqual(mine)
         expect(agreed.pending).toBeUndefined()
         resetCreatureEvents()
       }

@@ -1010,7 +1010,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         const spare = creatureStanding(plan,0,index,shown,standing)-3
         if (spare > 5) {
           const vx = standing.x + dxW(standing.x, person.x), vz = standing.z + dxW(standing.z, person.z)
-          // Played here even if the room refuses it, so the animal still makes room for this vehicle.
+          // Start locally only if the room has not answered by the first step.
           if (agreeing) deer.pending = proposeCreatureTrip(plan,CREATURE_PLANS.sierraDeer,0,index,CREATURE_ASIDE,shown,vx,vz,person.id)
           else deer.trip = planStepAside(plan.groups[0],index,standing,Math.ceil(shown*2)/2,vx,vz,spare)
         }
