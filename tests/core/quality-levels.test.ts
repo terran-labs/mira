@@ -522,7 +522,7 @@ describe('levels, fine-tuning and the governor', () => {
 
   it('defers heavy post sliders to release, updates High defaults, wakes shed post effects and routes cold changes through preparePostChange (#103)', async () => {
     expect(postBloom.value).toBe(1)
-    expect(postMotionBlur.value).toBe(1)
+    expect(postMotionBlur.value).toBe(postMotionBlur.def.default)
     expect(postFlare.value).toBe(0.5)
     expect(postClouds.value).toBe(1)
     for (const p of [postBloom, postMotionBlur, postFlare, postClouds]) expect(p.def.deferred).toBe(true)

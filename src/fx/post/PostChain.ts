@@ -100,7 +100,7 @@ import { REFERENCE_HEIGHT, evalPostWaterSurface, lensCoverNow, meniscusProfile, 
 import type { CloudInputs } from '../../world/Environment'
 import type { TerrainShade } from '../../world/weather/terrainShade'
 import type { FogBanksInput, FogLayers } from '../../world/weather/fog'
-import { motionBlurred } from './motion'
+import { motionBlurred, VehicleMotion } from './motion'
 import { params, type Param, type ParamValue } from '../../../shared/params'
 import type { CoveredWarm } from '../../core/Game'
 import { autoQuality, resolvedQualityProfile, type QualityLevel, type QualityProfile } from '../../core/quality'
@@ -655,6 +655,7 @@ export class PostChain {
   /** The tier the last frame used, for checks and the lab. */
   tier: PostTier = 'off'
 
+  private readonly vehicleMotion = new VehicleMotion()
   private readonly u = {
     /** Effective volume share. Zero also stops the volume's passes. */
     cloudActive: uniform(0),
@@ -713,8 +714,10 @@ export class PostChain {
     projInv: uniform(new THREE.Matrix4()),
     camWorld: uniform(new THREE.Matrix4()),
     camPos: uniform(new THREE.Vector3()),
-    prevView: uniform(new THREE.Matrix4()),
-    prevProj: uniform(new THREE.Matrix4()),
+    invVehicleView: uniform(this.vehicleMotion.invVehicleView),
+    prevVehicleClip: uniform(this.vehicleMotion.prevVehicleClip),
+    vehicleHalfExtents: uniform(this.vehicleMotion.halfExtents),
+    motionDepthBias: uniform(0),
     prevClipFromView: uniform(new THREE.Matrix4()),
     motionAmount: uniform(0),
     /** Murk focus strength this frame: post.underwaterFocus, faded, times how far the lens is in water. */
@@ -746,8 +749,8 @@ export class PostChain {
     contactActive: uniform(1),
     /** 1 while Ultra SSGI/AO applies to scenePass; 0 skips background GI/AO bleed during Ride hull isolation (#782). */
     giActive: uniform(1),
-    motionNear: uniform(14),
-    motionMax: uniform(0.04),
+    motionNear: uniform(P.postMotionNear.value),
+    motionMax: uniform(P.postMotionMax.value),
   }
   private readonly prevView = new THREE.Matrix4()
   private readonly prevProj = new THREE.Matrix4()
@@ -2008,13 +2011,13 @@ export class PostChain {
     this.prevCameraMode = cameraMode
     this.frameDt = dt
     this.viewCut = jumped
-    // On Zero-MRT tiers (no per-object velocity buffer), a stationary camera has zero motion blur.
-    const stillNoMrt = !jumped && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
+    const subject = blur > 0 ? this.focusSubject?.() ?? null : null
+    const moved = this.vehicleMotion.update(subject, camera, now * 0.001, jumped)
+    const stillNoMrt = !jumped && !moved && !this.built?.hasVelocityMrt && posDeltaSq < 1e-8 && rotDot > 0.9999999
     if (jumped && this.built) this.resetHistory(this.built)
     this.prevOrientation.copy(camera.quaternion)
     if (jumped) { this.prevView.copy(camera.matrixWorldInverse); this.prevProj.copy(camera.projectionMatrix) }
-    ;(u.prevView.value as THREE.Matrix4).copy(this.prevView)
-    ;(u.prevProj.value as THREE.Matrix4).copy(this.prevProj)
+    u.motionDepthBias.value = camera.near / (camera.far - camera.near)
     ;(u.prevClipFromView.value as THREE.Matrix4)
       .copy(this.prevProj)
       .multiply(this.prevView)
@@ -2022,6 +2025,7 @@ export class PostChain {
     // Shutter as a share of one 60 Hz frame, so the look does not change with frame rate.
     u.motionAmount.value = (jumped || stillNoMrt) ? 0 : blur * Math.min(2, (1 / 60) / Math.max(1e-3, dt))
     u.motionNear.value = P.postMotionNear.value
+    u.motionMax.value = P.postMotionMax.value
     this.prevView.copy(camera.matrixWorldInverse)
     this.prevProj.copy(camera.projectionMatrix)
     this.prevPos.copy(camera.position)
@@ -2497,7 +2501,13 @@ export class PostChain {
           })
         }
       })
-      const c = (motionOn ? motionBlurred(color, depth, p, { projInv: u.projInv, camWorld: u.camWorld, prevView: u.prevView, prevProj: u.prevProj, prevClipFromView: u.prevClipFromView, velocityTex: velocity ? scenePass.getTextureNode('velocity') : null, amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax, ditherOffset: u.ditherOffset }) : color.sample(p).rgb).toVar()
+      const c = (motionOn ? motionBlurred(color, depth, p, {
+        projInv: u.projInv, prevClipFromView: u.prevClipFromView,
+        invVehicleView: u.invVehicleView, prevVehicleClip: u.prevVehicleClip,
+        vehicleHalfExtents: u.vehicleHalfExtents, depthBias: u.motionDepthBias,
+        velocityTex: velocity ? scenePass.getTextureNode('velocity') : null,
+        amount: u.motionAmount, nearFade: u.motionNear, maxBlur: u.motionMax, ditherOffset: u.ditherOffset,
+      }) : color.sample(p).rgb).toVar()
       return c
     })
     interface HdrPixelCtx {
