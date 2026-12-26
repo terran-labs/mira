@@ -19,7 +19,8 @@ import {
 } from '../../src/world/creatures/events'
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
-  CREATURE_VISIT, agreedCreatureEvent, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, agreedCreatureEvent, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK,
+  creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
@@ -29,6 +30,7 @@ describe('creature record on the wire', () => {
       { plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: 1_800_000_000.5, end: 1_800_000_013.123456789, x: -412, z: 880, who: 3 },
       { plan: 1, group: 0, member: 2, kind: 255, start: 0.25, end: 0.25 + CREATURE_TRIP_MAX, x: 8000, z: -8000, who: 0xffff },
       { plan: 1, group: 0, member: 0, kind: CREATURE_ASIDE, start: 2 ** 31 + 0.5, end: 2 ** 31 + 0.75, x: 0, z: 0, who: BOT_ID_BASE + 63 },
+      { plan: CREATURE_PLANS.alpineBigfoot, group: 0, member: 0, kind: CREATURE_ASIDE, start: 1_800_000_000.5, end: 1_800_000_090.484375, x: -8000, z: 12, who: 9, from: [-8000 + 4 * GOAT_ASIDE_WALK, 12], after: 1_799_999_990.5 },
     ]
     for (const e of cases) {
       const text = JSON.stringify({ type: 'creature', e: encodeCreatureEvent(e) })
@@ -41,9 +43,16 @@ describe('creature record on the wire', () => {
     expect(decodeCreatureEvent(good)).not.toBeNull()
     const bad: unknown[] = [null, 'x', {}, good.slice(0, 8), [...good, 1]]
     const shape = CREATURE_PLAN_SHAPES[CREATURE_PLANS.sierraDeer]
-    for (const [i, value] of [[0, 256], [0, 0], [0, 2], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
+    for (const [i, value] of [[0, 256], [0, 0], [0, 9], [1, shape.length], [2, shape[0]], [2, 255], [1, -1], [2, 1.5], [3, 0], [4, Number.NaN], [5, 100], [5, 100 + CREATURE_TRIP_MAX + 1],
       [6, 8001], [7, 0.25], [8, 0], [8, 0x10000], [3, '1']] as const) {
       const copy: unknown[] = [...good]; copy[i] = value; bad.push(copy)
+    }
+    // A moving step must name a valid starting point and an earlier trip.
+    const walker = encodeCreatureEvent({ plan: CREATURE_PLANS.alpineBigfoot, group: 0, member: 0, kind: CREATURE_ASIDE, start: 100, end: 130, x: 4, z: 8, who: 2, from: [4, 0], after: 90 })
+    expect(decodeCreatureEvent(walker)).not.toBeNull()
+    bad.push([CREATURE_PLANS.alpineGoats, ...walker.slice(1)], walker.slice(0, 9), walker.slice(0, 11), [...walker, 1], [...good, 4, 0, 0])
+    for (const [i, value] of [[6, 4 + 4 * GOAT_ASIDE_WALK], [7, 1 + 4 * GOAT_ASIDE_WALK], [9, 0.5], [9, null], [9, 1e9], [10, Number.NaN], [11, 100], [11, -1], [11, '90'], [5, 100 + BIGFOOT_ASIDE_SECONDS + 1]] as const) {
+      const copy: unknown[] = [...walker]; copy[i] = value; bad.push(copy)
     }
     for (const raw of bad) expect(decodeCreatureEvent(raw), JSON.stringify(raw)).toBeNull()
   })
@@ -71,6 +80,11 @@ const send = (peer: Peer, msg: object) => room.receive(peer, JSON.stringify(msg)
 const now = () => clock / 1000
 const trip = (who: number, over: Partial<CreatureEvent> = {}): CreatureEvent =>
   ({ plan: 1, group: 0, member: 1, kind: CREATURE_VISIT, start: now() + 0.5, end: now() + 12, x: -40, z: 22, who, ...over })
+/** Bigfoot starts his step two metres from its destination. */
+const walkerStep = (who: number, over: Partial<CreatureEvent> = {}): CreatureEvent => {
+  const e = trip(who, { plan: CREATURE_PLANS.alpineBigfoot, member: 0, kind: CREATURE_ASIDE, after: 0, ...over })
+  return { from: [e.x, e.z - 8], ...e }
+}
 const offer = (peer: Peer, e: CreatureEvent) => send(peer, { type: 'creature', e: encodeCreatureEvent(e) })
 // Where each player stands and how fast it moves. The default trip's target, (-10, 5.5), is
 // 4.5 m from HERE: a patient visitor's distance.
@@ -136,6 +150,31 @@ describe('creature records in the room', () => {
     const over = join('Last').peer.all('welcome')[0]!
     expect(over.chimeVehicle).toBeUndefined()
     expect(over.creatures).toEqual([])
+  })
+
+  it('keeps the existing room numbers and skips the forest walker on both sides of an older connection', () => {
+    const { sierraDeer, alpineGoats, glacialYeti, glacialBears, alpineBigfoot } = CREATURE_PLANS
+    expect([sierraDeer, alpineGoats, glacialYeti, glacialBears, alpineBigfoot]).toEqual([1, 2, 3, 4, 5])
+    const a = join('A'), b = join('B')
+    const walker = walkerStep(a.id, { plan: alpineBigfoot, member: 0 })
+    const visit = trip(a.id, { plan: alpineBigfoot, member: 0 })
+    const deer = trip(a.id)
+    expect(decodeCreatureEvent(encodeCreatureEvent(visit))).toEqual(visit)
+    expect(decodeCreatureEvent(encodeCreatureEvent({ ...walker, member: 1 }))).toBeNull()
+    // Older rooms and clients run the same shape check before reading
+    // any plan-specific fields. Recreate that table for this exchange.
+    const shape = CREATURE_PLAN_SHAPES[alpineBigfoot]
+    Reflect.deleteProperty(CREATURE_PLAN_SHAPES, alpineBigfoot)
+    try {
+      propose(a.peer, walker)
+      propose(a.peer, visit)
+      propose(a.peer, deer)
+      expect(heard(b.peer)).toEqual([deer])
+      const welcome = [walker, deer, visit].map(encodeCreatureEvent)
+      expect(welcome.flatMap(raw => decodeCreatureEvent(raw) ?? [])).toEqual([deer])
+    } finally { Reflect.set(CREATURE_PLAN_SHAPES, alpineBigfoot, shape) }
+    propose(a.peer, walker)
+    expect(heard(b.peer)).toEqual([deer, walker])
   })
 
   it('says in its welcome that it agrees trips, and relays an accepted one to everyone, its sender included', () => {
@@ -214,7 +253,7 @@ describe('creature records in the room', () => {
     for (let member = 0; member <= CREATURE_LIVE_PER_PERSON; member++) propose(a.peer, trip(a.id, { kind: CREATURE_ASIDE, plan, member }))
     expect(heard(b.peer).map(e => e!.member)).toEqual([...Array(CREATURE_LIVE_PER_PERSON).keys()])
     clock += 13_000
-    for (const over of [{ plan: 2 }, { plan: 5 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
+    for (const over of [{ plan: CREATURE_PLANS.alpineGoats, member: 0 }, { plan: 9 }, { plan: 5 }, { plan: 0 }, { group: 1 }, { member: 3 }, { member: 200 }]) propose(b.peer, trip(b.id, over))
     expect(heard(b.peer)).toHaveLength(CREATURE_LIVE_PER_PERSON)
   })
 
@@ -431,6 +470,87 @@ describe('creature records in the room', () => {
     propose(a.peer, trip(a.id, { ...north(far + 0.5), kind: CREATURE_ASIDE, member: 1 }))
     propose(a.peer, trip(a.id, { ...north(far - 0.5), kind: CREATURE_ASIDE, member: 1 }))
     expect(heard(a.peer).map(e => [e!.member, e!.kind])).toEqual([[0, CREATURE_VISIT], [1, CREATURE_ASIDE]])
+    // A moving detour can start further away than a standing step.
+    const plan = CREATURE_PLANS.alpineBigfoot
+    const reach = creatureTripReach({ plan, kind: CREATURE_ASIDE }, speed)
+    expect(reach).toBeGreaterThan(GOAT_ASIDE_FAR)
+    propose(a.peer, walkerStep(a.id, north(reach + .5)))
+    expect(heard(a.peer)).toHaveLength(2)
+    propose(a.peer, walkerStep(a.id, north(reach - .5)))
+    expect(heard(a.peer).at(-1)).toMatchObject({ plan, member: 0 })
+    expect(heard(a.peer)).toHaveLength(3)
+  })
+
+  it('refuses a longer step aside or a chain that overruns the shared limit', () => {
+    const a = join('A'), b = join('B'), limit = BIGFOOT_ASIDE_SECONDS
+    const first = walkerStep(a.id, { end: now() + .5 + limit })
+    propose(a.peer, { ...first, end: first.end + .5 })
+    expect(heard(b.peer)).toEqual([])
+    propose(a.peer, first)
+    expect(heard(b.peer)).toEqual([first])
+
+    // A second driver can interrupt the trip but cannot restart the clock.
+    clock += 40000
+    const last = walkerStep(b.id, { after: first.start, end: first.start + CREATURE_CHAIN_SECONDS })
+    expect(last.end - last.start).toBeLessThan(limit)
+    propose(b.peer, { ...last, end: last.end + .5 })
+    expect(heard(a.peer).at(-1)).toEqual(first)
+    propose(b.peer, last)
+    expect(heard(a.peer).at(-1)).toEqual(last)
+  })
+
+  it('keeps the ordinary visit limit when Bigfoot walks over to a parked driver', () => {
+    const a = join('A')
+    const e = trip(a.id, { plan: CREATURE_PLANS.alpineBigfoot, member: 0, end: now() + .5 + CREATURE_TRIP_MAX })
+    propose(a.peer, { ...e, end: e.end + 1 })
+    propose(a.peer, e)
+    expect(heard(a.peer)).toEqual([e])
+  })
+
+  // Two drivers meet the same walker. Each client knows where it is only from the trip it was on.
+  it('lets a walker break off the trip it is on for another vehicle, but only the trip it is really on', () => {
+    const a = join('A'), b = join('B'), c = join('C')
+    // On no trip at all: nobody could build one that follows it.
+    propose(c.peer, walkerStep(c.id, { after: now() - 5 }))
+    expect(heard(c.peer)).toHaveLength(0)
+    const first = walkerStep(a.id, { end: now() + 30 })
+    propose(a.peer, first)
+    clock += 5000
+    // C has not heard of the first; and a deer's trip is never broken off.
+    propose(c.peer, walkerStep(c.id, { end: now() + 20 }))
+    propose(c.peer, walkerStep(c.id, { end: now() + 20, after: first.start - 0.5 }))
+    const second = walkerStep(b.id, { end: now() + 30, after: first.start })
+    propose(b.peer, second)
+    // C answered the first at the same moment: B was heard first.
+    propose(c.peer, walkerStep(c.id, { end: now() + 20, after: first.start }))
+    expect(heard(c.peer)).toEqual([first, second])
+    // Whoever joins now needs both, to know where the walker walked from.
+    expect(join('D').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([first, second])
+    clock = second.end * 1000 + 1
+    expect(join('E').peer.all('welcome')[0]!.creatures).toEqual([])
+  })
+
+  it('lets nobody keep one walker for ever by breaking off trip after trip', () => {
+    const a = join('A'), b = join('B')
+    let last = walkerStep(a.id, { end: now() + 20 }), taken = 0
+    const from = last.start
+    propose(a.peer, last)
+    for (let i = 0; i < 15; i++) {
+      clock += 4000
+      const next = walkerStep(a.id, { end: now() + 60, after: last.start })
+      propose(a.peer, next)
+      if (heard(b.peer).at(-1)!.start === next.start) { last = next; taken++ }
+    }
+    expect(taken).toBe(CREATURE_CHAIN_MOST - 1)
+    expect(last.end - from).toBeLessThanOrEqual(CREATURE_CHAIN_SECONDS)
+    clock = (last.end + 0.1) * 1000
+    // Then it is anybody's; the same person waits, though not as long as for a deer.
+    propose(a.peer, walkerStep(a.id))
+    expect(heard(b.peer).at(-1)).toEqual(last)
+    const other = walkerStep(b.id, { end: now() + 5 })
+    propose(b.peer, other)
+    expect(heard(b.peer).at(-1)).toEqual(other)
+    expect(creatureCooldown(other)).toBeLessThan(CREATURE_TRIP_LIMITS[CREATURE_ASIDE].cooldown)
   })
 
   it('gives colluders across the map nothing, and an honest player by the fawn its visit within one trip', () => {

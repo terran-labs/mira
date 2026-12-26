@@ -117,7 +117,7 @@ import {
   ASIDE_BUDGET, ASIDE_WINDOW, CREATURE_ASIDE,
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
   CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
-  type CreatureEvent, type CreatureEventWire,
+  creatureCooldown, creatureFollows, creatureTripReach, type CreatureEvent, type CreatureEventWire,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -519,9 +519,11 @@ export class Room {
   /**
    * Animal trips the room accepted (shared/creatureEvents.ts), by animal, until their end. A
    * trip whose person left stops `blocking` new ones for its animal at once, but is still
-   * handed to newcomers until it ends, since every client present is still playing it.
+   * handed to newcomers until it ends, since every client present is still playing it. `chain` is
+   * the trips the walker interrupted to get to this one, itself last: at most
+   * CREATURE_CHAIN_MOST, and all sent to a newcomer, who needs them to know where the walker is.
    */
-  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
+  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean; chain: CreatureEvent[] }>()
   /** Last claim and recent step reservations per animal. A step lasts at least one second. */
   private readonly cooldowns = new Map<number, { who: number; kind: number; until: number }>()
   private readonly asides = new Map<number, { who: number; start: number; end: number }[]>()
@@ -1317,7 +1319,7 @@ export class Room {
       const now = this.now() / 1000
       // The final syllable still belongs to the same visit even if too short for a new one.
       if (e?.chimeVehicle && !isBotId(e.who) && e.end > now && e.start <= now + CREATURE_EVENT_WINDOW && creatureTripFits(e)) {
-        this.creatures.set(CHIME_KEY, { e, blocking: s.chime.blocking === true })
+        this.creatures.set(CHIME_KEY, { e, chain: [e], blocking: s.chime.blocking === true })
         this.cooldowns.set(CHIME_KEY, { who: e.who, kind: e.kind, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
       }
     }
@@ -2724,16 +2726,19 @@ export class Room {
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
     const key = creatureKey(e)
     const previous = this.creatures.get(key)
-    if (previous?.blocking) return false
+    const chain = e.after ? previous?.chain : undefined
+    if (e.after ? !creatureFollows(chain ?? [], e) : previous?.blocking) return false
     let mine = 0
-    for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
+    for (const live of this.creatures.values()) if (live !== previous && live.blocking && live.e.who === e.who) mine++
     if (mine >= CREATURE_LIVE_PER_PERSON) return false
     const held = this.cooldowns.get(key)
     // Bypass the rest only between steps. Switching to a visit could otherwise
     // keep the same animal unavailable to another player for two full trips.
-    if (held && held.who === e.who && held.until > now &&
-      (held.kind !== CREATURE_ASIDE || e.kind !== CREATURE_ASIDE)) return false
-    if (e.kind === CREATURE_ASIDE) {
+    // A moving detour includes the whole walk home. Its chain has a separate
+    // time and length bound, and a fresh chain must respect the rest.
+    if (!chain && held && held.who === e.who && held.until > now &&
+      (e.from || held.kind !== CREATURE_ASIDE || e.kind !== CREATURE_ASIDE)) return false
+    if (e.kind === CREATURE_ASIDE && !e.from) {
       // The room reserves the animal now, including the lead before it moves. Occupancy
       // can only increase during this reservation, so check the window ending at its end.
       const recent = (this.asides.get(key) ?? []).filter(step => step.end > now - ASIDE_WINDOW)
@@ -2748,8 +2753,8 @@ export class Room {
     }
     // Read the room's vehicle now, never a claimed kind or the driver's next vehicle.
     if (key === CHIME_KEY && e.kind === CREATURE_VISIT) e.chimeVehicle = player.info.kind
-    this.cooldowns.set(key, { who: e.who, kind: e.kind, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
-    this.creatures.set(key, { e, blocking: true })
+    this.cooldowns.set(key, { who: e.who, kind: e.kind, until: e.end + creatureCooldown(e) })
+    this.creatures.set(key, { e, blocking: true, chain: [...chain ?? [], e] })
     if (e.chimeVehicle || previous?.e.chimeVehicle) this.persist()
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e), chimeVehicle: e.chimeVehicle })
     return true
@@ -2757,27 +2762,26 @@ export class Room {
 
   /**
    * The person or bot a trip concerns is reporting now, from where a trip to this target could
-   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * have started (`creatureTripReach`); a visitor is waiting quietly, and a bot is never a
    * visitor. This refuses claims whose target is far from the claimant.
    *
    * Known limit: position and speed are the claimant's own report, and the room compares the
    * trip's target with the claimant, never with the animal, whose seat the room does not know.
    * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
    * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
-   * for synced trips for up to one trip length, and each driver's steps aside for that animal are bounded by
+   * for synced trips for up to one trip length, and each driver's ordinary steps aside for that animal are bounded by
    * ASIDE_BUDGET in ASIDE_WINDOW. Closing the rest needs the room to know animal seats.
    */
   private creatureWithin(e: CreatureEvent): boolean {
     const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
     const st = actor?.lastState
     if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
-    const limits = CREATURE_TRIP_LIMITS[e.kind]
     // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
     const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
     if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
     const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
     const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
-    return gap <= limits.reach + speed * limits.reachSeconds
+    return gap <= creatureTripReach(e, speed)
   }
 
   /** Trips still playing, for a newcomer's welcome. */
@@ -2786,7 +2790,7 @@ export class Room {
     const out = []
     for (const [key, live] of this.creatures) {
       if (live.e.end <= now) this.creatures.delete(key)
-      else out.push(encodeCreatureEvent(live.e))
+      else out.push(...live.chain.map(encodeCreatureEvent))
     }
     return out
   }

@@ -12,12 +12,15 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
+import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { Arrival } from './arrival'
+import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
+import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -51,6 +54,7 @@ export const CAST: readonly CastFamily[] = [
   { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
+  BIGFOOT_CAST,
 ]
 
 export interface CastHandle extends CastMember {
@@ -81,6 +85,22 @@ export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialReside
   }
 }
 
+/** Keep the forest walk, including detours, outside the valley animals' walking
+ * grounds. Their visits use the same grids. Current poses depend on arrival time. */
+export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, groups: CreatureGroup[]): NonNullable<WorldFaunaContext['clear']> {
+  const { data } = ctx
+  const clear = ctx.clear ?? ((x, z, r) => !forestOccupancy(data).overlaps(x, z, r))
+  const homes = groups.flatMap(({ grid, members }) => {
+    // Include the reach of a lowered muzzle beyond the body centre.
+    const reach = (m: typeof members[number]) => 1.15 * m.spec.scale
+    if (!grid) return members.map(m => ({ x: m.x, z: m.z, radius: reach(m) }))
+    const half = grid.n * grid.cell / 2
+    return [{ x: grid.corner[0] + half, z: grid.corner[1] + half, radius: half + Math.max(...members.map(reach)) }]
+  })
+  return (x, z, r) => clear(x, z, r) && !homes.some(h =>
+    Math.hypot(wrapDelta(x, h.x, data.size), wrapDelta(z, h.z, data.size)) < h.radius + r)
+}
+
 /**
  * Mount every family that suits the world. One family failing to build must not cost the world
  * its other animals, so a throw is logged and that family is skipped.
@@ -106,7 +126,10 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
     for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
       yield
       try {
-        const made = family.create(here), member = Symbol.iterator in made ? yield* made : made
+        const habitat = family === BIGFOOT_CAST && alpine
+          ? { ...here, clear: besideValley(here, [...alpine.creatures.groups, ...alpine.smallCreatures.groups]) }
+          : here
+        const made = family.create(habitat), member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
         if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)
