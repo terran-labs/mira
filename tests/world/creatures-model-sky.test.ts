@@ -101,10 +101,13 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             }
           }
         }
-        // The wrist used to open a patch of sky between the primaries
-        // and secondaries as they folded. Check each side separately.
-        const wrists = bones.filter(b => b.name === 'Primaries')
-        expect(wrists).toHaveLength(2)
+        // A patch of sky used to open at the wrist as the wing folded.
+        // Check both joints on each side. The raven also split at the elbow.
+        const joints = bones.flatMap((b, i) => {
+          if (b.name !== 'Primaries' && b.name !== 'Secondaries') return []
+          return [[i, bones.findIndex(inner => inner.parent === b.parent!.parent)]]
+        })
+        expect(joints).toHaveLength(4)
         for (const spread of [.35, .25, .15, .08]) {
           bird.pose({ ...perch, spread, flap: .78 * spread, level: .32 * spread }, 2)
           top.updateMatrixWorld(true)
@@ -115,11 +118,8 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
               v.fromBufferAttribute(position, i)
               bounds[skinIndex.getX(i)].expandByPoint(mesh.applyBoneTransform(i, v))
             }
-            for (const hand of wrists) {
-              const elbow = hand.parent!.parent
-              const arm = bones.findIndex(b => b.name === 'Secondaries' && b.parent === elbow)
-              const tips = bounds[bones.indexOf(hand)]
-              if (!tips.isEmpty()) expect(tips.intersectsBox(bounds[arm])).toBe(true)
+            for (const [outer, inner] of joints) {
+              if (!bounds[outer].isEmpty()) expect(bounds[outer].intersectsBox(bounds[inner])).toBe(true)
             }
           }
         }

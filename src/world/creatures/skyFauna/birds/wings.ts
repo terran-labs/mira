@@ -4,7 +4,6 @@ import type { Group } from 'three/webgpu'
 import type { BirdPose } from './types'
 import { part, type Plumage } from './plumage'
 
-const leading = .157
 /** How far a wing sheet runs past its joint under its neighbour, in stations along the wing, near and middle levels. */
 const WING_LAP = .05
 /** The length of the rounded lobe that ends a sheet at a joint (less than the lap, so full chords overlap), and its chord there. */
@@ -12,6 +11,9 @@ const WING_LOBE = .03, WING_LOBE_CHORD = .45
 const stations = [0, .25, .55]
 
 export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
+  // Fold about this bird's leading edge at the elbow. A common hinge
+  // fell in front of the raven's narrower wing and pulled the joint apart.
+  const leading = plum.outline[1][0]
   const reach = plum.span / (2 * plum.length) - .068
   const span = reach * side
   const arm = joint(body, 'Shoulder', leading, .045, side * .068)
@@ -68,7 +70,8 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
           a = plum.tips[1][0]
           b = plum.tips[plum.tips.length - 2][0]
         }
-        const h = (.042 - .035 * at) * (hand && i === rows ? .25 : lobe ? .4 : 1)
+        const h = farHand && i === rows ? .014
+          : (.042 - .035 * at) * (hand && i === rows ? .25 : lobe ? .4 : 1)
         centers.push((a + b) * .5 - leading)
         sections.push([0, 0, span * (at - start), h, (a - b) * (lobe ? .5 * WING_LOBE_CHORD : .5)])
       }
@@ -88,7 +91,7 @@ export function wing(ctx: Coat, body: Group, side: number, plum: Plumage) {
         p.y += .014 * Math.sin(Math.PI * chord) * (1 - along * .55)
         if (farHand && along === 1) {
           // One shallow notch replaces separate fingers below a pixel.
-          p.z -= span * .044 * Math.abs(top)
+          p.z -= span * .012 * Math.abs(top)
           p.y += .03
         }
         const at = start + p.z / span
