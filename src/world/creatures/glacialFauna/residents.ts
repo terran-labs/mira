@@ -75,22 +75,12 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       original = false
       return false
     }
-    // Prefer a file facing the entrance. A late walker catching up from
-    // behind the screens can cut through the shelter. Keep side approaches
-    // in vista order for narrow meadows with no usable front approach.
-    const lateral: YetiGathering[] = []
-    const candidates = gatheringSites(data.seed, yeti, world, data, accept)
-    const stops = yeti.group.stops
-    function* entrances() {
-      for (const site of candidates) {
-        const stop = stops[site.stop]
-        const forward = (stop.x - site.hearth.x) * site.approach.x + (stop.z - site.hearth.z) * site.approach.z
-        if (forward >= 8) yield site
-        else if (forward >= -1e-6) lateral.push(site)
-      }
-      yield* lateral
-    }
-    for (const site of entrances()) {
+    // A file approaching from behind can cut through the screens while
+    // catching up. Keep the open front and both sides, in vista order.
+    for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
+      const stop = yeti.group.stops[site.stop]
+      const forward = (stop.x - site.hearth.x) * site.approach.x + (stop.z - site.hearth.z) * site.approach.z
+      if (forward < -1e-6) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
