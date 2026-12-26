@@ -45,13 +45,16 @@ describe('the generated hovercraft body', () => {
     expect(s.bounds.containsPoint(v.ridePosition.position)).toBe(true)
     expect(s.levels[0].cockpitClearance).toBeGreaterThanOrEqual(.25)
     h.step(v, 150); v.update(.02, 1)
-    // The collision cuboid is the close model's bounds, floor clamped to the origin plane.
-    const c = v.body.collider(0), half = c.halfExtents()!, q = new T.Quaternion().copy(v.body.rotation()).invert()
-    const centre = new T.Vector3().copy(c.translation()).sub(new T.Vector3().copy(v.body.translation())).applyQuaternion(q)
-    const size = s.bounds.getSize(new T.Vector3())
-    expect(half.x * 2).toBeCloseTo(size.x, 4); expect(half.z * 2).toBeCloseTo(size.z, 4)
-    expect(centre.y + half.y).toBeCloseTo(s.bounds.max.y, 4)
-    expect(centre.z).toBeCloseTo((s.bounds.min.z + s.bounds.max.z) / 2, 4)
+    // The skid covers the lift ports and the hull follows the cockpit down to the bow.
+    const vertices = v.body.collider(0).vertices()!
+    const bounds = new T.Box3().setFromArray(vertices)
+    for (const port of s.liftPorts) {
+      expect(Math.abs(port.x)).toBeLessThanOrEqual(bounds.max.x)
+      expect(port.z).toBeGreaterThanOrEqual(bounds.min.z)
+      expect(port.z).toBeLessThanOrEqual(bounds.max.z)
+    }
+    expect(bounds.max.y).toBeCloseTo(s.bounds.max.y, 4)
+    expect(bounds.min.y).toBeCloseTo(Math.max(0, s.bounds.min.y), 4)
     // Default hovercraft mass sits below the buggy so high-speed buggy rams push it cleanly.
     expect(v.body.mass()).toBeCloseTo(12)
     // Remote copies drop to the reduced model past 30 m and the silhouette past 120 m.

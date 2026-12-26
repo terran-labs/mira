@@ -44,6 +44,7 @@ import { emptyInput } from '../../core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
+import { reactAt, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
@@ -895,6 +896,7 @@ export class Omega extends Vehicle {
       // A pod stands on two rays, fore and aft, and takes the higher ground of the two. A wheel
       // sweeps a steered RoundCylinder volume (with steered multi-ray fallback for bots/wall scrapes, #691).
       let dist = Infinity, rock = 0, groundedWheel = false
+      let target: RAPIER.RigidBody | null = null
       if (pods) {
         let fore = Infinity, aft = Infinity, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, rayDist = Infinity
         for (let end = -1; end <= 1; end += 2) {
@@ -912,6 +914,7 @@ export class Omega extends Vehicle {
         if (hit && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 < GROUND_MIN) hit = null
         if (hit) {
           groundedWheel = true
+          target = supportingVehicle(hit.collider)
           NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
           POINT.set(
             p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
@@ -946,6 +949,7 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.dt = dt
         if (castWheelVolume(OMEGA_VOL_Q, OMEGA_VOL_HIT)) {
           groundedWheel = true
+          target = supportingVehicle(OMEGA_VOL_HIT.collider)
           dist = OMEGA_VOL_HIT.drop + radius
           NORMAL.set(OMEGA_VOL_HIT.nx, OMEGA_VOL_HIT.ny, OMEGA_VOL_HIT.nz)
           POINT.set(OMEGA_VOL_HIT.px, OMEGA_VOL_HIT.py, OMEGA_VOL_HIT.pz)
@@ -971,7 +975,10 @@ export class Omega extends Vehicle {
 
       // The contact's velocity over the ground.
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
-      const cvx = vx + avy * rz - avz * ry, cvy = vy + avz * rx - avx * rz, cvz = vz + avx * ry - avy * rx
+      const surface = target?.velocityAtPoint(POINT)
+      const cvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+      const cvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+      const cvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
       // The wheel's heading on the ground: the body's forward turned by the steering, laid on the surface.
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       FWD.set(-r02 * cos - r00 * sin, -r12 * cos - r10 * sin, -r22 * cos - r20 * sin)
@@ -1009,9 +1016,10 @@ export class Omega extends Vehicle {
       // Suspension (chassis suspensionLoad): the spring over its travel, stiffer past the bump stop,
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
-      const support = squeeze >= 0
+      const load = squeeze >= 0
         ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
+      const support = vehicleLoad(target, load, vN, m, n, dt, G0)
       this.load[i] = support
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
@@ -1079,6 +1087,7 @@ export class Omega extends Vehicle {
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, ROLL_RELIEF, ARM)
       const gx = FWD.x * along + SIDE.x * side, gy = FWD.y * along + SIDE.y * side, gz = FWD.z * along + SIDE.z * side
       if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
+      reactAt(target, POINT, sx + gx, sy + gy, sz + gz, dt)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
     }

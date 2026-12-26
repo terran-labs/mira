@@ -32,14 +32,14 @@ import {
   vehicleOmniTireStiffness,
   vehicleOmniTireTorque,
 } from '../../../shared/params'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { RAPIER, WHEEL_GROUND_GROUPS } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { RayCaster } from '../rayCast'
 import { gripAt } from '../surfaceGrip'
 import { DEFAULT_MOTOR } from './BrushDrivetrain'
 import { wheelCylinderDimensions } from './WheelContact'
+import { reactAt, supportingVehicle } from './VehicleContact'
 
-const TERRAIN_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const MAX_CONTACTS = 64
 const INV_SQRT2 = Math.SQRT1_2
 /** Minimum `-(rayDir . normal)` required to treat a ray hit as entering the surface from outside. */
@@ -167,6 +167,7 @@ export function createOmniTireResult(): OmniTireResult {
 }
 
 /** Pre-allocated flat SOA contact buffer (zero per-step allocations). */
+const cTarget = new Array<RAPIER.RigidBody | null>(MAX_CONTACTS)
 const cWheel = new Int32Array(MAX_CONTACTS)
 const cPx = new Float64Array(MAX_CONTACTS)
 const cPy = new Float64Array(MAX_CONTACTS)
@@ -297,7 +298,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     if (uprightMode) {
       RAY_ORIGIN.x = hx; RAY_ORIGIN.y = hy; RAY_ORIGIN.z = hz
       RAY_DIR.x = ax; RAY_DIR.y = ay; RAY_DIR.z = az
-      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, TERRAIN_GROUPS, body, slot)
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, WHEEL_GROUND_GROUPS, body, slot)
       if (!hit) continue
       const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
       if (nx * r01 + ny * r11 + nz * r21 >= groundMin) continue
@@ -306,6 +307,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const depth = (hw - hit.timeOfImpact) * into
       if (depth <= 1e-5) continue
       const toi = hit.timeOfImpact
+      cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = hx + ax * toi; cPy[count] = hy + ay * toi; cPz[count] = hz + az * toi
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
@@ -399,7 +401,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const dirX = dx * invLen, dirY = dy * invLen, dirZ = dz * invLen
       RAY_ORIGIN.x = ix; RAY_ORIGIN.y = iy; RAY_ORIGIN.z = iz
       RAY_DIR.x = dirX; RAY_DIR.y = dirY; RAY_DIR.z = dirZ
-      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, len, true, flags, TERRAIN_GROUPS, body, slot)
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, len, true, flags, WHEEL_GROUND_GROUPS, body, slot)
       if (!hit) continue
       const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
       if (w.groundedBySuspension && (nx * r01 + ny * r11 + nz * r21 >= groundMin)) continue
@@ -417,6 +419,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const hitRadSq = relX * relX + relY * relY + relZ * relZ - hitAx * hitAx
       if (hitRadSq > maxRadSq) continue
 
+      cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = qx; cPy[count] = qy; cPz[count] = qz
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
@@ -493,13 +496,16 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const gck = nDot * invMass + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
       if (gck > 0) gSum += gck
     }
+    const target = cTarget[c]
+    if (target) gSum += target.invMass() * count
     const mEff = gSum > 1e-8 ? 1 / gSum : 0
     cMEff[c] = mEff
 
     const rx = cRx[c], ry = cRy[c], rz = cRz[c]
-    const pvx = vx + avy * rz - avz * ry
-    const pvy = vy + avz * rx - avx * rz
-    const pvz = vz + avx * ry - avy * rx
+    const surface = cTarget[c]?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
+    const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+    const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+    const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
     const vN = pvx * nx + pvy * ny + pvz * nz
     const depth = cDepth[c]
     if (depth > maxDepth) maxDepth = depth
@@ -547,6 +553,8 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
 
   for (let c = 0; c < count; c++) {
     const fN = cNormalForce[c]
+    const target = cTarget[c]
+    cTarget[c] = null
     if (!(fN > 0)) continue
 
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
@@ -556,9 +564,10 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     let cfz = nz * fN
 
     if (!ctx.inLiquid) {
-      const pvx = vx + avy * rz - avz * ry
-      const pvy = vy + avz * rx - avx * rz
-      const pvz = vz + avx * ry - avy * rx
+      const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
+      const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+      const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+      const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
       const vN = pvx * nx + pvy * ny + pvz * nz
       const vtx = pvx - vN * nx
       const vty = pvy - vN * ny
@@ -618,6 +627,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     }
 
     if (Number.isFinite(cfx + cfy + cfz)) {
+      if (target) reactAt(target, { x: cPx[c], y: cPy[c], z: cPz[c] }, cfx, cfy, cfz, dt)
       fx += cfx; fy += cfy; fz += cfz
       tx += ry * cfz - rz * cfy
       ty += rz * cfx - rx * cfz

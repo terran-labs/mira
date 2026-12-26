@@ -413,14 +413,16 @@ describe('MiraBuggy', () => {
     expect(motorMin).toBeGreaterThan(0)
   })
 
-  test('wheel rays ignore other vehicles', async () => {
+  test('wheel rays find another Buggy but never their own body', async () => {
     const { bed, b } = await spawn()
     bed.run(3)
-    const top = bed.add(new MiraBuggy(bed.game, bed.terrain, pos(b).add(new THREE.Vector3(0, 1.0, 0))))
+    const top = bed.add(new MiraBuggy(bed.game, bed.terrain, pos(b).add(new THREE.Vector3(b.getWaterWheels()[0].x, 1.45, 0))))
     top.isLocal = false
     top.suspensionRange = 0.4
     bed.run(0.02)
-    expect(top.hitDistance).toEqual([-1, -1, -1, -1])
+    const hits = top.hitDistance.filter(d => d >= 0)
+    expect(hits.length).toBeGreaterThan(0)
+    expect(hits.length).toBeLessThan(top.hitDistance.length)
   })
 
   test('rights itself from upside down', async () => {

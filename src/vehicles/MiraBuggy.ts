@@ -50,6 +50,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
+import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
@@ -829,8 +830,17 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
+    // The original ridge is a single line. Give the force field its crown
+    // width and the deck its shoulders without changing the skid or inertia.
+    const roof = this.chassis === BUGGY_CHASSIS ? new Float32Array([
+      ...this.parts.pieces.upper,
+      -.3, 1.02, .08, .3, 1.02, .08,
+      -.36, .92, -.32, .36, .92, -.32,
+      -.42, .67, -.8, .42, .67, -.8,
+      -.36, .92, .65, .36, .92, .65,
+    ]) : this.parts.pieces.upper
     this.roof = world.createCollider(
-      RAPIER.ColliderDesc.convexHull(this.parts.pieces.upper)!
+      RAPIER.ColliderDesc.convexHull(roof)!
         .setDensity(0)
         .setFriction(buggyRoofGrip.value)
         .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Max)
@@ -1654,7 +1664,14 @@ export class MiraBuggy extends Vehicle {
       this.hitCompress[i] = 1 - (toi - this.tyreExtra) * invSpringLength
       this.totalSuspensionCompression += this.hitCompress[i]
 
-      const pv = this.mountVelocity(i, ub.velocityAtPoint(worldOrigin, this.v3))
+      const target = supportingVehicle(hitCollider)
+      const pv = ub.velocityAtPoint(worldOrigin, this.v3)
+      if (target) {
+        this.hitPoint.set(effPx, effPy, effPz)
+        const surface = target.velocityAtPoint(this.hitPoint)
+        pv.x -= surface.x; pv.y -= surface.y; pv.z -= surface.z
+      }
+      this.mountVelocity(i, pv)
       const hitVel = this.hitVelocity[i]
       // Sustained bump-stop phantom-rebound bleed (#776). On a nose-down chassis moving forward,
       // forward speed leaks `+speed * sin(pitch)` into `hitVel.y`. When a wheel stays pinned in
@@ -1688,10 +1705,9 @@ export class MiraBuggy extends Vehicle {
       eff.normal.set(hitNormalX, hitNormalY, hitNormalZ)
       eff.slip = Math.abs(hitVel.x)
 
-      // VB 299-306, riding on rigid bodies. Only dynamic bodies in the terrain group can be hit
-      // (wheel rays ignore vehicles), and the sign is the corrected one from the classic port:
-      // inherit one wheel's share (a quarter on four wheels) of the other body's motion per wheel, in world space.
-      const other = hitCollider.parent()
+      // Preserve the classic carry assist for loose scenery only. Vehicle slip and
+      // damping already use relative velocity and exchange impulses at the tread.
+      const other = target ? null : hitCollider.parent()
       if (other && other.isDynamic()) {
         const ov = other.velocityAtPoint(this.hitPoint)
         this.v2.set((ov.x - pv.x) * share, (ov.y - pv.y) * share, (ov.z - pv.z) * share)
@@ -1699,7 +1715,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1712,9 +1728,12 @@ export class MiraBuggy extends Vehicle {
       if (this.lastSteerQ === 0) ub.transformDirectionUnity(fx, 0, fz, this.v2)
       else ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
       ub.addForceAtPosition(this.v2, this.hitPoint)
+      reactAt(target, this.hitPoint, this.v2.x, this.v2.y, this.v2.z, dt)
       this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque
       if (!inverted) {
-        const f = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
+        const spring = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
+        const f = vehicleLoad(target, spring, hitVel.y, mass, this.wheelCount, dt, 9.81)
+        reactAt(target, this.hitPoint, this.up.x * f, this.up.y * f, this.up.z * f, dt)
         ub.addForceAtPosition(this.v2.set(this.up.x * f, this.up.y * f, this.up.z * f), worldOrigin)
       }
     }
@@ -2149,11 +2168,13 @@ export class MiraBuggy extends Vehicle {
     serviceBrakeMoving: boolean,
     realReboundShare = 1,
     bodyBroadsideAngle = 0,
+    target: RAPIER.RigidBody | null = null,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
     // Load is the force the suspension pass applies at this wheel; cache for the suspension pass.
-    const load = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare)
+    const spring = inverted ? 0 : this.suspensionForce(i, dt, mass, true, shocks, rebound, bump, realReboundShare)
+    const load = vehicleLoad(target, spring, hv.y, mass, this.wheelCount, dt, 9.81)
     this.suspForce[i] = load
     // Longitudinal slip acts on the body and the motor together; locked brakes make the motor
     // immovable. Mass terms follow the classic motor reaction (VB 323): dv = F dt / torque.
@@ -2290,6 +2311,7 @@ export class MiraBuggy extends Vehicle {
     } else {
       this.ub.addForceAtPosition(this.v2, this.hitPoint)
     }
+    reactAt(target, this.hitPoint, this.v2.x + this.up.x * load, this.v2.y + this.up.y * load, this.v2.z + this.up.z * load, dt)
     if (!locked) this.motorSpeed -= fz * dt * invMotorTorque
     eff.slip = sliding ? (slip >= 0 ? slip : Math.sqrt(slipSq)) : 0
     return load

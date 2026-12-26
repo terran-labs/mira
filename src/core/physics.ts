@@ -71,9 +71,9 @@ export const WALKER_WALL_GROUPS = groups(GROUP_WALKER, GROUP_TERRAIN)
  * What a wheel, track, hover skirt or landing gear casts to find the ground under it. Every
  * vehicle's ground probe uses one of these three, so a new vehicle skips timber without knowing.
  */
-export const WHEEL_GROUND_GROUPS = groups(GROUP_WHEEL, GROUP_TERRAIN)
-/** As `WHEEL_GROUND_GROUPS`, for tracks that also bite walls and other vehicles to climb them. */
-export const WHEEL_CLIMB_GROUPS = groups(GROUP_WHEEL, GROUP_TERRAIN | GROUP_VEHICLE)
+export const WHEEL_GROUND_GROUPS = groups(GROUP_WHEEL, GROUP_TERRAIN | GROUP_VEHICLE)
+/** Climbing tracks bite the same solids as suspension probes. */
+export const WHEEL_CLIMB_GROUPS = WHEEL_GROUND_GROUPS
 /** As `WHEEL_GROUND_GROUPS`, for a track that stands on anything solid at all. */
 export const WHEEL_ANY_GROUPS = groups(GROUP_WHEEL, GROUP_ALL)
 

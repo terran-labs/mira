@@ -19,6 +19,7 @@ import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
 import { RayCaster } from './rayCast'
+import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
@@ -252,6 +253,7 @@ const GEAR_RAY_DIR = { x: 0, y: -1, z: 0 }
 const GEAR_ARM_SCRATCH = { x: 0, y: 0, z: 0 }
 
 interface GearStrutSample {
+  target: RAPIER.RigidBody | null
   hit: boolean
   toi: number
   px: number; py: number; pz: number
@@ -319,7 +321,7 @@ export class Jet extends Vehicle {
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
   private readonly rays = new RayCaster(GEAR_STRUTS.length)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
-    hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
+    target: null, hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
   }))
   private rayDeckY = -Infinity
   /** Cast one landing-gear ground ray through shared WheelContact filters (`EXCLUDE_SENSORS`). */
@@ -348,6 +350,7 @@ export class Jet extends Vehicle {
       const oz = p.z + r20 * lx + r21 * ly + r22 * lz
       const hit = this.castGearRay(ox, oy, oz, dx, dy, dz, reach, k)
       const out = this.gearStruts[k]
+      out.target = hit ? supportingVehicle(hit.collider) : null
       if (hit && hit.normal.y > 0.35) {
         out.hit = true
         out.toi = hit.timeOfImpact
@@ -372,6 +375,7 @@ export class Jet extends Vehicle {
    * slide the Jet sideways while static rest height stays pinned to `REST_HEIGHT.jet`.
    */
   private applyGearRollout(
+    dt: number,
     velNow: RAPIER.Vector, rawW: RAPIER.Vector,
     r00: number, r10: number, r20: number,
     r01: number, r11: number, r21: number,
@@ -390,9 +394,12 @@ export class Jet extends Vehicle {
       if (!st.hit) continue
       const nx = st.nx, ny = st.ny, nz = st.nz
       const rx = st.px - com.x, ry = st.py - com.y, rz = st.pz - com.z
-      const pvx = velNow.x + rawW.y * rz - rawW.z * ry
-      const pvy = velNow.y + rawW.z * rx - rawW.x * rz
-      const pvz = velNow.z + rawW.x * ry - rawW.y * rx
+      const point = { x: st.px, y: st.py, z: st.pz }
+      const surface = st.target?.velocityAtPoint(point)
+      const vx = velNow.x - (surface?.x ?? 0), vy = velNow.y - (surface?.y ?? 0), vz = velNow.z - (surface?.z ?? 0)
+      const pvx = vx + rawW.y * rz - rawW.z * ry
+      const pvy = vy + rawW.z * rx - rawW.x * rz
+      const pvz = vz + rawW.x * ry - rawW.y * rx
       const vN = pvx * nx + pvy * ny + pvz * nz
       const comp = restLen - st.toi
       // Pure one-way progressive touchdown compression damper: never adds static spring lift on top of gearCollider.
@@ -402,6 +409,7 @@ export class Jet extends Vehicle {
         const bumpComp = Math.max(0, (comp - travel * 0.5) / (travel * 0.5))
         oleo = Math.min(share * g * 4, progressiveSuspensionLoad(0, damper, 0, bumpComp, 0, 1.5))
       }
+      oleo = vehicleLoad(st.target, oleo, vN, mass, GEAR_STRUTS.length, dt, g)
       // Project hull forward (-Z) into the true surface tangent plane to separate rollout from sideways slip.
       const fDotN = -r02 * nx - r12 * ny - r22 * nz
       let tfx = -r02 - fDotN * nx, tfy = -r12 - fDotN * ny, tfz = -r22 - fDotN * nz
@@ -412,8 +420,8 @@ export class Jet extends Vehicle {
       if (trLen > 1e-4) { trx /= trLen; try_ /= trLen; trz /= trLen } else { trx = r00; try_ = r10; trz = r20 }
 
       // Use translational velNow for tangent slip so on-pad hover yaw turning is never fought by strut yaw damping.
-      const vFwd = velNow.x * tfx + velNow.y * tfy + velNow.z * tfz
-      const vSide = velNow.x * trx + velNow.y * try_ + velNow.z * trz
+      const vFwd = vx * tfx + vy * tfy + vz * tfz
+      const vSide = vx * trx + vy * try_ + vz * trz
       const strutLoad = Math.max(oleo, share * g * ny * liftUnload)
       let side = 0, along = 0
       if (strutLoad > 0 && liftUnload > 0) {
@@ -433,6 +441,7 @@ export class Jet extends Vehicle {
       const tFx = trx * side + tfx * along
       const tFy = try_ * side + tfy * along
       const tFz = trz * side + tfz * along
+      reactAt(st.target, point, nFx + tFx, nFy + tFy, nFz + tFz, dt)
       gfx += nFx + tFx; gfy += nFy + tFy; gfz += nFz + tFz
       gtx += ry * nFz - rz * nFy; gty += rz * nFx - rx * nFz; gtz += rx * nFy - ry * nFx
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, GEAR_ROLL_RELIEF, GEAR_ARM_SCRATCH)
@@ -555,7 +564,9 @@ export class Jet extends Vehicle {
     const moment = (row: number) => inertia.x * axes[row] ** 2 + inertia.y * axes[row + 4] ** 2 + inertia.z * axes[row + 8] ** 2
     this.cachedInertia.set(moment(0), moment(1), moment(2))
     collider.setDensity(0)
-    const scaledHull=RAPIER.ColliderDesc.convexHull(hullVertices.map(v=>v*size))
+    // Mk2's raised canopy stands above the original prefab. Keep its design inertia.
+    const envelope = new Float32Array([...hullVertices, -.18,.71,-1.6, .18,.71,-1.6])
+    const scaledHull=RAPIER.ColliderDesc.convexHull(envelope.map(v=>v*size))
     if(!scaledHull) throw new Error('Invalid scaled jet collider')
     collider.setShape(scaledHull.shape)
     this.body.setAdditionalMassProperties(200,{x:0,y:0,z:0},inertia,inertiaFrame,true)
@@ -873,7 +884,7 @@ export class Jet extends Vehicle {
       }
     }
     if (rayGearHit && weight > 0) {
-      this.applyGearRollout(velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
+      this.applyGearRollout(dt, velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
     }
     if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
     if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
