@@ -1,4 +1,5 @@
 import type { VehicleSurfaceResponse } from './wetBounce'
+import { BUGGY_HULL as HULL, SKID_LIP, SKID_ROCKER } from './buggyHull'
 import { sampleBodyHeadlight } from './effects/headlights'
 import { headlightLevel } from '../world/headlightDaylight'
 /**
@@ -127,18 +128,6 @@ const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 
 /** VhiclMe.AutoBrakeMaxVelocitySquared (component default; VhiclMe is added at runtime). */
 const AUTO_BRAKE_V2 = 1
 
-/**
- * Convex hull of the "Collider" mesh of Mira Buggy.blend (the prefab's convex MeshCollider,
- * scale 1), read once from the original buggy.glb (now source material in tools/models) whose
- * frame matches Unity's (its wheel nodes sit at WheelPos). Turned 180 degrees about Y into our frame: nose at -Z.
- */
-// prettier-ignore
-const HULL = [
-  1.369, 0.426, 1.921, 1.369, 0.352, -1.608, 1.175, 0.41, -0.046, 1.274, 0.172, 1.819, 1.274, 0.172, -1.688,
-  1.079, 0.172, -0.046, 0, 0.954, 2.165, -1.369, 0.426, 1.921, 0, 0.196, -2.012, -1.369, 0.352, -1.608,
-  0, 0.172, -0.046, 0, 1.072, -0.046, -1.175, 0.41, -0.046, 0, 0.172, 1.798, -1.274, 0.172, 1.819,
-  0, 0.172, -1.872, -1.274, 0.172, -1.688, -1.079, 0.172, -0.046,
-]
 /**
  * The hull is split by a level cut at HULL_CUT (m, body frame) into a roof (above) and a lower
  * hull (below), so each can have its own friction (buggy.roofGrip, buggy.bodyGrip). The pieces
@@ -291,8 +280,8 @@ export function buildTobogganSkidPoints(
     }
   }
 
-  const zBowTip = Math.min(skidFront, lowerMinZ - 0.025)
-  const zTailTip = Math.max(skidRear, lowerMaxZ + 0.025)
+  const zBowTip = Math.min(skidFront, lowerMinZ - SKID_ROCKER)
+  const zTailTip = Math.max(skidRear, lowerMaxZ + SKID_ROCKER)
   const chineX = Math.max(half.x, lowerMaxX + 0.016)
   // Keep full original skid width across the wheelbase so uneven-camber cornering retains its
   // lateral anti-roll outrigger lever arm (#4, #688), curving smoothly upward fore and aft (#697).
@@ -320,7 +309,7 @@ export function buildTobogganSkidPoints(
     [soleX, yBow1, zBow1],
     [half.x * 0.672, yBow2, zBow2],
     [half.x * 0.272, yChine, zBowTip],
-    [half.x * 0.208, yTop, zBowTip - 0.008],
+    [half.x * 0.208, yTop, zBowTip - SKID_LIP],
     // Beveled outer front chine and top shoulder
     [chineX, yChine, zChineF],
     [topX, yTop, zChineF + 0.07],
@@ -330,7 +319,7 @@ export function buildTobogganSkidPoints(
     // Progressive upturned rear departure rocker and rear chine (17 -> 35 deg)
     [soleX, yTail1, zTail1],
     [chineX, yChine, zTailTip],
-    [topX, yTop, zTailTip + 0.008],
+    [topX, yTop, zTailTip + SKID_LIP],
   ]
 
   const pts = new Float32Array(rows.length * 2 * 3)
@@ -2822,6 +2811,7 @@ export class MiraBuggy extends Vehicle {
     return d
   }
 
+  protected override get wheelPlanKey(): number { return this.tyreSize }
   /** Vehicle.getWaterWheels: every wheel of this build (four or six), updated in place (issue 498). */
   private readonly waterWheels: WaterWheel[]
   override getWaterWheels(): readonly WaterWheel[] {

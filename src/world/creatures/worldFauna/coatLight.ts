@@ -24,7 +24,7 @@
  * gives back as much less as it is darker than snow (snowShade.ts): over black glass there is next to nothing.
  */
 import * as THREE from 'three/webgpu'
-import { diffuseColor, luminance, max, mix, normalView, normalWorld, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
+import { diffuseColor, luminance, max, mix, normalView, normalWorld, positionViewDirection, positionWorld, renderGroup, smoothstep, uniform, vec3 } from 'three/tsl'
 import { NIGHT_SKY_DIR_Y, STARLIGHT_KEY_SHARE } from '../../sky/starlightNight'
 import { keyIsSkyU, skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { groundBrightnessAt, shadeBlueNode } from '../../terrain/snowShade'
@@ -92,6 +92,24 @@ class CoatLighting extends AnimalLighting {
     // The sky's light, with the shade in the creases already in it. The light from the ground is in it at night alone.
     const { indirectDiffuse } = (builder as unknown as { context: { reflectedLight: Record<string, N> } }).context.reflectedLight
     indirectDiffuse.assign(evenSky(indirectDiffuse.toVar(), diffuseColor.rgb, shadeBlueNode, max(nightU, cameraInWaterNode)))
+  }
+}
+
+/** Alpine's dark walnut fur. The pale ends of the guard hairs scatter
+ * skylight even where the low sun leaves the dense coat nearly red. */
+export class WalnutCoatLighting extends CoatLighting {
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    const { indirectDiffuse } = (builder as unknown as { context: { reflectedLight: Record<string, N> } }).context.reflectedLight
+    const sky = indirectDiffuse.max(0).toVar()
+    // The sky reflected by the coat pays for both effects. In deep shade
+    // the tips fade with the body. No change to the sun or headlamps.
+    const dusk = smoothstep(0, .7, nightU)
+    const warm = sky.r.sub(sky.b).max(0).mul(dusk)
+    const edge = normalView.dot(positionViewDirection).abs().oneMinus().clamp()
+    const tips = edge.mul(edge).mul(smoothstep(-.45, .4, normalWorld.y))
+    indirectDiffuse.addAssign(vec3(.1, .5, .35).mul(warm))
+    indirectDiffuse.addAssign(vec3(.64, 1, 1.28).mul(sky.r.mul(tips).mul(dusk.mul(1.3).add(.12))))
   }
 }
 

@@ -23,6 +23,13 @@ export interface WorldPerson {
   chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */
   hull?: number
+  /** Half its width over the hull, wheels and track pods (m). Zero in a Zorb, where only the ball counts. */
+  beam?: number
+  /** Front and rear extents from the body centre in metres. */
+  nose?: number
+  tail?: number
+  /** And half its length (m), by whichever end is further from its middle, of its wheels or its hull. 0 for one in an open Zorb. */
+  long?: number
   /** The way its vehicle faces, radians about +Y with 0 facing -Z (a spawn heading), when known. */
   heading?: number
 }

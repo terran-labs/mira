@@ -1134,15 +1134,17 @@ async function main(): Promise<void> {
   // Every vehicle, bots included: an animal makes room for anything that passes close and fast,
   // and planetary wildlife shields deflect fast oncoming vehicles in a comically bouncy way.
   const landVehicles: WorldPerson[] = []
-  const vehicleRadiusOf = (v: { zorb?: { active?: boolean; radius?: number }; camOffset?: number }) =>
-    v.zorb?.active && v.zorb.radius ? v.zorb.radius : Math.max(1.25, Math.min(2.8, (v.camOffset ?? 3) * 0.5))
-  const pushVehicle = (idx: number, id: number, v: Vehicle & { camOffset?: number }) => {
-    const p = v.body.translation(), vel = v.body.linvel()
-    const radius = vehicleRadiusOf(v)
+  const pushVehicle = (idx: number, id: number, v: Vehicle) => {
+    const p = v.body.translation(), vel = v.body.linvel(), q = v.body.rotation(), heading = Math.atan2(2 * (q.x * q.z + q.w * q.y), 1 - 2 * (q.x * q.x + q.y * q.y))
+    const stand = v.zorb.active ? undefined : v.standingPlan()
+    const radius = stand?.radius ?? v.zorb.radius
+    const beam = stand?.beam ?? 0, long = stand?.long ?? 0
     const entry = landVehicles[idx]
-    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius }
-    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius }
+    if (entry) { entry.id = id; entry.x = p.x; entry.y = p.y; entry.z = p.z; entry.vx = vel.x; entry.vy = vel.y; entry.vz = vel.z; entry.radius = radius; entry.beam = beam; entry.long = long; entry.heading = heading }
+    else landVehicles[idx] = { id, x: p.x, y: p.y, z: p.z, vx: vel.x, vy: vel.y, vz: vel.z, radius, beam, long, heading }
     landVehicles[idx].vehicle = v.kind
+    landVehicles[idx].nose = stand?.nose
+    landVehicles[idx].tail = stand?.tail
     landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
     landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }

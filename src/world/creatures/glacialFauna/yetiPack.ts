@@ -50,6 +50,10 @@ export function packPressure(x: number, y: number, z: number, width: number): nu
 
 const wool = new THREE.Color(0xaa8e70), reed = new THREE.Color(0x81664f)
 const cream = new THREE.Color(0xe2cfad), ash = new THREE.Color(0x887e70)
+// The middle strips have only two edges. Average the five near panels
+// across the strap and the four across the chest tie in linear light.
+const strap = cream.clone().lerp(reed, 1/5)
+const tie = cream.clone().lerp(wool, 1/3).lerp(reed, 1/4)
 
 /** Fit the chest tie to the skin before grooming. */
 function fitter(skin: THREE.BufferGeometry) {
@@ -130,7 +134,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
     for (const s of sides) {
       const rows = guides.length * (far ? .5 : simple ? 1 : 2), cols = simple ? 1 : 5
       loops[level].push({ start: positions.length / 3, rows, cols })
-      strip(rows, cols, shoulder(s, width, simple), border, 2.62, breadth)
+      strip(rows, cols, shoulder(s, width, simple), level === 1 ? () => strap : border, 2.62, breadth)
     }
     // The left end of a broad belt threads through a folded loop on the right.
     strip(far ? 4 : simple ? 6 : 14, simple ? 1 : 4, (t, u) => {
@@ -138,7 +142,7 @@ export function makePack(b: YetiSkeleton, width: number, mobile: boolean, detail
       const a = Math.atan2(-.135 + (u - .5) * .118, .52 * width * Math.sqrt(1 - (z / (.595 * width)) ** 2))
       // The six straight spans of the middle tie cut inside the fitted arc.
       return onSkin(a, z, .063 + (far ? .026 : simple ? .012 : .014 * sin(PI * u)))
-    }, border, .81, .118)
+    }, level === 1 ? () => tie : border, .81, .118)
     if (!simple) strip(6, 4, (t, u) => onSkin(-.425 + .38 * t, (u - .5) * .085, .075 + .046 * sin(PI * t)), () => cream, .23, .085)
 
     // A narrow saddle beneath the hips flares into a deep U at the back.

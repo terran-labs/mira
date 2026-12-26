@@ -312,9 +312,15 @@ function* sculptBody(ctx: YetiCoat, b: YetiSkeleton, look: BipedPalette, build: 
     }, { ...outline(forest ? 10 : 15, 20), direction: 1 })
     for (let k = 0; k < 4; k++) {
       const f = (k-1.5)*.062, end = -.368 + .014 * (k-1)**2
+      // Start inside the palm. Keep the knuckles touching and curl the blunt tips inward.
+      const middlePoints = forest ? [
+        palm(.029, -.204, f*.94, .036, .034), palm(.057, end+.052, f*1.06, .034, .032),
+        palm(.098, end+.004, f, .022, .023),
+      ] : undefined
       skin.loft([palm(.021, -.16, f, .032), palm(.029, -.236, f*1.06, .035),
         palm(.057, end+.052, f*1.07, .032), palm(.089, end+.014, f, .028), palm(.11, end, f, .014)],
-      (p, h, f, t) => mix(look.skin, look.skinLight, .25 + .75 * smooth(t, .34, .95)), { ...outline(6, 9), near: 'only' })
+      (p, h, f, t) => mix(look.skin, look.skinLight, .25 + .75 * smooth(t, .34, .95)),
+      { ...outline(6, 9), near: forest ? true : 'only', middlePoints })
     }
     skin.over(strand(root, sleeve, [link(thumb, origin(thumb), new V(.2, -1, -s), .058*arm)]))
     skin.loft([palm(.02, -.063, -.09, .041), palm(.065, -.13, -.143, .042),
@@ -427,7 +433,8 @@ function* face(ctx: Coat, b: YetiSkeleton, back: Hold, look: BipedPalette, build
       const ring = smooth(t, .26, .56) * (1 - smooth(t, .7, .86))
       const shade = mix(pupil, iris, ring * (.7 - .28 * h))
       // The pale upper sky reflected across the cornea, under the sun glint.
-      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < .165) return sky
+      const glint = forest ? .22 : .165
+      if ((ctx.mobile || forest) && t > .8 && Math.hypot(p.y / e - .55, (p.z-z) / e - .29) < glint) return sky
       const light = Math.hypot((p.y / e - .31), ((p.z - z) / e - .23))
       return mix(shade, sky, smooth(t, .78, .91) * (1 - smooth(light, .035, .18)))
     },
@@ -466,7 +473,7 @@ export function* yetiSteps(ctx: YetiCoat, root: THREE.Group, age: YetiAge | 'bab
   return yield* buildBiped(ctx, root, BUILDS[age], look, legs, hipHeight)
 }
 
-function* buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
+export function* buildBiped(ctx: YetiCoat, root: THREE.Group, build: BipedBuild, look: BipedPalette,
   legs: readonly LegSpec[], hipHeight: number): Generator<SliceStep, Yeti> {
   const width = build.girth * look.round
   const bones = yetiSkeleton(root, legs, hipHeight, build, width)
