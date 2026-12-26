@@ -250,11 +250,10 @@ export interface Terrain {
   iceSeat?(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null
   /** A vehicle in that seat as the ice lies now, `carried` seconds after the last word of it; `pose` is where it would be shown off the ice. Null: there. */
   iceShown?(seat: IceSeat, pose: IcePose, carried: number): IcePose | null
-  /**
-   * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
-   * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
-   */
+  /** Live terrain and water state. Animals must react even while the sea is moving. */
   mapColourKey?(): string
+  /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
+  mapPictureKey?(): string
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**

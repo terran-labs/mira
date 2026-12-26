@@ -97,6 +97,7 @@ import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
 import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
+import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
@@ -494,6 +495,7 @@ async function main(): Promise<void> {
     }), 'Weather')
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
+    game.add(new Spindrift(game, terrain, environment), 'Blowing snow')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = (share?: number) => (terrain as { afterCamera?: (share?: number) => void }).afterCamera?.(share)
@@ -726,11 +728,10 @@ async function main(): Promise<void> {
       const pose = capturePlayerSwap(previous, game.world, wasHeld)
       materialize.cancel(previous)
       const next = swapper.swap(kind, config, pose, {
-        wasHeld,
+        wasHeld, materialize,
         isHeld: vehicle => materialize.isHeld(vehicle),
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
-      if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       // A wave asked for in the last vehicle is not carried into this one (#889).
       game.input.takeWave()
       return next

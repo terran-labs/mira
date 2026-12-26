@@ -3143,10 +3143,26 @@ export class GroundCover implements System {
    * draw, and give every kind that does not grow round here one plant of no size to draw.
    */
   prepareCoveredDraw(): void {
+    this.finishPlanting()
+    this.awaitingFirstDraw = true
+    for (const layer of this.layers) for (const batch of layer.allBatches) batch.prepareCovered()
+  }
+
+  private awaitingFirstDraw = false
+
+  // A late room placement can move the lens after the covered draw. GroundCover.update
+  // runs before ChaseCamera.update, so even a settled layer can still be at the pad.
+  // The first render update sees the actual lens. Leave later driving on its usual budget.
+  renderUpdate(): void {
+    if (!this.awaitingFirstDraw) return
+    this.awaitingFirstDraw = false
+    this.finishPlanting()
+  }
+
+  private finishPlanting(): void {
     const slice = this.sliceMs
     this.sliceMs = Infinity
     try { this.update(0) } finally { this.sliceMs = slice }
-    for (const layer of this.layers) for (const batch of layer.allBatches) batch.prepareCovered()
   }
 
   /** Take up the cover.* settings if any changed. */

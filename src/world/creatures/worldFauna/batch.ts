@@ -312,6 +312,9 @@ export class FaunaBatch {
     for (const [root, parts] of byRoot) {
       root.updateMatrixWorld = shownMatrixWorld
       const { bones, inverses, slots } = skeletons.get(root)!
+      // The seal trail, den stones and sand circles share animal materials.
+      // Their single rigid bone is only distinguishable before padding.
+      const articulated = bones.length > 1
       while (bones.length < maxBones) { bones.push(root); inverses.push(IDENTITY.clone()) }
       const skeleton = new THREE.Skeleton(bones as unknown as THREE.Bone[], inverses)
       const animal: Animal = { root, parts, meshes: [] }
@@ -323,6 +326,7 @@ export class FaunaBatch {
         if (!geometry) { animal.meshes.push(undefined); continue }
         this.triangles[level] += geometry.index!.count / 3
         const mesh = new THREE.SkinnedMesh(geometry, glossy ? gloss : fur)
+        mesh.userData.articulatedFauna = articulated
         mesh.name = `${root.name}, ${['near', 'middle', 'far'][level]} ${glossy ? 'eyes and nose' : 'coat'}`
         mesh.bindMode = THREE.DetachedBindMode
         mesh.bind(skeleton, IDENTITY)

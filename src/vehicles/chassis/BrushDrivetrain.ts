@@ -260,6 +260,12 @@ export function stepAirArming(state: AirGyroState, airborne: boolean, dt: number
     if (state.flightTime === 0) {
       state.heldThrottle = t
       state.heldBrakes = brakes
+    } else {
+      // Remember a release during a brief scrape. Otherwise a re-press on the
+      // first free step looks identical to holding the pedal through takeoff.
+      // The contact gate still suppresses both torque and spool on this step.
+      if (t === 0 && Math.abs(state.heldThrottle) >= change) state.forwardArmed = state.reverseArmed = true
+      if (!brakes && state.heldBrakes) state.brakeArmed = true
     }
     return
   }
@@ -301,9 +307,9 @@ export function airGyroWeight(airTime: number, grace = AIR_GYRO_GRACE, ramp = AI
 /**
  * Advance the shared traction-control ECU and unloaded drivetrain spin-up envelope for one step (#570).
  * Strict `grounded === 0` contract: if `airborne` is false (even one wheel touching ground), both
- * `airTime` and `spool` reset to 0 immediately. Once continuous airtime clears `AIR_GYRO_GRACE`,
- * active pitch demand spools the unloaded drivetrain smoothly over `AIR_GYRO_SPOOL` (and coasts
- * down over `AIR_GYRO_DECAY` when released). Returns the smooth 0..1 drivetrain spool weight.
+ * `airTime` and `spool` reset to 0 immediately. A deliberate pedal change already confirms intent,
+ * so the unloaded drivetrain starts its smooth ramp on that same step (#1312) and coasts
+ * down over `AIR_GYRO_DECAY` when released. Returns the smooth 0..1 drivetrain spool weight.
  */
 export function stepAirGyroState(
   state: AirGyroState,
@@ -320,7 +326,7 @@ export function stepAirGyroState(
     return 0
   }
   state.airTime += dt
-  if (state.airTime <= grace) {
+  if (state.airTime <= grace && !state.forwardArmed && !state.reverseArmed) {
     state.spool = 0
     return 0
   }
@@ -455,6 +461,8 @@ export function airborneGyro(
       out.pitch = rawPitch * taper
     }
   }
+  // Early throttle can drive pitch and the motor, but roll keeps its crest protection.
+  if (airWeight <= 0) return out
   if (coopRoll > 0) {
     // Cooperative held midair air-roll (#555): strictly zero when hands-off (|steer| <= 0.02),
     // requires active unloaded drivetrain spin-up (not braked), adds asymmetric recovery leverage
@@ -475,7 +483,7 @@ export function airborneGyro(
     const coastSpinDrive = !input.brakes && Math.abs(t) <= 0.05 && Math.abs(spin) > 4
       ? airWeight * Math.min(1, Math.abs(spin) / 35)
       : 0
-    const driveEnvelope = (hasSpool ? Math.max(spoolSmooth, coastSpinDrive) : airWeight) * clearanceWeight
+    const driveEnvelope = (hasSpool ? Math.max(Math.min(spoolSmooth, airWeight), coastSpinDrive) : airWeight) * clearanceWeight
     const wheelsDriven = !input.brakes && (Math.abs(t) > 0.05 || Math.abs(spin) > 4)
     if (absSteer > 0.02 && driveEnvelope > 1e-4 && wheelsDriven) {
       const rollCmd = -steer // +steer (right) -> -Z roll right; -steer (left) -> +Z roll left.

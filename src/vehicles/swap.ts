@@ -23,8 +23,8 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
-import { seabedFloor } from './effects/Materialize'
+import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
 
 export { seabedFloor }
@@ -148,6 +148,7 @@ export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held =
 interface SwapPresentation {
   /** The outgoing rig was already in an arrival hold when the player selected the new kind. */
   wasHeld: boolean
+  materialize?: Pick<Materialize, 'begin' | 'depart' | 'cancel'>
   isHeld(vehicle: Vehicle): boolean
   permitted(): boolean
 }
@@ -329,7 +330,7 @@ export function createVehicleSwapper(
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
         const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
-        const animateTransfer = transferPair && presentation?.permitted()
+        let animateTransfer = transferPair && presentation?.permitted()
           && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
@@ -339,6 +340,17 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
+        // With the arrival effect available, put the active body at the actual
+        // boarding mark. A failed ground check keeps the ordinary in-place swap.
+        const effect = presentation?.materialize
+        if (animateTransfer && effect) {
+          const entering = previous instanceof Rey && !previous.isGliding && !previous.isHoverboarding
+          const truck = entering ? next : previous
+          const mark = truck instanceof Omega && truck.craft.sculpted && truck.craft.level === 0 && !truck.underwaterSeal
+            ? boardingPosition(pose, rotation, entering, swapRestHeight(baseKind, cfg), terrain) : null
+          if (mark) position.copy(mark)
+          else animateTransfer = false
+        }
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before
@@ -387,11 +399,15 @@ export function createVehicleSwapper(
         }
         if (animateTransfer && presentation) {
           const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
-            ? OmegaTransfer.start(game.scene, previous, next, true, terrain)
+            ? OmegaTransfer.start(game.scene, previous, next, true, terrain, effect)
             : previous instanceof Omega && next instanceof Rey
-              ? OmegaTransfer.start(game.scene, next, previous, false, terrain)
+              ? OmegaTransfer.start(game.scene, next, previous, false, terrain, effect)
               : null
           if (look) transfer = { look, presentation }
+        }
+        // A dismount already has a visible rider. Only the truck gets a beam.
+        if (effect && (!transfer || transfer.look.entering)) {
+          void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })
         }
         return next
       } finally {
