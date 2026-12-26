@@ -802,7 +802,8 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     glacialGravel.value = Number(glacial)
   }) : null
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
-  const localFoam = mode === 'sea' && !still && qualityLevel.value >= 3 ? createShoreFoam(level) : null
+  const localFoam = mode === 'sea' && !still ? createShoreFoam(level) : null
+  let foamInGraph = !!localFoam && qualityLevel.value >= 3
   if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
@@ -1622,10 +1623,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
         const profile = invHermite(fromBand, 0, invShoreHalf).toVar()
         sFoam.assign(profile.mul(profile).mul(broken).mul(shoreFoam).mul(mix(float(0.8), float(1), isSeaF)))
       })
-      if (localFoam) {
-        const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
-        sFoam.assign(max(sFoam, localFoam.foam(p.xz, lace).mul(shoreFoam)))
-      }
       If(isSea, () => {
         const d = depth.toVar()
         If(faceDirection.greaterThan(0).and(d.lessThan(3.5)).and(d.greaterThan(0)).and(breakup.greaterThan(0.3)), () => {
@@ -1675,6 +1672,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     if (glacialGravel) {
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
+    }
+    // Collisions with the shore have their own source. The calm lake's offshore
+    // whitecap reduction would apply a second attenuation to even a hull wake.
+    if (foamInGraph && localFoam) {
+      const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
+      outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace).mul(shoreFoam.min(1).sqrt())))
     }
     return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
@@ -1751,7 +1754,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${localFoam ? ':shore' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${foamInGraph ? ':shore' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -2158,7 +2161,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const wantLand = !landInGraph && Number(landShadow.value) > 0
       const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
       const wantRefract = !refractInGraph && midPassCopyAllowed()
-      if (wantLand || wantClouds || wantRefract) {
+      const wantFoam = !!localFoam && qualityLevel.value >= 3
+      if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
+        foamInGraph = wantFoam
         if (wantLand) landInGraph = true
         if (wantClouds) cloudsInGraph = true
         if (wantRefract) refractInGraph = true

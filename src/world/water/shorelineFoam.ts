@@ -4,7 +4,7 @@ import { abs, faceDirection, float, Fn, If, max, renderGroup, smoothstep, textur
 import { defineParam } from '../../../shared/params'
 import { qualityLevel } from '../../core/quality'
 import { isLandlocked } from '../terrain/settings'
-import { seaWake, WAKE_CELL } from '../terrain/seaWake'
+import { seaWake, WAKE_CELL, WAKE_N } from '../terrain/seaWake'
 import type { WaterBed } from './bed'
 import type { CanopyWorld } from './canopyBed'
 import { currentSeaDetailSnapshot } from './seaDetail'
@@ -40,6 +40,7 @@ export class ShorelineTile {
   private readonly decay = new Float32Array(CELLS)
   private readonly matrix = new T.Matrix4()
   private readonly a = new T.Vector3()
+  private readonly d = new T.Vector3()
   private readonly b = new T.Vector3()
   private readonly c = new T.Vector3()
   private readonly bounds = new T.Sphere()
@@ -97,7 +98,6 @@ export class ShorelineTile {
     else this.segment(cx, cz, bx, bz, solid)
   }
 
-  private readonly d = new T.Vector3()
   private terrain(bed: WaterBed) {
     const { width: n } = bed.texture.image
     const data = bed.texture.image.data as Uint16Array
@@ -180,7 +180,8 @@ export class ShorelineTile {
       winding += this.crossings[k]
       const wet = this.depth[k] > 0 && !winding
       this.distance[k] = Math.sqrt(this.distance[k]) * (wet ? 1 : -1)
-      if (!wet) this.previous[k] = 0
+      if (!wet || k < N || k >= CELLS - N || k % N === 0 || k % N === N - 1) this.previous[k] = 0
+      this.pixels[2 * k + 1] = Math.round((.5 + this.distance[k] / (2 * BAND)) * 255)
     }
     this.breaking = false
     for (let k = N; k < CELLS - N; k++) {
@@ -189,12 +190,17 @@ export class ShorelineTile {
       if (d <= 0) continue
       this.normalX[k] = (this.distance[k + 1] - this.distance[k - 1]) * RATE * .5
       this.normalZ[k] = (this.distance[k + N] - this.distance[k - N]) * RATE * .5
+      if (h >= 1.5 && !this.rock[k]) {
+        this.phase[k] = 0
+        this.decay[k] = .98
+        continue
+      }
       const px = x + (k % N + .5) / RATE, pz = z + ((k >> 8) + .5) / RATE
       // Interference between two oblique ripples leaves cells that open at different rates.
       const cell = Math.sin(px * 3.1 + Math.sin(pz * 4)) * Math.sin(pz * 4.7 - px * 1.6)
       this.decay[k] = .979 + cell * .009
-      const rim = this.rock[k] ? clamp(1 - d / 1.05) : 0
-      const surf = clamp(1 - h / 1.5) * (.25 + .75 * clamp(1 - d / BAND))
+      const rim = this.rock[k] ? clamp(1 - d / 1.35) : 0
+      const surf = clamp(1 - h / 1.5) * (.12 + .88 * clamp(1 - d / BAND))
       this.source[k] = Math.max(rim, surf) * (.78 + .22 * cell)
       if (this.source[k] > 0) this.breaking = true
       this.phase[k] = 2.6 * d + .45 * Math.sin(px * .8 + pz * .55) + .35 * cell
@@ -205,6 +211,9 @@ export class ShorelineTile {
     this.previous = this.next
     this.next = tmp
   }
+
+  // Remember the pressure at each world cell so a parked hull leaves no permanent froth.
+  private readonly pressure = new Float32Array(WAKE_N * WAKE_N)
 
   /** Seed the history through the same wet mask used for propagation. */
   wake(x: number, z: number, strength: number) {
@@ -221,12 +230,15 @@ export class ShorelineTile {
   }
 
   private hulls() {
-    if (!seaWake.hasActive) return
+    if (!seaWake.hasActive) { this.pressure.fill(0); return }
     for (let z = (Math.floor(this.z / WAKE_CELL) + .5) * WAKE_CELL; z < this.z + SPAN; z += WAKE_CELL) {
       for (let x = (Math.floor(this.x / WAKE_CELL) + .5) * WAKE_CELL; x < this.x + SPAN; x += WAKE_CELL) {
         const cover = seaWake.coverAt(x, z)
-        if (cover > 0 && Math.abs(seaWake.touchAt(x, z) - this.level) <= seaWake.spanAt(x, z) + .12)
-          this.wake(x, z, cover * .65)
+        const i = wrap(Math.floor(z / WAKE_CELL), WAKE_N) * WAKE_N + wrap(Math.floor(x / WAKE_CELL), WAKE_N)
+        const change = Math.abs(cover - this.pressure[i])
+        this.pressure[i] = cover
+        if (change > .01 && Math.abs(seaWake.touchAt(x, z) - this.level) <= seaWake.spanAt(x, z) + .12)
+          this.wake(x, z, Math.min(.8, change * 2.5))
       }
     }
   }
@@ -235,9 +247,9 @@ export class ShorelineTile {
   step(t: number, wx: number, wz: number) {
     const old = this.previous, out = this.next
     this.live = false
+    out.fill(0)
     for (let j = 1; j < N - 1; j++) {
       for (let k = j * N + 1; k < j * N + N - 1; k++) {
-        out[k] = 0
         if (this.distance[k] <= 0) continue
         const src = this.source[k]
         if (!src && !old[k] && !old[k - 1] && !old[k + 1] && !old[k - N] && !old[k + N]) continue
@@ -263,8 +275,9 @@ export class ShorelineTile {
   update(cx: number, cz: number, level: number, time: number, bed: WaterBed, scene: T.Scene) {
     const target = Math.floor(time * 60)
     if (!Number.isFinite(cx + cz + level + target)) return false
-    if (target === this.tick && level === this.level && Math.max(Math.abs(cx - this.x - 32), Math.abs(cz - this.z - 32)) <= 1) return false
-    if (level !== this.level || Math.max(Math.abs(cx - this.x - 32), Math.abs(cz - this.z - 32)) > 1 || time - this.lastBuild > 2) {
+    const moved = Math.max(Math.abs(cx - this.x - 32), Math.abs(cz - this.z - 32)) > 1
+    if (target === this.tick && level === this.level && !moved) return false
+    if (level !== this.level || moved || time - this.lastBuild > 2) {
       this.recenter(cx, cz, level, bed, scene)
       this.lastBuild = time
     }
@@ -278,10 +291,7 @@ export class ShorelineTile {
     if (dirty) {
       const wind = currentSeaDetailSnapshot()
       while (this.tick < target) this.step(++this.tick / 60, wind.windCos, wind.windSin)
-      for (let k = 0; k < CELLS; k++) {
-        this.pixels[2 * k] = Math.round(this.previous[k] * 255)
-        this.pixels[2 * k + 1] = Math.round((.5 + this.distance[k] / (2 * BAND)) * 255)
-      }
+      for (let k = 0; k < CELLS; k++) this.pixels[2 * k] = this.previous[k] * 255 + .5
     } else this.tick = target
     return dirty
   }
@@ -292,15 +302,11 @@ export class ShorelineTile {
 /** One linearly filtered RG8 sample for both density and signed distance. */
 export function createShoreFoam(level: T.Node<'float'> & { value: number }) {
   let bed: WaterBed | undefined, coast = false, tile: ShorelineTile | undefined
-  const map = new T.DataTexture(new Uint8Array(CELLS * 2), N, N, T.RGFormat)
-  map.magFilter = map.minFilter = T.LinearFilter
-  map.name = 'Shoreline foam'
-  map.needsUpdate = true
-  const sampler = texture(map)
+  let map: T.DataTexture | undefined
   const state = new T.Vector4()
   const window = uniform(state).setGroup(renderGroup).onRenderUpdate(({ camera, scene }) => {
     state.z = 0
-    if (!coast || !bed || !camera || !scene || !waterShoreFoamTile.value || qualityLevel.value < 3) return state
+    if (!map || !coast || !bed || !camera || !scene || !waterShoreFoamTile.value || qualityLevel.value < 3) return state
     const p = camera.position
     if (Math.abs(p.y - level.value) > 80) return state
     if (!tile) {
@@ -314,8 +320,15 @@ export function createShoreFoam(level: T.Node<'float'> & { value: number }) {
   return {
     setBed(value: WaterBed) { bed = value; coast = false; tile = undefined },
     setWorld(world: CanopyWorld) { coast = hasCoast(world.settings) },
-    dispose() { map.dispose(); tile = undefined; bed = undefined },
+    dispose() { map?.dispose(); tile = undefined; bed = undefined },
     foam(at: T.Node<'vec2'>, lace: () => T.Node<'float'>) {
+      if (!map) {
+        map = new T.DataTexture(new Uint8Array(CELLS * 2), N, N, T.RGFormat)
+        map.magFilter = map.minFilter = T.LinearFilter
+        map.name = 'Shoreline foam'
+        map.needsUpdate = true
+      }
+      const sampler = texture(map)
       return Fn(() => {
         const result = float(0).toVar()
         const delta = at.sub(window.xy).toVar()
@@ -323,7 +336,8 @@ export function createShoreFoam(level: T.Node<'float'> & { value: number }) {
         If(faceDirection.greaterThan(0).and(window.z.greaterThan(0)).and(edge.lessThan(32)), () => {
           const data = sampler.sample(delta.div(SPAN).add(.5)).level(float(0)).rg.toVar()
           If(data.x.greaterThan(.01), () => {
-            const mask = smoothstep(.12, .64, data.x.add(lace().mul(.32)))
+            // Tear openings in the advancing edge. The fine noise cannot light a dry texel.
+            const mask = smoothstep(.06, .36, data.x.sub(abs(lace()).mul(.54)))
             const wet = smoothstep(.49, .54, data.y)
             result.assign(mask.mul(wet).mul(smoothstep(24, 32, edge).oneMinus()))
           })

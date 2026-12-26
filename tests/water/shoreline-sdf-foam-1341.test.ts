@@ -91,6 +91,25 @@ describe('local breaking foam', () => {
 
 const saved = params.snapshot('all')
 afterEach(() => params.applySnapshot(saved))
+it('adds one sample only while the desktop tier is above Medium', () => {
+  params.set(qualityProfile.def.id, 2)
+  params.set(qualityLevel.def.id, 2)
+  const sea = createWaterSurface('sea')
+  const geo = apronGeometry({ size: 200, heightAt: () => -20 } as never, 100)
+  const mesh = new T.Mesh(geo, sea.material)
+  const bindings = (level: number) => {
+    params.set(qualityLevel.def.id, level)
+    sea.update(0)
+    const { fragment } = buildStages(mesh, T.WGSLNodeBuilder)
+    return (fragment.match(/:\s*texture_/g) ?? []).length
+  }
+  const medium = bindings(2)
+  expect(bindings(3)).toBe(medium + 1)
+  expect(bindings(1)).toBe(medium)
+  geo.dispose()
+  sea.material.dispose()
+})
+
 it('builds above-water detail within stage limits in both WGSL precisions and GLSL', () => {
   params.set(qualityProfile.def.id, 2)
   params.set(qualityLevel.def.id, 3)
