@@ -23,9 +23,13 @@ export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<Tr
 /** Every group of animals in the Tropic sea, in the order they are sculpted. */
 export const TROPIC_SEA: readonly TropicSeaPart[] = [reef, greatWhales]
 
+/** The bones of the largest animal sculpted into the stage's own batch, an octopus. */
+export const REEF_BONES = 44
+
 /** Several parts as one cast. */
 function together(parts: readonly SeaCast<TropicSeaPlan>[]): SeaCast<TropicSeaPlan> {
   return {
+    later: parts.flatMap(part => part.later ?? []),
     *built() {
       for (const part of parts) {
         const finishing = part.built?.()
@@ -71,7 +75,7 @@ function* tropicSeaSteps(ctx: SeaFamilyContext, parts: readonly TropicSeaPart[] 
       } finally {
         if (!whole) for (const other of built) other.dispose()
       }
-    })
+    }, REEF_BONES)
   } catch (error) {
     if (!failed || parts.length < 2) throw error
     console.error(`[cast] tropic-sea: ${failed.name || 'one part'} failed to mount`, error)

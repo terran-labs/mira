@@ -19,6 +19,7 @@
  * It is a look. Nothing here moves the ground, a collider or where lava burns.
  */
 import * as THREE from 'three/webgpu'
+import { drain, type SliceStep } from '../../core/sliced'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import { Fn, If, Loop, float, floor, fract, max, min, mix, renderGroup, sin, texture, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
@@ -247,6 +248,8 @@ export const BANK_NEAR_REACH = 12, BANK_FAR_REACH = 28
 /** The near field is used inside this distance of the camera, the far one out to the second. */
 export const BANK_NEAR_RANGE = 52, BANK_FAR_RANGE = 440
 const HYSTERESIS = 16
+/** Texels along a tile's side: a window is written a tile at a time. */
+const TILE = 16
 
 const half = (v: number) => THREE.DataUtils.toHalfFloat(v)
 const BYTE_TO_HALF = Uint16Array.from({ length: 256 }, (_, b) => half(b / 255))
@@ -346,6 +349,10 @@ class BankWindow {
   private oz = NaN
   private readonly hit: BankHit = { distance: 0, dirX: 0, dirZ: 0, surface: 0 }
   private readonly far: number
+  /** Counts the writings begun and the clears: a writing that another overtook stops. */
+  private turn = 0
+  /** A writing was stopped halfway: the texture has not been told of what it wrote. */
+  private halfway = false
   private fullDirty = true
   private dirtyRects = new Int32Array(32)
   private dirtyCount = 0
@@ -361,6 +368,8 @@ class BankWindow {
   }
   get span(): number { return FIELD_N * this.cell }
   clear(): void {
+    this.turn++
+    this.halfway = false
     const d = this.data
     for (let i = 0; i < d.length; i += 4) { d[i] = this.far; d[i + 1] = 0; d[i + 2] = 0; d[i + 3] = 0 }
     this.ox = NaN; this.oz = NaN
@@ -491,53 +500,67 @@ class BankWindow {
     const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
     const known = Number.isFinite(this.ox) && Number.isFinite(this.oz)
     if (known && Math.abs(nx - this.ox) < HYSTERESIS && Math.abs(nz - this.oz) < HYSTERESIS) return 0
-    const dx = nx - this.ox, dz = nz - this.oz
-    let written = 0
-    let changed = false
-    if (!known || Math.abs(dx) >= FIELD_N || Math.abs(dz) >= FIELD_N) {
-      const r = this.stamp(sources, nx, nz, nx + FIELD_N - 1, nz + FIELD_N - 1)
-      written += r.written; changed = changed || r.changed
-    } else {
-      if (dx > 0) { const r = this.stamp(sources, this.ox + FIELD_N, nz, nx + FIELD_N - 1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
-      else if (dx < 0) { const r = this.stamp(sources, nx, nz, this.ox - 1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
-      const x0 = Math.max(nx, this.ox), x1 = Math.min(nx + FIELD_N - 1, this.ox + FIELD_N - 1)
+    return drain(this.moveSteps(sources, nx, nz))
+  }
+  /** `update` in pieces of a tile (#1343). Left halfway, or overtaken by an `update`, it counts for nothing and the window is written whole. */
+  *fillSteps(sources: BankSources, x: number, z: number, local = false): Generator<SliceStep, void> {
+    if (!Number.isFinite(x) || !Number.isFinite(z)) return
+    if (local !== this.local) { this.local = local; this.clear() }
+    const nx = Math.floor(x / this.cell) - FIELD_N / 2, nz = Math.floor(z / this.cell) - FIELD_N / 2
+    if (nx !== this.ox || nz !== this.oz) yield* this.moveSteps(sources, nx, nz)
+  }
+  private *moveSteps(sources: BankSources, nx: number, nz: number): Generator<SliceStep, number> {
+    const turn = ++this.turn, ox = this.ox, oz = this.oz, dx = nx - ox, dz = nz - oz
+    // Texels of the old place are written over from here on: until the last is there the window stands nowhere.
+    this.ox = NaN; this.oz = NaN
+    const untold = this.halfway
+    this.halfway = true
+    const rects: [number, number, number, number][] = []
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || Math.abs(dx) >= FIELD_N || Math.abs(dz) >= FIELD_N) rects.push([nx, nz, nx + FIELD_N - 1, nz + FIELD_N - 1])
+    else {
+      if (dx > 0) rects.push([ox + FIELD_N, nz, nx + FIELD_N - 1, nz + FIELD_N - 1])
+      else if (dx < 0) rects.push([nx, nz, ox - 1, nz + FIELD_N - 1])
+      const x0 = Math.max(nx, ox), x1 = Math.min(nx + FIELD_N - 1, ox + FIELD_N - 1)
       if (x0 <= x1) {
-        if (dz > 0) { const r = this.stamp(sources, x0, this.oz + FIELD_N, x1, nz + FIELD_N - 1); written += r.written; changed = changed || r.changed }
-        else if (dz < 0) { const r = this.stamp(sources, x0, nz, x1, this.oz - 1); written += r.written; changed = changed || r.changed }
+        if (dz > 0) rects.push([x0, oz + FIELD_N, x1, nz + FIELD_N - 1])
+        else if (dz < 0) rects.push([x0, nz, x1, oz - 1])
       }
     }
+    let written = 0, changed = false
+    for (const [ix0, iz0, ix1, iz1] of rects) {
+      const near = this.within(sources, ix0, iz0, ix1, iz1)
+      let anew = untold
+      for (let z0 = iz0; z0 <= iz1; z0 += TILE) for (let x0 = ix0; x0 <= ix1; x0 += TILE) {
+        if (this.stamp(near, x0, z0, Math.min(ix1, x0 + TILE - 1), Math.min(iz1, z0 + TILE - 1))) anew = true
+        yield
+        if (turn !== this.turn) return written
+      }
+      if (anew) { this.markWorldRect(ix0, iz0, ix1, iz1); changed = true }
+      written += (ix1 - ix0 + 1) * (iz1 - iz0 + 1)
+    }
     this.ox = nx; this.oz = nz
+    this.halfway = false
     if (changed) this.commitDirty()
     return written
   }
-  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): { written: number; changed: boolean } {
-    const d = this.data, cell = this.cell, hit = this.hit, reach = this.reach
-    // Sources within reach of the rectangle, so a texel asks only those.
-    const local = nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
+  /** The sources within reach of a rectangle of texels. */
+  private within(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): BankSources {
+    const { cell, reach } = this
+    return nearSources(sources, (ix0 + ix1 + 1) * 0.5 * cell, (iz0 + iz1 + 1) * 0.5 * cell, (ix1 - ix0 + 1) * 0.5 * cell + reach, (iz1 - iz0 + 1) * 0.5 * cell + reach)
+  }
+  /** Write one tile; whether a texel is another than before. Its texels ask only the lava within reach of the tile (#1343). */
+  private stamp(sources: BankSources, ix0: number, iz0: number, ix1: number, iz1: number): boolean {
+    const d = this.data, cell = this.cell, hit = this.hit, reach = this.reach, far = this.far
+    const local = this.within(sources, ix0, iz0, ix1, iz1)
     const none = local.strips.length === 0 && local.discs.length === 0
     let changed = false
-    if (none) {
-      const far = this.far
-      for (let iz = iz0; iz <= iz1; iz++) {
-        const row = (iz & FIELD_MASK) * FIELD_N
-        for (let ix = ix0; ix <= ix1; ix++) {
-          const o = (row + (ix & FIELD_MASK)) * 4
-          if (d[o] !== far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
-            d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
-            changed = true
-          }
-        }
-      }
-      if (changed) this.markWorldRect(ix0, iz0, ix1, iz1)
-      return { written: (ix1 - ix0 + 1) * (iz1 - iz0 + 1), changed }
-    }
     for (let iz = iz0; iz <= iz1; iz++) {
       const row = (iz & FIELD_MASK) * FIELD_N, wz = (iz + 0.5) * cell
       for (let ix = ix0; ix <= ix1; ix++) {
         const o = (row + (ix & FIELD_MASK)) * 4
-        if (!bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) {
-          if (d[o] !== this.far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
-            d[o] = this.far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
+        if (none || !bankAt(local, (ix + 0.5) * cell, wz, reach, hit)) {
+          if (d[o] !== far || d[o + 1] !== 0 || d[o + 2] !== 0 || d[o + 3] !== 0) {
+            d[o] = far; d[o + 1] = 0; d[o + 2] = 0; d[o + 3] = 0
             changed = true
           }
           continue
@@ -550,8 +573,7 @@ class BankWindow {
         }
       }
     }
-    if (changed) this.markWorldRect(ix0, iz0, ix1, iz1)
-    return { written: (ix1 - ix0 + 1) * (iz1 - iz0 + 1), changed }
+    return changed
   }
   /** What the texture holds at a world point inside the window (nearest texel). For tests. */
   read(x: number, z: number): BankHit {
@@ -982,6 +1004,13 @@ export class LavaBankField {
       queue.writeTexture(this.uploadDest, layerData, this.uploadLayout, this.uploadSize)
       this.historyDirty = false
     }
+  }
+  /** Write both windows round (x, z) ahead of the first `update`, a tile at a time (#1343). */
+  *fillSteps(x: number, z: number): Generator<SliceStep, void> {
+    if (!this.active || bankStyleNow() === 0) return
+    const local = lavaContactLocal.value === true
+    yield* this.near.fillSteps(this.sources, x, z, local)
+    yield* this.far.fillSteps(this.sources, x, z, local)
   }
   /** Returns the texels written this call (0 on most frames). */
   update(cameraX: number, cameraZ: number, dim: number): number {

@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
 import { presetCell } from '../../src/core/quality'
+import { LateJob } from '../../src/core/sliced'
 import {
-  BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
+  BANK_FAR_CELL, BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
 import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
@@ -204,6 +205,82 @@ describe('the rolling field', () => {
     }
     expect(field.texture.version).toBe(vBefore)
     field.dispose()
+  })
+})
+
+describe('the first fill, behind the loading cover (#1343)', () => {
+  // Forty rivers and a dozen pools on a world that repeats, thick enough that most tiles have several within reach.
+  const random = (n: number) => (Math.imul(n + 1, 2654435761) >>> 0) / 2 ** 32
+  const many: BankSources = {
+    strips: Array.from({ length: 40 }, (_, k) => ({
+      half: 2 + 5 * random(k), points: Array.from({ length: 9 }, (_, i) => ({ x: 1200 * random(k + 50) + i * 14, y: 5 + 9 * random(k + i), z: 1200 * random(k + 90) + 40 * random(k * 9 + i + 200) })),
+    })),
+    discs: Array.from({ length: 12 }, (_, k) => ({ x: 1200 * random(k + 700), z: 1200 * random(k + 800), radius: 4 + 20 * random(k + 900), surface: 20 * random(k) })),
+    worldSize: 1200,
+  }
+  const start = () => {
+    params.set(lavaBankStyle.def.id, 1)
+    const field = new LavaBankField()
+    field.setSources(many)
+    return field
+  }
+  const texels = (field: LavaBankField) => Array.from(field.texture.image.data as Uint16Array)
+  /** Finish what is begun and leave it to `after` pieces if given. */
+  const fill = (field: LavaBankField, x: number, z: number, after = Infinity) => {
+    const job = field.fillSteps(x, z)
+    for (let i = 0; i < after && !job.next().done; i++) { /* a tile */ }
+    return job
+  }
+
+  it('holds at every spot what the whole of the lava says there, across the seam too', () => {
+    const field = start(), h = hit(), half = DataUtils.toHalfFloat, data = field.texture.image.data as Uint16Array
+    for (const [x, z] of [[600, 600], [3, 1195]]) {
+      field.update(x, z, 1)
+      let wrong = 0, near = 0
+      for (const [layer, cell, reach] of [[0, BANK_NEAR_CELL, BANK_NEAR_REACH], [1, BANK_FAR_CELL, BANK_FAR_REACH]]) {
+        const ox = Math.floor(x / cell) - 128, oz = Math.floor(z / cell) - 128
+        for (let iz = oz; iz < oz + 256; iz += 3) for (let ix = ox; ix < ox + 256; ix++) {
+          const any = bankAt(many, (ix + .5) * cell, (iz + .5) * cell, reach, h), o = (layer * 65536 + (iz & 255) * 256 + (ix & 255)) * 4
+          const want = any ? [h.distance, h.dirX, h.dirZ, h.surface] : [reach, 0, 0, 0]
+          if (any) near++
+          if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+        }
+      }
+      expect(near).toBeGreaterThan(1000)
+      expect(wrong).toBe(0)
+    }
+    field.dispose()
+  })
+
+  it('leaves nothing to write in the first frame of play, and holds the same', async () => {
+    const ahead = start(), plain = start()
+    await new LateJob(ahead.fillSteps(600, 600)).covered(async () => {}, 'x', 0)
+    expect(ahead.update(601, 601, 1)).toBe(0)
+    plain.update(600, 600, 1)
+    expect(texels(ahead)).toEqual(texels(plain))
+    ahead.dispose(); plain.dispose()
+  })
+
+  it('writes and uploads the whole again when play opens in the middle of it', () => {
+    const half = start(), plain = start()
+    const job = fill(half, 600, 600, 150)
+    half.texture.clearLayerUpdates()
+    expect(half.update(600, 600, 1)).toBe(2 * 256 * 256)
+    expect([...half.texture.layerUpdates]).toEqual([0, 1])
+    // What is left of the fill writes nothing over it.
+    expect(job.next().done && half.update(600, 600, 1)).toBe(0)
+    plain.update(600, 600, 1)
+    expect(texels(half)).toEqual(texels(plain))
+    // The same over a window that stood elsewhere, and on a world that is left.
+    fill(half, 900, 600, 20)
+    half.update(600, 600, 1)
+    expect(texels(half)).toEqual(texels(plain))
+    const left = fill(half, 300, 300, 20)
+    half.setSources({ strips: [], discs: [], worldSize: 1200 })
+    const blank = texels(half)
+    while (!left.next().done) { /* the rest, if there were one */ }
+    expect(texels(half)).toEqual(blank)
+    half.dispose(); plain.dispose()
   })
 })
 

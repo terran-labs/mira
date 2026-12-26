@@ -18,7 +18,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../../core/Game'
 import { resolvedQualityProfile } from '../../../core/quality'
-import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
@@ -176,6 +176,9 @@ export function perchedGlance(kind: Kind, index: number) {
   return { notices, look }
 }
 
+/** The bones of each bird, for the shader they share. */
+export const SKY_BONES = 17
+
 interface Bird {
   glance: ReturnType<typeof perchedGlance>
   root: THREE.Group
@@ -225,24 +228,43 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     palette.dispose()
     group.removeFromParent()
   }
-  for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
-    yield
-    const root = joint(group, kind.name)
-    root.rotation.order = 'YZX'
-    root.scale.setScalar(kind.scale)
-    const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
-    model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
-    birds.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
-  }
-  yield
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
   // Birds are in the open sky: no shadow pass for them on any profile. One that sits has its shade on the rock.
-  yield* batch.buildSteps(group, palette.fur, palette.polished, false, (x, z) => ctx.sampler.heightAt(x, z))
+  batch.standIn(group, palette.fur, palette.polished, false, SKY_BONES, ground)
   markStaticCurveTree(group)
+  // Sculpted while the entry's shaders compile (#1113), a bird at a time.
+  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+    const flock: Bird[] = []
+    for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+      yield
+      const root = joint(group, kind.name)
+      root.visible = false // until `update` has given it its place
+      root.rotation.order = 'YZX'
+      root.scale.setScalar(kind.scale)
+      const model = kind.build({ mobile, palette, batch, random: randomStream(seed ^ (0x5c1 + i * 977)) }, root)
+      model.pose(newBirdPose(), 0) // sitting: the shade under it is cut to this shape
+      flock.push({ root, model, kind, glance: perchedGlance(kind, i), flight: newFlightPose(), seed: ((seed ^ (i * 2654435761)) >>> 0) % 997 / 997 })
+    }
+    yield
+    yield* batch.buildSteps(group, palette.fur, palette.polished, false, ground)
+    markStaticCurveTree(group)
+    birds.push(...flock)
+  })())
 
   const warmMeshes = function* (): Iterable<THREE.Mesh> { yield* batch.warmMeshes(camera) }
-  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warmUp = {
+    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      await bodies.covered(yieldFrame, 'Building mountain birds')
+      // Pose them as they were last, so that one by the arrival is drawn and uploaded under the cover too.
+      update(last)
+    },
+    dispose() {},
+  }
   const warming = typeof game.add === 'function'
   if (warming) game.add(warmUp, 'Sky life warm-up')
+  // Nobody else will open a cover for them.
+  else yield* bodies.steps()
 
   // One registry id per species, so a pair or a flock shares a Field guide page (#885) and a
   // later family's eagle cannot collide with this one: 'Raven third' is 'alpine-raven'.
@@ -250,13 +272,18 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     'alpine-' + name.replace(/ (mate|second|third)$/, '').toLowerCase().replace(/[^a-z]+/g, '-')
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!group.visible) return
+    // Search may ask before they have bodies. They are where their plan has them, about a metre each way.
+    if (!bodies.done) for (const [i, kind] of ALPINE_SKY_CAST.entries()) {
+      const { x, y, z } = flightPose(plan.paths[i], dayNow(), asked)
+      visit(x + group.position.x, y, z + group.position.z, 1, undefined, speciesId(kind.name), kind.name, true, 0)
+    }
     for (const bird of birds) {
       visit(bird.root.position.x + group.position.x, bird.root.position.y, bird.root.position.z + group.position.z,
         bird.model.span * bird.kind.scale * .5, undefined, speciesId(bird.kind.name), bird.kind.name, true, bird.glance.notices)
     }
   })
 
-  const pose = newBirdPose()
+  const pose = newBirdPose(), asked = newFlightPose()
   const eye = new THREE.Vector3()
   let shown = Number.NaN, last = 0, disposed = false
 
@@ -275,6 +302,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       if (!initialized || !(Math.abs(room - shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt * (1 + Math.max(-.5, Math.min(.5, (room - shown - dt) * .5)))
     }
+    // Play that opened without them, after an entry that ran out of time.
+    if (!bodies.done && game.worldInView) void bodies.sliced()
     const reach = faunaRange.value
     group.visible = reach > 0
     if (!group.visible) return
@@ -311,6 +340,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   function dispose(): void {
     if (disposed) return
     disposed = true
+    bodies.drop()
     unregisterWildlife()
     if (warming) game.remove(warmUp)
     batch.dispose()

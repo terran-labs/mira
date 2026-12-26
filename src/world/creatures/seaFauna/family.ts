@@ -16,7 +16,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
-import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
@@ -130,6 +130,11 @@ export interface SeaStage {
   mobile: boolean
   data: TerrainData
   fields: SeaFields
+  /**
+   * Leave a skin for later: it is sculpted into `coat` in the order asked, while the entry's shaders compile (#1113).
+   * Make the root and its joints now. They are what a pose moves and what Search and the links ask about.
+   */
+  later(sculpt: () => void): void
 }
 
 /** One frame, as every family sees it. */
@@ -169,6 +174,8 @@ export interface SeaCast<P> {
    * so it must leave the pose alone that is drawn and reported.
    */
   whereabouts?(animal: string, t: number, plan: P): Whereabouts | undefined
+  /** What it still has to sculpt while the entry's shaders compile (#1113). Until then it draws nothing, and `meshes` stands in for it. */
+  later?: readonly LateJob[]
   /** Instanced meshes of its own, for the covered warm-up draw. */
   meshes?(): Iterable<THREE.Mesh>
   dispose(): void
@@ -202,14 +209,15 @@ type SeaBuilder<P> = (stage: SeaStage, plan: P) => Generator<SliceStep, SeaCast<
 /**
  * Mount a family: `planOf` plans it for a sea, `build` sculpts its animals before the batch is built.
  * A piece at a time (#866). Closed early or failing, it takes back what it had made.
+ * `bones`: how many the largest animal in the stage's own batch has. A family that says so may leave its skins for later (`SeaStage.later`).
  */
 export const mountSeaFamily = <P>(ctx: SeaFamilyContext, name: string, planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
-  build: SeaBuilder<P>): Generator<SliceStep, SeaFamilyHandle<P>> => orTakenBack(taken => mount(taken, ctx, name, planOf, build))
+  build: SeaBuilder<P>, bones = 0): Generator<SliceStep, SeaFamilyHandle<P>> => orTakenBack(taken => mount(taken, ctx, name, planOf, build, bones))
 
 function* mount<P>(
   taken: { drop: () => void }, ctx: SeaFamilyContext, name: string,
   planOf: (data: TerrainData, sea: WhaleSharkSea) => Generator<SliceStep, P>,
-  build: SeaBuilder<P>,
+  build: SeaBuilder<P>, bones: number,
 ): Generator<SliceStep, SeaFamilyHandle<P>> {
   const { game, data } = ctx
   const { scene, camera } = game
@@ -247,16 +255,32 @@ function* mount<P>(
     palette.dispose()
   }
   taken.drop = putAway
-  const cast = yield* build({ game, group, coat, mobile, data, fields }, plan)
+  // Nobody will open a cover for a family without a game.
+  const registered = typeof game.add === 'function'
+  const skins: (() => void)[] = []
+  const later = (sculpt: () => void): void => { if (registered && bones > 0) skins.push(sculpt); else sculpt() }
+  const cast = yield* build({ game, group, coat, mobile, data, fields, later }, plan)
   taken.drop = () => { cast.dispose(); putAway() }
-  yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile)
-  // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
-  // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
-  // them shadows of things too small or too far to shade anything). Local, until #886.
-  for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
-  const finishing = cast.built?.()
-  if (finishing) yield* finishing
-  markStaticCurveTree(group)
+  const coats = new LateJob(coatSteps())
+  if (skins.length) {
+    batch.standIn(group, palette.fur, palette.polished, !mobile, bones)
+    markStaticCurveTree(group)
+  } else yield* coats.steps()
+  function* coatSteps(): Generator<SliceStep, void> {
+    for (const sculpt of skins) {
+      // One that fails must not cost the sea its other animals.
+      try { sculpt() } catch (error) { console.error(`[cast] ${name}: an animal could not be sculpted`, error) }
+      yield
+    }
+    yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile)
+    // Only a near coat casts a shadow: nothing here is culled by the view, so every mesh that
+    // casts is drawn again in each shadow cascade (a close pod came to 45 draws, two thirds of
+    // them shadows of things too small or too far to shade anything). Local, until #886.
+    for (const child of group.children) if (child.name !== 'Wildlife warm-up' && !child.name.endsWith(', near coat')) child.castShadow = false
+    const finishing = cast.built?.()
+    if (finishing) yield* finishing
+    markStaticCurveTree(group)
+  }
 
   let disposed = false
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
@@ -265,8 +289,16 @@ function* mount<P>(
     if (cast.meshes) yield* cast.meshes()
     yield* fields.warm(camera)
   }
-  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
-  const registered = typeof game.add === 'function'
+  const warmUp = {
+    precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      const jobs = [coats, ...cast.later ?? []].filter(job => !job.done)
+      for (const job of jobs) await job.covered(yieldFrame, 'Building sea animals')
+      // Pose them again as they were last, so that those by the arrival are drawn and uploaded under the cover too.
+      if (jobs.length && !disposed && Number.isFinite(last)) update(last)
+    },
+    dispose() {},
+  }
   if (registered) game.add(warmUp, `${name} warm-up`)
 
   const eye = new THREE.Vector3()
@@ -278,6 +310,8 @@ function* mount<P>(
 
   const update = (seconds: number): void => {
     const p = current()
+    // Play that opened without their skins, after an entry that ran out of time.
+    if (!coats.done && game.worldInView) void coats.sliced()
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     fields.settle()
@@ -326,6 +360,7 @@ function* mount<P>(
       disposed = true
       unregister()
       if (registered) game.remove(warmUp)
+      coats.drop()
       cast.dispose()
       putAway()
     },

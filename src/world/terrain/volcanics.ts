@@ -60,7 +60,7 @@ import { WaterfallMist, cascadeSpraySources, fallsFromRivers } from '../water/mi
 import { type ConfluencePoint, type ContainedHalfWidth, blendCascadeShelves, clipRiverAboveLevel, computeContainedHalfWidths, confluenceLine, createFallMaterial, drapedRivers, IN_STILL, receivingWater, riverCrossing, riverPieces, seatLevel, waterRiverLines } from '../water/falls'
 import { paletteFor } from './palettes'
 import { retire } from '../../core/retire'
-import { drain, type SliceStep } from '../../core/sliced'
+import { drain, LateJob, type SliceStep } from '../../core/sliced'
 
 /**
  * Draw order for water surfaces among transparent things. Water writes no depth, so whatever
@@ -966,8 +966,15 @@ export class Volcanics implements System {
     this.finishPendingInland()
   }
 
-  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
+    await this.warmInland(yieldFrame)
+    // Where the lava is, round the arrival: all of it in the first frame of play stood still for 0.4 s on a phone (#1343).
+    const at = this.camera?.position
+    if (at && this.banksWanted) await new LateJob(this.banks.fillSteps(at.x, at.z)).covered(yieldFrame, 'Mapping lava banks')
+  }
+
+  /** Build deferred inland water, lava, and bank-stone meshes while entry pipelines compile (#151). */
+  private async warmInland(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     const p = this.pendingInland
     if (!p) return
     const rev = p.revision
