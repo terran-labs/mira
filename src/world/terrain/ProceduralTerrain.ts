@@ -418,7 +418,7 @@ export class ProceduralTerrain implements Terrain {
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaGround,
       lakeHabitat: this.lakeFloor?.habitat(),
-      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout(), cups: () => this.mireFlora?.cups },
       garden: this.grottos,
       plants,
       leads: this.faunaLeads,

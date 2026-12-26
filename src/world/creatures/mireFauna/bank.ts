@@ -5,6 +5,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
@@ -50,6 +51,36 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 
 /** Eight ways round a stem. */
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
+
+// Use the actual grove, including pads behind the camera. Favour a short
+// distance to open water, then the family's own bank. One frog per pad.
+export function frogPads(ctx: WorldFaunaContext, bank: Site) {
+  const { sampler, grove, data: { size } } = ctx
+  const choices = new WeakMap<readonly MireCup[], number[]>()
+  function shore(p: Site) {
+    if (!grove) return Infinity
+    for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
+      const x = wrapCoord(p.x+r*dx,size), z = wrapCoord(p.z+r*dz,size)
+      if (sampler.heightAt(x,z) < grove.waterAt(x,z)) return r
+    }
+    return Infinity
+  }
+  return (cups: readonly MireCup[]) => {
+    const known = choices.get(cups)
+    if (known) return known
+    const pads = cups.flatMap(({ p }, index) => {
+      if (p.kind !== 'ripple') return []
+      const water = shore(p)
+      const distance = wrapDelta(bank.x,p.x,size)**2+wrapDelta(bank.z,p.z,size)**2
+      return Number.isFinite(water) ? [{ index, water, distance }] : []
+    })
+    pads.sort((a,b) => a.water-b.water || a.distance-b.distance || a.index-b.index)
+    const order = pads.map(p => p.index)
+    choices.set(cups,order)
+    return order
+  }
+}
+
 export const lane = (i: number) => (i - 1) * 1.65
 export const edge = (i: number) => i ? 4.6 : -3.9
 

@@ -23,7 +23,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
+import { CAPYBARA_SIZE, frogPads, planMireSteps, type MirePlan } from './bank'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
@@ -71,6 +71,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
   for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike(frog,() => frog(frogCoat,plant,i))); yield }
   const animals = [...family,...birds,...frogs]
+  const choosePads = frogPads(ctx,plan.bank)
   const roots = animals.map(a => a.root)
   top.add(...roots)
   for (const { root } of family) root.userData.onLegs = true
@@ -100,7 +101,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
-      root, small, bounds, actor, field:createCreatureShieldState(),
+      root, small, bounds, actor, field:createCreatureShieldState(), onPad:false,
       firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
@@ -186,8 +187,16 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.
       top.position.set(0,0,0)
+      const cups = ctx.grove?.cups?.()
+      const pads = cups && choosePads(cups)
       for (let i=0;i<animals.length;i++) {
-        animals[i].pose(frame)
+        // Every other frog can take a pad. Until the grove is ready, or
+        // where there are too few pads, keep its crown or lantern instead.
+        const frogIndex = i-family.length-birds.length
+        const slot = frogIndex>=0 && frogIndex%2===1 ? pads?.[(frogIndex-1)/2] : undefined
+        const pad = slot===undefined ? undefined : cups?.[slot]
+        residents[i].onPad = !!pad
+        animals[i].pose(frame,pad)
         const {root,actor,bounds,open} = residents[i]
         open?.()
         actor.x = root.position.x + bounds.offsetX*Math.cos(root.rotation.y)
@@ -202,6 +211,12 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     let visible = 0
     for (const a of residents) {
       const p = a.root.position
+      // A pad can be on a different bank across the seam. Keep the
+      // registry in world coordinates and only wrap the drawn frog.
+      if (a.onPad) {
+        p.x = nearestImage(p.x,eye.x,data.size)-top.position.x
+        p.z = nearestImage(p.z,eye.z,data.size)-top.position.z
+      }
       a.distance = ((p.x+top.position.x-eye.x)**2+(p.y-eye.y)**2+(p.z+top.position.z-eye.z)**2) /
         (a.small ? .035 : 1)
       a.root.visible = top.visible && a.distance < Math.max(far,a.firstSight)**2

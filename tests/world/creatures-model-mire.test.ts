@@ -7,6 +7,9 @@ import {
 } from '../../src/world/creatures/mireFauna/models'
 import { capybara, frog, frogSeats, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
+import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
+import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { LodField } from '../../src/world/lod/lodTransitions'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
 
@@ -292,11 +295,87 @@ it.each([false,true])('keeps the frog attached through a leap and expands the ca
   check.dispose()
 })
 
+// Measure the posed skin against the triangles under it, including the tilt of a moving leaf.
+function checkLeaf(root: THREE.Group, leaf: THREE.BufferGeometry, at: THREE.Matrix4, seat: typeof frogSeats.ripple[number]) {
+  const near: THREE.Triangle[] = []
+  const q = new THREE.Vector3(), n = new THREE.Vector3()
+  const vertex = (i: number) => new THREE.Vector3().fromBufferAttribute(leaf.attributes.position,leaf.index!.getX(i)).applyMatrix4(at)
+  for (let k=0;k<leaf.index!.count;k+=3) {
+    const face = new THREE.Triangle(vertex(k),vertex(k+1),vertex(k+2))
+    if (face.closestPointToPoint(root.position,q).distanceTo(root.position)<.12) near.push(face)
+  }
+  expect(near.length).toBeGreaterThan(0)
+  const centre = new THREE.Vector3(seat.centre.x,seat.height,seat.centre.z).applyMatrix4(at)
+  const up = seat.tilt.clone().transformDirection(at)
+  let deepest = 0, lowest = Infinity, radius = 0
+  nearSkin(root,v=>{
+    const height = q.subVectors(v,centre).dot(up)
+    if (height < .003) radius = Math.max(radius,q.addScaledVector(up,-height).length())
+    let gap = Infinity, side = 0
+    for (const face of near) {
+      const d = face.closestPointToPoint(v,q).distanceTo(v)
+      if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
+    }
+    lowest = Math.min(lowest,gap)
+    if (side<0) deepest = Math.max(deepest,gap)
+  })
+  expect(radius).toBeGreaterThan(0)
+  expect(radius).toBeLessThanOrEqual(seat.radius)
+  if (deepest>.012 || lowest>.012) throw Error(`${root.name}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+}
+
+// A visitor can move the leaf, but cannot make the frog jump. Measure in
+// each drawn leaf's own space so a frog left at the resting height fails.
+it('rides the spring at both ends of a hop and keeps its own time', () => {
+  const ctx = sample(false)
+  const site = {kind:'ripple' as const,x:14,y:3,z:-18,scale:.83,yaw:.72,radius:5}
+  const grove = lobeGrove(new THREE.Scene(),[site],2048,new THREE.MeshBasicMaterial(),
+    {field:new LodField(MIRE_LOD,1),masked:false})
+  const item = grove.items[0], {root,pose} = frog(ctx,{...site,kind:'crown'},0)
+  const top = new THREE.Group()
+  top.add(root)
+  ctx.batch.build(top,ctx.palette.fur,ctx.palette.polished,false)
+  const frame = (t: number): Moment => ({t,now:1_800_000_000+t,night:1,ground:()=>0,visitors:[],size:2048})
+  try {
+    for (const [index,t] of [1,5].entries()) {
+      const leaf = item.leaves[index+2]
+      const onLeaf = () => {
+        grove.update(.016,site,111)
+        const matrix = new THREE.Matrix4()
+        const mesh = item.cups[0].mesh
+        mesh.getMatrixAt(index+2,matrix)
+        root.updateMatrix()
+        return matrix.invert().multiply(root.matrix)
+      }
+      pose(frame(t),item)
+      const rest = onLeaf()
+      leaf.tilt.setFromAxisAngle(new THREE.Vector3(1,0,0),.12)
+      pose({...frame(t),visitors:[{...site,id:1}]},item)
+      const riding = onLeaf()
+      for (let i=0;i<16;i++) expect(riding.elements[i]).toBeCloseTo(rest.elements[i],4)
+      const mesh = item.cups[0].mesh, at = new THREE.Matrix4()
+      mesh.getMatrixAt(index+2,at)
+      checkLeaf(root,mesh.geometry,at,frogSeats.ripple[index])
+    }
+    pose(frame(2.285),item)
+    const mid = root.position.clone()
+    pose(frame(0),item)
+    expect(mid.y-root.position.y).toBeGreaterThan(.05)
+    pose({...frame(2.285),visitors:[{...site,id:1}]},item)
+    expect(root.position).toEqual(mid)
+  } finally {
+    grove.dispose()
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+  }
+})
+
 // Found in pictures (#863): the frogs sat level on leaves that stand almost upright, so from one side
 // only their toes came through and from the other half a frog. Measured on the leaf the game grows.
 it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of its %s leaf',kind => {
   const plant = {kind,x:0,z:0,y:0,scale:1.3,yaw:.7}
-  const leaf = grow(kind,0,802).scale(1.3,1.3,1.3).rotateY(.7), corner = leaf.attributes.position, order = leaf.index!.array
+  const leaf = grow(kind,0,802)
+  const at = new THREE.Matrix4().makeRotationY(plant.yaw).scale(new THREE.Vector3().setScalar(plant.scale))
   for (let i=0;i<3;i++) {
     const ctx = sample(false), {root,pose} = frog(ctx,plant,i)
     const top = new THREE.Group()
@@ -305,37 +384,10 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
     // Mid rest on each side of the hop, whatever the frog's own start.
     for (const t of [8,17.4]) {
       pose({t:t-3*i-(kind==='crown' ? 1 : 0)+20,now:5,night:1,ground:() => 0,visitors:[],size:2048} satisfies Moment)
-      root.updateMatrixWorld(true)
-      const near: THREE.Triangle[] = []
-      const at = root.position, q = new THREE.Vector3(), n = new THREE.Vector3()
-      for (let k=0;k<order.length;k+=3) {
-        const face = new THREE.Triangle(...([0,1,2].map(j => new THREE.Vector3().fromBufferAttribute(corner,order[k+j])) as [THREE.Vector3,THREE.Vector3,THREE.Vector3]))
-        if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
-      }
-      expect(near.length).toBeGreaterThan(0)
-      // Check the toe pads against the planted leaf, including its scale and turn.
-      const seat = frogSeats[kind][i][t===8 ? 1 : 0]
-      const axis = new THREE.Vector3(0,1,0)
-      const centre = new THREE.Vector3(seat.centre.x,seat.height,seat.centre.z)
-        .applyAxisAngle(axis,plant.yaw).multiplyScalar(plant.scale)
-      const up = seat.tilt.clone().applyAxisAngle(axis,plant.yaw).normalize()
-      let deepest = 0, lowest = Infinity, radius = 0
-      nearSkin(root,v=>{
-        const height = q.subVectors(v,centre).dot(up)
-        if (height < .003) radius = Math.max(radius,q.addScaledVector(up,-height).length())
-        let gap = Infinity, side = 0
-        for (const face of near) {
-          const d = face.closestPointToPoint(v,q).distanceTo(v)
-          if (d<gap) { gap = d; side = face.getNormal(n).dot(q.subVectors(v,q))<0 ? -1 : 1 }
-        }
-        lowest = Math.min(lowest,gap)
-        if (side<0) deepest = Math.max(deepest,gap)
-      })
-      expect(radius).toBeGreaterThan(0)
-      expect(radius).toBeLessThanOrEqual(seat.radius)
-      if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
+      checkLeaf(root,leaf,at,frogSeats[kind][i][t===8 ? 1 : 0])
     }
     ctx.batch.dispose()
     ctx.palette.dispose()
   }
+  leaf.dispose()
 })

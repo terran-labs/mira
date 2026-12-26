@@ -3,6 +3,8 @@ import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { Site } from '../../terrain/mireFlora/grove'
+import { bladeMatrix } from '../../terrain/mireFlora/lobeContact'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
@@ -332,7 +334,7 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
 }
 
 // The centre and height are in plant coordinates. Tilt is the outward normal.
-// The frog needs a clear circle for its toes, in metres regardless of plant scale.
+// The contact test checks this circle for the toes, in metres regardless of plant scale.
 function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
   return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
 }
@@ -349,6 +351,12 @@ export const frogSeats = {
     [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
     [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
     [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
+  ],
+  // Centres of the clear triangles on the facing lips of blades 2 and 3.
+  // Each is local to its own blade, before the spring bends the neck.
+  ripple: [
+    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
+    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
   ],
 } as const
 
@@ -367,28 +375,49 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   const across = new Vector3().subVectors(end,start).normalize()
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
-  const steep = plant.kind==='lantern'
   const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
+  const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
+  function ride({ p, leaves }: MireCup, u: number) {
+    for (let j=0; j<2; j++) {
+      const {centre,height,tilt} = frogSeats.ripple[j]
+      bladeMatrix(basis,leaves[2+j],p.x,p.y,p.z)
+      touch.set(centre.x,height,centre.z).applyMatrix4(basis)
+      normal.copy(tilt).transformDirection(basis)
+      if (!j) { root.position.copy(touch); up.copy(normal) }
+      else { root.position.lerp(touch,u); up.lerp(normal,u).normalize() }
+    }
+    // Direction from the first lip to the next in the resting plant.
+    // Bending the other leaf must not turn a seated frog.
+    swing.slerpQuaternions(leaves[2].tilt,leaves[3].tilt,u)
+    ahead.set(-.970505,-.047061,.236444).applyAxisAngle(world,p.yaw).applyQuaternion(swing)
+  }
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
-  function pose(frame: Moment) {
+  function pose(frame: Moment, pad?: MireCup) {
     const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
     const out = rise(t,3,3.57), back = rise(t,13,13.57)
     const u = out-back
+    const steep = !pad && plant.kind==='lantern'
     // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
     const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
       : rise(t,9,11)-rise(t,18,20)
-    up.lerpVectors(faceStart,faceEnd,u).normalize()
-    ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    if (pad) ride(pad,u)
+    else {
+      root.position.lerpVectors(start,end,u)
+      up.lerpVectors(faceStart,faceEnd,u).normalize()
+      ahead.copy(across)
+    }
+    ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
-    root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
+    root.position.addScaledVector(up,model.stand+.22*4*u*(1-u))
     p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
     p.cling = steep ? 1 : 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)
-    p.call = frame.night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
+    const night = pad ? chorus(frame.now,pad.p.x,frame.size) : frame.night
+    p.call = night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
     p.headYaw = .2*Math.sin(frame.now*.94+3*i)+glance(root,frame,i)
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)

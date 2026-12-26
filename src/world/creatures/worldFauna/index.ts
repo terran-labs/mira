@@ -25,6 +25,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { TerrainData } from '../../terrain/generate'
 import type { Grottos } from '../../terrain/Grottos'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -271,7 +272,11 @@ export interface WorldFaunaContext {
   /** The first view of the world, for a family that could live in it (#863). `createCast` sets it. */
   arrival?: Arrival
   /** What the marsh grove is planted by, for animals that live on its plants (mireFauna). */
-  grove?: { waterAt: Ground; grottos: readonly { x: number; z: number }[] }
+  grove?: {
+    waterAt: Ground
+    grottos: readonly { x: number; z: number }[]
+    cups?(): readonly MireCup[] | undefined
+  }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>
   /** All planned plants before any client chooses what to draw. */
