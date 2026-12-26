@@ -49,6 +49,8 @@ const SSR_REFINE = 4
 const SKY_DEPTH = 1
 /** Share of a step the ray goes past the depth of the thing it saw, so that it is behind it and not level with it. */
 const SSR_PAST = 0.01
+/** Fade in over the first part of a bank above the water, in metres. */
+const FADE_WATERLINE: [number, number] = [0.15, 0.85]
 /** Most a hit may lie in front of the ray, metres. */
 const SSR_MAX_THICKNESS = 60
 /**
@@ -94,7 +96,7 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
   const isHit = (seen: N, slack: N) => seen.x.greaterThan(0)
     .and(seen.x.lessThan(slack.mul(1.25).add(0.6).min(SSR_MAX_THICKNESS)))
     .and(seen.y.lessThan(origin.z.add(0.5)))
-    .and(seen.z.greaterThan(0.15))
+    .and(seen.z.greaterThan(FADE_WATERLINE[0]))
   // Loops, not unrolled steps: each step's projection and depth test is emitted once (the first,
   // unrolled version added 37 KB to the desktop water shader).
   const previous = float(0).toVar()
@@ -147,7 +149,12 @@ export function traceReflection(origin: N, dir: N, surfaceY: N, colour: N, depth
     // A ray turning back toward the camera leaves the screen through what is in front of it.
     const away = smoothstep(0.05, -0.25, dir.z)
     const reach = float(1).sub(smoothstep(SSR_END * 0.45, SSR_END, far))
+    // A depth sample can clear the waterline before the ray does. Giving that first
+    // texel full weight leaves a dotted rim on low ice. Fade in as both rise clear.
+    const rayHeight = cameraWorldMatrix.mul(vec4(dir, 0)).y.mul(far)
+    const clearance = min(hit.z, rayHeight)
     const confidence = smoothstep(0, 0.07, edge).mul(away).mul(reach).mul(hitFade)
+      .mul(smoothstep(FADE_WATERLINE[0], FADE_WATERLINE[1], clearance))
     out.assign(vec4(colour.sample(uv).level(float(0)).rgb, confidence))
   })
   return out
