@@ -6,7 +6,7 @@ import { attribute, diffuseColor, float, normalGeometry, positionGeometry, sin, 
 import { applyCurve } from '../../curve'
 import { wovenWool } from '../../creatures/glacialFauna/yetiWool'
 import { randomStream, scenery, type Ground } from '../../creatures/worldFauna/sculpt'
-import { centreline, floorAt, rockField, FLOOR_LIFT, type CavernPlacement, toWorld } from '../../terrain/caves/cavernShape'
+import { rockField, FLOOR_LIFT, type CavernPlacement, toWorld } from '../../terrain/caves/cavernShape'
 import { approachPosts, cavernOffsetToHearthLocal, planInteriorVillage, type InteriorHutPlan, type InteriorPostPlan, type InteriorVillagePlan } from './layout'
 import { VISITOR_SIGN } from '../../visitorSign'
 import { yetiGlyph } from '../language'
@@ -581,41 +581,6 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
   }
 }
 
-/** Hang ice from the measured underside, leaving the through lane clear.
- * The same anchors feed all three existing frame meshes. */
-function* iceFringe(cave: CavernPlacement, seed: number) {
-  const home = cave.yetiSanctuary!
-  const random = randomStream(seed ^ 0x1ce)
-  const anchors: { x: number; y: number; z: number; length: number }[] = []
-  const sample = { value: 0, skin: 0 }
-  // A continuous scalloped lip, not a row of freestanding cones.
-  // Each short drip overlaps its neighbours where it meets the roof.
-  for (let i = 0; i < 4; i++) {
-    yield
-    const crown = i < 2
-    const count = 5 + Math.floor(random() * 5)
-    for (let j = 0; j < count; j++) {
-      const offset = (j - count / 2) * .32 + random() * .09
-      const r = home.chimneyRadius + 1.9 + .09 * cos(j)
-      const a = .86 + i * 2.55 + offset / r
-      const s = crown ? home.hearthS + r * cos(a) : 9 + .16 * mSin(offset)
-      const t = crown ? home.hearthT + r * mSin(a) : centreline(cave, s) + (i === 2 ? -3 : 3) + offset
-      const floor = floorAt(cave, s) + FLOOR_LIFT
-      const height = crown ? home.hallHeight + 6 : 15
-      for (let h = 5; h <= height; h += .25) {
-        const y = floor + h
-        if (rockField(cave, s, t, y, floor + height + 8, sample).value < 0) continue
-        if (h > 5.5) anchors.push({
-          x: home.hearthT - t, y: y - home.hearthY - FLOOR_LIFT, z: s - home.hearthS,
-          length: .2 + 1.2 * random() ** 2,
-        })
-        break
-      }
-    }
-  }
-  return anchors
-}
-
 /** Follow the visitor sign on the banners. Fit each stroke to the low
  * wall, skipping a panel entirely where a side passage cuts through. */
 function* wallSigns(cave: CavernPlacement) {
@@ -640,7 +605,7 @@ function* wallSigns(cave: CavernPlacement) {
           else hi = d
         }
         if (Math.abs(lo - home.hallWide) > 3.9) break
-        line.push(new V(home.hearthT - home.hallT - side * (lo - .08), y, z))
+        line.push(new V(home.hearthT - home.hallT - side * (lo - .04), y, z))
       }
       if (line.length === stroke.length) lines.push(line)
     }
@@ -697,16 +662,12 @@ export function* interiorVillageSteps(
   timber.colorNode = vec3(uniform(1).onObjectUpdate(({ object }) => object?.parent === exterior ? 1 : daylight))
   const woolShade = uniform(1)
   wool.colorNode = (wool.colorNode as THREE.Node<'vec3'>).mul(woolShade)
-  const fringe = yield* iceFringe(cavern, seed)
   const signs = yield* wallSigns(cavern)
-  const ice = new THREE.Color(0x57718b)
-  const tip = new THREE.Color(0x81a2bc)
-
-  // The ice is in the frame batch. Its tips catch the cold of the shaft.
+  const scoredIce = new THREE.Color(0x81a2bc)
   const frost = attribute('color', 'vec3')
-  const icicle = frost.b.sub(frost.r).max(0).mul(positionGeometry.y.sub(1).clamp())
+  const scratch = frost.b.sub(frost.r).max(0).mul(positionGeometry.y.sub(1).clamp())
   timber.emissiveNode = vec3(.63, .29, .115).mul(bounce).mul(diffuseColor.rgb)
-    .add(vec3(.09, .155, .24).mul(icicle))
+    .add(vec3(.09, .155, .24).mul(scratch))
 
   // Material 3: Warm flickering carved-ice lantern cores & cozy glowing hut window alcoves (0 extra lights/samplers!).
   const glowClock = uniform(0)
@@ -779,14 +740,7 @@ export function* interiorVillageSteps(
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
-    for (const line of signs) c.rod(line, .04, tip)
-    for (const p of fringe) {
-      c.frame.panel(c.steps(4, 5, 6, 7), 4, (u, v) => {
-        const a = u * 2 * PI
-        const r = (.32 + .045 * p.length) * (1 - v ** 1.6) ** 1.7 + .008
-        return new V(p.x + r * cos(a) + .04 * v, p.y + .62 * (1 - v) - v * p.length, p.z + r * mSin(a))
-      }, (_, v) => ice.clone().lerp(tip, v), true)
-    }
+    for (const line of signs) c.rod(line, .04, scoredIce)
     yield
     const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
     yield
