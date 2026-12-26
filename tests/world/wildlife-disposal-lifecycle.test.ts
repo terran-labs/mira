@@ -16,16 +16,20 @@ import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 
 describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
-  it('warms a changed mark material on water to water travel and keeps a live scorch through habitat edits', async () => {
+  it('warms burrows on travel from lake to beach and marks the first live dive without replacing a scorch', async () => {
     const saved = params.snapshot('all')
     const scene = new Scene(), camera = new PerspectiveCamera(), systems: System[] = []
     const game = { scene, camera, add(s: System) { systems.push(s) }, remove(s: System) { s.dispose?.() } } as unknown as Game
-    // Keep both seas open and make crab presence independent of the generated coastline.
-    applyPlanet('archipelago', 1)
+    // Both worlds use the water split, but only the ocean has crab colonies.
+    applyPlanet('alpine', 373048, { fresh: true })
     params.set(worldSpaceCrabs.def.id, 0)
     params.set(qualityLevel.def.id, 3)
     setWaterSplitSurface(true, 0, true)
-    const terrain = { data: generateTerrain(1, currentTerrainSettings()), heightAt: () => 1 }
+    let holes = 0
+    const terrain = {
+      data: generateTerrain(373048, currentTerrainSettings()), heightAt: () => 1,
+      setBurrows(sites: readonly unknown[]) { holes = sites.length },
+    }
     const fx = new ImpactFx(game, () => undefined)
     const gear = (fx as unknown as { scorch: ScorchMarks }).scorch
     const crabs = new SpaceCrabs(game, terrain, { fillVehicles() {} })
@@ -45,23 +49,29 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
       await warm()
       applyPlanet('archipelago', 4)
       terrain.data = generateTerrain(4, currentTerrainSettings())
-      params.set(worldSpaceCrabs.def.id, 1)
+      params.set(worldSpaceCrabs.def.id, 0)
       crabs.rebuild()
-      expect(crabs.crabs.length).toBeGreaterThan(0)
+      expect(crabs.crabs).toHaveLength(0)
       expect(gear.materialId).toBe(plain)
-      const crab = crabs.crabs[0]
-      camera.position.set(crab.x, 3, crab.z)
-      crab.burrowProgress = .8
-      crabs.update(0)
-      expect(marks.mesh.count).toBe(0)
       crabs.prepareEntryMaterials()
       expect(marks.burrowsPrepared).toBe(true)
       expect(gear.materialId).not.toBe(plain)
-      const beach = gear.materialId
+      const beach = gear.mesh.material
       await warm()
       gear.emit(new Vector3(), new Vector3(0, 1, 0), 1, 9, new Color(), .8, .25)
       const disposed = vi.fn(), material = marks.mesh.material
       for (const pool of [gear, marks]) (pool.mesh.material as Material).addEventListener('dispose', disposed)
+      params.set(worldSpaceCrabs.def.id, 1)
+      expect(crabs.crabs.length).toBeGreaterThan(0)
+      const crab = crabs.crabs[0]
+      camera.position.set(crab.x, 3, crab.z)
+      crab.burrowProgress = .8
+      crabs.update(.016)
+      expect(holes).toBe(1)
+      expect(marks.mesh.count).toBeGreaterThan(0)
+      expect(gear.mesh.material).toBe(beach)
+      expect(gear.mesh.visible).toBe(true)
+      expect(gear.mesh.count).toBe(1)
       for (const id of [worldSpaceCrabs.def.id, 'world.seaFrozen', 'world.seaKind']) {
         const initial = params.get(id)!.value
         params.set(id, typeof initial === 'boolean' ? !initial : 0)
@@ -72,10 +82,10 @@ describe('Native wildlife GPU disposal and world-switch lifecycle', () => {
       await warm()
       expect(disposed).not.toHaveBeenCalled()
       expect(marks.mesh.material).toBe(material)
-      expect(gear.materialId).toBe(beach)
+      expect(gear.mesh.material).toBe(beach)
       expect(gear.mesh.visible).toBe(true)
       expect(gear.mesh.count).toBe(1)
-      expect(submitted).toEqual([plain, beach])
+      expect(submitted).toEqual([plain, gear.materialId])
     } finally {
       crabs.dispose(); fx.dispose(); resetWaterSplitSurface(); params.applySnapshot(saved)
     }

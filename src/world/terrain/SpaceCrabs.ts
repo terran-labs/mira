@@ -1078,7 +1078,13 @@ export class SpaceCrabs implements System {
 
   prepareEntryMaterials(): void {
     if (this.builtSeaKind !== Math.round(worldSeaKind.value)) this.rebuild()
-    this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
+    // A live enable needs the first dive ready without replacing the gear material.
+    // Reuse the colony survey if available, otherwise stop at the first viable site.
+    const data = this.terrain.data
+    const habitat = !seaFrozen() && (this.builtEnabled
+      ? this.agents.length > 0
+      : !!data && buildSpaceCrabLayout(data, seaLevel(), this.builtSeaKind, 1).length > 0)
+    this.marks.setCrabHabitat(habitat)
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
