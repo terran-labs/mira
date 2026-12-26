@@ -245,11 +245,15 @@ describe('Glacial residents (#1012)', () => {
       forEachWildlife((x, _y, z, _radius, _buffer, id) => { if (id === 'glacial-polar-bear') bears.push([x, z]) })
       expect(bears.length).toBeGreaterThan(0)
       for (const [x, z] of bears) expect(wildlifeCompanyAt(x + 10, z, size)).toBe(true)
-      // By day the family potters about its camp. Sixty metres off there is nobody to stay for.
+      // The hall is occupied by day. The empty snow is beyond the parking
+      // place on the arrival side, which can face any compass direction.
       clock = night + yeti.group.cycle / 2
       family.update(1)
       expect(wildlifeCompanyAt(parking.x, parking.z, size)).toBe(true)
-      expect(wildlifeCompanyAt(parking.x + 60, parking.z, size)).toBe(false)
+      const { approach } = gathering
+      expect(wildlifeCompanyAt(parking.x + 60*approach.x, parking.z + 60*approach.z, size)).toBe(false)
+      const hall = plans.hall!.access.hearth
+      expect(wildlifeCompanyAt(hall.x, hall.z, size)).toBe(true)
     } finally { family.dispose(); setDayClock(roomSeconds) }
   })
 

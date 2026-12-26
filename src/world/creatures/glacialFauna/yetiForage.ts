@@ -16,7 +16,7 @@ export interface Meadow {
 
 // Round the corners, then resample by distance so legOn and the feet
 // agree on how far the body has walked even in the bend by the fire.
-function track(points: Point[], blocked: (p: Point) => boolean,
+export function track(points: Point[], blocked: (p: Point) => boolean,
   passable: (x: number, z: number) => boolean, h: Point, turn: number): CreaturePath | undefined {
   for (let pass = 0; pass < 3; pass++) {
     const curve = [points[0]]
@@ -186,10 +186,15 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
       if (!passable(x, z) || plants.some(p => (p.x-x)**2 + (p.z-z)**2 < (p.reach+radius)**2) ||
         chosen.some(r => !misses(r.path, goal, radius + r.radius))) continue
       const dx = x-gate.x, dz = z-gate.z, d = Math.hypot(dx,dz)
-      if (d < 3 || dx*Math.cos(dir)+dz*Math.sin(dir) < -.2*d) continue
+      if (d < 3) continue
+      const forward = dx*Math.cos(dir)+dz*Math.sin(dir)
+      if (forward < -.2*d) continue
       // Ease away from the trodden path, bow round the patch and finish
       // facing the leaves. Try either side before giving up this goal.
-      const bends = [.14, -.14, .34, -.34, 0].map(bend => {
+      const offsets = [.14, -.14, .34, -.34, 0]
+      // A tight turn lets the younger walkers double back behind the tents.
+      if (turn < 1 && forward < .3*d) offsets.push(.52, -.52, .72, -.72)
+      const bends = offsets.map(bend => {
         const x = gate.x + .45*dx - bend*dz, z = gate.z + .45*dz + bend*dx
         const free = chosen.every(r => misses(r.path, { x, z }, r.radius + radius + 1))
         return { x, z, free }

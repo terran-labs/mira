@@ -969,8 +969,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       creaturePose(plan, g, one.index, t + MEET_LATER, ground, scratch)
       // Turning at its own seat it is still at the fire, though its pose counts that as moving.
       const seated = atFire(fire, one.index, scratch.x, scratch.z)
+      const way = planWay(plan, g, t, ground)
+      if (fire && plans.hall) plans.hall.trip.reserveBank(way, plans.hall.access, fire.hearth)
       return {
-        home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
+        home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way,
         ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated } } : {}),
       }
     }
