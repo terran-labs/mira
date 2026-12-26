@@ -835,7 +835,7 @@ export class Room {
     }
     // A busy frame must never swallow sign-out. New proofs use the normal JSON budget.
     if (msg.type === 'creator-key') {
-      if (msg.creator !== undefined && !this.budget(player, 'json')) return
+      if (!this.budget(player, 'json') && (msg.creator !== undefined || !player.info.role)) return
       const role = this.roleFor(msg.creator)
       if (this.updateCreator(player, role)) {
         player.profileVersion++

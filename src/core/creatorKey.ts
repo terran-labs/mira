@@ -55,7 +55,7 @@ export function adoptCreatorKeyFromAddress(loc: Pick<Location, 'href'> = locatio
 }
 
 // The local server advertises this explicitly. Fragment links always require the full format.
-let localPortal = false
+let localPortal: boolean | undefined
 export function setLocalPortal(enabled: boolean): void { localPortal = enabled }
 
 /** The key this device holds, or null. */
@@ -76,9 +76,9 @@ const changed = () => { try { globalThis.dispatchEvent?.(new Event(CREATOR_KEY_E
  * Only a local preview accepts a short pasted key. The server verifies every proof.
  * Keep the stored value readable across reloads, before the next room advertises its mode.
  */
-export function storeCreatorKey(raw: string): boolean {
+export function storeCreatorKey(raw: string, devForm = false): boolean {
   const key = raw.trim()
-  if (!key || (!localPortal && !KEY_PATTERN.test(key))) return false
+  if (!key || (!(localPortal ?? devForm) && !KEY_PATTERN.test(key))) return false
   try { localStore()?.setItem(CREATOR_KEY_STORAGE, key) } catch { return false }
   if (creatorKey() !== key) return false
   changed()

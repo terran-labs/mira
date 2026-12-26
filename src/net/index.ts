@@ -3466,6 +3466,7 @@ export class NetClient implements System {
         longFrames.event('network.profile')
         const self = msg.player.id === this.id
         if (self && msg.creatorRequest !== undefined && msg.creatorRequest !== this.creatorRevision) break
+        // A profile already in flight (for example a rename) cannot undo sign-out.
         if (self && msg.creatorRequest === undefined && !this.players.get(this.id)?.role) delete msg.player.role
         const before = this.players.get(msg.player.id)?.name
         this.players.set(msg.player.id, msg.player)

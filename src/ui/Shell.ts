@@ -1126,6 +1126,11 @@ export class Shell implements System {
     // The Welcome guide fills the About pane now; its pictures wait until the player shows it.
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
     this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
+    // In play the Welcome sheet has no title. Its opening line takes the same five taps.
+    const welcome = aboutPane.querySelector<HTMLElement>('.welcome-lede')!
+    bindPortalHeading(welcome, signal, () => openPortal(welcome, signal, {
+      onBeforeOpen: () => this.closeOpenPanelsForPortal(),
+    }))
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
     this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
     if (import.meta.env.DEV) {
