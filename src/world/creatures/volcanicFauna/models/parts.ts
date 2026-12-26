@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { attribute, float, fwidth, max, smoothstep, uniform, vec3 } from 'three/tsl'
+import { attribute, float, fwidth, mix, smoothstep, uniform, vec3 } from 'three/tsl'
 import { hotExposureNode } from '../../../../vehicles/skins/hotExposure'
 import { nightVisNode } from '../../../terrain/bioGlow'
 import { joint, materials, Sculpt, type Coat } from '../../worldFauna/sculpt'
@@ -15,16 +15,15 @@ export function volcanicMaterials(mobile: boolean) {
   })
   const tint = attribute('color', 'vec3')
   const rb = tint.r.sub(tint.b)
-  // Screen-space pre-filtering (#1318): soften the upper ramp shoulder and conserve
-  // energy as glowing seams narrow toward sub-pixel widths, keeping mid-distance
-  // molten cracks vivid while preventing isolated pixels from strobing bloom in motion.
+  // Screen-space pre-filtering (#1318): keep the ramp continuous so mid-distance molten
+  // seams stay clearly visible, while easing sub-pixel peaks toward a steady ember floor
+  // so isolated pixels cannot spike into HDR bloom strobing in motion.
   const fw = fwidth(rb)
-  const filament = smoothstep(float(.42), float(.88).add(fw.mul(.35)), rb)
-  const subpixel = max(fw.sub(.45), float(0))
-  const aaEnergy = float(1).div(float(1).add(subpixel.mul(.85)))
+  const filament = smoothstep(float(.40), float(.86), rb)
+  const aaEnergy = mix(float(1), float(.52), smoothstep(float(.35), float(1.5), fw))
   // Compensate night auto-exposure like lava and vehicle lamps so molten cracks keep
-  // rich amber-orange glow at night instead of bleaching yellow-white into bloom flares.
-  const nightGain = hotExposureNode().mul(2.35)
+  // rich amber-orange glow across the night instead of bleaching yellow-white into bloom flares.
+  const nightGain = hotExposureNode().mul(2.45)
   palette.fur.emissiveNode = vec3(1, .31, .047).mul(filament).mul(aaEnergy).mul(heat).mul(nightVisNode).mul(nightGain)
   return palette
 }
