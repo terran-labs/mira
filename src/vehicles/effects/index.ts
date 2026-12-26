@@ -1273,12 +1273,15 @@ class VehicleEffects {
         const amount=this.dustAt(p.x,under,p.z,groundDust)
         const count=Math.min(10,Math.floor(12*amount*strength+w.noise()))
         const phase=w.noise()*Math.PI*2
+        // Low, dense cores shade themselves. Lighter wisps roll over their outer edge.
         for(let i=0;i<count;i++){
           const angle=phase+i*Math.PI*2/count, x=Math.cos(angle), z=Math.sin(angle)
           const radius=.6+w.noise(), spread=(4+5*w.noise())*strength
-          at.set(p.x+x*radius,under+.16,p.z+z*radius)
-          velocity.set(x*spread,.6+w.noise()*1.3,z*spread)
-          w.dust.emit(at,velocity,.6+w.noise()*.55,.2+strength*.26,1.2,groundDust)
+          const billow=i%2===0, size=(.55+.7*strength)*(billow?1.2:.85)
+          at.set(p.x+x*radius,under+size*.28,p.z+z*radius)
+          velocity.set(x*spread,(billow?2.4:.9)*strength+w.noise(),z*spread)
+          puffDust.copy(groundDust).multiplyScalar(billow?.88:.45)
+          w.dust.emit(at,velocity,.95+w.noise()*.45,size,size*1.85,puffDust)
         }
       }
       if(impact>2&&isDry){const under=this.surfaceUnder(p,ground,4);at.set(p.x,under+.15,p.z);const amount=this.dustAt(p.x,under,p.z,groundDust);if(amount>0)w.puff(at,Math.min(2,impact*.125)*Math.min(1,.4+amount*.6),groundDust)}
