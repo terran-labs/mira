@@ -5,6 +5,8 @@ import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
 import { period, courtStart, tossStart, tagRound, chaseSeconds, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
+import { footprints } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -168,6 +170,36 @@ describe('Desert lizards',()=>{
     }
   })
 
+  it('knocks a cairn and pins over, leaves them down and resets at the next round',()=>{
+    const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
+    const rocks=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
+    const car=footprints(site,[{id:1,x:1.8,y:1,z:-1,beam:1,long:1.5}],1024)
+    function height(u:number,v:number) {
+      const a=new T.Matrix4()
+      let high=0
+      for (let i=0;i<rocks.count;i++) {
+        rocks.getMatrixAt(i,a)
+        const [x,y,z]=a.elements.slice(12)
+        if (Math.hypot(u-x,v-z)<.3) high=Math.max(high,y)
+      }
+      return high
+    }
+    try {
+      const before=play(games,period-3)
+      arena.draw(before,[],true,[],0)
+      const standing=[height(2.42,0),height(.91,-2)]
+      arena.draw(before,[],true,car,.1)
+      arena.draw(before,[],true,[],.75)
+      expect(height(2.42,0)).toBeLessThan(standing[0])
+      expect(height(.91,-2)).toBeLessThan(standing[1])
+      arena.draw(play(games,period),[],true,[],3)
+      expect([height(2.42,0),height(.91,-2)]).toEqual(standing)
+    } finally {
+      arena.dispose()
+      materials.dispose()
+    }
+  })
+
   it('peeks at a parked car, steps closer, then makes way for fast traffic',()=>{
     const car={id:1,x:7,y:1,z:0,vx:0}, m=play(games,period-3).moves[0], u=m.u
     const calm=visit(site,[car],1024)
@@ -213,6 +245,16 @@ describe('Desert lizards',()=>{
     const rack=play(games,courtStart+1).pins.slice(1)
     const scattered=Array.from({length:12},(_,i)=>play(games,period*i+courtStart+2.6).pins.slice(1))
       .find(pins=>pins.some(p=>p.hit>=0))!
+    // A pin lying flat still occupies the full length of its body.
+    for(const [i,a] of scattered.entries()) for(const b of scattered.slice(i+1)) {
+      let nearest=Infinity
+      for(const x of [-.079,0,.079]) for(const z of [-.079,0,.079]) {
+        const du=a.u-b.u+x*a.fall*Math.cos(a.yaw)-z*b.fall*Math.cos(b.yaw)
+        const dv=a.v-b.v-x*a.fall*Math.sin(a.yaw)+z*b.fall*Math.sin(b.yaw)
+        nearest=Math.min(nearest,Math.hypot(du,dv))
+      }
+      expect(nearest).toBeGreaterThan(.15)
+    }
     expect(scattered.some((p,i)=>p.hit>=0 && p.v!==rack[i].v)).toBe(true)
     expect(play(games,period+courtStart+1).pins.slice(1)).toEqual(rack)
   })

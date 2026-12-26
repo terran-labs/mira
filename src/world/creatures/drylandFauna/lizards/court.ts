@@ -77,6 +77,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   }
   pebble.computeVertexNormals()
   const pebbles=new T.InstancedMesh(pebble,stone,64)
+  pebbles.name='Court pebbles'
   // Pierced, rounded sandstone slabs. The high ends face outwards.
   const slab=new T.Shape()
   slab.moveTo(-.34,-.265); slab.lineTo(.34,-.265)
@@ -192,7 +193,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
     if (!group.visible) return
     if (drawn?.patchAt(site.x,site.z,4,patch)) settle()
     count=fixed
-    const round=m.cycle+'/'+m.game+(m.game==='bowling' && m.bowl!==m.t-courtStart ? '/second' : '')
+    const round=m.cycle+'/'+m.game+(m.game==='bowling' && m.t>=courtStart+5 ? '/second' : '')
     if (round!==previous) { strikes.fill(-Infinity); previous=round }
     for (const s of sides) {
       const x=2.42*s, h=sand(x,0)
