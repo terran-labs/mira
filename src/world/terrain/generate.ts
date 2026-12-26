@@ -30,7 +30,7 @@ import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
-import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
+import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } from './architectureLayout'
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
@@ -43,7 +43,7 @@ import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
-import { type Road, roadsPass } from './roads'
+import { type BaselineTerrainSnapshot, type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
@@ -371,6 +371,8 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
+  baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -1533,7 +1535,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
 }
 
 /**

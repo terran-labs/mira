@@ -11,8 +11,9 @@ import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from '../roadConstants'
+import { baselineTerrainOf, type Road } from '../roads'
 import { GroveSpacing, grovePoints, groveQuotas, groundHabitat, planGroves, planLoners, type GrovePoint, type Habitat } from '../groves'
-import type { HeightSampler } from '../sampler'
+import { HeightSampler } from '../sampler'
 import type { GrottoSite } from '../Grottos'
 import { reserveMushrooms } from '../plantOrder'
 import { kindProfile, landKinds, plantStack, PlantSpace, seatSteps, stemSpacing, type Slide } from '../plantSpace'
@@ -134,7 +135,11 @@ export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptio
   if (!isFeaturePermitted(resolveBiomeContext({ settings: ground.data.settings }), 'flora:glacial-flora')) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
   const groves = glacialGroves.value >= 0.5
-  const survey = glacialPlantingSurvey(ground)
+  const base = baselineTerrainOf(ground.data)
+  const baseGround = base?.heights && base.roadDist
+    ? new HeightSampler({ ...ground.data, heights: base.heights, roadDist: base.roadDist })
+    : ground
+  const survey = glacialPlantingSurvey(baseGround)
   yield
   const plants = yield* standSteps(survey, options, groves, ground)
   // Layout follows the original survey, but every root sits on today's ground.
@@ -200,9 +205,22 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
   }
   const padR2 = GLACIAL_PAD_CLEAR * GLACIAL_PAD_CLEAR
   const spawns = data.layout.spawns
-  const roads = data.roads
+  // Keep Pass 1 / Pass 2 / grove RNG bit-identical against pre-finalization roads, then
+  // filter finished plants against final ground.data.roads below so zero plants shift or sit
+  // on newly connected roads (#1325). Key lookup on ground.data because glacialPlantingSurvey
+  // shallow-clones data into a new object.
+  const roads = baselineTerrainOf(ground.data)?.roads ?? ground.data.roads
+  const finalRoads = ground.data.roads
   const rivers = data.lava.rivers
   const roadCap = GLACIAL_ROAD_CLEAR + 4
+
+  const onRoad = (list: readonly Road[], x: number, z: number): boolean => {
+    for (let i = 0; i < list.length; i++) {
+      if (distanceToPolylineCapped(list[i].points, list[i].closed, x, z, roadCap) < GLACIAL_ROAD_CLEAR)
+        return true
+    }
+    return false
+  }
 
   const isExcluded = (x: number, z: number, y: number): boolean => {
     for (let i = 0; i < spawns.length; i++) {
@@ -212,12 +230,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     }
     if (within(excl, x, z)) return true
     if (nearCavern(data, x, z, 10)) return true
-    if (roads.length > 0) {
-      for (let i = 0; i < roads.length; i++) {
-        if (distanceToPolylineCapped(roads[i].points, roads[i].closed, x, z, roadCap) < GLACIAL_ROAD_CLEAR)
-          return true
-      }
-    }
+    if (roads.length > 0 && onRoad(roads, x, z)) return true
     if (rivers.length > 0) {
       for (let i = 0; i < rivers.length; i++) {
         const clear = rivers[i].width * 0.5 + GLACIAL_RIVER_MARGIN
@@ -547,7 +560,9 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     }
     return true
   }
-  const planted = groves ? plants.filter(p => holds(p, p.x, p.z)) : plants
+  const clearOfFinalRoads = (p: PlacedGlacialPlant): boolean =>
+    finalRoads === roads || !onRoad(finalRoads, p.x, p.z)
+  const planted = (groves ? plants.filter(p => holds(p, p.x, p.z)) : plants).filter(clearOfFinalRoads)
   if (options.unfiltered) return planted
 
   // Keep the original rolls and the slope test above. The ground, groves and animal
@@ -575,7 +590,7 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       if (stems.overlaps(p, x, z)) return null
       const y = sampler.heightAt(x, z)
       if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + (tree ? .6 : 0) || y > (tree ? bristleCeiling : flowerCeiling)) return null
-      if (sampler.normalAt(x, z, n).y < (tree ? .72 : bell ? .82 : .78) || isExcluded(x, z, y)) return null
+      if (sampler.normalAt(x, z, n).y < (tree ? .72 : bell ? .82 : .78) || isExcluded(x, z, y) || (finalRoads !== roads && onRoad(finalRoads, x, z))) return null
       if (groves && !holds(p, x, z)) return null
       return { ...p, x, z, y: y - (tree ? .35 : bell ? .13 : .1) * p.height }
     },
