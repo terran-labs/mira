@@ -165,6 +165,7 @@ export function collectGroundCoverVehicles(scene: THREE.Scene, out: THREE.Object
 
 /** A vehicle the seam can move: the game's Vehicle satisfies this. */
 export interface SeamVehicle {
+  readonly zorbed?: boolean
   body: RAPIER.RigidBody
   shiftBy(dx: number, dz: number): void
   /** The body's snapshot (Vehicle.state, bodyState.ts), read instead of the body where present. */
@@ -1226,7 +1227,10 @@ export class ProceduralTerrain implements Terrain {
     } else {
       this.grottos.checkColliderContacts(f.player.body, otherBodies)
     }
-    for (const body of this.partBodies) timberImpact(this.game.world, body, dt)
+    timberImpact(this.game.world, f.player.body, dt, f.player.zorbed)
+    for (const v of others) {
+      if (v !== f.player && v.body.isValid()) timberImpact(this.game.world, v.body, dt, v.zorbed)
+    }
     otherBodies.length = 0
   }
 

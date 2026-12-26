@@ -166,12 +166,21 @@ export function plantTimber(world: RAPIER.World, site: Site, wx: number, wz: num
   return Array.from(timberSteps(world, site, wx, wz))
 }
 
+// A swept strike slows the hull just before Rapier reports touching surfaces.
+// Keep that contact for the crash sound and haptics until the next step.
+const struck = new WeakSet<RAPIER.RigidBody>()
+export function struckTimber(body: RAPIER.RigidBody) {
+  return struck.has(body)
+}
+
 // A hard strike on a narrow piece of wood can pitch the hull over its nose.
 // Take the fast part of that impact at the centre of mass, horizontally.
 // Leave the final contact, tangential movement and suspension to Rapier.
 const isWood = (c: RAPIER.Collider) => c.collisionGroups() === TIMBER_GROUPS && !c.isSensor()
-export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number) {
-  if (!body.isDynamic()) return
+export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: number, zorbed = false) {
+  struck.delete(body)
+  // The ball must keep its speed until Rapier can bounce it off the bark.
+  if (zorbed || !body.isDynamic()) return
   const v = body.linvel()
   const limit = 1.5
   if (v.x * v.x + v.z * v.z <= limit * limit) return
@@ -190,6 +199,7 @@ export function timberImpact(world: RAPIER.World, body: RAPIER.RigidBody, dt: nu
   }
   const closing = -(v.x * nx + v.z * nz)
   if (closing > limit) {
+    struck.add(body)
     const j = body.mass() * (closing - limit)
     body.applyImpulse({ x: nx * j, y: 0, z: nz * j }, true)
   }

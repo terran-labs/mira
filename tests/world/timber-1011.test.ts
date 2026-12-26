@@ -113,6 +113,31 @@ it('sees the foot of a root on a bank even when approaching from above or below'
   }
 })
 
+it('lets a Zorb bounce off standing wood', () => {
+  const h = harness()
+  try {
+    const car = new MiraBuggy(h.game, h.terrain, new Vector3(0, 2, 0), 0)
+    car.isLocal = false
+    h.step(car, 50)
+    car.input.zorb = true
+    h.step(car, 450)
+    expect(car.zorbed).toBe(true)
+    const centre = car.zorb.centre(new Vector3())
+    h.world.createCollider(RAPIER.ColliderDesc.cylinder(10, .5)
+      .setTranslation(centre.x, centre.y, centre.z - car.zorb.radius - 1.5).setCollisionGroups(TIMBER_GROUPS))
+    car.body.setLinvel({ x: 0, y: 0, z: -20 }, true)
+    let rebound = 0
+    for (let i = 0; i < 20; i++) {
+      const before = car.body.linvel().z
+      timberImpact(h.world, car.body, FIXED_DT, car.zorbed)
+      expect(car.body.linvel().z).toBe(before)
+      h.step(car)
+      rebound = Math.max(rebound, car.body.linvel().z)
+    }
+    expect(rebound).toBeGreaterThan(0)
+  } finally { h.world.free() }
+})
+
 // The low ribs of the Mire crown used to pitch a Buggy onto its roof.
 // Drive the line that flipped it, then let go without steering or resetting it.
 it('meets a low crown root without vaulting over it', () => {

@@ -131,6 +131,7 @@ import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, onCreatureSound } from '../
 import { YETI_EARLY, YETI_LATE, YETI_PHRASE_MAX, onYetiPhrase, type YetiPhrase } from '../world/yetiSpeech'
 import { YetiTalkers } from './YetiTalkers'
 import { synthYetiVoice } from './YetiVoice'
+import { struckTimber } from '../world/terrain/timber'
 import { landmarkResonance } from '../world/terrain/landmarkResonance'
 import { senseConvoy, senseRelief, type ConvoyVoice } from './scoreSenses'
 import { botTunes, hornConvoy } from './params'
@@ -2015,7 +2016,7 @@ export class GameAudio implements System {
         const lost = this.crashes.step(v.body.translation(), localVel, dt)
         // Afloat, in the air or on its roof, a sudden change of speed may be a tow or a thruster: it was a
         // crash if the hull is against something.
-        if (lost && (v.wheelsGrounded > 0 || (this.crashes.slowed && v.touchingSolid()))) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
+        if (lost && (v.wheelsGrounded > 0 || (this.crashes.slowed && (struckTimber(v.body) || v.touchingSolid())))) { this.impact(lost, v.object.position, this.groundImpact(v.object.position), v.kind); hapticPulse(landingFeel(lost)) }
       } else this.crashes.reset()
       if (localOk) this.vehicleEvents(v, true, now, localVel)
     }

@@ -23,7 +23,11 @@ import { harness } from '../tests/vehicles2/harness'
 import { generateTerrain } from '../src/world/terrain/generate'
 import { HeightSampler } from '../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../src/world/terrain/settings'
-import { treeSolidsOf, treeContact, treeCollider, blankSolid } from '../src/world/terrain/trees'
+import { WORLD_IDS } from '../shared/recipes'
+import { buildFernGeometry, fernSites } from '../src/world/terrain/ArchipelagoFerns'
+import { hash2 } from '../src/world/terrain/noise'
+import { FOOT_SINK } from '../src/world/terrain/forestWood'
+import { treeShape, treeSolidsOf, treeContact, treeCollider, blankSolid } from '../src/world/terrain/trees'
 import { TREE_STRIDE, SPECIES } from '../src/world/terrain/forest'
 import { sierraForestActive } from '../src/world/terrain/forestLayout'
 import { applyPlanet } from '../src/world/planets'
@@ -69,7 +73,7 @@ function plants(planet: string) {
             soft,
             girth,
             scale: height,
-            radius: radius! * girth,
+            radius: radius! * girth + (name === 'Bush' ? 1.5 * height : name === 'Small cactus' ? 5.4 * height : 0),
             tilt: new THREE.Quaternion(),
             softBend: soft ? (name === 'Windbells' || name === 'chimes' ? 0.85 : 0.75) : undefined,
           }
@@ -167,15 +171,44 @@ function plants(planet: string) {
     )
   }
 
+  const ferns = fernSites(sampler).flat()
+  sample('Cascade fern', ferns.map(p => ({ ...p, y: p.y - 0.08 })), () => {
+    const mesh = buildFernGeometry(true)
+    const pos = mesh.getAttribute('position')
+    let radius = 0
+    for (let i = 0; i < pos.count; i++) radius = Math.max(radius, Math.hypot(pos.getX(i), pos.getZ(i)))
+    return { mesh, radius }
+  })
+
   // The Sierra's trunk axis and basal flare both depend on the planted slot.
   const bySpecies = new Map<number, number[]>()
+  const shrubs = new Map<number, Plant[]>()
   for (let i = 0; i < data.trees.length / TREE_STRIDE; i++) {
     const k = i * TREE_STRIDE,
       sp = data.trees[k + 4]
-    if (treeContact(sp, data.trees[k + 3], true) !== 'solid' || sp === SPECIES.redwoodLog) continue
+    const scale = data.trees[k + 3]
+    const contact = treeContact(sp, scale, true)
+    if (contact === 'spring') {
+      const h = hash2(data.treeOriginalSlots?.[i] ?? i, 7, data.seed)
+      const sites = shrubs.get(sp) ?? []
+      sites.push({
+        x: data.trees[k], y: data.trees[k + 1], z: data.trees[k + 2], scale,
+        girth: scale * (0.85 + 0.3 * (((h >>> 8) & 255) / 255)),
+        yaw: ((h & 255) * Math.PI * 2) / 255,
+      })
+      shrubs.set(sp, sites)
+    }
+    if (contact !== 'solid' || sp === SPECIES.redwoodLog) continue
     const indices = bySpecies.get(sp) ?? []
     indices.push(i)
     bySpecies.set(sp, indices)
+  }
+  for (const [sp, sites] of shrubs) {
+    const bush = sp === SPECIES.bush
+    sample(bush ? 'Bush' : 'Small cactus', sites, () => ({
+      mesh: treeShape(sp),
+      radius: bush ? 1.1 : 0.42,
+    }), FOOT_SINK[sp] ?? 0.4)
   }
   for (const [species, indices] of bySpecies) {
     const size = (i: number) => data.trees[i * TREE_STRIDE + 3]
@@ -286,9 +319,7 @@ let wobble = 0, drives = 0,
   checked = 0,
   controls = 0
 const requested = process.argv.slice(2)
-for (const planet of requested.length
-  ? requested
-  : ['swamp', 'archipelago', 'volcanic', 'desert', 'ice', 'alpine', 'ares', 'moon', 'obsidian', 'badlands']) {
+for (const planet of requested.length ? requested : WORLD_IDS) {
   const samples = plants(planet)
   console.log('WORLD', planet, canonicalSeed(planet), samples.length)
   if (!samples.length) continue
