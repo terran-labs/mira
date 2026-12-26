@@ -36,6 +36,7 @@ import { createYetiSpeechCue, yetiSpeechAt, type YetiSpeechCue } from '../../yet
 import { createSingingPose } from '../../yetiCamp/life/singing'
 import { freezeMatrix } from '../../staticMatrix'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { isGlacialWorld } from '../../terrain/glacialFlora/glacialPlacement'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -1040,7 +1041,7 @@ function holeGeometry(random: () => number): THREE.BufferGeometry {
 /** Glacial's Yeti family and polar bears, for `createWorldFauna`. */
 export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
   id: 'glacial-residents',
-  matches: data => isGlacialWorld(data),
+  matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:glacial-residents') && isGlacialWorld(data),
   *create(ctx) {
     const family = yield* glacialResidentSteps(ctx)
     if (!family.plans.gathering) return family

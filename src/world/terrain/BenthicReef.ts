@@ -32,7 +32,7 @@ import { applyCurve, batchCurvePivot, horizonState, markStaticCurveTree } from '
 import { registerPrePassSkip } from '../../core/prePassSkip'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
-import { waterClarity } from '../water/params'
+import { waterClarity, waterSeaFrozen } from '../water/params'
 import { CRYSTAL, crystalGlow, crystalOpacityNode, exciteBioGlow, mineralGlow, polypGlow, wakeFlare } from './bioGlow'
 import { emitFaunaFlash } from '../water/AbyssalFauna'
 import { hash2 } from './noise'
@@ -825,6 +825,7 @@ export class BenthicReef implements System {
   private built = false
   private builtSea = NaN
   private builtSeaKind = -1
+  private builtSeaFrozen = false
   private chimneyContact = false
   private activeQuality = -1
   private activeMobile = false
@@ -1106,9 +1107,11 @@ export class BenthicReef implements System {
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
+    const frozen = waterSeaFrozen.value
     this.built = true
     this.builtSea = sea
     this.builtSeaKind = kind
+    this.builtSeaFrozen = frozen
     this.activeQuality = qLevel
 
     if (data.settings.dry > 0 || kind !== 1) {
@@ -1116,7 +1119,7 @@ export class BenthicReef implements System {
       return
     }
 
-    const layout = worldReefLayout(data, sea)
+    const layout = worldReefLayout(data, sea, frozen)
     this.layout = layout
     this.useShapeSeed(layout.shapeSeed, layout.look)
     const inst = layout.instances
@@ -1567,12 +1570,14 @@ export class BenthicReef implements System {
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const sea = seaLevel()
     const kind = worldSeaKind.value as number
+    const frozen = waterSeaFrozen.value
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
     if (!this.rebuilding && (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
       this.chimneyContact !== (waterChimneyContact.value > 0) ||
       kind !== this.builtSeaKind ||
+      frozen !== this.builtSeaFrozen ||
       (!Object.is(sea, this.builtSea) && seaSettled())
     )) {
       const hadSync = this.streamColliders && Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)

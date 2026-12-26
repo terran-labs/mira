@@ -16,6 +16,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -36,7 +37,7 @@ const along = Math.cos(ASIDE[0]), towards = Math.sin(ASIDE[0])
 
 export const CHIME_CAST: CastFamily = {
   id: 'chime',
-  matches: data => data.settings.look === 0,
+  matches: data => isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:chime'),
   *create(ctx) {
     const place = singerPlace(ctx.data)
     if (!place) return { update() {}, dispose() {} }

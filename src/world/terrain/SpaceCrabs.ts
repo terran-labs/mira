@@ -37,6 +37,7 @@ import { seaLevel } from '../seaLevel'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
 import { hasMarineEcosystem } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { lavaSurfaceAt } from './lava'
 import { hash2, subSeed } from './noise'
 import {
@@ -248,13 +249,17 @@ export function buildSpaceCrabColonies(
   sea: number,
   seaKind: number,
   maxCrabs: number = MAX_SPACE_CRABS,
+  frozen = false,
 ): SpaceCrabColonies {
   const none: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
+  const ctx = resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen: frozen })
   if (
+    !isFeaturePermitted(ctx, 'fauna:space-crabs') ||
     !hasMarineEcosystem(data) ||
     data.settings.dry > 0 ||
     hasMarsOceans(data.settings) ||
     seaKind !== 1 ||
+    frozen ||
     !Number.isFinite(sea) ||
     maxCrabs <= 0
   ) {
@@ -963,6 +968,7 @@ export class SpaceCrabs implements System {
   private floors: ({ window: number; ok: boolean; x: number; z: number } | undefined)[] = []
   private colonies: SpaceCrabColonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
   private builtSeaKind = -1
+  private builtSeaFrozen = false
   private builtEnabled = -1
   /** The crabs' own time, used until the room's clock is shared, and the burrow marks' clock. */
   private ownTime = 0
@@ -1043,15 +1049,17 @@ export class SpaceCrabs implements System {
     const data = this.terrain.data
     const sea = seaLevel()
     const seaKind = Math.round(worldSeaKind.value)
+    const frozen = seaFrozen()
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
     this.builtSeaKind = seaKind
+    this.builtSeaFrozen = frozen
     this.builtEnabled = enabled
     this.near.geometry.instanceCount = 0
     this.far.geometry.instanceCount = 0
     // Expire any previous world's burrow marks immediately so old beach dents never appear on a new planet.
     this.ownTime += CRAB_MARK_LIFE_S + 1
     this.marks.update(this.ownTime)
-    if (!data || !enabled) {
+    if (!data || !enabled || frozen) {
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
       this.memberSeeds = []
@@ -1065,7 +1073,7 @@ export class SpaceCrabs implements System {
     // The colour the owner was shown and liked ("super cute") was the palette's linear colour squared: the
     // first material applied it twice by accident. Kept on purpose, applied once.
     for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
-    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
+    this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS, frozen)
     this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
     // Each colony's members' seeds in member order, for the dance floor.
     this.memberSeeds = this.colonies.members.map(() => [])
@@ -1124,8 +1132,9 @@ export class SpaceCrabs implements System {
   update(dt: number): void {
     if (this.game.isPaused) return
     const seaKind = Math.round(worldSeaKind.value)
+    const frozen = seaFrozen()
     const enabled = worldSpaceCrabs.value > 0.5 ? 1 : 0
-    if (seaKind !== this.builtSeaKind || enabled !== this.builtEnabled) this.rebuild()
+    if (seaKind !== this.builtSeaKind || frozen !== this.builtSeaFrozen || enabled !== this.builtEnabled) this.rebuild()
 
     const level = levelNumber(qualityLevel.value)
     const cap = QUALITY_CAPS[level] ?? 0

@@ -29,6 +29,7 @@ import { updateGroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
+import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
@@ -524,6 +525,8 @@ export class ProceduralTerrain implements Terrain {
   private landmarksGrottosRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksSkyFloorRef: TerrainLandmark | null = null
+  private landmarksSea = Number.NaN
+  private landmarksIceLine = Number.NaN
 
   /**
    * `boot`: this world's ground as the terrain worker generated it while the renderer started
@@ -1272,7 +1275,7 @@ export class ProceduralTerrain implements Terrain {
     return top < this.iceTop - LEAD_WATER_EPS ? top : this.iceTop
   }
   private seaIsIce(): boolean {
-    return seaFrozen() && this.data.settings.dry <= 0 && (worldSeaKind.value as number) === 1
+    return seaFrozen() && this.data.settings.dry <= 0 && !isLandlocked(this.data.settings) && (worldSeaKind.value as number) === 1
   }
   /** Keep the ice with the heightfield's window and the sea level, or remove it. */
   private syncIce(): void {
@@ -2286,7 +2289,7 @@ export class ProceduralTerrain implements Terrain {
     this.liquidCacheHead = 0
     this.bodies.sea.liquid = seaKind === 0 ? 'lava' : 'water'
     this.bodies.sea.frozen = seaFrozen
-    this.bodies.inland.liquid = this.data.settings.kind === KIND_VOLCANIC ? 'lava' : 'water'
+    this.bodies.inland.liquid = resolveBiomeContext({ settings: this.data.settings, sea, seaKind }).hasMoltenInland ? 'lava' : 'water'
     this.bodies.inland.frozen = false
     this.ensureInlandBounds()
   }
@@ -2524,6 +2527,8 @@ export class ProceduralTerrain implements Terrain {
   waterfallProximity(p: { x: number; y: number; z: number }): number {
     const rivers = this.data.lava.rivers
     if (this.data.settings.dry > 0 || (worldSeaKind.value as number) !== 1 || rivers.length === 0) return 0
+    const sea = this.seaHere()
+    const iceLine = Math.fround(alpineIceLine(this.data))
     let bestD2 = 9025 // 95^2
     const size = this.data.size, half = size * 0.5
     const px = p.x, py = p.y, pz = p.z
@@ -2531,6 +2536,8 @@ export class ProceduralTerrain implements Terrain {
       const r = rivers[ri], drops = r.drops, pts = r.points
       for (let di = 0; di < drops.length; di++) {
         const drop = drops[di]
+        // Only exposed liquid waterfall reaches emit liquid waterfall audio (#1296 P1).
+        if (riverDropExposure(r, drop, sea, iceLine, false, 1) !== 'liquid') continue
         const q = pts[(drop.start + drop.end) >> 1]
         if (!q) continue
         let dx = px - q.x
@@ -2567,9 +2574,14 @@ export class ProceduralTerrain implements Terrain {
     return archDraftIntensityAt(this.data, p.x, p.y, p.z, v.x, v.z)
   }
 
-  /** True when the current world can contain lava anywhere (volcanic planet or lava sea). */
+  /** True when the current world actually carries molten lava (never Moon or Mars on shape 0, #1296 P1). */
   hasLava(): boolean {
-    return this.data.settings.kind === KIND_VOLCANIC || (worldSeaKind.value as number) === 0
+    return worldHasMoltenLava(resolveBiomeContext({
+      settings: this.data.settings,
+      layout: this.data.layout,
+      sea: this.seaHere(),
+      seaKind: worldSeaKind.value as number,
+    }))
   }
 
   /**
@@ -2687,13 +2699,16 @@ export class ProceduralTerrain implements Terrain {
   private geographyCache: readonly GeographyPlace[] = []
   private geographyKey = ''
   geography(): readonly GeographyPlace[] {
-    // The sea decides which peaks are islands and which are drowned; whole metres are enough.
+    // The sea and inland ice line decide which peaks, lakes and drops are exposed; whole metres are enough.
     const wet = this.data.settings.dry <= 0
-    const key = `${this.version}:${wet ? Math.round(seaLevel()) : 'dry'}:${worldSeaKind.value}`
+    const sea = wet ? this.seaHere() : -Infinity
+    const iceLine = Math.fround(alpineIceLine(this.data))
+    const key = `${this.version}:${Number.isFinite(sea) ? Math.round(sea) : 'dry'}:${worldSeaKind.value}:${Number.isFinite(iceLine) ? Math.round(iceLine) : 'inf'}`
     if (key !== this.geographyKey) {
       this.geographyKey = key
-      const liquid = this.data.settings.kind === KIND_VOLCANIC || (wet && (worldSeaKind.value as number) === 0) ? 'lava' : wet || this.data.inlandLakes?.length ? 'water' : null
-      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea: wet ? seaLevel() : -Infinity, liquid })
+      const ctx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number })
+      const liquid = ctx.hasMoltenLava ? 'lava' : (wet && !ctx.marsOceans) || this.data.inlandLakes?.length ? 'water' : null
+      this.geographyCache = geographyOf({ data: this.data, heightAt: (x, z) => this.sampler.heightAt(x, z), sea, liquid })
     }
     return this.geographyCache
   }
@@ -2715,6 +2730,9 @@ export class ProceduralTerrain implements Terrain {
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
     const grottoSites = this.grottos.grottoSites()
+    const sea = this.data.settings.dry <= 0 ? this.seaHere() : -Infinity
+    const seaKey = Number.isFinite(sea) ? Math.round(sea * 10) : -Infinity
+    const iceLine = Math.fround(alpineIceLine(this.data))
     if (
       this.version === this.landmarksVer
       && archesOn === this.landmarksArches
@@ -2723,6 +2741,8 @@ export class ProceduralTerrain implements Terrain {
       && sunkenSites === this.landmarksSunkenRef
       && grottoSites === this.landmarksGrottosRef
       && this.skyFloorMark === this.landmarksSkyFloorRef
+      && seaKey === this.landmarksSea
+      && iceLine === this.landmarksIceLine
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     // Tier 1: Major Space Bases and Arabian Nights Desert Sanctuaries.
@@ -2759,9 +2779,10 @@ export class ProceduralTerrain implements Terrain {
     if (cavesOn && this.data.caves) {
       for (const c of this.data.caves) out.push({ x: c.x, z: c.z, kind: 'cavern', feature: 'spring-cave', passage: c, color: '#b494ff' })
     }
-    // Tier 3: Minor local features (hot spring pools and launch ramps / minor monolith sites).
+    // Tier 3: Minor local features (only exposed unfrozen hot spring pools, #1296 P1; launch ramps & overlooks).
+    const landmarkCtx = resolveBiomeContext({ settings: this.data.settings, layout: this.data.layout, sea, seaKind: worldSeaKind.value as number })
     for (const p of this.data.lava.pools) {
-      if (p.hotSpring) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
+      if (isHotSpringExposed(landmarkCtx, p)) out.push({ x: p.x, z: p.z, kind: 'spring', color: LANDMARK_DEFAULT_COLORS.spring })
     }
     if (archsOn && this.data.architectures) {
       for (const a of this.data.architectures) {
@@ -2784,6 +2805,8 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksSunkenRef = sunkenSites
     this.landmarksGrottosRef = grottoSites
     this.landmarksSkyFloorRef = this.skyFloorMark
+    this.landmarksSea = seaKey
+    this.landmarksIceLine = iceLine
     return out
   }
 

@@ -28,6 +28,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastNoise3 } from '../../core/shaderF16'
 import { wrapDelta } from '../../../shared/wrap'
@@ -124,6 +125,7 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
 /** Resolve freshwater lake basins from terrain data (single glacial basin on rev 1; multi-lake waterBodies on rev >= 2). */
 export function resolveLakeBasins(data: TerrainData): readonly LakeBasinDescriptor[] {
   if (data.settings.dry > 0) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:lake-floor-scenery')) return []
   if (!isFreshwaterWorld(data) || alpineRevision(data.settings) < 1) return []
   if (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings)) {
     const pad = data.layout.spawns[0]

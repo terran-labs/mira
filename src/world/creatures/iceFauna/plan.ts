@@ -594,6 +594,8 @@ export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []
 
 /** `planIce`, a home at a time (#866). */
 export function* planIceSteps(world: IceWorld, crossings: readonly LeadCrossing[] = [], arrival?: Arrival, plants: readonly WorldPlant[] = []): Generator<SliceStep, IcePlan> {
+  // Require physical sea ice for sea-ice haul-outs and flat-ice penguin homes (#1296 P1).
+  if (!Number.isFinite(world.ice)) return { files: [], seals: [], foxes: [] }
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {

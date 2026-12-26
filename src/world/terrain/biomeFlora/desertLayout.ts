@@ -13,6 +13,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { PlantSpace, kindProfile, landKinds, plantStack, seatSteps, type Slide } from '../plantSpace'
 import type { Species } from './desertSpecies'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /** Desert biome look index (`terrain.look === 1`, `palettes.ts`). */
 export const LOOK_DESERT = 1
@@ -97,7 +98,7 @@ export function* desertLayoutSteps(
   wet?: (x: number, z: number) => boolean,
   options: { unfiltered?: boolean; space?: PlantSpace } = {},
 ): Generator<SliceStep, DesertFloraLayout> {
-  if (data.settings.look !== LOOK_DESERT) return EMPTY_LAYOUT
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:desert-flora')) return EMPTY_LAYOUT
 
   const size = data.size
   const half = size * 0.5

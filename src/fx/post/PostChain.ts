@@ -1,5 +1,6 @@
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import { bankShimmerNow } from '../../world/terrain/lavaBanks'
+import { isFeaturePermitted, resolveBiomeContext } from '../../world/biomeCanon'
 import { monumentPhenomena, underwaterOptics } from '../../../shared/previewParams'
 import { submergedOptics } from '../../world/water/opticsMath'
 import { localMushroomTrip, sanctuaryVisit } from '../../world/terrain/sanctuaryVisit'
@@ -789,6 +790,7 @@ export class PostChain {
   private terrainKindParam: Param<ParamValue> | undefined
   private terrainLookParam: Param<ParamValue> | undefined
   private seaKindParam: Param<ParamValue> | undefined
+  private terrainDryParam: Param<ParamValue> | undefined
   private worldSeedParam: Param<ParamValue> | undefined
   // Several settings can change between draws, including a round trip to the same world.
   private worldRevision = 0
@@ -1217,11 +1219,26 @@ export class PostChain {
       n.thickness.value = P.postContactThickness.value
       n.normalBias.value = P.postContactBias.value
     }
-    // Heat shimmer only rises in air above glowing lava: zero on non-volcanic worlds and strictly
-    // zero while the camera lens is submerged in molten lava (#667).
+    // Heat shimmer only rises in air above glowing lava: zero on non-volcanic worlds (including
+    // shape-0 Moon & Mars, #1296 P1) and strictly zero while the lens is submerged in lava (#667).
     const seaKindParam = this.seaKindParam ?? (this.seaKindParam = params.get('world.seaKind'))
+    const dryParam = this.terrainDryParam ?? (this.terrainDryParam = params.get('terrain.dry'))
     const seaKindVal = seaKindParam?.value
-    const hasLava = kindVal === undefined || Number(kindVal) === 0 || Number(seaKindVal ?? 1) === 0
+    const lookVal = lookParam?.value
+    const dryVal = dryParam?.value
+    const hasLava = lookVal === undefined && kindVal === undefined && seaKindVal === undefined
+      ? true
+      : isFeaturePermitted(
+          resolveBiomeContext({
+            settings: {
+              look: typeof lookVal === 'number' ? lookVal : 0,
+              kind: typeof kindVal === 'number' ? kindVal : 0,
+              dry: typeof dryVal === 'number' ? dryVal : 0,
+            },
+            seaKind: typeof seaKindVal === 'number' ? seaKindVal : 1,
+          }),
+          'weather:lava-heat-shimmer',
+        )
     // (A lava bank look may ask for more of it, lavaBanks.ts: a uniform, 1 with lava.bankStyle off.)
     u.heat.value = P.postHeat.value * fade * bankShimmerNow() * heatShimmerFactor(hasLava, activeLiquidKind, submergedNow, cover)
     // Murk focus: water's own, as far as the lens is in it. With the lens at a surface the

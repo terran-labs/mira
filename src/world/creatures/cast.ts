@@ -13,6 +13,7 @@
 import { wrapDelta } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from '../terrain/generate'
+import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { Arrival } from './arrival'
 import { DRYLANDS_CAST } from './drylandFauna'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
@@ -65,9 +66,16 @@ export interface CastHandle extends CastMember {
   whereabouts(animal: string, t: number): Whereabouts | undefined
 }
 
+/** Check both Biome Canon permission and the family's own habitat predicate (#1296). */
+function familyPermitted(family: CastFamily, data: Pick<TerrainData, 'settings'>): boolean {
+  const feature = CANON_CAST_FEATURES[family.id]
+  if (feature && !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), feature)) return false
+  return family.matches(data)
+}
+
 /** True when any family suits this world. */
 export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly CastFamily[] = CAST): boolean {
-  for (let i = 0; i < cast.length; i++) if (cast[i].matches(data)) return true
+  for (let i = 0; i < cast.length; i++) if (familyPermitted(cast[i], data)) return true
   return false
 }
 
@@ -95,7 +103,7 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
 
 /** `createCast`, a piece at a time (#866). Closed early, it takes back the families it had mounted. */
 export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): Generator<SliceStep, CastHandle | undefined> {
-  const suited = cast.filter(family => family.matches(ctx.data))
+  const suited = cast.filter(family => familyPermitted(family, ctx.data))
   if (!suited.length) return undefined
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let here: WorldFaunaContext = { ...ctx, arrival }

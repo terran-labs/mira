@@ -19,12 +19,12 @@ import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind } from './flora'
 import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
 import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number; plants?: readonly unknown[] }
@@ -55,7 +55,7 @@ export function mirePlantStack(p: Plant) {
 export function mireSites(sampler: HeightSampler, level: Water, grottos: readonly Site[], unfiltered = false) {
   const { data } = sampler, { size } = data
   const sites: Plant[] = []
-  if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-flora')) return sites
   const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
   const reserve = (p: Site, radius: number) =>
     occupied.register({ x: p.x, z: p.z, radius, category: 'Mire flora', clearance: 0 })

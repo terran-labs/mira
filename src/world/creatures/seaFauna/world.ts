@@ -24,6 +24,7 @@ import { materializationPointOf } from '../../terrain/spawn'
 import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
 import { seaBedOf } from './bed'
 import { planDwellersSteps, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
 export const TROPIC_LOOK = RECIPE_IDS.indexOf('archipelago')
@@ -80,7 +81,7 @@ export interface TropicSeaPlan {
 
 /** True for a world whose sea these animals belong in. The sea itself is checked by the plan. */
 export function isTropicSea(data: Pick<TerrainData, 'settings'>): boolean {
-  return Math.round(data.settings.look) === TROPIC_LOOK
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')
 }
 
 // Face the first deepening water, even when the arrival points inland.
@@ -172,6 +173,15 @@ export function planTropicSea(data: TerrainData, s: WhaleSharkSea): TropicSeaPla
 
 /** `planTropicSea`, a group of animals at a time (#866). */
 export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, TropicSeaPlan> {
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:tropic-sea')) {
+    const emptySea: SwimSea = { seed: data.seed, size: data.size, sea: s.sea, oceanDepthAt: () => 0, sites: [] }
+    const emptyPlan = (options: DwellerOptions): DwellerPlan => ({ seed: data.seed, size: data.size, sea: s.sea, options, dwellers: [] })
+    return {
+      sea: emptySea, bed: emptySea,
+      octopuses: emptyPlan(OCTOPUS_DENS), corals: [],
+      eels: emptyPlan(EEL_FIELDS), puffers: emptyPlan(PUFFER_NESTS),
+    }
+  }
   const sea = yield* whaleSharkWorldSteps(data, s)
   yield
   const floor = seaBedOf(data, sea)

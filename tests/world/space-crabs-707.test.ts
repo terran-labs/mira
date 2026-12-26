@@ -90,7 +90,7 @@ describe('Procedural beach space crabs (#707)', () => {
 
   it('places crabs strictly on gentle dry ocean beaches clear of roads/caverns, and zero on Moon or lava seas', () => {
     const n = { x: 0, y: 1, z: 0 }
-    for (const planetId of ['archipelago', 'alpine', 'ice', 'swamp', 'badlands'] as const) {
+    for (const planetId of ['archipelago', 'alpine', 'swamp', 'badlands'] as const) {
       applyPlanet(planetId, 7, { nameSeed: 1 })
       snapSeaLevel()
       const data = generateTerrain(7, currentTerrainSettings())
@@ -113,8 +113,8 @@ describe('Procedural beach space crabs (#707)', () => {
       expect(again).toEqual(seeds)
     }
 
-    // Barren airless Moon, dry Mars, and lava-sea Volcanic/Obsidian must spawn 0 beach crabs.
-    for (const excluded of ['moon', 'ares', 'volcanic', 'obsidian'] as const) {
+    // Barren airless Moon, dry Mars, frozen Glacial (#1296), and lava-sea Volcanic/Obsidian must spawn 0 beach crabs.
+    for (const excluded of ['moon', 'ares', 'ice', 'volcanic', 'obsidian'] as const) {
       applyPlanet(excluded, 7, { nameSeed: 1 })
       snapSeaLevel()
       const data = generateTerrain(7, currentTerrainSettings())

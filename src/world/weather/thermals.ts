@@ -1,7 +1,10 @@
 import { localizedThermals, thermalRadius } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
 import type { LavaFeatures } from '../terrain/lava'
+import type { TerrainData } from '../terrain/generate'
 import type { Terrain } from '../Terrain'
+import { seaLevel } from '../seaLevel'
+import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
 import type { Vec3Like } from './wind'
 
 export interface ThermalColumn { x: number; y: number; z: number; radius: number; height: number; hotSpring?: boolean }
@@ -38,9 +41,12 @@ export function buildThermals(terrain: Terrain, seed: number): ThermalColumn[] {
     }
     columns.push({ x, y, z, radius, hotSpring, height: localized ? 120 + 80 * random() : radius * (4 + random() * 2) })
   }
-  const world = terrain as Terrain & { data?: { lava: LavaFeatures } }
+  const world = terrain as Terrain & { data?: Pick<TerrainData, 'settings' | 'layout'> & { lava: LavaFeatures } }
+  const springCtx = world.data?.settings
+    ? resolveBiomeContext({ settings: world.data.settings, layout: world.data.layout, sea: world.data.settings.dry > 0 ? -Infinity : seaLevel() })
+    : null
   for (const pool of world.data?.lava.pools ?? []) {
-    if (pool.hotSpring) add(pool.x, pool.surface, pool.z, 62, true)
+    if (pool.hotSpring && (!springCtx || isHotSpringExposed(springCtx, pool))) add(pool.x, pool.surface, pool.z, 62, true)
   }
   for (const vent of terrain.vents?.() ?? []) {
     if (columns.length >= 12) break

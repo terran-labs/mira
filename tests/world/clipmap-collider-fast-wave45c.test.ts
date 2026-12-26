@@ -404,7 +404,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('matches pre-45C referenceForestPass bit-for-bit across Alpine, Desert, and Volcanic biomes', () => {
-    for (const planet of ['archipelago', 'desert', 'volcanic', 'obsidian'] as const) {
+    for (const planet of ['alpine', 'desert', 'volcanic', 'obsidian'] as const) {
       applyPlanet(planet, 4)
       const data = generateTerrain(4, { ...currentTerrainSettings(), treeCover: 0.5 }, { resolution: 129 })
       const expected = referenceForestPass(data)

@@ -35,8 +35,7 @@ import {
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
-import { alpineIceLine } from './alpineIce'
-import { LOOK_GLACIAL } from './glacialFields'
+import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
@@ -1206,7 +1205,7 @@ export const lavaPass: TerrainPass = {
       // candidates. A frozen spring must never reach carving, contacts or landmarks.
       const sites = pools.slice()
       const siteLimit = sites.length + 4
-      const iceLine = Math.fround(alpineIceLine(data))
+      const springCtx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: -Infinity, seaKind: 1 })
       for (let attempt = 0; attempt < 96 && sites.length < siteLimit; attempt++) {
         const [dx, dz] = randomDirection(roll)
         const distance = v.radius * (0.55 + roll() * 1.45)
@@ -1223,8 +1222,8 @@ export const lavaPass: TerrainPass = {
         if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
         const site = { x, z, radius, surface, hotSpring: true }
         sites.push(site)
-        // Still-water vertices and the ice line are both float32 in Volcanics.
-        if (data.settings.look !== LOOK_GLACIAL && Math.fround(surface) < iceLine) pools.push(site)
+        // Still-water vertices and the ice line are both float32 in Volcanics (#1296).
+        if (isHotSpringExposed(springCtx, site)) pools.push(site)
         else (data.springClearings ??= []).push({ x, z, radius, surface })
       }
     }

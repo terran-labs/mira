@@ -9,7 +9,7 @@ import { lodDitherKeep } from '../lod/lodFadeNode'
 import { LodSlots, lodWholeShape } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { freezeMatrix } from '../staticMatrix'
-import { ARCHIPELAGO_LOOK } from './archipelagoCascades'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { nearEnclosurePlan } from './caves/enclosurePlan'
 import { lavaSurfaceAt } from './lava'
 import { rng, subSeed } from './noise'
@@ -111,7 +111,7 @@ export interface FernSite { x: number; y: number; z: number; scale: number; yaw:
  */
 export function fernSites(ground: HeightSampler): FernSite[][] {
   const data = ground.data
-  if (data.settings.look !== ARCHIPELAGO_LOOK || !data.settings.archipelagoCascades) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:archipelago-ferns') || !data.settings.archipelagoCascades) return []
   const river = data.lava.rivers.find(r => r.cascade)
   if (!river) return []
   const next = rng(subSeed(data.seed, 572))

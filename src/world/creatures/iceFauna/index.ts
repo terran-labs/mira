@@ -37,7 +37,6 @@ import { surfaceSky } from '../../sky/ephemeris'
 import { hourWhere } from '../../sky/hourWhere'
 import { solarCoordinates, type Vec3 } from '../../sky/skyMath'
 import { sunAzimuth, sunTilt } from '../../sky/skyParams'
-import { LOOK_GLACIAL } from '../../terrain/glacialFields'
 import type { TerrainData } from '../../terrain/generate'
 import { subSeed } from '../../terrain/noise'
 import type { HeightSampler } from '../../terrain/sampler'
@@ -53,7 +52,8 @@ import { approach, forget, glance, newAttention, type Attention } from './attent
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
-import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
+import { currentSeaLeads, seaFrozen, seaLeadRevision } from '../../terrain/seaIce'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import type { Arrival } from '../arrival'
@@ -127,12 +127,19 @@ const PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
-  return Math.round(data.settings.look) === LOOK_GLACIAL
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:glacial-ice')
 }
 
-/** The world the plan reads: the land, or the frozen sea's top, whichever is higher. */
+/**
+ * The world the plan reads: the land, or the frozen sea's top, whichever is higher.
+ * When `hasPhysicalIce` is false (thawed sea, #1296 P1), terrain is never raised to the sea datum
+ * and `ice` is `-Infinity` so sea-ice haul-outs do not float over liquid water.
+ */
 export function iceWorldOf(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt'>, ice: number,
-  clear?: (x: number, z: number, r: number) => boolean, leads: LeadPlan | null = null): IceWorld {
+  clear?: (x: number, z: number, r: number) => boolean, leads: LeadPlan | null = null, hasPhysicalIce = true): IceWorld {
+  if (!hasPhysicalIce) {
+    return { seed: data.seed, size: data.size, ice: -Infinity, clear, ground: (x, z) => sampler.heightAt(x, z), leads: null, cell: data.cell }
+  }
   // In an open lead (#892) the ground is the bed under the water; everywhere else, the ice or the land.
   const ground = leads && leads.count
     ? (x: number, z: number) => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), ice)
@@ -174,27 +181,30 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   // The ice top follows the settled sea level: a changed level replans once.
   let plan!: IcePlan
   let world!: IceWorld
-  let key = NaN, leadKey = -1
+  let key = NaN, leadKey = -1, frozenKey: boolean | undefined
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let leadsNow: LeadPlan | null = null
-  const settled = () => currentSeaLeads()?.sea ?? worldLavaAltitude.value
+  const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
   function* replan(): Generator<SliceStep, void> {
     // Should the leads move between two pieces, `current` finds it and plans once more.
-    const leads = currentSeaLeads()
-    key = settled(); leadKey = seaLeadRevision()
-    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads)
+    const frozen = seaFrozen()
+    const leads = frozen ? currentSeaLeads() : null
+    key = frozen ? (leads?.sea ?? worldLavaAltitude.value) : -Infinity
+    leadKey = seaLeadRevision()
+    frozenKey = frozen
+    world = iceWorldOf(data, ctx.sampler, key, ctx.clear, leads, frozen)
     // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
-    crossings = planLeadCrossings(world, leads)
+    crossings = frozen ? planLeadCrossings(world, leads) : []
     yield
     plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
     yield
     // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
-    pod = yield* planNarwhalsSteps(world, leads, data.cell)
+    pod = frozen ? (yield* planNarwhalsSteps(world, leads, data.cell)) : null
     leadsNow = leads
   }
   const current = (): IcePlan => {
-    if (settled() !== key || seaLeadRevision() !== leadKey) drain(replan())
+    if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) drain(replan())
     return plan
   }
   yield* replan()

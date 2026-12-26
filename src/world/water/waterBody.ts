@@ -12,10 +12,11 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
-import type { LavaFeatures } from '../terrain/lava'
+import type { LavaFeatures, LavaPool, LavaRiver } from '../terrain/lava'
 import { paletteFor } from '../terrain/palettes'
-import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
+import { isLandlocked } from '../terrain/settings'
 import { isFreshwaterWorld } from '../terrain/worldTraits'
+import { inlandBodySalinity, resolveBiomeContext } from '../biomeCanon'
 import { GLACIAL_SCATTER, GLACIAL_WATER, TROPICAL_SCATTER, type UnderwaterScatter } from './waterEffectsMath'
 
 export type WaterBodyKind = 'ocean' | 'lake' | 'tarn' | 'river' | 'pond' | 'lava'
@@ -74,18 +75,46 @@ export function describeWaterBodies(data: WaterBodyWorld, sea: number, seaKind: 
     salinity: 0, shallowColor: GLACIAL_WATER.shallow, deepColor: GLACIAL_WATER.deep, underwaterScatter: GLACIAL_SCATTER, calmness: 1,
   })
   const dry = Number(s.dry) > 0
+  const ctx = resolveBiomeContext({ settings: s, sea, seaKind })
   // A landlocked world has no sea (settings.ts terrainLandlocked): its water is its inland bodies.
   if (!dry && !isLandlocked(s) && seaKind === 1 && Number.isFinite(sea)) {
     out.push({ id: 'sea', kind: fresh ? 'lake' : 'ocean', elevation: sea, clarity: 0, ...(fresh ? glacial() : marine()) })
   }
-  const volcanic = s.kind === KIND_VOLCANIC
-  const inland = (id: string, x: number, z: number, radius: number, surface: number): WaterBody => volcanic
+  const volcanic = ctx.hasMoltenInland
+  const rivers = data.lava?.rivers ?? []
+  const leaving = new Map<LavaPool, LavaRiver[]>()
+  for (const r of rivers) if (r.source) { const list = leaving.get(r.source) ?? []; list.push(r); leaving.set(r.source, list) }
+  const drains = new Map<LavaRiver, boolean>()
+  const follow = (r: LavaRiver, seen: Set<LavaRiver>): boolean => {
+    const known = drains.get(r)
+    if (known !== undefined) return known
+    if (seen.has(r)) return false
+    seen.add(r)
+    let reachesSea = !!r.seaMouth
+    if (!reachesSea) for (const next of leaving.get(r.pool) ?? []) if (follow(next, seen)) { reachesSea = true; break }
+    drains.set(r, reachesSea)
+    return reachesSea
+  }
+  for (const r of rivers) follow(r, new Set())
+  const inland = (id: string, x: number, z: number, radius: number, surface: number, salinity: number): WaterBody => volcanic
     ? { id, kind: 'lava', elevation: surface, center: { x, z }, radius, clarity: 0, ...marine(), salinity: 0, calmness: 1 }
     : { id, kind: radius < POND_RADIUS ? 'pond' : radius < TARN_RADIUS && surface > TARN_ELEVATION ? 'tarn' : 'lake', elevation: surface, center: { x, z }, radius, clarity: 0,
-      ...(fresh ? glacial() : { ...marine(), salinity: 0, calmness: 1 }) }
+      ...(fresh ? { ...glacial(), salinity } : { ...marine(), salinity, calmness: 1 }) }
   const lake = data.lava?.lake
-  if (lake) out.push(inland('lake', lake.x, lake.z, lake.radius, lake.surface))
-  data.lava?.pools.forEach((p, i) => out.push(inland(`pool-${i}`, p.x, p.z, p.radius, p.surface)))
+  if (lake) {
+    const toSea = rivers.some(r => r.overflow && drains.get(r))
+    const sal = fresh ? 0 : inlandBodySalinity(s.look, 'tarn', toSea)
+    out.push(inland('lake', lake.x, lake.z, lake.radius, lake.surface, sal))
+  }
+  data.lava?.pools.forEach((p, i) => {
+    const outs = leaving.get(p) ?? []
+    const toSea = outs.some(r => drains.get(r))
+    const fed = rivers.some(r => r.pool === p)
+    const cls = p.hotSpring ? 'hotSpring' : p.cascadeShelf ? 'cascadePool' : outs.length || !fed ? 'outflowLake' : 'terminalLake'
+    // Keep ordinary freshwater basin lakes at 0 salinity while matching hot-spring and terminal salinity (#1296 P1).
+    const sal = fresh && !p.hotSpring && cls !== 'terminalLake' ? 0 : inlandBodySalinity(s.look, cls, toSea)
+    out.push(inland(`pool-${i}`, p.x, p.z, p.radius, p.surface, sal))
+  })
   return out
 }
 

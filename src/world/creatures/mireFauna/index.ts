@@ -8,7 +8,7 @@ import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
-import { LOOK_MIRE } from '../../terrain/SucculentGroves'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { TerrainData } from '../../terrain/generate'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
@@ -286,7 +286,8 @@ const create = (ctx: WorldFaunaContext) => orTakenBack(made => build(made,ctx))
 
 export const MIRE_CAST = {
   id:'mire-cast',
-  matches:(data: Pick<TerrainData,'settings'>) => Math.round(data.settings.look)===LOOK_MIRE && !data.settings.dry,
+  matches:(data: Pick<TerrainData,'settings'>) =>
+    isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:mire-cast'),
   create,
   // Two of the capybaras graze in sight of the start, or a heron stands there (#863).
   arrival:CAPYBARA_SIZE,
