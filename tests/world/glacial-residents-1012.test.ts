@@ -62,6 +62,9 @@ let data: TerrainData, sampler: HeightSampler, plans: ResidentPlans, survey: Res
 beforeAll(() => {
   const glacial = planetById('ice')!
   data = generateTerrain(canonicalSeed(glacial.id), settingsForRecipe(glacial))
+  // Plan on the finished terrain. Opening caves changes which meadow is reachable.
+  sealSeam(data)
+  applyRealHoleOpenings(data)
   sampler = new HeightSampler(data)
   survey = surveyResidents(data, sampler)
   plans = planResidents(data, sampler)
