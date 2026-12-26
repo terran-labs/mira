@@ -11,7 +11,13 @@ it('offers commands for the current scene and runs the registered control behind
   vi.stubGlobal('document', { documentElement: {} })
   const switchVehicle = vi.fn(), askExit = vi.fn(), openJoin = vi.fn(), openPortalFromSearch = vi.fn()
   const requestPause = vi.fn(), takeShot = vi.fn(), select = vi.fn()
+  const activate = vi.fn()
   const shell = Object.assign(Object.create(Shell.prototype), {
+    galaxy: { activate }, galaxyWorlds: [
+      { id: 'ares', recipe: 'ares', label: 'Mars' },
+      { id: 'volcanic', recipe: 'volcanic', label: 'Fire' },
+      { id: 'ice', recipe: 'ice', label: 'Glacial', forming: true },
+    ],
     started: true, menuVisible: false, switchVehicle, askExit, openJoin, openPortalFromSearch,
     requestPause, takeShot, userPaused: true,
     gearSource: () => ({ list: () => ['bungee'], select }),
@@ -22,6 +28,8 @@ it('offers commands for the current scene and runs the registered control behind
     expect(first(q).label).toBe('Help & Controls')
   for (const q of ['T', 'scope', 'snipe zoom', 'quick ride']) expect(first(q).detail).toContain('Hold T')
   expect(first('ufo')).toBe(callFriends)
+  expect(first('friends')).toBe(callFriends)
+  expect(rankedActions(actions, 'badlands')).toEqual([])
   expect(first('fly').id).toBe('jet')
   first('airplane').activate()
   expect(switchVehicle).toHaveBeenCalledWith('jet')
@@ -41,6 +49,12 @@ it('offers commands for the current scene and runs the registered control behind
   const lobby = shell.searchCommands()
   for (const q of ['alien', 'plane', 'leave', 'photo']) expect(rankedActions(lobby, q)).toEqual([])
   expect(rankedActions(lobby, 'creator')[0].id).toBe('creator-portal')
+  expect(rankedActions(lobby, 'friends')[0].id).toBe('invite')
+  expect(rankedActions(lobby, 'glacial')).toEqual([])
+  rankedActions(lobby, 'badlands')[0].activate()
+  expect(activate).toHaveBeenCalledWith('ares')
+  rankedActions(lobby, 'obsidian')[0].activate()
+  expect(activate).toHaveBeenCalledWith('volcanic')
 })
 
 it.each([
@@ -95,6 +109,7 @@ it('tracks existing animals by alternate names and prefers the named species ove
     visit(80, 0, 0, 1, 0, 'yeti', 'Yeti', undefined, 0)
     visit(30, 0, 0, 1, 0, 'gecko', 'Space gecko', undefined, 0)
   }], from, 2048)
+  expect(searchFinds(animals, 'friends', from, 2048)).toEqual([])
   for (const [query, name] of [['sasquatch', 'Bigfoot'], ['abominable', 'Bigfoot'], ['yeti', 'Yeti'], ['lizard', 'Space gecko']])
     expect(searchFinds(animals, query, from, 2048)[0]?.name, query).toBe(name)
 })
