@@ -50,7 +50,7 @@ import { finStability, type FinOut, type FinState, type FinTune } from './chassi
 import { DEFAULT_WHEEL_STEER_SMOOTH, smoothWheelSteer } from './chassis/SteeringRig'
 import { DriftTrialState, driftForceProbe } from './chassis/DriftTrial'
 import { ContactNormalSmoother, castWheelGround, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from './chassis/WheelContact'
-import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from './chassis/OmniTireContact'
 import { progressiveSuspensionLoad, tyreProbe, type BajaShockOptions } from './chassis/WheelSuspension'
 
@@ -854,6 +854,15 @@ export class MiraBuggy extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
+    // The original contact hull has a single ridge down the middle. Span
+    // the shoulders of the force field too (buggygen/parts/canopy.ts).
+    if (this.chassis === BUGGY_CHASSIS) addWheelSurface(world, this.body, new Float32Array([
+      -.42, .67, -.8, .42, .67, -.8,
+      -.36, .92, -.32, .36, .92, -.32,
+      -.3, 1.02, .08, .3, 1.02, .08,
+      -.36, .92, .65, .36, .92, .65,
+      0, .87, .98, 0, .56, 0,
+    ]))
     // Unity derives the inertia tensor from the original unsplit hull + skid at uniform density
     // scaled to 30 kg, keeping wheels-down inertia identical to the unsplit chassis.
     this.inertia = { ...this.parts.inertia }

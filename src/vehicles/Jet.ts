@@ -19,7 +19,7 @@ import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
 import { RayCaster } from './rayCast'
-import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
@@ -564,9 +564,7 @@ export class Jet extends Vehicle {
     const moment = (row: number) => inertia.x * axes[row] ** 2 + inertia.y * axes[row + 4] ** 2 + inertia.z * axes[row + 8] ** 2
     this.cachedInertia.set(moment(0), moment(1), moment(2))
     collider.setDensity(0)
-    // Mk2's raised canopy stands above the original prefab. Keep its design inertia.
-    const envelope = new Float32Array([...hullVertices, -.18,.71,-1.6, .18,.71,-1.6])
-    const scaledHull=RAPIER.ColliderDesc.convexHull(envelope.map(v=>v*size))
+    const scaledHull=RAPIER.ColliderDesc.convexHull(hullVertices.map(v=>v*size))
     if(!scaledHull) throw new Error('Invalid scaled jet collider')
     collider.setShape(scaledHull.shape)
     this.body.setAdditionalMassProperties(200,{x:0,y:0,z:0},inertia,inertiaFrame,true)
@@ -577,6 +575,11 @@ export class Jet extends Vehicle {
     // shared frictionCircle provides directional tyre/skid traction and slope holding.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
+    // Mk2's raised cockpit, separate from the hull that slides under ice.
+    addWheelSurface(game.world, this.body, new Float32Array([
+      0, .25, -2.75, -.28, .42, -1.6, .28, .42, -1.6,
+      -.16, .71, -1.6, .16, .71, -1.6, 0, .48, -.7,
+    ]).map(v => v * size))
     this.model = new GameJet(this)
     this.object.add(this.model.object)
     this.ridePosition.position.copy(this.model.eye)

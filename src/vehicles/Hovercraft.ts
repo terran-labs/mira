@@ -30,7 +30,7 @@ import {
   type HoverTransitionInput, type HoverTransitionOut,
   type MaglevPadBiasInput, type MaglevPadBiasOut, type MaglevRollTorqueInput,
 } from './chassis/ChassisStability'
-import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
 
@@ -442,8 +442,7 @@ export class Hovercraft extends Vehicle {
       .setFriction(this.skidFriction).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
       .setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
       .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL & ~GROUP_WHEEL)),this.body)
-    this.game.world.createCollider(RAPIER.ColliderDesc.convexHull(new Float32Array(points))!
-      .setDensity(0).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_WHEEL)).setSolverGroups(0), this.body)
+    addWheelSurface(this.game.world, this.body, new Float32Array(points))
     this.configureMass()
     this.applyColors()
   }

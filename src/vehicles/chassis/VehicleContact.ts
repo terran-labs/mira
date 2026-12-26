@@ -1,9 +1,18 @@
-import { GROUP_VEHICLE, type RAPIER } from '../../core/physics'
+import { GROUP_VEHICLE, GROUP_WHEEL, RAPIER, groups } from '../../core/physics'
+
+/** A more detailed surface for probes without changing skid, bumper, or ceiling
+ * contacts. No body is a wheel. Disable the solver too for ungrouped scenery. */
+export function addWheelSurface(world: RAPIER.World, body: RAPIER.RigidBody, points: Float32Array): void {
+  const hull = RAPIER.ColliderDesc.convexHull(points)
+  if (!hull) throw new Error('Invalid vehicle support surface')
+  world.createCollider(hull.setDensity(0).setCollisionGroups(groups(GROUP_VEHICLE, GROUP_WHEEL)).setSolverGroups(0), body)
+}
 
 /** Only chassis contacts need a second body. Moving terrain already has its own reference frame. */
 export function supportingVehicle(collider: RAPIER.Collider | null): RAPIER.RigidBody | null {
-  const membership = (collider?.collisionGroups?.() ?? 0) >>> 16
-  return membership === GROUP_VEHICLE ? collider!.parent() : null
+  if (!collider) return null
+  const membership = (collider.collisionGroups?.() ?? 0) >>> 16
+  return membership === GROUP_VEHICLE ? collider.parent() : null
 }
 
 /**
