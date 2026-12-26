@@ -31,7 +31,7 @@ function world(planet: string, seed: number): TerrainData {
 
 describe('cave light comes from something visible; finds are few and varied (#724)', () => {
   it("the owner's Alpine 373048 chamber, and every cave of a cold world, emits no glow", () => {
-    for (const [planet, seed] of [['alpine', 373048], ['alpine', 7], ['moon', 1]] as const) {
+    for (const [planet, seed] of [['alpine', 373048], ['alpine', 7], ['ice', 7]] as const) {
       const data = world(planet, seed)
       const caves = data.caverns ?? []
       expect(caves.length, `${planet} ${seed} has caves`).toBeGreaterThan(0)

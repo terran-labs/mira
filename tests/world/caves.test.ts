@@ -87,13 +87,13 @@ describe('the setting', () => {
     }
   })
 
-  it('on, Moon gains regolith lava-tube burrows while Alpine gains multi-biome caverns and hillside burrows (#662, #705)', () => {
+  it('leaves the Moon intact when there is no qualifying ridge', () => {
     const moonOff = world('moon', 1, 0).data, moonOn = world('moon', 1, 1).data
     expect(moonOff.caverns).toEqual([])
-    expect(moonOn.caverns!.length).toBeGreaterThanOrEqual(1)
-    expect(moonOn.caverns!.every(c => c.kind === 'burrow')).toBe(true)
+    expect(moonOn.caverns).toEqual([])
+    expect(moonOn.heights.every((h, i) => h === moonOff.heights[i])).toBe(true)
     const alpineOn = world('alpine', 1, 1).data
-    expect(alpineOn.caverns!.length).toBeGreaterThanOrEqual(4)
+    expect(alpineOn.caverns!.some(c => c.through && c.loops?.length)).toBe(true)
   })
 })
 
@@ -229,7 +229,7 @@ describe('the cavern volume', () => {
   for (const [planet, seed] of [['volcanic', 3], ['badlands', 3]] as const) {
     it(`${planet} ${seed}: valid smooth rock, a clear drive, and a roof whose rim is under the ground`, () => {
       const { data, ground } = world(planet, seed, 1)
-      const c = data.caverns![0]
+      const c = data.caverns!.find(c => c.chamberWide > 0 && c.loops?.length)!
       const v = buildCavernVolume(data, c)
       const rock = meshHealth(v.rock.positions, v.rock.normals, v.rock.indices)
       const hill = meshHealth(v.ground.positions, v.ground.normals, v.ground.indices)

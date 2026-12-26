@@ -30,7 +30,7 @@ import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApp
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { LOOK_GLACIAL } from '../glacialFields'
-import { bestWelcomeMeadow, planVillageHall, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
+import { bestWelcomeMeadow, planVillageHall, restoreGroundPatch, upgradeGlacialYetiHomeCave } from './yetiHomeCave'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /**
@@ -768,16 +768,27 @@ export const cavernPass: TerrainPass = {
     const canonCtx = resolveBiomeContext({ settings: data.settings })
     if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
-      // The village needs a specific meadow, a covered hearth and a clear
-      // chimney. Survey the original ridges without cutting them. Only the
-      // inhabited sanctuary earns an exception to the network requirement.
+      // The village survey scores access across carved terrain. Preserve
+      // that survey, then undo the uninhabited sites in reverse cut order.
+      // saveGrade keeps overlapping patches in sync with the new terrace.
       const glacial = data.settings.look === LOOK_GLACIAL
       if (glacial) {
-        const options = site ? [...placed, site] : placed.slice()
-        options.push(...findMountainTunnels(data, options, true))
-        options.push(...findVolcanoChambers(data, options))
-        options.push(...findHillsideBurrows(data, options))
+        const options = placed.slice()
+        const survey = (c: CavernPlacement) => {
+          attachCavernBranches(data, sampler, c, options)
+          const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
+          attachCavernNetworkEnhancements(data, sampler, extended, options)
+          carveCavern(data, extended)
+          options.push(extended)
+        }
+        if (site) survey(site)
+        for (const t of findMountainTunnels(data, options, true)) survey(t)
+        for (const v of findVolcanoChambers(data, options)) survey(v)
+        for (const b of findHillsideBurrows(data, options)) survey(b)
         const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)
+        for (let i = options.length - 1; i >= placed.length; i--) {
+          if (options[i] !== home) restoreGroundPatch(data, options[i])
+        }
         if (home) {
           if (home.kind === 'burrow') home.kind = 'cavern'
           placed.push(home)

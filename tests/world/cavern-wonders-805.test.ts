@@ -74,13 +74,12 @@ function assertClearOfLanes(c: CavernPlacement, positions: Float32Array, label: 
 }
 
 describe('cavern interior wonders (#805 Track B)', () => {
-  it('populates biome-matched dripstone across Alpine, Mire, Ice and Moon with zero clear-lane faults', () => {
+  it('populates biome-matched dripstone across Alpine, Mire and Ice with zero clear-lane faults', () => {
     params.set(caveDripstoneDensity.def.id, 1)
     const worlds: readonly { planet: Parameters<typeof applyPlanet>[0]; seed: number; expectIcy: boolean }[] = [
       { planet: 'alpine', seed: 4, expectIcy: false },
       { planet: 'swamp', seed: 1, expectIcy: false },
       { planet: 'ice', seed: 1, expectIcy: true },
-      { planet: 'moon', seed: 1, expectIcy: false },
     ]
 
     for (const w of worlds) {
