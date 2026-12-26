@@ -293,6 +293,8 @@ export interface CavernPlacement {
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
   /** Optional recessed shallow magma pool inside the rear chamber on active volcanic worlds (#705 Phase 3). */
+  /** A perched spring and its ceiling seep. Coordinates are canonical world metres. */
+  mineralPool?: { x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
   magmaPool?: { x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
@@ -377,6 +379,24 @@ export function cavernMagmaPoolSurfaceAt(
     if (dx * dx + dz * dz < mp.radius * mp.radius) y = mp.surface
   }
   return y
+}
+
+// Shared by the rendered mesh, its Rapier triangles and the support query.
+// The floor eases back to the authored grade before the gallery walls.
+export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
+  const p = c.mineralPool
+  if (!p) return floor
+  const d = Math.hypot(x - p.x, z - p.z) / p.radius
+  if (d >= 1) return floor
+  const bank = smoothstep(0.18, 1, d)
+  return (p.surface - 0.85) * (1 - bank) + floor * bank
+}
+
+export function springAt(caverns: readonly CavernPlacement[], x: number, z: number) {
+  for (const c of caverns) {
+    const p = c.mineralPool
+    if (p && (x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) return c
+  }
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */

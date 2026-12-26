@@ -41,6 +41,7 @@ describe('cave light comes from something visible; finds are few and varied (#72
         expect(caves.some(isVolcanoChamber), 'alpine 373048 has a volcano chamber').toBe(true)
       }
       for (const c of caves) {
+        if (c.yetiSanctuary) continue // Its hearth lights the ceiling.
         const glow = buildCavernVolume(data, c, 2).rock.glow
         let max = 0
         for (let i = 0; i < glow.length; i++) if (glow[i] > max) max = glow[i]

@@ -34,7 +34,7 @@ import { shapeYetiVault } from './yetiVault'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
-import { createCaveFindMaterial } from './caveFinds'
+import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
 import { type CaveRock, caveRockGeometry, OUTER_ROCK_ISO } from './rockMaterial'
@@ -904,10 +904,13 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     let wonders: CavernWondersObject | null = null
-    if (wondersPlan?.speleothems.length) {
+    const c = entry.placement
+    const finds = c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow
+      ? planCaveFinds(this.sampler.data, c, volume) : []
+    if (wondersPlan && (wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear)
-      if (builtWonders.triangles > 0) {
+      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume)
+      if (builtWonders.drawCalls > 0) {
         wonders = builtWonders
       } else {
         builtWonders.dispose()
@@ -1507,6 +1510,11 @@ export class Caverns implements System {
             entry.wonders.position.set(wx, 0, wz)
             entry.wonders.updateMatrix()
             entry.wonders.updateMatrixWorld(true)
+          }
+          const pool = c.mineralPool
+          if (entry.wonders.spring && pool) {
+            const px = dx + pool.x - c.centreX, pz = dz + pool.z - c.centreZ
+            entry.wonders.spring.visible = rockOn && px * px + pz * pz < 110 * 110
           }
           if (entry.wonders.visible !== rockOn) entry.wonders.visible = rockOn
         }

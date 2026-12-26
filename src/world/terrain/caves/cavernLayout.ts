@@ -23,7 +23,7 @@ import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
-  centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
+  centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
@@ -753,6 +753,25 @@ export function carveCavern(data: TerrainData, c: CavernPlacement): void {
   }
 }
 
+// A level pool occupies one flank of the vault, or a side gallery on
+// narrower ridges. Keep it away from the two flared pillar feet and lanes.
+function placeSpring(c: CavernPlacement): void {
+  if (c.magmaPool || c.yetiSanctuary || !c.branches?.length) return
+  const side = Math.sign(c.bend || 1)
+  const cs = chamberCentreS(c)
+  const b = c.branches.reduce((a, b) => a.pocketRadius > b.pocketRadius ? a : b)
+  const main = c.through && c.chamberWide >= 19 && c.chamberLong >= 21
+  const s = main ? cs + c.chamberLong * 0.36 : b.startS + b.length * b.dirS
+  const t = main ? centreline(c, cs) + side * c.chamberWide * 0.5 : b.startT + b.length * b.dirT
+  const radius = main ? c.chamberWide * 0.36 : b.pocketRadius * 0.64
+  const p = toWorld(c, s, t, { x: 0, z: 0 })
+  const fall = toWorld(c, s, t + Math.sign(main ? side : b.dirT) * radius * 0.56, { x: 0, z: 0 })
+  if (c.skylights?.some(sk => Math.hypot(sk.x - fall.x, sk.z - fall.z) < sk.radius + 1.8)) return
+  // Set the overflow below the downhill lip so the disc ends under rock.
+  const surface = Math.min(floorAt(c, s - radius), floorAt(c, s + radius)) - 0.12
+  c.mineralPool = { ...p, radius, surface, fallX: fall.x, fallZ: fall.z }
+}
+
 export const cavernPass: TerrainPass = {
   name: 'caverns',
   run(data: TerrainData): void {
@@ -766,6 +785,7 @@ export const cavernPass: TerrainPass = {
     const sampler = new HeightSampler(data)
     const legacy = isPreSierraSavedAlpine(data.settings)
     const canonCtx = resolveBiomeContext({ settings: data.settings })
+    const wet = !legacy && !canonCtx.dry && !canonCtx.hasMoltenInland
     if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
       // The village survey scores access across carved terrain. Preserve
@@ -799,12 +819,14 @@ export const cavernPass: TerrainPass = {
         const cavern = extendCavernDescent(data, sampler, site, placed)
         attachCavernNetworkEnhancements(data, sampler, cavern, placed)
         if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
+          if (wet) placeSpring(cavern)
           carveCavern(data, cavern)
           placed.push(cavern)
         }
       }
       const tunnels = findMountainTunnels(data, placed)
       for (const t of tunnels) {
+        if (wet) placeSpring(t)
         carveCavern(data, t)
         placed.push(t)
       }
@@ -813,6 +835,7 @@ export const cavernPass: TerrainPass = {
         attachCavernBranches(data, sampler, vc, placed)
         attachCavernNetworkEnhancements(data, sampler, vc, placed)
         if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
+        if (wet) placeSpring(vc)
         carveCavern(data, vc)
         placed.push(vc)
       }

@@ -25,7 +25,7 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -727,7 +727,7 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
-    const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
+    const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {
       const maxCrown = floor + Math.max(c.tunnelHeight, c.chamberHeight) + 2.5

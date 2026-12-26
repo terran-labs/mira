@@ -1,7 +1,6 @@
 /**
- * The old find planner and geometry helpers remain available for offline
- * layout audits. Caverns draws only the rooted formations and shares their
- * prewarmed material with the legacy vertex layout.
+ * Place mineral seams on measured interior surfaces. Preserve each facet's
+ * normal when combining them with the smooth ribs of the dripstone.
  */
 import * as THREE from 'three/webgpu'
 import {
@@ -454,8 +453,15 @@ function buildSlab(bd: Builder, f: CaveFind, lod: 0 | 1): void {
 }
 
 /** Mesh data of a cave's finds at one level of detail. */
-export function buildFindGeometry(finds: readonly CaveFind[], lod: 0 | 1): FindGeometryData {
+export function buildFindGeometry(finds: readonly CaveFind[], lod: 0 | 1, stone?: FindGeometryData): FindGeometryData {
   const bd = new Builder()
+  if (stone) {
+    for (const v of stone.positions) bd.pos.push(v)
+    for (const v of stone.normals) bd.nor.push(v)
+    for (const v of stone.colors) bd.col.push(v)
+    for (const v of stone.attrs) bd.att.push(v)
+    for (const v of stone.indices) bd.idx.push(v)
+  }
   for (const f of finds) {
     const from = bd.col.length
     if (f.family === 'cluster') buildCluster(bd, f, lod)
@@ -597,6 +603,9 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
   // The placed families in a seeded order, so a cave of three holds one of each.
   const order: FindFamily[] = [...FIND_FAMILIES_PLACED]
   for (let i = order.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [order[i], order[j]] = [order[j], order[i]] }
+  // Give the first headlight-height site to a vein, then vary the others.
+  const seam = order.indexOf('slab')
+  if (seam > 0) [order[0], order[seam]] = [order[seam], order[0]]
   const sMin = c.portal + 6
   const finds: CaveFind[] = []
   const colourStart = c.crystalTheme ?? Math.floor(rand() * palette.length)
@@ -630,7 +639,7 @@ export function planCaveFinds(data: TerrainData, c: CavernPlacement, volume: Cav
       if (c.magmaPool && Math.hypot(x + c.centreX - c.magmaPool.x, z + c.centreZ - c.magmaPool.z) < c.magmaPool.radius + 3) continue
       const ci = (colourStart + k) % palette.length
       const size = family === 'cluster'
-        ? (inCathedral ? 1.5 + rand() * 1.2 : 0.9 + rand() * 0.9)
+        ? (inCathedral ? 0.65 + rand() * 0.45 : 0.32 + rand() * 0.38)
         : family === 'geode' ? 0.45 + rand() * 0.5 : 0.9 + rand() * 1.1
       const find: CaveFind = {
         family, x, y, z, nx, ny, nz, size, twist: family === 'slab' ? (rand() - 0.5) * 0.5 : rand() * Math.PI * 2,
