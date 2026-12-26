@@ -201,7 +201,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
   }), mobile)
   const homes = [plans.yeti, ...plans.bears].map(home => home ? { x: home.x, z: home.z, radius: home.spec.home.radius } : undefined)
-  const cavePlan = planCaveVillagers(findYetiHomeCavern(data))
+  const cavePlan = gathering && planCaveVillagers(findYetiHomeCavern(data))
   const caveHomeIdx = homes.length
   if (cavePlan) homes.push({ x: cavePlan.hearthX, z: cavePlan.hearthZ, radius: cavePlan.radius })
   const bodies: Body[] = []
@@ -1034,11 +1034,20 @@ export const GLACIAL_RESIDENTS_RECIPE: WorldFaunaRecipe = {
         solids?.syncColliders(player, movers)
         caveSolids?.syncColliders(player, movers)
       }
+      // Terrain caches its steering grid by array identity. A holiday change
+      // can replace the outdoor list without rebuilding the village.
+      type Obstacles = readonly import('../../Terrain').TerrainStaticObstacle[]
+      let outside: Obstacles | undefined, inside: Obstacles | undefined, joined: Obstacles | undefined
       family.campObstacles = () => {
         const a = solids?.obstacles, b = caveSolids?.obstacles
         if (!a) return b
         if (!b) return a
-        return [...a, ...b]
+        if (outside !== a || inside !== b) {
+          outside = a
+          inside = b
+          joined = [...a, ...b]
+        }
+        return joined
       }
     }
     // Keep the original handle and its live getters. The family poses before

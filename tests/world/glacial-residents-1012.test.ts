@@ -525,6 +525,26 @@ describe('Glacial residents (#1012)', () => {
     }
   })
 
+  it('reuses the obstacle list between bot steering queries at the two fires', async () => {
+    await initPhysics()
+    const { world } = harness(0, false)
+    const game = { world, camera: new THREE.PerspectiveCamera(), scene: new THREE.Scene(), isPaused: false, add() {}, remove() {} }
+    let family: GlacialResidentsHandle | undefined
+    try {
+      family = createWorldFauna({ game: game as unknown as Parameters<typeof createGlacialResidents>[0]['game'],
+        data, sampler, liquidHeightAt: () => 0 }, [GLACIAL_RESIDENTS_RECIPE]) as GlacialResidentsHandle
+      const obstacles = family.campObstacles!()
+      const hall = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+      for (const { x, z } of [family.plans.gathering!.hearth, { x: hall.hearthX, z: hall.hearthZ }]) {
+        expect(obstacles!.some(o => apart(x, z, o.x, o.z) < 25)).toBe(true)
+      }
+      expect(family.campObstacles!()).toBe(obstacles)
+    } finally {
+      family?.dispose()
+      world.free()
+    }
+  })
+
   it('greets a parked driver with one wave at noon even when the family stays home', () => {
     // Exercise the fallback even when every sampled meadow has a walking route.
     const noRoute = vi.spyOn(rounds, 'campRoundSteps').mockImplementation(function* () { return undefined })

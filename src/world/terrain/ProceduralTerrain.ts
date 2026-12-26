@@ -1725,7 +1725,7 @@ export class ProceduralTerrain implements Terrain {
       if (superseded()) return
       mark = performance.now()
     }
-    const treesStart = longFrames.start()
+    let treesStart: number | undefined = longFrames.start()
     try {
       this.trees.rebuild()
       this.monument.rebuild()
@@ -1741,8 +1741,11 @@ export class ProceduralTerrain implements Terrain {
       const village = this.data.caverns?.some(c => c.yetiSanctuary)
       if (village) {
         for (const step of this.caverns.rebuildSteps()) {
+          longFrames.end('terrain.rebuild.trees', treesStart)
+          treesStart = undefined
           yield step
           if (superseded()) return
+          treesStart = longFrames.start()
         }
       } else this.caverns.rebuild()
       this.glowWorms.rebuild()
@@ -1762,13 +1765,16 @@ export class ProceduralTerrain implements Terrain {
       this.fireFlora = undefined
       if (village) {
         for (const step of this.faunaSteps()) {
+          longFrames.end('terrain.rebuild.trees', treesStart)
+          treesStart = undefined
           yield step
           if (superseded()) return
+          treesStart = longFrames.start()
         }
       } else this.refreshFauna()
       this.marsPebbles.rebuild()
     } finally {
-      longFrames.end('terrain.rebuild.trees', treesStart)
+      if (treesStart !== undefined) longFrames.end('terrain.rebuild.trees', treesStart)
     }
     stage('trees')
     yield
