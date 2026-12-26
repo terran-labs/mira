@@ -5,6 +5,7 @@ import { kRate } from './kRate'
 import { clampAudioHz } from './nyquist'
 import { dirtVolume, engineIdle, engineRange, engineVolume, slipVolume, windVolume } from './params'
 import { OmegaVoice, type OmegaMotion } from './omegaVoice'
+import { SurfaceMicroFoley, type SurfaceMicroFoleyInput } from './SurfaceMicroFoley'
 
 export function repulsorHumGain(load = 0): number { return unit(load) * .27 * engineVolume.value }
 
@@ -336,6 +337,8 @@ export class Engine {
   private readonly thrusterBand: BiquadFilterNode
   private readonly thrusterPlug: IdlePlug
   readonly omega: OmegaVoice
+  readonly microFoley?: SurfaceMicroFoley
+  private readonly foleyInput: SurfaceMicroFoleyInput = { speed: 0, slide: 0, rollingContact: 0, airborne: false, submerged: 0, zorbed: false, transmission: 1, enabled: true }
   private readonly omegaMotion: OmegaMotion = { speed: 0, throttle: 0, grounded: true, submerged: 0, roofOpen: 0, crab: 0, topSpeed: 42 }
   private omegaAt = NaN
   private airGlide = 0
@@ -361,7 +364,7 @@ export class Engine {
   private readonly paramTime = new Float64Array(20).fill(NaN)
   private lastScrubTarget = 0
   private disposed = false
-  constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context)) {
+  constructor(private readonly context: BaseAudioContext, output: AudioNode, readonly noise = noiseBuffer(context), withMicroFoley = true) {
     const own = <T extends AudioNode>(node:T):T => { this.nodes.push(node); return node }
     const gain = (destination:AudioNode) => { const g=own(context.createGain());g.gain.value=0;g.connect(destination);return g }
     // One bus fades every vehicle voice together, including modulation and road noise.
@@ -406,6 +409,8 @@ export class Engine {
     this.thrusterPlug=new IdlePlug(thrusterIn,this.thrusterGain,.5)
     // Omega EV voice (omegaVoice.ts): unplugged at its output via IdlePlug whenever not driving an Omega.
     this.omega=new OmegaVoice(context,this.vehicleGain)
+    // Generic surface-reactive tyre/ground micro-foley (#1355): local vehicle only; sleeps via IdlePlug when idle.
+    if (withMicroFoley) this.microFoley = new SurfaceMicroFoley(context, this.vehicleGain)
     // The params update() glides each frame, computed once per quantum (kRate.ts). The gains
     // stay a-rate: the pulse and grit oscillators modulate them at audio rate.
     kRate(...this.oscillators.map(o=>o.frequency),this.toneFilter.frequency,this.toneFilter.Q,this.filter.frequency,this.filter.Q,this.dirtFilter.frequency,this.dirtFilter.Q,this.pulse.frequency,
@@ -441,6 +446,11 @@ export class Engine {
     }
     if (!enabled) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
+      if (this.microFoley) {
+        const fi = this.foleyInput
+        fi.enabled = false; fi.speed = 0; fi.slide = 0; fi.rollingContact = 0
+        this.microFoley.update(fi, now)
+      }
       this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
       this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
       this.thrusterPlug.step(this.paramVal[16], now)
@@ -543,6 +553,19 @@ export class Engine {
     } else if (this.omega.connected) {
       this.omega.update(this.omegaMotion, omegaDt, false, now, 0)
     }
+    if (this.microFoley) {
+      const fi = this.foleyInput
+      fi.surface = this.slide > SLIP_ALLOW ? (motion.surface ?? motion.rollingSurface) : (motion.rollingSurface ?? motion.surface)
+      fi.speed = motion.speed
+      fi.slide = this.slide
+      fi.rollingContact = motion.rollingContact
+      fi.airborne = motion.airborne || motion.grounded === false
+      fi.submerged = motion.submerged ?? 0
+      fi.zorbed = this.zorbed
+      fi.transmission = transmission
+      fi.enabled = enabled
+      this.microFoley.update(fi, now)
+    }
     this.scrubPlug.step(this.paramVal[11], now); this.fieldPlug.step(this.paramVal[10], now)
     this.dirtPlug.step(this.paramVal[5], now); this.windPlug?.step(this.paramVal[9], now)
     this.thrusterPlug.step(this.paramVal[16], now)
@@ -551,6 +574,7 @@ export class Engine {
   dispose(immediate = false): void {
     if(this.disposed)return;this.disposed=true
     this.omega.dispose()
+    this.microFoley?.dispose()
     if(immediate){for(const source of this.sources){source.onended=null;try{source.stop()}catch{/* already stopped */}}for(const node of this.nodes)node.disconnect();this.sources.length=0;this.nodes.length=0;return}
     const now=this.context.currentTime
     for(const g of [this.tone,this.roar,this.dirt,this.wind,this.field,this.scrub,this.pulseDepth,this.thrusterGain]){holdGain(g.gain, now);g.gain.linearRampToValueAtTime(0,now+.04)}
