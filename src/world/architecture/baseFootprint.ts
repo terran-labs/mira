@@ -36,7 +36,7 @@ function outerRadius(base: SpaceBasePlacement): number {
 }
 
 /** All the ground a base has shaped, as discs: round the base, and round its landing where that stands apart (#1251). Nothing later may dig there. */
-export function shapedGround(base: SpaceBasePlacement): readonly BaseDisc[] {
+export function shapedGround(base: SpaceBasePlacement): readonly Omit<BaseDisc, 'top'>[] {
   const own = { x: base.x, z: base.z, r: outerRadius(base) }, apart = base.featured?.terrace
   return apart ? [own, apart] : [own]
 }
