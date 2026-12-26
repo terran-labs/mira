@@ -747,6 +747,7 @@ export function lipTooSteep(s: HeightSampler, c: CavernPlacement, exit: boolean)
  * since the carve takes everything above it and only cells straddling the cut's end lift the hill outside.
  */
 function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void {
+  if (isPreSierraSavedAlpine(data.settings)) return
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const w = { x: 0, z: 0 }, local = { s: 0, t: 0 }
   for (const exit of c.through ? [false, true] : [false]) {
