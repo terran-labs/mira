@@ -22,8 +22,21 @@ const light = { side: 5, crystals: 320 }
 const full = { side: 7, crystals: 960 }
 const vertices = (steps + 1) * 2
 const mod = T.MathUtils.euclideanModulo
+const forward = new T.Vector3()
+const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
 type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'>
+
+/** Keep the stretch from the chase camera to the player clear. Ease back to
+ * the usual foreground when framing a landscape or looking away from the car. */
+export function snowClearance(camera: T.Camera, player?: T.Vector3) {
+  if (!player) return 2
+  const distance = toPlayer.subVectors(player, camera.position).length()
+  if (!(distance > 2 && distance < 18)) return 2
+  forward.set(0, 0, -1).applyQuaternion(camera.quaternion)
+  const inView = T.MathUtils.smoothstep(forward.dot(toPlayer) / distance, .75, .96)
+  return 2 + (Math.min(distance, 10) - 2) * inView * (1 - T.MathUtils.smoothstep(distance, 12, 18))
+}
 
 function snowMesh(geometry: T.BufferGeometry, name: string) {
   const material = new T.MeshBasicNodeMaterial({ transparent: true, depthWrite: false })
@@ -41,8 +54,10 @@ class Gusts {
   readonly geometry = new T.BufferGeometry()
   private readonly slots = Array.from({ length: full.side ** 2 }, () => ({ x: NaN, z: NaN, cycle: NaN }))
   private readonly points = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 3), 3)
-  private readonly shapes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
-  private readonly centres = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 2), 2)
+  // All four strand components are in [0,1]. The saved eight bytes per vertex
+  // carry the horizontal normal without growing the vertex buffers.
+  private readonly shapes = new T.BufferAttribute(new Uint16Array(this.slots.length * vertices * 4), 4, true)
+  private readonly planes = new T.BufferAttribute(new Float32Array(this.slots.length * vertices * 4), 4)
 
   constructor() {
     const indices = []
@@ -55,7 +70,7 @@ class Gusts {
     this.geometry.setIndex(indices)
     this.geometry.setAttribute('position', this.points.setUsage(T.StreamDrawUsage))
     this.geometry.setAttribute('strand', this.shapes.setUsage(T.StreamDrawUsage))
-    this.geometry.setAttribute('gustCentre', this.centres.setUsage(T.StreamDrawUsage))
+    this.geometry.setAttribute('gustPlane', this.planes.setUsage(T.StreamDrawUsage))
   }
 
   reset() { for (const slot of this.slots) slot.x = NaN }
@@ -82,18 +97,24 @@ class Gusts {
       for (let j = 0; j <= steps; j++) {
         const u = j / steps, along = length * (u - .5), bend = .46 * Math.sin(7 * u + phase * 23)
         const px = cx + dx * along - dz * bend, pz = cz + dz * along + dx * bend
+        // The cross section is vertical even on a hill. Rotate the tangent of
+        // the bent centreline by 90 degrees in XZ to get the sheet normal.
+        const slope = .46 * 7 * Math.cos(7 * u + phase * 23) / length
+        const scale = 1 / Math.sqrt(1 + slope * slope)
+        const nx = -(dz + dx * slope) * scale, nz = (dx - dz * slope) * scale
         const y = ground.renderHeightAt?.(px, pz) ?? ground.heightAt(px, pz)
         const dry = snowy && Number.isFinite(y) && y >= (ground.liquidHeightAt?.(px, pz) ?? -Infinity)
         const k = index * vertices + 2 * j
         for (let edge = 0; edge < 2; edge++) {
-          this.points.setXYZ(k + edge, px, Number.isFinite(y) ? y : 0, pz)
-          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? height : 0)
-          this.centres.setXY(k + edge, cx, cz)
+          const rise = dry ? edge * height * (u * .36 + .64) : 0
+          this.points.setXYZ(k + edge, px, Number.isFinite(y) ? y + rise : 0, pz)
+          this.shapes.setXYZW(k + edge, u, edge, phase, dry ? Math.min(height, 1) : 0)
+          this.planes.setXYZW(k + edge, cx, cz, nx, nz)
         }
       }
       changed = true
     }
-    if (changed) this.centres.needsUpdate = this.points.needsUpdate = this.shapes.needsUpdate = true
+    if (changed) this.planes.needsUpdate = this.points.needsUpdate = this.shapes.needsUpdate = true
     this.geometry.setDrawRange(0, side * side * steps * 6)
   }
 }
@@ -136,13 +157,13 @@ class SnowLight {
     this.direction.value.copy(sky.lightDirection)
   }
 
-  at(p: T.Node<'vec3'>) {
+  at(p: T.Node<'vec3'>, ray = p.sub(cameraPosition).normalize()) {
     const fire = p.sub(this.hearth.xyz)
     const warmth = this.hearth.w.mul(1.6).div(fire.dot(fire).mul(.22).add(1))
     const beam = p.sub(this.lamp.xyz)
     const cone = beam.dot(this.axis.xyz).div(beam.length().max(.01))
     const headlight = smoothstep(this.axis.w, 1, cone).mul(this.lamp.w).div(beam.dot(beam).mul(.015).add(1))
-    const forward = p.sub(cameraPosition).normalize().dot(this.direction).clamp()
+    const forward = ray.dot(this.direction).clamp()
     return varying(this.sky.mul(vec3(.72, .92, 1.26))
       .add(this.sun.mul(forward.pow(4).mul(.57).add(.22)))
       .add(vec3(1, .49, .14).mul(warmth)).add(vec3(1, .98, .87).mul(headlight)))
@@ -156,7 +177,7 @@ export class Spindrift implements System {
   private readonly lighting = new SnowLight()
   private readonly clock = uniform(0)
   private readonly flow = uniform(0)
-  private readonly radius = uniform(1)
+  private readonly range = uniform(new T.Vector2(2, 1))
   private readonly strength = uniform(0)
   private readonly drift = uniform(new T.Vector3())
   private readonly floor = uniform(0)
@@ -181,13 +202,20 @@ export class Spindrift implements System {
     const gust = smoothstep(0, .18, age).mul(smoothstep(.64, 1, age).oneMinus())
     const wave = sin(u.mul(10).add(phase.mul(23)).sub(this.flow.mul(.86)))
     const lift = wave.add(1).mul(.085).add(.1)
-    const p = positionGeometry.add(vec3(0, lift.add(v.mul(shape.w).mul(u.mul(.36).add(.64))), 0))
+    const p = positionGeometry.add(vec3(0, lift, 0))
     m.positionNode = p
-    m.colorNode = this.lighting.at(p)
-    const dist = p.sub(cameraPosition).length()
-    const cellDistance = attribute('gustCentre', 'vec2').sub(cameraPosition.xz).length()
-    const fade = smoothstep(2, 5, dist).mul(smoothstep(.7, 1, cellDistance.max(dist).div(this.radius)).oneMinus())
-    const a = varying(vec4(u, v, phase, fade.mul(gust).mul(shape.w.clamp())))
+    const delta = p.sub(cameraPosition), ray = delta.normalize()
+    m.colorNode = this.lighting.at(p, ray)
+    const plane = attribute('gustPlane', 'vec4')
+    const cell = plane.xy.sub(cameraPosition.xz)
+    const d2 = delta.dot(delta)
+    // Reuse the lighting ray and the near ramp for both sides of the sheet.
+    // Squared distances avoid both length operations on the old vertex path.
+    const facing = ray.xz.dot(plane.zw).abs().sub(.15).mul(3)
+    const near = d2.sub(this.range.x).mul(1 / 32)
+    const far = cell.dot(cell).max(d2).mul(this.range.y)
+    const fade = smoothstep(0, 1, near.min(facing)).mul(smoothstep(.49, 1, far).oneMinus())
+    const a = varying(vec4(u, v, phase, fade.mul(gust).mul(shape.w)))
     const x = a.x.mul(13).add(a.z.mul(81)).sub(this.flow)
     const y = a.y.mul(2).sub(1)
     const bend = fastNoise3(vec3(x.mul(.42), y, a.z.mul(13)))
@@ -255,9 +283,11 @@ export class Spindrift implements System {
     shift.set(mod(shift.x + speed * Math.cos(heading), 26), mod(shift.y - dt * .32, 13), mod(shift.z + speed * Math.sin(heading), 26))
     this.floor.value = Math.max(water, eye.y - 8)
     this.lighting.update(this.game.scene, this.sky)
-    this.radius.value = (budget.side >> 1) * pitch
+    const radius = (budget.side >> 1) * pitch
+    const clearance = snowClearance(this.game.camera, this.game.scene.userData.playerVehicleCache?.active?.object.position)
+    this.range.value.set(clearance * clearance, 1 / (radius * radius))
     this.strength.value = Math.min(1, wind * 5) * (budget === light ? .18 : .28) * this.snow.value
-    this.ribbons.visible = this.strength.value > 0 && above < this.radius.value
+    this.ribbons.visible = this.strength.value > 0 && above < radius
     if (this.ribbons.visible) this.gusts.update(this.ground, alpine, eye, budget.side, heading, this.clock.value)
     const g = this.motes.geometry as T.InstancedBufferGeometry
     g.instanceCount = budget.crystals

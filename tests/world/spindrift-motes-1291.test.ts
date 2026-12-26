@@ -5,7 +5,7 @@ import { presetFor } from '../../src/core/quality'
 import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
 import { waterSortOf } from '../../src/world/water/acrossSurface'
-import { Spindrift } from '../../src/world/weather/Spindrift'
+import { snowClearance, Spindrift } from '../../src/world/weather/Spindrift'
 
 const original = spindrift.value
 afterEach(() => { params.set(spindrift.def.id, original) })
@@ -29,6 +29,41 @@ function fixture() {
 }
 
 describe('blowing snow (#1291)', () => {
+  it('keeps snow off the rear tires without clearing the meadow when looking away', () => {
+    const camera = new T.PerspectiveCamera()
+    // Glacial 526290, the two arrival cameras where a wisp crossed the rear tires.
+    for (const [eye, at] of [
+      [[-569.438, 6.513, -251.485], [-571.345, 4.859, -242.513]],
+      [[-541.002, 8.998, -235.036], [-547.797, 7.343, -228.918]],
+    ]) {
+      const player = new T.Vector3().fromArray(at)
+      camera.position.fromArray(eye)
+      camera.lookAt(player)
+      const rear = player.clone().lerp(camera.position, .12)
+      expect(snowClearance(camera, player)).toBeGreaterThan(camera.position.distanceTo(rear))
+      camera.rotateY(Math.PI)
+      expect(snowClearance(camera, player)).toBe(snowClearance(camera))
+    }
+  })
+
+  it('uses the local sheet normal even where a strip bends or crosses a slope', () => {
+    params.set(spindrift.def.id, 2)
+    const { system, move } = fixture()
+    move(0, 0)
+    const g = system.ribbons.geometry
+    const points = g.getAttribute('position'), plane = g.getAttribute('gustPlane')
+    const uv = g.getAttribute('strand')
+    let worst = 0
+    for (let i = 2; i < points.count - 2; i += 2) {
+      if (uv.getX(i) === 0 || uv.getX(i) === 1) continue
+      const tx = points.getX(i + 2) - points.getX(i - 2), tz = points.getZ(i + 2) - points.getZ(i - 2)
+      const nx = plane.getZ(i), nz = plane.getW(i)
+      worst = Math.max(worst, Math.abs(nx * tx + nz * tz) / Math.hypot(tx, tz), Math.abs(Math.hypot(nx, nz) - 1))
+    }
+    expect(worst).toBeLessThan(.03)
+    system.dispose()
+  })
+
   it('keeps low presets clear, uses fewer crystals on phones and stays within two draws', () => {
     const { game, system, move } = fixture()
     const id = spindrift.def.id
@@ -62,9 +97,10 @@ describe('blowing snow (#1291)', () => {
     move(0, 0)
     move(-500, 100)
     const points = system.ribbons.geometry.getAttribute('position')
-    for (let i = 0; i < points.count; i++) {
+    for (let i = 0; i < points.count; i += 2) {
       expect(points.getX(i)).toBeLessThan(-400)
       expect(points.getY(i)).toBeCloseTo(ground.heightAt(points.getX(i), points.getZ(i)), 3)
+      expect(points.getY(i + 1)).toBeGreaterThan(points.getY(i))
     }
     ground.lookIndex = () => LOOK_ALPINE
     move(0, 0)
