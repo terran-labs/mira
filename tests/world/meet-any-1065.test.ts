@@ -691,7 +691,7 @@ describe('a link to an animal', () => {
   it('sends those a ledge has no room for on to the next, each to a place and a picture of their own', () => {
     const x = Array.from({ length: 9 }, (_, i) => i * 200), names = x.map((_, i) => i ? `goat:${4 * i}` : 'goat')
     const ground: MeetGround = { ...FLAT, upAt: (at, z) => Math.hypot(at - 200 * Math.min(8, Math.max(0, Math.round(at / 200))), z) < 17 ? 1 : .5 }
-    const ask = (_t: number, name = 'goat') => { const i = names.indexOf(name); return i < 0 ? undefined : { ...hare, keep: 8, tall: 1.1, x: x[i], instead: i ? undefined : names.slice(1), about: () => ({ home: x[i], way: [] }) } }
+    const ask = (_t: number, name = 'goat') => { const i = names.indexOf(name); return i < 0 ? undefined : { ...hare, keep: 8, tall: 1.1, x: x[i], lives: { x: x[i], z: 0 }, instead: i ? undefined : names.slice(1), about: () => ({ home: x[i], way: [] }) } }
     const cars = Array.from({ length: 12 }, (_, slot) => meetReply('goat', ask, T, ground, slot % 2 ? 390 / 844 : 1.6, [], slot))
     expect(cars.filter(car => car?.position && car.pose).length, 'with a place and a picture').toBe(12)
     for (const [a, one] of cars.entries()) for (const [b, two] of cars.entries()) if (b > a) {
