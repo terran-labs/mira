@@ -1192,7 +1192,7 @@ export class Trees implements System {
   // Only the player's swept impact can wake a tree. Use the existing small
   // set of streamed colliders instead of scanning the forest every step.
   readonly strike = (wood: RAPIER.Collider, ix: number, iz: number): void => {
-    if (!this.conifers || !this.springs || !treeFlex.value) return
+    if (!treeFlex.value || !this.conifers || !this.springs) return
     if (treeFlex.value === 1 && resolvedQualityProfile() === 'mobile') return
     for (const [i, tree] of this.capsules) {
       if (!tree.pieces.includes(wood)) continue

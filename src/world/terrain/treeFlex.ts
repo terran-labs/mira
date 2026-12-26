@@ -3,7 +3,8 @@ import { newLean, recover, type Lean } from './sceneryContact'
 
 export const treeFlex = defineParam({
   id: 'trees.impactFlex', label: 'Tree impact flex (0 off, 1 desktop, 2 all)', group: 'Graphics', scope: 'client',
-  default: 1, min: 0, max: 2, step: 1,
+  // Opt in while whole-frame timings vary across repeated impact flights.
+  default: 0, min: 0, max: 2, step: 1,
 })
 
 /** A visual spring only. Timber keeps its stable collision surface and cannot
