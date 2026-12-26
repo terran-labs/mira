@@ -43,14 +43,17 @@ export const FIRE_LOD = registerLodKind({
 
 export interface FireFloraRecord {
   p: ReturnType<typeof fireSites>[number]
+  tilt: T.Quaternion
+  motion?: { vx: number; vz: number }
+}
+
+interface FireFloraEntry extends FireFloraRecord {
   index: number
   variant: number
   size: number
   x: number
   z: number
   d: number
-  tilt: T.Quaternion
-  motion?: { vx: number; vz: number }
 }
 
 /** Build shared solid-trunk and spring-plant physics registrations for Fire flora (#710, #802). */
@@ -203,7 +206,7 @@ export function createFireFlora(
   function clearFernBends() {
     for (const { mesh } of tiers[1]) clearLandChainPatch(mesh.userData.chainPatch)
   }
-  const records: FireFloraRecord[] = sites.map((p, index) => ({
+  const records: FireFloraEntry[] = sites.map((p, index) => ({
     p,
     index,
     variant: species.indexOf(p.kind),

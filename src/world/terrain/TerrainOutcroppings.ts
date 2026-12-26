@@ -662,7 +662,7 @@ export class TerrainOutcroppings implements System {
     const camY = cam.position.y
     const camZ = cam.position.z
     this.talus?.follow(dt, cam)
-    this.knobScree?.update(camX, camZ)
+    this.knobScree?.follow(dt, cam)
     const hs = horizonState()
 
     cam.getWorldDirection(this.fwdScratch)
