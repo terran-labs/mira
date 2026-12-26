@@ -22,18 +22,45 @@ import {
   type RecipeId,
   type WorldId,
 } from '../../shared/recipes'
-import { alpineIceLine, terrainSnowHeight } from './terrain/alpineIce'
 import type { LavaPool, LavaRiver, RiverDrop } from './terrain/lava'
-import {
-  KIND_ALPINE,
-  KIND_DESERT,
-  KIND_VOLCANIC,
-  alpineRevision,
-  hasMarsOceans,
-  isLandlocked,
-  type TerrainSettings,
-} from './terrain/settings'
-import { isFreshwaterWorld } from './terrain/worldTraits'
+import type { TerrainSettings } from './terrain/settings'
+
+// Pure numeric mirrors of terrain/settings.ts, glacialBasin.ts and alpineIce.ts so
+// biomeCanon.ts stays strictly free of Three.js and defineParam() module side effects
+// when imported by CPU-only weather and simulation modules (#1296).
+const KIND_VOLCANIC = 0
+const KIND_DESERT = 1
+const KIND_ALPINE = 2
+const LOOK_MARS = 9
+
+function alpineRevision(settings: Pick<Partial<TerrainSettings>, 'alpineRevision'>): number {
+  const r = Number(settings.alpineRevision ?? 0)
+  return Number.isFinite(r) ? Math.max(0, Math.round(r)) : 0
+}
+
+function hasMarsOceans(settings: Pick<Partial<TerrainSettings>, 'look' | 'marsOceans'>): boolean {
+  return settings.look === LOOK_MARS && (settings.marsOceans ?? 0) > 0
+}
+
+function isLandlocked(settings: Pick<Partial<TerrainSettings>, 'landlocked' | 'kind' | 'alpineRevision'>): boolean {
+  return Number(settings.landlocked) > 0 || (settings.kind === KIND_ALPINE && alpineRevision(settings) >= 2)
+}
+
+function isFreshwaterBasin(settings: Pick<Partial<TerrainSettings>, 'kind' | 'alpineAscent' | 'alpineRelief'>): boolean {
+  return settings.kind === KIND_ALPINE && settings.alpineAscent === 1 && settings.alpineRelief === 4
+}
+
+function terrainSnowHeight(settings: Pick<Partial<TerrainSettings>, 'snowLine'>, summitHeight: number): number {
+  const line = typeof settings.snowLine === 'number' ? settings.snowLine : 2
+  return line >= 2 ? 1e6 : summitHeight * line
+}
+
+function alpineIceLine(settings: Pick<Partial<TerrainSettings>, 'kind' | 'alpineIceLine' | 'snowLine'>, summitHeight: number): number {
+  const line = typeof settings.snowLine === 'number' ? settings.snowLine : 2
+  return settings.kind === KIND_ALPINE && settings.alpineIceLine === 1 && line < 2
+    ? terrainSnowHeight(settings, summitHeight)
+    : Infinity
+}
 
 export type BiomeClimate = 'molten' | 'arid' | 'temperate' | 'tropical' | 'wetland' | 'cold' | 'airless'
 
@@ -641,7 +668,7 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
   const kind = Number(s.kind ?? (canon?.look === 0 || canon?.look === 5 || canon?.look === 7 || canon?.look === 9 ? KIND_VOLCANIC : canon?.look === 2 || canon?.look === 4 ? KIND_ALPINE : KIND_DESERT))
   const fullSettings = s as TerrainSettings
   const landlocked = isLandlocked(fullSettings)
-  const freshwater = isFreshwaterWorld({ settings: fullSettings })
+  const freshwater = isFreshwaterBasin(fullSettings)
   const marsOceans = hasMarsOceans(fullSettings)
   const alpineRev = alpineRevision(fullSettings)
   const sea = input.sea ?? 0
@@ -659,9 +686,8 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
   let iceLine = Infinity
   let snowHeight = 1e6
   if (input.layout && typeof input.layout.summitHeight === 'number' && Number.isFinite(input.layout.summitHeight)) {
-    const summitData = { settings: fullSettings, layout: { summitHeight: input.layout.summitHeight } as never }
-    iceLine = Math.fround(alpineIceLine(summitData))
-    snowHeight = terrainSnowHeight(summitData)
+    iceLine = Math.fround(alpineIceLine(fullSettings, input.layout.summitHeight))
+    snowHeight = terrainSnowHeight(fullSettings, input.layout.summitHeight)
   }
 
   let oceanTemperature: OceanTemperature = 'none'

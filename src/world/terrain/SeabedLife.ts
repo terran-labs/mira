@@ -1081,7 +1081,7 @@ export function* buildSeabedLifeLayoutSteps(
         })
       }
     }
-  } else if (!freshWater && (allowMarineShoals || allowColdShoals)) {
+  } else if (freshWater ? allowFreshShoals : (allowMarineShoals || allowColdShoals)) {
     // Marine worlds: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
     const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
     const minDistSq = 85 * 85
