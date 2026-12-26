@@ -8,17 +8,17 @@ export function buildGuideArrowGeometry() {
     const wing = (tip: number, width: number, sweep: number, thickness: number, alpha: number) => {
       const at = (x: number, z: number) => new Vector3(x * side, -x * 0.55, z)
       lines.band(at(0, tip), at(0, tip + thickness),
-        at(width, tip + sweep), at(width, tip + sweep + thickness * 0.62), alpha, alpha * 0.8)
+        at(width, tip + sweep), at(width, tip + sweep + thickness * 0.74), alpha, alpha * 0.94)
     }
-    wing(-0.86, 0.51, 0.72, 0.26, 0.96)
-    wing(-0.35, 0.35, 0.52, 0.15, 0.82)
+    wing(-0.86, 0.51, 0.69, 0.34, 0.98)
+    wing(-0.31, 0.35, 0.49, 0.22, 0.94)
     const point = (a: number, r: number) => new Vector3(side * Math.cos(a) * r, 0, Math.sin(a) * r)
     for (let i = 0; i < 28; i++) {
       const a = -0.56 + 0.07 * i, b = a + 0.07
-      lines.band(point(a, 0.69), point(a, 0.753), point(b, 0.69), point(b, 0.753), 0.82 - i * 0.016, 0.82 - (i + 1) * 0.016)
+      lines.band(point(a, 0.657), point(a, 0.753), point(b, 0.657), point(b, 0.753), 0.91 - i * 0.012, 0.91 - (i + 1) * 0.012)
       if (i % 3 === 0) {
         const reach = i % 9 === 0 ? 0.92 : 0.85
-        lines.band(point(a - 0.028, 0.78), point(a + 0.028, 0.78), point(a - 0.028, reach), point(a + 0.028, reach), 0.78)
+        lines.band(point(a - 0.035, 0.78), point(a + 0.035, 0.78), point(a - 0.035, reach), point(a + 0.035, reach), 0.91)
       }
     }
   }
@@ -41,12 +41,12 @@ export function buildItMarkerGeometry() {
     const axis = quadrant * Math.PI / 2
     for (let i = 0; i < 16; i++) {
       const a = axis + 0.19 + i * 0.074, b = a + 0.074
-      const inner = i === 0 || i === 15 ? 0.36 : 0.425
-      lines.band(point(a, inner), point(a, 0.535), point(b, inner), point(b, 0.535), 0.94)
-      lines.band(point(a, 0.17), point(a, 0.255), point(b, 0.17), point(b, 0.255), 0.85)
+      const inner = i === 0 || i === 15 ? 0.34 : 0.39
+      lines.band(point(a, inner), point(a, 0.56), point(b, inner), point(b, 0.56), 0.98)
+      lines.band(point(a, 0.145), point(a, 0.265), point(b, 0.145), point(b, 0.265), 0.96)
     }
-    lines.band(point(axis - 0.09, 0.39), point(axis + 0.09, 0.39),
-      point(axis - 0.055, EMBLEM_RADIUS), point(axis + 0.055, EMBLEM_RADIUS), 0.92)
+    lines.band(point(axis - 0.14, 0.39), point(axis + 0.14, 0.39),
+      point(axis - 0.09, EMBLEM_RADIUS), point(axis + 0.09, EMBLEM_RADIUS), 0.98)
   }
   // Leave real air between the north tick and the beam. Taper the light at both ends.
   const stops = [[0, 0], [0.45, 0.62], [3, 0.42], [13, 0.2], [40, 0]]

@@ -1,6 +1,6 @@
 import { MathUtils, Quaternion, Vector3 } from 'three/webgpu'
 import type { Game } from '../../core/Game'
-import { localMarkerLift, ownMarkerClear, REMOTE_LIFT, stepOwnMarker, type OwnMarker } from '../../net/itMarkerRules'
+import { CLEAR_LIFT_MAX, localMarkerLift, ownMarkerClear, REMOTE_LIFT, stepOwnMarker, type OwnMarker } from '../../net/itMarkerRules'
 import { renderedEnvelope } from '../../ui/nameplates/anchors'
 import type { Vehicle } from '../../vehicles/Vehicle'
 import { EMBLEM_RADIUS } from './glyphs'
@@ -91,7 +91,7 @@ class OverheadLayout {
       limit = Math.max(lift + r, tangent) + EMBLEM_RADIUS + 0.08
     }
     const last = this.carrier === v ? this.emblem : null
-    const target = Math.max(base, Math.min(limit + 0.32, 40))
+    const target = Math.max(base, Math.min(limit + 0.32, CLEAR_LIFT_MAX))
     const eased = last ? MathUtils.damp(last.lift, target, 14, dt) : target
     const slot = stepOwnMarker(last, Math.max(floor, eased), local ? ownMarkerClear.value : 0,
       this.screenOf, dt, { bottom: EMBLEM_RADIUS, top: EMBLEM_RADIUS })
@@ -104,7 +104,7 @@ class OverheadLayout {
     mesh.light.y = slot.beam
     // While Tag moves out of the way, reveal Search only in free space. If the
     // orbit looks straight down there is no upper slot. Keep the bearing instead.
-    if (guide && limit >= 40) mesh.light.x = 0
+    if (guide && limit >= CLEAR_LIFT_MAX) mesh.light.x = 0
     else if (guide && mesh.light.x > 0.01) {
       guide.light.x *= MathUtils.smoothstep(slot.lift - limit, 0, 0.26)
       guide.visible = guide.light.x > 0.01

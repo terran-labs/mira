@@ -36,14 +36,14 @@ function material() {
   const state = uniform(new THREE.Vector3()).onObjectUpdate(({ object }) => (object as Hologram).light)
   const profile = attribute('optics', 'vec3')
   const edge = profile.x.abs()
-  const core = float(1).sub(smoothstep(0.29, 0.57, edge))
+  const core = float(1).sub(smoothstep(0.28, 0.51, edge))
   const grazing = float(1).sub(normalView.dot(positionViewDirection).abs())
   const glint = positionLocal.y.add(positionLocal.z).mul(8).sub(state.z).sin().mul(0.13)
   const light = tint.mul(grazing.mul(grazing).mul(0.55).add(glint).add(1.85))
-    .add(vec3(0.24, 0.32, 0.36).mul(float(1).sub(smoothstep(0, 0.32, edge))))
+    .add(vec3(0.12, 0.17, 0.2).mul(float(1).sub(smoothstep(0, 0.32, edge))))
   // A smoky outer edge holds against snow. The shaft, unlike the strokes, has no dark outline.
   m.colorNode = mix(vec3(0.003, 0.016, 0.026), light, mix(core, float(1), profile.z)).mul(hotExposureNode())
-  m.opacityNode = profile.y.mul(float(1).sub(smoothstep(0.76, 1, edge)))
+  m.opacityNode = profile.y.mul(float(1).sub(smoothstep(0.88, 1, edge)))
     .mul(state.x).mul(mix(float(1), state.y.mul(core), profile.z))
   return m
 }
