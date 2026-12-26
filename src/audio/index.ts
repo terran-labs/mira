@@ -16,6 +16,7 @@ import { synthRoomArrival } from './RoomArrival'
 import { touchdownFall } from '../world/water/spraySim'
 import * as THREE from 'three/webgpu'
 import type { System } from '../core/Game'
+import { discharge, volcanicSky } from '../world/weather/volcanicSky'
 import { params, worldGravity, worldSeed } from '../../shared/params'
 import { recipeIdForLook, type RecipeId } from '../../shared/recipes'
 import { Engine, SLIP_ALLOW, unit, whiteBuffer, type MotionAudio } from './Engine'
@@ -2197,6 +2198,8 @@ export class GameAudio implements System {
       ascent.active = false
     }
     worldExtras.ascent = ascent?.active ? ascent : undefined
+    worldExtras.storm = this.enabled && volcanicSky() === 3 && Number(params.get('world.atmosphere')?.value) > 0
+      ? discharge(dayNow(), worldSeed.value) : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
     this.updateSingers(now, submerged, transmission)

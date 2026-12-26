@@ -40,7 +40,9 @@ import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHaze
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
-import { params } from '../../../shared/params'
+import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
+import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
+import { volcanicDeck } from './volcanicNodes'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -1046,6 +1048,9 @@ export class AlienSkyMesh extends Mesh {
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
+  readonly volcanicSpire = uniform(new Vector3())
+  readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
   /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
@@ -1475,6 +1480,7 @@ export class AlienSkyMesh extends Mesh {
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
       paintedLook: 0 | 1 | 2 | 3,
+      volcanic: VolcanicSky,
     ) => Fn(() => {
       const includePaintedDeck = paintedLook > 0
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
@@ -1726,6 +1732,15 @@ export class AlienSkyMesh extends Mesh {
           const diffuse = graded.add(night).toVar()
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
+        if (volcanic === 1) {
+          // Leave the disc and the forward solar lobe intact. Darken the
+          // scattered column before the galaxy computes its contrast mask.
+          const upper = smoothstep(0.015, 0.55, direction.y)
+          const keep = smoothstep(0.96, 1, cosTheta)
+          const tint = mix(vec3(0.78, 0.38, 0.23), vec3(0.025, 0.058, 0.19), upper)
+          const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
+          graded.assign(mix(graded, graded.mul(tint).add(bounce), (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep))))
+        }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
           If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
@@ -1976,7 +1991,11 @@ export class AlienSkyMesh extends Mesh {
         // The painted deck (sky.paintedDeck above 0, issue 954): the march's own deck in place of the dome's
         // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
         // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
-        if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        if (volcanic) {
+          If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
+            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
+          })
+        } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud
           // at a tenth of its share during a level's cross-fade is still a solid cloud, not a thin edge.
           const deck = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).toVar()
@@ -2460,6 +2479,7 @@ export class AlienSkyMesh extends Mesh {
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
         // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
+        volcanic: volcanicSky(terrainLook),
         paintedLook: paintedDeckLook(),
         // The painted deck's churn on the room's clock or the page's (sharedTurn, weatherStateNodes.ts): another
         // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
@@ -2484,6 +2504,7 @@ export class AlienSkyMesh extends Mesh {
       | (f.leanMilkyWay ? (1 << 19) : 0)
       | (f.paintedLook << 20)
       | (f.paintedShared ? (1 << 22) : 0)
+      | (f.volcanic << 23)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
@@ -2492,7 +2513,7 @@ export class AlienSkyMesh extends Mesh {
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic,
         )
         skyColorCache.set(key, cached)
       }
@@ -2543,6 +2564,8 @@ export class AlienSkyMesh extends Mesh {
         || id === skyAuroraActivity.def.id
         || id === skyAuroraConfluence.def.id
         || id === 'terrain.look'
+        || id === volcanicSkyRegime.def.id
+        || id === worldSeed.def.id
         || id === 'terrain.dry'
         || id === 'terrain.kind'
         || id === 'world.seaKind'

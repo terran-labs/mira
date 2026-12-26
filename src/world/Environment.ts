@@ -76,7 +76,9 @@ import { applyBounce, groundReference, lightSkyReflection, shadowSoftness, shado
 import { cascadeFar, cascadeNormalBias, casterHeight, lowSunShadow, shadowFloor, shadowLight, sunShadowFade } from './lowSunShadow'
 import { aerialDensityNow, aerialHeightNow, fogDir, fogLength, fogLighting, updateFogLighting, hazeNow, hazeTintAmount, hazeTintB, hazeTintG, hazeTintR, heightFog, weatherFog, type FogLayers } from './weather/fog'
 import { horizonHaze } from './weather/haze'
-import { curveFactor, lowestHeight, setWorldLowest } from './curve'
+import { curveFactor, curveOffset, lowestHeight, setWorldLowest } from './curve'
+import { wrapDelta } from '../../shared/wrap'
+import { discharge, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
 import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
@@ -936,7 +938,7 @@ export function createEnvironment(
     sky.showSunDisc.value = P.skySunDisc.value ? 1 : 0
     // On Mars with sky.marsRealism the sky's own heaped cloud layer never draws: only the thin ice wisps.
     const marsNow = marsSkyActive(Number(params.get('terrain.look')?.value ?? 2), skyMarsRealism.value)
-    sky.cloudCoverage.value = atmosphereValue() > 0 && !marsNow ? P.cloudCoverage.value : 0
+    sky.cloudCoverage.value = atmosphereValue() > 0 && !marsNow && !volcanicSky() ? P.cloudCoverage.value : 0
     sky.cloudDensity.value = P.cloudDensity.value
     sky.cloudScale.value = P.cloudScale.value
     sky.cloudSpeed.value = P.cloudSpeed.value
@@ -999,7 +1001,7 @@ export function createEnvironment(
     // still drawn (the level no longer asks for it: it is fading out), its shadow fades with it instead.
     // Only where there is a fade: with post.cloudHandover 0 the setting is read live, as before.
     f.setting = steppedCloudShadows(stepHold, weatherCloudShadows.value, volumetricClouds, postClouds.value > 0, postCloudHandover.value) * lowDeckShare
-    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, P.cloudCoverage.value * 2.5)) * lowDeckShare
+    if (atmoShade.strength > 0) atmoShade.cloud = Math.max(0, Math.min(1, clouds.coverage * 2.5)) * lowDeckShare
     f.lightY = lightDirection.y
     f.handover = skyStarlightNight.value > 0 && moonAmount(sunDirection.y) > 0 ? 0 : lightHandover(sunDirection.y)
     f.light.x = lightDirection.x; f.light.y = lightDirection.y; f.light.z = lightDirection.z
@@ -1114,6 +1116,17 @@ export function createEnvironment(
     const want = auroraPoleHeading(poleScratch[0], poleScratch[2], poleHeading)
     poleHeading = Number.isFinite(poleHeading) ? turnToward(poleHeading, want, Math.min(1, dt * 0.05)) : want
     sky.aurora.pole.value.set(Math.cos(poleHeading), Math.sin(poleHeading))
+  }
+  // Recalculate the two terrain anchors only when the terrain is replaced.
+  let lastRelief: unknown
+  const vent = new THREE.Vector3(), peak = new THREE.Vector3(), bend = new THREE.Vector3()
+  const volcanicAnchor = (point: THREE.Vector3, target: THREE.Vector3 | THREE.Vector4) => {
+    const eye = game.camera.position
+    const dx = wrapDelta(eye.x, point.x, _terrain.size), dz = wrapDelta(eye.z, point.z, _terrain.size)
+    curveOffset(eye.x + dx, point.y, eye.z + dz, bend)
+    target.x = dx + bend.x
+    target.y = point.y - eye.y + bend.y
+    target.z = dz + bend.z
   }
   const update = (rawDt: number) => {
     if (envDisposed) return
@@ -1358,6 +1371,33 @@ export function createEnvironment(
     const nightVis = Math.max(night, Math.min(1, twAmt * 0.55))
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
+    const regime = volcanicSky(lookIdx)
+    if (regime) {
+      const relief = worldData?.heights ?? _terrain
+      if (lastRelief !== relief) {
+        lastRelief = relief
+        const summit = _terrain.summit?.()
+        vent.set(summit?.x ?? 0, summit?.rimHeight ?? 0, summit?.z ?? 0)
+        peak.copy(vent)
+        let highest = -Infinity
+        // Sample the spire belt beyond the central cone. The large shards
+        // are a continuous field, so they have no individual object origins.
+        if (summit) for (let i = 0; i < 48; i++) {
+          const a = i * Math.PI / 24
+          for (const r of [370, 460, 550]) {
+            const x = vent.x + Math.cos(a) * r, z = vent.z + Math.sin(a) * r
+            const y = _terrain.heightAt(x, z)
+            if (y > highest) { highest = y; peak.set(x, y, z) }
+          }
+        }
+      }
+      volcanicAnchor(vent, sky.volcanicVent.value)
+      volcanicAnchor(peak, sky.volcanicSpire.value)
+      sky.volcanicVent.value.w = airVis * (1 - smoothstep(0.72, 1.1, camera.y / Math.max(1, P.skyAtmoHeight.value)))
+      const pulse = regime === 3 ? discharge(roomNow, worldSeed.value) : null
+      const steps = Math.min(resolvedQualityProfile() === 'mobile' ? 8 : 12, Math.round(P.skyAtmoRaySteps.value))
+      sky.volcanicStorm.value.set(pulse?.flash ?? 0, pulse?.channel ?? 0, Math.max(2, steps), worldSeed.value % 97)
+    }
     const dayLength = effectiveDayLength()
     // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
     const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, planetDayLength(currentPlanet().id), now, surfaceObserver.longitude)
@@ -1394,6 +1434,7 @@ export function createEnvironment(
       daylightStarHold = daylightStarShare(zenithSkyShare(sun, atmoLive.altitude, atmo, sp, sunPow), skyUpperDaylightStarsFrom.value, skyUpperDaylightStarsTo.value)
     } else daylightStarHold = 1
     sky.daylightStarGain.value = P.skyStars.value * smoothstep(0.5, 1, sky.spaceClarity.value) * marsStarsByDay * daylightStarHold
+    if (regime === 1) sky.daylightStarGain.value = Math.max(sky.daylightStarGain.value, P.skyStars.value * 0.85 * sky.volcanicVent.value.w)
     sky.auroraStrength.value = nightVis * P.skyAurora.value * airVis * nocturnal.auroraBoost
     const days = dayLength > 0 ? (now - sunDayEpoch.value) / dayLength + P.sunTimeOfDay.value * INV_24 : 0
     const sunDogDays = dayLength > 0 ? days : P.sunTimeOfDay.value * INV_24

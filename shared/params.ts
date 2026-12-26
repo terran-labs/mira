@@ -261,6 +261,14 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+// Stable numeric wire values. Links may also name the weather directly.
+export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
+export const volcanicSkyRegime = defineParam<number>({
+  id: 'weather.volcanicSkyRegime', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky (0 Auto, 1 Ion ring, 2 Lenticular anvil, 3 Dry lightning, 4 Ash rays)',
+  default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], deferred: true,
+})
+
 export const spindrift = defineParam<number>({
   id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
   default: 2, min: 0, max: 2, step: 1,

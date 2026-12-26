@@ -12,6 +12,7 @@
  *      darkest land shadow across the ground and the sea.
  *   0  The sliders alone, unscaled.
  */
+import { volcanicSky } from './volcanicSky'
 import { postVolumetricFogLook } from '../../fx/post/params'
 
 export interface ShaftLook {
@@ -46,7 +47,7 @@ export const SHAFT_LOOKS: readonly ShaftLook[] = [
 ]
 
 /** The look in force. A value off the list reads as the nearest one on it. */
-export function shaftLook(value: number = postVolumetricFogLook.value): ShaftLook {
+export function shaftLook(value: number = volcanicSky() === 4 && postVolumetricFogLook.value === postVolumetricFogLook.def.default ? 3 : postVolumetricFogLook.value): ShaftLook {
   const index = Number.isFinite(value) ? Math.min(SHAFT_LOOKS.length - 1, Math.max(0, Math.round(value))) : 0
   return SHAFT_LOOKS[index]
 }
