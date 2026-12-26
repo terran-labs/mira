@@ -69,7 +69,7 @@ J going 6; J slow 12 capture
   seen '[ -e "$Q/done/chosen.json" ] && [ -e "$Q/done/slow.json" ]'; sleep 3; queue list > "$H/list.txt"; ls "$Q/waiting" > "$H/waits.txt"; queue space > "$H/space.txt"
   mkdir -p "$H/mira"; (cd "$H/mira" && git init -q && GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t git commit -q --allow-empty -m x); queue add --by thread-four run "$(git -C "$H/mira" rev-parse HEAD)" late -- true > "$H/add.txt"
   rm "$Q"/waiting/*-run-*.json; J last 0; echo '31 298' > "$H/free"; sleep 4; ls "$Q/waiting" > "$H/almost.txt"; echo '200 298' > "$H/free"
-  seen '[ -e "$Q/done/last.json" ] && [ -e "$Q/done/beta.json" ] && [ -e "$Q/done/picture.json" ] && [ -e "$Q/done/short.json" ]'; sleep 2.5; queue drain ) & 
+  seen '[ -e "$Q/done/last.json" ] && [ -e "$Q/done/beta.json" ] && [ -e "$Q/done/picture.json" ] && [ -e "$Q/done/short.json" ]'; sleep 2.5; queue drain ) &
 queue work --hours 0.05 --memory 40 > "$H/work.log"; wait
 rc() { python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["rc"])' "$Q/done/$1.json" 2>/dev/null | tail -1; }
 ok 'what was running finishes' '[ "$(rc going) $(rc slow)" = "0 0" ]'
