@@ -42,7 +42,7 @@ export function planetHourFor(x: number, size: number, wanted: number, now: numb
 
 /** What the start asks of the game at the moment of the first arrival. */
 export interface LinkWorld {
-  terrain: Pick<Terrain, 'meetStart' | 'wrapSize' | 'size'>
+  terrain: Pick<Terrain, 'meetStart' | 'meetSettle' | 'wrapSize' | 'size'>
   /** This visitor opened the room, or plays alone, and may set its hour. */
   opens: boolean
   /** Set the planet's hour, as the sky card's slider does. */
@@ -85,6 +85,8 @@ export interface LinkStart {
    * better the first answer stays.
    */
   again(world: LinkWorld): MeetStart | null | undefined
+  /** Look for what `again` will be asked, a little in every frame. Undefined where nothing will be. */
+  settle(world: LinkWorld): Promise<void> | undefined
 }
 
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
@@ -112,7 +114,8 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (taken || animal === undefined) return undefined
       if (planet !== undefined && at !== undefined && at !== planet) { log(`[meet] the link's ${animal} is on another planet; starting at the pad`); return undefined }
       taken = true
-      const ask = () => terrain.meetStart?.(animal, aspect, others, slot)
+      // Where it is depends on nobody's number: the visitor's own place is looked for once, when the hour is set.
+      const ask = (own = !opens) => terrain.meetStart?.(animal, aspect, others, own ? slot : undefined)
       let start = ask()
       if (!start) { log(`[meet] no ${animal} lives in this world; starting at the pad`); return undefined }
       let light = 'the hour is left alone, this room was already running'
@@ -122,7 +125,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
         // again, and a second round settles what the first left.
         for (let round = 0; round < 2; round++) {
           setHour(planetHourFor(start.home, terrain.wrapSize ?? terrain.size, hour))
-          start = ask() ?? start
+          start = ask(round > 0) ?? start
         }
         light = `it is ${hour.toFixed(1)} by the sun there`
       }
@@ -132,6 +135,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       used = true
       return start as MeetStart
     },
+    settle: ({ terrain, aspect, others, slot, mine }) => used && animal !== undefined ? terrain.meetSettle?.(animal, aspect, others, slot, mine) : undefined,
     again({ terrain, aspect, others, lifting, slot, mine }) {
       const start = used && animal !== undefined ? terrain.meetStart?.(animal, aspect, others, slot, mine) : undefined
       if (!start) return undefined

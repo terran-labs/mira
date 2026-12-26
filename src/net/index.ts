@@ -261,6 +261,8 @@ export interface NetContext {
    * it back for the pad. 'lifting': the same, as the cover lifts.
    */
   arrivalStart?(others: readonly { x: number; y: number; z: number }[], again?: boolean | 'lifting'): { position: THREE.Vector3; heading: number; beside?: readonly { x: number; z: number }[] } | null | undefined
+  /** Look in pieces for the start `arrivalStart` will be asked for as the cover lifts. */
+  arrivalSettle?(others: readonly { x: number; y: number; z: number }[]): Promise<void> | undefined
   /** Snap camera and invalidate temporal history after a local Portal Gun transit (#37). */
   onPortalTransit?(exitRotation: THREE.Quaternion, exitPosition: THREE.Vector3): void
   /** Reset transient vehicle modes (Zorb, wings, flight, heat) before a fresh spawn arrival. */
@@ -3050,6 +3052,9 @@ export class NetClient implements System {
   }
 
   /** As the cover lifts: a link's start that depends on that moment is chosen by it, before anybody has seen the world. */
+  settleAsCoverLifts(): Promise<void> | undefined {
+    return this.besideStart ? this.ctx.arrivalSettle?.(this.arrivalOccupants().filter(o => o.human)) : undefined
+  }
   placeAsCoverLifts(): void {
     if (!this.besideStart) return
     const occupants = this.arrivalOccupants(), start = this.askedStart(occupants, 'lifting')
