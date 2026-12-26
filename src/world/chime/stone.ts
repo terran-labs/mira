@@ -16,28 +16,53 @@ export function stoneMaterials() {
   return { dark, gold, dispose() { dark.dispose(); gold.dispose() } }
 }
 
-export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<typeof stoneMaterials>, solid: (piece: Piece) => void) {
+function archOf(site: ChimeSite) {
+  const { stones } = site.sanctuary!
+  const left = stones[0], right = stones[stones.length / 2]
+  return (t: number, drop: number) => new T.Vector3().lerpVectors(left, right, t)
+    .addScaledVector(up, 5.55 + 3.35 * Math.sin(t*Math.PI) - drop)
+}
+
+function span(a: T.Vector3, b: T.Vector3, radius: number): Piece {
+  const axis = b.clone().sub(a), height = axis.length()
+  return { centre: a.clone().lerp(b, .5), turn: new T.Quaternion().setFromUnitVectors(up, axis.normalize()), height, radius }
+}
+
+// Both passes use these exact segments. Collision needs no mesh or material.
+function* vault(site: ChimeSite) {
+  const arch = archOf(site)
+  for (let i = 0; i < 16; i++) yield span(arch(i/16-.003,0),arch((i+1)/16+.003,0),.49)
+}
+
+export function stoneSolids(site: ChimeSite, solid: (piece: Piece) => void) {
+  const turn = new T.Quaternion().setFromAxisAngle(up, site.yaw)
+  for (const p of site.sanctuary!.stones) {
+    const centre = new T.Vector3(p.x, p.y + (p.height-2)/2, p.z)
+    solid({ centre, turn, radius: p.radius, height: p.height+2 })
+  }
+  for (const piece of vault(site)) solid(piece)
+}
+
+export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<typeof stoneMaterials>) {
   const { stones } = site.sanctuary!
   const group = new T.Group()
   group.name = 'Chime Sanctuary'
   const rock: T.Matrix4[] = [], light: T.Matrix4[] = []
   const pivot = new T.Vector3(site.x, site.y, site.z)
   const yaw = new T.Quaternion().setFromAxisAngle(up, site.yaw)
-  function beam(a: T.Vector3, b: T.Vector3, radius: number, lit = false, blocks = false) {
-    const axis = b.clone().sub(a), height = axis.length()
-    const centre = a.clone().lerp(b, .5)
-    const turn = new T.Quaternion().setFromUnitVectors(up, axis.normalize())
-    if (blocks) solid({ centre, turn, radius, height })
+  function place({ centre, turn, radius, height }: Piece, lit = false) {
     const matrix = new T.Matrix4().compose(centre.sub(pivot), turn, new T.Vector3(radius, height, radius))
     if (lit) light.push(matrix)
     else rock.push(matrix)
+  }
+  function beam(a: T.Vector3, b: T.Vector3, radius: number, lit = false) {
+    place(span(a, b, radius), lit)
   }
   for (const p of stones) {
     const h = p.height, r = p.radius
     const at = (x: number, y: number) => new T.Vector3(x,y,0).applyQuaternion(yaw).add(p)
     const ring = (bottom: number, top: number, radius: number, lit = false, x = 0) =>
       beam(at(x,bottom), at(x,top), radius, lit)
-    solid({ centre: at(0, (h-2)/2), turn: yaw, radius: r, height: h+2 })
     ring(-2, .42, r)
     ring(.42, .49, r*.94, true)
     ring(.49, .68, r*.91)
@@ -59,12 +84,10 @@ export function resonanceStones(site: ChimeSite, { dark, gold }: ReturnType<type
   }
   // The opening rises from opposite shoulders. Each voussoir carries
   // a narrow glowing band on its underside and a brass joint.
-  const left = stones[0], right = stones[stones.length / 2]
-  const arch = (t: number, drop: number) => new T.Vector3().lerpVectors(left, right, t)
-    .addScaledVector(up, 5.55 + 3.35 * Math.sin(t*Math.PI) - drop)
+  for (const piece of vault(site)) place(piece)
+  const arch = archOf(site)
   for (let i = 0; i < 16; i++) {
     const a = i/16, b = (i+1)/16
-    beam(arch(a-.003,0),arch(b+.003,0),.49,false,true)
     beam(arch(a,.48),arch(b,.48),.073,true)
     beam(arch(a,0),arch(a+.005,0),.51,true)
   }

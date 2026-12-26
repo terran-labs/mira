@@ -5,7 +5,8 @@ import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { ChimePart } from '../../../audio/song/chimeStage'
-import { drain, type SliceStep } from '../../../core/sliced'
+import { LateJob, type SliceStep } from '../../../core/sliced'
+import { nearChime } from '../../chime/arrival'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { Choir } from '../../chime/choir'
@@ -45,19 +46,14 @@ export const CHIME_CAST: CastFamily = {
     if (!place) return { update() {}, dispose() {} }
     const site = chimeSites(ctx.data)[place.site]
     const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
-    return yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, {
+    return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
       seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
     })
   },
 }
 
-/** Place and remove one singer, independently of how the plates were found. */
-export function mountChime(...from: Parameters<typeof mountChimeSteps>) {
-  return drain(mountChimeSteps(...from))
-}
-
-/** `mountChime`, a piece at a time (#866). Nothing is in the world before the last one. */
-export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
+/** Publish the visit, Search result and map mark before sculpting the singers. */
+export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
   const {x,y,z,yaw,site} = place
   const { choir } = hooks
@@ -65,12 +61,25 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
-  const singer = yield* chimeSteps(mobile)
   const ensemble: { actor: Chime; field: Group; ground: typeof ground }[] = []
-  // Cancel a partial world load without leaving any actors behind.
-  let built = false
-  try {
+  const field = new Group(), tile = new Vector3()
+  field.rotation.y = yaw
+  field.visible = false
+  let singer: Chime | undefined
+  let guard: ReturnType<typeof guardBodies> | undefined
+  let respond: ReturnType<typeof chimeEncounter>
+  let cancelWarm: (() => void) | undefined
+  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+    singer = yield* chimeSteps(mobile)
+    const { object, bones } = singer
+    object.name = 'Chime by the ash word'
+    object.rotation.y = yaw
+    object.position.set(x,y,z)
+    object.visible = false
+    respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
+    const residents = [{ root: field, bounds: singer.shieldBounds() }]
     for (const seat of choir?.seats.slice(1) ?? []) {
+      yield
       const actor = yield* chimeSteps(mobile, seat.age, singer.surface)
       const cos = Math.cos(seat.yaw), sin = Math.sin(seat.yaw)
       const field = new Group()
@@ -80,44 +89,32 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
       actor.object.visible = false
       ensemble.push({ actor, field, ground: (u,v) =>
         sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
+      yield
+      residents.push({ root: field, bounds: actor.shieldBounds() })
     }
-    built = true
-  } finally {
-    if (!built) {
-      singer.dispose()
-      for (const { actor } of ensemble) actor.dispose()
+    guard = guardBodies(game, residents, size, mobile)
+    for (const actor of [singer, ...ensemble.map(member => member.actor)]) {
+      game.scene.add(actor.object)
+      markStaticCurveTree(actor.object)
+      registerAcrossWater(actor.object, 'above')
     }
-  }
-  for (const { actor } of ensemble) {
-    game.scene.add(actor.object)
-    markStaticCurveTree(actor.object)
-    registerAcrossWater(actor.object, 'above')
-  }
-  const { object, bones } = singer
-  object.name = 'Chime by the ash word'
-  object.rotation.y = yaw
-  object.position.set(x,y,z)
-  object.visible = false
-  game.scene.add(object)
-  markStaticCurveTree(object)
-  registerAcrossWater(object,'above')
-  // Keep the field in world space even with the camera elsewhere and
-  // the skin asleep. Only the pulse is drawn on the camera's tile.
-  const field = new Group(), tile = new Vector3()
-  field.rotation.y = yaw
-  field.visible = false
-  const guard = guardBodies(game, [
-    { root: field, bounds: singer.shieldBounds() },
-    ...ensemble.map(({actor, field}) => ({root: field, bounds: actor.shieldBounds()})),
-  ], size, mobile)
+    // All ages share the caller's skin and crest pipelines.
+    if (game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
+  })())
   function* warm() {
+    if (!singer || !guard) return
     yield* singer.warmMeshes(game.camera)
-    for (const {actor} of ensemble) yield* actor.warmMeshes(game.camera)
     yield* guard.warm()
   }
-  const precompile = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
+  const precompile = {
+    precompileMeshes: warm, precompileQualityMeshes: warm,
+    prepareCoveredDraw() {
+      if (!bodies.done && nearChime(game, place, size)) bodies.now()
+    },
+    dispose() {},
+  }
+  if (game.backend !== 'webgpu') bodies.now()
   game.add(precompile, 'Chime warm-up')
-  const respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
   const visitors: ChimeVisitor[] = []
   // The bones move only when drawn. Bots and a stationary visitor still
   // need the live position when the camera is looking from elsewhere.
@@ -140,6 +137,12 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    if (!bodies.done) {
+      if (game.worldInView) void bodies.sliced()
+      return
+    }
+    if (!singer || !guard) return
+    const { object, bones } = singer
     guard.finishWarm()
     const dt = Number.isFinite(last) && !game.isPaused ? Math.max(0,seconds-last) : 0
     const vehicles = worldVehicles()
@@ -210,16 +213,20 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
     hooks.voice?.(site,undefined)
     unregister()
     unmark()
-    guard.dispose()
+    bodies.drop()
+    cancelWarm?.()
+    guard?.dispose()
     game.remove(precompile)
     for (const {actor} of ensemble) {
       unregisterAcrossWater(actor.object)
       actor.object.removeFromParent()
       actor.dispose()
     }
-    unregisterAcrossWater(object)
-    object.removeFromParent()
-    singer.dispose()
+    if (singer) {
+      unregisterAcrossWater(singer.object)
+      singer.object.removeFromParent()
+      singer.dispose()
+    }
   }
   // The cast asks about the unvisited world when planning a first
   // encounter. Leave both walking lanes free of the visitor's vehicle,
@@ -241,5 +248,5 @@ export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<
     }, aside: ASIDE, keep: 12, lensDistance: 6.5, within: VISIT_FAR - .5,
       best: { hx:c*along+s*towards, hz:c*towards-s*along } }
   }
-  return { update, dispose, place, singer, whereabouts }
+  return { update, dispose, place, get singer() { return singer }, whereabouts }
 }

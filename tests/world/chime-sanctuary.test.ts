@@ -13,7 +13,10 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { GameAudio } from '../../src/audio'
 import { chimeStage } from '../../src/audio/song/chimeStage'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
-import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { wrapDistance } from '../../shared/wrap'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
 import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 
 const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
@@ -24,6 +27,51 @@ describe('Chime sanctuary', () => {
       const data = generateTerrain(1, settings(id))
       expect(chimeSites(data)).toHaveLength(0)
       expect(singerPlace(data)).toBeUndefined()
+    }
+  })
+
+  it('keeps the distant court solid and searchable, and covers a saved arrival before the camera catches up', async () => {
+    await initPhysics()
+    const data = generateTerrain(982014, settings('volcanic'))
+    const home = singerPlace(data)!, site = chimeSites(data)[home.site]
+    const choir = new Choir(site, data.size, data.seed, home.site)
+    const camera = new PerspectiveCamera(), scene = new Scene(), world = createWorld(9.81)
+    let prepare!: () => void
+    const game = {
+      backend: 'webgpu', scene, world, camera, worldInView: false,
+      add(system: { prepareCoveredDraw(): void }) { prepare = system.prepareCoveredDraw },
+      remove() {},
+    } as unknown as Game
+    const cast = mountChime(game, new HeightSampler(data), data.size, home, { choir })
+    const drums = new ChimePlates(game, { data })
+    try {
+      const grid = [-.4,-.2,0,.2,.4].map(n => n * data.size)
+      const far = grid.flatMap(x => grid.map(z => ({x,z}))).find(p =>
+        drums.sites.every(s => wrapDistance(p.x,p.z,s.x,s.z,data.size) > 450))!
+      camera.position.set(far.x, 0, far.z)
+      prepare()
+      drums.prepareCoveredDraw()
+      expect([...drums.precompileMeshes()]).toHaveLength(0)
+      expect(cast.singer).toBeUndefined()
+      expect(world.colliders.len()).toBeGreaterThan(drums.sites.length)
+      expect(cast.whereabouts('chime')).toMatchObject({x:home.x, z:home.z})
+      const names: string[] = []
+      forEachWildlife((_x,_y,_z,_r,_b,id,label) => { if (id === 'fire-chime' && label) names.push(label) })
+      expect(names).toContain('Chime Sanctuary')
+      const marks: string[] = []
+      forEachWildlifeMark(mark => marks.push(mark.kind))
+      expect(marks).toContain('chime')
+      setWorldPeople(() => [{ id: 1, x: home.x, y: home.y, z: home.z }])
+      prepare()
+      drums.prepareCoveredDraw()
+      expect(cast.singer).toBeDefined()
+      expect(scene.getObjectByName('Chime Sanctuary')).toBeDefined()
+      expect([...drums.precompileMeshes()].length).toBeGreaterThan(0)
+    } finally {
+      setWorldPeople(() => [])
+      drums.dispose()
+      cast.dispose()
+      world.free()
     }
   })
 

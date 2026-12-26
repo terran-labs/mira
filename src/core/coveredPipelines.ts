@@ -1,4 +1,4 @@
-import type { WebGPURenderer } from 'three/webgpu'
+import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
 
 const composites = new WeakSet<object>()
 const deferredMaterials = new WeakSet<object>()
@@ -75,17 +75,49 @@ export class CoveredPipelines {
     return new CoveredPipelines(backend, clock, scene, draws, onProgress)
   }
 
+  /** Request one invisible mesh's pipelines on the live post and shadow
+   * targets. Only this mesh is withheld from the draw. A separate Three
+   * compile context would bind the wrong camera uniforms (#1398). */
+  discoverHidden(mesh: Mesh, draw: () => void): void {
+    const path: Object3D[] = []
+    let parent: Object3D | null = mesh
+    while (parent && parent !== this.scene) {
+      path.push(parent)
+      parent = parent.parent
+    }
+    // A world change detached it, or ordinary play is already drawing it.
+    if (!parent || path.every(o => o.visible)) return draw()
+    const hidden: Object3D[] = [], siblings: Object3D[] = []
+    const culled = mesh.frustumCulled
+    try {
+      mesh.frustumCulled = false
+      for (let i = path.length - 1; i >= 0; i--) {
+        const o = path[i]
+        if (!o.visible) { hidden.push(o); o.visible = true }
+        // Opening a parent must never reveal a sleeping actor beside it.
+        if (hidden.length) for (const child of o.children) {
+          if (child !== path[i-1] && child.visible) { siblings.push(child); child.visible = false }
+        }
+      }
+      this.run(true, draw, undefined, undefined, mesh)
+    } finally {
+      mesh.frustumCulled = culled
+      for (const o of hidden) o.visible = false
+      for (const o of siblings) o.visible = true
+    }
+  }
+
   /** For a tracked look, return true when its selected materials have submitted geometry. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
-    report?: (object: object, submitted: boolean) => void): boolean {
+    report?: (object: object, submitted: boolean) => void, only?: Mesh): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
     let matched = false, missing = false
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
-    this.clock.frameId++
-    const isDeferred = (object: RenderObject) =>
+    if (!only) this.clock.frameId++
+    const isDeferred = (object: RenderObject) => only ? object.object === only :
       object.scene === scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
     if (discover) {
       const batch = this
