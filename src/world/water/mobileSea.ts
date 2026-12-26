@@ -33,7 +33,7 @@ import { NO_BED, type WaterBed } from './bed'
 import { aerationLight, riverFlow } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
-import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { mediumHere, undersideVisibility, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -812,18 +812,21 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
       })
     }).Else(() => {
-      // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
-      // ripples, Snell's window from the critical angle with exact Fresnel, the refracted sky
-      // inside it and the water below mirrored outside. Shared with the full surface.
-      const rip = undersideRippleSlope(p, seaNoiseTime, { x: sx, z: sz }, rippleStrength, chopStrength, footprint).toConst()
-      const usx = sx.add(rip.x), usz = sz.add(rip.y)
-      const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
-      const under = (undersideShade({
-        lookUp: viewDir.negate(), normal: underNormal,
-        critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
-        sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
-      }) as N).toConst()
-      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
+      const inUndersideSurface = undersideVisibility(inWaterSurface).toConst()
+      If(inUndersideSurface.greaterThan(0.001), () => {
+        // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
+        // ripples, Snell's window from the critical angle with exact Fresnel, the refracted sky
+        // inside it and the water below mirrored outside. Shared with the full surface.
+        const rip = undersideRippleSlope(p, seaNoiseTime, { x: sx, z: sz }, rippleStrength, chopStrength, footprint).toConst()
+        const usx = sx.add(rip.x), usz = sz.add(rip.y)
+        const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
+        const under = (undersideShade({
+          lookUp: viewDir.negate(), normal: underNormal,
+          critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
+          sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+        }) as N).toConst()
+        out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inUndersideSurface)))
+      })
     })
     return out
   })().toVar('mobileSeaResult')
