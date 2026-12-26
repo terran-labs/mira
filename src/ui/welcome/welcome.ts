@@ -117,7 +117,8 @@ const controls = `<h3>Controls</h3>
       <li><span>Right half</span>drag to look round</li>
       <li><span>Gear rack</span>tap a gear to choose it</li>
       <li><span><b class="welcome-pill">TAG</b></span>use it: hold, and drag to aim</li>
-      <li><span><b class="welcome-pill">WINGS</b></span>wings; in the jet it reads <b class="welcome-pill">MODE</b> and switches between hover and cruise</li>
+      <li><span><b class="welcome-pill">WINGS</b></span>open or fold the buggy’s wings</li>
+      <li><span><b class="welcome-pill">MODE</b></span>switch the jet between hover and cruise</li>
       <li><span><b class="welcome-pill">FLIP</b></span>on your side or roof: back onto your wheels</li>
       <li><span>Your vehicle</span>touch it to sound the horn, hold it to keep it sounding; from inside, the middle of the view</li>
       <li><span><b class="welcome-pill">Controls</b></span>vehicle, game mode, world and chat</li>
