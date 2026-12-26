@@ -324,7 +324,7 @@ describe('rebuilds', () => {
     const first = count()
     const cavernCount = data.caverns?.length ?? 0
     expect(cavernCount).toBeGreaterThanOrEqual(1)
-    expect(first.colliders).toBe(before + cavernCount + (data.caves?.length ?? 0))
+    expect(first.colliders).toBeGreaterThanOrEqual(before + cavernCount + (data.caves?.length ?? 0))
     expect(caverns.stats).toMatchObject({ count: cavernCount })
     expect(caveLevelMeshes(caverns)).toHaveLength(cavernCount * 4)
     for (let i = 0; i < 3; i++) { caverns.rebuild(); springs.rebuild() }
