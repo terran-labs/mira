@@ -567,6 +567,7 @@ function approachLanterns(c: Camp, glow: GlowSurface, cavern: CavernPlacement,
 }
 
 export interface InteriorVillageObjects {
+  exterior: THREE.Group
   root: THREE.Group
   plan: InteriorVillagePlan
   stats: { drawCalls: number; triangles: number }
@@ -627,6 +628,22 @@ export function* interiorVillageSteps(
     .add(1.0)
   lanternMat.emissiveNode = vec3(gColor).mul(float(2.15)).mul(flicker)
 
+  // The lanterns on the bank must remain visible when the cave is hidden.
+  const exterior = new THREE.Group()
+  exterior.name = 'Snow approach'
+  if (heightAt && cavern.yetiSanctuary.snowApproach) {
+    yield
+    const bank = new Camp(ground, 0, mobile, phase)
+    const lights = new GlowSurface()
+    approachLanterns(bank, lights, cavern, heightAt, phase)
+    const posts = new THREE.Mesh(bank.frame.geometry(), timber)
+    const lanterns = new THREE.Mesh(lights.geometry(), lanternMat)
+    posts.name = 'Lantern posts'
+    lanterns.name = 'Lanterns'
+    posts.receiveShadow = !mobile
+    exterior.add(posts, lanterns)
+  }
+
   // Build every distance before the covered draw, including hidden huts.
   const levels: THREE.Mesh[][] = []
   for (const detail of [0, 1, 2] as const) {
@@ -664,9 +681,6 @@ export function* interiorVillageSteps(
     yield
     buildOverheadGarlands(c, glow, plan, phase)
     yield
-    if (heightAt) approachLanterns(c, glow, cavern, heightAt, phase)
-
-    yield
     const meshes: THREE.Mesh[] = [new THREE.Mesh(c.frame.geometry(), timber)]
     yield
     meshes.push(new THREE.Mesh(c.wool.geometry(), wool))
@@ -688,7 +702,7 @@ export function* interiorVillageSteps(
   let shown: 0 | 1 | 2 = 0
 
   return {
-    root,
+    root, exterior,
     plan,
     stats: { drawCalls: 3, triangles: Math.round(nearTris) },
     update(seconds: number, detail: 0 | 1 | 2) {
@@ -699,6 +713,9 @@ export function* interiorVillageSteps(
       shown = detail
     },
     dispose() {
+      exterior.removeFromParent()
+      for (const mesh of exterior.children) if (mesh instanceof THREE.Mesh) mesh.geometry.dispose()
+      exterior.clear()
       root.removeFromParent()
       for (const meshes of levels) for (const m of meshes) m.geometry.dispose()
       root.clear()

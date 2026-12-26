@@ -202,13 +202,13 @@ function snowSurvey(seed: number, size: number, world: CreatureWorld) {
   return { snowy, covered }
 }
 
-/** Give the original site first refusal so returning drivers keep their camp.
- * Only search for a snowy alternative if the walk to that site failed. */
 function byMouth(cave: { x: number; z: number }, x: number, z: number, size: number) {
   const distance = Math.hypot(x - nearestImage(cave.x, x, size), z - nearestImage(cave.z, z, size))
   return distance >= 40 - 1e-8 && distance <= 60 + 1e-8
 }
 
+/** Give the original site first refusal so returning drivers keep their camp.
+ * Only search for a snowy alternative if the walk to that site failed. */
 export function* gatheringSites(...args: Parameters<typeof gatheringSiteSteps>): Generator<YetiGathering, undefined> {
   for (const site of gatheringSiteSteps(...args)) if (site) yield site
 }

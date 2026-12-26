@@ -17,7 +17,7 @@ const KIND_DAYLIGHT = 3
 
 export interface ChimneyPlumeHandle {
   mesh: THREE.Mesh
-  update(seconds: number, night: number): void
+  update(seconds: number, night: number, inside?: boolean): void
   dispose(): void
 }
 
@@ -180,7 +180,8 @@ export function createChimneyPlume(
 
   return {
     mesh,
-    update(seconds: number, night: number) {
+    update(seconds: number, night: number, inside = true) {
+      geo.setDrawRange(inside ? 0 : shaftCount * 6, inside ? indices.length : ridgeCount * 6)
       clock.value = seconds % 4096
       nightU.value = night
     },
