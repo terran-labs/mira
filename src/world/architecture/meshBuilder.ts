@@ -722,6 +722,22 @@ function emitDeck(
   }
 }
 
+// Follow the slope of each launch panel. The same arrow runs across the deck for
+// the driver and down each fascia for anyone looking up from the avenue (#1379).
+function launchChevron(
+  m: MeshCollector, role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3,
+  start: number, depth: number, lift: number,
+): void {
+  const at = (u: number, t: number): V3 => {
+    const axis = (i: number) => (a[i] + (b[i] - a[i]) * u) * (1 - t) + (c[i] + (d[i] - c[i]) * u) * t
+    return [axis(0), axis(1) + lift, axis(2)]
+  }
+  const tip = start + 0.43
+  const nose = at(0.5, tip), front = at(0.5, tip + depth)
+  m.addQuad(role, at(0.08, start), nose, front, at(0.08, start + depth))
+  m.addQuad(role, nose, at(0.92, start), at(0.92, start + depth), front)
+}
+
 function emitRibbon(
   m: MeshCollector,
   road: ResolvedRoad,
@@ -801,6 +817,22 @@ function emitRibbon(
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
+
+    if (openTip && !m.clearanceOnly && i >= count - 3) {
+      launchChevron(m, 'trim', lT0, rT0, lT1, rT1, 0.05, 0.42, 0.025)
+      if (lod <= 1) {
+        launchChevron(m, 'glow', lT0, rT0, lT1, rT1, 0.2, 0.12, 0.045)
+        // The sides flare out toward the top. A small drop brings the arrow outside the slab.
+        launchChevron(m, 'glow', lB0, lT0, lB1, lT1, 0.08, 0.31, -0.065)
+        launchChevron(m, 'glow', rT0, rB0, rT1, rB1, 0.08, 0.31, -0.065)
+      }
+      if (i === count - 1) {
+        m.addQuad('trim', lB1, lT1, rT1, rB1)
+        m.addBeam('glow', lT1, rT1, 0.18, false)
+        m.addBeam('glow', lT0, lT1, 0.18, false)
+        m.addBeam('glow', rT0, rT1, 0.18, false)
+      }
+    }
 
     // Keep the fitted footprint through a join where the deck replaces the ribbon top.
     // The donor approach still defines the opening in the recipient's guard.
