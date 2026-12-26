@@ -38,6 +38,7 @@ import { emitFaunaFlash } from '../water/AbyssalFauna'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
 import { hasMarsOceans, worldSeaKind } from './settings'
+import { isFreshwaterWorld } from './worldTraits'
 import { BENTHIC_KIND_COUNT, BENTHIC_STRIDE, benthicSoft, benthicSolid, worldReefLayout, type BenthicCollider, type BenthicLayout } from './benthic'
 import { BED, REEF_KIND, buildReefShape, reefKindFamily, type ReefFamily, type SolidMesh } from './reefShapes'
 import { chassisGap } from './sceneryContact'
@@ -831,7 +832,7 @@ export class BenthicReef implements System {
   private activeMobile = false
   private drawDistance = 260
   private requestedDrawDistance = 260
-  private warmMeshes: THREE.InstancedMesh[] = []
+  private readonly warmMeshes = new Map<'rock' | 'polyp' | 'crystal', THREE.InstancedMesh>()
   private disposed = false
   count = 0
 
@@ -909,48 +910,58 @@ export class BenthicReef implements System {
   }
 
   private clearWarmMeshes(): void {
-    for (const mesh of this.warmMeshes) {
+    for (const mesh of this.warmMeshes.values()) {
       this.group.remove(mesh)
       mesh.geometry.dispose()
       retire(mesh)
     }
-    this.warmMeshes = []
+    this.warmMeshes.clear()
   }
 
-  /** Build 1-triangle placeholder InstancedMeshes with exact reef vertex layouts for async precompile while deferred. */
-  private ensureWarmMeshes(): readonly THREE.InstancedMesh[] {
-    if (this.warmMeshes.length > 0) return this.warmMeshes
+  /**
+   * Reef material families this world can draw at any sea level (#1210). Warming every eligible
+   * family under the entry/settings cover ensures raising sea level later in play never compiles
+   * `benthic-stone` (or coral/crystal on warm seas) on the spot even when entry sea level had 0 patches.
+   */
+  private expectedWarmFamilies(): readonly ('rock' | 'polyp' | 'crystal')[] {
+    const data = this.sampler.data
+    if (data.settings.dry > 0 || hasMarsOceans(data.settings) || (worldSeaKind.value as number) !== 1) return []
+    const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
+    if (look === 4 || isFreshwaterWorld(data)) return ['rock']
+    return crystalTranslucency.value > 0 ? ['rock', 'polyp', 'crystal'] : ['rock', 'polyp']
+  }
+
+  /** Build or reuse a 1-triangle stand-in InstancedMesh matching exact reef vertex attributes and shadow flags. */
+  private ensureWarmMesh(family: 'rock' | 'polyp' | 'crystal'): THREE.InstancedMesh {
     const receiveShadow = resolvedQualityProfile() !== 'mobile'
-    const makeWarm = (material: THREE.MeshStandardNodeMaterial, name: string, flexKind?: number, renderOrder?: number): THREE.InstancedMesh => {
-      const g = new THREE.BufferGeometry()
-      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
-      g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
-      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
-      g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 1, 0, 1]), 2))
-      g.setAttribute('bio', new THREE.BufferAttribute(new Float32Array(12), 4))
-      g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
-      const mesh = new THREE.InstancedMesh(g, material, 1)
-      mesh.setMatrixAt(0, new THREE.Matrix4())
-      mesh.setColorAt(0, new THREE.Color(1, 1, 1))
-      mesh.instanceMatrix.needsUpdate = true
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      mesh.castShadow = false
-      mesh.receiveShadow = receiveShadow
-      mesh.visible = false
-      mesh.name = name
-      if (flexKind !== undefined) mesh.userData.reefFlex = { kind: flexKind, invTop: 1, v: new THREE.Vector4(), chained: false }
-      if (renderOrder !== undefined) mesh.renderOrder = renderOrder
-      this.group.add(mesh)
-      return mesh
+    const existing = this.warmMeshes.get(family)
+    if (existing) {
+      existing.receiveShadow = receiveShadow
+      return existing
     }
-    this.warmMeshes = [
-      makeWarm(this.rockMaterial, 'benthic-rock'),
-      makeWarm(this.polypMaterial, 'benthic-coral', 0),
-    ]
-    if (crystalTranslucency.value > 0) {
-      this.warmMeshes.push(makeWarm(this.crystalMaterial, 'benthic-crystal', undefined, CRYSTAL_RENDER_ORDER))
-    }
-    return this.warmMeshes
+    const material = this.materials[family]
+    const name = family === 'rock' ? 'benthic-rock' : family === 'polyp' ? 'benthic-coral' : 'benthic-crystal'
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0]), 3))
+    g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3))
+    g.setAttribute('color', new THREE.BufferAttribute(new Float32Array([1, 1, 1, 1, 1, 1, 1, 1, 1]), 3))
+    g.setAttribute('surf', new THREE.BufferAttribute(new Float32Array([0, 1, 0, 1, 0, 1]), 2))
+    g.setAttribute('bio', new THREE.BufferAttribute(new Float32Array(12), 4))
+    g.setIndex(new THREE.BufferAttribute(new Uint16Array([0, 1, 2]), 1))
+    const mesh = new THREE.InstancedMesh(g, material, 1)
+    mesh.setMatrixAt(0, new THREE.Matrix4())
+    mesh.setColorAt(0, new THREE.Color(1, 1, 1))
+    mesh.instanceMatrix.needsUpdate = true
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
+    mesh.castShadow = false
+    mesh.receiveShadow = receiveShadow
+    mesh.visible = false
+    mesh.name = name
+    if (family === 'polyp') mesh.userData.reefFlex = { kind: 0, invTop: 1, v: new THREE.Vector4(), chained: false }
+    if (family === 'crystal') mesh.renderOrder = CRYSTAL_RENDER_ORDER
+    this.group.add(mesh)
+    this.warmMeshes.set(family, mesh)
+    return mesh
   }
 
   setDrawDistance(metres: number): void {
@@ -1292,6 +1303,8 @@ export class BenthicReef implements System {
     this.activeQuality = qLevel
     this.activeMobile = isMobile
     this.setDrawDistance(this.requestedDrawDistance)
+    const receiveShadow = !isMobile
+    for (const mesh of this.warmMeshes.values()) mesh.receiveShadow = receiveShadow
     if (data.settings.dry > 0 || kind !== 1 || !this.patches.length) {
       this.group.visible = false
       this.count = 0
@@ -1301,6 +1314,7 @@ export class BenthicReef implements System {
     this.group.visible = true
     let total = 0
     for (const p of this.patches) {
+      p.mesh.receiveShadow = receiveShadow
       // At least one instance a patch, so every material is warm before a level change needs it.
       p.mesh.count = Math.max(1, Math.min(p.fullCount, p.solidCount + Math.round((p.fullCount - p.solidCount) * density)))
       total += p.mesh.count
@@ -1309,20 +1323,24 @@ export class BenthicReef implements System {
     this.cullDirty = true
   }
 
-  /** One mesh of each material this world drew. */
+  /** One mesh of each eligible reef material so moving sea level never compiles a stone shader in play (#1210). */
   *precompileMeshes(): Iterable<THREE.Mesh> {
-    if (!this.built) {
-      const data = this.sampler.data
-      if (data.settings.dry > 0 || hasMarsOceans(data.settings) || (worldSeaKind.value as number) !== 1) return
-      for (const mesh of this.ensureWarmMeshes()) yield mesh
-      return
-    }
+    const expected = this.expectedWarmFamilies()
+    if (!expected.length) return
     const warmed = new Set<THREE.Material>()
-    for (const p of this.patches) {
-      const mat = p.mesh.material as THREE.Material
+    if (this.built) {
+      for (const p of this.patches) {
+        const mat = p.mesh.material as THREE.Material
+        if (warmed.has(mat)) continue
+        warmed.add(mat)
+        yield p.mesh
+      }
+    }
+    for (const family of expected) {
+      const mat = this.materials[family]
       if (warmed.has(mat)) continue
       warmed.add(mat)
-      yield p.mesh
+      yield this.ensureWarmMesh(family)
     }
   }
 
