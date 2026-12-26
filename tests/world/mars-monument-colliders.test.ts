@@ -24,16 +24,19 @@ afterEach(() => {
   applyPlanet('volcanic', 1)
 })
 
-function collectColliderPoses(world: RAPIER.World): { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; hx?: number; hy?: number; hz?: number }[] {
-  const out: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; hx?: number; hy?: number; hz?: number }[] = []
+function collectColliderPoses(world: RAPIER.World): { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; hx?: number; hy?: number; hz?: number; shape?: string }[] {
+  const out: { x: number; y: number; z: number; qx: number; qy: number; qz: number; qw: number; hx?: number; hy?: number; hz?: number; shape?: string }[] = []
   world.forEachCollider((c) => {
     const t = c.translation()
     const r = c.rotation()
     const he = c.shapeType() === RAPIER.ShapeType.Cuboid ? c.halfExtents() : null
+    // A stone's own mesh, as text, so two colliders can be compared whole.
+    const shape = c.shapeType() === RAPIER.ShapeType.TriMesh ? c.vertices().join() : null
     out.push({
       x: t.x, y: t.y, z: t.z,
       qx: r.x, qy: r.y, qz: r.z, qw: r.w,
       ...(he ? { hx: he.x, hy: he.y, hz: he.z } : {}),
+      ...(shape ? { shape } : {}),
     })
   })
   return out
@@ -85,9 +88,7 @@ describe('MarsRocks collider streaming', () => {
         expect(sp.qy).toBeCloseTo(match!.qy, 5)
         expect(sp.qz).toBeCloseTo(match!.qz, 5)
         expect(sp.qw).toBeCloseTo(match!.qw, 5)
-        expect(sp.hx).toBeCloseTo(match!.hx!, 5)
-        expect(sp.hy).toBeCloseTo(match!.hy!, 5)
-        expect(sp.hz).toBeCloseTo(match!.hz!, 5)
+        expect(sp.shape).toBe(match!.shape)
       }
 
       // Remote mover body activates boulders around remote while player stays at target.
