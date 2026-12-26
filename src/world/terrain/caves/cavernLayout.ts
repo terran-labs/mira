@@ -435,6 +435,7 @@ function findThroughTunnel(
   STEP = 24,
   /** Search only round these points (where the usual grid's sites failed the approach rule). */
   around?: readonly [number, number][],
+  villageSurvey = false,
 ): CavernPlacement | null {
   const half = data.size / 2
   const legacy = isPreSierraSavedAlpine(data.settings)
@@ -628,7 +629,7 @@ function findThroughTunnel(
           }
           // Test the complete network before committing the cut. A rejected
           // isolated bore must not displace the next viable ridge.
-          if (!legacy) {
+          if (!legacy && !villageSurvey) {
             attachCavernBranches(data, s, candidate, existing)
             if ((candidate.branches?.length ?? 0) < 2) continue
             attachCavernNetworkEnhancements(data, s, candidate, existing)
@@ -645,7 +646,7 @@ function findThroughTunnel(
 }
 
 /** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
-export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[]): CavernPlacement[] {
+export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], villageSurvey = false): CavernPlacement[] {
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all = [...existing]
@@ -666,15 +667,15 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   const preSierra = isPreSierraSavedAlpine(data.settings)
   const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
     ? [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
     ]
     : [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, villageSurvey),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, villageSurvey),
     ]
   const grand = first([24, 12, 8], grandSpecs)
   if (grand) {
@@ -682,8 +683,8 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     all.push(grand)
   }
   const tight = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar),
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, villageSurvey),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, villageSurvey),
   ])
   if (tight) {
     placed.push(tight)
@@ -762,7 +763,17 @@ export const cavernPass: TerrainPass = {
     const canonCtx = resolveBiomeContext({ settings: data.settings })
     if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
-      if (site) {
+      // The village needs a specific meadow, a covered hearth and a clear
+      // chimney. Survey the original ridges without cutting them. Only the
+      // inhabited sanctuary earns an exception to the network requirement.
+      const glacial = data.settings.look === LOOK_GLACIAL
+      if (glacial) {
+        const options = site ? [...placed, site] : placed.slice()
+        options.push(...findMountainTunnels(data, options, true))
+        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)
+        if (home) placed.push(home)
+      }
+      if (site && !glacial) {
         attachCavernBranches(data, sampler, site, placed)
         const cavern = extendCavernDescent(data, sampler, site, placed)
         attachCavernNetworkEnhancements(data, sampler, cavern, placed)
@@ -792,7 +803,6 @@ export const cavernPass: TerrainPass = {
         placed.push(b)
       }
     }
-    upgradeGlacialYetiHomeCave(data, placed, carveCavern)
     data.caverns = placed
   },
 }
