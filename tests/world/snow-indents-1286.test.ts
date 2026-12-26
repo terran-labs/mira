@@ -92,16 +92,17 @@ function buildTerrainWithLights(
     const FRAGMENT = 2
     const inFragment = (x: Binding) => x.visibility === undefined || (x.visibility & FRAGMENT) !== 0
     const wgslTextures = [...b.fragmentShader.matchAll(/\bvar\s+\w+\s*:\s*texture_[\w<>, ]+/g)].length
-    const wgslSamplers = [...b.fragmentShader.matchAll(/\bvar\s+\w+\s*:\s*sampler\b/g)].length
+    const wgslSamplers = [...b.fragmentShader.matchAll(/\bvar\s+\w+\s*:\s*sampler(?:_comparison)?\b/g)].length
     const wgslStorage = [...b.fragmentShader.matchAll(/\bvar<storage\b/g)].length
     return {
       vs: b.vertexShader,
       fs: b.fragmentShader,
       fragmentTextures: all.filter((x) => x.isSampledTexture && inFragment(x)).length,
-      fragmentSamplers: all.filter((x) => (x.isSampler || x.isSampledTexture) && inFragment(x)).length,
+      fragmentSamplers: all.filter((x) => x.isSampler && inFragment(x)).length,
       wgslTextures,
       wgslSamplers,
       wgslStorage,
+      wgslLoops: [...b.fragmentShader.matchAll(/\b(?:for|while|loop)\s*(?:\(|\{)/g)].length,
       fsLines: b.fragmentShader.split('\n').length,
     }
   } finally {
@@ -172,11 +173,13 @@ describe('snow-indentation normal mapping (#1286)', () => {
     clearDynamicSnowIndents()
     recordSnowIndent(1023.8, 0, -1023.8, 0, 0.22, 1.0, 30, 20, SNOW_INDENT_KIND_RUT)
     expect(syncSnowIndents(1024, 0, 2048)).toBe(1)
-    expect(sampleSnowIndentAt(0, 0).bowl).toBeGreaterThan(0.95)
+    const seamLx = 1024 - snowIndentDebugState().originX
+    expect(sampleSnowIndentAt(seamLx, 0).bowl).toBeGreaterThan(0.95)
     // Shifting by tile preserves active rut cleanly.
     shiftDynamicSnowIndents(-2048, 0)
     expect(syncSnowIndents(-1024, 0, 2048)).toBe(1)
-    expect(sampleSnowIndentAt(0, 0).bowl).toBeGreaterThan(0.95)
+    const shiftedLx = -1024 - snowIndentDebugState().originX
+    expect(sampleSnowIndentAt(shiftedLx, 0).bowl).toBeGreaterThan(0.95)
 
     // Expired dynamic ruts disappear cleanly and NaN inputs are rejected.
     expect(recordSnowIndent(Number.NaN, 0, 1, 0, 0.2, 1, 10, 20)).toBe(-1)
@@ -237,8 +240,13 @@ describe('snow-indentation normal mapping (#1286)', () => {
             if (lang === 'wgsl') {
               expect(r.fragmentTextures, `${profLabel} ${biomeLabel} ${variant} textures`).toBeLessThanOrEqual(16)
               expect(r.fragmentSamplers, `${profLabel} ${biomeLabel} ${variant} samplers`).toBeLessThanOrEqual(16)
+              expect(r.wgslTextures, `${profLabel} ${biomeLabel} ${variant} wgsl textures`).toBeLessThanOrEqual(16)
+              expect(r.wgslSamplers, `${profLabel} ${biomeLabel} ${variant} wgsl samplers`).toBeLessThanOrEqual(16)
               if (biomeLabel === 'glacial' || biomeLabel === 'alpine') {
                 expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} binds snow-indent storage`).toBeGreaterThanOrEqual(1)
+                if (profLabel === 'mobile-high') {
+                  expect(r.wgslLoops, `${profLabel} ${biomeLabel} ${variant} zero WGSL loops`).toBe(0)
+                }
               } else {
                 // Volcanic / Fire Ultra must remain completely untouched.
                 expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} zero snow-indent storage`).toBe(0)
@@ -253,6 +261,7 @@ describe('snow-indentation normal mapping (#1286)', () => {
               wgslTex: r.wgslTextures,
               wgslSamp: r.wgslSamplers,
               wgslStorage: r.wgslStorage,
+              wgslLoops: r.wgslLoops,
               fsLines: r.fsLines,
             }
           }
