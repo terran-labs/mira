@@ -5,7 +5,7 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
-import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { capybara, frog, frogSeats, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { slotsOf } from './skinSlots'
@@ -313,8 +313,16 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
         if (face.closestPointToPoint(at,q).distanceTo(at)<.12) near.push(face)
       }
       expect(near.length).toBeGreaterThan(0)
-      let deepest = 0, lowest = Infinity
+      // Check the toe pads against the planted leaf, including its scale and turn.
+      const seat = frogSeats[kind][i][t===8 ? 1 : 0]
+      const axis = new THREE.Vector3(0,1,0)
+      const centre = new THREE.Vector3(seat.centre.x,seat.height,seat.centre.z)
+        .applyAxisAngle(axis,plant.yaw).multiplyScalar(plant.scale)
+      const up = seat.tilt.clone().applyAxisAngle(axis,plant.yaw).normalize()
+      let deepest = 0, lowest = Infinity, radius = 0
       nearSkin(root,v=>{
+        const height = q.subVectors(v,centre).dot(up)
+        if (height < .003) radius = Math.max(radius,q.addScaledVector(up,-height).length())
         let gap = Infinity, side = 0
         for (const face of near) {
           const d = face.closestPointToPoint(v,q).distanceTo(v)
@@ -323,6 +331,8 @@ it.each(['lantern','crown'] as const)('keeps a resting frog on the outside of it
         lowest = Math.min(lowest,gap)
         if (side<0) deepest = Math.max(deepest,gap)
       })
+      expect(radius).toBeGreaterThan(0)
+      expect(radius).toBeLessThanOrEqual(seat.radius)
       if (deepest>.012 || lowest>.012) throw Error(`${root.name} at ${t}: ${deepest.toFixed(3)} m through its leaf, ${lowest.toFixed(3)} m off it`)
     }
     ctx.batch.dispose()

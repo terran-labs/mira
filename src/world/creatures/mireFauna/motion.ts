@@ -331,21 +331,26 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*smooth(p.dip ?? 0,0,.86))}}
 }
 
-// Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way
-// the hero leaf faces around it. On the first three lanterns, follow one quarter of a rib at v=.2.
-// On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
-const seats = {
+// The centre and height are in plant coordinates. Tilt is the outward normal.
+// The frog needs a clear circle for its toes, in metres regardless of plant scale.
+function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
+  return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
+}
+
+// The two ends of each hop are surface vertices shared by the near and middle leaves.
+// Follow the ribs on the lanterns and cross the keel on crown leaves 0, 2 and 3.
+export const frogSeats = {
   lantern: [
-    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735, .817,.575,.044, -.044,.575,.817],
-    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263, .817,.575,.044, -.044,.575,.817],
-    [.3683,2.2454,.9694, .1434,2.2454,1.1705, .817,.575,.044, -.044,.575,.817],
+    [seat(2.0435,4.2459,.0153, .817,.575,.044), seat(1.7547,4.2459,.2735, -.044,.575,.817)],
+    [seat(-1.3691,3.3559,.3682, .817,.575,.044), seat(-1.6579,3.3559,.6263, -.044,.575,.817)],
+    [seat(.3683,2.2454,.9694, .817,.575,.044), seat(.1434,2.2454,1.1705, -.044,.575,.817)],
   ],
   crown: [
-    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755, .427,.902,-.06, .198,.974,-.112],
-    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727, -.017,.898,-.44, -.071,.961,-.266],
-    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253, .28,.929,.241, .183,.983,.016],
+    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
+    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
+    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
   ],
-}
+} as const
 
 export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   const {root,model} = buildTreeFrog(ctx)
@@ -353,12 +358,12 @@ export function frog(ctx: Coat, plant: FrogPlant, i: number) {
   // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
   root.rotation.order = 'YXZ'
   const world = new Vector3(0,1,0)
-  const [start,end,faceStart,faceEnd] = [0,3,6,9].map(k =>
-    new Vector3().fromArray(seats[plant.kind][i],k).applyAxisAngle(world,plant.yaw))
-  start.multiplyScalar(plant.scale).add(plant)
-  end.multiplyScalar(plant.scale).add(plant)
-  faceStart.normalize()
-  faceEnd.normalize()
+  const [from,to] = frogSeats[plant.kind][i]
+  const at = ({centre,height}: ReturnType<typeof seat>) => new Vector3(centre.x,height,centre.z)
+    .applyAxisAngle(world,plant.yaw).multiplyScalar(plant.scale).add(plant)
+  const start = at(from), end = at(to)
+  const faceStart = from.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
+  const faceEnd = to.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
   const across = new Vector3().subVectors(end,start).normalize()
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
