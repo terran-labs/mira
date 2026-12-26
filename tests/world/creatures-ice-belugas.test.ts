@@ -12,10 +12,10 @@ import { buildBeluga } from '../../src/world/creatures/iceFauna/models/beluga'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import { seaFloesPerBasin } from '../../shared/seaFloeParams'
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { BELUGA_PERIOD, BELUGA_RADIUS, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
+import { BELUGA_CALF, BELUGA_PERIOD, BELUGA_RADIUS, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
 import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { applyPlanet } from '../../src/world/planets'
@@ -54,11 +54,26 @@ function replay(seed: number) {
   const other = newBody(), q = newWhalePose()
   const top = shelfSampler(data, leads)
   let shelf = Infinity, slab = Infinity, spacing = Infinity, horn = Infinity, hop = -Infinity, ring = 0
+  // A driver can arrive at any point in the round. Count only a raised
+  // head or a breathing back inside the portrait ride camera's view.
+  const halfWidth = Math.tan(35*Math.PI/180)*390/844
+  let lastSign = 0, lastLook = 0
   for (let i = 0; i <= 8*BELUGA_PERIOD; i++) {
     const t = 1800000000 + i/4
     for (let m = 0; m < 3; m++) {
       const a = b[m]
       belugaAt(home, m, t, a, p[m], [visitor])
+      const dx = wrapDelta(a.x, visitor.x, size), dz = wrapDelta(a.z, visitor.z, size)
+      const ahead = dx*home.nx + dz*home.nz
+      if (Math.abs(dx*home.nz - dz*home.nx) < ahead*halfWidth) {
+        const scale = m === 2 ? BELUGA_CALF : 1
+        const vent = a.y + scale*(1.12*Math.sin(a.pitch) + .328*Math.cos(a.pitch))
+        if (vent > sea && a.act === 'breathe') lastSign = i
+        if (a.act === 'spyhop' && a.y + 1.29*Math.sin(a.pitch) > sea) {
+          lastSign = i
+          if (a.pitch - p[m].headPitch < Math.PI/7 && !p[m].blink) lastLook = i
+        }
+      }
       belugaAt(late, m, t - (i === 1 ? 1000 : i*137 % 1001), other, q)
       belugaAt(late, m, t, other, q, [visitor])
       if (JSON.stringify([a,p[m]]) !== JSON.stringify([other,q])) throw Error('A late arrival saw another swim')
@@ -85,6 +100,8 @@ function replay(seed: number) {
         if (a.y < sea - 1) ring = Math.max(ring, p[0].purse)
       }
     }
+    if ((i - lastSign)/4 >= 15 || (i - lastLook)/4 >= 40)
+      throw Error(`Empty bank on ${seed} at ${t}, sign ${(i - lastSign)/4}s ago, face ${(i - lastLook)/4}s ago`)
   }
   const batch = new FaunaBatch(), palette = materials(false), group = new Group()
   try {

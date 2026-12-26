@@ -23,12 +23,16 @@ export interface BelugaHome {
   advance: number; sea: number; size: number; offset: number
 }
 
-export const BELUGA_PERIOD = 90
+export const BELUGA_PERIOD = 40
 export const BELUGA_NOTICE = 48
 export const BELUGA_CALF = 2 / 3
 export const RING_TIMES = [12, 14.25] as const
 export const BELUGA_RADIUS = 17
 const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
+// The watcher makes a small circle tangent to the family's outer
+// track at the foot of the shelf. She can come back for another look
+// without hurrying the climb or swimming the long way round.
+const WATCH_RADIUS = 6, CALF_RADIUS = R - 3.3, PASS = 23.5
 // The spyhop and the slope check use the same vertical travel.
 const WAIT_DEPTH = 2.24, STAND = -.61
 // Allow .82 m for the belly and .11 m as the tail swings across
@@ -59,14 +63,12 @@ function apart(x: number, z: number, size: number, pod: NarwhalPod | null, floes
   return true
 }
 
-// Before turning up the shelf either adult can pass the bank on the
-// outer track, swimming as deep as 2.45 m. Keep a full half length
-// beneath that track, checking the actual ice and bed every half metre.
-function deepRound(world: IceWorld, top: (x: number, z: number) => number, sea: number, x: number, z: number): boolean {
-  const steps = Math.ceil(TAU * R / .5)
+// Check the actual shelf and bed every half metre on each track.
+function deepRound(world: IceWorld, top: (x: number, z: number) => number, sea: number, x: number, z: number, radius: number): boolean {
+  const steps = Math.ceil(TAU * radius / .5)
   for (let i = 0; i < steps; i++) {
     const angle = i * TAU / steps
-    const px = x + R*Math.cos(angle), pz = z + R*Math.sin(angle)
+    const px = x + radius*Math.cos(angle), pz = z + radius*Math.sin(angle)
     if (sea - Math.max(top(px, pz), world.ground(px, pz)) < 2.45 + 2.5 + .1) return false
   }
   return true
@@ -145,7 +147,8 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
         const advance = start - gap
         if (sea - top(bankX - nx*gap, bankZ - nz*gap) < CHEST_WATER) continue
         if (!climb(top, sea, x, z, nx, nz, advance)) continue
-        if (!deepRound(world, top, sea, x, z)) break
+        if (!deepRound(world, top, sea, x, z, R) || !deepRound(world, top, sea, x, z, CALF_RADIUS) ||
+            !deepRound(world, top, sea, x + nx*(R - WATCH_RADIUS), z + nz*(R - WATCH_RADIUS), WATCH_RADIUS)) break
         nearest = gap
         best = d
         home = { x, z, nx, nz, bankX, bankZ, advance, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }
@@ -181,16 +184,16 @@ function travel(t: number): number {
   return RAMP*k*k*k*(1 - .5*k)
 }
 
-/** 0 watches the bank. Mother and calf keep station on two concentric
- * tracks. The calf is three metres inside and a little behind, including
- * when the mother slows to wait. No pose depends on the last frame.
+/** 0 watches the bank. Mother and calf swim past it together while
+ * the watcher turns in deeper water. No pose depends on the last frame.
  * Returns how freely this animal can surface or blow bubbles. */
 export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: WhalePose,
   people: readonly WorldPerson[] = NOBODY, vehicles: readonly WorldPerson[] = people): number {
   const { x, z, nx, nz, size, sea } = home, s = belugaTime(home, t)
-  const run = BELUGA_PERIOD - REST, along = s < 0 ? -travel(-s) : travel(s - REST) - travel(s - BELUGA_PERIOD + RAMP)
   const phase = s * TAU / BELUGA_PERIOD
-  const turn = along * TAU / (run - RAMP) - (m ? .64 + .075*Math.sin(phase) : 0) - (m === 2 ? .21 : 0)
+  const along = s < 0 ? -travel(-s) : travel(s - REST)
+  const turn = m === 0 ? along * TAU / (BELUGA_PERIOD - REST - RAMP)
+    : (s - PASS)*TAU / BELUGA_PERIOD - (m === 2 ? .21 : 0)
   const a = Math.cos(turn), c = Math.sin(turn), dx = nx*a - nz*c, dz = nz*a + nx*c
   const bank = m === 0 ? pulse(s, -7, 0, 14, 21) : 0
   const reach = R + home.advance
@@ -215,9 +218,10 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
     look /= Math.max(1, quiet)
     quiet = Math.min(1, quiet)
   }
-  const radius = R - (m === 2 ? 3.3 : 0) - 2.8*noise*bank
-  b.x = wrapCoord(x + radius*dx, size)
-  b.z = wrapCoord(z + radius*dz, size)
+  const shift = m === 0 ? R - WATCH_RADIUS : 0
+  const radius = m === 2 ? CALF_RADIUS : R - shift - 2.8*noise*bank
+  b.x = wrapCoord(x + shift*nx + radius*dx, size)
+  b.z = wrapCoord(z + shift*nz + radius*dz, size)
 
   // Give up the surface well before a hull reaches this part of the
   // swim. Only the animal moves, never the car or the ice it rests on.
@@ -238,13 +242,16 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   const approach = (home.advance - 4*noise)*rise*(1 - duck)
   b.x = wrapCoord(b.x + nx*approach, size)
   b.z = wrapCoord(b.z + nz*approach, size)
-  const air = m === 0 ? pulse(s,39,44,46,51) : pulse(s,1 + m*4,5 + m*4,7 + m*4,12 + m*4)
-    + pulse(s,48 + m*3,52 + m*3,54 + m*3,59 + m*3)
+  // Breathe in turn across the driver's view. The calf surfaces just
+  // before the mother's back slips under, then follows her down.
+  const air = m === 1 ? pulse(s, PASS-7, PASS-2.5, PASS+.75, PASS+5)
+    : m === 2 ? pulse(s, PASS-4, PASS, PASS+3.75, PASS+8) : 0
   const breath = air*(1 - duck)
-  const hold = pulse(s,-6,0,REST,REST + RAMP)
+  const hold = m === 0 ? pulse(s,-6,0,REST,REST + RAMP) : 0
   const rest = 2.05 + .4*Math.sin(phase*2 + m)
   const depth = rest + (WAIT_DEPTH - rest)*bank - .94*noise*rise
-  b.y = sea - (depth + (2.95 - depth)*duck - (depth - .18)*breath - (depth + STAND)*show)
+  const draft = m === 2 ? .12*BELUGA_CALF : .12
+  b.y = sea - (depth + (2.95 - depth)*duck - (depth - draft)*breath - (depth + STAND)*show)
   // Turn before breaking the surface. The near eye alternates each
   // round, even for a visitor who first arrives in the middle of a nod.
   // When the sign changes she has already turned back to the swim.
@@ -264,8 +271,8 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   p.headYaw = bank*head
   p.headPitch = nod*1.09 + .04*tilt - .09*push
   p.headRoll = side*(.035*nod - .13*tilt)
-  p.blink = pulse((time + 3*m) % 9, 3,3.2,3.25,3.63)
-  p.strokePhase = strokePhase(s, (m === 2 ? 51 : 40)/BELUGA_PERIOD, m*.37)
+  p.blink = pulse((time + 3*m) % 10, 6.5,6.7,6.75,7.13)
+  p.strokePhase = strokePhase(s, (m === 2 ? 23 : 18)/BELUGA_PERIOD, m*.37)
   p.stroke = .14 + .58*(1 - hold) + .13*show
   p.bend = .19*(1 - hold)
   p.arch = .07*push
