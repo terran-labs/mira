@@ -31,7 +31,7 @@ import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
-import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from './routeSurface'
+import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
 import { LOOK_ALPINE, isLandlocked, terrainRoadStyle } from './settings'
 import { waterBodiesOf } from '../water/waterBody'
@@ -2091,6 +2091,91 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     })
     return out
   })().toVar()
+  // Fire and legacy Obsidian share a running bond. A course spans the crown, then four
+  // more on each side. Use the same packed channels as the causeway so colour, relief,
+  // roughness and the ember inlay all see the same cuts. No texture or neighbour search.
+  const basaltPattern = (pad: GroundNode, along: GroundNode) => Fn(() => {
+    const out = vec4(0).toVar()
+    const d = roadDist.toVar()
+    const footSq = worldFootprintSq.toVar()
+    const phase = along.toVar()
+    If(d.lessThan(LOOK_REACH).and(camDist.lessThan(505)), () => {
+      const foot = footSq.sqrt().toVar()
+      const aa = foot.clamp(0.005, 0.46).toVar()
+      // Reuse the local geology down to hand-sized inclusions. Finer aggregate
+      // breaks up both the polish and the cuts only while it spans several pixels.
+      const grains = float(0).toVar()
+      If(foot.lessThan(0.068), () => {
+        grains.assign(mx_noise_float(pN.mul(8)).mul(seen(foot, 0.12)))
+        If(foot.lessThan(0.018), () => {
+          grains.addAssign(mx_noise_float(pN.mul(31)).mul(seen(foot, 0.032)).mul(0.68))
+        })
+      })
+      const deposit = fine.mul(0.52).add(mid.mul(0.78)).add(grains.mul(0.39)).toVar()
+      const lip = d.sub(edge - 0.76).add(grains.mul(0.035)).toVar()
+      const kerb = smoothstep(aa.negate(), aa, lip).toVar()
+      const verge = d.add(deposit.mul(0.19))
+      const cover = float(1).sub(smoothstep(float(edge - 0.17).sub(aa), float(edge + 0.18).add(aa), verge))
+      const reveal = phase.y.mul(invHermite(foot, 0.04, 7)).toVar()
+      // Wind carries fines across the shoulders in broken patches. Keep this
+      // broad signal as the phase field gives out below an airborne camera.
+      const ash = hermite(lip.add(deposit.mul(0.73)), -2.4, 0.7).mul(invHermite(lip, -0.4, 2))
+      const tone = deposit.mul(0.68).add(0.35).add(ash.mul(0.33)).clamp(0.02, 0.98).toVar()
+      const cut = float(0).toVar()
+      If(reveal.greaterThan(0.001), () => {
+        // Eight staggered blocks per phase, with a slight shear and chipped
+        // edges. Both the blocks and the shorter kerbs wrap exactly at ±pi.
+        const course = d.mul(4.5 / (edge - 0.76)).add(0.5).add(deposit.mul(0.07)).toVar()
+        const row = floor(course).toVar()
+        const s = phase.x.mul(8 / (2 * Math.PI)).add(grains.mul(0.016)).toVar()
+        const v = course.fract().sub(0.5).toVar()
+        const u = s.add(row.mul(0.46)).add(v.mul(0.13)).add(fine.mul(0.06)).toVar()
+        const cross = float(0.5).sub(u.fract().sub(0.5).abs()).mul(2)
+        const block = float(0.5).sub(s.mul(2).fract().sub(0.5).abs())
+        const gap = mix(min(cross, float(0.5).sub(v.abs())), block, kerb)
+        const shade = sin(floor(u).mul(Math.PI * 0.75).add(row.mul(4.2)))
+        const hairline = float(1).sub(smoothstep(0, aa.add(0.013), gap))
+        cut.assign(hairline.mul(float(0.013).div(aa).min(1)).mul(reveal))
+        tone.assign(tone.add(shade.mul(0.095).mul(reveal)).clamp(0, 1))
+      })
+      const rebate = float(1).sub(smoothstep(0, aa.add(0.042), lip.abs())).mul(float(0.06).div(aa).min(1))
+      out.assign(vec4(tone, max(cut, rebate), cover.mul(roadFade).mul(float(1).sub(pad)), kerb))
+    })
+    return out
+  })().toVar()
+
+  const basaltFinish = (pattern: GroundNode) => Fn(() => {
+    const out = vec4(0.8, 0, 0, 0).toVar()
+    const pat = vec4(pattern).toVar()
+    If(pat.z.greaterThan(0.001), () => {
+      // Far from the rolling road field, the vertex distance overestimates
+      // the centreline. Broaden the worn band without drawing a second pair.
+      const far = float(1).sub(texBlend).toVar()
+      const wheel = roadDist.sub(RUT_HALF_TRACK).sub(far.mul(0.56)).add(fine.mul(0.18)).abs()
+      const polish = float(1).sub(smoothstep(0.12, far.mul(0.62).add(0.72), float(wheel)))
+        .mul(rutPadFade).mul(invHermite(camDist, 145, 1 / 85)).mul(pat.x.mul(-0.38).add(1)).toVar()
+      const dust = float(0.91).sub(weight.mul(0.05)).sub(pat.x.mul(0.13))
+      const glass = mix(dust, float(0.24).add(pat.x.mul(0.13)), polish)
+      const rough = mix(mix(glass, float(0.73), pat.w), float(0.93), pat.y.mul(0.65))
+      // Retain partial coverage as the rebate narrows below one pixel.
+      const ember = float(pat.y).mul(float(pat.y)).mul(hermite(mid.add(fine.mul(0.35)), 0.06, 4))
+        .mul(float(pat.w).mul(0.78).add(0.22)).mul(float(pat.z))
+      out.assign(vec4(rough, 0, ember, polish))
+    })
+    return out
+  })().toVar()
+
+  const basaltColour = (ground: GroundNode, pat: GroundNode, aux: GroundNode, grit: GroundNode) => {
+    // The sky already provides the highlights. Keep the diffuse return low,
+    // especially on Fire where the sun and lava both light the upper faces.
+    const stone = mix(vec3(0.007, 0.0075, 0.009), vec3(0.015, 0.016, 0.019), pat.x)
+    const dust = mix(stone, vec3(0.023, 0.021, 0.020), pat.x.mul(pat.x).mul(0.46))
+    const worn = mix(dust, stone.mul(vec3(0.71, 0.78, 0.89)), aux.w)
+    const kerb = mix(vec3(0.013, 0.013, 0.014), vec3(0.034, 0.031, 0.030), pat.x)
+    const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.32).add(1))
+    return mix(ground, slab.mul(float(1).sub(pat.y.mul(0.32))), pat.z)
+  }
+
   let curLookPat: GroundNode = vec4(0, 0, 0, 0)
 
   /**
@@ -2845,6 +2930,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   let curBadlandsProv: GroundNode = vec4(1, 0, 0, 0)
   let includeDecking = Math.round(alpineRoadLook.value) === 3
+  let includeBasalt = false
   let curGlacial: ReturnType<typeof glacialSurface> | null = null
   let curDrift: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
@@ -2855,6 +2941,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     withWetShore = biomeWetShore, withGeoTier2 = geoTier2,
     withKalraith = biomeKalraith, withBadlands = biomeBadlands,
   ) => {
+    const basalt = includeBasalt
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const drift = curDrift
@@ -2990,6 +3077,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         })
         if (withRouteLook) {
           If(lookAmt!.greaterThan(0.001), () => {
+            if (basalt) {
+              c.assign(basaltColour(c, pat!, aux!, lF!))
+              return
+            }
             const lFoot = lFootSq!.sqrt().toVar()
             const coloured = lookColour(c, pat!, aux!, lk!, lD!, lM!, lF!, lMeadow!, lZone!, lRib!, lFoot, lNear!, isLeanMobile, withDecking)
             const aggregate = mix(routePal.passDark, routePal.passLight, hermite(lF!, -0.5, 1))
@@ -3356,6 +3447,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // `contact`: the #685 trial contact from the banks (bankGround), (height, weight, gloss), while they are drawn.
   const buildBaseEmissive = (withLava = biomeLava, withSeam = biomeSeam, withSnow = biomeSnow, withRouteLook = biomeRouteLook, withDecking = includeDecking, withKalraith = biomeKalraith, contact: GroundNode | null = null): GroundNode => {
     let em: GroundNode = withRouteLook && withDecking ? curKerbMarkerEmissive : vec3(0)
+    if (includeBasalt) {
+      // A little caldera light on the exposed kerb tops. Reserve hot amber for the incisions.
+      const face = curLookPat.z.mul(float(1).sub(curLookPat.y.mul(0.42)))
+      const rim = curLookPat.w.mul(curLookPat.x.mul(0.8).add(0.7))
+      const scattered = vec3(0.019, 0.021, 0.025).mul(curLookPat.x).mul(float(1).sub(curLookAux.w))
+      em = vec3(0.031, 0.016, 0.011).mul(rim).add(scattered).mul(face)
+        .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
+    }
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
     if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
     if (withKalraith) {
@@ -3435,6 +3534,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return select(uFarRelief.greaterThan(0.5), alpha.mul(alpha).add(kernel).sqrt().sqrt().min(1), r)
   })()
   const buildRoughness = (shadedNormal: GroundNode, withGeo = geologyOn, withRouteLook = biomeRouteLook, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withLava = biomeLava, withSnow = biomeSnow, withTrack = biomeTrack, withWetShore = biomeWetShore, withGeoTier2 = geoTier2, withKalraith = biomeKalraith, withBadlands = biomeBadlands) => {
+    const basalt = includeBasalt
     const { rut, guideChannel, paved, legacyPaved } = curRoadPad
     const curRock = base.rockAmount
     const curSnow = withSnow ? base.snow : float(0)
@@ -3513,7 +3613,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const patZ = curLookPat.z.toVar()
           const auxY = curLookAux.y.toVar()
           If(patZ.add(auxY).greaterThan(0.001), () => {
-            const ps = patternStrength.toVar()
+            const ps = basalt ? float(1) : patternStrength.toVar()
             z.assign(mix(z, mix(float(0.88), curLookAux.x, ps), patZ))
             z.assign(mix(z, float(0.42), auxY.mul(ps)))
           })
@@ -3601,6 +3701,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
+    const basalt = includeBasalt
     const { padMask, padSeam, made, rut, guideChannel, paved, slabJoint, ribWave } = curRoadPad
     const glacial = curGlacial
     const drift = curDrift
@@ -3660,8 +3761,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // Guard Alpine road-look normal recess behind uLookOn > 0.5 and curLookPat.y > 0.001 so non-look
           // biomes and all off-road Alpine pixels skip lookRecess and resolved(1.2) completely.
           If(uLookOn.greaterThan(0.5).and(curLookPat.y.greaterThan(0.001)), () => {
-            const lookRecess = curLookPat.y.mul(mix(curLookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(curLookAux.y))
-            roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
+            if (basalt) {
+              roadMicro.subAssign(curLookPat.y.mul(curLookPat.z).mul(0.004).mul(resolved(0.18)))
+            } else {
+              const lookRecess = curLookPat.y.mul(mix(curLookPat.z, float(-1.6), step(2.5, uLook))).mul(float(1).sub(curLookAux.y))
+              roadMicro.subAssign(lookRecess.mul(patternStrength).mul(0.05).mul(resolved(1.2)))
+            }
           })
         }
         const closeFade = invHermite(dist, 6, 1 / 54)
@@ -3888,7 +3993,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
   ]
-  const surfaceKey = () => switches().map(Number).join('')
+  const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
   /** Have three look at the material again, under the key of what it is built from now. */
   const redraw = () => {
     programKey = `terrain:${surfaceKey()}${clipmap?.hasMicro?.() ? ':micro' : ''}${biomeGranitic && biomePbrRocks ? `:pbr${pbrPackVersion('alpine')}` : ''}`
@@ -4067,8 +4172,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? baseHeadlightNormal.sub(cameraViewMatrix.mul(vec4(curSnowIndent.x, 0, curSnowIndent.y, 0)).xyz).normalize()
         : baseHeadlightNormal
       curSnowShadowAmt = curSnowNode ? makeSnowShadowAmt(curSnowNode, curRoadPad.paved) : float(0)
-      curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather, biomeMars) : vec4(0, 0, 0, 0)
-      curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
+      if (includeBasalt) {
+        curLookPat = basaltPattern(curRoadPad.padMask, curRoadPad.roadAlong)
+        curLookAux = basaltFinish(curLookPat)
+      } else {
+        curLookPat = biomeRouteLook ? makeLookPat(leanMobile, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather, biomeMars) : vec4(0, 0, 0, 0)
+        curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
+      }
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
@@ -4222,18 +4332,20 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // The composite's guide-channel ribs stay under the decking's wheel troughs only.
     uLegacyDetail.value = look === 0 || look === 3 ? 1 : 0
     const nextDecking = look === 3
-    if (nextDecking !== includeDecking) {
+    const nextBasalt = volcanicMasonry(currentLook, look)
+    if (nextDecking !== includeDecking || nextBasalt !== includeBasalt) {
+      includeBasalt = nextBasalt
       includeDecking = nextDecking
       if (allowRebuild && biomeRouteLook) rebuild()
     }
   }
   const stopRoadStyle = params.onChange((id) => {
     if (id === terrainRoadStyle.def.id) {
-      const prevDecking = includeDecking
+      const prevDecking = includeDecking, prevBasalt = includeBasalt
       applyRoadStyle()
       applyRoadLook(false)
       const nextTrack = track.value > 0.5
-      if (nextTrack !== biomeTrack || (biomeRouteLook && includeDecking !== prevDecking)) {
+      if (nextTrack !== biomeTrack || (biomeRouteLook && (includeDecking !== prevDecking || includeBasalt !== prevBasalt))) {
         biomeTrack = nextTrack
         rebuild()
       }
