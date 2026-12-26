@@ -512,7 +512,8 @@ export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
   const vGlare = Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar() as N
     If(glareVisible, () => {
-      out.assign(vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), sideVert))
+      // W is zero on the hidden water half, one plus the cold-air gain otherwise.
+      out.assign(vec4(light.xyz.mul(hotExposureNode()).mul(sideVert), light.w.add(1)))
     })
     return out
   })().toVarying('vGlare') as N
@@ -563,6 +564,12 @@ export function headlampGlareMaterial(fading: N): T.MeshBasicNodeMaterial {
         })
         out.assign(max(vGlare.xyz.mul(core.add(halo).add(streak)).mul(edge).mul(soft), vec3(0)))
       }
+      // Reuse the lens disc and its depth fade. Leave both the streak and the road beam alone.
+      If(vGlare.w.greaterThan(1), () => {
+        const d = r2.sqrt().toVar() as N
+        const scatter = vGlare.w.sub(1).mul(.042).div(d.add(.12)).mul(invHermite(d, .25, 1 / .75))
+        out.addAssign(vGlare.xyz.mul(scatter).mul(soft))
+      })
     })
     return out
   })()
@@ -710,7 +717,7 @@ export class HeadlampBatch {
    * frame (lamps.ts lampAxis), `size` the scale it is drawn at, and `lit` how brightly its lamps
    * burn: 0 off, 1 on in air, more under water.
    */
-  write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1): void {
+  write(vehicle: T.Matrix4, mounts: readonly HeadlampMount[], axis: T.Vector3, lit: number, size = 1, coldAir = 0): void {
     const glow = lit * Number(headlampGlow.value), glareGain = lit * Number(headlampGlare.value)
     // Skip Matrix4.decompose() and per-mount projections for distant unlit vehicles (e.g., daytime bots).
     if (glareGain <= 0) {
@@ -764,7 +771,8 @@ export class HeadlampBatch {
         this.glare.setMatrixAt(i, world)
         writeCurvePivot(this.glare.geometry, i, vehicle)
         const e = seen * glareGain * natural / radius
-        this.glareLightAttr.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, 1)
+        const mist = coldAir * T.MathUtils.smoothstep(distance, .4, 1.2) * (1 - T.MathUtils.smoothstep(distance, 20, 40))
+        this.glareLightAttr.setXYZW(i, HEADLAMP_TINT.r * e, HEADLAMP_TINT.g * e, HEADLAMP_TINT.b * e, mist)
         this.glareAtAttr.setXYZ(i, at.x, at.y, at.z)
       }
     }

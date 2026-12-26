@@ -18,6 +18,7 @@ import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
 import { createCampCelebration } from './celebration'
+import { createCampAir } from './coldAir'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
 import { glacialDeclinationAt } from './sky'
 
@@ -58,7 +59,8 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
       markStaticCurveTree(rebuilt)
     },
   })
-  camp.add(objects.root, celebration.root, fire.root)
+  const air = createCampAir(ground)
+  camp.add(objects.root, celebration.root, fire.root, air.mesh)
   // The back wall sits nearly nine metres away, beyond the ring of seats.
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
@@ -127,7 +129,9 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
     const detail = distance < residentNear.value ? 2 : distance < residentMid.value ? 1 : 0
     const look = fireLook.value === 3 ? 3 : fireLook.value === 2 ? 2 : 1
     objects.update(room, night, detail, look)
-    celebration.update(room, night, detail, keystoneCelebrationFor('glacial-yeti'))
+    const cycle = keystoneCelebrationFor('glacial-yeti')
+    celebration.update(room, night, detail, cycle)
+    air.update(room, night, distance, cycle)
     fire.update(room, night, detail, look)
 
     const shown = family.shownSeconds
@@ -167,6 +171,7 @@ export function createYetiCamp({ data, sampler, game, drawnGround }: WorldFaunaC
       camp.removeFromParent()
       retire(camp)
       fire.dispose()
+      air.dispose()
       celebration.dispose()
       objects.dispose()
       camp.clear()
