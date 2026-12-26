@@ -270,6 +270,16 @@ describe('Astra biome flora colliders and jointed springs (#710, #802)', () => {
       expect(body.translation().x, 'vehicle must not ghost through Fire Araucaria trunk').toBeLessThan(pine!.x + 1.5)
       world.removeRigidBody(body)
 
+      // A bumper should feel the tree fern before it reaches the rigid core.
+      const fern = records.find(r => r.p.kind === 'fern')!
+      const f = fern.p
+      const bumper = makeDynamicVehicle(world, f.x, f.y + 1, f.z + 1.9 + 0.55 * f.scale, 0, 0)
+      world.step()
+      physics.stepSprings(bumper, 1 / 60)
+      expect(bumper.linvel().z).toBeGreaterThan(0)
+      expect(fern.tilt.w).toBeLessThan(1)
+      world.removeRigidBody(bumper)
+
       const cycadBody = makeDynamicVehicle(world, cycad!.x - 3.0, cycad!.y + 1.0, cycad!.z, 10, 0)
       for (let i = 0; i < 30; i++) {
         physics.stepSprings(cycadBody, 1 / 60)
