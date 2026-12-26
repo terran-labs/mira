@@ -182,6 +182,36 @@ describe('materialize hold in networking', () => {
     expect(teleport.mock.calls[0][0].z).toBe(-8)
   })
 
+  it.each([
+    { ground: 8, liquid: 4, y: 9 },
+    { ground: 2, liquid: 12, y: 13 },
+    { ground: 2, liquid: 3, y: 6 },
+  ])('keeps the drive above new ground $ground and liquid $liquid on a late welcome', ({ ground, liquid, y }) => {
+    const { net, player } = fixture()
+    const rotation = { x: 0, y: 0.6, z: 0, w: 0.8 }
+    const snapPose = vi.fn(), teleport = vi.fn()
+    Object.assign(player.body, { translation: () => ({ x: 35, y: 6, z: -41 }), rotation: () => rotation })
+    Object.assign(player, { restHeight: () => 1, snapPose, teleport })
+    Object.assign(net, {
+      everWelcomed: true, offlineArrival: 'rebuilding', enteredWorld: () => true,
+      resetGear: vi.fn(), seat: { rescue: { release: vi.fn() } },
+      ctx: { ...net.ctx, terrain: {
+        heightAt: () => ground, liquidHeightAt: () => liquid,
+        spawnPoint: () => ({ position: { x: 0, z: 0 }, heading: 0 }),
+      } },
+    })
+    net.onTerrainRegenerated()
+    expect(teleport).not.toHaveBeenCalled()
+    if (y === 6) expect(snapPose).not.toHaveBeenCalled()
+    else {
+      expect(snapPose.mock.calls[0][0].toArray()).toEqual([35, y, -41])
+      expect(snapPose.mock.calls[0][1]).toMatchObject(rotation)
+    }
+    // The exception ends here. A subsequent deliberate world change still uses its pad.
+    net.onTerrainRegenerated()
+    expect(teleport.mock.calls[0][0].toArray()).toEqual([0, Math.max(ground, liquid) + 1, 0])
+  })
+
   it('re-opens the socket from localAfterFull only on a deliberate lobby revisit', () => {
     const { net } = fixture()
     const open = vi.fn()

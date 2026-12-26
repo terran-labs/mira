@@ -536,6 +536,7 @@ export class NetClient implements System {
   private sessionRejoins = 0
   private everWelcomed = false
   private arrivalSpawnNeeded = true
+  private offlineArrival: 'waiting' | 'rebuilding' | null = null
   private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
     pad: THREE.Vector3
@@ -1052,7 +1053,10 @@ export class NetClient implements System {
   }
 
   returnToWorld(spawn = false): void {
-    if (spawn && (this.outsideWorld || this.localAfterFull)) this.arrivalSpawnNeeded = true
+    if (spawn && (this.outsideWorld || this.localAfterFull)) {
+      this.arrivalSpawnNeeded = true
+      this.offlineArrival = null
+    }
     if (this.outsideWorld) {
       this.outsideWorld = false
       this.conn.open()
@@ -1069,12 +1073,16 @@ export class NetClient implements System {
 
   get arrivalPlacementPending(): boolean { return this.arrivalSpawnNeeded || this.pendingPadStack !== null }
 
+  /** The cover lifted before the room supplied its terrain. The local drive has already begun. */
+  get rebuildingLateArrival(): boolean { return this.offlineArrival === 'rebuilding' }
+
   /** Finish before the lobby reveals play, including a room that could not answer in time. */
   finishArrivalPlacement(): void {
     if (this.arrivalSpawnNeeded) {
       if (this.connected) this.placeArrivalAfterWelcome()
       else {
         this.arrivalSpawnNeeded = false
+        this.offlineArrival = 'waiting'
         if (!this.ctx.restoreArrivalPose?.(true)) {
           this.ctx.onFreshArrival?.()
           const start = this.askedStart([])
@@ -1117,6 +1125,7 @@ export class NetClient implements System {
     this.welcomed = false
     this.everWelcomed = false
     this.arrivalSpawnNeeded = true
+    this.offlineArrival = null
     this.pendingPadStack = null
     this.helloSent = false
     this.welcomedAt = -Infinity
@@ -2918,8 +2927,15 @@ export class NetClient implements System {
     // Same-world rebuilds (such as graphics quality steps) temporarily respawn local bots onto the
     // new ground; keep requested slots alive on the server so room trait/kind overrides survive.
     this.botRefillUntil = entered ? 0 : performance.now() + 4500
-    // A different world: our pad. The same world rebuilt: where we are (seatAfterRebuild).
-    if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
+    if (this.rebuildingLateArrival) {
+      // The earlier world listener skipped its fresh spawn. Only lift out of new ground or
+      // liquid. A teleport would also stop the vehicle and turn it upright.
+      this.offlineArrival = null
+      const v = this.ctx.player, at = v.body.translation()
+      const floor = reseatPosition(at, this.ctx.terrain, v.restHeight())
+      if (floor.y > at.y) v.snapPose(floor, new THREE.Quaternion().copy(v.body.rotation()))
+      this.announcePose()
+    } else if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
     for (const r of this.remotes.values()) {
       const preserveNewest = !entered || r.lastPushedAt >= this.welcomedAt
@@ -3080,6 +3096,11 @@ export class NetClient implements System {
     const again = this.besideStart && (pending.occupants.some(o => o.human) || pending.clockChanged) ? this.askedStart(pending.occupants, true) : undefined
     const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
     this.ctx.audio?.play('materialize', placed)
+    this.announcePose()
+  }
+
+  /** Announce the settled pose even on a hidden page where the heartbeat may be throttled. */
+  private announcePose(): void {
     if (!this.connected) return
     if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
       this.sendHeartbeat()
@@ -3236,6 +3257,9 @@ export class NetClient implements System {
         // spawns, and onTerrainRegenerated seats us on the new ground.
         // The room's world replaces ours entirely, gaps included; see applyRoomWorld.
         applyRoomWorld(msg.params)
+        // Terrain queues its rebuild while applying the snapshot. A matching snapshot must
+        // not exempt the next deliberate world change from ordinary arrival placement.
+        this.offlineArrival = this.offlineArrival === 'waiting' && this.ctx.terrain.ready === false ? 'rebuilding' : null
         this.roomPortals = msg.portalSync === true
         this.portals?.clearAll()
         if (Array.isArray(msg.portals)) {
@@ -3260,16 +3284,7 @@ export class NetClient implements System {
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
-        // Announce our pose immediately (paused heartbeat if hidden/paused, else live state)
-        // so players already in the room see us without waiting for a throttled background timer.
-        if (!this.arrivalPlacementPending) {
-          if (this.heartbeat.paused || this.pauseReason !== null || (typeof document !== 'undefined' && document.hidden)) {
-            this.sendHeartbeat()
-          } else {
-            this.sendTimer = 0
-            this.sendState()
-          }
-        }
+        if (!this.arrivalPlacementPending && !this.rebuildingLateArrival) this.announcePose()
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
         break
       }
