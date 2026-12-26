@@ -3386,6 +3386,7 @@ export class NetClient implements System {
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
         this.resendUnsent()
+        this.syncRescueAfterWelcome()
         if (!this.arrivalPlacementPending && !this.rebuildingLateArrival) this.announcePose()
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
         break
@@ -3912,6 +3913,20 @@ export class NetClient implements System {
     this.unsentWorld.clear()
     if (this.game.host !== this.id) return
     for (const [id, value] of pending) params.set(id, value)
+  }
+
+  /**
+   * After a welcome in King of the Hill: reconcile the local lava rescue state with the room's
+   * `koth.out` record so a player who crawled free during a dropout counts on the hill again
+   * right away, and one who sank into lava while disconnected does not (#950).
+   */
+  private syncRescueAfterWelcome(): void {
+    if (this.game.mode !== MODE_KOTH) return
+    if (this.seat.rescue.stuck) {
+      if (this.ctx.terrain.ready !== false) this.send({ type: 'stuck', held: true })
+    } else if (this.game.koth.out[this.id]) {
+      this.send({ type: 'freed' })
+    }
   }
 
   /** Our place continued on another connection: stop here, as for a full room, and say so. */
