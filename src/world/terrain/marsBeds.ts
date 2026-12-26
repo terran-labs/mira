@@ -405,13 +405,16 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     }
     // Each alcove feeds one or two narrow runs. Four thick slabs lead
     // the fall. Concentrate the splinters around their downhill ends.
-    const count = [15 * falls.length, 4 * falls.length, 3, 0][lod]
+    const count = [15 * falls.length, 7 * falls.length, 3, 0][lod]
     for (let i = 0; i < count; i++) {
       const rand = (key: number) => hash2(i, 800 + key, seed) / 0x100000000
       const fan = i % falls.length
       const { x, z, direction, width } = falls[fan]
       const rank = Math.floor(i / falls.length)
       const slab = rank < 4, chip = rank >= 7
+      // At middle distance give spare triangles to the larger splinters.
+      // Each has two five-sided rings and two caps.
+      if (lod === 1 && !slab && indices.length / 3 + 20 > 2500) break
       const track = rank === 0 ? 0 : rank === 1 || (rank > 3 && rand(1) < 0.36) ? -1 : 1
       const drift = (unit(180 + fan) - 0.5) * 0.43
       const run = slab ? [0.08, 0.26, 0.32, 0.51][rank] + (rand(2) - 0.5) * 0.08 :
@@ -447,12 +450,12 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
         [r + gap, 0.8], [r, 0.84], ...(rank < 3 ? [[-0.52, 0.95]] : []),
         [-0.92, 0.15 + 0.45 * rand(65)],
       ] : []
-      // Keep the same joint and broken end when the small faces drop
-      // out. A fresh radial polygon here made whole corners jump.
+      // At middle distance drop the narrow split but keep every outside
+      // corner and its bevel. Without it the cap shades like a dome.
       const right = outline.length - (rank < 3 ? 4 : 3)
       const bite = rank < 2 ? 5 : 4
       const keep = !slab || broken ? null : lod === 1
-        ? [0, 3, bite, bite + 1, right + 1, outline.length - 1]
+        ? outline.map((_, k) => k).filter(k => k !== 1 && k !== 2 && k !== right)
         : [0, 3, bite + 1, outline.length - 1]
       const corners = keep?.length ?? (broken ? outline.length : chip ? 4 : 5)
       const drop = 0.09 + rand(66) * 0.12
@@ -470,8 +473,9 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       // world Y there squeezed several metres of relief into the foot.
       const phase = 2 + rand(68) * 3.8
       const bedShift = (tilt: number) => THREE.MathUtils.clamp((phase - tilt * site.sy) / 10, 0, 1)
-      const levels = lod ? [0, 1] : chip ? [0, 0.91] : !slab ? [0, 0.69, 0.96] :
-        rank < 2 ? [0, seam, 0.88, 1] : [0, 0.88, 1]
+      const levels = slab
+        ? lod >= 2 ? [0, 1] : broken && rank < 2 ? [0, seam, 0.88, 1] : [0, 0.88, 1]
+        : lod ? [0, 1] : chip ? [0, 0.91] : [0, 0.69, 0.96]
       stoneFeet.push(first, corners)
       for (const h of levels) for (const { a, b, split, crack, nick } of rim) {
         const setback = h > 0.9 ? (slab ? 0.067 + nick * 0.07 : 0.16 + nick * 0.14) :
