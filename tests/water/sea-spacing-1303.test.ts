@@ -20,8 +20,8 @@ import { sharedTerrain } from '../world/sharedTerrain'
 const seeds = [canonicalSeed('archipelago'), 618937]
 afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
 
-function tropic(seed: number) {
-  applyPlanet('archipelago', seed, { nameSeed: canonicalNameSeed('archipelago'), source: 'preset', fresh: true })
+function seaWorld(seed: number, world: 'archipelago' | 'swamp' = 'archipelago') {
+  applyPlanet(world, seed, { nameSeed: canonicalNameSeed(world), source: 'preset', fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }
@@ -33,7 +33,7 @@ function tropic(seed: number) {
 
 it('leaves each great whale its full reach through a day of swims and night watches', () => {
   for (const seed of seeds) {
-    const { data, sea, field } = tropic(seed)
+    const { data, sea, field } = seaWorld(seed)
     planWorldWhaleSharks(data, sea, whaleSharkOptions())
     const site = findWhaleSite(data, whaleSharkWorldOf(data, sea), tropicWhaleLength.value)!
     const family = [new WhaleWatch(0), new WhaleWatch(1), new WhaleWatch(2)]
@@ -125,26 +125,25 @@ function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number, strok
 }
 
 it('keeps shark bodies apart at ordinary vents and meetings and out of the whale watch through a full circuit', () => {
-  for (const seed of seeds) {
-    const { data, sea, field } = tropic(seed)
+  for (const [world, worlds] of [['archipelago', seeds], ['swamp', [canonicalSeed('swamp'), 613097]]] as const) for (const seed of worlds) {
+    const { data, sea, field } = seaWorld(seed, world)
     const plan = planWorldWhaleSharks(data, sea, whaleSharkOptions())
     const sharks = plan.families.flatMap((family, fi) => family.members.map(({ length, stroke }, mi) =>
       ({ fi, mi, length, stroke, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
     expect(plan.families.length).toBeGreaterThan(1)
-    expect(plan.watch).toBeDefined()
+    if (world === 'archipelago') expect(plan.watch).toBeDefined()
     // A discrete switch of depth at the edge of a ring could cross a
     // neighbour between samples. No swimmer travels a cm in 20 microseconds.
-    for (const { fi, mi } of sharks) {
-      const family = plan.families[fi]
-      for (const leg of family.legs) {
-        const edge = leg.start - family.phase
+    for (const family of plan.families) for (const leg of family.legs) {
+      const fi = family.index, edge = leg.start - family.phase
+      for (let mi = 0; mi < family.members.length; mi++) {
         const a = whaleSharkPose(plan, fi, mi, edge - .00001, newPose())
         const b = whaleSharkPose(plan, fi, mi, edge + .00001, newPose())
         if (Math.hypot(wrapDistance(a.x, a.z, b.x, b.z, plan.size), a.y - b.y) > .01)
           throw Error(`Seed ${seed}, shark ${fi}.${mi} jumps at a ${leg.kind} boundary at ${edge}`)
       }
     }
-    const watch = plan.watch!, start = 1_800_000_000
+    const watch = plan.watch, start = 1_800_000_000
     // The circuit outlasts a Tropic day. The crowded departure was
     // 2,364 seconds in, long after the sun had come round again.
     for (let t = start; t < start + plan.cycle; t += .5) {
@@ -158,7 +157,7 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
         const hit = neighbour(field, p, a.length, a.stroke, plan.cruise)
         if (hit) throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} meets a ${hit} at ${t} in ${p.x},${p.y},${p.z}`)
         a.spine = null
-        if (wrapDistance(p.x, p.z, watch.x, watch.z, plan.size) < watch.radius + .5 * a.length)
+        if (watch && wrapDistance(p.x, p.z, watch.x, watch.z, plan.size) < watch.radius + .5 * a.length)
           throw Error(`Seed ${seed}, shark ${i} enters the great whales' orbit at ${t}`)
         for (let j = 0; j < i; j++) {
           const b = sharks[j], dx = wrapDelta(p.x, b.p.x, plan.size), dz = wrapDelta(p.z, b.p.z, plan.size)
@@ -181,7 +180,7 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
 // of the map seam. Each resident must keep its own margin to the boundary.
 function* homes() {
   for (const seed of seeds) {
-    const { data, sea, field } = tropic(seed)
+    const { data, sea, field } = seaWorld(seed)
     planWorldWhaleSharks(data, sea, whaleSharkOptions())
     const n = Math.round(data.size / SWIM_CELL), width = data.size / n, day = effectiveDayLength()
     for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {

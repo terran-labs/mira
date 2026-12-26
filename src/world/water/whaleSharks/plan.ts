@@ -509,6 +509,20 @@ function snapSite(grid: WhaleSharkGrid, size: number, s: WhaleSite, reachCells: 
 
 interface Stop { x: number; z: number; kind: WhaleSiteKind; bed: number; cell: number }
 
+// Opposite bearings are distinct. They swap which pod takes the first exit.
+const bearings = [[1, 0], [0, 1], [-1, 0], [0, -1], [.707, .707], [-.707, .707], [-.707, -.707], [.707, -.707]]
+
+function distanceToRoute(path: Float64Array, stop: Stop, size: number): number {
+  let best = Infinity
+  for (let k = 2; k < path.length; k += 2) {
+    const dx = path[k] - path[k - 2], dz = path[k + 1] - path[k - 1]
+    const x = wrapCoord(stop.x - path[k - 2], size), z = wrapCoord(stop.z - path[k - 1], size)
+    const u = Math.min(1, Math.max(0, (x * dx + z * dz) / (dx * dx + dz * dz || 1)))
+    best = Math.min(best, Math.hypot(x - dx * u, z - dz * u))
+  }
+  return best
+}
+
 function pathLength(path: Float64Array, cum: Float64Array): number {
   cum[0] = 0
   for (let k = 1; k < path.length / 2; k++) {
@@ -646,25 +660,32 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     const vents = pool.filter(s => s.kind === 'vent')
     const from = vents.length ? vents : pool
     const stop = from[Math.floor(draw(seed, f, 5) * from.length)]
-    // Approach on opposite sides. The travel routes, rings and the
-    // reservation on the sea floor must agree on the same two centres.
-    const sides: Stop[] = []
-    for (let k = 0; k < 8; k++) {
-      const a = Math.PI * k / 8
-      const r = Math.max(grid.cell * .75, o.adultLength * 1.75)
-      const pair = [-1, 1].map(sign => {
-        const x = wrapCoord(stop.x + sign * r * Math.cos(a), size)
-        const z = wrapCoord(stop.z + sign * r * Math.sin(a), size)
-        const cell = cellOf(grid, size, x, z)
-        return { x, z, cell, kind: stop.kind, bed: sea - grid.depth[cell] }
-      })
-      if (pair.every(s => label[s.cell] === oceanOf[f] && grid.safe[s.cell])) {
-        sides.push(...pair)
-        break
-      }
+    // The first family leaves while its partner is still circling. Check
+    // the actual exit, including turns around reefs. In a narrow inlet
+    // keep one family on the landmark and give the other the channel.
+    const r = Math.max(grid.cell * .75, o.adultLength * 1.75)
+    const offset = (dx: number, dz: number): Stop => {
+      const x = wrapCoord(stop.x + dx, size), z = wrapCoord(stop.z + dz, size)
+      const cell = cellOf(grid, size, x, z)
+      return { x, z, cell, kind: stop.kind, bed: sea - grid.depth[cell] }
     }
-    meetOf.set(f, { partner: f + 1, stop: sides[0] ?? stop, side: 1 })
-    meetOf.set(f + 1, { partner: f, stop: sides[1] ?? stop, side: -1 })
+    let sides = [stop, stop], best = 0
+    // Try opposite sides first, then move the pair away from a bank.
+    search: for (const shift of [0, 1, -1]) for (const [u, v] of bearings) {
+      const a = offset((shift - 1) * r * u, (shift - 1) * r * v)
+      const b = offset((shift + 1) * r * u, (shift + 1) * r * v)
+      if (label[a.cell] !== oceanOf[f] || label[b.cell] !== oceanOf[f]) continue
+      const next = drafts[f].stops.find(s => s.cell !== a.cell && s.cell !== b.cell)
+      if (!next) continue
+      yield
+      const path = routeBetween(grid, size, a.x, a.z, next.x, next.z)
+      if (!path) continue
+      const room = distanceToRoute(path, b, size)
+      if (room > best) { sides = [a, b]; best = room }
+      if (room >= r * 1.5) break search
+    }
+    meetOf.set(f, { partner: f + 1, stop: sides[0], side: 1 })
+    meetOf.set(f + 1, { partner: f, stop: sides[1], side: -1 })
   }
   // The partners share the middle of the meeting. Only one family changes formation at a time.
   const meetAt = (f: number): number => draw(seed, Math.min(f, meetOf.get(f)?.partner ?? f), 6) * period
