@@ -467,6 +467,11 @@ export const massifStyle = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
 })
 
+export const marsButtes = defineParam<number>({
+  id: 'terrain.marsButtes', label: 'Mars buttes and yardangs',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
 export const alpineGranite = defineParam<number>({
   id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
