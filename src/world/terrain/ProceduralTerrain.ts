@@ -105,9 +105,9 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 const NO_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
-import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShareAt } from './surface'
 import { faunaGround } from './faunaGround'
-import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
@@ -1466,7 +1466,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       q.waterDepth = 0
     }
-    q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
+    q.volcanicSoil = look === LOOK_KALRAITH || look === LOOK_OBSIDIAN ? volcanicSoilShareAt(this.sampler, x, z, height) : undefined
     const rev = alpineRevision(data.settings)
     const zt = look === 2 && rev >= 1 ? zoneTop(data) : 0
     q.alpineRev = rev

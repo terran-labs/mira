@@ -10,7 +10,7 @@
  *              a few sunset-coloured blooms and pebbles
  *  - volcanic: dark blades with ember tips, alien anemones and tube clumps in one ember,
  *              red and magenta family with a rare cold cyan, thickest near the lava
- *  - obsidian: the volcanic plants in magenta, violet and ember red on black glass
+ *  - obsidian: copper and ember tips on ash in glass country
  *  - badlands: the desert's plants on red clay
  *  - archipelago: short lush turf, sea oats along the shore, tropical blooms in drifts
  *              (with terrain.wildflowers: frangipani, hibiscus, ixora and shore bells)
@@ -1368,9 +1368,9 @@ const ALPINE_CUSHIONS = [0xd86ab8, 0xb06ad0, 0xffffff, 0xe890c8]
 const LUPINS = [0x4a5cf0, 0x7a52e0, 0x5a7cf8, 0x9a5ae0]
 // Desert: sunset colours from the sand and sandstone.
 const DESERT_BLOOMS = [0xff8a2a, 0xff5a4a, 0xffd04a, 0xf06a8a]
-// Volcanic: ember orange, deep red and magenta. CYAN is the one cold accent, about one
+// Volcanic: ember orange, deep red and gold. CYAN is the one cold accent, about one
 // plant in twenty.
-const EMBERS = [0xf05a14, 0xc41c12, 0xb8185c, 0xe03a16, 0x9c1048]
+const EMBERS = [0xf05a14, 0xc41c12, 0xffa025, 0xe03a16, 0x9c3108]
 const CYAN = 0x26e8ff
 
 /** Uneven arching blades emerge from the same bunch, with older blades in the skirt. */
@@ -1761,9 +1761,8 @@ function desertLayers(sparseOpen = false): LayerSpec[] {
   ]
 }
 
-// Obsidian: black glass with magenta seams, so its plants lean magenta and violet with
-// ember red, and the same rare cold accent.
-const SEAMS = [0xd8206e, 0x9c1048, 0xb030c0, 0xc41c12, 0x7a18a8]
+// Oxidised copper and embers in the ash pockets of old Obsidian saves.
+const SEAMS = [0xd86816, 0x9c3908, 0xea911d, 0xc41c12, 0x7a3012]
 
 /** One of the palette's colours for the plant, or one time in twenty the cold accent. */
 function ember(c: Ground, h: number, out: Plant, vary: number, palette: number[]): void {
@@ -1794,7 +1793,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
       // Anemones, in groves that share a colour, densest along the lava.
       n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.03 + 0.6 * c.flow
@@ -1808,7 +1807,7 @@ function volcanicLayers(palette: number[]): LayerSpec[] {
       // Tube clumps, where the anemones are not, and in rings round the pools.
       n: 64, spacing: 3.2, geometry: tubes(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.025 + 0.4 * c.flow
@@ -1941,7 +1940,7 @@ export const FLORA: Record<number, Flora> = {
   2: { layers: alpineLayers, shade: 0x7a9060 },
   3: { layers: () => archipelagoLayers(), shade: 0x6a9058 },
   4: BARE,
-  5: { layers: () => volcanicLayers(SEAMS), shade: 0x605a70 },
+  5: { layers: () => volcanicLayers(SEAMS), shade: 0x594330 },
   6: { layers: () => desertLayers(), shade: 0x8a6050 },
   7: BARE,
   8: { layers: () => swampLayers(), shade: 0x6a6a48 },
