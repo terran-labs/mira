@@ -21,14 +21,12 @@ import { axis, ground, pos, resetParams, speed, spawn } from '../vehicles/miraSc
 beforeAll(initPhysics)
 afterEach(() => {
   ground.surface = undefined
-  ground.seaIce = undefined
   resetParams()
 })
 
 /** Metres to brake to < 0.5 m/s from v0 on the configured bed surface. */
-async function brakeFrom(v0: number, slab = false): Promise<{ distance: number; seconds: number; allFinite: boolean; minUp: number }> {
+async function brakeFrom(v0: number): Promise<{ distance: number; seconds: number; allFinite: boolean; minUp: number }> {
   const { bed, b } = await spawn()
-  if (slab) bed.terrain.slabGripAt = () => 1
   bed.run(1)
   b.input.y = 1
   for (let t = 0; speed(b) < v0 && t < 30; t += FIXED_DT) bed.run(FIXED_DT)
@@ -151,8 +149,9 @@ describe('Glacial snow terrain and frozen sea-ice friction (#1277)', () => {
   it('a Buggy braking from the same speed slides farther on the sheet than on snow or a slab', async () => {
     ground.surface = 'ice'
     const snow = await brakeFrom(20)
-    const slab = await brakeFrom(20, true)
-    ground.seaIce = true
+    ground.surface = 'iceSlab'
+    const slab = await brakeFrom(20)
+    ground.surface = 'seaIce'
     const sheet = await brakeFrom(20)
     for (const stop of [snow, slab, sheet]) {
       expect(stop.allFinite).toBe(true)
