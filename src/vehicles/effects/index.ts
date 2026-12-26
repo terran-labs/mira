@@ -14,6 +14,7 @@ import {HeadlampBatch,headlampGlow,headlampMounts,headlampOptics,type HeadlampMo
 import { fishLamp } from '../../world/water/fishLamp'
 import {seaLevel} from '../../world/seaLevel'
 import {GroundPools,groundPools,type PoolSource} from './pools'
+import {clearActivePoolLight} from './poolLight'
 import {farHalfWanted,hasWaterSplit,mayHaveWaterSplit} from '../../world/water/sideOfSurface'
 import {readInstancedHeights} from '../../world/water/heightEnvelope'
 import {uploadChanged} from '../../fx/updateRanges'
@@ -561,7 +562,7 @@ class EffectWorld implements System {
       }
     }
     const terrain=this.terrain
-    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}
+    if(terrain&&(sources.length>0||this.pools.drawn>0)){this.poolSampleX=Number.NaN;this.pools.update(sources,this.game.camera.position,this.poolHeight,this.poolTint,terrain.renderCellSize,-terrain.size*0.5,this.poolGround,this.poolCave,this.poolIce)}else{clearActivePoolLight()}
     const poolsOn=this.pools.drawn>0
     const froxelBeams=conesOn && isFroxelVolumeEnabled()
     // The froxel volume draws dry-air beams only (#508); a lamp under water keeps its cone (#732).
@@ -757,7 +758,7 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0}
+    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,local:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -832,7 +833,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number}
+  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;local:boolean}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -920,6 +921,7 @@ class VehicleEffects {
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
     this.pool.pose=rideLampPose(lampPoseFor(this.vehicle.kind),ride)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
+    this.pool.local=this.local&&allowLocal
     return this.pool
   }
   writeCones(batch:T.InstancedMesh,index:number,night:number,camera:T.Vector3,waterSplit=true):number {

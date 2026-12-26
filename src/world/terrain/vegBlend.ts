@@ -38,6 +38,7 @@ import { outdoorMinimum } from './alpineCliffs/surface'
 import { nightIblLevelU, skyAccessLight } from './caves/skyAccessNodes'
 import { FootColour, type FootGround } from './footColour'
 import type { FootLayers } from './material'
+import { withPoolHeadlight } from '../../vehicles/effects/poolLight'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -659,6 +660,27 @@ function tipDirect(tip: N, lightDirection: N, lightColor: N): N {
 }
 
 /**
+ * Add the player's active fallback headlight pool (when real SpotLights are off on phone
+ * Low/Medium/High and desktop Low/Medium) using the exact same Lambert + wrapped tip lighting
+ * as a real HeadlightSpot (#1179). Uniform-guarded to skip 100% by day and on desktop High/Ultra.
+ */
+function addPoolHeadlightToPlant(tip: N, builder: THREE.NodeBuilder): void {
+  const { reflectedLight } = (builder as unknown as { context: { reflectedLight: { directDiffuse: N } } }).context
+  withPoolHeadlight((lightDir, lightCol) => {
+    if (useShaderF16(builder)) {
+      enableF16(builder)
+      reflectedLight.directDiffuse.addAssign(mattePlantDirectF16({
+        tip, backStrength: blendU.w, nView: normalView, lightDir,
+        lightCol, diffRgb: diffuseColor.rgb, viewDir: positionViewDirection,
+      }))
+      return
+    }
+    const lambert = normalView.dot(lightDir).clamp().mul(lightCol).mul(diffuseColor.rgb).mul(1 / Math.PI)
+    reflectedLight.directDiffuse.addAssign(lambert.add(tipDirect(tip, lightDir, lightCol)))
+  })
+}
+
+/**
  * The standard lighting, plus what a thin leaf does with a direct light (the sun, a moon, a
  * headlight): toward its tip it catches light the ground's normal turns away from, and glows
  * when the light is behind it. `tip` is 0 at the root and 1 at the tip, so a root is lit
@@ -672,6 +694,11 @@ export class PlantLighting extends THREE.PhysicalLightingModel {
     super.direct(input, builder)
     const { lightDirection, lightColor, reflectedLight } = input
     reflectedLight.directDiffuse.addAssign(tipDirect(this.tip, lightDirection, lightColor))
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    addPoolHeadlightToPlant(this.tip, builder)
   }
 }
 
@@ -701,6 +728,7 @@ export class MattePlantLighting extends THREE.LightingModel {
   override indirect(builder: THREE.NodeBuilder): void {
     const { irradiance, iblIrradiance, reflectedLight } = (builder as unknown as { context: { irradiance: N; iblIrradiance: N; reflectedLight: N } }).context
     reflectedLight.indirectDiffuse.addAssign(irradiance.add(iblIrradiance).mul(diffuseColor.rgb).mul(1 / Math.PI))
+    addPoolHeadlightToPlant(this.tip, builder)
   }
 }
 
