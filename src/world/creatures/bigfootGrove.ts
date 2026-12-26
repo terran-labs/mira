@@ -161,7 +161,7 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     // both walks and the stop to occupy at most 15% even on a fast clock.
     const minimum = Math.max(420, ...trips.map(({ pair }) => (span(pair[0])+span(pair[1])+24)/.15))
     let priorDay = NaN, priorHour = NaN, priorShare = NaN, priorSky = false
-    function sync() {
+    const sync = () => {
       const day = effectiveDayLength(), epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value
       const local = hourWhere(x,size,epoch), offset = local-anchor
       const clearSky = cloudCoverage.value < .72

@@ -147,8 +147,12 @@ export function yetiMotion(rig: CreatureRig, b: YetiSkeleton, build: BipedBuild)
       const out = lerp(forest ? .13+.028*pace : .19+.11*pace, 1.35, hello)+1.6*fling*(1-hello)
       upper.rotation.set(-s*out, 0, fwd)
       const bend = lerp(lerp(forest ? .28+.11*pace : .35+.16*pace, .94, sit), 1.64, huddle)
-      lower.rotation.set(-s*hello*(.48+.19*sin(t*2.6)), s*(.58*sit+1.04*huddle), lerp(bend, .67, hello))
+      // Bigfoot's longer arm needs a bent elbow. The wrist and fingertips
+      // follow the forearm a beat later, with the palm above his shoulder.
+      const sweep = forest ? 1.07+.4*sin(t*3.2) : .48+.19*sin(t*2.6)
+      lower.rotation.set(-s*hello*sweep, s*(.58*sit+1.04*huddle), lerp(bend, forest ? .4 : .67, hello))
       foot.rotation.set(0, s*(.46*(1-hello)-.61*hello), .13-.84*sit+.24*hello*sin(2.6*t-.52))
+      if (forest) foot.rotation.x = -.22*hello*sin(t*3.2-.56)
       fingers.rotation.z = .28+.49*lifting-.22*hello+.07*sin(t*1.38)
       thumb.rotation.x = -s*(.19+.32*lifting)
     }
