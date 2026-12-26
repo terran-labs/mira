@@ -10,7 +10,7 @@ import { effectiveDayLength } from '../../src/world/sky/dayCycle'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { AbyssalField, layoutCell, type FaunaWater } from '../../src/world/water/AbyssalFauna'
+import { AbyssalField } from '../../src/world/water/AbyssalFauna'
 import { SWIM_CELL } from '../../src/world/water/seaPassages'
 import { newPose, whaleSharkPose, type WhaleSharkPose } from '../../src/world/water/whaleSharks/pose'
 import { bodySection } from '../../src/world/water/whaleSharks/shape'
@@ -24,12 +24,17 @@ function tropic(seed: number) {
   applyPlanet('archipelago', seed, { nameSeed: canonicalNameSeed('archipelago'), source: 'preset', fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
-  return { data, sea: { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() } }
+  const sea = { sea: seaLevel(), seaKind: worldSeaKind.value, frozen: seaFrozen() }
+  const sampler = new HeightSampler(data)
+  const field = new AbyssalField({ data, liquidLevelAt: () => sea.sea, liquidKindAt: () => 'water',
+    heightAt: (x, z) => sampler.heightAt(x, z) }, data.size, data.settings.look)
+  return { data, sea, field }
 }
 
 it('leaves each great whale its full reach through a day of swims and night watches', () => {
   for (const seed of seeds) {
-    const { data, sea } = tropic(seed)
+    const { data, sea, field } = tropic(seed)
+    planWorldWhaleSharks(data, sea, whaleSharkOptions())
     const site = findWhaleSite(data, whaleSharkWorldOf(data, sea), tropicWhaleLength.value)!
     const family = [new WhaleWatch(0), new WhaleWatch(1), new WhaleWatch(2)]
     const sky = new WhaleSky(), start = 1_800_000_000
@@ -37,6 +42,14 @@ it('leaves each great whale its full reach through a day of swims and night watc
       const light = sky.at(site, data.size, t)
       for (const w of family) {
         w.update(site, data.size, sea.sea, t, .5, light, undefined, [])
+        const { x, y, z } = w.position, radius = WHALE_REACH * site.scale * (w.index === 2 ? .25 : 1)
+        field.step(.1, w.position, [], 1, data.size, t)
+        for (const [xyz, n] of [[field.jellyAt, field.jellyCount], [field.mantaAt, field.mantaCount]] as const) {
+          for (let k = 0; k < n * 4; k += 4) {
+            if (Math.hypot(x - xyz[k], y - xyz[k + 1], z - xyz[k + 2]) < radius + xyz[k + 3] * .8)
+              throw Error(`Seed ${seed}, a local swimmer enters whale ${w.index}'s reach at ${t}`)
+          }
+        }
         for (let j = 0; j < w.index; j++) {
           const reach = WHALE_REACH * site.scale * (w.index === 2 ? 1.25 : 2)
           if (family[j].position.distanceTo(w.position) < reach)
@@ -86,11 +99,8 @@ function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number) {
 
 it('keeps shark bodies apart at ordinary vents and meetings and out of the whale watch all day', () => {
   for (const seed of seeds) {
-    const { data, sea } = tropic(seed)
+    const { data, sea, field } = tropic(seed)
     const plan = planWorldWhaleSharks(data, sea, whaleSharkOptions())
-    const sampler = new HeightSampler(data)
-    const field = new AbyssalField({ data, liquidLevelAt: () => sea.sea, liquidKindAt: () => 'water',
-      heightAt: (x, z) => sampler.heightAt(x, z) }, data.size, data.settings.look)
     const sharks = plan.families.flatMap((family, fi) => family.members.map(({ length }, mi) =>
       ({ fi, mi, length, p: newPose(), spine: null as ReturnType<typeof hull> | null })))
     expect(plan.families.length).toBeGreaterThan(1)
@@ -124,20 +134,25 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
   }
 })
 
-// A full cell on a shelf, a trench and deep water. The most crowded cases
-// have little room to separate by depth.
-const water: FaunaWater = { heightAt: x => -26 + 15 * Math.cos(x / 38), liquidLevelAt: () => 0, liquidKindAt: () => 'water' }
-const cells = seeds.flatMap(seed => Array.from({ length: 200 }, (_, k) => {
-  const x = k * SWIM_CELL
-  return { x, ...layoutCell(water, x, 0, SWIM_CELL, seed + k) }
-}))
+// The same full set of homes a player can find, including cells either side
+// of the map seam. Each resident must keep its own margin to the boundary.
+function* homes() {
+  for (const seed of seeds) {
+    const { data, sea, field } = tropic(seed)
+    planWorldWhaleSharks(data, sea, whaleSharkOptions())
+    const n = Math.round(data.size / SWIM_CELL), width = data.size / n, day = effectiveDayLength()
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+      yield { x: i * width - data.size / 2, z: j * width - data.size / 2, width, day, ...field.cellAt(i, j) }
+    }
+  }
+}
 
 it('keeps neighbouring jelly bells apart through their entire drift', () => {
   let pairs = 0
-  for (const { x, jellies } of cells) for (const [i, a] of jellies.entries()) {
+  for (const { x, z, width, jellies } of homes()) for (const [i, a] of jellies.entries()) {
     // Bound each sine difference by the phase difference. This also holds
     // between samples, indefinitely, for any length of day.
-    const edge = Math.min(a.x - x, x + SWIM_CELL - a.x, a.z, SWIM_CELL - a.z)
+    const edge = Math.min(a.x - x, x + width - a.x, a.z - z, z + width - a.z)
     if (edge + 1e-8 < 3.5 + .8 * a.scale) throw Error('a bell can drift into the next swarm')
     for (let j = 0; j < i; j++) {
       const b = jellies[j], phase = Math.abs(a.phase - b.phase) * 40
@@ -152,13 +167,13 @@ it('keeps neighbouring jelly bells apart through their entire drift', () => {
 
 it('leaves a wing between neighbouring manta circuits and a clear way past the swarm all day', () => {
   let shared = 0
-  for (const { x, mantas, jellies } of cells) for (const m of mantas) {
+  for (const { x, z, width, day, mantas, jellies } of homes()) for (const m of mantas) {
     const rx = Math.hypot(m.a * m.ct, m.b * m.st), rz = Math.hypot(m.a * m.st, m.b * m.ct)
-    const edge = Math.min(m.cx - x - rx, x + SWIM_CELL - m.cx - rx, m.cz - rz, SWIM_CELL - m.cz - rz)
+    const edge = Math.min(m.cx - x - rx, x + width - m.cx - rx, m.cz - z - rz, z + width - m.cz - rz)
     if (edge < .8 * m.scale) throw Error('a wing enters the next circuit')
     for (const j of jellies) {
       shared++
-      for (let t = 0; t < 1620; t++) {
+      for (let t = 1_800_000_000; t < 1_800_000_000 + day; t++) {
         const u = m.phase * 2 * Math.PI + t * m.rate, p = j.phase * 40
         const y = m.y + Math.sin(t * .13 + m.phase * 40) * m.heave - j.y - Math.sin(t * .09 + p * 2.1) * j.sway
         if (Math.abs(y) > .8 * j.scale + .45) continue
