@@ -10,6 +10,7 @@ import { AcrossSurface, trackedAcrossWater } from '../../src/world/water/acrossS
 import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
 import { wrapDistance } from '../../shared/wrap'
+import { seaFloesPerBasin } from '../../shared/seaFloeParams'
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { BELUGA_PERIOD, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
 import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
@@ -141,7 +142,18 @@ it('points the map and Search at the same beluga beyond the horizon and clears b
   setDayClock(() => clock)
   setSeaLeads(true, (x,z) => leadEdgeAt(leads,x,z), null, leads)
   const fauna = createIceFauna({ data, game, sampler })
+  const count = seaFloesPerBasin.value
   try {
+    // A link can ask before the slab meshes exist. It must get the same
+    // bank as a driver already there, even when the host changes the ice.
+    const world = iceWorldOf(data, sampler, leads.sea, undefined, leads)
+    const pod = planNarwhals(world, leads, data.cell)
+    const reserve = narwhalWater(data, leads)
+    for (const n of [count, 0, count]) {
+      seaFloesPerBasin.value = n
+      const floes = planWorldFloes(leads, seed, reserve)
+      expect(fauna.belugaHome()).toEqual(planBelugas(data, world, leads, pod, floes))
+    }
     for (const d of [0, 25, 55]) {
       clock = 1800000000 + d
       fauna.update(d)
@@ -157,6 +169,7 @@ it('points the map and Search at the same beluga beyond the horizon and clears b
     expect(results()).toHaveLength(0)
     expect(fauna.whereabouts('beluga', clock)).toBeUndefined()
   } finally {
+    seaFloesPerBasin.value = count
     fauna.dispose()
     setSeaLeads(false, () => Infinity, null)
     setDayClock(() => Date.now()/1000)

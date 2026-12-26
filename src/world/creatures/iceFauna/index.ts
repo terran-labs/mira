@@ -53,8 +53,7 @@ import { approach, forget, glance, newAttention, type Attention } from './attent
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
-import { activeFloes } from '../../terrain/floes/mount'
-import type { FloePlan } from '../../terrain/floes/plan'
+import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
 import { BELUGA_CALF, BELUGA_NOTICE, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { buildBeluga } from './models/beluga'
@@ -185,11 +184,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let family: BelugaHome | null = null
-  let slabs: FloePlan | undefined
+  let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
   function* findBank(): Generator<SliceStep, void> {
-    slabs = activeFloes()?.currentPlan()
-    family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs, ctx.arrival)
+    slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data) : undefined
+    family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
   }
   const settled = () => currentSeaLeads()?.sea ?? worldLavaAltitude.value
   function* replan(): Generator<SliceStep, void> {
@@ -210,7 +209,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   }
   const current = (): IcePlan => {
     if (settled() !== key || seaLeadRevision() !== leadKey) drain(replan())
-    else if (slabs !== activeFloes()?.currentPlan()) drain(findBank())
+    else if (slabs && !currentFloeHomes(slabs)) drain(findBank())
     return plan
   }
   yield* replan()

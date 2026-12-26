@@ -139,6 +139,35 @@ function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array
 
 /** Settings that change where the slabs are, and those that change only how they tip. */
 const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift]
+
+// An ice-edge visit can be placed before the physical slabs are mounted.
+// Share the placement, including the narwhals' reserved water, so neither
+// start order nor a late arrival can choose a different stretch of bank.
+export interface FloeHomes {
+  data: TerrainData | null
+  seed: number
+  settings: number[]
+  plan: FloePlan
+}
+const homes = new WeakMap<LeadPlan, FloeHomes>()
+
+export function currentFloeHomes(entry: FloeHomes): boolean {
+  for (let i = 0; i < PLANNED_BY.length; i++) if (entry.settings[i] !== PLANNED_BY[i].value) return false
+  return true
+}
+
+export function* floeHomesSteps(leads: LeadPlan, seed: number, data: TerrainData | null): Generator<SliceStep, FloeHomes> {
+  const old = homes.get(leads)
+  if (old && old.data === data && old.seed === seed && currentFloeHomes(old)) return old
+  const settings = PLANNED_BY.map(p => p.value)
+  const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
+  yield
+  const plan = yield* planWorldFloesSteps(leads, seed, avoid)
+  const entry = { data, seed, settings, plan }
+  if (currentFloeHomes(entry)) homes.set(leads, entry)
+  return entry
+}
+
 const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare]
 
 /** What mountFloes needs that takes long to make: the slabs' builds, and the plan of one world with what it was made for. */
@@ -153,9 +182,9 @@ export function* floeStartSteps(world: FloeWorld): Generator<SliceStep, FloeStar
   const leads = world.leads(), seed = world.seed(), data = world.data()
   const planned = [leads ? seaLeadRevision() : -1, leads?.count ?? 0, seed, ...PLANNED_BY.map(p => p.value)]
   if (!leads) return { builds, planned, plan: emptyFloePlan() }
-  const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
-  yield
-  return { builds, planned, plan: yield* planWorldFloesSteps(leads, seed, avoid) }
+  // Only the mount changes the live height. The placement arrays stay shared.
+  const entry = yield* floeHomesSteps(leads, seed, data)
+  return { builds, planned, plan: { ...entry.plan } }
 }
 
 /** Whether number `k` of `was` is other than `now`, which it then is. */
@@ -179,7 +208,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     for (let k = 0; k < PLANNED_BY.length; k++) if (changed(planned, k + 3, PLANNED_BY[k].value)) anew = true
     if (anew) {
       const data = hooks.data()
-      plan = leads ? planWorldFloes(leads, hooks.seed(), data ? narwhalWater(data, leads) : null) : emptyFloePlan()
+      plan = leads ? { ...drain(floeHomesSteps(leads, hooks.seed(), data)).plan } : emptyFloePlan()
       revision++
     }
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
