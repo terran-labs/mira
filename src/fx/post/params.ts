@@ -150,7 +150,9 @@ export const postSunGlare = defineParam({ id: 'post.sunGlare', label: 'Sun glare
 export const postSunGlareReach = defineParam({ id: 'post.sunGlareReach', label: 'Sun glare reach (screen heights)', group: g, scope: c, default: 0.3, min: 0.05, max: 1, step: 0.01 })
 export const postFlare = defineParam({ id: 'post.flare', label: 'Lens streak and ghosts', group: g, scope: c, default: 0.5, min: 0, max: 2, step: 0.05, deferred: true })
 
-export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 1, min: 0, max: 1.5, step: 0.05, deferred: true })
+export const postMotionBlur = defineParam({ id: 'post.motionBlur', label: 'Motion blur (shutter)', group: g, scope: c, default: 0.5, min: 0, max: 1.5, step: 0.05, deferred: true })
+/** Keep the ten jittered samples within about four pixels of each other at 4K. */
+export const postMotionMax = defineParam({ id: 'post.motionMax', label: 'Longest blur (screen fraction)', group: g, scope: c, default: 0.01, min: 0.001, max: 0.04, step: 0.001 })
 /**
  * Issue 824: how long a frame may take before the picture's history (clouds, fog, anti-aliasing) is thrown away
  * as if the camera had jumped. A long frame is not a jump: the view is checked for one on its own (40 m or
@@ -167,7 +169,7 @@ export const postHistoryGap = defineParam({ id: 'post.historyGap', label: 'Longe
  * of 0.6 s on 24 December 2026 (issue 824). 0 still swaps them all in one frame.
  */
 export const postCloudHandover = defineParam({ id: 'post.cloudHandover', label: 'Handover of clouds, mist and headlight beams at a level change (s)', group: g, scope: c, default: 0.6, min: 0, max: 3, step: 0.1 })
-export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 14, min: 2, max: 60, step: 1 })
+export const postMotionNear = defineParam({ id: 'post.motionNear', label: 'Motion blur starts past (m)', group: g, scope: c, default: 2, min: 2, max: 60, step: 1 })
 
 export const postAO = defineParam({ id: 'post.ao', label: 'Ambient occlusion', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05, deferred: true })
 export const postGI = defineParam({ id: 'post.gi', label: 'Indirect light from visible surfaces', group: g, scope: c, default: 1, min: 0, max: 4, step: 0.1, deferred: true })
