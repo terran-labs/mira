@@ -23,7 +23,7 @@
  * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
@@ -131,11 +131,9 @@ export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, 
  * the two by metalness, which on a plant is 0: this is the same light without the half it throws away.
  */
 export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T.NodeBuilder): void {
-  const { singleScatteringDielectric: single, multiScatteringDielectric: multi } = model as N
-  const { radiance, iblIrradiance, reflectedLight } = (builder as N).context
-  const sky = iblIrradiance.mul(1 / Math.PI)
-  reflectedLight.indirectSpecular.addAssign(radiance.mul(single).add(multi.mul(sky)))
-  reflectedLight.indirectDiffuse.addAssign(diffuseContribution.mul(single.add(multi).oneMinus()).mul(sky))
+  // r188 accounts for diffuse sky light in indirectDiffuse, including energy lost to reflection.
+  const { radiance, reflectedLight } = (builder as N).context
+  reflectedLight.indirectSpecular.addAssign(radiance.mul((model as N).totalScatteringDielectric))
 }
 
 /** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */

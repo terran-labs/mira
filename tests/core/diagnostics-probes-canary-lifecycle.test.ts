@@ -1,3 +1,4 @@
+import { gpuResourceLine } from '../../src/core/diagnosticReport'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { fieldSwitchLine, isOn, setFieldSwitch, setFieldSwitchHooks } from '../../src/core/fieldSwitches'
@@ -204,32 +205,37 @@ describe('BlankFrameRecorder, FrameProfiler, HitchEvidence, and formatStartup li
     expect(removeDevice).toHaveBeenCalledWith('uncapturederror', expect.any(Function))
   })
 
-  it('FrameProfiler.finishGpu caps passCount at gpuPasses.length and clears pending on sync throw', async () => {
+  it('reports live GPU bytes by type without copying resource names', () => {
+    const resources = new Set([{ type: 'textures', size: 1048576, name: 'private' }, { type: 'textures', size: 524288, name: 'private' }])
+    const line = gpuResourceLine({ resources, memory: { total: 1572864 } } as never)
+    expect(line).toContain('2, 1.50 MiB, textures 1.50 MiB')
+    expect(line).not.toContain('private')
+  })
+
+  it('caps the pass graph, sums all passes and restores hooks even if readback fails', async () => {
     const profiler = new FrameProfiler()
-    const timestamps = new Map<string, number>()
-    for (let i = 0; i < 1200; i++) timestamps.set(`p${i}`, 0.1)
-    const renderer = {
-      backend: {
-        trackTimestamp: true,
-        timestampQueryPool: { render: { timestamps } },
-        resolveTimestampsAsync: () => Promise.resolve(0),
-      },
+    const beginRender = vi.fn(), finishRender = vi.fn()
+    const backend = {
+      hasTimestamp: true, beginRender, finishRender,
+      beginTimer: () => ({}), endTimer: () => Promise.resolve({ delta: 0.1 }),
     }
-    profiler.finishGpu(renderer as never)
+    const renderer = { backend } as unknown as THREE.WebGPURenderer
+    expect(profiler.startGpu(renderer, 0)).toBe(true)
+    for (let i = 0; i < 1200; i++) { backend.beginRender({}); backend.finishRender({}) }
+    profiler.finishGpu(renderer)
     await new Promise(r => setTimeout(r, 0))
     expect(profiler.passCount).toBe(profiler.gpuPasses.length)
+    profiler.begin()
+    expect(profiler.latest(profiler.history.length - 1)).toBeCloseTo(120)
 
-    // Synchronous throw in resolveTimestampsAsync must still clear pending and mark gpuFailed.
-    const throwingRenderer = {
-      backend: {
-        trackTimestamp: true,
-        timestampQueryPool: {},
-        resolveTimestampsAsync: () => { throw new Error('sync fail') },
-      },
-    }
-    profiler.finishGpu(throwingRenderer as never)
+    backend.endTimer = () => { throw new Error('sync fail') }
+    expect(profiler.startGpu(renderer, 200)).toBe(true)
+    backend.beginRender({})
+    profiler.finishGpu(renderer)
     expect((profiler as unknown as { pending: boolean }).pending).toBe(false)
-    expect(throwingRenderer.backend.trackTimestamp).toBe(false)
+    expect(backend.beginRender).toBe(beginRender)
+    expect(backend.finishRender).toBe(finishRender)
+    expect(profiler.gpuAvailable).toBe(false)
   })
 
   it('HitchEvidence.dispose disconnects PerformanceObservers', () => {

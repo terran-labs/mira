@@ -427,9 +427,9 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
     }
     class CaveAmbientLighting extends THREE.PhysicalLightingModel {
       override indirect(builder: THREE.NodeBuilder): void {
-        const ctx = (builder as unknown as { context: { irradiance?: N; iblIrradiance?: N; radiance?: N } }).context
+        const ctx = (builder as unknown as { context: { irradiance?: N; radiance?: N } }).context
         // A plain mix: with w at 0 (outside the cave, the setting off) it is the ambient unchanged.
-        for (const key of ['irradiance', 'iblIrradiance', 'radiance'] as const) {
+        for (const key of ['irradiance', 'radiance'] as const) {
           const x = ctx[key]
           if (x) x.assign(recolour(x))
         }

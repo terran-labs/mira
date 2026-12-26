@@ -720,13 +720,20 @@ function rigInstall(scene) {
   q.setAuto(false)
   q.manualChange = (_level, apply) => apply()
   const rig = window.__rig = { frames: [], gpu: null, pending: false, recording: false }
-  const timer = !!r.hasFeature?.('timestamp-query') && scene.gpuTimer
-  r.backend.trackTimestamp = timer
+  const timer = scene.gpuTimer && g.profiler.createGpuTimer(r)
+  let timing = false
   // Wrap, never replace: quality.frame also eases the post budget and writes late presets.
   const original = q.frame
   q.frame = function (m, judge) {
     if (rig.recording) rig.frames.push({ ms: m.frameMs, gpu: rig.gpu, calls: m.drawCalls, tris: m.triangles, phys: m.physicsMs })
-    if (timer && !rig.pending) { rig.pending = true; r.resolveTimestampsAsync().then(v => { rig.gpu = v }).catch(() => {}).finally(() => { rig.pending = false }) }
+    if (timer && !rig.pending) {
+      if (!timing) { timer.begin(); timing = true }
+      else {
+        timing = false
+        rig.pending = true
+        timer.end().then(v => { rig.gpu = v?.delta ?? null }).catch(() => { rig.gpu = null }).finally(() => { rig.pending = false })
+      }
+    }
     return original.call(this, m, judge)
   }
   // First in every physics step: the player's input from the plan, by step number.
@@ -740,7 +747,7 @@ function rigInstall(scene) {
     },
   }
   g.add(rig.driver, g.systems[0])
-  return { backend: g.backend, gpuTimer: timer, audioHz: S.audio?.context?.sampleRate ?? null, audioState: S.audio?.context?.state ?? 'none', dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], userAgent: navigator.userAgent }
+  return { backend: g.backend, gpuTimer: !!timer, audioHz: S.audio?.context?.sampleRate ?? null, audioState: S.audio?.context?.state ?? 'none', dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], userAgent: navigator.userAgent }
 }
 
 /** Crowd scenes: wait for the bots, take their brains away and park them in view. */

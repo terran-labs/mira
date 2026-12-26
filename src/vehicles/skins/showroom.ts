@@ -1575,10 +1575,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         if (!envLighting) return null
         const baseSetup = envLighting.setup.bind(envLighting)
         envLighting.setup = (b: N) => {
-          baseSetup(b)
+          // r188 shares irradiance with ambient lights. Scale only this environment's contribution.
+          const ambient = b.context.irradiance
+          const sky = vec3(0).toVar()
+          b.context.irradiance = sky
+          try { baseSetup(b) } finally { b.context.irradiance = ambient }
           const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
           b.context.radiance.mulAssign(envGain)
-          b.context.iblIrradiance.mulAssign(envGain)
+          ambient.addAssign(sky.mul(envGain))
           const cc = b.context.lightingModel?.clearcoatRadiance
           if (cc) cc.mulAssign(envGain)
         }

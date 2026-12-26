@@ -107,7 +107,7 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             const drain = b.device ? () => b.device.queue.onSubmittedWorkDone()
               : readCanvas
             const nativeTimer = b.device?.features.has('timestamp-query') || b.disjoint
-            const original = game.frame, tracking = b.trackTimestamp
+            const original = game.frame
             // Read the actual first-to-last pass span. Adding individual pass durations
             // double counts GPU work on hardware that overlaps vertex and fragment stages.
             const device = b.device
@@ -116,7 +116,8 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
             const read = pool && device.createBuffer({ size: 2048, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ })
             const init = b.initTimestampQuery
             let slots = 0
-            const stamp = (type, uid, descriptor) => {
+            const stamp = (...args) => {
+              const descriptor = args.at(-1) // r188 dropped the leading query type.
               if (slots >= pool.count) throw Error('Too many passes for this timestamp sample')
               descriptor.timestampWrites = { querySet: pool, beginningOfPassWriteIndex: slots++, endOfPassWriteIndex: slots++ }
             }
@@ -130,7 +131,6 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
                 await frame()
                 const timerFrame = i % 5 === 4
                 const timedPasses = timerFrame && nativeTimer
-                b.trackTimestamp = false
                 slots = 0
                 b.initTimestampQuery = timedPasses && pool ? stamp : init
                 const query = timedPasses && !device ? b.gl.createQuery() : null
@@ -174,7 +174,6 @@ export async function measureSnapshot({ dir = '.', browser: passedBrowser = null
               }
             } finally {
               game.frame = original
-              b.trackTimestamp = tracking
               b.initTimestampQuery = init
               pool?.destroy()
               resBuf?.destroy()

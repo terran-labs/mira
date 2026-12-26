@@ -125,9 +125,8 @@ for (const build of builds) {
       // first page only, and every other page measured nothing).
       if (gpu && !page.wlTimer) page.wlTimer = report.timer = await page.evaluate(() => {
         const b = window.mira.game.renderer.backend
-        if (b.device?.features?.has('timestamp-query')) { b.trackTimestamp = true; return 'webgpu timestamp-query' }
-        if (b.gl) { const ext = b.gl.getExtension('EXT_disjoint_timer_query_webgl2'); if (ext) { b.trackTimestamp = true; b.disjoint = ext; return 'webgl EXT_disjoint_timer_query_webgl2' } }
-        return 'none'
+        if (!b.hasTimestamp) return 'none'
+        return b.device ? 'webgpu timestamp-query' : 'webgl EXT_disjoint_timer_query_webgl2'
       })
       for (const view of views) {
         await pose(page, view)
@@ -137,13 +136,15 @@ for (const build of builds) {
         const before = await shaderWork(page)
         const blocks = await page.evaluate(async (gpu) => {
           const group = window.mira.game.scene.getObjectByName('volcanics')
-          const r = window.mira.game.renderer
+          const game = window.mira.game
+          const timer = gpu && game.profiler.createGpuTimer(game.renderer)
           const timed = async (n) => {
             const rows = []
             for (let i = 0; i < n; i++) {
+              timer?.begin()
               await new Promise((ok) => requestAnimationFrame(ok))
               const start = window.wlTimes.length
-              const d = await r.resolveTimestampsAsync('render')
+              const d = (await timer?.end())?.delta
               rows.push({ ...(window.wlTimes[start - 1] ?? {}), gpu: Number.isFinite(d) && d > 0 ? d : null })
             }
             return rows

@@ -1,3 +1,4 @@
+import { gpuTimer, timeRenderPasses } from './gpuTiming'
 import type { WebGPURenderer } from 'three/webgpu'
 import type { System } from './Game'
 
@@ -5,15 +6,6 @@ export const phases = ['Physics step', 'Bot logic', 'World systems', 'Vehicles a
 export const enum Phase { Physics, Bots, World, Vehicles, Interface, Other, Render, GPU }
 export const frameTimestampOwners = new WeakSet<object>()
 export const profileLength = 240
-// Three resolves one pair per render pass. Its numeric return is only the last
-// renderer frame, which can be just the composite in a multi-pass game draw.
-interface QueryBackend {
-  trackTimestamp: boolean
-  device?: GPUDevice
-  timestampQueryPool: { render?: { pendingResolve?: unknown; timestamps: Map<string, number> } }
-  resolveTimestampsAsync(type: 'render'): Promise<number>
-}
-
 type Hook = 'fixedUpdate' | 'postPhysics' | 'update' | 'renderUpdate'
 
 /** Registration labels survive minification. Unclassified callbacks have their own bucket. */
@@ -76,46 +68,46 @@ export class FrameProfiler {
     }
   }
 
-  // One frame of pass timestamps per readback. Other draws, including glass's own
-  // occasional measurement, keep their normal tracking settings.
+  // Browser probes can bracket a whole frame without importing a second Three build.
+  readonly createGpuTimer = gpuTimer
+  private finishPasses: ReturnType<typeof timeRenderPasses> = null
+
   startGpu(renderer: WebGPURenderer, now: number): boolean {
-    if (this.pending || this.gpuFailed || now < this.nextGpu) return false
-    const backend = renderer.backend as unknown as QueryBackend
-    this.gpuAvailable = !!backend.device?.features.has('timestamp-query')
-    if (!this.gpuAvailable || backend.trackTimestamp || backend.timestampQueryPool.render?.pendingResolve) return false
+    if (this.pending || this.finishPasses || this.gpuFailed || now < this.nextGpu) return false
     this.nextGpu = now + 100
+    this.finishPasses = timeRenderPasses(renderer)
+    this.gpuAvailable = !!this.finishPasses
+    if (!this.finishPasses) return false
     frameTimestampOwners.add(renderer)
-    backend.trackTimestamp = true
     return true
   }
 
   finishGpu(renderer: WebGPURenderer): void {
-    const backend = renderer.backend as unknown as QueryBackend
+    const finish = this.finishPasses
+    if (!finish) return
+    this.finishPasses = null
+    frameTimestampOwners.delete(renderer)
     this.pending = true
-    let queued = false
-    try {
-      const promise = backend.resolveTimestampsAsync('render')
-      queued = true
-      void promise.then(() => {
-        const passes = backend.timestampQueryPool.render?.timestamps
-        let total = 0
-        this.passCount = 0
-        if (passes) for (const ms of passes.values()) {
-          if (!Number.isFinite(ms) || ms < 0) continue
-          if (this.passCount < this.gpuPasses.length) this.gpuPasses[this.passCount++] = ms
-          total += ms
-        }
-        this.latestGpu = this.passCount ? total : NaN
-      }).catch(() => { this.latestGpu = NaN; this.passCount = 0; this.gpuAvailable = false; this.gpuFailed = true }).finally(() => { this.pending = false })
-    } catch {
+    const failed = () => {
       this.latestGpu = NaN
       this.passCount = 0
       this.gpuAvailable = false
       this.gpuFailed = true
-    } finally {
-      if (!queued) this.pending = false
-      backend.trackTimestamp = false
-      frameTimestampOwners.delete(renderer)
+    }
+    try {
+      void finish().then(passes => {
+        let total = 0
+        this.passCount = 0
+        for (const pass of passes) {
+          if (!pass || !Number.isFinite(pass.delta) || pass.delta < 0) continue
+          if (this.passCount < this.gpuPasses.length) this.gpuPasses[this.passCount++] = pass.delta
+          total += pass.delta
+        }
+        this.latestGpu = this.passCount ? total : NaN
+      }).catch(failed).finally(() => { this.pending = false })
+    } catch {
+      failed()
+      this.pending = false
     }
   }
 }
