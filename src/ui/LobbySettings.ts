@@ -25,6 +25,7 @@ import { formatInt } from './formatNumber'
  */
 import { glassStyleChoice, LIQUID_TUNING_GROUPS } from './glassMaterial'
 import { MAX_NAME_LENGTH } from '../../shared/protocol'
+import { canShowProjectSetting } from '../vehicles/available'
 import { bindPortalHeading, openPortal } from './creatorReveal'
 import { ACCORDION_ARROW } from './accordionArrow'
 import { params, type LobbySettingsGroup } from '../../shared/params'
@@ -395,7 +396,7 @@ export class LobbySettings {
     const scene = document.createElement('div')
     this.inspector.addCard('lobby-scene', 'Lobby scene', scene, () => '', {
       fill: () => {
-        const defs = params.all().map(param => param.def).filter(def => def.scope === 'client' && !def.hidden)
+        const defs = params.all().map(param => param.def).filter(def => def.scope === 'client' && !def.hidden && canShowProjectSetting(def.id))
         const groups = SCENE_GROUPS.map(group => {
           const rows = defs.filter(def => def.lobbyGroup === group)
           const fold = this.inspector.fold(group, rows.length, false)

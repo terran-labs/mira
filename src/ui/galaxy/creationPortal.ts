@@ -1,3 +1,5 @@
+import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
+import { hasCreatorAccess, VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
 import { CARD_CLOSE } from '../cardClose'
 import { solarCorona, type SolarDisc } from './solarCorona'
 import './creationPortal.css'
@@ -78,6 +80,9 @@ export function visitCreationVoid(sun: SolarDisc, audio: Promise<GainNode | unde
       }
     }
     const listen = { signal: lifetime.signal }
+    const checkAccess = () => { if (!hasCreatorAccess()) void finish() }
+    window.addEventListener(CREATOR_KEY_EVENT, checkAccess, listen)
+    window.addEventListener(VEHICLE_ACCESS_EVENT, checkAccess, listen)
     signal.addEventListener('abort', () => finish(), listen)
     dialog.addEventListener('cancel', event => { event.preventDefault(); finish() }, listen)
     close.addEventListener('click', () => finish(), listen)

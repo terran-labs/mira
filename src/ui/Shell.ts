@@ -42,7 +42,7 @@ import type { NetClient } from '../net'
 import { botCount, botsKeepCount, botsSpawnNearPlayer } from '../bots/params'
 import { vehicleDetail, type Vehicle } from '../vehicles/Vehicle'
 import type { Terrain } from '../world/Terrain'
-import { MAX_WORLD_BOTS, params, sunPortal, worldNameSeed, worldSeed, type Param } from '../../shared/params'
+import { MAX_WORLD_BOTS, params, worldNameSeed, worldSeed, type Param } from '../../shared/params'
 import { GameAudio } from '../audio'
 // Registers the audio settings the lobby's Sound card shows.
 import '../audio/params'
@@ -97,7 +97,7 @@ import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } fro
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
-import { hasCreatorAccess } from '../vehicles/available'
+import { hasCreatorAccess, isVehicleSelectable } from '../vehicles/available'
 import { resetButton } from './resetControl'
 import { InterfaceVeil, INTERFACE_KEY, nextInterfaceMode, setInterfaceMode } from './interfaceMode'
 import { RESUME_KEY } from '../core/resume'
@@ -1068,9 +1068,8 @@ export class Shell implements System {
     this.inspector.element.append(closeAll)
     closeAll.addEventListener('click', () => this.returnToDriving(), { signal })
     const refreshOpenSwitcher = () => {
-      if (!this.vehicleSwitcher?.open) return
-      this.vehicleSwitcher.close()
-      this.openVehicleSwitcher()
+      if (this.activeVehicleKind === 'rey' && !hasCreatorAccess() && this.vehicleSwap) this.switchVehicle('buggy-syn3h')
+      if (this.vehicleSwitcher?.open) this.fillVehiclePicker(this.vehicleSwitcher)
     }
     window.addEventListener(CREATOR_KEY_EVENT, refreshOpenSwitcher, { signal })
     window.addEventListener(VEHICLE_ACCESS_EVENT, refreshOpenSwitcher, { signal })
@@ -1834,6 +1833,8 @@ export class Shell implements System {
    * otherwise saves the choice and reloads straight back into the same room.
    */
   private switchVehicle(kind: VehicleKind, requestedConfig?: number): void {
+    // Recheck after async preparation too. A portal can close while a body is loading.
+    if (!isVehicleSelectable(kind)) return
     const family = (name: string): string => name === 'jet' || name === 'hovercraft' || ((name === 'tank' || name === 'cyber' || name === 'omega' || name === 'rey') && isVehicleAvailable(name)) ? name : 'buggy'
     const canonical = family(kind) as VehicleKind
     const sameKind = kind === this.activeVehicleKind || (kind === 'buggy-syn3h' && this.activeVehicleKind === 'buggy')
@@ -4316,7 +4317,7 @@ export class Shell implements System {
     sunKey.className = 'galaxy-world-key'
     sunKey.setAttribute('aria-haspopup', 'dialog')
     sunKey.textContent = 'Enter SolarForge'
-    sunKey.disabled = !sunPortal.value
+    sunKey.hidden = sunKey.disabled = !hasCreatorAccess()
     sunKey.addEventListener('click', () => this.galaxy?.activate('sun'))
     sunKey.addEventListener('focus', () => { focusedKey = sunKey; updateRing() })
     sunKey.addEventListener('blur', () => { focusedKey = undefined; ring.hidden = true })
@@ -4356,12 +4357,12 @@ export class Shell implements System {
       this.overlay.classList.toggle('pointing-sun', active)
       updateRing()
     }
-    const stopFlag = params.onChange(id => {
-      if (id !== sunPortal.def.id) return
-      sunKey.disabled = !sunPortal.value
+    const syncSunAccess = () => {
+      sunKey.hidden = sunKey.disabled = !hasCreatorAccess()
       syncSunHover()
-    })
-    this.abort.signal.addEventListener('abort', stopFlag, { once: true })
+    }
+    window.addEventListener(CREATOR_KEY_EVENT, syncSunAccess, { signal: this.abort.signal })
+    window.addEventListener(VEHICLE_ACCESS_EVENT, syncSunAccess, { signal: this.abort.signal })
     // `line` and `lines` are the name's hidden twin (writeCaptionName): in one line, and in two.
     const rows = new Map<string, { name: HTMLElement; biome: HTMLElement; count: HTMLElement | null; moon: boolean; line?: HTMLElement; lines?: readonly [HTMLElement, HTMLElement] }>()
     this.galaxyWorlds = worlds
@@ -5386,13 +5387,13 @@ export class Shell implements System {
   /** The same portal the Sun opens, before world loading can trigger autoplay. */
   openForgeLink(address: LobbyAddress): boolean {
     const entry = address.playURL()
-    if (!entry.searchParams.has('forge') || !sunPortal.value || !this.menuVisible || this.transitioning) return false
+    if (!entry.searchParams.has('forge') || !hasCreatorAccess() || !this.menuVisible || this.transitioning) return false
     void this.enterSun(undefined, entry).finally(() => address.closeForge())
     return true
   }
   private async enterSun(opener?: HTMLButtonElement, entry?: URL): Promise<void> {
     const galaxy = this.galaxy
-    if (!sunPortal.value || (!entry && !galaxy?.live) || this.creationOpen || this.transitioning ||
+    if (!hasCreatorAccess() || (!entry && !galaxy?.live) || this.creationOpen || this.transitioning ||
       !this.menuVisible || this.overlay.inert || (!entry && !this.element.classList.contains('galaxy-open')) ||
       this.lobbySheets.some(sheet => sheet.isOpen)) return
     this.creationOpen = true
@@ -5403,7 +5404,7 @@ export class Shell implements System {
     let covered = false
     try {
       const { visitCreationVoid } = await import('./galaxy/creationPortal')
-      if (signal.aborted) return
+      if (signal.aborted || !hasCreatorAccess()) return
       const origin = entry ?? this.lobbyAddress?.playURL() ?? new URL(location.href)
       if (!entry) origin.searchParams.delete('forge')
       const sun = galaxy?.sunScreen
@@ -5910,6 +5911,16 @@ export class Shell implements System {
     return dx * dx + dz * dz + alt * alt < 35 * 35
   }
 
+  private fillVehiclePicker(dialog: HTMLDialogElement): void {
+    const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
+    const picker = dialog.querySelector('.wi-vehicle-picker')!
+    picker.replaceChildren(...playVehicles().map(vehicle => {
+      const button = vehicleOption(vehicle, vehicle.id === current)
+      button.onclick = () => { this.switchVehicle(vehicle.id); dialog.close() }
+      return button
+    }))
+  }
+
   private openVehicleSwitcher(): void {
     if (this.element.querySelector('.play-help-dialog')) return
     const wasLocked = document.pointerLockElement === this.game.canvas
@@ -5924,13 +5935,7 @@ export class Shell implements System {
       <section data-scroll-header-body><p>Choose a vehicle. ${this.touch.inUse ? "You can also switch in the Game card." : "Press V to switch again."}</p>
       <div class="wi-vehicle-picker" role="radiogroup" aria-label="Vehicle"></div></section>`
     dialog.querySelector('button')!.onclick = () => dialog.close()
-    const current = this.activeVehicleKind === 'buggy' ? 'buggy-syn3h' : this.activeVehicleKind
-    const picker = dialog.querySelector('.wi-vehicle-picker')!
-    for (const vehicle of playVehicles()) {
-      const button = vehicleOption(vehicle, vehicle.id === current)
-      button.onclick = () => { this.switchVehicle(vehicle.id); dialog.close() }
-      picker.append(button)
-    }
+    this.fillVehiclePicker(dialog)
     const section = dialog.querySelector('section')
     const configs = vehicleConfigs(this.activeVehicleKind)
     if (configs.length > 1) {

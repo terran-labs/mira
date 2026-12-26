@@ -173,8 +173,9 @@ export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
 })
+// Retain the old preference for saved settings. The Dimensional portal now controls access.
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', hidden: true, group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 

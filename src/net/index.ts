@@ -131,7 +131,7 @@ import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals, bodyWait } from './arrivals'
 import { TintTransition, type TintPair } from '../vehicles/tints'
 import { onRescue } from '../core/rescueLog'
-import { helloCreatorField } from '../core/creatorKey'
+import { CREATOR_KEY_EVENT, helloCreatorField, setLocalPortal } from '../core/creatorKey'
 import { hasCreatorAccess, setCreatorSession } from '../vehicles/available'
 import { effectiveMapLayers, LANDMARK_DEFAULT_COLORS, shouldShowLandmark, type LandmarkKind, type MapLayerVisibility } from '../../shared/mapParams'
 import { grappleGroundHeight } from '../gear/bungee/drape'
@@ -411,6 +411,9 @@ export class NetClient implements System {
   private overflowRetries = 0
   private busyRetries = 0
   private helloSent = false
+  private creatorRevision = 0
+  private helloCreatorRevision = 0
+  private roomCreatorSync = false
   private offeredSierra = false
   private welcomedAt = -Infinity
   readonly lasers: Lasers
@@ -899,6 +902,7 @@ export class NetClient implements System {
     })
 
     this.conn.onOpen = () => {
+      this.helloCreatorRevision = this.creatorRevision
       const safe = <T>(fn: () => T, fallback: T): T => {
         try { return fn() } catch { return fallback }
       }
@@ -987,6 +991,7 @@ export class NetClient implements System {
     }
 
     const { signal } = this.listenerAbort
+    window.addEventListener(CREATOR_KEY_EVENT, () => this.creatorChanged(), { signal })
     window.addEventListener('pagehide', () => {
       this.resumeAfterPageHide = !this.outsideWorld && !this.localAfterFull
       // Reloading a generated world should keep a held seat, including for its sole player.
@@ -1078,6 +1083,7 @@ export class NetClient implements System {
     this.pendingPadStack = null
     this.closeRoom(deliberate)
     this.onDisconnect(false)
+    setCreatorSession(null)
     this.players.clear()
     this.unsentWorld.clear()
     // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
@@ -1952,6 +1958,7 @@ export class NetClient implements System {
     this.voiceRoom++
     this.voice?.dispose()
     this.voice = undefined
+    setLocalPortal(false)
     setCreatorSession(null)
     this.disposed = true
     if (this.seamVehicle) (this.seamVehicle.object as THREE.Object3D<VehicleObjectEvents>).removeEventListener('tileshift', this.onTileShift)
@@ -3244,6 +3251,20 @@ export class NetClient implements System {
   // Messages
   // -------------------------------------------------------------------------------------
 
+  /** Forget privileges synchronously. Only the latest proof on this socket can grant them. */
+  private creatorChanged(): void {
+    this.creatorRevision++
+    if (this.outsideWorld) return
+    const me = this.players.get(this.id)
+    if (me) delete me.role
+    setCreatorSession(false)
+    if (this.connected) this.sendCreatorKey()
+  }
+
+  private sendCreatorKey(): void {
+    if (this.roomCreatorSync) this.send({ type: 'creator-key', request: this.creatorRevision, ...helloCreatorField() })
+  }
+
   private send(msg: ClientMessage): void {
     // World settings waiting for the end of the tick go first: the wire keeps the order of events.
     this.paramOutbox.flush()
@@ -3378,7 +3399,15 @@ export class NetClient implements System {
         this.clock.seed(msg.serverTime)
         this.players.clear()
         for (const p of msg.players) this.players.set(p.id, p)
-        setCreatorSession(this.players.get(this.id)?.role === 'creator')
+        this.roomCreatorSync = !!msg.creatorSync
+        setLocalPortal(msg.creatorSync === 'local')
+        const me = this.players.get(this.id)
+        // The portal may have changed between hello and welcome.
+        if (this.helloCreatorRevision !== this.creatorRevision) {
+          if (me) delete me.role
+          this.sendCreatorKey()
+        }
+        setCreatorSession(me?.role === 'creator')
         this.game = normalizeGame(msg.game)
         this.roomKind = msg.roomKind ?? null
         this.botTraits.clear()
@@ -3435,8 +3464,12 @@ export class NetClient implements System {
         break
       case 'profile': {
         longFrames.event('network.profile')
+        const self = msg.player.id === this.id
+        if (self && msg.creatorRequest !== undefined && msg.creatorRequest !== this.creatorRevision) break
+        if (self && msg.creatorRequest === undefined && !this.players.get(this.id)?.role) delete msg.player.role
         const before = this.players.get(msg.player.id)?.name
         this.players.set(msg.player.id, msg.player)
+        if (self) setCreatorSession(msg.player.role === 'creator')
         this.applyProfile(msg.player)
         // Name tags, the Players list and later messages read the roster, so they follow at once.
         if (before && before !== msg.player.name) {

@@ -48,7 +48,7 @@ let cachedPlayVehicles: readonly { id: VehicleKind; label: string; glyph: string
 
 /**
  * The vehicles this player may choose right now: PLAY_VEHICLES plus Omega (whenever
- * vehicles.newTrucks is enabled, #482) and Cyber (when admin access is also active).
+ * vehicles.newTrucks is enabled, #482), Cyber and creator-only Rey.
  * Memoized by selectability bitmask so per-frame inspector sync never allocates or rebuilds DOM.
  * Bots always take PLAY_VEHICLES.
  */

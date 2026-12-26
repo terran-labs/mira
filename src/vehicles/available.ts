@@ -37,6 +37,11 @@ export function hasCreatorAccess(): boolean {
   return creatorKey() !== null
 }
 
+/** The same eligibility applies to tuning controls in every settings surface. */
+export function canShowProjectSetting(id: string): boolean {
+  return !id.startsWith('rey.') || hasCreatorAccess()
+}
+
 /** Whether the local player currently has admin access to early-access trucks in the switcher. */
 export function hasCreatorTruckAccess(): boolean {
   return hasCreatorAccess()
@@ -47,7 +52,8 @@ export function hasCreatorTruckAccess(): boolean {
  * shared room). Read live from the vehicles.newTrucks truck setting.
  */
 export function isVehicleAvailable(kind: string): boolean {
-  if (kind === 'cyber' || kind === 'omega' || kind === 'rey') return newTrucks.value > 0
+  // Rey is a character, independent of the public truck preference. Peers still render him.
+  if (kind === 'cyber' || kind === 'omega') return newTrucks.value > 0
   return kind !== 'tank' || TANK_AVAILABLE
 }
 
@@ -66,8 +72,7 @@ export function isVehicleSelectable(kind: string): boolean {
 
 /**
  * Resolve the initial local vehicle from `?vehicle=...` and saved choice while enforcing
- * `isVehicleSelectable` so non-admin players cannot spawn admin-only vehicles (e.g. `?vehicle=rey`)
- * while `vehicles.newTrucks` is enabled.
+ * `isVehicleSelectable` so non-admin players cannot spawn admin-only vehicles (e.g. `?vehicle=rey`).
  */
 export function resolveInitialVehicleKind(requested: string | null | undefined, savedKind: string | null | undefined): VehicleKind {
   if (requested && isVehicleSelectable(requested)) return requested as VehicleKind

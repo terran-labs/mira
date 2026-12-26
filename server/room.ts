@@ -152,6 +152,8 @@ export interface RoomOptions {
   analytics?: (event: EventName, common: Common, extra?: Extra) => void
   /** SHA-256 (hex) of the creator key, the CREATOR_KEY_SHA256 secret; unset turns the role off. */
   creatorKeySha256?: string
+  /** Local server only. Even a malformed configured hash disables this fallback. */
+  devOpenPortalCreator?: boolean
   /** Names only the creator may take, comma separated (CREATOR_RESERVED_NAMES); only while the hash is set. */
   reservedNames?: string
   /** This world's banishes (server/banish.ts), kept apart from the snapshot, and where to save them. */
@@ -582,6 +584,7 @@ export class Room {
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
+  private readonly devOpenPortalCreator: boolean
   private readonly reserved: string[]
   private readonly keyFailures = new KeyFailures()
 
@@ -603,6 +606,7 @@ export class Room {
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
+    this.devOpenPortalCreator = opts.devOpenPortalCreator === true && opts.creatorKeySha256 === undefined
     this.reserved = this.creatorHash ? parseReservedNames(opts.reservedNames) : []
     this.setDefaults()
     this.activeAt = this.now()
@@ -827,6 +831,20 @@ export class Room {
     }
     if (msg.type === 'voice-range') {
       this.voice.setRange(player, msg.m)
+      return
+    }
+    // A busy frame must never swallow sign-out. New proofs use the normal JSON budget.
+    if (msg.type === 'creator-key') {
+      if (msg.creator !== undefined && !this.budget(player, 'json')) return
+      const role = this.roleFor(msg.creator)
+      if (this.updateCreator(player, role)) {
+        player.profileVersion++
+        this.broadcast({ type: 'profile', player: player.info }, peer)
+        this.persist()
+      }
+      if (Number.isSafeInteger(msg.request)) {
+        this.sendTo(peer, { type: 'profile', player: player.info, creatorRequest: msg.request })
+      }
       return
     }
     if (!this.budget(player, 'json')) return
@@ -1667,10 +1685,7 @@ export class Room {
       else delete player.info.play
       player.profileVersion++
       player.page = page
-      if (role !== player.info.role || !this.nameAllowed(player.info.name, role)) {
-        player.info.role = role
-        if (!role) delete player.info.role
-        player.info.name = this.uniqueName(this.allowedName(player.info.name, player.info.id, role), player)
+      if (this.updateCreator(player, role)) {
         this.broadcast({ type: 'profile', player: player.info }, peer)
       }
       player.lastHeardAt = this.now()
@@ -1832,6 +1847,7 @@ export class Room {
       botRams: true,
       chargeAim: true,
       paramBatch: true,
+      creatorSync: this.devOpenPortalCreator ? 'local' : 'strict',
       horn: true,
       tunes: true,
       creatures: this.liveCreatures(),
@@ -3449,11 +3465,31 @@ export class Room {
     return false
   }
 
+  /** A rejoin and a live sign-out must release the same reserved names and vehicles. */
+  private updateCreator(player: Player, role: PlayerInfo['role']): boolean {
+    const info = player.info
+    const loseRey = info.kind === 'rey' && !role
+    if (role === info.role && !loseRey && this.nameAllowed(info.name, role)) return false
+    if (role) info.role = role
+    else delete info.role
+    info.name = this.uniqueName(this.allowedName(info.name, info.id, role), player)
+    if (loseRey) {
+      info.kind = 'buggy'
+      delete info.vcfg
+      if (player.session) {
+        sessionKind(player.session, this.now(), info.kind)
+        player.sessionVersion = (player.sessionVersion ?? 0) + 1
+      }
+    }
+    return true
+  }
+
   /**
-   * The role a hello's `creator` key proves, or undefined. A wrong, absent or malformed key
+   * The role the submitted `creator` key proves, or undefined. A wrong, absent or malformed key
    * reads as no key: the player joins as anyone does. See KeyFailures for the flood line.
    */
   private roleFor(key: unknown): PlayerInfo['role'] {
+    if (this.devOpenPortalCreator) return typeof key === 'string' && key.trim() ? 'creator' : undefined
     if (!this.creatorHash || key === undefined || key === null || key === '') return undefined
     if (keyMatches(key, this.creatorHash)) return 'creator'
     // Counts only, never the key.

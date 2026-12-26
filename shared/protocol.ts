@@ -439,7 +439,7 @@ export interface PlayerInfo {
   /** Muted for everyone by a moderator (shared/moderation.ts): the room relays none of their chat. */
   muted?: true
   /**
-   * What the room vouches for about this player: 'creator' when its hello proved the creator
+   * What the room vouches for about this player: 'creator' when its latest key proved the creator
    * key (server/creator.ts). Set only by the room; any role a client sends is ignored. Absent
    * for everyone else and from older rooms; an older client ignores it and shows no badge.
    * A general field so later roles (a moderator, say) need no protocol change.
@@ -706,6 +706,8 @@ export type ClientMessage =
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
   | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  /** Re-check the portal on this socket. Only the request number returns to the sender. */
+  | { type: 'creator-key'; creator?: string; request: number }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */
@@ -865,6 +867,8 @@ export type ServerMessage =
   | { type: 'voice-mics'; open: number[]; off: number[] }
   | {
       type: 'welcome'
+      /** The room accepts live portal changes. Only an unconfigured local server accepts short keys. */
+      creatorSync?: 'strict' | 'local'
       v: number
       id: number
       slot: number
@@ -915,7 +919,7 @@ export type ServerMessage =
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
-  | { type: 'profile'; player: PlayerInfo }
+  | { type: 'profile'; player: PlayerInfo; creatorRequest?: number }
   | { type: 'leave'; id: number }
   /** `from` is 0 when the server is correcting a rejected change back to the room's value. */
   | { type: 'param'; id: string; value: ParamWireValue; from: number }

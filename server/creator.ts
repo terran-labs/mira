@@ -4,7 +4,7 @@
  *
  * The key is a random secret (tools/creator-key.mjs, at least 192 bits). The Worker holds only
  * its SHA-256, the CREATOR_KEY_SHA256 secret. A client proves the role by sending the key in
- * hello (`creator`); the room hashes it and compares in constant time. Nothing here stores,
+ * hello or a live portal update (`creator`); the room hashes it and compares in constant time. Nothing here stores,
  * logs or echoes the key.
  *
  * Synchronous on purpose, with the plain JavaScript SHA-256 in server/log.ts: Room.receive is

@@ -4,7 +4,7 @@
  * before any other module reads the address. It stores the key and takes it out of the address
  * bar at once with history.replaceState, so no invite, Copy link, share card, bug report or
  * screenshot of the bar can carry it. A fragment never reaches a server, a referrer or a
- * request log. The key goes only into hello (src/net/index.ts), over the room's wss connection.
+ * request log. The key goes only into hello and live role changes (src/net/index.ts), over the room's wss connection.
  *
  * Storage: localStorage `mira.creatorKey`, which nothing else reads. Never print or log it.
  *
@@ -54,11 +54,15 @@ export function adoptCreatorKeyFromAddress(loc: Pick<Location, 'href'> = locatio
   if (taken.key) storeCreatorKey(taken.key)
 }
 
+// The local server advertises this explicitly. Fragment links always require the full format.
+let localPortal = false
+export function setLocalPortal(enabled: boolean): void { localPortal = enabled }
+
 /** The key this device holds, or null. */
 export function creatorKey(): string | null {
   try {
     const v = localStore()?.getItem(CREATOR_KEY_STORAGE) ?? null
-    return v && KEY_PATTERN.test(v) ? v : null
+    return v?.trim() || null
   } catch {
     return null
   }
@@ -69,19 +73,19 @@ export const CREATOR_KEY_EVENT = 'mira:creator-key'
 const changed = () => { try { globalThis.dispatchEvent?.(new Event(CREATOR_KEY_EVENT)) } catch { /* no window */ } }
 
 /**
- * Settings' "Creator key" field: store a pasted key exactly as the link does. False when it is
- * not shaped like a key (a format anyone can read in the source, so this confirms no guess) or
- * storage refuses it. Whether it is the RIGHT key only the room knows, at the next join.
+ * Only a local preview accepts a short pasted key. The server verifies every proof.
+ * Keep the stored value readable across reloads, before the next room advertises its mode.
  */
 export function storeCreatorKey(raw: string): boolean {
   const key = raw.trim()
-  if (!KEY_PATTERN.test(key)) return false
+  if (!key || (!localPortal && !KEY_PATTERN.test(key))) return false
   try { localStore()?.setItem(CREATOR_KEY_STORAGE, key) } catch { return false }
+  if (creatorKey() !== key) return false
   changed()
-  return creatorKey() === key
+  return true
 }
 
-/** Settings' "Sign out of creator on this device". The badge goes at the next join. */
+/** Settings' "Sign out of creator on this device". The room and pickers update together. */
 export function forgetCreatorKey(): void {
   try { localStore()?.removeItem(CREATOR_KEY_STORAGE) } catch { /* nothing stored */ }
   changed()
@@ -92,5 +96,9 @@ export function helloCreatorField(): { creator?: string } {
   const key = creatorKey()
   return key ? { creator: key } : {}
 }
+
+globalThis.addEventListener?.('storage', event => {
+  if (event.key === CREATOR_KEY_STORAGE || event.key === null) changed()
+})
 
 if (typeof location !== 'undefined' && typeof history !== 'undefined') adoptCreatorKeyFromAddress()

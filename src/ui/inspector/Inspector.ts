@@ -2,7 +2,7 @@ import { DEFAULT_TRIM } from '../../../shared/protocol'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
-import { VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
+import { canShowProjectSetting, VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
 import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
@@ -451,7 +451,7 @@ export class Inspector {
     document.addEventListener('pointerdown', event => { if (!(event.target as Element).closest('.wi-row, .wi-tooltip')) this.hideTooltip() }, { signal })
     this.vehicleControl = this.vehicleSwitch()
     this.vehicleControl.dataset.search = `vehicle colour color body accent randomize ${this.options.vehicles().options.map(o => o.label.toLowerCase()).join(' ')}`
-    const refreshVehicles = () => this.syncVehicles()
+    const refreshVehicles = () => { this.syncVehicles(); this.rebuild() }
     window.addEventListener(CREATOR_KEY_EVENT, refreshVehicles, { signal })
     window.addEventListener(VEHICLE_ACCESS_EVENT, refreshVehicles, { signal })
     this.nameControl = this.nameEditor()
@@ -714,7 +714,7 @@ export class Inspector {
     const view = this.captureView()
     const owned = new Set([...this.extras.values()].flatMap(extra => extra.owns?.() ?? []))
     const shown = this.options.sections
-    this.tree = buildTree(all.map(p => p.def as PropertyDef).filter(def => !owned.has(def.id) && !def.hidden)).filter(section => !shown || shown.includes(section.id))
+    this.tree = buildTree(all.map(p => p.def as PropertyDef).filter(def => !owned.has(def.id) && !def.hidden && canShowProjectSetting(def.id))).filter(section => !shown || shown.includes(section.id))
     this.sectionFallbackSum.clear()
     for (const s of this.tree) this.sectionFallbackSum.set(s.id, `${formatInt(s.count)} properties`)
     this.lastClockHour = NaN
