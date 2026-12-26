@@ -114,7 +114,7 @@ export function createChimneyPlume(
       const lift = age.mul(shaftH.sub(1.0))
       const wobble = float(1).sub(age).mul(.95)
       at.addAssign(vec3(sin(swirl).mul(wobble), lift, cos(swirl.mul(0.85)).mul(wobble)))
-      radius.assign(size.mul(age.mul(0.92).add(0.42)))
+      radius.assign(size.mul(age.mul(1.4).add(.8)))
     }).ElseIf(kind.lessThan(1.5), () => {
       // Tall exterior ridge smoke plume rising +26 m above the snowy ridge and curling downwind.
       const lift = age.mul(31)
@@ -159,7 +159,7 @@ export function createChimneyPlume(
       const n2 = fastNoise3(positionLocal.mul(1.65).add(vec3(phase.mul(7), clock.mul(0.35), 0)))
       const wisp = smoothstep(-0.18, 0.56, n1.mul(0.72).add(n2.mul(0.28)))
       const life = smoothstep(0.0, 0.16, age).mul(float(1).sub(smoothstep(0.54, 1.0, age)))
-      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.085))
+      const density = isRidge.select(mix(float(.35), float(.19), nightU), float(.21))
       const alpha = radial.mul(wisp.mul(.72).add(.28)).mul(life).mul(density)
       const daySmoke = vec3(.79, .82, .86)
       const nightSmoke = vec3(0.24, 0.22, 0.28)

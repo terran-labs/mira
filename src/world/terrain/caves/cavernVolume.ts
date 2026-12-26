@@ -713,10 +713,17 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
             const wall = 1 - smoothstep(.52, .94, Math.abs(nY))
             const grain = noise3(s * .43, y * .55, t * .43, c.seed + 1272)
-            const shaft = smoothstep(yeti.hearthY + 8, yeti.hearthY + 19, y) *
-              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 8, Math.hypot(dsH, dtH)))
+            // The draft lifts heat into the funnel. Snow light catches only
+            // the rock high in the flue, leaving a dark throat between them.
+            const rise = y - yeti.hearthY
+            const radial = Math.hypot(dsH, dtH)
+            const shaft = smoothstep(19, 30, rise) *
+              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 5, radial))
+            const snow = smoothstep(yeti.chimneyRimY - 19, yeti.chimneyRimY - 3, y)
+            const vault = smoothstep(.4, 4, rise) * smoothstep(4, 15, distIn)
             const hallGlow = (.195 + .02 * grain) * facingHearth / (1 + .026 * distH * distH)
-            let ice = .037 + wall * (.013 + .012 * grain) + .018 * shaft
+            let ice = (.037 + wall * (.013 + .012 * grain)) * (1 - .79 * vault)
+              + shaft * (.012 + .14 * snow)
             for (const b of c.branches ?? []) {
               const step = b.length * .64
               const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
@@ -730,7 +737,9 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
             const spill = .105 * low * (1 - smoothstep(4, 19, Math.abs(s - c.portal - 3)))
               * (1 - smoothstep(c.tunnelHalf * .85, c.tunnelHalf * 2.3, throat))
-            const heat = hallGlow * (1 - shaft) + lamp + spill
+            const reflected = vault * facingHearth * (.064 + .01 * grain) *
+              (1 - smoothstep(4, 23, radial)) * (1 - smoothstep(15, 24, rise))
+            const heat = hallGlow * (1 - shaft) + reflected + lamp + spill
             vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
             const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
             if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
