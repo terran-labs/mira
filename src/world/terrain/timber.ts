@@ -46,7 +46,7 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
 // Clip each piece of wood to the part a vehicle can hit. Bark diving beneath a slope
 // and branches above the roof must not close a passage between two prop roots.
 function eachSpan({ shape, girth, scale }: Timber,
-  visit: (x: number, z: number, x1: number, z1: number, radius: number, root: boolean) => void,
+  visit: (x: number, z: number, x1: number, z1: number, radius: number, root: boolean, bottom: number, top: number) => void,
 ) {
   for (const { points: p, role } of shape.struts) {
     for (let a = 0, b = 4; b < p.length; a = b, b += 4) {
@@ -56,9 +56,39 @@ function eachSpan({ shape, girth, scale }: Timber,
       const t1 = end === y ? 1 : Math.min(1, ((end > y ? ROOF : BUMPER) - y) / (end - y))
       const at = (k: number, t: number) => (p[a + k] + (p[b + k] - p[a + k]) * t) * girth
       const radius = Math.max(at(3, t0), at(3, t1))
-      if (radius > 0) visit(at(0, t0), at(2, t0), at(0, t1), at(2, t1), radius, role === 'root')
+      if (radius > 0) visit(at(0, t0), at(2, t0), at(0, t1), at(2, t1), radius, role === 'root',
+        y + (end - y) * t0, y + (end - y) * t1)
     }
   }
+}
+
+interface BarkDisc { x: number; z: number; r: number; low: number; high: number }
+const projections = new WeakMap<Timber, BarkDisc[]>()
+
+/** A visitor link keeps clear of the entire spread. A driver can steer
+ * between the exposed roots and under wood above the chassis. */
+export function barkDiscs(wood: Timber): readonly BarkDisc[] {
+  const cached = projections.get(wood)
+  if (cached) return cached
+  const discs: BarkDisc[] = []
+  const c = Math.cos(wood.yaw), s = Math.sin(wood.yaw)
+  eachSpan(wood, (x, z, ex, ez, r, root, y, ey) => {
+    if (root && 2 * r < MIN_DIAMETER) return
+    const dx = ex - x, dz = ez - z
+    const length = Math.hypot(dx, dz)
+    const steps = Math.max(1, Math.ceil(length / 0.6))
+    for (let j = 0; j < steps; j++) {
+      const t = (j + 0.5) / steps
+      const px = x + dx * t, pz = z + dz * t
+      const h = y + (ey - y) * t, half = Math.abs(ey - y) / (2 * steps) + r
+      const radius = r + length / (2 * steps)
+      const ox = c * px + s * pz, oz = c * pz - s * px
+      if (!root && discs.some(p => p.low === -Infinity && p.r >= radius + Math.hypot(p.x - ox, p.z - oz))) continue
+      discs.push({ x: ox, z: oz, r: radius, low: root ? h - half : -Infinity, high: root ? h + half : Infinity })
+    }
+  })
+  projections.set(wood, discs)
+  return discs
 }
 
 // A hanging root is a curved tube, not a fence down to the ground.

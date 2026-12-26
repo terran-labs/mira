@@ -427,6 +427,7 @@ export class Mind {
     }
 
     let treeLimit = Infinity
+    let controlRecovery = false
     const goal = this.goal
     goal.special = false; goal.stopWithin = undefined; goal.altitude = undefined
     goal.keepWings = false; goal.targetAltitudeY = undefined; goal.matchSpeed = undefined; goal.avoidPeers = undefined
@@ -518,16 +519,19 @@ export class Mind {
         goal.speed = wildlifeHold ? WILDLIFE_GENTLE_SPEED : 4
         if (!this.pilot.profile.flies && !wildlifeHold && (nosePinned || speed < 2.5)) goal.reverse = true
       }
-      if (inPassage) {
+      const atRest = (act.kind === 'follow' && distance < (followSpeed < 2.5 ? 3 : 6))
+        || (act.kind === 'hold' && distance < this.holdRadius * 0.6)
+      if (inPassage && !atRest) {
         const hull = hullOf(body)
         const forward = v.x * fwdX + v.z * fwdZ
         const gap = this.solidObs.trunkGap(fwdX, fwdZ, hull.halfWidth, hull.halfLength)
-        if (goal.noReverse || this.time > this.backUntil) this.backFromTree = 0
+        const wheeled = this.vehicle.kind !== 'hovercraft'
+        if (!wheeled || goal.noReverse || this.time > this.backUntil) this.backFromTree = 0
         if (!this.checkProgress || (here.x - this.progressX) ** 2 + (here.z - this.progressZ) ** 2 >= 1) {
           this.progressX = here.x; this.progressZ = here.z
           this.checkProgress = this.time + 2
         }
-        if (!goal.noReverse && !this.backFromTree &&
+        if (wheeled && !goal.noReverse && !this.backFromTree &&
             (this.time >= this.checkProgress || (gap < 0.25 && this.vehicle.touchingSolid(true)))) {
           this.solidObs.abandonPassage(this.time)
           this.backSide = -this.swerveSide
@@ -545,7 +549,7 @@ export class Mind {
         } else {
           // Mind owns recovery here. The pilot's shorter timeout would
           // otherwise interrupt an open turn. Leave room for pedal response.
-          goal.noReverse = true
+          controlRecovery = wheeled
           const room = Math.max(0, gap - 0.3 - 0.15 * speed)
           treeLimit = Math.min(this.passageSpeed, Math.max(1.5, Math.sqrt(8 * room)))
           goal.speed = Math.min(goal.speed, treeLimit)
@@ -748,7 +752,7 @@ export class Mind {
         const boxedIn = !isHover && this.turnSweeps(here, fwdX, fwdZ, destX, destZ, nearestX, nearestZ, nearestClear * 0.6)
         if (boxedIn && dx * fwdX + dz * fwdZ > 0) {
           goal.noReverse = true; goal.reverse = false
-          this.solidObs.collect(this.terrain, here.x, here.z, 6, this.trunkMargin)
+          this.solidObs.collect(this.terrain, here.x, here.z, 6, this.trunkMargin, here.y, hullOf(this.vehicle.body).halfHeight)
           const mx = here.x + fwdX * 2.5, mz = here.z + fwdZ * 2.5
           const open = this.crossable(here.x, here.z, mx, mz) && this.crossable(mx, mz, mx + fwdX * 2.5, mz + fwdZ * 2.5)
           if (!open || this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)) goal.speed = 0
@@ -813,6 +817,12 @@ export class Mind {
         goal.speed = Math.min(goal.speed, wg.speedLimit)
       }
     }
+    // A deliberate stop is never a failed gap. Let the animal guard
+    // decide whether backing away is safe before inhibiting pilot recovery.
+    if (wildlifeYielding || act.kind === 'pause' || goal.speed === 0 && treeLimit !== 0) {
+      this.checkProgress = this.backFromTree = 0
+      treeLimit = Infinity
+    } else if (controlRecovery && !goal.reverse) goal.noReverse = true
     const status = this.pilot.drive(goal, input, dt)
     if ((treeLimit === 0 || speed > treeLimit + 0.15) && input.y >= 0) {
       input.y = 0
@@ -1181,7 +1191,7 @@ export class Mind {
     let parkedReady = false
     if (!profile.flies) {
       // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
-      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin)
+      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin, here.y, hullOf(this.vehicle.body).halfHeight)
       this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
     }
     const hull = !profile.flies && this.solidObs.trees ? hullOf(this.vehicle.body) : null

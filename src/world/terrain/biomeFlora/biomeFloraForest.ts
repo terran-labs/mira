@@ -93,9 +93,9 @@ export class BiomeFloraForest {
     }
   }
 
-  /** Access the mid-tier geometry for a species (index aligned to `species`). */
   wood(name: typeof species[number]) { return timberOf(grow, name) }
 
+  /** Access the mid-tier geometry for a species (index aligned to `species`). */
   speciesGeometry(index: number): T.BufferGeometry | undefined {
     return this.batches[index]?.[1]?.mesh.geometry
   }

@@ -30,7 +30,7 @@ import type { Node } from 'three/webgpu'
 import { ARCHIPELAGO_LOOK } from '../../../../shared/water/surfBreaks'
 import { applyCurve } from '../../curve'
 import { BARK_FADE, BarkMaterial, barkForm, fillBarkToGround, lightBarkAtNight, plantIndirectSpecular } from '../barkGround'
-import { landChainPosition, stationaryHistory } from '../chainSlots'
+import { stationaryHistory } from '../chainSlots'
 import { ditherThreshold } from '../conifers/coniferImpostor'
 import { SubsurfaceLighting, subsurfaceU } from '../surfaceLook'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
@@ -175,12 +175,11 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     material.normalNode = normalViewGeometry
   }
 
-  const bowed = landChainPosition()
   // Gentle trade-wind sway derived analytically from height, radial frond reach, and `leaf`
   // (zero extra vertex buffers: keeps InstancedMesh strictly at 7 buffers <= WebGPU limit of 8!)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   material.positionNode = Fn((_: unknown[], builder: any) => {
-    const p = bowed.toVar()
+    const p = positionLocal.toVar()
     const wp = modelWorldMatrix.mul(vec4(p, 1.0)).xyz
     const hWeight = smoothstep(0.5, 6.2, positionGeometry.y)
     const frondReach = smoothstep(0.25, 3.6, positionGeometry.xz.length())
@@ -195,7 +194,7 @@ export function createTropicLandMaterial(atlas: THREE.Texture, mobile: boolean):
     p.z.addAssign(gustZ.mul(amp))
     p.y.addAssign(sin(t.mul(1.95).add(phase)).mul(0.024).mul(amp))
     // Keep TAA motion vectors aligned with the displaced vertex (matches chainSlots.ts & landParting.ts)
-    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(bowed))
+    if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
     return p
   })()
 

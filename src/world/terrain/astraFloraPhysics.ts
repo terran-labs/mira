@@ -12,7 +12,7 @@ import * as THREE from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
-import { plantTimber, timberSite, type Timber } from './timber'
+import { barkDiscs, plantTimber, timberSite, type Timber } from './timber'
 import type { HardShape } from './hardParts'
 import { SpringFlora } from './springFlora'
 
@@ -33,11 +33,12 @@ export function forEachAstraSolidTrunkNear(
   x: number,
   z: number,
   queryRadius: number,
-  visit: (ox: number, oz: number, radius: number) => void,
+  visit: (ox: number, oz: number, radius: number, core?: number) => void,
+  bodyY?: number, halfHeight = 0,
 ): void {
   if (activeFloraPhysics.size === 0) return
   for (const flora of activeFloraPhysics) {
-    flora.forEachSolidTrunkNear(x, z, queryRadius, visit)
+    flora.forEachSolidTrunkNear(x, z, queryRadius, visit, bodyY, halfHeight)
   }
 }
 
@@ -62,8 +63,6 @@ export interface SpringPlantSite {
   /** Horizontal reach / wake bounding radius (m). */
   radius: number
   wood?: HardShape
-  /** Drawing follows the curved spring from a fixed foot. */
-  bow?: boolean
   shape: ChainShape
   /** Force sensor-chain soft yield + gentle brush drag (floating pads, lotuses, reeds, low rosettes). */
   soft?: boolean
@@ -173,11 +172,11 @@ export class AstraFloraPhysics {
     this.worldSize = worldSize
     // A woody plant still senses a brush and sways. Only the wood blocks the hull.
     const standing: SolidTrunkSite[] = []
-    const woody = new Map<SpringPlantSite, number>()
+    const woody = new Set<SpringPlantSite>()
     for (const p of springPlants) {
       if (p.wood && p.wood.height * p.scale >= 2 && p.wood.struts.some(s => s.role === 'trunk')) {
-        woody.set(p, trunks.length + standing.length)
         standing.push(timberSite(p, p.wood, p.girth, p.scale))
+        woody.add(p)
       }
     }
     trunks = trunks.concat(standing)
@@ -206,12 +205,9 @@ export class AstraFloraPhysics {
     for (let i = 0; i < springPlants.length; i++) {
       const s = springPlants[i]
       const chain = plantChain(s.shape, s.girth, s.scale, s.yaw)
-      const trunk = woody.get(s)
-      if (trunk !== undefined) {
+      if (woody.has(s)) {
         chain.soft = true
-        // A curved stem can give at the crown without sliding its roots.
-        // The chain already measures resistance from the drawn height and volume.
-        chain.bend = Math.min(chain.bend, s.bow ? 0.24 / Math.max(1, Math.sqrt(chain.resistance / 4)) : 0.08)
+        chain.bend = Math.min(chain.bend, 0.08)
       } else if (s.soft) {
         chain.soft = true
         if (s.softBend !== undefined) chain.bend = s.softBend
@@ -223,7 +219,6 @@ export class AstraFloraPhysics {
         z: s.z,
         yaw: s.yaw,
         radius: s.radius,
-        bark: s.bow && trunk !== undefined ? () => this.activeTrunks.get(trunk)?.colliders : undefined,
         chain,
         wake: s.wake ?? Math.min(48, s.radius + 16),
         visible: () => true,
@@ -344,7 +339,8 @@ export class AstraFloraPhysics {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
+    bodyY?: number, halfHeight = 0,
   ): void {
     const trunks = this.trunks
     if (trunks.length === 0) return
@@ -375,7 +371,16 @@ export class AstraFloraPhysics {
           if (size > 0 && (dz > half || dz < -half)) dz -= size * Math.round(dz * invSize)
           if (dz > reach || dz < -reach) continue
           if (dx * dx + dz * dz <= reach * reach) {
-            visit(x + dx, z + dz, r)
+            if (bodyY === undefined || !t.timber) {
+              visit(x + dx, z + dz, r, bodyY === undefined ? undefined : r)
+              continue
+            }
+            const y = bodyY - t.y
+            for (const disc of barkDiscs(t.timber)) {
+              if (disc.low > y + halfHeight || disc.high < y - halfHeight) continue
+              const ox = dx + disc.x, oz = dz + disc.z
+              if (ox * ox + oz * oz <= (queryRadius + disc.r) ** 2) visit(x + ox, z + oz, disc.r, disc.r)
+            }
           }
         }
       }

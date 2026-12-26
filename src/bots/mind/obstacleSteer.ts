@@ -83,13 +83,13 @@ export class SolidAvoidBuffer {
    * loses to a continuous path. The first arc fixes a point in the chosen
    * opening. Keep crossing that point unless the passage becomes unsafe. */
   passage(now: number, fx: number, fz: number, ux: number, uz: number, w: number, l: number) {
-    let nearby = false
-    for (let i = 0; i < this.count; i++) {
-      const t = this.pool[i]
-      if (!t.bark || t.px * fx + t.pz * fz < -l - t.bark) continue
-      if (Math.abs(t.px * fz - t.pz * fx) < 8 + t.bark) { nearby = true; break }
+    // Keep cruising past roadside trees. Ask for a passage only when the
+    // nose or the turn towards the destination would actually meet wood.
+    if (this.firstHit(fx, fz, 16, true) === Infinity && this.arcHit(fx, fz, ux, uz, 16, true) === Infinity) {
+      this.gateX = NaN
+      this.nextScan = 0
+      return null
     }
-    if (!nearby) { this.gateX = NaN; this.nextScan = 0; return null }
     if (now < this.nextScan) return this.opening
     this.nextScan = now + 0.08
     const gx = this.gateX - this.refX, gz = this.gateZ - this.refZ
@@ -180,13 +180,13 @@ export class SolidAvoidBuffer {
   }
 
   /** Populate relative obstacle offsets within `queryRadius` of `(hereX, hereZ)`. Zero allocations. */
-  collect(terrain: BotTerrain, hereX: number, hereZ: number, queryRadius: number, margin: number): number {
+  collect(terrain: BotTerrain, hereX: number, hereZ: number, queryRadius: number, margin: number, bodyY?: number, halfHeight?: number): number {
     this.count = this.trees = 0
     this.refX = hereX
     this.refZ = hereZ
     this.margin = margin
     terrain.forEachSolidObstacleNear?.(hereX, hereZ, queryRadius, this.visit)
-    forEachAstraSolidTrunkNear(hereX, hereZ, queryRadius, this.visit)
+    forEachAstraSolidTrunkNear(hereX, hereZ, queryRadius, this.visit, bodyY, halfHeight)
     return this.count
   }
 
@@ -194,11 +194,12 @@ export class SolidAvoidBuffer {
    * Distance along unit ray `(ux, uz)` to the first obstacle intersecting the swept corridor
    * out to `length`, or `Infinity` when the corridor is completely clear.
    */
-  firstHit(ux: number, uz: number, length: number): number {
+  firstHit(ux: number, uz: number, length: number, treesOnly = false): number {
     const n = this.count
     if (n === 0) return Infinity
     let best = Infinity
     for (let i = 0; i < n; i++) {
+      if (treesOnly && !this.pool[i].bark) continue
       const { px, pz, r } = this.pool[i]
       const along = px * ux + pz * uz
       if (along < -1.25 || along > length + r) continue
@@ -224,8 +225,8 @@ export class SolidAvoidBuffer {
    * (45% forward + 55% candidate) over the first ~7.5 m so a vehicle with a finite turning radius
    * never cuts a corner into a trunk sitting between its current nose and the desired bearing.
    */
-  arcHit(fx: number, fz: number, ux: number, uz: number, length: number): number {
-    let best = this.firstHit(ux, uz, length)
+  arcHit(fx: number, fz: number, ux: number, uz: number, length: number, treesOnly = false): number {
+    let best = this.firstHit(ux, uz, length, treesOnly)
     const dot = fx * ux + fz * uz
     // Only check the turn-in chord when the vehicle is actually turning significantly (> ~14 deg)
     // and not asking to reverse behind itself.
@@ -236,7 +237,7 @@ export class SolidAvoidBuffer {
       if (mLen > 0.1) {
         const inv = 1 / mLen
         const turnCheck = length < 7.5 ? length : 7.5
-        const midHit = this.firstHit(mx * inv, mz * inv, turnCheck)
+        const midHit = this.firstHit(mx * inv, mz * inv, turnCheck, treesOnly)
         if (midHit < best) best = midHit
       }
     }
@@ -264,6 +265,7 @@ export class SolidAvoidBuffer {
     const n = this.count
     for (let i = 0; i < n; i++) {
       const { px, pz, r } = this.pool[i]
+      if (this.pool[i].bark) continue // Already tested against the driving line.
       const reach = dist + r
       if (px * px + pz * pz < reach * reach) return true
     }

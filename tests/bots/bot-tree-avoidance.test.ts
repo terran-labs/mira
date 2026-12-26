@@ -17,6 +17,9 @@ import { params } from '../../shared/params'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, createWorld, groups, initPhysics } from '../../src/core/physics'
+import { Hovercraft } from '../../src/vehicles/Hovercraft'
+import { createHovercraftPilot } from '../../src/bots/pilot/hovercraft'
+import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { BotBrain, type BotTerrain } from '../../src/bots/BotBrain'
 import { Mind } from '../../src/bots/mind/Mind'
@@ -154,7 +157,7 @@ function hullContactsTrunk(
   return ex * ex + ez * ez < cr * cr
 }
 
-function runAlpineGroveDrive(seed: number, enableAvoidance: boolean) {
+function runAlpineGroveDrive(seed: number, enableAvoidance: boolean, hover = false) {
   const data = alpineData(seed)
   const sampler = new HeightSampler(data)
   const grid = buildSolidObstacleGrid(data, true)
@@ -189,11 +192,12 @@ function runAlpineGroveDrive(seed: number, enableAvoidance: boolean) {
     const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
     const heading = Math.atan2(-(corridor.goalX - corridor.startX), -(corridor.goalZ - corridor.startZ))
     const startY = sampler.heightAt(corridor.startX, corridor.startZ) + 1.2
-    const buggy = new MiraBuggy(game, terrain, new Vector3(corridor.startX, startY, corridor.startZ), heading)
+    const start = new Vector3(corridor.startX, startY, corridor.startZ)
+    const buggy = hover ? new Hovercraft(game, terrain, start, heading) : new MiraBuggy(game, terrain, start, heading)
     buggy.id = `alpine-${seed}`
     buggy.isLocal = false
     buggy.botDriven = true
-    const pilot = createGroundPilot(buggy, terrain)
+    const pilot = hover ? createHovercraftPilot(buggy, terrain, world) : createGroundPilot(buggy, terrain)
     const mind = new Mind(buggy, terrain, pilot, { seed: `alpine-trees:${seed}`, navigator })
     mind.hold({ x: corridor.goalX, y: sampler.heightAt(corridor.goalX, corridor.goalZ), z: corridor.goalZ }, 8, 45)
 
@@ -237,7 +241,7 @@ function runAlpineGroveDrive(seed: number, enableAvoidance: boolean) {
     }
     const end = buggy.body.translation()
     const travelled = Math.hypot(end.x - corridor.startX, end.z - corridor.startZ)
-    if (trace.length) writeFileSync(process.env.GROVE_TRACE + '/grove-' + seed + '.json', JSON.stringify({ seed, corridor, localTrunks, trace }))
+    if (trace.length) writeFileSync(process.env.GROVE_TRACE + '/grove-' + seed + (hover ? '-hover' : '') + '.json', JSON.stringify({ seed, corridor, localTrunks, trace }))
     return { hitCount: hitTrunks.size, contactFrames, fastestContact, boxFrames, minGoalDist, travelled, corridorTrunks: corridor.trunks }
   } finally {
     world.free()
@@ -286,6 +290,47 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     const elapsedMs = performance.now() - t0
     expect(visited).toBeGreaterThan(0)
     expect(elapsedMs).toBeLessThan(250)
+  })
+
+  it('keeps cruising on clear ground beside a roadside trunk', () => {
+    const world = createWorld(9.81)
+    const stand = new AstraFloraPhysics(world, 1024)
+    try {
+      const terrain = flatTrunkTerrain(world, [], false)
+      const game = { world, scene: new Scene(), tick: 0, input: { state: emptyInput() } } as unknown as Game
+      const buggy = new MiraBuggy(game, terrain, new Vector3(0, 1, 0), 0)
+      const pilot = createGroundPilot(buggy, terrain)
+      let cruise = 0
+      const drive = pilot.drive.bind(pilot)
+      pilot.drive = (goal, input, dt) => {
+        cruise = goal.speed
+        return drive(goal, input, dt)
+      }
+      function speed() {
+        const mind = new Mind(buggy, terrain, pilot, { seed: 'roadside' })
+        mind.hold({ x: 0, y: 0, z: -92 }, 6, 40)
+        mind.step(DT, buggy.input)
+        return cruise
+      }
+      const open = speed()
+      expect(open).toBeGreaterThan(0)
+      for (const x of [3, 4, 6, 8.4]) {
+        for (const z of [-15, 0]) {
+          stand.setSites(1024, [{ x, z, y: 0, radius: 0.45, height: 8 }], [])
+          expect(speed()).toBe(open)
+        }
+      }
+      console.log('roadside cruise', open, cruise)
+    } finally {
+      stand.dispose()
+      world.free()
+    }
+  })
+
+  it('the Hovercraft can cross an Alpine grove with its own pilot', () => {
+    const drive = runAlpineGroveDrive(373048, true, true)
+    console.log('hovercraft grove', drive)
+    expect(drive.minGoalDist).toBeLessThan(15)
   })
 
   it('swerves Mind (roam / Daydream) cleanly through a dense synthetic tree slalom with zero trunk collisions', () => {

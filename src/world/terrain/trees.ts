@@ -1232,7 +1232,6 @@ export class Trees implements System {
     }
   }
 
-  /** The collider a tree's solid is in the physics world. */
   /** Conifer slots waiting for the tree prep worker (rebuild). */
   private deferredConifers?: number[]
 
