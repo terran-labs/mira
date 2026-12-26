@@ -345,6 +345,7 @@ Phone and tablet levels (`MOBILE_LEVELS`) and every row from the settings table 
 | `terrain.microDisplacementScale` | 0 | 0 | 0 | 0 | 0 | 0.65 |
 | `terrain.cliffGeologyDetail` | 0 | 0 | 0 | 1 | 2 | 2 |
 | `gfx.shadowQuality` | 0 | 0 | 1 | 1 | 2 | 2 |
+| `light.plantShadowReach` | 50 | 50 | 50 | 50 | 75 | 75 |
 | `gfx.vehicleShading` | 0 | 0 | 2 | 2 | 2 | 3 |
 | `vehicle.detailNear` | 25 | 25 | 35 | 50 | 70 | 90 |
 | `lava.particleBudget` | 180 | 480 | 720 | 1000 | 1600 | 2400 |
