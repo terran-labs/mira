@@ -50,10 +50,11 @@ import { zoneGroundColour, zoneIceLine, zoneLedgeSnow, zoneSnow, zoneSnowOn, zon
 import { defineParam, params } from '../../../shared/params'
 import { alpineGranite, alpineRoadLook, terrainCliffGeology, terrainMacroNormalsAA, terrainMarsRealism, terrainWetShores } from '../../../shared/previewParams'
 import {
-  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_COLORS, MARS_CROSS, MARS_DUST_ROUGHNESS, MARS_FINE_AMP, MARS_FINE_FREQ,
+  LOOK_MARS, MARS_COLORS, MARS_CROSS, MARS_FINE_AMP, MARS_FINE_FREQ,
   MARS_FINE_REACH, MARS_MEGA_AMP, MARS_MEGA_FREQ, MARS_MEGA_REACH, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO,
-  MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, MARS_SAND_ROUGHNESS, MARS_WIND, marsRealismActive,
+  MARS_WIND, marsRealismActive,
 } from './marsRegolith'
+import { marsBasalt, marsRockRoughness, marsWallColour, marsWallRelief } from './marsStrata'
 import {
   BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
   KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
@@ -2434,10 +2435,17 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const u = skewed.mul(0.5).add(0.5).clamp(0, 1)
     return pow(u, float(1.55))
   }
+  // A fallen Mars bed is rock even where its broken top lies level. The inset
+  // normal's length marks those vertices (ClipmapField normalizes it for lighting).
+  // Referenced strictly inside withMars branches so non-Mars shaders add zero varyings.
+  const marsFrameLength = clipmap ? attribute('insetFrame', 'vec4').xyz.length() : float(0)
+  const marsSlab = marsFrameLength.sub(1).clamp(0, 1)
+  const marsSurface = vec3(max(terrainSlope, marsSlab), marsSlab, marsFrameLength.sub(2).max(0)).toVarying()
+  const marsBedPoint = p.add(vec3(0, marsSurface.z, 0))
   const makeMarsSignal = (curSnow: GroundNode | null, curRock: GroundNode, pavedNode: GroundNode): GroundNode => Fn(() => {
     const out = vec4(0, 0, 0, 0).toVar()
     If(uMarsRealism.greaterThan(0.5), () => {
-      const slope = float(1).sub(surfaceNormal.y).toVar()
+      const slope = marsSurface.x
       const notRoad = (curSnow ? float(1).sub(pavedNode).mul(float(1).sub(curSnow)) : float(1).sub(pavedNode)).toVar()
       const flatW = invHermite(slope, MARS_RIPPLE_SLOPE_LO, 1 / (MARS_RIPPLE_SLOPE_HI - MARS_RIPPLE_SLOPE_LO)).mul(notRoad).toVar()
       const warp = big.mul(0.75).add(mid.mul(0.35)).toVar()
@@ -2476,10 +2484,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const hollowBias = bakedCavity.max(0).mul(1.35).add(invHermite(p.y, 18, 1 / 42).mul(0.32))
       const sandNoise = hermite(big.mul(0.72).sub(mid.mul(0.48)).add(hollowBias), 0.10, 1 / 0.56)
       const sandPocket = sandNoise.mul(flatW).mul(0.92).clamp(0, 1)
-      // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, and canyon scarps.
-      const wallMask = max(cliff, curRock.mul(0.88)).mul(notRoad).toVar()
-      const basaltBand = hermite(sin(p.y.mul(0.20).add(big.mul(4.2)).add(mid.mul(1.35))), -0.12, 1 / 0.62)
-      const basaltOutcrop = wallMask.mul(basaltBand.mul(0.68).add(curRock.mul(0.48)).add(0.20)).clamp(0, 1)
+      // Exposed fractured dark basalt bedrock on steep crater walls, caldera rims, canyon scarps, and Mars buttes.
+      const wallMask = max(max(cliff, marsSurface.y), curRock.mul(0.88)).mul(notRoad).toVar()
+      const basaltOutcrop = marsBasalt(marsBedPoint, big, mid, wallMask, curRock)
       out.assign(vec4(rippleH, crestTone, sandPocket, basaltOutcrop))
     })
     return out
@@ -2863,7 +2870,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         If(uMarsRealism.greaterThan(0.5), () => {
           const ms = curMarsSignal.toVar()
           const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow)).toVar()
-          const slopeM = float(1).sub(surfaceNormal.y).toVar()
+          const slopeM = marsSurface.x
           // 1. Directional aeolian ripples: warm sunlit ochre dust crests vs deeper oxidized hematite troughs.
           const ochre = color(MARS_COLORS.ochreCrest)
           const hemTrough = color(MARS_COLORS.hematiteTrough)
@@ -2878,50 +2885,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           const talusBand = hermite(slopeM, 0.11, 1 / 0.14).mul(invHermite(slopeM, 0.28, 1 / 0.18)).mul(notRoad)
           const screeNoise = hermite(mid.mul(0.65).add(fine.mul(0.55)), -0.15, 1 / 0.75)
           out.assign(mix(out, basaltSandCol, talusBand.mul(screeNoise).mul(0.46)))
-          // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured basaltic bedrock on crater walls & scarps.
-          const wall = max(cliff, withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
-          If(wall.greaterThan(0.01), () => {
-            const bedCoordM = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15)).toVar()
-            const unevenBed = bedCoordM.add(sin(bedCoordM.mul(1.7).add(0.5)).mul(0.28)).toVar()
-            const bedFrac = unevenBed.fract().toVar()
-            const bedEdge = min(bedFrac, float(1).sub(bedFrac)).toVar()
-            // Uneven alternating bands of deep oxidized hematite ironstone, warm ochre mudstone, and dusty shelves.
-            const hemBand = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.10, 1 / 0.58)
-            const dustLedge = hermite(sin(unevenBed.mul(1.18).add(2.1)), 0.18, 1 / 0.52)
-            const stratCol = mix(out, color(MARS_COLORS.hematiteBed), hemBand.mul(0.52)).toVar()
-            stratCol.assign(mix(stratCol, color(MARS_COLORS.dustMantle), dustLedge.mul(0.38)))
-            // Smoothly anti-aliased pale sandstone / evaporite beds (never 1-pixel stippled lines).
-            const shelfRes = resolved(0.45).mul(invHermite(camDist, 90, 1 / 170)).toVar()
-            If(shelfRes.greaterThan(0.002), () => {
-              const shelfWidth = max(float(0.10), worldFoot.mul(0.35)).toVar()
-              const paleBand = hermite(sin(unevenBed.mul(3.14159).add(0.9)), 0.55, 1 / 0.38).mul(invHermite(bedEdge, 0.04, float(1).div(shelfWidth)))
-              const shelfMask = paleBand.mul(shelfRes).mul(hermite(mid, -0.15, 1 / 0.6))
-              stratCol.assign(mix(stratCol, color(MARS_COLORS.sulfateVein), shelfMask.mul(0.42)))
-            })
-            // Crisp undercut bed-parting shadow beneath resistant ledges, smoothly widened by worldFoot.
-            const partRes = resolved(0.48).mul(invHermite(camDist, 75, 1 / 165)).toVar()
-            If(partRes.greaterThan(0.002), () => {
-              const partW = max(float(0.07), worldFoot.mul(0.30)).toVar()
-              const parting = float(1).sub(smoothstep(float(0.015), float(0.015).add(partW), bedEdge)).mul(partRes)
-              stratCol.mulAssign(float(1).sub(parting.mul(0.36)))
-            })
-            // Fractured dark charcoal-basalt caprock & discontinuous blocky joint cleavage on hard beds only.
-            const darkBasalt = mix(color(MARS_COLORS.charcoalBasalt), color(MARS_COLORS.basaltSand), fine.mul(0.3).add(0.45).clamp(0, 1))
-            stratCol.assign(mix(stratCol, darkBasalt, ms.w.mul(0.68)))
-            const jointRes = resolved(0.85).mul(invHermite(camDist, 45, 1 / 85)).toVar()
-            const hardBed = hermite(sin(unevenBed.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
-            If(jointRes.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
-              const warpJ = mid.mul(0.75).add(fine.mul(0.45)).toVar()
-              const jW = max(float(0.11), worldFoot.mul(0.9)).toVar()
-              const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJ.mul(2.4)).add(unevenBed.floor().mul(1.7))).abs()
-              const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJ.mul(2.1)).add(unevenBed.floor().mul(2.3))).abs()
-              const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u1))
-              const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jW), u2))
-              const jointMask = max(j1, j2.mul(0.65)).mul(jointRes).mul(ms.w).mul(hardBed)
-              stratCol.mulAssign(float(1).sub(jointMask.mul(0.24)))
-            })
-            out.assign(mix(out, stratCol, wall.clamp(0, 1)))
-          })
+          // 3. Exposed Gale/Jezero layered sedimentary strata & angular fractured sandstone/basalt on walls & buttes.
+          const wall = max(max(cliff, marsSurface.y), withGeo ? curGeo.bed.z : float(0)).mul(notRoad).toVar()
+          marsWallColour(out, wall, camDist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
         })
       }
       if (withKalraith) {
@@ -3345,12 +3311,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           If(uMarsRealism.greaterThan(0.5), () => {
             const ms = curMarsSignal.toVar()
             const notRoad = float(1).sub(paved).mul(float(1).sub(curSnow))
-            // Dusty ochre regolith stays chalky matte (~0.93..0.96), dark basalt sand drifts drop (~0.76),
-            // and exposed sun-polished dark basaltic outcrops glint crisply (~0.52..0.56).
-            const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
-            const targetR = mix(regolithR, float(MARS_BASALT_ROUGHNESS - 0.03), ms.w.mul(0.92))
-            const dustBoost = ms.y.max(0).mul(0.04)
-            r.assign(mix(r, targetR.add(dustBoost).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX), notRoad))
+            r.assign(mix(r, marsRockRoughness(ms, mid, fine, marsSurface.y), notRoad))
           })
         }
         if (withKalraith) {
@@ -3529,38 +3490,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const ms = curMarsSignal.toVar()
         // Sharp-crested wind ripples and megaripples (pre-antialiased in marsSignal.x).
         height.addAssign(ms.x.mul(2.35))
-        // Stepped sedimentary terrace ledges & clean anti-aliased conjugate basalt joints on steep crater walls.
-        const wallN = max(cliff, ms.w).toVar()
-        If(wallN.greaterThan(0.02).and(dist.lessThan(180)), () => {
-          const stepRes = resolved(0.48).mul(invHermite(dist, 65, 1 / 115)).toVar()
-          If(stepRes.greaterThan(0.002), () => {
-            const bedCoordN = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
-            const unevenN = bedCoordN.add(sin(bedCoordN.mul(1.7).add(0.5)).mul(0.28))
-            const bx = unevenN.fract().mul(2).sub(1)
-            const bx2 = bx.mul(bx)
-            const ledgeNose = float(1).sub(bx2.mul(bx2))
-            height.addAssign(ledgeNose.sub(0.5).mul(0.24).mul(stepRes).mul(wallN))
-          })
-          const jointResN = resolved(0.85).mul(invHermite(dist, 45, 1 / 85)).toVar()
-          If(jointResN.greaterThan(0.002).and(ms.w.greaterThan(0.12)), () => {
-            const bedCoordNJ = p.y.mul(0.48).add(big.mul(3.6)).add(mid.mul(1.15))
-            const unevenNJ = bedCoordNJ.add(sin(bedCoordNJ.mul(1.7).add(0.5)).mul(0.28)).toVar()
-            const hardBedN = hermite(sin(unevenNJ.mul(2.15).add(0.6)), 0.15, 1 / 0.45)
-            const warpJN = mid.mul(0.75).add(fine.mul(0.45)).toVar()
-            const jWN = max(float(0.11), worldFoot.mul(0.9)).toVar()
-            const u1 = sin(pN.x.mul(0.95).add(pN.z.mul(0.56)).add(warpJN.mul(2.4)).add(unevenNJ.floor().mul(1.7))).abs()
-            const u2 = sin(pN.x.mul(-0.48).add(pN.z.mul(0.88)).sub(warpJN.mul(2.1)).add(unevenNJ.floor().mul(2.3))).abs()
-            const j1 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u1))
-            const j2 = float(1).sub(smoothstep(float(0.02), float(0.02).add(jWN), u2))
-            const seamGroove = max(j1, j2.mul(0.65)).mul(jointResN).mul(ms.w).mul(hardBedN)
-            height.subAssign(seamGroove.mul(0.11))
-          })
-        })
+        // Stepped sedimentary terrace ledges, vertical joints, and close-up fractured sandstone relief.
+        const wallRock = max(cliff, marsSurface.y)
+        marsWallRelief(height, wallRock, dist, { p: marsBedPoint, pN, big, mid, fine, ms, worldFoot, resolved })
       })
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    const bedRelief = glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
+    // Fallen Mars sandstone already has tilted beds from marsWallRelief; suppress horizontal cliff striping on slabs.
+    const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(marsSurface.y))
+      : glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
     // Ledge steps and joint grooves on exposed Sierra granite (#762).

@@ -112,8 +112,9 @@ import { BiomeFloraSystem } from './biomeFlora/BiomeFloraSystem'
 import { MarsRocks } from './MarsRocks'
 import { MoonMarker } from './MoonMarker'
 import type { RockShell } from './graniteBoulders/rockShell'
-import { TerrainOutcroppings } from './TerrainOutcroppings'
+import { type PreparedSites, TerrainOutcroppings } from './TerrainOutcroppings'
 import { DEFAULT_OUTCROP_RECIPES } from './outcropRecipes'
+import { MARS_OUTCROP_RECIPE, refreshMarsGround } from './marsButtes'
 import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
@@ -279,6 +280,10 @@ export class ProceduralTerrain implements Terrain {
     return createClipmap(this.data, look.material, field, undefined, deferCavity ? { deferCavity: true } : undefined)
   }
 
+  private refreshMarsGround() {
+    if (this.outcroppings) refreshMarsGround(this.outcroppings, this.clip?.look.material ?? null)
+  }
+
   private replaceMeshes() {
     this.game.scene.remove(this.meshes.group)
     this.meshes.dispose()
@@ -286,6 +291,7 @@ export class ProceduralTerrain implements Terrain {
     this.clip = null
     this.meshes = this.makeMeshes()
     this.caverns?.refreshGroundMaterial()
+    this.refreshMarsGround()
     this.rtin?.refreshMaterial()
     if (this.lod) this.meshes.setLodDistances(...this.lod)
     this.meshes.updateLod(this.game.camera.position)
@@ -859,6 +865,7 @@ export class ProceduralTerrain implements Terrain {
     this.outcroppings = new TerrainOutcroppings(game.scene, game.world, this.sampler, game.camera, DEFAULT_OUTCROP_RECIPES, true, true)
     yield* this.outcroppings.rebuildSteps()
     game.add(this.outcroppings, 'Terrain outcroppings')
+    this.refreshMarsGround()
     yield
     this.lakeFloor = new LakeFloorScenery(game.scene, game.world, this.sampler, game.camera, true)
     yield* this.lakeFloor.rebuildSteps()
@@ -1396,7 +1403,7 @@ export class ProceduralTerrain implements Terrain {
   whenReady(): Promise<void> { return this.built }
 
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
-  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number }>()
+  private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number; sites?: PreparedSites }>()
   private readonly preparing = new Map<string, Promise<void>>()
   private worker: Worker | null | undefined
   /** Workers ended for silence in a row since one last delivered a world: the second is not replaced. */
@@ -1469,11 +1476,15 @@ export class ProceduralTerrain implements Terrain {
       //   A second silent worker in a row is not replaced, which bounds the waiting: no world
       //   waits more than one allowance, and a visit spends at most two on silent workers.
       const job = requestTerrain(worker, key, seed, settings, undefined, rtinLevels).then(result => {
-        this.preparing.delete(key)
         if ('data' in result) {
+          let sites: PreparedSites | undefined
+          if (MARS_OUTCROP_RECIPE.matches(result.data)) {
+            try { sites = this.outcroppings.prepareSites(result.data) }
+            catch (error) { console.warn('Mars rock preparation failed. Rebuilding with the terrain.', error) }
+          }
           // Two worlds at most: the one being entered and perhaps the room's own.
           if (this.prepared.size >= 2) this.prepared.delete(this.prepared.keys().next().value!)
-          this.prepared.set(key, { ...result, rtinFinest })
+          this.prepared.set(key, { ...result, rtinFinest, sites })
           this.silentWorkers = 0
         } else if ('broken' in result) {
           console.warn(result.dead ? 'Terrain worker unavailable; generating on the main thread.' : 'Terrain worker busy; generating this world on the main thread.', result.broken)
@@ -1483,7 +1494,7 @@ export class ProceduralTerrain implements Terrain {
             this.worker = result.dead === 'silent' && ++this.silentWorkers < 2 ? undefined : null
           }
         } else console.warn('Terrain worker failed; generating on the main thread.', result.failed)
-      })
+      }).finally(() => this.preparing.delete(key))
       this.preparing.set(key, job)
       return job
     } finally {
@@ -1741,7 +1752,8 @@ export class ProceduralTerrain implements Terrain {
       this.biomeFlora.rebuild()
       this.marsRocks.rebuild()
       this.moonMarker.rebuild()
-      this.outcroppings.rebuild()
+      this.outcroppings.rebuild(ready?.sites)
+      this.refreshMarsGround()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.fireFlora = undefined

@@ -35,6 +35,7 @@ import {
 } from './TerrainOutcroppings'
 import { drain, type SliceStep } from '../../core/sliced'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
+import { MARS_OUTCROP_RECIPE } from './marsButtes'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
 
@@ -483,6 +484,7 @@ function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<Sl
 /** Alpine revision >= 1 granite cliff-wall & outcropping recipe for `TerrainOutcroppings`. */
 export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   id: 'alpine-granite',
+  buttresses: 'bands',
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
   matches: (data: TerrainData) => hasGlacialLandform(data),
@@ -493,4 +495,6 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
 }
 
 /** Registered biome outcropping recipes; future biomes append here without changing core engine code. */
-export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [ALPINE_OUTCROP_RECIPE]
+export const DEFAULT_OUTCROP_RECIPES: readonly OutcropRecipe[] = [
+  ALPINE_OUTCROP_RECIPE, MARS_OUTCROP_RECIPE,
+]
