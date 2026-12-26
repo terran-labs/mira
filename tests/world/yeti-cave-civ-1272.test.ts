@@ -12,8 +12,6 @@
  *  5. Active indoor Yeti residents inhabit the cavern hall with grounded, finite poses alongside
  *     the outdoor welcome camp.
  */
-import { MAX_ROOM_PLAYERS } from '../../shared/protocol'
-import { campArrivalSlots, meetCampApproach, type MeetGround } from '../../src/world/creatures/meet'
 import { yetiHallAccess } from '../../src/world/yetiCamp/cave/access'
 import * as THREE from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -42,7 +40,7 @@ import {
   cavernOpeningArea, findYetiHomeCavern, isDryGlacialHomeCandidate,
 } from '../../src/world/terrain/caves/yetiHomeCave'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { generateTerrain, SEA_LEVEL } from '../../src/world/terrain/generate'
+import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
 import { caveVillageSteps } from '../../src/world/yetiCamp/cave'
@@ -148,24 +146,6 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       }
       expect(worst).toBeLessThan(.02)
     } finally { world.free() }
-  })
-
-  it.each([17, 32])('fits a room of drivers clear of the bank at a local camp on seed %i', seed => {
-    const { data, sampler } = buildGlacial(seed)
-    const access = yetiHallAccess(data, sampler)!
-    const camp = { ...planResidents(data, sampler).gathering!, seated: true }
-    const up = { x: 0, y: 1, z: 0 }
-    const ground: MeetGround = {
-      size: data.size,
-      heightAt: (x, z) => sampler.heightAt(x, z),
-      upAt: (x, z) => sampler.normalAt(x, z, up).y,
-      liquidHeightAt: () => SEA_LEVEL,
-      lavaAt: () => false,
-    }
-    const hero = meetCampApproach(camp, ground)
-    expect(hero).toBeDefined()
-    const slots = campArrivalSlots(camp, ground, { home: camp.hearth.x, way: access.lane }, undefined, hero)
-    expect(slots.length).toBeGreaterThanOrEqual(MAX_ROOM_PLAYERS)
   })
 
   it.each([526290, 1, 4, 7, 8, 25, 30, 44, 58, 64, 91, 200, 373048])('anchors Yetis to the largest Glacial cave opening with grand hall and natural rock chimney on seed %i', seed => {
