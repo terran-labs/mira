@@ -439,7 +439,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
 
   // Three baked views round the true direction, blended by barycentric weight, so the
   // image turns smoothly as you pass instead of snapping every 22 degrees.
-  const uvA = varyingProperty('vec2', 'vImpostorUVA')
+  // Pack the vertex-computed yaw with the first view to stay within the varying limit.
+  const viewA = varyingProperty('vec4', 'vImpostorUVA')
+  const uvA = viewA.xy, yawCS = viewA.zw
   const uvB = varyingProperty('vec2', 'vImpostorUVB')
   const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
@@ -499,7 +501,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       return vec2(xy.x, xy.y.oneMinus())
     }
     if (views === 3) {
-      uvA.assign(frameUV(cellA))
+      viewA.assign(vec4(frameUV(cellA), c, s))
       uvB.assign(frameUV(cellB))
       uvC!.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
@@ -513,7 +515,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const firstWeight = w1.sub(dropped).max(1e-5)
       const secondWeight = w2.sub(dropped).max(1e-5)
       const total = firstWeight.add(secondWeight)
-      uvA.assign(frameUV(first))
+      viewA.assign(vec4(frameUV(first), c, s))
       uvB.assign(frameUV(second))
       weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
     }
@@ -581,12 +583,14 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return mix(colorTex.a, normalTex.a, how).mul(coverageGain).add(spray.sub(twigHow!.y).mul(twigHow!.x).mul(how))
   })() : colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
-  material.alphaToCoverage = true
+  // Multisampled desktop targets resolve partial needle coverage; single-sample mobile (views === 2)
+  // skips alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across hundreds of quads (#1193).
+  material.alphaToCoverage = views === 3
   material.normalNode = Fn(() => {
     const local = octDecode(normalTex.xy.mul(2).sub(1))
+    // Rotate back by the instance yaw using the vertex-computed (cos, sin).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const c: any = cos(yawV), s: any = sin(yawV)
-    // Rotate back by the instance yaw (inverse of the rotation applied to the view above).
+    const c: any = yawCS.x, s: any = yawCS.y
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()
