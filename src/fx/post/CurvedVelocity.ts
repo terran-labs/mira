@@ -1,5 +1,6 @@
+import { outsideShaderStack } from '../../core/shaderStack'
 import { Vector3, VelocityNode, type InstancedMesh, type NodeFrame, type NodeBuilder, type Object3D, type SkinnedMesh } from 'three/webgpu'
-import { cameraViewMatrix, dot, float, getCurrentStack, instanceIndex, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, setCurrentStack, uniform, vec2, vec4 } from 'three/tsl'
+import { cameraViewMatrix, dot, float, instanceIndex, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
 import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
@@ -68,11 +69,7 @@ export class CurvedVelocity extends VelocityNode {
     // original unit mesh. TRAA's depth dilation also rejects their immediate boundaries.
     const stationaryHistory = material.stationaryPositionHistory
     if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
-    // r188 appends intermediate operations to the active fragment stack, even when only
-    // their final varyings belong there. Build the vertex graph outside that stack.
-    const stack = getCurrentStack()
-    setCurrentStack(null)
-    try {
+    return outsideShaderStack(() => {
       const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
       const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
       const previous: any = ((builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh ? instanceIndex.lessThan(this.known).select(stayed, current) : stayed).toVar()
@@ -92,6 +89,6 @@ export class CurvedVelocity extends VelocityNode {
       }
       const previousClip: any = prior.toVarying('vVelPrev')
       return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
-    } finally { setCurrentStack(stack) }
+    })
   }
 }

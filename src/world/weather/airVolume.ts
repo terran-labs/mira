@@ -31,6 +31,7 @@ import * as THREE from 'three/webgpu'
 import { Fn, If, array, clamp, exp, float, floor, fract, getScreenPosition, getViewPosition, length, log, max, min, mix, positionView, uniform, uv, vec2, vec3, vec4, vertexIndex, cameraProjectionMatrix, cameraProjectionMatrixInverse, cameraWorldMatrix, texture } from 'three/tsl'
 import { froxelGridSized, AIR_VOLUME_NEAR, AIR_VOLUME_FAR, type FroxelGrid } from '../../fx/post/froxelGrid'
 import { curveStateNode, curveWorldOffset } from '../curve'
+import { outsideShaderStack } from '../../core/shaderStack'
 import { flashSwitches } from '../../core/flashSwitches'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { AirSample, FogLayers } from './fog'
@@ -116,7 +117,7 @@ export class AirVolume {
     this.material.name = 'Froxel air volume'
     this.material.vertexNode = fullScreen
     this.material.depthTest = false; this.material.depthWrite = false
-    this.material.fragmentNode = this.fillGraph()
+    this.material.fragmentNode = outsideShaderStack(() => this.fillGraph())
     this.quad = new THREE.QuadMesh(this.material)
     this.quad.frustumCulled = false
     this.quad.name = 'Froxel air volume'

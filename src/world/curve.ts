@@ -32,6 +32,7 @@
 import { InstancedBufferAttribute, Matrix4, StreamDrawUsage, Vector3, Vector4, type BufferGeometry, type Material, type Object3D } from 'three/webgpu'
 import { rigidCurve } from '../../shared/previewParams'
 import { Fn, If, attribute, cameraViewMatrix, cos, float, inverseSqrt, max, modelWorldMatrix, positionLocal, referenceAttribute, renderGroup, select, sin, smoothstep, sqrt, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { outsideShaderStack } from '../core/shaderStack'
 import { curveParam } from './curveParam'
 
 export { curveParam }
@@ -633,18 +634,19 @@ export function applyCurve(material: Material, batch?: BatchPivot): void {
   m.curved = true
   m.curveBatch = batch
   m.setupPositionView = function curvedPositionView(this: Hooked, builder: unknown) {
-    const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
-    if (this.isSpriteNodeMaterial) {
-      // Sprites return a vec4 in view space; the quad is built round the centre.
-      // Add the drop directly instead of calling base.toVar(): a top-level VarNode created in
-      // setupPositionView is hoisted into the fragment stage when fog resolves positionView,
-      // duplicating the entire sprite position/scale/rotation graph unread in every sprite fragment.
-      const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
-      return base.add(vec4(viewDrop(centre), 0))
-    }
-    // positionLocal already includes skinning, morphs, instancing and positionNode here.
-    const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
-    return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
+    // Fog requests the view varying during fragment setup. Keep sprite attributes and
+    // the planet bend on the vertex side of that varying.
+    return outsideShaderStack(() => {
+      const base = Object.getPrototypeOf(this).setupPositionView.call(this, builder)
+      if (this.isSpriteNodeMaterial) {
+        // Sprites return a vec4 in view space; the quad is built round the centre.
+        const centre = modelWorldMatrix.mul(vec4(this.positionNode ? vec3(this.positionNode as never) : vec3(0), float(1)))
+        return base.add(vec4(viewDrop(centre), 0))
+      }
+      // positionLocal already includes skinning, morphs, instancing and positionNode here.
+      const world = modelWorldMatrix.mul(vec4(positionLocal, 1))
+      return base.add(viewDrop(world, batchCurvePivot(this.curveBatch)))
+    })
   }
   m.needsUpdate = true
 }
