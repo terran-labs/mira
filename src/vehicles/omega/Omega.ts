@@ -128,6 +128,9 @@ const SUSPENSION = DEFAULT_SUSPENSION
 const LANDING_LOAD = 1.5
 /** Pitch damping per second at full compression, about half the pitch rate per physics step. */
 const LANDING_DAMPING = 26
+/** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
+const SKID_GRIP = 0.35
+const PROP_SPEED = 3
 const BRUSH = DEFAULT_BRUSH
 const MOTOR = DEFAULT_MOTOR
 /** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
@@ -276,6 +279,8 @@ export class Omega extends Vehicle {
   lift: number
   private readonly chassis: RAPIER.Collider
   private readonly spare: RAPIER.Collider
+  private readonly frontSkid: RAPIER.Collider
+  private skidGrip = SKID_GRIP
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
@@ -392,21 +397,18 @@ export class Omega extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    // The nose slides along a bank like the Buggy's skid. Keep the rear's
-    // grip for climbing and rocking off the tail (#642).
-    const skids = omegaSkidWedges(extra)
-    for (const wedge of skids) {
-      const front = wedge === skids[0]
-      game.world.createCollider(
-        RAPIER.ColliderDesc.convexHull(wedge)!
-          .setDensity(0)
-          .setFriction(front ? 0 : 0.35)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(front ? 0 : 0.15)
-          .setCollisionGroups(Vehicle.chassisGroups()),
-        this.body,
-      )
-    }
+    const [front, rear] = omegaSkidWedges(extra)
+    const addSkid = (wedge: Float32Array, bounce: number) => game.world.createCollider(
+      RAPIER.ColliderDesc.convexHull(wedge)!
+        .setDensity(0)
+        .setFriction(SKID_GRIP)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(bounce)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    this.frontSkid = addSkid(front, 0)
+    addSkid(rear, 0.15)
     const spareSpec = omegaSpareCollider(extra)
     this.spare = game.world.createCollider(
       RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
@@ -780,6 +782,14 @@ export class Omega extends Vehicle {
     const grip = omegaGrip.value * build.grip
     const horizSpeedSq = vx * vx + vz * vz
     const horizSpeed = Math.sqrt(horizSpeedSq)
+    // Keep the bumper planted while propped (#642). As the truck picks up speed
+    // the nose can slide over a bank like the Buggy's skid. Ignore vertical falls.
+    const glide = clamp((horizSpeed - PROP_SPEED) / PROP_SPEED, 0, 1)
+    const skidGrip = SKID_GRIP * (1 - glide)
+    if (skidGrip !== this.skidGrip) {
+      this.frontSkid.setFriction(skidGrip)
+      this.skidGrip = skidGrip
+    }
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
     const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
@@ -1094,11 +1104,11 @@ export class Omega extends Vehicle {
     // A hard front landing can throw the tail down so fast that the rear stop
     // kicks the truck over its nose (#1369). Dissipate pitch about the truck's
     // own axle as the suspension bottoms. Leave free flight and recovery alone.
-    if (driven && grounded && r11 > OMNI_SUSPENSION_HANDOFF) {
+    if (driven && grounded && glide > 0 && r11 > OMNI_SUSPENSION_HANDOFF) {
       const load = peakLoad / (share * G0)
       const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
       const pitchRate = avx * r00 + avy * r10 + avz * r20
-      const damping = -pitchRate * this.inertia.x * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      const damping = -pitchRate * this.inertia.x * glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
       tx += r00 * damping; ty += r10 * damping; tz += r20 * damping
     }
     this.wheelsGrounded = grounded
@@ -1243,7 +1253,7 @@ export class Omega extends Vehicle {
       || (noseY < -PITCH_TUNE.fadeTo && frontGrounded === 0)
       || (pitchSin > 0.64 && grounded <= 2)
     let endResting = false
-    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < 3.0 && Math.abs(vy) < 3.0) {
+    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < PROP_SPEED && Math.abs(vy) < PROP_SPEED) {
       const endZ = noseY > 0 ? 2.5 + (this.build.is6x6 ? 1.05 : 0) : -2.5
       const endY = -0.42
       const ex = p.x + r01 * endY + r02 * endZ

@@ -121,7 +121,7 @@ describe('Omega chassis contact (#578)', () => {
           frictions.push(c.friction())
         }
         frictions.sort((a, b) => a - b)
-        const expected = [0, 0.35, 1, 1]
+        const expected = [0.35, 0.35, 1, 1]
         for (let i = 0; i < expected.length; i++) expect(frictions[i]).toBeCloseTo(expected[i], 5)
       } finally {
         v.dispose()
