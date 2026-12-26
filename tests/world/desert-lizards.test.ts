@@ -170,6 +170,55 @@ describe('Desert lizards',()=>{
     }
   })
 
+  it('runs between activities when visitors park, leave, honk or rush',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    let clock=0
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:{scene,camera} as Game}))
+    try {
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[1]
+      const home=group.site
+      camera.position.set(home.x,home.y+4,home.z+5)
+      const car={id:1,...world(home,0,-4.4),y:home.y+.7,beam:1.1,long:2.25,radius:2.5,
+        heading:-Math.atan2(home.dz,home.dx)}
+      const fast={...car,...world(home,0,-8),vx:17}
+      const peaks:Record<string,number>={}
+      let cycle=0
+      for (const hz of [20,30,60]) for (const at of [courtStart+2,tossStart+2,gridStart+4,12]) {
+        for (const action of ['park','leave','horn','rush','interrupt']) {
+          const begin=period*++cycle+at
+          let vehicles=action==='leave' ? [car] : []
+          setWorldVehicles(()=>vehicles)
+          const previous=group.animals.map(()=>new T.Vector3())
+          const end=action==='horn'||action==='rush' ? chaseSeconds+3.6 : 1.2
+          let peak=0
+          for(let frame=-hz;frame<=end*hz;frame++){
+            clock=begin+frame/hz
+            if (!frame) {
+              vehicles=action==='park'||action==='interrupt' ? [car] : action==='rush' ? [fast] : []
+              if (action==='horn') wildlifeHorn(home)
+            }
+            if(action==='interrupt' && frame===Math.round(.2*hz)) vehicles=[]
+            system.update(clock)
+            for (const [i,{root}] of group.animals.entries()) {
+              if(frame>=0) peak=Math.max(peak,previous[i].distanceTo(root.position)*hz)
+              previous[i].copy(root.position)
+            }
+          }
+          peaks[action]=Math.max(peaks[action]??0,peak)
+        }
+      }
+      console.info('Peak visitor speeds',JSON.stringify(peaks))
+      for(const [action,peak] of Object.entries(peaks)) expect(peak,action).toBeLessThanOrEqual(30)
+    } finally {
+      setWorldVehicles(()=>[])
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+
   it('knocks a cairn and pins over, leaves them down and resets at the next round',()=>{
     const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
     const rocks=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
