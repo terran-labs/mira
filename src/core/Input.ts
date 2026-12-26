@@ -11,7 +11,7 @@ import { readGamepads } from '../../shared/gamepad'
 export interface InputState {
   /** -1 left to +1 right. */
   x: number
-  /** -1 back or pitch down to +1 forward or pitch up. */
+  /** -1 back or nose up to +1 forward or nose down. */
   y: number
   /** Throttle, -1 to +1. */
   z: number

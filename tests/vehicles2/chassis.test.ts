@@ -105,10 +105,10 @@ describe('BrushDrivetrain', () => {
     expect(split.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 9)
   })
 
-  it('in the air throttle lifts the nose, the brake drops it, and steering spinning wheels rolls toward the turn (#513)', () => {
+  it('in the air forward and brake drop the nose, reverse lifts it, and steering spinning wheels rolls toward the turn (#513)', () => {
     const at = (throttle: number, brakes: boolean, steerRate = 0, wheelSpin = 0) => airborneGyro({ throttle, brakes, steerRate, wheelSpin }, 1.5)
-    expect(at(1, false).pitch).toBeGreaterThan(0)
-    expect(at(-1, false).pitch).toBeLessThan(0)
+    expect(at(1, false).pitch).toBeLessThan(0)
+    expect(at(-1, false).pitch).toBeGreaterThan(0)
     expect(at(1, true).pitch).toBeLessThan(0)
     expect(at(0, false).pitch).toBe(0)
     expect(at(0, false, 2, 40).roll).toBeGreaterThan(0)
@@ -172,16 +172,16 @@ describe('BrushDrivetrain', () => {
     // Early spin-up vs full spool: pitch builds progressively, and stationary unspooled wheels produce zero roll.
     const early = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + 0.04, spool: 0.15 }, 4.8, undefined, 5.2, 4.2)
     const full = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + AIR_GYRO_SPOOL + 0.1, spool: 1 }, 4.8, undefined, 5.2, 4.2)
-    expect(early.pitch).toBeGreaterThan(0)
-    expect(early.pitch).toBeLessThan(full.pitch * 0.25)
-    expect(full.pitch).toBeGreaterThan(1)
+    expect(early.pitch).toBeLessThan(0)
+    expect(early.pitch).toBeGreaterThan(full.pitch * 0.25)
+    expect(full.pitch).toBeLessThan(-1)
     expect(full.roll).toBeGreaterThan(1)
 
     const stoppedWheels = airborneGyro({ throttle: 0, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 0, airTime: 1, spool: 0 }, 4.8, undefined, 5.2, 4.2)
     expect(stoppedWheels.roll).toBe(0)
 
-    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, spool: 1, pitchRate: 5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
-    expect(capped.pitch).toBe(0)
+    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, spool: 1, pitchRate: -5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
+    expect(Math.abs(capped.pitch)).toBe(0)
     expect(capped.roll).toBe(0)
   })
 })
