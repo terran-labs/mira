@@ -455,9 +455,9 @@ export class OmegaTransfer {
     this.capeGather = Math.max(this.capeGather, seated)
     this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
     // The tail crosses last. Lift it while the hips are still outside and
-    // keep it above the belt moulding until the tip is inside the cabin.
+    // wait for the trailing boot to turn into the footwell before lowering it.
     this.tailLift = 1.75 * T.MathUtils.smoothstep(time, .61, .82)
-      * (1 - T.MathUtils.smoothstep(time, 1.12, 1.26))
+      * (1 - T.MathUtils.smoothstep(time, 1.24, 1.41))
     if (this.entering && this.effect && time < .25) {
       // Turn toward the step while reaching for the ledge. At first contact
       // the IK pose owns both hands and the planted foot completely.

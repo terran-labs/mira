@@ -122,7 +122,7 @@ export class ReyRig {
     sculpt.update(this.lastPose?.boardBlend, this.blink, this.gaze, this.grip)
     if (this.lastPose && drape) {
       if (previousDrape) drape.copyMotionFrom(previousDrape)
-      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail)
+      drape.update({ ...this.lastPose, dt: 0, reset: !previousDrape }, this.transferGather, this.transferTail, this.transferLift)
     }
   }
 
