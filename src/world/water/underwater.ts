@@ -39,7 +39,7 @@ import type { Game } from '../../core/Game'
 import type { Terrain } from '../Terrain'
 import { paletteFor } from '../terrain/palettes'
 import { cameraInLava, cameraInWater, cameraInWaterNode, liquidDaylight } from './daylight'
-import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
+import { LENS_BAND, drawnSeaNearNow, lensBlend, lensCockpitDryNode, lensCoverNow, lensNearSeaNow, mediumHere, resetDrawnSea, setLensCamera, setLensCockpitDry, setLensPlane, undersideHaze, waterSplitView } from './drawnSurface'
 import { activeCockpitTopY, isInsideActiveCockpit, outsideCockpit, syncCutout } from './vehicleCutout'
 import { callLavaMedium } from './lavaMedium'
 import { underwaterShafts } from './shafts'
@@ -51,7 +51,7 @@ import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { resetWaterSplitSurface, setWaterSplitSurface } from './sideOfSurface'
 import { waterField } from '../weather/waterLevelMap'
 import { resetWaterSight, waterSight } from './sight'
-import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, CAUSTIC_RIVER_SLOTS, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, CAUSTIC_WATERFALL_MAX_SLOPE, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
+import { CAUSTIC_FACE_FROM, CAUSTIC_FACE_TO, CAUSTIC_FADE_FROM, CAUSTIC_FADE_TO, CAUSTIC_NO_LEVEL, CAUSTIC_RIVER_SLOTS, CAUSTIC_SKY_FROM, CAUSTIC_SKY_TO, CAUSTIC_WATERFALL_MAX_SLOPE, UNDERWATER_DEFAULTS, type UnderwaterSettings, underwaterExposureScale, underwaterLook, underwaterRamp, causticDepthRange, underwaterLighting } from './waterEffectsMath'
 import { type WaterBody, primaryWaterBody, waterBodyAt } from './waterBody'
 import type { TerrainData } from '../terrain/generate'
 import { KIND_VOLCANIC, isLandlocked } from '../terrain/settings'
@@ -634,8 +634,13 @@ export class Underwater {
       const p = positionWorld
       // The medium this pixel is seen from: the lens-wide blend, or per pixel at the near plane
       // while the lens is at the sea's surface (drawnSurface.ts), so the underwater look ends
-      // exactly where the drawn sea (water or lava) does.
+      // exactly where the drawn sea (water or lava) does. While the Ride camera sits inside a dry
+      // cockpit (#424, #1328), keep cockpit interior fragments dry while every outside pixel below
+      // the waterline receives full per-pixel underwater shading.
       const here = mediumHere(blend, undefined, includeWater || includeLava).toVar()
+      If(lensCockpitDryNode.greaterThan(0.5), () => {
+        here.mulAssign(outsideCockpit(p, float(0)))
+      })
       const distSq = positionView.dot(positionView).toVar()
       const lit = vec3(output.rgb).toVar()
       // A material that says it never lies under the water (sea ice) carries no caustics and no water column
@@ -1144,11 +1149,12 @@ export class Underwater {
     setLensCockpitDry(inCockpit)
     const kind = knownKind !== undefined ? knownKind : (this.terrain.liquidKindAt?.(p.x, p.z) ?? null)
     const surface = knownSurface !== undefined ? (waterUnderwater.value && kind ? knownSurface : -Infinity) : (waterUnderwater.value && kind ? this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity : -Infinity)
-    // Inside a dry cockpit cutout (#424), suppress premature underwater lens tint while the roof
-    // still breaks the surface; once the roof submerges, ramp smoothly from the roof depth.
+    // Inside a dry cockpit cutout (#424), keep cockpit interior dry and wait for the roof to
+    // submerge before whole-lens audio/tint ramps, while keeping per-pixel waterline splitting
+    // live for every outside-world pixel below the surface (#1328).
     const depth = inCockpit ? surface - activeCockpitTopY() : surface - p.y
     const wet = Number.isFinite(depth) && depth > 0
-    const split = inCockpit ? (setLensPlane(false), false) : this.lensPlane(kind, surface)
+    const split = this.lensPlane(kind, surface)
     const nearSea = lensNearSeaNow()
     const effectiveWash = inCockpit ? 0 : wash
     // The look deepens over the first 0.45 m below the lens, eased, and follows at a bounded
@@ -1205,9 +1211,11 @@ export class Underwater {
       this.extinction.value = 2.3 / LAVA_VISIBILITY
     } else if (wet || effectiveWash > 0 || nearSea) {
       // At the sea's surface the look is decided per pixel: the water's colours must be ready
-      // for the pixels below the line even while the lens centre is above it.
+      // for the pixels below the line even while the lens centre is above it. Normalize for
+      // low daytime scene exposure (e.g. Alpine noon ~0.14) so sunlit water stays luminous (#1328).
+      const expScale = underwaterExposureScale(this.game.renderer?.toneMappingExposure)
       this.lava.value = 0
-      this.tint.value.setRGB(look.red, look.green, look.blue)
+      this.tint.value.setRGB(look.red * expScale, look.green * expScale, look.blue * expScale)
       this.syncTintHue()
       this.extinction.value = look.extinction
     } else if (this.blend.value === 0) {
@@ -1239,7 +1247,7 @@ export class Underwater {
     // so dry hillsides near waterfalls, rivers, and elevated lakes never receive underwater caustics.
     const sl = seaLevel()
     const waterCross = cover === 'split' || cover === 'under'
-    const lensInWater = (wet || waterCross) && kind === 'water'
+    const lensInWater = (wet || waterCross || split) && kind === 'water'
     this.causticLevel.value = lensInWater ? surface : seaIsWater ? sl : CAUSTIC_NO_LEVEL
     this.bedSeaLevel.value = seaIsWater ? sl : leadWater && lensInWater ? surface : CAUSTIC_NO_LEVEL
     this.updateElevatedCausticMask(p.x, p.z, wrap, terrainData, surface, lensInWater)

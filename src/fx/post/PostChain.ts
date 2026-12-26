@@ -1246,9 +1246,10 @@ export class PostChain {
     const focusDepth = Math.max(0, lens?.depth ?? 0)
     u.focusDepth.value = focusDepth
     u.opticsDepthFade.value = smooth01(0, 35, focusDepth) * 0.13
-    // The film at the waterline: only while the near plane is cut by a surface.
+    // The film at the waterline: active whenever the near plane is cut by a surface, including
+    // shed `base` graphs so governor shedding never degrades split views to a hard cut (#1328).
     const meniscusWidth = Math.max(0.5, waterMeniscusWidth.value)
-    ;(u.meniscus.value as THREE.Vector2).set(effects && cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
+    ;(u.meniscus.value as THREE.Vector2).set(cover === 'split' ? waterMeniscusBlur.value : 0, meniscusWidth)
     u.invMeniscusWidth.value = 1 / meniscusWidth
     if (u.meniscus.value.x > 0) {
       // World up along the camera's right and up axes; uv's y runs down the screen.
@@ -3015,31 +3016,34 @@ export class PostChain {
       hdrStages.push((inHdr, ctx) => applyFocus(inHdr, ctx.pw))
     }
 
-    if (drawsEffects(tier)) {
-      // The film at the waterline (issue 278). Where a surface crosses the lens a film of liquid
+    if (tier !== 'off') {
+      const hasOptics = drawsEffects(tier)
+      // The film at the waterline (issue 278, #1328). Where a surface crosses the lens a film of liquid
       // clings to the glass: a wedge a few pixels wide that smears what is seen through it and
-      // bends it toward the line. So the air and the water meet in a soft band, not a cut. Five
-      // taps across the line inside the band; elsewhere, and always away from a surface, nothing.
+      // bends it toward the line. So the air and the water meet in a soft band, not a cut. Kept
+      // even in shed `base` graphs (u.meniscus.x == 0 skips all taps away from a split waterline).
       const applyLensWater = Fn(([sharp, pw]: [N, N]) => {
         const c = vec3(sharp).toVar()
-        If(u.optics.greaterThan(0), () => {
-          const at = uv().toVar()
-          const radial = at.sub(.5).mul(2).toVar()
-          const r2 = radial.dot(radial).toVar()
-          // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
-          If(r2.greaterThan(0.25), () => {
-            const wet = u.optics.mul(postWaterMedium(pw, float(1))).toVar()
-            // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
-            If(wet.greaterThan(0.001), () => {
-              const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
-              const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet).toVar()
-              const centre = color.sample(at).level(float(0)).toVar()
-              const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
-              const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
-              c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(u.opticsDepthFade))))
+        if (hasOptics) {
+          If(u.optics.greaterThan(0), () => {
+            const at = uv().toVar()
+            const radial = at.sub(.5).mul(2).toVar()
+            const r2 = radial.dot(radial).toVar()
+            // Skip sqrt, screenMedium, and all 3 full-res HDR taps inside the central r <= 0.5 disc (~20% of screen).
+            If(r2.greaterThan(0.25), () => {
+              const wet = u.optics.mul(postWaterMedium(pw, float(1))).toVar()
+              // Skip all 3 full-res HDR taps on dry pixels above the waterline during split-view.
+              If(wet.greaterThan(0.001), () => {
+                const edge = hermite(r2.sqrt(), 0.5, 1 / 0.88).toVar()
+                const offset = radial.mul(u.invScreenSize).mul(edge).mul(wet).toVar()
+                const centre = color.sample(at).level(float(0)).toVar()
+                const red = color.sample(at.add(offset)).level(float(0)).r.sub(centre.r)
+                const blue = color.sample(at.sub(offset)).level(float(0)).b.sub(centre.b)
+                c.assign(c.add(vec3(red, 0, blue)).max(0).mul(float(1).sub(edge.mul(wet).mul(u.opticsDepthFade))))
+              })
             })
           })
-        })
+        }
         If(u.meniscus.x.greaterThan(0.01), () => {
           const at = uv().toVar()
           const px = pw.y.toVar()
@@ -3688,10 +3692,10 @@ export class PostChain {
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
     const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
     const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
-    // Only evaluate the 9x9 drawn-sea clipmap waterline lookup when at least one active HDR stage
-    // reads `ctx.pw` (directly via focus/lens-water/sun-effects or indirectly via `ctx.vis`).
-    // Shed `base` graphs with no clouds or sky banks omit `evalPostWaterSurface` entirely (#151, #445).
-    const needsPw = Boolean(needsSharedVis || focusOn || drawsEffects(tier) || sunProbeOn)
+    // Keep `evalPostWaterSurface` in active post graphs (`base`, `lite`, `full`) so waterline
+    // meniscus blur stays crisp even when the governor sheds effects to `base` (#1328). Away from
+    // water `postNear == 0` skips the entire lookup via one uniform branch.
+    const needsPw = Boolean(needsSharedVis || focusOn || tier !== 'off' || sunProbeOn)
     // Unproject a finite-depth view ray once per fullscreen vertex and linearly interpolate across
     // the screen: normalizing yields the exact world view ray with zero depth load and zero mat4
     // multiplies per fragment (allowing sky-bank & sun-cone guards to reject before touching depth).
