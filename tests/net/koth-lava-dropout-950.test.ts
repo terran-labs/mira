@@ -59,6 +59,7 @@ function makeKothRoomHarness() {
     sent: (string | Uint8Array)[]
     sentJson: Record<string, unknown>[]
     open(): void
+    send(data: string | Uint8Array): void
     drop(): void
   }
 
