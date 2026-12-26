@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -1132,6 +1133,103 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
     expect(low.warmedLevels).toContain(0)
     expect(low.markedShades).toContain(0)
   } finally {
+    params.set(vehicleShading.def.id, prevShade)
+  }
+})
+
+it('keeps Desktop High relief warming on entry shading so Auto High->Medium->Minimal never switches to unwarmed tier 1 (#962)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const prevShade = vehicleShading.value
+  const scene = new Scene()
+  const vehicle = new Group()
+  const body = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x3366aa }), 'paint'))
+  body.name = 'body'
+  const canopy = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x22ccff }), 'canopy'))
+  canopy.name = 'Canopy'
+  vehicle.add(body, canopy)
+  scene.add(vehicle)
+  params.set(vehicleShading.def.id, 2) // Desktop High entry shading
+  const disposeShowroom = applyShowroom(vehicle, () => {})
+  try {
+    const tier2BodyMat = body.material
+    const tier2CanopyMat = canopy.material
+    const warmedLevels: number[] = []
+    const markedShades: number[] = []
+    const materialsByLevel = new Map<number, { body: unknown; canopy: unknown }[]>()
+    let activePresetLevel: number | null = null
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => {
+        if (activePresetLevel !== null && body.layers.mask !== 0) {
+          const seen = materialsByLevel.get(activePresetLevel) ?? []
+          seen.push({ body: body.material, canopy: canopy.material })
+          materialsByLevel.set(activePresetLevel, seen)
+        }
+        backend.createRenderPipeline({ object: body, scene, pipeline: {}, geometry: body.geometry }, null)
+      }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? 'off' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        warmedLevels.push(preset.level)
+        activePresetLevel = preset.level
+        try {
+          await warm.yieldFrame('Preparing relief')
+          warm.draw()
+        } finally {
+          activePresetLevel = null
+        }
+      },
+    }
+    const desktopShading = [0, 0, 1, 2, 3, 3]
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [],
+      scene,
+      backend: 'webgpu',
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => desktopShading[level] }),
+        markVehicleShadingWarmed: (tier: number) => { markedShades.push(tier) },
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+
+    // Relief PostChain and Minimal direct-to-canvas targets still warm.
+    expect(warmedLevels).toContain(2)
+    expect(warmedLevels).toContain(1)
+    expect(warmedLevels).toContain(0)
+    // Every relief level draw (Medium, Low, Minimal, both discovery and confirmation) uses the exact tier-2 entry materials.
+    for (const lvl of [2, 1, 0]) {
+      const seen = materialsByLevel.get(lvl) ?? []
+      expect(seen.length).toBeGreaterThan(0)
+      for (const entry of seen) {
+        expect(entry.body).toBe(tier2BodyMat)
+        expect(entry.canopy).toBe(tier2CanopyMat)
+      }
+    }
+    // Only entry shading (tier 2) is marked warmed; tier 1 (Medium) and tier 0 (Low/Minimal) are NOT
+    // marked warmed under Medium's unclouded graph so Auto drops never trigger tier-1 glass/paint rebuilds.
+    expect(markedShades).toContain(2)
+    expect(markedShades).not.toContain(1)
+    expect(markedShades).not.toContain(0)
+  } finally {
+    disposeShowroom()
+    body.geometry.dispose()
+    canopy.geometry.dispose()
     params.set(vehicleShading.def.id, prevShade)
   }
 })
