@@ -22,7 +22,8 @@ import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
 import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
-import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
+import { clearCampViews } from '../../flora/campViews'
+import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
@@ -67,7 +68,8 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
   plants?: readonly WorldPlant[], leads?: LeadPlan | null): Generator<SliceStep, ResidentPlans> {
   plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
-  const survey = yield* surveyResidentSteps(data, sampler, clear, plants, leads)
+  const planting = campPlantings.get(plants[0])?.survey ?? plants
+  const survey = yield* surveyResidentSteps(data, sampler, clear, planting, leads)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -77,8 +79,11 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
-    const meadow = { plants, seed: data.seed, ground: world.ground, clear }
-    const clearPlants = campClearing(data.size, plants, survey.trunks)
+    // The old walk decides whether a site fits. Clearing its view earlier
+    // could make a previously rejected site win and move the camp.
+    const before = { ...yeti.group, members: yeti.group.members.map(m => ({ ...m })), stops: yeti.group.stops.slice() }
+    const meadow = { plants: planting, seed: data.seed, ground: world.ground, clear }
+    const clearPlants = campClearing(data.size, planting, survey.trunks)
     // An open walking approach may require a different meadow. Preserve
     // the space base setback on alternate sites, including the local round.
     const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
@@ -151,6 +156,19 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
         gathering = { ...local, local: true }
         seatFamily(gathering, world.ground)
         round = localRound(yeti, gathering, data.size)
+      }
+    }
+    if (gathering) {
+      yield
+      const moved = yield* clearCampViews(gathering, sampler, plants)
+      yield
+      if (moved && !gathering.local) {
+        yeti.group = before
+        round = yield* campRoundSteps(yeti, gathering, data.size, undefined, { ...meadow, plants }, true)
+        if (!round) {
+          gathering.local = true
+          round = localRound(yeti, gathering, data.size)
+        }
       }
     }
   }
