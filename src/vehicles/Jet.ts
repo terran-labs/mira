@@ -392,6 +392,10 @@ export class Jet extends Vehicle {
     this.rayDeckY = deckY
     return any
   }
+  private omniGroundContact(k: number): OmniWheelContact | null {
+    const wheel = this.omniWheelContacts[k]
+    return this.omniTireContacts > 0 && wheel.hit && wheel.ny > GEAR_OMNI_GROUND_MIN ? wheel : null
+  }
   /**
    * On-gear progressive oleo damping (`WheelSuspension.progressiveSuspensionLoad`) and true-surface-normal
    * taxi/landing rollout traction (`BrushDrivetrain.frictionCircle`) so sloped ramps and hillsides never
@@ -410,11 +414,21 @@ export class Jet extends Vehicle {
     const share = mass / GEAR_STRUTS.length
     const g = weight / mass
     const com = this.body.worldCom()
+    // During a standing drop one wheel can land well before the others.
+    // Share the parking brake among the struts that can actually apply it.
+    let brakeShare = share
+    if (this.standHold && this.omniTireContacts > 0) {
+      let supports = 0
+      for (let k = 0; k < GEAR_STRUTS.length; k++) {
+        if (this.gearStruts[k].hit || this.omniGroundContact(k)) supports++
+      }
+      if (supports) brakeShare = mass / supports
+    }
     let gfx = 0, gfy = 0, gfz = 0, gtx = 0, gty = 0, gtz = 0
     for (let k = 0; k < GEAR_STRUTS.length; k++) {
       const st = this.gearStruts[k]
-      const owc = this.omniTireContacts > 0 ? this.omniWheelContacts[k] : null
-      const useOmni = owc !== null && owc.hit && owc.ny > GEAR_OMNI_GROUND_MIN
+      const owc = this.omniGroundContact(k)
+      const useOmni = owc !== null
       if (!useOmni && !st.hit) continue
       const px = useOmni ? owc.px : st.px
       const py = useOmni ? owc.py : st.py
@@ -453,10 +467,10 @@ export class Jet extends Vehicle {
       let side = 0, along = 0
       if (strutLoad > 0 && liftUnload > 0) {
         // Resist lateral velocity and cross-slope gravity projection (+g * try_ opposes -g * try_ downhill).
-        side = (-vSide * share * 9.0 + share * g * try_) * liftUnload
+        side = (-vSide * brakeShare * 9.0 + brakeShare * g * try_) * liftUnload
         if (this.standHold || this.input.brakes || (!isThrusting && Math.abs(vFwd) < 2.5)) {
           const brakeGain = this.standHold || this.input.brakes ? 6.0 : 3.0
-          along = (-vFwd * share * brakeGain + share * g * tfy) * liftUnload
+          along = (-vFwd * brakeShare * brakeGain + brakeShare * g * tfy) * liftUnload
         } else {
           along = -vFwd * share * 0.15 * liftUnload
         }
