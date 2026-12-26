@@ -159,7 +159,11 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
         // Check both ordinary and parked tracks with this delay in place.
         const gap = previous < 0 ? 0 : 2 + (coatRadius(i) + coatRadius(previous)) /
           Math.min(into.speed, routes[previous].into.speed)
-        const row = duration + gap - into.move
+        // A walker coming from the other side has to circle the stones
+        // before the following neighbour can turn into the same opening.
+        const crossing = previous >= 0 && depth[previous] < 0 && depth[i] < 0 &&
+          (from.x - hearth.x)*approach.z*sideOfSeat - (from.z - hearth.z)*approach.x*sideOfSeat < 0
+        const row = duration + gap + (crossing ? 5 : 0) - into.move
         let delay = Math.max(spec.lag, row)
         let latest = Math.max(delay, duration + 2)
         // One timetable for both paths, independent of traffic on this client.

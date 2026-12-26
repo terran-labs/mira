@@ -220,9 +220,20 @@ export function yetiCrowd(family: readonly Resident[], hearth?: { x: number; z: 
     const w = walkers[one.index], p = one.pose
     const dt = w.time === previous || w.time === shown ? shown - w.time : -1
     if (w.legs !== one.member.legs) { w.legs = one.member.legs; w.pace = walkSpeed(one) }
-    w.vx = dt > 0 ? (p.x - w.rawX) / dt : 0
-    w.vz = dt > 0 ? (p.z - w.rawZ) / dt : 0
-    w.time = shown; w.rawX = p.x; w.rawZ = p.z
+    // The foot path is allowed closer to the fire than the coat. Aim
+    // around its rim before contact so crossing walkers keep their pace.
+    let x = p.x, z = p.z
+    if (fire) {
+      const dx = x - fire.x, dz = z - fire.z
+      const r = Math.hypot(dx, dz), reach = fire.radius + w.radius
+      if (r > 0 && r < reach) {
+        x = fire.x + dx * reach / r
+        z = fire.z + dz * reach / r
+      }
+    }
+    w.vx = dt > 0 ? (x - w.rawX) / dt : 0
+    w.vz = dt > 0 ? (z - w.rawZ) / dt : 0
+    w.time = shown; w.rawX = x; w.rawZ = z
     w.steerX = w.steerZ = 0
     others.length = 0
     if (fire) others.push(fire)

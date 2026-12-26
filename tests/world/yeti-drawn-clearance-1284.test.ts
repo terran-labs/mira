@@ -7,6 +7,7 @@ import { emptyInput } from '../../src/core/Input'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import type { CastHandle } from '../../src/world/creatures/cast'
 import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
+import { coatRadius } from '../../src/world/creatures/glacialFauna/yetiCrowd'
 import { YETI_FAMILY } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { setWorldPeople } from '../../src/world/people'
@@ -64,6 +65,45 @@ function silhouette(meshes: THREE.SkinnedMesh[]) {
   }
 }
 
+// Check triangles, not just the few prop centres with physics colliders.
+// A triangle's projected box contains its whole face. Bucket nearby boxes
+// together for the many frames when nobody is within reach of that prop.
+function furniture(camp: THREE.Object3D) {
+  type Box = { l: number; r: number; b: number; t: number; name: string }
+  const bins = new Map<string, Box & { faces: Box[] }>()
+  camp.traverseVisible(mesh => {
+    if (!(mesh instanceof THREE.Mesh) || !/^(Yeti camp (frame|wool|festive)|Hearth stones)/.test(mesh.name)) return
+    const { index, attributes: { position: p } } = mesh.geometry
+    const margin = mesh.name.startsWith('Hearth') ? .6 : .05
+    for (let k = 0; k < (index?.count ?? p.count); k += 3) {
+      const i = index?.getX(k) ?? k, j = index?.getX(k+1) ?? k+1, n = index?.getX(k+2) ?? k+2
+      const l = Math.min(p.getX(i), p.getX(j), p.getX(n)), r = Math.max(p.getX(i), p.getX(j), p.getX(n))
+      const b = Math.min(p.getZ(i), p.getZ(j), p.getZ(n)), t = Math.max(p.getZ(i), p.getZ(j), p.getZ(n))
+      const key = `${Math.floor(l)},${Math.floor(b)},${margin}`
+      if (!bins.has(key)) bins.set(key, { l, r, b, t, name: mesh.name, faces: [] })
+      const bin = bins.get(key)!
+      bin.l = Math.min(bin.l, l); bin.r = Math.max(bin.r, r)
+      bin.b = Math.min(bin.b, b); bin.t = Math.max(bin.t, t)
+      bin.faces.push({ l, r, b, t, name: mesh.name })
+    }
+  })
+  const groups = [...bins.values()]
+  for (const name of ['frame', 'wool', 'festive', 'Hearth']) {
+    expect(groups.some(g => g.faces.some(f => f.name.includes(name))), name).toBe(true)
+  }
+  const distance2 = (p: Box, x: number, z: number) =>
+    Math.max(0, p.l - x, x - p.r)**2 + Math.max(0, p.b - z, z - p.t)**2
+  return (i: number, x: number, z: number, time: number) => {
+    for (const bin of groups) {
+      const margin = bin.name.startsWith('Hearth') ? .6 : .05
+      const limit = (coatRadius(i) - .025 + margin)**2
+      if (distance2(bin, x, z) >= limit) continue
+      for (const face of bin.faces) if (distance2(face, x, z) < limit)
+        throw Error(`Walker ${i} at ${x},${z} within ${margin} of ${face.name} at ${time}: ${JSON.stringify(face)}`)
+    }
+  }
+}
+
 it('leaves five centimetres between dressed Yetis for a full Glacial day, including the baby', () => {
   const seed = 526290, start = 1_800_000_000
   let now = start
@@ -81,7 +121,7 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
   const terrain = new ProceduralTerrain(game, seed)
   const family = (terrain as unknown as { fauna: CastHandle }).fauna.glacial!
   try {
-    const { hearth: h, seats } = family.plans.gathering!
+    const { hearth: h, seats, approach: a } = family.plans.gathering!
     camera.position.set(h.x, h.y + 6, h.z)
     camera.updateMatrixWorld()
     family.update(.1)
@@ -106,12 +146,26 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     expect(bodies[carrier].some(m => m.name.endsWith('near wool pack'))).toBe(true)
     expect(bodies[carrier].some(m => m.name.includes('baby, near coat'))).toBe(true)
     const support = bodies.map(silhouette)
+    const check = furniture(scene.getObjectByName('Yeti camp')!)
+    function clearance(t: number) {
+      let home = 0, grown = false
+      for (const { pose, index } of family.residents.yeti) {
+        const x = pose.x - h.x, z = pose.z - h.z
+        if (x*x + z*z >= 25*25) continue
+        home++
+        const age = YETI_FAMILY[index].age
+        grown ||= age === 'elder' || age === 'adult'
+        if (x*x + z*z < 14*14) check(index, x*a.z - z*a.x, x*a.x + z*a.z, t)
+      }
+      if (home < 3 || !grown) throw Error(`Only ${home} at the fire at ${t}, grown host: ${grown}`)
+    }
     const day = effectiveDayLength()
     let minimum = Infinity, walked = false, seated = false, comparisons = 0
     let worst = ''
     for (let t = .25; t <= day; t += .25) {
       now = start + t
       family.update(30.1 + t)
+      clearance(t)
       for (const root of roots) root.updateWorldMatrix(true, true)
       walked ||= family.residents.yeti.some(one => one.pose.speed > 0)
       seated ||= family.residents.yeti.every(({ pose, index }) => pose.rest > .9 &&
@@ -132,6 +186,18 @@ it('leaves five centimetres between dressed Yetis for a full Glacial day, includ
     console.info('Glacial coat clearance lower bound', { h, day, comparisons, minimum, worst, seated, walked })
     expect(minimum, worst).toBeGreaterThanOrEqual(.05)
     expect(walked && seated).toBe(true)
+    // A car requesting the aisle moves the two back rows and both front
+    // seats. Check the entire transfer as well as the outside places.
+    const group = family.plans.yeti!.group
+    const dusk = group.cycle + family.plans.campRest!.arrive - group.phase
+    const car = { id: 8, x: h.x - 5*a.x, y: h.y + 1, z: h.z - 5*a.z, driving: true }
+    for (let tick = 0; tick <= 180; tick++) {
+      const t = dusk + 35 + tick / 10
+      const cars = tick < 120 ? [car] : []
+      family.residents.watch(cars, t, .1)
+      for (const one of family.residents.yeti) family.residents.advance(one, t, t, [], cars)
+      clearance(t)
+    }
   } finally {
     terrain.dispose()
     game.world.free()
