@@ -124,7 +124,7 @@ function neighbour(field: AbyssalField, p: WhaleSharkPose, length: number, strok
   }
 }
 
-it('keeps shark bodies apart at ordinary vents and meetings and out of the whale watch all day', () => {
+it('keeps shark bodies apart at ordinary vents and meetings and out of the whale watch through a full circuit', () => {
   for (const seed of seeds) {
     const { data, sea, field } = tropic(seed)
     const plan = planWorldWhaleSharks(data, sea, whaleSharkOptions())
@@ -145,10 +145,14 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
       }
     }
     const watch = plan.watch!, start = 1_800_000_000
-    for (let t = start; t < start + effectiveDayLength(); t += .5) {
+    // The circuit outlasts a Tropic day. The crowded departure was
+    // 2,364 seconds in, long after the sun had come round again.
+    for (let t = start; t < start + plan.cycle; t += .5) {
       for (let i = 0; i < sharks.length; i++) {
         const a = sharks[i]
         const p = whaleSharkPose(plan, a.fi, a.mi, t, a.p)
+        if (p.mood !== 'breach' && Math.abs(p.vy) > 1.5)
+          throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} moves vertically at ${p.vy} m/s at ${t}`)
         // One camera per family, without reactions from lenses or vehicles.
         if (!a.mi) field.step(.1, p, [], 1, data.size, t)
         const hit = neighbour(field, p, a.length, a.stroke, plan.cruise)

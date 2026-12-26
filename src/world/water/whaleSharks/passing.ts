@@ -16,12 +16,17 @@ interface Sounding { bodies: Body[]; crossings: Crossing[] }
 interface Chart {
   index: number[][]
   samples: Map<number, Sounding>
+  windows: Map<number, Window>
   dives: Map<number, Float64Array>
 }
 // The plan checks every second. A heavy swimmer changes its slope over
 // several seconds, even when many neighbours pass in the same instant.
-const KNOT = 3
-const EASE = 10
+const KNOT = 2
+// Allow a metre a second for the pass itself, leaving room for the
+// ordinary climb along the route and the rise and fall of the stroke.
+const RATE = 1
+const REACH = 16 // knots each way, enough to ease into a 32 m dive
+const COUNT = 2 * REACH + 1
 const charts = new WeakMap<WhaleSharkPlan, Chart>()
 
 // Distances from the middle, half-width, height above and below, all in
@@ -81,65 +86,100 @@ function sounding(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample)
     }
   }
   const result = { bodies, crossings }
-  if (chart.samples.size >= 48) chart.samples.delete(chart.samples.keys().next().value!)
+  if (chart.samples.size >= COUNT * KNOT + 16) chart.samples.delete(chart.samples.keys().next().value!)
   chart.samples.set(t, result)
   return result
+}
+
+interface Window {
+  near: Sounding
+  space: Float64Array
+  crossings: Crossing[][]
+}
+
+// A crossing has to fit throughout the spline span, including the
+// shallower shelf a swimmer will reach while coming out of the dive.
+function windowAt(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Window {
+  const held = chart.windows.get(t)
+  if (held) return held
+  const near = sounding(plan, chart, t, sample)
+  const space = new Float64Array(near.bodies.length).fill(Infinity)
+  const crossings: Crossing[][] = []
+  for (let d = -2 * KNOT; d <= 2 * KNOT; d++) {
+    const here = sounding(plan, chart, t + d, sample)
+    for (let i = 0; i < space.length; i++) {
+      const available = near.bodies[i].p.y - here.bodies[i].bed
+      space[i] = Math.min(space[i], Math.max(0, available - .25))
+    }
+    if (Math.abs(d) > KNOT) continue
+    for (const c of here.crossings) {
+      const row = crossings[c.lower] ??= []
+      const existing = row.find(r => r.upper === c.upper)
+      if (existing) existing.gap = Math.max(existing.gap, c.gap)
+      else row.push({ ...c })
+    }
+  }
+  const result = { near, space, crossings }
+  if (chart.windows.size >= COUNT + 8) chart.windows.delete(chart.windows.keys().next().value!)
+  chart.windows.set(t, result)
+  return result
+}
+
+// A chain of neighbours can require much more depth than a single pair.
+// Limit the slope of the whole path, not the contribution of each pair.
+// Sweep in both directions so a passing animal starts to make room early.
+function spread(row: Float64Array, start: number, step: number): void {
+  const last = start + COUNT - 1
+  for (let i = start + 1; i <= last; i++) row[i] = Math.max(row[i], row[i - 1] - step)
+  for (let i = last - 1; i >= start; i--) row[i] = Math.max(row[i], row[i + 1] - step)
 }
 
 function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Float64Array {
   const held = chart.dives.get(t)
   if (held) return held
-  const { bodies } = sounding(plan, chart, t, sample)
-  const depth = new Float64Array(bodies.length)
-  const limit = new Float64Array(bodies.length)
-  const surface = new Float64Array(bodies.length)
-  for (let i = 0; i < bodies.length; i++) {
-    const { p, length } = bodies[i]
-    surface[i] = Math.min(0, p.y - (plan.sea - 1 - .12 * length))
-    limit[i] = Infinity
-  }
-  // Keep full clearance through the nearest two knots and ease toward
-  // it on both sides. A young animal can pass several adults at a stop.
-  const requests: { upper: number; required: number; weight: number }[][] = []
-  for (let d = 1 - KNOT - EASE; d < KNOT + EASE; d++) {
-    const u = Math.min(1, (KNOT + EASE - Math.abs(d)) / EASE)
-    const w = u * u * (3 - 2 * u)
-    const here = sounding(plan, chart, t + d, sample)
-    // The whole spline span must fit over a shelf. Start levelling off
-    // before a shallower cell instead of clipping a dive at its boundary.
-    if (Math.abs(d) <= 2 * KNOT) for (let i = 0; i < bodies.length; i++) {
-      const space = bodies[i].p.y - here.bodies[i].bed
-      limit[i] = Math.min(limit[i], Math.max(0, space - .25))
+  const windows: Window[] = []
+  for (let d = -REACH; d <= REACH; d++) windows.push(windowAt(plan, chart, t + d * KNOT, sample))
+  const n = windows[REACH].near.bodies.length
+  const lift = new Float64Array(n * COUNT).fill(-Infinity), ceiling = new Float64Array(n * COUNT)
+  const drop = new Float64Array(n * COUNT), result = new Float64Array(n)
+
+  // Starting at the bottom, pass the bed constraint up to every
+  // neighbour. A little lift above a crossing shares the effort.
+  for (let i = n - 1; i >= 0; i--) {
+    const row = i * COUNT
+    for (let k = 0; k < COUNT; k++) {
+      const w = windows[k], { p, length } = w.near.bodies[i]
+      const top = ceiling[row + k] = Math.max(0, plan.sea - 1 - .12 * length - p.y)
+      lift[row + k] = Math.min(top, Math.max(lift[row + k], -w.space[i]))
     }
-    for (const c of here.crossings) {
-      const { upper, lower, gap } = c
-      const required = bodies[lower].p.y - bodies[upper].p.y + gap
-      const row = requests[lower] ??= []
-      row.push({ upper, required, weight: w })
+    spread(lift, row, RATE * KNOT)
+    for (let k = 0; k < COUNT; k++) {
+      const w = windows[k], bodies = w.near.bodies, contacts = w.crossings[i]
+      if (!contacts || bodies[i].p.mood === 'breach') continue
+      for (const c of contacts) {
+        const j = c.upper * COUNT + k
+        const needed = bodies[i].p.y - bodies[c.upper].p.y + c.gap
+        lift[j] = Math.max(lift[j], lift[row + k] + needed)
+        drop[j] = Math.min(drop[j], -.5 * needed)
+      }
     }
   }
-  // Work back from the bed first. On a shelf the swimmer above has to
-  // lift too. Propagate the available depth through the entire group.
-  for (let i = bodies.length - 1; i >= 0; i--) {
-    if (!requests[i] || bodies[i].p.mood === 'breach') continue
-    for (const { upper, required, weight } of requests[i]) {
-      const space = limit[i] / weight - required
-      limit[upper] = Math.max(surface[upper], Math.min(limit[upper], space))
-      // Share the change of depth so the lower swimmer needn't dive
-      // the full height of both bodies to get under the other.
-      depth[upper] = Math.max(surface[upper], Math.min(depth[upper], -.5 * weight * required))
+  for (let i = 0; i < n; i++) {
+    const row = i * COUNT
+    for (let k = 0; k < COUNT; k++) {
+      const w = windows[k], bodies = w.near.bodies, contacts = w.crossings[i]
+      if (contacts) for (const c of contacts) {
+        const needed = bodies[i].p.y - bodies[c.upper].p.y + c.gap
+        drop[row + k] = Math.max(drop[row + k], drop[c.upper * COUNT + k] + needed)
+      }
+      drop[row + k] = Math.min(-lift[row + k], Math.max(-ceiling[row + k], drop[row + k]))
     }
-  }
-  for (let i = 0; i < bodies.length; i++) {
-    if (bodies[i].p.mood === 'breach') { depth[i] = 0; continue }
-    if (requests[i]) for (const { upper, required, weight } of requests[i]) {
-      depth[i] = Math.max(depth[i], weight * (depth[upper] + required))
-    }
-    depth[i] = Math.min(limit[i], depth[i])
+    spread(drop, row, RATE * KNOT)
+    result[i] = drop[row + REACH]
   }
   if (chart.dives.size >= 24) chart.dives.delete(chart.dives.keys().next().value!)
-  chart.dives.set(t, depth)
-  return depth
+  chart.dives.set(t, result)
+  return result
 }
 
 /** A cubic spline makes the start and end of each dive continuous in velocity. */
@@ -155,7 +195,7 @@ export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: nu
     for (let rank = 0; rank < ranks; rank++) for (const f of plan.families) {
       if (rank < f.members.length) index[f.index][rank] = n++
     }
-    charts.set(plan, chart = { index, samples: new Map(), dives: new Map() })
+    charts.set(plan, chart = { index, samples: new Map(), windows: new Map(), dives: new Map() })
   }
   const i = chart.index[fi][mi], k = KNOT * Math.floor(t / KNOT), u = (t - k) / KNOT, v = 1 - u
   return (v ** 3 * dive(plan, chart, k - KNOT, sample)[i]

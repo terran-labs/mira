@@ -19,7 +19,7 @@ import {
   whaleSharkAdultLength, whaleSharkBreaches, whaleSharkCruise, whaleSharkCycle, whaleSharkFamilies,
   whaleSharkMinDepth, whaleSharksOn,
 } from '../../../../shared/whaleSharkParams'
-import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
+import { BENTHIC_STRIDE, worldReefLayoutSteps } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
@@ -120,7 +120,7 @@ export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Gene
   }
   // Reefs: raster every formation; a site at each dense cluster (128 m bins of eight or more).
   yield
-  const reef = worldReefLayout(data, sea).instances
+  const reef = (yield* worldReefLayoutSteps(data, sea)).instances
   const bins = new Map<number, { x: number; z: number; top: number; n: number }>()
   const BIN = 128
   const nb = Math.ceil(size / BIN)

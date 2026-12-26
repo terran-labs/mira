@@ -15,7 +15,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { passingDepth } from './passing'
 import { hash2 } from '../../terrain/noise'
 import {
-  BED_CLEARANCE, CURIOUS_SECONDS, RING_BLEND, cellOf,
+  BED_CLEARANCE, CURIOUS_SECONDS, MEET_LAG, RING_BLEND, cellOf,
   type WhaleSharkEvent, type WhaleSharkFamily, type WhaleSharkLeg, type WhaleSharkMood, type WhaleSharkPlan,
 } from './plan'
 
@@ -183,10 +183,11 @@ function ringCentre(plan: WhaleSharkPlan, fam: WhaleSharkFamily, leg: WhaleShark
   let d = tau - leg.start
   if (d < -plan.cycle / 2) d += plan.cycle
   // One slow turn of the pair about the stop through the meeting; both partners see the same angle.
+  if (leg.side < 0) d += MEET_LAG
   const theta = TAU * d / Math.max(60, leg.duration) + (leg.side > 0 ? 0 : Math.PI)
-  const w = ringWindow(plan, fam, leg, tau)
-  out.x += Math.cos(theta) * sep * w
-  out.z += Math.sin(theta) * sep * w
+  // placeAt already blends this centre into the travelling formation.
+  out.x += Math.cos(theta) * sep
+  out.z += Math.sin(theta) * sep
 }
 
 const frame: Frame = { cx: 0, cy: 0, cz: 0, fx: 0, fz: 1 }
@@ -507,9 +508,10 @@ function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out
   }
   // d(yaw)/dt for yaw = atan2(vx, vz).
   out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
-  // Change depth with the broad body nearly level. Only the launch rears up.
-  const pitchLimit = p0.mood === 'breach' ? 1.35 : .12
-  out.pitch = Math.max(-pitchLimit, Math.min(pitchLimit, Math.atan2(vy, Math.max(hv, 0.5)) + p0.pitch))
+  // Follow the climb all the way through a pass. As for yaw, a nearly
+  // stationary swimmer needn't turn on small changes in the swell.
+  const pitch = Math.atan2(vy, Math.max(hv, .5)) + p0.pitch
+  out.pitch = Math.max(-1.35, Math.min(1.35, pitch))
   // A visible roll into every turn, as a heavy body leans on the water.
   out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
   const m = fam.members[mi]
@@ -656,8 +658,8 @@ function* launchWindows(plan: WhaleSharkPlan): Generator<SliceStep, void> {
           const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, p.x, p.z)]
           if (p.y - .12 * length < bed + BED_CLEARANCE * .25) { clear = false; break }
           for (const f of plan.families) {
-            if (f === fam) break
             for (let j = 0; j < f.members.length; j++) {
+              if (f === fam && j === e.member) continue
               placeAt(plan, f, j, cycleTime(plan, f, t), t, null, q)
               // Include a metre of sway on each route in later cycles.
               const reach = .55 * (length + f.members[j].length) + 2

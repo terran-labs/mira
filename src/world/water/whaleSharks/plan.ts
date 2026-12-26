@@ -186,8 +186,8 @@ export const CURIOUS_SECONDS = 150
 export const MEET_SECONDS = 240
 /** Farthest a curious adult leaves its place in the family, metres. */
 export const CURIOUS_REACH = 90
-/** Pod stand-off between two meeting rings' centres, as a multiple of the larger ring's radius. */
-const MEET_SEPARATION = 2.4
+/** Leave time for the first formation to clear the stop before the next one gathers. */
+export const MEET_LAG = 4 * RING_BLEND
 
 const PLAN_STREAM = 717
 
@@ -649,7 +649,7 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     meetOf.set(f, { partner: f + 1, stop, side: 1 })
     meetOf.set(f + 1, { partner: f, stop, side: -1 })
   }
-  // The meeting begins at the same moment of the cycle for both partners.
+  // The partners share the middle of the meeting. Only one family changes formation at a time.
   const meetAt = (f: number): number => draw(seed, Math.min(f, meetOf.get(f)?.partner ?? f), 6) * period
 
   for (const fam of families) {
@@ -663,8 +663,8 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
     }
     const built = yield* buildLegs(grid, size, sea, stops, ext, o, period, meet ? { ...meet, duration: MEET_SECONDS } : null)
     fam.legs = built.legs
-    // Rotate the cycle so a meeting starts at the shared moment; otherwise a seeded phase.
-    fam.phase = meet ? ((meetAt(f) - built.meetStart) % period + period) % period : draw(seed, f, 7) * period
+    // The second family stays in its ring while the first swims away.
+    fam.phase = meet ? ((meetAt(f) - built.meetStart - (meet.side < 0 ? MEET_LAG : 0)) % period + period) % period : draw(seed, f, 7) * period
     fam.events = planEvents(seed, fam, o, period)
   }
   // A family whose itinerary could not be built (no water route at all) is dropped.
@@ -819,7 +819,7 @@ function assemble(
     t += legs[1].duration
   }
   // Stretch the legs so the cycle is exactly `period` long (rounding in the shares above). A
-  // meeting keeps its exact length so both partners arrive and leave together.
+  // meeting keeps its exact length so both rings turn at the same rate.
   const fixed = meet ? legs[0].duration : 0
   const scale = (period - fixed) / (t - fixed)
   let acc = 0
