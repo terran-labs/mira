@@ -49,7 +49,7 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
+import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
@@ -125,7 +125,7 @@ export function plantTop(geometry: THREE.BufferGeometry): number {
  * the height cap, sampled over many cells. For tests and reports.
  */
 export function coverHeights(look: number, treeLine = 100): { top: number; tallest: number; capped: number }[] {
-  const layers = (FLORA[look] ?? FLORA[0]).layers(treeLine)
+  const layers = floraForLook(look).layers(treeLine)
   return layers.map((spec) => {
     // A layer of several shapes reports its tallest: each shape is capped by its own top.
     const tops = layerShapes(spec).map((shape) => plantTop(shape.geometry))
@@ -3531,7 +3531,7 @@ export class GroundCover implements System {
     this.disposeLayers()
     this.clearCover()
     const data = this.sampler.data
-    const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
+    const flora = floraForLook(data.settings.look)
     const ascent = alpineAscentActive(data)
     const glacial = isFreshwaterWorld(data)
     const sierra = sierraForestActive(data)

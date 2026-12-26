@@ -19,6 +19,7 @@ import { HeightSampler } from './sampler'
 import { hash2, subSeed } from './noise'
 import { wrapDelta } from '../../../shared/wrap'
 import { isLandlocked } from './settings'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** Lakes to keep, primary included (the world's own lake and pools are extra). */
 export const INLAND_LAKES_MIN = 3
@@ -473,11 +474,12 @@ export function carveLake(data: TerrainData, lake: InlandLake, seed: number): vo
   void size
 }
 
-/** The inland lakes pass: landlocked worlds only. */
+/** The inland lakes pass: wet landlocked worlds permitted by Biome Canon (#1296 P1). */
 export const inlandLakesPass: TerrainPass = {
   name: 'inlandLakes',
   run(data: TerrainData): void {
-    if (!isLandlocked(data.settings)) return
+    if (data.settings.dry > 0 || !isLandlocked(data.settings)) return
+    if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:inland-lakes')) return
     const seed = subSeed(data.seed, 0x1a4e)
     const lakes = planInlandLakes(data, seed)
     for (const lake of lakes) {

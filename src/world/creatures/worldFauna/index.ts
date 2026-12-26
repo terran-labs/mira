@@ -32,6 +32,7 @@ import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
 import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { CREATURE_SOUND_HOOVES, CREATURE_SOUND_LOON, LOON_SLOT_SECONDS, emitCreatureSound, loonCalls } from '../../creatureSounds'
@@ -1415,7 +1416,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */
 export const ALPINE_FAUNA_RECIPE: WorldFaunaRecipe = {
   id: 'alpine-valley-fauna',
-  matches: (data) => hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2),
+  matches: (data) =>
+    isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-valley-fauna') &&
+    (hasAlpineFaunaHabitat(data) || (hasGlacialBasin(data) && alpineRevision(data.settings) >= 2)),
   create(ctx) {
     const basin = usesGlacialBasinPasses(ctx.data)
     return alpineFaunaSteps(

@@ -9,8 +9,9 @@ import { hash2 } from '../terrain/noise'
 import { generatedWorldName } from '../worldName'
 import { wrapDelta } from '../../../shared/wrap'
 import type { TerrainData } from '../terrain/generate'
+import { centralLandformFor, resolveBiomeContext, riverDropExposure } from '../biomeCanon'
 
-export type GeographyKind = 'range' | 'summit' | 'volcano' | 'peak' | 'mesa' | 'crater' | 'lake' | 'lava-lake' | 'isle' | 'waterfall' | 'lavafall'
+export type GeographyKind = 'range' | 'summit' | 'volcano' | 'peak' | 'mesa' | 'crater' | 'lake' | 'lava-lake' | 'isle' | 'waterfall' | 'lavafall' | 'icefall'
 
 export interface GeographyPlace {
   kind: GeographyKind
@@ -64,6 +65,7 @@ const TITLE: Record<GeographyKind, (root: string) => string> = {
   isle: r => `${r} Isle`,
   waterfall: r => `${r} Falls`,
   lavafall: r => `${r} Lavafall`,
+  icefall: r => `${r} Icefall`,
 }
 
 const SALT = Object.keys(TITLE) as GeographyKind[]
@@ -79,12 +81,17 @@ export function geographyOf(world: GeographyWorld): GeographyPlace[] {
   const apart = (ax: number, az: number, bx: number, bz: number) => Math.hypot(wrapDelta(ax, bx, size), wrapDelta(az, bz, size))
 
   // The great mountain at the centre. A massif is a range as well, under the same name.
+  // Name the central landform from Biome Canon (#1296 P1): Moon is an impact crater, Mars/Fire/Obsidian
+  // are volcanoes, and other worlds are summits (never infer volcano from shape 0 alone).
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea })
   const v = layout.volcano
   const root = placeRoot(seed, v.x, v.z, 1, taken)
   if (layout.massif) add('range', v.x, v.z, v.radius * 0.6, layout.summitHeight, root)
-  add(liquid === 'lava' ? 'volcano' : 'summit', v.x, v.z, Math.max(60, v.calderaRadius * 1.4), layout.summitHeight, root)
+  const centreKind = centralLandformFor(ctx)
+  add(centreKind, v.x, v.z, Math.max(60, v.calderaRadius * 1.4), layout.summitHeight, root)
   const lake = data.lava.lake
-  if (lake && liquid) add(liquid === 'lava' ? 'lava-lake' : 'lake', v.x, v.z, lake.radius, lake.surface, root)
+  const aboveSea = (surface: number) => ctx.dry || ctx.landlocked || !Number.isFinite(sea) || surface > sea + 0.02
+  if (lake && liquid && aboveSea(lake.surface)) add(liquid === 'lava' ? 'lava-lake' : 'lake', v.x, v.z, lake.radius, lake.surface, root)
 
   const peaks = layout.peaks.map(p => ({ ...p, y: heightAt(p.x, p.z) })).filter(p => p.y > sea + PEAK_CLEAR)
   for (const p of peaks) add(p.type === 'mesa' ? 'mesa' : p.type === 'crater' ? 'crater' : 'peak', p.x, p.z, Math.max(40, p.radius * 0.35), p.y)
@@ -104,22 +111,28 @@ export function geographyOf(world: GeographyWorld): GeographyPlace[] {
     add('range', top.x, top.z, top.radius, top.y)
   }
 
-  for (const l of data.inlandLakes ?? []) add('lake', l.x, l.z, l.radius, l.surface)
+  for (const l of data.inlandLakes ?? []) if (aboveSea(l.surface)) add('lake', l.x, l.z, l.radius, l.surface)
   for (const i of layout.isles) if (heightAt(i.x, i.z) > sea + 1) add('isle', i.x, i.z, i.radius * 0.6)
 
   if (liquid && !(liquid === 'water' && data.settings.dry > 0)) {
-    const falls: { x: number; y: number; z: number; height: number }[] = []
+    const isLava = liquid === 'lava'
+    const falls: { x: number; y: number; z: number; height: number; kind: 'waterfall' | 'lavafall' | 'icefall' }[] = []
     for (const r of data.lava.rivers) for (const d of r.drops) {
-      // At the foot of the steepest run: where the sheet lands and a vehicle can stand and look.
+      // Derive finds strictly from exposed reaches (#1296 P1): skip drowned drops and label
+      // wholly frozen drops above the inland ice line as icefalls, never liquid waterfalls.
+      const exposure = riverDropExposure(r, d, sea, ctx.iceLine, isLava, FALL_LEAST)
+      if (exposure === 'hidden') continue
       const foot = r.points[d.steepest.end]
-      if (foot && d.height >= FALL_LEAST) falls.push({ x: foot.x, y: foot.y, z: foot.z, height: d.height })
+      if (!foot) continue
+      const fallKind = isLava ? 'lavafall' : exposure === 'icefall' ? 'icefall' : 'waterfall'
+      falls.push({ x: foot.x, y: Math.max(foot.y, Number.isFinite(sea) ? sea : -Infinity), z: foot.z, height: d.height, kind: fallKind })
     }
     falls.sort((a, b) => b.height - a.height)
     const kept: typeof falls = []
     for (const f of falls) {
       if (kept.length >= FALLS_MOST) break
       if (kept.some(k => apart(k.x, k.z, f.x, f.z) < FALL_APART)) continue
-      kept.push(f); add(liquid === 'lava' ? 'lavafall' : 'waterfall', f.x, f.z, 25, f.y)
+      kept.push(f); add(f.kind, f.x, f.z, 25, f.y)
     }
   }
   return out

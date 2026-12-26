@@ -28,6 +28,7 @@ import { retire } from '../../core/retire'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { stationaryHistory } from './chainSlots'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
 import type { TerrainData } from './generate'
 import { buildGrottoLayout } from './Grottos'
@@ -444,7 +445,7 @@ export function buildMixedSucculentLayout(
   wet: (x: number, z: number) => boolean,
   existingGrottos?: readonly { x: number; z: number; plants?: readonly unknown[] }[],
 ): MixedSucculentLayout {
-  if (Math.round(data.settings.look) !== LOOK_MIRE) {
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-succulents')) {
     return { paddles: [], rosettes: [], groveCenters: [] }
   }
 

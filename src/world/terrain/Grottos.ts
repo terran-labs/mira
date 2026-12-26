@@ -7,6 +7,7 @@ import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
+import { grottoVariantFor, resolveBiomeContext } from '../biomeCanon'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
  * designs for above-ground grottos, strictly on land).
@@ -61,12 +62,11 @@ import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
-import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from './glacialFields'
+import { glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { glacialGroundColour } from './glacialGround'
 import { iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { hasMarineEcosystem } from './worldTraits'
 import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, grottoStemRadius, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
@@ -120,10 +120,9 @@ export function buildGrottoLayout(
   treatment: number, seed: number, density: number,
 ): GrottoSite[] {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
-  // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
-  const look = Math.round(data.settings.look)
-  if (look === 7 || look === 9) return sites
+  if (!(treatment >= 1)) return sites
+  // Biome Canon (#1296): frost-crystal ice fungi on Glacial; woodland stands on Mire, Tropic & legacy Alpine only.
+  if (grottoVariantFor(resolveBiomeContext({ settings: data.settings })) === 'none') return sites
   const structures = structuralOccupancy(data)
   const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))
@@ -999,7 +998,9 @@ export class Grottos implements System {
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data
-    const ice = Math.round(data.settings.look) === LOOK_GLACIAL
+    const variant = grottoVariantFor(resolveBiomeContext({ settings: data.settings }))
+    if (variant === 'none') { this.group.visible = false; return }
+    const ice = variant === 'frost-crystal'
     // A change of planet can keep the seed. Discard frosted shades on the way out too.
     if (data.seed !== this.builtSeed || ice !== this.icy) {
       for (const g of this.geometries.values()) g.dispose()

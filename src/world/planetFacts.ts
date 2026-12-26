@@ -81,7 +81,7 @@ export const PLANET_LORE: Readonly<Record<string, Lore>> = {
     temperature: [210, 520], weather: ['Glass rain', 'Fine, sharp and rare'],
   },
   badlands: {
-    history: `These are the ${MERGED_WORLDS.badlands.region} of ${WORLD_NAMES[MERGED_WORLDS.badlands.into]}, where ancient rivers carved striped clay canyons, pale alkali flats and golden sandstone hoodoos before drying up. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.`,
+    history: `These are the ${MERGED_WORLDS.badlands.region} of ${WORLD_NAMES[MERGED_WORLDS.badlands.into]}, where shallow canyon fords and remnant waters still wind between striped clay buttes, alkali flats and golden sandstone hoodoos. Dark basalt caprock still crowns the mesas like the last stubborn lid on the desert.`,
     temperature: [4, 41], weather: ['Dust storms', 'Ochre, by the hour'],
   },
   moon: {

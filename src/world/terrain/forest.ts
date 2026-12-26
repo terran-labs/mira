@@ -34,6 +34,7 @@ import { distanceToPolylineCapped } from './raster'
 import { PAD_VEGETATION_CLEAR, ROAD_FLAT_HALF } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
+import { forestFamilyFor, resolveBiomeContext } from '../biomeCanon'
 
 import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
 import {
@@ -460,12 +461,10 @@ export const forestPass: TerrainPass = {
     if (data.treeOriginalSlots) delete data.treeOriginalSlots
     if (data.treePlan) delete data.treePlan
     const cover = data.settings.treeCover
-    // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn trees or land flora.
-    const look = Math.round(data.settings.look)
-    const ascent = alpineAscentActive(data)
-    const sierra = sierraForestActive(data)
-    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || look === 7 || look === 9) { data.trees = new Float32Array(0); return }
-    const kind = data.settings.kind
+    const forestFamily = forestFamilyFor(resolveBiomeContext({ settings: data.settings }))
+    const ascent = forestFamily === 'conifer' && alpineAscentActive(data)
+    const sierra = forestFamily === 'conifer' && sierraForestActive(data)
+    if ((!ascent && alpineValleyActive(data)) || !(cover > 0) || forestFamily === 'none') { data.trees = new Float32Array(0); return }
     const L = data.layout
     // The Sierra pad has its own surveyed footprint. Preserve the normal clearances at any other pads.
     // The basin's frame (#762): identity at revision 0, seeded lake, pad and islets from revision 1.
@@ -583,8 +582,8 @@ export const forestPass: TerrainPass = {
       return { x: p.x, z: p.z, r2: r * r }
     })
     const ascentPools = ascent || sierra ? [lake, ...data.lava.rivers.flatMap(river => [river.source, river.pool])] : []
-    const isAlpine = kind === KIND_ALPINE
-    const isDesert = kind === KIND_DESERT
+    const isAlpine = forestFamily === 'conifer'
+    const isDesert = forestFamily === 'desert'
     // The islet is outside the general scatter. Give the surveyed sites first
     // claim on the same total budget, preserving the hash of every lattice cell.
     const firstRow = shoreSites?.length ? -1 : 0

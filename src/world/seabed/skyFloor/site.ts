@@ -19,9 +19,8 @@ import { BENTHIC_STRIDE, worldReefLayout } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
 import { HeightSampler } from '../../terrain/sampler'
 import { reefCatalog } from '../../terrain/sceneryCatalog'
-import { hasMarsOceans } from '../../terrain/settings'
 import { buildSunkenLayout } from '../../terrain/sunkenStructures'
-import { hasMarineEcosystem } from '../../terrain/worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import type { WhaleSharkWorld } from '../../water/whaleSharks/plan'
 
 export interface SkyFloorSite {
@@ -82,8 +81,10 @@ const equatorial = (z: number, size: number): number =>
 
 /** True where the whales live: the Tropic's liquid water sea. */
 export function hasSkyFloor(data: TerrainData, sea: number, seaKind: number, frozen: boolean): boolean {
-  return Math.round(data.settings.look) === TROPIC_LOOK && data.settings.dry <= 0 && hasMarineEcosystem(data)
-    && !hasMarsOceans(data.settings) && seaKind === 1 && !frozen && Number.isFinite(sea)
+  return isFeaturePermitted(
+    resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen: frozen }),
+    'geology:sky-floor',
+  )
 }
 
 /** Everything standing on the bed, as x, z and footprint radius, one after another: the layouts it is drawn from. */

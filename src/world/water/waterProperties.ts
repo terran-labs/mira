@@ -22,6 +22,7 @@
  */
 import type { LavaFeatures, LavaPool, LavaRiver } from '../terrain/lava'
 import type { SpringCavePlacement } from '../terrain/springCaveLayout'
+import { biomeCanonForLook, inlandBodySalinity } from '../biomeCanon'
 import type { LiquidBody } from './liquidWaves'
 
 export type WaterBodyClass = 'ocean' | 'river' | 'outflowLake' | 'terminalLake' | 'tarn' | 'hotSpring' | 'cavePool' | 'cascadePool' | 'unknown'
@@ -83,14 +84,8 @@ export interface WaterWorld {
 /** The local water field's answer at a point (localSurface.ts localWaterAt, depth from localWaterFieldAt). */
 export interface WaterProbe { body: LiquidBody | null; level: number; depth?: number }
 
-/** Looks whose climate is arid (Desert, Badlands, Mars): terminal lakes there turn salty. */
-const ARID_LOOKS: ReadonlySet<number> = new Set([1, 6, 9])
-/** Looks whose climate is cold everywhere (Glacial, Moon). */
-const COLD_LOOKS: ReadonlySet<number> = new Set([4, 7])
 /** The ice can have open leads even before the local water field is ready. */
-export const coldOceanLook = (look: number): boolean => COLD_LOOKS.has(Math.round(look))
-/** Looks whose climate is warm (Fire, Desert, Tropic, Badlands, Mire). */
-const WARM_LOOKS: ReadonlySet<number> = new Set([0, 1, 3, 6, 8])
+export const coldOceanLook = (look: number): boolean => Boolean(biomeCanonForLook(look)?.liquids.coldOcean)
 /** The Mire's water is murky by nature (palettes.ts: "round murky green-brown water"). */
 const LOOK_MIRE = 8
 
@@ -124,7 +119,7 @@ const wrap = (d: number, size: number): number => (size > 0 ? d - size * Math.ro
 export function buildWaterBodies(world: WaterWorld): WaterBodyIndex {
   const lava = world.lava
   const rivers = lava.rivers ?? []
-  const arid = ARID_LOOKS.has(world.look)
+  const arid = Boolean(biomeCanonForLook(world.look)?.liquids.aridSalinity)
   const mire = world.look === LOOK_MIRE ? 0.45 : 0
   const leaving = new Map<LavaPool, LavaRiver[]>()
   for (const r of rivers) if (r.source) { const list = leaving.get(r.source) ?? []; list.push(r); leaving.set(r.source, list) }
@@ -145,7 +140,7 @@ export function buildWaterBodies(world: WaterWorld): WaterBodyIndex {
 
   const entries: Entry[] = []
   const disc = (cls: WaterBodyClass, x: number, z: number, radius: number, surface: number, toSea: boolean, reasons: string[]) => {
-    const salinityProxy = cls === 'terminalLake' ? (arid ? 1.2 : 0.08) : cls === 'hotSpring' ? 0.3 : cls === 'tarn' && !toSea && arid ? 0.5 : 0.02
+    const salinityProxy = cls === 'unknown' || cls === 'ocean' ? 0 : inlandBodySalinity(world.look, cls, toSea)
     const sediment = Math.min(1, (cls === 'terminalLake' ? (arid ? 0.4 : 0.25) : cls === 'tarn' || cls === 'cavePool' ? 0.05 : 0.15) + mire)
     if (cls === 'terminalLake' && arid) reasons.push('arid climate: a terminal lake concentrates salt (proxy)')
     entries.push({ kind: 'disc', cls, x, z, radius, surface, river: null, drainsToSea: toSea, salinityProxy, sediment, reasons, bx: x, bz: z, br: radius })
@@ -237,7 +232,8 @@ function temperatureOf(world: WaterWorld, cls: WaterBodyClass, surface: number):
   if (coldOceanLook(world.look)) return 'cold'
   const snowAt = world.summit !== undefined && world.snowLine !== undefined && world.snowLine < 2 ? world.seaLevel + world.summit * world.snowLine : Infinity
   if (surface >= snowAt) return 'cold'
-  return WARM_LOOKS.has(world.look) ? 'warm' : 'temperate'
+  const climate = biomeCanonForLook(world.look)?.climate
+  return climate === 'molten' || climate === 'arid' || climate === 'tropical' || climate === 'wetland' ? 'warm' : 'temperate'
 }
 
 const mildSea = (t: WaterTemperature): boolean => t === 'warm' || t === 'temperate'
@@ -328,6 +324,6 @@ export function explainWaterAt(index: WaterBodyIndex, x: number, z: number, prob
   if (probe.body.kind === 'sea') return ['the sea']
   const e = inlandAt(index, x, z)
   const out = e ? [...e.reasons] : ['inland water no recorded body claims: unknown, no marine life']
-  if (temperatureOf(index.world, e?.cls ?? 'unknown', probe.level) === 'cold') out.push(COLD_LOOKS.has(index.world.look) ? 'cold world' : 'above the snow line')
+  if (temperatureOf(index.world, e?.cls ?? 'unknown', probe.level) === 'cold') out.push(coldOceanLook(index.world.look) ? 'cold world' : 'above the snow line')
   return out
 }

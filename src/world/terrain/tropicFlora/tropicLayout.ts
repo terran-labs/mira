@@ -1,4 +1,4 @@
-import { ARCHIPELAGO_LOOK, placeSurfBreaks } from '../../../../shared/water/surfBreaks'
+import { placeSurfBreaks } from '../../../../shared/water/surfBreaks'
 import { wrapDelta } from '../../../../shared/wrap'
 import { nearCavern } from '../caves/cavernLayout'
 import { nearEnclosurePlan } from '../caves/enclosurePlan'
@@ -10,6 +10,7 @@ import { HeightSampler } from '../sampler'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { arrivalGroundOf } from '../spawn'
 import { buildSpaceCrabColonies } from '../SpaceCrabs'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { sampleGrid } from '../surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -71,7 +72,7 @@ export function buildTropicFloraLayout(
 ): TropicFloraLayout {
   const empty: TropicFloraLayout = { canopy: [], lagoon: [], coveCount: 0, openCorridorShare: 1 }
   if (
-    Math.round(data.settings.look) !== ARCHIPELAGO_LOOK ||
+    !isFeaturePermitted(resolveBiomeContext({ settings: data.settings, sea, seaKind, seaFrozen }), 'flora:tropic-flora') ||
     data.settings.dry > 0 ||
     seaKind !== 1 ||
     seaFrozen ||

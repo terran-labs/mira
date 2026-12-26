@@ -480,6 +480,8 @@ function byBreathingHole(world: IceWorld, files: PenguinFile[], crossings: reado
 
 /** Everything on the ice, planned. Lists are empty where the world offers no place for them. */
 export function planIce(world: IceWorld, crossings: readonly LeadCrossing[] = []): IcePlan {
+  // Require physical sea ice for sea-ice haul-outs and flat-ice penguin homes (#1296 P1).
+  if (!Number.isFinite(world.ice)) return { files: [], seals: [], foxes: [] }
   const files: PenguinFile[] = []
   const taken: [number, number][] = []
   for (let i = 0; i < PENGUIN_FILES; i++) {

@@ -130,7 +130,53 @@ const CAVES: Record<string, readonly [string, string]> = {
   inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern grotto underwater'], grotto: ['Coastal grotto', 'cave cavern'],
   'spring-cave': ['Spring cave', 'cavern'], 'through-tunnel': ['Tunnel', 'cave cavern through passage'],
   'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
-  'lava-tube': ['Lava tube', 'cave cavern tunnel'], burrow: ['Burrow', 'cave cavern den lair nest'],
+  'mountain-chamber': ['Mountain chamber', 'cave cavern vault rock'],
+  'lava-tube': ['Lava tube', 'cave cavern tunnel'],
+  'rock-tube': ['Rock passage', 'cave cavern tunnel passage'],
+  burrow: ['Burrow', 'cave cavern den lair nest'],
+}
+
+/**
+ * Search feature tag for a cavern placement (#1296 P1): cold mountain chambers and tubes with zero
+ * volcanic glow and no magma pool keep their rock passages without carrying magma/lava keywords.
+ */
+export type CavernSearchKey = keyof typeof CAVES
+
+/**
+ * Search feature tag for a cavern placement or landmark (#1296 P1): cold mountain chambers and
+ * tubes with zero volcanic glow and no magma pool keep their rock passages without carrying
+ * magma/lava keywords.
+ */
+export function cavernSearchFeature(input: {
+  feature?: string
+  passage?: object
+  submerged?: boolean
+  coastalGrotto?: boolean
+  kind?: string
+  through?: boolean
+  volcanicGlow?: number
+  magmaPool?: unknown
+}): CavernSearchKey {
+  const src = (input.passage ?? input) as {
+    submerged?: boolean
+    coastalGrotto?: boolean
+    kind?: string
+    through?: boolean
+    volcanicGlow?: number
+    magmaPool?: unknown
+  }
+  const raw = input.feature ?? (
+    src.submerged ? 'sea'
+      : src.coastalGrotto ? 'grotto'
+        : src.kind && src.kind !== 'cavern' ? src.kind
+          : src.through ? 'through-tunnel'
+            : 'inland'
+  )
+  const hasHeatMeta = 'volcanicGlow' in src || 'magmaPool' in src
+  const hot = !hasHeatMeta || (src.volcanicGlow ?? 0) > 0 || Boolean(src.magmaPool)
+  if (raw === 'volcano-chamber') return hot ? 'volcano-chamber' : 'mountain-chamber'
+  if (raw === 'lava-tube') return hot ? 'lava-tube' : 'rock-tube'
+  return raw in CAVES ? (raw as CavernSearchKey) : 'inland'
 }
 const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>, readonly [string, FindGroup, string, number]> = {
   base: ['Space base', 'base', 'spacebase station outpost colony spire dome city building pad launchpad', 45],
@@ -151,6 +197,7 @@ const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   lake: ['Lake', 'water', 'water tarn pond swim'], 'lava-lake': ['Lava lake', 'landmark', 'volcano crater magma'],
   isle: ['Island', 'landmark', 'beach shore coast land'], waterfall: ['Waterfall', 'water', 'cascade river stream falls'],
   lavafall: ['Lavafall', 'landmark', 'waterfall cascade river lava'],
+  icefall: ['Icefall', 'water', 'frozen cascade glacier ice falls'],
 }
 
 /** Everyday words players type when looking for Glacial's floating ice sheets and floe basins (#1277). */
@@ -171,7 +218,7 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     let name: string, group: FindGroup, words: string, radius: number
     if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway'; radius = 20 }
     else if (l.kind === 'cavern') {
-      const cave = CAVES[l.feature ?? 'inland'] ?? CAVES.inland
+      const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })

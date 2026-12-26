@@ -7,10 +7,10 @@ import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_MIRE } from '../SucculentGroves'
 import { bloomGeometry } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
@@ -19,7 +19,7 @@ type WaterLevel = (x: number, z: number) => number
 export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
   const { data } = sampler
   const sites: (Site & { y: number; yaw: number; scale: number; phase: number; response: number })[] = []
-  if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-star-blooms')) return sites
   const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
   function reserve(p: Site, radius: number) {
     occupied.register({ x: p.x, z: p.z, radius, category: 'star-bloom clearance', clearance: 0 })

@@ -28,6 +28,7 @@ import {
 import { findVolcanoChambers } from './volcanoChambers'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /**
  * Biomes that get carved hillside caverns and valley-to-valley through-mountain crystal tunnels
@@ -720,7 +721,8 @@ export const cavernPass: TerrainPass = {
       return
     }
     const sampler = new HeightSampler(data)
-    if (CAVERN_LOOKS.includes(data.settings.look)) {
+    const canonCtx = resolveBiomeContext({ settings: data.settings })
+    if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
       const site = findCavernSite(data, placed)
       if (site) {
         attachCavernBranches(data, sampler, site, placed)
@@ -744,7 +746,7 @@ export const cavernPass: TerrainPass = {
         placed.push(vc)
       }
     }
-    if (BURROW_LOOKS.includes(data.settings.look)) {
+    if (isFeaturePermitted(canonCtx, 'geology:burrows')) {
       const burrows = findHillsideBurrows(data, placed)
       for (const b of burrows) {
         carveCavern(data, b)

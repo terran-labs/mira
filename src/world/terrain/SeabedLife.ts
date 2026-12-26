@@ -56,6 +56,7 @@ import { inlandBodyClaims, waterBodiesForData } from '../water/waterProperties'
 import { buildSunkenLayout } from './sunkenStructures'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarineEcosystem, isFreshwaterWorld } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** True when (x, z) lies inside an inland lake, perched pool, river, oasis, or spring cavern above sea level (#689). */
 function isInlandWaterAt(data: TerrainData, x: number, z: number, sea: number): boolean {
@@ -398,14 +399,24 @@ export function* buildSeabedLifeLayoutSteps(
   const kelp: SeabedKelpItem[] = []
   const seaweed: SeabedSeaweedItem[] = []
   const lanterns: SeabedSeaweedItem[] = []
-  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || seaKind !== 1 || frozen || !Number.isFinite(sea)) {
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaKind, seaFrozen: frozen })
+  const allowMarineFlora = isFeaturePermitted(ctx, 'flora:seabed-marine-flora')
+  const allowMarineShoals = isFeaturePermitted(ctx, 'fauna:marine-shoals')
+  const allowColdShoals = isFeaturePermitted(ctx, 'fauna:cold-water-shoals')
+  const allowFreshFlora = isFeaturePermitted(ctx, 'flora:seabed-freshwater-flora')
+  const allowFreshShoals = isFeaturePermitted(ctx, 'fauna:freshwater-shoals')
+  const allowVents = ventsOn && isFeaturePermitted(ctx, 'geology:thermal-vents')
+  if (
+    (!allowMarineFlora && !allowMarineShoals && !allowColdShoals && !allowFreshFlora && !allowFreshShoals && !allowVents) ||
+    data.settings.dry > 0 || hasMarsOceans(data.settings) || seaKind !== 1 || frozen || !Number.isFinite(sea)
+  ) {
     return { cobbles, grass, fish, kelp, seaweed, lanterns, vents: [] }
   }
 
   const s = new HeightSampler(data)
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
-  const reefLayout = yield* worldReefLayoutSteps(data, sea), reef = reefLayout.instances
+  const reefLayout = yield* worldReefLayoutSteps(data, sea, frozen), reef = reefLayout.instances
   for (let i = 0; i < reef.length; i += BENTHIC_STRIDE) {
     const entry = reefCatalog[reef[i + 5]]
     occupancy.register({ x: reef[i], z: reef[i + 2], radius: entry.radius * reef[i + 6], clearance: entry.clearance, category: 'reef' })
@@ -446,7 +457,7 @@ export function* buildSeabedLifeLayoutSteps(
   const weedLookScale = 0.56 * (iceLook ? 0.4 : look === 8 ? 1.35 : look === 2 ? 1.15 : 1)
   const kelpLookScale = 0.78 * (iceLook ? 0.35 : 1)
   const lanLookScale = 0.44 * (look === 3 ? 1.25 : look === 8 ? 1.6 : look === 2 ? 1.15 : iceLook ? 0.3 : 0.95)
-  if (!freshMultiLake) for (let cz = 0; cz < cells; cz++) {
+  if (!freshMultiLake && (freshWater ? allowFreshFlora : allowMarineFlora)) for (let cz = 0; cz < cells; cz++) {
     if (cz % 8 === 0) yield
     for (let cx = 0; cx < cells; cx++) {
       const x = -half + (cx + 0.12 + 0.76 * unit(hash2(cx, cz, seed))) * spacing
@@ -613,7 +624,7 @@ export function* buildSeabedLifeLayoutSteps(
     }
     multiLakes.sort((a, b) => (a.primary === b.primary ? b.radius - a.radius : a.primary ? -1 : 1))
     for (const wb of waterBodiesOf(data, sea, seaKind)) {
-      if (wb.salinity > 0.05 || (wb.kind !== 'lake' && wb.kind !== 'tarn' && wb.kind !== 'pond')) continue
+      if (wb.salinity >= 0.1 || (wb.kind !== 'lake' && wb.kind !== 'tarn' && wb.kind !== 'pond')) continue
       if (!wb.center || !wb.radius || wb.radius < 20) continue
       const wx = wb.center.x, wz = wb.center.z, wr = wb.radius
       const dup = multiLakes.some(m => {
@@ -627,7 +638,7 @@ export function* buildSeabedLifeLayoutSteps(
     let totalCobbles = 0
     // A lake or tarn at or above the ice line is drawn as ice with snow drifted over it: no weed under it (#834).
     const iceLine = Math.fround(alpineIceLine(data))
-    for (let li = 0; li < multiLakes.length && totalPond < 1650; li++) {
+    if (allowFreshFlora) for (let li = 0; li < multiLakes.length && totalPond < 1650; li++) {
       const lk = multiLakes[li]
       const waterY = lk.waterY
       const pondStep = lk.primary ? 3.5 : 4.3
@@ -704,7 +715,7 @@ export function* buildSeabedLifeLayoutSteps(
         }
       }
     }
-  } else if (freshLakeRev1) {
+  } else if (freshLakeRev1 && allowFreshFlora) {
     const frame = sierraBasinFrame(data)
     const lk = frame.lake
     const pondSeed = subSeed(data.seed, 981)
@@ -758,14 +769,19 @@ export function* buildSeabedLifeLayoutSteps(
   // rainbow/brook trout & golden char, deep lake trout); marine worlds keep their ocean shoals.
   yield
   const shoalSeed = subSeed(data.seed, 93)
-  if (freshMultiLake) {
+  if (freshMultiLake && allowFreshShoals) {
     type FreshBand = 0 | 1 | 2
-    const fShoals: { x: number; y: number; z: number; depth: number; r: number; band: FreshBand; species: number; waterY: number }[] = []
+    const fShoals: { x: number; y: number; z: number; depth: number; r: number; band: FreshBand; species: number; waterY: number; lidClear: number }[] = []
     let totalShoals = 0
     const MAX_MULTI_SHOALS = 48
+    const iceLine = Math.fround(alpineIceLine(data))
+    // Fish beneath a frozen lake lid require real liquid volume and clearance below the ice (#1296 P1).
+    const ICE_LID_CLEARANCE = 1.5
     for (let li = 0; li < multiLakes.length && totalShoals < MAX_MULTI_SHOALS; li++) {
       const lk = multiLakes[li]
       const waterY = lk.waterY
+      const frozenLid = Math.fround(waterY) >= iceLine
+      const lidClear = frozenLid ? ICE_LID_CLEARANCE : 0
       const lkShoalSeed = subSeed(shoalSeed, li * 89 + 7)
       const isLarge = lk.radius >= 55
       const bandSpecs: ReadonlyArray<{
@@ -793,7 +809,7 @@ export function* buildSeabedLifeLayoutSteps(
           const z = wrapCoord(lk.z + Math.sin(ang) * dist, data.size)
           const bedY = s.heightAt(x, z)
           const depth = waterY - bedY
-          if (depth < spec.dMin || depth > spec.dMax) continue
+          if (depth < spec.dMin + lidClear || depth > spec.dMax) continue
           if (nearCavern(data, x, z, 10)) continue
           if (!clearOfStructures(x, z, 4)) continue
           const orbitR = spec.band === 0
@@ -805,7 +821,7 @@ export function* buildSeabedLifeLayoutSteps(
           let worstBed = bedY
           for (const [ox, oz] of [[orbitR, 0], [-orbitR, 0], [0, orbitR], [0, -orbitR]] as const) {
             const h = s.heightAt(x + ox, z + oz)
-            if (waterY - h < spec.minWater) { safe = false; break }
+            if (waterY - h < spec.minWater + lidClear) { safe = false; break }
             if (h > worstBed) worstBed = h
           }
           if (!safe) continue
@@ -817,19 +833,20 @@ export function* buildSeabedLifeLayoutSteps(
           }
           if (!spaced) continue
           const effDepth = waterY - worstBed
+          const maxCy = waterY - Math.max(0.62, lidClear)
           let cy: number
           if (spec.band === 0) {
-            cy = Math.min(waterY - 0.65, worstBed + Math.max(0.28, effDepth * (0.42 + 0.30 * r01(3))))
+            cy = Math.min(waterY - Math.max(0.65, lidClear), worstBed + Math.max(0.28, (effDepth - lidClear) * (0.42 + 0.30 * r01(3))))
           } else if (spec.band === 1) {
-            const hover = 0.85 + Math.min(2.6, (effDepth - 1.3) * (0.28 + 0.52 * r01(3)))
-            cy = Math.min(waterY - 1.05, worstBed + hover)
+            const hover = 0.85 + Math.min(2.6, Math.max(0, effDepth - lidClear - 1.3) * (0.28 + 0.52 * r01(3)))
+            cy = Math.min(waterY - Math.max(1.05, lidClear), worstBed + hover)
           } else {
-            const hover = 1.4 + Math.min(4.8, (effDepth - 3.0) * (0.24 + 0.48 * r01(3)))
-            cy = Math.min(waterY - 2.4, worstBed + hover)
+            const hover = 1.4 + Math.min(4.8, Math.max(0, effDepth - lidClear - 3.0) * (0.24 + 0.48 * r01(3)))
+            cy = Math.min(waterY - Math.max(2.4, lidClear), worstBed + hover)
           }
-          if (cy > waterY - 0.62) continue
+          if (cy > maxCy || cy < worstBed + 0.30) continue
           fShoals.push({
-            x, y: cy, z, depth: effDepth, r: orbitR, band: spec.band, species: placedInBand % 3, waterY,
+            x, y: cy, z, depth: effDepth, r: orbitR, band: spec.band, species: placedInBand % 3, waterY, lidClear,
           })
           placedInBand++
           totalShoals++
@@ -852,7 +869,7 @@ export function* buildSeabedLifeLayoutSteps(
         : sh.band === 1
           ? 12 + Math.round(6 * unit(hash2(si, 7, shoalSeed)))
           : 8 + Math.round(4 * unit(hash2(si, 7, shoalSeed)))
-      const topClear = sh.band === 0 ? 0.56 : 0.85
+      const topClear = Math.max(sh.band === 0 ? 0.56 : 0.85, sh.lidClear)
       const maxHeadroomUp = Math.max(0.05, (waterY - topClear - sh.y) * 0.55)
       const maxClearDown = Math.max(0.05, (sh.y - (waterY - sh.depth) - 0.28) * 0.55)
       const safeVert = Math.min(sh.band === 0 ? 0.18 : 0.42, maxHeadroomUp, maxClearDown)
@@ -907,7 +924,7 @@ export function* buildSeabedLifeLayoutSteps(
         })
       }
     }
-  } else if (freshLakeRev1) {
+  } else if (freshLakeRev1 && allowFreshShoals) {
     const frame = sierraBasinFrame(data)
     const lk = frame.lake
     const nearOrigin = frame.origin
@@ -1064,7 +1081,7 @@ export function* buildSeabedLifeLayoutSteps(
         })
       }
     }
-  } else {
+  } else if (!freshWater && (allowMarineShoals || allowColdShoals)) {
     // Marine worlds: prioritize shallow-to-mid coastal lagoons (depth 2.4..14 m), then fill out to 26 m.
     const shoals: { x: number; y: number; z: number; depth: number; r: number }[] = []
     const minDistSq = 85 * 85
@@ -1158,7 +1175,7 @@ export function* buildSeabedLifeLayoutSteps(
     seaweed: seaweed.filter(p => reserve(p.x, p.z, p.scaleXZ, 'seaweed')),
     lanterns: lanterns.filter(p => reserve(p.x, p.z, p.scaleXZ, 'lantern')),
     grass: grass.filter(p => reserve(p.x, p.z, p.scale, 'seagrass')),
-    vents: ventsOn && !freshWater ? placeThermalVents(data, s, sea, occupancy) : [],
+    vents: allowVents ? placeThermalVents(data, s, sea, occupancy) : [],
   }
   if (ventsOn) seabedSites.set(reefLayout, { kelp, vents: layout.vents })
   return layout

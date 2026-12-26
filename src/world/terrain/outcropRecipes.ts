@@ -28,6 +28,7 @@ import type { HeightSampler } from './sampler'
 import { sierraBasinFrame } from './glacialBasinFrame'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../creatures/worldFauna/speciesSmall'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { freshwaterLakesOf, isMultiLakeWorld, sierraWildlifeClear } from './forestLayout'
 import {
   OUTCROP_ARCHETYPES,
@@ -104,7 +105,7 @@ export function plantAlpineOutcroppings(data: TerrainData, sampler: HeightSample
 }
 
 function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
-  if (!hasGlacialLandform(data)) return []
+  if (!hasGlacialLandform(data) || !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:alpine-outcrops')) return []
 
   const seed = subSeed(data.seed, 7629)
   const size = data.size

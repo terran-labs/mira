@@ -10,6 +10,7 @@ import { materializationPointOf } from '../spawn'
 import { fireFootprint } from './plantFootprints'
 import type { Species } from './plants'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export interface FireSite {
   x: number
@@ -34,7 +35,7 @@ export function* fireSiteSteps(sampler: HeightSampler, liquid: (x: number, z: nu
   margin: number): Generator<SliceStep, FireSite[]> {
   const { data } = sampler,
     sites: FireSite[] = []
-  if (data.settings.look !== 0) return sites
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:fire-flora')) return sites
   const { size, layout, lava } = data
   const random = rng(subSeed(data.seed, 802))
   const occupied = structuralOccupancy(data)
