@@ -266,6 +266,19 @@ function restoreGroundPatch(data: TerrainData, c: CavernPlacement): void {
   }
 }
 
+/** A neighbouring tunnel can save a rectangle well beyond its mouth.
+ * Keep every overlapping pre-carve patch in sync with the graded snow. */
+function saveGrade(placed: readonly CavernPlacement[], x0: number, x1: number, z0: number, z1: number) {
+  const patches = placed.map(c => c.ground).filter(g => g.nx && g.ix0 <= x1 &&
+    g.ix0 + g.nx > x0 && g.iz0 <= z1 && g.iz0 + g.nz > z0)
+  return (i: number, j: number, height: number) => {
+    for (const g of patches) {
+      const x = i - g.ix0, z = j - g.iz0
+      if (x >= 0 && x < g.nx && z >= 0 && z < g.nz) g.heights[z * g.nx + x] = height
+    }
+  }
+}
+
 /**
  * Gently grade a natural snowy welcome terrace right outside the grand cave mouth so the outdoor
  * Yeti campfire, huts, and seated family sit level (`slope < 5 deg`) with a clear approach road
@@ -279,6 +292,7 @@ function gradeWelcomeTerrace(
   outZ: number,
   targetY: number,
   c: CavernPlacement,
+  placed: readonly CavernPlacement[],
 ): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const flatR = 21
@@ -294,7 +308,7 @@ function gradeWelcomeTerrace(
   const ix1 = Math.min(n - 2, Math.ceil((maxX + half) / cell))
   const iz0 = Math.max(1, Math.floor((minZ + half) / cell))
   const iz1 = Math.min(n - 2, Math.ceil((maxZ + half) / cell))
-  const local = { s: 0, t: 0 }
+  const save = saveGrade(placed, ix0, ix1, iz0, iz1)
 
   for (let iz = iz0; iz <= iz1; iz++) {
     const wz = -half + iz * cell
@@ -304,26 +318,23 @@ function gradeWelcomeTerrace(
       const along = Math.max(0, Math.min(laneLen, vx * outX + vz * outZ))
       const px = tx + along * outX, pz = tz + along * outZ
       const dist = Math.hypot(wx - px, wz - pz)
-      const localFlat = flatR
-      const localBlend = localFlat + 14.5
-      if (dist >= localBlend) continue
+      if (dist >= blendR) continue
       // Never disturb the hillside rock roof over the cave portal or chimney.
       const dx = wx - c.x, dz = wz - c.z
-      local.s = dx * c.dirX + dz * c.dirZ
-      local.t = -dx * c.dirZ + dz * c.dirX
-      const portalGuard = smoothstep(c.portal - 6, c.portal - 16, local.s)
+      const portalGuard = smoothstep(c.portal - 6, c.portal - 16, dx * c.dirX + dz * c.dirZ)
       if (portalGuard <= 0) continue
       // Leave the level road untouched. Finish the blend before the
       // nearest possible seat or tyre at the edge of the clearing.
       const roadGuard = smoothstep(10, 15, data.roadDist[iz * n + ix])
       if (roadGuard <= 0) continue
-      const w = (1 - smoothstep(localFlat, localBlend, dist)) * portalGuard * roadGuard
+      const w = (1 - smoothstep(flatR, blendR, dist)) * portalGuard * roadGuard
       const idx = iz * n + ix
       const before = data.heights[idx]
       // A level approach hides the fire behind the buggy. Let the drive
       // rise toward the family, levelling out before the parking circle.
       const dip = Math.min(2.1, targetY - SEA_LEVEL - 2) * smoothstep(15, 44, along)
       data.heights[idx] = before + (targetY - dip - before) * w
+      save(ix, iz, data.heights[idx])
     }
   }
 }
@@ -354,10 +365,7 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
   const half = data.size / 2
   const lo = (a: number, b: number) => Math.max(1, Math.floor((Math.min(a, b) + half - 22) / cell))
   const hi = (a: number, b: number) => Math.min(n - 2, Math.ceil((Math.max(a, b) + half + 22) / cell))
-  // Other caves can own overlapping saved ground even when their tunnels
-  // are far apart. Restoring an older patch must not undo the graded path.
-  const patches = placed.map(o => o.ground).filter(g => g.nx && g.ix0 <= hi(foot.x, c.x) &&
-    g.ix0 + g.nx > lo(foot.x, c.x) && g.iz0 <= hi(foot.z, c.z) && g.iz0 + g.nz > lo(foot.z, c.z))
+  const save = saveGrade(placed, lo(foot.x, c.x), hi(foot.x, c.x), lo(foot.z, c.z), hi(foot.z, c.z))
   for (let j = lo(foot.z, c.z); j <= hi(foot.z, c.z); j++) {
     for (let i = lo(foot.x, c.x); i <= hi(foot.x, c.x); i++) {
       const k = j * n + i
@@ -379,10 +387,7 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
       const blend = cut * footBlend * (1 - smoothstep(preserve ? halfWidth : halfWidth + cell, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
       if (!blend) continue
       heights[k] += fill * blend
-      for (const g of patches) {
-        const x = i - g.ix0, z = j - g.iz0
-        if (x >= 0 && x < g.nx && z >= 0 && z < g.nz) g.heights[z * g.nx + x] = heights[k]
-      }
+      save(i, j, heights[k])
     }
   }
 }
@@ -531,7 +536,7 @@ export function upgradeGlacialYetiHomeCave(
     if (!candidate.preserve) {
       const distance = Math.hypot(c.x - terrace.x, c.z - terrace.z)
       const y = Math.max(terrace.y, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
-      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, c)
+      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, c, placed)
     }
     const gradedSampler = new HeightSampler(data)
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
