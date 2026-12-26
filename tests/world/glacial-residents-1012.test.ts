@@ -159,7 +159,7 @@ describe('Glacial residents (#1012)', () => {
       expect(pose.moving).toBe(false)
       expect(apart(pose.x, pose.z, seat.x, seat.z)).toBeLessThan(.01)
       expect(pose.hx * seat.hx + pose.hz * seat.hz).toBeGreaterThan(.99)
-      expect(member.legs.some(l => !l.still)).toBe(true)
+      expect(member.legs.some(l => !l.still)).toBe(![0, 3, 5].includes(index))
     }
     console.info('Glacial family rest', { seed: data.seed, hour, time, cycle: group.cycle, phase: group.phase, rest, gap, fire })
     expect(gap).toBeGreaterThanOrEqual(3.3)
@@ -267,7 +267,7 @@ describe('Glacial residents (#1012)', () => {
       }
       sunTimeOfDay.value = (12 - shift + 24) % 24
       syncCamp()
-      for (const one of residents.yeti) expect(one.member.legs.some(l => !l.still)).toBe(true)
+      expect(residents.yeti.filter(one => one.member.legs.some(l => !l.still))).toHaveLength(7)
     } finally {
       sunDayLength.value = day
       sunTimeOfDay.value = hour
@@ -356,7 +356,7 @@ describe('Glacial residents (#1012)', () => {
             const family = new Residents(plans, sampler, data.size)
             // Sweep the real hull, starting before the rear pair take their last steps.
             // Also change directly to dusk, where there is no walk to the seats.
-            const arrivals = group.members.map(m => m.legs.find(l => !l.still && l.to === group.stops.length - 1))
+            const arrivals = group.members.filter(m => m.legs.length).map(m => m.legs.find(l => !l.still && l.to === group.stops.length - 1))
             const ends = arrivals.map(l => l ? l.start + l.pre + l.move : 0)
             const depart = stopped ? .8 : Math.max(...ends) - 1
             const start = stopped ? 0 : Math.min(...ends) - 9
@@ -403,9 +403,9 @@ describe('Glacial residents (#1012)', () => {
       const { group } = yeti
       for (const i of [0, 1, 2, 3]) {
         const legs = group.members[i].legs
-        const into = legs.find(l => !l.still && l.to === group.stops.length - 1)!
-        const arrive = into.start + into.pre + into.move
-        const leave = group.cycle + (legs[0].turn ?? legs[0]).start
+        const into = legs.find(l => !l.still && l.to === group.stops.length - 1)
+        const arrive = into ? into.start + into.pre + into.move : plans.campRest!.arrive
+        const leave = group.cycle + (legs.length ? (legs[0].turn ?? legs[0]).start : 0)
         for (const [when, parked] of [
           [arrive, (s: number) => s >= -2],
           [leave, (s: number) => s < -5],
@@ -459,11 +459,15 @@ describe('Glacial residents (#1012)', () => {
       // The link changes the sun and asks again before the family has drawn a single daylight frame.
       sunTimeOfDay.value = (10 - shift + 24) % 24
       const start = family.whereabouts!('yeti', BASE)!
+      const forager = family.whereabouts!('yeti:1', BASE)!
       camera.position.set(gathering.parking.x, gathering.hearth.y + 2, gathering.parking.z)
       family.update(1)
       const elder = family.residents.yeti[0].pose
       expect(family.shownSeconds).toBe(BASE)
-      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeGreaterThan(.01)
+      expect(apart(elder.x, elder.z, seat.x, seat.z)).toBeLessThan(.01)
+      const walker = family.residents.yeti[1].pose, away = gathering.seats[1]
+      expect(apart(walker.x, walker.z, away.x, away.z)).toBeGreaterThan(.01)
+      expect(apart(forager.x, forager.z, walker.x, walker.z)).toBeLessThan(.01)
       expect(apart(start.x, start.z, elder.x, elder.z)).toBeLessThan(.01)
     } finally {
       family?.dispose()
@@ -805,10 +809,10 @@ describe('Glacial residents (#1012)', () => {
       const i = Math.floor(path.n / 2)
       return { x: path.x[i], z: path.z[i], trunkRadius: .62, reach: 6.86 }
     }
-    // The elder's first walk is back from the hearth. Block the next
-    // moving leg too, so the ordinary daytime pathfinder must reroute.
-    const trees = homes.map(home => treeOn(home.group.members[0].legs.find(l => !l.still)!))
-    const walks = plans.yeti!.group.members[0].legs.filter(l => !l.still)
+    // Block the first forager's route from the fire and the following daytime leg.
+    const leaders = homes.map(home => home.group.members.find(m => m.legs.some(l => !l.still))!)
+    const trees = leaders.map(m => treeOn(m.legs.find(l => !l.still)!))
+    const walks = leaders[0].legs.filter(l => !l.still)
     trees.push(treeOn(walks[1]))
     const clear = plantClearance(data.size, trees, 'trunkRadius')
     const next = planResidents(data, sampler, 1, undefined, undefined, trees)
@@ -818,7 +822,7 @@ describe('Glacial residents (#1012)', () => {
     expect(after.length).toBeGreaterThanOrEqual(homes.length)
     for (const home of after) for (const m of home.group.members) {
       const body = m.spec.scale * m.spec.species.radius
-      expect(m.legs.some(l => !l.still)).toBe(true)
+      if (home !== next.yeti || m.legs.length) expect(m.legs.some(l => !l.still)).toBe(true)
       for (const { path } of m.legs) {
         for (let i = 1; i < path.n; i++) {
           if (!clear.leg(path.x[i-1], path.z[i-1], path.x[i], path.z[i], body)) {
@@ -899,9 +903,13 @@ describe('Glacial residents (#1012)', () => {
           cars[0].x = x + 5.5 * Math.cos(angle)
           cars[0].z = z + 5.5 * Math.sin(angle)
         } else {
+          // Pass on the camp's -approach side so seated Yetis step away toward the open +approach front
+          // regardless of the camp's compass bearing.
+          const a = plans.gathering?.approach ?? { x: 0, z: 1 }
           for (const [i, car] of cars.entries()) {
-            car.x = x + 12 * (t - 3 - i * 25)
-            car.z = z + 4
+            const along = 12 * (t - 3 - i * 25)
+            car.x = x + along * a.z - 4 * a.x
+            car.z = z - along * a.x - 4 * a.z
           }
         }
         const before = one.pose.rest, vehicles = t < drive ? cars : []
@@ -1062,7 +1070,7 @@ describe('Glacial residents (#1012)', () => {
     // the grown-up ahead of them travels: nobody in a family outruns its leader's walk.
     for (const home of [plans.yeti, ...plans.bears]) {
       if (!home) continue
-      const lead = home.group.members[0]
+      const lead = home.group.members.find(m => m.legs.some(l => !l.still))!
       // A turn's path length counts heading samples, not metres walked.
       const leadPace = Math.max(...lead.legs.filter(l => !l.still).map(leg => leg.speed))
       for (const member of home.group.members) {

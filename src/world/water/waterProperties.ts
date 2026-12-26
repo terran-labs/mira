@@ -32,7 +32,7 @@ export interface WaterHabitat {
   pelagic: boolean
   /** Whales: the sea, deep enough. */
   whales: boolean
-  /** Marine jellyfish: the sea. */
+  /** Jellyfish and mantas live in warm and temperate seas. */
   jellies: boolean
   /** Reef-building life: the sea, shallow, not cold. */
   reef: boolean
@@ -87,6 +87,8 @@ export interface WaterProbe { body: LiquidBody | null; level: number; depth?: nu
 const ARID_LOOKS: ReadonlySet<number> = new Set([1, 6, 9])
 /** Looks whose climate is cold everywhere (Glacial, Moon). */
 const COLD_LOOKS: ReadonlySet<number> = new Set([4, 7])
+/** The ice can have open leads even before the local water field is ready. */
+export const coldOceanLook = (look: number): boolean => COLD_LOOKS.has(Math.round(look))
 /** Looks whose climate is warm (Fire, Desert, Tropic, Badlands, Mire). */
 const WARM_LOOKS: ReadonlySet<number> = new Set([0, 1, 3, 6, 8])
 /** The Mire's water is murky by nature (palettes.ts: "round murky green-brown water"). */
@@ -232,10 +234,17 @@ function inlandAt(index: WaterBodyIndex, x: number, z: number, margin = 2): Entr
 
 function temperatureOf(world: WaterWorld, cls: WaterBodyClass, surface: number): WaterTemperature {
   if (cls === 'hotSpring') return 'hot'
-  if (COLD_LOOKS.has(world.look)) return 'cold'
+  if (coldOceanLook(world.look)) return 'cold'
   const snowAt = world.summit !== undefined && world.snowLine !== undefined && world.snowLine < 2 ? world.seaLevel + world.summit * world.snowLine : Infinity
   if (surface >= snowAt) return 'cold'
   return WARM_LOOKS.has(world.look) ? 'warm' : 'temperate'
+}
+
+const mildSea = (t: WaterTemperature): boolean => t === 'warm' || t === 'temperate'
+
+/** Placement passes use the same sea temperature as open water in the local field. */
+export function hasMildOcean(data: Parameters<typeof waterWorldOf>[0], sea: number): boolean {
+  return mildSea(temperatureOf(waterWorldOf(data, sea), 'ocean', sea))
 }
 
 /**
@@ -253,8 +262,9 @@ export function waterPropertiesAt(index: WaterBodyIndex, x: number, z: number, p
     out.depth = depth; out.extent = world.size; out.sediment = world.look === LOOK_MIRE ? 0.6 : 0.15
     h.pelagic = true
     h.whales = depth >= WHALE_DEPTH
-    h.jellies = true
-    h.reef = depth < REEF_DEPTH && (temperature === 'warm' || temperature === 'temperate')
+    const mild = mildSea(temperature)
+    h.jellies = mild
+    h.reef = depth < REEF_DEPTH && mild
     h.freshwaterLife = false
     return out
   }

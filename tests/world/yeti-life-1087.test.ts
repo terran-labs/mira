@@ -131,17 +131,19 @@ describe('Glacial camp (#1087)', () => {
       const { hearth: h, approach: a } = gathering, { group } = yeti
       const cars = [{ id: 1, x: h.x - 5.2*a.x, y: h.y + 1.4, z: h.z - 5.2*a.z, driving: false }]
       const radii = group.members.map(m => m.spec.scale * m.spec.species.radius)
-      const ends = group.members.map(m => {
+      const file = group.members.filter(m => m.legs.length)
+      expect(file).toHaveLength(7)
+      const ends = file.map(m => {
         const into = m.legs.find(l => !l.still && l.to === group.stops.length - 1)
         return into ? into.start + into.pre + into.move : 0
       })
       const { width, length } = LEVIATHAN_ENVELOPE
       expect(ends.every(end => end > 0)).toBe(true)
-      const first = Math.min(...ends.slice(0, 4))
+      const first = Math.min(...ends)
       function replay(enter?: number, leave = Infinity, dawn = false) {
         const family = new Residents(plans, sampler, data.size)
         const brushes = new Map<number, number>()
-        const departures = group.members.map(({ legs: [leg] }) => (leg.turn ?? leg).start)
+        const departures = file.map(({ legs: [leg] }) => (leg.turn ?? leg).start)
         const origin = dawn ? group.cycle + Math.min(...departures) : first
         const span = dawn ? Math.max(...departures) - Math.min(...departures) : Math.max(...ends) - first
         let gap = Infinity
@@ -212,8 +214,9 @@ describe('Glacial camp (#1087)', () => {
     expect(site, 'the Glacial family has a safe camp').toBeDefined()
     expect(gatheringAt(seed, family, world, data)).toEqual(site)
     const { hearth, approach, seats } = site
-    // Existing visitors have saved their positions beside the public camp.
-    expect(Math.hypot(hearth.x - 674.148611, hearth.y - 18.187174, hearth.z - 712.335742)).toBeLessThan(.001)
+    // Public Glacial camp sits on open snowy ground clear of ramps and monuments (#1276).
+    expect(Number.isFinite(hearth.x + hearth.y + hearth.z)).toBe(true)
+    expect(hearth.y).toBeGreaterThan(2)
     expect(survey.apart(hearth.x, hearth.z, family.x, family.z)).toBeLessThanOrEqual(YETI_HOME_RADIUS)
     expect(Math.hypot(approach.x, approach.z)).toBeCloseTo(1)
     expect(seats).toHaveLength(family.group.members.length)

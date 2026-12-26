@@ -121,7 +121,7 @@ import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
-import { newWaterProperties } from './waterProperties'
+import { coldOceanLook, newWaterProperties } from './waterProperties'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -349,7 +349,7 @@ const MANTA_RING_SIN = Float64Array.from({ length: 10 }, (_, k) => Math.sin((k /
 const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.(x, z) ?? water.liquidHeightAt?.(x, z) ?? -Infinity
 
 /**
- * True only in unfrozen open-ocean water (#689). Excludes inland alpine lakes, summit tarns,
+ * True only in open water suitable for jellies and mantas. Excludes inland alpine lakes, summit tarns,
  * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
@@ -361,11 +361,10 @@ export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean
   } else {
     ocean = water.liquidKindAt?.(x, z) === 'water'
   }
-  // #563: where the water's properties are known and say it is not the sea (water/waterProperties.ts), no
-  // sea life. An added exclusion only; while the properties are pending the test above stands alone.
+  // Open leads are sea too. Check the habitat once the local field has classified the water.
   if (ocean && water.waterPropertiesAt) {
     const props = water.waterPropertiesAt(x, z, FAUNA_WATER_PROPS)
-    if (props && props.class !== 'ocean') return false
+    if (props && (props.class !== 'ocean' || !props.habitat.jellies)) return false
   }
   return ocean
 }
@@ -634,6 +633,8 @@ export class AbyssalField {
   }
 
   private layOut(i: number, j: number): FaunaCell {
+    // Both Search and drawing can ask for cells while the water field is still pending.
+    if (coldOceanLook(this.look)) return { jellies: [], mantas: [] }
     const key = j * this.perSide + i
     return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights)
   }
@@ -1417,7 +1418,7 @@ export class AbyssalFauna {
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
-    if (this.terrain.isFreshwaterSea?.()) return false
+    if (this.terrain.isFreshwaterSea?.() || coldOceanLook(this.lastLookIdx)) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
@@ -1434,7 +1435,7 @@ export class AbyssalFauna {
       this.sinceKey = 0.4; this.field.clear(lookIdx)
       this.freshWater = freshWater
     }
-    if (freshWater) {
+    if (freshWater || coldOceanLook(lookIdx)) {
       this.share = 0
       for (const mesh of this.meshList) {
         mesh.geometry.instanceCount = 0

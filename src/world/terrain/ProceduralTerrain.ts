@@ -35,7 +35,7 @@ import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, terrainColliderSteps } from './collider'
-import { adoptRealHoleState, applyRealHoleOpenings, realHoleState, realHoleTrial, supportBelowAt } from './caves/realHoles'
+import { adoptRealHoleState, applyRealHoleOpenings, realHoleTrial, supportBelowAt } from './caves/realHoles'
 import { createSeaIceCollider, raiseSeaIceCollider, seaFrozen, seaLeadRevision, setSeaLeads, updateSeaLeadSlots } from './seaIce'
 import { LeadKeeper } from './leadKeeper'
 import { LEAD_WATER_EPS, NO_SEA_LEVEL, leadEdgeAt, leadWallTilesSteps, shelfGeometrySteps, iceTopAt, type LeadPlan } from './seaLeads'
@@ -235,7 +235,7 @@ export class ProceduralTerrain implements Terrain {
   private lod: [number, number] | null = null
   private lastRenderQuality: TerrainRenderQuality | null = null
   private look!: TerrainMaterial
-  private clip: { field: ClipmapField; look: TerrainMaterial; holeMask: ReturnType<ClipmapField['nodes']>['holeMask'] } | null = null
+  private clip: { field: ClipmapField; look: TerrainMaterial } | null = null
 
   private detail = 1
   private disposed = false
@@ -270,10 +270,8 @@ export class ProceduralTerrain implements Terrain {
     const field = new ClipmapField()
     this.groundReader.follow(field)
     field.setInsetHoles(true)
-    const nodes = field.nodes()
-    const look = createTerrainMaterial(nodes, this.look.roadField)
-    if (realHoleState(this.data)) look.material.maskNode = nodes.holeMask
-    this.clip = { field, look, holeMask: nodes.holeMask }
+    const look = createTerrainMaterial(field.nodes(), this.look.roadField)
+    this.clip = { field, look }
     look.setSummit(this.summitHeight())
     look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
@@ -335,6 +333,7 @@ export class ProceduralTerrain implements Terrain {
     this.share = share
     this.followCamera()
     this.volcanics.afterCamera()
+    this.caverns.afterCamera()
     // After a pause or a stall the game drops what it had of a step: the animals wait for it then, and never go back by that little.
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
@@ -1725,13 +1724,6 @@ export class ProceduralTerrain implements Terrain {
     this.lightLake()
     this.look.setRoads(this.data.roads, this.data.size, this.data.layout.spawns)
     this.syncFireHistory()
-    if (this.clip) {
-      const nextMask = realHoleState(this.data) ? this.clip.holeMask : null
-      if (this.clip.look.material.maskNode !== nextMask) {
-        this.clip.look.material.maskNode = nextMask
-        this.clip.look.material.needsUpdate = true
-      }
-    }
     stage(ready ? 'adopt worker heights' : 'generate')
     const colliderStart = longFrames.start()
     try {

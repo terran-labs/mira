@@ -8,6 +8,7 @@ import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
 import { APRON_ANCHOR, APRON_CELLS, createClipmapLattice } from './clipmapLattice'
+import { ClipmapCuts } from './clipmapCuts'
 import { ClipmapCutover, MORPH_START, RING_RADIUS, ringHole, ringVertexInto, snapRing } from './clipmapGrid'
 import { SMOOTH_FLAG, type ClipmapField } from './clipmapField'
 import type { TerrainData } from './generate'
@@ -38,6 +39,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   // Inset meshes share this material and so this vertex layout (clipmapField.ts, insetFrame); rings carry zeros.
   const insetFrameZero = new T.BufferAttribute(new Float32Array(lattice.grid.count * 4), 4)
   const rings: T.Mesh[] = []
+  const cuts: ClipmapCuts[] = []
   const cutover = new ClipmapCutover()
   let radius = RING_RADIUS, ringCount = 0, drawnCount = 0
   let apronStep = 0, apronX = 0, apronZ = 0
@@ -65,6 +67,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       mesh.frustumCulled = mesh.visible = false
       group.add(mesh)
       rings.push(mesh)
+      cuts.push(new ClipmapCuts())
     }
   }
   reserveMeshes()
@@ -75,7 +78,8 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // Order clipmap rings strictly innermost-first (0, 1, 2, ..., well below AlienSkyMesh at 1000)
     // so near terrain and vehicles Early-Z reject distant rings regardless of snap-center depth.
     mesh.renderOrder = idx < 30 ? idx : 30
-    mesh.geometry.setDrawRange(first, length)
+    const span = step <= field.maxMorphStep.value ? 2 * step : step
+    cuts[idx].place(mesh.geometry, lattice, data, field.cutCells, x, z, step, span, first, length)
     if (mesh.scale.x !== step) mesh.scale.set(step, 1, step)
     if (mesh.position.x !== x || mesh.position.z !== z) mesh.position.set(x, 0, z)
   }
@@ -306,7 +310,10 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     },
     dispose() {
       setLimbEase(0, 0, 0)
-      for (const ring of rings) ring.geometry.dispose()
+      for (let i = 0; i < rings.length; i++) {
+        cuts[i].attachForDisposal(rings[i].geometry)
+        rings[i].geometry.dispose()
+      }
       field.dispose()
     },
   }
