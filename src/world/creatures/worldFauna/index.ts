@@ -16,7 +16,7 @@ import { VISIT_FAR, VISIT_NEAR, planStepAside, planVisit, visitPlay, visitPose, 
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
 import { ASIDE_NEAR, ASIDE_SPEED, CREATURE_ASIDE, CREATURE_PLANS, CREATURE_VISIT } from '../../../../shared/creatureEvents'
-import { applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../rig'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -364,6 +364,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-2,
   }),mobile)
+  // Fit shields on a level bank. At play time the muzzle and hooves follow the lake terrain.
+  let fitting: number | undefined
+  const deerGround: Ground = (x, z) => fitting ?? ground(x, z)
   const herd: Deer[] = [], small: Small[] = [], ripples: THREE.Mesh[] = []
   partial.drop = () => {
     group.removeFromParent()
@@ -385,7 +388,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     root.position.set(member.x, land(member.x, member.z), member.z)
     root.scale.setScalar(member.spec.scale)
     const {rig,animate} = yield* muleDeerSteps({...ctx,random:randomStream(seed ^ salt)},root,kind,
-      member.spec.species.legs,trunkHeight(member),land)
+      member.spec.species.legs,trunkHeight(member),deerGround)
     const patch = new THREE.Mesh(shade,shadeMaterial)
     patch.name = 'Deer shade'
     patch.position.y = .012
@@ -1048,8 +1051,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const turn = deer.way = calmly(deer.way,curiosity > .02 ? toward : scan,TURN*dt)
       deer.animate(shown%3600+phase,{
         feed, alert, turn, rest,
+        drink: Math.min(feed, pose.drink), waterY: lakeWaterY,
+        gait: pose.gait, since: pose.since, until: pose.until,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       })
+      applyCreatureLegs(deer.rig, member, pose)
     }
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
@@ -1374,13 +1380,23 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const deer = herd[i]
     savedPos.copy(deer.root.position)
     creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+    // Keep the level survey out of the hoof cache used on the real bank.
+    deer.rig.tread = flatGround
     applyCreaturePose(deer.rig, deer.member, deer.pose)
-    applyFittedShield(deer, deer.root, [
-      () => deer.animate(0, { feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => deer.animate(0, { feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-    ])
+    const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
+    const samples: [Partial<DeerLook>, number?][] = [
+      [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
+      // The antlers reach furthest partway down, before the muzzle gets to the water.
+      [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
+      [{ feed: 1, drink: 1, waterY: -.15 }],
+    ]
+    applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
+      fitting = look.waterY ?? 0
+      deer.animate(time, { ...still, ...look })
+      applyCreatureLegs(deer.rig, deer.member, deer.pose)
+      fitting = undefined
+    }))
+    deer.rig.tread = deerGround
     deer.root.position.copy(savedPos)
     yield
   }

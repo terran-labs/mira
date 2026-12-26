@@ -128,6 +128,8 @@ export interface GroupSpec {
   stops: number
   /** Whether one stop is the shore. */
   drinks: boolean
+  /** Let followers leave with the leader if every delayed start blocks another walker. */
+  flexibleLag?: boolean
   /** Lip reach in metres at unit scale. Seek dry footing with water this far ahead. */
   shallows?: number
   /** What it does at its stops, home's first and the rest drawn from them all. Mostly grazing when absent. */
@@ -774,7 +776,7 @@ function even(world: CreatureWorld, spec: GroupSpec, path: CreaturePath, half: n
 }
 
 /** Leave room for earlier walkers. A score of 1000 means even the best departure overlaps. */
-function spaceWalkers(built: CreatureMember[], s: number): boolean {
+function spaceWalkers(built: CreatureMember[], s: number, flexibleLag = false): boolean {
   let clear = true
   for (let m = 0; m < built.length; m++) {
     const leg = built[m].legs[s]
@@ -794,7 +796,12 @@ function spaceWalkers(built: CreatureMember[], s: number): boolean {
         const sVal = crowds(built, s, m, option, bestScore)
         if (sVal < bestScore) { bestScore = sVal; bestWait = option; if (sVal === 0) break }
       }
-      if (bestScore >= 1000) clear = false
+      if (bestScore >= 1000) {
+        // A walker waiting in another's path can get clear by leaving with the leader.
+        // While choosing a shore we can still try a different route with the usual lag.
+        if (flexibleLag && wait > 0 && crowds(built, s, m, 0, 1000) < 1000) bestWait = 0
+        else clear = false
+      }
       wait = bestWait
     }
     leg.start = wait
@@ -1201,7 +1208,7 @@ function* planGroupSteps(world: CreatureWorld, spec: GroupSpec): Generator<Slice
         let turning = 0
         for (const member of built) { const turn = member.legs[s].turn; if (turn) turning = Math.max(turning, turn.pre + turn.move + turn.post) }
         t += turning
-        spaceWalkers(built, s)
+        spaceWalkers(built, s, spec.flexibleLag)
         let window = 0
         for (const member of built) {
           const leg = member.legs[s]
