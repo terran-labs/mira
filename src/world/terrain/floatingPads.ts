@@ -87,11 +87,12 @@ export class FloatingPads {
   /** Every pad, resting or not. */
   all: readonly Pad[] = []
 
-  constructor(private size: number, private readonly water: PadWater) {}
+  constructor(private size: number, private readonly water: PadWater) { this.setPads(size, []) }
 
   setPads(size: number, pads: readonly Pad[]): void {
-    this.size = size
-    this.side = Math.max(1, Math.round(size / CELL))
+    // A size of 0 would put every place in cell Infinity, and a walk over cells would never end.
+    this.size = size > 0 ? size : CELL
+    this.side = Math.max(1, Math.round(this.size / CELL))
     this.all = pads
     this.moving = []
     this.widest = 0
@@ -219,6 +220,8 @@ export class FloatingPads {
   /** Advance every pad a vehicle asks to move, or not yet home, by `dt` seconds. Returns whether any is moving. */
   step(dt: number, movers: readonly PadMover[]): boolean {
     this.looked = 0
+    // Every world steps its plants, and most have no lily pads.
+    if (!this.all.length) return false
     if (!(dt > 0) || !Number.isFinite(dt)) return this.moving.length > 0
     const step = Math.min(dt, 1 / 20)
     if (padHullGap.value > 0) for (const m of movers) {
