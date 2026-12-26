@@ -754,7 +754,7 @@ export async function mountSpaceBases(
     }
 
     let butterflyMesh: T.Mesh | null = null
-    const butterflyGeom = buildBiosphereButterflyGeometry(built1.biosphereDomes)
+    const butterflyGeom = buildBiosphereButterflyGeometry(built1.biosphereDomes, plan.palette)
     if (butterflyGeom) {
       butterflyMesh = new T.Mesh(butterflyGeom, butterflyMaterial)
       butterflyMesh.name = `${root.name}-butterflies`

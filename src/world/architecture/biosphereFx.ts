@@ -36,7 +36,7 @@ import {
   vec3,
 } from 'three/tsl'
 import type { BiosphereDomeAnchor } from './meshBuilder'
-import { archRng, range } from './grammar'
+import { archRng, range, type ArchPalette } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
@@ -149,7 +149,7 @@ export function createGeodesicGlassMaterial(
 
   // Glass lit from inside after dusk: 0 by day, so the day look is untouched.
   const warmth = night ? nightGlassWarmth(night, poolMask) : null
-  const windowTone = holiday ? mix(WINDOW_WARMTH, holiday.glow, holiday.strength.mul(0.32)) : WINDOW_WARMTH
+  const windowTone = holiday?.window ?? WINDOW_WARMTH
   const cool = mix(
     glassTint.mul(0.85),
     vec3(0.95, 0.99, 1.0),
@@ -340,11 +340,12 @@ const BUTTERFLY_HUES: readonly string[] = [
  * Build one static `InstancedBufferGeometry` containing sculpted twin-wing butterflies for
  * every biosphere dome in a station (1 draw call, zero DynamicDrawUsage).
  */
-export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnchor[]): THREE.InstancedBufferGeometry | null {
+export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnchor[], palette?: ArchPalette): THREE.InstancedBufferGeometry | null {
   let totalCount = 0
   for (const d of domes) totalCount += Math.max(0, d.butterflies)
   if (totalCount === 0) return null
 
+  const colors = palette?.id === 'moon' ? [palette.glow, palette.blossom, palette.glass] : BUTTERFLY_HUES
   // Sculpted 4-triangle butterfly wingspan (~0.52 m so clearly visible from outside the glass dome!)
   const wingPositions = new Float32Array([
     // Right forewing
@@ -405,7 +406,7 @@ export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnc
       motions[cursor * 4 + 2] = baseAlt
       motions[cursor * 4 + 3] = flapRate
 
-      tmpCol.set(BUTTERFLY_HUES[Math.floor(next() * BUTTERFLY_HUES.length) % BUTTERFLY_HUES.length])
+      tmpCol.set(colors[Math.floor(next() * colors.length) % colors.length])
       hues[cursor * 3] = tmpCol.r
       hues[cursor * 3 + 1] = tmpCol.g
       hues[cursor * 3 + 2] = tmpCol.b
