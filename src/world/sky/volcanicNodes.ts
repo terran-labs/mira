@@ -44,7 +44,7 @@ function section(d: N, vent: N) {
 }
 
 function halos(rgb: N, d: N, vent: N, noise: Noise, secondary: boolean) {
-  const { p, weight, dist } = section(d, vent)
+  const { p, weight } = section(d, vent)
   If(weight.greaterThan(0.001), () => {
     const wind = time.mul(0.022)
     const eddy = noise(p.mul(vec2(4, 15)).add(vec2(wind, 0))).toVar()
@@ -53,24 +53,30 @@ function halos(rgb: N, d: N, vent: N, noise: Noise, secondary: boolean) {
       // A spreading inversion caps the column, with a dark upper lip and hot centre.
       const warp = noise(p.mul(4)).mul(0.095).add(noise(p.mul(12)).mul(0.036))
       const level = p.y.add(eddy.mul(0.045)).add(warp).toVar()
-      const ember = bell(x.add(warp.mul(0.42)).mul(5.5)).mul(fade(0.02, 1.1, p.y)).mul(smoothstep(-0.28, 0.17, p.y))
-      rgb.addAssign(vec3(1.08, 0.21, 0.034).mul(ember.mul(weight)))
+      // Diffuse vent light spreads and falls off as it rises between the caps.
+      const spread = p.y.clamp(0, 1).mul(0.52).add(0.19)
+      const ember = bell(x.add(warp.mul(0.42)).div(spread)).mul(bell(p.y.mul(2.9))).mul(smoothstep(-0.28, 0.09, p.y))
+      rgb.addAssign(vec3(0.6, 0.129, 0.028).mul(ember.mul(weight)))
       const shelf = smoothstep(0.81, 1.02, level).mul(fade(1.41, 1.49, level)).mul(fade(1.1, 2.75, abs(x)))
       const hot = bell(x.mul(1.42)).mul(fade(0.85, 1.39, level))
       const slate = vec3(0.03, 0.043, 0.084).mul(eddy.mul(0.35).add(1))
       const curls = noise(vec2(x.mul(11), level.mul(19))).mul(0.55).add(eddy.mul(0.7)).add(0.83)
       rgb.assign(mix(rgb, slate.add(vec3(0.55, 0.12, 0.035).mul(hot.mul(curls.max(0)))), shelf.mul(weight)))
     }
-    for (const [height, radius] of secondary ? [[0.06, 0.32]] : [[0.62, 1.17], [0.35, 0.72], [0.17, 0.47]]) {
-      const y = p.y.sub(height).add(eddy.mul(0.019)).toVar()
-      const aspect = vent.y.add(height * 400).abs().div(dist).clamp(0.115, 0.28).toVar()
-      const radial = length(vec2(x, y.div(aspect))).div(radius).toVar() as N
-      const rim = bell(radial.sub(1.03).mul(17)).mul(fade(-0.95, 0.93, x))
-      const wave = fade(0.116, 0.181, abs(radial.sub(0.95).add(eddy.mul(0.034)))).mul(weight)
-      const bounce = fade(0.72, 1.03, radial).mul(0.72).add(fade(-0.12, 0.03, y).mul(0.28))
-      const top = vec3(0.054, 0.07, 0.11).mul(eddy.mul(0.72).add(1)).add(vec3(0.12, 0.17, 0.28).mul(rim))
-      const lanes = sin(radial.mul(84).add(eddy.mul(4))).mul(0.085).add(eddy.mul(0.38)).add(0.93)
-      rgb.assign(mix(rgb, top.add(vec3(0.49, 0.09, 0.026).mul(bounce)).mul(lanes), wave.mul(0.95)))
+    // Two parabolic surfaces meet at the wingtips. Only the outer silhouette
+    // feathers out. Shade the full column from the cold crown to the hot base.
+    const caps = secondary ? [[0.057, 0.31, 0.037]] : [[0.68, 1.29, 0.149], [0.38, 0.85, 0.102], [0.18, 0.51, 0.068]]
+    for (const [height, radius, depth] of caps) {
+      const u = x.div(radius).toVar()
+      const span = u.mul(u).toVar()
+      const v = p.y.sub(height).div(depth).add(span.mul(0.23)).add(eddy.mul(0.073)).toVar()
+      const wave = fade(0.83, 1.075, span.add(abs(v))).mul(weight)
+      const layer = v.div(max(0.18, float(1).sub(span))).clamp(-1, 1).toVar()
+      const rim = bell(layer.sub(0.68).mul(4.3)).mul(fade(-0.85, 0.97, u))
+      const top = vec3(0.025, 0.037, 0.079).add(vec3(0.15, 0.22, 0.33).mul(rim))
+      const bounce = fade(-0.9, 0.26, layer).mul(bell(u.mul(1.55))).mul(secondary ? 0.36 : 1 - height * 0.64)
+      const silk = sin(layer.mul(13).add(eddy.mul(2))).mul(0.065).add(eddy.mul(0.23)).add(1)
+      rgb.assign(mix(rgb, top.add(vec3(1.01, 0.207, 0.047).mul(bounce)).mul(silk), wave))
     }
   })
 }
