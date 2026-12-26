@@ -127,7 +127,7 @@ import { announcedKind, needsRebuild } from './kinds'
 import { type BotMatchInfo, bodyAlive, hillHold, liveBots, liveBotsInto } from './bots'
 import { ShoveQueue, cleanShove, shoveFor } from './shove'
 import { nearestImage, wrapCoord, wrapDelta, wrapDistance } from '../../shared/wrap'
-import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
+import { flatDistXZ, HUMAN_CLEAR_RADIUS, resolveMaterializationSpot, STACK_RADIUS, type MaterializationOccupant, type MaterializationSurface } from '../world/terrain/spawn'
 import { setWaterClock, waterTime } from '../world/water/seaWaves'
 import { RaceBridge, type RaceBots, type RacePresentation } from './races'
 import { RemoteArrivals, bodyWait } from './arrivals'
@@ -564,6 +564,8 @@ export class NetClient implements System {
   private sessionRejoins = 0
   private everWelcomed = false
   private arrivalSpawnNeeded = true
+  /** Fresh arrival pad used before reveal, so finishArrivalPlacement can step aside if someone arrived during warmup (#1197). */
+  private arrivalPlacedPad: { pad: THREE.Vector3; heading: number } | null = null
   private offlineArrival: 'waiting' | 'rebuilding' | null = null
   private readonly spotNormal = new THREE.Vector3()
   private pendingPadStack: {
@@ -572,6 +574,8 @@ export class NetClient implements System {
     expected: Set<number>
     seen: Set<number>
     occupants: MaterializationOccupant[]
+    /** Index into `occupants` by remote player id so late joins and moves update cleanly (#1197). */
+    indexById?: Map<number, number>
     /** Milliseconds waited so far, and when that was last counted (padWaitOver). */
     waited: number
     counted: number
@@ -1085,6 +1089,7 @@ export class NetClient implements System {
     this.outsideWorld = true
     this.localOffline = false
     this.pendingPadStack = null
+    this.arrivalPlacedPad = null
     this.closeRoom(deliberate)
     this.onDisconnect(false)
     this.players.clear()
@@ -1157,6 +1162,13 @@ export class NetClient implements System {
       }
     }
     if (this.pendingPadStack) this.finishPadStack()
+    const placedPad = this.arrivalPlacedPad
+    this.arrivalPlacedPad = null
+    if (placedPad && this.connected && this.isArrivalSpotObstructed(placedPad)) {
+      const occupants = this.arrivalOccupants()
+      this.placePlayerAtMaterialization({ position: placedPad.pad, heading: placedPad.heading }, occupants)
+      this.announcePose()
+    }
   }
 
   /**
@@ -1192,6 +1204,7 @@ export class NetClient implements System {
     this.welcomed = false
     this.everWelcomed = false
     this.arrivalSpawnNeeded = true
+    this.arrivalPlacedPad = null
     this.looking = undefined
     this.offlineArrival = null
     this.pendingPadStack = null
@@ -1955,6 +1968,7 @@ export class NetClient implements System {
   dispose(): void {
     this.looking = undefined
     this.pendingPadStack = null
+    this.arrivalPlacedPad = null
     if (this.ctx.audio) { this.ctx.audio.onHornDown = undefined; this.ctx.audio.onHornUp = undefined; this.ctx.audio.hornVoice = undefined }
     this.listenerAbort.abort()
     for (const off of this.offHooks.splice(0)) off()
@@ -3054,6 +3068,7 @@ export class NetClient implements System {
     // A new world (another planet, a new seed, the room's world on joining) is built in place,
     // under the same gear systems: a cord anchored in the old ground would hang in the new
     // sky, and a carry or shot would continue in a world it never belonged to.
+    const hadPendingArrival = this.pendingPadStack !== null
     this.pendingPadStack = null
     this.shoves?.clear()
     if (this.flares) this.flares.length = 0
@@ -3077,7 +3092,19 @@ export class NetClient implements System {
       const floor = reseatPosition(at, this.ctx.terrain, v.restHeight())
       if (floor.y > at.y) v.snapPose(floor, new THREE.Quaternion().copy(v.body.rotation()))
       this.announcePose()
-    } else if (this.everWelcomed) seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
+    } else if (hadPendingArrival && this.connected) {
+      // Do not drop an in-flight arrival wait on terrain rebuild and strand the newcomer on Pad 0 (#1197).
+      this.arrivalSpawnNeeded = true
+    } else if (this.everWelcomed) {
+      if (entered && this.connected && ((this.players?.size ?? 0) > 1 || this.remotes.size > 0)) {
+        const occupants = this.arrivalOccupants()
+        const pad = this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(this.slot)
+        this.placePlayerAtMaterialization(pad, occupants)
+        this.announcePose()
+      } else {
+        seatAfterRebuild(this.ctx.player, this.ctx.terrain, entered, this.slot)
+      }
+    }
     const h = (x: number, z: number) => this.ctx.terrain.heightAt(x, z)
     for (const r of this.remotes.values()) {
       const preserveNewest = !entered || r.lastPushedAt >= this.welcomedAt
@@ -3176,22 +3203,70 @@ export class NetClient implements System {
     return start === null ? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0) : start
   }
 
+  /** Earlier human players in the room who have not yet reported a position (#1197). */
+  private unheardEarlierHumans(seen?: ReadonlySet<number>): PlayerInfo[] {
+    if (!this.players || !Number.isFinite(this.id)) return []
+    const out: PlayerInfo[] = []
+    for (const p of this.players.values()) {
+      if (p.id === this.id || p.bot || isBotId(p.id) || p.id >= this.id) continue
+      if (this.remotes?.has(p.id) || seen?.has(p.id)) continue
+      out.push(p)
+    }
+    out.sort((a, b) => a.id - b.id)
+    if (out.length > 16) out.length = 16
+    return out
+  }
+
+  /** Whether our pre-reveal spot now overlaps another vehicle or an unheard earlier human's pad (#1197). */
+  private isArrivalSpotObstructed(placedPad: { pad: THREE.Vector3; heading: number }): boolean {
+    const me = this.ctx.player?.body?.translation?.()
+    if (!me || !Number.isFinite(me.x) || !Number.isFinite(me.z)) return false
+    const wrap = this.ctx.terrain.wrapSize ?? 0
+    const humanClear = HUMAN_CLEAR_RADIUS - 0.5
+    for (const o of this.arrivalOccupants()) {
+      const minDist = o.human ? humanClear : STACK_RADIUS
+      if (flatDistXZ(me.x, me.z, o.x, o.z, wrap) < minDist) return true
+    }
+    if (this.unheardEarlierHumans().length > 0 && flatDistXZ(me.x, me.z, placedPad.pad.x, placedPad.pad.z, wrap) < humanClear) {
+      return true
+    }
+    return false
+  }
+
   private placePlayerAtMaterialization(
     pad: { position: THREE.Vector3; heading: number },
     occupants: readonly MaterializationOccupant[],
+    seen?: ReadonlySet<number>,
   ): THREE.Vector3 {
     // Others may have seen the car already: their copy must jump there too, not slide through whoever stands between
     // (#1201). Only the next state says so: the car's own count would also let go of the camera a link has placed.
     this.lastPlayerTeleportSeq = (this.ctx.player.teleportSeq ?? 0) - 1
     const wrap = this.ctx.terrain.wrapSize ?? 0
+    const padSpot = { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading }
+    const places = this.besideStart ?? this.ctx.terrain.arrivalPlaces?.()
+    const effective: MaterializationOccupant[] = [...occupants]
+    const unheard = this.unheardEarlierHumans(seen)
+    for (let i = 0; i < unheard.length; i++) {
+      const prior = resolveMaterializationSpot({
+        pad: padSpot,
+        occupants: effective,
+        probe: (x, z) => this.probePlayerMaterialization(x, z),
+        allowStackAboveBots: false,
+        wrapSize: wrap,
+        slot: Number.isFinite(unheard[i].slot) ? unheard[i].slot : i,
+        places,
+      })
+      if (prior) effective.push({ x: prior.x, y: prior.y, z: prior.z, human: true })
+      else effective.push({ x: padSpot.x, y: padSpot.y, z: padSpot.z, human: true })
+    }
     const resolved = resolveMaterializationSpot({
-      pad: { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading },
-      occupants,
+      pad: padSpot,
+      occupants: effective,
       probe: (x, z) => this.probePlayerMaterialization(x, z),
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
-      places: this.besideStart ?? this.ctx.terrain.arrivalPlaces?.(),
+      places,
     })
     if (resolved) {
       const pos = new THREE.Vector3(resolved.x, resolved.y, resolved.z)
@@ -3199,7 +3274,7 @@ export class NetClient implements System {
       if (resolved.spill) this.ctx.player.body.setLinvel(resolved.spill, true)
       return pos
     }
-    const humans = occupants.filter(o => o.human)
+    const humans = effective.filter(o => o.human)
     for (let attempt = 0; attempt < 16; attempt++) {
       const spot = this.ctx.terrain.spawnPoint(this.slot + attempt)
       if (humans.some(h => flatDistXZ(h.x, h.z, spot.position.x, spot.position.z, wrap) < HUMAN_CLEAR_RADIUS)) continue
@@ -3216,8 +3291,8 @@ export class NetClient implements System {
   private arrivalOccupants(): MaterializationOccupant[] {
     const occupants: MaterializationOccupant[] = []
     for (const [id, r] of this.remotes) {
-      // Someone we do not draw yet stands there all the same. Left out, a newcomer landed on top of them (#1197).
-      const heard = this.shown(id) ? undefined : r.buffer.newest?.p
+      // Prefer the freshest heard state, even for a parked replica or before the next steer step (#1197).
+      const heard = r.buffer?.newest?.p
       const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
       if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
       occupants.push({ x: p.x, y: p.y, z: p.z, human: !isBotId(id) })
@@ -3244,7 +3319,7 @@ export class NetClient implements System {
 
   private placeArrivalAfterWelcome(): void {
     if (this.looking) return
-    if (this.ctx.restoreArrivalPose?.(false)) { this.arrivalSpawnNeeded = false; return }
+    if (this.ctx.restoreArrivalPose?.(false)) { this.arrivalSpawnNeeded = false; this.arrivalPlacedPad = null; return }
     this.ctx.onFreshArrival?.()
     this.afterLook(false, this.arrivalOccupants(), hour => this.placeFirst(hour))
   }
@@ -3252,19 +3327,30 @@ export class NetClient implements System {
   private placeFirst(hour: boolean): void {
     this.arrivalSpawnNeeded = false
     const occupants = this.arrivalOccupants()
+    const indexById = new Map<number, number>()
+    let remoteIdx = 0
+    for (const [id, r] of this.remotes) {
+      const heard = r.buffer?.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+      indexById.set(id, remoteIdx++)
+    }
     const pad = this.askedStart(occupants) ?? this.ctx.terrain.materializationPoint?.() ?? this.ctx.terrain.spawnPoint(0)
     const expected = new Set<number>()
     for (const p of this.players.values()) {
       if (p.id !== this.id && !this.remotes.has(p.id) && !(this.isHost && isBotId(p.id))) expected.add(p.id)
     }
     const placed = this.placePlayerAtMaterialization(pad, occupants)
+    const padCopy = pad.position.clone()
+    this.arrivalPlacedPad = { pad: new THREE.Vector3(pad.position.x, pad.position.y, pad.position.z), heading: pad.heading }
     if (expected.size > 0 || hour && this.besideStart) {
       this.pendingPadStack = {
-        pad: pad.position.clone(),
+        pad: padCopy,
         heading: pad.heading,
         expected,
         seen: new Set(),
         occupants,
+        indexById,
         waited: 0,
         counted: performance.now(),
         clockChanged: hour,
@@ -3288,14 +3374,27 @@ export class NetClient implements System {
     const pending = this.pendingPadStack
     if (!pending) return
     this.pendingPadStack = null
+    // Refresh live remote poses before settling in case a peer moved or joined during the wait (#1197).
+    const indexById = pending.indexById ?? (pending.indexById = new Map())
+    for (const [id, r] of this.remotes) {
+      const heard = r.buffer?.newest?.p
+      const p = heard ? { x: heard[0], y: heard[1], z: heard[2] } : r.vehicle.body.translation()
+      if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue
+      const entry = { x: p.x, y: p.y, z: p.z, human: !isBotId(id) }
+      const existing = indexById.get(id)
+      if (existing !== undefined) pending.occupants[existing] = entry
+      else { indexById.set(id, pending.occupants.length); pending.occupants.push(entry) }
+    }
     // Whoever opened the same link before is mostly heard from only now, and a link's start keeps clear of them, its lens too.
     // Also re-check if the room host just adjusted the solar hour before reveal (#1274).
     if (this.besideStart && (pending.occupants.some(o => o.human) || pending.clockChanged)) this.afterLook(true, pending.occupants, () => this.standDown(pending, this.askedStart(pending.occupants, true)))
     else this.standDown(pending)
   }
   /** Put the car where it is to be seen, and say so. */
-  private standDown(pending: { pad: THREE.Vector3; heading: number; occupants: readonly MaterializationOccupant[] }, again?: { position: THREE.Vector3; heading: number }): void {
-    const placed = this.placePlayerAtMaterialization(again ?? { position: pending.pad, heading: pending.heading }, pending.occupants)
+  private standDown(pending: { pad: THREE.Vector3; heading: number; occupants: readonly MaterializationOccupant[]; seen?: ReadonlySet<number> }, again?: { position: THREE.Vector3; heading: number }): void {
+    const target = again ?? { position: pending.pad, heading: pending.heading }
+    const placed = this.placePlayerAtMaterialization(target, pending.occupants, pending.seen)
+    this.arrivalPlacedPad = { pad: new THREE.Vector3(target.position.x, target.position.y, target.position.z), heading: target.heading }
     this.ctx.audio?.play('materialize', placed)
     this.announcePose()
   }
@@ -3340,13 +3439,16 @@ export class NetClient implements System {
     r.push(s, this.clock.now(), netSendRate.value, measure)
     this.stats.statesReceived++
     if (this.pendingPadStack) {
-      if (this.pendingPadStack.expected.has(s.id) && !this.pendingPadStack.seen.has(s.id)) {
-        this.pendingPadStack.seen.add(s.id)
-        if (Number.isFinite(s.p[0]) && Number.isFinite(s.p[1]) && Number.isFinite(s.p[2])) {
-          this.pendingPadStack.occupants.push({ x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot })
-        }
+      const pending = this.pendingPadStack
+      if (pending.expected.has(s.id)) pending.seen.add(s.id)
+      if (Number.isFinite(s.p[0]) && Number.isFinite(s.p[1]) && Number.isFinite(s.p[2])) {
+        const entry = { x: s.p[0], y: s.p[1], z: s.p[2], human: !s.bot }
+        const indexById = pending.indexById ?? (pending.indexById = new Map())
+        const existing = indexById.get(s.id)
+        if (existing !== undefined) pending.occupants[existing] = entry
+        else { indexById.set(s.id, pending.occupants.length); pending.occupants.push(entry) }
       }
-      if (this.pendingPadStack.seen.size >= this.pendingPadStack.expected.size || this.padWaitOver()) {
+      if (pending.seen.size >= pending.expected.size || this.padWaitOver()) {
         this.finishPadStack()
       }
     }
@@ -4027,6 +4129,7 @@ export class NetClient implements System {
     // What was looked for was for that room: the next welcome places them.
     this.looking = undefined
     this.pendingPadStack = null
+    this.arrivalPlacedPad = null
     if (this.welcomed && retrying) this.sessionDrops++
     this.hostThroughDrop = retrying && this.wasHost
     if (retrying) { try { this.noteDrop() } catch { /* diagnostics only */ } }

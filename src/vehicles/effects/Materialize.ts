@@ -49,14 +49,15 @@
  * The position is a scratch vector reused for every cue: copy it if you keep it.
  */
 import * as T from 'three/webgpu'
-import {wrapDistance} from '../../../shared/wrap'
+import {wrapDelta,wrapDistance} from '../../../shared/wrap'
 import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
 import {Fn,If,float,mix,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import type {CoveredWarm,Game,System} from '../../core/Game'
-import {RAPIER} from '../../core/physics'
+import {GROUP_VEHICLE,RAPIER} from '../../core/physics'
 import type {Terrain} from '../../world/Terrain'
-import {REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
+import {activeVehicles,REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
+import {STACK_SPILL_SPEED,stackSpill} from '../../world/terrain/spawn'
 import {presetCell,type QualityLevel} from '../../core/quality'
 import {effectNoise} from './index'
 import {ParticleBatch} from './ParticleBatch'
@@ -106,6 +107,8 @@ interface Hold {
   vehicle:Vehicle
   /** Body type before the hold, put back on release. */
   type:RAPIER.RigidBodyType
+  /** Original collider groups saved while vehicle-to-vehicle contact is masked during the hold (#1197). */
+  colliderGroups:{collider:RAPIER.Collider;groups:number}[]
   staged:boolean
   concealed:boolean
   holds:boolean
@@ -441,12 +444,13 @@ export class Materialize implements System {
     if(hold)this.cue('materializeCancel',hold)
     if(hold&&hold.holds&&!holds){
       // Held by an earlier arrival, now let go where it is.
+      this.restoreHoldColliders(hold)
       if(this.alive(hold)&&body.bodyType()!==hold.type)body.setBodyType(hold.type,true)
       delete vehicle.object.userData.materializing
       hold.holds=false
     }
     if(!hold){
-      hold={vehicle,staged:false,concealed:false,type:body.bodyType(),holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
+      hold={vehicle,staged:false,concealed:false,type:body.bodyType(),colliderGroups:[],holds,point:new T.Vector3(),rotation:new T.Quaternion(),elapsed:0,seconds,done:[],owed:0,shown:0,linvel:new T.Vector3(),angvel:new T.Vector3(),look:null,silent:false,departing:false,wallStart:0,motion:new T.Vector3(),last:new T.Vector3(NaN,NaN,NaN)}
       this.holds.push(hold)
     }
     hold.silent=options.silent??false
@@ -473,6 +477,7 @@ export class Materialize implements System {
       if(options.swap==='resting')vehicle.snapPose(hold.point,hold.rotation)
       else vehicle.teleport(hold.point,heading)
       if(!body.isKinematic())body.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true)
+      this.maskHoldColliders(hold)
       this.pin(hold)
       vehicle.object.userData.materializing=true
     }
@@ -753,6 +758,66 @@ export class Materialize implements System {
     return this.game.world.getRigidBody(body.handle)===body
   }
 
+  /** Mask vehicle-to-vehicle collisions while suspended in a hold so a concealed or holographic body never slams a car below (#1197). */
+  private maskHoldColliders(hold:Hold):void {
+    if(hold.colliderGroups.length>0||!this.alive(hold))return
+    const b=hold.vehicle.body
+    for(let i=0;i<b.numColliders();i++){
+      const collider=b.collider(i)
+      const original=collider.collisionGroups()
+      hold.colliderGroups.push({collider,groups:original})
+      if((original&GROUP_VEHICLE)!==0)collider.setCollisionGroups(original&~GROUP_VEHICLE)
+    }
+  }
+
+  /** Restore every collider's exact collision groups when a hold ends. */
+  private restoreHoldColliders(hold:Hold):void {
+    if(hold.colliderGroups.length===0)return
+    const saved=hold.colliderGroups.splice(0)
+    if(!this.alive(hold))return
+    for(const entry of saved){
+      if(typeof entry.collider.isValid!=='function'||entry.collider.isValid()){
+        entry.collider.setCollisionGroups(entry.groups)
+      }
+    }
+  }
+
+  /**
+   * If another vehicle sits directly underneath a stationary arrival at release (for example, it
+   * drove under the hologram during the hold), spill sideways on release so we land beside it on
+   * four wheels instead of pinning its roof down into a two-wheel crawl (#1197).
+   */
+  private occupiedRoofSpill(hold:Hold):void {
+    if(!hold.holds||hold.departing||hold.linvel.lengthSq()>0)return
+    const world=this.game.world,size=this.terrain.wrapSize??0,p=hold.point
+    let nearestDistSq=3.2*3.2,dxBest=0,dzBest=0,found=false
+    for(const other of activeVehicles){
+      if(other===hold.vehicle||other.detached)continue
+      const ob=other.body
+      if(!ob||typeof ob.isValid==='function'&&!ob.isValid()||!ob.isEnabled())continue
+      if(world.getRigidBody(ob.handle)!==ob)continue
+      const op=ob.translation()
+      const dy=p.y-op.y
+      if(!(dy>0&&dy<3.5))continue
+      const dx=size>0?wrapDelta(op.x,p.x,size):p.x-op.x
+      const dz=size>0?wrapDelta(op.z,p.z,size):p.z-op.z
+      const dSq=dx*dx+dz*dz
+      if(dSq<nearestDistSq){nearestDistSq=dSq;dxBest=dx;dzBest=dz;found=true}
+    }
+    if(!found)return
+    // Hover height (1.05 m) leaves little vertical margin over a roof below, so add a short
+    // upward pop alongside the lateral spill so wide hulls (Omega/Cyber) clear the roof cleanly.
+    const spillSpeed=Math.max(STACK_SPILL_SPEED,5.5),spillUp=3.0
+    if(nearestDistSq>0.05*0.05){
+      const inv=spillSpeed/Math.sqrt(nearestDistSq)
+      hold.linvel.set(dxBest*inv,spillUp,dzBest*inv)
+    }else{
+      const spill=stackSpill(headingOf(hold.rotation),0)
+      const hLen=Math.hypot(spill.vx,spill.vz)||1
+      hold.linvel.set((spill.vx/hLen)*spillSpeed,spillUp,(spill.vz/hLen)*spillSpeed)
+    }
+  }
+
   /** Put the body exactly at the hold pose with no motion. */
   private pin(hold:Hold):void {
     const b=hold.vehicle.body,p=hold.point,r=hold.rotation
@@ -764,7 +829,9 @@ export class Materialize implements System {
   private release(hold:Hold,cue:boolean):void {
     if(this.alive(hold)&&hold.holds){
       const b=hold.vehicle.body
+      this.occupiedRoofSpill(hold)
       this.pin(hold)
+      this.restoreHoldColliders(hold)
       if(b.bodyType()!==hold.type)b.setBodyType(hold.type,true)
       b.setLinvel(hold.linvel,true);b.setAngvel(hold.angvel,true)
     }
@@ -787,6 +854,7 @@ export class Materialize implements System {
   private finish(hold:Hold,released=false):void {
     // Every interrupted hold must stop its looping sound, including removed bodies.
     if(!released)this.cue('materializeCancel',hold)
+    this.restoreHoldColliders(hold)
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)
