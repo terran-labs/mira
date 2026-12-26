@@ -246,7 +246,7 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
 
 1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
    The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (accepted work check, Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
