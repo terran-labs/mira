@@ -585,7 +585,7 @@ export class ProceduralTerrain implements Terrain {
     // Nothing without weather.lightMap. With it, before anything that reads the land's shade.
     yield* shadeSteps(this.data)
     this.look = createTerrainMaterial()
-    setFootGround({ reader: this.groundReader, look: this.look })
+    setFootGround({ reader: this.groundReader, look: this.look, heightAt: (x, z) => this.sampler.heightAt(x, z) })
     this.look.setSummit(this.summitHeight())
     this.look.setZoneTop(alpineRevision(this.data.settings) >= 1 ? zoneTop(this.data) : 0)
     this.lightLake()

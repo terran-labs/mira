@@ -14,6 +14,7 @@ import { desertSurface } from '../../src/world/terrain/biomeFlora/biomeFloraMate
 import { ClipmapField, GroundReader } from '../../src/world/terrain/clipmapField'
 import { coniferMaterial, trunkFoot } from '../../src/world/terrain/conifers/coniferMaterial'
 import { SPECIES } from '../../src/world/terrain/forest'
+import { FootColour } from '../../src/world/terrain/footColour'
 import { ConiferForest, CONIFER_VARIANTS } from '../../src/world/terrain/conifers/coniferForest'
 import { createTerrainMaterial, type FootLayers, type TerrainMaterial } from '../../src/world/terrain/material'
 import { createGlacialFloraMaterial, glacialFoot } from '../../src/world/terrain/glacialFlora/glacialMaterial'
@@ -280,8 +281,21 @@ describe('trunks rooted in the ground (#1067)', () => {
     const material = coniferMaterial(atlas(), { fade: true })
     rootInGround(material, { layers: layerSets.trees })
     const mesh = planted(material)
-    try { buildStages(mesh, THREE.WGSLNodeBuilder); expect([...asked]).toContain('canopy') }
-    finally { setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose() }
+    const sample = vi.spyOn(FootColour.prototype, 'sample')
+    try {
+      const { vertex } = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      // Compiling the Alpine surface again for each tree pipeline delayed first play on Pixel (#1310).
+      // Three heightfield corners and a filtered ground colour suffice even in the granitic valley.
+      expect(vertex).not.toContain('texture_2d_array')
+      expect(vertex.match(/\btexture(?:Load|SampleLevel)\(/g)?.length).toBeLessThanOrEqual(4)
+      const field = sample.mock.contexts[0] as FootColour
+      const baked = buildStages(field.quad, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+      expect(shaderScopeErrors(baked.vertex, baked.fragment, 'wgsl')).toEqual([])
+      expect([...asked]).toContain('canopy')
+    } finally {
+      sample.mockRestore()
+      setFootGround({ reader, look }); mesh.geometry.dispose(); material.dispose()
+    }
   })
 
   // Bug: a lab or a preview with no terrain draws plants black, or not at all.
