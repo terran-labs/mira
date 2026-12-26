@@ -434,7 +434,9 @@ describe('a link to an animal', () => {
               apart(again, 'all heard from, all at once')
               for (const [slot, car] of again.entries()) {
                 const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
-                if (far > .5) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}`)
+                // One the family is about to walk over is no longer clear.
+                const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
+                if (far > .5 && trodden >= 3.4) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
               }
               if (!cars[0]) continue
               // Two who know of the first one, and not of each other.

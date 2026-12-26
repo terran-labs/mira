@@ -985,12 +985,14 @@ function seatRules(ground: MeetGround, { met, its, opens, spare, begins = [] }: 
  * its own of the ground's pattern (`groundPlaces`). Where there are few, as between cliffs, they go round by turns over one herd after
  * another, so that everybody has one somewhere.
  */
-function herdSeats(ground: MeetGround, homes: readonly { x: number; z: number }[], settle: ReturnType<typeof settler>): Seat[][] {
+function herdSeats(ground: MeetGround, homes: readonly { x: number; z: number }[], away: number, settle: ReturnType<typeof settler>): Seat[][] {
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z)), given: Seat[] = []
+  // The nearest that are not in the herd's own way are dealt out first, so that the first to come are beside each other.
+  const worth = (d: number) => Math.abs(d - away - PLACE / 2)
   let turn = 0
   return homes.map(home => {
     const all = groundPlaces(home, SEAT_REACH, size).flatMap(at => { const place = settle(at); return place ? [{ ...place, of: at.number }] : [] }), few = all.length < 2 * SEATS
-    const here = all.filter(at => !given.some(one => off(one, at) < 1)).sort((a, b) => off(a, home) - off(b, home) || a.of - b.of)
+    const here = all.filter(at => !given.some(one => off(one, at) < 1)).sort((a, b) => worth(off(a, home)) - worth(off(b, home)) || a.of - b.of)
     if (few) for (const seat of here) seat.of = ++turn % SEATS
     given.push(...here)
     return all.map(at => given.find(one => off(one, at) < 1)!)
@@ -1064,10 +1066,10 @@ function ownSeat({ number, herds, settle, stand, mine, spot, away, cars, crowd, 
     // Off everybody as they stand, and off where they walk while it is looked at. Where they go a minute from now is no reason to move anybody.
     const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH + WALKS_ON && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
-    // The others who came may have sent the best lens elsewhere. The one this visitor would have by themselves is as good from here, while nobody is before it.
+    // The others who came may have sent the best lens elsewhere. One this visitor would have by themselves is as good, while nobody is before it.
     if (kept && !kept.spot.pose) {
-      const plain = round.opens(aspect)?.pose, car = kept.spot
-      if (plain && off(plain, car) >= CROWD_LENS && off(plain, car) <= SEAT_REACH && !showsHull(plain, car, aspect, size) && !cars.some(one => bars(plain, one, aspect, off(plain, met), size) > 1)) kept = { ...kept, spot: put(car, plain) }
+      const car = kept.spot, plain = [round.opens(aspect)?.pose, watch(ground, car, met, aspect)?.pose].find(one => one && off(one, car) <= SEAT_REACH && [car, ...cars].every(at => bars(one, at, aspect, off(one, met), size) < 2))
+      if (plain) kept = { ...kept, spot: put(car, plain) }
     }
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
   }
@@ -1282,7 +1284,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       const one = opened[i], then = one && ask(t + MEET_LATER, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? opens(all, screen, t) : undefined
       return at && (bands.length > 1 || t !== now) ? [at.spot] : []
     }))
-    const seats = first.instead ? herdSeats(ground, bands.map(band => band.at.lives ?? band.at), settle) : undefined, given = seats?.flat()
+    const seats = first.instead ? herdSeats(ground, bands.map(band => band.at.lives ?? band.at), away, settle) : undefined, given = seats?.flat()
     // Beside a friend, or where everybody begins; and whoever stands somewhere already looks there first.
     const stood = mine ? bands.findIndex(band => off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
     let far: (() => MeetStart | undefined) | undefined
