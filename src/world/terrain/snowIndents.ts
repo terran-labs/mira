@@ -8,14 +8,14 @@
  *
  *  - ZERO extra fragment texture samplers or sampled textures (safe on 16/16 Fire Ultra).
  *  - ZERO extra render passes or draw calls.
- *  - Bounded 8-slot spatial loop with immediate empty-cell early-out and break on sentinel.
+ *  - ZERO WGSL loops (8 unrolled calls to one shared slot helper, immediate empty-cell early-out).
  *  - ZERO cost on WebGL 2 (compile-time constant vec3(0) / float(1) fallback).
  *  - Analytic C1 bowl + pushed-up snow rim gradients so headlights, firelight and moonlight
  *    physically rake across footprint rims and tire ruts without dFdx/dFdy zebra streaks (#1278).
  */
 import * as THREE from 'three/webgpu'
 import {
-  Break, Fn, If, Loop, clamp, cos, dot, float, floor, max, min, mix, positionWorld, renderGroup,
+  Fn, If, clamp, cos, dot, float, floor, max, min, mix, positionWorld, renderGroup,
   round, select, smoothstep, storage, uint, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import { wrapDelta } from '../../../shared/wrap'
@@ -564,8 +564,16 @@ export function sampleSnowIndentAt(
  * Returns vec4(s, nx, nz, alongPhase) where s >= 2.0 signals outside support.
  * Emitted once as a shared WGSL function and called per non-empty cell slot.
  */
-const evalSnowIndentRecordFn = Fn(([lp, wp, d0, d1]: [N, N, N, N]) => {
+/**
+ * Evaluate one capsule/footprint record by storage index `idx` against origin-local XZ `lp`.
+ * Returns vec4(s, nx, nz, depth) where s >= 2.0 signals outside support.
+ * Emitted once as a shared WGSL function so 8 unrolled slot calls stay compact with 0 WGSL loops.
+ */
+const evalSnowIndentSlotFn = Fn(([lp, idx]: [N, N]) => {
   const out = vec4(10, 0, 0, 0).toVar()
+  const recBase = uint(idx).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+  const d0 = sharedStorage.element(recBase).toVar()
+  const d1 = sharedStorage.element(recBase.add(1)).toVar()
   const v = d0.zw.sub(d0.xy).toVar()
   const u = lp.sub(d0.xy).toVar()
   const len2 = max(dot(v, v), float(1e-6))
@@ -577,14 +585,11 @@ const evalSnowIndentRecordFn = Fn(([lp, wp, d0, d1]: [N, N, N, N]) => {
   const s = dist.div(wEff).toVar()
   If(s.lessThan(SNOW_INDENT_SUPPORT), () => {
     const n = r.div(max(dist, float(1e-4)))
-    // World-anchored phase along tire rut so camera recentering and adjacent segments stay seamless.
-    const invLen = len2.sqrt().max(1e-3).reciprocal()
-    const along = dot(wp, v.mul(invLen))
-    out.assign(vec4(s, n.x, n.y, along))
+    out.assign(vec4(s, n.x, n.y, d1.y))
   })
   return out
 }, {
-  lp: 'vec2', wp: 'vec2', d0: 'vec4', d1: 'vec4', return: 'vec4',
+  lp: 'vec2', idx: 'float', return: 'vec4',
 })
 
 /**
@@ -607,50 +612,42 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
           const bestCmp = float(10).toVar()
           const bestGrad = vec2(0, 0).toVar()
           const bestDepth = float(0).toVar()
-          const bestRim = float(1).toVar()
-          const bestRib = vec2(0, 0).toVar()
+          const bestIdx = float(-1).toVar()
 
-          const cellB = sharedStorage.element(cell.add(1)).toVar()
-          Loop(SNOW_INDENT_SLOTS_PER_CELL, ({ i }) => {
-            const vec = select(i.lessThan(4), cellA, cellB).toVar()
-            const c = i.bitAnd(3)
-            const idxNode = select(
-              c.equal(0), vec.x,
-              select(c.equal(1), vec.y, select(c.equal(2), vec.z, vec.w)),
-            ).toVar()
-            If(idxNode.lessThan(0), () => { Break() })
-            const recBase = uint(idxNode).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
-            const d0 = sharedStorage.element(recBase).toVar()
-            const d1 = sharedStorage.element(recBase.add(1)).toVar()
-            const ev = evalSnowIndentRecordFn(lp, wp, d0, d1).toVar()
-            If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
-              const depth = d1.y
-              const cmp = ev.x.add(float(1).sub(min(depth, float(1))).mul(0.45)).toVar()
-              // Subtle transverse tire-tread ribs inside close-up tire ruts (kind == 0).
-              const vSeg = d0.zw.sub(d0.xy)
-              const vDir = vSeg.div(max(vSeg.length(), float(1e-3)))
-              const isRut = select(d1.w.lessThan(0.5), float(1), float(0))
-              const ribSlope = vDir.mul(cos(ev.w.mul(24.0)).mul(0.14).mul(isRut))
-              If(bestS.greaterThan(9), () => {
-                bestS.assign(ev.x)
-                bestCmp.assign(cmp)
-                bestGrad.assign(ev.yz)
-                bestDepth.assign(depth)
-                bestRim.assign(d1.z)
-                bestRib.assign(ribSlope)
-              }).Else(() => {
-                const h = clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1)).toVar()
+          const visitSlot = (idxNode: N) => {
+            If(idxNode.greaterThanEqual(0), () => {
+              const ev = evalSnowIndentSlotFn(lp, idxNode).toVar()
+              If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
+                const cmp = ev.x.add(float(1).sub(min(ev.w, float(1))).mul(0.45)).toVar()
+                const first = bestS.greaterThan(9)
+                const h = select(first, float(1), clamp(float(0.5).add(bestCmp.sub(cmp).mul(0.5 / 0.14)), float(0), float(1))).toVar()
                 bestS.assign(mix(bestS, ev.x, h))
-                bestCmp.assign(mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07)))
+                bestCmp.assign(select(first, cmp, mix(bestCmp, cmp, h).sub(h.mul(float(1).sub(h)).mul(0.07))))
                 bestGrad.assign(mix(bestGrad, ev.yz, h))
-                bestDepth.assign(mix(bestDepth, depth, h))
-                bestRim.assign(mix(bestRim, d1.z, h))
-                bestRib.assign(mix(bestRib, ribSlope, h))
+                bestDepth.assign(mix(bestDepth, ev.w, h))
+                bestIdx.assign(select(h.greaterThan(0.5), idxNode, bestIdx))
               })
             })
+          }
+
+          visitSlot(cellA.x)
+          visitSlot(cellA.y)
+          visitSlot(cellA.z)
+          visitSlot(cellA.w)
+          If(cellA.w.greaterThanEqual(0), () => {
+            const cellB = sharedStorage.element(cell.add(1)).toVar()
+            visitSlot(cellB.x)
+            visitSlot(cellB.y)
+            visitSlot(cellB.z)
+            visitSlot(cellB.w)
           })
 
           If(bestS.lessThan(SNOW_INDENT_SUPPORT), () => {
+            // Read winning record metadata once for rim multiplier and subtle close-up tire-rut tread ribs.
+            const winBase = uint(bestIdx.max(0)).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+            const wd0 = sharedStorage.element(winBase).toVar()
+            const wd1 = sharedStorage.element(winBase.add(1)).toVar()
+
             // Concave bowl in [0, 1.0]
             const ub = clamp(bestS, float(0), float(1)).toVar()
             const bowl = float(1).sub(ub.mul(ub).mul(float(3).sub(ub.mul(2)))).toVar()
@@ -660,17 +657,21 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
             const ur = clamp(bestS.sub(0.78).mul(1 / 0.60), float(0), float(1)).toVar()
             const ur1 = float(1).sub(ur)
             const rimSlope = ur.mul(ur1).mul(float(1).sub(ur.mul(2))).mul(32 / 0.60)
-            const slope = bowlSlope.add(rimSlope.mul(bestRim.mul(SNOW_INDENT_RIM_RATIO)))
+            const slope = bowlSlope.add(rimSlope.mul(wd1.z.mul(SNOW_INDENT_RIM_RATIO)))
 
             // Smooth window-edge fade so prints never clip at the 40 m grid boundary.
             const edge = max(lp.x.abs(), lp.y.abs())
             const winFade = float(1).sub(smoothstep(SNOW_INDENT_HALF_SPAN - 4.0, SNOW_INDENT_HALF_SPAN - 0.5, edge))
             const amp = bestDepth.mul(SNOW_INDENT_SLOPE_AMP).mul(winFade).toVar()
 
-            // Close-up anti-aliased tread rib slope inside the pressed tire rut floor.
+            // Close-up anti-aliased transverse tire-tread ribs inside pressed tire ruts (kind == 0).
+            const vSeg = wd0.zw.sub(wd0.xy)
+            const vDir = vSeg.div(max(vSeg.length(), float(1e-3))).toVar()
+            const isRut = select(wd1.w.lessThan(0.5), float(1), float(0))
             const ribRes = float(1).sub(smoothstep(0.014, 0.048, worldFoot))
-            const ribMask = bowl.mul(ribRes).mul(bestDepth).mul(winFade)
-            const finalSlope = bestGrad.mul(slope.mul(amp)).add(bestRib.mul(ribMask))
+            const ribMask = bowl.mul(ribRes).mul(bestDepth).mul(winFade).mul(isRut)
+            const ribSlope = vDir.mul(cos(dot(wp, vDir).mul(24.0)).mul(0.14).mul(ribMask))
+            const finalSlope = bestGrad.mul(slope.mul(amp)).add(ribSlope)
             out.assign(vec3(finalSlope.x, finalSlope.y, bowl.mul(bestDepth).mul(winFade)))
           })
         })
