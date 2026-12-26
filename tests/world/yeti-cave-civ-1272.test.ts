@@ -323,9 +323,10 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
         for (const root of villagers) {
           expect(root.visible, root.name).toBe(open)
           root.updateWorldMatrix(true, true)
-          const bones = root.getObjectsByProperty('isBone', true)
-          expect(bones.length).toBeGreaterThan(0)
-          expect(bones.every(b => b.matrixWorld.elements.every(Number.isFinite)), root.name).toBe(true)
+          expect(root.getObjectByName('Pelvis')).toBeDefined()
+          root.traverse(joint => {
+            expect(joint.matrixWorld.elements.every(Number.isFinite), root.name + ' ' + joint.name).toBe(true)
+          })
           expect(root.userData.shieldBounds?.radius, root.name).toBeGreaterThan(0)
         }
       }

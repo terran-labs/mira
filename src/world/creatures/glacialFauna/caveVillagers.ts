@@ -55,6 +55,7 @@ export function planCaveVillagers(cavern: CavernPlacement | undefined): CaveVill
   const villagers: CaveVillagerSpec[] = []
 
   // A half circle on the rugs keeps the lane side of the fire clear.
+  const seatRadius = 3.55 // Leave room for the seated adults’ sleeves when they turn.
   const seats = [
     ['adult', 'weaver', .98, -1.51],
     ['young', 'child', .45, -.92],
@@ -64,7 +65,7 @@ export function planCaveVillagers(cavern: CavernPlacement | undefined): CaveVill
     ['young', 'younger child', .42, 1.57],
   ] as const
   for (const [index, [age, role, scale, angle]] of seats.entries()) {
-    const p = worldAt(hearthS + 3.24 * Math.sin(angle), hearthT + side * 3.24 * Math.cos(angle))
+    const p = worldAt(hearthS + seatRadius * Math.sin(angle), hearthT + side * seatRadius * Math.cos(angle))
     const dx = hearthX - p.x, dz = hearthZ - p.z, d = Math.hypot(dx, dz)
     const hx = dx / d, hz = dz / d
     const species = age === 'young' ? YETI_YOUNG : age === 'adolescent' ? YETI_ADOLESCENT : YETI
