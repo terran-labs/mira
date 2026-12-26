@@ -16,7 +16,7 @@ export function hasGlassCrown(layout: TerrainLayout, settings: TerrainSettings):
 }
 
 export function crownReach(v: Volcano): number {
-  return v.calderaRadius + 0.42 * v.radius
+  return v.calderaRadius + 0.28 * v.radius
 }
 
 /** Fractured caldera on the native collision grid. Work in unit directions so
@@ -32,7 +32,9 @@ export function crownHeight(
   const bank = Math.abs(w * r + canyonOffset(downstream, R, layout.seeds.gully))
   const breach = smoothstep(0, -0.5, u) * smoothstep(0.75 * rc, 0.21 * rc, bank)
   const gate = (1 - breach) * smoothstep(0.85, 0.37, u)
-  const blend = gate * smoothstep(crownReach(v), rc + 0.21 * R, r)
+  // Taper into the original flank as the side springs begin. Carrying the
+  // full-height fins down to the springs cuts cliffs across their channels.
+  const blend = gate * smoothstep(crownReach(v), rc + 0.11 * R, r)
   if (blend === 0) return ground
 
   const seed = layout.seeds.rim

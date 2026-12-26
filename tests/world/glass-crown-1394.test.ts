@@ -7,7 +7,7 @@ import { MAX_VOLCANO_ENTRY_GRADE } from '../../src/world/terrain/caves/volcanoCh
 import { packClipmap, SMOOTH_FLAG } from '../../src/world/terrain/clipmapField'
 import { MICRO_FLAG } from '../../src/world/terrain/clipmapMicro'
 import { createTerrainColliders } from '../../src/world/terrain/collider'
-import { RIVER_LAVA_DEPTH } from '../../src/world/terrain/lava'
+import { RIVER_DRAPE_DEPTH, waterRiverLines } from '../../src/world/water/falls'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
@@ -48,15 +48,16 @@ it.each(worlds)('$recipe.id $seed has a broken skyline, one open spillway and a 
   expect(horns.length).toBeGreaterThan(2)
   expect(Math.max(...skyline) - Math.min(...skyline)).toBeGreaterThan(lake.radius)
 
-  for (let i = 1; i < river.points.length; i++) {
-    const a = river.points[i - 1], b = river.points[i]
-    if (Math.hypot(b.x - lake.x, b.z - lake.z) > lake.radius * 2) break
-    expect(b.y).toBeLessThanOrEqual(a.y)
-    for (const t of [0, 0.5, 1]) {
-      const depth = a.y + t * (b.y - a.y) - ground.heightAt(a.x + t * (b.x - a.x), a.z + t * (b.z - a.z))
-      expect(depth).toBeGreaterThan(0)
-      expect(depth).toBeLessThanOrEqual(RIVER_LAVA_DEPTH + cell / 4)
-    }
+  // The planned path stays level over a drop. Physics and the renderer both
+  // use the draped line, including extra samples where the spillway breaks.
+  const line = waterRiverLines(data, ground, 0)![data.lava.rivers.indexOf(river)]
+  expect(line.some(p => Math.hypot(p.x - lake.x, p.z - lake.z) > lake.radius * 2)).toBe(true)
+  for (const p of line) {
+    if (Math.hypot(p.x - lake.x, p.z - lake.z) > lake.radius * 2) break
+    const depth = p.y - ground.heightAt(p.x, p.z)
+    expect(depth).toBeGreaterThan(0)
+    // drapeRiver keeps the upstream level up to the last 5 cm of support.
+    expect(depth).toBeLessThanOrEqual(RIVER_DRAPE_DEPTH + 0.051)
   }
   const climb = data.roads.find(r => r.kind === 'volcano')!
   const rim = data.roads.find(r => r.kind === 'rim')!
@@ -89,6 +90,7 @@ it('both rendered triangles of the Fire rim meet the actual Rapier surface', () 
       if (radius < v.calderaRadius - cell || radius > v.calderaRadius + 0.2 * v.radius) continue
       const k = iz * n + ix
       for (const j of [k, k + 1, k + n, k + n + 1]) {
+        expect(atlas[4 * j]).toBe(data.heights[j + Math.floor(j / n)])
         expect(atlas[j * 4 + 3] & (MICRO_FLAG | SMOOTH_FLAG)).toBe(0)
       }
       const diagonal = atlas[4 * (k + 1)] + atlas[4 * (k + n)]
@@ -99,7 +101,9 @@ it('both rendered triangles of the Fire rim meet the actual Rapier surface', () 
         error = Math.max(error, Math.abs(1000 - hit.timeOfImpact - height))
       }
     }
-    expect(error).toBeLessThan(0.001)
+    // Vertex heights above are bit-identical. Allow the same f32 raycast
+    // rounding as the terrain collider tests, particularly on steep faces.
+    expect(error).toBeLessThan(0.01)
   } finally {
     world.free()
   }
