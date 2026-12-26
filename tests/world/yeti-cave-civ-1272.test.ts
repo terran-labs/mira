@@ -107,18 +107,28 @@ describe('Glacial cave-dwelling Yeti civilization (#1272)', () => {
       const drawn = world.createCollider(RAPIER.ColliderDesc.trimesh(skin.positions, skin.indices))
       const p = { x: 0, z: 0 }
       world.step()
-      let worst = 0
+      let worst = 0, rock: RAPIER.Collider | undefined
       for (let s = ramp.startS; s < 0; s++) {
         for (let side = -22; side <= 22; side++) {
           const t = ramp.startT * s / ramp.startS + side
           const { x, z } = toWorld(cave, s, t, p)
-          // Beyond the cut the cave mesh takes over from the snow.
-          if (surfaceField(data, cave, x, z) < 0) continue
           const y = sampler.heightAt(x, z)
           const ray = new RAPIER.Ray({ x, y: y + 1, z }, { x: 0, y: -1, z: 0 })
           const surface = drawn.castRay(ray, 2, true)
           const hit = world.castRay(ray, 2, true, undefined, undefined, drawn)
-          if (!hit) throw Error(`No snow contact at ${s}, ${t}`)
+          if (!hit && surface < 0) {
+            // The cut follows the triangles, which may cross the analytic
+            // outline. Where the snow ends the real cave must carry the car.
+            if (!rock) {
+              const { vertices, indices } = buildCavernVolume(data, cave, nearVoxel(cave)).collider
+              rock = world.createCollider(RAPIER.ColliderDesc.trimesh(vertices, indices)
+                .setTranslation(cave.centreX, 0, cave.centreZ))
+            }
+            const floor = floorAt(cave, s) + FLOOR_LIFT
+            ray.origin.y = Math.min(floor, y) + 1
+            if (rock.castRay(ray, 2, true) >= 0) continue
+          }
+          if (!hit) throw Error(`No contact at ${s}, ${t}, surface ${surface}, height ${y}`)
           worst = Math.max(worst, Math.abs((surface < 0 ? 1 : surface) - hit.timeOfImpact))
         }
       }
