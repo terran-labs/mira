@@ -286,12 +286,18 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
   for (const lake of freshwaterLakesOf(data)) {
     const span = Math.ceil(lake.radius / g) + 1
     const cx = Math.floor((lake.x + half) / g), cz = Math.floor((lake.z + half) / g)
+    let marked = false
     for (let dz = -span; dz <= span; dz++) for (let dx = -span; dx <= span; dx++) {
       const x = -half + (cx + dx + 0.5) * g, z = -half + (cz + dz + 0.5) * g
       const ox = wrapDelta(lake.x, x, size), oz = wrapDelta(lake.z, z, size)
       if (ox * ox + oz * oz > lake.radius * lake.radius) continue
       const c = cellOf(x, z)
-      if (h[c] < lake.elevation - 0.2) { dist[c] = 0; level[c] = lake.elevation }
+      if (h[c] < lake.elevation - 0.2) { dist[c] = 0; level[c] = lake.elevation; marked = true }
+    }
+    // Small alpine tarns (radius < KIND_CELL) can sit between 16 m cell centres: mark their own cell.
+    if (!marked) {
+      const c = cellOf(lake.x, lake.z)
+      if (dist[c] > 0) { dist[c] = 0; level[c] = lake.elevation }
     }
   }
   for (const river of data.lava.rivers) {
@@ -385,10 +391,15 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     // The slow drift gathers it into broad parks, not a ribbon along every south facing foot slope.
     pine[c] = clamp01(dry * (1 - smoothstep(0.24, 0.5, slope)) * (1 - smoothstep(0.2, 0.3, e))
       * (0.5 + 0.5 * Math.max(sunny, 0.6 * rib) - 0.45 * shady) * (0.75 + 0.85 * driftB + 0.3 * patch))
-    // Aspen wants a bench: gentle, some water in the ground but not the lake's own flat, and light.
-    const damp = smoothstep(0.05, 0.35, moist) * (1 - smoothstep(0.8, 0.98, wet))
-    aspen[c] = clamp01((0.3 + 0.7 * damp) * even[c] * smoothstep(0.03, 0.07, e) * (1 - smoothstep(0.2, 0.3, e))
-      * (0.5 + 0.5 * sunny) * (1 - 0.5 * shady) * (0.75 + 0.5 * patch - 0.25 * driftA))
+    // Aspen clones belong around genuine water (lakeshores, tarns, riverbanks, streams),
+    // never on dry hilltops or dry road ends (#1324). Keep clone centres on dry bank ground
+    // (dist[c] > 0) at water-level elevation (not far below perched tarns or atop cliffs).
+    if (dist[c] > 0 && dist[c] < 1e8 && y > 0.5) {
+      const nearWater = 1 - smoothstep(22, 92, dist[c])
+      const bankRise = smoothstep(-3, 0.5, rise) * (1 - smoothstep(14, 28, rise))
+      aspen[c] = clamp01(nearWater * bankRise * (0.45 + 0.55 * even[c]) * (1 - smoothstep(0.24, 0.36, e))
+        * (0.75 + 0.25 * sunny - 0.2 * shady) * (0.85 + 0.3 * patch))
+    }
   }
 
   const kinds: ForestKinds = { size, n, top, seed, redwood, pine, aspen, wet: wetOut, lowFlat, even, fir, wood: boxMean(woodRaw, n, 4),
@@ -477,10 +488,54 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   for (const s of pick(boxMean(kinds.pine, n, 2), 14, 0.22, 150, groves)) {
     parks.push({ x: cx(s.cell), z: cz(s.cell), radius: 38 + 24 * unit10(hash2(s.cell, 7, seed)), score: s.score })
   }
-  // Prospects for aspen clones: many small ones, off the redwoods and the pines.
+  // Prospects for aspen clones: clustered on dry banks around water, clear of roads, road ends,
+  // and ramp launch/landing corridors (#1324).
+  const res = data.resolution, invCell = 1 / data.cell
+  const roadDistAt = (x: number, z: number): number => {
+    const ix = Math.max(0, Math.min(res - 1, Math.round((wrapCoord(x, size) + half) * invCell)))
+    const iz = Math.max(0, Math.min(res - 1, Math.round((wrapCoord(z, size) + half) * invCell)))
+    return data.roadDist[iz * res + ix]
+  }
+  const openRoadEnds: { x: number; z: number; dx: number; dz: number; ramp: boolean }[] = []
+  for (const road of data.roads) {
+    if (road.closed || road.points.length < 2) continue
+    const first = road.points[0], next = road.points[1]
+    const last = road.points[road.points.length - 1], prev = road.points[road.points.length - 2]
+    const l0 = Math.sqrt(wrapDelta(next.x, first.x, size) ** 2 + wrapDelta(next.z, first.z, size) ** 2) || 1
+    const l1 = Math.sqrt(wrapDelta(prev.x, last.x, size) ** 2 + wrapDelta(prev.z, last.z, size) ** 2) || 1
+    const ramp = road.kind === 'ramp'
+    openRoadEnds.push({ x: first.x, z: first.z, dx: wrapDelta(next.x, first.x, size) / l0, dz: wrapDelta(next.z, first.z, size) / l0, ramp })
+    openRoadEnds.push({ x: last.x, z: last.z, dx: wrapDelta(prev.x, last.x, size) / l1, dz: wrapDelta(prev.z, last.z, size) / l1, ramp })
+  }
+  const archSites = data.architectures ?? []
+  const cloneClear = (x: number, z: number): number => {
+    let ix = Math.floor((wrapCoord(x, size) + half) / g) % n; if (ix < 0) ix += n
+    let iz = Math.floor((wrapCoord(z, size) + half) / g) % n; if (iz < 0) iz += n
+    // Keep the clone centre on genuinely dry riparian bank ground, never an underwater cell.
+    if (kinds.aspen[iz * n + ix] <= 0.04) return 0
+    if (roadDistAt(x, z) < 28) return 0
+    for (let i = 0; i < openRoadEnds.length; i++) {
+      const e = openRoadEnds[i]
+      const dx = wrapDelta(e.x, x, size), dz = wrapDelta(e.z, z, size)
+      if (dx * dx + dz * dz < 55 * 55) return 0
+      if (e.ramp) {
+        const along = dx * e.dx + dz * e.dz, across = dx * e.dz - dz * e.dx
+        if (along > -10 && along < 75 && Math.abs(across) < 36) return 0
+      }
+    }
+    for (let i = 0; i < archSites.length; i++) {
+      const a = archSites[i]
+      const dx = wrapDelta(a.x, x, size), dz = wrapDelta(a.z, z, size)
+      const r = a.radius + 45
+      if (dx * dx + dz * dz < r * r) return 0
+      const along = dx * a.dirX + dz * a.dirZ, across = dx * a.dirZ - dz * a.dirX
+      if (along > -95 && along < 130 && Math.abs(across) < 34) return 0
+    }
+    return 1
+  }
   const bench = boxMean(kinds.aspen, n, 1)
-  for (const s of pick(bench, 30, 0.035, 90, [...groves, ...parks])) {
-    clones.push({ x: cx(s.cell), z: cz(s.cell), radius: 18 + 20 * unit10(hash2(s.cell, 5, seed)), score: s.score })
+  for (const s of pick(bench, 36, 0.04, 80, [...groves, ...parks], cloneClear)) {
+    clones.push({ x: cx(s.cell), z: cz(s.cell), radius: 26 + 18 * unit10(hash2(s.cell, 5, seed)), score: s.score })
   }
   kinds.groves = groves.slice(); kinds.clones = clones.slice(); kinds.parks = parks.slice()
 }
@@ -528,7 +583,9 @@ export function forestKindWeights(kinds: ForestKinds, x: number, z: number, out:
     const dx = wrapDelta(clone.x, x, size), dz = wrapDelta(clone.z, z, size), far = clone.radius * 1.7
     if (dx * dx + dz * dz > far * far) continue
     if (ragged === 2) ragged = pperlin(x * k, z * k, kinds.seed + 41, raggedPeriod, raggedPeriod)
-    const w = patchWeight(kinds, clone, x, z, sample(kinds, kinds.aspen, x, z), ragged, 0.35, 0.45)
+    // Clones hug water banks as they grow and never spill inland onto dry slopes (#1324).
+    const suit = sample(kinds, kinds.aspen, x, z)
+    const w = patchWeight(kinds, clone, x, z, suit, ragged, 0.5, 0.38) * smoothstep(0.01, 0.08, suit)
     if (w > out.aspen) out.aspen = w
   }
   let pine = 0

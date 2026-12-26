@@ -876,14 +876,21 @@ export const forestPass: TerrainPass = {
       }
       for (const stump of stumps) grove.register({ x: stump.x, z: stump.z, radius: stump.radius + 1, clearance: 0, category: 'tree' })
 
-      // Aspen clones: on gentle, even ground at the edge of a wood, with open ground beside them.
+      // Aspen clones: on water-side banks beside open water or meadow and conifer cover (#1324).
       const atWoodEdge = (clone: KindPatch): boolean => {
         if (!sierraStand) return false
         let wood = false, open = false
-        for (const reach of [clone.radius + 6, clone.radius + 15, clone.radius + 25]) {
+        for (const reach of [clone.radius + 6, clone.radius + 15, clone.radius + 25, clone.radius + 40]) {
           for (const dir of DIRS) {
-            const px = clone.x + dir[0] * reach, pz = clone.z + dir[1] * reach
-            const stand = sierraStand(px, s.heightAt(px, pz), pz)
+            const px = wrapCoord(clone.x + dir[0] * reach, worldSize), pz = wrapCoord(clone.z + dir[1] * reach, worldSize)
+            const py = s.heightAt(px, pz)
+            // Open lake or stream water itself provides the sunny canopy break along a bank.
+            const overWater = freshwaterLakes.some(fl => {
+              const dx = wrapDelta(fl.x, px, worldSize), dz = wrapDelta(fl.z, pz, worldSize)
+              return dx * dx + dz * dz < fl.radius * fl.radius && py < fl.elevation + SIERRA_PLANT_HEIGHT
+            }) || riverEdgeDistance(data, px, pz, 8) < 8
+            if (overWater) { open = true; continue }
+            const stand = sierraStand(px, py, pz)
             if (stand >= 0.2) wood = true
             if (stand < 0.1) open = true
           }
@@ -901,7 +908,7 @@ export const forestPass: TerrainPass = {
           const x = wrapCoord(tree.x, worldSize), z = wrapCoord(tree.z, worldSize)
           const y = s.heightAt(x, z)
           const trunkRadius = tree.scale * SceneryCatalog.tree.radius
-          if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.9)) continue
+          if (!kindSiteClear(x, y, z, trunkRadius, ASPEN_CROWN_RADIUS * tree.scale, 0.88)) continue
           if (stems.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance) || grove.overlaps(x, z, trunkRadius, SceneryCatalog.tree.clearance)) continue
           stems.register({ x, z, radius: trunkRadius, clearance: 0, category: 'tree' })
           tried.push({ x, y, z, scale: tree.scale, site: nearest(kinds.clones, x, z) })
@@ -920,6 +927,15 @@ export const forestPass: TerrainPass = {
       let budget = 0
       for (const k of sites) budget += aspen.stemsIn[k]
       let staying = sites.filter(k => aspen.stemsIn[k] >= CLONE_LEAST_STEMS)
+      // Lakeside clones lose part of their initial disc to open water; let top bank sites
+      // (>= CLONE_SITE_STEMS) grow along the shore when fewer than 5 already hit CLONE_LEAST_STEMS.
+      if (staying.length < 5) {
+        const extra = sites.filter(k => aspen.stemsIn[k] < CLONE_LEAST_STEMS).sort((a, b) => aspen.stemsIn[b] - aspen.stemsIn[a] || a - b)
+        for (const k of extra) {
+          if (staying.length >= 5) break
+          staying.push(k)
+        }
+      }
       if (!staying.length) {
         // No site holds a clone as surveyed: the fullest grows into one, if its ground has the room.
         let best = -1
