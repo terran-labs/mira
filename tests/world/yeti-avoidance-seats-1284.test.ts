@@ -33,7 +33,7 @@ it.each([526290, 58])('keeps every Glacial walker and seat separate through traf
     const feet = family.yeti.map(one => one.pose.feet.map(() => ({ x: 0, z: 0, planted: false })))
     // Replay dusk, then join the same camp with a parked car before dawn.
     // The driver leaves five seconds before the first Yeti turns to leave.
-    const depart = Math.min(...group.members.map(({ legs: [leg] }) => (leg.turn ?? leg).start))
+    const depart = Math.min(...group.members.filter(m => m.legs.length).map(({ legs: [leg] }) => (leg.turn ?? leg).start))
     for (let tick = -2400; tick <= 5000; tick++) {
       const morning = tick > 2600
       const t = (morning ? tick - 3000 : tick) * dt

@@ -300,6 +300,14 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
     }
   }
   const original = group.members.map(m => ({ ...m }))
+  // The elder and the two smallest children keep the rear seats in sight
+  // of the approach. Preserve member indices for room events and let the
+  // same passage code handle a parked vehicle throughout the day.
+  const host = (i: number) => i === 0 || i === 3 || i === 5
+  function stay(i: number) {
+    const { x, z, hx, hz } = site.seats[i]
+    Object.assign(group.members[i], { x, z, hx, hz, legs: [] })
+  }
   const slots = group.stops.map((_, i) => {
     const s = (i + site.stop) % group.stops.length
     const legs = original.map(m => m.legs[s])
@@ -317,7 +325,7 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
       group.cycle = cycle
       group.phase = phase
       rest.arrive = rest.leave = 0
-      group.members.forEach((m, i) => Object.assign(m, original[i]))
+      group.members.forEach((m, i) => host(i) ? stay(i) : Object.assign(m, original[i]))
       return
     }
     group.cycle = day || cycle
@@ -327,13 +335,11 @@ export function campRound(home: ResidentHome, site: YetiGathering, size: number,
     // No running to keep up with an artificially short day.
     if (available < 8) {
       rest.arrive = 0
-      group.members.forEach((m, i) => {
-        const { x, z, hx, hz } = site.seats[i]
-        Object.assign(m, { x, z, hx, hz, legs: [] })
-      })
+      group.members.forEach((_, i) => stay(i))
       return
     }
     group.members.forEach((member, i) => {
+      if (host(i)) return stay(i)
       const { back, home: turnHome, into, face } = routes[i]
       const legs = [back]
       if (turnHome) legs.push(turnHome)
