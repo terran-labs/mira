@@ -24,7 +24,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
 import { createNewWorldForMe } from './ui/galaxy/newWorldForMe'
-import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine } from './core/publicWorlds'
+import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesNamedAlpine, publicRoomFor } from './core/publicWorlds'
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, lookupPublicWorld, publicWorldClaim, PublicWorldError } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
@@ -91,7 +91,9 @@ import * as planets from './world/planets'
 import { WaterEffects } from './world/water/WaterEffects'
 import { ThermalPlumes } from './world/weather/ThermalPlumes'
 import { WeatherSystem, applyWeatherQuery, setWeatherClock } from './world/weather'
+import { applyCelebrationQuery } from './world/creatures/celebrations'
 import { DustDevils } from './world/weather/dustDevils'
+import { Spindrift } from './world/weather/Spindrift'
 import { SpaceCrabs, type CrabVehicleThreat } from './world/terrain/SpaceCrabs'
 import { ChimePlates } from './world/chime/ChimePlates'
 import { applyWordmarkQuery } from './ui/brand/wordmarkFlags'
@@ -113,6 +115,7 @@ async function main(): Promise<void> {
   const canvas = document.getElementById('game') as HTMLCanvasElement
   const hud = document.getElementById('hud') as HTMLDivElement
   const query = new URLSearchParams(location.search)
+  applyCelebrationQuery(location.search)
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   const reloaded = navigation?.type === 'reload'
   // ?meet=yeti and ?meet=polar-bear (world/linkStart.ts): a visit that opens the link starts beside them and not on the pad. A
@@ -129,6 +132,7 @@ async function main(): Promise<void> {
       // The visitor who opens the room, or plays alone, sets its hour, as the sky card's slider would.
       opens: (!room || room.connected === false || room.isHost) && canEditWorld(),
       setHour: hour => params.set('sun.timeOfDay', hour),
+      slot: sessionNetwork?.slot,
       aspect: game.camera.aspect,
       planet: currentPlanet().id,
       others,
@@ -483,6 +487,7 @@ async function main(): Promise<void> {
     }), 'Weather')
     game.add(new ThermalPlumes(game, terrain, environment.sunDirection), 'Thermal plumes')
     game.add(new DustDevils(game, terrain, environment, () => slot.current?.object.position), 'Mars dust devils')
+    game.add(new Spindrift(game, terrain, environment), 'Blowing snow')
     applyWeatherQuery(location.search)
     // The round planet is drawn relative to the camera: place it after the camera has moved (including paused photo framing, #487).
     const afterCamera = () => (terrain as { afterCamera?: () => void }).afterCamera?.()
@@ -708,11 +713,10 @@ async function main(): Promise<void> {
       const pose = capturePlayerSwap(previous, game.world, wasHeld)
       materialize.cancel(previous)
       const next = swapper.swap(kind, config, pose, {
-        wasHeld,
+        wasHeld, materialize,
         isHeld: vehicle => materialize.isHeld(vehicle),
         permitted: () => normalizeCameraMode(camMode.value) !== CAMERA_MODE.ride && !matchMedia('(prefers-reduced-motion: reduce)').matches,
       })
-      if (next !== previous) void materialize.begin(next, { swap: pose.atRest ? 'resting' : 'moving' })
       // A wave asked for in the last vehicle is not carried into this one (#889).
       game.input.takeWave()
       return next
@@ -811,6 +815,8 @@ async function main(): Promise<void> {
       colors: tint,
       name,
       room: target.room,
+      meet: linkStart.asks,
+      meetFallbackRoom: linkStart.asks && !query.has('room') && linkStart.card ? publicRoomFor(linkStart.card) : undefined,
       proposeAlpineCreation,
       // Only automatic requests can fall through to a parallel universe.
       onJoinStatus: message => {
@@ -980,7 +986,7 @@ async function main(): Promise<void> {
     if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return
     const planetId = galaxyId.split('~')[0] || currentPlanet().id
     const target = joinRoom(asked, planetId)
-    preconnectRoom(target.room)
+    preconnectRoom(target.room, linkStart.asks)
   }
   shell.onCancelPreconnect = () => { closePreconnectedSocket() }
   shell.onSwitchPublicWorld = (recipe, timeOfDay, address, preset): boolean => {

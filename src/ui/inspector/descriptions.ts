@@ -174,6 +174,7 @@ export const DESCRIPTIONS: Record<string, string> = {
   'terrain.volcanicAccentBands': 'On Volcanic worlds, draws the violet mineral accent along broken seams in the rock beds instead of broad patches on steep faces. 0 keeps the broad patch look; 1 follows the rock beds.',
   'hover.maglevFeel': 'How expressively the hovercraft pitches and rolls under throttle, braking, steering and Q/E side thrust as its repulsor pads and thrusters pull the hull around. 0 restores the flatter turn-lean feel.',
   'rey.maglevFeel': 'How expressively Rey\'s energy hoverboard pitches and banks into carving, braking, Q/E edge-cuts and wakeboard pulls using the shared maglev attitude model.',
+  'omega.crabFast': 'How much of the Q and E Crab Walk angle remains at 30 m/s and above. Set it to 1 for the full angle at any speed or 0 to fade it out.',
   'omega.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy steer-rate precession.',
   'vehicle.wheelShapeCast': 'Sweeps a rounded 3D tyre cylinder per wheel on Buggy, Omega, and Cyber for exact contact on irregular terrain, ridges, rocks, and curved mushroom caps without rim clipping. 0 falls back to steered multi-ray sampling.',
   'buggy.airRoll': 'Continuous cooperative midair roll control when holding steer with throttle or reverse, with extra recovery leverage toward level and zero hands-off auto-levelling. 0 keeps legacy 4WS roll.',

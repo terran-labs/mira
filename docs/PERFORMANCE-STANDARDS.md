@@ -524,6 +524,12 @@ budgets are caps well above these. Frame cost has not been measured on any devic
 
 ## 5. Transparency
 
+Blowing snow on Glacial and snowy Alpine ground (#1291, `weather.spindrift`) uses one
+single-pass batch of ground strips and one instanced batch of ice crystals. Desktop High
+and above draw up to 49 strips and 960 crystals. Mobile Medium and above draw up to
+25 strips and 320 crystals. Lower presets skip both draws. Neither batch adds a terrain
+texture or a render pass. Sustained phone cost has not been measured.
+
 Owner's decision, 3 December 2026 (`AGENTS.md`, water transparency and refraction draw order):
 every transparent mesh in the world takes part in the water surface draw order. Register it
 with `registerAcrossWater` (`src/world/water/acrossSurface.ts`) or split it with

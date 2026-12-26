@@ -38,6 +38,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSu
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { followGaze, type Gaze } from '../gaze'
+import { shadeGeometry as groundDisc } from '../groundShade'
 import type { CreatureMember } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { MEET_BIG, MEET_LATER, memberOf, planWay, planWhereabouts, type MeetAbout, type Whereabouts } from '../meet'
@@ -58,11 +59,14 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { residentPlanSteps, Residents, type Resident, type ResidentPlans } from './residents'
 import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
+import { keystoneCelebrationFor } from '../celebrations'
+import { createYetiCelebrationWardrobe, type YetiWardrobeTarget } from './yetiCelebration'
 
 /** How far off a resident is drawn, metres, before the quality level's scale. They are large and pale on a pale world. */
 const DRAWN = 230, DRAWN_MOBILE = 150
@@ -112,6 +116,8 @@ export interface GlacialResidentsHandle extends WorldFaunaHandle {
   readonly speech?: Readonly<YetiSpeechCue>
   /** Write the visible mouth in the same world image as the resident. */
   mouth(index: number, out: THREE.Vector3): boolean
+  /** Final rig poses, including the child only while out of the sling. */
+  visitYetiFeet?(visit: (pose: CreaturePose, scale: number) => void): void
   /** Triangles in the near, middle and far forms of every resident together. */
   triangles: readonly number[]
 }
@@ -191,6 +197,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const coat = { mobile, palette, batch, random: randomStream(seed ^ 0x1012a) }
   const poses = randomStream(seed ^ 0x1012b)
   const shade = shadeGeometry()
+  const haunches = groundDisc(r => .43 * (1 - r * r) ** 2)
   const shadeMaterial = scenery(new THREE.MeshBasicNodeMaterial({
     vertexColors: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2,
   }), mobile)
@@ -208,9 +215,9 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
     root.scale.setScalar(member.spec.scale)
-    const patch = new THREE.Mesh(shade, shadeMaterial)
+    const patch = new THREE.Mesh(home === 0 ? haunches : shade, shadeMaterial)
     patch.name = `${name} shade`
-    patch.position.y = .05
+    patch.position.y = .014
     patch.scale.set(length, 1, width)
     root.add(patch)
     registerAcrossWater(patch, 'above')
@@ -279,6 +286,29 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   batch.build(group, palette.fur, palette.polished, !mobile)
 
+  // Keystone species global holiday wardrobe (#1264): built while skeletons stand in rest pose.
+  const wardrobeTargets: YetiWardrobeTarget[] = []
+  let yetiOrd = 0
+  for (const b of bodies) {
+    if (!b.yeti) continue
+    wardrobeTargets.push({
+      index: b.one ? b.one.index : yetiOrd,
+      name: b.name,
+      root: b.root,
+      bones: b.yeti.bones,
+      age: b.yeti.age,
+      carries: b.yeti.carries,
+      seed: b.member.seed,
+    })
+    yetiOrd++
+  }
+  const celebrationWardrobe = createYetiCelebrationWardrobe(
+    group,
+    wardrobeTargets,
+    keystoneCelebrationFor('glacial-yeti'),
+    mobile,
+  )
+
   // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
   const shieldPool: CreatureShieldVisual[] = [new CreatureShieldVisual(scene)]
   shieldPool[0].resetForPool()
@@ -302,6 +332,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     if (disposed) return
     yield* batch.warmMeshes(camera)
     if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
+    const festiveWarm = celebrationWardrobe.warmMesh()
+    if (festiveWarm) yield festiveWarm
     if (bodies.length) yield bodies[0].shade
     yield* holes
     const warm = shieldPool[0]
@@ -430,6 +462,18 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    // A youngster flings both arms out at play. Ease them down as a
+    // neighbour approaches, sharing the extra reach between two youngsters.
+    if (play > 0) {
+      let room = 1
+      for (const other of residents.yeti) {
+        if (other === one) continue
+        const gap = Math.hypot(pose.x - other.pose.x, pose.z - other.pose.z)
+          - coatRadius(one.index) - coatRadius(other.index)
+        room = Math.min(room, smooth(gap, .1, one.member.spec.scale + other.member.spec.scale))
+      }
+      play *= room
+    }
     look.sit = sit; look.play = play; look.huddle = huddle * at
     // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
@@ -463,7 +507,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     attend(look, turn, .7)
     y.posture(pose, one.member, look, one.ground)
-    b.shade.position.y = .05 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
+    b.shade.position.y = .014 + (one.ground(pose.x, pose.z) - pose.y) / one.member.spec.scale
     applyCreaturePose(b.rig, one.member, pose)
     y.animate(t, look)
     applyCreatureLegs(b.rig, one.member, pose)
@@ -587,6 +631,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       if (!frozen) for (const b of bodies) { b.root.visible = false; hideShield(b) }
       else for (const b of bodies) b.root.visible = false
       batch.sync()
+      celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
       return
     }
     // The shade's blue is painted, not lit. As bright as by day it would glow on the night's snow.
@@ -629,6 +674,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const pose = one.pose
       const distance = (pose.x + o.x - eye.x) ** 2 + (pose.y - eye.y) ** 2 + (pose.z + o.z - eye.z) ** 2
       b.root.visible = distance < drawn * drawn
+      b.root.userData.dist2 = distance
       b.root.userData.level = distance > mid2 ? 2 : distance > near2 ? 1 : 0
       if (b.yeti && b.root.userData.level === 0 && !selected?.includes(b)) b.root.userData.level = 1
       if (!b.root.visible) { if (!frozen) hideShield(b); continue }
@@ -641,6 +687,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     if (rider && carrier) {
       rider.root.visible = carrier.root.visible
+      rider.root.userData.dist2 = carrier.root.userData.dist2
       rider.root.userData.level = carrier.root.userData.level
       if (rider.root.visible) {
         driveRider(t, people, dt)
@@ -653,6 +700,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       } else hideShield(rider)
     }
     batch.sync()
+    celebrationWardrobe.sync(keystoneCelebrationFor('glacial-yeti'))
   }
 
   const touching: WorldPerson[] = []
@@ -734,6 +782,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     group.removeFromParent()
     if (warming) (game as Game).remove(warmUp)
     carrier?.yeti?.pack?.dispose()
+    celebrationWardrobe.dispose()
     batch.dispose()
     for (const b of bodies) { unregisterAcrossWater(b.shade); b.shieldVisual?.dispose(); b.shieldVisual = undefined }
     for (const hole of holes) unregisterAcrossWater(hole)
@@ -867,6 +916,12 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       if (exchange.speaker < 0) return exchange
       const speaker = bodies[exchange.speaker]
       return speaker?.root.visible && speaker.yeti?.look.cue?.sit ? exchange : undefined
+    },
+    visitYetiFeet(visit) {
+      if (!group.visible) return
+      for (const b of bodies) {
+        if (b.yeti && b.root.visible && b.shade.visible) visit(b.pose, b.member.spec.scale)
+      }
     },
     mouth(index, out) {
       const b = bodies[index]

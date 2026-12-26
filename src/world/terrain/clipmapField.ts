@@ -10,7 +10,8 @@ import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedShade, packCavity } from './cavity'
 import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
-import { insetSinkLevels } from './terrainInsets'
+import { realHoleState } from './caves/realHoles'
+import { insetHoleCells, insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
 import { drain, type SliceStep } from '../../core/sliced'
 
@@ -29,7 +30,7 @@ export const HOLE_FLAG = 2 ** 22
  * inset's own surface: under the pit's floor and the rock's lowest wall.
  */
 export const HOLE_SINK = 40
-interface PackedClipmap { rgba: Float32Array; relief: number }
+interface PackedClipmap { rgba: Float32Array; relief: number; cells: Uint8Array | null }
 
 function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): PackedClipmap {
   return drain(packClipmapSteps(data, cavity, holes))
@@ -250,13 +251,14 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   }
   for (let i = 0, k = 3, len = excluded.length; i < len; i++, k += 4) if (!excluded[i]) rgba[k] += MICRO_FLAG
   yield
-  const sink = holes ? insetSinkLevels(data) : null
+  const cells = holes ? insetHoleCells(data) : null
+  const sink = cells ? insetSinkLevels(data, cells) : null
   if (sink) for (let i = 0, k = 3, len = sink.length; i < len; i++, k += 4) if (sink[i]) rgba[k] += sink[i] * HOLE_FLAG
   if (cavity) {
     const baked = cachedShade(data, true)
     for (let i = 0; i < baked.ao.length; i++) rgba[4 * i + 1] = packCavity(rgba[4 * i + 1], baked.ao[i], baked.cavity[i])
   }
-  return { rgba, relief: top }
+  return { rgba, relief: top, cells }
 }
 
 /**
@@ -338,6 +340,8 @@ export class ClipmapField {
    * cavern meshes over it never sinks anything.
    */
   readonly holes = uniform(0)
+  /** Only real openings expose the sides of the sunk grid. Retain its ownership map for index cuts. */
+  cutCells: Uint8Array | null = null
   /** 1 while the atlas carries the baked cavity light (terrain.cavityAO): set only through setCavity, with the atlas. */
   readonly cavity = uniform(0)
   /** One-way compile-time latch: stays false on Minimal..High (microGain === 0) to omit vertex micro-relief WGSL. */
@@ -382,6 +386,7 @@ export class ClipmapField {
     const packed = ready && !wantCavity && ready.data === data && ready.holes === holes
       ? ready.packed : packClipmapWithRelief(data, wantCavity, holes)
     this.shade = wantCavity ? cachedShade(data) : null
+    this.cutCells = realHoleState(data) ? packed.cells : null
     this.atlas.image = { data: packed.rgba, width: n, height: n }
     this.atlas.needsUpdate = true
     this.period.value = n
@@ -777,13 +782,6 @@ export class ClipmapField {
       normal,
       // normal is already unit-length and cameraViewMatrix is orthonormal: skip transformDirection's normalize().
       viewNormal: cameraViewMatrix.mul(vec4(normal, 0)).xyz,
-      /**
-       * Real-hole trial fragment mask (#705): true on unowned ground and all insets (HoleSkin,
-       * RTIN), false on clipmap ring triangles spanning sunk hole cells so vertical curtain
-       * transitions never render inside open cave mouths or stacked tunnels. Attached to
-       * `material.maskNode` only when `realHoleState(data)` is active (zero cost on normal worlds).
-       */
-      holeMask: holeHidden.toVarying('vClipHole').lessThanEqual(0.001),
       // Sample the native heightfield at the fragment, without the ring's vertex spacing or morph.
       // The atlas stores the carved terrain, so this still reads the floor in a real excavation.
       nativeHeight: (xz: GroundNode): GroundNode => {

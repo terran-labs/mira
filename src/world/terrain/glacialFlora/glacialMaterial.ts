@@ -78,8 +78,10 @@ const NEEDLE_FROST: [number, number, number] = [0.38, 0.8, 0.92]
 /** A trunk's far side is lit at night (barkGround.ts) only beside it: gone between these distances, where a stand reads as one dark shape with small lights in it. */
 const BARK_SHADE_NEAR = 15
 const BARK_SHADE_FAR = 35
-/** What needles, icicles and petals take of the light a trunk's far side is given there: a form on the night sky, and still darker than the trunk. At a quarter they are flat. */
+/** Needles and icicles stay dark against the sky. Flowers on the snow
+ * take more of the directional light around their shaded sides. */
 const CROWN_SHADE = 0.12
+const FLOWER_SHADE = 0.85
 /** How much rougher a needle is at full night. Smooth ice mirrored the low moon in hard white flashes that bloomed; now it catches it softly. */
 const NEEDLE_NIGHT = 0.45
 /** A flower's or a bell's share of its ground's colour at the foot, gone this many metres up. The shared foot (vegBlend.ts, `rootInGround`) ends 3 cm up a leaf, a hard step for a petal that lies on the ground. */
@@ -339,7 +341,10 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const look = plantLook(s, far, own, seconds, dusk, tune)
   material.colorNode = look.color
   material.emissiveNode = look.emissive
-  material.setupLightingModel = () => new NightBarkLighting(mix(float(CROWN_SHADE), float(1), s.bark).mul(dusk).mul(close), s.bark, look.ribs)
+  // Keep the wrap on broad petals while the driver can still see their form.
+  const flower = smoothstep(42, 72, positionView.z.negate()).oneMinus().mul(FLOWER_SHADE)
+  const shade = mix(mix(flower, close.mul(CROWN_SHADE), s.needle), close, s.bark)
+  material.setupLightingModel = () => new NightBarkLighting(shade.mul(dusk), s.bark, look.ribs)
   return { material, seconds, dusk, tune }
 }
 

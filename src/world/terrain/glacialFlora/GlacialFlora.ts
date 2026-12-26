@@ -251,12 +251,20 @@ export class GlacialFlora implements System {
     return this.placed
   }
 
+  // A covered rebuild can already have packed the old positions into cells
+  // and physics sites. Repack from the same list before the next draw.
+  private readonly onCampMoves = () => {
+    if (!this.stats.active) return
+    this.clearInstances(false)
+    this.pending = true
+  }
+
   /** Residents need the whole planting even when the lobby defers drawing it.
    * The same list until the ground changes or relayout() is called, so a holder can tell by identity. */
   get plan(): readonly PlacedGlacialPlant[] {
     if (!this.planned) {
       this.plannedGroves = glacialGroves.value
-      this.planned = planGlacialFlora(this.sampler)
+      this.planned = planGlacialFlora(this.sampler, this.onCampMoves)
     }
     return this.planned
   }
@@ -280,7 +288,7 @@ export class GlacialFlora implements System {
   *planSteps(): Generator<SliceStep, readonly PlacedGlacialPlant[]> {
     if (this.planned) return this.planned
     const groves = glacialGroves.value
-    const plants = yield* glacialFloraPlanSteps(this.sampler)
+    const plants = yield* glacialFloraPlanSteps(this.sampler, this.onCampMoves)
     // Somebody who needed them at once has them already, and holds that list.
     if (!this.planned) {
       this.plannedGroves = groves

@@ -1,5 +1,6 @@
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { DRIVE_SLOPE, type ResidentHome } from '../../creatures/glacialFauna/habitat'
+import { scoreCampVista, yetiStructuresClear } from '../../creatures/glacialFauna/yetiVista'
 import type { YetiGathering, YetiSeat } from '../../creatures/glacialFauna/yetiLife'
 import { YETI_HOME_RADIUS } from '../../creatures/glacialFauna/yetiSpecies'
 import type { CreatureWorld } from '../../creatures/plan'
@@ -17,7 +18,11 @@ const RING = 3.8
 // fore and aft and 1.37 m sideways. Keep space beyond its corners while it turns.
 const PARK = 12, BUGGY = 3.3
 
-type Waters = Pick<TerrainData, 'size' | 'lava'>
+type Waters = Pick<TerrainData, 'size' | 'lava'> & Partial<Pick<TerrainData, 'architectures' | 'monument' | 'spaceBases' | 'layout'>>
+
+function isFullTerrain(data: Waters): data is TerrainData {
+  return data.layout !== undefined
+}
 
 /** The circle includes the shelter and 1.5 m beyond. The driver's lane
  * includes both stopping distances and room for the parked buggy. */
@@ -178,6 +183,45 @@ export function* gatheringSites(seed: number, home: ResidentHome | undefined, su
   if (limit <= 0) return
   const phase = 60 * hash2(1087, 1, seed) / 4294967296
   const { snowy, covered } = snowSurvey(seed, data.size, world)
+  // On full generated terrain (#1276), rank valid snowy meadow camp orientations by open vista,
+  // majestic mountain framing, distant space base harmony, and ramp/monument exclusion.
+  if (isFullTerrain(data)) {
+    const ranked: { site: YetiGathering; score: number; order: number }[] = []
+    const first = hash2(1087, 2, seed) % 32
+    for (let d = 16; d <= 48; d += 2) for (let stop = 0; stop < stops.length; stop++) {
+      for (let k = 0; k < 32; k++) {
+        const i = (first + 13 * k) % 32, edge = i % 8 - 4
+        const u = i < 8 ? edge : i < 16 ? 4 : i < 24 ? -edge : -4
+        const v = i < 8 ? 4 : i < 16 ? -edge : i < 24 ? -4 : edge
+        const length = Math.sqrt(u * u + v * v), ax = u / length, az = v / length
+        const x = stops[stop].x - d * ax, z = stops[stop].z - d * az
+        if ((x - home.x) ** 2 + (z - home.z) ** 2 > limit * limit) continue
+        if (stops.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < d * d - .001)) continue
+        if (!apron(world, x, z)) continue
+        const allSnow = snowy(x, z) && covered(x, z, FOOTPRINT)
+        // Evaluate 8 compass rotations around the hearth so the camp frames the mountains and distant space base cleanly.
+        const diag = Math.SQRT1_2
+        for (const [c, s] of [[1, 0], [diag, diag], [0, 1], [-diag, diag], [-1, 0], [-diag, -diag], [0, -1], [diag, -diag]] as const) {
+          const fx = c * ax - s * az, fz = s * ax + c * az
+          if (!openApproach(world, x, z, fx, fz) || !offRound(home, x, z, fx, fz)) continue
+          const seats = circle(home, world, x, z, fx, fz)
+          if (!seats) continue
+          const parking = { x: x + PARK * fx, z: z + PARK * fz }
+          const site: YetiGathering = { seed, phase, stop, hearth: { x, y: world.ground(x, z), z }, approach: { x: fx, z: fz }, parking, seats }
+          if (accept && !accept(site)) continue
+          const vista = scoreCampVista(data, world.ground, site.hearth, site.approach)
+          if (!Number.isFinite(vista)) continue
+          const snowBonus = allSnow && seats.every(s => snowy(s.x, s.z)) && covered(parking.x, parking.z, BUGGY) ? 6 : snowy(x, z) ? 2 : 0
+          ranked.push({ site, score: vista + snowBonus - d * 0.015, order: ranked.length })
+        }
+      }
+    }
+    if (ranked.length) {
+      ranked.sort((a, b) => b.score - a.score || a.order - b.order)
+      for (const entry of ranked) yield entry.site
+      return
+    }
+  }
   let original: YetiGathering | undefined
   // A square perimeter gives 32 different bearings with identical results on all clients.
   const first = hash2(1087, 2, seed) % 32
@@ -243,6 +287,7 @@ export function* nearbySites(seed: number, home: ResidentHome, survey: CreatureW
       const d2 = u*u + v*v
       if (d2 > limit*limit || (outer && d2 <= inner*inner)) continue
       const x = home.x + u, z = home.z + v
+      if (isFullTerrain(data) && !yetiStructuresClear(data, x, z)) continue
       if (!apron(world, x, z)) continue
       let distance = Infinity, stop = 0, ax = 0, az = 1
       for (const [i, p] of home.group.stops.entries()) {

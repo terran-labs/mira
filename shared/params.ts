@@ -261,6 +261,11 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+export const spindrift = defineParam<number>({
+  id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
   default: 1, min: 0, max: 1, step: 1,
@@ -279,6 +284,11 @@ export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
   default: 0, min: -80, max: 60, step: 0.5,
 })
+
+const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
+export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
+export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
+export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
 
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
@@ -420,4 +430,33 @@ export const zorbMaglevLevel = defineParam({
 export const zorbMaglevBank = defineParam({
   id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
   default: 0.45, min: 0, max: 1.2, step: 0.05,
+})
+
+/**
+ * Tyre grip multiplier on Glacial's snowy/opaline glacier land terrain and frozen inland lakes (#1277).
+ * Moderately increased from 0.35 to 0.55 so driving, turning, climbing, and braking on Glacial snow
+ * feel confident and responsive while keeping a pleasant wintry slide relative to dry ground (1.0).
+ */
+export const surfaceIceGrip = defineParam({
+  id: 'surface.grip.ice', label: 'Tyre grip on ice', group: 'Surfaces', scope: 'world',
+  default: 0.55, min: 0.05, max: 1.5, step: 0.05,
+})
+/**
+ * Tyre grip multiplier on floating sea-ice sheets and glacier floes (#1277).
+ * Substantially increased from 0.35 to 0.90 so the Buggy and all wheeled vehicles can drive onto
+ * a floating ice sheet, brake to a stop, carve tight turns, and play "push off the glacier" with
+ * friends without sliding straight off into the sea.
+ */
+export const surfaceSeaIceGrip = defineParam({
+  id: 'surface.grip.seaIce', label: 'Tyre grip on floating ice sheets', group: 'Surfaces', scope: 'world',
+  default: 0.9, min: 0.05, max: 1.5, step: 0.05,
+})
+/**
+ * Rapier collider friction on floating sea-ice sheets (#1277).
+ * Raised from 0.06 to 0.45 so hulls, bumpers, skids, roofs, and Zorbs hold cleanly on floating
+ * ice sheets while staying distinct from the terrain heightfield's 1.0.
+ */
+export const surfaceSeaIceFriction = defineParam({
+  id: 'surface.friction.seaIce', label: 'Collider friction on floating ice sheets', group: 'Surfaces', scope: 'world',
+  default: 0.45, min: 0.05, max: 1.0, step: 0.05,
 })

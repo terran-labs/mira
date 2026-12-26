@@ -198,7 +198,7 @@ export interface Terrain {
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
    * `others` are the people who stand somewhere already.
    */
-  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -225,11 +225,10 @@ export interface Terrain {
    * water or lava, and ice where the sea is frozen. O(1) per call after a one-off bake.
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
-  /**
-   * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
-   * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
-   */
+  /** Live terrain and water state. Animals must react even while the sea is moving. */
   mapColourKey?(): string
+  /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
+  mapPictureKey?(): string
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -261,6 +260,12 @@ export interface Terrain {
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
+  /**
+   * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
+   * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of
+   * Glacial land snow/ice (`surface.grip.ice`).
+   */
+  isSeaIceAt?(x: number, z: number, y?: number): boolean
   /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
