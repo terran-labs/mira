@@ -75,12 +75,12 @@ export function planResidents(data: TerrainData, sampler: HeightSampler, linger 
       original = false
       return false
     }
-    // Prefer a waiting area in front of the camp. A late walker trying
+    // Keep the waiting area out from behind the camp. A late walker trying
     // to catch up from behind the shelter can cut through its back wall.
     // The nearby search can still find an open side approach on tight sites.
     for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
       const stop = yeti.group.stops[site.stop]
-      if ((stop.x - site.hearth.x)*site.approach.x + (stop.z - site.hearth.z)*site.approach.z < 8) continue
+      if ((stop.x - site.hearth.x)*site.approach.x + (stop.z - site.hearth.z)*site.approach.z < -8) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
