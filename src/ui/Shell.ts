@@ -128,7 +128,7 @@ import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
-import { UpdateNotice } from './updates/UpdateNotice'
+import { UpdateNotice, rejoinPlan } from './updates/UpdateNotice'
 import { hasPendingUpdateReload, rememberLocalReloadView, type LocalReloadView } from './updates/updateReload'
 import { rollPlayerName } from './data/names'
 import { cleanPlayerName, loadPlayerName, savePlayerName, type NameSource } from './playerName'
@@ -383,6 +383,9 @@ export interface CinematicCamera {
   livePhotoPan?(dx: number, dy: number): boolean
   livePhotoDolly?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
 }
+/** The release whose in-world apart notice the player closed, for this tab's session (#902). */
+const APART_DISMISSED = 'mira.apart.dismissed'
+
 export class Shell implements System {
   readonly element = document.createElement('div')
   onPlay?: (entry?: { timeOfDay?: number; automatic?: boolean }) => void
@@ -1124,7 +1127,15 @@ export class Shell implements System {
     const aboutPane = this.element.querySelector<HTMLElement>('.in-play-about [data-about-pane="about"]')!
     this.playWelcome = mountWelcome(aboutPane, { where: 'play', signal })
     // A newer live version gets a lobby banner, a sidebar chip in play and a mark by Updates.
-    this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() })
+    this.updateNotice = new UpdateNotice(signal, () => { this.updateBand(); this.lobbySettings.markUpdate(this.updateNotice.version); this.mobileNudge?.sync() }, undefined,
+      (current, pinned) => { this.apartFrom = { current, pinned }; if (this.playing) this.sayApart() }, () => this.rejoinCurrent())
+    // A desktop player's pointer is held by the game, so the notice's button cannot be clicked
+    // until Esc frees it: show the notice again then, with its full time to be read.
+    // Once only, and only if it was first shown while the pointer was held: the issue says once.
+    document.addEventListener('pointerlockchange', () => {
+      if (!this.apartHeld || !this.playing || document.pointerLockElement) return
+      this.apartHeld = false; this.sayApartSoon()
+    }, { signal })
     if (import.meta.env.DEV) {
       let hiddenView: { href: string; view: LocalReloadView | undefined } | undefined
       // Capture before the lobby closes its biome card when the document becomes hidden.
@@ -2569,6 +2580,7 @@ export class Shell implements System {
     this.game.input.suspended = false; this.touch.enabled = true; this.audio.enabled = true; this.audio.setLobbyVisible(false); this.paramPanel?.hide()
     this.element.classList.add('is-playing')
     this.element.querySelector<HTMLElement>('.shell-hud')!.hidden = false
+    this.sayApart()
     this.element.querySelector<HTMLElement>('.hud-navigation')!.hidden = false
     this.touchPanels = false; this.syncPanels()
   }
@@ -3621,6 +3633,78 @@ export class Shell implements System {
       if (event.shiftKey && (document.activeElement === first || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); last?.focus() }
       else if (!event.shiftKey && (document.activeElement === last || !targets.includes(document.activeElement as HTMLElement))) { event.preventDefault(); first?.focus() }
     }
+  }
+  /** Set when the room server seated this build apart from the current release (#836). */
+  private apartFrom: { current: string; pinned: string | null } | null = null
+  private apartSaid = false
+  /**
+   * In a world the update banner is not shown, so a player who followed an invitation on an
+   * older build would wait in an empty room with no word why (#902). Said once per page, in one
+   * place: the side panel's own row when the panel is open and the row in view, otherwise a
+   * toast that fades, with the one tap back to the friend and the shared X. The toast is laid
+   * over the view by the toast stack, so nothing on screen moves when it appears, and it only
+   * fades. Dismissed stays dismissed for that release, for the rest of the session.
+   */
+  private sayApart(): void {
+    if (!this.apartFrom || this.apartSaid || !this.toastStack) return
+    this.apartSaid = true
+    this.sayApartSoon()
+  }
+  /** Set when the notice was shown while the game held the pointer, so its button could not be clicked. */
+  private apartHeld = false
+  /**
+   * Which place says it is decided a moment later, not now: the server's word arrives before the
+   * side panel's row is unhidden, entry calls this before the panels are synced, and Esc frees the
+   * pointer before the panel opens. Deciding in the same tick put the notice on screen twice.
+   */
+  private sayApartSoon(): void {
+    const timer = setTimeout(() => { if (this.playing) this.showApart(); else this.apartSaid = false }, 0)
+    this.abort.signal.addEventListener('abort', () => clearTimeout(timer), { once: true })
+  }
+  private apartDismissed(current: string): boolean {
+    try { return sessionStorage.getItem(APART_DISMISSED) === current } catch { return false }
+  }
+  /**
+   * The side panel is open with its update row in it: then the row is the notice. Read from the
+   * panel's own state, not from what is painted, which is mid-fade when this is asked. On a phone
+   * an open panel also hides toasts, so the row is the only place it could be read.
+   */
+  private updateRowSeen(): boolean {
+    return this.inspector.open && !this.updateNotice.chip.hidden
+  }
+  private showApart(): void {
+    const apart = this.apartFrom
+    if (!apart || !this.toastStack || this.apartDismissed(apart.current) || this.updateRowSeen()) return
+    const held = document.pointerLockElement === this.game.canvas
+    if (held) this.apartHeld = true
+    const said = (apart.pinned ? UpdateNotice.APART_PLAY_PINNED : UpdateNotice.APART_PLAY) + (held ? ' Press Esc for the button.' : '')
+    const words = document.createElement('span'); words.className = 'toast-apart-text'
+    const version = document.createElement('span'); version.className = 'toast-apart-version'; version.textContent = `v${apart.current}`
+    words.append(said + ' ', version)
+    const button = document.createElement('button')
+    button.type = 'button'; button.className = 'toast-action'
+    button.textContent = apart.pinned ? 'Open' : 'Reload'
+    button.addEventListener('click', () => this.rejoinCurrent())
+    const close = document.createElement('button')
+    close.type = 'button'; close.className = 'card-close toast-close'; close.setAttribute('aria-label', 'Dismiss'); close.innerHTML = CARD_CLOSE
+    close.addEventListener('click', () => {
+      try { sessionStorage.setItem(APART_DISMISSED, apart.current) } catch { /* Hidden for this page only. */ }
+      this.toastStack?.dismissKey('apart')
+    })
+    this.toastStack.show(said, { key: 'apart', durationMs: 14_000, sticky: true, nodes: [words, button, close] })
+  }
+  /** The apart notice's button, in the lobby and in a world: the same room on the release being served. */
+  private rejoinCurrent(): void {
+    // The lobby's address bar shows neither room nor planet, and the kept entry address does not
+    // know a planet picked in the lobby: build it from the room joined now, as a vehicle reload does.
+    // From the lobby the player comes back to the lobby, in that room, so autoplay is left off.
+    const room = this.sessionNet()?.room ?? this.room
+    const entry = (this.lobbyAddress ?? new LobbyAddress(location, history)).vehicleReloadURL(room, currentPlanet().id)
+    if (!this.playing) entry.searchParams.delete('autoplay')
+    const plan = rejoinPlan(this.playing, location.href, entry.href)
+    if (!plan.reload) { location.assign(plan.href); return }
+    if (plan.href !== location.href) history.replaceState(history.state, '', plan.href)
+    location.reload()
   }
   /** The notices nobody asked for. They wait while a link's first picture stands (#1229). */
   readonly firstLook = new FirstLook<[text: string, options?: ToastOptions]>(notice => this.toast(...notice))
