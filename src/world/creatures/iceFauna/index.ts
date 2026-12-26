@@ -56,6 +56,7 @@ import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, 
 import { activeFloes } from '../../terrain/floes/mount'
 import type { FloePlan } from '../../terrain/floes/plan'
 import { BELUGA_CALF, belugaAt, planBelugaSteps, type BelugaHome } from './belugas'
+import { BelugaRings } from './belugaRings'
 import { buildBeluga } from './models/beluga'
 import { currentSeaLeads, seaLeadRevision } from '../../terrain/seaIce'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
@@ -279,6 +280,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   // The great whales' own breath, one copy of it for both seas.
   const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
   mist.mesh.name = 'Narwhal breath'
+  const rings = new BelugaRings(group, mobile)
   const vent = new THREE.Vector3(), glide = new THREE.Vector3(), blowTurn = new THREE.Quaternion(), blowAngles = new THREE.Euler(0, 0, 0, 'YZX')
   const blew = { body: newBody(), pose: newWhalePose() }, sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
   /** The sun over a place on the sea, by the room's clock. */
@@ -325,6 +327,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     yield* smoothBatch.warmMeshes(camera)
     yield* furBatch.warmMeshes(camera)
     yield mist.mesh
+    yield* rings.meshes
     track.frustumCulled = false
     yield track
     const field = fieldPool[0]
@@ -422,6 +425,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     }
     const reach = faunaRange.value
     mist.clear()
+    rings.hide()
     if (!(reach > 0)) { hideAll(); return }
     const size = data.size
     const vehicles = worldVehicles()
@@ -450,8 +454,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     for (let m = 0; m < belugas.length; m++) {
       const a = belugas[m]
       if (!family) { hide(a); continue }
-      belugaAt(family, m, shown, a.body, a.pose, people, vehicles)
-      if (place(a, NARWHAL_LEVELS, reach, size)) a.model.pose(a.pose, shown)
+      const strength = belugaAt(family, m, shown, a.body, a.pose, people, vehicles)
+      if (!place(a, NARWHAL_LEVELS, reach, size)) continue
+      a.model.pose(a.pose, shown)
+      if (m === 0) rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
     }
     // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
     // nearby, stops short and holds, and eases back into the round when they go.
@@ -675,6 +681,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
+      rings.dispose()
       mist.dispose()
       track.removeFromParent()
       track.geometry.dispose()

@@ -26,9 +26,11 @@ export const BELUGA_PERIOD = 90
 export const BELUGA_NOTICE = 48
 export const BELUGA_CALF = 2 / 3
 export const RING_TIMES = [12, 14.25] as const
-const R = 17, ROOM = R + 3, DEPTH = 4.6
-const BEARINGS = [[2,0],[2,1],[2,2],[1,2],[0,2],[-1,2],[-2,2],[-2,1],
-  [-2,0],[-2,-1],[-2,-2],[-1,-2],[0,-2],[1,-2],[2,-2],[2,-1]]
+export const BELUGA_RADIUS = 17
+const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 4.6
+// Equal steps along the four sides of a square. Normalising these
+// headings leaves only a few metres between candidates in a small basin.
+const SIDE = 16
 const NOBODY: readonly WorldPerson[] = []
 const TAU = 2 * Math.PI
 
@@ -60,14 +62,16 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
   const water = waterBodiesForData(data, sea)
   const inset = ROOM + RAGGED_AMP * leads.ragged + cell + DEPTH * leads.shelf / SHELF_DROP
   let home: BelugaHome | null = null, best = Infinity
-  // Sixteen bearings about each round end. Use the endpoint furthest
+  // Sample each round end. Use the endpoint furthest
   // along the bearing so the length of a lead never hides the bank.
   for (let i = 0; i < caps.length; i += 5) {
     const r = caps[i + 4]
     if (r < inset) continue
-    for (let j = 0; j < BEARINGS.length; j++) {
-      if (j % 4 === 0) yield
-      const [u, v] = BEARINGS[j]
+    for (let j = 0; j < 4 * SIDE; j++) {
+      if (j % 8 === 0) yield
+      const side = Math.floor(j / SIDE), edge = 2 * (j % SIDE) / SIDE - 1
+      const u = side === 0 ? 1 : side === 1 ? -edge : side === 2 ? -1 : edge
+      const v = side === 0 ? edge : side === 1 ? 1 : side === 2 ? -edge : -1
       const len = Math.sqrt(u*u + v*v), nx = u/len, nz = v/len
       const end = (caps[i + 2] - caps[i])*nx + (caps[i + 3] - caps[i + 1])*nz > 0 ? i + 2 : i
       const x = wrapCoord(caps[end] + nx*(r - inset), size), z = wrapCoord(caps[end + 1] + nz*(r - inset), size)
@@ -113,9 +117,10 @@ function travel(t: number): number {
 
 /** 0 watches the bank. Mother and calf keep station on two concentric
  * tracks. The calf is three metres inside and a little behind, including
- * when the mother slows to wait. No pose depends on the last frame. */
+ * when the mother slows to wait. No pose depends on the last frame.
+ * Returns how freely this animal can surface or blow bubbles. */
 export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: WhalePose,
-  people: readonly WorldPerson[] = NOBODY, vehicles: readonly WorldPerson[] = people): void {
+  people: readonly WorldPerson[] = NOBODY, vehicles: readonly WorldPerson[] = people): number {
   const { x, z, nx, nz, size, sea } = home, s = belugaTime(home, t)
   const run = BELUGA_PERIOD - REST, along = s < 0 ? -travel(-s) : travel(s - REST) - travel(s - BELUGA_PERIOD + RAMP)
   const phase = s * TAU / BELUGA_PERIOD
@@ -179,4 +184,5 @@ export function belugaAt(home: BelugaHome, m: number, t: number, b: IceBody, p: 
   p.melon = push + .2*show
   p.purse = push
   p.blowhole = smooth(Math.max(breath, show), .8, 1)
+  return up
 }

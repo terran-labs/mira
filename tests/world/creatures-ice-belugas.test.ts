@@ -1,7 +1,11 @@
 import { expect, it, afterEach } from 'vitest'
+import { Group, Object3D } from 'three/webgpu'
+import { AcrossSurface, trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
+import { BelugaRings } from '../../src/world/creatures/iceFauna/belugaRings'
 import { wrapDistance } from '../../shared/wrap'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
-import { BELUGA_PERIOD, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
+import { BELUGA_PERIOD, RING_TIMES, belugaAt, planBelugaSteps, planBelugas } from '../../src/world/creatures/iceFauna/belugas'
 import { narwhalAt, planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
 import { applyPlanet } from '../../src/world/planets'
@@ -84,4 +88,30 @@ it('keeps the calf, the bank and the other pod clear through the round, even for
     expect(hop).toBeGreaterThan(0)
     expect(ring).toBeGreaterThan(0)
   }
+})
+
+it('keeps the rings under the lead, behind the surface from the bank and in front when diving', () => {
+  const sort = new AcrossSurface(), group = new Group(), nose = new Object3D()
+  const rings = new BelugaRings(group, true)
+  const home = { size: 2048, x: 0, z: 0, nx: 1, nz: 0, bankX: 50, bankZ: 0, sea: 0, offset: 0 }
+  nose.position.set(18.8, -1.87, 0)
+  try {
+    rings.draw(home, RING_TIMES[1] + .5, nose, 17, 0, 0, 1)
+    for (const mesh of rings.meshes) {
+      expect(mesh.visible).toBe(true)
+      expect(trackedAcrossWater().get(mesh)).toBe('below')
+      for (const below of [false, true]) {
+        sort.begin(below, () => 0)
+        sort.treeFixed(mesh, mesh.position.y, 0)
+        expect(mesh.renderOrder > WATER_RENDER_ORDER).toBe(below)
+      }
+    }
+    let top = -Infinity
+    for (let s = 0; s < BELUGA_PERIOD; s += .1) {
+      rings.draw(home, s, nose, 17, 0, 0, 1)
+      for (const mesh of rings.meshes) if (mesh.visible) top = Math.max(top, mesh.position.y + 1.15*mesh.scale.x)
+    }
+    expect(top).toBeLessThan(0)
+  } finally { rings.dispose() }
+  for (const mesh of rings.meshes) expect(trackedAcrossWater().has(mesh)).toBe(false)
 })
