@@ -2060,9 +2060,12 @@ export class Game {
           const fleet = !skipLowShade && existingPreview && this.backend === 'webgpu' && level === 1 && shade === 0
             ? this.systems.find(system => system.drawCoveredLowFleet) : undefined
           let submit = () => fleet?.drawCoveredLowFleet ? fleet.drawCoveredLowFleet(drawVariants) : drawVariants()
+          const targetKey = chain.coveredVariantKey?.(preset)
           if (entryLevel <= 3) {
             const playerDraw = submit
-            submit = () => drawFleet(level, level === 0 && this.backend === 'webgpu', playerDraw)
+            // Distant bot LODs only need a full-fleet sweep at Minimal when Minimal draws onto a separate
+            // direct-to-canvas target ('off'); on the shared base post path Low/High already compiled them (#1252).
+            submit = () => drawFleet(level, level === 0 && targetKey === 'off' && this.backend === 'webgpu', playerDraw)
           }
           if (level === 0) {
             for (const system of this.systems) {
