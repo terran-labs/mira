@@ -3,7 +3,7 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
+import { reactAt, supportingVehicle, vehicleLoad, wheelSupport } from './chassis/VehicleContact'
 import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -236,7 +236,7 @@ export class Tank extends Vehicle {
         position.z+r20*lx+r21*CAST_Y+r22*lz,
       )
       // A track stands on anything solid but standing timber (physics.ts, `TIMBER_GROUPS`).
-      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,RAPIER.QueryFilterFlags.EXCLUDE_SENSORS,WHEEL_ANY_GROUPS,undefined,this.body)
+      const hit=this.game.world.castShape(origin,q,down,this.shape,0,SPRING_LENGTH,true,undefined,WHEEL_ANY_GROUPS,undefined,this.body,wheelSupport)
       let nx=0,ny=0,nz=0,touching=false
       if(hit){
         const hn=hit.normal1

@@ -15,7 +15,8 @@
  * A hit is the caster's until its next cast into the same slot: read it before casting again, or
  * cast into another slot (a track pod compares three hits).
  */
-import { RAPIER } from '../core/physics'
+import { RAPIER, WHEEL_GROUND_GROUPS } from '../core/physics'
+import { wheelSupport } from './chassis/VehicleContact'
 
 type Raw = RAPIER.World['broadPhase']['raw']
 type RawVector = ReturnType<typeof RAPIER.VectorOps.intoRaw>
@@ -57,19 +58,26 @@ export class RayCaster {
     ) {
       return null
     }
+    const wheel = groups === WHEEL_GROUND_GROUPS && flags === RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
     if (!broad?.raw) {
       this.ray.origin = origin; this.ray.dir = dir
-      return world.castRayAndGetNormal(this.ray, maxToi, solid, flags, groups, undefined, exclude)
+      return world.castRayAndGetNormal(this.ray, maxToi, solid, wheel ? undefined : flags, groups, undefined, exclude, wheel ? wheelSupport : undefined)
     }
     const o = this.origin ??= RAPIER.VectorOps.intoRaw(origin), d = this.dir ??= RAPIER.VectorOps.intoRaw(dir)
     o.x = origin.x; o.y = origin.y; o.z = origin.z
     d.x = dir.x; d.y = dir.y; d.z = dir.z
     const raw = broad.raw.castRayAndGetNormal(
-      world.narrowPhase.raw, world.bodies.raw, world.colliders.raw, o, d, maxToi, solid, flags,
+      world.narrowPhase.raw, world.bodies.raw, world.colliders.raw, o, d, maxToi, solid, wheel ? 0 : flags,
       groups, null, exclude ? exclude.handle : null, undefined as unknown as () => boolean,
     )
-    return raw ? RAPIER.RayColliderIntersection.fromBuffer(world.colliders, raw, this.hits[slot]) : null
+    if (!raw) return null
+    const hit = RAPIER.RayColliderIntersection.fromBuffer(world.colliders, raw, this.hits[slot])
+    // Keep the raw cast free of JS callbacks. Only pay for filtering if an unrelated
+    // sensor obscures the nearest surface, which may itself be a vehicle canopy.
+    if (!wheel || wheelSupport(hit.collider)) return hit
+    this.ray.origin = origin; this.ray.dir = dir
+    return world.castRayAndGetNormal(this.ray, maxToi, solid, undefined, groups, undefined, exclude, wheelSupport)
   }
 
   /** Release the two wasm vectors (the finalization registry would, later). */
@@ -139,6 +147,7 @@ export class ShapeCaster {
     groups: number | undefined,
     exclude: RAPIER.RigidBody | undefined,
   ): ShapeCastOutcome {
+    const wheel = groups === WHEEL_GROUND_GROUPS && flags === RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
     const valid =
       Number.isFinite(pos.x + pos.y + pos.z + rot.x + rot.y + rot.z + rot.w + vel.x + vel.y + vel.z + maxToi) &&
@@ -157,7 +166,7 @@ export class ShapeCaster {
       }
       const shape = this.ensureCylinder(coreHalfHeight, coreRadius, bevel)
       this.outcome.supported = true
-      this.outcome.hit = world.castShape(pos, rot, vel, shape, 0, maxToi, true, flags, groups, undefined, exclude)
+      this.outcome.hit = world.castShape(pos, rot, vel, shape, 0, maxToi, true, wheel ? undefined : flags, groups, undefined, exclude, wheel ? wheelSupport : undefined)
       return this.outcome
     }
     const shape = this.ensureCylinder(coreHalfHeight, coreRadius, bevel)
@@ -181,7 +190,7 @@ export class ShapeCaster {
         0,
         maxToi,
         true,
-        flags,
+        wheel ? 0 : flags,
         groups,
         null,
         exclude ? exclude.handle : null,
@@ -200,6 +209,11 @@ export class ShapeCaster {
     if (!collider) {
       raw.free()
       this.outcome.hit = null
+      return this.outcome
+    }
+    if (wheel && !wheelSupport(collider)) {
+      raw.free()
+      this.outcome.hit = world.castShape(pos, rot, vel, shape, 0, maxToi, true, undefined, groups, undefined, exclude, wheelSupport)
       return this.outcome
     }
     raw.getComponents(this.buf)
