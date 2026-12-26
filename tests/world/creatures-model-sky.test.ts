@@ -101,6 +101,28 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             }
           }
         }
+        // A patch of sky used to open at the wrist as the wing folded.
+        // Check both joints on each side. The raven also split at the elbow.
+        const joints = bones.flatMap((b, i) => {
+          if (b.name !== 'Primaries' && b.name !== 'Secondaries') return []
+          return [[i, bones.findIndex(inner => inner.parent === b.parent!.parent)]]
+        })
+        expect(joints).toHaveLength(4)
+        for (const spread of [.35, .25, .15, .08]) {
+          bird.pose({ ...perch, spread, flap: .78 * spread, level: .32 * spread }, 2)
+          top.updateMatrixWorld(true)
+          for (const mesh of meshes) {
+            const { position, skinIndex } = mesh.geometry.attributes
+            const bounds = bones.map(() => new T.Box3())
+            for (let i = 0; i < position.count; i++) {
+              v.fromBufferAttribute(position, i)
+              bounds[skinIndex.getX(i)].expandByPoint(mesh.applyBoneTransform(i, v))
+            }
+            for (const [outer, inner] of joints) {
+              if (!bounds[outer].isEmpty()) expect(bounds[outer].intersectsBox(bounds[inner])).toBe(true)
+            }
+          }
+        }
         for (const [tier, limit] of [6000, 1600, 260].entries()) {
           expect(counts[tier]).toBeGreaterThan(0)
           expect(counts[tier]).toBeLessThanOrEqual(limit)
