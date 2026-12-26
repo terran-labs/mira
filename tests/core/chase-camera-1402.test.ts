@@ -38,7 +38,7 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
       // A height sample near a cut can return the mountainside above the
       // lane. The swept lens must follow the open mesh through both lips.
       terrain.isInsideEnclosureAt = (_, y, z) => z < 0 && z > -24 && y < roof
-      terrain.viewHeightAt = (_, z) => z < 1 && z > -25 ? roof + 7 : 0
+      terrain.viewHeightAt = (_, z) => z < 1 && z > -33 ? roof + 7 : 0
     }
     // The brow spans z = 0 to -24. The driver's line clears it but a high boom does not.
     place(RAPIER.ColliderDesc.cuboid(30, 1, 12).setTranslation(0, roof + 1, -12))

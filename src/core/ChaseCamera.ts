@@ -2303,7 +2303,12 @@ export class ChaseCamera implements System {
       this.pivot.y = this.pivotY + distance * camHeight.value
     }
 
-    this.tunnel = !!corridor && this.crossesPortal(corridor, distance)
+    // The approach cut can extend well past the nominal exit. If the height
+    // grid still puts the previous eye underground, its ring would instantly
+    // hoist the camera onto the hill. Stay on mesh casts until it agrees.
+    const eye = camera.position
+    this.tunnel = !!corridor && (this.crossesPortal(corridor, distance)
+      || (this.tunnel && !skipHistory && ringHeight(this.terrain, eye.x, eye.z, 1.2, subLava, eye.y, allowUnderwater) >= eye.y))
     // CoreCamera.cs:642-703: delay manual recentering, follow velocity above 1m/s when auto-follow is enabled.
     // In Orbit mode during Daydream, hold manual scenic orbit longer so the camera feels relaxed.
     const autoFollow = first || (mode === CAMERA_MODE.orbit && camAutoFollow.value)
