@@ -2143,13 +2143,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   const basaltFinish = (pattern: GroundNode) => Fn(() => {
     const out = vec4(0.8, 0, 0, 0).toVar()
-    const pat = pattern.toVar()
+    const pat = vec4(pattern).toVar()
     If(pat.z.greaterThan(0.001), () => {
       // Far from the rolling road field, the vertex distance overestimates
       // the centreline. Broaden the worn band without drawing a second pair.
       const far = float(1).sub(texBlend).toVar()
       const wheel = roadDist.sub(RUT_HALF_TRACK).sub(far.mul(0.56)).add(fine.mul(0.18)).abs()
-      const polish = float(1).sub(smoothstep(0.12, far.mul(0.62).add(0.72), wheel))
+      const polish = float(1).sub(smoothstep(0.12, far.mul(0.62).add(0.72), float(wheel)))
         .mul(rutPadFade).mul(invHermite(camDist, 145, 1 / 85)).mul(pat.x.mul(-0.38).add(1)).toVar()
       const dust = float(0.91).sub(weight.mul(0.05)).sub(pat.x.mul(0.13))
       const glass = mix(dust, float(0.31).add(pat.x.mul(0.13)), polish)
