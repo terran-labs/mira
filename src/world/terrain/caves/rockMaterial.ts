@@ -356,7 +356,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
         const facing = eye.dot(normalGeometry).clamp(0, 1)
         const ray = normalGeometry.mul(facing).sub(eye).div(facing.max(.28))
         const step = vec2(ray.dot(a), ray.dot(b)).mul(.052)
-        const gap = (uv: typeof joint) => {
+        const gap = (uv: THREE.Node<'vec2'>) => {
           const d = abs(sin(uv))
           return min(d.x, d.y)
         }

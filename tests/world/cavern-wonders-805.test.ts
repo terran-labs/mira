@@ -230,6 +230,8 @@ describe('cavern interior wonders (#805 Track B)', () => {
       const caverns = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, false)
       const warm = [...caverns.precompileMeshes()].find(m => m.name === 'cave-finds-warm')
       expect(warm, 'cave-finds-warm yielded for wonders even when hasCrystals=false').toBeDefined()
+      params.set(qualityLevel.def.id, 2)
+      expect([...caverns.precompileMeshes()].some(m => m.name === 'cave-finds-warm')).toBe(false)
       expect(caverns.wonderMeshes()).toHaveLength(0)
 
       // Move inside cavern to trigger lazy near build.
