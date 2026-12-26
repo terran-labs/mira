@@ -116,22 +116,21 @@ export interface PlayerSwapPose extends SwapPose {
   atRest: boolean
 }
 
-/** Rey balances upright on a bank. Give the tyres the ground's pitch and roll
- * while keeping the compass direction of his nose. A slight downhill slide
- * counts as a moving swap even with no input, so check foot support, not speed. */
-function wheelSwapNormal(rey: Rey, pose: PlayerSwapPose, terrain: Terrain): THREE.Vector3 | null {
-  if (rey.zorbed || rey.isHoverboarding || rey.isGliding || (!pose.atRest && !rey.wheelsGrounded)) return null
+/** Rey stands upright on a bank. A slight downhill slide counts as a moving
+ * swap even with no input, so use foot support to decide when to align. */
+function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, place: SwapPlacement, rotation: THREE.Quaternion): void {
+  if (rey.zorbed || rey.isHoverboarding || rey.isGliding || (!pose.atRest && !rey.wheelsGrounded)) return
   const { x, y, z } = pose.position
   const ground = terrain.heightAt(x, z)
   // normalAt describes the exterior. Keep the original pose on other supports,
   // including a cave floor, a bridge or the surface of a liquid.
-  if (Math.abs(y - rey.restHeight() - ground) > .24 || (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > ground
-    || (terrain.supportBelow?.(x, y, z) ?? ground) !== ground) return null
-  const up = terrain.normalAt(x, z, new THREE.Vector3())
-  return up.y > .5 && Number.isFinite(up.x + up.y + up.z) ? up : null
-}
+  if (!(Math.abs(y - rey.restHeight() - ground) <= .24) || (terrain.liquidHeightAt?.(x, z) ?? -Infinity) > ground
+    || (terrain.supportBelow?.(x, y, z) ?? ground) !== ground) return
 
-function alignToBank(rotation: THREE.Quaternion, heading: number, up: THREE.Vector3): void {
+  // An accepted climb has its own checked landing beside Rey.
+  const { position, heading } = place
+  const up = terrain.normalAt(position.x, position.z, new THREE.Vector3())
+  if (!(up.y > .5) || !Number.isFinite(up.x + up.y + up.z)) return
   // Intersect the vertical heading plane with the bank. Projecting the nose
   // onto the slope directly would turn the vehicle on diagonal approaches.
   const right = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading))
@@ -364,9 +363,6 @@ export function createVehicleSwapper(
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
-        const bank = previous instanceof Rey && next.getWaterWheels().length
-          ? wheelSwapNormal(previous, pose, terrain) : null
-        if (bank) alignToBank(rotation, place.heading, bank)
         // With the arrival effect available, put the active body at the actual
         // boarding mark. A failed ground check keeps the ordinary in-place swap.
         const effect = presentation?.materialize
@@ -375,12 +371,10 @@ export function createVehicleSwapper(
           const truck = entering ? next : previous
           const mark = truck instanceof Omega && truck.craft.sculpted && truck.craft.level === 0 && !truck.underwaterSeal
             ? boardingPosition(pose, rotation, entering, swapRestHeight(baseKind, cfg), terrain) : null
-          if (mark) {
-            position.copy(mark)
-            if (bank) alignToBank(rotation, place.heading, terrain.normalAt(mark.x, mark.z, bank))
-          }
+          if (mark) position.copy(mark)
           else animateTransfer = false
         }
+        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, place, rotation)
         next.teleport(position, place.heading)
         next.setParked(false)
         // Teleport resets the cached controller. Seed the exact pose and interpolation before

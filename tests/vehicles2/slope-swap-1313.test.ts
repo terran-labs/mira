@@ -2,6 +2,8 @@ import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, RAPIER } from '../../src/core/physics'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
@@ -39,8 +41,10 @@ function bank(degrees: number) {
     slot.current.dispose()
     world.free()
   }
-  return { world, terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose }
+  return { terrain, normal, step, stand, rey, swapper, materialize, presentation, dispose }
 }
+
+const nose = (q: T.Quaternion) => new T.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize()
 
 describe('switching from Rey on a bank (#1313)', () => {
   const cases = [
@@ -56,7 +60,6 @@ describe('switching from Rey on a bank (#1313)', () => {
         const next = b.swapper.swap(kind, config, pose, b.presentation)
         const rotation = new T.Quaternion().copy(next.body.rotation())
         const up = new T.Vector3(0, 1, 0).applyQuaternion(rotation)
-        const nose = (q: T.Quaternion) => new T.Vector3(0, 0, -1).applyQuaternion(q).setY(0).normalize()
         const original = new T.Quaternion().copy(pose.rotation)
         expect(nose(rotation).dot(nose(original))).toBeCloseTo(1, 5)
         if (kind === 'jet' || kind === 'hovercraft') expect(Math.abs(rotation.dot(original))).toBeCloseTo(1, 5)
@@ -71,8 +74,29 @@ describe('switching from Rey on a bank (#1313)', () => {
           minUp = Math.min(minUp, 1 - 2 * (x * x + z * z))
         }
         expect(minUp, 'roll at heading ' + i * 45).toBeGreaterThan(0)
-        if (kind === 'omega') expect(next.wheelsGrounded).toBeGreaterThan(0)
+        if (kind === 'omega') expect(next.wheelsGrounded).toBe(next.getWaterWheels().length)
       }
+    } finally { b.dispose() }
+  })
+
+  it.each([5, 22])('only moves the truck beside Rey when the %i degree bank permits a climb', async degrees => {
+    const b = bank(degrees)
+    try {
+      const omega = b.swapper.swap('omega') as Omega
+      const [base] = await loadOmegaShape(0)
+      omega.mountSculpted(base)
+      // Facing uphill puts both feet and the boarding step at similar heights on either bank.
+      const pose = b.stand(-Math.PI / 2)
+      const still = new T.Vector3()
+      b.swapper.swap('omega', 0, { ...pose, atRest: true, linvel: still, angvel: still }, b.presentation)
+      expect(b.materialize.isHeld(omega)).toBe(true)
+      expect(omega.boarding).toBe(degrees === 5)
+      const p = omega.body.translation()
+      const offset = Math.hypot(p.x - pose.position.x, p.z - pose.position.z)
+      if (omega.boarding) expect(offset).toBeGreaterThan(1)
+      else expect(offset).toBeCloseTo(0)
+      const up = new T.Vector3(0, 1, 0).applyQuaternion(omega.object.quaternion)
+      expect(up.dot(b.normal)).toBeCloseTo(1, 5)
     } finally { b.dispose() }
   })
 
@@ -85,14 +109,14 @@ describe('switching from Rey on a bank (#1313)', () => {
       const omega = b.swapper.swap('omega', 0, flight)
       expect(omega.body.translation().y).toBe(10)
       expect(omega.body.linvel()).toMatchObject(flight.linvel)
-      expect(omega.body.rotation()).toMatchObject(pose.rotation)
+      expect(Math.abs(new T.Quaternion().copy(omega.body.rotation()).dot(pose.rotation))).toBeCloseTo(1, 5)
 
       const below = b.stand(.7)
       b.terrain.supportBelow = () => 0
       b.terrain.heightAt = () => 40
       b.swapper.swap('omega', 0, { ...below, atRest: true }, b.presentation)
       expect(omega.body.translation().y).toBeLessThan(3)
-      expect(omega.body.rotation()).toMatchObject(below.rotation)
+      expect(Math.abs(new T.Quaternion().copy(omega.body.rotation()).dot(below.rotation))).toBeCloseTo(1, 5)
     } finally { b.dispose() }
   })
 })
