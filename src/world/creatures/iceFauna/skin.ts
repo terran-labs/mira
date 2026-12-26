@@ -19,6 +19,9 @@ import { materials } from '../worldFauna/sculpt'
 
 /** How rough wet skin and sleek plumage are: smoother than fur (0.9), well short of a mirror. */
 export const ICE_SKIN_ROUGHNESS = 0.58
+// The wet film belongs to the exposed beluga skin even when the
+// optional pigment patterns are off. The rest of the batch stays dry.
+const sheen = skipInNormalsPrePass(mix(float(ICE_SKIN_ROUGHNESS), float(.32), belugaFilm()), float(ICE_SKIN_ROUGHNESS))
 
 /** The pair the smooth ice animals' batch uses. `dispose` frees everything, the unused hair texture included. */
 export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof materials> {
@@ -27,9 +30,7 @@ export function iceSkin(mobile: boolean, markings = true): ReturnType<typeof mat
   palette.fur.map = null
   palette.fur.bumpMap = null
   palette.fur.roughness = ICE_SKIN_ROUGHNESS
-  if (markings) {
-    palette.fur.colorNode = iceColour()
-    palette.fur.roughnessNode = skipInNormalsPrePass(mix(float(ICE_SKIN_ROUGHNESS), float(.32), belugaFilm()), float(ICE_SKIN_ROUGHNESS))
-  }
+  palette.fur.roughnessNode = sheen
+  if (markings) palette.fur.colorNode = iceColour()
   return palette
 }

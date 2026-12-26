@@ -31,10 +31,13 @@ export const BELUGA_RADIUS = 17
 const R = BELUGA_RADIUS, ROOM = R + 3, DEPTH = 3.55
 // The spyhop and the slope check use the same vertical travel.
 const WAIT_DEPTH = 2.24, STAND = -.65
+// At the root the trailing belly reaches .82 m below the pivot. The
+// deepest part is farther seaward, checked separately under the stock.
+const CHEST_WATER = .89 - STAND
 export const BELUGA_BLOW = 1.2
 // Equal steps along the four sides of a square. Normalising these
 // headings leaves only a few metres between candidates in a small basin.
-const SIDE = 48
+const SIDE = 96
 const NOBODY: readonly WorldPerson[] = []
 const TAU = 2 * Math.PI
 
@@ -67,11 +70,11 @@ function climb(top: (x: number, z: number) => number, sea: number, x: number, z:
   for (let i = steps; i >= 0; i--) {
     const up = i/steps, reach = R + up*advance
     const px = x + nx*reach, pz = z + nz*reach
-    const deep = start + (1.64 - start)*up
+    const deep = start + (CHEST_WATER - start)*up
     if (sea - top(px, pz) < deep) return false
     for (const side of [-1,1]) {
       if (sea - top(px - side*.55*nz, pz + side*.55*nx) < deep - .21 ||
-          sea - top(px - nx - side*.64*nz, pz - nz + side*.64*nx) < deep) return false
+          sea - top(px - nx - side*.64*nz, pz - nz + side*.64*nx) < deep + .10*up) return false
     }
   }
   return true
@@ -104,8 +107,10 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
       // Put the centre of the car on dry ice. The unbroken lip of
       // the shelf must also carry both front wheels at ice level.
       let back = -RAGGED_AMP*leads.ragged
-      while (back <= 7 && leadEdgeAt(leads, x + nx*(inset + back), z + nz*(inset + back)) < .4) back += .25
+      const edgeAt = (d: number) => leadEdgeAt(leads, x + nx*(inset + d), z + nz*(inset + d))
+      while (back <= 7 && edgeAt(back) < .1) back += .5
       if (back > 7) continue
+      for (const step of [.25, .125, .0625]) if (edgeAt(back - step) >= .1) back -= step
       const bankX = wrapCoord(x + nx*(inset + back), size), bankZ = wrapCoord(z + nz*(inset + back), size)
       const d = wrapDistance(arrival?.x ?? 0, arrival?.z ?? 0, bankX, bankZ, size)
       if (!flatIce(world, bankX, bankZ) || !flatIce(world, bankX + nx*6, bankZ + nz*6)) continue
@@ -122,10 +127,10 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
       const start = inset + back - R
       const mid = R + (start - 7)/2
       if (!apart(x + mid*nx, z + mid*nz, size, pod, floes, (start - 7)/2 + 4)) continue
-      for (let gap = 7; gap <= nearest; gap += .25) {
+      for (let gap = 7; gap <= nearest; gap += .125) {
         if (gap >= start || (gap === nearest && d >= best)) break
         const advance = start - gap
-        if (sea - top(bankX - nx*gap, bankZ - nz*gap) < 1.64) continue
+        if (sea - top(bankX - nx*gap, bankZ - nz*gap) < CHEST_WATER) continue
         if (!climb(top, sea, x, z, nx, nz, advance)) continue
         nearest = gap
         best = d
