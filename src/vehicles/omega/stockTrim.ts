@@ -67,16 +67,15 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
       ]
     }), 32)
   }
-  // Wrap the lining over the reflective firewall flange. Turn up the
-  // outer ends for steering. The longer track needs this entire recess.
+  // Wrap the lining up the firewall into the arch. Taper the lower
+  // corners for steering. The longer track needs this entire recess.
   if (!tracks) {
-    parts.rings('matte', [-0.815, -0.66, 0.66, 0.815].map(x => {
-      const bend = Math.abs(x) > 0.7 ? 0.042 : 0
-      return [
-        [x, 1.073, -0.016 + bend], [x, 1.148 - bend, -0.016 + bend],
-        [x, 1.161 - bend / 2, 0.062], [x, 1.073, 0.096],
-      ]
-    }), 30)
+    parts.rings('matte', [
+      [0.38, 1.085, -0.25], [0.605, 1.126, -0.083],
+      [0.716, 1.146, -0.016], [0.825, 1.205, 0.087], [0.84, 1.24, 0.17],
+    ].map(([x, y, z]) => [
+      [-x, 0.99, z], [x, 0.99, z], [x, y, z], [-x, y, z],
+    ]), 32)
   }
   // Two closed channels run through both wells. The lower stamping rises
   // from the rails into the back of the existing silver recovery plate.
