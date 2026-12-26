@@ -128,7 +128,7 @@ interface Built {
   picture?: RawMesh
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
-  horizRadius: number; minY: number; maxY: number
+  horizRadius: number; minY: number; maxY: number; top: number
   /** A light mesh drawn from the level's mesh reach out to `farReach` (a giant redwood), or none. */
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
@@ -177,7 +177,7 @@ export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]>
     const centerY = (box.min.y + box.max.y) / 2
     const radius = Math.hypot(Math.max(-box.min.x, box.max.x), Math.max(-box.min.z, box.max.z), (box.max.y - box.min.y) / 2)
     const horizRadius = Math.max(maxHorizRadius(base), detail ? maxHorizRadius(detail) : 0)
-    made.push({ picture: pair?.picture, base, detail, radius, centerY, horizRadius, minY: box.min.y, maxY: box.max.y, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
+    made.push({ picture: pair?.picture, base, detail, radius, centerY, horizRadius, minY: box.min.y, maxY: box.max.y, top: box.max.y, far: far ?? null, farReach: far ? def.farReach ?? 0 : 0, meshOnly: def.meshOnly ?? 0, trunk: trunkAtSoil(base, def.stem.radius) })
     // Wrapping the worker's is quick, and it hands them over only once: no pause a dropped world could end at.
     if (!pair) yield
   }
@@ -705,6 +705,25 @@ export class ConiferForest {
     this.q.set(0, Math.sin(yaw), 0, Math.cos(yaw))
     this.m.compose(this.p.set(x, d[o + 1], z), this.q, this.s.set(d[o + 4], d[o + 5], d[o + 4]))
     mesh.setMatrixAt(slot, this.m)
+  }
+
+  /** Shear just the up column of the existing instances. The buried root stays
+   * put and the displacement grows with height, including on the shadow mesh.
+   * Resolve slots after selection since a tree can change levels while bending. */
+  flex(i: number, x: number, z: number): void {
+    const variant = this.data[i * STRIDE + 7]
+    const height = this.data[i * STRIDE + 5]
+    for (const level of [this.hero, this.mid, this.midShadow, this.farOf]) {
+      const mesh = level[variant]
+      if (!mesh) continue
+      const slot = this.slots.get(mesh)?.of.get(i)
+      if (slot === undefined) continue
+      const m = mesh.instanceMatrix, up = slot * 16 + 4
+      m.array[up] = height * x
+      m.array[up + 2] = height * z
+      m.addUpdateRange(up, 4)
+      m.needsUpdate = true
+    }
   }
 
   dispose(): void {
