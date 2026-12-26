@@ -116,6 +116,13 @@ export interface LavaRiver {
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
   source?: LavaPool
+  /** The original channel start and downstream bearing, retained when a spring extends the line uphill. */
+  headwater?: {
+    kind: 'cleft' | 'tarn' | 'portal'
+    mouth: LavaRiverPoint
+    dirX: number
+    dirZ: number
+  }
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
