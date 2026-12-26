@@ -81,9 +81,11 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { loadOmegaGlb } from './omegaGlb'
-import { trackUnseenBody } from '../unseenBody'
-import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { generatedOmegaShape, loadOmegaShape } from './stockBase'
+import { stockTrackPod } from '../tracks/stockTrackPod'
+import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
+import { settled, trackUnseenBody } from '../unseenBody'
+import { TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
  * next showroom, which otherwise adopts the hidden Ride warm copies as paint. */
@@ -362,7 +364,7 @@ export class Omega extends Vehicle {
   private lastHeadLevel = NaN
   private lastNight = NaN
   private lastHeadDrl = NaN
-  /** Settles true once the sculpted meshes are mounted, false if they could not be (the box build stays). */
+  /** The body and running gear are one reveal. The optional sculpt may miss that deadline. */
   private readonly sculpting: Promise<boolean>
   private gone = false
 
@@ -482,44 +484,51 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    // A truck built after its shape has arrived (every truck after the first of its build) mounts
-    // here, before its first frame, so its stand-in is never drawn at all (#1025).
-    const loaded = build.gear === 'tracks' ? undefined : loadedShapes.get(build.id)
-    let early = false
-    if (loaded) {
-      try {
-        this.mountSculpted(loaded[0], undefined, loaded[1])
-        early = this.craft.sculpted
-      } catch (err) { console.warn('Omega mesh failed to mount at build; loading it again', err) }
+    if (typeof window === 'undefined') {
+      this.sculpting = Promise.resolve(false)
+    } else {
+      this.sculpting = this.prepareBody().catch(error => {
+        console.error('Omega generated body could not be mounted', error)
+        return false
+      })
+      trackUnseenBody(this.sculpting)
     }
-    this.sculpting = typeof window === 'undefined'
-      ? Promise.resolve(early)
-      : early ? Promise.resolve(true) : Promise.all([
-        import('./stockBase').then(module => module.loadOmegaShape(build.id)).then(shape => {
-          // Only the sculpted shape is kept: a generated fallback leaves the next truck free to ask again.
-          if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(build.id, shape)
-          return shape
-        }),
-        build.gear === 'tracks'
-          ? loadTrackPod('compact').catch(err => {
-            console.warn('Shared track pod could not be built; keeping fallback pod', err)
-            return null
-          })
-          : Promise.resolve(null),
-      ]).then(([[baseScene, deltaScene], pod]) => this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene))
-        .catch(err => {
-          console.warn('Omega mesh failed to load or mount; keeping the box build', err)
-          if (this.gone || this.craft.sculpted) return false
-          return this.whenUnseen(() => {
-            if (!this.gone) this.replaceModel(() => this.craft.mountDriver(), 'remount')
-          }).then(() => false)
-        })
-    // The covered entry waits for every body in the room, whatever its configuration (#1025).
-    if (typeof window !== 'undefined') trackUnseenBody(this.sculpting)
+  }
+
+  private async prepareBody(): Promise<boolean> {
+    const id = this.build.id
+    const cached = loadedShapes.get(id)
+    if (!cached) {
+      // Bound the optional sculpt, including its decoder and URL chunks. A late result
+      // can supply another truck but must never replace a truck already on screen.
+      await settled(loadOmegaShape(id).then(shape => {
+        if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(id, shape)
+        return shape
+      }))
+    }
+    if (this.gone) return false
+    const shape = loadedShapes.get(id)
+    if (!this.bodyReady && shape && !this.seen) {
+      try {
+        this.mountSculpted(shape[0], undefined, shape[1])
+      } catch (error) {
+        loadedShapes.delete(id)
+        console.warn('Omega sculpt failed to mount, using generated geometry', error)
+      }
+    }
+    this.ensureBody()
+    return this.bodyReady
+  }
+
+  /** Also called before the first visible update if a cover ends early or a direct swap skips preparation. */
+  private ensureBody(): void {
+    if (this.gone || this.bodyReady) return
+    const [base, delta] = generatedOmegaShape(this.build.id)
+    this.mountSculpted(base, undefined, delta)
   }
 
   /** The sculpted body arrives after the truck is built, and never replaces the box build in view (#1025). */
-  override readonly mountsUnseen = true
+  override get mountsUnseen(): boolean { return typeof window !== 'undefined' }
 
   /**
    * Mount the sculpted body while the truck cannot be seen: at once when it is parked, covered or
@@ -589,21 +598,23 @@ export class Omega extends Vehicle {
    * new surface gets its look. The vehicle tests exercise the same mount path.
    */
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
-    const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
-    if (this.craft.sculpted && !mountPodOnly) return
+    if (this.gone || this.bodyReady) return
+    // Resolve all inputs before detaching the showroom or retiring any geometry.
+    const { wheel } = omegaGlbNodes(baseScene, deltaScene)
+    const pod = this.build.gear === 'tracks' ? trackPodScene ?? stockTrackPod('compact') : null
+    if (pod && !pod.getObjectByName('Track_Belt')) throw new Error('Omega track pod has no belt')
     this.replaceModel(() => {
-      if (!this.craft.sculpted) this.craft.attachGlb(baseScene, deltaScene)
-      if (this.build.gear !== 'tracks') {
-        const wheel = deltaScene?.getObjectByName('omega-wheel') ?? baseScene.getObjectByName('omega-wheel')
-        if (wheel) this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
-      } else if (trackPodScene) {
+      if (!pod) {
+        this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
+      } else {
         this.gear.adoptTrackPodGlb(
-          trackPodScene,
+          pod,
           name => this.craft.trackPodMaterial(name),
           this.wheels.map(w => w.side),
           mat => this.craft.isTrackBeltMaterial(mat),
         )
       }
+      this.craft.attachGlb(baseScene, deltaScene)
     }, 'remount')
   }
 
@@ -626,9 +637,10 @@ export class Omega extends Vehicle {
   setTyreBumpScale(scale: number): void { setTyreBumpScale(scale) }
 
   /** True once the sculpted meshes show. */
-  override get bodyReady(): boolean { return this.craft.sculpted }
-  /** Wait for the sculpted meshes before a covered warm-up draws the truck; false if it keeps the box build. */
-  override waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
+  override get bodyReady(): boolean { return this.craft.sculpted && this.gear.mounted }
+  override waitForCoveredBody(): Promise<boolean> {
+    return this.bodyReady ? Promise.resolve(!this.gone) : this.sculpting.then(ok => ok && !this.gone)
+  }
 
   protected override bodyMass(): number { return this.massUnits }
   protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
@@ -1443,6 +1455,7 @@ export class Omega extends Vehicle {
   }
 
   override update(dt: number, alpha: number): void {
+    if (typeof window !== 'undefined' && !this.bodyReady && this.seen) this.ensureBody()
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha

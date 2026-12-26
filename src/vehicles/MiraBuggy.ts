@@ -35,6 +35,7 @@ import { applyLava, floatPoints, inHullBand, lavaThickness, liquidKind } from '.
 import { hasWaterContact, waterSinking } from './buoyancy'
 import { gripAt } from './surfaceGrip'
 import { unwindFollow, type FollowUnwindInput, type FollowUnwindOut } from './buggyCounterSteer'
+import { mountSkin } from './skins/mountSkin'
 import type { BuggySkin } from './skins/BuggySkin'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
@@ -606,14 +607,6 @@ function rayOrigin(wheel: WheelSpec, out: THREE.Vector3, x: number, z: number, w
   return out.set(wheel.side * (x + RAY_OUTSET * widthScale), y, -z * wheel.axle)
 }
 
-/** Fresh skins tried when building one fails outright. */
-const SKIN_ATTEMPTS = 6
-
-/** Delay before retry `attempt` (1 based): 0.5 s, 1, 2, 4, 8, then 15 s. */
-function retryDelay(attempt: number): number {
-  return Math.min(15000, 500 * 2 ** (attempt - 1))
-}
-
 export interface SkinFactory {
   (): BuggySkin
 }
@@ -768,8 +761,7 @@ export class MiraBuggy extends Vehicle {
   private fbPulse = 0.5
   private spin = 0
   private skinReady = false
-  private skinAttempts = 0
-  private skinRetry: ReturnType<typeof setTimeout> | undefined
+  private readonly mounting?: ReturnType<typeof mountSkin>
   private disposed = false
   private ghostClock = 0
 
@@ -883,7 +875,14 @@ export class MiraBuggy extends Vehicle {
     this.fbBody = new THREE.MeshBasicMaterial()
     this.buildFallback()
     this.object.add(this.fallback)
-    if (skinFactory) this.attachSkin(skinFactory)
+    if (skinFactory) this.mounting = mountSkin(this.object, skinFactory, skin => {
+      this.skin = skin
+    }, skin => {
+      skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
+      skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+      this.skinReady = true
+      this.showBody()
+    })
     // Start on tyres of the size set: teleport takes it at once and stands the body higher.
     if (this.chassis.tyreSize() !== this.tyreSize) this.teleport(position, heading)
   }
@@ -896,12 +895,9 @@ export class MiraBuggy extends Vehicle {
     return this.skinReady
   }
 
-  /** Wait for the current real skin to finish attaching. Failed builds follow the normal retry path. */
-  async waitForCoveredBody(): Promise<boolean> {
-    const skin = this.skin
-    if (!skin || this.disposed) return false
-    try { await skin.ready } catch { return false }
-    return this.skin === skin && this.skinReady && !this.disposed
+  override get mountsUnseen(): boolean { return !!this.mounting }
+  override async waitForCoveredBody(): Promise<boolean> {
+    return !!(await this.mounting?.ready) && !this.disposed
   }
 
   /** A freshly spawned buggy can draw its stand-in until its generated skin attaches. */
@@ -946,51 +942,6 @@ export class MiraBuggy extends Vehicle {
     } finally {
       skin.setWings(amount, steer, pitch)
     }
-  }
-
-  /**
-   * Build the skin and show it once it is ready. The skin is generated in code, so a rejection
-   * here means building it failed: try a fresh skin after a growing delay, a few times, rather
-   * than keeping the stand in for the rest of the session (which the player could only fix by
-   * reloading).
-   */
-  private attachSkin(factory: SkinFactory): void {
-    if (this.disposed) return
-    this.skinAttempts++
-    let skin: BuggySkin
-    try {
-      skin = factory()
-    } catch (err) {
-      console.warn('Buggy skin failed to build', err)
-      this.retrySkin(factory)
-      return
-    }
-    this.skin = skin
-    this.object.add(skin.object)
-    skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
-    skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
-    skin.ready.then(
-      () => {
-        if (this.skin !== skin || this.disposed) return
-        this.skinReady = true
-        this.showBody()
-        // Contract with the effects lane: the vehicle object says its skin draws its own lamps.
-        if (skin.ownLamps) this.object.userData.ownLamps = true
-      },
-      (err) => {
-        if (this.skin !== skin) return
-        console.warn('Buggy skin failed to build', err)
-        skin.object.removeFromParent()
-        skin.dispose()
-        this.skin = null
-        this.retrySkin(factory)
-      },
-    )
-  }
-
-  private retrySkin(factory: SkinFactory): void {
-    if (this.disposed || this.skinAttempts >= SKIN_ATTEMPTS) return
-    this.skinRetry = setTimeout(() => this.attachSkin(factory), retryDelay(this.skinAttempts))
   }
 
   /**
@@ -2993,7 +2944,7 @@ export class MiraBuggy extends Vehicle {
 
   override dispose(): void {
     this.disposed = true
-    clearTimeout(this.skinRetry)
+    this.mounting?.cancel()
     this.rays.dispose()
     this.shapes.dispose()
     this.skin?.dispose()

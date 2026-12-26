@@ -289,6 +289,7 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
       setColors() {},
       setWheel() {},
       setTyreScale() {},
+      setSuspensionRestY() {},
       setLights() {},
       setThrusters() {},
       setSolar() {},
@@ -307,6 +308,7 @@ describe('#570 Stage 2: standalone Cyber extends Vehicle on shared chassis', () 
     await fakeSkin.ready
     await Promise.resolve()
     expect(c.bodyReady).toBe(true)
+    expect(c.currentSkin?.object).toBe(skinObject)
     expect(c.object.userData.ownLamps).toBe(true)
     const fallback = (c as unknown as { fallback: THREE.Group }).fallback
     expect(fallback.visible).toBe(false)
