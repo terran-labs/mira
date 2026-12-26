@@ -5768,17 +5768,18 @@ export class Shell implements System {
   get towing(): boolean { return this.helpStateCache.grappleAttached }
   /**
    * Every frame: the contextual help's rows for what is driven and what is happening, placed
-   * under the column (desktop, cursor free) or under the gear drum (cursor captured, and the touch
-   * layout). A finger on a laptop leaves the column's rows up, so the help stays under them (#972).
+   * under the column (desktop, cursor free), under the gear drum (cursor captured, and the touch
+   * layout), or at the top of the corner while Daydream hides the drum (#1084). A finger on a
+   * laptop leaves the column's rows up, so the help stays under them (#972).
    */
   private readonly helpStateCache: {
     init: boolean; kind: string | null; touch: boolean; locked: boolean; zorbed: boolean; flight: boolean;
     nearPad: boolean; grappleAttached: boolean; tipsDisabled: boolean; canFlip: boolean; sunk: 'zorb' | 'wings' | null; wedged: boolean; liftOff: boolean; toFly: boolean; jetIntro: boolean
-    subMode: 'dive' | 'sub' | null
+    subMode: 'dive' | 'sub' | null; daydream: boolean
   } = {
     init: false, kind: null, touch: false, locked: false, zorbed: false, flight: false,
     nearPad: false, grappleAttached: false, tipsDisabled: false, canFlip: false, sunk: null, wedged: false, liftOff: false, toFly: false, jetIntro: false,
-    subMode: null,
+    subMode: null, daydream: false,
   }
   private learnedCount = 0
   private wasMaterializing = false
@@ -5815,20 +5816,22 @@ export class Shell implements System {
     const liftOff = this.liftOffUntil > 0
     const toFly = this.telemetry.speed < 8 && this.telemetry.altitude < 12
     const jetIntro = jetTouch && this.jetIntro.pending(dt, !this.inspector.open)
+    // The one Daydream switch (#499): the class the rest of the Daydream HUD hides by.
+    const daydream = on && this.element.classList.contains('is-daydream')
     const c = this.helpStateCache
     if (
       !c.init || this.learnedCount !== performed.size || c.kind !== kind || c.touch !== touch || c.locked !== locked || c.zorbed !== zorbed ||
       c.flight !== flight || c.nearPad !== nearPad || c.grappleAttached !== grappleAttached || c.tipsDisabled !== tipsDisabled || c.canFlip !== canFlip ||
-      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode
+      c.sunk !== sunk || c.wedged !== wedged || c.liftOff !== liftOff || c.toFly !== toFly || c.jetIntro !== jetIntro || c.subMode !== subMode || c.daydream !== daydream
     ) {
       c.init = true; c.kind = kind; c.touch = touch; c.locked = locked; c.zorbed = zorbed
       c.flight = flight; c.nearPad = nearPad; c.grappleAttached = grappleAttached; c.tipsDisabled = tipsDisabled; c.canFlip = canFlip
       c.sunk = sunk; c.wedged = wedged; c.liftOff = liftOff; c.toFly = toFly; c.jetIntro = jetIntro
-      c.subMode = subMode
+      c.subMode = subMode; c.daydream = daydream
       this.learnedCount = performed.size
       this.cachedHelpEntries = helpEntries({ ...c, performed })
     }
-    this.help.update(this.cachedHelpEntries, this.touch.layout || locked ? 'drum' : 'column', now)
+    this.help.update(this.cachedHelpEntries, daydream ? 'corner' : this.touch.layout || locked ? 'drum' : 'column', now)
   }
   /** A tap or click on a help row: the same as the key or button it names. */
   private nearVehiclePad(): boolean {
