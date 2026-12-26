@@ -84,10 +84,11 @@ export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
  * Glacial's ten walking Yeti stand within ASIDE_NEAR of one line through their file, #1012; the
  * four goats of a band on a shelf fit within that); a visitor is standing still, so cannot also
- * be the fast vehicle. Any beyond this still step aside on the passing player's own screen
- * (world/creatures/events.ts).
+ * be the fast vehicle. The room declines any beyond this.
  */
 export const CREATURE_LIVE_PER_PERSON = 6
+/** A driver may hold one animal aside for at most a minute in any two minutes (#1250). */
+export const ASIDE_WINDOW = 120, ASIDE_BUDGET = 60
 // What starts a trip, shared by the fauna that decides one (world/creatures/visit.ts,
 // creatures/worldFauna) and the room that checks the person concerned is really there.
 /** A visitor stands VISIT_NEAR to VISIT_FAR metres from the animal, which stops VISIT_KEEPS short. */
@@ -122,10 +123,8 @@ const REACH_SLACK = 3
  *  - `cooldown`: seconds after it ends before the same person may claim that animal again;
  *  - `reach`: the farthest its target can be from the person or vehicle concerned, metres, plus
  *    `reachSeconds` times that vehicle's speed.
- * A visit's cool-down lets another player have the fawn; an aside's stops a client chaining
- * them to keep an animal, since the room cannot see the vehicle that passed. A refused step
- * aside still happens on the near player's own screen (world/creatures/events.ts), so the
- * animal never stands in a vehicle's path.
+ * A visit's cool-down lets another player have the fawn. Steps aside can repeat as soon
+ * as the animal returns, within the driver's rolling budget.
  */
 export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most: number; cooldown: number; reach: number; reachSeconds: number }>> = {
   // A visitor stands at most VISIT_FAR from the animal, which walks toward them and stops short:
@@ -136,7 +135,7 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
   // vehicle is within ASIDE_NEAR of the animal, which walks its paces away from it; the vehicle
   // may have gone on at its speed for the lead and the room's window.
   [CREATURE_ASIDE]: {
-    least: 1, most: 40, cooldown: 30,
+    least: 1, most: 40, cooldown: 0,
     reach: ASIDE_NEAR + ASIDE_WALK + ASIDE_WALK_PER_SCALE * CREATURE_SCALE_MAX + REACH_SLACK,
     reachSeconds: CREATURE_EVENT_LEAD + CREATURE_EVENT_WINDOW,
   },
@@ -152,8 +151,7 @@ export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed
   return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
 }
 /**
- * Seconds after an animal's last trip before the same person may claim it afresh. Short for a goat that
- * made way: a driver who turns round on a shelf is back sooner than a deer's cool-down is over.
+ * Seconds after an animal's last trip before the same person may claim it afresh. Goats have their own rule.
  */
 export const creatureCooldown = (e: Pick<CreatureEvent, 'plan' | 'kind'>) => saysFrom(e.plan, e.kind) ? 5 : CREATURE_TRIP_LIMITS[e.kind].cooldown
 export const CREATURE_REVISIT_COOLDOWN = CREATURE_TRIP_LIMITS[CREATURE_VISIT].cooldown

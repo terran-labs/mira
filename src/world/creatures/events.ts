@@ -7,10 +7,9 @@
  * `proposeCreatureTrip` and adopts the record when it comes back (`takeCreatureEvent`,
  * `creatureTrip`); without one (offline, the lab, tests) it decides locally exactly as before.
  *
- * The sender does not play its own proposal until the room echoes it, so a refused visit shows
- * nothing anywhere. A refused step aside, or one the room has not answered by its start, still
- * plays on the sender's own screen (`followCreatureTrip`), as it would with no room at all: the
- * animal never stands in the path of the vehicle that is passing it.
+ * A refused visit shows nothing anywhere. A step aside starts locally if the room has not
+ * answered by its start. A refusal cancels it before it starts, or lets the animal finish
+ * walking out and come straight home without skipping any of its walk.
  *
  * A goat's trip may break off the one it is on (`makeWay.ts`). Its record then names the one it
  * follows, and the room keeps the whole chain, since where a goat is now depends on all of it.
@@ -35,6 +34,14 @@ export interface CreatureRoom {
 let room: CreatureRoom | undefined
 /** Records by animal, each following the one before it; `taken` once a fauna has tried to build it. */
 const live = new Map<number, { e: CreatureEvent; taken: boolean }[]>()
+/** One outstanding step per animal. Only its proposer may act on a refusal. */
+const proposed = new Map<number, { e: CreatureEvent; trip: CreatureVisit; refused: boolean }>()
+
+export function refuseCreatureEvent(e: CreatureEvent): void {
+  const step = proposed.get(creatureKey(e))
+  if (step && e.kind === CREATURE_ASIDE && e.who === step.e.who && e.start === step.e.start &&
+    e.end === step.e.end && e.x === step.e.x && e.z === step.e.z) step.refused = true
+}
 
 export function setCreatureRoom(next: CreatureRoom | undefined): void { room = next }
 
@@ -51,6 +58,7 @@ export function receiveCreatureEvent(e: CreatureEvent): void {
 /** A fresh welcome or a new world: the room's list is the whole truth. */
 export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
   live.clear()
+  proposed.clear()
   for (const e of list) receiveCreatureEvent(e)
 }
 
@@ -138,7 +146,10 @@ export function proposeCreatureTrip(plan: CreaturePlan, planKey: number, group: 
       const e = { plan: planKey, group, member, kind, start, x: toQuarters(to[0]), z: toQuarters(to[1]), who }
       const trip = buildTrip(plan, e)
       if (!trip) continue
-      if (creatureTripFits({ kind, start, end: trip.end })) target.send({ ...e, end: trip.end })
+      const record = { ...e, end: trip.end }
+      if (!creatureTripFits(record)) continue
+      if (kind === CREATURE_ASIDE) proposed.set(creatureKey(record), { e: record, trip, refused: false })
+      target.send(record)
       return trip
     }
   }
@@ -182,10 +193,8 @@ export interface CreatureTripState {
 }
 
 /**
- * Each frame, for an animal on no trip: start the room's record for it if one has come, or else,
- * once its start arrives, the step aside this client proposed and the room refused or has not
- * answered. That fallback is unsynced, exactly as a client in a room without records decides,
- * and is seen only by the player whose vehicle is passing.
+ * Prefer the agreed trip. Only an unanswered step may start locally. If the answer comes
+ * late, cut just the unplayed part of the pause at the far end, never a stride.
  */
 export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: number, member: number, now: number,
   state: CreatureTripState): void {
@@ -209,6 +218,19 @@ export function followCreatureTrip(plan: CreaturePlan, planKey: number, group: n
   }
   // What a trip broke off matters only until it begins.
   if (state.trip?.prior && now >= state.trip.start) state.trip.prior = undefined
+  const key = creatureKey({ plan: planKey, group, member })
+  const step = proposed.get(key)
+  if (step?.refused) {
+    if (state.pending === step.trip) state.pending = undefined
+    if (state.trip === step.trip) {
+      const { trip } = step, { out } = trip
+      const arrived = trip.start + out.pre + out.move + out.post
+      const skip = Math.max(0, trip.hold - Math.max(0, now - arrived))
+      trip.hold -= skip
+      trip.end -= skip
+    }
+    proposed.delete(key)
+  } else if (step && (now >= step.e.end || (state.trip && state.trip !== step.trip))) proposed.delete(key)
   const pending = state.pending
   if (pending && now >= pending.start) {
     state.pending = undefined

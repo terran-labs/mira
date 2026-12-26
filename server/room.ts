@@ -110,7 +110,7 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
-  CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
+  ASIDE_BUDGET, ASIDE_WINDOW, CREATURE_ASIDE, CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
   creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
@@ -512,14 +512,9 @@ export class Room {
    * handed to newcomers until it ends, since every client present is still playing it.
    */
   private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
-  /**
-   * Per animal, whose trip it last took and the room second until which that person may not
-   * claim it again (CREATURE_TRIP_LIMITS cooldown). One entry per real animal at most, since a
-   * record names only animals in CREATURE_PLAN_SHAPES; expired ones are swept at most once a
-   * second (`cooledAt`, room seconds) and read as absent until then.
-   */
+  /** Last visit and recent step reservations per animal. A step lasts at least one second. */
   private readonly cooldowns = new Map<number, { who: number; until: number }>()
-  private cooledAt = -Infinity
+  private readonly asides = new Map<number, { who: number; start: number; end: number }[]>()
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -920,9 +915,11 @@ export class Room {
       case 'horn':
         this.onHorn(peer, player, msg)
         break
-      case 'creature':
-        this.onCreature(player, msg.e)
+      case 'creature': {
+        const e = decodeCreatureEvent(msg.e)
+        if (e && !this.acceptCreature(player, e)) this.sendTo(peer, { type: 'creature-refused', e: encodeCreatureEvent(e) })
         break
+      }
       case 'tune':
         this.onTune(player, msg.e)
         break
@@ -2613,33 +2610,40 @@ export class Room {
    * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
    * concerns, or from the host for a bot it drives, while that person or bot is here, with a
    * start near the room's clock and the animal free; then relayed to everyone, the sender
-   * included, which is the sender's signal to play it. Anything else is dropped without a word:
-   * a refused trip is simply never seen.
+   * included. A refusal goes only to the sender.
    */
-  private onCreature(player: Player, raw: unknown): void {
-    const e = decodeCreatureEvent(raw)
-    if (!e || player.heldUntil) return
-    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
+  private acceptCreature(player: Player, e: CreatureEvent): boolean {
+    if (player.heldUntil) return false
+    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return false
     const now = this.now() / 1000
-    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
-    if (!this.creatureWithin(e)) return
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return false
+    if (!this.creatureWithin(e)) return false
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
-    if (now - this.cooledAt >= 1) {
-      this.cooledAt = now
-      for (const [key, held] of this.cooldowns) if (held.until <= now) this.cooldowns.delete(key)
-    }
     const key = creatureKey(e)
-    if (this.creatures.get(key)?.blocking) return
-    // Every map here holds at most one entry per real animal. Bounds per person: a few trips
-    // at once, and no claiming the same animal again straight after its last trip for you.
+    if (this.creatures.get(key)?.blocking) return false
     let mine = 0
     for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
-    if (mine >= CREATURE_LIVE_PER_PERSON) return
+    if (mine >= CREATURE_LIVE_PER_PERSON) return false
     const held = this.cooldowns.get(key)
-    if (held && held.who === e.who && held.until > now) return
+    if (held && held.who === e.who && held.until > now) return false
+    if (e.kind === CREATURE_ASIDE) {
+      // The room reserves the animal now, including the lead before it moves. Occupancy
+      // can only increase during this reservation, so check the window ending at its end.
+      const recent = (this.asides.get(key) ?? []).filter(step => step.end > now - ASIDE_WINDOW)
+      const since = e.end - ASIDE_WINDOW
+      let used = e.end - now
+      for (const step of recent) {
+        if (step.who === e.who && step.end > since) used += step.end - Math.max(since, step.start)
+      }
+      if (used > ASIDE_BUDGET) return false
+      recent.push({ who: e.who, start: now, end: e.end })
+      this.asides.set(key, recent)
+    } else {
+      this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
+    }
     this.creatures.set(key, { e, blocking: true })
-    this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
     this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+    return true
   }
 
   /**
@@ -2651,11 +2655,8 @@ export class Room {
    * trip's target with the claimant, never with the animal, whose seat the room does not know.
    * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
    * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
-   * for synced trips for up to one trip length, and one player can keep the three deer from
-   * others a little over half the time (two colluders, all the time). Others then see no synced
-   * visits and still get their own unsynced step aside. The real defence is the bound: at most
-   * one entry per real animal, so no memory, CPU or relay growth and no lock-out of the room.
-   * Closing the rest needs the room to know animal seats.
+   * for synced trips for up to one trip length, and each driver's steps aside for that animal are bounded by
+   * ASIDE_BUDGET in ASIDE_WINDOW. Closing the rest needs the room to know animal seats.
    */
   private creatureWithin(e: CreatureEvent): boolean {
     const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
@@ -3475,6 +3476,7 @@ export class Room {
     this.creatures.clear()
     this.clearAllPortals(false)
     this.cooldowns.clear()
+    this.asides.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false

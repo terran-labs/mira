@@ -77,7 +77,7 @@ import { RemoteCharges } from '../gear/remoteCharges'
 import { ChargeAimReporter } from '../../shared/chargeAim'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_LEAD } from '../../shared/botTune'
-import { receiveCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
+import { receiveCreatureEvent, refuseCreatureEvent, resetCreatureEvents } from '../world/creatures/events'
 import { Pesters } from '../gear/pester/Pesters'
 import { PortalGun } from '../gear/portal/PortalGun'
 import { pesterAllowed, pesterBump, pesterCooldown, pesterMax } from '../gear/pester/params'
@@ -3356,6 +3356,11 @@ export class NetClient implements System {
           if (msg.shot.k === 'red') this.remoteCharges.end(msg.from)
         }
         break
+      case 'creature-refused': {
+        const e = decodeCreatureEvent(msg.e)
+        if (e) refuseCreatureEvent(e)
+        break
+      }
       case 'creature': {
         const e = decodeCreatureEvent(msg.e)
         if (e) receiveCreatureEvent(e)
