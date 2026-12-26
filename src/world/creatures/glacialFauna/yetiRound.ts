@@ -156,8 +156,8 @@ function walks(group: CreatureGroup, site: YetiGathering, report?: (reason: stri
     const divert = outsideTrack(site, member, i)
     for (const ground of [trial, { ...group, grid }]) {
       for (const side of [0, 1, -1, .5, -.5]) {
-        const across = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
-        const hx = (along * dx - across * dz) / d, hz = (along * dz + across * dx) / d
+        const turn = Math.sin(side * Math.PI / 2), along = Math.cos(side * Math.PI / 2)
+        const hx = (along * dx - turn * dz) / d, hz = (along * dz + turn * dx) / d
         const path = sideTrip(ground, i, from.x, from.z, hx, hz, seat.x, seat.z)
         if (!path) continue
         const { parking, hearth } = site
