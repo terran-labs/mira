@@ -2,6 +2,7 @@
 import { longFrames } from './longFrames'
 import { Vector3, Quaternion } from 'three/webgpu'
 import { params, worldSeed, type ParamValue } from '../../shared/params'
+import { cleanRecipeId } from '../../shared/recipes'
 import type { Game, System } from './Game'
 import type { Vehicle } from '../vehicles/Vehicle'
 import type { VehicleKind } from '../vehicles'
@@ -75,7 +76,7 @@ export function prepareResume(query: URLSearchParams, storage: Pick<Storage, 'ge
   // When an explicit private or parallel ?room= already matched saved.room above, preserve that
   // room's saved pose even when ?planet=<id> stays in the URL.
   const linkPlanet = publicRecipeOf(query.get('room'))
-    ?? (isDefaultRoom(askedRoom) ? query.get('planet')?.trim().toLowerCase() : null)
+    ?? (isDefaultRoom(askedRoom) ? (cleanRecipeId(query.get('planet')?.trim()) ?? query.get('planet')?.trim().toLowerCase()) : null)
   if (linkPlanet && publicRecipeOf(saved.room) !== linkPlanet) return null
   // The unchanged URL can still contain the seed from before a host edited it. A link to a
   // different seed (?seed= or ?world=recipe.seed) is a new destination and wins.

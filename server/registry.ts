@@ -96,7 +96,9 @@ function publicWorldAliases(recipe: RecipeId, slot: number, entry?: RegistryEntr
     // A merged world's public room still opens from an old link (#1093). Search does not offer
     // it as a world of its own: it is found by its own name, and only while someone is there.
     if (isMergedWorld(recipe)) return entry?.players ? [name] : []
-    return [name, BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
+    return recipe === 'ares'
+      ? [name, BIOME_NAMES[RECIPE_IDS.indexOf(recipe)], 'Mars']
+      : [name, BIOME_NAMES[RECIPE_IDS.indexOf(recipe)]]
   }
   if (slot > MAX_PUBLIC_ROOMS) {
     if (entry?.seed === undefined || entry.nameSeed === undefined) return []
