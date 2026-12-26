@@ -10,10 +10,22 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { LAST_SYN3H_VERSION, linkedVersions, renameNotes, unshippedNotes, versionProblems } from './release-notes.mjs'
+import { LAST_SYN3H_VERSION, REQUIRED_SECTIONS, linkedVersions, missingSections, renameNotes, renderNotes, unshippedNotes, versionProblems } from './release-notes.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const notesFor = (v, link = v) => `## Mira v${v}\n\nA deck line.\n\nReleased at 6:00am Pacific.\n\n### Play\n\nThis exact version stays playable at https://mira.cc/?v=${link}, whatever ships after it.\nSee https://github.com/terran-labs/mira/releases/tag/v${link}.\n\n### Known issues\n\n- A player on a version before v26.11.2118 is treated as hidden.\n`
+const repoNotesRoot = join(here, '..', 'release-notes')
+const notesFor = (v, link = v, { omit = [] } = {}) => {
+  const sections = [
+    ['The story so far', 'The release came together cleanly.'],
+    ['Features', '- A new island path.'],
+    ['Fixes', '- Smoother steering on slopes.'],
+    ['Handling', '- Vehicles drive as before.'],
+    ['Play', `This exact version stays playable at https://mira.cc/?v=${link}, whatever ships after it.\nSee https://github.com/terran-labs/mira/releases/tag/v${link}.`],
+    ['Performance', '- Steady frame cost at medium graphics.'],
+    ['Known issues', '- A player on a version before v26.11.2118 is treated as hidden.'],
+  ].filter(([name]) => !omit.includes(name))
+  return `## Mira v${v}\n\nA deck line.\n\nReleased at 6:00am Pacific.\n\n${sections.map(([name, body]) => `### ${name}\n\n${body}`).join('\n\n')}\n`
+}
 const digestFor = () => 'A deck\n\n- A point.\n- Another point.\n'
 
 test('versions released as Syn3h keep their heading; later versions must say Mira', () => { // rename-keep
@@ -141,6 +153,62 @@ test('the check command requires a valid daily summary for the version\'s Pacifi
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
+test('missing required sections fail check and renderNotes together, naming every missing section at once', () => {
+  const version = '26.12.2311'
+  const omit = ['Features', 'Handling', 'Play', 'Performance']
+  const incomplete = notesFor(version, version, { omit })
+  assert.deepEqual(missingSections(incomplete, `v${version}`), omit)
+
+  const problems = versionProblems(`v${version}`, incomplete, digestFor())
+  assert.deepEqual(problems, omit.map((name) => `the notes are missing "### ${name}"`))
+
+  const root = notesDir()
+  try {
+    writeFileSync(join(root, 'releases', `v${version}.md`), incomplete)
+    writeFileSync(join(root, 'player', `v${version}.md`), digestFor())
+    const run = checkNotes(root, `v${version}`)
+    assert.equal(run.status, 1)
+    for (const name of omit) assert.match(run.stderr, new RegExp(`missing "### ${name}"`))
+  } finally { rmSync(root, { recursive: true, force: true }) }
+
+  // A commented-out heading does not count as present.
+  const commented = notesFor(version, version, { omit: ['Features'] }) + '\n<!-- ### Features -->\n'
+  assert.deepEqual(missingSections(commented, `v${version}`), ['Features'])
+
+  // Beta and production agree with check on Play and every other required section.
+  const prodRow = { version: `v${version}`, milestone: 'm-2311', commit: 'abc1234', time: '2026-12-23 06:00 PST', channel: 'production' }
+  const betaRow = { version: `v${version}`, milestone: 'm-2311', commit: 'abc1234', time: '2026-12-23 06:00 PST', channel: 'beta' }
+  const prodText = notesFor(version).replace('Released at 6:00am Pacific.', 'Public release at 6:00am Pacific on 23 December 2026, live at https://mira.cc/.')
+  const betaText = notesFor(version).replace('Released at 6:00am Pacific.\n\n', '')
+  assert.equal(renderNotes(prodText, prodRow).includes('### Play'), true)
+  assert.equal(renderNotes(betaText, betaRow).includes('### Play'), true)
+  for (const [text, row] of [[prodText, prodRow], [betaText, betaRow]]) {
+    const stripped = text.replace(/### Features[\s\S]*?(?=### Fixes)/, '').replace(/### Play[\s\S]*?(?=### Performance)/, '')
+    assert.throws(() => renderNotes(stripped, row), (err) => {
+      assert.match(err.message, /missing "### Features"/)
+      assert.match(err.message, /missing "### Play"/)
+      return true
+    })
+  }
+})
+
+test('the newest beta notes pass check and renderNotes consistently', () => {
+  const betas = readFileSync(join(repoNotesRoot, 'betas.tsv'), 'utf8')
+    .split('\n')
+    .filter((l) => l && !l.startsWith('#'))
+    .map((l) => l.split('\t')[0])
+  const newestBeta = betas.at(-1)
+  assert.ok(newestBeta, 'betas.tsv has at least one beta')
+
+  const run = spawnSync(process.execPath, [join(here, 'release-notes.mjs'), 'check', newestBeta], { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
+
+  const betaText = readFileSync(join(repoNotesRoot, 'releases', `${newestBeta}.md`), 'utf8')
+  assert.deepEqual(missingSections(betaText, newestBeta, 'beta'), [])
+  const rendered = renderNotes(betaText, { version: newestBeta, channel: 'beta' })
+  for (const name of REQUIRED_SECTIONS) assert.ok(rendered.includes(`### ${name}`), `rendered ${newestBeta} includes ### ${name}`)
+})
+
 test('release.sh prints its version and checks the notes first, in every mode, before anything is built', () => {
   const source = readFileSync(join(here, 'release.sh'), 'utf8')
   const lines = source.split('\n')
@@ -149,5 +217,6 @@ test('release.sh prints its version and checks the notes first, in every mode, b
   assert.ok(check > 0)
   assert.ok(!lines[check].startsWith(' '), 'the check is not inside a dry-run or release-only branch')
   assert.ok(at('echo "Version: $CALVER"') < check)
+  assert.equal(at('for _section in'), -1, 'release.sh delegates required section checks to release-notes.mjs check')
   for (const later of ['"$WRANGLER" whoami', 'r2-preflight', '# --- Freeze', 'tools/promote-stable.sh "release-$N: $NOTE"']) assert.ok(check < at(later), `the notes check runs before ${later}`)
 })
