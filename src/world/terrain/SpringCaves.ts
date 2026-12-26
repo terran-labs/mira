@@ -801,7 +801,14 @@ export class SpringCaves implements System {
   private syncZ = Infinity
   private readonly colPos = { x: 0, y: 0, z: 0 }
 
-  private flushPendingNearest(markCurve = true): void {
+  /**
+   * While this returns true the deferred hood waits for warmCpuDuringBatch(), as the distant caverns
+   * do (Caverns.holdFarFlush, #904). A hood a vehicle is near never waits: syncColliders() builds it.
+   */
+  holdNearest: (() => boolean) | null = null
+
+  /** Build the deferred hood now, if there is one. */
+  flushPendingNearest(markCurve = true): void {
     const idx = this.pendingNearestIdx
     if (idx < 0 || idx >= this.entries.length) {
       this.pendingNearestIdx = -1
@@ -811,6 +818,8 @@ export class SpringCaves implements System {
     const entry = this.entries[idx]
     if (entry.mesh === null) {
       this.ensureCaveBuilt(entry, entry.placement.x, entry.placement.z, markCurve)
+      // It stands on its own tile; the next sync seats it by the vehicle.
+      this.syncX = this.syncZ = Infinity
     }
   }
 
@@ -820,14 +829,11 @@ export class SpringCaves implements System {
     const rev = this.warmRevision
     await yieldFrame('Building spring caves')
     if (rev !== this.warmRevision || this.pendingNearestIdx < 0) return
+    const px = this.syncX, pz = this.syncZ
     this.flushPendingNearest(true)
     this.lastPlaceCamX = NaN
     this.place()
-    if (Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)) {
-      const px = this.syncX, pz = this.syncZ
-      this.syncX = this.syncZ = Infinity
-      this.syncColliders(px, pz)
-    }
+    this.syncColliders(px, pz)
   }
 
   /** Shift Rapier colliders to the tile image nearest the player (`keepSeam()`), materializing deferred caves for approaching players or movers. */
@@ -835,7 +841,7 @@ export class SpringCaves implements System {
     if (!Number.isFinite(px) || !Number.isFinite(pz)) return
     this.syncEnabled()
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.holdNearest?.()) this.flushPendingNearest(true)
     this.hasSynced = true
     const moved = !(Math.abs(px - this.syncX) < 6 && Math.abs(pz - this.syncZ) < 6)
     const moverCount = movers?.length ?? 0
@@ -1020,7 +1026,7 @@ export class SpringCaves implements System {
 
   update(dt: number): void {
     if (!this.entries.length) return
-    if (this.pendingNearestIdx >= 0) this.flushPendingNearest(true)
+    if (this.pendingNearestIdx >= 0 && !this.holdNearest?.()) this.flushPendingNearest(true)
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     this.clock.value += safeDt
     this.lavaGlow.value = Math.max(0, Math.min(2, worldSpringCaveGlow.value))
