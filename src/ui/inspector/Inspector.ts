@@ -898,7 +898,7 @@ export class Inspector {
         const value = document.createElement('span')
         value.className = 'wi-fold-value'
         value.dataset.group = part.title
-        container.querySelector('summary')!.append(value)
+        container.querySelector('summary > small')!.replaceWith(value)
         if (part.title === 'Vehicle') container.append(this.vehicleControl)
         if (part.title === 'Player & Audio') container.append(this.nameControl)
       }

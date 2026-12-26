@@ -499,8 +499,7 @@ html .mira-shell.exploration-ui .world-inspector .wi-world-actions button.panel-
   border-top: 1px solid transparent;
   border-image: var(--rule) 1;
 }
-.mira-shell .wi-group[open] > summary > .wi-fold-value,
-.mira-shell .wi-group:not([open]) > summary:has(.wi-fold-value) > small { display: none; }
+.mira-shell .wi-group[open] > summary > .wi-fold-value { display: none; }
 .mira-shell .wi-group summary .wi-fold-value {
   margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 400 12px system-ui, sans-serif; letter-spacing: normal; text-transform: none; color: var(--s3-dim);
