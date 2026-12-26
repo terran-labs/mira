@@ -134,6 +134,10 @@ export class Mind {
   private backFromTree = 0
   private backUntil = 0
   private backSide = 1
+  private passageSpeed = Infinity
+  private progressX = 0
+  private progressZ = 0
+  private checkProgress = 0
   private lastKind: ActivityKind = 'pause'
   private passSide = 1
   private bestDistance = Infinity
@@ -257,7 +261,8 @@ export class Mind {
     a.kind = 'pause'; a.destination = null; a.leader = null; a.until = 0
     this.activitySeq++
     this.route = null; this.waypoint = null; this.troubleFor = 0; this.bestDistance = Infinity; this.deciding = null
-    this.backFromTree = 0
+    this.backFromTree = this.checkProgress = 0
+    this.solidObs.resetPassage()
     this.pilot.reset()
   }
 
@@ -476,6 +481,7 @@ export class Mind {
         }
       }
       goal.speed = this.cruiseSpeed(act, distance)
+      this.passageSpeed = Infinity
       let clear: { x: number; z: number; swerved: boolean } | null
       if (act.kind === 'retreat') {
         if (!this.pilot.profile.flies) this.wildlifeObs.collect(here.x, here.y, here.z, 22, this.wildlifePad, this.terrain.wrapSize)
@@ -484,9 +490,10 @@ export class Mind {
       } else {
         clear = this.steerClear(here, aimX, aimZ, speed, fwdX, fwdZ)
       }
-      // If a ground vehicle is crawling nose-first right against a solid trunk or boulder,
-      // back out immediately instead of grinding full forward throttle into it for 1.5 s.
-      const nosePinned = !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
+      // In a grove the forward safety envelope can overlap both sides of
+      // a passable opening. Only a contact or lack of progress calls for reverse.
+      const inPassage = this.passageSpeed < Infinity
+      const nosePinned = !inPassage && !this.pilot.profile.flies && speed < 2.2 && !goal.noReverse
         ? this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)
         : null
       const wildlifeHold = !clear && this.wildlifeObs.count > 0 && this.wildlifeObs.hasWithin(16)
@@ -511,30 +518,40 @@ export class Mind {
         goal.speed = wildlifeHold ? WILDLIFE_GENTLE_SPEED : 4
         if (!this.pilot.profile.flies && !wildlifeHold && (nosePinned || speed < 2.5)) goal.reverse = true
       }
-      if (!this.pilot.profile.flies && act.kind !== 'retreat' && !wildlifeHold) {
+      if (inPassage) {
         const hull = hullOf(body)
-        const gap = this.solidObs.trunkGap(fwdX, fwdZ, hull.halfWidth + 0.12, hull.halfLength)
         const forward = v.x * fwdX + v.z * fwdZ
+        const gap = this.solidObs.trunkGap(fwdX, fwdZ, hull.halfWidth, hull.halfLength)
         if (goal.noReverse || this.time > this.backUntil) this.backFromTree = 0
-        if (!goal.noReverse && gap < 0.45 && forward >= 0 && speed < 2.2 && !this.backFromTree) {
+        if (!this.checkProgress || (here.x - this.progressX) ** 2 + (here.z - this.progressZ) ** 2 >= 1) {
+          this.progressX = here.x; this.progressZ = here.z
+          this.checkProgress = this.time + 2
+        }
+        if (!goal.noReverse && !this.backFromTree &&
+            (this.time >= this.checkProgress || (gap < 0.25 && this.vehicle.touchingSolid(true)))) {
+          this.solidObs.abandonPassage(this.time)
           this.backSide = -this.swerveSide
           this.backFromTree = 2 * hull.halfLength
           this.backUntil = this.time + 2
         }
         if (this.backFromTree > 0) {
+          this.checkProgress = 0
           this.backFromTree = Math.max(0, this.backFromTree + Math.min(0, forward) * dt)
           this.swerveSide = this.backSide
           goal.x = here.x - fwdX * 8 - fwdZ * this.backSide * 5
           goal.z = here.z - fwdZ * 8 + fwdX * this.backSide * 5
           goal.reverse = true
           goal.speed = 4
-        } else if (gap < Infinity && forward > 0) {
-          // Allow for pedal response, then brake at 4 m/s². The pilot normally coasts
-          // until 2.5 m/s over target, too late when the bumper is already close.
-          const room = Math.max(0, gap - 0.4 - 0.2 * speed)
-          treeLimit = Math.max(clear ? 1 : 0, Math.sqrt(8 * room))
-          if (!goal.reverse) goal.speed = Math.min(goal.speed, treeLimit)
+        } else {
+          // Mind owns recovery here. The pilot's shorter timeout would
+          // otherwise interrupt an open turn. Leave room for pedal response.
+          goal.noReverse = true
+          const room = Math.max(0, gap - 0.3 - 0.15 * speed)
+          treeLimit = Math.min(this.passageSpeed, Math.max(1.5, Math.sqrt(8 * room)))
+          goal.speed = Math.min(goal.speed, treeLimit)
         }
+      } else {
+        this.checkProgress = this.backFromTree = 0
       }
       this.troubleFor = clear || wildlifeHold ? Math.max(0, this.troubleFor - dt) : this.troubleFor + dt
       if (act.kind === 'follow' && !this.contact && act.leader && followSpeed < 2.5 && !this.pilot.profile.flies) {
@@ -797,7 +814,7 @@ export class Mind {
       }
     }
     const status = this.pilot.drive(goal, input, dt)
-    if (speed > treeLimit + 0.15 && input.y >= 0) {
+    if ((treeLimit === 0 || speed > treeLimit + 0.15) && input.y >= 0) {
       input.y = 0
       input.brakes = true
     }
@@ -1164,18 +1181,23 @@ export class Mind {
     let parkedReady = false
     if (!profile.flies) {
       // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
-      this.solidObs.collect(this.terrain, here.x, here.z, trunkCheckLen + 2.5, this.trunkMargin)
+      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin)
       this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
     }
+    const hull = !profile.flies && this.solidObs.trees ? hullOf(this.vehicle.body) : null
+    const passage = hull ? this.solidObs.passage(this.time, fwdX, fwdZ, ux, uz, hull.halfWidth, hull.halfLength) : null
     let straightTrunkBlocked = false
     let straightWildlifeBlocked = false
     let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
-    for (let si = 0; si < SWERVES.length; si++) {
-      const swerve = SWERVES[si]
+    // A passage still has to clear the usual ground, parked car and wildlife guards.
+    for (let si = passage ? -1 : 0; si < SWERVES.length; si++) {
+      const swerve = si < 0 ? 0 : SWERVES[si]
       // Try the side it last chose first, so it does not dither between two ways round.
       // Rotate unit (ux, uz) by precomputed cos/sin to avoid atan2 + 16 trig calls per step.
       let cx: number, cz: number
-      if (swerve === 0) {
+      if (si < 0 && passage) {
+        cx = passage.x; cz = passage.z
+      } else if (swerve === 0) {
         cx = ux; cz = uz
       } else {
         const cs = SWERVE_COS[si], sn = SWERVE_SIN[si] * this.swerveSide
@@ -1217,6 +1239,13 @@ export class Mind {
         if (this.wildlifeObs.count > 0 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) {
           if (swerve === 0) straightWildlifeBlocked = true
           continue
+        }
+        if (si < 0 && passage) {
+          this.passageSpeed = passage.speed
+          this.clearOut.x = here.x + cx * 6
+          this.clearOut.z = here.z + cz * 6
+          this.clearOut.swerved = true
+          return this.clearOut
         }
         const straightHit = this.solidObs.firstHit(cx, cz, trunkCheckLen)
         const trunkHit = this.solidObs.arcHit(fwdX, fwdZ, cx, cz, trunkCheckLen)

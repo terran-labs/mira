@@ -7,7 +7,7 @@
  *     world-wrap seam accuracy, fast query latency).
  *  2. Dense synthetic tree-slalom corridor for BOTH `Mind` (roam/Daydream) and `BotBrain` ('chase'),
  *     including nose-against-trunk escape recovery.
- *  3. Real Alpine rev-1 forested groves on seeds 373048 and 1 (real `data.trees` + Rapier trunk
+ *  3. Real Alpine rev-1 forested groves on seeds 373048, 1 and 90210 (real `data.trees` + Rapier trunk
  *     colliders), comparing trunk impacts before vs after local avoidance.
  */
 import { writeFileSync } from 'node:fs'
@@ -67,8 +67,8 @@ function flatTrunkTerrain(world: RAPIER.World, trunks: readonly TrunkSpec[], inc
   }
 }
 
-const alpineCache = new Map<1 | 373048, TerrainData>()
-function alpineData(seed: 1 | 373048): TerrainData {
+const alpineCache = new Map<number, TerrainData>()
+function alpineData(seed: number): TerrainData {
   let d = alpineCache.get(seed)
   if (!d) {
     applyWorldLink(sierraPlaytestURL(new URL('https://example.test/lab.html'), seed).searchParams.get('world')!)
@@ -154,7 +154,7 @@ function hullContactsTrunk(
   return ex * ex + ez * ez < cr * cr
 }
 
-function runAlpineGroveDrive(seed: 1 | 373048, enableAvoidance: boolean) {
+function runAlpineGroveDrive(seed: number, enableAvoidance: boolean) {
   const data = alpineData(seed)
   const sampler = new HeightSampler(data)
   const grid = buildSolidObstacleGrid(data, true)
@@ -411,7 +411,7 @@ describe('bot and Daydream tree-trunk avoidance (#762)', () => {
     }
   })
 
-  it.each([373048, 1] as const)('threads real forested Alpine rev-1 groves cleanly on seed %i without ramming trunks', (seed) => {
+  it.each([373048, 1, 90210] as const)('threads real forested Alpine rev-1 groves cleanly on seed %i without ramming trunks', (seed) => {
     const before = runAlpineGroveDrive(seed, false)
     const after = runAlpineGroveDrive(seed, true)
     console.log(`[bot-trees] seed=${seed} trunks=${after.corridorTrunks}: BEFORE hits=${before.hitCount} (frames=${before.contactFrames}, minDist=${before.minGoalDist.toFixed(1)} m) -> AFTER hits=${after.hitCount} (frames=${after.contactFrames}, minDist=${after.minGoalDist.toFixed(1)} m, travelled=${after.travelled.toFixed(1)} m, peak=${after.fastestContact.toFixed(2)} m/s, box=${after.boxFrames})`)
