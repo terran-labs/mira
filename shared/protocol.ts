@@ -88,6 +88,18 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 /** Highest id the server hands to a real player. */
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
+/**
+ * Remove `removed` from a bot-index or bot-id keyed map and shift every higher key down by one.
+ * Keeps host (`BotManager`, `NetClient`) and room (`Room`) override tables aligned when a bot is
+ * ejected from the line-up (#976).
+ */
+export function shiftBotOverrides<T>(overrides: Map<number, T>, removed: number): void {
+  overrides.delete(removed)
+  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
+    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
+  }
+}
+
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]

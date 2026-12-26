@@ -46,6 +46,7 @@ import {
   type WireVehicleKind,
   type BotVehicleKind,
   cleanBotKind,
+  shiftBotOverrides,
   cleanColor,
   cleanKind,
   cleanVehicleConfig,
@@ -196,6 +197,8 @@ export interface NetBots extends RaceBots {
   setPlayerCount?(count: number): void
   /** Everyone the bots may play with: the host's own vehicle and every remote person's. */
   setTargets?(vehicles: readonly Vehicle[]): void
+  /** Clear all host-applied bot overrides before replaying room state on welcome or host handoff. */
+  clearBotOverrides?(): void
   /** A moderator's personality overrides for the bot at this place in the line-up (the host applies them). */
   setBotTraits?(index: number, traits: BotTraits): void
   /** Host override for a bot's vehicle at this place in the line-up. */
@@ -3793,6 +3796,7 @@ export class NetClient implements System {
   /** Apply the room's stored bot overrides once this client holds host authority. */
   private applyHostBotOverrides(): void {
     if (!this.isHost) return
+    this.bots?.clearBotOverrides?.()
     for (const [id, traits] of this.botTraits) this.bots?.setBotTraits?.(id - BOT_ID_BASE, traits)
     for (const [id, kind] of this.botKindOverrides) {
       this.bots?.applyBotKindOverride?.(id - BOT_ID_BASE, kind)
@@ -3843,8 +3847,25 @@ export class NetClient implements System {
       case 'mute': this.event(msg.muted ? `${b} ${was(b)} muted for everyone` : `${b} can be heard again`); break
       case 'eject':
         this.event(`${b} ${was(b)} ejected from this world`)
-        // The host's simulation drops that very bot (the room has already lowered the count).
-        if (msg.target !== undefined && isBotId(msg.target) && this.isHost) this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
+        if (msg.target !== undefined && isBotId(msg.target)) {
+          // Shift every client's stored overrides in lockstep with host and room (#976).
+          shiftBotOverrides(this.botTraits, msg.target)
+          shiftBotOverrides(this.botKindOverrides, msg.target)
+          this.uiDirty = true
+          // The host's simulation drops that very bot (the room has already lowered the count).
+          if (this.isHost) {
+            this.bots?.ejectBot?.(msg.target - BOT_ID_BASE)
+            // Evict shifted surviving slots from botKinds so sendBots() re-announces their true
+            // kind and nature even if the new occupant has the same vehicle kind; keep the vacated
+            // top slot so sendBots() emits bot-leave for it.
+            const kept = this.bots?.vehicles?.length
+            if (typeof kept === 'number') {
+              for (const id of [...this.botKinds.keys()]) {
+                if (id >= msg.target && id < BOT_ID_BASE + kept) this.botKinds.delete(id)
+              }
+            }
+          }
+        }
         break
       case 'mode': this.event(msg.game.mode === MODE_KOTH ? 'King of the Hill: get to the rim and hold it' : msg.game.mode === MODE_TAG ? 'Tag: ram or beam whoever is it' : 'Explore: no game running'); break
       case 'capture': this.event(`${a} ${msg.actor === this.id ? 'hold' : 'holds'} the hill`); break
