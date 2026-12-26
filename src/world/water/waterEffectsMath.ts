@@ -232,11 +232,6 @@ export function causticDepthRange(beachDepth: number) {
  * and all that faces below the horizontal take none, with no step between.
  */
 export const CAUSTIC_FACE_FROM = 0.12, CAUSTIC_FACE_TO = 0.55
-export function causticFacing(normalY: number): number {
-  if (!(normalY > CAUSTIC_FACE_FROM)) return 0
-  const t = Math.min(1, (normalY - CAUSTIC_FACE_FROM) / (CAUSTIC_FACE_TO - CAUSTIC_FACE_FROM))
-  return t * t * (3 - 2 * t)
-}
 
 /**
  * How far into a cave the network reaches (#1085), from the cave's sky access (caves/skyAccess.ts:

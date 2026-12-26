@@ -91,7 +91,7 @@ const SPREAD_RING = [[1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0], [-1, -1], [0, -1]
  * and its own normal: the clear colour is a green that fringes red bark, and the clear normal decodes
  * to straight up, which lit every outline as if it faced the sky. Coverage is left as baked.
  */
-function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean): void {
+function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget, srgb: boolean, frame: number): void {
   const { width, height } = target
   const scratch = new THREE.RenderTarget(width, height, { depthBuffer: false, generateMipmaps: false })
   scratch.texture.minFilter = THREE.NearestFilter
@@ -114,9 +114,12 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       const out = here.toVar()
       If(here.a.lessThan(SPREAD_MARK * 0.5), () => {
         const sum = vec4(0, 0, 0, 0).toVar()
+        // Two passes can reach four texels past a tip, beyond the frame's gutter.
+        const first = ivec2(floor(screenCoordinate.xy.div(frame)).mul(frame))
+        const lastPixel = first.add(ivec2(frame - 1, frame - 1))
         for (const reach of SPREAD_REACH) for (const [dx, dy] of SPREAD_RING) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), ivec2(0, 0), ivec2(width - 1, height - 1)))
+          const tap: any = textureLoad(from, (clamp as any)(at.add(ivec2(dx * reach, dy * reach)), first, lastPixel))
           // The nearer ring counts four times the farther.
           sum.addAssign(vec4(tap.rgb, 1).mul(tap.a.greaterThan(SPREAD_MARK * 0.5).select(float(reach === 1 ? 4 : 1), float(0))))
         }
@@ -137,6 +140,27 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
   deferTextureDispose(scratch)
 }
 
+// Edge-on cards can request even the 1 x 1 mip, where painting one pine
+// changes every tree. Stop at the last separate mip and inset by half a
+// texel of the coarser of the two levels in the trilinear read. Only the
+// loading screen bake needs this, not the live mesh material.
+function bakeSample(map: THREE.Texture) {
+  const st = uv()
+  if (!map.userData.coniferAtlas) return texture(map, st)
+  const side = (map.image as { width: number }).width
+  const footprint = max(length(st.dFdx()), length(st.dFdy())).mul(side)
+  const level = log2(footprint.max(1)).min(Math.log2(side / 4))
+  const inset = level.ceil().exp2().mul(0.5 / side)
+  // The fir, willow, alder and aspen sprays span two columns. Keep the
+  // inside of each continuous across the centre of its card.
+  const cell = floor(st.mul(4))
+  const wide = cell.y.equal(0).and(cell.x.lessThan(2)).or(cell.y.equal(2))
+    .or(cell.y.equal(3).and(cell.x.greaterThanEqual(2)))
+  const span = vec2(wide.select(float(0.5), float(0.25)), 0.25)
+  const origin = floor(st.div(span)).mul(span)
+  return texture(map, clamp(st, origin.add(inset), origin.add(span).sub(inset))).level(level)
+}
+
 /**
  * Render every geometry from IMPOSTOR_GRID^2 directions into a colour and a normal atlas.
  * `foliage` is the live material's atlas texture: the bake uses the same sprays.
@@ -146,10 +170,13 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
  * `lights`, 0 to 1 per fragment, goes into the normal atlas's alpha for a plant with small lights of its
  * own; without it that alpha repeats the coverage.
  * `fitted[i]` fits variant i's frame across as `upright` does, without the redwoods' coverage gain (#1256).
+ * A sparse crown can include its extra shoots and fit the width independently
+ * without opting into the redwoods' fade and coverage compensation (#1136).
  */
 export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
   frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>,
-  fitted?: readonly boolean[]): ImpostorAtlas {
+  fitted?: readonly boolean[],
+  sparse?: { index: number; shoots: THREE.BufferGeometry }): ImpostorAtlas {
   // Frames with unlike texels across and up, whose edges take the tree's own colour.
   const fine = !!upright?.some(Boolean) || !!fitted?.some(Boolean)
   const t0 = performance.now()
@@ -175,7 +202,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   normalTarget.texture.name = 'Conifer impostor normal'
 
   const colour = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
-  const tex = texture(sprays, uv())
+  const tex = bakeSample(sprays)
   let albedo = tex.rgb
   if (upright?.some(Boolean)) {
     // At a metre per texel the coarsest spray mips pull cinnamon from
@@ -195,7 +222,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   // their bark and sprays as the meshes do.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
-  normals.opacityNode = texture(sprays, uv()).a
+  normals.opacityNode = tex.a
   normals.alphaTest = CONIFER_ALPHA_CUTOFF
   if (lights) normals.outputNode = vec4(output.rgb, lights)
 
@@ -204,22 +231,29 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), shift = new THREE.Matrix4(), place = new THREE.Matrix4()
   const meshes: THREE.InstancedMesh[] = []
   geometries.forEach((geometry, i) => {
-    geometry.computeBoundingBox()
-    const box = geometry.boundingBox!
+    const shoots = sparse?.index === i ? sparse.shoots : undefined
+    const parts = shoots ? [geometry, shoots] : [geometry]
+    const box = new THREE.Box3()
+    for (const part of parts) {
+      part.computeBoundingBox()
+      box.union(part.boundingBox!)
+    }
     const centerY = (box.min.y + box.max.y) / 2
     // A sphere round the vertical centre that holds every vertex.
-    const pos = geometry.getAttribute('position')
     let radius = 0, across = 0
-    for (let k = 0; k < pos.count; k++) {
-      radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
-      across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
+    for (const part of parts) {
+      const pos = part.getAttribute('position')
+      for (let k = 0; k < pos.count; k++) {
+        radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
+        across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
+      }
     }
     // An upright or fitted frame is as wide as the tree's widest reach, with a texel and a half of empty gutter
     // each side so the next frame's edge never filters into it.
-    const halfWidth = upright?.[i] || fitted?.[i] ? Math.min(radius, across / (1 - 3 / frame)) : radius
+    const halfWidth = upright?.[i] || fitted?.[i] || shoots ? Math.min(radius, across / (1 - 3 / frame)) : radius
     const col = i % cols, row = Math.floor(i / cols)
     variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
-    const mesh = new THREE.InstancedMesh(geometry, colour, n * n)
+    const layers = parts.map(part => new THREE.InstancedMesh(part, colour, n * n))
     for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
       const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
       const { right, up } = frameBasis(d)
@@ -229,11 +263,13 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
       const cell = frame / (2 * radius)
       place.makeTranslation((col * n + fx + 0.5) * frame, (row * n + fy + 0.5) * frame, 0)
       m.copy(place).multiply(new THREE.Matrix4().makeScale(frame / (2 * halfWidth), cell, cell)).multiply(basis).multiply(shift)
-      mesh.setMatrixAt(fy * n + fx, m)
+      for (const mesh of layers) mesh.setMatrixAt(fy * n + fx, m)
     }
-    mesh.frustumCulled = false
-    meshes.push(mesh)
-    scene.add(mesh)
+    for (const mesh of layers) {
+      mesh.frustumCulled = false
+      meshes.push(mesh)
+      scene.add(mesh)
+    }
   })
   const depth = Math.max(...variants.map(v => v.radius)) * frame
   const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
@@ -255,8 +291,8 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
   // atlas (fire flora) keeps the texels it has always had.
   if (fine) {
-    spreadEdges(renderer, colorTarget, true)
-    spreadEdges(renderer, normalTarget, false)
+    spreadEdges(renderer, colorTarget, true, frame)
+    spreadEdges(renderer, normalTarget, false, frame)
   }
   renderer.setRenderTarget(previous)
   renderer.setClearColor(clear, clearAlpha)
@@ -403,7 +439,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
 
   // Three baked views round the true direction, blended by barycentric weight, so the
   // image turns smoothly as you pass instead of snapping every 22 degrees.
-  const uvA = varyingProperty('vec2', 'vImpostorUVA')
+  // Pack the vertex-computed yaw with the first view to stay within the varying limit.
+  const viewA = varyingProperty('vec4', 'vImpostorUVA')
+  const uvA = viewA.xy, yawCS = viewA.zw
   const uvB = varyingProperty('vec2', 'vImpostorUVB')
   const uvC = views === 3 ? varyingProperty('vec2', 'vImpostorUVC') : null
   const weights = varyingProperty(views === 3 ? 'vec3' : 'vec2', 'vImpostorWeights')
@@ -463,7 +501,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       return vec2(xy.x, xy.y.oneMinus())
     }
     if (views === 3) {
-      uvA.assign(frameUV(cellA))
+      viewA.assign(vec4(frameUV(cellA), c, s))
       uvB.assign(frameUV(cellB))
       uvC!.assign(frameUV(cellC))
       weights.assign(vec3(wA, wB, wC))
@@ -477,7 +515,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       const firstWeight = w1.sub(dropped).max(1e-5)
       const secondWeight = w2.sub(dropped).max(1e-5)
       const total = firstWeight.add(secondWeight)
-      uvA.assign(frameUV(first))
+      viewA.assign(vec4(frameUV(first), c, s))
       uvB.assign(frameUV(second))
       weights.assign(vec2(firstWeight.div(total), secondWeight.div(total)))
     }
@@ -545,12 +583,14 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     return mix(colorTex.a, normalTex.a, how).mul(coverageGain).add(spray.sub(twigHow!.y).mul(twigHow!.x).mul(how))
   })() : colorTex.a.mul(coverageGain)
   material.alphaTest = CONIFER_ALPHA_CUTOFF
-  material.alphaToCoverage = true
+  // Multisampled desktop targets resolve partial needle coverage; single-sample mobile (views === 2)
+  // skips alphaToCoverage so WGSL omits per-pixel fwidth + smoothstep across hundreds of quads (#1193).
+  material.alphaToCoverage = views === 3
   material.normalNode = Fn(() => {
     const local = octDecode(normalTex.xy.mul(2).sub(1))
+    // Rotate back by the instance yaw using the vertex-computed (cos, sin).
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const c: any = cos(yawV), s: any = sin(yawV)
-    // Rotate back by the instance yaw (inverse of the rotation applied to the view above).
+    const c: any = yawCS.x, s: any = yawCS.y
     const world = vec3(c.mul(local.x).add(s.mul(local.z)), local.y, s.mul(local.x).negate().add(c.mul(local.z)))
     return normalize(cameraViewMatrix.mul(vec4(normalize(world), 0)).xyz)
   })()

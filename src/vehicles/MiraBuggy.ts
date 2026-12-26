@@ -35,6 +35,7 @@ import { applyLava, floatPoints, inHullBand, lavaThickness, liquidKind } from '.
 import { hasWaterContact, waterSinking } from './buoyancy'
 import { gripAt } from './surfaceGrip'
 import { unwindFollow, type FollowUnwindInput, type FollowUnwindOut } from './buggyCounterSteer'
+import { mountSkin } from './skins/mountSkin'
 import type { BuggySkin } from './skins/BuggySkin'
 import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
@@ -606,14 +607,6 @@ function rayOrigin(wheel: WheelSpec, out: THREE.Vector3, x: number, z: number, w
   return out.set(wheel.side * (x + RAY_OUTSET * widthScale), y, -z * wheel.axle)
 }
 
-/** Fresh skins tried when building one fails outright. */
-const SKIN_ATTEMPTS = 6
-
-/** Delay before retry `attempt` (1 based): 0.5 s, 1, 2, 4, 8, then 15 s. */
-function retryDelay(attempt: number): number {
-  return Math.min(15000, 500 * 2 ** (attempt - 1))
-}
-
 export interface SkinFactory {
   (): BuggySkin
 }
@@ -768,8 +761,7 @@ export class MiraBuggy extends Vehicle {
   private fbPulse = 0.5
   private spin = 0
   private skinReady = false
-  private skinAttempts = 0
-  private skinRetry: ReturnType<typeof setTimeout> | undefined
+  private readonly mounting?: ReturnType<typeof mountSkin>
   private disposed = false
   private ghostClock = 0
 
@@ -874,7 +866,14 @@ export class MiraBuggy extends Vehicle {
     this.fbBody = new THREE.MeshBasicMaterial()
     this.buildFallback()
     this.object.add(this.fallback)
-    if (skinFactory) this.attachSkin(skinFactory)
+    if (skinFactory) this.mounting = mountSkin(this.object, skinFactory, skin => {
+      this.skin = skin
+    }, skin => {
+      skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
+      skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+      this.skinReady = true
+      this.showBody()
+    })
     // Start on tyres of the size set: teleport takes it at once and stands the body higher.
     if (this.chassis.tyreSize() !== this.tyreSize) this.teleport(position, heading)
   }
@@ -887,12 +886,9 @@ export class MiraBuggy extends Vehicle {
     return this.skinReady
   }
 
-  /** Wait for the current real skin to finish attaching. Failed builds follow the normal retry path. */
-  async waitForCoveredBody(): Promise<boolean> {
-    const skin = this.skin
-    if (!skin || this.disposed) return false
-    try { await skin.ready } catch { return false }
-    return this.skin === skin && this.skinReady && !this.disposed
+  override get mountsUnseen(): boolean { return !!this.mounting }
+  override async waitForCoveredBody(): Promise<boolean> {
+    return !!(await this.mounting?.ready) && !this.disposed
   }
 
   /** A freshly spawned buggy can draw its stand-in until its generated skin attaches. */
@@ -937,51 +933,6 @@ export class MiraBuggy extends Vehicle {
     } finally {
       skin.setWings(amount, steer, pitch)
     }
-  }
-
-  /**
-   * Build the skin and show it once it is ready. The skin is generated in code, so a rejection
-   * here means building it failed: try a fresh skin after a growing delay, a few times, rather
-   * than keeping the stand in for the rest of the session (which the player could only fix by
-   * reloading).
-   */
-  private attachSkin(factory: SkinFactory): void {
-    if (this.disposed) return
-    this.skinAttempts++
-    let skin: BuggySkin
-    try {
-      skin = factory()
-    } catch (err) {
-      console.warn('Buggy skin failed to build', err)
-      this.retrySkin(factory)
-      return
-    }
-    this.skin = skin
-    this.object.add(skin.object)
-    skin.setTyreScale?.(this.tyreSize, tyreGeometry(this.tyreSize, this.chassis).widthScale)
-    skin.setColors(this.colors.body, this.colors.accent, this.colors.trim)
-    skin.ready.then(
-      () => {
-        if (this.skin !== skin || this.disposed) return
-        this.skinReady = true
-        this.showBody()
-        // Contract with the effects lane: the vehicle object says its skin draws its own lamps.
-        if (skin.ownLamps) this.object.userData.ownLamps = true
-      },
-      (err) => {
-        if (this.skin !== skin) return
-        console.warn('Buggy skin failed to build', err)
-        skin.object.removeFromParent()
-        skin.dispose()
-        this.skin = null
-        this.retrySkin(factory)
-      },
-    )
-  }
-
-  private retrySkin(factory: SkinFactory): void {
-    if (this.disposed || this.skinAttempts >= SKIN_ATTEMPTS) return
-    this.skinRetry = setTimeout(() => this.attachSkin(factory), retryDelay(this.skinAttempts))
   }
 
   /**
@@ -1088,7 +1039,7 @@ export class MiraBuggy extends Vehicle {
     this.handbrake = i.brakes && humanNextGen && buggyHandbrakeGrip.value > 0 && hasThrottle && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = i.brakes && !this.handbrake && humanNextGen && buggyCreepSpeed.value > 0 && hasThrottle
     this.serviceBrake = i.brakes && humanNextGen && !this.handbrake && !this.creep
-    this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)
+    this.brakes = (i.brakes && !this.handbrake && !this.creep) || (!buggyNextGen.value && (this.standHold || (buggyIdleHold.value && idle && speedSq < AUTO_BRAKE_V2)))
     this.driftTrial.step(this.chassis === BUGGY_CHASSIS ? 'buggy' : null, this.handbrake, this.serviceBrake, dt)
     this.driftLock = this.driftTrial.lock()
     // Vhicl 266-270.
@@ -1644,7 +1595,7 @@ export class MiraBuggy extends Vehicle {
       wheelsAreTouchingGround = true
       grounded++
       // Match free-air wheel spin to ground speed on first touchdown when wheels were spun opposite
-      // to forward travel (e.g. after pitching nose-down with S in mid-air) so landing never slams
+      // to forward travel (e.g. after pulling the nose up with S in mid-air) so landing never slams
       // reverse brakes when coasting or resuming forward throttle (#692).
       if (wasAirborne && grounded === 1 && nextGen && vl.z > 2 && this.motorSpeed < 0) {
         this.motorSpeed = this.motorStep = vl.z
@@ -1937,7 +1888,7 @@ export class MiraBuggy extends Vehicle {
     BUGGY_GYRO_IN.throttle = gyroThrottle
     // Braking spinning wheels in mid-air arrests wheel angular momentum and tugs the nose down,
     // but holding brakes on already-stopped wheels must not invent continuous pitch torque and
-    // front-flip an airborne buggy onto its roof (reverse throttle S drives active nose-down pitch).
+    // front-flip an airborne buggy onto its roof.
     const wheelsSpinning = Math.abs(prevMotorSpeed) > 1 || Math.abs(this.motorSpeed) > 1
     BUGGY_GYRO_IN.brakes = gyroBrakes && wheelsSpinning
     BUGGY_GYRO_IN.steerRate = 0
@@ -2410,7 +2361,7 @@ export class MiraBuggy extends Vehicle {
     }
 
     if (this.drive === 'hold') {
-      this.motorSpeed = moveToward(this.motorSpeed, 0, HOLD_DECEL * dt)
+      this.motorSpeed = this.standHold ? 0 : moveToward(this.motorSpeed, 0, HOLD_DECEL * dt)
     } else if (this.drive === 'regen') {
       const brakeG = Math.max(buggyRegen.value, this.chassis.reverseBrakeG ?? 0)
       const decel = brakeG * 9.81 * Math.abs(y)
@@ -2434,7 +2385,7 @@ export class MiraBuggy extends Vehicle {
 
   /** Which drivetrain state throttle `y` asks for at forward speed `vf` (see drivetrain()). */
   private driveMode(y: number, vf: number): MiraBuggy['drive'] {
-    if (this.brakes) return 'hold'
+    if (this.brakes || this.standHold) return 'hold'
     if (Math.abs(y) <= THROTTLE_DEADZONE) {
       return !this.freeRoll && buggyIdleHold.value && Math.abs(vf) < HOLD_SPEED && this.wheelsGrounded > 0 ? 'hold' : 'coast'
     }
@@ -2692,9 +2643,11 @@ export class MiraBuggy extends Vehicle {
     // Take the new tyre size at once. With non-standard tyres, never place the body lower than
     // it rests on them (restHeight), so it cannot start with its tyres in the ground and be
     // thrown up by its springs. Spawn points are already higher than that; a resumed or held
-    // position is about at it.
+    // position is about at it. The ground is the one beneath the position asked for (#947):
+    // in a cavern that is its floor, where `heightAt` is the hill above and would put a
+    // vehicle resumed or rebuilt inside the cavern on top of it.
     this.updateTyres(0, false, true)
-    const floor = this.tyreExtra === 0 ? -Infinity : this.terrain.heightAt(position.x, position.z) + this.restHeight()
+    const floor = this.tyreExtra === 0 ? -Infinity : this.groundUnder(position.x, position.y, position.z) + this.restHeight()
     super.teleport(this.v4.copy(position).setY(Math.max(position.y, floor)), heading)
     this.resetTransientState()
   }
@@ -2969,7 +2922,7 @@ export class MiraBuggy extends Vehicle {
 
   override dispose(): void {
     this.disposed = true
-    clearTimeout(this.skinRetry)
+    this.mounting?.cancel()
     this.rays.dispose()
     this.shapes.dispose()
     this.skin?.dispose()

@@ -26,11 +26,11 @@ html[data-glass-material="frost"] .mira-shell:not([data-ui-frost="off"]) #lobby-
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px 12px;
-  padding: 10px var(--spotlight-pad) 14px;
+  gap: 20px 12px;
+  padding: 18px var(--spotlight-pad) 16px;
 }
-#lobby-spotlight h2 { font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: .2em; }
-#lobby-spotlight .card-close { justify-self: end; margin-inline-end: -10px; }
+#lobby-spotlight h2 { margin: 0; font: 500 13px/1.3 system-ui, sans-serif; letter-spacing: .2em; }
+#lobby-spotlight .card-close { justify-self: end; margin: -12px -10px -12px 0; }
 /* Inherit the inspector's rail and row styles without mounting a second sidebar. */
 #lobby-spotlight .spotlight-inspector {
   display: contents;

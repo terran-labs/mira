@@ -21,9 +21,8 @@ export interface GuardHair {
 export interface Groom {
   /** One triangle per hair. Near desktop, near phone, middle and far. */
   hairs: readonly [number, number, number, number]
-  /** Fork the middle locks in pairs. Preserve the old number of samples
-   * on the shared stream so the next body part keeps its seed. */
-  middle?: { samples: number; extra: () => number }
+  /** Additional middle locks use a separate stream. Paired tips can share a root. */
+  middle?: { samples: number; extra: () => number; paired?: boolean }
   /** Default length if the brush only writes a direction. */
   length: number
   /** Colour multipliers relative to the skin, before variation between hairs. */
@@ -104,7 +103,7 @@ export function groom(ctx: Coat, style: Groom) {
     const corners = [0, 0, 0], by = [0, 0, 0]
     const at = pos.array, way = norms.array, dye = tint.array, map = coords.array
     const middle = level === 1 ? style.middle : undefined
-    const roots = middle ? Math.max(middle.samples, Math.ceil(count / 2)) : count
+    const roots = middle && middle.paired !== false ? Math.max(middle.samples, Math.ceil(count / 2)) : count
     const paired = middle && roots < count ? [pos, norms, tint, coords, slots, weights] : undefined
     const under = new THREE.Vector3()
     let face = 0

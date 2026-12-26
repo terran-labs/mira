@@ -106,7 +106,8 @@ html:root .mira-shell.exploration-ui.has-touch .world-inspector.is-single .wi-ca
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg[hidden] { display: none; }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg:not([hidden]) {
   position: static; translate: none; flex: none; z-index: 2;
-  display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; margin: 0; padding: 0;
+  display: inline-flex; flex-wrap: nowrap; align-items: center; gap: 2px; margin: 0; padding: 2px;
+  border-radius: 999px;
 }
 html:root .mira-shell.exploration-ui .world-inspector .wi-cards .wi-head.chat-head > .chat-tabs.wi-seg > button.chat-tab {
   position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 5px;

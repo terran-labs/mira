@@ -243,12 +243,15 @@ html .mira-shell .welcome-body .welcome-ring-dot.welcome-ring-dot:is(:hover, :ac
   fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
 }
 .mira-shell.exploration-ui .welcome-body .welcome-actions.about-links a.welcome-pill-btn:is(:hover, :focus-visible), .welcome-body .welcome-actions a.welcome-pill-btn:is(:hover, :focus-visible) {
-  border-color: var(--w-ink); background: rgb(255 255 255 / .08); box-shadow: 0 0 18px rgb(255 255 255 / .08);
+  border-color: var(--btn-hover-border, var(--w-ink)); background: var(--btn-hover-bg, rgb(255 255 255 / .09)); box-shadow: var(--btn-hover-glow, 0 0 12px rgb(255 255 255 / .12));
+}
+.mira-shell.exploration-ui .welcome-body .welcome-actions.about-links a.welcome-pill-btn:active, .welcome-body .welcome-actions a.welcome-pill-btn:active {
+  border-color: var(--btn-active-border, #fff); background: var(--btn-active-bg, rgb(255 255 255 / .16)); transform: scale(.985);
 }
 .mira-shell.exploration-ui .welcome-body .welcome-actions.about-links a.welcome-pill-btn:focus-visible, .welcome-body .welcome-actions a.welcome-pill-btn:focus-visible {
   outline: 2px solid var(--w-ink); outline-offset: 2px;
 }
-.welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-dispatch { transform: translate(2px, -2px); }
+.welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-dispatch { transform: translateX(2px); }
 .welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-star { transform: rotate(45deg) scale(1.1); }
 .welcome-body .welcome-actions .welcome-pill-btn:hover .welcome-btn-orbit { transform: rotate(15deg) scale(1.08); }
 .welcome-body .welcome-actions .welcome-pill-icon:hover svg { transform: scale(1.1); }

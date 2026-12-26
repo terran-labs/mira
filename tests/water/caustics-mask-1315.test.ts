@@ -109,8 +109,10 @@ describe('dry-ground caustics masking near rivers, waterfalls, and elevated lake
 
       const mask = underwater.causticMask
       expect(mask.bedSeaLevel).toBe(seaLevel())
-      expect(mask.disc).toBeNull()
-      expect(mask.riverSegs.length).toBe(0)
+      // The lens stays dry, while both elevated receivers below it still see sunlight.
+      expect(causticBedLevelAt(0, -10, mask.bedSeaLevel, mask.disc, mask.riverSegs)).toBeGreaterThan(18.5)
+      expect(causticBedLevelAt(0, -30, mask.bedSeaLevel, mask.disc, mask.riverSegs)).toBeCloseTo(14)
+      expect(causticBedLevelAt(0, -19, mask.bedSeaLevel, mask.disc, mask.riverSegs)).toBeLessThan(14)
 
       // Dry grassy hillsides left and right of the waterfall (y = 15.5) must be strictly above bed caustic level.
       const leftHillLevel = causticBedLevelAt(-10, -18, mask.bedSeaLevel, mask.disc, mask.riverSegs)
@@ -244,9 +246,9 @@ describe('dry-ground caustics masking near rivers, waterfalls, and elevated lake
     const f32 = build(THREE.WGSLNodeBuilder, false)
     const glsl = build(THREE.GLSLNodeBuilder, false)
     expect(f16).toContain('applyCausticF16')
-    expect(f16).toContain('causticRiverSegLevel')
-    expect(f32).toContain('causticRiverSegLevel')
-    expect(glsl).toContain('causticRiverSegLevel')
+    expect(f16).toContain('inlandDepth')
+    expect(f32).toContain('inlandDepth')
+    expect(glsl).toContain('inlandDepth')
     // Zero extra sampled textures added by Underwater fogNode beyond cave sky access.
     const texDecls = [...f16.matchAll(/var\s+\w+\s*:\s*(texture_[\w<>, ]+)/g)].map(m => m[1])
     expect(texDecls.length).toBeLessThanOrEqual(2)

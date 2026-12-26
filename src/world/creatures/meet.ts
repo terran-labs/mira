@@ -16,48 +16,10 @@ import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_GIRTH } from '../../core/link
 import { drain, type SliceStep } from '../../core/sliced'
 import { Vector3 } from 'three/webgpu'
 import type { MeetAnswer, MeetPose, MeetStart } from '../Terrain'
-import type { RecipeId } from '../../../shared/recipes'
 import type { CreaturePlan } from './plan'
 import { creaturePose, newCreaturePose, type CreatureGround } from './pose'
 
-/** One name a link accepts. */
-export interface MeetEntry {
-  /** The planet it is met on. The lobby offers it, and the animal lives in its public world: that is where a plain link goes. */
-  planet: RecipeId
-  /** Who lives there, as its planet's card says it before "here" (`LinkStart.says`): "Polar bears live". */
-  lives: string
-}
-/**
- * Every animal the link accepts: only those that are in this build. The lobby reads this table, so it imports no family.
- *
- * To add one, in the change that brings its family: its line here, and its answer in the family's `whereabouts(animal, t)`
- * (WorldFaunaHandle), which is `planWhereabouts` for one that follows a creature plan. One under `MEET_SMALL` tall is given the
- * lower lens, and says `keep`, since a vehicle may stand nearer to it than to a bear; one that is long for its height says `long`.
- * A family that looks for its place while the world is made ready finishes that when it is asked, since the start is chosen once
- * and the world is made ready round it. meet-any-1065.test.ts then asks every name here of its planet's public world, and fails
- * for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world names that world
- * itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
- *
- * A family that is met as one says how many of it are to be in the picture (`company`), and one that may not have room for a vehicle
- * beside it says who else is met (`instead`).
- */
-export const MEET = {
-  yeti: { planet: 'ice', lives: 'A Yeti family lives' },
-  'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
-  tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
-  chime: { planet: 'volcanic', lives: 'A Chime sings' },
-  capybara: { planet: 'swamp', lives: 'Capybaras live' },
-  bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
-  waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
-} as const satisfies Record<string, MeetEntry>
-export type MeetAnimal = keyof typeof MEET
-export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
-
-/** The animal a link names, however it is typed, or undefined when it names none we know. */
-export function meetAnimal(raw: string | null | undefined): MeetAnimal | undefined {
-  const name = raw?.trim().toLowerCase().replace(/[\s_]+/g, '-') ?? ''
-  return MEET_ANIMALS.find(animal => animal === name)
-}
+export { MEET, MEET_ANIMALS, meetAnimal, type MeetAnimal, type MeetEntry } from '../meetLinks'
 
 /** The name another of an animal's family answers `whereabouts` by: 1 the first its `herd` lists, 2 the next. No link names one. */
 const neighbourName = (animal: string, which: number): string => `${animal}:${which}`
@@ -1152,9 +1114,37 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
 export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others?: readonly Place[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
   return drain(meetSteps(animal, ask, now, ground, aspect, others, slot, mine))
 }
+/** The plain south of the shield volcano on public Mars. Park in rows facing the
+ * mountain. Filter the terrain before indexing by server slot so every screen
+ * agrees on the parking order even before the other vehicles are visible. */
+function cyberStart(ground: MeetGround, others: readonly Place[], slot: number, mine?: { x: number; z: number }): MeetReply {
+  const heading = -Math.PI / 8, dx = Math.sin(heading), dz = Math.cos(heading)
+  const home = -160, anchor = { x: home, y: ground.heightAt(home, 100), z: 100 }
+  const places: Vector3[] = []
+  for (let row = 0; row < 5 && places.length < SEATS + 4; row++) {
+    for (const column of [0, -1, 1, -2, 2]) {
+      const x = home + (row * dx + column * dz) * FIRST_ROOM
+      const z = anchor.z + (row * dz - column * dx) * FIRST_ROOM
+      const y = footing(ground, x, z, BENCH, MEET_BERTH)
+      if (Number.isFinite(y)) places.push(new Vector3(x, y, z))
+    }
+  }
+  const distance = (a: Vector3, b: { x: number; z: number }) => {
+    const delta = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+    return Math.hypot(delta(a.x - b.x), delta(a.z - b.z))
+  }
+  const free = places.filter(p => others.every(car => distance(p, car) >= APART))
+  const position = (mine && free.find(p => distance(p, mine) < 1))
+    ?? (free.includes(places[slot]) ? places[slot] : free[0])
+  const answer = { animal: anchor, home, hour: 10 }
+  if (!position) return answer
+  return { ...answer, position, heading, look: heading, beside: free.filter(p => p !== position), note: 'facing the Martian shield volcano' }
+}
+
 /** `meetReply`, a piece at a time: a long look for a place, under the arrival's cover, that holds up no frame. */
 export function* meetSteps(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
   const number = slot !== undefined && Number.isInteger(slot) && slot >= 0 ? numberOf(slot) : undefined
+  if (animal === 'cyber') return cyberStart(ground, others, number ?? 0, mine)
   if (number !== undefined) now = Math.round(now / SEAT_STEP) * SEAT_STEP
   const here = ask(now)
   if (!here) return undefined

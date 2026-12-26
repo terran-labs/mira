@@ -105,10 +105,10 @@ describe('BrushDrivetrain', () => {
     expect(split.reduce((a, b) => a + b, 0)).toBeCloseTo(100, 9)
   })
 
-  it('in the air throttle lifts the nose, the brake drops it, and steering spinning wheels rolls toward the turn (#513)', () => {
+  it('in the air forward and brake drop the nose, reverse lifts it, and steering spinning wheels rolls toward the turn (#513)', () => {
     const at = (throttle: number, brakes: boolean, steerRate = 0, wheelSpin = 0) => airborneGyro({ throttle, brakes, steerRate, wheelSpin }, 1.5)
-    expect(at(1, false).pitch).toBeGreaterThan(0)
-    expect(at(-1, false).pitch).toBeLessThan(0)
+    expect(at(1, false).pitch).toBeLessThan(0)
+    expect(at(-1, false).pitch).toBeGreaterThan(0)
     expect(at(1, true).pitch).toBeLessThan(0)
     expect(at(0, false).pitch).toBe(0)
     expect(at(0, false, 2, 40).roll).toBeGreaterThan(0)
@@ -172,16 +172,16 @@ describe('BrushDrivetrain', () => {
     // Early spin-up vs full spool: pitch builds progressively, and stationary unspooled wheels produce zero roll.
     const early = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + 0.04, spool: 0.15 }, 4.8, undefined, 5.2, 4.2)
     const full = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: AIR_GYRO_GRACE + AIR_GYRO_SPOOL + 0.1, spool: 1 }, 4.8, undefined, 5.2, 4.2)
-    expect(early.pitch).toBeGreaterThan(0)
-    expect(early.pitch).toBeLessThan(full.pitch * 0.25)
-    expect(full.pitch).toBeGreaterThan(1)
+    expect(early.pitch).toBeLessThan(0)
+    expect(early.pitch).toBeGreaterThan(full.pitch * 0.25)
+    expect(full.pitch).toBeLessThan(-1)
     expect(full.roll).toBeGreaterThan(1)
 
     const stoppedWheels = airborneGyro({ throttle: 0, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 0, airTime: 1, spool: 0 }, 4.8, undefined, 5.2, 4.2)
     expect(stoppedWheels.roll).toBe(0)
 
-    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, spool: 1, pitchRate: 5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
-    expect(capped.pitch).toBe(0)
+    const capped = airborneGyro({ throttle: 1, brakes: false, steerRate: 0, steerAngle: 0.7, wheelSpin: 50, airTime: 1, spool: 1, pitchRate: -5, rollRate: 5 }, 4.8, undefined, 5.2, 4.2)
+    expect(Math.abs(capped.pitch)).toBe(0)
     expect(capped.roll).toBe(0)
   })
 })
@@ -274,43 +274,24 @@ describe('ThrusterPack', () => {
   const step = (pack: ThrusterPack, input: Partial<{ x: number; y: number; w: number; space: boolean; lift: boolean }>, grounded: boolean, dt = 1 / 60) =>
     pack.step({ x: 0, y: 0, w: 0, space: false, lift: false, ...input }, grounded, dt, 50, inertia)
 
-  it('on the ground W and Space boost forward, Space alone pops up and latches belly lift into the air until released (#778)', () => {
-    const boostPack = new ThrusterPack()
-    const boost = step(boostPack, { y: 1, space: true }, true)
-    expect(boost.fz).toBeLessThan(0); expect(boost.fy).toBe(0)
-    // Carrying held W + Space off a ramp stays rear forward boost in the air.
-    const rampAir = step(boostPack, { y: 0, space: true }, false)
-    expect(rampAir.fz).toBeLessThan(0); expect(rampAir.fy).toBe(0)
-
-    const popPack = new ThrusterPack()
-    const pop = step(popPack, { space: true }, true)
-    expect(pop.fy).toBeGreaterThan(0); expect(pop.fz).toBe(0)
-    expect(popPack.isPopLatched).toBe(true)
-    // Holding Space from a standing pop into the air stays belly lift until Space is released.
-    const latchedAir = step(popPack, { space: true }, false)
-    expect(latchedAir.fy).toBeGreaterThan(0); expect(latchedAir.fz).toBe(0)
-    // Releasing Space clears the pop latch; pressing Space again in the air fires rear nose boost.
-    step(popPack, { space: false }, false)
-    expect(popPack.isPopLatched).toBe(false)
-    const airBoost = step(popPack, { space: true }, false)
-    expect(airBoost.fz).toBeLessThan(0); expect(airBoost.fy).toBe(0)
-
-    const none = step(new ThrusterPack(), { y: 1 }, true)
-    expect(none.firing).toBe(0)
+  it('switches channels while Space is held, even across a ramp lip', () => {
+    const pack = new ThrusterPack()
+    for (const grounded of [true, false]) {
+      const boost = step(pack, { y: 1, space: true, lift: true }, grounded)
+      expect(boost.fz).toBeLessThan(0); expect(boost.fy).toBe(0); expect(boost.tx).toBe(0)
+      const lift = step(pack, { space: true }, grounded)
+      expect(lift.fy).toBeGreaterThan(0); expect(lift.fz).toBe(0)
+      expect(step(pack, {}, grounded).firing).toBe(0)
+    }
+    expect(step(pack, { y: 1 }, true).firing).toBe(0)
   })
 
-  it('in the air Space boosts along the nose, Shift lifts along belly +Y, W/S pitch, Q/E roll, A/D pure yaw with zero roll bleed (#778)', () => {
-    const airBoost = step(new ThrusterPack(), { space: true }, false)
-    expect(airBoost.fz).toBeLessThan(0); expect(airBoost.fy).toBe(0)
-    const airLift = step(new ThrusterPack(), { lift: true }, false)
-    expect(airLift.fy).toBeGreaterThan(0); expect(airLift.fz).toBe(0)
-    const airBoth = step(new ThrusterPack(), { space: true, lift: true }, false)
-    expect(airBoth.fz).toBeLessThan(0); expect(airBoth.fy).toBeGreaterThan(0)
+  it('keeps pitch, roll and yaw independent in flight', () => {
     expect(step(new ThrusterPack(), { y: 1 }, false).tx).toBeLessThan(0)
     expect(step(new ThrusterPack(), { y: -1 }, false).tx).toBeGreaterThan(0)
-    expect(step(new ThrusterPack(), { w: 1 }, false).tz).toBeLessThan(0)
-    expect(step(new ThrusterPack(), { w: -1 }, false).tz).toBeGreaterThan(0)
-    const right = step(new ThrusterPack(), { x: 1 }, false)
+    expect(step(new ThrusterPack(), { x: 1 }, false).tz).toBeLessThan(0)
+    expect(step(new ThrusterPack(), { x: -1 }, false).tz).toBeGreaterThan(0)
+    const right = step(new ThrusterPack(), { w: 1 }, false)
     expect(right.ty).toBeLessThan(0); expect(right.tz).toBe(0)
   })
 

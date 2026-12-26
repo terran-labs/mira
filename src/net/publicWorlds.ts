@@ -1,6 +1,7 @@
 import { createdPublicRoom } from '../../shared/publicRooms'
 import type { RecipeId } from '../../shared/recipes'
 import { sessionStore } from '../core/safeStorage'
+import { randomNameSeed } from '../world/worldName'
 
 const CLAIM_KEY = 'mira.publicWorldClaim'
 const REQUEST_TIMEOUT_MS = 10_000
@@ -67,15 +68,17 @@ function validSeed(value: unknown, max: number): value is number {
 }
 
 /** The caller keeps the same attempt for retries of this exact proposal. */
-export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorldSeeds, attempt: string): Promise<PublicWorldReservation> {
+export async function createPublicWorld(recipeId: RecipeId, proposal: PublicWorldSeeds, attempt: string, signal?: AbortSignal): Promise<PublicWorldReservation> {
   const storage = sessionStore()
   if (!storage) throw new PublicWorldError('storage')
   const body = await publicWorldRequest('/public-worlds', {
     method: 'POST',
+    signal,
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ recipeId, seed: proposal.seed, nameSeed: proposal.nameSeed, attempt }),
   })
   const world = destinationOf(body)
+  signal?.throwIfAborted()
   const { expiresAt, ttlMs } = body as PublicWorldReservation
   if (world.recipeId !== recipeId || world.seed !== proposal.seed || world.nameSeed !== proposal.nameSeed ||
       !Number.isFinite(expiresAt) || !Number.isFinite(ttlMs) || ttlMs <= 0 || ttlMs > MAX_CLAIM_TTL_MS) {
@@ -95,6 +98,37 @@ export async function lookupPublicWorld(room: string, signal?: AbortSignal): Pro
   if (!createdPublicRoom(room)) throw new PublicWorldError('unavailable')
   const query = new URLSearchParams({ room })
   return destinationOf(await publicWorldRequest(`/public-worlds?${query}`, { signal }), room)
+}
+
+/** Only the directory can issue a replacement. Never retry a conflict with a different seed. */
+export async function reopenPublicWorld(recipeId: RecipeId, { seed, nameSeed }: PublicWorldSeeds, signal?: AbortSignal) {
+  if (!validSeed(seed, 999_999)) return
+  try {
+    const proposal = { seed, nameSeed: validSeed(nameSeed, 999_999_999) ? nameSeed : randomNameSeed() }
+    return await createPublicWorld(recipeId, proposal, crypto.randomUUID(), signal)
+  } catch {
+    // No storage, a conflicting proposal or a failed reservation: use ordinary public assignment.
+    return undefined
+  }
+}
+
+/** Only a missing directory entry lets the link propose seeds. Live rooms always supply their own. */
+export async function resolvePublicWorldLink(room: string, query: URLSearchParams) {
+  const created = createdPublicRoom(room)
+  if (!created || publicWorldClaim(room)) return { room }
+  try {
+    return { room, world: await lookupPublicWorld(room) }
+  } catch (error) {
+    if (!(error instanceof PublicWorldError && error.code === 'unavailable')) throw error
+  }
+  const { recipeId } = created
+  const code = query.get('world')?.trim()
+  const link = code?.match(/^([a-z]+)\.(\d+)(?:~(.*))?$/)
+  const seed = link?.[1] === recipeId ? Number(link[2])
+    : !code && (!query.has('planet') || query.get('planet') === recipeId) ? Number(query.get('seed')) : 0
+  const nameSeed = Number(link?.[3]?.match(/(?:^|,)world\.nameSeed=(\d+)(?:,|$)/)?.[1])
+  const world = await reopenPublicWorld(recipeId, { seed, nameSeed })
+  return { room: world?.room ?? `public-${recipeId}`, world, recovered: recipeId }
 }
 
 interface StoredClaim {

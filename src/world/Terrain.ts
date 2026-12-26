@@ -35,7 +35,9 @@ export interface TerrainLandmark {
   /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
   kind?: LandmarkKind
   /** Personal map layer for places sharing a host category and icon. */
-  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
+  /** Search distinguishes the alien court while both bases share the map layer. */
+  baseKind?: 'alien'
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
@@ -268,7 +270,7 @@ export interface Terrain {
   seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
-   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
   /** A lake can use the ocean wave surface without supporting marine life. */
@@ -281,22 +283,20 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
+   * every kind), where the heightfield alone would name the hill's ground; otherwise
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
   /**
-   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level sea ice's (`surface.grip.seaIce`):
-   * 1 on a level slab, less on a tipped one, and 0 where no slab is under the point.
+   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level slab grip (`surface.grip.iceSlab`):
+   * 1 on a level slab, less at extreme lean, and 0 where no slab is under the point.
    */
   slabGripAt?(x: number, y: number, z: number): number
   /**
-   * True when (x, z) (at contact height `y` when known) rests on a floating sea-ice sheet / glacier
-   * floe rather than land ice (#1277). Lets tyres read `surface.grip.seaIce` independently of
-   * Glacial land snow/ice (`surface.grip.ice`).
+   * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
    */
   isSeaIceAt?(x: number, z: number, y?: number): boolean
-  /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
+  /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
    * Index of this world's look into the ground palettes (terrain/palettes.ts), so wheel

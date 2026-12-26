@@ -1151,7 +1151,7 @@ export function buildBeaverLodgeGeometry(
   return g
 }
 
-/** Shared procedural wet timber, driftwood, moss, and underwater caustic material (zero extra textures). */
+/** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
 export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
   void waterY
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -1176,18 +1176,10 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const relY = p.y.sub(waterYNode)
   const dryTop = nodeSmoothstep(0.08, 0.34, relY).mul(nodeSmoothstep(0.35, 0.85, ny))
   const dampBand = float(1).sub(nodeSmoothstep(0.02, 0.34, relY))
-  const submerged = float(1).sub(nodeSmoothstep(-0.14, 0.02, relY))
 
   // Subtle emerald-olive aquatic moss on upward-facing submerged & damp timber.
   const mossNoise = nodeSmoothstep(0.36, 0.72, grain)
   const mossMask = mossNoise.mul(nodeSmoothstep(0.32, 0.82, ny)).mul(dampBand).mul(0.52)
-
-  // Gentle animated sunlit caustic bands dancing over shallow-to-mid submerged wood.
-  const depthFade = float(1).sub(nodeSmoothstep(1.8, 12.0, relY.negate()))
-  const causticWave = sin(p.x.mul(1.35).add(p.z.mul(0.65)).add(time.mul(1.25)))
-    .mul(sin(p.z.mul(1.55).sub(p.x.mul(0.55)).sub(time.mul(0.95))))
-    .mul(0.5).add(0.5)
-  const caustic = nodeSmoothstep(0.50, 0.94, causticWave).mul(submerged).mul(depthFade).mul(nodeSmoothstep(0.08, 0.72, ny)).mul(0.46)
 
   // Apply vertex color (bark / chewed tips / dark lodge throat / mud dome) with calibrated daylight/underwater brightness.
   const baseCol = color(0xffffff)
@@ -1196,7 +1188,7 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const bleached = mix(textured, color(0xbab1a2), dryTop.mul(0.40))
   const wetWood = bleached.mul(float(1).sub(dampBand.mul(0.22)))
   const mossy = mix(wetWood, color(0x3a6434), mossMask)
-  const finalCol = mossy.add(color(0x9ce2d8).mul(caustic)).mul(baseCol)
+  const finalCol = mossy.mul(baseCol)
 
   mat.colorNode = skipInNormalsPrePass(finalCol, vec3(0.5))
   mat.roughnessNode = skipInNormalsPrePass(

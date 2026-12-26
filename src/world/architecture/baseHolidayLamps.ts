@@ -18,6 +18,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, float, max, mix, positionLocal, renderGroup, sin, smoothstep, uniform, vec4 } from 'three/tsl'
+import { ARCH_PALETTES } from './grammar'
 import type { CelebrationCycle, CelebrationId } from '../creatures/celebrations'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -33,6 +34,9 @@ export interface SpaceBaseHolidayUniforms {
   readonly secondary: ReturnType<typeof _sampleColorUniform>
   readonly accent: ReturnType<typeof _sampleColorUniform>
   readonly glow: ReturnType<typeof _sampleColorUniform>
+  readonly beacon: ReturnType<typeof _sampleColorUniform>
+  readonly window: ReturnType<typeof _sampleColorUniform>
+  lunar: boolean
   /** Cached active holiday id to avoid redundant palette writes on steady frames. */
   activeId: CelebrationId | null
 }
@@ -48,6 +52,9 @@ export function createSpaceBaseHolidayUniforms(): SpaceBaseHolidayUniforms {
     secondary: uniform(new THREE.Color(0xffffff)).setGroup(renderGroup),
     accent: uniform(new THREE.Color(0xffffff)).setGroup(renderGroup),
     glow: uniform(new THREE.Color(0xffeed0)).setGroup(renderGroup),
+    beacon: uniform(new THREE.Color(1, 0.93, 0.78)).setGroup(renderGroup),
+    window: uniform(new THREE.Color(1, 0.72, 0.42)).setGroup(renderGroup),
+    lunar: false,
     activeId: null,
   }
 }
@@ -93,23 +100,49 @@ export function applySpaceBaseHolidayPalette(
   uniforms: SpaceBaseHolidayUniforms,
   cycle: CelebrationCycle | null,
   nightStrength: number,
+  lunar = false,
 ): void {
+  // These two mixes are constant across a frame. Keep them off the fragment path,
+  // and restore both when a world rebuild changes the biome in the same system.
   const n = Number.isFinite(nightStrength) ? Math.max(0, Math.min(1, nightStrength)) : 0
+  const strength = cycle ? Math.max(0, Math.min(1, n * cycle.intensity)) : 0
+  if (lunar === uniforms.lunar && uniforms.strength.value === strength && uniforms.activeId === (cycle?.id ?? null)) return
+  const { beacon, window } = uniforms
+  const moon = ARCH_PALETTES.moon
+  if (lunar !== uniforms.lunar) {
+    uniforms.lunar = lunar
+    uniforms.activeId = null
+  }
+  if (lunar) {
+    beacon.value.set(moon.glow)
+    window.value.set(moon.glass)
+  } else {
+    beacon.value.setRGB(1, 0.93, 0.78)
+    window.value.setRGB(1, 0.72, 0.42)
+  }
+  uniforms.strength.value = strength
   if (!cycle || n <= 0) {
-    uniforms.strength.value = 0
-    if (!cycle) uniforms.activeId = null
+    uniforms.activeId = null
     return
   }
 
-  uniforms.strength.value = Math.max(0, Math.min(1, n * cycle.intensity))
-  if (uniforms.activeId === cycle.id) return
-
-  const p = cycle.palette
-  liftHolidayLampColor(p.primary, p.glow, uniforms.primary.value)
-  liftHolidayLampColor(p.secondary, p.glow, uniforms.secondary.value)
-  liftHolidayLampColor(p.accent, p.glow, uniforms.accent.value)
-  liftHolidayLampColor(p.glow, p.glow, uniforms.glow.value)
-  uniforms.activeId = cycle.id
+  // Keep the holiday pulse on Moon, using its own three shades of light.
+  if (lunar && uniforms.activeId !== cycle.id) {
+    uniforms.primary.value.set(moon.glow)
+    uniforms.secondary.value.set(moon.accent)
+    uniforms.accent.value.set(moon.glass)
+    uniforms.glow.value.set(moon.blossom)
+    uniforms.activeId = cycle.id
+  } else if (uniforms.activeId !== cycle.id) {
+    const p = cycle.palette
+    liftHolidayLampColor(p.primary, p.glow, uniforms.primary.value)
+    liftHolidayLampColor(p.secondary, p.glow, uniforms.secondary.value)
+    liftHolidayLampColor(p.accent, p.glow, uniforms.accent.value)
+    liftHolidayLampColor(p.glow, p.glow, uniforms.glow.value)
+    uniforms.activeId = cycle.id
+  }
+  if (uniforms.strength.value > 0.01) beacon.value.lerp(uniforms.glow.value, uniforms.strength.value * 0.65)
+  window.value.lerp(uniforms.glow.value, uniforms.strength.value * 0.32)
 }
 
 /**

@@ -33,7 +33,7 @@ import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, daylightWindow, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
   sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
@@ -47,6 +47,7 @@ import { auroraConfluence, spaceWeather } from './sky/auroraConfluence'
 import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, followNocturnalStage, nocturnalNightIndex, type NocturnalStage } from './sky/nocturnalEvents'
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
+import { cavernDepthCue } from './terrain/caves/skyAccessParams'
 import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
@@ -784,7 +785,9 @@ export function createEnvironment(
   // The far air takes its own place's share of the sky's light (sky.orbitalTerminator): 1 with it off.
   // Downward/level ground views (view.y <= 0.03, ~85% of fragments) have blend == 0 and skip Hermite + sky.haze.mid mix.
   const fogBaseCol = evalFogBaseCol(view, distCam)
-  const fogPlaceScale = fogScaleAt(positionWorld).toVar()
+  let outdoor = 1
+  const outdoorU = live(1, () => outdoor)
+  const fogPlaceScale = fogScaleAt(positionWorld, distCam, outdoorU).toVar()
   /** Night level now (#715): 1 by day, sky.starlightBrightness at full night. */
   let nightLevelNow = 1
   let dimLook = NaN
@@ -808,7 +811,7 @@ export function createEnvironment(
         (fogState.side.z - fogLighting.scatter.z) * nightLevelNow + fogLighting.scatter.z,
       ),
       place: fogPlaceScale,
-      placeFn: (world) => fogScaleAt(world ?? positionWorld),
+      placeFn: (world, dist) => fogScaleAt(world ?? positionWorld, dist, outdoorU),
       floorFn: (world) => caveFogFloorAt(world ?? positionWorld),
       fxColor: fogSide,
       fxColorRead: () => fogState.side,
@@ -1359,10 +1362,12 @@ export function createEnvironment(
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const dayLength = effectiveDayLength()
-    // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
+    // Staged nocturnal acts & deterministic per-night events (#808 Phase 3, #1335):
+    // key strictly off the actual spherical sunset-to-sunrise dark window; airless Moon stays calm.
     const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, planetDayLength(currentPlanet().id), now, surfaceObserver.longitude)
     const auroraStaged = auroraFrequency.value > 0 && skyAuroraActivity.value < 0
-    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged)
+    const { sunrise, sunset } = daylightWindow(surfaceObserver.latitude * RAD_TO_DEG, currentDeclination(now))
+    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged, sunrise, sunset)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
     sky.starBrightness.value = night * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
@@ -1467,7 +1472,7 @@ export function createEnvironment(
         ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
         : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
-      const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
+      const latitude = polarLimit > 0 ? Math.max(-1, Math.min(1, surfaceObserver.latitude / polarLimit)) : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
       // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
       sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnal.auroraBoost
@@ -1654,12 +1659,14 @@ export function createEnvironment(
       // The sky's own colour keeps the sun's grade while the upper-air hold draws a daylit sky (issue 649).
       const hold = atmo.daylight
       tl.skyGradeHeight = skyGradeHeight(sun[1], tl.gradeHeight, hold?.strength ?? 0, skyUpperDaylightSunrise.value, hold?.to ?? 0.8, atmoLive.altitude, atmo.shape.height)
-      // The stars turn with the hour and the place, in the frame the sun and the moons are placed in.
-      const latitudeDeg = surfaceObserver.latitude * RAD_TO_DEG, azimuth = P.sunAzimuth.value
-      if (hour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
-        lastStarHour = hour; lastStarLatDeg = latitudeDeg; lastStarAz = azimuth
-        starFrameLatDeg = latitudeDeg; starFrameAz = azimuth
-        starFrame(starFrameDir, hour, tl.starFrame)
+      // The stars turn at the planet's single constant rotational velocity (`visualClock.hour`) around
+      // its celestial pole (`sunTilt`) without spatial driving longitude/latitude whip (#1335, superseding #1327).
+      const starHour = visualClock.hour
+      const starLatDeg = P.sunTilt.value, azimuth = P.sunAzimuth.value
+      if (starHour !== lastStarHour || starLatDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
+        lastStarHour = starHour; lastStarLatDeg = starLatDeg; lastStarAz = azimuth
+        starFrameLatDeg = starLatDeg; starFrameAz = azimuth
+        starFrame(starFrameDir, starHour, tl.starFrame)
       }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.
@@ -1907,9 +1914,11 @@ export function createEnvironment(
     skyAccessLight.groundTint.set(bounceTint[0] / bounceLum, bounceTint[1] / bounceLum, bounceTint[2] / bounceLum)
     // Deep in a cave the lamps come on whatever the hour (#715): the sky access where the camera is.
     const camPos = game.camera.position
+    const cameraAccess = skyAccessHere(camPos.x, camPos.y, camPos.z)
+    outdoor = 1 - cavernDepthCue(cameraAccess)
     scene.userData.headlightLevel = Math.max(
       daylightToHeadlights(sun[1], sunColor, hemi.color, liveExposure, twilightBoost),
-      caveToHeadlights(skyAccessHere(camPos.x, camPos.y, camPos.z)),
+      caveToHeadlights(cameraAccess),
     )
     // Airless daylight leaves the space background black even under fixed ground exposure.
     sky.starFieldGain.value = starRadiance(P.skyStars.value, night, airVis, game.renderer.toneMappingExposure) * marsStarsByDay

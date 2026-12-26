@@ -107,7 +107,14 @@ export function sunDirection(hour: number, tiltDeg: number, azimuthDeg = 0, out:
   return out
 }
 
-/** Surface coordinates in radians. Each complete tile has the same solar frame. */
+/** Fractional N-S latitude variation across a wrapping tile around the world's base latitude (`sun.tilt`). */
+export const SOLAR_LATITUDE_SWING = 0.10
+
+/**
+ * Surface coordinates in radians. Each complete tile wraps seamlessly in both X and Z, keeping
+ * the playable world in a mid-latitude band centered on `tilt` (`sun.tilt`) so fixed summer axial
+ * tilt yields genuine spherical ~62/38 day/night across every playable latitude with zero seams (#1335).
+ */
 export function solarCoordinates(x: number, z: number, size: number, scale: number, tilt: number, out: { longitude: number; latitude: number }): void {
   if (!(size > 0) || !Number.isFinite(size) || !Number.isFinite(scale) || !Number.isFinite(x) || !Number.isFinite(z)) {
     out.longitude = 0
@@ -115,9 +122,32 @@ export function solarCoordinates(x: number, z: number, size: number, scale: numb
     return
   }
   const safeTilt = Number.isFinite(tilt) ? tilt : 0
-  const radiansPerMetre = 2 * Math.PI * Math.round(scale) / size
+  const turns = Math.round(scale)
+  if (turns === 0) {
+    out.longitude = 0
+    out.latitude = clamp(safeTilt, -85, 85) * DEG
+    return
+  }
+  const radiansPerMetre = 2 * Math.PI * turns / size
   out.longitude = radiansPerMetre * x
-  out.latitude = -safeTilt * DEG * Math.sin(radiansPerMetre * z)
+  out.latitude = clamp(safeTilt * (1 - SOLAR_LATITUDE_SWING * Math.sin(radiansPerMetre * z)), -85, 85) * DEG
+}
+
+/**
+ * Geometric sunrise hour, sunset hour, and daylight fraction [0..1] from exact spherical astronomy
+ * (`cos(H0) = -tan(lat) * tan(dec)`). Handles polar day (`dayShare = 1`) and polar night (`0`) cleanly.
+ */
+export function daylightWindow(latitudeDeg: number, declination = 0): { sunrise: number; sunset: number; dayShare: number } {
+  if (!Number.isFinite(latitudeDeg) || !Number.isFinite(declination)) {
+    return { sunrise: 6, sunset: 18, dayShare: 0.5 }
+  }
+  const lat = clamp(latitudeDeg, -89.9, 89.9) * DEG
+  const dec = clamp(declination, -Math.PI * 0.499, Math.PI * 0.499)
+  const cosH0 = -Math.tan(lat) * Math.tan(dec)
+  if (cosH0 <= -1) return { sunrise: 0, sunset: 24, dayShare: 1 }
+  if (cosH0 >= 1) return { sunrise: 12, sunset: 12, dayShare: 0 }
+  const halfDay = Math.acos(cosH0) * (12 / Math.PI)
+  return { sunrise: 12 - halfDay, sunset: 12 + halfDay, dayShare: halfDay / 12 }
 }
 
 export function wrapHour(hour: number): number {

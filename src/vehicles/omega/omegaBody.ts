@@ -416,6 +416,7 @@ export class OmegaBody {
     if (this.driver instanceof ReyDriver) return
     const proxy = this.driver
     this.driver = new ReyDriver(OMEGA_SEAT)
+    this.syncDriverColors()
     this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
     this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
     proxy.object.removeFromParent()
@@ -782,13 +783,17 @@ export class OmegaBody {
    * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
    */
   setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
-    if (this.driver instanceof ReyDriver) {
-      const hex = (value: T.ColorRepresentation) => '#' + new T.Color(value).getHexString()
-      this.driver.rig.setColors(hex(body), hex(accent), trim === undefined ? undefined : hex(trim))
-    }
     this.paint.color.set(body)
     this.hook.color.set(accent)
     if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
+    this.syncDriverColors()
+  }
+
+  private syncDriverColors(): void {
+    if (this.driver instanceof ReyDriver) {
+      this.driver.rig.setColors('#' + this.paint.color.getHexString(), '#' + this.hook.color.getHexString(),
+        '#' + this.trimColour.getHexString())
+    }
   }
 
   /** The trim colour last given (gloss black until then), and the interior's own colours it tints. */

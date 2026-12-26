@@ -39,6 +39,8 @@ export interface WorldFind {
   there?: (at: { x: number; y: number; z: number }) => boolean
   /** What to follow live: an animal's registry id, one bot (`botKey`), or an ice slab (`SLAB_KEY`). */
   live?: string
+  /** A sighting can change while its search result stays open. */
+  activity?: () => string
   /** Follow the same member as the family's single minimap mark. */
   familyMark?: FamilyMark
   /** It can go for good, as a bot does: the marker lets go of it then, and does not wait. Of slabs, only when no large one is left. */
@@ -59,6 +61,8 @@ export const FIND_CHIPS: readonly { id: string; label: string; groups: readonly 
 export const HERD = 36
 /** The nearest few of a kind, so a beach of crabs does not bury everything else. */
 export const HERDS_EACH = 3
+/** Metres from an animal that count as having reached it, or from the middle of anything bigger than that. */
+const REACHED = 11
 
 /** What every animal answers to besides its own name. */
 const CREATURE_WORDS = 'creature animal wildlife fauna critter beast being living life mob npc character resident friend'
@@ -71,6 +75,7 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
   [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
   [/^great whale$/, 'giant stargazer constellation sky watcher'],
+  [/\bmurmur/, 'the flock birds bird swarm murmuration starling'],
   [/\bwhale shark/, 'fish'], [/\bmanta/, 'ray stingray'], [/\bjelly(fish)?/, 'jellyfish jellies glowing'],
   [/\boctopus/, 'squid tentacle cephalopod'], [/\bpuffer(fish)?/, 'fish blowfish'],
   [/\bcrab/, 'crustacean shell'], [/\b(turtle|tortoise)/, 'turtle tortoise shell reptile'],
@@ -94,9 +99,9 @@ export function creatureName(label: string): string {
 }
 
 export function creatureFinds(sources: readonly WildlifeSource[], from: { x: number; z: number }, size: number): WorldFind[] {
-  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; familyMark?: FamilyMark }
+  interface Herd { live: string; name: string; x: number; y: number; z: number; d: number; reach: number; familyMark?: FamilyMark; activity?: () => string }
   const kinds = new Map<string, Herd[]>()
-  for (const source of sources) source((x, y, z, _radius, _buffer, id, label, _admirable, _notices, familyMark) => {
+  for (const source of sources) source((x, y, z, radius, _buffer, id, label, _admirable, _notices, familyMark, activity) => {
     const name = creatureName(label ?? id ?? '')
     if (!name || !Number.isFinite(x + y + z)) return
     let herds = kinds.get(name)
@@ -109,16 +114,16 @@ export function creatureFinds(sources: readonly WildlifeSource[], from: { x: num
     const d = wrapDistance(from.x, from.z, x, z, size)
     // A herd stands where its nearest animal does, so the marker is always on one.
     const near = herds.find(h => wrapDistance(h.x, h.z, x, z, size) < HERD)
-    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, familyMark })
-    else if (d < near.d) { near.live = id ?? label!; near.x = x; near.y = y; near.z = z; near.d = d }
+    if (!near) herds.push({ live: id ?? label!, name, x, y, z, d, reach: Math.max(REACHED, radius || 0), familyMark, activity })
+    else if (d < near.d) { near.live = id ?? label!; near.activity = activity; near.x = x; near.y = y; near.z = z; near.d = d; near.reach = Math.max(REACHED, radius || 0) }
   })
   const out: WorldFind[] = []
   for (const [name, herds] of kinds) {
     const lower = name.toLowerCase()
     const also = ALSO.filter(([test]) => test.test(lower)).map(([, words]) => words).join(' ')
     herds.sort((a, b) => a.d - b.d).slice(0, HERDS_EACH).forEach((h, i) => out.push({
-      id: `creature:${lower}:${i}`, name, kind: 'Creature', group: 'creature', words: `${CREATURE_WORDS} ${also}`,
-      x: h.x, y: h.y, z: h.z, radius: 11, live: h.live, familyMark: h.familyMark,
+      id: `creature:${lower}:${i}`, name, kind: 'Creature', activity: h.activity, group: 'creature', words: `${CREATURE_WORDS} ${also}`,
+      x: h.x, y: h.y, z: h.z, radius: h.reach, live: h.live, familyMark: h.familyMark,
     }))
   }
   return out
@@ -140,7 +145,7 @@ export function botFinds(source: BotSource): WorldFind[] {
 
 const CAVES: Record<string, readonly [string, string]> = {
   inland: ['Cave', 'cavern'], sea: ['Sea cave', 'cavern grotto underwater'], grotto: ['Coastal grotto', 'cave cavern'],
-  'spring-cave': ['Spring cave', 'cavern'], 'through-tunnel': ['Tunnel', 'cave cavern through passage'],
+  'through-tunnel': ['Tunnel', 'cave cavern through passage'],
   'spring-outlet': ['Spring outlet', 'cave cavern'], 'volcano-chamber': ['Volcano chamber', 'cave cavern magma lava'],
   'mountain-chamber': ['Mountain chamber', 'cave cavern vault rock'],
   'lava-tube': ['Lava tube', 'cave cavern tunnel'],
@@ -231,7 +236,9 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     if (!Number.isFinite(l.x + y + l.z)) continue
     let name: string, group: FindGroup, words: string, radius: number
     if (l.feature === 'arch') { name = 'Natural arch'; group = 'landmark'; words = 'stone bridge archway'; radius = 20 }
-    else if (l.kind === 'cavern') {
+    else if (l.baseKind === 'alien') {
+      name = 'Alien Base'; group = 'base'; words = 'far side far-side anomaly saucer scout manta craft ufo'; radius = 13
+    } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']

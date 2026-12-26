@@ -6,6 +6,9 @@
  */
 export interface WorldPerson {
   id: number
+  /** Local cues for proposing a shared wildlife encounter. */
+  honked?: boolean
+  headlights?: boolean
   /** A local visit takes the kind once. Network visits use the room's record. */
   vehicle?: import('../../shared/protocol').WireVehicleKind
   x: number

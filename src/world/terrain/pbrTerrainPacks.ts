@@ -1,4 +1,5 @@
 import * as THREE from 'three/webgpu'
+import { bedZones } from '../water/sediment'
 import { GRUS, HIGH_ROCK, PBR_ROCK, TALUS } from './rockCover'
 import { deferTextureDispose, stampSwappableTexture } from '../../core/textureLifecycle'
 import {
@@ -785,6 +786,8 @@ export function pbrAlpineSurface(
   inlandWater?: GroundNode,
   /** Only the colour's mean tone at `p`, read without derivatives (sampleAlbedoMean): `dpx` and `dpy` are not used. */
   meanTone = false,
+  /** Lean mobile tiers (Minimal..High) use the pre-#1323 turf path to minimize mobile WGSL compile cost. */
+  leanMobile = false,
 ): PbrAlpineSurfaceResult {
   const albedo = meanTone ? sampleAlbedoMean : sampleAlbedoGrad
   const packNode = runtimeFor('alpine').node
@@ -835,6 +838,9 @@ export function pbrAlpineSurface(
   const mobile = resolvedQualityProfile() === 'mobile'
   const cellToUv = float(HEX_TILING.turfUvScale / HEX_TILING.turfLatticeScale)
   const cellToMicro = float(HEX_TILING.turfMicroScale / HEX_TILING.turfLatticeScale)
+  const turfUvB = leanMobile ? vec2(xz.x.mul(0.39).sub(xz.y.mul(0.16)), xz.x.mul(0.16).add(xz.y.mul(0.39))).add(warp2.mul(0.28)).toVar() : null
+  const turfDxB = leanMobile ? vec2(dxzX.x.mul(0.39).sub(dxzX.y.mul(0.16)), dxzX.x.mul(0.16).add(dxzX.y.mul(0.39))) : null
+  const turfDyB = leanMobile ? vec2(dxzY.x.mul(0.39).sub(dxzY.y.mul(0.16)), dxzY.x.mul(0.16).add(dxzY.y.mul(0.39))) : null
 
   const colMask = Fn(() => {
     const outCol = vec3(0.12, 0.19, 0.09).toVar()
@@ -845,6 +851,15 @@ export function pbrAlpineSurface(
     const turfLuma = float(TURF_MEAN_LUMA).toVar()
     if (meanTone) {
       turfLuma.assign(luma(albedo(packNode, xz.mul(HEX_TILING.turfUvScale).add(warp2.mul(0.28)), vec2(0), vec2(0), int(LAYER_TURF_ALBEDO))))
+    } else if (leanMobile) {
+      // Pre-#1323 lean mobile turf path: zero stochastic helpers or extra branches on Mobile Minimal..High.
+      const turfUvA = xz.mul(0.14).add(warp2.mul(0.42)).toVar()
+      const grainGone = camD.sub(turfGrainU.x).mul(turfGrainU.y).clamp(0, 1).toVar()
+      const grainSpread = grainGone.mul(grainGone).mul(TURF_FAR_SPREAD).add(1).toVar()
+      const turfA = albedo(packNode, turfUvA, dxzX.mul(grainSpread.mul(0.14)), dxzY.mul(grainSpread.mul(0.14)), int(LAYER_TURF_ALBEDO)).toVar()
+      const turfB = albedo(packNode, turfUvB!, turfDxB!.mul(grainSpread), turfDyB!.mul(grainSpread), int(LAYER_TURF_ALBEDO)).toVar()
+      const turfRaw = mix(turfA, turfB, smoothstep(-0.35, 0.45, float(mid)).mul(0.42).add(0.32)).toVar()
+      turfLuma.assign(luma(turfRaw))
     } else if (mobile) {
       // Lean mobile path: zero-loop, trig-free 2-tap max albedo (1 tap on ~45% pure band cores,
       // 0 taps past turfGrainFar) so Pixel 11 Pro High stays lean while breaking grass tiling.
@@ -1032,14 +1047,10 @@ export function pbrAlpineSurface(
         const submerged = float(1).sub(smoothstep(-0.20, 0.04, edge))
         const bankCobble = shorePebble.mul(smoothstep(-0.25, 0.50, float(fine).mul(0.6).add(cobTone.mul(2.2)))).mul(0.65)
         const cobMask = max(submerged, bankCobble).clamp(0, 1)
-        const deep = smoothstep(0.06, 1.6, yW.negate())
-        const bedCol = cobCol.mul(mix(vec3(0.84, 0.88, 0.84), vec3(0.40, 0.52, 0.48), deep)).toVar()
-        if (inlandWater) {
-          // An inland lake runs 6 to 22 m deep: its bed goes on darkening into cold slate-teal silt to
-          // some 10 m down, so from above it reads as deep water, never meadow (#762).
-          const silt = smoothstep(1.6, 10.0, yW.negate()).mul(vec2(inlandWater).x)
-          bedCol.assign(mix(bedCol, vec3(luma(bedCol)).mul(vec3(0.42, 0.62, 0.64)).add(vec3(0.010, 0.022, 0.026)), silt.mul(0.85)))
-        }
+        const zones = bedZones(yW.negate(), slope, float(broad), float(mid))
+        const fines = mix(vec3(0.156, 0.127, 0.082), vec3(0.035, 0.043, 0.033), zones.silt)
+          .mul(float(fine).mul(0.24).add(float(mid).mul(0.32)).add(cobTone.mul(0.46)).add(0.92))
+        const bedCol = mix(fines, cobCol.mul(0.76), zones.stone)
         outCol.assign(mix(outCol, bedCol, cobMask))
       })
     })
@@ -1055,7 +1066,12 @@ export function pbrAlpineSurface(
     // so the normals pre-pass skips albedo taps completely while matching every hex rotation.
     const outNorm = vec3(0).toVar()
     const outRough = float(0.9).toVar()
-    if (mobile) {
+    if (leanMobile) {
+      // Pre-#1323 lean mobile turf normal: single static tap with zero band math or extra branches.
+      const turfNR = sampleNormRoughGrad(packNode, turfUvB!, turfDxB!, turfDyB!, int(LAYER_TURF_NORM)).toVar()
+      outNorm.assign(vec3(turfNR.x.mul(2).sub(1), 0, turfNR.y.mul(2).sub(1)).mul(1.25).mul(detailFade))
+      outRough.assign(float(turfNR.z).clamp(0.80, 0.96))
+    } else if (mobile) {
       const mobileNormFade = float(1).sub(smoothstep(MOBILE_TILING.normFadeNear, MOBILE_TILING.normFadeFar, camD)).toVar()
       If(rockMask.lessThan(0.995).and(mobileNormFade.greaterThan(0.01)), () => {
         const grainGone = camD.sub(float(turfGrainU.x)).mul(float(turfGrainU.y)).clamp(0, 1)

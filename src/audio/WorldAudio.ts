@@ -6,6 +6,7 @@ import type { CavernPlacement } from '../world/terrain/caves/cavernShape'
 import { IdlePlug, unit } from './Engine'
 import { kRate } from './kRate'
 export type AudioTerrain = Terrain & {
+  readonly alienBase?: import('../world/moonAlienBase').MoonAlienBase
   readonly size?: number
   readonly data?: {
     readonly size: number

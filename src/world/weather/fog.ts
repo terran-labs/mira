@@ -35,7 +35,7 @@ import { HORIZON_BALANCED_A, horizonBlendWeight, horizonTerrainUniform, horizonW
 import { curveStateNode, curveWorldOffset, horizonMeltWidth, horizonState } from '../curve'
 import { seaShieldLevel } from '../water/seaShield'
 import { airVolumeOf } from './airVolume'
-import { MIRE_SPORE_VEIL, mireSporeVeilActive } from './mireSporeVeil'
+import { MIRE_SPORE_VEIL, isMireWorld, mireSporeVeilActive } from './mireSporeVeil'
 
 type N = any // TSL node
 
@@ -241,7 +241,7 @@ export interface FogSun {
    */
   place?: N
   /** Lazy builder for `place` so evalInScope skips fogScaleAt on zero-haze / airless fragments. */
-  placeFn?: (world?: N) => N
+  placeFn?: (world: N | undefined, dist: N) => N
   /** Lazy builder for a colour added to the fog's colour at a point: the cave minimum's floor (#715). */
   floorFn?: (world?: N) => N
   /** Optional single-scope horizon colour builder reusing apply()'s view dir and distance. */
@@ -1315,7 +1315,9 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
   // duplicating them across separate color/factor or above/underwater fog trees.
   // `at` measures the air to another point (the water's bed behind its surface, #631); absent,
   // this fragment. Every term reads the point's height, place and distance from `at` alike.
-  const evalAt = (at?: AirPoint, scatter = true, allowValleyMist = true): FogLayerValues => {
+  // Environment survives travel. Read the look when building the material, while
+  // the live uniform still lets a player switch the veil on and off within Mire.
+  const evalAt = (at?: AirPoint, scatter = true, allowValleyMist = true, marsh = allowValleyMist && isMireWorld()): FogLayerValues => {
     const lenSq = max(dot(positionView, positionView), 1e-8).toVar() as N
     const invL = inverseSqrt(lenSq).toVar() as N
     const distL = (at ? (at.dist as N) : lenSq.mul(invL)).toVar() as N
@@ -1325,7 +1327,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const tG = hRes.xyz as N
     const aShare = hRes.w as N
     const hazeAmount = float(3).sub(tG.x.add(tG.y).add(tG.z)).toVar() as N
-    const hasH = hazeAmount.greaterThan(0).toVar() as N
+    const hasH = hazeAmount.greaterThan(0) as N
     // When height haze is the only air, it bounds the veil's opacity. Even far away,
     // a barely visible haze tail cannot introduce a visible veil edge.
     const hazeLimit = max(hazeAmount.div(3), float(0))
@@ -1333,19 +1335,22 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const dir = vec3(0, 1, 0).toVar() as N
     const placeVal = (sun?.placeFn ? float(1) : (sun?.place ?? float(1))).toVar() as N
     const hasAirBase = sun ? hasH.or(aerialOn) : hasH
-    const hasAir = (allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)).or(mireMistU.x.greaterThan(1e-6)) : hasAirBase).toVar() as N
+    const air = allowValleyMist ? hasAirBase.or(valleyMistU.x.greaterThan(1e-6)) : hasAirBase
+    const hasAir = (marsh ? air.or(mireMistU.x.greaterThan(1e-6)) : air).toVar() as N
     const fCol = vec3(0).toVar() as N
     const skyHorizonCol = vec3(0).toVar() as N
     const separateOpenSky = Boolean(sun?.baseColorFn || sun?.floorFn)
     const openSkyHorizonCol = (separateOpenSky ? vec3(0).toVar() : skyHorizonCol) as N
     if (scatter) If(hasAir, () => {
       dir.assign(at?.dir ?? (cameraWorldMatrix as N).mul(vec4(positionView, 0)).xyz.mul(invL))
-      if (sun?.placeFn) placeVal.assign(sun.placeFn!(at?.world))
-      const rawSkyCol = (sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : (color as N)).toVar() as N
-      if (separateOpenSky) openSkyHorizonCol.assign(rawSkyCol)
-      const placed = (sun?.baseColorFn ? rawSkyCol.mul(placeVal) : rawSkyCol) as N
-      const baseCol = (sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed).toVar() as N
-      skyHorizonCol.assign(baseCol)
+      if (sun?.placeFn) placeVal.assign(sun.placeFn(at?.world, distL))
+      // Keep just the two colours needed later by the valley mist and veil.
+      openSkyHorizonCol.assign(sun?.baseColorFn ? sun.baseColorFn(dir, distL, at?.normal) : color)
+      if (separateOpenSky) {
+        const placed = sun?.baseColorFn ? openSkyHorizonCol.mul(placeVal) : openSkyHorizonCol
+        skyHorizonCol.assign(sun?.floorFn ? placed.max(sun.floorFn(at?.world)) : placed)
+      }
+      const baseCol = skyHorizonCol
       If((tintAmountU as N).greaterThan(0.001), () => {
         const lum = dot(baseCol, vec3(0.2126, 0.7152, 0.0722)) as N
         fCol.assign(mix(baseCol, (tintNormU as N).mul(lum), tintAmountU))
@@ -1429,7 +1434,8 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
     const transmit = vec3(1).toVar() as N
     const inscatter = vec3(0).toVar() as N
     {
-      const L = evalAt(at, scatter, allowValleyMist)
+      const marsh = allowValleyMist && isMireWorld()
+      const L = evalAt(at, scatter, allowValleyMist, marsh)
       const py = (at ? (at.world as N).y : surfaceHeight) as N
       // The foreground haze reduction belongs to the horizon treatment. Keep the
       // full height haze when looking down into it, over land and water alike.
@@ -1484,7 +1490,7 @@ export function heightFog(color: N, uniformDensity: N, sun?: FogSun, banks?: Fog
       })
       // Height-banded undulating jade marsh mist for Mire Bioluminescent Spore-Veil (#1321): zero extra samplers,
       // keeps the near foreground crisp and pools in valleys so foreground ridges silhouette cleanly.
-      if (allowValleyMist) If(mireMistU.x.greaterThan(1e-6), () => {
+      if (marsh) If(mireMistU.x.greaterThan(1e-6), () => {
         const dEff = L.dist.sub(mireMist.start).toVar() as N
         If(dEff.greaterThan(0), () => {
           const tOn = clamp(dEff.mul(1 / (mireMist.ramp - mireMist.start)), float(0), float(1)).toVar() as N
