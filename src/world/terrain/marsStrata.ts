@@ -147,17 +147,17 @@ export function marsWallRelief(height: GroundNode, wallRock: GroundNode, dist: G
     })
     // Close-up fractured sandstone grit, chipped spall facets, and vesicular pitting (< 38 m, desktop + phone).
     If(dist.lessThan(38), () => {
-      const rockFade = invHermite(dist, 12, 1 / 26).toVar()
+      const rockFade = invHermite(dist, 14, 1 / 24).toVar()
       const spallRes = resolved(2.6).mul(rockFade).toVar()
       If(spallRes.greaterThan(0.002), () => {
         const spall = mx_noise_float(pN.mul(vec3(2.4, 4.8, 2.4)).add(7.1))
-        const chipped = spall.abs().mul(-0.075).add(spall.mul(0.045))
+        const chipped = spall.abs().mul(-0.095).add(spall.mul(0.055))
         height.addAssign(chipped.mul(spallRes).mul(wallN))
       })
-      const pitRes = resolved(7.5).mul(invHermite(dist, 7, 1 / 17)).toVar()
+      const pitRes = resolved(7.5).mul(invHermite(dist, 8, 1 / 18)).toVar()
       If(pitRes.greaterThan(0.002), () => {
         const grit = mx_noise_float(pN.mul(vec3(7.2, 10.4, 7.2)).add(23.7))
-        height.addAssign(grit.mul(0.026).mul(pitRes).mul(wallN))
+        height.addAssign(grit.mul(0.036).mul(pitRes).mul(wallN))
       })
     })
   })
@@ -173,9 +173,10 @@ export function marsRockRoughness(
   slab: GroundNode,
 ): GroundNode {
   const regolithR = mix(float(MARS_DUST_ROUGHNESS), float(MARS_SAND_ROUGHNESS), ms.z)
-  // Keep basalt outcrops darker and slightly firmer, but clamp sandstone slabs higher so grazing sunset IBL stays matte.
-  const basaltTarget = mix(float(MARS_BASALT_ROUGHNESS + 0.04), float(0.84), slab.mul(0.85))
-  const targetR = mix(regolithR, basaltTarget, ms.w.mul(0.88))
+  // Keep weathered Martian basalt and sandstone slabs realistically matte-mineral so low sun and
+  // grazing sunset sky never produce plastic highlights or silvery clay edges on vertical faces.
+  const basaltTarget = mix(float(MARS_BASALT_ROUGHNESS + 0.14), float(0.86), slab.mul(0.85))
+  const targetR = mix(regolithR, basaltTarget, ms.w.mul(0.86))
   const dustBoost = ms.y.max(0).mul(0.04)
   const grainVar = mid.mul(0.05).add(fine.mul(0.06)).mul(slab.mul(0.6).add(0.4))
   return targetR.add(dustBoost).add(grainVar).clamp(MARS_ROUGHNESS_MIN, MARS_ROUGHNESS_MAX)

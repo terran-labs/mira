@@ -329,8 +329,8 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
     wall(outline, 6, false)
     wall(tower, unit(66) < 0.5 ? 4 : 5, true)
 
-    // Stepped weathered upper caprock remnant sitting inside the mesa's intact interior cells so
-    // aerial views never read as a flat geometric plate with ruled edges (#895 Comment 3).
+    // Stepped weathered upper caprock terrace aligned with the mesa's own conjugate joint grid
+    // (xs/zs + shear) so aerial views read as eroded sedimentary strata, never a flat plate or round lump.
     if (lod < 2) {
       const capCells: [number, number][] = []
       for (let j = 1; j <= 2; j++) for (let i = 1; i <= 2; i++) {
@@ -338,30 +338,37 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       }
       if (capCells.length > 0) {
         const [ci, cj] = capCells[Math.floor(unit(240) * capCells.length)]
-        const cx = (xs[ci] + xs[ci + 1]) * 0.5
-        const cz = (zs[cj] + zs[cj + 1]) * 0.5
-        const rx = Math.max(0.08, (xs[ci + 1] - xs[ci]) * (0.36 + 0.14 * unit(241)))
-        const rz = Math.max(0.08, (zs[cj + 1] - zs[cj]) * (0.36 + 0.14 * unit(242)))
-        const capCorners = lod === 0 ? 10 : 7
-        const capRise = (0.045 + 0.04 * unit(243)) * summit
-        const capBase = (0.86 + dip(cx, cz)) * summit
+        // Span 1-2 adjoining intact interior cells along the joint axes, inset safely inside the cap rim.
+        const x0 = xs[ci] + (xs[ci + 1] - xs[ci]) * (0.14 + 0.08 * unit(241))
+        const x1 = xs[ci + 1] - (xs[ci + 1] - xs[ci]) * (0.12 + 0.08 * unit(242))
+        const z0 = zs[cj] + (zs[cj + 1] - zs[cj]) * (0.14 + 0.08 * unit(243))
+        const z1 = zs[cj + 1] - (zs[cj + 1] - zs[cj]) * (0.12 + 0.08 * unit(244))
+        const xm = x0 + (x1 - x0) * (0.44 + 0.14 * unit(245))
+        const zm = z0 + (z1 - z0) * (0.44 + 0.14 * unit(246))
+        // Place the fan hub strictly inside the intact quadrant [x0..xm, z0..zm] so the L-shape is always star-convex.
+        const cx = x0 + (xm - x0) * 0.55, cz = z0 + (zm - z0) * 0.55
+        // L-shaped broken sandstone remnant terrace with a stepped notch cut along a cross-joint.
+        const capPoly: [number, number][] = [
+          [x0, z0], [x1, z0], [x1, zm], [xm, zm], [xm, z1], [x0, z1],
+        ]
+        const capRise = (0.042 + 0.032 * unit(247)) * summit
         const capFirst = vertices.length / 3
-        const levels = [0, 0.84, 1]
-        for (const t of levels) {
-          for (let k = 0; k < capCorners; k++) {
-            const ang = tau * (k + 0.35 * (unit(250 + k) - 0.5)) / capCorners
-            const rScale = (t > 0.9 ? 0.88 : t === 0 ? 1.05 : 1.0) * (0.76 + 0.24 * unit(270 + k))
-            const px = cx + Math.cos(ang) * rx * rScale
-            const pz = cz + Math.sin(ang) * rz * rScale
+        const capLevels = [0, 0.82, 1]
+        for (const t of capLevels) {
+          const inset = t > 0.9 ? 0.08 : t === 0 ? -0.04 : 0
+          for (let k = 0; k < capPoly.length; k++) {
+            const [ox, oz] = capPoly[k]
+            const px = ox + (cx - ox) * inset + 0.012 * Math.sin(oz * 14 + k)
+            const pz = oz + (cz - oz) * inset + 0.012 * Math.cos(ox * 13 - k)
             const y = t === 0
-              ? capBase - 0.08 * summit
-              : (0.985 + dip(px, pz) + 0.008 * Math.sin(px * 19 + pz * 17)) * summit + capRise * t
-            point(localX(px, pz), y, localZ(pz), t === 0 ? 0.65 : t > 0.9 ? 0.98 : 0.78, 1, 0, 0.85)
+              ? (0.78 + dip(px, pz)) * summit
+              : (0.985 + dip(px, pz) + 0.006 * Math.sin(px * 21 + pz * 17)) * summit + capRise * t
+            point(localX(px, pz), y, localZ(pz), t === 0 ? 0.65 : t > 0.9 ? 0.96 : 0.76, 1, 0, 0.85)
           }
         }
-        point(localX(cx, cz), capBase - 0.11 * summit, localZ(cz), 0.6, 1, 0, 0.85)
-        point(localX(cx, cz), (0.985 + dip(cx, cz)) * summit + capRise * 1.04, localZ(cz), 1, 1, 0, 0.85)
-        close(capFirst, capCorners)
+        point(localX(cx, cz), (0.75 + dip(cx, cz)) * summit, localZ(cz), 0.6, 1, 0, 0.85)
+        point(localX(cx, cz), (0.985 + dip(cx, cz)) * summit + capRise * 1.03, localZ(cz), 1, 1, 0, 0.85)
+        close(capFirst, capPoly.length)
       }
     }
     wallEnd = indices.length

@@ -3497,8 +3497,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     }
     // Cliff geology's ledges (issue 448) tilt the light at their own strength, apart from the grain's: a bed's
     // nose is real metres of relief. Combine uniform-scaled heights before dFdx/dFdy (linearity) to halve derivatives.
-    // Fallen Mars sandstone already has tilted beds from marsWallRelief; suppress horizontal cliff striping on slabs.
-    const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(marsSurface.y))
+    // On Mars with marsRealism active, marsWallRelief supplies smooth C-infinity stepped strata relief without
+    // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
+    const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
       : glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (ascentStone) terrainHeight = terrainHeight.add(ascentStone.z.mul(uCliffRelief).mul(uRelief))
@@ -3521,7 +3522,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const r1 = sy.cross(n).toVar()
       const r2 = n.cross(sx)
       const det = sx.dot(r1).toVar()
-      const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y)))
+      // On Mars overhangs, a 2x2 quad straddling a sharp lip or depth jump has tiny |det| relative to
+      // sx/sy length; damping bump perturbation on that 1-pixel quad eliminates white dashed bevel fringes.
+      const quadClean = withMars
+        ? smoothstep(0.05, 0.28, det.abs().div(max(sx.dot(sx), sy.dot(sy)).max(1e-8)))
+        : float(1)
+      const grad = det.sign().mul(r1.mul(dH.x).add(r2.mul(dH.y))).mul(quadClean)
       out.assign(det.abs().mul(n).sub(grad).normalize())
     })
     if (pbrAlpine) {
