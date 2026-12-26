@@ -20,7 +20,8 @@ function walker(one: Resident) {
     one, radius: coatRadius(one.index),
     time: NaN, settled: 1, legs: one.member.legs, pace: walkSpeed(one),
     x: 0, z: 0, oldX: 0, oldZ: 0, hx: 1, hz: 0, rawX: 0, rawZ: 0, vx: 0, vz: 0,
-    steerX: 0, steerZ: 0,
+    steerX: 0, steerZ: 0, stalled: 0, retreat: 0,
+    track: [] as { x: number; z: number }[],
     prints: one.pose.feet.map(() => ({ x: 0, z: 0, swing: false, catchUp: 0, rawX: 0, rawZ: 0 })),
   }
 }
@@ -125,7 +126,7 @@ function plant(w: Walker, dt: number) {
 /** Keep both centres on their own sides of the previous separating plane.
  * A walker sees positions already committed this tick and the previous
  * positions of anyone still to move. Standing still therefore remains safe. */
-function move(w: Walker, others: Disc[], dt: number) {
+function move(w: Walker, others: Disc[], dt: number, back?: { x: number; z: number }) {
   const continuous = dt >= 0
   const step = dt * Math.min(w.pace, Math.hypot(w.vx, w.vz) + .46)
   // Several neighbours in the same file can all request the same
@@ -134,7 +135,7 @@ function move(w: Walker, others: Disc[], dt: number) {
   const stride = w.one.member.spec.scale * w.one.member.spec.species.walk.stride
   const lead = Math.max(0, stride - Math.hypot(w.rawX - w.x, w.rawZ - w.z))
   const weight = Math.min(1, lead / Math.max(.001, Math.hypot(w.steerX, w.steerZ)))
-  let x = w.rawX + weight * w.steerX, z = w.rawZ + weight * w.steerZ
+  let x = back?.x ?? w.rawX + weight * w.steerX, z = back?.z ?? w.rawZ + weight * w.steerZ
   for (let pass = 0; pass < 8; pass++) {
     if (continuous) {
       const dx = x - w.x, dz = z - w.z, d = Math.hypot(dx, dz)
@@ -167,6 +168,43 @@ function move(w: Walker, others: Disc[], dt: number) {
   }
 }
 
+// In the last stretch of the evening walk the deeper seats have priority.
+// A late join or a car can put a follower in front of the file. If the
+// leader stalls, retrace the follower's own last few prints, then try again.
+// The ordinary step limit and separating planes apply on the way back too.
+function yieldTrack(w: Walker, family: Walker[], dt: number) {
+  const { member, plan, group, trip } = w.one
+  const { phase, cycle, stops } = plan.groups[group]
+  const last = member.legs.at(-1)
+  const clock = ((w.time + phase) % cycle + cycle) % cycle
+  if (dt < 0 || trip || !last || last.to !== stops.length - 1 || clock < last.start - 35) {
+    w.track.length = w.retreat = w.stalled = 0
+    return
+  }
+  const tail = w.track.at(-1)
+  if (!w.retreat && (!tail || Math.hypot(w.x - tail.x, w.z - tail.z) >= .25)) {
+    w.track.push({ x: w.x, z: w.z })
+    if (w.track.length > 14) w.track.shift()
+  }
+  if (!w.retreat && w.track.length > 1 && family.some(b => b.stalled > 2 &&
+    (b.one.member.legs.at(-1)?.start ?? Infinity) < last.start &&
+    Math.hypot(b.x - w.x, b.z - w.z) < b.radius + w.radius + .3)) {
+    w.retreat = 5
+  }
+  if (w.retreat) {
+    w.retreat = Math.max(0, w.retreat - dt)
+    while (w.track.length) {
+      const p = w.track.at(-1)!
+      if (Math.hypot(w.x - p.x, w.z - p.z) > .03) {
+        w.steerX = w.steerZ = 0
+        return p
+      }
+      w.track.pop()
+    }
+    return w
+  }
+}
+
 export function yetiCrowd(family: readonly Resident[]) {
   const walkers = family.map(walker)
   const others: Disc[] = []
@@ -190,7 +228,10 @@ export function yetiCrowd(family: readonly Resident[]) {
       if (dt > 0) steer(w, b, shown - b.time)
       others.push(b)
     }
-    move(w, others, dt)
+    const back = yieldTrack(w, walkers, dt)
+    move(w, others, dt, back)
+    w.stalled = dt > 0 && !back && Math.hypot(w.x - w.rawX, w.z - w.rawZ) > .3 &&
+      Math.hypot(w.x - w.oldX, w.z - w.oldZ) < .08 * dt ? w.stalled + dt : 0
     plant(w, dt)
   }
 }
