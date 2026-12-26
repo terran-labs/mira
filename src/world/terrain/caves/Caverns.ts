@@ -103,6 +103,10 @@ function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number)
   return normal.x * x + normal.y * z >= -12
 }
 
+function hasMinerals(c: CavernPlacement): boolean {
+  return Boolean(c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow && !c.magmaPool)
+}
+
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
 
@@ -905,7 +909,7 @@ export class Caverns implements System {
     }
     let wonders: CavernWondersObject | null = null
     const c = entry.placement
-    const finds = c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow
+    const finds = hasMinerals(c)
       ? planCaveFinds(this.sampler.data, c, volume) : []
     if (wondersPlan && (wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
@@ -1546,7 +1550,8 @@ export class Caverns implements System {
       yield* outerOf(entry.far.rock)
     }
     const planned = this.sampler.data.caverns ?? []
-    if (planned.length && caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0) yield this.findWarmMesh()
+    const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
+    if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null

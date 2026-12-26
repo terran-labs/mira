@@ -62,7 +62,7 @@ import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt, worldSpringCaves } from './springCaveLayout'
-import { cavernMagmaPoolSurfaceAt, springAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
+import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
 import { SpringCaves } from './SpringCaves'
 import { Caverns } from './caves/Caverns'
 import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
@@ -2183,7 +2183,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheZ = new Float64Array(8)
   private liquidCacheSurf = new Float64Array(8)
   private liquidCacheGround = new Float64Array(8)
-  /** 0 = dry (null), 1 = sea, 2 = inland. */
+  /** 0 = dry (null), 1 = sea, 2 = inland, 3 = cave spring. */
   private liquidCacheCode = new Int8Array(8)
   private liquidCacheCount = 0
   private liquidCacheHead = 0
@@ -2349,14 +2349,14 @@ export class ProceduralTerrain implements Terrain {
       surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     }
     if (this.hasInland && this.data.caverns?.length) {
-      surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
       // The surface sampler sees the mountain roof above a real opening.
       // Sample the driven bed here, leaving the exterior height intact.
-      const c = springAt(this.data.caverns, wx, wz)
-      if (c && c.mineralPool!.surface > surface) {
+      if (c?.magmaPool) surface = c.magmaPool.surface
+      else if (c?.mineralPool) {
         const s = (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ
         ground = springBed(c, wx, wz, floorAt(c, s) + FLOOR_LIFT)
-        surface = c.mineralPool!.surface
+        surface = c.mineralPool.surface
         spring = true
       }
     }
@@ -2412,9 +2412,8 @@ export class ProceduralTerrain implements Terrain {
     let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     if (this.data.caverns?.length) {
-      surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
-      const spring = springAt(this.data.caverns, wx, wz)?.mineralPool
-      if (spring) surface = Math.max(surface, spring.surface)
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
+      surface = c?.magmaPool?.surface ?? c?.mineralPool?.surface ?? surface
     }
     return surface
   }

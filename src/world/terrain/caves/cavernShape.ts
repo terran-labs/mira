@@ -292,9 +292,9 @@ export interface CavernPlacement {
   hasCrystals?: boolean
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
-  /** Optional recessed shallow magma pool inside the rear chamber on active volcanic worlds (#705 Phase 3). */
   /** A perched spring and its ceiling seep. Coordinates are canonical world metres. */
   mineralPool?: { x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
+  /** Recessed basalt basin on active volcanic worlds (#705). */
   magmaPool?: { x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
@@ -395,11 +395,18 @@ export function springBed(c: CavernPlacement, x: number, z: number, floor: numbe
   return (p.surface - 0.85) * (1 - bank) + floor * bank
 }
 
-export function springAt(caverns: readonly CavernPlacement[], x: number, z: number) {
-  for (const c of caverns) {
-    const p = c.mineralPool
-    if (p && (x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) return c
+/** Canonical coordinates. A single pass for both kinds on the wheel sampling path. */
+export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: number, above: number) {
+  let hit: CavernPlacement | undefined
+  for (let i = 0; i < caverns.length; i++) {
+    const c = caverns[i], p = c.magmaPool ?? c.mineralPool
+    if (!p || p.surface <= above) continue
+    if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) {
+      hit = c
+      above = p.surface
+    }
   }
+  return hit
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */

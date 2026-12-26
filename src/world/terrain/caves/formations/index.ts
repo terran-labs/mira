@@ -25,7 +25,7 @@ export {
   type WonderLod,
 } from './types'
 
-/** Applied when a cavern's near mesh is built. Keep unfinished formations out of ordinary play. */
+/** Fraction of eligible sites populated when the near mesh is built. */
 export const caveDripstoneDensity = defineParam({
   id: 'terrain.caveDripstoneDensity', label: 'Cave dripstone density', group: 'Terrain', scope: 'client',
   default: 0.66, min: 0, max: 1, step: 0.05,
