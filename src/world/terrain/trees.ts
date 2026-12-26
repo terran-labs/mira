@@ -228,6 +228,8 @@ export function treeSolidsOf(
   out: TreeSolid[] = SOLIDS, drawnTop?: number,
 ): number {
   const { trees, treeOriginalSlots, seed } = data
+  out[0] ??= blankSolid()
+  out[1] ??= blankSolid()
   const k = i * TREE_STRIDE, species = trees[k + 4], scale = trees[k + 3], ground = trees[k + 1]
   if (species === SPECIES.redwoodStump) {
     // An old stump: the upright cylinder its model is grown inside, from a metre under the ground.
@@ -265,7 +267,8 @@ export function treeSolidsOf(
     setSolid(out[count++], 'cylinder', x, ground + (footTop - 1) * 0.5, z, 0, 1, 0, (footTop + 1) * 0.5, foot.radius * girth)
   }
   if (top > join) {
-    const crown = out[count++] ??= blankSolid()
+    const crown = out[count] ??= blankSolid()
+    count++
     setSolid(crown, 'cone', x + dx, ground + (join + top) / 2, z + dz, 0, 1, 0, (top - join) / 2, radius)
   }
   return count

@@ -36,7 +36,10 @@ function fly(h: ReturnType<typeof harness>, top: number, name: string, ground = 
         expect(Number.isFinite(jet.body.linvel().z)).toBe(true)
       }
       expect(touched, name + ' at ' + fraction).toBe(true)
-      expect(jet.body.translation().z, name + ' at ' + fraction).toBeGreaterThan(0)
+      // A curved trunk (Sunvault) can divert the Jet around the post.
+      // Crossing its Z plane is fine as long as it left the flight line.
+      const p = jet.body.translation()
+      expect(p.z > 0 || Math.abs(p.x) > jet.size / 4, name + ' at ' + fraction).toBe(true)
     }
   } finally { jet.dispose(); h.world.free() }
 }
@@ -66,8 +69,12 @@ it('legacy conifers, broadleaves and palms stay solid to the top', () => {
     const g = treeShape(species)
     g.computeBoundingBox()
     const trees = new Float32Array([0, 0, 0, 1, species]), out: TreeSolid[] = [blankSolid(), blankSolid()]
-    treeSolidsOf({ trees, seed: 7, treeOriginalSlots: undefined }, 0, 0, 0, false, out)
-    expect(Math.max(...out.map(s => s.y + s.half))).toBeCloseTo(g.boundingBox!.max.y - FOOT_SINK[species])
+    const count = treeSolidsOf({ trees, seed: 7, treeOriginalSlots: undefined }, 0, 0, 0, false, out)
+    const tip = g.boundingBox!.max.y - FOOT_SINK[species]
+    expect(Math.max(...out.map(s => s.y + s.half))).toBeCloseTo(tip)
+    const h = harness(0, false)
+    for (const piece of out.slice(0, count)) h.world.createCollider(treeCollider(piece, true))
+    fly(h, tip, String(species))
     g.dispose()
   }
 })

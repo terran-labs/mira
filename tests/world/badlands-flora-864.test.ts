@@ -2,6 +2,7 @@
 import * as THREE from 'three/webgpu'
 import { afterAll, describe, expect, it } from 'vitest'
 import { wrapDelta } from '../../shared/wrap'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { presetCell } from '../../src/core/quality'
 import { curveParam, updateCurve } from '../../src/world/curve'
 import { spaceBaseDiscs } from '../../src/world/architecture/baseFootprint'
@@ -148,6 +149,28 @@ describe('Badlands native plants (#864)', () => {
         last = g.index!.count
         g.dispose()
       }
+    }
+  })
+
+  it('a flight through the upper trunk hits both cottonwood and juniper', async () => {
+    await initPhysics()
+    const sim = createWorld(0)
+    const grove = createGrove(new THREE.Scene(), world(373048).sampler, [], sim)!
+    try {
+      for (const kind of ['cottonwood', 'juniper'] as const) {
+        const p = grove.sites.find(s => s.kind === kind)!
+        const model = growPlant(kind, 0)
+        model.computeBoundingBox()
+        const top = model.boundingBox!.max.y * p.scale
+        model.dispose()
+        grove.syncColliders(p.x, p.z)
+        sim.step()
+        const ray = new RAPIER.Ray({ x: p.x, y: p.y + top * .9, z: p.z + 1 }, { x: 0, y: 0, z: -1 })
+        expect(sim.castRay(ray, 2, true), kind).not.toBeNull()
+      }
+    } finally {
+      grove.dispose()
+      sim.free()
     }
   })
 

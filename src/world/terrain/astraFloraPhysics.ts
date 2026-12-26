@@ -49,6 +49,8 @@ export interface SolidTrunkSite {
   timber?: Timber
   /** Horizontal reach including roots, for steering. */
   radius: number
+  /** Drawn top above the root for species with a separate crown. */
+  crownTop?: number
   /** Full vertical height (m) of the trunk above `y`. */
   height: number
   /** Optional live visibility gate: when false, trunk colliders and solid queries exclude this site (#1247). */

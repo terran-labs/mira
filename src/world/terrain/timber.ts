@@ -48,7 +48,7 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
   eachSpan(timber, (x, z, x1, z1, r) => {
     radius = Math.max(radius, Math.hypot(x, z) + r, Math.hypot(x1, z1) + r)
   })
-  return { x: p.x, y: p.y, z: p.z, radius, height: shape.height * scale, timber }
+  return { x: p.x, y: p.y, z: p.z, radius, height: shape.height * scale, crownTop: shape.crownTop && shape.crownTop * scale, timber }
 }
 
 // Clip each piece of wood to the part a vehicle can hit. Bark diving beneath a slope
@@ -144,7 +144,7 @@ export function barkDiscs(wood: Timber): readonly BarkDisc[] {
   return discs
 }
 
-type Site = { y: number; height: number; radius: number; timber?: Timber }
+type Site = { y: number; height: number; crownTop?: number; radius: number; timber?: Timber }
 
 export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
   const parts = site.timber?.core
@@ -168,10 +168,9 @@ export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: nu
   }
   // Continue only the main post into the crown. Prop roots and side branches
   // must never turn into extra towers. Flexible stems already have a chain.
-  const wood = site.timber
-  if (!wood || wood.core || !wood.shape.crownTop) return
+  if (site.timber?.core || !site.crownTop) return
   const leader = parts.find(p => p.bottom === -1 && p.top === site.height)
-  const extra = wood.shape.crownTop * wood.scale - site.height
+  const extra = site.crownTop - site.height
   if (leader && extra > 0.001) {
     const half = extra / 2
     yield world.createCollider(RAPIER.ColliderDesc.cone(half, leader.r)
