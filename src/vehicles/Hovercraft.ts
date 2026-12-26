@@ -562,6 +562,9 @@ export class Hovercraft extends Vehicle {
     ray.dir.x=d.x; ray.dir.y=d.y; ray.dir.z=d.z
     const hit=castWheelGround(this.rays,world,ray.origin,ray.dir,range+PAD_RAY_BIAS,this.body)
     if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || !(d.dot(hit.normal)<-.05)) return null
+    // The raised origin rescues pads under terrain. A vehicle above the pad
+    // is a bumper collision, not a surface the air cushion can push against.
+    if (hit.timeOfImpact < PAD_RAY_BIAS && supportingVehicle(hit.collider)) return null
     return hit
   }
 

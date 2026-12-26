@@ -12,7 +12,7 @@ export function supportingVehicle(collider: RAPIER.Collider | null): RAPIER.Rigi
  */
 export function vehicleLoad(target: RAPIER.RigidBody | null, load: number, speed: number,
   mass: number, wheels: number, dt: number, gravity: number): number {
-  if (!target) return load
+  if (!target?.isDynamic()) return load
   const reduced = 1 / (1 / mass + target.invMass())
   const limit = (2 * mass * gravity + reduced * Math.max(0, -speed) / dt) / wheels
   return Math.max(0, Math.min(load, limit))

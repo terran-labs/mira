@@ -577,7 +577,6 @@ function moveToward(v: number, target: number, step: number): number {
 }
 
 const UP = new THREE.Vector3(0, 1, 0)
-/** Wheel rays hit TerrainMask 257 only (Vhicl 21: layers Default and 8): never vehicles. */
 const RAY_GROUPS = WHEEL_GROUND_GROUPS
 
 /**
@@ -1894,6 +1893,7 @@ export class MiraBuggy extends Vehicle {
         const wy = liftF + Math.max(0, -ub.r12) * pressF
         const wz = -ub.r22 * pressF - wall.normal.z * pressF * 0.2
         const hitAt = this.v2.set(ox + dir.x * wall.timeOfImpact, oy + dir.y * wall.timeOfImpact, oz + dir.z * wall.timeOfImpact)
+        reactAt(supportingVehicle(wall.collider), hitAt, wx, wy, wz, dt)
         // Blend force partly at contact (nose-up climb) and partly at body centre to avoid flipping back.
         ub.addForce(this.v3.set(wx * 0.55, wy * 0.55, wz * 0.55))
         ub.addForceAtPosition(this.v3.set(wx * 0.45, wy * 0.45, wz * 0.45), hitAt)

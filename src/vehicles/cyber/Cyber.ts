@@ -1178,6 +1178,8 @@ export class Cyber extends Vehicle {
         const hrx = ORIGIN.x + climbDirX * wall.timeOfImpact - comX
         const hry = ORIGIN.y + climbDirY * wall.timeOfImpact - comY
         const hrz = ORIGIN.z + climbDirZ * wall.timeOfImpact - comZ
+        POINT.x = hrx + comX; POINT.y = hry + comY; POINT.z = hrz + comZ
+        reactAt(supportingVehicle(wall.collider), POINT, wxF, wyF, wzF, dt)
         fx += wxF; fy += wyF; fz += wzF
         tx += (hry * wzF - hrz * wyF) * 0.45
         ty += (hrz * wxF - hrx * wzF) * 0.45

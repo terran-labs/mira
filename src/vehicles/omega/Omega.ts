@@ -164,7 +164,6 @@ const DROOP_EXTRA = 0.5
 const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
-/** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = WHEEL_GROUND_GROUPS
 const CLIMB_GROUPS = WHEEL_CLIMB_GROUPS
 /** What the body itself rests on or clears, roof down or in the air: timber counts (issue 1011). */
@@ -1133,6 +1132,7 @@ export class Omega extends Vehicle {
         const hrx = (ORIGIN.x + climbDirX * wall.timeOfImpact) - comX
         const hry = (ORIGIN.y + climbDirY * wall.timeOfImpact) - comY
         const hrz = (ORIGIN.z + climbDirZ * wall.timeOfImpact) - comZ
+        reactAt(supportingVehicle(wall.collider), POINT.set(hrx + comX, hry + comY, hrz + comZ), wx, wy, wz, dt)
         fx += wx; fy += wy; fz += wz
         // Keep climbing torque moderate so the nose climbs cleanly up onto the wall or vehicle hood.
         tx += (hry * wz - hrz * wy) * 0.45
