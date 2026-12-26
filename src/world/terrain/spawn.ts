@@ -303,9 +303,10 @@ export function baseParts({ data }: HeightSampler): readonly Standing[] {
  * "Face open country". So the base stands to one side or behind, and the view is chosen as on any other pad (#1104).
  * Where no such view exists, or the welcome step is off, it faces the ramp, whose lane the landing keeps clear.
  */
-function baseHeading(sampler: HeightSampler, { x, z, heading }: { x: number; z: number; heading: number }): number {
+function baseHeading(sampler: HeightSampler, { x, z, heading, terrace }: { x: number; z: number; heading: number; terrace?: object }): number {
   if (!arrivalWelcome.value) return heading
-  const view = arrivalView(sampler, x, z, designedHeading(sampler.data, x, z).heading, baseParts(sampler))
+  // A landing made for its view was made for that heading (#1251).
+  const view = arrivalView(sampler, x, z, terrace ? heading : designedHeading(sampler.data, x, z).heading, baseParts(sampler))
   return view.hemmed ? heading : view.heading
 }
 
@@ -370,7 +371,7 @@ export function designedArrival(sampler: HeightSampler): { x: number; z: number;
  */
 export function materializationPointOf(sampler: HeightSampler): SpawnSpot {
   const { x, z, heading: designed, rule } = designedArrival(sampler)
-  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, { x, z, heading: designed })
+  const heading = rule === 'route' ? designed : rule === 'base' ? baseHeading(sampler, baseApproach(sampler)!)
     : welcomeHeading(sampler, x, z, designed)
   return { x, y: sampler.heightAt(x, z) + SPAWN_CLEARANCE, z, heading }
 }

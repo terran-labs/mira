@@ -14,6 +14,7 @@
  *     `[-size/2, size/2)` wrapping planet (all 4 quadrants + antipode, spherically horizon-culled).
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { shapedGround } from '../architecture/baseFootprint'
 import { buildButtress } from './alpineCliffs/buttress'
 import { createGranite } from './alpineCliffs/granite'
 import { buildKnob } from './alpineCliffs/meadow'
@@ -211,7 +212,7 @@ function* plantingSteps(data: TerrainData, sampler: HeightSampler): Generator<Sl
       if (Math.hypot(wrapDelta(x, cave.x, size), wrapDelta(z, cave.z, size)) < cave.clearRadius + radius + 8) return null
     }
     for (const base of data.spaceBases ?? []) {
-      if (Math.hypot(wrapDelta(x, base.x, size), wrapDelta(z, base.z, size)) < Math.max(base.footprintRadius, base.gradeRadius ?? 0) + radius + 12) return null
+      if (shapedGround(base).some(d => Math.hypot(wrapDelta(x, d.x, size), wrapDelta(z, d.z, size)) < d.r + radius + 12)) return null
     }
     if (data.monument) {
       if (Math.hypot(wrapDelta(x, data.monument.x, size), wrapDelta(z, data.monument.z, size)) < data.monument.radius + radius + 16) return null

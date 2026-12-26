@@ -21,6 +21,7 @@ import { smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { wrapDelta } from '../../../../shared/wrap'
+import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, FLOOR_MARGIN, PIT_EDGE, type CavernArchetype, type CavernPlacement,
   centreline, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
@@ -151,7 +152,7 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }

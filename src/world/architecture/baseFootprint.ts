@@ -33,6 +33,12 @@ function outerRadius(base: SpaceBasePlacement): number {
   return Math.max(base.gradeRadius ?? 0, base.footprintRadius, base.plinthRadius)
 }
 
+/** All the ground a base has shaped, as discs: round the base, and round its landing where that stands apart (#1251). Nothing later may dig there. */
+export function shapedGround(base: SpaceBasePlacement): readonly BaseDisc[] {
+  const own = { x: base.x, z: base.z, r: outerRadius(base) }, apart = base.featured?.terrace
+  return apart ? [own, apart] : [own]
+}
+
 /** The radius a part stands on, or undefined for the roads, which are laid out along their lines below. */
 function solid(p: ArchPrimitive): number | undefined {
   switch (p.kind) {

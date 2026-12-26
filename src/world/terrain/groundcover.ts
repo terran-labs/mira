@@ -28,6 +28,7 @@
  */
 import { RUT_HALF_TRACK } from './ruts'
 import { plateClearings, singerClearings } from '../chime/sites'
+import { shapedGround } from '../architecture/baseFootprint'
 import { captureGroundCoverReach, effectiveGroundCoverGridN } from '../../core/captureLimits'
 import { longFrames } from '../../core/longFrames'
 import { deferTextureDispose } from '../../core/textureLifecycle'
@@ -1834,15 +1835,18 @@ class Layer {
     const spaceBases = data.spaceBases
     if (spaceBases && spaceBases.length) {
       for (let i = 0; i < spaceBases.length; i++) {
-        const sb = spaceBases[i]
-        // No boulders on the pad or its graded approach lanes (#542).
-        const clearR = Math.max(sb.plinthRadius + 4, sb.gradeRadius ?? 0)
-        const cr = treadRad + clearR
-        let dx = cx - sb.x
-        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
-        let dz = cz - sb.z
-        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: sb.x, z: sb.z, r2: clearR * clearR })
+        // No boulders on the pad or its graded approach lanes (#542), or on a landing that stands apart (#1251).
+        const sb = spaceBases[i], apart = sb.featured?.terrace
+        for (let k = apart ? 1 : 0; k >= 0; k--) {
+          const { x, z } = k ? apart! : sb
+          const clearR = k ? apart!.r : Math.max(sb.plinthRadius + 4, sb.gradeRadius ?? 0)
+          const cr = treadRad + clearR
+          let dx = cx - x
+          if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+          let dz = cz - z
+          if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+          if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x, z, r2: clearR * clearR })
+        }
       }
     }
 
