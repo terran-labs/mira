@@ -2500,9 +2500,9 @@ export class Shell implements System {
       this.openMenu()
     }
   }
-  /** Start the visible arrival after the world is ready to draw. */
   /** The last look for where to arrive, under the cover and in pieces. */
   onSettleWorldArrival?: () => Promise<void> | undefined
+  /** Start the visible arrival after the world is ready to draw. */
   onPrepareWorldArrival?: () => void
   onCancelWorldArrival?: () => void
   /** The vehicle's arrival starts. `lead` is seconds before the camera lands, when it starts early (issue 423). */

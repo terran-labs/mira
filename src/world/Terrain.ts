@@ -9,6 +9,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
+import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
@@ -203,8 +204,8 @@ export interface Terrain {
    * vehicle stands when it is asked once more: it stays there while the place is clear.
    */
   meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
-  /** Look for that start in pieces, so that no frame waits for it. The next `meetStart` that asks the same has it at once. */
-  meetSettle?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Promise<void>
+  /** The same, a view at a time, so that no frame waits for it. */
+  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
