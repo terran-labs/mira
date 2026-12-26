@@ -599,7 +599,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   /** Drive one active indoor Yeti villager inside the grand Glacial home cave (#1272). */
   function driveCaveVillager(b: Body, t: number, people: readonly WorldPerson[], dt: number) {
     const v = b.caveVillager!, y = b.yeti!, pose = b.pose, look = y.look
-    const state = v.poseAt(shown, pose)
+    // Shield fitting samples poses before the room clock starts. A hidden
+    // village keeps that last sample until the first view through the mouth.
+    const live = Number.isFinite(shown)
+    const state = v.poseAt(live ? shown : t, pose)
     const target = pose.moving ? 0 : guestOf(b, people, 28, guest)
     const warmth = greet(b, target, dt)
     const cruise = v.member.spec.species.walk.speed * v.scale
@@ -613,7 +616,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     look.play = state.play
     look.huddle = 0
     look.pat = false
-    attend(look, turn, .75)
+    if (live) attend(look, turn, .75)
     y.posture(pose, v.member, look, v.ground)
     b.shade.position.y = .05 + (v.ground(pose.x, pose.z) - pose.y) / v.scale
     applyCreaturePose(b.rig, v.member, pose)
