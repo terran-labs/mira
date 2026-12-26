@@ -89,11 +89,15 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
       const { n, cell, corner, clearance, clearPath } = group.grid!
       if (clearPath && !clearPath(p, body)) return false
       for (let k = 0; k < p.n; k++) {
+        // Beyond the entrance keep the curve outside the lamps and the
+        // present hut even when the plant lies behind the camp.
+        const dx = p.x[k]-h.x, dz = p.z[k]-h.z
+        if (dx*dx+dz*dz < 12*12 && Math.abs(dx*a.z-dz*a.x) > 5 && dx*a.x+dz*a.z < 8) return false
         const x = Math.floor((p.x[k]-corner[0])/cell), z = Math.floor((p.z[k]-corner[1])/cell)
         if (x < 0 || z < 0 || x >= n || z >= n || clearance[z*n+x] < body) return false
         if (k && Math.abs(ground(p.x[k], p.z[k])-ground(p.x[k-1], p.z[k-1])) > YETI_MAX_SLOPE*p.ds) return false
       }
-      return misses(p, site.parking, 3.3 + body)
+      return misses(p, point(4.98, 5.94), coatRadius(i) + .34) && misses(p, site.parking, 3.3 + body)
     }
     const trail = choose(i, approach, species.turnRadius * scale, safe)
     if (!trail) { blocked = true; report?.('Blocked approach for ' + i); return [] }
