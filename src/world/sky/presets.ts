@@ -32,11 +32,11 @@ export const SKY_PRESETS = {
     'sky.nightBrightness': 1, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.4, 'weather.fogDensity': 0.0002,
     'sun.timeOfDay': 11,
   },
-  /** Green scattering haze with a magenta sunset: the Mire's warm, wet sky. */
+  /** Deep emerald-teal scattering with luminous jade-mist breaks: the Mire's Bioluminescent Spore-Veil sky (#1321). */
   'Mire green': {
-    'sky.rayleighR': 8, 'sky.rayleighG': 30, 'sky.rayleighB': 11, 'sky.rayleigh': 1.2,
-    'sky.turbidity': 4, 'sky.mieCoefficient': 0.006, 'sky.mieDirectionalG': 0.8,
-    'sky.nightBrightness': 1.5, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.55, 'weather.fogDensity': 0.0003,
+    'sky.rayleighR': 2.6, 'sky.rayleighG': 22.0, 'sky.rayleighB': 20.5, 'sky.rayleigh': 0.86,
+    'sky.turbidity': 2.3, 'sky.mieCoefficient': 0.0046, 'sky.mieDirectionalG': 0.82,
+    'sky.nightBrightness': 1.45, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044,
     'sun.timeOfDay': 15,
   },
   /** Red and blue scattering with little green, low sun. */

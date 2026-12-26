@@ -176,8 +176,8 @@ export const CLOUD_STRATA: readonly Readonly<CloudStrata>[] = [
   { cumulus: 1, billow: 1, anvil: 1, mid: 0.25, lens: 0.6, cirrus: 0.5, ash: 0.18, tint: [0.94, 0.44, 0.28], shadowTint: [0.34, 0.13, 0.15] },
   // 7 moon: no air, no cloud.
   NO_CLOUDS,
-  // 8 mire: rich humid jade-emerald / moss-teal shadowed bellies with warm chartreuse-mist lit tops.
-  { cumulus: 1.1, billow: 0.3, anvil: 0, mid: 0.8, lens: 0.1, cirrus: 0.3, ash: 0.12, tint: [0.56, 0.78, 0.24], shadowTint: [0.10, 0.34, 0.24] },
+  // 8 mire: Bioluminescent Spore-Veil: deep cavern emerald-teal shaded vapour bellies with luminous pale-jade rims (#1321).
+  { cumulus: 1.0, billow: 0.12, anvil: 0.08, mid: 0.95, lens: 0.35, cirrus: 0.6, ash: 0.08, tint: [0.42, 0.98, 0.78], shadowTint: [0.025, 0.17, 0.18] },
   // 9 Mars (#485): ~0.6% Earth pressure. Zero puffy cumulus or mid decks; only delicate dusty salmon-terracotta high wisps.
   { cumulus: 0, billow: 0, anvil: 0, mid: 0, lens: 0, cirrus: 0.28, ash: 0.08, tint: [0.96, 0.52, 0.34], shadowTint: [0.48, 0.22, 0.16] },
 ]

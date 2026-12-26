@@ -114,7 +114,6 @@ describe('biome-accented cloud palettes across all 9 atmospheric worlds (#677)',
     }
     expect(palettes.size).toBe(CLOUD_STRATA.length - 1)
   })
-
 })
 
 describe('AlienSkyMesh flat-cloud palette compilation and Environment sync (#677)', () => {
