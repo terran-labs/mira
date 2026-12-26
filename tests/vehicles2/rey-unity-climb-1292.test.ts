@@ -12,9 +12,9 @@ import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
+import { boardingPosition } from '../../src/vehicles/rey/omegaTransfer'
 import { reyBootSize } from '../../src/vehicles/rey/params'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
-import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
 import { grow as ice } from '../../src/world/terrain/glacialFlora/glacialSpecies'
 import { grow as mire } from '../../src/world/terrain/mireFlora/flora'
@@ -22,6 +22,13 @@ import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { hullOf } from '../../src/world/terrain/seaShaft'
 import { timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow as tropic } from '../../src/world/terrain/tropicFlora/tropicSpecies'
+import { capturePlayerSwap, createVehicleSwapper, swapPlacement } from '../../src/vehicles/swap'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { centreline, FLOOR_LIFT, floorAt, rockField, toWorld } from '../../src/world/terrain/caves/cavernShape'
+import { applyRealHoleOpenings, supportBelowAt } from '../../src/world/terrain/caves/realHoles'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -123,6 +130,71 @@ async function fixture(config = 0) {
   const dispose = () => { swapper.dispose(); materialize.dispose(); slot.current.dispose(); world.free() }
   return { rey, omega, game, terrain, frame, materialize, enter, exit, land, dispose, swapper }
 }
+
+describe('Rey and Omega on stacked ground', () => {
+  it('swaps in place below a hill in both directions and still climbs on its surface', async () => {
+    const { rey, omega, terrain, enter, land, exit, materialize, dispose } = await fixture()
+    try {
+      terrain.heightAt = () => 30
+      terrain.supportBelow = (_x, y) => y < 25 ? 0 : 30
+      const { x, z } = rey.body.translation()
+      enter()
+      expect(omega.boarding).toBe(false)
+      expect(omega.body.translation()).toMatchObject({ x, z })
+      expect(omega.body.translation().y).toBeLessThan(3)
+      land()
+      exit()
+      expect(rey.body.translation()).toMatchObject({ x, z })
+      expect(rey.body.translation().y).toBeLessThan(3)
+      expect(rey.rig.object.parent).toBe(rey.object)
+      materialize.cancel(rey)
+      rey.snapPose(new T.Vector3(x, 30 + rey.restHeight(), z), new T.Quaternion())
+      enter()
+      expect(omega.boarding).toBe(true)
+    } finally { dispose() }
+  })
+
+  it.each([['ice', 526290], ['volcanic', 982014], ['alpine', 373048]] as const)(
+    'keeps both directions below deep roofs on public %s %i', (planet, seed) => {
+      const data = generateTerrain(seed, settingsForRecipe(planetById(planet)!))
+      sealSeam(data)
+      applyRealHoleOpenings(data)
+      const sampler = new HeightSampler(data)
+      const heightAt = (x: number, z: number) => sampler.heightAt(x, z)
+      const supportBelow = (x: number, y: number, z: number) => supportBelowAt(data, x, y, z, heightAt(x, z)).y
+      const terrain = { heightAt, supportBelow }
+      const still = new T.Vector3()
+      const up = new T.Vector3(0, 1, 0)
+      let poses = 0
+      for (const cave of data.caverns ?? []) {
+        for (let i = 1; i < 20; i++) {
+          const s = cave.length * i / 20
+          const floor = floorAt(cave, s) + FLOOR_LIFT
+          for (const side of [-.4, 0, .4]) {
+            const t = centreline(cave, s) + side * cave.tunnelHalf
+            const { x, z } = toWorld(cave, s, t, { x: 0, z: 0 })
+            const hill = heightAt(x, z)
+            if (hill - floor < 4) continue
+            // Require open space at boot, body and head height along the curved bore.
+            if ([.3, 1, 1.7].some(h => rockField(cave, s, t, floor + h,
+              Math.max(hill, floor + h + 6), { value: 0, skin: 0 }).value > -.2)) continue
+            for (let k = 0; k < 8; k++) {
+              const rotation = new T.Quaternion().setFromAxisAngle(up, k * Math.PI / 4)
+              const pose = { position: { x, y: floor + 1, z }, rotation, linvel: still, angvel: still, atRest: true }
+              for (const entering of [true, false]) {
+                const mark = boardingPosition(pose, rotation, entering, entering ? .95 : 1, terrain)
+                const place = swapPlacement(pose, entering ? 'omega' : 'rey', terrain)
+                if (mark || !(place.position.y < hill)) throw Error(JSON.stringify({ pose, entering, floor, hill, mark, place }))
+              }
+              poses++
+            }
+          }
+        }
+      }
+      expect(poses).toBeGreaterThan(0)
+    },
+  )
+})
 
 describe('Rey in the cabin and on foot', () => {
   it.each(['fig', 'Crown', 'bristlecone'])('keeps the arriving truck clear of a %s beside Rey', async kind => {
