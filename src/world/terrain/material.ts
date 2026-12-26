@@ -2111,7 +2111,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const deposit = fine.mul(0.52).add(mid.mul(0.78)).add(grains.mul(0.39)).toVar()
       const lip = d.sub(edge - 0.76).add(grains.mul(0.035)).toVar()
       const kerb = smoothstep(aa.negate(), aa, lip).toVar()
-      const verge = d.add(deposit.mul(0.32))
+      const verge = d.add(deposit.mul(0.19))
       const cover = float(1).sub(smoothstep(float(edge - 0.17).sub(aa), float(edge + 0.18).add(aa), verge))
       const reveal = phase.y.mul(invHermite(foot, 0.04, 7)).toVar()
       // Wind carries fines across the shoulders in broken patches. Keep this
@@ -2152,7 +2152,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const polish = float(1).sub(smoothstep(0.12, far.mul(0.62).add(0.72), float(wheel)))
         .mul(rutPadFade).mul(invHermite(camDist, 145, 1 / 85)).mul(pat.x.mul(-0.38).add(1)).toVar()
       const dust = float(0.91).sub(weight.mul(0.05)).sub(pat.x.mul(0.13))
-      const glass = mix(dust, float(0.31).add(pat.x.mul(0.13)), polish)
+      const glass = mix(dust, float(0.24).add(pat.x.mul(0.13)), polish)
       const rough = mix(mix(glass, float(0.73), pat.w), float(0.93), pat.y.mul(0.65))
       // Retain partial coverage as the rebate narrows below one pixel.
       const ember = float(pat.y).mul(float(pat.y)).mul(hermite(mid.add(fine.mul(0.35)), 0.06, 4))
@@ -2165,10 +2165,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const basaltColour = (ground: GroundNode, pat: GroundNode, aux: GroundNode, grit: GroundNode) => {
     // The sky already provides the highlights. Keep the diffuse return low,
     // especially on Fire where the sun and lava both light the upper faces.
-    const stone = mix(vec3(0.0011, 0.0013, 0.0018), vec3(0.007, 0.008, 0.01), pat.x)
-    const dust = mix(stone, vec3(0.010, 0.009, 0.008), pat.x.mul(pat.x).mul(0.46))
-    const worn = mix(dust, stone.mul(vec3(0.48, 0.55, 0.65)), aux.w)
-    const kerb = mix(vec3(0.005, 0.005, 0.006), vec3(0.021, 0.019, 0.018), pat.x)
+    const stone = mix(vec3(0.007, 0.0075, 0.009), vec3(0.015, 0.016, 0.019), pat.x)
+    const dust = mix(stone, vec3(0.023, 0.021, 0.020), pat.x.mul(pat.x).mul(0.46))
+    const worn = mix(dust, stone.mul(vec3(0.71, 0.78, 0.89)), aux.w)
+    const kerb = mix(vec3(0.013, 0.013, 0.014), vec3(0.034, 0.031, 0.030), pat.x)
     const slab = mix(worn, kerb, pat.w).mul(grit.mul(0.32).add(1))
     return mix(ground, slab.mul(float(1).sub(pat.y.mul(0.32))), pat.z)
   }
