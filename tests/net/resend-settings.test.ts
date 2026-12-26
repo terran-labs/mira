@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { NetClient } from '../../src/net'
 import { params } from '../../shared/params'
+import { ParamOutbox } from '../../src/net/paramOutbox'
 
 afterEach(() => { vi.restoreAllMocks(); params.set('world.gravity', 9.81) })
 
@@ -11,6 +12,8 @@ function client(state: { open: boolean; welcomed: boolean; everWelcomed: boolean
     conn: { state: state.open ? 'open' : 'closed' }, welcomed: state.welcomed, everWelcomed: state.everWelcomed,
     unsentWorld: new Map(), game: { host: state.host }, id: state.id, send: vi.fn(),
   })
+  // World settings leave through the outbox (#967); here its tick ends at once and it writes to the same spy.
+  net.paramOutbox = new ParamOutbox(msg => net.send(msg), () => true, run => run())
   return net
 }
 

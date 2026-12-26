@@ -109,6 +109,8 @@ import { LocalRescue, StuckTimer, inStickyLiquid } from '../modes/Koth'
 import { attachVehicleEffects } from '../vehicles/effects'
 import { ServerClock } from './Clock'
 import { Connection, closePreconnectedSocket, preconnectRoomSocket, serverUrl } from './Connection'
+import { ParamOutbox } from './paramOutbox'
+import type { ParamWireValue } from '../../shared/protocol'
 import { VehicleNameplates as NameTags, type NameplateInfo as TagInfo } from '../ui/nameplates/VehicleNameplates'
 import { terrainOcclusion } from '../ui/nameplates/terrain'
 import { planetDayLength } from '../world/sky/dayCycle'
@@ -574,6 +576,10 @@ export class NetClient implements System {
    * room's. A host gets them back on the next welcome (resendUnsent).
    */
   private readonly unsentWorld = new Map<string, ParamValue>()
+  /** The room's welcome said it takes several world settings in one message (#967). */
+  private roomBatchesParams = false
+  /** World settings changed in one tick leave as one message (src/net/paramOutbox.ts). */
+  private readonly paramOutbox = new ParamOutbox(msg => this.conn.send(JSON.stringify(msg)), () => this.roomBatchesParams)
   private sendTimer = 0
   private pingTimer = 0
   private pingsSent = 0
@@ -3239,6 +3245,8 @@ export class NetClient implements System {
   // -------------------------------------------------------------------------------------
 
   private send(msg: ClientMessage): void {
+    // World settings waiting for the end of the tick go first: the wire keeps the order of events.
+    this.paramOutbox.flush()
     this.conn.send(JSON.stringify(msg))
   }
 
@@ -3410,6 +3418,7 @@ export class NetClient implements System {
         this.bounds.slot = msg.slot
         if (this.arrivalSpawnNeeded && this.ctx.terrain.ready !== false) this.placeArrivalAfterWelcome()
         this.everWelcomed = true
+        this.roomBatchesParams = msg.paramBatch === true
         this.resendUnsent()
         if (!this.arrivalPlacementPending && !this.rebuildingLateArrival) this.announcePose()
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
@@ -3836,8 +3845,9 @@ export class NetClient implements System {
     // Before hello carries our world; once hello is in flight or a welcome has arrived, a change
     // made while disconnected or awaiting welcome waits in unsentWorld so we apply it if host.
     if (!this.connected) { if (this.everWelcomed || this.helloSent) this.unsentWorld.set(id, value); return }
-    // Presets are local actions too, so they sync like slider moves.
-    this.send({ type: 'param', id, value })
+    // Presets are local actions too, so they sync like slider moves. A whole world pasted or
+    // reset in one tick leaves as one message, which the room takes whole (#967).
+    this.paramOutbox.push(id, value as ParamWireValue)
   }
 
   /** What the browser saw when the last socket died, sent once with the next hello. */

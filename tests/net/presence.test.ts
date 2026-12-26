@@ -35,7 +35,7 @@ describe('aggregate presence', () => {
     for (const p of PLANETS) expect(recipeIdForLook(p.values['terrain.look'])).toBe(p.id)
     expect(recipeIdForLook(999)).toBeNull(); expect(recipeIdForLook('2')).toBeNull()
   })
-  it('reflects an idle world reset even with a connected spectator', () => {
+  it('keeps a private world for a connected spectator, and reflects the idle reset once they have gone', () => {
     let now = 1000
     const r = new Room('idle', { now: () => now })
     const peer: Peer = { send() {}, close() {} }
@@ -44,7 +44,11 @@ describe('aggregate presence', () => {
     for (let i = 0; i < 320; i++) {
       now += 1000; r.receive(peer, JSON.stringify({ type: 'ping', t: i }))
     }
-    expect(r.presence().players).toBe(1)
+    // Connected, though never driving: a private room never resets under them (#965).
+    expect(r.presence()).toMatchObject({ players: 1, recipeId: 'alpine', seed: 123 })
+    r.receive(peer, JSON.stringify({ type: 'leave' }))
+    for (let i = 0; i < 320; i++) { now += 1000; r.tick() }
+    expect(r.presence().players).toBe(0)
     expect(r.presence().recipeId).toBe(new Room('fresh').presence().recipeId)
     expect(r.presence().seed).toBe(new Room('fresh').presence().seed)
   })
