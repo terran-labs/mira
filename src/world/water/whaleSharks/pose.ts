@@ -510,7 +510,10 @@ function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out
   out.turn = hs > 0.3 ? (sz * accx - sx * accz) / (hs * hs) : 0
   // Follow the climb all the way through a pass. As for yaw, a nearly
   // stationary swimmer needn't turn on small changes in the swell.
-  const pitch = Math.atan2(vy, Math.max(hv, .5)) + p0.pitch
+  // The nose leads the centre and the tail follows it. At low speed
+  // take at least a body length over the same interval used for yaw.
+  const run = p0.mood === 'breach' ? .5 : fam.members[mi].length / (2 * H)
+  const pitch = Math.atan2(vy, Math.max(hv, run)) + p0.pitch
   out.pitch = Math.max(-1.35, Math.min(1.35, pitch))
   // A visible roll into every turn, as a heavy body leans on the water.
   out.bank = Math.max(-0.6, Math.min(0.6, out.turn * hs * 0.25)) + p0.bank
@@ -662,8 +665,14 @@ function* launchWindows(plan: WhaleSharkPlan): Generator<SliceStep, void> {
               if (f === fam && j === e.member) continue
               placeAt(plan, f, j, cycleTime(plan, f, t), t, null, q)
               // Include a metre of sway on each route in later cycles.
-              const reach = .55 * (length + f.members[j].length) + 2
-              if (Math.hypot(wrapDelta(p.x, q.x, plan.size), wrapDelta(p.z, q.z, plan.size)) < reach) clear = false
+              const dx = wrapDelta(p.x, q.x, plan.size), dz = wrapDelta(p.z, q.z, plan.size)
+              const span = length + f.members[j].length
+              if (Math.hypot(dx, dz) >= .6 * span + 2) continue
+              // In travelling formation a neighbour can be alongside
+              // the launch without crossing it. Check the beam there,
+              // retaining the full turning circle on crossing courses.
+              if (f === fam && q.mood === 'migrating' && Math.abs(dx * p.fz - dz * p.fx) > .2 * span + 1.25) continue
+              clear = false
             }
           }
         }

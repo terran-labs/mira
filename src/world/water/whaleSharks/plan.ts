@@ -652,13 +652,30 @@ export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOp
   // The partners share the middle of the meeting. Only one family changes formation at a time.
   const meetAt = (f: number): number => draw(seed, Math.min(f, meetOf.get(f)?.partner ?? f), 6) * period
 
+  // Avoid putting a third party in the very water where two pods
+  // are changing formation. A small inlet may have no other stop.
+  const booked = new Map<number, number>()
+  for (const { stop } of meetOf.values()) booked.set(stop.cell, 2)
   for (const fam of families) {
     const f = fam.index
     const ext = { ...drafts[f], index: f, members: fam.members }
     const meet = meetOf.get(f)
-    let stops = ext.stops
+    const pool = stopsByOcean.get(oceanOf[f])!
+    const stops = ext.stops.filter(s => s.cell !== meet?.stop.cell)
+    for (let k = 0; k < stops.length; k++) {
+      const stop = stops[k]
+      if ((booked.get(stop.cell) ?? 0) >= 2) {
+        let best = Infinity
+        for (const other of pool) {
+          if (booked.has(other.cell) || stops.includes(other)) continue
+          const d = Math.hypot(wrapCoord(other.x - stop.x, size), wrapCoord(other.z - stop.z, size))
+          if (d < best) { best = d; stops[k] = other }
+        }
+      }
+      const cell = stops[k].cell
+      booked.set(cell, (booked.get(cell) ?? 0) + 1)
+    }
     if (meet) {
-      stops = stops.filter(s => s.cell !== meet.stop.cell)
       stops.unshift(meet.stop)
     }
     const built = yield* buildLegs(grid, size, sea, stops, ext, o, period, meet ? { ...meet, duration: MEET_SECONDS } : null)

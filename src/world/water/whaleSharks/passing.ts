@@ -24,7 +24,7 @@ interface Chart {
 const KNOT = 2
 // Allow a metre a second for the pass itself, leaving room for the
 // ordinary climb along the route and the rise and fall of the stroke.
-const RATE = 1
+const RATE = .85
 const REACH = 16 // knots each way, enough to ease into a 32 m dive
 const COUNT = 2 * REACH + 1
 const charts = new WeakMap<WhaleSharkPlan, Chart>()
@@ -48,7 +48,12 @@ function crossingGap(a: Body, b: Body, dx: number, dz: number, reverse: boolean)
       const sx = x + v * b.length * b.fx, sz = z + v * b.length * b.fz
       const width = r * a.length + s * b.length + .6
       if (sx * sx + sz * sz >= width * width) continue
-      gap = Math.max(gap, (reverse ? up : down) * a.length + (reverse ? low : high) * b.length + .25)
+      // At a crawl the tips can still climb by the height gained over
+      // half a body. The original sections include .12 radians of pitch.
+      const tiltA = Math.max(0, RATE * 3.2 - .12 * a.length)
+      const tiltB = Math.max(0, RATE * 3.2 - .12 * b.length)
+      const level = (reverse ? up : down) * a.length + (reverse ? low : high) * b.length
+      gap = Math.max(gap, level + Math.abs(u) * tiltA + Math.abs(v) * tiltB + .35)
     }
   }
   return gap
