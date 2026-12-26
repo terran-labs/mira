@@ -565,15 +565,14 @@ export function sampleSnowIndentAt(
  * Emitted once as a shared WGSL function and called per non-empty cell slot.
  */
 /**
- * Evaluate one capsule/footprint record by storage index `idx` against origin-local XZ `lp`.
+ * Evaluate one capsule/footprint record (`d0`, `d1`) against origin-local XZ `lp`.
  * Returns vec4(s, nx, nz, depth) where s >= 2.0 signals outside support.
- * Emitted once as a shared WGSL function so 8 unrolled slot calls stay compact with 0 WGSL loops.
+ * Pass `d0` and `d1` as explicit parameters rather than capturing `sharedStorage` inside
+ * a typed top-level WGSL `Fn`, so WGSLNodeBuilder never emits an out-of-scope `nodeUniform0`
+ * reference in `fragment_terrain` or `fragment_Hearth reflected in snow` (#1286).
  */
-const evalSnowIndentSlotFn = Fn(([lp, idx]: [N, N]) => {
+const evalSnowIndentSlotFn = Fn(([lp, d0, d1]: [N, N, N]) => {
   const out = vec4(10, 0, 0, 0).toVar()
-  const recBase = uint(idx).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
-  const d0 = sharedStorage.element(recBase).toVar()
-  const d1 = sharedStorage.element(recBase.add(1)).toVar()
   const v = d0.zw.sub(d0.xy).toVar()
   const u = lp.sub(d0.xy).toVar()
   const len2 = max(dot(v, v), float(1e-6))
@@ -589,7 +588,7 @@ const evalSnowIndentSlotFn = Fn(([lp, idx]: [N, N]) => {
   })
   return out
 }, {
-  lp: 'vec2', idx: 'float', return: 'vec4',
+  lp: 'vec2', d0: 'vec4', d1: 'vec4', return: 'vec4',
 })
 
 /**
@@ -616,7 +615,8 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
 
           const visitSlot = (idxNode: N) => {
             If(idxNode.greaterThanEqual(0), () => {
-              const ev = evalSnowIndentSlotFn(lp, idxNode).toVar()
+              const recBase = uint(idxNode).mul(2).add(SNOW_INDENT_HEADER_VEC4S).toVar()
+              const ev = evalSnowIndentSlotFn(lp, sharedStorage.element(recBase), sharedStorage.element(recBase.add(1))).toVar()
               If(ev.x.lessThan(SNOW_INDENT_SUPPORT), () => {
                 const cmp = ev.x.add(float(1).sub(min(ev.w, float(1))).mul(0.45)).toVar()
                 const first = bestS.greaterThan(9)
