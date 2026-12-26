@@ -8,7 +8,6 @@
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { worldLavaAltitude } from '../../shared/params'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import type { Game, System } from '../../src/core/Game'
 import { drain, LateJob } from '../../src/core/sliced'
@@ -21,9 +20,10 @@ import { TROPIC_SHORE_BIRDS } from '../../src/world/creatures/tropicBirds'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
-import { floeStartSteps, mountFloes } from '../../src/world/terrain/floes/mount'
+import { floeStartSteps, mountFloes, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { HeightSampler } from '../../src/world/terrain/sampler'
-import { LEAD_KIND, emptyLeadPlan, type LeadPlan } from '../../src/world/terrain/seaLeads'
+import type { LeadPlan } from '../../src/world/terrain/seaLeads'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { sharedTerrain } from './sharedTerrain'
@@ -51,16 +51,17 @@ const eaglesOf = (s: ReturnType<typeof stage>) => createAlpineSky({
 } as unknown as WorldFaunaContext)
 
 /** What three makes a skinned mesh's shader and pipeline from. */
-const shader = (mesh: THREE.SkinnedMesh) => [(mesh.material as THREE.Material).uuid, mesh.skeleton.bones.length, mesh.castShadow, mesh.receiveShadow,
+const shader = (mesh: THREE.SkinnedMesh) => [(mesh.material as THREE.Material).uuid, mesh.skeleton.bones.length, mesh.receiveShadow,
   ...Object.entries(mesh.geometry.attributes).map(([name, a]) => `${name} ${a.array.constructor.name} ${a.itemSize} ${a.normalized}`)].join('|')
 const skins = (scene: THREE.Scene) => {
-  const speck = new Set<string>(), animals: THREE.SkinnedMesh[] = []
+  const speck = new Set<string>(), shadow = new Set<string>(), animals: THREE.SkinnedMesh[] = []
   scene.traverse(o => {
     if (!(o instanceof THREE.SkinnedMesh)) return
-    if (o.name === 'Wildlife warm-up') speck.add(shader(o))
-    else animals.push(o)
+    if (o.name !== 'Wildlife warm-up') { animals.push(o); return }
+    speck.add(shader(o))
+    if (o.castShadow) shadow.add(shader(o))
   })
-  return { speck, animals }
+  return { speck, shadow, animals }
 }
 
 describe('animals sculpted while the shaders compile', () => {
@@ -73,9 +74,12 @@ describe('animals sculpted while the shaders compile', () => {
       const shown = [...s.systems].flatMap(x => [...x.precompileMeshes?.() ?? []])
       for (const mesh of shown) if (mesh instanceof THREE.SkinnedMesh) expect(before.speck).toContain(shader(mesh))
       await s.prepare()
-      const { animals, speck } = skins(s.game.scene)
+      const { animals, speck, shadow } = skins(s.game.scene)
       expect(animals.length).toBeGreaterThan(0)
-      for (const mesh of animals) expect(speck, mesh.name).toContain(shader(mesh))
+      for (const mesh of animals) {
+        expect(speck, mesh.name).toContain(shader(mesh))
+        if (mesh.castShadow) expect(shadow, `the shadow of ${mesh.name}`).toContain(shader(mesh))
+      }
       expect(said).not.toHaveBeenCalled()
     } finally { family.dispose(); said.mockRestore() }
   }, 30_000)
@@ -84,7 +88,7 @@ describe('animals sculpted while the shaders compile', () => {
     const s = stage(), family = whalesOf(s)
     try {
       const ask = () => ['great-whales', 'great-whale-calf'].map(animal => { const { x, z, hx, hz } = family.whereabouts(animal, 5000)!; return [x, z, hx, hz] })
-      const found = () => { const out: string[] = []; forEachWildlife((_x, _y, _z, _r, _b, id) => { if (id.startsWith('great-whale')) out.push(id) }); return out }
+      const found = () => { const out: string[] = []; forEachWildlife((_x, _y, _z, _r, _b, id) => { if (id?.startsWith('great-whale')) out.push(id) }); return out }
       const early = ask()
       expect(found()).toEqual(['great-whales', 'great-whales', 'great-whale-calf'])
       family.update(1)
@@ -133,18 +137,25 @@ it('shares one room between the shades of any few animals, planted early or late
 })
 
 describe('floating ice', () => {
-  const sea = Number(worldLavaAltitude.value)
-  const water = (): LeadPlan => ({ ...emptyLeadPlan(2048, sea, 6), shelf: 6, count: 1, caps: Float64Array.of(0, 0, 0, 0, 90), shapes: Int32Array.of(0, 1), kinds: Uint8Array.of(LEAD_KIND.basin) })
   function mounted() {
     let leads: LeadPlan | null = null
-    const veils: (() => void)[] = []
+    const seed = canonicalSeed('ice'), veils: (() => void)[] = []
     const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), world: null, isPaused: false, worldInView: true,
       quality: { preparePostChange: (_: string, apply: () => void) => { veils.push(apply) } } }
-    const hooks = { leads: () => leads, seed: () => 14, data: () => undefined, riders: () => [] }
+    const hooks = { leads: () => leads, seed: () => seed, data: () => null, riders: () => [] }
     const start = drain(floeStartSteps(hooks)), system = mountFloes(game as unknown as Game, hooks, start)
-    game.camera.position.set(0, sea + 3, 0)
     const slabs = () => game.scene.children.filter(o => (o as THREE.Mesh).isMesh) as THREE.InstancedMesh[]
-    return { system, veils, slabs, freeze: () => { leads = water() }, drawn: () => slabs().reduce((n, m) => n + m.count, 0) }
+    /** Glacial's own open water, seen from its first slab. */
+    const freeze = () => {
+      applyPlanet('ice', seed)
+      snapSeaLevel()
+      const keeper = new LeadKeeper()
+      keeper.sync(sharedTerrain(seed, currentTerrainSettings()), 1, true)
+      leads = keeper.plan
+      const { homeX, homeZ } = planWorldFloes(leads, seed)
+      game.camera.position.set(homeX[0], leads.sea + 8, homeZ[0])
+    }
+    return { system, veils, slabs, freeze, drawn: () => slabs().reduce((n, m) => n + m.count, 0) }
   }
 
   it('makes and prepares no slab on a world without open water', () => {
