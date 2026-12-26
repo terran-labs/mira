@@ -14,7 +14,7 @@ import { RAPIER, WHEEL_GROUND_GROUPS } from '../../core/physics'
 import type { RayCaster, ShapeCaster } from '../rayCast'
 import type { TyreSample } from './WheelSuspension'
 
-/** Ground to a wheel: everything in the terrain group but standing timber (physics.ts, `TIMBER_GROUPS`). */
+/** Ground to a wheel: vehicle hulls and terrain except standing timber (physics.ts, `TIMBER_GROUPS`). */
 const GROUND_GROUPS = WHEEL_GROUND_GROUPS
 const SQRT1_2 = Math.SQRT1_2
 /** Minimum dot(contactNormal, chassisUp) accepted as drivable ground rather than a vertical wall scrape. */
