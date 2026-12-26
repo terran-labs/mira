@@ -654,40 +654,73 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   return placed
 }
 
-/**
- * Hill standing more than this over the floor, this far past the end of a mouth's open cut (m), is a
- * wall to a car inside: the climb cavern-approach-cliff-720 refuses, 1.55 m a metre, over 2 m.
- */
-const LIP_HELD = 3.1, LIP_LOOK = 3
-/** The bank it is eased to: from this far past the cut's end (m), steepening over about this far, to this rise over run. */
+/** The bank a steep hill is eased to: from this far past the cut's end (m), steepening over about this far, to this rise over run. */
 const LIP_START = 2.5, LIP_TOE = 4, LIP_GRADE = 0.3
+/** Height over the floor of the eased bank `out` metres past the end of a mouth's open cut. */
+export function lipBank(out: number): number {
+  const run = Math.max(0, out - LIP_START)
+  return LIP_GRADE * run * run / (run + LIP_TOE)
+}
+/**
+ * What a car leaving from rest inside can climb out over, past the end of the cut (#1178): no rise
+ * of more than CLIMB_STEP over 2 m, and nowhere higher over the floor than CLIMB_SLACK plus
+ * CLIMB_GRADE times the run from LIP_START, read every 2 m out to CLIMB_LOOK. In the live game the
+ * Omega stopped on 1.4 m over 2 m (35 degrees) and four vehicles of five on 1.5 m.
+ */
+const CLIMB_STEP = 1, CLIMB_GRADE = 0.5, CLIMB_SLACK = 0.3, CLIMB_LOOK = 24
+/** The eased bank is held out to this far past the cut's end (m), then handed back to the hill by this far. */
+const BANK_HELD = 24, BANK_FADE = 40
+/** Across the lane, the points the climb is read on (m from the centre line): the widest vehicle's wheel tracks. */
+const CLIMB_TRACKS = [-2, 0, 2]
 
 /**
- * Ease the hill in front of a mouth where its open cut would end at a wall (#1009). A mouth is placed
- * on the ground at its own spot, and its floor is then cut level out to the end of the apron. Where the
- * hill in front climbs away, the cut ends below it: 3.4 m up in 2 m on Desert 2, which a car dropped
- * down on the way in and four vehicles of five could not climb back out over. Runs before the carve,
- * so the hill drawn over the pit is the eased one. Only ever lowers, and leaves roads alone.
+ * True where the hill in front of a mouth is more than a car leaving the cave from rest can climb:
+ * the open cut is level, and the hill read here is the one the cave draws back over the pit (#1178).
+ */
+export function lipTooSteep(s: HeightSampler, c: CavernPlacement, exit: boolean): boolean {
+  const floor = exit ? c.exitY ?? c.y : c.y
+  const end = (exit ? c.exitApron ?? c.apron : c.apron) + c.tunnelHalf
+  const w = { x: 0, z: 0 }
+  for (const t of CLIMB_TRACKS) {
+    let prev = floor
+    for (let out = 0; out <= CLIMB_LOOK; out += 2) {
+      toWorld(c, exit ? c.length + end + out : -end - out, t, w)
+      const h = s.heightAt(w.x, w.z)
+      if (h - prev > CLIMB_STEP || h - floor > CLIMB_SLACK + CLIMB_GRADE * Math.max(0, out - LIP_START)) return true
+      prev = h
+    }
+  }
+  return false
+}
+
+/**
+ * Ease the hill in front of a mouth where its open cut would end at a wall (#1009, #1178). A mouth is
+ * placed on the ground at its own spot, and its floor is then cut level out to the end of the apron.
+ * Where the hill in front climbs away, the cut ends below it: 3.4 m up in 2 m on Desert 2, which a car
+ * dropped down on the way in and four vehicles of five could not climb back out over, and in the live
+ * game 29 mouths on 100 worlds held some vehicle in. Where the hill is more than a car can climb from
+ * rest (`lipTooSteep`), it is lowered across the lane to a bank that starts level and steepens to
+ * LIP_GRADE, held out to BANK_HELD so the climb does not end in a fresh wall just past the cut. Runs
+ * before the carve, so the hill drawn over the pit is the eased one. Only ever lowers, moves no cave,
+ * and leaves roads alone.
  */
 function easeLips(data: TerrainData, s: HeightSampler, c: CavernPlacement): void {
   const n = data.resolution, cell = data.cell, half = data.size / 2
   const w = { x: 0, z: 0 }, local = { s: 0, t: 0 }
   for (const exit of c.through ? [false, true] : [false]) {
+    if (!lipTooSteep(s, c, exit)) continue
     const floor = exit ? c.exitY ?? c.y : c.y
     const end = (exit ? c.exitApron ?? c.apron : c.apron) + c.tunnelHalf
-    let lip = 0
-    for (const t of [-2, 0, 2]) {
-      toWorld(c, exit ? c.length + end + LIP_LOOK : -end - LIP_LOOK, t, w)
-      lip = Math.max(lip, s.heightAt(w.x, w.z) - floor)
-    }
-    if (lip <= LIP_HELD) continue
-    for (let iz = Math.max(0, Math.floor((w.z - 32 + half) / cell)); iz <= Math.min(n - 1, (w.z + 32 + half) / cell); iz++) {
-      for (let ix = Math.max(0, Math.floor((w.x - 32 + half) / cell)); ix <= Math.min(n - 1, (w.x + 32 + half) / cell); ix++) {
+    // Every cell of the lane from the cut's end out to BANK_FADE lies within this of its middle.
+    toWorld(c, exit ? c.length + end + BANK_FADE / 2 : -end - BANK_FADE / 2, 0, w)
+    const r = BANK_FADE / 2 + c.tunnelHalf + 3 * cell
+    for (let iz = Math.max(0, Math.floor((w.z - r + half) / cell)); iz <= Math.min(n - 1, (w.z + r + half) / cell); iz++) {
+      for (let ix = Math.max(0, Math.floor((w.x - r + half) / cell)); ix <= Math.min(n - 1, (w.x + r + half) / cell); ix++) {
         toLocal(c, -half + ix * cell, -half + iz * cell, local)
         const out = (exit ? local.s - c.length : -local.s) - end, i = iz * n + ix
-        const run = Math.max(0, out - LIP_START), bank = floor + LIP_GRADE * run * run / (run + LIP_TOE)
-        if (out < -cell || data.heights[i] <= bank) continue
-        const lane = smoothstep(c.tunnelHalf + 2 * cell, c.tunnelHalf, Math.abs(local.t)) * smoothstep(30, 20, out)
+        const bank = floor + lipBank(out)
+        if (out < -cell || out > BANK_FADE || data.heights[i] <= bank) continue
+        const lane = smoothstep(c.tunnelHalf + 2 * cell, c.tunnelHalf, Math.abs(local.t)) * smoothstep(BANK_FADE, BANK_HELD, out)
         data.heights[i] -= (data.heights[i] - bank) * lane * smoothstep(10, 16, data.roadDist[i])
       }
     }
