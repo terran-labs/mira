@@ -147,6 +147,8 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   interface Look { kind: Kind; others: LinkWorld['others']; since: number; job: Iterator<SliceStep, void>; found?: Found }
   /** The look that is under way or over, and not yet asked for. */
   let going: Look | undefined
+  /** Nobody asks for it any more: it goes no further, and sets no hour in a room they may be in by then. */
+  const drop = (look: Look | undefined): void => { look?.job.return?.() }
   const begin = (kind: Kind, world: LinkWorld): Look | undefined => {
     if (animal === undefined || (kind === 'take' ? taken : !used)) return undefined
     const steps = kind === 'take' ? taking(world) : asking(world)
@@ -158,6 +160,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     going = undefined
     // The last look of all holds only for whom it had heard of, and not for long. After the others comes one more.
     const holds = had?.kind === kind && (kind !== 'lifting' || performance.now() - had.since < 3000 && whom(had.others) === whom(world.others)), look = holds ? had : begin(kind, world)
+    if (!holds) drop(had)
     if (look) drain(look.job)
     return look?.found
   }
@@ -182,6 +185,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     },
     again: world => finish(world.lifting ? 'lifting' : 'again', world)?.start,
     look(world, again) {
+      drop(going)
       going = begin(again ? world.lifting ? 'lifting' : 'again' : 'take', world)
       return going && runSliced(going.job)
     },

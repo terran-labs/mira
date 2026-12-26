@@ -154,6 +154,10 @@ describe('the link', () => {
       expect(asked).toHaveBeenCalledTimes(times)
     }
     expect(open().look(here(), true), 'nothing to look for again before it is taken').toBeUndefined()
+    // The first in a room leaves it while their start is looked for. That look sets no hour in the next one.
+    const hours: number[] = [], moved = open(), left = moved.look({ ...world(() => start, hours), terrain }, false)
+    await Promise.all([left, moved.look({ ...world(() => start, [], false), terrain }, false)])
+    expect(hours).toEqual([])
   })
 })
 
