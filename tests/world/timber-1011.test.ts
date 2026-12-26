@@ -1,11 +1,18 @@
 import { beforeAll, expect, it } from 'vitest'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../../src/world/terrain/astraFloraPhysics'
-import { Quaternion, Vector3 } from 'three/webgpu'
+import { Quaternion, Vector3, Scene, PerspectiveCamera } from 'three/webgpu'
 import { initPhysics, RAPIER, WHEEL_GROUND_GROUPS } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { plantTimber, timberOf, timberSite } from '../../src/world/terrain/timber'
 import { grow } from '../../src/world/terrain/tropicFlora/tropicSpecies'
 import { harness } from '../vehicles2/harness'
+
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { TropicFlora } from '../../src/world/terrain/tropicFlora/TropicFlora'
+import { sharedTerrain } from './sharedTerrain'
 
 beforeAll(initPhysics)
 
@@ -22,7 +29,8 @@ it('the hull meets every fig root, while suspension still finds the ground', () 
       for (let i = 0; i < p.length; i += 4) {
         if (p[i + 1] < 0.5 || p[i + 1] > 3) continue
         const x = p[i + 2], z = -p[i]
-        expect(wood.some(c => c.containsPoint({ x, y: 1, z }))).toBe(true)
+        const bark = new RAPIER.Ball(p[i + 3] + 0.01)
+        expect(wood.some(c => c.intersectsShape(bark, { x, y: p[i + 1], z }, new Quaternion()))).toBe(true)
         const ray = new RAPIER.Ray({ x, y: 2, z }, { x: 0, y: -1, z: 0 })
         expect(world.castRay(ray, 3, true, undefined, WHEEL_GROUND_GROUPS)?.timeOfImpact).toBeCloseTo(2)
       }
@@ -105,6 +113,86 @@ it('a Sunscroll resists a nose coming in, releases it in reverse and recovers', 
   } finally {
     mesh.dispose()
     stand.dispose()
+    world.free()
+  }
+})
+
+
+it('leaves open air under an arch clear up to the actual root', () => {
+  const { world } = harness()
+  try {
+    const points = Float32Array.of(-4, 0, 0, .2, -3, 3, 0, .2, 3, 3, 0, .2, 4, 0, 0, .2)
+    const site = timberSite({ x: 0, y: 0, z: 0, yaw: 0 }, { height: 4, struts: [{ role: 'root', points }] }, 1)
+    const wood = plantTimber(world, site, 0, 0)
+    const fits = (y: number) => !wood.some(c => c.intersectsShape(new RAPIER.Cuboid(1.4, .9, 2.1), { x: 0, y, z: 0 }, new Quaternion()))
+    expect(fits(1)).toBe(true)
+    expect(fits(2.6)).toBe(false)
+  } finally {
+    world.free()
+  }
+})
+
+it('wakes the fig before a Buggy approaching at full throttle reaches it', () => {
+  const h = harness()
+  const stand = new AstraFloraPhysics(h.world, 1024)
+  try {
+    const shape = timberOf(grow, 1, 803)
+    const sites = Array.from({ length: 21 }, (_, i) =>
+      timberSite({ x: i === 0 ? 0 : (i % 2 ? -1 : 1) * 13, y: 0, z: 8 * i / 2, yaw: 0 }, shape, 1))
+    stand.setSites(1024, sites, [])
+    const car = new MiraBuggy(h.game, h.terrain, new Vector3(0, 1, 130), 0)
+    car.isLocal = false
+    h.step(car, 40)
+    let closest = Infinity, speed = 0
+    for (let i = 0; i < 600; i++) {
+      const { x, z } = car.body.translation()
+      stand.syncColliders(x, z)
+      car.input.y = 1
+      h.step(car)
+      closest = Math.min(closest, car.body.translation().z)
+      speed = Math.max(speed, -car.body.linvel().z)
+    }
+    console.log('full throttle', { speed, closest })
+    expect(closest).toBeLessThan(10)
+    expect(closest).toBeGreaterThan(0)
+  } finally {
+    stand.dispose()
+    h.world.free()
+  }
+})
+
+it('streams the public coastal grove over several steps', () => {
+  applyPlanet('archipelago', 751482)
+  snapSeaLevel()
+  const sampler = new HeightSampler(sharedTerrain(751482, currentTerrainSettings()))
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  const flora = new TropicFlora(new Scene(), sampler, new PerspectiveCamera(), undefined, world)
+  try {
+    const near = flora.getLayout().canopy.filter(t => Math.hypot(t.x + 398.7, t.z + 475.3) <= 90)
+    const figs = near.filter(t => t.kind === 'cathedral-fig')
+    expect(figs.length).toBeGreaterThan(1)
+    const initial = world.colliders.len()
+    let peak = 0, steps = 0
+    for (let i = 0; i <= near.length; i++) {
+      const before = world.colliders.len()
+      flora.syncColliders(-398.7, -475.3)
+      const made = world.colliders.len() - before
+      if (!made) break
+      peak = Math.max(peak, made)
+      steps++
+    }
+    const pieces = world.colliders.len() - initial
+    const counts = figs.map(t => {
+      const wood = plantTimber(world, timberSite(t, timberOf(grow, 1, 803), t.scale), t.x, t.z)
+      for (const c of wood) world.removeCollider(c, false)
+      return wood.length
+    })
+    console.log('coastal grove', { trees: near.length, figs: figs.length, pieces, peak, steps,
+      perFig: [Math.min(...counts), Math.max(...counts)] })
+    expect(flora.colliderCount()).toBeGreaterThanOrEqual(figs.length)
+    expect(peak).toBeLessThan(pieces)
+  } finally {
+    flora.dispose()
     world.free()
   }
 })

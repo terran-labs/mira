@@ -1,3 +1,4 @@
+import { Vector3 } from 'three/webgpu'
 import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { BUMPER, HardParts, type HardShape } from './hardParts'
 
@@ -60,8 +61,67 @@ function eachSpan({ shape, girth, scale }: Timber,
   }
 }
 
-/** Stand the shadow of each root upright. Short steps or tilted sides let the chassis
- * climb even when all four suspension probes correctly ignore the wood. */
+// A hanging root is a curved tube, not a fence down to the ground.
+// Join the tubes into one surface per tree. The wheels ignore this surface
+// but a chassis can pass under a high arch, or meet the side of a low one.
+const SIDES = 6
+const ROOT_TOP = 5
+const MIN_DIAMETER = 0.08
+
+function rootSurface({ shape, scale, girth }: Timber) {
+  if (!shape.struts.some(s => s.role === 'root')) return
+  const vertices: number[] = [], indices: number[] = []
+  const axis = new Vector3(), u = new Vector3(), v = new Vector3()
+  const cap = (at: number, top: boolean) => {
+    for (let j = 1; j < SIDES - 1; j++) {
+      indices.push(at, at + j + (top ? 0 : 1), at + j + (top ? 1 : 0))
+    }
+  }
+  for (const { points: p, role } of shape.struts) {
+    if (role !== 'root') continue
+    let prev = -1
+    // Transport the cross section along the measured centre line. Clip
+    // the last span at the roof limit instead of extending it downwards.
+    for (let k = 0; k < p.length; k += 4) {
+      const a = Math.max(k - 4, 0), b = Math.min(p.length - 4, k + 4)
+      const high = p[k + 1] * scale > ROOT_TOP
+      if (high && (k === 0 || p[a + 1] * scale >= ROOT_TOP)) break
+      const t = high ? (ROOT_TOP / scale - p[a + 1]) / (p[k + 1] - p[a + 1]) : 1
+      const radius = (p[a + 3] + t * (p[k + 3] - p[a + 3])) * girth
+      if (2 * radius < MIN_DIAMETER) {
+        if (prev >= 0) break
+        continue
+      }
+      const x = (p[a] + t * (p[k] - p[a])) * girth
+      const y = (p[a + 1] + t * (p[k + 1] - p[a + 1])) * scale
+      const z = (p[a + 2] + t * (p[k + 2] - p[a + 2])) * girth
+      axis.set((p[b] - p[a]) * girth, (p[b + 1] - p[a + 1]) * scale, (p[b + 2] - p[a + 2]) * girth).normalize()
+      if (prev < 0 || Math.abs(axis.dot(u)) > 0.98) {
+        if (Math.abs(axis.x) < 0.8) u.set(1, 0, 0)
+        else u.set(0, 0, 1)
+      }
+      v.crossVectors(axis, u).normalize()
+      u.crossVectors(v, axis)
+      const start = vertices.length / 3
+      for (let j = 0; j < SIDES; j++) {
+        const angle = j * (2 * Math.PI / SIDES)
+        const h = radius * Math.cos(angle), w = radius * Math.sin(angle)
+        vertices.push(x + h * u.x + w * v.x, y + h * u.y + w * v.y, z + h * u.z + w * v.z)
+        if (prev >= 0) {
+          const next = (j + 1) % SIDES
+          indices.push(prev + j, prev + next, start + j, start + j, prev + next, start + next)
+        }
+      }
+      if (prev < 0) cap(start, false)
+      prev = start
+      if (high) break
+    }
+    if (prev >= 0) cap(prev, true)
+  }
+  if (!indices.length) return
+  return RAPIER.ColliderDesc.trimesh(Float32Array.from(vertices), Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
+}
+
 export function plantTimber(world: RAPIER.World, site: { y: number; height: number; radius: number; timber?: Timber }, wx: number, wz: number) {
   const out: RAPIER.Collider[] = []
   const wood = site.timber
@@ -79,13 +139,14 @@ export function plantTimber(world: RAPIER.World, site: { y: number; height: numb
   const posts: { x: number; z: number; r: number }[] = []
   eachSpan(wood, (x, z, x1, z1, r, root) => {
     const dx = x1 - x, dz = z1 - z, length = Math.hypot(dx, dz)
-    const half = root ? (ROOF + 1) / 2 : trunk
+    if (root) return
+    const half = trunk
     if (posts.some(p => Math.max(Math.hypot(x - p.x, z - p.z), Math.hypot(x1 - p.x, z1 - p.z)) + r <= p.r)) return
     const mx = (x + x1) / 2, mz = (z + z1) / 2
     if (length < r * 0.25) {
       const radius = r + length / 2
       add(RAPIER.ColliderDesc.cylinder(half, radius), mx, mz, half)
-      if (!root) posts.push({ x: mx, z: mz, r: radius })
+      posts.push({ x: mx, z: mz, r: radius })
     } else {
       const angle = (wood.yaw - Math.atan2(dz, dx)) / 2
       const bevel = r * 0.95
@@ -94,5 +155,11 @@ export function plantTimber(world: RAPIER.World, site: { y: number; height: numb
       add(wall, mx, mz, half)
     }
   })
+  const roots = rootSurface(wood)
+  if (roots) {
+    const angle = wood.yaw * 0.5
+    roots.setRotation({ x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) })
+    add(roots, 0, 0, 1)
+  }
   return out
 }

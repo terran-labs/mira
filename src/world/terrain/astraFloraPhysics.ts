@@ -17,7 +17,7 @@ import type { HardShape } from './hardParts'
 import { SpringFlora } from './springFlora'
 
 const TRUNK_CELL = 32
-const TRUNK_WAKE = 65
+const TRUNK_WAKE = 90
 const TRUNK_WAKE_SQ = TRUNK_WAKE * TRUNK_WAKE
 const TRUNK_HYSTERESIS_SQ = 12 * 12
 
@@ -130,6 +130,7 @@ export class AstraFloraPhysics {
   private readonly activeTrunks = new Map<number, ActiveTrunk>()
   private cellsPerSide = 1
   private maxTrunkRadius = 0
+  private readonly pending: { i: number; wx: number; wz: number; distanceSq: number }[] = []
   private lastX = NaN
   private lastZ = NaN
   private springs?: SpringFlora
@@ -245,15 +246,28 @@ export class AstraFloraPhysics {
     this.springCount = springPlants.length
   }
 
-  /** Stream low-friction solid trunks within 65 m of `(px, pz)`. */
+  // Recheck distance every 12 m. Make the nearest trunks first, even
+  // when a car starts inside a stand. Continue draining while stationary.
+  private wakeNext(world: RAPIER.World) {
+    let budget = 4
+    while (this.pending.length && budget > 0) {
+      const { i, wx, wz } = this.pending.pop()!
+      const colliders = plantTimber(world, this.trunks[i], wx, wz)
+      this.activeTrunks.set(i, { colliders, wx, wz })
+      budget -= Math.max(1, colliders.length)
+    }
+  }
+
+  /** Stream low-friction solid trunks within 90 m of `(px, pz)`. */
   syncColliders(px: number, pz: number): void {
     const world = this.world
     if (!world || !this.trunks.length) return
     if (!Number.isNaN(this.lastX)) {
       const dpx = px - this.lastX
       const dpz = pz - this.lastZ
-      if (dpx * dpx + dpz * dpz < TRUNK_HYSTERESIS_SQ) return
+      if (dpx * dpx + dpz * dpz < TRUNK_HYSTERESIS_SQ) return this.wakeNext(world)
     }
+    this.pending.length = 0
     this.lastX = px
     this.lastZ = pz
 
@@ -261,7 +275,7 @@ export class AstraFloraPhysics {
     const half = size * 0.5
     const invSize = size > 0 ? 1 / size : 0
 
-    // 1. Prune active trunks outside 65 m.
+    // 1. Prune active trunks outside the wake distance.
     if (this.activeTrunks.size > 0) {
       for (const [i, existing] of this.activeTrunks) {
         const t = this.trunks[i]
@@ -303,8 +317,7 @@ export class AstraFloraPhysics {
           for (const collider of existing.colliders) world.removeCollider(collider, true)
           this.activeTrunks.delete(i)
         }
-        const colliders = plantTimber(world, t, wx, wz)
-        this.activeTrunks.set(i, { colliders, wx, wz })
+        this.pending.push({ i, wx, wz, distanceSq: dx * dx + dz * dz })
       }
     }
     if (all) {
@@ -317,6 +330,8 @@ export class AstraFloraPhysics {
         }
       }
     }
+    this.pending.sort((a, b) => b.distanceSq - a.distanceSq)
+    this.wakeNext(world)
   }
 
   /** Step jointed SpringFlora physics for the player and all nearby vehicles. */
@@ -374,6 +389,7 @@ export class AstraFloraPhysics {
         for (const collider of existing.colliders) this.world.removeCollider(collider, true)
       }
     }
+    this.pending.length = 0
     this.activeTrunks.clear()
     this.trunkCells.clear()
     this.trunks = []
