@@ -20,6 +20,7 @@ import { markReducedShowroomDetail, setRole } from '../skins/showroom'
 import { applySharedPlainShowroom } from '../skins/sharedPlain'
 import { stockDraws } from '../skins/stockDraws'
 import { retainVehicleGeometry, releaseVehicleGeometry } from '../skins/geometryLifetime'
+import { loadCyberShape } from './stockBase'
 import { detailLevel, mergedMaterial, mergedSurfaces, mergeStatic, registerVehicleDetail } from '../skins/mergeStatic'
 import type { WheelSpec } from '../MiraBuggy'
 import { JetPlume, createPlumeGeometry, shareable, type PlumeFittings, type PlumeShape, type PlumeWater, type ThrusterLook } from '../jetgen/JetPlume'
@@ -437,7 +438,7 @@ export class CyberSkin implements BuggySkin {
 
     if (typeof window !== 'undefined') {
       this.ready = Promise.all([
-        import('./stockBase').then(module => module.loadCyberShape(config)),
+        loadCyberShape(config),
         config === CYBER_CONFIG.tracks ? loadTrackPod() : null,
       ]).then(([[base, delta, wheels], pod]) => {
         if (this.disposed) return
@@ -527,6 +528,18 @@ export class CyberSkin implements BuggySkin {
    * showroom PBR materials, static per-LOD batching, and discrete LOD1/LOD2.
    */
   attachGlbAssets(baseScene: T.Object3D, wheelScene: T.Object3D, deltaScene?: T.Object3D | null): void {
+    // Validate the source before clearing a working rig, including on a lab remount.
+    const hull = deltaScene ?? baseScene
+    if (!hull.getObjectByName('LOD0') && !hull.getObjectByName('LOD0_Steel')) throw new Error('Cyber is missing its hull')
+    const tracks = this.config === CYBER_CONFIG.tracks
+    const wheel = wheelScene.getObjectByName('WheelRoot') ?? wheelScene.getObjectByName('Wheel_Spin') ?? wheelScene
+    let tread = false
+    wheel.traverse(part => {
+      if (!(part instanceof T.Mesh) || !part.geometry.attributes.position?.count) return
+      const material = Array.isArray(part.material) ? part.material[0] : part.material
+      if (tracks ? part.name === 'Track_Belt' : material?.name === 'CyberTyre') tread = true
+    })
+    if (!tread) throw new Error('Cyber is missing its running gear')
     this.clearGeometry()
     const groundY = -this.shape.ground
     const six = this.config === CYBER_CONFIG.leviathan

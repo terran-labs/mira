@@ -24,6 +24,33 @@ function awayFromPad() {
   return { shell, event, net, document }
 }
 
+it('cancels a parked switch when the player picks the current vehicle again', async () => {
+  const { shell } = awayFromPad()
+  const pending = Promise.resolve(true)
+  Object.assign(shell, {
+    activeVehicleKind: 'buggy', activeVehicleConfig: 0, choice: { vehicleKind: 'buggy' },
+    vehiclePrepareTurn: 0, vehiclePrepare: vi.fn().mockReturnValueOnce(pending), vehicleSwap: vi.fn(),
+  })
+  shell.switchVehicle('jet', 0)
+  shell.switchVehicle('buggy', 0)
+  await pending
+  expect(shell.vehiclePrepare).toHaveBeenCalledOnce()
+  expect(shell.vehicleSwap).not.toHaveBeenCalled()
+})
+
+it('keeps the active vehicle when preparing another one fails', async () => {
+  const { shell } = awayFromPad()
+  const pending = Promise.resolve(false)
+  Object.assign(shell, {
+    activeVehicleKind: 'buggy', activeVehicleConfig: 0, choice: { vehicleKind: 'buggy' },
+    vehiclePrepareTurn: 0, vehiclePrepare: vi.fn().mockReturnValueOnce(pending), vehicleSwap: vi.fn(),
+  })
+  shell.switchVehicle('jet', 0)
+  await pending
+  expect(shell.vehicleSwap).not.toHaveBeenCalled()
+  expect(shell.activeVehicleKind).toBe('buggy')
+})
+
 it('opens away from the pad and consumes V before gear sees it', () => {
   const { shell, event } = awayFromPad()
   shell.keydown(event)
