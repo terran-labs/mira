@@ -40,7 +40,7 @@ import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTi
 import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
 import { alpineAscentActive } from './alpineValley'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../../core/physics'
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
@@ -1132,6 +1132,7 @@ export class Volcanics implements System {
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
             .setFriction(SEA_ICE_FRICTION),
         )
+        if (collider) markTerrainFloor(collider)
         bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, collider)
       }
       if (water) bodies.addMesh(water, material, worldUv, spacing, order, hot)

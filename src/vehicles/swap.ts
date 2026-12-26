@@ -23,7 +23,7 @@ import { MiraBuggy } from './MiraBuggy'
 import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
-import { boardingPosition, canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
@@ -353,10 +353,10 @@ export function createVehicleSwapper(
           position.copy(mark.at)
           rotation.copy(mark.facing)
           if (effect) animateTransfer = mark.climb
-        } else if (animateTransfer && effect && previous instanceof Omega) {
+        } else if (animateTransfer && effect && previous instanceof Omega && next instanceof Rey) {
           const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
-            ? boardingPosition(pose, rotation, false, swapRestHeight(baseKind, cfg), terrain) : null
-          if (mark) position.copy(mark)
+            ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
+          if (mark?.climb) position.copy(mark.at)
           else animateTransfer = false
         }
         next.teleport(position, place.heading)

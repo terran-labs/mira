@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { defaultForChannel, params } from '../../shared/params'
 import type { System } from '../../src/core/Game'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { ReyDriver } from '../../src/vehicles/drivers/ReyDriver'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
 import { Omega } from '../../src/vehicles/omega/Omega'
@@ -199,6 +199,29 @@ describe('Rey and Omega on stacked ground', () => {
 })
 
 describe('Rey in the cabin and on foot', () => {
+  it('keeps the climb on an open bank and stays in place if a tree blocks the exit', async () => {
+    const { rey, omega, terrain, game, enter, land, exit, dispose } = await fixture()
+    try {
+      const { x, z } = rey.body.translation()
+      const angle = 8 * Math.PI / 180
+      terrain.heightAt = (_, at) => (at - z) * Math.tan(angle)
+      markTerrainFloor(game.world.createCollider(RAPIER.ColliderDesc.cuboid(20, .5, 20)
+        .setRotation(new T.Quaternion().setFromAxisAngle(new T.Vector3(1, 0, 0), -angle))
+        .setTranslation(x, -.5 / Math.cos(angle), z)))
+      game.world.step()
+      rey.snapPose(new T.Vector3(x, rey.restHeight(), z), new T.Quaternion())
+      rey.body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+      enter()
+      expect(omega.boarding).toBe(true)
+      land()
+      const truck = omega.body.translation()
+      terrain.meetClear = () => false
+      exit()
+      expect(rey.body.translation()).toMatchObject({ x: truck.x, z: truck.z })
+      expect(rey.rig.object.parent).toBe(rey.object)
+    } finally { dispose() }
+  })
+
   it.each(['fig', 'Crown', 'bristlecone'])('keeps the arriving truck clear of a %s beside Rey', async kind => {
     const { rey, omega, terrain, game, enter, dispose } = await fixture()
     const grove = new AstraFloraPhysics(game.world, 1024)

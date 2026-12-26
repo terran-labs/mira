@@ -16,6 +16,19 @@ import RAPIER from '@dimforge/rapier3d-compat'
 
 export { RAPIER }
 
+// A floor can be a heightfield, a chunk cut around a cave mouth or an ice
+// mesh. Mark the actual surfaces so a placement query still sees mesh walls.
+const floors = new WeakSet<RAPIER.Collider>()
+
+export function markTerrainFloor(collider: RAPIER.Collider): RAPIER.Collider {
+  floors.add(collider)
+  return collider
+}
+
+export function isTerrainFloor(collider: RAPIER.Collider): boolean {
+  return floors.has(collider)
+}
+
 export const FIXED_HZ = 50
 export const FIXED_DT = 1 / FIXED_HZ
 

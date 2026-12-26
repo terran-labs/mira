@@ -5,13 +5,23 @@ import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
+import { createTerrainCollider } from '../../src/world/terrain/collider'
 import { hullOf } from '../../src/world/terrain/seaShaft'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-function setup() {
-  const { game, world, terrain } = harness()
+function setup(slope = 0) {
+  const { game, world, terrain } = harness(9.81, !slope)
+  if (slope) {
+    const resolution = 65
+    const grade = Math.tan(slope * Math.PI / 180)
+    terrain.heightAt = (_x, z) => grade * z
+    const heights = Float32Array.from({ length: resolution ** 2 }, (_, i) =>
+      terrain.heightAt(0, Math.floor(i / resolution) - 32))
+    createTerrainCollider(world, { resolution, heights, cell: 1 } as Parameters<typeof createTerrainCollider>[1])
+    world.step()
+  }
   Object.assign(game, { add: (item: unknown) => item, remove() {} })
   const rey = new Rey(game, terrain, new Vector3(0, 1, 0), 0)
   rey.isLocal = true
@@ -27,7 +37,20 @@ function setup() {
   }
 }
 
-it.each(VEHICLE_KINDS.map(v => v.kind).filter(k => k !== 'rey'))('leaves room for the whole %s beside a wall, even while walking', kind => {
+const kinds = VEHICLE_KINDS.map(v => v.kind).filter(k => k !== 'rey')
+
+it.each(kinds)('keeps the %s in place on an empty hillside', kind => {
+  for (const slope of [15, 25]) {
+    const { rey, change, dispose } = setup(slope)
+    try {
+      const vehicle = change(kind)
+      expect(vehicle).not.toBe(rey)
+      expect(vehicle.body.translation()).toMatchObject({ x: 0, z: 0 })
+    } finally { dispose() }
+  }
+})
+
+it.each(kinds)('leaves room for the whole %s beside a wall, even while walking', kind => {
   const { rey, world, change, dispose } = setup()
   try {
     // Long enough that no vehicle can get round either end in one switch.
