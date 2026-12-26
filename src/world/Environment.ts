@@ -32,7 +32,7 @@ import { AlienSkyMesh } from './sky/AlienSkyMesh'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
-  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
+  diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, daylightWindow, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
   sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
@@ -1355,10 +1355,12 @@ export function createEnvironment(
     if (!terrainLookParam) terrainLookParam = params.get('terrain.look')
     const lookIdx = Math.round(Number(terrainLookParam?.value ?? 2))
     const dayLength = effectiveDayLength()
-    // Staged nocturnal acts & deterministic per-night events (#808 Phase 3): airless Moon stays calm.
+    // Staged nocturnal acts & deterministic per-night events (#808 Phase 3, #1335):
+    // key strictly off the actual spherical sunset-to-sunrise dark window; airless Moon stays calm.
     const nightIdx = nocturnalNightIndex(P.sunTimeOfDay.value, sunDayEpoch.value, dayLength, planetDayLength(currentPlanet().id), now, surfaceObserver.longitude)
     const auroraStaged = auroraFrequency.value > 0 && skyAuroraActivity.value < 0
-    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged)
+    const { sunrise, sunset } = daylightWindow(surfaceObserver.latitude * RAD_TO_DEG, currentDeclination(now))
+    evaluateNocturnalStage(lookIdx, worldSeed.value, nightIdx, hour, airVis, nocturnalStage, auroraStaged, sunrise, sunset)
     followNocturnalStage(nocturnal, nocturnalStage, dt)
     sky.starBrightness.value = night * P.skyStars.value
     const effectiveAir = planetary ? atmoLive.air : airVis
@@ -1463,7 +1465,7 @@ export function createEnvironment(
         ? Math.max(spaceWeather(now, worldSeed.value, auroraFrequency.value), nocturnal.auroraActivityFloor)
         : skyAuroraActivity.value
       const polarLimit = Math.abs(P.sunTilt.value) / RAD_TO_DEG
-      const latitude = polarLimit > 0 ? surfaceObserver.latitude / polarLimit : 0
+      const latitude = polarLimit > 0 ? Math.max(-1, Math.min(1, surfaceObserver.latitude / polarLimit)) : 0
       const gate = auroraConfluence(lookIdx, activity, latitude, sun[1], sky.cloudCoverage.value)
       // Airless worlds (airVis === 0, e.g. Moon) have no upper atmosphere for auroral curtains (#808).
       sky.auroraStrength.value = P.skyAurora.value * airVis * nocturnal.auroraBoost
@@ -1649,12 +1651,14 @@ export function createEnvironment(
       // The sky's own colour keeps the sun's grade while the upper-air hold draws a daylit sky (issue 649).
       const hold = atmo.daylight
       tl.skyGradeHeight = skyGradeHeight(sun[1], tl.gradeHeight, hold?.strength ?? 0, skyUpperDaylightSunrise.value, hold?.to ?? 0.8, atmoLive.altitude, atmo.shape.height)
-      // The stars turn with the hour and the place, in the frame the sun and the moons are placed in.
-      const latitudeDeg = surfaceObserver.latitude * RAD_TO_DEG, azimuth = P.sunAzimuth.value
-      if (hour !== lastStarHour || latitudeDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
-        lastStarHour = hour; lastStarLatDeg = latitudeDeg; lastStarAz = azimuth
-        starFrameLatDeg = latitudeDeg; starFrameAz = azimuth
-        starFrame(starFrameDir, hour, tl.starFrame)
+      // The stars turn at the planet's single constant rotational velocity (`visualClock.hour`) around
+      // its celestial pole (`sunTilt`) without spatial driving longitude/latitude whip (#1335, superseding #1327).
+      const starHour = visualClock.hour
+      const starLatDeg = P.sunTilt.value, azimuth = P.sunAzimuth.value
+      if (starHour !== lastStarHour || starLatDeg !== lastStarLatDeg || azimuth !== lastStarAz) {
+        lastStarHour = starHour; lastStarLatDeg = starLatDeg; lastStarAz = azimuth
+        starFrameLatDeg = starLatDeg; starFrameAz = azimuth
+        starFrame(starFrameDir, starHour, tl.starFrame)
       }
       // Two directions square to the sun's, for the pattern of its rays.
       // Up x sun, or east x sun with the sun overhead.

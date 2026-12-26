@@ -5,8 +5,9 @@
  * 2. Night CSM shutoff when shadow intensity drops to 0 (zero GPU shadow pass cost, zero
  *    shader recompile by keeping light.castShadow intact).
  * 3. Airless Moon realism (zero meteors, zero auroras even under forced storm/slider).
- * 4. Asymmetric shorter stylized nights (`sun.nightShare = 0.24`): C1-smooth, strictly monotonic,
- *    analytically invertible solarHourFromCyclePhase / cyclePhaseFromSolarHour, deterministic room sync.
+ * 4. Constant-speed planet rotation (#1335 replacing #808's night warp): strictly linear,
+ *    analytically invertible solarHourFromCyclePhase / cyclePhaseFromSolarHour, backward-compatible
+ *    sun.nightShare deserialization at 0.50, deterministic room sync.
  */
 import { DirectionalLight, HemisphereLight, PerspectiveCamera, Scene } from 'three/webgpu'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -180,27 +181,27 @@ describe('#808 Phase 1: stylized shadowless night key, zero night CSM, and airle
   })
 })
 
-describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => {
-  it('defaults to 0.24 identically on beta and production (#680)', () => {
-    expect(sunNightShare.def.default).toBe(0.24)
+describe('#808 Phase 2 / #1335: constant-speed linear rotation and backward-compatible sun.nightShare', () => {
+  it('defaults sun.nightShare to 0.50 identically on beta and production (#680, #1335)', () => {
+    expect(sunNightShare.def.default).toBe(0.50)
     expect(sunNightShare.def.scope).toBe('world')
     expect(sunNightShare.def.min).toBe(0.15)
     expect(sunNightShare.def.max).toBe(0.50)
     applyChannelDefaults('beta')
-    expect(sunNightShare.value).toBe(0.24)
+    expect(sunNightShare.value).toBe(0.50)
     applyChannelDefaults('production')
-    expect(sunNightShare.value).toBe(0.24)
+    expect(sunNightShare.value).toBe(0.50)
   })
 
-  it('is strictly monotonic, C1-smooth across twilight, and analytically invertible across [0.15, 0.50]', () => {
-    for (const share of [0.15, 0.20, 0.24, 0.30, 0.40, 0.50]) {
-      // Exact wall-clock day/night partition: 06:00 -> 0, 18:00 -> 1 - share.
+  it('is strictly linear, monotonic, and analytically invertible regardless of legacy sun.nightShare values', () => {
+    for (const share of [0.15, 0.24, 0.35, 0.50]) {
+      // Exact linear phase map: 06:00 -> 0, 18:00 -> 0.5 regardless of legacy share parameter.
       expect(cyclePhaseFromSolarHour(6, share)).toBeCloseTo(0, 12)
-      expect(cyclePhaseFromSolarHour(18, share)).toBeCloseTo(1 - share, 12)
+      expect(cyclePhaseFromSolarHour(18, share)).toBeCloseTo(0.5, 12)
       expect(solarHourFromCyclePhase(0, share)).toBeCloseTo(6, 12)
-      expect(solarHourFromCyclePhase(1 - share, share)).toBeCloseTo(18, 12)
+      expect(solarHourFromCyclePhase(0.5, share)).toBeCloseTo(18, 12)
 
-      // Roundtrip precision & strict monotonicity over 960 points around the full 24 h circle.
+      // Roundtrip precision & strictly constant angular velocity over 960 points around the full 24 h circle.
       let prevP = -1
       let prevH = -1
       const N = 960
@@ -222,39 +223,23 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         const pErr = Math.abs((((backP - p2) % 1) + 1.5) % 1 - 0.5)
         expect(pErr, `phase roundtrip share=${share} p=${p2}`).toBeLessThan(1e-11)
       }
-      // Smooth C1 derivative: halving step size halves the max adjacent slope jump (zero corner kink).
-      const measureMaxSlopeJump = (steps: number) => {
-        const dp = 1 / steps
-        let maxJump = 0
-        let last = NaN
-        for (let i = 0; i < steps; i++) {
-          const a = solarHourFromCyclePhase(i * dp, share)
-          const b = solarHourFromCyclePhase((i + 1) * dp, share)
-          const dh = (((b - a) % 24) + 24) % 24
-          const s = dh / (24 * dp)
-          if (Number.isFinite(last)) maxJump = Math.max(maxJump, Math.abs(s - last))
-          last = s
-        }
-        return maxJump
-      }
-      const jumpCoarse = measureMaxSlopeJump(960)
-      const jumpFine = measureMaxSlopeJump(1920)
-      if (share < 0.5) {
-        expect(jumpFine, `C1 convergence share=${share}`).toBeLessThan(jumpCoarse * 0.58)
-      } else {
-        expect(jumpFine).toBeLessThan(1e-9)
+      // Constant derivative: d(hour)/d(phase) === 24 everywhere (zero warp, zero corner kink).
+      const dp = 1 / 960
+      for (let i = 0; i < 960; i++) {
+        const a = solarHourFromCyclePhase(i * dp, share)
+        const b = solarHourFromCyclePhase((i + 1) * dp, share)
+        const dh = (((b - a) % 24) + 24) % 24
+        expect(dh / (24 * dp)).toBeCloseTo(1, 9)
       }
     }
 
-    // Linear identity at nightShare = 0.50.
+    // Constant angular speed everywhere: 25% of dayLength advances exactly 6 hours, 50% advances 12 hours.
     expect(hourAt(12, 1000, 1000, 1250, 0.50)).toBeCloseTo(18, 12)
-    // At nightShare = 0.24, full night (18:00 -> 06:00) takes exactly 24% of dayLength.
-    expect(hourAt(18, 1000, 1000, 1240, 0.24)).toBeCloseTo(6, 10)
-    // And full day (06:00 -> 18:00) takes exactly 76% of dayLength.
-    expect(hourAt(6, 1000, 1000, 1760, 0.24)).toBeCloseTo(18, 10)
+    expect(hourAt(18, 1000, 1000, 1500, 0.24)).toBeCloseTo(6, 12)
+    expect(hourAt(6, 1000, 1000, 1500, 0.24)).toBeCloseTo(18, 12)
   })
 
-  it('re-anchors cleanly without jumping when sun.nightShare changes live and stays synced across clients', () => {
+  it('keeps the clock continuous when legacy sun.nightShare changes and holds still when stopped', () => {
     let now = 1_800_000_000
     setDayClock(() => now)
     applyPlanet('alpine', 1, { source: 'remote' })
@@ -268,7 +253,7 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
       const before = currentHour(now)
       params.set(sunNightShare.def.id, 0.5, 'local')
       expect(currentHour(now)).toBeCloseTo(before, 6)
-      // Stopped clock ignores warp and holds anchor hour.
+      // Stopped clock holds anchor hour.
       params.set(sunDayLength.def.id, 0, 'local')
       now += 600
       expect(currentHour(now)).toBeCloseTo(before, 6)
@@ -277,7 +262,7 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
     }
   })
 
-  it('keeps two room clients and the room server in exact solar-hour and ephemeris agreement across nightShare bounds', () => {
+  it('keeps two room clients and the room server in exact solar-hour and ephemeris agreement across legacy nightShare snapshots', () => {
     const system = celestialSystem(PLANETS.map(p => ({ ...(p.body ?? ORDINARY_BODY), id: p.id, color: p.swatch[0] })))
     const shares = [sunNightShare.def.min!, sunNightShare.def.default, sunNightShare.def.max!]
     const saved = params.snapshot('all')
@@ -298,12 +283,12 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         params.set(sunNightShare.def.id, share === 0.5 ? 0.15 : 0.5, 'local')
         applyRoomWorld(roomSnapshot)
         const hourA = currentHour(roomTime)
-        const skyA = projectCelestials(system, 'alpine', roomTime, hourA, 30, 0)
+        const skyA = projectCelestials(system, 'alpine', roomTime, hourA, 50, 0)
 
         params.set(sunNightShare.def.id, sunNightShare.def.default, 'local')
         applyRoomWorld(roomSnapshot)
         const hourB = currentHour(roomTime)
-        const skyB = projectCelestials(system, 'alpine', roomTime, hourB, 30, 0)
+        const skyB = projectCelestials(system, 'alpine', roomTime, hourB, 50, 0)
 
         // Exact server-vs-client and client-vs-client agreement on both hour and celestial positions.
         const serverHour = hourAt(anchorHour, anchorTime, dayLength, roomTime, share)
@@ -312,11 +297,11 @@ describe('#808 Phase 2: shorter stylized nights (sun.nightShare = 0.24)', () => 
         expect(skyA, `share=${share} celestials`).toEqual(skyB)
       }
 
-      // Legacy room snapshot omitting sun.nightShare resets both clients to the registered default (0.24).
-      params.set(sunNightShare.def.id, 0.5, 'local')
+      // Legacy room snapshot omitting sun.nightShare resets both clients to 0.50 linear constant spin.
+      params.set(sunNightShare.def.id, 0.24, 'local')
       applyRoomWorld({ [sunTimeOfDay.def.id]: 18, [sunDayEpoch.def.id]: 1_800_000_000, [sunDayLength.def.id]: 1000 })
-      expect(sunNightShare.value).toBe(sunNightShare.def.default)
-      expect(currentHour(1_800_000_240)).toBeCloseTo(6, 10)
+      expect(sunNightShare.value).toBe(0.50)
+      expect(currentHour(1_800_000_500)).toBeCloseTo(6, 10)
     } finally {
       params.applySnapshot(saved)
     }
