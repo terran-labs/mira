@@ -18,6 +18,8 @@ import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
 import { LOOK_MIRE } from '../SucculentGroves'
 import { grow, species, type Kind, type Tier } from './flora'
+import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
+import { padMovers } from '../padMovers'
 import { paintVeins, surface } from './surface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
 
@@ -25,6 +27,8 @@ export type Water = (x: number, z: number) => number
 export type Site = { x: number; z: number }
 type Plant = Site & { y: number; kind: Kind; scale: number; yaw: number; floating: boolean }
 const tau = 2 * Math.PI
+/** The widest a pad or lotus is drawn, metres at a scale of 1. */
+const LOBE = 1.636
 
 // The widest lobe reaches 1.57 * 1.042 metres. Check both the rim and an
 // inner ring so a narrow spit of land cannot hide between centre and rim.
@@ -144,15 +148,30 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     for (const b of tiers) scene.add(b.mesh)
   }
   const all = [...batches.values()].flat()
-  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y, tilt: new T.Quaternion(), wasTilted: false }))
+  const items = sites.map(p => ({ p, tiers: batches.get(p.kind)!, x: p.x, z: p.z, d: 0, y: p.y, tilt: new T.Quaternion(), wasTilted: false,
+    pad: p.floating ? newPad(p.x, p.z, LOBE * p.scale) : undefined as Pad | undefined }))
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []
+  // Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through.
+  const taken = structuralOccupancy(sampler.data), forest = forestOccupancy(sampler.data)
+  const pads = new FloatingPads(size, {
+    level,
+    fits(x, z, radius) {
+      if (!poolFits(sampler, level, x, z, level(x, z), radius / LOBE)) return false
+      if (taken.overlaps(x, z, radius, 0) || forest.overlaps(x, z, radius)) return false
+      let clear = true
+      physics.forEachSolidTrunkNear(x, z, radius, () => { clear = false })
+      return clear
+    },
+  })
+  const movers: PadMover[] = []
+  pads.setPads(size, items.flatMap(item => item.pad ?? []))
   for (const item of items) {
     const p = item.p
+    if (p.floating) continue
     const shapeGeo = item.tiers[1]?.mesh.geometry ?? item.tiers[0].mesh.geometry
     const shape = cachedAstraChainShape('mire:' + p.kind, shapeGeo)
-    const floating = p.floating
-    const radius = floating ? 1.73 * p.scale : p.kind === 'lantern' ? 2.5 * p.scale : 4.1 * p.scale
+    const radius = p.kind === 'lantern' ? 2.5 * p.scale : 4.1 * p.scale
     springPlants.push({
       x: p.x,
       y: p.y,
@@ -162,8 +181,6 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       scale: p.scale,
       radius,
       shape,
-      soft: floating,
-      softBend: floating ? 0.42 : undefined,
       wake: radius + 14,
       tilt: item.tilt,
     })
@@ -194,7 +211,9 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     syncColliders(px: number, pz: number) { physics.syncColliders(px, pz) },
     stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
       physics.stepSprings(body, dt, extraBodies)
+      pads.step(dt, padMovers(body, extraBodies, movers))
     },
+    pads,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       if (!all.length) return
       if (!warmMesh) {
@@ -227,6 +246,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
           const { p } = item
           item.x = nearestImage(p.x, eye.x, size)
           item.z = nearestImage(p.z, eye.z, size)
+          if (item.pad) { item.x += item.pad.ox; item.z += item.pad.oz }
           item.d = (item.x - eye.x) ** 2 + (item.z - eye.z) ** 2 + (p.y - eye.y) ** 2
           if (item.d <= farSq) ordered.push(item)
         }
@@ -249,11 +269,11 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
       ordered.sort((a, b) => a.d - b.d)
       let remaining = small ? 69000 : 550000, heroes = small ? 3 : 20
       for (const item of ordered) {
-        const { p, d, x, z, tiers } = item
+        const { p, d, x, z, tiers, pad } = item
         if (p.floating) {
           const water = level(p.x, p.z)
           if (water !== p.y && !poolFits(sampler, level, p.x, p.z, water, p.scale)) continue
-          if (dt > 0) item.y = waves(p.x, p.z) + .035
+          if (dt > 0) item.y = waves(p.x + pad!.ox, p.z + pad!.oz) + .035
         }
         let tier = d < hero * hero && heroes > 0 ? 0 : d < mid * mid ? 1 : 2
         if (tier === 0 && remaining - tiers[0].cost < (small ? 32000 : 185000)) tier++
@@ -263,10 +283,11 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
         remaining -= b.cost
         if (!tier) heroes--
         const i = mesh.count++, m = mesh.instanceMatrix.array, k = i * 16
-        const tilted = item.tilt.w < 0.9999995 || item.tilt.x !== 0 || item.tilt.z !== 0
+        const tilted = !!pad?.moving || item.tilt.w < 0.9999995 || item.tilt.x !== 0 || item.tilt.z !== 0
         if (!tilted && !item.wasTilted && m[k + 12] === Math.fround(x) && m[k + 13] === Math.fround(item.y) && m[k + 14] === Math.fround(z)) continue
         item.wasTilted = tilted
-        mesh.setMatrixAt(i, composeTiltedMatrix(matrix, x, item.y, z, p.yaw, p.scale, p.scale, p.scale, item.tilt))
+        mesh.setMatrixAt(i, composeTiltedMatrix(matrix, x, item.y - .12 * (pad?.sink ?? 0), z, p.yaw + (pad?.turn ?? 0),
+          p.scale, p.scale, p.scale, item.tilt))
         b.dirty = true
       }
       for (const b of all) {
