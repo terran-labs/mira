@@ -77,6 +77,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
+    const meadow = { plants, seed: data.seed, ground: world.ground, clear }
     const clearPlants = campClearing(data.size, plants, survey.trunks)
     // An open walking approach may require a different meadow. Preserve
     // the space base setback on alternate sites, including the local round.
@@ -98,7 +99,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
       seatFamily(site, world.ground)
-      round = yield* campRoundSteps(yeti, site, data.size, undefined, world.ground)
+      round = yield* campRoundSteps(yeti, site, data.size, undefined, meadow)
       if (round) { gathering = site; break }
       if (reachableByCar) { local = site; partial ??= site }
       original = false
@@ -114,7 +115,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
         local ??= site
         if (!clearRound) continue
         seatFamily(site, world.ground)
-        round = yield* campRoundSteps(yeti, site, data.size, undefined, world.ground)
+        round = yield* campRoundSteps(yeti, site, data.size, undefined, meadow)
         if (round) { gathering = site; break }
         partial ??= site
         if (++attempts === 2) break
@@ -122,7 +123,7 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
       // Prefer a site that fits every walker. If none does, leave only
       // the blocked walkers at the fire, with their seats still reserved.
       if (!round && partial) {
-        round = yield* campRoundSteps(yeti, partial, data.size, undefined, world.ground, true)
+        round = yield* campRoundSteps(yeti, partial, data.size, undefined, meadow, true)
         if (round) gathering = partial
       }
       if (!round && !local) {
