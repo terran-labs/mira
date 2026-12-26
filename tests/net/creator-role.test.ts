@@ -58,6 +58,33 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('creator role', () => {
+  it('wires open-portal access into the local server only when the hash is absent', async () => {
+    // Read the actual dev entry point's options without binding a port in the unit suite.
+    const service = vi.fn()
+    vi.doMock('../../server/nodeRoomServer', () => ({ createNodeRoomService: service }))
+    vi.doMock('node:http', () => ({ createServer: () => ({ on() {}, listen() {} }) }))
+    try {
+      for (const configured of [undefined, HASH, '']) {
+        vi.stubEnv('CREATOR_KEY_SHA256', configured)
+        vi.resetModules()
+        await import('../../server/dev')
+        const options = service.mock.lastCall![1].roomOptions
+        room = new Room('test', options)
+        const player = join('Local', { creator: 'x' })
+        expect(room.info(player.peer)?.role).toBe(configured === undefined ? 'creator' : undefined)
+        send(player.peer, { type: 'creator-key', request: 1 })
+        expect(room.info(player.peer)?.role).toBeUndefined()
+        send(player.peer, { type: 'creator-key', request: 2, creator: KEY })
+        expect(room.info(player.peer)?.role).toBe(configured === '' ? undefined : 'creator')
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      vi.doUnmock('node:http')
+      vi.doUnmock('../../server/nodeRoomServer')
+      vi.resetModules()
+    }
+  })
+
   it('limits open portal keys to the explicit, unconfigured local server', () => {
     expect(readFileSync(new URL('../../server/worker.ts', import.meta.url), 'utf8')).not.toContain('devOpenPortalCreator')
     for (const options of [{}, { creatorKeySha256: '' }, { creatorKeySha256: 'invalid' }, { creatorKeySha256: HASH }]) {
