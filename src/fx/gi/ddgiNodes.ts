@@ -94,15 +94,10 @@ export const ddgiGpuState: DdgiGpuState = {
   fullUpload: true,
 }
 
-// Initialize all probes to neutral open-air defaults so even before the first tick every read is finite.
-export function resetDdgiBufferToNeutral(
-  skyR = 0.25, skyG = 0.3, skyB = 0.38,
-  gndR = 0.16, gndG = 0.14, gndB = 0.12,
-): void {
+// Initialize all probes to zero secondary bounce + full sky openness (1.0) so frame 1 never
+// double-counts ambient sky or produces non-finite values.
+export function resetDdgiBufferToNeutral(): void {
   const data = ddgiGpuState.data
-  const encR = Math.sqrt(Math.max(0, (skyR + gndR) * 0.5))
-  const encG = Math.sqrt(Math.max(0, (skyG + gndG) * 0.5))
-  const encB = Math.sqrt(Math.max(0, (skyB + gndB) * 0.5))
   for (let ci = 0; ci < DDGI_CASCADE_COUNT; ci++) {
     const sp = ci === 0 ? DDGI_NEAR_SPACING_M : DDGI_FAR_SPACING_M
     const d = sp * 1.6
@@ -114,12 +109,12 @@ export function resetDdgiBufferToNeutral(
       data[base + 1] = 0
       data[base + 2] = 0
       data[base + 3] = DDGI_PROBE_STATE_ACTIVE
-      // 6x6 irradiance + openness = 1
+      // 6x6 secondary bounce irradiance = 0, directional sky openness = 1
       let off = base + DDGI_IRR_OFFSET * 4
       for (let t = 0; t < DDGI_IRR_TEXELS; t++, off += 4) {
-        data[off] = encR
-        data[off + 1] = encG
-        data[off + 2] = encB
+        data[off] = 0
+        data[off + 1] = 0
+        data[off + 2] = 0
         data[off + 3] = 1.0
       }
       // 8x8 distance moments (2 pairs per vec4)
@@ -384,25 +379,23 @@ const sampleSingleCascade = Fn(([anchorSp, scrollMax, cascadeOffset, worldPos, n
           const toProbe = probePos.sub(worldPos)
           const toProbeLen = max(length(toProbe), float(1e-4))
           const toProbeDir = toProbe.div(toProbeLen)
-          const wrapDot = dot(toProbeDir, nWorld).mul(0.5).add(0.5)
-          const w = triW.mul(wrapDot.mul(wrapDot).add(0.02)).toVar()
+          const wrapRaw = dot(toProbeDir, nWorld).mul(0.5).add(0.5)
+          const wrapSmooth = smoothstep(0.0, 1.0, wrapRaw)
+          const w = triW.mul(wrapSmooth.mul(0.92).add(0.08)).toVar()
 
           // Chebyshev visibility test against biased surface-to-probe distance.
+          // Soft variance floor (0.22) prevents 2.2 m probe blotches on flat Space Base ceilings
+          // while still blocking thin-wall light leaks across solid decks and columns.
           const biasToProbe = probePos.sub(pBias)
           const distToProbe = max(length(biasToProbe), float(1e-4))
           const dirFromProbe = biasToProbe.negate().div(distToProbe)
           const moments: N = (sampleDistMoments(probeBase, dirFromProbe) as N).toVar()
           const meanD: N = moments.x
           If(distToProbe.greaterThan(meanD), () => {
-            const variance: N = max(abs(moments.y.sub(meanD.mul(meanD))), float(0.12))
+            const variance: N = max(abs(moments.y.sub(meanD.mul(meanD))), float(0.22))
             const diff: N = distToProbe.sub(meanD)
             const cheb: N = variance.div(variance.add(diff.mul(diff)))
-            w.mulAssign(max(cheb.mul(cheb), float(0.005)))
-          })
-
-          // Crush tiny weights to eliminate thin-wall light leaks across Space Base decks & walls.
-          If(w.lessThan(0.05), () => {
-            w.mulAssign(w.mul(w).mul(400.0))
+            w.mulAssign(max(cheb.mul(cheb), float(0.02)))
           })
 
           const irrSample: N = sampleProbeIrrOpen(probeBase, nWorld) as N
@@ -456,11 +449,8 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
     // Quick far-cascade bounds test: fragments beyond ~160 m pay zero storage buffer reads!
     const w1: N = cascadeFadeWeight(uC1Anchor, worldPos, Nvec, viewDir).toVar()
     If(w1.greaterThan(0.001), () => {
-      const hemiT: N = Nvec.y.mul(0.5).add(0.5).clamp(0.0, 1.0)
-      const openAirIrr: N = mix(uSkyGround.xyz, uSkyTop.xyz, hemiT).toVar()
-
       const w0: N = cascadeFadeWeight(uC0Anchor, worldPos, Nvec, viewDir).toVar()
-      const finalIrr: N = vec3(openAirIrr).toVar()
+      const finalIrr: N = vec3(0.0).toVar()
       const finalOpen: N = float(1.0).toVar()
       const validWeight: N = float(0.0).toVar()
 
@@ -474,7 +464,7 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
       }).Else(() => {
         const s1: N = (sampleSingleCascade(uC1Anchor, uC1Scroll, uint(DDGI_CASCADE_STRIDE_VEC4), worldPos, Nvec, viewDir) as N).toVar()
         If(s1.w.greaterThanEqual(0.0), () => {
-          finalIrr.assign(mix(openAirIrr, s1.xyz, w1))
+          finalIrr.assign(s1.xyz.mul(w1))
           finalOpen.assign(mix(float(1.0), s1.w, w1))
           validWeight.assign(w1)
         })
@@ -491,13 +481,10 @@ const evaluateTwoCascadeDdgi = Fn(([worldPos, nWorld]: [N, N]) => {
       If(validWeight.greaterThan(0.001), () => {
         const aoStrength: N = clamp(uSkyGround.w, 0.0, 0.85)
         const ddgiAo: N = mix(float(1.0), float(1.0).sub(aoStrength).add(aoStrength.mul(finalOpen)), validWeight).toVar()
-        // Subtract the open-air HemisphereLight already left after ddgiAo so flat sunlit ground
-        // never washes out, while warm lava bounce, sunlit meadow/deck bounce, and night headlight
-        // bounce come through with physically balanced energy.
-        const baseline: N = openAirIrr.mul(ddgiAo)
-        const bounceDelta: N = max(finalIrr.sub(baseline), vec3(0.0)).mul(uGlobal.y).mul(0.82).mul(validWeight)
-        // Guard against extreme HDR spikes while keeping vivid molten lava glow.
-        const clampedBounce: N = min(bounceDelta, vec3(4.5))
+        // Probes store strictly genuine secondary bounce + localized emissive light (sunlit terrain
+        // bounce, molten lava glow, headlight bounce) with ZERO direct sky radiance so ambient/IBL
+        // is never double-counted and night undersides never self-glow.
+        const clampedBounce: N = min(finalIrr.mul(uGlobal.y).mul(validWeight), vec3(3.5))
         out.assign(vec4(clampedBounce.x, clampedBounce.y, clampedBounce.z, ddgiAo))
       })
     })

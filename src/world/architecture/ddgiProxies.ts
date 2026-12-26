@@ -27,7 +27,6 @@ export function buildSpaceBaseDdgiProxy(
   const deckCol = hexToLinear(pal.deck)
   const shellCol = hexToLinear(pal.shell)
   const trimCol = hexToLinear(pal.trim)
-  const glowCol = hexToLinear(pal.glow)
   const boxes: DdgiLocalBox[] = []
 
   let minY = 0
@@ -53,12 +52,10 @@ export function buildSpaceBaseDdgiProxy(
       case 'deck': {
         const hy = Math.max(0.28, part.thickness * 0.5)
         const hr = Math.max(1.0, part.radius * 0.88)
-        const em = part.glowRim ? 0.18 : 0.04
         pushBox(
           part.x, part.y - hy, part.z,
           hr, hy, hr,
           deckCol,
-          glowCol[0] * em, glowCol[1] * em, glowCol[2] * em,
         )
         // Support columns under elevated decks (block horizontal lava/sky bounce naturally!).
         if (part.y > 2.2 && (part.columns ?? 0) > 0) {
@@ -92,7 +89,6 @@ export function buildSpaceBaseDdgiProxy(
           part.x, roofY, part.z,
           eX, Math.max(0.45, part.wallThickness * 0.5), eZ,
           shellCol,
-          0.32, 0.24, 0.14, // warm interior ceiling/window spill at night
         )
         const wallH = part.ceilingHeight * 0.5
         for (const side of [-1, 1]) {
@@ -104,7 +100,6 @@ export function buildSpaceBaseDdgiProxy(
             wallH,
             Math.max(0.5, Math.abs(part.wallThickness * 0.5 * sy) + Math.abs(hz * cy)),
             shellCol,
-            0.22, 0.16, 0.08,
           )
         }
         break
@@ -149,7 +144,6 @@ export function buildSpaceBaseDdgiProxy(
           part.x, part.y + part.radius * 0.68, part.z,
           r, topH, r,
           shellCol,
-          0.18, 0.22, 0.24,
         )
         break
       }
@@ -160,7 +154,6 @@ export function buildSpaceBaseDdgiProxy(
           part.x, part.y + totalH, part.z,
           r, totalH * 0.5, r,
           shellCol,
-          0.25, 0.19, 0.10,
         )
         break
       }

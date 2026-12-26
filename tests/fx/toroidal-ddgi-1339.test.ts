@@ -317,8 +317,36 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
       maxNightR = Math.max(maxNightR, ddgiGpuState.data[off] ** 2)
       maxNightB = Math.max(maxNightB, ddgiGpuState.data[off + 2] ** 2)
     }
-    expect(maxNightR).toBeGreaterThan(0.03)
+    expect(maxNightR).toBeGreaterThan(0.02)
     expect(maxNightR).toBeGreaterThan(maxNightB)
+
+    // 3b. Night scene with NO headlights and NO lava: ZERO unphysical night sky/ground self-glow!
+    ddgi.invalidateAll()
+    const darkNightSrc = makeBaseSource({
+      look: 2,
+      nightLevel: 1.0,
+      sunDir: [0, -0.5, 0.86],
+      sunColor: [0.05, 0.08, 0.14],
+      skyTop: [0.04, 0.06, 0.12],
+      skyHorizon: [0.05, 0.07, 0.12],
+      skyGround: [0.02, 0.03, 0.04],
+      heightAt: () => 2.0,
+      spaceBases: [{
+        x: 0, y: 2.0, z: 0, yaw: 0, cosYaw: 1, sinYaw: 0, centerY: 4, boundR: 25,
+        boxes: [{ cx: 0, cy: 4.5, cz: 0, hx: 12, hy: 0.7, hz: 12, r: 0.7, g: 0.72, b: 0.75, emR: 0, emG: 0, emB: 0 }],
+      }],
+    })
+    ddgi.warmUp(0, 4.0, 0, darkNightSrc, 6)
+    const darkPhys = logicalToPhysicalProbe(DDGI_GRID_X >> 1, DDGI_GRID_Y >> 1, DDGI_GRID_Z >> 1, ddgi.cascades[0].scrollMod).physIdx
+    let maxDarkBounce = 0
+    let minDarkOpen = 1
+    for (let t = 0; t < DDGI_IRR_TEXELS; t++) {
+      const off = darkPhys * DDGI_PROBE_STRIDE_VEC4 * 4 + (DDGI_IRR_OFFSET + t) * 4
+      maxDarkBounce = Math.max(maxDarkBounce, ddgiGpuState.data[off] ** 2, ddgiGpuState.data[off + 1] ** 2, ddgiGpuState.data[off + 2] ** 2)
+      minDarkOpen = Math.min(minDarkOpen, ddgiGpuState.data[off + 3])
+    }
+    expect(maxDarkBounce).toBeLessThan(1e-4)
+    expect(minDarkOpen).toBeLessThan(0.75)
 
     // 4. Probe buried deeply underground is classified INSIDE_SOLID so it never leaks dark bias!
     const buriedBase = logicalToPhysicalProbe(DDGI_GRID_X >> 1, 0, DDGI_GRID_Z >> 1, ddgi.cascades[0].scrollMod).physIdx * DDGI_PROBE_STRIDE_VEC4 * 4

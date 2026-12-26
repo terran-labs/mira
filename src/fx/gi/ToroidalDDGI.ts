@@ -514,8 +514,8 @@ export class ToroidalDDGI implements System {
   constructor(opts: ToroidalDdgiOptions = {}) {
     this.hysteresis = opts.hysteresis ?? 0.91
     this.multiBounceGain = Math.max(0, Math.min(0.75, opts.multiBounceGain ?? 0.55))
-    this.normalBias = opts.normalBias ?? 0.22
-    this.viewBias = opts.viewBias ?? 0.14
+    this.normalBias = opts.normalBias ?? 0.26
+    this.viewBias = opts.viewBias ?? 0.12
 
     const nearSp = opts.nearSpacing ?? DDGI_NEAR_SPACING_M
     const farSp = opts.farSpacing ?? DDGI_FAR_SPACING_M
@@ -640,18 +640,15 @@ export class ToroidalDDGI implements System {
       this.viewBias,
     )
     ddgiGpuState.skyTop.set(src.skyTop[0] * INV_PI, src.skyTop[1] * INV_PI, src.skyTop[2] * INV_PI, 0.22)
-    ddgiGpuState.skyGround.set(src.skyGround[0] * INV_PI, src.skyGround[1] * INV_PI, src.skyGround[2] * INV_PI, 0.68)
+    ddgiGpuState.skyGround.set(src.skyGround[0] * INV_PI, src.skyGround[1] * INV_PI, src.skyGround[2] * INV_PI, 0.65)
 
-    // On the very first frame of a freshly loaded world, seed neutral colors from the live sky
-    // and trace a slightly wider camera-nearest burst (160 probes) so spawn view converges immediately.
+    // On the very first frame of a freshly loaded world, seed bounce = 0 / openness = 1
+    // and trace a camera-nearest burst (168 probes) so spawn view converges immediately.
     let nearBudget = budgetOverride !== undefined ? Math.ceil(budgetOverride * 0.6) : c0.budget
     let farBudget = budgetOverride !== undefined ? Math.floor(budgetOverride * 0.4) : c1.budget
     if (this.needsInitialWarmup) {
       this.needsInitialWarmup = false
-      resetDdgiBufferToNeutral(
-        src.skyTop[0] * INV_PI, src.skyTop[1] * INV_PI, src.skyTop[2] * INV_PI,
-        src.skyGround[0] * INV_PI, src.skyGround[1] * INV_PI, src.skyGround[2] * INV_PI,
-      )
+      resetDdgiBufferToNeutral()
       if (budgetOverride === undefined) {
         nearBudget = 120
         farBudget = 48
@@ -855,7 +852,7 @@ export class ToroidalDDGI implements System {
     const globalProbeIdx = c.index * DDGI_PROBES_PER_CASCADE + physIdx
     const baseFloat = globalProbeIdx * DDGI_PROBE_STRIDE_VEC4 * 4
     const sp = c.spacing
-    const maxReloc = sp * 0.45
+    const maxReloc = sp * 0.55
     const maxRayDist = c.index === 0 ? sp * 16 : sp * 12
     const maxDistMoment = sp * 1.6
     const occReach = c.index === 0 ? 8.5 : 36.0
@@ -931,6 +928,8 @@ export class ToroidalDDGI implements System {
     }
 
     // Probe backface relocation & state classification (Majercik 2021).
+    // Higher INSIDE_SOLID threshold (0.45) + 0.55*spacing maxReloc pushes probes cleanly out of
+    // thin Space Base deck slabs instead of deactivating corners and creating ceiling blotches.
     const bfFrac = bfCount / DDGI_RAYS_PER_PROBE
     let stateFlag = DDGI_PROBE_STATE_ACTIVE
     if (buriedUnderTerrain) {
@@ -946,7 +945,7 @@ export class ToroidalDDGI implements System {
       } else {
         const inv = maxReloc / Math.max(len, 1e-6)
         relocX = cx * inv; relocY = cy * inv; relocZ = cz * inv
-        stateFlag = DDGI_PROBE_STATE_INSIDE_SOLID
+        if (bfFrac > 0.45) stateFlag = DDGI_PROBE_STATE_INSIDE_SOLID
       }
     } else if (closestFfDist < sp * 0.12) {
       const nudge = Math.min(sp * 0.12 - closestFfDist, sp * 0.15)
@@ -1214,25 +1213,13 @@ export class ToroidalDDGI implements System {
       prevT = t
     }
 
-    // 5. Evaluate radiance (L_avg = E / PI units) at hit or sky miss.
+    // 5. Evaluate secondary bounce / local emissive radiance (L_avg = E / PI units).
+    // Sky dome misses contribute ZERO bounce RGB (preventing double-counting against HemisphereLight
+    // and IBL, and eliminating unphysical night sky self-glow) while reporting full openness = 1.0!
     if (hitKind === 0) {
-      // Sky dome miss: zenith/horizon gradient + gentle sun aureole, full openness = 1.
-      const skyT = Math.max(0, Math.min(1, dy * 1.4))
-      const oneMinus = 1 - skyT
-      const belowFade = dy < 0 ? Math.max(0.25, 1 + dy * 1.6) : 1
-      let sr = (src.skyHorizon[0] * oneMinus + src.skyTop[0] * skyT) * belowFade * INV_PI
-      let sg = (src.skyHorizon[1] * oneMinus + src.skyTop[1] * skyT) * belowFade * INV_PI
-      let sb = (src.skyHorizon[2] * oneMinus + src.skyTop[2] * skyT) * belowFade * INV_PI
-      const sunDot = dx * src.sunDir[0] + dy * src.sunDir[1] + dz * src.sunDir[2]
-      if (sunDot > 0.7 && dy > -0.05) {
-        const aureole = (sunDot - 0.7) * (sunDot - 0.7) * 0.35 * INV_PI
-        sr += src.sunColor[0] * aureole
-        sg += src.sunColor[1] * aureole
-        sb += src.sunColor[2] * aureole
-      }
-      this.rayRadiances[outOff] = sr
-      this.rayRadiances[outOff + 1] = sg
-      this.rayRadiances[outOff + 2] = sb
+      this.rayRadiances[outOff] = 0
+      this.rayRadiances[outOff + 1] = 0
+      this.rayRadiances[outOff + 2] = 0
       this.rayRadiances[outOff + 3] = 1.0
       this.rayDists[rayIdx] = maxDist
       return
@@ -1243,11 +1230,11 @@ export class ToroidalDDGI implements System {
     const hz = oz + dz * bestT
 
     if (hitKind === 2) {
-      // Molten lava emissive surface: vivid glowing orange-amber magma radiance!
+      // Molten lava emissive surface: vivid warm orange-amber magma bounce!
       const wave = 0.86 + 0.28 * Math.sin(hx * 0.37 + hz * 0.29) * Math.cos(hx * 0.21 - hz * 0.43)
-      this.rayRadiances[outOff] = 3.1 * wave
-      this.rayRadiances[outOff + 1] = 0.72 * wave
-      this.rayRadiances[outOff + 2] = 0.09 * wave
+      this.rayRadiances[outOff] = 3.2 * wave
+      this.rayRadiances[outOff + 1] = 0.68 * wave
+      this.rayRadiances[outOff + 2] = 0.08 * wave
       this.rayRadiances[outOff + 3] = 1.0 // Lava emits light rather than casting dark AO
       this.rayDists[rayIdx] = bestT
       return
@@ -1280,21 +1267,25 @@ export class ToroidalDDGI implements System {
       }
     }
 
-    // Shade hit point with direct sun/moon (with fast Space Base shadow test) + headlights + multi-bounce!
+    // Shade hit point with direct sunlight bounce (smoothly gated to 0 as sun sets / night rises),
+    // localized headlights, and energy-conserving multi-bounce!
     const sdx = src.sunDir[0], sdy = src.sunDir[1], sdz = src.sunDir[2]
     const ndl = hitNx * sdx + hitNy * sdy + hitNz * sdz
     let radR = hitEmR
     let radG = hitEmG
     let radB = hitEmB
 
-    if (ndl > 0.005 && sdy > -0.02) {
+    // Fade direct sunlit bounce smoothly to exact 0.0 at twilight/night so moon/starlight
+    // never injects artificial glowing bounce under overhangs under high night auto-exposure.
+    const dayFade = Math.max(0, Math.min(1, 1 - src.nightLevel * 1.4)) * Math.max(0, Math.min(1, (sdy - 0.02) / 0.16))
+    if (dayFade > 0.001 && ndl > 0.005) {
       let sunVis = 1.0
       if (bases && bases.length > 0) {
         sunVis = this.testSunShadowAgainstBases(hx + hitNx * 0.12, hy + hitNy * 0.12, hz + hitNz * 0.12, sdx, sdy, sdz, bases, src.worldSize)
       }
       if (sunVis > 0) {
         // Reflected Lambertian radiance L = (albedo / PI) * sunColor * ndl
-        const f = ndl * sunVis * INV_PI * 0.95
+        const f = ndl * sunVis * dayFade * INV_PI * 0.88
         radR += hitR * src.sunColor[0] * f
         radG += hitG * src.sunColor[1] * f
         radB += hitB * src.sunColor[2] * f
@@ -1331,7 +1322,7 @@ export class ToroidalDDGI implements System {
 
     // Multi-bounce feedback from previous frame's probe grid (energy-conserving, clamped <= 0.75).
     if (this.multiBounceGain > 0.001) {
-      const prev = this.sampleCpuIrradiance(hx, hy, hz, hitNx, hitNy, hitNz, src)
+      const prev = this.sampleCpuIrradiance(hx, hy, hz, hitNx, hitNy, hitNz)
       const g = this.multiBounceGain
       radR += hitR * prev[0] * g
       radG += hitG * prev[1] * g
@@ -1383,7 +1374,6 @@ export class ToroidalDDGI implements System {
   private sampleCpuIrradiance(
     wx: number, wy: number, wz: number,
     nx: number, ny: number, nz: number,
-    src: DdgiWorldSource,
   ): readonly [number, number, number] {
     const out = this.cpuSampleOut
     for (let ci = 0; ci < DDGI_CASCADE_COUNT; ci++) {
@@ -1410,10 +1400,10 @@ export class ToroidalDDGI implements System {
       out[2] = eb * eb
       return out
     }
-    const hemiT = Math.max(0, Math.min(1, ny * 0.5 + 0.5))
-    out[0] = (src.skyGround[0] + (src.skyTop[0] - src.skyGround[0]) * hemiT) * INV_PI
-    out[1] = (src.skyGround[1] + (src.skyTop[1] - src.skyGround[1]) * hemiT) * INV_PI
-    out[2] = (src.skyGround[2] + (src.skyTop[2] - src.skyGround[2]) * hemiT) * INV_PI
+    // Multi-bounce fallback outside cascade is zero secondary bounce (no sky double-counting).
+    out[0] = 0
+    out[1] = 0
+    out[2] = 0
     return out
   }
 

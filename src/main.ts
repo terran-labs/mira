@@ -608,8 +608,9 @@ async function main(): Promise<void> {
             r: 1.0,
             g: 0.92,
             b: 0.78,
-            intensity: 145 * night * hlScale,
-            range: 36,
+            // Restrained warm indirect bounce from active headlights (calibrated for night auto-exposure).
+            intensity: 48 * night * hlScale,
+            range: 28,
             cosOuter: 0.72,
             cosInner: 0.92,
           })
