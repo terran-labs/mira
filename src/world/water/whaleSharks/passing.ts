@@ -14,7 +14,7 @@ interface Body {
 interface Crossing { upper: number; lower: number; gap: number }
 interface Sounding { bodies: Body[]; crossings: Crossing[] }
 interface Chart {
-  index: number[]
+  index: number[][]
   samples: Map<number, Sounding>
   dives: Map<number, Float64Array>
 }
@@ -63,19 +63,21 @@ function sounding(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample)
       const x = wrapDelta(before[i].x, after[i].x, size), z = wrapDelta(before[i].z, after[i].z, size)
       const speed = Math.hypot(x, z)
       const bed = plan.sea - grid.depth[cellOf(grid, size, p.x, p.z)]
-      const b = { p, length, bed: bed + .12 * length + BED_CLEARANCE * .25, fx: speed > .1 ? x / speed : p.fx, fz: speed > .1 ? z / speed : p.fz }
-      for (let j = 0; j < bodies.length; j++) {
-        const a = bodies[j], dx = wrapDelta(a.p.x, p.x, size), dz = wrapDelta(a.p.z, p.z, size)
-        const reach = .72 * (length + a.length) + .6
-        if (dx * dx + dz * dz > reach * reach) continue
-        // Fixed precedence keeps the same animal below all the way through
-        // the encounter. Leave a launching adult its way to the surface.
-        const gap = crossingGap(a, b, dx, dz, p.mood === 'breach')
-        if (!gap) continue
-        if (p.mood === 'breach') crossings.push({ upper: bodies.length, lower: j, gap })
-        else crossings.push({ upper: j, lower: bodies.length, gap })
-      }
-      bodies.push(b)
+      bodies[chart.index[family.index][i]] = { p, length, bed: bed + .12 * length + BED_CLEARANCE * .25, fx: speed > .1 ? x / speed : p.fx, fz: speed > .1 ? z / speed : p.fz }
+    }
+  }
+  for (let i = 0; i < bodies.length; i++) {
+    const b = bodies[i], { p, length } = b
+    for (let j = 0; j < i; j++) {
+      const a = bodies[j], dx = wrapDelta(a.p.x, p.x, size), dz = wrapDelta(a.p.z, p.z, size)
+      const reach = .72 * (length + a.length) + .6
+      if (dx * dx + dz * dz > reach * reach) continue
+      // Fixed precedence keeps the same animal below all the way through
+      // the encounter. Leave a launching adult its way to the surface.
+      const gap = crossingGap(a, b, dx, dz, p.mood === 'breach')
+      if (!gap) continue
+      if (p.mood === 'breach') crossings.push({ upper: i, lower: j, gap })
+      else crossings.push({ upper: j, lower: i, gap })
     }
   }
   const result = { bodies, crossings }
@@ -144,11 +146,18 @@ function dive(plan: WhaleSharkPlan, chart: Chart, t: number, sample: Sample): Fl
 export function passingDepth(plan: WhaleSharkPlan, fi: number, mi: number, t: number, sample: Sample): number {
   let chart = charts.get(plan)
   if (!chart) {
+    // Let the leaders of both families through first, then the next
+    // pair. Giving an entire family precedence can drive the last
+    // youngster down by the combined height of both groups.
+    const index = plan.families.map(() => [] as number[])
+    const ranks = Math.max(...plan.families.map(f => f.members.length))
     let n = 0
-    const index = plan.families.map(f => { const first = n; n += f.members.length; return first })
+    for (let rank = 0; rank < ranks; rank++) for (const f of plan.families) {
+      if (rank < f.members.length) index[f.index][rank] = n++
+    }
     charts.set(plan, chart = { index, samples: new Map(), dives: new Map() })
   }
-  const i = chart.index[fi] + mi, k = KNOT * Math.floor(t / KNOT), u = (t - k) / KNOT, v = 1 - u
+  const i = chart.index[fi][mi], k = KNOT * Math.floor(t / KNOT), u = (t - k) / KNOT, v = 1 - u
   return (v ** 3 * dive(plan, chart, k - KNOT, sample)[i]
     + (4 - 6 * u * u + 3 * u ** 3) * dive(plan, chart, k, sample)[i]
     + (4 - 6 * v * v + 3 * v ** 3) * dive(plan, chart, k + KNOT, sample)[i]
