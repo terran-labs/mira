@@ -4,7 +4,7 @@ import {
   CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT,
   toQuarters, VISIT_NEAR, VISIT_FAR, type CreatureEvent,
 } from '../../../../shared/creatureEvents'
-import { isBotId } from '../../../../shared/protocol'
+import { isBotId, type WireVehicleKind } from '../../../../shared/protocol'
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { CHIME_STRIDES } from '../../chime/singer'
 import { creatureRoom, takeCreatureEvent } from '../events'
@@ -22,6 +22,8 @@ export interface ChimeCue {
   plate: number
   /** A vehicle to harmonize with, if this phrase answers a visitor. */
   visitorId?: number
+  /** Fixed at the start of a visit, even if the driver swaps vehicles. */
+  vehicle?: WireVehicleKind
 }
 
 export interface ChimeMotion {
@@ -37,6 +39,7 @@ export interface ChimeMotion {
 
 export interface ChimeVisitor {
   id: number
+  vehicle?: WireVehicleKind
   x: number
   z: number
   vx: number
@@ -53,10 +56,10 @@ const ease = (t: number) => {
 // Begin the intake before each plate moves. Finish the release before the
 // following intake, including at the seam of the room clock.
 const intake = 1.42
-export function chimeCue(breathAt: number, now: number, plate: number, visitorId?: number): ChimeCue {
+export function chimeCue(breathAt: number, now: number, plate: number, visitorId?: number, vehicle?: WireVehicleKind): ChimeCue {
   const noteAt = breathAt + intake, endAt = noteAt + 2.1
   const gain = ease((now-noteAt)/.55) * ease((endAt-now)/1.04)
-  return { breathAt, noteAt, endAt, gain, plate, visitorId }
+  return { breathAt, noteAt, endAt, gain, plate, visitorId, vehicle }
 }
 
 function word(now: number) {
@@ -67,13 +70,12 @@ function word(now: number) {
 
 interface Home { x: number; z: number; yaw: number; size: number }
 
-// Begin with a whole breath. If the plates are writing, answer on their
-// next beat. In a long rest the visitor gets a phrase of their own.
-function answer(start: number, who: number) {
+// Older visitors may still ask on a written beat. Rebuild that timing exactly.
+function answer(start: number, who: number, vehicle?: WireVehicleKind) {
   const current = word(start)
   const next = word(start+4)
-  const at = current ? current.breathAt+4 : next?.breathAt ?? start
-  return chimeCue(at, start, next?.plate ?? 3, who)
+  if (next) return next
+  return chimeCue(current ? current.breathAt+4 : start, start, 3, who, vehicle)
 }
 
 const plan = CREATURE_PLANS.fireChime
@@ -86,7 +88,7 @@ function replies(home: Home) {
     const room = creatureRoom()
     const agreed = room && takeCreatureEvent(plan,0,0,now)
     if (agreed?.kind === CREATURE_VISIT && !isBotId(agreed.who)) {
-      const cue = answer(agreed.start, agreed.who)
+      const cue = answer(agreed.start, agreed.who, agreed.chimeVehicle)
       const d = wrapDistance(home.x,home.z,agreed.x/4,agreed.z/4,home.size)
       if (Math.abs(agreed.end - (cue.breathAt+4)) < .001 && d >= VISIT_NEAR-.2 && d <= VISIT_FAR+.2) {
         reply = cue
@@ -102,7 +104,10 @@ function replies(home: Home) {
     } else if (!reply && !stop.asked && now-stop.since >= 1.35 &&
         (previous?.who !== guest.id || now >= previous.end + CREATURE_REVISIT_COOLDOWN)) {
       const start = now + (room ? CREATURE_EVENT_LEAD : 0)
-      const cue = answer(start, guest.id)
+      // The glass keeps its own pitches. Wait until there is a whole beat free
+      // for the vehicle's name before spending this driver's one visit.
+      const cue = answer(start, guest.id, guest.vehicle)
+      if (cue.visitorId === undefined) return
       previous = {
         plan, group:0, member:0, kind:CREATURE_VISIT, who:guest.id, start, end:cue.breathAt+4,
         x:toQuarters(wrapCoord(home.x + c*guest.x + s*guest.z,home.size)),
@@ -113,7 +118,7 @@ function replies(home: Home) {
       if (room) room.send(previous)
       else reply = cue
     }
-    return reply && now >= reply.breathAt ? chimeCue(reply.breathAt,now,reply.plate,reply.visitorId) : undefined
+    return reply && now >= reply.breathAt ? chimeCue(reply.breathAt,now,reply.plate,reply.visitorId,reply.vehicle) : undefined
   }
 }
 
