@@ -216,22 +216,27 @@ describe('BlankFrameRecorder, FrameProfiler, HitchEvidence, and formatStartup li
     const profiler = new FrameProfiler()
     const beginRender = vi.fn(), finishRender = vi.fn()
     const backend = {
-      hasTimestamp: true, beginRender, finishRender,
+      hasTimestamp: true, isWebGPUBackend: true, beginRender, finishRender,
       beginTimer: () => ({}), endTimer: () => Promise.resolve({ delta: 0.1 }),
     }
     const renderer = { backend } as unknown as THREE.WebGPURenderer
     expect(profiler.startGpu(renderer, 0)).toBe(true)
-    for (let i = 0; i < 1200; i++) { backend.beginRender({}); backend.finishRender({}) }
+    // A pass may draw an RTT before it finishes. Neither pass may claim both queries.
+    backend.beginRender({})
+    for (let i = 0; i < 1199; i++) { backend.beginRender({}); backend.finishRender({}) }
+    backend.finishRender({})
     profiler.finishGpu(renderer)
     await new Promise(r => setTimeout(r, 0))
     expect(profiler.passCount).toBe(profiler.gpuPasses.length)
     profiler.begin()
     expect(profiler.latest(profiler.history.length - 1)).toBeCloseTo(120)
 
-    backend.endTimer = () => { throw new Error('sync fail') }
+    backend.endTimer = () => Promise.reject(new Error('readback fail'))
     expect(profiler.startGpu(renderer, 200)).toBe(true)
     backend.beginRender({})
+    backend.finishRender({})
     profiler.finishGpu(renderer)
+    await new Promise(r => setTimeout(r, 0))
     expect((profiler as unknown as { pending: boolean }).pending).toBe(false)
     expect(backend.beginRender).toBe(beginRender)
     expect(backend.finishRender).toBe(finishRender)

@@ -75,6 +75,8 @@ export class FrameProfiler {
   startGpu(renderer: WebGPURenderer, now: number): boolean {
     if (this.pending || this.finishPasses || this.gpuFailed || now < this.nextGpu) return false
     this.nextGpu = now + 100
+    // The per-pass graph requires WebGPU. WebGL elapsed queries overlap on nested draws.
+    if (!(renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend) return false
     this.finishPasses = timeRenderPasses(renderer)
     this.gpuAvailable = !!this.finishPasses
     if (!this.finishPasses) return false
