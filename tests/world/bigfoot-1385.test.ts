@@ -1,0 +1,105 @@
+import { expect, it } from 'vitest'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
+import { bigfootWalker } from '../../src/world/creatures/bigfootWalker'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { asideUntil } from '../../src/world/creatures/makeWay'
+import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
+import { groveShade } from '../../src/world/terrain/forest'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { sharedTerrain } from './sharedTerrain'
+
+function valley(seed: number) {
+  const alpine = planetById('alpine')!
+  const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
+  const data = sharedTerrain(seed, { ...settings, spaceBases: 2 })
+  const trail = planBigfoot({ data, sampler: new HeightSampler(data) })
+  if (!trail?.redwoods) throw Error('No redwood patrol on Alpine ' + seed)
+  const { member, group, world } = trail
+  const leg = member.legs[1]
+  const rest = leg.start + leg.pre + leg.move + leg.post + 4 - group.phase + group.cycle
+  const { x,z } = group.stops[0]
+  const tree = trail.redwoods.reduce((a,b) => Math.hypot(x-a.x,z-a.z) < Math.hypot(x-b.x,z-b.z) ? a : b)
+  const d = Math.hypot(x-tree.x,z-tree.z), dx = (x-tree.x)/d, dz = (z-tree.z)/d
+  const car = { id: 1, x: x+13*dx, z: z+13*dz, y: world.ground(x,z)+.6, vx:0, vz:0, hull:2, honked:false }
+  return { trail, data, tree, car, rest, dx, dz }
+}
+
+it.each([856324,373048,894493,4242])('keeps Bigfoot under real redwood cover between round trips on %i', seed => {
+  const { trail, data } = valley(seed)
+  const shade = groveShade(data)!, { group, world, member, plan } = trail
+  const pose = newCreaturePose(2)
+  let home = 0, samples = 0
+  for (let t=0; t<group.cycle; t+=2) {
+    creaturePose(plan,0,0,t,world.ground,pose)
+    if (shade.at(pose.x,pose.z) >= .5) home++
+    samples++
+    if (!Number.isFinite(pose.x+pose.y+pose.z+pose.yaw)) throw Error('Invalid walk')
+  }
+  console.log(seed, group.stops, home/samples)
+  expect(home/samples).toBeGreaterThanOrEqual(.85)
+  const away = member.legs.filter(l => group.stops[l.to].activity !== 'rest')
+  expect(away.length).toBeGreaterThan(0)
+  for (const leg of away) {
+    const goal = group.stops[leg.to]
+    expect(shade.at(goal.x,goal.z)).toBeLessThan(.5)
+    const next = member.legs[member.legs.indexOf(leg)+1]
+    expect(next.to).toBe(0)
+    expect(next.path.x.at(-1)).toBeCloseTo(member.x)
+    expect(next.path.z.at(-1)).toBeCloseTo(member.z)
+  }
+})
+
+it.each(['rush','toot','park'])('replays a %s on the same feet and with the same gesture for a late observer', action => {
+  const { trail, data, tree, car, rest, dx, dz } = valley(856324)
+  if (action === 'rush') { car.vx = -9*dx; car.vz = -9*dz }
+  car.honked = action === 'toot'
+  const walker = bigfootWalker(trail,data.size)
+  const events: CreatureEvent[] = []
+  resetCreatureEvents()
+  setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => events.push(e) })
+  try {
+    for (let i=0; i<=80 && !events.length; i++) walker.advance(rest+i/10,[car],[car])
+    expect(events).toHaveLength(1)
+    const record = decodeCreatureEvent(encodeCreatureEvent(events[0]))!
+    if (car.honked) expect(record.start-rest).toBeLessThan(2)
+    receiveCreatureEvent(record)
+    walker.advance(record.start,[],[])
+    const trip = walker.state.trip!
+    const late = bigfootWalker(trail,data.size)
+    const hold = asideUntil(trip) - trip.hold
+    let gesture = 0
+    for (let t=record.start+.1; t<record.end; t+=.1) {
+      walker.advance(t,[],[])
+      const { pose, look } = walker
+      if (!trail.world.clear!(pose.x,pose.z,trail.member.spec.species.radius)) throw Error('Entered a trunk')
+      if (!Number.isFinite(pose.y+pose.yaw+look.tilt+look.wave)) throw Error('Invalid posture')
+      if (t < hold) continue
+      if (!late.state.trip) receiveCreatureEvent(record)
+      late.advance(t,[],[])
+      expect(late.pose.x).toBeCloseTo(pose.x)
+      expect(late.pose.z).toBeCloseTo(pose.z)
+      expect(late.look.wave).toBe(look.wave)
+      expect(late.look.rock).toBe(look.rock)
+      gesture = Math.max(gesture, action === 'rush' ? Math.abs(look.rock!) : look.wave)
+    }
+    expect(gesture).toBeGreaterThan(0)
+    const { x,z } = trip.far
+    if (action === 'rush') {
+      expect(trip.gaze).toBe(false)
+      expect((x-tree.x)*dx+(z-tree.z)*dz).toBeLessThan(-tree.radius)
+      expect(Math.abs((x-tree.x)*dz-(z-tree.z)*dx)).toBeLessThan(tree.radius)
+    } else {
+      expect(trip.gaze).toBe(true)
+      const d = Math.hypot(x-car.x,z-car.z)
+      expect(d).toBeGreaterThanOrEqual(7)
+      expect(d).toBeLessThanOrEqual(12)
+    }
+  } finally {
+    setCreatureRoom(undefined)
+    resetCreatureEvents()
+  }
+})

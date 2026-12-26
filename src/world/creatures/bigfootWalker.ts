@@ -1,7 +1,7 @@
 /** The forest walk and any short trips agreed by the room. */
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_VISIT,
-  GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, creatureTripFits, toQuarters, type CreatureEvent,
+  GOAT_AHEAD_MAX, GOAT_ASIDE_MAX, GOAT_ASIDE_WALK, creatureTripFits, toQuarters, type CreatureEvent,
 } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import type { WorldPerson } from '../people'
