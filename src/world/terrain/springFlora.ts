@@ -219,7 +219,7 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
   let clearance = travel
   for (const { band, bent } of entry.bark!) {
     for (const chassis of chassisScratch) {
-      const hit = chassis.contactShape(band, bent, upright, travel * .5)
+      const hit = chassis.contactShape(band, bent, upright, travel)
       if (!hit || hit.distance >= clearance) continue
       const length = Math.hypot(hit.normal1.x, hit.normal1.z)
       if (length < .7) continue
@@ -228,25 +228,30 @@ function pressStem(entry: Active, body: RAPIER.RigidBody, dt: number) {
       nz = hit.normal1.z / length
     }
   }
-  depth = Math.max(depth, Math.min(travel, travel * .5 - clearance))
-  if (!depth) return false
-  const load = depth / travel
-  // Sum the pressures on the same tick, including visitor hulls. A remote
-  // hull bends the plant but only its owner can receive the return impulse.
-  entry.holdX += nx * load
-  entry.holdZ += nz * load
-  if (!body.isDynamic()) return true
+  // Use the moving bark for the final squeeze only. A lightly resting
+  // bumper must not be pushed away from a stalk it has yet to reach.
+  const core = entry.plant.stem!.core
   const v = body.linvel(point)
   const speed = v.x * nx + v.z * nz
   const inward = Math.max(0, speed)
+  const load = Math.min(1, Math.max(depth / travel, .5 - clearance / core))
+  // A fast hull needs the whole stroke for damping, even on the side
+  // where the wood leans into its path. The damper cannot push at rest.
+  const stroke = Math.max(load, 1 - clearance / travel)
+  if (!load && !(stroke && inward)) return false
   const remaining = Math.min(travel - depth, Math.max(0, clearance))
-  // A progressively stiffer spring, with a damper that absorbs the
-  // approach energy over the remaining travel. No lift or steering torque.
   const press = sceneryStemStrength.value * (22 * load + 8 * load ** 3)
-  const brake = inward * load * (4 + inward / Math.max(.05, 2 * remaining))
+  const brake = inward * stroke * (4 + inward / Math.max(.05, 2 * remaining))
   // Do not spend more room than is left at the bonnet in this step.
   const take = Math.min(Math.max((press + brake) * dt, speed - remaining / dt), speed + Math.min(1.15, load * 2))
-  if (take > 0) body.applyImpulse(impulse.set(nx, 0, nz).multiplyScalar(-body.mass() * take), true)
+  // Both views see the impact and the sustained pressure. Only the owner
+  // applies the level return impulse. Never add lift or steering torque.
+  const swing = Math.min(inward, Math.max(0, take)) / Math.max(1, chain.neck)
+  entry.lean.vx += nx * swing
+  entry.lean.vz += nz * swing
+  entry.holdX += nx * load
+  entry.holdZ += nz * load
+  if (body.isDynamic() && take > 0) body.applyImpulse(impulse.set(nx, 0, nz).multiplyScalar(-body.mass() * take), true)
   return true
 }
 
