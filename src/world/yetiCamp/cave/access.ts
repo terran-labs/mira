@@ -19,8 +19,14 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
   const hearth = { x: village.hearthX, y: residents.hearthY, z: village.hearthZ }
   const depth = (x: number, z: number) => (x - c.x) * c.dirX + (z - c.z) * c.dirZ
   const inside = (x: number, z: number) => depth(x, z) >= -1e-6
-  const floorAt = (x: number, z: number) => inside(x, z)
-    ? caveFloor(c, depth(x, z)) + FLOOR_LIFT : sampler.heightAt(x, z)
+  const floorAt = (x: number, z: number) => {
+    const s = depth(x, z)
+    if (s >= 0) return caveFloor(c, s) + FLOOR_LIFT
+    const snow = sampler.heightAt(x, z)
+    // The mouth cuts the hillside out to the end of the apron. The
+    // heightfield here is the uncut hill, above the walkable rock floor.
+    return s < -c.apron ? snow : Math.min(snow, caveFloor(c, s) + FLOOR_LIFT)
+  }
   const point = (s: number, t = centreline(c, s)) => {
     const { x, z } = toWorld(c, s, t, { x: 0, z: 0 })
     return { x, y: floorAt(x, z), z }
@@ -66,7 +72,7 @@ export function yetiHallAccess(data: TerrainData, sampler: Pick<HeightSampler, '
     const seat = point(s, t + across * home.side)
     path.push(seat)
     const dx = hearth.x - seat.x, dz = hearth.z - seat.z, length = Math.hypot(dx, dz)
-    if (path.some(p => !clear(p.x, p.z, 1.425))) continue
+    if (path.some(p => !clear(p.x, p.z, 1.475))) continue
     seats.push({ ...seat, hx: dx / length, hz: dz / length, path, offset })
     if (seats.length === 3) break
   }
