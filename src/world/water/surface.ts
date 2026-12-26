@@ -65,7 +65,8 @@ import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { createShoreFoam } from './shorelineFoam'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
@@ -808,6 +809,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     glacialGravel.value = Number(glacial)
   }) : null
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
+  // Keep the apron and river on one shader. Only the sea supplies a level to simulate.
+  const localFoam = mode !== 'still' && !still ? createShoreFoam(mode === 'sea' ? level : null) : null
+  let foamInGraph = !!localFoam && qualityLevel.value >= 3
+  if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
@@ -1676,6 +1681,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
+    // Collisions with the shore have their own source. The calm lake's offshore
+    // whitecap reduction would apply a second attenuation to even a hull wake.
+    if (foamInGraph && localFoam) {
+      const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
+      outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace).mul(shoreFoam.min(1).sqrt())))
+    }
     return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
   const shoreClear = shoreFoamState.x
@@ -1760,7 +1771,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${foamInGraph ? ':shore' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -2135,12 +2146,16 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
 
   return {
     material,
-    ...(canopyBed ? { setCanopy: canopyBed.setCanopy } : {}),
+    ...(canopyBed || localFoam ? { setCanopy(data: CanopyWorld) {
+      canopyBed?.setCanopy(data)
+      localFoam?.setWorld(data)
+    } } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
+      localFoam?.setBed(bed)
       if (canopyBed) canopyBed.setBed(bed)
       else bedMap.value = bed.texture
       const w = bed.texture.image.width
@@ -2171,7 +2186,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const wantLand = !landInGraph && Number(landShadow.value) > 0
       const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
       const wantRefract = !refractInGraph && midPassCopyAllowed()
-      if (wantLand || wantClouds || wantRefract) {
+      const wantFoam = !!localFoam && qualityLevel.value >= 3
+      if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
+        foamInGraph = wantFoam
         if (wantLand) landInGraph = true
         if (wantClouds) cloudsInGraph = true
         if (wantRefract) refractInGraph = true
