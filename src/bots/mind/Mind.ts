@@ -23,7 +23,7 @@ import { hullOf } from '../../world/terrain/seaShaft'
 import { SolidAvoidBuffer, solidAvoidMargin } from './obstacleSteer'
 import {
   WildlifeAvoidBuffer, wildlifeBrakePad, wildlifeVehiclePad,
-  WILDLIFE_GENTLE_SPEED, WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
+  WILDLIFE_GENTLE_SPEED, WILDLIFE_PASS_RING, WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
 } from './wildlifeSteer'
 import { type Personality, personalityFor } from './personality'
 import { planDistance, toLocal } from '../../world/terrain/caves/cavernShape'
@@ -489,7 +489,7 @@ export class Mind {
         this.clearOut.x = aimX; this.clearOut.z = aimZ; this.clearOut.swerved = true
         clear = this.clearOut
       } else {
-        clear = this.steerClear(here, aimX, aimZ, speed, fwdX, fwdZ)
+        clear = this.steerClear(here, aimX, aimZ, speed, fwdX, fwdZ, distance)
       }
       // In a grove the forward safety envelope can overlap both sides of
       // a passable opening. Only a contact or lack of progress calls for reverse.
@@ -1175,7 +1175,7 @@ export class Mind {
    * Check the ground toward the aim point and, if it is not drivable, the nearest heading
    * that is. Returns null when every direction ahead is blocked.
    */
-  private steerClear(here: { x: number; y: number; z: number }, aimX: number, aimZ: number, speed: number, fwdX: number, fwdZ: number): { x: number; z: number; swerved: boolean } | null {
+  private steerClear(here: { x: number; y: number; z: number }, aimX: number, aimZ: number, speed: number, fwdX: number, fwdZ: number, destDist = Infinity): { x: number; z: number; swerved: boolean } | null {
     const profile = this.pilot.profile
     const dx = aimX - here.x, dz = aimZ - here.z, d = Math.sqrt(dx * dx + dz * dz) || 1
     const invD = 1 / d
@@ -1199,6 +1199,10 @@ export class Mind {
     let straightTrunkBlocked = false
     let straightWildlifeBlocked = false
     let bestPartialScore = -Infinity, bestCx = ux, bestCz = uz, bestSwerve = 0, bestHit = 0
+    // Prefer bypassing outside WILDLIFE_PASS_RING when open ground permits so cruising vehicles
+    // do not crawl through the 11.5 m gentle ring, falling back to the tight halo in narrow spots (#1346).
+    const wantWideWildlife = !profile.flies && this.wildlifeObs.count > 0 && destDist > WILDLIFE_PASS_RING + 2
+    let hasTightWildlife = false, tightX = 0, tightZ = 0, tightSwerve = 0, tightSwerved = false, tightIsPassage = false
     // A passage still has to clear the usual ground, parked car and wildlife guards.
     for (let si = passage ? -1 : 0; si < SWERVES.length; si++) {
       const swerve = si < 0 ? 0 : SWERVES[si]
@@ -1246,9 +1250,29 @@ export class Mind {
           parkedReady = true
         }
         if (this.parkedInWayCached(cx * reach, cz * reach, reach)) continue
-        if (this.wildlifeObs.count > 0 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) {
-          if (swerve === 0) straightWildlifeBlocked = true
-          continue
+        if (this.wildlifeObs.count > 0) {
+          if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach, false) < Infinity) {
+            if (swerve === 0) straightWildlifeBlocked = true
+            continue
+          }
+          if (wantWideWildlife && Math.abs(swerve) <= 1.05 && this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach, true) < Infinity) {
+            if (swerve === 0) straightWildlifeBlocked = true
+            if (!hasTightWildlife) {
+              if (si < 0 && passage) {
+                hasTightWildlife = true; tightIsPassage = true
+                tightX = here.x + cx * 6; tightZ = here.z + cz * 6; tightSwerve = 0; tightSwerved = true
+              } else if (this.solidObs.arcHit(fwdX, fwdZ, cx, cz, trunkCheckLen) === Infinity) {
+                hasTightWildlife = true; tightIsPassage = false
+                const tightStep = straightWildlifeBlocked ? Math.max(11, Math.min(d, 18)) : Math.max(reach, Math.min(d, 20))
+                tightX = swerve === 0 ? aimX : here.x + cx * tightStep
+                tightZ = swerve === 0 ? aimZ : here.z + cz * tightStep
+                tightSwerve = swerve; tightSwerved = swerve !== 0
+              }
+            }
+            continue
+          }
+          // Do not turn ~86+ deg off course solely for a wide bypass when a clean forward tight pass already exists.
+          if (wantWideWildlife && Math.abs(swerve) > 1.05 && hasTightWildlife) break
         }
         if (si < 0 && passage) {
           this.passageSpeed = passage.speed
@@ -1287,10 +1311,33 @@ export class Mind {
       this.clearOut.x = here.x + cx * stepDist; this.clearOut.z = here.z + cz * stepDist; this.clearOut.swerved = true
       return this.clearOut
     }
-    // Wide fallback scan when a wildlife herd spans the normal forward swerve cone (#795).
+    // Wide fallback scan when a wildlife herd spans the normal forward swerve cone (#795, #1346).
     if (!profile.flies && this.wildlifeObs.count > 0) {
       const wideReach = Math.min(reach, 14)
       const qWide = wideReach * 0.5
+      if (wantWideWildlife) {
+        for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
+          const swerve = WILDLIFE_SWERVES[wi]
+          if (Math.abs(swerve) > 1.05) break
+          const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.swerveSide
+          const cx = ux * cs - uz * sn
+          const cz = ux * sn + uz * cs
+          const midSurf = this.groundStepCrossable(hereSurf, here.x + cx * qWide, here.z + cz * qWide, qWide)
+          if (Number.isNaN(midSurf)) continue
+          if (Number.isNaN(this.groundStepCrossable(midSurf, here.x + cx * wideReach, here.z + cz * wideReach, qWide))) continue
+          if (this.solidObs.arcHit(fwdX, fwdZ, cx, cz, Math.min(trunkCheckLen, wideReach)) < Infinity) continue
+          if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach, true) < Infinity) continue
+          if (swerve < 0) this.swerveSide = -this.swerveSide
+          this.clearOut.x = here.x + cx * 14; this.clearOut.z = here.z + cz * 14; this.clearOut.swerved = true
+          return this.clearOut
+        }
+      }
+      if (hasTightWildlife) {
+        if (tightIsPassage && passage) this.passageSpeed = passage.speed
+        else if (tightSwerve < 0) this.swerveSide = -this.swerveSide
+        this.clearOut.x = tightX; this.clearOut.z = tightZ; this.clearOut.swerved = tightSwerved
+        return this.clearOut
+      }
       for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
         const swerve = WILDLIFE_SWERVES[wi]
         const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.swerveSide
@@ -1300,7 +1347,7 @@ export class Mind {
         if (Number.isNaN(midSurf)) continue
         if (Number.isNaN(this.groundStepCrossable(midSurf, here.x + cx * wideReach, here.z + cz * wideReach, qWide))) continue
         if (this.solidObs.arcHit(fwdX, fwdZ, cx, cz, Math.min(trunkCheckLen, wideReach)) < Infinity) continue
-        if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach) < Infinity) continue
+        if (this.wildlifeObs.arcHit(fwdX, fwdZ, cx, cz, wildlifeReach, false) < Infinity) continue
         if (swerve < 0) this.swerveSide = -this.swerveSide
         this.clearOut.x = here.x + cx * 12; this.clearOut.z = here.z + cz * 12; this.clearOut.swerved = true
         return this.clearOut
