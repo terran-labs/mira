@@ -13,6 +13,7 @@
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { wrapCoord } from '../../../shared/wrap'
 import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_GIRTH } from '../../core/linkCamera'
+import { drain, type SliceStep } from '../../core/sliced'
 import { Vector3 } from 'three/webgpu'
 import type { MeetAnswer, MeetPose, MeetStart } from '../Terrain'
 import type { RecipeId } from '../../../shared/recipes'
@@ -709,7 +710,11 @@ const HIDDEN = 6
  * within 130 m will do. With `crowd` it is for one more visitor, and undefined when nowhere
  * is clear of the others. Where no lens fits, only the places are asked, not whether a vehicle shows from behind this one.
  */
-export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, about?: MeetAbout, crowd?: MeetCrowd): MeetSpot | undefined {
+export function meetFind(animal: Whereabouts, ground: MeetGround, aspect?: number, about?: MeetAbout, crowd?: MeetCrowd): MeetSpot | undefined {
+  return drain(findSteps(animal, ground, aspect, about, crowd))
+}
+/** `meetFind`, a lens at a time. */
+function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, about?: MeetAbout, crowd?: MeetCrowd): Generator<SliceStep, MeetSpot | undefined> {
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
@@ -717,7 +722,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
   const facing = Math.atan2(at.hx, at.hz), sun = ground.sunAt?.(at.x, at.z), family = animal.herd ?? []
-  const look = (distances: readonly number[], bench: number, lens: boolean, seen = true): MeetSpot | undefined => {
+  const look = function* (distances: readonly number[], bench: number, lens: boolean, seen = true): Generator<SliceStep, MeetSpot | undefined> {
     let best: MeetSpot | undefined, cost = Infinity
     for (const distance of distances) for (let k = 0; k < AROUND; k++) {
       // Round the animal from straight before its face, a step to one side, a step to the other.
@@ -742,6 +747,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
       let more = joins
       if (lens) {
         const lensed = watch(ground, spot, at, aspect, crowd, cost - base - joins)
+        yield
         if (!lensed) continue
         spot.pose = lensed.pose
         more += lensed.price + viewCost(Math.atan2(near(spot.pose.x - at.x), near(spot.pose.z - at.z)), at, sun) - seenFrom
@@ -761,8 +767,8 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect: number
   // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
-  if (crowd) return look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(wide.filter(d => d <= CROWD_FAR), EASY, true) ?? look(wide, EASY, false)
-  return look(heard, BENCH, true) ?? look(heard, EASY, true) ?? look(beside, BENCH, true) ?? look(beside, EASY, true) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? look(wide.filter(d => d < LINK_POSE_FAR), EASY, true) : undefined) ?? look(wide, EASY, false) ?? look(wide, EASY, false, false)
+  if (crowd) return (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(wide.filter(d => d <= CROWD_FAR), EASY, true)) ?? (yield* look(wide, EASY, false))
+  return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? (yield* look(wide.filter(d => d < LINK_POSE_FAR), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
 }
 
 /**
@@ -946,17 +952,17 @@ interface SeatRound {
   /** Who is met, with its `looks`. */
   met: Whereabouts
   its?: MeetAbout
-  /** What the first visitor of all is given here on a screen of that shape. */
-  opens(shape: number): MeetSpot | undefined
+  /** What the first visitor of all is given here, on a wide screen and on a phone. */
+  firsts: readonly (MeetSpot & { shape: number })[]
   /** Nobody opens the link here by themselves: the best place is free to be given. */
   spare?: boolean
   /** Where those stand who opened it by themselves a moment before or after. */
   begins?: readonly { x: number; z: number }[]
 }
 /** What a place gives up. */
-function seatRules(ground: MeetGround, { met, its, opens, spare, begins = [] }: SeatRound, away: number) {
+function seatRules(ground: MeetGround, { met, its, firsts, spare, begins = [] }: SeatRound, away: number) {
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
-  const family = [met, ...met.herd ?? []], way = its?.way ?? [], firsts = [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const one = opens(shape); return one ? [{ ...one, shape }] : [] })
+  const family = [met, ...met.herd ?? []], way = its?.way ?? []
   const lenses: SeatLens[] = firsts.flatMap(({ pose, shape }) => pose ? [{ pose, aspect: shape, back: off(pose, met) }] : [])
   /** Off the family, its way and its camp. */
   const free = (at: { x: number; z: number }) => !family.some(one => off(one, at) < MEET_HERD) && !way.some(one => off(one, at) < WAY_ROOM) && !(its?.camp && off(its.camp.hearth, at) < CAMP_GROUND + HULL)
@@ -1006,6 +1012,8 @@ interface SeatAsk extends SeatRound {
   /** The places of herds that live here, for whom they are given. Else each number has its own of the ground's pattern. */
   herds?: { seats: readonly Seat[]; all: readonly Seat[] }
   settle: ReturnType<typeof settler>
+  /** The lens this visitor would have with nobody else there. */
+  alone?: MeetPose
   /** The animals as they stand now. */
   stand: readonly { x: number; z: number }[]
   /** Where the visitor's vehicle stands already. */
@@ -1027,7 +1035,7 @@ interface SeatAsk extends SeatRound {
  * One who has a place already keeps it while it is clear of plants, people and the animals and has a picture. `near` is a place with a
  * picture, `far` one further off, for when no herd has any.
  */
-function ownSeat({ number, herds, settle, stand, mine, spot, away, cars, crowd, aspect, ground, elsewhere = [], ...round }: SeatAsk): { places: readonly Seat[]; near?: Seated; far: () => Seated | undefined } {
+function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, crowd, aspect, ground, elsewhere = [], ...round }: SeatAsk): { places: readonly Seat[]; near?: Seated; far: () => Seated | undefined } {
   const size = ground.size, { met } = round, { near, off, firsts, free, firm, price, from } = seatRules(ground, round, away), pose = spot.pose
   const lenses: SeatLens[] = [...(crowd?.lenses ?? []).map(one => ({ ...one, back: off(one.pose, met) })), ...elsewhere]
   const seats: Seat[] = []
@@ -1070,7 +1078,7 @@ function ownSeat({ number, herds, settle, stand, mine, spot, away, cars, crowd, 
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
     // The others who came may have sent the best lens elsewhere. One this visitor would have by themselves is as good, while nobody is before it.
     if (kept && !kept.spot.pose) {
-      const car = kept.spot, plain = [round.opens(aspect)?.pose, watch(ground, car, met, aspect)?.pose].find(one => one && off(one, car) <= SEAT_REACH && [car, ...cars].every(at => bars(one, at, aspect, off(one, met), size) < 2))
+      const car = kept.spot, plain = [alone, watch(ground, car, met, aspect)?.pose].find(one => one && off(one, car) <= SEAT_REACH && [car, ...cars].every(at => bars(one, at, aspect, off(one, met), size) < 2))
       if (plain) kept = { ...kept, spot: put(car, plain) }
     }
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
@@ -1121,7 +1129,11 @@ export type MeetReply = MeetStart | (MeetAnswer & { position?: undefined })
  * back (nine of 64 capybara starts, 25 December 2026). Then the neighbour is met, if its own face is free, and else the one asked
  * for all the same.
  */
-export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
+export function meetReply(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others?: readonly Place[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
+  return drain(meetSteps(animal, ask, now, ground, aspect, others, slot, mine))
+}
+/** `meetReply`, a piece at a time: a long look for a place, under the arrival's cover, that holds up no frame. */
+export function* meetSteps(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
   const number = slot !== undefined && Number.isInteger(slot) && slot >= 0 ? numberOf(slot) : undefined
   if (number !== undefined) now = Math.round(now / SEAT_STEP) * SEAT_STEP
   const here = ask(now)
@@ -1133,9 +1145,10 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   })
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
   const off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
-  const crowdAt = (at: Place, lensOf: (car: Place, aspect: number) => MeetPose | undefined): MeetCrowd | undefined => {
+  const crowdAt = function* (at: Place, lensOf: (car: Place, aspect: number) => MeetPose | undefined): Generator<SliceStep, MeetCrowd | undefined> {
     const cars = others.filter(one => Math.hypot(near(one.x - at.x), near(one.z - at.z)) < CROWD_REACH)
-    const lenses = cars.flatMap(car => [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const pose = lensOf(car, shape); return pose ? [{ pose, aspect: shape }] : [] }))
+    const lenses: MeetCrowd['lenses'][number][] = []
+    for (const car of cars) for (const shape of [MEET_ASPECT, MEET_PHONE]) { const pose = lensOf(car, shape); if (pose) lenses.push({ pose, aspect: shape }); yield }
     return cars.length ? { cars, lenses } : undefined
   }
   const fire = camp?.seated ? meetCampApproach(camp, ground) : undefined
@@ -1143,7 +1156,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     // Drop >= 3x back facing the hearth in chase camera (#1275); slot 0 takes the hero approach
     // and higher server-assigned slots fan symmetrically along the multi-ring viewing arc so
     // all 12 simultaneous arrivals get distinct >= 7 m separated spots before states arrive (#1274).
-    const crowd = crowdAt(camp.hearth, () => undefined)
+    const crowd = yield* crowdAt(camp.hearth, () => undefined)
     const slots = campArrivalSlots(camp, ground, about, aspect, fire)
     const slotIndex = slot !== undefined && Number.isInteger(slot) && slot > 0 && slots.length > 0 ? slot % slots.length : 0
     const ordered: Place[] = []
@@ -1189,7 +1202,7 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       const aim = about.view.aim, cars = others.filter(one => off(one, aim) < CROWD_REACH)
       if (number === undefined || !number && !cars.length && !mine) return reply(aim, best, 'where it is seen best from')
       const herd = looks.flatMap(at => [at, ...at.herd ?? []]).map(({ x, z }) => ({ x, z }))
-      const own = ownSeat({ met: { ...aim, hx: first.hx, hz: first.hz, herd }, its: about, opens: shape => meetView(about.view!, herd, ground, shape), number, settle, stand: [here, ...here.herd ?? []], mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
+      const own = ownSeat({ met: { ...aim, hx: first.hx, hz: first.hz, herd }, its: about, firsts: [MEET_ASPECT, MEET_PHONE].flatMap(shape => { const one = meetView(about.view!, herd, ground, shape); return one ? [{ ...one, shape }] : [] }), alone: best.pose, number, settle, stand: [here, ...here.herd ?? []], mine, spot: best, away: MEET_BIG, cars: others, crowd: cars.length ? { cars, lenses: [] } : undefined, aspect: aspect ?? MEET_ASPECT, ground })
       const seat = own.near ?? own.far()
       return seat ? reply(aim, seat.spot, `where it is seen best from${seat.how}`, undefined, about, seat.beside) : reply(aim, best, 'where it is seen best from')
     }
@@ -1201,10 +1214,10 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const dx = near(car.x - seen.x), dz = near(car.z - seen.z)
     return meetWatch(ground, { ...car, look: Math.atan2(dx, dz) - asideAt(Math.hypot(dx, dz), shape) }, seen, shape)
   }
-  const find = (name: string, met: Whereabouts, its: MeetAbout | undefined) => {
-    const seen = lookedAt(name, met), crowd = crowdAt(met, (car, shape) => lensBy(car, seen, shape))
-    const apart = crowd && meetFind(seen, ground, aspect, its, crowd)
-    let spot = apart ?? meetFind(seen, ground, aspect, its), row: { x: number; z: number }[] | undefined
+  const find = function* (name: string, met: Whereabouts, its: MeetAbout | undefined) {
+    const seen = lookedAt(name, met), crowd = yield* crowdAt(met, (car, shape) => lensBy(car, seen, shape))
+    const apart = crowd && (yield* findSteps(seen, ground, aspect, its, crowd))
+    let spot = apart ?? (yield* findSteps(seen, ground, aspect, its)), row: { x: number; z: number }[] | undefined
     const pose = spot?.pose
     // With no place clear of the others, friends who may be sent to another animal share a picture instead: parked in a row, where the
     // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own, while the lens goes
@@ -1222,12 +1235,12 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     const turned = pose ? worstOff(Math.atan2(near(pose.x - near(met.x)), near(pose.z - near(met.z))), seen) : Infinity
     return { name, met, spot, its, crowd, clear: !crowd || !!apart, worth, turned, row: row?.length ? row.slice(1) : undefined }
   }
-  type Found = ReturnType<typeof find>
+  type Found = ReturnType<typeof find> extends Generator<unknown, infer One> ? One : never
   /** The first of `some` that is worth `enough`, or else the best of them and of `best`. */
-  const bestOf = (some: readonly string[], enough: number, best?: Found): Found | undefined => {
+  const bestOf = function* (some: readonly string[], enough: number, best?: Found): Generator<SliceStep, Found | undefined> {
     for (const name of some) {
       if (best && best.worth >= enough) break
-      const met = name === animal ? first : ask(now + MEET_LATER, name), tried = met && find(name, met, name === animal ? about : ask(now, name)?.about?.())
+      const met = name === animal ? first : ask(now + MEET_LATER, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
       if (tried && !(best && tried.worth <= best.worth)) best = tried
     }
     return best
@@ -1239,15 +1252,15 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
       return at && others.some(one => off(one, at) < CROWD_REACH)
     }) : []
     // Any picture beside a friend goes before the best there is, their own as well; among the others the first with its company is taken, else the best.
-    const friend = bestOf(joined, 1)
-    best = (friend && friend.worth >= SHARED ? friend : bestOf(names.filter(name => !joined.includes(name)), 1 + ONE_BACK, friend))!
+    const friend = yield* bestOf(joined, 1)
+    best = (friend && friend.worth >= SHARED ? friend : yield* bestOf(names.filter(name => !joined.includes(name)), 1 + ONE_BACK, friend))!
   } else {
-    best = find(animal, first, about)
+    best = yield* find(animal, first, about)
     if (best.spot?.pose && best.turned > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
       if (off(one, first) > NEIGHBOUR) continue
       const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
       // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
-      const tried = met && find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met, about)
+      const tried = met && (yield* find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met, about))
       // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
       if (tried?.spot && (tried.clear || !best.clear) && tried.turned <= BACK && tried.turned < best.turned) best = tried
     }
@@ -1256,18 +1269,19 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
   const { spot, row } = best
   if (spot && number !== undefined) {
     const shape = aspect ?? MEET_ASPECT, away = here.keep ?? MEET_BIG
-    const memo = new Map<string, ReturnType<typeof openedBy>>(), opens = (some: readonly string[], screen: number, t: number) => {
-      const key = `${some[0]} ${screen} ${t}`, known = memo.has(key) ? memo.get(key) : openedBy(some, screen, t)
+    type Opened = { name: string; spot: MeetSpot; met: Whereabouts; worth: number } | undefined
+    const memo = new Map<string, Opened>(), opens = function* (some: readonly string[], screen: number, t: number): Generator<SliceStep, Opened> {
+      const key = `${some[0]} ${screen} ${t}`, known: Opened = memo.has(key) ? memo.get(key) : yield* openedBy(some, screen, t)
       memo.set(key, known)
       return known
     }
     /** What the first visitor of all is given by some of them on a screen of that shape: the first that has its company, else the best. */
-    function openedBy(some: readonly string[], screen: number, t: number) {
-      let top: { name: string; spot: MeetSpot; met: Whereabouts; worth: number } | undefined
+    function* openedBy(some: readonly string[], screen: number, t: number): Generator<SliceStep, Opened> {
+      let top: Opened
       for (const name of some) {
         const at = ask(t + MEET_LATER, name)
         if (!at || top && top.worth >= 1 + ONE_BACK) continue
-        const met = lookedAt(name, at, t), one = meetFind(met, ground, screen, ask(t, name)?.about?.()), worth = !one ? -1 : !one.pose ? 0 : 1 + companyIn(ground, one.pose, { ...met, x: near(at.x), z: near(at.z) }, screen)
+        const met = lookedAt(name, at, t), one = yield* findSteps(met, ground, screen, ask(t, name)?.about?.()), worth = !one ? -1 : !one.pose ? 0 : 1 + companyIn(ground, one.pose, { ...met, x: near(at.x), z: near(at.z) }, screen)
         if (one && !(top && worth <= top.worth)) top = { name, spot: one, met, worth }
       }
       return top
@@ -1281,35 +1295,42 @@ export function meetReply(animal: string, ask: (t: number, name?: string) => Whe
     }
     const bandOf = (name?: string) => bands.findIndex(band => name !== undefined && band.names.includes(name)), all = bands.flatMap(band => band.names)
     // Where those begin who open the link by themselves, on a wide screen and on a phone, and where they did a moment ago or will in one, if it walks.
-    const opened = [MEET_ASPECT, MEET_PHONE].map(screen => opens(all, screen, now)), begun = bands.length > 1 ? opened.map(one => bands[bandOf(one?.name)]) : bands
-    const begins = [now - SEAT_STEP, now, now + SEAT_STEP].flatMap(t => [MEET_ASPECT, MEET_PHONE].flatMap((screen, i) => {
-      const one = opened[i], then = one && ask(t + MEET_LATER, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? opens(all, screen, t) : undefined
-      return at && (bands.length > 1 || t !== now) ? [at.spot] : []
-    }))
+    const opened: Opened[] = []
+    for (const screen of [MEET_ASPECT, MEET_PHONE]) opened.push(yield* opens(all, screen, now))
+    const begun = bands.length > 1 ? opened.map(one => bands[bandOf(one?.name)]) : bands
+    const begins: MeetSpot[] = []
+    for (const t of [now - SEAT_STEP, now, now + SEAT_STEP]) for (const [i, screen] of [MEET_ASPECT, MEET_PHONE].entries()) {
+      const one = opened[i], then = one && ask(t + MEET_LATER, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? yield* opens(all, screen, t) : undefined
+      if (at && (bands.length > 1 || t !== now)) begins.push(at.spot)
+    }
+    yield
     const seats = first.instead ? herdSeats(ground, bands.map(band => band.at.lives ?? band.at), away, settle) : undefined, given = seats?.flat()
     // Beside a friend, or where everybody begins; and whoever stands somewhere already looks there first.
     const stood = mine ? bands.findIndex(band => off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
     let far: (() => MeetStart | undefined) | undefined
     for (const [i, band] of bands.map((band, i) => [i, band] as const).sort(([a], [b]) => Number(b === begin) - Number(a === begin))) {
-      const which = bands.length < 2 || band.names.includes(best.name) ? best : bestOf(band.names, 1 + ONE_BACK)
+      const which = bands.length < 2 || band.names.includes(best.name) ? best : yield* bestOf(band.names, 1 + ONE_BACK)
       if (!which?.spot || i !== begin && !which.spot.pose) continue
       const { met, its, spot } = which, seen = lookedAt(which.name, met)
       const said = (one: Seated) => reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
       if (others.length) for (const one of bands) if (off(one.at, met) < CROWD_REACH) for (const screen of [MEET_ASPECT, MEET_PHONE]) {
-        const cars = others.filter(car => off(car, one.at) < SEAT_REACH), theirs = one !== band && cars.length ? opens(one.names, screen, now) : undefined
+        const cars = others.filter(car => off(car, one.at) < SEAT_REACH), theirs = one !== band && cars.length ? yield* opens(one.names, screen, now) : undefined
         if (theirs?.spot.pose) elsewhere.push({ pose: theirs.spot.pose, aspect: screen, back: off(theirs.spot.pose, theirs.met) })
         for (const name of cars.length ? one.names : []) {
           const at = name === which.name ? undefined : ask(now + MEET_LATER, name), looked = at && lookedAt(name, at)
-          if (looked) for (const car of cars) { const pose = lensBy(car, looked, screen); if (pose) elsewhere.push({ pose, aspect: screen, back: off(pose, looked) }) }
+          if (looked) for (const car of cars) { const pose = lensBy(car, looked, screen); if (pose) elsewhere.push({ pose, aspect: screen, back: off(pose, looked) }); yield }
         }
       }
-      const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band),
-        opens: screen => bands.length > 1 ? opens(band.names, screen, now)?.spot : meetFind(seen, ground, screen, its) })
+      const firsts: (MeetSpot & { shape: number })[] = [], openHere = function* (screen: number) { return bands.length > 1 ? (yield* opens(band.names, screen, now))?.spot : yield* findSteps(seen, ground, screen, its) }
+      for (const shape of [MEET_ASPECT, MEET_PHONE]) { const one = yield* openHere(shape); if (one) firsts.push({ ...one, shape }) }
+      const alone = i === stood && mine ? (yield* openHere(shape))?.pose : undefined
+      const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band), firsts, alone })
       // The first in a room, with nobody heard from, has the best place itself.
       if (!number && !others.length && !mine) return said({ spot, how: '', beside: seat.places.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
       if (seat.near) return said(seat.near)
+      yield
       far ??= () => { const one = seat.far(); return one && said(one) }
     }
     const start = far?.()

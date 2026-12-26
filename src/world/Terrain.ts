@@ -200,6 +200,8 @@ export interface Terrain {
    * vehicle stands when it is asked once more: it stays there while the place is clear.
    */
   meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** Look for that start in pieces, so that no frame waits for it. The next `meetStart` that asks the same has it at once. */
+  meetSettle?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Promise<void>
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
