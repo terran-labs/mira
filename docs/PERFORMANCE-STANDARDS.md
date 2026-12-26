@@ -483,6 +483,14 @@ That run came before the fuller middle and far shapes of the Tropic trees. Count
 triangles submitted: a phone 52,468 (67,696) with the earlier level rule and shapes, 38,228 (66,112)
 now, because it changes shape closer in; desktop 146,712 (248,458) then, 199,766 (352,806) now.
 
+Timed afterwards with those shapes, on the same phone (Pixel 11 Pro, Chrome 158, WebGPU, High, seed
+751482, 24 December 2026, thermal status 1), four readings each: driving, 10.16 ms of GPU time a
+frame in v26.12.2408 and 10.88 with the new Tropic trees and plant shadows (`3bc9e5420`); standing,
+10.50 and 10.50. A second session with the fade off and on read 10.62 and 11.03 ms driving, 10.38 and
+10.37 standing. So of the 0.7 ms while driving, about 0.4 is the fade and about 0.3 the rest; the
+shares are rough. Every reading held 60 frames a second. Changes made after `3bc9e5420` have not been
+timed on a phone, and the reference phone has not been timed at all.
+
 **Creatures (owner approved, 24 December 2026, `#1065`; not yet enforced by a test).** An ordinary
 creature has at most 12,000 triangles near on desktop and 5,000 near on a phone, 3,000 in the middle
 version and 1,300 far. Some animals in the game are over this today and come inside it when each is
