@@ -66,7 +66,7 @@ const rows: Record<number, Offset[]> = {
   8: [],
 }
 
-function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
+function* walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: Meadow, allowPartial: boolean,
   report?: (reason: string) => void) {
   const grid = campGrid(group, site)
   if (!grid || group.members.some(m => !m.legs.length)) return
@@ -74,9 +74,9 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
   const camp = group.stops.length
   const choose = meadowTrails(h, size, meadow)
   const { ground } = meadow
-  let blocked = false
-  const walks = file.flatMap(i => {
-    if (blocked && !allowPartial) return []
+  const walks = []
+  for (const i of file) {
+    yield
     const { spec } = group.members[i], seat = seats[i]
     const { scale, species } = spec, gait = scale < .8 ? species.fast : species.walk
     const speed = Math.min(.84, gait.speed * scale)
@@ -87,7 +87,7 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
     const body = species.radius * scale
     const safe = (p: CreaturePath) => {
       const { n, cell, corner, clearance, clearPath } = group.grid!
-      if (clearPath && !clearPath(p, body)) return false
+      let previous = 0
       for (let k = 0; k < p.n; k++) {
         // Beyond the entrance keep the curve outside the lamps and the
         // present hut even when the plant lies behind the camp.
@@ -95,15 +95,24 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
         if (dx*dx+dz*dz < 12*12 && Math.abs(dx*a.z-dz*a.x) > 5 && dx*a.x+dz*a.z < 8) return false
         const x = Math.floor((p.x[k]-corner[0])/cell), z = Math.floor((p.z[k]-corner[1])/cell)
         if (x < 0 || z < 0 || x >= n || z >= n || clearance[z*n+x] < body) return false
-        if (k && Math.abs(ground(p.x[k], p.z[k])-ground(p.x[k-1], p.z[k-1])) > YETI_MAX_SLOPE*p.ds) return false
+        const height = ground(p.x[k], p.z[k])
+        if (k && Math.abs(height-previous) > YETI_MAX_SLOPE*p.ds) return false
+        previous = height
       }
+      if (clearPath && !clearPath(p, body)) return false
       return misses(p, point(4.98, 5.94), coatRadius(i) + .34) && misses(p, site.parking, 3.3 + body)
     }
-    const trail = choose(i, approach, species.turnRadius * scale, safe)
-    if (!trail) { blocked = true; report?.('Blocked approach for ' + i); return [] }
-    return [{ i, trail, leg, seat, spec }]
-  })
-  const routes = walks.map(({ i, trail, leg, seat, spec }) => {
+    const trail = yield* choose(i, approach, species.turnRadius * scale, safe)
+    if (!trail) {
+      report?.('Blocked approach for ' + i)
+      if (!allowPartial) return
+      continue
+    }
+    walks.push({ i, trail, leg, seat, spec })
+  }
+  const routes = []
+  for (const { i, trail, leg, seat, spec } of walks) {
+    yield
     const { back: path, forage: pick } = trail()
     const wait = end(path)
     const back = leg(path, site.stop), into = leg(reverse(path), camp)
@@ -112,14 +121,15 @@ function walks(group: CreatureGroup, site: YetiGathering, size: number, meadow: 
     const outside = outsideTrack(site, group.members[i], i)
     const parked = outside ? outside(into.path) : into.path
     const forage = pick && leg(pick, (site.stop + 1) % camp)
-    return { i, back, into, face, wait, parked, forage }
-  })
+    routes.push({ i, back, into, face, wait, parked, forage })
+  }
 
   // The waiting places stay clear even when every one of them is occupied.
   // A neighbor deeper in the circle is already seated on the way in, and
   // still seated on the way out. An unreachable seat stays occupied too.
   const home = new Set(group.members.map((_, i) => i))
   for (let k = routes.length - 1; k >= 0; k--) {
+    yield
     const { i, into, parked } = routes[k]
     if (!parked) { report?.('Blocked approach for ' + i); continue }
     const clear = (p: Point, r: number) => misses(into.path, p, r) && misses(parked, p, r)
@@ -201,8 +211,18 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
  * each leg analytically, so there is no frame history to replay on join. */
 export function campRound(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
   meadow: Meadow = { plants: [], ground: () => 0, seed: site.seed }, allowPartial = false) {
+  const job = campRoundSteps(home, site, size, report, meadow, allowPartial)
+  for (;;) {
+    const step = job.next()
+    if (step.done) return step.value
+  }
+}
+
+/** Let the sliced world loader pause between proposed bends. */
+export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: number, report?: (reason: string) => void,
+  meadow: Meadow = { plants: [], ground: () => 0, seed: site.seed }, allowPartial = false) {
   const { group } = home
-  const planned = walks(group, site, size, meadow, allowPartial, report)
+  const planned = yield* walks(group, site, size, meadow, allowPartial, report)
   if (!planned?.routes.length || (!allowPartial && planned.routes.length < file.length)) return
   const { routes, grid } = planned
   const cycle = group.cycle, phase = group.phase

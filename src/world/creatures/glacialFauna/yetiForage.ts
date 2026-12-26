@@ -15,7 +15,7 @@ export interface Meadow {
 
 // Round the corners, then resample by distance so legOn and the feet
 // agree on how far the body has walked even in the bend by the fire.
-function track(points: Point[]): CreaturePath {
+function track(points: Point[], blocked: (p: Point) => boolean): CreaturePath | undefined {
   for (let pass = 0; pass < 3; pass++) {
     const curve = [points[0]]
     for (let i = 1; i < points.length; i++) {
@@ -25,6 +25,9 @@ function track(points: Point[]): CreaturePath {
     curve.push(points[points.length - 1])
     points = curve
   }
+  // A fine sample is at most 2.5 cm along the curve from each of
+  // these vertices. Reject only certain hits before building the arrays.
+  if (points.some(blocked)) return
   const distance = [0]
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i]
@@ -50,10 +53,15 @@ function track(points: Point[]): CreaturePath {
 
 // The nearest point of every segment must clear the reserved disc.
 // Checking only the samples would miss a grazing contact between them.
-export function misses(path: Pick<CreaturePath, 'x' | 'z'>, p: Point, r: number) {
+export function misses(path: Pick<CreaturePath, 'x' | 'z'> & { ds?: number }, p: Point, r: number) {
   const { x, z } = path
+  // A block of sixteen segments cannot reach farther than sixteen
+  // strides of the sampler. A deformed car detour has no such bound.
+  const reach = r + 16 * (path.ds ?? Infinity)
   for (let k = 1; k < x.length; k++) {
-    const ax = x[k-1] - p.x, az = z[k-1] - p.z, dx = x[k]-x[k-1], dz = z[k]-z[k-1]
+    const ax = x[k-1] - p.x, az = z[k-1] - p.z
+    if (ax*ax + az*az > reach*reach) { k += 15; continue }
+    const dx = x[k]-x[k-1], dz = z[k]-z[k-1]
     const t = Math.max(0, Math.min(1, -(ax*dx + az*dz) / (dx*dx + dz*dz || 1)))
     if ((ax + dx*t)**2 + (az + dz*t)**2 < r*r) return false
   }
@@ -73,13 +81,22 @@ type Goal = Point & { hx: number; hz: number; score: number }
 
 // Only the stretch from the seat to the wait is shared. Once past the
 // wait, the walker can go back and forth independently of the clock.
-function separate(a: CreaturePath, first: number, b: CreaturePath, gap: number) {
-  // Cover each half metre of the private stretch with one padded disc.
-  for (let k = first; k < a.n; k += 10) {
-    const end = Math.min(k + 10, a.n - 1), mid = (k + end) >> 1
-    if (!misses(b, { x: a.x[mid], z: a.z[mid] }, gap + (end - mid)*a.ds)) return false
+function splitTrail(path: CreaturePath, radius: number, chosen: Route[]) {
+  const { x, z, n, ds } = path
+  // Each candidate split shares the same tail. Test each half-metre
+  // once, walking back from the goal until another trail is in reach.
+  const first = Math.ceil(11/ds)
+  let split = n
+  for (let k = first + 10*Math.floor((n-1-first)/10); k >= first; k -= 10) {
+    const last = Math.min(k + 10, n - 1), mid = (k + last) >> 1
+    const p = { x: x[mid], z: z[mid] }
+    const pad = (last-mid)*ds
+    if (chosen.some(r => r.path !== path && !misses(r.path, p, radius + r.radius + pad))) break
+    split = k
   }
-  return true
+  return split < n-21
+    ? { back: part(path, 0, split), forage: part(path, split, n-1) }
+    : { back: path, forage: undefined }
 }
 
 /** Choose a picking place on the near edge of a patch. Later walkers
@@ -92,10 +109,18 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
     if (dx*dx + dz*dz < 65**2) plants.push({ ...p, x: h.x + dx, z: h.z + dz })
   }
   const chosen: Route[] = []
-  return (i: number, approach: Point[], turn: number, safe: (path: CreaturePath) => boolean) => {
+  return function* choose(i: number, approach: Point[], turn: number, safe: (path: CreaturePath) => boolean) {
     const radius = coatRadius(i)
     const gate = approach.at(-1)!, before = approach.at(-2)!
     const dir = Math.atan2(gate.z-before.z, gate.x-before.x)
+    const obstacles = plants.map(p => ({ x: p.x, z: p.z, r: p.reach + radius }))
+    for (const r of chosen) obstacles.push({ ...r.goal, r: r.radius + radius })
+    function blocked(p: Point) {
+      for (const q of obstacles) {
+        if ((p.x-q.x)**2 + (p.z-q.z)**2 < (q.r-.026)**2) return true
+      }
+      return false
+    }
     const goals: Goal[] = []
     for (const p of plants) {
       if (p.trunkRadius) continue
@@ -125,6 +150,7 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
     }
     const rank = (a: Goal, b: Goal) => a.score - b.score
     for (const goal of [...goals.sort(rank), ...views.sort(rank)]) {
+      yield
       const { x, z, hx, hz } = goal
       if (plants.some(p => (p.x-x)**2 + (p.z-z)**2 < (p.reach+radius)**2) ||
         chosen.some(r => !misses(r.path, goal, radius + r.radius))) continue
@@ -147,20 +173,14 @@ export function meadowTrails(h: Point, size: number, meadow: Meadow) {
           const sweep = Math.sign(dx*hz - dz*hx) * 5
           route.push({ x: near.x - hx*2 + hz*sweep, z: near.z - hz*2 - hx*sweep })
         }
-        const path = track([...approach, ...route, near, goal])
+        const path = track([...approach, ...route, near, goal], blocked)
+        if (!path) continue
+        yield
         if (!clear(path) || !safe(path)) continue
         chosen.push({ path, radius, goal })
         // Decide where to wait after every trail has been drawn. Friends
         // can share the beginning, but each needs the last stretch alone.
-        return () => {
-          // Stay in file through the two lamps. Beyond them, take the
-          // earliest fork that clears every other walk for its whole length.
-          for (let split = Math.ceil(11/path.ds); split < path.n-21; split += 10) {
-            if (chosen.every(r => r.path === path || separate(path, split, r.path, radius+r.radius)))
-              return { back: part(path, 0, split), forage: part(path, split, path.n-1) }
-          }
-          return { back: path, forage: undefined }
-        }
+        return () => splitTrail(path, radius, chosen)
       }
     }
 
