@@ -19,7 +19,7 @@
  *  - A room server beside the dev server, on its own free port (MIRA_ROOM_PORT, VITE_SERVER_URL).
  *  - A release build (MIRA_RELEASE_VERSION, the second newest production release in
  *    release-notes/history.tsv) when its header names MIRA_RELEASE_VERSION.
- *  - Files that start their own servers (they set MIRA_NO_ROOM_SERVER) are run with none.
+ *  - Files that start their own servers (they set MIRA_NO_ROOM_SERVER) are run with none. Those may watch.
  *  - A file whose header says `browser-checks: skip (reason)` is listed, not run: a review tool
  *    that compares two builds, say, rather than a check.
  * Two settings let a runner change where things go without editing a tracked file, which would
