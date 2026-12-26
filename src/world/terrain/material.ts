@@ -3035,7 +3035,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))
-      if (snowIndent) out.assign(mix(out, out.mul(vec3(0.84, 0.90, 0.98)), snowIndent.z.mul(0.45)))
+      if (snowIndent) out.assign(mix(out, out.mul(vec3(0.86, 0.91, 0.98)), snowIndent.z.mul(0.14)))
       if (!biomeLava) {
         shadeRiverBed(p, out, {
           distance: camDist, normal: surfaceNormal, sun: sunDir, daylight: sunDaylight,
@@ -3267,7 +3267,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         ? mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice)
         : r
       const crust = drift ? mix(ground, drift.w, drift.z) : ground
-      const packed = snowIndent ? mix(crust, float(0.48), snowIndent.z.mul(0.42)) : crust
+      const packed = snowIndent ? mix(crust, float(0.52), snowIndent.z.mul(0.25)) : crust
       return glacial ? mix(packed, float(0.2), glacial.facet) : packed
     }
     const withIce = (r: GroundNode) => biomeAscent

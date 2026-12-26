@@ -114,15 +114,15 @@ describe('snow-indentation normal mapping (#1286)', () => {
   it('matches analytic slope to finite differences with a raised rim and compact support', () => {
     expect(snowIndentProfile(0).bowl).toBeCloseTo(1, 6)
     expect(snowIndentProfile(0).slope).toBeCloseTo(0, 6)
-    expect(snowIndentProfile(0.6).slope).toBeGreaterThan(0.8) // inner wall slopes up toward rim
-    expect(snowIndentProfile(1.2).height).toBeGreaterThan(0.2) // raised snow lip
-    expect(snowIndentProfile(1.42).slope).toBeLessThan(-0.4) // outer rim skirt slopes back down
+    expect(snowIndentProfile(0.55).slope).toBeGreaterThan(1.0) // inner wall slopes up toward rim
+    expect(snowIndentProfile(1.08).height).toBeGreaterThan(0.1) // raised snow lip
+    expect(snowIndentProfile(1.24).slope).toBeLessThan(-0.4) // outer rim skirt slopes back down
     expect(snowIndentProfile(SNOW_INDENT_SUPPORT)).toEqual({ slope: 0, bowl: 0, height: 0 })
     expect(snowIndentProfile(5)).toEqual({ slope: 0, bowl: 0, height: 0 })
     expect(snowIndentProfile(Number.NaN)).toEqual({ slope: 0, bowl: 0, height: 0 })
 
     const eps = 1e-4
-    for (let i = 1; i < 166; i++) {
+    for (let i = 1; i < 136; i++) {
       const s = i * 0.01
       const num = (snowIndentProfile(s + eps).height - snowIndentProfile(s - eps).height) / (2 * eps)
       expect(snowIndentProfile(s).slope).toBeCloseTo(num, 3)
@@ -165,8 +165,8 @@ describe('snow-indentation normal mapping (#1286)', () => {
     expect(atJoint.bowl).toBeCloseTo(midSeg.bowl, 3)
 
     // On the east inner wall (+x) dhdx > 0 (normal tilts west); on the east outer rim skirt dhdx < 0 (normal tilts east).
-    expect(sampleSnowIndentAt(0.14, 0.5).dhdx).toBeGreaterThan(0.25)
-    expect(sampleSnowIndentAt(0.32, 0.5).dhdx).toBeLessThan(-0.15)
+    expect(sampleSnowIndentAt(0.12, 0.5).dhdx).toBeGreaterThan(0.12)
+    expect(sampleSnowIndentAt(0.27, 0.5).dhdx).toBeLessThan(-0.08)
     expect(sampleSnowIndentAt(1.5, 0.5)).toEqual({ dhdx: 0, dhdz: 0, bowl: 0 })
 
     // World wrap seam crossing: segment from x = +1023.8 to x = -1023.8 around camera at x = 1024.

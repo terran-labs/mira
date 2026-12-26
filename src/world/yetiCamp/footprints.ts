@@ -223,7 +223,7 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
     }
     if (!onSnow(0, .15) || !onSnow(-.15, -.09 - step.drag) || !onSnow(.15, -.09 - step.drag) ||
       !onSnow(-.15, .39) || !onSnow(.15, .39)) continue
-    const heelL = -.05 - step.drag, toeL = .31
+    const heelL = .04 - step.drag * .6, toeL = .24
     const hx = step.x + heelL * dx, hz = step.z + heelL * dz
     const tx = step.x + toeL * dx, tz = step.z + toeL * dz
     snowIndents.push({
@@ -231,9 +231,9 @@ export function addFootprints(camp: THREE.Group, ctx: Snow, site: Site, webgpu: 
       az: h.z - hx * a.x + hz * a.z,
       bx: h.x + tx * a.z + tz * a.x,
       bz: h.z - tx * a.x + tz * a.z,
-      halfWidth: .175 * step.scale,
-      depth: step.depth,
-      rim: 1.08,
+      halfWidth: .132 * step.scale,
+      depth: step.depth * .65,
+      rim: .95,
       kind: SNOW_INDENT_KIND_PRINT,
     })
     for (let j = 0; j <= 3; j++) for (let i = 0; i <= 2; i++) {

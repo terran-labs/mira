@@ -23,26 +23,26 @@ import { wrapDelta } from '../../../shared/wrap'
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/** Coarse spatial binning grid side (16x16 cells covering 56 m x 56 m around the camera). */
-export const SNOW_INDENT_GRID = 16
+/** Coarse spatial binning grid side (20x20 cells covering 40 m x 40 m around the camera). */
+export const SNOW_INDENT_GRID = 20
 /** Width of one coarse spatial cell, metres. */
-export const SNOW_INDENT_CELL = 3.5
-/** Half-width of the active camera-centered snow-indent window, metres (28 m). */
+export const SNOW_INDENT_CELL = 2.0
+/** Half-width of the active camera-centered snow-indent window, metres (20 m). */
 export const SNOW_INDENT_HALF_SPAN = SNOW_INDENT_GRID * SNOW_INDENT_CELL * 0.5
-/** Maximum indent indices stored per 3.5 m x 3.5 m spatial cell (2 vec4s). */
+/** Maximum indent indices stored per 2.0 m x 2.0 m spatial cell (2 vec4s). */
 export const SNOW_INDENT_SLOTS_PER_CELL = 8
-/** Leading vec4 count occupied by the 16x16x2 spatial grid table (512 vec4s = 8 KiB). */
+/** Leading vec4 count occupied by the 20x20x2 spatial grid table (800 vec4s = 12.5 KiB). */
 export const SNOW_INDENT_HEADER_VEC4S = SNOW_INDENT_GRID * SNOW_INDENT_GRID * 2
 /** Maximum nearest snow indentations packed into the GPU buffer at once (128 * 2 vec4s = 4 KiB). */
 export const SNOW_INDENT_MAX = 128
-/** Total vec4 elements in the single compact StorageBufferAttribute (768 vec4s = 12 KiB). */
+/** Total vec4 elements in the single compact StorageBufferAttribute (1056 vec4s = 16.5 KiB). */
 export const SNOW_INDENT_BUFFER_VEC4S = SNOW_INDENT_HEADER_VEC4S + SNOW_INDENT_MAX * 2
 /** Normalized support radius (multiple of half-width) where the raised rim returns to zero. */
-export const SNOW_INDENT_SUPPORT = 1.68
-/** Peak slope scale (metres rise per metre run at depth = 1) for a fresh snow rim wall. */
-export const SNOW_INDENT_SLOPE_AMP = 0.54
+export const SNOW_INDENT_SUPPORT = 1.38
+/** Peak slope scale (metres rise per metre run at depth = 1) for a natural pressed snow wall. */
+export const SNOW_INDENT_SLOPE_AMP = 0.22
 /** Pushed-up snow rim height relative to bowl depth. */
-export const SNOW_INDENT_RIM_RATIO = 0.34
+export const SNOW_INDENT_RIM_RATIO = 0.13
 /** Indent kinds stored in record d1.w: 0 = continuous tire rut, 1 = discrete boot/Yeti footprint. */
 export const SNOW_INDENT_KIND_RUT = 0
 export const SNOW_INDENT_KIND_PRINT = 1
@@ -453,23 +453,23 @@ export function snowIndentProfile(s: number, rimMult = 1): { slope: number; bowl
   if (!Number.isFinite(s) || s < 0 || s >= SNOW_INDENT_SUPPORT) {
     return { slope: 0, bowl: 0, height: 0 }
   }
-  // Concave bowl for s in [0, 1.05]: B(s) = -(1 - h(u)), h(u) = u^2*(3 - 2u), B'(s) = 6*u*(1 - u) / 1.05
+  // Concave bowl for s in [0, 1.0]: B(s) = -(1 - h(u)), h(u) = u^2*(3 - 2u), B'(s) = 6*u*(1 - u)
   let bowl = 0
   let bowlSlope = 0
-  if (s < 1.05) {
-    const u = s / 1.05
+  if (s < 1.0) {
+    const u = s
     bowl = 1 - u * u * (3 - 2 * u)
-    bowlSlope = (6 * u * (1 - u)) / 1.05
+    bowlSlope = 6 * u * (1 - u)
   }
-  // Pushed-up snow rim bell for s in [0.72, 1.68] (center 1.20, span 0.96):
-  // R(s) = 16 * u^2 * (1 - u)^2, R'(s) = 32 * u * (1 - u) * (1 - 2u) / 0.96
+  // Delicate pushed-up snow lip for s in [0.78, 1.38] (peak at s = 1.08, span 0.60):
+  // R(s) = 16 * u^2 * (1 - u)^2, R'(s) = 32 * u * (1 - u) * (1 - 2u) / 0.60
   let rim = 0
   let rimSlope = 0
-  if (s > 0.72 && s < 1.68) {
-    const u = (s - 0.72) / 0.96
+  if (s > 0.78 && s < 1.38) {
+    const u = (s - 0.78) / 0.60
     const u1 = 1 - u
     rim = 16 * u * u * u1 * u1
-    rimSlope = (32 * u * u1 * (1 - 2 * u)) / 0.96
+    rimSlope = (32 * u * u1 * (1 - 2 * u)) / 0.60
   }
   const rk = SNOW_INDENT_RIM_RATIO * rimMult
   return {
@@ -545,7 +545,7 @@ export function sampleSnowIndentAt(
   if (bestS >= SNOW_INDENT_SUPPORT) return { dhdx: 0, dhdz: 0, bowl: 0 }
   const prof = snowIndentProfile(bestS, bestRim)
   const edge = Math.max(Math.abs(lx), Math.abs(lz))
-  const winT = Math.max(0, Math.min(1, (edge - (half - 4.5)) / 4.0))
+  const winT = Math.max(0, Math.min(1, (edge - (half - 4.0)) / 3.5))
   const winFade = 1 - winT * winT * (3 - 2 * winT)
   const amp = bestDepth * SNOW_INDENT_SLOPE_AMP * winFade
   return {
@@ -651,20 +651,20 @@ function sampleStorageSlope(lp: N, wp: N, worldFoot: N): N {
           })
 
           If(bestS.lessThan(SNOW_INDENT_SUPPORT), () => {
-            // Concave bowl in [0, 1.05]
-            const ub = clamp(bestS.mul(1 / 1.05), float(0), float(1)).toVar()
+            // Concave bowl in [0, 1.0]
+            const ub = clamp(bestS, float(0), float(1)).toVar()
             const bowl = float(1).sub(ub.mul(ub).mul(float(3).sub(ub.mul(2)))).toVar()
-            const bowlSlope = ub.mul(float(1).sub(ub)).mul(6 / 1.05)
+            const bowlSlope = ub.mul(float(1).sub(ub)).mul(6.0)
 
-            // Raised pushed-up snow rim in [0.72, 1.68]
-            const ur = clamp(bestS.sub(0.72).mul(1 / 0.96), float(0), float(1)).toVar()
+            // Delicate pushed-up snow lip in [0.78, 1.38] (peak at 1.08, span 0.60)
+            const ur = clamp(bestS.sub(0.78).mul(1 / 0.60), float(0), float(1)).toVar()
             const ur1 = float(1).sub(ur)
-            const rimSlope = ur.mul(ur1).mul(float(1).sub(ur.mul(2))).mul(32 / 0.96)
+            const rimSlope = ur.mul(ur1).mul(float(1).sub(ur.mul(2))).mul(32 / 0.60)
             const slope = bowlSlope.add(rimSlope.mul(bestRim.mul(SNOW_INDENT_RIM_RATIO)))
 
-            // Smooth window-edge fade so prints never clip at the 56 m grid boundary.
+            // Smooth window-edge fade so prints never clip at the 40 m grid boundary.
             const edge = max(lp.x.abs(), lp.y.abs())
-            const winFade = float(1).sub(smoothstep(SNOW_INDENT_HALF_SPAN - 4.5, SNOW_INDENT_HALF_SPAN - 0.5, edge))
+            const winFade = float(1).sub(smoothstep(SNOW_INDENT_HALF_SPAN - 4.0, SNOW_INDENT_HALF_SPAN - 0.5, edge))
             const amp = bestDepth.mul(SNOW_INDENT_SLOPE_AMP).mul(winFade).toVar()
 
             // Close-up anti-aliased tread rib slope inside the pressed tire rut floor.
@@ -701,7 +701,7 @@ export function snowIndentSlopeNode(
     If(orig.z.greaterThan(0.5).and(camDist.lessThan(SNOW_INDENT_HALF_SPAN + 2)), () => {
       const weight = cover
         .mul(smoothstep(0.72, 0.92, upNormalY))
-        .mul(float(1).sub(smoothstep(18, SNOW_INDENT_HALF_SPAN - 1, camDist)))
+        .mul(float(1).sub(smoothstep(14, SNOW_INDENT_HALF_SPAN - 1, camDist)))
         .mul(float(1).sub(smoothstep(0.055, 0.20, worldFoot)))
         .toVar()
       If(weight.greaterThan(0.002), () => {
@@ -745,8 +745,8 @@ export function snowIndentFireRake(fireSource: N, worldSize: number): N {
         const baseDot = max(toFire.y, float(0.14))
         const indDot = max(dot(indentedN, toFire), float(0))
         // Keep a warm ambient snow-scatter floor in shadowed hollows while letting facing rims catch the blaze.
-        const rake = clamp(indDot.div(baseDot), float(0.28), float(2.15))
-        const hollowShade = float(1).sub(res.z.mul(0.22))
+        const rake = clamp(indDot.div(baseDot), float(0.58), float(1.55))
+        const hollowShade = float(1).sub(res.z.mul(0.12))
         gain.assign(rake.mul(hollowShade))
       })
     })
