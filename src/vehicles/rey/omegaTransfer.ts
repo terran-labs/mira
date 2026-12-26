@@ -1,12 +1,18 @@
-/** Local, render-only choreography for the existing Rey rig. Coordinates are in Omega's body frame. */
+/** Coordinates are in Omega's body frame. The player slot stays authoritative. */
 import * as T from 'three/webgpu'
+import { ContactIK } from './contactIK'
+import { reyBootSize } from './params'
+import { RAPIER } from '../../core/physics'
+import type { Materialize } from '../effects/Materialize'
 import type { Terrain } from '../../world/Terrain'
 import type { Omega } from '../omega/Omega'
+import { ReyDriver, elbowPole } from '../drivers/ReyDriver'
 import { OMEGA_SEAT } from '../omega/omegaBody'
 import type { PlayerSwapPose } from '../swap'
 import type { Vehicle } from '../Vehicle'
 import type { Rey } from './Rey'
 
+type TransferEffect = Pick<Materialize, 'depart' | 'cancel'>
 type Point = readonly [number, number, number]
 type Leg = Rey['rig']['leftLeg']
 type TerrainSample = Pick<Terrain, 'heightAt' | 'liquidHeightAt'>
@@ -22,15 +28,13 @@ type Beat = {
 }
 
 const DURATION = 1.85
+const STEP_X = -1.48, STEP_Z = -.24
 const LANDING_SETTLE_SECONDS = .2
 const EXIT_WALK_SECONDS = 1
 const EXIT_JOIN_SECONDS = .32
 const ELBOW_TO_PALM = .263
 const SOLE_TO_ANKLE = new T.Vector3(0, .109, .039)
 const UP = new T.Vector3(0, 1, 0)
-const DOWN = new T.Vector3(0, -1, 0)
-const FORWARD = new T.Vector3(0, 0, -1)
-const BACK = new T.Vector3(0, 0, 1)
 const RIGHT = new T.Vector3(1, 0, 0)
 
 // The driver's front window has a lowered pane, a fixed roof rail and a black belt moulding.
@@ -43,8 +47,10 @@ const FLOOR_LEFT: Point = [-.59, -.49, -.49]
 const FLOOR_RIGHT: Point = [-.32, -.49, -.49]
 
 const LEFT_INBOARD: Point = [-.58, .12, -.32]
-const RIGHT_LIFT: Point = [-1.06, .06, -.13]
-const RIGHT_INBOARD: Point = [-.54, .15, -.09]
+// Sweep the trailing heel behind the tail root as the pelvis clears the door.
+const RIGHT_LIFT: Point = [-1.06, .06, -.09]
+// Drop below the raised tail as soon as the trailing heel clears the door.
+const RIGHT_INBOARD: Point = [-.54, -.12, -.09]
 const RIGHT_LOWERED: Point = [-.35, -.31, -.29]
 
 type BootBeat = { time: number; sole: Point; toeDown?: number }
@@ -52,15 +58,16 @@ type BootBeat = { time: number; sole: Point; toeDown?: number }
 // it inboard and below the cape. The same track is sampled in reverse on exit.
 const LEFT_SILL: readonly BootBeat[] = [
   { time: .49, sole: ROCKER },
-  { time: .64, sole: [-1.10, .54, -.38] },
-  { time: .78, sole: [-.76, .54, -.36] },
+  { time: .64, sole: [-1.10, .54, -.36] },
+  { time: .765, sole: [-.625, .54, -.33] },
+  { time: .93, sole: LEFT_INBOARD },
   { time: .98, sole: LEFT_INBOARD },
 ]
 const RIGHT_SILL: readonly BootBeat[] = [
   { time: .72, sole: RIGHT_LIFT },
-  { time: .84, sole: [-1.12, .55, -.13], toeDown: .24 },
+  { time: .865, sole: [-1.12, .55, -.065], toeDown: .24 },
   { time: .96, sole: [-.67, .55, -.10], toeDown: .45 },
-  { time: 1.07, sole: [-.56, .25, -.09], toeDown: .24 },
+  { time: 1.07, sole: [-.56, .17, -.09], toeDown: .24 },
   { time: 1.19, sole: RIGHT_INBOARD },
   // Once inside, keep lowering into the footwell as the body turns.
   { time: 1.44, sole: RIGHT_LOWERED },
@@ -71,7 +78,7 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
   const leftGround: Point = [-1.36, groundLeft, -.39]
   const rightGround: Point = [-1.58, groundRight, -.12]
   return [
-    { time: 0, hips: [-1.48, (groundLeft + groundRight) / 2 + .84, -.24], yaw: -1.35, duck: .04,
+    { time: 0, hips: [STEP_X, (groundLeft + groundRight) / 2 + .84, STEP_Z], yaw: -1.35, duck: .04,
       leftBoot: leftGround, rightBoot: rightGround, leftHand: [-1.51, groundLeft + .81, -.54], rightHand: [-1.48, groundRight + .83, .02] },
     { time: .25, hips: [-1.38, (groundLeft + groundRight) / 2 + .85, -.24], yaw: -1.48, duck: .2,
       leftBoot: ROCKER, rightBoot: rightGround, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
@@ -79,17 +86,17 @@ function transferBeats(groundLeft: number, groundRight: number): readonly Beat[]
       leftBoot: ROCKER, rightBoot: [-1.06, -.502, -.105], leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
     // Stay square to the side opening until the cape follows the shoulders through.
     // The fixed windshield header and B-pillar bow remain across the opened roof.
-    { time: .72, hips: [-.96, .61, -.25], yaw: -Math.PI / 2, duck: 1.04,
+    { time: .72, hips: [-1.16, .70, -.25], yaw: -Math.PI / 2, duck: 1.04,
       leftBoot: [-.92, .48, -.38], rightBoot: RIGHT_LIFT, leftHand: LEDGE_FRONT, rightHand: LEDGE_REAR },
-    { time: .98, hips: [-.49, .46, -.25], yaw: -Math.PI / 2, duck: .87,
+    { time: .98, hips: [-.49, .63, -.25], yaw: -Math.PI / 2, duck: .87,
       leftBoot: LEFT_INBOARD, rightBoot: RIGHT_INBOARD, leftHand: [-.48, .56, -.44], rightHand: [-.68, .55, -.02] },
     // Lower inboard before turning. Keep the knees and palms aft of the dash as they come down.
-    { time: 1.19, hips: [-.17, .25, -.23], yaw: -Math.PI / 2, duck: .58,
+    { time: 1.19, hips: [-.09, .28, -.23], yaw: -Math.PI / 2, duck: .58,
       leftBoot: [-.37, -.26, -.34], rightBoot: RIGHT_INBOARD, leftHand: [-.18, .45, -.42], rightHand: [-.22, .46, -.02] },
     { time: 1.44, hips: [-.27, .09, .04], yaw: -.58, duck: .21,
       leftBoot: FLOOR_LEFT, rightBoot: RIGHT_LOWERED, leftHand: [-.48, .38, -.20], rightHand: [-.26, .38, -.14] },
     { time: DURATION, hips: OMEGA_SEAT, yaw: 0, duck: 0,
-      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.59, .37, -.16], rightHand: [-.32, .37, -.16] },
+      leftBoot: FLOOR_LEFT, rightBoot: FLOOR_RIGHT, leftHand: [-.62, .36, -.16], rightHand: [-.28, .36, -.16] },
   ]
 }
 
@@ -97,6 +104,28 @@ function dryGround(terrain: TerrainSample, x: number, z: number): number {
   const ground = terrain.heightAt(x, z)
   const liquid = terrain.liquidHeightAt?.(x, z)
   return liquid !== undefined && liquid > ground + .015 ? NaN : ground
+}
+
+/** Invert the same step offset on the return trip. Reject a bank or wet
+ * patch before committing either camera or the network to the new pose. */
+export function boardingPosition(pose: PlayerSwapPose, rotation: T.Quaternion, entering: boolean,
+  height: number, terrain: TerrainSample): T.Vector3 | null {
+  const origin = new T.Vector3().copy(pose.position)
+  const step = new T.Vector3(STEP_X, 0, STEP_Z).applyQuaternion(rotation)
+  const target = origin.clone().addScaledVector(step, entering ? -1 : 1)
+  const ground = dryGround(terrain, target.x, target.z)
+  const start = dryGround(terrain, origin.x, origin.z)
+  if (!Number.isFinite(start + ground) || Math.abs(ground - start) > .28) return null
+  const truck = entering ? target : origin
+  const sole = new T.Vector3()
+  let last = entering ? start : ground
+  for (const [x, z] of [[-1.36, -.39], [-1.58, -.12]]) {
+    sole.set(x, 0, z).applyQuaternion(rotation).add(truck)
+    const floor = dryGround(terrain, sole.x, sole.z)
+    if (!Number.isFinite(floor) || Math.abs(floor - last) > .18) return null
+    last = floor
+  }
+  return target.setY(ground + height)
 }
 
 function quiet({ x, y, z, w, zorb, fire, special, brakes }: Vehicle['input']): boolean {
@@ -114,37 +143,11 @@ export function canTransfer(pose: PlayerSwapPose, vehicle: Vehicle, terrain: Ter
     && Number.isFinite(dryGround(terrain, position.x, position.z))
 }
 
-/** Aim a pair of bones at a contact with the elbow/knee bending toward the supplied pole. */
-class ContactIK {
-  private readonly direction = new T.Vector3()
-  private readonly bend = new T.Vector3()
-  private readonly upper = new T.Vector3()
-  private readonly lower = new T.Vector3()
-  private readonly inverse = new T.Quaternion()
-
-  solve(first: T.Group, second: T.Group, target: T.Vector3, pole: T.Vector3, lowerLength: number): void {
-    first.parent!.worldToLocal(this.direction.copy(target)).sub(first.position)
-    const upperLength = second.position.length()
-    const reach = T.MathUtils.clamp(this.direction.length(), .02, upperLength + lowerLength - .001)
-    if (this.direction.lengthSq() < 1e-8) this.direction.copy(DOWN)
-    else this.direction.normalize()
-    this.bend.copy(pole).addScaledVector(this.direction, -pole.dot(this.direction))
-    if (this.bend.lengthSq() < 1e-8) this.bend.set(1, 0, 0).addScaledVector(this.direction, -this.direction.x)
-    this.bend.normalize()
-    const along = (reach * reach + upperLength * upperLength - lowerLength * lowerLength) / (2 * reach)
-    this.upper.copy(this.direction).multiplyScalar(along)
-      .addScaledVector(this.bend, Math.sqrt(Math.max(0, upperLength * upperLength - along * along)))
-    this.lower.copy(this.direction).multiplyScalar(reach).sub(this.upper)
-    first.quaternion.setFromUnitVectors(DOWN, this.upper.normalize())
-    this.lower.applyQuaternion(this.inverse.copy(first.quaternion).invert())
-    second.quaternion.setFromUnitVectors(DOWN, this.lower.normalize())
-  }
-}
-
 /** The cached truck or rider is still owned by the swapper throughout the pose. */
 export class OmegaTransfer {
   private readonly ik = new ContactIK()
   private readonly point = new T.Vector3()
+  private readonly pole = new T.Vector3()
   private readonly groundPoint = new T.Vector3()
   private readonly heading = new T.Quaternion()
   private readonly inverse = new T.Quaternion()
@@ -164,6 +167,7 @@ export class OmegaTransfer {
   private readonly bootPitch = new T.Quaternion()
   private capeGather = 0
   private tailDeflection = 0
+  private tailLift = 0
   private exitRootHeight = 0
   private walkTime = 0
   private settleTime = 0
@@ -175,19 +179,36 @@ export class OmegaTransfer {
   private waiting = 0
   private settled = 0
   private closed = false
+  private parkedType?: RAPIER.RigidBodyType
+  private departing = false
+  private departed = false
 
-  static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample): OmegaTransfer | null {
+  static start(scene: T.Scene, rey: Rey, omega: Omega, entering: boolean, terrain: TerrainSample, effect?: TransferEffect): OmegaTransfer | null {
     if (!omega.craft.sculpted || omega.craft.level !== 0 || omega.underwaterSeal || (!entering && !omega.object.visible)) return null
-    const transfer = new OmegaTransfer(rey, omega, entering, terrain)
+    const transfer = new OmegaTransfer(rey, omega, entering, terrain, effect)
     // Validate both foot positions now. Check rocker reach once an arriving truck has landed.
     if (!transfer.sampleGround(!entering)) return null
-    if (!entering) scene.add(omega.object)
+    if (!entering) {
+      scene.add(omega.object)
+      if (effect) {
+        // Its controller is parked. A static hull can still support contacts
+        // while Rey crosses the sill, without an unsprung truck falling away.
+        transfer.parkedType = omega.body.bodyType()
+        omega.body.setBodyType(RAPIER.RigidBodyType.Fixed, false)
+        omega.body.setEnabled(true)
+      }
+    } else if (effect) omega.boarding = true
     // The independent arrival cloud stays on the active slot. Keep the actual
     // climber out of its scan so a second rider never appears beside the truck.
-    scene.add(rey.rig.object)
+    if (entering && effect) scene.attach(rey.rig.object)
+    else scene.add(rey.rig.object)
     rey.rig.boardAnchor.visible = false
     omega.craft.setTransferDriverHidden(true)
-    transfer.draw(0, 0)
+    if (!entering && omega.craft.driver instanceof ReyDriver) {
+      rey.rig.copyExpression(omega.craft.driver.rig)
+    }
+    // Keep Rey in the last playable pose throughout the arriving scan.
+    if (!entering || !effect) transfer.draw(0, 0)
     return transfer
   }
 
@@ -196,6 +217,7 @@ export class OmegaTransfer {
     readonly omega: Omega,
     readonly entering: boolean,
     private readonly terrain: TerrainSample,
+    private readonly effect?: TransferEffect,
   ) {
     const { pelvis, torso, head, leftLeg, rightLeg, leftArm, rightArm } = this.rig
     this.joints = [pelvis, torso, head, leftLeg.hip, leftLeg.knee, leftLeg.ankle, rightLeg.hip, rightLeg.knee,
@@ -206,6 +228,10 @@ export class OmegaTransfer {
     this.rootRotation = this.rig.object.quaternion.clone()
     this.boardVisible = this.rig.boardAnchor.visible
     this.launchPosition = new T.Vector3().copy(this.active.body.translation())
+    if (entering && effect) {
+      this.rig.object.getWorldPosition(this.livePosition)
+      this.rig.object.getWorldQuaternion(this.liveFacing)
+    }
   }
 
   private get rig(): Rey['rig'] { return this.rey.rig }
@@ -214,6 +240,7 @@ export class OmegaTransfer {
 
   /** Return true when the swapper can release its animation reference. */
   update(dt: number, current: Vehicle, arrivalHeld: boolean): boolean {
+    dt = Number.isFinite(dt) && dt > 0 ? dt : 0
     if (this.closed || current !== this.active || current.detached || !current.isLocal || !quiet(current.input)) {
       this.cancel()
       return true
@@ -221,11 +248,12 @@ export class OmegaTransfer {
     const body = current.body, p = body.translation(), v = body.linvel(), spin = body.angvel(), q = body.rotation()
     const angularSpeed = Math.hypot(spin.x, spin.y, spin.z)
     const waitingForLanding = this.entering && !this.started
+    const horizontalSpeed = Math.hypot(v.x, v.z)
     if (!Number.isFinite(p.y + v.y + q.y + q.w + angularSpeed)
       || !(1 - 2 * (q.x * q.x + q.z * q.z) > .94)
       || Math.abs(p.y - this.launchPosition.y) > 6
       || !(Math.hypot(p.x - this.launchPosition.x, p.z - this.launchPosition.z) <= .25)
-      || !(Math.hypot(v.x, v.z) <= .22)
+      || !Number.isFinite(horizontalSpeed) || (!waitingForLanding && horizontalSpeed > .22)
       || Math.abs(spin.y) > .3 || angularSpeed > (waitingForLanding ? 1.5 : .3)
       || !Number.isFinite(dryGround(this.terrain, p.x, p.z))
       || (this.entering && this.omega.underwaterSeal)) {
@@ -235,10 +263,10 @@ export class OmegaTransfer {
 
     if (waitingForLanding) {
       this.waiting += dt
-      // A moment of low vertical speed at the top of a suspension bounce can still have wheel
-      // contact. Require quiet support across several frames before lifting either boot.
+      // Tracks kick briefly along the ground on compression. Limit displacement
+      // throughout the drop and require quiet support on all axes before boarding.
       const supported = !arrivalHeld && this.omega.object.visible && this.omega.wheelsGrounded > 0
-      this.settled = supported && Math.abs(v.y) <= .26 && angularSpeed <= .3
+      this.settled = supported && horizontalSpeed <= .22 && Math.abs(v.y) <= .26 && angularSpeed <= .3
         ? this.settled + Math.min(dt, .05)
         : 0
       if (this.waiting > 6) { this.cancel(); return true }
@@ -264,6 +292,9 @@ export class OmegaTransfer {
       return false
     }
     if (this.entering) {
+      if (this.omega.craft.driver instanceof ReyDriver) {
+        this.omega.craft.driver.rig.copyExpression(this.rig)
+      }
       this.cancel()
       return true
     }
@@ -278,11 +309,25 @@ export class OmegaTransfer {
       return true
     }
     this.exitWalk = true
-    this.parkTruckLook()
+    if (this.effect) {
+      this.departing = true
+      void this.effect.depart(this.omega).then(() => {
+        if (this.closed) return
+        this.departing = false
+        this.departed = true
+        this.parkTruckLook()
+      })
+    } else this.parkTruckLook()
     return false
   }
 
   private parkTruckLook(): void {
+    this.omega.boarding = false
+    if (this.parkedType !== undefined && !this.omega.detached) {
+      this.omega.body.setEnabled(false)
+      this.omega.body.setBodyType(this.parkedType, false)
+      this.parkedType = undefined
+    }
     if (!this.entering) this.omega.object.removeFromParent()
     this.omega.craft.setRoofOpen(this.omega.roofOpen)
     this.omega.craft.setTransferDriverHidden(false)
@@ -318,7 +363,8 @@ export class OmegaTransfer {
     }
     const join = T.MathUtils.smoothstep(this.joinTime, 0, EXIT_JOIN_SECONDS)
     root.position.set(x, T.MathUtils.lerp(walkY, this.livePosition.y, join), z)
-    this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
+    if (this.effect) this.walkFacing.copy(this.liveFacing)
+    else this.walkFacing.setFromAxisAngle(UP, Math.atan2(-dx, -dz))
     root.quaternion.copy(this.exitFacing)
       .slerp(this.walkFacing, T.MathUtils.smoothstep(progress, 0, .22))
       .slerp(this.liveFacing, T.MathUtils.smoothstep(progress, .65, 1))
@@ -328,7 +374,7 @@ export class OmegaTransfer {
       dt, speed, forwardSpeed: speed, lateralSpeed: 0, verticalSpeed: 0, steer: 0,
       grounded: true, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
     })
-    if (join < 1) return false
+    if (join < 1 || this.departing) return false
     this.cancel()
     return true
   }
@@ -336,14 +382,16 @@ export class OmegaTransfer {
   cancel(): void {
     if (this.closed) return
     this.closed = true
-    if (!this.exitWalk) this.parkTruckLook()
+    if (this.departing) this.effect?.cancel(this.omega)
+    if (!this.departed && (!this.exitWalk || this.effect)) this.parkTruckLook()
     this.rey.object.add(this.rig.object)
     this.rig.object.position.copy(this.rootPosition)
     this.rig.object.quaternion.copy(this.rootRotation)
     this.rig.boardAnchor.visible = this.boardVisible
     this.rig.pelvis.position.copy(this.pelvisPosition)
     for (const { joint, rotation } of this.joints) joint.quaternion.copy(rotation)
-    this.rig.syncPose(0, this.entering ? 0 : this.capeGather, this.entering ? 0 : this.tailDeflection)
+    if (this.entering) this.rig.syncPose(0)
+    else this.rig.syncPose(0, this.capeGather, this.tailDeflection, 0, 0, this.tailLift)
   }
 
   private groundAt(x: number, z: number): number {
@@ -361,7 +409,7 @@ export class OmegaTransfer {
   private sampleGround(requireReach: boolean): boolean {
     const left = this.groundAt(-1.36, -.39), right = this.groundAt(-1.58, -.12)
     if (!Number.isFinite(left + right) || Math.abs(left - right) > .18) return false
-    if (requireReach && (Math.min(left, right) < -1.35 || Math.max(left, right) > -.55)) return false
+    if (requireReach && (Math.min(left, right) < -1.62 || Math.max(left, right) > -.55)) return false
     this.poses = transferBeats(left, right)
     return true
   }
@@ -385,22 +433,42 @@ export class OmegaTransfer {
     const duck = T.MathUtils.lerp(from.duck, to.duck, t)
     rig.torso.rotation.set(-duck, 0, 0)
     rig.head.rotation.set(.18 * duck, 0, 0)
-    this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, T.MathUtils.smoothstep(time, 0, .3)))
+    const open = T.MathUtils.smoothstep(time, 0, .3) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
+    this.omega.craft.setRoofOpen(Math.max(this.omega.roofOpen, open))
 
-    if (!this.sillFoot(rig.leftLeg, LEFT_SILL, time)) this.foot(rig.leftLeg, from.leftBoot, to.leftBoot, t)
-    if (!this.sillFoot(rig.rightLeg, RIGHT_SILL, time)) this.foot(rig.rightLeg, from.rightBoot, to.rightBoot, t)
+    this.step(rig.leftLeg, LEFT_SILL, time, from.leftBoot, to.leftBoot, t)
+    this.step(rig.rightLeg, RIGHT_SILL, time, from.rightBoot, to.rightBoot, t)
+    const seated = T.MathUtils.smoothstep(time, 1.5, DURATION)
     this.target(from.leftHand, to.leftHand, t)
-    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, BACK, ELBOW_TO_PALM)
+    this.ik.solve(rig.leftArm.shoulder, rig.leftArm.elbow, this.point, elbowPole(this.pole, -1, seated), ELBOW_TO_PALM)
     this.target(from.rightHand, to.rightHand, t)
-    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, BACK, ELBOW_TO_PALM)
+    this.ik.solve(rig.rightArm.shoulder, rig.rightArm.elbow, this.point, elbowPole(this.pole, 1, seated), ELBOW_TO_PALM)
     // Gather before the sill swing and leave room while the legs turn into the seat.
     // The free drop settles again at either end of the reversible clip.
     this.capeGather = T.MathUtils.smoothstep(time, .28, .69) * (1 - T.MathUtils.smoothstep(time, 1.47, DURATION))
     // With the rider still sideways, a positive pelvis-local roll carries the
     // hanging tail rearward in the cab as the trailing toe turns inboard.
-    this.tailDeflection = .38 * T.MathUtils.smoothstep(time, 1.14, 1.23)
-      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44))
-    rig.syncPose(dt, this.capeGather, this.tailDeflection)
+    // Oversize boots need two opposite clearances, at the cuff and then at the toe (#862).
+    const big = Math.max(0, (Number(reyBootSize.value) - 1) / .2)
+    this.tailDeflection = (.38 + .3 * big) * T.MathUtils.smoothstep(time, 1.14 - .1 * big, 1.23)
+      * (1 - T.MathUtils.smoothstep(time, 1.33, 1.44 + .1 * big))
+      - .3 * big * T.MathUtils.smoothstep(time, .55, .68) * (1 - T.MathUtils.smoothstep(time, .80, .95))
+    this.capeGather = Math.max(this.capeGather, seated)
+    this.tailDeflection = T.MathUtils.lerp(this.tailDeflection, 1.32, seated)
+    // The tail crosses last. Lift it while the hips are still outside and
+    // wait for the trailing boot to turn into the footwell before lowering it.
+    this.tailLift = 1.75 * T.MathUtils.smoothstep(time, .61, .82)
+      * (1 - T.MathUtils.smoothstep(time, 1.24, 1.41))
+    if (this.entering && this.effect && time < .25) {
+      // Turn toward the step while reaching for the ledge. At first contact
+      // the IK pose owns both hands and the planted foot completely.
+      const rest = 1 - T.MathUtils.smoothstep(time, 0, .25)
+      rig.object.position.lerp(this.livePosition, rest)
+      rig.object.quaternion.slerp(this.liveFacing, rest)
+      for (const { joint, rotation } of this.joints) joint.quaternion.slerp(rotation, rest)
+    }
+    const holdSill = T.MathUtils.smoothstep(time, .14, .25) * (1 - T.MathUtils.smoothstep(time, .72, .98))
+    rig.syncPose(dt, this.capeGather, this.tailDeflection, 0, Math.max(seated, holdSill * .65), this.tailLift)
   }
 
   private target(from: Point, to: Point, blend: number, lift = 0): void {
@@ -409,14 +477,23 @@ export class OmegaTransfer {
     this.omega.object.localToWorld(this.point)
   }
 
-  private sillFoot(leg: Leg, beats: readonly BootBeat[], time: number): boolean {
-    if (time < beats[0].time || time > beats[beats.length - 1].time) return false
+  private step(leg: Leg, beats: readonly BootBeat[], time: number, a: Point, b: Point, blend: number): void {
+    // A forward bend drives the kneecaps through the paint. Open each
+    // knee along the door, then lift it above the sill before turning in.
+    const left = leg === this.rig.leftLeg
+    const lift = T.MathUtils.smoothstep(time, left ? .61 : .67, left ? .73 : .83)
+    const side = T.MathUtils.smoothstep(time, .04, .21)
+      * (1 - T.MathUtils.smoothstep(time, left ? .73 : .91, left ? .955 : 1.10))
+    this.pole.set((left ? -1 : 1) * side * (1 - .64 * lift), lift * side, 1.08 * side - 1).normalize()
+    if (time < beats[0].time || time > beats[beats.length - 1].time) {
+      this.foot(leg, a, b, blend)
+      return
+    }
     let end = 1
     while (end < beats.length - 1 && time > beats[end].time) end++
     const from = beats[end - 1], to = beats[end]
     const t = T.MathUtils.smoothstep(time, from.time, to.time)
     this.foot(leg, from.sole, to.sole, t, T.MathUtils.lerp(from.toeDown ?? 0, to.toeDown ?? 0, t), 0)
-    return true
   }
 
   private foot(leg: Leg, from: Point, to: Point, t: number, toeDown = 0, swingHeight = .11): void {
@@ -425,7 +502,7 @@ export class OmegaTransfer {
     // Pitch about the sole target so the tuck does not move established contacts.
     this.bootRotation.copy(this.rig.object.quaternion).multiply(this.bootPitch.setFromAxisAngle(RIGHT, -toeDown))
     this.point.add(this.soleOffset.copy(SOLE_TO_ANKLE).applyQuaternion(this.bootRotation))
-    this.ik.solve(leg.hip, leg.knee, this.point, FORWARD, leg.ankle.position.length())
+    this.ik.solve(leg.hip, leg.knee, this.point, this.pole, leg.ankle.position.length())
     leg.knee.getWorldQuaternion(this.inverse).invert()
     leg.ankle.quaternion.copy(this.inverse).multiply(this.bootRotation)
   }

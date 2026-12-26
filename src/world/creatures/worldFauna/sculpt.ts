@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { drain, type SliceStep } from '../../../core/sliced'
+import { animalOutput } from '../../../fx/post/animalHistory'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
@@ -171,6 +172,7 @@ export function materials(mobile: boolean, lit = false) {
     name: 'Sierra wildlife gloss',
     vertexColors: true, roughness: .23,
   }), mobile)
+  fur.outputNode = polished.outputNode = animalOutput
   if (lit) for (const material of [fur, polished]) useAnimalLight(lampsAsPainted(material))
   return { fur, polished, dispose() { deferTextureDispose(map); fur.dispose(); polished.dispose() } }
 }

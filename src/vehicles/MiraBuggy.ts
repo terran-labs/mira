@@ -30,7 +30,8 @@ import {
   buggyGripFade, buggyIdleHold, buggyNextGen, buggyPower, buggyRebound, buggyRegen, buggyRideHeight, buggyRearSteerFast, buggyShocks, buggySideGrip, buggySideHold, buggySlide, buggySpeed, buggyStability, buggyStallPitch, buggySteerFollow, buggySteerLimit, buggySteerOverride, buggyFollowSmoothing, buggyFollowMax, buggyHandbrakeGrip, buggyHandbrakeStop, buggyHandbrakeEase, buggyCreepSpeed, buggyCreepSteerScale,
   buggyTraction, buggyTyreSize, buggyRoofGrip, buggyBodyGrip, buggySelfRightSpeed, buggySelfRightSpin,
 } from './buggyParams'
-import { applyLava, floatPoints, lavaThickness } from './lava'
+import { applyLava, floatPoints, inHullBand, lavaThickness, liquidKind } from './lava'
+import { hasWaterContact, waterSinking } from './buoyancy'
 import { gripAt } from './surfaceGrip'
 import { unwindFollow, type FollowUnwindInput, type FollowUnwindOut } from './buggyCounterSteer'
 import type { BuggySkin } from './skins/BuggySkin'
@@ -1140,6 +1141,7 @@ export class MiraBuggy extends Vehicle {
     this.updateInput(dt, speedSq, horizSpeedSq)
     if (this.zorbed) {
       this.isInverted = false
+      resetAirGyroState(this.airGyro)
       this.contactNormals.resetAll()
       this.brakes = false
       this.handbrake = false
@@ -1154,6 +1156,8 @@ export class MiraBuggy extends Vehicle {
       this.steerFront = smoothWheelSteer(this.steerFront, 0, dt)
       this.steerRear = smoothWheelSteer(this.steerRear, 0, dt)
       for (let i = 0; i < this.wheelCount; i++) {
+        this.wheelEffects[i].grounded = false
+        this.wheelEffects[i].slip = 0
         const wheel = this.wheels[i]
         this.steer[i] = (wheel.front ? this.steerFront : this.steerRear) * wheel.steerShare
       }
@@ -1223,9 +1227,14 @@ export class MiraBuggy extends Vehicle {
     // While airborne with wings folded (and clear of water skipping or Cyber thrusters), unlock
     // 4WS to full steering reach at all speeds (#513) so spinning wheels provide smooth gyroscopic
     // roll and pitch authority for landings.
-    const onLiquidSurface = this.inLiquid || this.lavaDepth > 0 ||
-      this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
-      this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0
+    // The shared liquid pass runs after the driver. Sample water at this pose
+    // and reject old hull/skim flags on the first dry step, before latching input.
+    const liquid = kinematic ? null : liquidKind(this.terrain, pos.x, pos.z)
+    const waterNow = waterSinking.value && liquid === 'water' && hasWaterContact(b, this.terrain, pos, ub.q)
+    const recentContact = this.lavaDepth > 0 || this.liquidState.skipping > 0 || this.liquidState.skimT > 0 ||
+      this.liquidState.hullWet > 0 || this.liquidState.hull.mean > 0 || (!waterSinking.value && this.inLiquid)
+    const onLiquidSurface = waterNow || (recentContact && liquid !== null &&
+      inHullBand(pos.y, this.terrain.liquidHeightAt?.(pos.x, pos.z) ?? -Infinity, this.wingsOpen))
     const thrusterControlled = this.ownsQE && Math.abs(this.input.w) > 0.05
     const roughAssist = this.chassis === BUGGY_CHASSIS ? buggyRoughGroundAssist.value : 0
     // Lazily computed at most once per step while airborne (zero grounded cost; #4, #555).
@@ -1719,11 +1728,6 @@ export class MiraBuggy extends Vehicle {
     )
     const creepBlocked = this.creep && getClearance() <= AIR_ROLL_CLEARANCE_LO
     const rawThrottle = Math.abs(this.input.y) > THROTTLE_DEADZONE ? this.input.y : 0
-    // Bypass input smoothing only on deliberate mid-air throttle steps or reversals (e.g. coast -> W/S
-    // or W -> S) where raw and smoothed diverge meaningfully, preserving smooth ground-to-crest ramp-in (#692).
-    const gyroThrottle = rawThrottle !== 0 && (rawThrottle * smoothed.y <= 0 || Math.abs(rawThrottle - smoothed.y) > 0.15)
-      ? rawThrottle
-      : smoothed.y
     const gyroAirborne = grounded === 0 && !creepBlocked && !roofGrounded && this.wingState < 0.5 && !this.shouldWingsBeOpen && !onLiquidSurface && !thrusterControlled
     // Arming (#712): the raw pedals decide what is held; an input changed with the wheels off the
     // ground reaches the gyro on that step. Held unchanged from takeoff, it reads as coasting.
@@ -1731,9 +1735,17 @@ export class MiraBuggy extends Vehicle {
     BUGGY_ARM_IN.brakes = this.brakes || this.handbrake
     stepAirArming(this.airGyro, gyroAirborne, dt, BUGGY_ARM_IN)
     const armed = armedAirInput(this.airGyro, BUGGY_ARM_IN, BUGGY_ARM_OUT)
-    const armedThrottle = armed.throttle !== 0 ? gyroThrottle : 0
+    const armedThrottle = armed.throttle
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > THROTTLE_DEADZONE
-    stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
+    // The tire solver needed a provisional motor speed before probing the road.
+    // With no tire load, start from the same wheel speed and use the accepted
+    // pedal instead. Ground smoothing can still be driving forward on reversal.
+    if (nextGen && gyroAirborne && !this.input.brakes && this.airGyro.forwardArmed && (armedThrottle !== 0 || this.input.z === 0)) {
+      this.motorSpeed = prevMotorSpeed
+      this.drivetrain(dt, armedThrottle, vl.z)
+      this.motorStep = this.liquidState.wheelSpeed = this.motorSpeed
+    }
+    stepAirGyroState(this.airGyro, gyroAirborne, dt, !this.input.brakes && armedThrottle !== 0)
     // An armed command acts inside the airtime grace too; the grace still keeps coasting roll quiet.
     if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       this.applyAirborneGyro(dt, smoothed, armedThrottle, armed.brakes, prevMotorSpeed, wv, getClearance)
@@ -1769,7 +1781,7 @@ export class MiraBuggy extends Vehicle {
     this.lavaInput.x = smoothed.x
     this.lavaInput.y = smoothed.y
     this.lavaInput.wingsOpen = this.areWingsOpen
-    this.inLiquid = applyLava(ub, this.parts.floatPoints, this.liquidAtBound, this.lavaInput)
+    this.inLiquid = waterSinking.value ? waterNow : applyLava(ub, this.parts.floatPoints, this.liquidAtBound, this.lavaInput)
 
     // With both wheels on one side unloaded, the remaining suspension resists
     // roll relative to its contact plane. A banked road is the local reference.
