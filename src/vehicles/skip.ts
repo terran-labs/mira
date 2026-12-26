@@ -94,6 +94,8 @@ export interface SkipContact {
   friction?: number
   keep?: number
   coast?: SkipCoast
+  /** Optional multiplier on planing lift q (0..1, default 1): wheeled broadside slides suppress lateral hydroplaning (#1316). */
+  liftScale?: number
 }
 /** Force per unit of the hull's whole mass, and the lift over weight it came from (0 when none). */
 export interface SkipForce { x: number; y: number; z: number; q: number; /** The friction part of it, along the surface. */ fx?: number; fy?: number; fz?: number }
@@ -146,7 +148,8 @@ export function skipForce(c: SkipContact, out: SkipForce): SkipForce {
     }
   }
   const ratio = Math.min(SKIP_MAX_RATIO, vt / c.planing)
-  const q = ratio * ratio * fast * flat
+  const liftScale = c.liftScale === undefined ? 1 : (c.liftScale < 0 ? 0 : c.liftScale)
+  const q = ratio * ratio * fast * flat * liftScale
   if (!(q > 0)) return out
   const wet = c.wet < 1 ? c.wet : 1
   const lift = c.g * q * wet * c.share
@@ -394,6 +397,20 @@ export const wheelSkipTorque = defineParam({ ...WS, id: 'water.buggy.wheelTorque
  * shared SKIP_STEADY (10) held a buggy level through every strike; low lets each tyre rock it.
  */
 export const wheelSkipSteady = defineParam({ ...WS, id: 'water.buggy.skipSteady', label: 'Buggy: pitch and roll damping while skipping (1/s)', default: 3, min: 0, max: 10, step: 0.1 })
+/**
+ * Broadside water-catch strength for wheeled vehicles (#1316): suppresses lateral hydroplane lift
+ * and applies lower-side hydrodynamic catch drag below the centre of mass so a high-speed sideways
+ * slide digs in and rolls over sideways instead of smoothly skipping laterally. 0 disables it.
+ */
+export const waterSideCatch = defineParam({ ...WS, id: 'water.skip.sideCatch', label: 'Skip: sideways water catch & rollover', default: 1, min: 0, max: 3, step: 0.05 })
+/** Sine of yaw-slip angle where wheeled broadside catch begins (~33 deg) and reaches full (~58 deg). */
+const SIDE_CATCH_SLIP_LO = 0.55
+const SIDE_CATCH_SLIP_HI = 0.85
+/** Lateral water-catch drag coefficients at full broadside catch: linear (1/s) and quadratic (1/m). */
+const SIDE_CATCH_LIN = 0.45
+const SIDE_CATCH_QUAD = 0.055
+/** Lower-sidewall catch drop below `bottom` in tyre radii, bridging hullBottom to the suspended tyre sidewall/tread. */
+const SIDE_CATCH_DROP_RADII = 0.55
 /** Multiple of the planing speed above which each tyre's torque cap eases off (as the square of planing over speed). */
 export const TYRE_TORQUE_SPEED = 3
 /** Seconds a tyre must be clear of the water before touching it again counts as a new strike (splash and sound). */
@@ -494,9 +511,22 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
   let wCom: { x: number; y: number; z: number } | null = null
   let lin: { x: number; y: number; z: number } | null = known?.lin ?? null
   let ang: { x: number; y: number; z: number } | null = null
-  let most = 0, totalPushN = 0
+  let bodyInertia: { x: number; y: number; z: number } | null = null
+  let most = 0, totalPushN = 0, hasCatch = false
   let netFx = 0, netFy = 0, netFz = 0
   let netTx = 0, netTy = 0, netTz = 0
+  const sideCatch = tyres ? Math.max(0, waterSideCatch.value) : 0
+  const catchDt = Math.max(1e-3, Number.isFinite(keel?.dt) && keel!.dt! > 0 ? keel!.dt! : (Number.isFinite(coast?.dt) && coast!.dt! > 0 ? coast!.dt! : 1 / 60))
+  const vCatchLo = Math.max(skipMinSpeed.value, 0.7 * planing)
+  const vCatchHi = Math.max(vCatchLo + 4, 1.6 * planing)
+  let catchUpright = 0
+  if (sideCatch > 0) {
+    if (tyreUp.y >= 0.35) catchUpright = 1
+    else if (tyreUp.y > -0.15) {
+      const tu = (tyreUp.y + 0.15) * 2
+      catchUpright = tu * tu * (3 - 2 * tu)
+    }
+  }
   meanN.set(0, 0, 0); meanFlow.x = 0; meanFlow.z = 0
   const baseY = tyres ? (bottom ?? patch.bottom) + tyres.radius : (bottom ?? patch.bottom)
   const upBaseX = p.x + tyreUp.x * baseY + (tyres ? tyreDown.x * tyres.radius : 0)
@@ -555,10 +585,117 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     }
     contact.nx = n.x; contact.ny = n.y; contact.nz = n.z
     const fx = Number.isFinite(flow.x) ? flow.x : 0, fz = Number.isFinite(flow.z) ? flow.z : 0
+    const safeRise = Number.isFinite(rise) ? rise : 0
     contact.vx = vx - fx
-    contact.vy = vy - (Number.isFinite(rise) ? rise : 0)
+    contact.vy = vy - safeRise
     contact.vz = vz - fz
+    let liftScale = 1
+    if (tyres && sideCatch > 0) {
+      // Decompose surface-tangential velocity into chassis forward and lateral axes along the water
+      // plane. Forward and moderate-drift entries (|vSide|/vt <= 0.55, ~33 deg) leave liftScale = 1
+      // and add zero catch force, preserving forward skipping verbatim (#1316).
+      const un = contact.vx * n.x + contact.vy * n.y + contact.vz * n.z
+      const tx = contact.vx - un * n.x, ty = contact.vy - un * n.y, tz = contact.vz - un * n.z
+      const vtSq = tx * tx + ty * ty + tz * tz
+      const bn = -bzX * n.x - bzY * n.y - bzZ * n.z
+      const fhx = -bzX - n.x * bn, fhy = -bzY - n.y * bn, fhz = -bzZ - n.z * bn
+      const fhSq = fhx * fhx + fhy * fhy + fhz * fhz
+      if (vtSq > 1e-4 && fhSq > 1e-4) {
+        const invFh = 1 / Math.sqrt(fhSq)
+        const ufx = fhx * invFh, ufy = fhy * invFh, ufz = fhz * invFh
+        // Horizontal lateral right axis in the water surface plane: uSide = uf x n.
+        const usx = ufy * n.z - ufz * n.y
+        const usy = ufz * n.x - ufx * n.z
+        const usz = ufx * n.y - ufy * n.x
+        const vt = Math.sqrt(vtSq)
+        const vSide = tx * usx + ty * usy + tz * usz
+        const absSide = Math.abs(vSide)
+        const sinSlip = absSide / vt
+        let broadside = 0
+        if (sinSlip >= SIDE_CATCH_SLIP_HI) broadside = 1
+        else if (sinSlip > SIDE_CATCH_SLIP_LO) {
+          const tb = (sinSlip - SIDE_CATCH_SLIP_LO) / (SIDE_CATCH_SLIP_HI - SIDE_CATCH_SLIP_LO)
+          broadside = tb * tb * (3 - 2 * tb)
+        }
+        if (broadside > 0) {
+          liftScale = Math.max(0, 1 - broadside * Math.min(1, sideCatch))
+          if (catchUpright > 0 && absSide > vCatchLo) {
+            let speedFactor = 1
+            if (absSide < vCatchHi) {
+              const ts = (absSide - vCatchLo) / (vCatchHi - vCatchLo)
+              speedFactor = ts * ts * (3 - 2 * ts)
+            }
+            const inDepth = Math.min(1, depth / Math.max(0.1, tyres.radius * 0.45))
+            const dOutLo = tyres.radius * 2.0 + 0.3, dOutHi = tyres.radius * 3.5 + 0.8
+            let outDepth = 1
+            if (depth >= dOutHi) outDepth = 0
+            else if (depth > dOutLo) {
+              const td = (depth - dOutLo) / (dOutHi - dOutLo)
+              outDepth = 1 - td * td * (3 - 2 * td)
+            }
+            const catchBand = inDepth * outDepth * surfaceShare
+            if (speedFactor > 0 && catchBand > 0) {
+              const drop = SIDE_CATCH_DROP_RADII * tyres.radius
+              const pcx = cx - tyreUp.x * drop, pcy = cy - tyreUp.y * drop, pcz = cz - tyreUp.z * drop
+              let rcx = 0, rcy = 0, rcz = 0
+              let vCatchSide = vSide
+              if (canFuse) {
+                rcx = pcx - wCom!.x; rcy = pcy - wCom!.y; rcz = pcz - wCom!.z
+                const vcx = lin!.x + (ang!.y * rcz - ang!.z * rcy) - fx
+                const vcy = lin!.y + (ang!.z * rcx - ang!.x * rcz) - safeRise
+                const vcz = lin!.z + (ang!.x * rcy - ang!.y * rcx) - fz
+                vCatchSide = vcx * usx + vcy * usy + vcz * usz
+              } else {
+                tyreBeside.set(pcx, pcy, pcz)
+                const vc = body.velocityAtPoint(tyreBeside)
+                vCatchSide = (vc.x - fx) * usx + (vc.y - safeRise) * usy + (vc.z - fz) * usz
+                rcx = pcx - p.x; rcy = pcy - p.y; rcz = pcz - p.z
+              }
+              if (vCatchSide * vSide > 0 && Number.isFinite(vCatchSide)) {
+                if (!bodyInertia) bodyInertia = body.principalInertia()
+                const crx = rcy * usz - rcz * usy
+                const cry = rcz * usx - rcx * usz
+                const crz = rcx * usy - rcy * usx
+                const cbx = crx * tyreAxle.x + cry * tyreAxle.y + crz * tyreAxle.z
+                const cby = crx * tyreUp.x + cry * tyreUp.y + crz * tyreUp.z
+                const cbz = crx * bzX + cry * bzY + crz * bzZ
+                const invMeff = (1 / mass) +
+                  (cbx * cbx) / Math.max(1e-3, bodyInertia.x) +
+                  (cby * cby) / Math.max(1e-3, bodyInertia.y) +
+                  (cbz * cbz) / Math.max(1e-3, bodyInertia.z)
+                const absCatch = Math.abs(vCatchSide)
+                const maxCatchF = (0.42 * absCatch) / (invMeff * catchDt * 4)
+                const sideWeight = lx * vSide > 0 ? 0.37 : 0.13
+                const rawCatchF = mass * sideWeight * sideCatch * broadside * speedFactor * catchUpright * catchBand * (SIDE_CATCH_LIN + SIDE_CATCH_QUAD * absCatch) * absCatch
+                const catchF = Math.min(maxCatchF, rawCatchF)
+                if (catchF > 0 && Number.isFinite(catchF)) {
+                  const sgn = vCatchSide > 0 ? -1 : 1
+                  const cfx = usx * sgn * catchF, cfy = usy * sgn * catchF, cfz = usz * sgn * catchF
+                  if (canFuse) {
+                    netFx += cfx; netFy += cfy; netFz += cfz
+                    netTx += rcy * cfz - rcz * cfy
+                    netTy += rcz * cfx - rcx * cfz
+                    netTz += rcx * cfy - rcy * cfx
+                  } else {
+                    atWheel.x = cfx; atWheel.y = cfy; atWheel.z = cfz
+                    body.addForceAtPoint!(atWheel, tyreBeside, true)
+                  }
+                  hasCatch = true
+                  if (strikes && wasDry && absSide > WHEEL_STRIKE_SPEED) {
+                    strikes.seq[i]++
+                    strikes.x[i] = cx; strikes.y[i] = surface; strikes.z[i] = cz
+                    strikes.into[i] = Math.max(WHEEL_STRIKE_SPEED, -un); strikes.along[i] = vt
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    contact.liftScale = liftScale
     skipForce(contact, force)
+    contact.liftScale = 1
     if (!(force.q > 0) || !Number.isFinite(force.x + force.y + force.z)) continue
     // A hull's corners push through the centre of mass, as the zorb's skim does: a skip is a
     // bounce, not a wheelie. Tyres push partly at themselves (`water.buggy.wheelTorque`), so each
@@ -615,7 +752,7 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
     // A planing surface steadies the hull: it resists pitching and rolling once it carries the
     // hull, so a skipping hull leaves each contact about level instead of tumbling (the hull's
     // own righting needs it wet, and planing it is mostly not). Damping only: it never spins it.
-    const w = ang ?? body.angvel(), I = body.principalInertia()
+    const w = ang ?? body.angvel(), I = bodyInertia ?? body.principalInertia()
     let steadyBlend = 0
     if (most >= 1.5) steadyBlend = 1
     else if (most > 0.5) { const ts = most - 0.5; steadyBlend = ts * ts * (3 - 2 * ts) }
@@ -691,7 +828,9 @@ export function applySkip(body: SkipBody, terrain: SkipTerrain, g: number, buoya
         }
       }
     }
-    if (Number.isFinite(netFx + netFy + netFz)) {
+  }
+  if (most > 0 || hasCatch) {
+    if ((netFx !== 0 || netFy !== 0 || netFz !== 0) && Number.isFinite(netFx + netFy + netFz)) {
       fsum.x = netFx; fsum.y = netFy; fsum.z = netFz
       body.addForce(fsum, true)
     }
