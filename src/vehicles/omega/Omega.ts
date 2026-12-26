@@ -1073,13 +1073,12 @@ export class Omega extends Vehicle {
       || this.rays.cast(this.game.world, ORIGIN.set(p.x, p.y, p.z), FWD.set(0, -1, 0), 1.6, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, CLIMB_SLOT) !== null
     )
     if (!driven) {
-      const remThrottle = rawThrottle !== 0 ? rawThrottle : throttle
       const remAirborne = grounded === 0 && !this.creep && !inLiquid && !roofGrounded
       ARM_IN.throttle = rawThrottle
       ARM_IN.brakes = brakes
       stepAirArming(this.airGyro, remAirborne, dt, ARM_IN)
       const remArmed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
-      stepAirGyroState(this.airGyro, remAirborne, dt, remArmed.brakes || (remArmed.throttle !== 0 && Math.abs(remThrottle) > DEADZONE))
+      stepAirGyroState(this.airGyro, remAirborne, dt, !brakes && remArmed.throttle !== 0)
       return
     }
     // Front track wall & vehicle climbing (issue 451): oversized front track pods protrude past the
@@ -1120,6 +1119,7 @@ export class Omega extends Vehicle {
     const tilted = r11 < SHOULDER_TILT && r11 > -SHOULDER_TILT * 0.7
     const asking = human && Math.abs(rawThrottle) > DEADZONE && Math.abs(this.steerInput) > SHOULDER_STEER
     this.shoulderBite = 0
+    let shoulderContact = false
     // The bite comes in over a quarter of a second, so a tyre already sunk in the dirt digs in rather than springing out.
     this.shoulderEase = tilted && asking && !inLiquid ? Math.min(1, this.shoulderEase + dt / SHOULDER_EASE) : 0
     if (this.shoulderEase > 0 && !pods && grounded < n) {
@@ -1148,6 +1148,7 @@ export class Omega extends Vehicle {
         ORIGIN.set(hx, hy, hz)
         const hit = this.rays.cast(this.game.world, ORIGIN, FWD.set(tx0 / reachLen, ty0 / reachLen, tz0 / reachLen), reachLen, true, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAY_GROUPS, b, 0)
         if (!hit || hit.normal.y < SHOULDER_GROUND) continue
+        shoulderContact = true
         NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
         POINT.set(hx, hy, hz).addScaledVector(FWD, hit.timeOfImpact)
         const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
@@ -1256,10 +1257,10 @@ export class Omega extends Vehicle {
     }
     // In the air the wheels' motors turn the body the other way (#513, #570, chassis airborneGyro):
     // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
-    // Strict grounded === 0 ECU gate + smooth drivetrain spin-up envelope (AIR_GYRO_GRACE + AIR_GYRO_SPOOL)
-    // resets immediately if even one wheel contacts ground, and never acts while lying in the dirt.
+    // A banked truck can steer in free air. Only a shoulder that actually met
+    // the ground or an active recovery assist takes precedence over the gyro.
     const creepBlocked = this.creep && (p.y - this.terrain.heightAt(p.x, p.z) - this.restHeight()) <= AIR_ROLL_CLEARANCE_LO
-    const gyroAirborne = grounded === 0 && !creepBlocked && !inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0 && this.pitchState.charge === 0
+    const gyroAirborne = grounded === 0 && !creepBlocked && !inLiquid && !roofGrounded && !shoulderContact && this.rollState.charge === 0 && this.pitchState.charge === 0
     // Arming (#712): input held unchanged from takeoff reads as coasting; an input changed with the
     // wheels off the ground reaches the gyro on that step.
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
@@ -1270,7 +1271,7 @@ export class Omega extends Vehicle {
     const armed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
     const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
-    stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
+    stepAirGyroState(this.airGyro, gyroAirborne, dt, !brakes && armedThrottle !== 0)
     // An armed command acts inside the airtime grace too (#712); the grace still keeps coasting roll quiet.
     if (gyroAirborne && (omegaAirGyro.value > 0 || omegaAirRoll.value > 0) && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       GYRO_IN.throttle = armedThrottle

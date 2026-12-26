@@ -216,6 +216,10 @@ export function registerLiquidTerrain(body:RAPIER.RigidBody,terrain:Terrain,stat
 export function liquidKind(terrain:Terrain,x:number,z:number):'lava'|'water'|null {
  return terrain.liquidKindAt?terrain.liquidKindAt(x,z):'lava'
 }
+/** The hull probes and their previous contact state are valid only within this band. */
+export function inHullBand(y:number,surface:number,wingsOpen=false):boolean {
+ return Number.isFinite(surface)&&y<=surface+1.2+(wingsOpen?1:0)
+}
 export interface LiquidState {
  lavaDepth:number
  /** Planing lift over weight at the water this step (skip.ts), 0 when not planing or skipping. */
@@ -275,7 +279,10 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(!Number.isFinite(p.x+p.y+p.z))return
  const safeDt=Number.isFinite(dt)&&dt>0?dt:0
  const type=liquidKind(terrain,p.x,p.z)
- state.stuck=false;state.skipping=0
+ // Only a water step in the skim band can renew the hold. A dry or high exit
+ // returns early below and must leave the next jump free of water control.
+ const previousSkim=state.skimT
+ state.stuck=false;state.skipping=0;state.skimT=0
  ageWheelSkips(state.wheelSkips,safeDt)
  if(state.heat>0)state.heat=Math.max(0,state.heat-safeDt/Math.max(1e-3,lavaCoolingTime.value))
  else if(!Number.isFinite(state.heat))state.heat=0
@@ -315,7 +322,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
  if(buggy&&!(lava||waterSinking.value)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0}
  if(buggy&&(lava||waterSinking.value)){
   // The buggy's hull columns reach a metre above its centre, so it feels the liquid before its centre is in.
-  if(!Number.isFinite(surface)||p.y>surface+1.2+(wingsOpen?1:0)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0;return}
+  if(!inHullBand(p.y,surface,wingsOpen)){state.hullWet=0;state.hull.mean=0;state.hull.axle=0;return}
   const isKin = knownKinematic ?? body.isKinematic()
   if(isKin && !(lava && state.lavaDepth>=.3))return
   const v0=body.linvel()
@@ -369,7 +376,7 @@ export function applyVehicleLiquid(body:RAPIER.RigidBody,world:RAPIER.World,terr
    let flatOut=0
    if(input.y>=1)flatOut=1
    else if(input.y>.9){const u=(input.y-.9)*10;flatOut=u*u*(3-2*u)}
-   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,state.skimT-safeDt):0)
+   state.skimT=state.skipping>0?SKIM_HOLD:(flatOut>0?Math.max(0,previousSkim-safeDt):0)
    if(state.skimT>0&&flatOut>0){
     const top=BUGGY_TOP_PER_SPEED*buggySpeed.value,a=waterSkimAbove.value
     const hiSkim=a*top,minSkim=(a-.05)*top

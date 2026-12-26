@@ -21,6 +21,7 @@ import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
 import { ContactNormalSmoother, DEFAULT_GROUND_MIN, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { gripAt } from '../surfaceGrip'
+import { inHullBand } from '../lava'
 import { DriftTrialState, driftForceProbe, type DriftBuild } from '../chassis/DriftTrial'
 import { TRACK_POD_LIFT, TRACK_POD_MAX_STEER_DEG, TRACK_POD_TARGET_LENGTH } from '../trackPod'
 import { Vehicle, createWaterWheels, createWheelEffects, type WaterWheel, type WheelEffect } from '../Vehicle'
@@ -1090,7 +1091,8 @@ export class Cyber extends Vehicle {
     const liqKind = this.terrain.liquidKindAt?.(p.x, p.z) ?? null
     const liqY = this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity
     const inLiquidNow = (liqKind === 'water' || liqKind === 'lava') && liqY > p.y - this.restHeight()
-    this.inLiquid = inLiquidNow || this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
+    const recentContact = this.liquidState.hull.mean > 0 || this.liquidState.wasImmersed
+    this.inLiquid = inLiquidNow || (recentContact && liqKind !== null && inHullBand(p.y, liqY))
 
     if (grounded > 0) {
       if (serviceBrake) this.motorSpeed = forward * (1 - 0.18 * cyberFrontBrakeBias.value)
@@ -1264,7 +1266,7 @@ export class Cyber extends Vehicle {
     // Dedicated air-arming latch (#712, #778) for cold-gas thrusters so throttle or brakes held
     // unchanged across a jump lip (including from ground creep) never trigger unwanted nose-dive or
     // belly lift, while allowing deliberate mid-air Shift lift + W/S pitch at any horizontal speed.
-    const airArmable = grounded === 0 && !this.inLiquid && !roofGrounded && this.shoulderEase === 0 && this.rollState.charge === 0
+    const airArmable = grounded === 0 && !this.inLiquid && !roofGrounded && !shoulderBit && this.rollState.charge === 0
     const heldThrottle = rawThrottle !== 0 ? rawThrottle : throttle
     ARM_IN.throttle = rawThrottle
     ARM_IN.brakes = brakes
@@ -1286,7 +1288,7 @@ export class Cyber extends Vehicle {
     const armed = armedAirInput(this.airGyro, ARM_IN, ARM_OUT)
     const armedThrottle = armed.throttle !== 0 ? heldThrottle : 0
     const gyroCommand = armed.brakes || Math.abs(armedThrottle) > DEADZONE
-    stepAirGyroState(this.airGyro, gyroAirborne, dt, gyroCommand)
+    stepAirGyroState(this.airGyro, gyroAirborne, dt, !brakes && armedThrottle !== 0)
     // An armed command acts inside the airtime grace too (#712); the grace still keeps coasting roll quiet.
     if (gyroAirborne && (this.airGyro.airTime > AIR_GYRO_GRACE || gyroCommand)) {
       GYRO_IN.throttle = armedThrottle
