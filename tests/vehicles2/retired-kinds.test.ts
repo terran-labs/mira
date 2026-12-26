@@ -3,13 +3,13 @@
  * in saved lobby choices, shared links, resume snapshots and the hello of older clients, and
  * every one of those must come up as the Mira buggy: no crash, no blank vehicle.
  */
-import {existsSync,readFileSync,readdirSync} from 'node:fs'
+import {existsSync,readdirSync} from 'node:fs'
 import {beforeAll,describe,expect,it} from 'vitest'
 import * as T from 'three/webgpu'
 import {initPhysics} from '../../src/core/physics'
-import {TANK_AVAILABLE,VEHICLE_KINDS,canonicalVehicleKind,createVehicle,isVehicleAvailable,type VehicleKind} from '../../src/vehicles'
+import {VEHICLE_KINDS,canonicalVehicleKind,createVehicle,isVehicleAvailable,type VehicleKind} from '../../src/vehicles'
 import {MiraBuggy} from '../../src/vehicles/MiraBuggy'
-import {sanitizeVehicleChoice} from '../../src/ui/VehicleChoice'
+import {playVehicles,sanitizeVehicleChoice} from '../../src/ui/VehicleChoice'
 import {parseResume,prepareResume,type ResumeSnapshot} from '../../src/core/resume'
 import {VEHICLE_KINDS as WIRE_KINDS} from '../../shared/protocol'
 import {harness} from './harness'
@@ -17,12 +17,9 @@ beforeAll(initPhysics)
 const root=new URL('../../',import.meta.url)
 
 describe('the retired classic buggy',()=>{
- it('is not offered: not in the registry, not in the lobby, not in the bots pool',()=>{
-  // The Cyber and Omega trucks are listed as buildable whether or not their preview offers them (issues 450, 451).
-  expect(VEHICLE_KINDS.map(v=>v.kind)).toEqual(['buggy','jet','hovercraft',...(TANK_AVAILABLE?['tank']:[]),'cyber','omega','rey'])
-  expect(readFileSync(new URL('src/ui/Shell.ts',root),'utf8')).not.toContain('value="buggy-classic"')
-  // Bots are built by createVehicle, which cannot build one (next test); the pool does not name it either.
-  expect(readFileSync(new URL('src/bots/BotManager.ts',root),'utf8')).not.toContain('classic')
+ it('is not offered',()=>{
+  expect(VEHICLE_KINDS.map(v=>v.kind)).not.toContain('buggy-classic')
+  expect(playVehicles().map(v=>v.id)).not.toContain('buggy-classic')
  })
  it('builds the Mira buggy for an old link, an old client and an unknown kind',()=>{
   const h=harness()

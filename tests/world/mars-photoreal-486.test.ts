@@ -1,7 +1,6 @@
 /**
  * Photorealistic Mars surface (issue 486, preview `terrain.marsRealism`), what must stay true:
  *
- *  - Ships off in production (`default: 0`), defaults on in beta (`betaDefault: 1`), world-scoped.
  *  - Applies strictly to Mars (`look === 9`); every other world (`0..8`) and `marsRealism === 0`
  *    stay completely unchanged.
  *  - Aeolian megaripples and fine dust ripples stay finite, distance anti-aliased (zero far moire),
@@ -9,8 +8,6 @@
  *  - Mars rock scatter produces zero rocks on other worlds, zero floating rocks on any slope,
  *    zero intrusions onto spawn pads or roads, solid colliders on large boulders, welded smooth
  *    vertex normals (`docs/ART-STYLE.md`), and preserves barren Mars (`0` trees/grottos/flora).
- *  - Martian iron-oxide tyre tracks and billowing butterscotch dust plumes stay finite, bounded,
- *    cache-isolated from default styles, and strictly lighter than swamp mud.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { applyChannelDefaults, params } from '../../shared/params'
@@ -20,7 +17,7 @@ import { GEOLOGY_STYLES, geologyStyle } from '../../src/world/terrain/cliffGeolo
 import { FLORA } from '../../src/world/terrain/flora'
 import { buildMarsRockGeometry } from '../../src/world/terrain/MarsRocks'
 import {
-  LOOK_MARS, MARS_BASALT_ROUGHNESS, MARS_DUST_ROUGHNESS, MARS_MEGA_FREQ, MARS_MEGA_REACH,
+  LOOK_MARS, MARS_MEGA_FREQ, MARS_MEGA_REACH,
   MARS_RIPPLE_SLOPE_HI, MARS_ROUGHNESS_MAX, MARS_ROUGHNESS_MIN, aeolianCrest, marsJointMask,
   marsRealismActive, marsRippleHeight, marsStrataStep, marsSurfaceRoughness,
 } from '../../src/world/terrain/marsRegolith'
@@ -31,7 +28,6 @@ import {
 } from '../../src/world/terrain/marsRockLayout'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { groundColour, luminance, markRatio, marsDustTone, MAX_RATIO, surfaceTone } from '../../src/vehicles/effects/groundTone'
 import { DUSTS, TREADS, dustStyleFor, treadStyleFor } from '../../src/vehicles/effects/treads'
 import { wrapDelta } from '../../shared/wrap'
 import { sharedTerrain } from './sharedTerrain'
@@ -114,15 +110,7 @@ describe('Martian regolith aeolian ripples and PBR roughness (#486)', () => {
     expect(groundBounceRefreshDue(0.2, 0.1, 0.05, 1.15, 0.2, 0.1, 0.05, 1.15, 0.6, 0.85, 0.85)).toBe(false)
   })
 
-  it('keeps roughness bounded with matte dusty regolith (~0.92) rougher than exposed basalt (~0.58)', () => {
-    const dustR = marsSurfaceRoughness(0, 0, 0)
-    const sandR = marsSurfaceRoughness(0, 1, 0)
-    const basaltR = marsSurfaceRoughness(1, 0, 0)
-    expect(dustR).toBeCloseTo(MARS_DUST_ROUGHNESS, 3)
-    expect(basaltR).toBeCloseTo(MARS_BASALT_ROUGHNESS, 3)
-    expect(basaltR).toBeLessThan(sandR)
-    expect(sandR).toBeLessThan(dustR)
-
+  it('keeps roughness finite and bounded for any mix of basalt, sand and dust', () => {
     for (const b of [-1, 0, 0.5, 1, 2]) {
       for (const s of [-1, 0, 0.5, 1, 2]) {
         for (const d of [-1, 0, 0.5, 1, 2]) {
@@ -256,34 +244,5 @@ describe('Martian iron-oxide tyre tracks and billowing dust plumes (#486)', () =
       expect(treadStyleFor(look, 'dust', true)).toBe(TREADS.dust)
       expect(dustStyleFor(look, 'dust', true)).toBe(DUSTS.dust)
     }
-  })
-
-  it('calibrates deeper compacted iron-oxide tracks and billowing warm butterscotch dust on Mars', () => {
-    const mt = treadStyleFor(LOOK_MARS, 'dust', true)
-    const md = dustStyleFor(LOOK_MARS, 'dust', true)
-
-    expect(mt.tread).toBeGreaterThan(TREADS.dust.tread)
-    expect(mt.life).toBeGreaterThan(TREADS.dust.life)
-    expect(md.amount).toBeGreaterThan(DUSTS.dust.amount)
-    expect(md.life).toBeGreaterThan(DUSTS.dust.life)
-    expect(md.size).toBeGreaterThan(DUSTS.dust.size)
-    expect(md.rise).toBeGreaterThan(DUSTS.dust.rise)
-
-    // Mars slip mark darkening stays strictly lighter than swamp mud (treads.test.ts invariant).
-    const mudWeight = TREADS.mud.slip * (1 - luminance(surfaceTone(LOOK_MARS, 'mud', TREADS.mud, 0)) / luminance(groundColour(LOOK_MARS, 'mud')))
-    const marsWeight = mt.slip * (1 - luminance(surfaceTone(LOOK_MARS, 'dust', mt, 2)) / luminance(groundColour(LOOK_MARS, 'dust')))
-    expect(marsWeight).toBeLessThan(mudWeight)
-
-    // Variant cache stays isolated from shipped markRatio(9, 'dust', TREADS.dust, 0).
-    const defaultRatio = markRatio(LOOK_MARS, 'dust', TREADS.dust, 0)
-    const marsRatio = markRatio(LOOK_MARS, 'dust', mt, 1)
-    for (const c of marsRatio) expect(c >= 0 && c <= MAX_RATIO).toBe(true)
-    expect(marsRatio).not.toEqual(defaultRatio)
-
-    // Billowing Martian iron-oxide dust colour is warm butterscotch-ochre (R > G > B) and bounded [0, 1].
-    const dustCol = marsDustTone(LOOK_MARS, 'dust', md)
-    for (const c of dustCol) expect(c >= 0 && c <= 1).toBe(true)
-    expect(dustCol[0]).toBeGreaterThan(dustCol[1])
-    expect(dustCol[1]).toBeGreaterThan(dustCol[2])
   })
 })

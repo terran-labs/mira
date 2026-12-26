@@ -5,7 +5,7 @@
  *  - Every surface triangle faces up. (Far terrain drawn inside out, or not at all.)
  *  - The same terrain builds the same chunks, and the chunks tile the world exactly. (Gaps; two
  *    players seeing different far shapes.)
- * Reports build time, memory and the triangles and draws from the lake's opening view.
+ * Reports build time and memory.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -155,38 +155,6 @@ describe('far terrain RTIN chunks (#762)', () => {
         // Everything else is still covered: no gap opens round a hole.
         expect(area).toBeCloseTo((CHUNK_CELLS * CHUNK_CELLS - holeCells) * cell * cell, 1)
       }
-    }
-  })
-
-  it('reports what the opening view draws on desktop High and phone Medium', async () => {
-    const data = world('alpine', 373048)
-    const frame = sierraBasinFrame(data)
-    const s = new HeightSampler(data)
-    for (const [label, viewH, aspect, levels, pixels] of [['desktop High', 900, 1.6, RTIN_LEVELS, 1.5], ['phone Medium', 759, 351 / 759, [8, 4, 2], 1.5], ['phone Medium 3 px', 759, 351 / 759, [8, 4, 2], 3]] as const) {
-      const build = buildRtinChunks(data, levels)
-      const cam = new THREE.PerspectiveCamera(62, aspect, 0.5, 6000)
-      const eye = frame.view.eye
-      cam.position.set(eye.x, s.heightAt(eye.x, eye.z) + 4, eye.z)
-      cam.lookAt(eye.x + frame.view.dirX * 500, s.heightAt(eye.x, eye.z) + 60, eye.z + frame.view.dirZ * 500)
-      cam.updateMatrixWorld(true)
-      const fr = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse))
-      const span = CHUNK_CELLS * data.cell, size = data.size
-      const perPixel = 2 * Math.tan((62 * Math.PI) / 360) / viewH
-      let drawn = 0, tris = 0
-      const by: Record<string, number> = {}
-      for (const c of build.chunks) {
-        const ix = c.x0 - size * Math.round((c.x0 + span / 2 - cam.position.x) / size)
-        const iz = c.z0 - size * Math.round((c.z0 + span / 2 - cam.position.z) / size)
-        const box = new THREE.Box3(new THREE.Vector3(ix, c.yMin - 20, iz), new THREE.Vector3(ix + span, c.yMax, iz + span))
-        if (!fr.intersectsBox(box)) continue
-        const dx = Math.max(ix - cam.position.x, 0, cam.position.x - ix - span), dz = Math.max(iz - cam.position.z, 0, cam.position.z - iz - span)
-        const dy = Math.max(c.yMin - cam.position.y, 0, cam.position.y - c.yMax)
-        const allowed = pixels * perPixel * Math.hypot(dx, dy, dz)
-        let k = c.levels.length - 1
-        for (let j = 0; j < c.levels.length; j++) if (c.levels[j].bound <= allowed) { k = j; break }
-        drawn++; tris += c.levels[k].triangles; by[`${c.levels[k].bound}`] = (by[`${c.levels[k].bound}`] ?? 0) + 1
-      }
-      report.push(`opening view, ${label} (${pixels} px): ${drawn} chunks drawn (draw calls), ${Math.round(tris / 1000)}k triangles, levels ${JSON.stringify(by)}; held ${(build.bytes / 1048576).toFixed(1)} MiB, build ${build.ms.toFixed(0)} ms`)
     }
   })
 

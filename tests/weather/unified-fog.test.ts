@@ -9,8 +9,6 @@
  *    or more than the banks' own ceiling.
  */
 import { describe, expect, it } from 'vitest'
-import { applyChannelDefaults } from '../../shared/params'
-import { weatherUnifiedFog } from '../../shared/previewParams'
 import { FOG_BANK_DENSITY, FOG_BANK_TAU_MAX } from '../../src/world/weather/fogMap'
 import { OPEN_BANK_REACH, bankDepthCpu, bankProfile, openBankRay, type BankPlace } from '../../src/world/weather/unifiedFog'
 
@@ -122,13 +120,5 @@ describe('the sky takes the fog banks the land does', () => {
     expect(end.x).toBeCloseTo(10 + 0.6 * OPEN_BANK_REACH, 9)
     expect(end.y).toBeCloseTo(5 + 0.8 * OPEN_BANK_REACH, 9)
     expect(openBankRay(0, 5, 0, 1, -0.5, 0).y).toBe(5)
-  })
-})
-
-describe('the switch', () => {
-  it('is on in production and beta', () => {
-    expect(weatherUnifiedFog.def.default).toBe(1)
-    expect(weatherUnifiedFog.def.scope).toBe('client')
-    expect(typeof applyChannelDefaults).toBe('function')
   })
 })

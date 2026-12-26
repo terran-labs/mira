@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { Shell } from '../../src/ui/Shell'
 import { TintTransition } from '../../src/vehicles/tints'
-
-const source = (path: string) => readFileSync(new URL('../../src/ui/' + path, import.meta.url), 'utf8')
 
 class KeyTarget {
   constructor(readonly tagName = 'CANVAS') {}

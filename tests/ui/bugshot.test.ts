@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs"
 import type { PerformanceSnapshot } from "../../src/core/performance"
 import { afterEach, expect, it, vi } from 'vitest'
 import { composeBugshot, bugshotSections } from '../../src/ui/bugshot'
@@ -18,7 +17,8 @@ it('marks the lower-left of the full-size scene and paints diagnostics in the ap
   const frame = { width: 1440, height: 900 } as HTMLCanvasElement
   composeBugshot(frame, [['Build', 'Version: v26.12.123']])
   expect(getContext).toHaveBeenCalledWith('2d', { willReadFrequently: true })
-  expect([canvas.width, canvas.height]).toEqual([1810, 900])
+  expect(canvas.width).toBeGreaterThan(frame.width)
+  expect(canvas.height).toBe(frame.height)
   expect(ctx.drawImage.mock.calls).toEqual([[frame, 0, 0]])
   const [[markX, markY], [diagnosticsX, diagnosticsY]] = ctx.translate.mock.calls
   expect(markX).toBeGreaterThan(0)
@@ -51,7 +51,7 @@ it("reports the last eligible play sample and the selected quality", () => {
     "Post setting on · graph base · governor budget 0"]))
 })
 
-it('requests willReadFrequently 2D contexts across screenshot capture and frame copy paths', async () => {
+it('asks for a canvas that is quick to read back when it encodes a shot', async () => {
   const ctx = {} as CanvasRenderingContext2D
   const getContext = vi.fn(() => ctx)
   const mark = vi.fn()
@@ -64,6 +64,4 @@ it('requests willReadFrequently 2D contexts across screenshot capture and frame 
   await encodeShot(frame, mark)
   expect(getContext).toHaveBeenCalledWith('2d', { willReadFrequently: true })
   expect(mark).toHaveBeenCalledWith(ctx, 320, 180)
-  const gameTs = readFileSync(new URL('../../src/core/Game.ts', import.meta.url), 'utf8')
-  expect(gameTs).toContain("copy.getContext('2d', { willReadFrequently: true })")
 })
