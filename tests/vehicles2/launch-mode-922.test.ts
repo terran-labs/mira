@@ -256,6 +256,16 @@ describe('launch mode on the trucks', () => {
   })
 
   for (const build of ONE_EACH) {
+    it(`${build.name}: an idle launch pedal leaves reverse available`, async () => {
+      const { bed, t } = await parked(build)
+      const startZ = t.body.translation().z
+      t.input.y = -1
+      bed.run(1)
+      // Forward is local -Z. Reverse must take the truck out of its standstill in +Z.
+      expect(t.body.linvel().z).toBeGreaterThan(launchStandstill.value)
+      expect(t.body.translation().z).toBeGreaterThan(startZ)
+    })
+
     it(`${build.name}: a single brake hold with throttle is still the precision creep`, async () => {
       const { bed, t } = await parked(build)
       t.input.brakes = true; t.input.y = 1

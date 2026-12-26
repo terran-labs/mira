@@ -856,7 +856,10 @@ export class Cyber extends Vehicle {
     LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet && this.thrusterActive === 0
     stepLaunch(this.launch, LAUNCH_IN, dt)
     // The surge holds the pedal down for its own short life, so a tapped throttle still launches.
-    if (this.launch.pedal > throttle) { throttle = this.launch.pedal; if (this.throttle < throttle) this.throttle = throttle }
+    if (this.launch.pedal > 0 && this.launch.pedal > throttle) {
+      throttle = this.launch.pedal
+      this.throttle = Math.max(this.throttle, throttle)
+    }
     const handbrakeGate = this.creep ? Math.max(HANDBRAKE_STOP, CYBER_CREEP_SPEED + 1) : HANDBRAKE_STOP
     this.handbrake = brakes && human && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
     this.creep = brakes && !this.handbrake && !this.launch.holding && human && Math.abs(rawThrottle) > DEADZONE
