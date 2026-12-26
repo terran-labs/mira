@@ -992,7 +992,6 @@ function planRampConnector(
   piers: readonly ArchPier[],
   targetRoads: readonly { points: readonly RoadPoint[]; closed: boolean }[],
   explicitGoal?: RoadPoint,
-  relaxed = false,
 ): RoadPoint[] | null {
   const half = data.size * 0.5
   const dry = data.settings.dry > 0
@@ -1003,9 +1002,6 @@ function planRampConnector(
   // Keep dry Mars connectors above the -65 m Martian ocean basins (keeps wet & dry Mars identical).
   const minCenterY = dry ? -62.0 : 1.8
   const minEdgeY = dry ? -62.5 : 1.3
-  const maxGoalDist = relaxed ? 860 : 520
-  const maxTerrainDev = relaxed ? 13.0 : 8.0
-  const maxSteps = relaxed ? 260 : 190
   const caves = data.caves ?? []
 
   const clearOfSpawns = (x: number, z: number): boolean => {
@@ -1049,7 +1045,7 @@ function planRampConnector(
         if (p.y < minCenterY) continue
         const dx = p.x - fromPt.x, dz = p.z - fromPt.z
         const dist = Math.hypot(dx, dz)
-        if (dist < 14 || dist > maxGoalDist) continue
+        if (dist < 14 || dist > 860) continue
         const dy = Math.abs(p.y - fromPt.y)
         if (dy > dist * (MAX_GRADE * 0.85)) continue
         const align = (dx * fromDirX + dz * fromDirZ) / dist
@@ -1134,7 +1130,7 @@ function planRampConnector(
     let reached: RoadPoint | null = null
     let divSteps = 0
 
-    for (let step = 0; step < maxSteps; step++) {
+    for (let step = 0; step < 220; step++) {
       const toX = goal.x - px, toZ = goal.z - pz
       const distGoal = Math.hypot(toX, toZ)
       if (distGoal < 18) {
@@ -1181,16 +1177,7 @@ function planRampConnector(
         const excess = dh > 16 * 0.14 ? dh - 16 * 0.14 : 0
         const wallPen = dh > 20 ? 120 + (dh - 20) * 5 : 0
         const stepJump = Math.abs(nh - curY) > 4 ? 35 : 0
-        // Steer along open valley centers rather than hugging steep mountain cliff bases (preserves
-        // through-mountain tunnel portal flanks and avoids cliff-hugging routes).
-        const flankRise = Math.max(
-          sampler.heightAt(nx + 22, nz),
-          sampler.heightAt(nx - 22, nz),
-          sampler.heightAt(nx, nz + 22),
-          sampler.heightAt(nx, nz - 22),
-        ) - nh
-        const cliffHugPen = flankRise > 11 ? (flankRise - 11) * 4.5 : 0
-        const score = (cdx * gx + cdz * gz) * 10 + (nhx * hx + nhz * hz) * 3.5 - excess * 2.4 - wallPen - stepJump - cliffHugPen
+        const score = (cdx * gx + cdz * gz) * 10 + (nhx * hx + nhz * hz) * 3.5 - excess * 2.4 - wallPen - stepJump
         if (score > bestScore) {
           bestScore = score
           bestHx = nhx; bestHz = nhz; bestNx = nx; bestNz = nz
@@ -1237,7 +1224,7 @@ function planRampConnector(
       if (i > 0 && i < n - 1) {
         if (Math.abs(p.x) > half - 22 || Math.abs(p.z) > half - 22) { valid = false; break }
         if (!clearOfSpawns(p.x, p.z)) { valid = false; break }
-        if (Math.abs(p.y - sampler.heightAt(p.x, p.z)) > maxTerrainDev) { valid = false; break }
+        if (Math.abs(p.y - sampler.heightAt(p.x, p.z)) > 14.0) { valid = false; break }
         if (!liquidClear(data, p.x, p.z, ROAD_FLAT_HALF, poolGrid)) { valid = false; break }
       }
       if (i > 0) {
@@ -1903,60 +1890,58 @@ export const architecturePass: TerrainPass = {
         z: p.oz + p.dz * p.end,
       })
 
-      for (const relaxed of [false, true]) {
-        for (const cand of topCandidates) {
-          const { site, entry, reverse, landing } = cand
-          const entryEnd = endPointOf(entry)
-          const entryConn = planRampConnector(
-            data, s, entryEnd, entry.dx, entry.dz, site, placed, poolGrid, archPiers, targetRoads, undefined, relaxed,
-          )
-          const runways = [entry]
-          const connectors: RoadPoint[][] = []
-          if (entryConn !== null) {
-            if (entryConn.length >= 2) connectors.push(entryConn)
-            if (reverse) {
-              const revEnd = endPointOf(reverse)
-              const localTargets = entryConn.length >= 2
-                ? [...targetRoads, { points: entryConn, closed: false }]
-                : targetRoads
-              const revConn = planRampConnector(
-                data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, localTargets, undefined, relaxed,
-              )
-              if (revConn === null) continue
-              runways.push(reverse)
-              if (revConn.length >= 2) connectors.push(revConn)
-            } else if (landing) {
-              const landEnd = endPointOf(landing)
-              const localTargets = entryConn.length >= 2
-                ? [...targetRoads, { points: entryConn, closed: false }]
-                : targetRoads
-              const landConn = planRampConnector(
-                data, s, landEnd, landing.dx, landing.dz, site, placed, poolGrid, archPiers, localTargets, undefined, relaxed,
-              )
-              // Keep the painted landing strip only when its exit continues cleanly into the road network.
-              if (landConn !== null) {
-                runways.push(landing)
-                if (landConn.length >= 2) connectors.push(landConn)
-              }
+      for (const cand of topCandidates) {
+        const { site, entry, reverse, landing } = cand
+        const entryEnd = endPointOf(entry)
+        const entryConn = planRampConnector(
+          data, s, entryEnd, entry.dx, entry.dz, site, placed, poolGrid, archPiers, targetRoads,
+        )
+        const runways = [entry]
+        const connectors: RoadPoint[][] = []
+        if (entryConn !== null) {
+          if (entryConn.length >= 2) connectors.push(entryConn)
+          if (reverse) {
+            const revEnd = endPointOf(reverse)
+            const localTargets = entryConn.length >= 2
+              ? [...targetRoads, { points: entryConn, closed: false }]
+              : targetRoads
+            const revConn = planRampConnector(
+              data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, localTargets,
+            )
+            if (revConn === null) continue
+            runways.push(reverse)
+            if (revConn.length >= 2) connectors.push(revConn)
+          } else if (landing) {
+            const landEnd = endPointOf(landing)
+            const localTargets = entryConn.length >= 2
+              ? [...targetRoads, { points: entryConn, closed: false }]
+              : targetRoads
+            const landConn = planRampConnector(
+              data, s, landEnd, landing.dx, landing.dz, site, placed, poolGrid, archPiers, localTargets,
+            )
+            // Keep the painted landing strip only when its exit continues cleanly into the road network.
+            if (landConn !== null) {
+              runways.push(landing)
+              if (landConn.length >= 2) connectors.push(landConn)
             }
-            // Verify the full site (runways + connectors) jointly on the real collider before accepting.
+          }
+          // Verify the full site (runways + connectors) jointly on the real collider before accepting.
+          if (!applySiteRoads(data, s, runways, connectors, false)) continue
+          plans.set(site, { runways, connectors })
+          return site
+        }
+        // Island-loop fallback for two-way ramps on isolated archipelago isles: loop reverse back to entry.
+        if (reverse) {
+          const revEnd = endPointOf(reverse)
+          const loopConn = planRampConnector(
+            data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, [], entryEnd,
+          )
+          if (loopConn && loopConn.length >= 2) {
+            runways.push(reverse)
+            connectors.push(loopConn)
             if (!applySiteRoads(data, s, runways, connectors, false)) continue
             plans.set(site, { runways, connectors })
             return site
-          }
-          // Island-loop fallback for two-way ramps on isolated archipelago isles: loop reverse back to entry.
-          if (reverse) {
-            const revEnd = endPointOf(reverse)
-            const loopConn = planRampConnector(
-              data, s, revEnd, reverse.dx, reverse.dz, site, placed, poolGrid, archPiers, [], entryEnd, relaxed,
-            )
-            if (loopConn && loopConn.length >= 2) {
-              runways.push(reverse)
-              connectors.push(loopConn)
-              if (!applySiteRoads(data, s, runways, connectors, false)) continue
-              plans.set(site, { runways, connectors })
-              return site
-            }
           }
         }
       }
