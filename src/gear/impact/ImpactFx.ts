@@ -64,7 +64,7 @@ export class ImpactFx {
   private readonly releasePlasma: () => void
   private debris!: ParticleBatch
   private readonly light: ImpactPulses
-  private readonly scorch = new ScorchMarks()
+  private readonly scorch: ScorchMarks
   private readonly unwarm: () => void
   private level = -1
   private clock = 0
@@ -88,6 +88,7 @@ export class ImpactFx {
     const plasma = plasmaFx(game)
     this.plasma = plasma.look; this.releasePlasma = plasma.release
     this.light = new ImpactPulses(game, 'glow')
+    this.scorch = new ScorchMarks({ scene: game.scene })
     game.scene.add(this.scorch.mesh)
     this.rebuild()
     // Prepared again for each new graphics level, by hand or automatic (warm.ts).

@@ -936,7 +936,7 @@ export class SpaceCrabs implements System {
   private readonly palette: THREE.Vector3[]
   private readonly near: CrabBatch
   private readonly far: CrabBatch
-  private readonly marks = new CrabBurrows(worldCrabBurrowMark, CRAB_MARK_LIFE_S)
+  private readonly marks: CrabBurrows
   private readonly unregisterPrepassSkip: (() => void)[] = []
   private readonly unsubscribeTerrain: (() => void) | undefined
   private readonly unsubscribeParam: () => void
@@ -996,6 +996,7 @@ export class SpaceCrabs implements System {
     this.far = batch(CRAB_FAR, 'space-crabs-far')
     // `ScorchMarks` already attaches `marks.beyond` as a child of `marks.mesh` via `attachWaterHalf`.
     // Adding only `marks.mesh` keeps `marks.beyond` parented cleanly so hiding `marks.mesh` hides both.
+    this.marks = new CrabBurrows(worldCrabBurrowMark, CRAB_MARK_LIFE_S, game.scene)
     game.scene.add(this.marks.mesh)
 
     this.groundQuery = {
@@ -1007,6 +1008,7 @@ export class SpaceCrabs implements System {
     this.unsubscribeTerrain = terrain.onRegenerate?.(() => this.rebuild())
     this.unsubscribeParam = params.onChange((id) => {
       if (id === worldSpaceCrabs.def.id) this.rebuild()
+      if (id === 'world.seaFrozen') this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
     })
     this.unregisterWildlife = registerWildlifeSource((visit, refX, refZ, queryRadius, wrapSize) => {
       if (!this.builtEnabled || this.agents.length === 0 || seaFrozen()) return
@@ -1052,6 +1054,7 @@ export class SpaceCrabs implements System {
     this.marks.clear()
     this.terrain.setBurrows?.([])
     if (!data || !enabled) {
+      this.marks.setCrabHabitat(false)
       this.agents = []
       this.colonies = { seeds: [], routes: [], colonySeeds: [], members: [] }
       this.memberSeeds = []
@@ -1067,6 +1070,7 @@ export class SpaceCrabs implements System {
     for (let i = 0; i < 3; i++) { const c = pal[i % pal.length]; this.palette[i].set(c.r * c.r, c.g * c.g, c.b * c.b) }
     this.colonies = buildSpaceCrabColonies(data, sea, seaKind, MAX_SPACE_CRABS)
     this.agents = createSpaceCrabAgents(this.colonies.seeds, look)
+    this.marks.setCrabHabitat(this.agents.length > 0 && !seaFrozen())
     // Each colony's members' seeds in member order, for the dance floor.
     this.memberSeeds = this.colonies.members.map(() => [])
     for (const sd of this.colonies.seeds) if (sd.colony != null && sd.colony >= 0) this.memberSeeds[sd.colony][sd.member ?? 0] = sd.seed

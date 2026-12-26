@@ -23,6 +23,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { CrabBurrows } from '../../src/world/terrain/CrabBurrows'
+import { ScorchMarks } from '../../src/gear/impact/ScorchMarks'
 import { nearCavern } from '../../src/world/terrain/caves/cavernLayout'
 import {
   CRAB_BEACH_MAX_H,
@@ -307,6 +308,23 @@ describe('Procedural beach space crabs (#707)', () => {
     } finally {
       crabs.dispose()
     }
+  })
+
+  it('shares the beach shader with impacts and drops the extra varying when leaving crab habitat', () => {
+    const scene = new THREE.Scene()
+    const gear = new ScorchMarks({ scene })
+    const holes = new CrabBurrows({ value: 1 }, 9, scene)
+    try {
+      for (const active of [false, true, false]) {
+        holes.setCrabHabitat(active)
+        for (const pool of [gear, holes]) {
+          expect(pool.mesh.material).toBe(pool.beyond.material)
+          const { vertex, fragment } = buildStages(pool.mesh, THREE.WGSLNodeBuilder)
+          expect(vertex.includes('vBurrow')).toBe(active)
+          expect(fragment.includes('vBurrow')).toBe(active)
+        }
+      }
+    } finally { holes.dispose(); gear.dispose() }
   })
 
   it('seats the whole opening on creased sand, keeps it while occupied and rejects wet or obstructed sites', () => {

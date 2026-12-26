@@ -1,4 +1,4 @@
-import { Matrix4, Vector3 } from 'three/webgpu'
+import { Matrix4, Vector3, type Scene } from 'three/webgpu'
 import { clipmapSpacing } from '../../../shared/previewParams'
 import { ScorchMarks } from '../../gear/impact/ScorchMarks'
 import { skyAccessLight } from './caves/skyAccessNodes'
@@ -26,9 +26,9 @@ export class CrabBurrows extends ScorchMarks {
   private pitch = 0
   private dirty = false
 
-  constructor(dark: { value: number }, private readonly lifetime: number) {
+  constructor(dark: { value: number }, private readonly lifetime: number, scene?: Scene) {
     const lamp = new Vector3()
-    super({ dark, name: 'crab burrow', burrows: { lamp, sun: skyAccessLight.keyDir, capacity } })
+    super({ scene, dark, name: 'crab burrow', burrows: { lamp, sun: skyAccessLight.keyDir, capacity } })
     this.lamp = lamp
   }
 
@@ -52,7 +52,7 @@ export class CrabBurrows extends ScorchMarks {
     if (owner.marked || this.limit <= 0 || owner.y <= (terrain.liquidHeightAt?.(x, z) ?? sea)) return
     owner.marked = true
     const seed = (owner.seed >>> 7) % 997 / 997
-    const radius = size * (.205 + seed * .016)
+    const radius = size * (.165 + seed * .012)
     const reach = radius * 1.7
     if (terrain.meetClear?.(x, z, reach) === false) return
     for (let i = 0; i < 8; i++) {
