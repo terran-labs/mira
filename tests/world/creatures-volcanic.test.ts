@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { drain } from '../../src/core/sliced'
 import type { Game } from '../../src/core/Game'
 import { VOLCANIC_CAST } from '../../src/world/creatures/volcanicFauna'
 import { basaltTortoise } from '../../src/world/creatures/volcanicFauna/models'
@@ -110,7 +111,7 @@ it('warms on mount, freezes for paused and repeated frames, and releases the sce
   const systems = new Set<{ precompileMeshes(): Iterable<THREE.Mesh> }>()
   const game = { scene, camera, isPaused: false, add: systems.add.bind(systems), remove: systems.delete.bind(systems) }
   const count = wildlifeSourceCount()
-  const handle = VOLCANIC_CAST.create({ ...ctx, game: game as unknown as Game })
+  const handle = drain(VOLCANIC_CAST.create({ ...ctx, game: game as unknown as Game }))
   try {
     expect(wildlifeSourceCount()).toBeGreaterThan(count)
     expect([...systems].flatMap(s => Array.from(s.precompileMeshes())).length).toBeGreaterThan(0)

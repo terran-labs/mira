@@ -5,7 +5,7 @@ import { postClouds } from '../../src/fx/post/params'
 // A graphics level step must never show as a cut in the clouds (#954). These hold what a player would
 // see as one: a pass switched off while it still shows,
 // the march shown before it has drawn a frame, and a slow frame at the step carrying the fade across.
-// The fade length these run at. The setting's own default is 0, today's one-frame swap, while it is a preview.
+// The fade length these run at, which is the setting's own default.
 const seconds = 0.6
 const live = (h: CloudHandover, wanted: boolean, dt = 1 / 60, able = true) => ({ ...h.step({ wanted, able, dt, seconds, snap: false }) })
 const settle = (h: CloudHandover, wanted: boolean) => ({ ...h.step({ wanted, able: true, dt: 1 / 60, seconds, snap: true }) })

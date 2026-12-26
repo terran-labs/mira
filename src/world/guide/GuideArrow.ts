@@ -27,7 +27,7 @@ import type { Waypoint } from './waypoint'
 const OVER_ROOF = 1, OVER_GEM = 0.9
 /** Camera distance at which it is drawn at its own size; further back it grows, so it still reads. */
 const FULL_SIZE_AT = 9
-/** Extra lift (in shares of size) when pointing steeply downward, keeping the nose clear of the roof. */
+/** Extra lift (in shares of size) when pointing straight down, keeping the nose clear of the roof (#1089). */
 const NOSE_ROOM = 0.5
 /** Nearer than this the camera is in or against the vehicle: the chip and the map point instead. */
 const CAMERA_LEAST = 2
@@ -67,9 +67,9 @@ const horizRight = new THREE.Vector3(), camRight = new THREE.Vector3(), basis = 
 /**
  * Orient the dart so its nose (local -Z) points strictly along `direction` in 3D, with zero upward
  * skyward bias or pitch clamp. Wings stay level across normal horizon, valley, and mountain angles;
- * only when pointing nearly straight down or up (`|dir.y| > 0.85`) does roll around `direction`
- * smoothly align the wings with the camera's horizontal right so the broad face stays readable
- * without altering the nose direction by even a fraction of a degree.
+ * only when pointing nearly straight down or up (`|dir.y| > 0.85`, e.g. over a deep dive #1089)
+ * does roll around `direction` smoothly align the wings with the camera's horizontal right so the
+ * broad face stays readable without altering the nose direction by even a fraction of a degree.
  */
 export function arrowPose(
   direction: THREE.Vector3,
@@ -233,8 +233,8 @@ export class GuideArrow implements System {
     camera.updateMatrixWorld()
     this.foot.copy(v.object.position)
 
-    // Give the nose extra roof clearance whenever the arrow points steeply downward (#1271).
-    const downShare = this.hasPose ? Math.max(0, -this.noseDir.set(0, 0, -1).applyQuaternion(this.renderedQuat).y) : 0
+    // Give the nose extra roof clearance whenever the arrow points steeply downward (#1089, #1271).
+    const downShare = this.hasPose ? Math.max(0, -this.noseDir.set(0, 0, -1).applyQuaternion(this.renderedQuat).y) : (w.below ? 1 : 0)
     const nose = downShare * NOSE_ROOM * size
     this.span.top = 0.8 * size; this.span.bottom = this.span.top + nose
     const roof = this.envelope.top - this.foot.y + OVER_ROOF * size + nose

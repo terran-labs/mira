@@ -854,7 +854,12 @@ export const vegRootBlend = defineParam<number>({
   id: 'terrain.vegRootBlend', label: 'Plant roots: soil colour reach', group: 'Terrain', scope: 'world',
   default: 1, min: 0.1, max: 3, step: 0.05,
 })
-/** The shade just above the root in dense growth, and the soft shade on the ground under a lone plant. */
+/** How high the ground's colour reaches up a trunk half a metre thick (#1067). A stem takes less, a root flare more. */
+export const vegFootHeight = defineParam<number>({
+  id: 'terrain.vegFootHeight', label: 'Tree feet: ground colour reach (m)', group: 'Terrain', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+/** The shade just above the root in dense growth, where a trunk meets the ground, and the soft shade on the ground under a lone plant. */
 export const vegContactShade = defineParam<number>({
   id: 'terrain.vegContactShade', label: 'Plant roots: contact shade', group: 'Terrain', scope: 'world',
   default: 1, min: 0, max: 2, step: 0.05,
@@ -1555,4 +1560,15 @@ export const lightTwilightReadability = defineParam<number>({
 export const fxLuminousEnergy = defineParam<number>({
   id: 'fx.luminousEnergy', label: 'Luminous energy FX and force fields (preview)',
   group: 'Vehicle looks', scope: 'client', default: 1, min: 0, max: 1, step: 0.05,
+})
+
+/**
+ * Issue 1056. Glacial plants gather into groves with open ice between them, their hearts chosen
+ * from the ground (src/world/terrain/groves.ts), instead of one plant to a jittered grid cell.
+ * World scoped: every player plans the same plants and the trunks' colliders follow the plan.
+ * On, the same on beta and production; 0 brings back the scatter it replaces for a comparison.
+ */
+export const glacialGroves = defineParam<number>({
+  id: 'flora.glacialGroves', label: 'Glacial plant layout: 0 scattered, 1 groves',
+  group: 'Terrain', scope: 'world', default: 1, min: 0, max: 1, step: 1,
 })
