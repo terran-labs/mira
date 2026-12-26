@@ -108,6 +108,7 @@ export type FloraFeatureId =
 export type FaunaFeatureId =
   | 'fauna:alpine-valley-fauna'
   | 'fauna:alpine-sky'
+  | 'fauna:alpine-bigfoot'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
@@ -315,6 +316,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     fauna: set([
       'fauna:alpine-valley-fauna',
       'fauna:alpine-sky',
+      'fauna:alpine-bigfoot',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -329,7 +331,6 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     reserved: set([
       'reserved:mountain-goats',
-      'reserved:bigfoot',
     ]),
   },
 
@@ -981,6 +982,7 @@ export function defaultCanonPolicy(
 
     case 'fauna:alpine-valley-fauna':
     case 'fauna:alpine-sky':
+    case 'fauna:alpine-bigfoot':
       // Requires Alpine look AND Sierra/glacial-basin traits; Sierra relief on another look never grants Alpine wildlife.
       break
 
@@ -1164,6 +1166,7 @@ export function riverDropExposure(
 export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-valley-fauna': 'fauna:alpine-valley-fauna',
   'alpine-sky': 'fauna:alpine-sky',
+  'alpine-bigfoot': 'fauna:alpine-bigfoot',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
@@ -1214,6 +1217,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'flora:seabed-freshwater-flora',
   'fauna:alpine-valley-fauna',
   'fauna:alpine-sky',
+  'fauna:alpine-bigfoot',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
