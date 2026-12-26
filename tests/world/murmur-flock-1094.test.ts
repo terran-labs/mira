@@ -6,15 +6,16 @@
  * bird from the frame alone, so two clients with equal frames draw equal flocks.
  */
 import { expect, it } from 'vitest'
-import { BoxGeometry, Mesh, MeshBasicMaterial, Scene } from 'three/webgpu'
+import { BoxGeometry, Mesh, MeshBasicMaterial, Scene, Vector3 } from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { CREATURE_SOURCES } from '../../src/world/guide/creatures'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { mountMurmur } from '../../src/world/murmur/mount'
+import { sampleVehicleShape } from '../../src/world/murmur/shape'
 import type { TerrainData } from '../../src/world/terrain/generate'
 import { LOOK_MARS } from '../../src/world/terrain/marsRegolith'
 import { forEachWildlifeMark, type WildlifeMark } from '../../src/world/wildlifeMarks'
-import { TURN, T_ARROW, murmurFrame, newMurmurFrame, type MurmurPerson } from '../../src/world/murmur/score'
+import { SIGHT, TURN, T_ARROW, murmurFrame, newMurmurFrame, type MurmurPerson } from '../../src/world/murmur/score'
 
 const home = { seed: 1094, x: 0, y: 60, z: 0 }
 const options = { ground: (x: number, z: number) => 4 * Math.sin(x * 0.01) + 3 * Math.cos(z * 0.013), target: { x: 900, z: -400 } }
@@ -66,6 +67,40 @@ it('uses the current visitor to choose a sea even on the first frame of a turn',
     expect(first.arrowAttitude).toEqual(expected.arrowAttitude)
   }
   expect(murmurFrame(home, T_ARROW, people, { target: () => null }, first).arrow).toBe(0)
+})
+
+it('keeps a wide wing level with the nose above both tips and the landing strut hidden', async () => {
+  const material = new MeshBasicMaterial()
+  const hull = new Mesh(new BoxGeometry(1, 1, 10), material)
+  const wing = new Mesh(new BoxGeometry(10, .5, 1), material)
+  wing.position.z = 2
+  const strut = new Mesh(new BoxGeometry(.3, 1, .3), material)
+  strut.position.set(0, -1, -3)
+  hull.add(wing, strut)
+  try {
+    const shape = await sampleVehicleShape(hull, home.seed)
+    const sight = new Vector3(...SIGHT).normalize()
+    const right = new Vector3().crossVectors(sight, new Vector3(0, 1, 0)).normalize()
+    const up = new Vector3().crossVectors(right, sight)
+    const p = new Vector3(), points = shape!.points
+    let left = 0, rightTip = 0, nose = 0, wingError = 0, deepest = 0
+    for (let i = 0; i < points.length; i += 3) {
+      p.fromArray(points, i)
+      const x = p.dot(right), y = p.dot(up)
+      // Outside the hull, only the wing can show. Convert back to the model's units.
+      if (Math.abs(x) * 5 > .501) wingError = Math.max(wingError, Math.abs(y * 5 + wing.position.z))
+      deepest = Math.max(deepest, p.dot(sight))
+      left = Math.min(left, x)
+      rightTip = Math.max(rightTip, x)
+      nose = Math.max(nose, y)
+    }
+    expect(wingError).toBeLessThan(.501)
+    expect(deepest).toBeLessThan(.001)
+    expect(Math.min(-left, nose, rightTip)).toBeGreaterThan(.9)
+  } finally {
+    for (const mesh of [hull, wing, strut]) mesh.geometry.dispose()
+    material.dispose()
+  }
 })
 
 it('loads just one flock on Mars, tracks it in Search and on the map, and leaves nothing on departure', async () => {

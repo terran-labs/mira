@@ -47,12 +47,8 @@ const STEP_BACK = 0.12
 /** Share of the birds on the outline and edges, packed close enough to make one dark line. The rest fill the faces. */
 const EDGE_SHARE = 0.8
 
-/**
- * Something all wing, much wider than it is tall, is drawn climbing away, its belly turned `BANK`
- * radians to the driver: they see the plan of its wings and not one thin line. Decided by width over
- * height, and level below the first number.
- */
-const WINGS_FROM = 2.6, WINGS_FULL = 3, BANK = -1
+/** Width over height. A broad deck tips into view before a full wingspan fills the picture. */
+const TILT_FROM = 2, TILT_FULL = 3
 
 /** Budget of triangles weighed per slice before `pause` is awaited. */
 const SLICE = 40000
@@ -152,12 +148,18 @@ export async function sampleVehicleShape(
     many[n * 3 + 2] = (a.z + (b.z - a.z) * s + (c.z - a.z) * t - centre.z) / half
     if (pause && ++sinceYield >= SLICE / 4) { sinceYield = 0; await pause() }
   }
-  const wings = Math.min(1, Math.max(0, (extent.x / extent.y - WINGS_FROM) / (WINGS_FULL - WINGS_FROM)))
-  if (wings > 0) {
-    // Turned about the line across the driver's picture.
-    const across = new THREE.Vector3().crossVectors(new THREE.Vector3(...SIGHT), new THREE.Vector3(0, 1, 0)).normalize()
-    const bank = new THREE.Matrix4().makeRotationAxis(across, BANK * wings)
-    for (let n = 0; n < many.length; n += 3) a.fromArray(many, n).applyMatrix4(bank).toArray(many, n)
+  const tilt = THREE.MathUtils.clamp((extent.x / extent.y - TILT_FROM) / (TILT_FULL - TILT_FROM), 0, 1)
+  if (tilt > 0) {
+    // Unwind the side view as the deck turns towards the driver. At full tilt the nose
+    // points up the picture and the wings are level. Pick visible surfaces from above
+    // so the fuselage hides the landing gear underneath it.
+    const sight = new THREE.Vector3(...SIGHT)
+    const across = new THREE.Vector3().crossVectors(sight, new THREE.Vector3(0, 1, 0)).normalize()
+    const turn = Math.atan2(sight.x, -sight.z)
+    const pitch = Math.PI / 2 + Math.atan(sight.y)
+    const pose = new THREE.Matrix4().makeRotationAxis(across, pitch * tilt)
+      .multiply(new THREE.Matrix4().makeRotationY(-turn * tilt))
+    for (let n = 0; n < many.length; n += 3) a.fromArray(many, n).applyMatrix4(pose).toArray(many, n)
   }
   return { points: drawn(many, random) }
 }
