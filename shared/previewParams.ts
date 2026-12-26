@@ -519,6 +519,18 @@ export const alpineRiverBanks = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
 })
 
+/**
+ * Curvature- and slope-aware heightfield ridge/Nyquist smoothing (#1352).
+ * Removes sub-4 m sawtooth aliasing on steep ridges and peaks right after landform evaluation
+ * while preserving shorelines, spawn pads, roads, caves, and space bases. Default 1 so improved
+ * terrain reaches every world per #819; legacy Alpine Ascent saves (alpineRelief < 4) stay
+ * bit-for-bit untouched.
+ */
+export const terrainRidgeSmooth = defineParam<number>({
+  id: 'terrain.ridgeSmooth', label: 'Steep ridge Nyquist smoothing (#1352)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
  * 1 and 2 retain the Ascent valleys, 3 the original Sierra and 4 its glacial basin. */
 export const alpineRelief = defineParam<number>({

@@ -3,6 +3,7 @@ import { deferTextureDispose } from '../../core/textureLifecycle'
 import { Fn, If, attribute, cameraViewMatrix, clamp, float, mix, modelWorldMatrix, positionGeometry, renderGroup, select, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { nearWeldedRock } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
+import { BICUBIC_DRIVABLE_CLAMP, BICUBIC_STEEP_CLAMP, BICUBIC_STEEP_FULL, BICUBIC_STEEP_START } from './bicubic'
 import type { TerrainData } from './generate'
 import type { GroundNode } from './material'
 import { MORPH_START, MORPH_END } from './clipmapGrid'
@@ -190,9 +191,10 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow] - heights[zpRow]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[zN] === 0)
+      const smooth = rd > 10 && (!weldedMask || weldedMask[zN] === 0)
+      const microOk = rd > 20 && (!weldedMask || weldedMask[zN] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (!microOk) {
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
         excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
@@ -210,9 +212,10 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const smooth = rd > 10 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const microOk = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (!microOk) {
         const xm = x - 1, xp = x + 1
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
@@ -233,9 +236,10 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = (nx < 0 ? -nx : nx) + twoCell + (nz < 0 ? -nz : nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const smooth = rd > 10 && (!weldedMask || weldedMask[cellIdx] === 0)
+      const microOk = rd > 20 && (!weldedMask || weldedMask[cellIdx] === 0)
       rgba[k + 3] = (((halfOffset + nx * halfScale) + 0.5) | 0) + NORMAL_RANGE * (((halfOffset + nz * halfScale) + 0.5) | 0) + (smooth ? SMOOTH_FLAG : 0)
-      if (!smooth) {
+      if (!microOk) {
         excluded[zmN + xm] = 1; excluded[zmN + x] = 1; excluded[zmN + xp] = 1
         excluded[zN + xm] = 1; excluded[zN + x] = 1; excluded[zN + xp] = 1
         excluded[zpN + xm] = 1; excluded[zpN + x] = 1; excluded[zpN + xp] = 1
@@ -280,6 +284,40 @@ export function packClipmap(data: TerrainData, cavity = false, holes = false): F
 }
 
 /** The packed normal of one atlas texel, its flags taken off. */
+// Shared WGSL/GLSL helper functions so Catmull-Rom elevation and derivatives emit once
+// instead of inline-expanding 10 polynomial copies into the terrain vertex shader (#1352).
+const clipmapCubicFn: GroundNode = Fn(([ca, cb, cc, cd, t]: [GroundNode, GroundNode, GroundNode, GroundNode, GroundNode]) => {
+  return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
+    .add(t.mul(cb.sub(cc).mul(3).add(cd).sub(ca)))))))
+}).setLayout({
+  name: 'clipmapCubic',
+  type: 'float',
+  inputs: [
+    { name: 'ca', type: 'float' },
+    { name: 'cb', type: 'float' },
+    { name: 'cc', type: 'float' },
+    { name: 'cd', type: 'float' },
+    { name: 't', type: 'float' },
+  ],
+})
+
+const clipmapCubicDerivFn: GroundNode = Fn(([ca, cb, cc, cd, t]: [GroundNode, GroundNode, GroundNode, GroundNode, GroundNode]) => {
+  const c1 = cc.sub(ca)
+  const c2 = ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
+  const c3 = cb.sub(cc).mul(3).add(cd).sub(ca)
+  return float(0.5).mul(c1.add(t.mul(c2.mul(2).add(t.mul(c3.mul(3))))))
+}).setLayout({
+  name: 'clipmapCubicDeriv',
+  type: 'float',
+  inputs: [
+    { name: 'ca', type: 'float' },
+    { name: 'cb', type: 'float' },
+    { name: 'cc', type: 'float' },
+    { name: 'cd', type: 'float' },
+    { name: 't', type: 'float' },
+  ],
+})
+
 const unpackBits = (p: GroundNode) => p.w.sub(p.w.mul(1 / SMOOTH_FLAG).floor().mul(SMOOTH_FLAG)).toVar()
 const unpackNormal = (bits: GroundNode) => {
   const hi = bits.mul(1 / NORMAL_RANGE).floor().toVar()
@@ -602,11 +640,15 @@ export class ClipmapField {
       const m = p.w.mul(1 / MICRO_FLAG).floor()
       return p.w.sub(m.mul(MICRO_FLAG)).mul(1 / SMOOTH_FLAG).floor()
     }
-    const cubic = (aIn: GroundNode, bIn: GroundNode, cIn: GroundNode, dIn: GroundNode, t: GroundNode) => {
-      const ca = aIn.toVar(), cb = bIn.toVar(), cc = cIn.toVar(), cd = dIn.toVar()
-      return cb.add(t.mul(0.5).mul(cc.sub(ca).add(t.mul(ca.mul(2).sub(cb.mul(5)).add(cc.mul(4)).sub(cd)
-        .add(t.mul(cb.sub(cc).mul(3).add(cd).sub(ca)))))))
-    }
+    const cubic = (aIn: GroundNode, bIn: GroundNode, cIn: GroundNode, dIn: GroundNode, t: GroundNode): GroundNode =>
+      clipmapCubicFn({ ca: aIn, cb: bIn, cc: cIn, cd: dIn, t })
+    const cubicDeriv = (aIn: GroundNode, bIn: GroundNode, cIn: GroundNode, dIn: GroundNode, t: GroundNode): GroundNode =>
+      clipmapCubicDerivFn({ ca: aIn, cb: bIn, cc: cIn, cd: dIn, t })
+    // Unpack only the 3 octahedral triangle corners used by the active diagonal (saves 1 normalize per vertex).
+    const nCorner = unpackNormal(unpackBits(corner)).toVar()
+    const nB = unpackNormal(unpackBits(b)).toVar()
+    const nC = unpackNormal(unpackBits(c)).toVar()
+    const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
     const holeHidden = Fn(() => {
       const out = float(0).toVar()
       If(this.holes.greaterThan(0.5).and(isInset.not()), () => {
@@ -619,9 +661,15 @@ export class ClipmapField {
       })
       return out
     })().toVar()
-    const elevation = Fn(() => {
+    // Phase 2 (#1352): evaluate C1 bicubic elevation and analytic normal in one pass with zero extra
+    // texture fetches. Drivable ground (<= 32 deg, roads, pads, caves, space bases) stays strictly
+    // within +/-1 cm of the Rapier collider triangle; steep non-drivable ridges/cliffs (> 35 deg)
+    // open smoothly to full C1 bicubic curvature (bounded by the 4-corner [min, max] envelope) and
+    // diagonal-free bicubic shading normals.
+    const surfaceEval = Fn(() => {
       const y = sample.x.toVar()
-      If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)), () => {
+      const n = baseNormal.toVar()
+      If(this.smooth.greaterThan(0).and(step.lessThan(this.cell)).and(isInset.not()), () => {
         const smoothMask = interpolateTri(unpackSmooth(corner), unpackSmooth(b), unpackSmooth(c))
         If(smoothMask.greaterThan(0.999), () => {
           // Load only the one opposite corner missing from the active triangle (12 bicubic fetches total).
@@ -629,21 +677,51 @@ export class ClipmapField {
           const oppR = texture(this.atlas, oppUv).level(float(0)).r.toVar()
           const aR = mix(oppR, corner.r, lowF).toVar()
           const dR = mix(corner.r, oppR, lowF).toVar()
-          const rM1 = cubic(read(-1, -1).r, read(0, -1).r, read(1, -1).r, read(2, -1).r, f.x)
-          const r0 = cubic(read(-1, 0).r, aR, b.r, read(2, 0).r, f.x)
-          const r1 = cubic(read(-1, 1).r, c.r, dR, read(2, 1).r, f.x)
-          const r2 = cubic(read(-1, 2).r, read(0, 2).r, read(1, 2).r, read(2, 2).r, f.x)
+          const hM1M1 = read(-1, -1).r.toVar(), h0M1 = read(0, -1).r.toVar(), h1M1 = read(1, -1).r.toVar(), h2M1 = read(2, -1).r.toVar()
+          const hM10 = read(-1, 0).r.toVar(), h20 = read(2, 0).r.toVar()
+          const hM11 = read(-1, 1).r.toVar(), h21 = read(2, 1).r.toVar()
+          const hM12 = read(-1, 2).r.toVar(), h02 = read(0, 2).r.toVar(), h12 = read(1, 2).r.toVar(), h22 = read(2, 2).r.toVar()
+          const rM1 = cubic(hM1M1, h0M1, h1M1, h2M1, f.x).toVar()
+          const r0 = cubic(hM10, aR, b.r, h20, f.x).toVar()
+          const r1 = cubic(hM11, c.r, dR, h21, f.x).toVar()
+          const r2 = cubic(hM12, h02, h12, h22, f.x).toVar()
           const surface = cubic(rM1, r0, r1, r2, f.y)
             .clamp(aR.min(b.r).min(c.r).min(dR), aR.max(b.r).max(c.r).max(dR))
-          y.addAssign(clamp(surface.sub(sample.x), -0.01, 0.01))
+          // Exact collider triangle gradients from the already-loaded cell + immediate boundary neighbors
+          // (zero extra texture fetches): use the minimum slope across any triangle touching this vertex
+          // so drivable triangles (<= 32 deg) stay strictly within +/-1 cm even at cliff edges, while
+          // symmetric steep ridge crests (> 35 deg on both sides) get full C1 curvature.
+          const gLow = b.r.sub(aR).mul(b.r.sub(aR)).add(c.r.sub(aR).mul(c.r.sub(aR))).sqrt().mul(this.invCell)
+          const gHigh = dR.sub(c.r).mul(dR.sub(c.r)).add(dR.sub(b.r).mul(dR.sub(b.r))).sqrt().mul(this.invCell)
+          const gCell = gLow.min(gHigh).toVar()
+          // Across u = 0 sits cell (i-1, j)'s high triangle [(0,1),(-1,1),(0,0)]; across v = 0 sits cell (i, j-1)'s high triangle [(1,0),(0,0),(1,-1)].
+          const gLeft = c.r.sub(hM11).mul(c.r.sub(hM11)).add(c.r.sub(aR).mul(c.r.sub(aR))).sqrt().mul(this.invCell)
+          const gDown = b.r.sub(aR).mul(b.r.sub(aR)).add(b.r.sub(h1M1).mul(b.r.sub(h1M1))).sqrt().mul(this.invCell)
+          const effGrad = select(f.x.lessThan(0.001), gCell.min(gLeft), gCell)
+          const triGrad = select(f.y.lessThan(0.001), effGrad.min(gDown), effGrad)
+          const steep = hermite(triGrad, BICUBIC_STEEP_START, 1 / (BICUBIC_STEEP_FULL - BICUBIC_STEEP_START)).toVar()
+          const maxDelta = mix(float(BICUBIC_DRIVABLE_CLAMP), float(BICUBIC_STEEP_CLAMP), steep)
+          y.addAssign(clamp(surface.sub(sample.x), maxDelta.negate(), maxDelta))
+          If(steep.greaterThan(0.001), () => {
+            const drM1 = cubicDeriv(hM1M1, h0M1, h1M1, h2M1, f.x)
+            const dr0 = cubicDeriv(hM10, aR, b.r, h20, f.x)
+            const dr1 = cubicDeriv(hM11, c.r, dR, h21, f.x)
+            const dr2 = cubicDeriv(hM12, h02, h12, h22, f.x)
+            const dSdx = cubic(drM1, dr0, dr1, dr2, f.y).mul(this.invCell)
+            const dSdz = cubicDeriv(rM1, r0, r1, r2, f.y).mul(this.invCell)
+            const bicubicN: GroundNode = vec3(float(dSdx).negate(), float(1), float(dSdz).negate()).normalize()
+            n.assign(mix(n.normalize(), bicubicN, steep))
+          })
         })
       })
       // Terrain insets (#762): a vertex under cells an inset draws itself is sunk out of the way, so
       // the hidden grid neither doubles the inset's surface nor casts its shadow. Level-0 corners
       // never move, so the rim cells keep their outer edges and no sunk triangle crosses visible ground.
       y.subAssign(holeHidden.mul(HOLE_SINK))
-      return y
+      return vec4(y, n.x, n.y, n.z)
     })().toVar()
+    const elevation = surfaceEval.x.toVar()
+    const smoothNormal = surfaceEval.yzw.toVar()
     // Height and its two analytic slopes share the same phase and envelope.
     const micro = Fn(() => {
       const relief = vec3(0).toVar()
@@ -683,28 +761,15 @@ export class ClipmapField {
       })
       return relief
     })().toVar()
-    // Unpack only the 3 octahedral triangle corners used by the active diagonal (saves 1 normalize per vertex).
-    const nCorner = unpackNormal(unpackBits(corner)).toVar()
-    const nB = unpackNormal(unpackBits(b)).toVar()
-    const nC = unpackNormal(unpackBits(c)).toVar()
-    const baseNormal = interpolateTri(nCorner, nB, nC).toVar()
-    // The planet's outline from above (#607): curve.ts draws what stands above the sphere lowered
-    // near the limb by y * (1 - w). A height scaled by (1 - w) has its slope scaled the same, so the
-    // normal follows; eased in over the first 2 m above the sphere so the kink at y 0 does not light
-    // as a seam. Uniform branch: at gain 0 (below the derived floor, and production) the normal is the
-    // shipped one.
-    // Omit micro-displacement and its analytical normal perturbation from vertex WGSL whenever
-    // microGain is 0 at build time (Mobile Minimal..Cinematic and Desktop Minimal..High); a one-way
-    // latch in setMicroGain rebuilds cleanly if the player later switches up to Ultra.
     const raw = Fn((_: unknown[], _builder: unknown) => {
       if (!this.microInGraph && this.microGain.value <= 0) return elevation
       this.microInGraph = true
       return elevation.add(micro.x)
     })().toVar()
     const shaded = Fn((_: unknown[], _builder: unknown) => {
-      if (!this.microInGraph && this.microGain.value <= 0) return baseNormal.normalize()
+      if (!this.microInGraph && this.microGain.value <= 0) return smoothNormal.normalize()
       this.microInGraph = true
-      return baseNormal.sub(vec3(micro.y, 0, micro.z).mul(baseNormal.y)).normalize()
+      return smoothNormal.sub(vec3(micro.y, 0, micro.z).mul(smoothNormal.y)).normalize()
     })().toVar()
     const normal = Fn(() => {
       const n = shaded.toVar()

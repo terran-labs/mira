@@ -19,6 +19,7 @@
  * Pure TypeScript: no three.js. Runs in a test or a worker.
  */
 import type { TerrainData } from '../generate'
+import { bicubicElevation } from '../bicubic'
 
 /** Cells a chunk side: a power of two. 64 cells is 256 m at 4 m cells. */
 export const CHUNK_CELLS = 64
@@ -104,8 +105,14 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
   const holesIn = (x0: number, y0: number, x1: number, y1: number) =>
     holeSum[y1 * size + x1] - holeSum[y0 * size + x1] - holeSum[y1 * size + x0] + holeSum[y0 * size + x0] > 0
   const local = new Float32Array(size * size)
+  const weights = new Float32Array(size * size)
   const errors = new Float32Array(size * size)
   const index = new Int32Array(size * size)
+  const inv2Cell = 1 / (2 * cell)
+  const smooth01 = (t: number) => {
+    const c = t <= 0 ? 0 : t >= 1 ? 1 : t
+    return c * c * (3 - 2 * c)
+  }
   const chunks: RtinChunk[] = []
   let bytes = 0
   for (let cj = 0; cj < per; cj++) {
@@ -113,10 +120,20 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
       const gi0 = ci * cells, gj0 = cj * cells
       let yMin = Infinity, yMax = -Infinity
       for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-        const v = at(gi0 + x, gj0 + y)
-        local[y * size + x] = v
+        const gi = gi0 + x, gj = gj0 + y
+        const v = at(gi, gj)
+        const k = y * size + x
+        local[k] = v
         if (v < yMin) yMin = v
         if (v > yMax) yMax = v
+        // Phase 2 (#1352): silhouette and ridge error weighting (~2x-2.5x finer on steep ridges
+        // and convex mountain peak skylines, 1.0x on flat valleys so triangle budgets stay tight).
+        const hL = at(gi - 1, gj), hR = at(gi + 1, gj), hD = at(gi, gj - 1), hU = at(gi, gj + 1)
+        const grad = Math.hypot((hR - hL) * inv2Cell, (hU - hD) * inv2Cell)
+        const convex = Math.max(0, v - 0.25 * (hL + hR + hD + hU))
+        const slopeW = smooth01((grad - 0.38) / (1.15 - 0.38))
+        const crestW = smooth01((convex - 0.12) / (0.90 - 0.12))
+        weights[k] = 1 + 0.90 * slopeW + 0.60 * crestW
       }
       // Summed hole cells over the chunk: holeSum at node (x, y) counts the cells left of and above it.
       chunkHoles = false
@@ -146,7 +163,7 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
         const mid = my * size + mx
         // A triangle over a hole cell is refined to the grid's own cells, whatever the bound.
         const e = chunkHoles && holesIn(Math.min(ax, bx, cx), Math.min(ay, by, cy), Math.max(ax, bx, cx), Math.max(ay, by, cy))
-          ? Infinity : triangleError(local, size, ax, ay, bx, by, cx, cy)
+          ? Infinity : triangleError(data, gi0, gj0, local, weights, size, ax, ay, bx, by, cx, cy)
         if (e > errors[mid]) errors[mid] = e
         // Only triangles with i < numPropagateTri have splittable children whose midpoints land on
         // integer grid nodes; propagating from them keeps Martini's hierarchy monotonic (0 T-junctions).
@@ -170,10 +187,20 @@ export function buildRtinChunks(data: Pick<TerrainData, 'heights' | 'resolution'
 }
 
 /**
- * The largest vertical distance of any grid node inside triangle (a, b, c) (grid coordinates, a right
- * isosceles triangle of the hierarchy) from the triangle's plane.
+ * The largest silhouette-weighted vertical distance of any grid node (plus sub-cell bicubic leg
+ * midpoints on steep leg-2 ridge triangles, #1352) inside triangle (a, b, c) from its plane.
+ * Since `weights[k] >= 1`, any mesh satisfying `errors <= bound` strictly holds the raw vertical
+ * bound everywhere and refines steep mountain skylines ~2x-2.5x finer than flat valleys.
  */
-function triangleError(local: Float32Array, size: number, ax: number, ay: number, bx: number, by: number, cx: number, cy: number): number {
+function triangleError(
+  data: Pick<TerrainData, 'heights' | 'resolution'>,
+  gi0: number,
+  gj0: number,
+  local: Float32Array,
+  weights: Float32Array,
+  size: number,
+  ax: number, ay: number, bx: number, by: number, cx: number, cy: number,
+): number {
   const ha = local[ay * size + ax], hb = local[by * size + bx], hc = local[cy * size + cx]
   const det = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
   if (det === 0) return 0
@@ -181,13 +208,27 @@ function triangleError(local: Float32Array, size: number, ax: number, ay: number
   let worst = 0
   const x0 = Math.min(ax, bx, cx), x1 = Math.max(ax, bx, cx), y0 = Math.min(ay, by, cy), y1 = Math.max(ay, by, cy)
   for (let y = y0; y <= y1; y++) {
+    const row = y * size
     for (let x = x0; x <= x1; x++) {
       const l1 = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) * inv
       const l2 = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) * inv
       const l3 = 1 - l1 - l2
       if (l1 < -1e-9 || l2 < -1e-9 || l3 < -1e-9) continue
-      const e = Math.abs(local[y * size + x] - (l1 * ha + l2 * hb + l3 * hc))
+      const e = Math.abs(local[row + x] - (l1 * ha + l2 * hb + l3 * hc)) * weights[row + x]
       if (e > worst) worst = e
+    }
+  }
+  // On finest splittable triangles (leg === 2) over steep/ridge terrain, also test the C1 bicubic
+  // surface at the two half-cell leg midpoints so curved ridge crests refine cleanly to 4 m cells.
+  const leg = Math.abs(ax - cx) + Math.abs(ay - cy)
+  if (leg === 2) {
+    const wa = weights[ay * size + ax], wb = weights[by * size + bx], wc = weights[cy * size + cx]
+    const maxW = wa > wb ? (wa > wc ? wa : wc) : (wb > wc ? wb : wc)
+    if (maxW > 1.35) {
+      const eAC = Math.abs(bicubicElevation(data, gi0 + 0.5 * (ax + cx), gj0 + 0.5 * (ay + cy)) - 0.5 * (ha + hc)) * maxW
+      const eBC = Math.abs(bicubicElevation(data, gi0 + 0.5 * (bx + cx), gj0 + 0.5 * (by + cy)) - 0.5 * (hb + hc)) * maxW
+      if (eAC > worst) worst = eAC
+      if (eBC > worst) worst = eBC
     }
   }
   return worst

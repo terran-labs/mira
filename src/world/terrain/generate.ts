@@ -44,7 +44,7 @@ import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
 import { massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
@@ -1529,11 +1529,169 @@ export const shapePass: TerrainPass = {
 }
 
 /**
+ * Phase 1 physical heightfield Nyquist and ridge smoothing (#1352).
+ *
+ * Steep spires and ridged noise can contain spatial frequencies above the 4 m grid's Nyquist
+ * limit, creating 4 m sawtooth facets on both physics and visuals at every quality tier. Two
+ * passes of periodic curvature- and slope-aware 3x3 binomial smoothing remove sub-4 m shark-teeth
+ * on steep ridges while strictly preserving roads, spawn pads, caves, caverns, space bases,
+ * monuments, arches, waterways, and shorelines (<= SEA_LEVEL + 1.5 m). Runs right before
+ * `forestPass` (after all landform, road, hydrology, cave, and base passes and before Rapier
+ * collider and clipmap atlas packing) so no feature placement shifts on any seed. Legacy Alpine
+ * Ascent saves (`alpineAscent === 1 && alpineRelief < 4`) and worlds with `ridgeSmooth === 0`
+ * skip this pass bit-for-bit.
+ */
+export const ridgeSmoothPass: TerrainPass = {
+  name: 'ridgeSmooth',
+  run(data) {
+    const s = data.settings
+    if ((s.ridgeSmooth ?? 1) <= 0) return
+    // Keep saved pre-Sierra Alpine Ascent worlds (alpine-saved-versions.test.ts) bit-for-bit identical.
+    if (s.kind === KIND_ALPINE && s.look === LOOK_ALPINE && (s.alpineAscent ?? 0) === 1 && (s.alpineRelief ?? 0) < 4) return
+    const n = data.resolution
+    const period = n - 1
+    if (period < 4) return
+    const cell = data.cell
+    const inv2Cell = 1 / (2 * cell)
+    const half = data.size * 0.5
+    const heights = data.heights
+    const roadDist = data.roadDist
+
+    // Precompute per-node feature protection guard (1 = free to smooth, 0 = strictly protected).
+    const guard = new Float32Array(period * period).fill(1)
+    const protectDisk = (wx0: number, wz0: number, inner: number, outer: number) => {
+      const outer2 = outer * outer
+      const reachCells = Math.ceil(outer / cell) + 1
+      const cx = Math.round((wx0 + half) / cell)
+      const cz = Math.round((wz0 + half) / cell)
+      for (let dz = -reachCells; dz <= reachCells; dz++) {
+        const iz = ((cz + dz) % period + period) % period
+        const wz = -half + iz * cell
+        const dWorldZ = wrapDelta(wz, wz0, data.size)
+        const dWorldZ2 = dWorldZ * dWorldZ
+        if (dWorldZ2 >= outer2) continue
+        const row = iz * period
+        for (let dx = -reachCells; dx <= reachCells; dx++) {
+          const ix = ((cx + dx) % period + period) % period
+          const wx = -half + ix * cell
+          const dWorldX = wrapDelta(wx, wx0, data.size)
+          const d2 = dWorldX * dWorldX + dWorldZ2
+          if (d2 >= outer2) continue
+          const g = smoothstep(inner, outer, Math.sqrt(d2))
+          if (g < guard[row + ix]) guard[row + ix] = g
+        }
+      }
+    }
+
+    // Protect spawn pads.
+    for (const sp of data.layout.spawns) protectDisk(sp.x, sp.z, SPAWN_FLAT_RADIUS + 4, SPAWN_FLAT_RADIUS + 16)
+    // Protect road decks and graded verges (roadDist <= 10 m strictly untouched, fades 10..16 m)
+    // while letting steep cut-bank cliff ridges beside roads smooth cleanly (#1352).
+    for (let iz = 0; iz < period; iz++) {
+      const hRow = iz * n, gRow = iz * period
+      for (let ix = 0; ix < period; ix++) {
+        const rd = roadDist[hRow + ix]
+        if (rd < 16) {
+          const g = smoothstep(10, 16, rd)
+          if (g < guard[gRow + ix]) guard[gRow + ix] = g
+        }
+      }
+    }
+    // Protect caves, caverns (including Yeti Sanctuary & shelters), space bases, monuments, arches, architectures.
+    for (const c of data.caverns ?? []) protectDisk(c.centreX, c.centreZ, c.clearRadius + 24, c.clearRadius + 40)
+    for (const c of data.caves ?? []) protectDisk(c.x, c.z, c.clearRadius + 14, c.clearRadius + 26)
+    for (const sb of data.spaceBases ?? []) {
+      const r = Math.max(sb.plinthRadius ?? 24, 48)
+      protectDisk(sb.x, sb.z, r + 16, r + 32)
+    }
+    if (data.monument) {
+      const r = data.monument.radius * data.monument.scale
+      protectDisk(data.monument.x, data.monument.z, r + 12, r + 24)
+    }
+    for (const a of data.arches ?? []) protectDisk(a.x, a.z, a.halfSpan + 2 * a.pierRadius + 10, a.halfSpan + 2 * a.pierRadius + 22)
+    for (const a of data.architectures ?? []) protectDisk(a.x, a.z, a.radius * a.scale + 14, a.radius * a.scale + 26)
+    // Protect inland lakes, caldera lake, pools, and river banks.
+    for (const l of data.inlandLakes ?? []) protectDisk(l.x, l.z, l.radius + 10, l.radius + 22)
+    if (data.lava.lake) protectDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 10, data.lava.lake.radius + 22)
+    for (const p of data.lava.pools) protectDisk(p.x, p.z, p.radius + 8, p.radius + 18)
+    for (const rv of data.lava.rivers) {
+      const rw = rv.width * 0.5 + 10
+      for (const pt of rv.points) protectDisk(pt.x, pt.z, rw, rw + 12)
+      if (rv.pool) protectDisk(rv.pool.x, rv.pool.z, rv.pool.radius + 8, rv.pool.radius + 18)
+      if (rv.source) protectDisk(rv.source.x, rv.source.z, rv.source.radius + 8, rv.source.radius + 18)
+    }
+
+    const src = new Float32Array(period * period)
+    const dst = new Float32Array(period * period)
+    for (let iz = 0; iz < period; iz++) {
+      const hRow = iz * n
+      const sRow = iz * period
+      for (let ix = 0; ix < period; ix++) src[sRow + ix] = heights[hRow + ix]
+    }
+
+    // Two conservative passes: removes Nyquist 2*cell sawtooth while keeping macro peaks tall.
+    const passes = 2
+    for (let pass = 0; pass < passes; pass++) {
+      const input = pass === 0 ? src : dst
+      const output = pass === 0 ? dst : src
+      for (let iz = 0; iz < period; iz++) {
+        const zm = iz === 0 ? period - 1 : iz - 1
+        const zp = iz === period - 1 ? 0 : iz + 1
+        const rowM = zm * period
+        const rowC = iz * period
+        const rowP = zp * period
+        for (let ix = 0; ix < period; ix++) {
+          const hC = input[rowC + ix]
+          // Preserve shorelines and submerged beds strictly.
+          if (hC <= SEA_LEVEL + 1.5) { output[rowC + ix] = hC; continue }
+          const pGuard = guard[rowC + ix]
+          if (pGuard <= 0) { output[rowC + ix] = hC; continue }
+          const xm = ix === 0 ? period - 1 : ix - 1
+          const xp = ix === period - 1 ? 0 : ix + 1
+          const hL = input[rowC + xm], hR = input[rowC + xp]
+          const hD = input[rowM + ix], hU = input[rowP + ix]
+          const gx = (hR - hL) * inv2Cell
+          const gz = (hU - hD) * inv2Cell
+          const grad = Math.hypot(gx, gz)
+          // Leave gentle and flat drivable ground untouched (< ~10 deg).
+          if (grad <= 0.18) { output[rowC + ix] = hC; continue }
+          const avg4 = 0.25 * (hL + hR + hD + hU)
+          const lap = Math.abs(avg4 - hC)
+          const creaseX = 0.5 * Math.abs(hL + hR - 2 * hC)
+          const creaseZ = 0.5 * Math.abs(hD + hU - 2 * hC)
+          const crease = lap > creaseX ? (lap > creaseZ ? lap : creaseZ) : (creaseX > creaseZ ? creaseX : creaseZ)
+          const flatGuard = smoothstep(0.18, 0.36, grad)
+          const slopeW = smoothstep(0.32, 0.85, grad)
+          const creaseW = smoothstep(0.20, 1.35, crease)
+          const seaGuard = smoothstep(SEA_LEVEL + 1.5, SEA_LEVEL + 6.0, hC)
+          const w = flatGuard * seaGuard * pGuard * Math.min(0.92, 0.48 * slopeW + 0.62 * creaseW)
+          if (w <= 1e-5) { output[rowC + ix] = hC; continue }
+          const hDL = input[rowM + xm], hDR = input[rowM + xp]
+          const hUL = input[rowP + xm], hUR = input[rowP + xp]
+          const blur = (4 * hC + 2 * (hL + hR + hD + hU) + (hDL + hDR + hUL + hUR)) * 0.0625
+          output[rowC + ix] = hC + w * (blur - hC)
+        }
+      }
+    }
+
+    // Write final pass (src after 2 passes) back and seal both periodic wrap seams.
+    for (let iz = 0; iz < period; iz++) {
+      const hRow = iz * n
+      const sRow = iz * period
+      for (let ix = 0; ix < period; ix++) heights[hRow + ix] = src[sRow + ix]
+      heights[hRow + period] = heights[hRow]
+    }
+    const lastRow = period * n
+    for (let ix = 0; ix < n; ix++) heights[lastRow + ix] = heights[ix]
+  },
+}
+
+/**
  * The standard pass order. A function rather than a constant because the pass modules
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, ridgeSmoothPass, forestPass]
 }
 
 /**

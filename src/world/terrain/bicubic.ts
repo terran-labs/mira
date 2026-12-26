@@ -1,5 +1,27 @@
 import type { TerrainData } from './generate'
 
+/** Strict +/-1 cm bicubic deviation cap on drivable ground (<= 32 deg) so wheels never clip (#1352). */
+export const BICUBIC_DRIVABLE_CLAMP = 0.01
+/** Full C1 curvature deviation cap on steep non-drivable ridges/cliffs/peaks (still bounded by 4-corner [min, max]). */
+export const BICUBIC_STEEP_CLAMP = 1.50
+/** Gradient tan(slope) where the steep bicubic clamp begins opening (35.0 deg, strictly above tan(32 deg) = 0.6249). */
+export const BICUBIC_STEEP_START = 0.70
+/** Gradient tan(slope) where the full steep bicubic curvature applies (48.0 deg). */
+export const BICUBIC_STEEP_FULL = 1.11
+
+/** Smooth 0..1 blend from drivable (<= 33 deg) to steep non-drivable ridges (>= 45 deg). */
+export function bicubicSteepBlend(grad: number): number {
+  if (!Number.isFinite(grad) || grad <= BICUBIC_STEEP_START) return 0
+  if (grad >= BICUBIC_STEEP_FULL) return 1
+  const t = (grad - BICUBIC_STEEP_START) / (BICUBIC_STEEP_FULL - BICUBIC_STEEP_START)
+  return t * t * (3 - 2 * t)
+}
+
+/** Maximum bicubic offset (metres) allowed from the linear collider triangle at gradient `grad`. */
+export function bicubicClampLimit(grad: number): number {
+  return BICUBIC_DRIVABLE_CLAMP + (BICUBIC_STEEP_CLAMP - BICUBIC_DRIVABLE_CLAMP) * bicubicSteepBlend(grad)
+}
+
 function cubic(a: number, b: number, c: number, d: number, t: number): number {
   return b + 0.5 * t * (c - a + t * (2*a - 5*b + 4*c - d + t * (3*(b-c) + d-a)))
 }
