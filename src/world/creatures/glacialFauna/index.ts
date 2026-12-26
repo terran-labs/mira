@@ -58,6 +58,7 @@ import { bearLookAtRest, polarBear, type BearLook } from './polarBear'
 import { residentPlanSteps, Residents, type Resident, type ResidentPlans } from './residents'
 import { yetiLookAtRest, yetiSteps, type Yeti, type YetiLook } from './yeti'
 import { carryPose, ride, transferTime } from './yetiCarry'
+import { coatRadius } from './yetiCrowd'
 import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
@@ -457,6 +458,18 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
+    // A youngster flings both arms out at play. Ease them down as a
+    // neighbour approaches, sharing the extra reach between two youngsters.
+    if (play > 0) {
+      let room = 1
+      for (const other of residents.yeti) {
+        if (other === one) continue
+        const gap = Math.hypot(pose.x - other.pose.x, pose.z - other.pose.z)
+          - coatRadius(one.index) - coatRadius(other.index)
+        room = Math.min(room, smooth(gap, .1, one.member.spec.scale + other.member.spec.scale))
+      }
+      play *= room
+    }
     look.sit = sit; look.play = play; look.huddle = huddle * at
     // A child that gets up to make room still sits in the first frames of its walk. Take up the pat, or
     // leave it, only while the sit is too shallow for `restHands` to place a palm, or the hand snaps to the snow.
@@ -873,15 +886,15 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     const at = one && planWhereabouts(one.plan, one.group, one.index, t, one.ground)
     if (!one || !at) return undefined
     const { plan, group: g, ground } = one, fire = one.kind === 'yeti' ? plans.gathering : undefined
-    // Asked only when a start is looked for: the way the family walks, and whether it sits at its fire as the visitor first sees it.
+    // Asked only when a start is looked for: the way the family walks, and whether the one asked for sits at the fire as the
+    // visitor first sees it. By day some of the family is always out (#1286), and the elder among its neighbours has no picture of its own.
     const about = (): MeetAbout => {
-      const everybody = plan.groups[g].members.every((_, i) => {
-        creaturePose(plan, g, i, t + MEET_LATER, ground, scratch)
-        return !scratch.moving && atFire(fire, i, scratch.x, scratch.z)
-      })
+      creaturePose(plan, g, one.index, t + MEET_LATER, ground, scratch)
+      // Turning at its own seat it is still at the fire, though its pose counts that as moving.
+      const seated = atFire(fire, one.index, scratch.x, scratch.z)
       return {
         home: (one.kind === 'yeti' ? plans.yeti : plans.bears[g])?.x ?? at.x, way: planWay(plan, g, t, ground),
-        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated: everybody } } : {}),
+        ...(fire ? { hour: YETI_HOUR, camp: { hearth: fire.hearth, approach: fire.approach, parking: fire.parking, seated } } : {}),
       }
     }
     return { ...at, keep: MEET_BIG, about }

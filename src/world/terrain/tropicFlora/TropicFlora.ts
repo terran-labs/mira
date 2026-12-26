@@ -29,9 +29,12 @@ import {
   TROPIC_UNIFORMS,
 } from './tropicMaterial'
 import { grow, species } from './tropicSpecies'
+import { FloatingPads, newPad, type Pad, type PadMover } from '../floatingPads'
+import { padMovers } from '../padMovers'
+import { structuralOccupancy, type SceneryOccupancy } from '../sceneryOccupancy'
 
 type Site = TropicFloraLayout['canopy' | 'lagoon'][number]
-type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion }
+type Candidate = { site: Site; position: THREE.Vector3; distance: number; tilt: THREE.Quaternion; pad?: Pad }
 type Batch = { mesh: THREE.InstancedMesh; cost: number }
 
 const CELL = 32
@@ -124,7 +127,26 @@ export class TropicFlora implements System {
 
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
     this.physics.stepSprings(body, dt, extraBodies)
+    // Drawn again while any pad is off its root, and once more as the last comes home.
+    const moving = this.pads.step(dt, padMovers(body, extraBodies, this.movers))
+    if (moving || this.padsMoving) this.dirty = true
+    this.padsMoving = moving
   }
+
+  /** Lily pads and lotuses slide out of a hull's way (issue 1011): no body to drive through. */
+  readonly pads = new FloatingPads(0, {
+    level: () => this.layoutSea,
+    // The depth hasLagoonDepth plants a pad's rim with.
+    afloat: (x, z, level) => level - this.ground.heightAt(x, z) >= 0.16,
+    taken: (x, z, radius) => {
+      let met = !!this.taken?.overlaps(x, z, radius, 0)
+      if (!met) this.physics.forEachSolidTrunkNear(x, z, radius, () => { met = true })
+      return met
+    },
+  })
+  private taken?: SceneryOccupancy
+  private readonly movers: PadMover[] = []
+  private padsMoving = false
 
   private enabled() {
     const settings = this.ground.data.settings
@@ -181,6 +203,7 @@ export class TropicFlora implements System {
     this.materials = []
     this.batches = []
     this.layout = empty()
+    this.pads.setPads(this.ground.data.size, [])
     this.candidates = []
     this.cells.clear()
     this.visible = []
@@ -260,14 +283,9 @@ export class TropicFlora implements System {
     })
     const trunks: SolidTrunkSite[] = []
     const springs: SpringPlantSite[] = []
+    const pads: Pad[] = []
     const sunscrollShape = this.batches[0]?.[1]
       ? cachedAstraChainShape('tropic:sunscroll', this.batches[0][1].mesh.geometry)
-      : null
-    const tidewheelShape = this.batches[2]?.[1]
-      ? cachedAstraChainShape('tropic:tidewheel', this.batches[2][1].mesh.geometry)
-      : null
-    const moonfireShape = this.batches[3]?.[1]
-      ? cachedAstraChainShape('tropic:moonfire', this.batches[3][1].mesh.geometry)
       : null
     for (const item of this.candidates) {
       const site = item.site
@@ -294,26 +312,12 @@ export class TropicFlora implements System {
           })
         }
       } else {
-        const shape = site.kind === 'tidewheel' ? tidewheelShape : moonfireShape
-        if (shape) {
-          springs.push({
-            x: site.x,
-            y: this.layoutSea,
-            z: site.z,
-            yaw: site.yaw,
-            girth: site.scale,
-            scale: site.scale,
-            radius: site.radius,
-            shape,
-            soft: true,
-            softBend: 0.42,
-            wake: site.radius + 12,
-            tilt: item.tilt,
-          })
-        }
+        pads.push((item.pad = newPad(site.x, site.z, site.radius)))
       }
     }
     this.physics.setSites(size, trunks, springs)
+    this.taken = pads.length ? structuralOccupancy(this.ground.data) : undefined
+    this.pads.setPads(size, pads)
     this.dirty = true
   }
 
@@ -492,13 +496,14 @@ export class TropicFlora implements System {
     const visit = (list: readonly Candidate[]) => {
       for (let i = 0; i < list.length; i++) {
         const item = list[i]
-        const { site, position } = item
+        const { site, position, pad } = item
         const land = 'y' in site
         const dx = wrapDelta(eye.x, site.x, size),
           dz = wrapDelta(eye.z, site.z, size)
         const reach = land ? treeFar : waterFar
         if (dx * dx + dz * dz > reach * reach) continue
         position.set(eye.x + dx, land ? site.y : water, eye.z + dz)
+        if (pad) { position.x += pad.ox; position.y -= 0.12 * pad.sink; position.z += pad.oz }
         const d2 = position.distanceToSquared(eye)
         if (d2 > reach * reach) continue
         this.sphere.center.copy(position)
@@ -541,7 +546,7 @@ export class TropicFlora implements System {
     let heroes = 0,
       total = 0
     for (let i = 0; i < end; i++) {
-      const { site, position, distance, tilt } = this.visible[i]
+      const { site, position, distance, tilt, pad } = this.visible[i]
       const land = 'y' in site
       const tiers = this.batches[site.variant]
       reserve -= tiers[2].cost
@@ -557,7 +562,7 @@ export class TropicFlora implements System {
         position.x,
         position.y,
         position.z,
-        site.yaw,
+        site.yaw + (pad?.turn ?? 0),
         site.scale,
         site.scale,
         site.scale,

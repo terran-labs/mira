@@ -119,6 +119,8 @@ import { readSavedVariations, setSavedVariationIndex } from './score/soundscapes
 import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
+import { ChimeSong } from './song/ChimeSong'
+import { chimeStage } from './song/chimeStage'
 import { SongVoice } from './song/SongVoice'
 import { songMusicDip, songVolume } from './song/params'
 import { songStage } from './song/stage'
@@ -275,6 +277,8 @@ export class GameAudio implements System {
   private baseHumSample?: BaseHumSample
   /** The Yetis' song at their fire (song/SongVoice.ts, #1087), built the first time a family gathers to sing. */
   private song?: SongVoice
+  /** The Chime's voice (song/ChimeSong.ts, #1095), built the first time one stands in the world. */
+  private chime?: ChimeSong
   private score?: Score
   /** Lowpass on the whole mix, closed while the camera is under a liquid surface. */
   private submerge?: BiquadFilterNode
@@ -655,7 +659,7 @@ export class GameAudio implements System {
     for(const stop of [...this.cueStops])stop()
     this.scrapes.clear();this.contacts.reset()
     for(const voice of this.remote.values()){voice.engine.dispose(true);voice.panner.disconnect()}
-    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
+    this.remote.clear();this.events.clear();this.world?.dispose();this.biomeAmbience?.dispose();this.biomeAmbience=undefined;this.weatherWind?.dispose();this.weatherWind=undefined;this.landmark?.dispose();this.landmark=undefined;this.song?.dispose();this.song=undefined;this.chime?.dispose();this.chime=undefined;this.baseHum?.dispose();this.baseHum=undefined;this.score?.dispose();this.score=undefined;this.submerge?.disconnect();this.submerge=undefined;this.meter?.disconnect();this.meter=undefined
     this.engine?.dispose(true); this.engine=undefined; this.world=undefined
     this.cavernAcoustics?.dispose(); this.cavernAcoustics=undefined
     this.vehicleImpactCeiling?.dispose(); this.vehicleImpactCeiling=undefined
@@ -710,6 +714,7 @@ export class GameAudio implements System {
       this.weatherWind?.update(this.position, this.rotation, now, false, undefined, 0)
       this.landmark?.update(landmarkResonance, this.position, this.rotation, false, now, 0, 1)
       this.song?.update(songStage.circles, this.position, false, now, dayNow())
+      this.chime?.update(this.position, false, now, dayNow())
       if (this.baseHumSample) this.baseHum?.update(this.baseHumSample, this.position, this.rotation, false, now, 0, 1)
       this.cavernAcoustics?.update(0, 0, 0, false, 0, now)
     }
@@ -1034,6 +1039,24 @@ export class GameAudio implements System {
     holdGain(this.music!.gain, now)
     this.music!.gain.setTargetAtTime(this.musicLevel(), now, this.mixedFor === this.enabled ? 0.03 : MUSIC_ENTRY_TIME)
     this.mixedFor = this.enabled
+  }
+
+  /** Once per frame: the Yetis at their fire and the Chime, and the one dip in the score for either. */
+  private updateSingers(now: number, submerged: number, transmission: number): void {
+    const hear = this.enabled && submerged <= 0 && songVolume.value > 0 && worldVolume.value > 0
+    if (hear && this.context && this.ambientBus) {
+      // The first singer can arrive well after the fire lights. Wait for a seat
+      // before building the voices, even if the listener arrived at dusk.
+      if (!this.song && songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
+        this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
+      }
+      if (!this.chime && chimeStage.present) this.chime = new ChimeSong(this.context, this.ambientBus)
+    }
+    if (!this.song && !this.chime) return
+    const room = dayNow(), size = this.worldSize()
+    this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
+    this.chime?.update(this.position, hear, now, room, worldVolume.value, transmission, size, this.motion.throttle)
+    this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby)
   }
 
   /** Fade over two seconds of play. A pause may leave the audio clock running for chat. */
@@ -1729,7 +1752,7 @@ export class GameAudio implements System {
   }
   /** The music line of Copy diagnostics. */
   get musicReportLine(): string { return scoreReportLine(this.score) }
-  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.song?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
+  get diagnostics(){return {state:this.state,score:this.score?{playing:this.score.playing,mode:this.score.mode,tempo:Math.round(this.score.tempo),stalls:this.score.stalls,mood:{...this.score.mood},nodes:this.score.synth.nodeCount}:null,remoteVoices:this.remote.size,engineNodes:(this.engine?.nodeCount??0)+(this.cavernAcoustics?.nodeCount??0)+(this.biomeAmbience?.nodeCount??0)+(this.weatherWind?.nodeCount??0)+(this.landmark?.nodeCount??0)+(this.song?.nodeCount??0)+(this.chime?.nodeCount??0)+(this.baseHum?.nodeCount??0)+[...this.remote.values()].reduce((n,v)=>n+v.engine.nodeCount,0),oneShots:this.voices.size+this.cueStops.size,trackedVehicles:this.events.size,acoustics:this.acoustics?{...this.acoustics}:{cavernEnclosure:0,cavernScale:0,windAtten:1,reverbWet:0,ventProx:0,seaCaveEnclosure:0}}}
   private localVel?: { x: number; y: number; z: number }
   private remoteVel?: { x: number; y: number; z: number }
   private cavernSample?: CavernSample
@@ -2175,17 +2198,7 @@ export class GameAudio implements System {
     worldExtras.ascent = ascent?.active ? ascent : undefined
     this.world!.update(this.lavaNear,this.enabled,worldExtras,now)
     this.landmark?.update(landmarkResonance,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission,this.worldSize())
-    // The first singer can arrive well after the fire lights. Wait for a seat
-    // before building the voices, even if the listener arrived at dusk.
-    const hearSong = this.enabled && submerged <= 0 && songVolume.value > 0 && worldVolume.value > 0
-    if (!this.song && hearSong && this.context && this.ambientBus &&
-        songStage.circles.some(c => c.burning && c.singers.some(s => s.seated))) {
-      this.song = new SongVoice(this.context, this.ambientBus, this.engine?.noise)
-    }
-    if (this.song) {
-      this.song.update(songStage.circles, this.position, hearSong, now, dayNow(), worldVolume.value, transmission, this.worldSize())
-      this.followFireSong(now, this.song.nearby)
-    }
+    this.updateSingers(now, submerged, transmission)
     if(this.baseHumSample)this.baseHum?.update(this.baseHumSample,this.position,this.rotation,this.enabled,now,worldVolume.value,transmission)
     const m=this.motion
     const cav = this.cavernSample ?? (this.cavernSample = { enclosure: 0, scale: 0, hasCrystals: 0 })

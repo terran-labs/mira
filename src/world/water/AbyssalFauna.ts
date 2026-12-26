@@ -117,11 +117,14 @@ fn mantaShineF16(
 import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
+import type { TerrainData } from '../terrain/generate'
+import { waterTime } from './seaWaves'
+import { passagesOf, SWIM_CELL as CELL } from './seaPassages'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
-import { newWaterProperties } from './waterProperties'
+import { coldOceanLook, newWaterProperties } from './waterProperties'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -133,7 +136,7 @@ export const waterAbyssalGlow = defineParam({
 })
 
 /** The terrain questions the fauna asks. A stand-in may leave the optional ones out. */
-export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'>
+export type FaunaWater = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideCavernAt' | 'isFreshwaterSea' | 'waterPropertiesAt'> & { data?: TerrainData }
 export type FaunaTerrain = FaunaWater & Partial<Pick<Terrain, 'size' | 'wrapSize' | 'lookIndex' | 'mapColourKey' | 'onRegenerate'>>
 
 /** A vehicle near the camera, in the camera's image of the world. `f` is its unit forward. */
@@ -166,8 +169,6 @@ const FAUNA_FADE = 62
 const FAUNA_REACH_SQ = FAUNA_REACH * FAUNA_REACH
 const FAUNA_FADE_SQ = FAUNA_FADE * FAUNA_FADE
 const INV_FAUNA_BAND = 1 / (FAUNA_REACH - FAUNA_FADE)
-/** Target edge of a layout cell, metres. The real edge divides the tile exactly. */
-const CELL = 44
 /** Water needed over the bed for a jelly and for a manta's whole circuit, metres. */
 export const JELLY_MIN_DEPTH = 8
 export const MANTA_MIN_DEPTH = 13
@@ -331,7 +332,7 @@ export function hueWeights(look: number): [number, number, number] {
 }
 
 interface Reactive { flare: number; ox: number; oy: number; oz: number }
-export interface Jelly extends Reactive { x: number; y: number; z: number; scale: number; phase: number; rank: number; hue: number; sway: number }
+export interface Jelly extends Reactive { x: number; y: number; z: number; scale: number; phase: number; rank: number; hue: number; sway: number; pulse?: number }
 export interface Manta extends Reactive {
   cx: number; cz: number; y: number
   /** The circuit: an ellipse of radii a and b, turned by `turn`, travelled at `rate` rad/s (signed). */
@@ -349,7 +350,7 @@ const MANTA_RING_SIN = Float64Array.from({ length: 10 }, (_, k) => Math.sin((k /
 const still = (water: FaunaWater, x: number, z: number) => water.liquidLevelAt?.(x, z) ?? water.liquidHeightAt?.(x, z) ?? -Infinity
 
 /**
- * True only in unfrozen open-ocean water (#689). Excludes inland alpine lakes, summit tarns,
+ * True only in open water suitable for jellies and mantas. Excludes inland alpine lakes, summit tarns,
  * oases, rivers, perched pools, and spring cavern pools when the terrain distinguishes bodies.
  */
 export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean {
@@ -361,11 +362,10 @@ export function isOceanWaterAt(water: FaunaWater, x: number, z: number): boolean
   } else {
     ocean = water.liquidKindAt?.(x, z) === 'water'
   }
-  // #563: where the water's properties are known and say it is not the sea (water/waterProperties.ts), no
-  // sea life. An added exclusion only; while the properties are pending the test above stands alone.
+  // Open leads are sea too. Check the habitat once the local field has classified the water.
   if (ocean && water.waterPropertiesAt) {
     const props = water.waterPropertiesAt(x, z, FAUNA_WATER_PROPS)
-    if (props && props.class !== 'ocean') return false
+    if (props && (props.class !== 'ocean' || !props.habitat.jellies)) return false
   }
   return ocean
 }
@@ -382,7 +382,7 @@ export function waterDepthAt(water: FaunaWater, x: number, z: number): number {
  * Who lives in one cell: a pure function of the cell, the seed and the terrain. (x0, z0) is the
  * cell's corner in the canonical tile and `cell` its edge.
  */
-export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: number, seed: number, weights: readonly number[] = [0.56, 0.22, 0.22]): FaunaCell {
+export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: number, seed: number, weights: readonly number[] = [0.56, 0.22, 0.22], ceilingY = Infinity): FaunaCell {
   let s = (seed ^ 0x9e3779b9) >>> 0
   const next = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
   // The first draws of a generator seeded with nearby numbers are alike: run it in.
@@ -448,7 +448,92 @@ export function layoutCell(water: FaunaWater, x0: number, z0: number, cell: numb
       }
     }
   }
+  // Keep the seeded cast intact. Only after counting and sizing the residents
+  // do we fit their complete paths, independent of camera, quality and order.
+  const manta = mantas[0]
+  if (manta) fitCircuit(water, x0, z0, cell, ceilingY, manta)
+  if (jellies.length) spaceBells(water, x0, z0, cell, ceilingY, jellies, manta)
   return { jellies, mantas }
+}
+
+const inset = (x: number, start: number, width: number, room: number) =>
+  Math.max(start + room, Math.min(start + width - room, x))
+
+/** One ray per cell. Leave a wing's reach at the boundary, including across
+ * the wrap. Keep its swimming speed if the original ellipse needs shortening. */
+function fitCircuit(water: FaunaWater, x0: number, z0: number, cell: number, ceiling: number, m: Manta): void {
+  const wing = m.scale + .1
+  const rx = Math.hypot(m.a * m.ct, m.b * m.st), rz = Math.hypot(m.a * m.st, m.b * m.ct)
+  const fit = Math.min(1, (cell * .5 - wing) / Math.max(rx, rz))
+  circuit: for (let scale = fit; scale >= .2; scale *= .8) {
+    const cx = inset(m.cx, x0, cell, rx * scale + wing), cz = inset(m.cz, z0, cell, rz * scale + wing)
+    const a = m.a * scale, b = m.b * scale
+    let floor = -Infinity, top = Infinity
+    for (let k = 0; k < 16; k++) {
+      const u = k * Math.PI / 8, ex = a * Math.cos(u), ez = b * Math.sin(u)
+      const x = cx + ex * m.ct - ez * m.st, z = cz + ex * m.st + ez * m.ct
+      const depth = waterDepthAt(water, x, z)
+      if (depth < MANTA_MIN_DEPTH - 3) continue circuit
+      const sea = still(water, x, z)
+      floor = Math.max(floor, sea - depth + 3)
+      top = Math.min(top, sea - SURFACE_CLEAR - 1)
+    }
+    if (!(top - floor >= 1)) continue
+    const heave = Math.min(m.heave, .4 * (top - floor))
+    const y = Math.max(floor + heave, Math.min(m.y, top - heave, ceiling - heave - .5))
+    if (water.isInsideCavernAt?.(cx, y, cz)) continue
+    Object.assign(m, { cx, cz, a, b, heave, y, rate: m.rate / scale })
+    return
+  }
+}
+
+/** A swarm rides one current. Keep each bell's own pulse and a small phase
+ * difference in the drift. The largest difference in x,z is under 16 cm
+ * (the sum of the sine amplitudes times their phase differences). */
+function spaceBells(water: FaunaWater, x0: number, z0: number, cell: number, ceiling: number, swarm: Jelly[], m?: Manta): void {
+  const phase = swarm[0].phase
+  for (let i = 0; i < swarm.length; i++) {
+    const j = swarm[i], r = .8 * j.scale
+    j.pulse = j.phase
+    j.phase = phase + (j.phase - phase) * .0006
+    // The two currents can travel 3.5 m per axis. The neighbouring cell
+    // keeps the same margin, so its inhabitants need never be generated.
+    for (let k = 0; k < 64; k++) {
+      const a = k * 2.39996323, d = Math.sqrt(k) * 1.25
+      const x = inset(j.x + d * Math.cos(a), x0, cell, 3.5 + r)
+      const z = inset(j.z + d * Math.sin(a), z0, cell, 3.5 + r)
+      let blocked = false
+      for (let h = 0; h < i; h++) {
+        const other = swarm[h]
+        if (Math.hypot(x - other.x, z - other.z) < r + .8 * other.scale + .17) { blocked = true; break }
+      }
+      if (blocked) continue
+      if (x !== j.x || z !== j.z) {
+        if (waterDepthAt(water, x, z) < JELLY_MIN_DEPTH - 1 ||
+          DRIFT_RING.some(([dx, dz]) => waterDepthAt(water, x + dx, z + dz) < JELLY_MIN_DEPTH - 1)) continue
+      }
+      const floor = water.heightAt(x, z) + j.scale * 3 + 1
+      const top = still(water, x, z) - SURFACE_CLEAR - j.scale
+      if (floor > top) continue
+      const sway = Math.min(j.sway, (top - floor) * .5)
+      let y = Math.max(floor + sway, Math.min(j.y, ceiling - sway - r, top - sway))
+      if (m) {
+        // Transform into the ray's unit circle. The shorter radius times
+        // the radial gap is a lower bound on distance to the whole orbit.
+        const dx = x - m.cx, dz = z - m.cz
+        const orbit = Math.hypot((dx * m.ct + dz * m.st) / m.a, (dz * m.ct - dx * m.st) / m.b)
+        const gap = m.heave + sway + .5 + r
+        if (Math.abs(orbit - 1) * m.b < m.scale + Math.SQRT2 * 3.5 + r && Math.abs(y - m.y) < gap) {
+          if (m.y - gap >= floor + sway) y = m.y - gap
+          else if (m.y + gap <= top - sway) y = m.y + gap
+          else continue
+        }
+      }
+      if (water.isInsideCavernAt?.(x, y, z)) continue
+      Object.assign(j, { x, z, y, sway })
+      break
+    }
+  }
 }
 
 export interface FaunaResponse { flare: number; x: number; y: number; z: number }
@@ -534,6 +619,14 @@ export class AbyssalField {
   mantaCount = 0
   time = 0
   private readonly cells = new Map<number, FaunaCell>()
+  private passages: ReturnType<typeof passagesOf>
+
+  private readPassages(): void {
+    const next = passagesOf(this.water.data)
+    if (next === this.passages) return
+    this.passages = next
+    this.clear()
+  }
   private readonly response: FaunaResponse = { flare: 0, x: 0, y: 0, z: 0 }
   private readonly placed = { x: 0, y: 0, z: 0 }
   private stimCap = 0
@@ -610,6 +703,7 @@ export class AbyssalField {
    * camera, without touching the cells being drawn. Returns true once the world is covered.
    */
   survey(cells: number): boolean {
+    this.readPassages()
     const total = this.perSide * this.perSide
     for (const end = Math.min(total, this.surveyed + cells); this.surveyed < end; this.surveyed++) {
       const c = this.layOut(this.surveyed % this.perSide, Math.floor(this.surveyed / this.perSide))
@@ -634,12 +728,16 @@ export class AbyssalField {
   }
 
   private layOut(i: number, j: number): FaunaCell {
+    // Both Search and drawing can ask for cells while the water field is still pending.
+    if (coldOceanLook(this.look)) return { jellies: [], mantas: [] }
     const key = j * this.perSide + i
-    return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights)
+    const ceiling = this.passages ? this.passages.sea - this.passages.depth[key] : Infinity
+    return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights, ceiling)
   }
 
   /** The residents of canonical cell (i, j), laid out on first use. */
   cellAt(i: number, j: number): FaunaCell {
+    this.readPassages()
     const key = j * this.perSide + i
     let c = this.cells.get(key)
     if (!c) {
@@ -655,11 +753,11 @@ export class AbyssalField {
    * Advance by `dt` and fill the instance buffers with the creatures within reach of `eye`.
    * `share` (0..1) is how much of the population is shown; stimuli are in the eye's image.
    */
-  step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size): void {
+  step(dt: number, eye: { x: number; y: number; z: number }, stimuli: readonly FaunaStimulus[], share: number, size = this.size, roomTime?: number): void {
     if (!Number.isFinite(size) || !(size > 0)) return
     if (size !== this.size) this.resize(size)
     dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0
-    this.time += dt
+    this.time = roomTime ?? this.time + dt
     this.jellyCount = 0; this.mantaCount = 0
     if (!Number.isFinite(share) || !(share > 0) || !Number.isFinite(eye.x + eye.y + eye.z)) return
     const { cell, perSide, time: t } = this, half = size / 2
@@ -789,7 +887,7 @@ export class AbyssalField {
           }
           const o = this.jellyCount++ * 4, h = HUES[it.hue]
           this.jellyAt[o] = ax; this.jellyAt[o + 1] = ay; this.jellyAt[o + 2] = az; this.jellyAt[o + 3] = it.scale
-          this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.phase; this.jellyPose[o + 3] = it.flare
+          this.jellyPose[o] = 0; this.jellyPose[o + 1] = 0; this.jellyPose[o + 2] = it.pulse ?? it.phase; this.jellyPose[o + 3] = it.flare
           this.jellyTint[o] = h[0]; this.jellyTint[o + 1] = h[1]; this.jellyTint[o + 2] = h[2]; this.jellyTint[o + 3] = fade
         }
         for (let mi = 0; mi < mantas.length; mi++) {
@@ -1417,7 +1515,7 @@ export class AbyssalFauna {
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
-    if (this.terrain.isFreshwaterSea?.()) return false
+    if (this.terrain.isFreshwaterSea?.() || coldOceanLook(this.lastLookIdx)) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
     if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
@@ -1434,7 +1532,7 @@ export class AbyssalFauna {
       this.sinceKey = 0.4; this.field.clear(lookIdx)
       this.freshWater = freshWater
     }
-    if (freshWater) {
+    if (freshWater || coldOceanLook(lookIdx)) {
       this.share = 0
       for (const mesh of this.meshList) {
         mesh.geometry.instanceCount = 0
@@ -1464,7 +1562,7 @@ export class AbyssalFauna {
       this.mantas.geometry.instanceCount === 0 &&
       this.field.isWindowKnownEmpty(eye, tileSize)
     ) {
-      this.field.advanceEmpty(dt)
+      this.field.time = waterTime()
       if (this.jelliesWarmed) this.jellies.visible = false
       if (this.mantasWarmed) this.mantas.visible = false
       return
@@ -1482,7 +1580,7 @@ export class AbyssalFauna {
     for (let i = 0; i < stimuli.length; i++) all.push(stimuli[i])
     lens.x = eye.x; lens.y = eye.y; lens.z = eye.z
     all.push(lens)
-    this.field.step(dt, eye, all, Math.min(1, share), tileSize)
+    this.field.step(dt, eye, all, Math.min(1, share), tileSize, waterTime())
     this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
     this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
   }

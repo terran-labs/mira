@@ -4,8 +4,8 @@
  * Eligible dry caverns (hillside caverns, through-tunnels, burrows, dry volcano chambers/lava tubes,
  * and Alpine cliff shelters) keep their hill uncarved in `data.heights` while owning whole 4 m
  * terrain cells where they open or collar the surface plus a 2-cell ring of plain cells round them.
- * The terrain gives those cells up in drawing (via terrainInsets.ts -> clipmap sink bits, fragment
- * `holeMask`, far RTIN cell omission, and chunked fallback) and in collision (collider.ts chunked
+ * The terrain gives those cells up in drawing (via terrainInsets.ts -> clipmap ring index cuts,
+ * far RTIN cell omission, and chunked fallback) and in collision (collider.ts chunked
  * heightfield/trimesh colliders), and each cavern draws its cut cells through the clipmap's own
  * ground material:
  *
