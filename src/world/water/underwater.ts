@@ -1247,7 +1247,7 @@ export class Underwater {
     // so dry hillsides near waterfalls, rivers, and elevated lakes never receive underwater caustics.
     const sl = seaLevel()
     const waterCross = cover === 'split' || cover === 'under'
-    const lensInWater = (wet || waterCross || split) && kind === 'water'
+    const lensInWater = (wet || waterCross) && kind === 'water'
     this.causticLevel.value = lensInWater ? surface : seaIsWater ? sl : CAUSTIC_NO_LEVEL
     this.bedSeaLevel.value = seaIsWater ? sl : leadWater && lensInWater ? surface : CAUSTIC_NO_LEVEL
     this.updateElevatedCausticMask(p.x, p.z, wrap, terrainData, surface, lensInWater)
