@@ -333,8 +333,8 @@ function gradeWelcomeTerrace(
 const CREST = 6
 const WALK_GRADE = YETI_MAX_SLOPE * .84
 const bankLength = (distance: number) => Math.floor(distance - 14 + 1e-6)
-export function walkableSill(distance: number, cell: number) {
-  return WALK_GRADE * (bankLength(distance) - cell - CREST / 2) - FLOOR_LIFT
+function riseLimit(distance: number, cell: number) {
+  return WALK_GRADE * (bankLength(distance) - Math.SQRT2 * cell - CREST / 2)
 }
 
 /** Pack the incline into the grid before the cavern saves its ground patch.
@@ -342,7 +342,7 @@ export function walkableSill(distance: number, cell: number) {
 function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCaveSanctuary, preserve: boolean) {
   const p = toLocal(c, home.terraceX, home.terraceZ, { s: 0, t: 0 })
   const length = preserve ? 33 : bankLength(-p.s)
-  const run = Math.ceil((floorAt(c, 0) + FLOOR_LIFT - home.terraceY) / WALK_GRADE + data.cell + CREST / 2)
+  const run = Math.ceil((floorAt(c, 0) + FLOOR_LIFT - home.terraceY) / WALK_GRADE + Math.SQRT2 * data.cell + CREST / 2)
   const startS = -Math.min(length, Math.max(33, run)), startT = p.t <= 0 ? 4.5 : -4.5, halfWidth = 3.6
   const foot = toWorld(c, startS, startT, { x: 0, z: 0 })
   const bottom = preserve ? new HeightSampler(data).heightAt(foot.x, foot.z) : home.terraceY
@@ -360,16 +360,18 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
       toLocal(c, i * cell - half, j * cell - half, p)
       if (p.s < startS - cell * 2 || p.s > 0 || roadDist[k] <= 10) continue
       const crest = CREST
-      const run = Math.max(0, -p.s - cell)
+      const edge = preserve ? cell : Math.SQRT2 * cell
+      const run = Math.max(0, -p.s - edge)
       const drop = run < crest ? run * run / (2 * crest) : run - crest / 2
-      const fill = bottom + rise * Math.max(0, 1 - drop / (-startS - cell - crest / 2)) - heights[k]
+      const level = 1 - drop / (-startS - edge - crest / 2)
+      const fill = bottom + rise * (preserve ? level : Math.max(0, level)) - heights[k]
       // Cut bumps as well as filling dips along the track. Blend into
       // the foot and leave the hillside intact over the carved opening.
-      const footBlend = smoothstep(startS - 2 * cell, startS - cell, p.s)
-      const cut = fill < 0 ? smoothstep(0, 1, -p.s) : 1
+      const footBlend = smoothstep(startS - 2 * cell, preserve ? startS : startS - cell, p.s)
+      const cut = fill < 0 ? smoothstep(0, cell, -p.s) : 1
       const offset = Math.abs(p.t - startT * p.s / startS)
       const bank = Math.min(18, 6 + 3 * Math.abs(fill))
-      heights[k] += fill * cut * footBlend * (1 - smoothstep(halfWidth + cell, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
+      heights[k] += fill * cut * footBlend * (1 - smoothstep(preserve ? halfWidth : halfWidth + cell, halfWidth + bank, offset)) * smoothstep(10, 15, roadDist[k])
     }
   }
 }
@@ -515,7 +517,11 @@ export function upgradeGlacialYetiHomeCave(
 
     // 5. Grade the snowy welcome terrace outside the grand cave mouth BEFORE re-carving `c`,
     //    so `c.ground` records the graded terrace and real-hole restoration preserves it cleanly.
-    if (!candidate.preserve) gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, terrace.y, c)
+    if (!candidate.preserve) {
+      const distance = Math.hypot(c.x - terrace.x, c.z - terrace.z)
+      const y = Math.max(terrace.y, floorAt(c, 0) + FLOOR_LIFT - riseLimit(distance, data.cell))
+      gradeWelcomeTerrace(data, terrace.x, terrace.z, terrace.outX, terrace.outZ, y, c)
+    }
     const gradedSampler = new HeightSampler(data)
     const finalTerraceY = gradedSampler.heightAt(terrace.x, terrace.z)
 
