@@ -122,8 +122,7 @@ describe('biome KTX2 PBR terrain packs (#762)', () => {
   it('compiles valid WGSL for shoreline boulders and glacial erratics in both PBR and procedural modes', () => {
     const shoreGeo = buildShoreStoneGeometry(SHORE_DETAIL.boulderFine, 0, 0)
     // ShoreBoulders attaches these per instance when it builds the batch.
-    shoreGeo.setAttribute('aStoneWaterY', new T.InstancedBufferAttribute(new Float32Array(1), 1))
-    shoreGeo.setAttribute('aStoneGround', new T.InstancedBufferAttribute(new Float32Array([0, 1, 0, 0]), 4))
+    shoreGeo.setAttribute('aStoneSite', new T.InstancedBufferAttribute(new Float32Array(4), 4))
     const errGeo = buildGlacialErraticGeometry(0, 1)
     try {
       for (const mode of [1, 0] as const) {
