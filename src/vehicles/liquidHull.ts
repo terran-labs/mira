@@ -312,6 +312,20 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   const upColX = up.x * colBottom, upColY = up.y * colBottom, upColZ = up.z * colBottom
   const upColHeight = up.y * colHeight
   const invColSpan = 1 / Math.max(0.2, Math.abs(upColHeight))
+  // During a high-speed sideways water slide (#1316), fade hydrostatic capsize righting and any
+  // above-COM drag/plough lever arm so hull drag does not generate phantom anti-roll torque
+  // against the lower-sidewall water catch. At <= 6 m/s sideways (all forward travel, wading,
+  // and post-roll recovery) staticRighting is 1, leaving forward physics bit-for-bit unchanged.
+  let staticRighting = 1
+  if (liquid === 'water') {
+    const fHorz = Math.hypot(fwd.x, fwd.z)
+    const sideSpd = fHorz > 1e-4 ? Math.abs((-lin.x * fwd.z + lin.z * fwd.x) / fHorz) : 0
+    if (sideSpd >= 16) staticRighting = 0
+    else if (sideSpd > 6) {
+      const ts = (sideSpd - 6) * 0.1
+      staticRighting = 1 - ts * ts * (3 - 2 * ts)
+    }
+  }
   let avgWaveNx = 0, avgWaveNy = 0, avgWaveNz = 0, waveWeight = 0
   let total = 0
   for (let i = 0; i < 4; i++) {
@@ -462,19 +476,21 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
     // worldCom into one addForce + one addTorque instead of 8-12 per-corner WASM FFI calls.
     hasForce = true
     netFx += f.x; netFy += f.y; netFz += f.z
-    // (rx, ry, rz) x (0, f.y, 0) + (rx, ryPos, rz) x (f.x, 0, f.z)
-    netTx += ryPos * f.z - rz * f.y
+    // (rx, ry, rz) x (0, f.y, 0) + (rx, dragRy, rz) x (f.x, 0, f.z)
+    const dragRy = ryPos > 0 ? ryPos * staticRighting : ryPos
+    netTx += dragRy * f.z - rz * f.y
     netTy += rz * f.x - rx * f.z
-    netTz += rx * f.y - ryPos * f.x
+    netTz += rx * f.y - dragRy * f.x
     if (plough > 0) {
       // Water piles over the bow as it digs in: the nose goes down, and the hull ploughs.
       const dig = front ? -HULL_TUNING.plough * plough * Math.min(vh, 8) * share : 0
       const px = -vx * plough * share, pz = -vz * plough * share
       netFx += px; netFy += dig; netFz += pz
-      // (rx, ry, rz) x (px, dig, pz)
-      netTx += ry * pz - rz * dig
+      // (rx, ploughRy, rz) x (px, dig, pz)
+      const ploughRy = ry > 0 ? ry * staticRighting : ry
+      netTx += ploughRy * pz - rz * dig
       netTy += rz * px - rx * pz
-      netTz += rx * dig - ry * px
+      netTz += rx * dig - ploughRy * px
     }
   }
   const mean = total * 0.25
@@ -494,19 +510,6 @@ export function applyHull(body: RAPIER.RigidBody, world: RAPIER.World, terrain: 
   // Report the drier axle's wetness: once either pair of wheels is on the bank, it may climb.
   s.axle = Math.min(s.wet[0] + s.wet[1], s.wet[2] + s.wet[3]) * 0.5
   // Righting: a buoyant hull floats right way up (aligned slightly to local water wave slope). Weak, so it rocks; enough to undo a flip.
-  // During a high-speed sideways water slide (#1316), fade the hydrostatic capsize boost so it does
-  // not block a physical rollover at 72.5 deg; once lateral speed decays, full righting floats the
-  // capsized hull smoothly back onto its wheels.
-  let staticRighting = 1
-  if (liquid === 'water') {
-    const fHorz = Math.hypot(fwd.x, fwd.z)
-    const sideSpd = fHorz > 1e-4 ? Math.abs((-lin.x * fwd.z + lin.z * fwd.x) / fHorz) : 0
-    if (sideSpd >= 16) staticRighting = 0
-    else if (sideSpd > 6) {
-      const ts = (sideSpd - 6) * 0.1
-      staticRighting = 1 - ts * ts * (3 - 2 * ts)
-    }
-  }
   // up x targetUp.
   const rightScale = m * 6 * mean * (up.y < 0.3 ? 3 * staticRighting : 1)
   let rtx = -up.z * rightScale, rty = 0, rtz = up.x * rightScale
