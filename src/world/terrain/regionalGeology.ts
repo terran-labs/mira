@@ -23,6 +23,9 @@ const smooth = (lo: number, hi: number, x: number): number => {
 /** How much of the ground is glass at most: the soil under it shows through the rest, and its red is strong enough to see. */
 export const KALRAITH_GLASS_COVER = 0.95
 
+/** sRGB, from the cooling walls to the narrow pool at the bottom of a fracture. */
+export const RIFT = { ember: 0xa52203, molten: 0xff6904, core: 0xffbd35 } as const
+
 /** Palette colors for Kalraith's regional obsidian provinces (hex sRGB, matching #696 `palettes.ts`). */
 export const KALRAITH_OBSIDIAN_COLORS = {
   groundDark: 0x252728,
@@ -31,13 +34,11 @@ export const KALRAITH_OBSIDIAN_COLORS = {
   rockLight: 0x484e52,
   facetDeep: 0x101314,
   facetEdge: 0x777f82,
+  seamGlow: RIFT.molten,
   /** Compacted dark crushed obsidian / slate-basalt gravel for roads crossing obsidian provinces (#690). */
   roadDark: 0x3b3449,
   roadLight: 0x564c68,
 } as const
-
-/** sRGB, from the cooling walls to the narrow pool at the bottom of a fracture. */
-export const RIFT = { ember: 0xa52203, molten: 0xff6904, core: 0xffbd35 } as const
 
 /** Ash settles on low, gentle ground. Inside a flow province only the lowest shelves
  * retain it. The volcanic grid already includes lava banks and cone flanks (lava.ts).

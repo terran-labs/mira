@@ -30,7 +30,7 @@ export function volcanicRifts(
 ): Signal {
   return Fn(() => {
     const out = vec4(0, 0, 0, 1).toVar()
-    const rock = smoothstep(0.48, 0.93, glass).mul(natural).toVar()
+    const rock = smoothstep(0.48, 0.93, float(glass)).mul(float(natural)).toVar()
     const pixel = float(footprint).toVar()
     If(rock.greaterThan(0.001).and(pixel.lessThan(0.85)), () => {
       const warp = mid.mul(2.7).add(big.mul(4)).add(grit.mul(0.27)).toVar()
