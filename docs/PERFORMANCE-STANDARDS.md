@@ -449,15 +449,15 @@ distance: plants, vehicles, creatures, structures, terrain and effects.
   run.
 - **Fire's lava stones were timed and stay without the mask on phones** (#1015, 26 December
   2026), because it bought nothing we could see. A stone changes shape when it is about 20 pixels
-  across, and its two shapes share their points. In the phone view on an Apple chip, 48 stones changing in one frame
-  beside the camera could not be told from the fade. The mask was timed on a Pixel 11 Pro, Chrome
-  159 with WebGPU, High held at render scale 1.25, heat status 1. Standing, with 234 small stones
-  in view and none changing, four readings of 30 s each way, battery 37.8 to 39.4 C: 10.68 to
-  10.88 ms of GPU time without it, 10.81 with it. Brought to one graphics clock, the medians
-  differ by 0.15 ms. Driving past changing stones, two runs of 4 s each way, battery to 39.7 C:
-  12.65 and 12.65 ms without, 13.11 and 12.32 with, too short to settle a difference. All held 60
-  frames a second. Near stones filling the screen, loading, other levels and other phones were
-  not measured.
+  across, and its two shapes share their points. In the phone view on an Apple chip, at noon, the
+  same stones were drawn in both shapes at four places on the lava's edge, and looked the same even
+  a few metres from the camera. The mask was timed on a Pixel 11 Pro, Chrome 159 with WebGPU, High
+  held at render scale 1.25, heat status 1. Standing, with 234 small stones in view and none
+  changing, four readings of 30 s each way, battery 37.8 to 39.4 C: 10.68 to 10.88 ms of GPU time
+  without it, 10.81 with it. Brought to one graphics clock, the medians differ by 0.15 ms. Driving
+  past changing stones, two runs of 4 s each way, battery to 39.7 C: 12.65 and 12.65 ms without,
+  13.11 and 12.32 with, too short to settle a difference. All held 60 frames a second. Near stones
+  filling the screen, loading, other levels and other phones were not measured.
 - **A new kind ships with its transition.** The change that adds it registers it and shows a
   clip of driving toward it at desktop and phone size.
 
