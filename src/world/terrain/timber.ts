@@ -1,4 +1,3 @@
-import { Vector3 } from 'three/webgpu'
 import { RAPIER, TIMBER_GROUPS } from '../../core/physics'
 import { BUMPER, HardParts, type HardShape } from './hardParts'
 
@@ -29,13 +28,15 @@ export interface Timber {
   yaw: number
   girth: number
   scale: number
+  foot?: { x: number; y: number; z: number; ground: { heightAt(x: number, z: number): number } }
 }
 
 const ROOF = 4
 
 /** Measure the reach once for the obstacle grid. Build the actual contacts only on waking. */
-export function timberSite(p: { x: number; y: number; z: number; yaw: number }, shape: HardShape, girth: number, scale = girth) {
-  const timber = { shape, girth, scale, yaw: p.yaw }
+export function timberSite(p: { x: number; y: number; z: number; yaw: number }, shape: HardShape, girth: number,
+  scale = girth, ground?: { heightAt(x: number, z: number): number }) {
+  const timber = { shape, girth, scale, yaw: p.yaw, foot: ground && { x: p.x, y: p.y, z: p.z, ground } }
   let radius = 0
   eachSpan(timber, (x, z, x1, z1, r) => {
     radius = Math.max(radius, Math.hypot(x, z) + r, Math.hypot(x1, z1) + r)
@@ -46,7 +47,7 @@ export function timberSite(p: { x: number; y: number; z: number; yaw: number }, 
 // Clip each piece of wood to the part a vehicle can hit. Bark diving beneath a slope
 // and branches above the roof must not close a passage between two prop roots.
 function eachSpan({ shape, girth, scale }: Timber,
-  visit: (x: number, z: number, x1: number, z1: number, radius: number, root: boolean, bottom: number, top: number) => void,
+  visit: (x: number, z: number, x1: number, z1: number, radius: number, root: boolean) => void,
 ) {
   for (const { points: p, role } of shape.struts) {
     for (let a = 0, b = 4; b < p.length; a = b, b += 4) {
@@ -56,140 +57,108 @@ function eachSpan({ shape, girth, scale }: Timber,
       const t1 = end === y ? 1 : Math.min(1, ((end > y ? ROOF : BUMPER) - y) / (end - y))
       const at = (k: number, t: number) => (p[a + k] + (p[b + k] - p[a + k]) * t) * girth
       const radius = Math.max(at(3, t0), at(3, t1))
-      if (radius > 0) visit(at(0, t0), at(2, t0), at(0, t1), at(2, t1), radius, role === 'root',
-        y + (end - y) * t0, y + (end - y) * t1)
+      if (radius > 0) visit(at(0, t0), at(2, t0), at(0, t1), at(2, t1), radius, role === 'root')
     }
   }
 }
 
-interface BarkDisc { x: number; z: number; r: number; low: number; high: number }
+// A sloping face converts forward thrust into lift. Only project the wood
+// within reach of a hood onto upright faces. Never close the arch above it.
+const HOOD = 1.55
+interface Piece { x: number; z: number; dx: number; dz: number; r: number; bottom: number; top: number }
+const pieces = new WeakMap<Timber, Piece[]>()
+
+function woodPieces(wood: Timber) {
+  const known = pieces.get(wood)
+  if (known) return known
+  const result: Piece[] = []
+  const { shape, scale, girth, yaw, foot } = wood
+  const c = Math.cos(yaw), s = Math.sin(yaw)
+  const add = (x: number, z: number, ex: number, ez: number, r: number, bottom: number, top: number) => {
+    const length = Math.hypot(ex - x, ez - z)
+    if (length < r * 0.25) {
+      r += length / 2
+      x = ex = (x + ex) / 2
+      z = ez = (z + ez) / 2
+    }
+    result.push({ x: x * c + z * s, z: z * c - x * s,
+      dx: (ex - x) * c + (ez - z) * s, dz: (ez - z) * c - (ex - x) * s, r, bottom, top })
+  }
+  eachSpan(wood, (x, z, ex, ez, r, root) => {
+    if (root) return
+    const inside = (p: Piece, x: number, z: number) =>
+      Math.hypot(x * c + z * s - p.x, z * c - x * s - p.z) + r <= p.r
+    if (!result.some(p => inside(p, x, z) && inside(p, ex, ez))) add(x, z, ex, ez, r, -1, shape.height * scale)
+  })
+  for (const { points: p, role } of shape.struts) {
+    if (role !== 'root') continue
+    // Measure ground at the prop foot. Neither the middle of the tree
+    // nor a driver six metres uphill gives the height at this root.
+    const x = p[0] * girth, z = p[2] * girth
+    const ground = foot ? foot.ground.heightAt(foot.x + x * c + z * s, foot.z + z * c - x * s) - foot.y : 0
+    const top = Math.min(ground + HOOD, p[p.length - 3] * scale)
+    const bottom = Math.max(ground, p[1] * scale)
+    if (bottom >= top || top - ground < BUMPER) continue
+    // Fit one chord to the lower end of each prop. Interpolate where it
+    // meets the ground and hood instead of including the buried flare.
+    let sx = 0, sz = 0, ex = 0, ez = 0, r = 0
+    for (let k = 4; k < p.length; k += 4) {
+      const a = p[k - 3] * scale, b = p[k + 1] * scale
+      if (b < bottom || a > top || b <= a) continue
+      const lo = Math.max(0, (bottom - a) / (b - a)), hi = Math.min(1, (top - a) / (b - a))
+      const at = (j: number, t: number) => (p[k + j - 4] * (1 - t) + p[k + j] * t) * girth
+      if (!r) { sx = at(0, lo); sz = at(2, lo) }
+      ex = at(0, hi); ez = at(2, hi)
+      r = Math.max(r, at(3, lo), at(3, hi))
+    }
+    if (r >= 0.04) add(sx, sz, ex, ez, r, bottom - (bottom === ground ? 1 : 0), top)
+  }
+  pieces.set(wood, result)
+  return result
+}
+
+interface BarkDisc { x: number; z: number; r: number }
 const projections = new WeakMap<Timber, BarkDisc[]>()
 
-/** A visitor link keeps clear of the entire spread. A driver can steer
- * between the exposed roots and under wood above the chassis. */
+/** Only link starts avoid the full spread. Drivers use the actual upright pieces. */
 export function barkDiscs(wood: Timber): readonly BarkDisc[] {
   const cached = projections.get(wood)
   if (cached) return cached
   const discs: BarkDisc[] = []
-  const c = Math.cos(wood.yaw), s = Math.sin(wood.yaw)
-  eachSpan(wood, (x, z, ex, ez, r, root, y, ey) => {
-    if (root && 2 * r < MIN_DIAMETER) return
-    const dx = ex - x, dz = ez - z
+  for (const { x, z, dx, dz, r } of woodPieces(wood)) {
     const length = Math.hypot(dx, dz)
     const steps = Math.max(1, Math.ceil(length / 0.6))
     for (let j = 0; j < steps; j++) {
       const t = (j + 0.5) / steps
-      const px = x + dx * t, pz = z + dz * t
-      const h = y + (ey - y) * t, half = Math.abs(ey - y) / (2 * steps) + r
-      const radius = r + length / (2 * steps)
-      const ox = c * px + s * pz, oz = c * pz - s * px
-      if (!root && discs.some(p => p.low === -Infinity && p.r >= radius + Math.hypot(p.x - ox, p.z - oz))) continue
-      discs.push({ x: ox, z: oz, r: radius, low: root ? h - half : -Infinity, high: root ? h + half : Infinity })
+      discs.push({ x: x + dx * t, z: z + dz * t, r: r + length / (2 * steps) })
     }
-  })
+  }
   projections.set(wood, discs)
   return discs
 }
 
-// A hanging root is a curved tube, not a fence down to the ground.
-// Join the tubes into one surface per tree. The wheels ignore this surface
-// but a chassis can pass under a high arch, or meet the side of a low one.
-const SIDES = 6
-const ROOT_TOP = 5
-const MIN_DIAMETER = 0.08
+type Site = { y: number; height: number; radius: number; timber?: Timber }
 
-function rootSurface({ shape, scale, girth }: Timber) {
-  if (!shape.struts.some(s => s.role === 'root')) return
-  const vertices: number[] = [], indices: number[] = []
-  const axis = new Vector3(), u = new Vector3(), v = new Vector3()
-  const cap = (at: number, top: boolean) => {
-    for (let j = 1; j < SIDES - 1; j++) {
-      indices.push(at, at + j + (top ? 0 : 1), at + j + (top ? 1 : 0))
+export function* timberSteps(world: RAPIER.World, site: Site, wx: number, wz: number) {
+  const parts = site.timber ? woodPieces(site.timber)
+    : [{ x: 0, z: 0, dx: 0, dz: 0, r: site.radius, bottom: -1, top: site.height }]
+  for (const { x, z, dx, dz, r, bottom, top } of parts) {
+    const half = (top - bottom) / 2
+    const length = Math.hypot(dx, dz)
+    let desc: RAPIER.ColliderDesc
+    if (!length) desc = RAPIER.ColliderDesc.cylinder(half, r)
+    else {
+      const angle = -Math.atan2(dz, dx) / 2
+      const bevel = Math.min(half, r) * 0.95
+      desc = RAPIER.ColliderDesc.roundCuboid(length / 2 + r - bevel, half - bevel, r - bevel, bevel)
+      desc.setRotation({ x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) })
     }
+    desc.setTranslation(wx + x + dx / 2, site.y + bottom + half, wz + z + dz / 2)
+      .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05).setRestitution(0)
+    yield world.createCollider(desc)
   }
-  for (const { points: p, role } of shape.struts) {
-    if (role !== 'root') continue
-    let prev = -1
-    // Transport the cross section along the measured centre line. Clip
-    // the last span at the roof limit instead of extending it downwards.
-    for (let k = 0; k < p.length; k += 4) {
-      const a = Math.max(k - 4, 0), b = Math.min(p.length - 4, k + 4)
-      const high = p[k + 1] * scale > ROOT_TOP
-      if (high && (k === 0 || p[a + 1] * scale >= ROOT_TOP)) break
-      const t = high ? (ROOT_TOP / scale - p[a + 1]) / (p[k + 1] - p[a + 1]) : 1
-      const radius = (p[a + 3] + t * (p[k + 3] - p[a + 3])) * girth
-      if (2 * radius < MIN_DIAMETER) {
-        if (prev >= 0) break
-        continue
-      }
-      const x = (p[a] + t * (p[k] - p[a])) * girth
-      const y = (p[a + 1] + t * (p[k + 1] - p[a + 1])) * scale
-      const z = (p[a + 2] + t * (p[k + 2] - p[a + 2])) * girth
-      axis.set((p[b] - p[a]) * girth, (p[b + 1] - p[a + 1]) * scale, (p[b + 2] - p[a + 2]) * girth).normalize()
-      if (prev < 0 || Math.abs(axis.dot(u)) > 0.98) {
-        if (Math.abs(axis.x) < 0.8) u.set(1, 0, 0)
-        else u.set(0, 0, 1)
-      }
-      v.crossVectors(axis, u).normalize()
-      u.crossVectors(v, axis)
-      const start = vertices.length / 3
-      for (let j = 0; j < SIDES; j++) {
-        const angle = j * (2 * Math.PI / SIDES)
-        const h = radius * Math.cos(angle), w = radius * Math.sin(angle)
-        vertices.push(x + h * u.x + w * v.x, y + h * u.y + w * v.y, z + h * u.z + w * v.z)
-        if (prev >= 0) {
-          const next = (j + 1) % SIDES
-          indices.push(prev + j, prev + next, start + j, start + j, prev + next, start + next)
-        }
-      }
-      if (prev < 0) cap(start, false)
-      prev = start
-      if (high) break
-    }
-    if (prev >= 0) cap(prev, true)
-  }
-  if (!indices.length) return
-  return RAPIER.ColliderDesc.trimesh(Float32Array.from(vertices), Uint32Array.from(indices), RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
 }
 
-export function plantTimber(world: RAPIER.World, site: { y: number; height: number; radius: number; timber?: Timber }, wx: number, wz: number) {
-  const out: RAPIER.Collider[] = []
-  const wood = site.timber
-  const c = Math.cos(wood?.yaw ?? 0), s = Math.sin(wood?.yaw ?? 0)
-  const add = (desc: RAPIER.ColliderDesc, x: number, z: number, half: number) => {
-    desc.setTranslation(wx + c * x + s * z, site.y + half - 1, wz + c * z - s * x)
-      .setCollisionGroups(TIMBER_GROUPS).setFriction(0.05).setRestitution(0)
-    out.push(world.createCollider(desc))
-  }
-  const trunk = (site.height + 1) / 2
-  if (!wood) {
-    add(RAPIER.ColliderDesc.cylinder(trunk, site.radius), 0, 0, trunk)
-    return out
-  }
-  const posts: { x: number; z: number; r: number }[] = []
-  eachSpan(wood, (x, z, x1, z1, r, root) => {
-    const dx = x1 - x, dz = z1 - z, length = Math.hypot(dx, dz)
-    if (root) return
-    const half = trunk
-    if (posts.some(p => Math.max(Math.hypot(x - p.x, z - p.z), Math.hypot(x1 - p.x, z1 - p.z)) + r <= p.r)) return
-    const mx = (x + x1) / 2, mz = (z + z1) / 2
-    if (length < r * 0.25) {
-      const radius = r + length / 2
-      add(RAPIER.ColliderDesc.cylinder(half, radius), mx, mz, half)
-      posts.push({ x: mx, z: mz, r: radius })
-    } else {
-      const angle = (wood.yaw - Math.atan2(dz, dx)) / 2
-      const bevel = r * 0.95
-      const wall = RAPIER.ColliderDesc.roundCuboid(length / 2 + r - bevel, half - bevel, r - bevel, bevel)
-      wall.setRotation({ x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) })
-      add(wall, mx, mz, half)
-    }
-  })
-  const roots = rootSurface(wood)
-  if (roots) {
-    const angle = wood.yaw * 0.5
-    roots.setRotation({ x: 0, y: Math.sin(angle), z: 0, w: Math.cos(angle) })
-    add(roots, 0, 0, 1)
-  }
-  return out
+export function plantTimber(world: RAPIER.World, site: Site, wx: number, wz: number) {
+  return Array.from(timberSteps(world, site, wx, wz))
 }

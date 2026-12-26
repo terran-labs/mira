@@ -752,7 +752,7 @@ export class Mind {
         const boxedIn = !isHover && this.turnSweeps(here, fwdX, fwdZ, destX, destZ, nearestX, nearestZ, nearestClear * 0.6)
         if (boxedIn && dx * fwdX + dz * fwdZ > 0) {
           goal.noReverse = true; goal.reverse = false
-          this.solidObs.collect(this.terrain, here.x, here.z, 6, this.trunkMargin, here.y, hullOf(this.vehicle.body).halfHeight)
+          this.solidObs.collect(this.terrain, here.x, here.z, 6, this.trunkMargin)
           const mx = here.x + fwdX * 2.5, mz = here.z + fwdZ * 2.5
           const open = this.crossable(here.x, here.z, mx, mz) && this.crossable(mx, mz, mx + fwdX * 2.5, mz + fwdZ * 2.5)
           if (!open || this.solidObs.nearestAhead(fwdX, fwdZ, 3.25)) goal.speed = 0
@@ -1191,7 +1191,7 @@ export class Mind {
     let parkedReady = false
     if (!profile.flies) {
       // Collect local solid obstacles and native wildlife up front so guards stay fresh even if all swerves fail.
-      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin, here.y, hullOf(this.vehicle.body).halfHeight)
+      this.solidObs.collect(this.terrain, here.x, here.z, Math.max(18, trunkCheckLen + 2.5), this.trunkMargin)
       this.wildlifeObs.collect(here.x, here.y, here.z, wildlifeReach + 12, this.wildlifePad, this.terrain.wrapSize)
     }
     const hull = !profile.flies && this.solidObs.trees ? hullOf(this.vehicle.body) : null

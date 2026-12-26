@@ -180,13 +180,13 @@ export class SolidAvoidBuffer {
   }
 
   /** Populate relative obstacle offsets within `queryRadius` of `(hereX, hereZ)`. Zero allocations. */
-  collect(terrain: BotTerrain, hereX: number, hereZ: number, queryRadius: number, margin: number, bodyY?: number, halfHeight?: number): number {
+  collect(terrain: BotTerrain, hereX: number, hereZ: number, queryRadius: number, margin: number): number {
     this.count = this.trees = 0
     this.refX = hereX
     this.refZ = hereZ
     this.margin = margin
     terrain.forEachSolidObstacleNear?.(hereX, hereZ, queryRadius, this.visit)
-    forEachAstraSolidTrunkNear(hereX, hereZ, queryRadius, this.visit, bodyY, halfHeight)
+    forEachAstraSolidTrunkNear(hereX, hereZ, queryRadius, this.visit, true)
     return this.count
   }
 

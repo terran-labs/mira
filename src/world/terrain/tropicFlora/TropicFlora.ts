@@ -274,7 +274,7 @@ export class TropicFlora implements System {
       const site = item.site
       if ('y' in site) {
         if (site.kind === 'cathedral-fig') {
-          trunks.push(timberSite(site, timberOf(grow, 1, 803), site.scale))
+          trunks.push(timberSite(site, timberOf(grow, 1, 803), site.scale, site.scale, this.ground))
         } else if (sunscrollShape) {
           springs.push({
             wood: timberOf(grow, 0),

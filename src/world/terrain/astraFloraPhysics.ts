@@ -12,7 +12,7 @@ import * as THREE from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
 import { scenerySpringPhysics } from '../../../shared/previewParams'
 import { chainShape, geometryPoints, plantChain, plantChainContact, type ChainShape } from './plantChain'
-import { barkDiscs, plantTimber, timberSite, type Timber } from './timber'
+import { barkDiscs, timberSteps, timberSite, type Timber } from './timber'
 import type { HardShape } from './hardParts'
 import { SpringFlora } from './springFlora'
 
@@ -34,11 +34,11 @@ export function forEachAstraSolidTrunkNear(
   z: number,
   queryRadius: number,
   visit: (ox: number, oz: number, radius: number, core?: number) => void,
-  bodyY?: number, halfHeight = 0,
+  driving = false,
 ): void {
   if (activeFloraPhysics.size === 0) return
   for (const flora of activeFloraPhysics) {
-    flora.forEachSolidTrunkNear(x, z, queryRadius, visit, bodyY, halfHeight)
+    flora.forEachSolidTrunkNear(x, z, queryRadius, visit, driving)
   }
 }
 
@@ -76,6 +76,7 @@ export interface SpringPlantSite {
 
 interface ActiveTrunk {
   colliders: RAPIER.Collider[]
+  building?: Generator<RAPIER.Collider, void>
   wx: number
   wz: number
 }
@@ -244,12 +245,22 @@ export class AstraFloraPhysics {
   // Recheck distance every 12 m. Make the nearest trunks first, even
   // when a car starts inside a stand. Continue draining while stationary.
   private wakeNext(world: RAPIER.World) {
-    let budget = 4
+    let budget = 6
     while (this.pending.length && budget > 0) {
-      const { i, wx, wz } = this.pending.pop()!
-      const colliders = plantTimber(world, this.trunks[i], wx, wz)
-      this.activeTrunks.set(i, { colliders, wx, wz })
-      budget -= Math.max(1, colliders.length)
+      const { i, wx, wz } = this.pending[this.pending.length - 1]
+      let tree = this.activeTrunks.get(i)
+      if (!tree) {
+        tree = { wx, wz, colliders: [], building: timberSteps(world, this.trunks[i], wx, wz) }
+        this.activeTrunks.set(i, tree)
+      }
+      const step = tree.building!.next()
+      if (step.done) {
+        tree.building = undefined
+        this.pending.pop()
+      } else {
+        tree.colliders.push(step.value)
+        budget--
+      }
     }
   }
 
@@ -308,7 +319,10 @@ export class AstraFloraPhysics {
         const wz = pz + dz
         const existing = this.activeTrunks.get(i)
         if (existing) {
-          if (Math.abs(existing.wx - wx) < 1e-5 && Math.abs(existing.wz - wz) < 1e-5) continue
+          if (Math.abs(existing.wx - wx) < 1e-5 && Math.abs(existing.wz - wz) < 1e-5) {
+            if (existing.building) this.pending.push({ i, wx, wz, distanceSq: dx * dx + dz * dz })
+            continue
+          }
           for (const collider of existing.colliders) world.removeCollider(collider, true)
           this.activeTrunks.delete(i)
         }
@@ -340,7 +354,7 @@ export class AstraFloraPhysics {
     z: number,
     queryRadius: number,
     visit: (ox: number, oz: number, radius: number, core?: number) => void,
-    bodyY?: number, halfHeight = 0,
+    driving = false,
   ): void {
     const trunks = this.trunks
     if (trunks.length === 0) return
@@ -371,13 +385,11 @@ export class AstraFloraPhysics {
           if (size > 0 && (dz > half || dz < -half)) dz -= size * Math.round(dz * invSize)
           if (dz > reach || dz < -reach) continue
           if (dx * dx + dz * dz <= reach * reach) {
-            if (bodyY === undefined || !t.timber) {
-              visit(x + dx, z + dz, r, bodyY === undefined ? undefined : r)
+            if (!driving || !t.timber) {
+              visit(x + dx, z + dz, r, !driving ? undefined : r)
               continue
             }
-            const y = bodyY - t.y
             for (const disc of barkDiscs(t.timber)) {
-              if (disc.low > y + halfHeight || disc.high < y - halfHeight) continue
               const ox = dx + disc.x, oz = dz + disc.z
               if (ox * ox + oz * oz <= (queryRadius + disc.r) ** 2) visit(x + ox, z + oz, disc.r, disc.r)
             }

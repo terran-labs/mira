@@ -13,7 +13,6 @@ import { BotGearController, type BotGearHooks } from './gear'
 import { DuckFollower, GATHER_RADIUS } from './duck'
 import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
-import { hullOf } from '../world/terrain/seaShaft'
 import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
 import {
   WildlifeAvoidBuffer, WILDLIFE_GENTLE_SPEED, wildlifeBrakePad, wildlifeVehiclePad,
@@ -1327,7 +1326,7 @@ export class BotBrain implements System {
       if (aimDist > 1.5) {
         const trunkReach = Math.max(7, Math.min(18, speed * 1.15 + 4.5))
         const checkLen = Math.min(trunkReach, Math.max(4.5, aimDist - 1.2))
-        if (this.solidObs.collect(this.terrain, here.x, here.z, checkLen + 2.5, this.trunkMargin, here.y, hullOf(this.vehicle.body).halfHeight) > 0) {
+        if (this.solidObs.collect(this.terrain, here.x, here.z, checkLen + 2.5, this.trunkMargin) > 0) {
           const ux = adx / aimDist, uz = adz / aimDist
           if (this.solidObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen) < Infinity) {
             let chosenCx = ux, chosenCz = uz, chosenSwerve = 0, chosenStep = checkLen, foundClear = false
