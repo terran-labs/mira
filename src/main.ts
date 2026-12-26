@@ -1259,6 +1259,8 @@ async function main(): Promise<void> {
       })
     }
     person(net?.id ?? 0, slot.current)
+    landPeople[0].honked = game.input.gentleHonk
+    landPeople[0].headlights = headlightsEnabled.value && slot.current.object.userData.headlightFade?.value > .2
     if (net) for (const [id, r] of net.remotes) if (!isBotId(id)) person(id, r.vehicle)
     return landPeople
   })
