@@ -21,6 +21,7 @@ import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './langu
 import { createCampObjects } from './objects'
 import { createCampCelebration } from './celebration'
 import { keystoneCelebrationFor } from '../creatures/celebrations'
+import { caveVillageSteps } from './cave'
 import { glacialDeclinationAt } from './sky'
 
 const fireLook = defineParam({
@@ -51,6 +52,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     hearth.z - x * approach.x + z * approach.z,
   ) - hearth.y
   const stones = yield* hearthSteps({ seed, mobile, ground })
+  const caveVillage = yield* caveVillageSteps({ data, sampler, game }, family)
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
   camp.rotation.y = Math.atan2(approach.x, approach.z)
@@ -80,6 +82,10 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+  if (caveVillage) {
+    caveVillage.mount()
+    meshes.push(...caveVillage.meshes)
+  }
   const warm = { precompileMeshes: () => meshes, precompileQualityMeshes: () => meshes, dispose() {} }
   game.add?.(warm, 'Yeti camp warm-up')
 
@@ -119,6 +125,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
         emit(quiet, null, 0)
       }
+      caveVillage?.update(Number.isFinite(room) ? room : 0, 0, 2)
       return
     }
     camp.visible = true
@@ -140,6 +147,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     objects.update(room, night, detail, look)
     celebration.update(room, night, detail, keystoneCelebrationFor('glacial-yeti'))
     fire.update(room, night, detail, look)
+    caveVillage?.update(room, night, look)
 
     const shown = family.shownSeconds
     const state = family.gatheringState
@@ -175,6 +183,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       hideGathering(frame)
       emit(quiet, null, 0)
       game.remove?.(warm, false)
+      // Dispose interior village before outdoor fire so stacked fireLight warmth unwinds in LIFO order.
+      caveVillage?.dispose()
       camp.removeFromParent()
       retire(camp)
       prints?.dispose()

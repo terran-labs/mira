@@ -4,14 +4,75 @@
  * Pure deterministic math on the generated terrain and world-scoped defaults only: never reads
  * client graphics settings, so every player in a room settles the family in the exact same meadow.
  */
-import type { SliceStep } from '../../../core/sliced'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { spaceBaseTop } from '../../architecture/baseFootprint'
+import type { HeightSampler } from '../../terrain/sampler'
 import { curveParam } from '../../curveParam'
-import type { plantClearance } from '../plantClearance'
+
 import { SEA_LEVEL, type TerrainData } from '../../terrain/generate'
 import { glacialFieldPhases, sampleGlacialField, type GlacialFieldPhases } from '../../terrain/glacialFields'
-import { hash2 } from '../../terrain/noise'
+
+
+/** Metres between the flood's nodes: wide enough to be quick, narrow enough to find a pass. */
+const FLOOD_STEP = 8
+
+// Nymlineth's public landmark and bearing from #1276. Its ground height
+// is read from the terrain. Plant density must never choose its address.
+export const publicYetiMeadow = (seed: number) => seed === 526290
+  ? { x: -580.5, z: -199.4774941164094, outX: 0, outZ: -1 } : undefined
+
+/** The steepest a vehicle is asked to climb to reach a home, rise over run. */
+export const DRIVE_SLOPE = .5
+/** What can be driven to from the pad: a node per FLOOD_STEP metres, 1 where a vehicle can get. */
+export interface Reach { n: number; step: number; half: number; open: Uint8Array }
+
+/** The ground a vehicle or a bear meets: the land, or the top of the frozen sea, whichever is higher. */
+export const iceOrLand = (h: number) => h > SEA_LEVEL ? h : SEA_LEVEL
+
+export function drivableReach(data: TerrainData, sampler: HeightSampler): Reach {
+  return drain(drivableReachSteps(data, sampler))
+}
+
+export function* drivableReachSteps(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, Reach> {
+  const half = data.size / 2, n = Math.max(8, Math.floor(data.size / FLOOD_STEP)), step = data.size / n
+  const height = new Float32Array(n * n)
+  for (let j = 0; j < n; j++) {
+    if (j && j % 16 === 0) yield
+    for (let i = 0; i < n; i++) height[j * n + i] = iceOrLand(sampler.heightAt(-half + (i + .5) * step, -half + (j + .5) * step))
+  }
+  const open = new Uint8Array(n * n)
+  const start = data.layout.spawns[0] ?? { x: 0, z: 0 }
+  const at = (x: number, z: number) => {
+    const i = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(x, data.size) + half) / step)))
+    const j = Math.min(n - 1, Math.max(0, Math.floor((wrapCoord(z, data.size) + half) / step)))
+    return j * n + i
+  }
+  const queue = new Int32Array(n * n)
+  let head = 0, tail = 0
+  queue[tail++] = at(start.x, start.z)
+  open[queue[0]] = 1
+  const most = DRIVE_SLOPE * step
+  while (head < tail) {
+    if (head % 4096 === 0) yield
+    const k = queue[head++], i = k % n, j = (k - i) / n
+    // The world wraps, so a node on one edge neighbours the one on the other.
+    for (let d = 0; d < 4; d++) {
+      const ni = (i + (d === 0 ? 1 : d === 1 ? n - 1 : 0)) % n, nj = (j + (d === 2 ? 1 : d === 3 ? n - 1 : 0)) % n
+      const m = nj * n + ni
+      if (open[m] || Math.abs(height[m] - height[k]) > most) continue
+      open[m] = 1
+      queue[tail++] = m
+    }
+  }
+  return { n, step, half, open }
+}
+
+export function reachable(reach: Reach, size: number, x: number, z: number): boolean {
+  const i = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(x, size) + reach.half) / reach.step)))
+  const j = Math.min(reach.n - 1, Math.max(0, Math.floor((wrapCoord(z, size) + reach.half) / reach.step)))
+  return reach.open[j * reach.n + i] === 1
+}
 
 /** Minimum edge-to-edge clearance (m) from secondary architectures (launch ramps, overlooks, kickers). */
 export const YETI_ARCH_CLEAR = 160
@@ -27,8 +88,8 @@ const DEG = 180 / Math.PI
 const SECTORS = 16
 const SECTOR_COS = Float64Array.from({ length: SECTORS }, (_, k) => Math.cos((k / SECTORS) * Math.PI * 2))
 const SECTOR_SIN = Float64Array.from({ length: SECTORS }, (_, k) => Math.sin((k / SECTORS) * Math.PI * 2))
-const RING_RADII = [235, 265, 295, 325, 355, 385, 415, 450] as const
-const RING_STEPS = 36
+
+
 
 export interface StructureClearance {
   /** Edge-to-edge distance to the nearest secondary architecture (launch ramp, overlook, etc.), metres. */
@@ -267,111 +328,6 @@ export function evaluateMeadowVista(
   }
 }
 
-export interface VistaSiteCandidate {
-  x: number
-  z: number
-  score: number
-  kind: 'open' | 'bowl' | 'cave'
-}
-
-/**
- * Collect and score open-meadow Glacial Yeti home candidates across the planet and around any
- * Glacial space bases, enforcing generous clearance from launch ramps, architectures, and monuments.
- */
-export function* yetiMeadowSteps(
-  data: TerrainData,
-  land: (x: number, z: number) => number,
-  roadDist: (x: number, z: number) => number,
-  pad: { x: number; z: number },
-  seed: number,
-  trunks?: ReturnType<typeof plantClearance>,
-  free?: (x: number, z: number, radius: number) => boolean,
-): Generator<SliceStep, VistaSiteCandidate[]> {
-  const { size } = data, half = size / 2
-  const phases = glacialFieldPhases(data.seed)
-  const luck = (k: number, stream: number) => hash2(k, stream, seed) / 4294967296
-  const out: VistaSiteCandidate[] = []
-
-  const consider = (x: number, z: number, tie: number) => {
-    const wx = wrapCoord(x, size), wz = wrapCoord(z, size)
-    const h = land(wx, wz)
-    if (!(h > SEA_LEVEL + 3.5)) return
-    if (!yetiStructuresClear(data, wx, wz)) return
-    // Reject enclosed ground before surveying the distant skyline.
-    const ground = meadowGround(land, wx, wz, h)
-    if (ground.openness < 0.78 || ground.nearRise45 > 12) return
-    const vista = evaluateMeadowVista(data, land, wx, wz, phases, ground)
-    // Prefer open treeless snowy meadows with actual < 7 deg flat camp aprons clear of rocks/obstacles
-    // so both the camp clearing (radius 11 m + 14.5 m obstacle apron) and the 10-walker round fit cleanly.
-    let clearingScore = 0
-    {
-      let openSpots = 0
-      // Eight clear spots already earn the full bonus.
-      for (let dx = -30; dx <= 30 && openSpots < 8; dx += 15) {
-        for (let dz = -30; dz <= 30 && openSpots < 8; dz += 15) {
-          if (dx * dx + dz * dz > 34 * 34) continue
-          const sx = wx + dx, sz = wz + dz
-          const sh = dx || dz ? land(sx, sz) : h
-          if (!(sh > SEA_LEVEL + 1.2)) continue
-          const gx = 2 * Math.max(Math.abs(land(sx + 0.5, sz) - sh), Math.abs(land(sx - 0.5, sz) - sh))
-          const gz = 2 * Math.max(Math.abs(land(sx, sz + 0.5) - sh), Math.abs(land(sx, sz - 0.5) - sh))
-          if (gx * gx + gz * gz >= 0.115 * 0.115) continue
-          if (Math.abs(land(sx + 8, sz) - sh) > 0.9 || Math.abs(land(sx - 8, sz) - sh) > 0.9
-            || Math.abs(land(sx, sz + 8) - sh) > 0.9 || Math.abs(land(sx, sz - 8) - sh) > 0.9) continue
-          if (!yetiStructuresClear(data, sx, sz)) continue
-          if ((!trunks || trunks.circle(sx, sz, 11.5)) && (!free || free(sx, sz, 14.5))) openSpots++
-        }
-      }
-      if (openSpots === 0) clearingScore = -24
-      else if (openSpots < 3) clearingScore = -4
-      else clearingScore = Math.min(2.4, openSpots * 0.3)
-    }
-    const seen = 1 - Math.min(1, Math.max(0, (roadDist(wx, wz) - 30) / 80))
-    const walk = apart(size, wx, wz, pad.x, pad.z)
-    const reachPref = 1 - Math.min(1, Math.abs(walk - 420) / 700)
-    out.push({
-      x: wx,
-      z: wz,
-      kind: 'open',
-      score: vista.score + clearingScore + 0.35 * seen + 0.3 * reachPref + 0.05 * tie,
-    })
-  }
-
-  // 1. Radial open-meadow rings around each Glacial space base so prime meadow vistas are never missed by grid phase.
-  let idx = 0
-  for (const b of data.spaceBases ?? []) {
-    const minR = Math.max(YETI_BASE_MIN_DIST, Math.max(b.footprintRadius, b.gradeRadius ?? 0) + YETI_BASE_MIN_EDGE)
-    for (const r of RING_RADII) {
-      if (r < minR) continue
-      for (let k = 0; k < RING_STEPS; k++) {
-        if (k % 16 === 0) yield
-        const a = (k / RING_STEPS) * Math.PI * 2
-        consider(b.x + Math.cos(a) * r, b.z + Math.sin(a) * r, luck(idx++, 11))
-      }
-    }
-  }
-
-  // 2. Planet-wide open-meadow grid so worlds without space bases (or with coastal bases) still get the grandest meadow + mountain vista.
-  const patch = 36, cells = Math.max(4, Math.floor(size / patch))
-  for (let j = 0; j < cells; j++) {
-    for (let i = 0; i < cells; i++) {
-      const k = j * cells + i
-      if (k % 32 === 0) yield
-      const x = -half + (i + 0.2 + 0.6 * luck(k, 12)) * patch
-      const z = -half + (j + 0.2 + 0.6 * luck(k, 13)) * patch
-      consider(x, z, luck(k, 14))
-    }
-  }
-
-  return out
-}
-
-/**
- * Score a candidate camp `(hearth, approach)` bearing for vista quality when a player approaches
- * along `-approach` (looking from `parking` toward `hearth` and beyond).
- *
- * Returns `-Infinity` if the hearth or extended approach corridor violates structure clearance.
- */
 export function scoreCampVista(
   data: TerrainData,
   land: (x: number, z: number) => number,
@@ -381,7 +337,7 @@ export function scoreCampVista(
   const { size } = data
   // Enforce generous ramp/monument exclusion at the hearth AND along the 60 m approach corridor (#1275, #1276).
   if (!yetiStructuresClear(data, hearth.x, hearth.z)) return -Infinity
-  for (const d of [20, 40, 60]) {
+  for (const d of [12, 24, 40, 52, 60]) {
     if (!yetiStructuresClear(data, hearth.x + d * approach.x, hearth.z + d * approach.z, YETI_ARCH_CLEAR - 20, YETI_MONUMENT_CLEAR - 20)) {
       return -Infinity
     }
@@ -425,28 +381,25 @@ export function scoreCampVista(
     mtnScore += w * Math.min(3.0, Math.max(0, peak / 10))
   }
 
-  // 4. Distant Glacial space base framed harmoniously across the open meadow in the forward panoramic vista!
-  // Ideal composition: space base sits 18..48 deg off the center view ray (visible in frame beside the camp &
-  // mountain range without colliding right behind the campfire).
+  // The vehicle and the camera are behind the fire. A spire visible from the
+  // fire can disappear below the curved horizon before the driver sees it.
   let baseScore = 0
   for (const b of data.spaceBases ?? []) {
     const dist = apart(size, hearth.x, hearth.z, b.x, b.z)
-    const outer = Math.max(b.footprintRadius, b.gradeRadius ?? 0)
-    if (dist < YETI_BASE_MIN_DIST || dist > YETI_BASE_MAX_DIST || dist - outer < YETI_BASE_MIN_EDGE) continue
-    const vis = curvedSightline(land, size, hearth.x, eyeY, hearth.z, b.x, spaceBaseTop(b), b.z, b.footprintRadius)
-    if (vis.marginDeg < 0.8) continue
-    const bdx = wrapDelta(hearth.x, b.x, size) / dist, bdz = wrapDelta(hearth.z, b.z, size) / dist
-    const offDeg = Math.acos(Math.max(-1, Math.min(1, vx * bdx + vz * bdz))) * DEG
-    let framing = 0
-    if (offDeg <= 55) {
-      // Peak score at ~26 deg off-center (clean wide-screen + approach framing alongside the mountains).
-      framing = 2.6 - Math.abs(offDeg - 26) * 0.035
-    } else if (offDeg <= 90) {
-      framing = 0.8 * (1 - (offDeg - 55) / 35)
+    if (dist - Math.max(b.footprintRadius, b.gradeRadius ?? 0) < YETI_BASE_MIN_EDGE) return -Infinity
+    if (dist > YETI_BASE_MAX_DIST) continue
+    let both = Infinity
+    for (const back of [52, 72]) {
+      const x = hearth.x - vx * back, z = hearth.z - vz * back
+      const dx = wrapDelta(x, b.x, size), dz = wrapDelta(z, b.z, size)
+      const off = Math.abs(Math.atan2(dx * vz - dz * vx, dx * vx + dz * vz)) * DEG
+      const eye = Math.max(hearth.y, land(x, z)) + (back === 72 ? 8 : 3)
+      const sight = curvedSightline(land, size, x, eye, z, b.x, spaceBaseTop(b), b.z, b.footprintRadius)
+      const visible = Math.min(sight.marginDeg, sight.targetDeg + 3)
+      const framing = Math.max(0, 1 - Math.abs(off - 13) / 35)
+      both = Math.min(both, framing * Math.max(0, Math.min(4, visible)))
     }
-    const candidateBaseScore = framing * Math.min(1.4, 0.6 + vis.marginDeg / 4)
-    if (candidateBaseScore > baseScore) baseScore = candidateBaseScore
+    baseScore = Math.max(baseScore, both * 8)
   }
-
   return approachScore + mtnScore + baseScore - backCliffPenalty
 }
