@@ -20,8 +20,8 @@ import {
 import type { HeightSampler } from '../sampler'
 import { worldSeaKind } from '../settings'
 import { drain, type SliceStep } from '../../../core/sliced'
-import { PlantSpace } from '../plantSpace'
-import { tropicLayoutSteps, hasLagoonDepth, type TropicFloraLayout } from './tropicLayout'
+import type { PlantSpace } from '../plantSpace'
+import { hasLagoonDepth, settleTropicFlora, type TropicFloraLayout } from './tropicLayout'
 import {
   createTropicAtlasTexture,
   createTropicLandMaterial,
@@ -247,15 +247,15 @@ export class TropicFlora implements System {
 
   // The mushrooms need the canopy before the renderer warms up. Give both consumers
   // one plan, tied to this ground and water level, independent of graphics quality.
-  private planting?: { data: HeightSampler['data']; sea: number; space: PlantSpace; layout: TropicFloraLayout }
+  private planting?: { data: HeightSampler['data']; sea: number; space: PlantSpace; layout: Readonly<TropicFloraLayout> }
 
   *planSteps(): Generator<SliceStep, void> {
     const data = this.ground.data, sea = seaLevel()
-    if (this.planting?.data === data && this.planting.sea === sea) return
     this.planting = undefined
     if (Math.round(data.settings.look) !== ARCHIPELAGO_LOOK) return
-    const space = new PlantSpace(data.size)
-    const layout = yield* tropicLayoutSteps(data, sea, 1, false, { space })
+    // Ask even when nothing changed here. A link may have settled the plan for another
+    // waterline, and the shore birds wait for this one. A known plan costs nothing.
+    const { space, layout } = yield* settleTropicFlora(data, sea)
     if (this.ground.data === data) this.planting = { data, sea, space, layout }
   }
 

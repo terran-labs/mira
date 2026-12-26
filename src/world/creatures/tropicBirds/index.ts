@@ -1,0 +1,278 @@
+import { Frustum, Group, Matrix4, Sphere, Vector3, type Mesh } from 'three/webgpu'
+import { materialColor, materialNormal, min, mix, normalViewGeometry, smoothstep, vec3, vertexColor } from 'three/tsl'
+import { faunaRange } from '../../../../shared/faunaParams'
+import { worldLavaAltitude } from '../../../../shared/params'
+import { nearestImage } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { retire } from '../../../core/retire'
+import { drain, runSliced } from '../../../core/sliced'
+import { markStaticCurveTree } from '../../curve'
+import { worldPeople, worldVehicles } from '../../people'
+import { onSeaSettled, seaLevel } from '../../seaLevel'
+import { dayNow } from '../../sky/dayCycle'
+import { seaFrozen } from '../../terrain/seaIce'
+import { worldSeaKind } from '../../terrain/settings'
+import { plantedTropicFlora, tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
+import { isTropicSea } from '../seaFauna/world'
+import type { WorldFaunaContext } from '../worldFauna'
+import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
+import { materials, randomStream } from '../worldFauna/sculpt'
+import { gliders } from './flight'
+import { beside, dancer, glider, notices, tern, type Resident } from './motion'
+import { couples, findShore, type Shore } from './shore'
+
+function create(ctx: WorldFaunaContext) {
+  const { data, game, sampler } = ctx
+  const { scene, camera } = game, { size } = data
+  const mobile = resolvedQualityProfile() === 'mobile'
+  let disposed = false
+  let sea = NaN, shore: Shore | undefined, introduced = false
+  let pending: Promise<void> | undefined
+  let settled = worldLavaAltitude.value
+  let search: ReturnType<typeof findShore> | undefined
+  const stop = onSeaSettled(() => { settled = worldLavaAltitude.value })
+  function available() {
+    return !disposed && sampler.data === data && worldSeaKind.value === 1 && !seaFrozen()
+  }
+  function current(level: number) {
+    return available() && level === settled && level === worldLavaAltitude.value && level === seaLevel()
+  }
+  function plan() {
+    return current(sea) ? shore : undefined
+  }
+
+  // A covered link can finish a running search. The suspended job then
+  // sees a different iterator and cannot replace this result.
+  function* advance(steps: ReturnType<typeof findShore>, visiting: boolean) {
+    while (steps === search) {
+      if (!visiting && !current(sea)) {
+        sea = NaN
+        search = undefined
+        return
+      }
+      const step = steps.next()
+      if (step.done) {
+        search = undefined
+        shore = step.value
+        introduced = !game.worldInView
+        return
+      }
+      yield
+    }
+  }
+  function begin(target: number) {
+    sea = target
+    shore = undefined
+    search = findShore(ctx, target)
+    return search
+  }
+  function prepare() {
+    if (!current(settled) || sea === settled) return pending
+    // After an entry timeout, wait for the plants and retry next frame.
+    if (!plantedTropicFlora(data, settled)) return
+    pending = runSliced(advance(begin(settled), false), 2)
+      .catch(error => { console.warn('Shore bird search failed', error) })
+    return pending
+  }
+
+  const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
+  // The hair map mottles the white feathers and puts a blue cast on them.
+  // Keep its colour and relief on the brown wings and the crown markings.
+  // The material still multiplies this light by the feather's own paint.
+  const paint = vertexColor()
+  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
+  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
+  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
+  group.name = 'Tropic shore birds'
+  const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
+  // One of each shape is sculpted. The others have joints of their own and wear its feathers.
+  const male = {}, female = {}, whiteTern = {}, sailor = {}
+  const birds = [
+    ...Array.from({ length: couples }, (_, i) => [
+      batch.alike(male, () => dancer(coat, false, i)), batch.alike(female, () => dancer(coat, true, i)),
+    ]).flat(),
+    batch.alike(whiteTern, () => tern(coat)),
+    ...Array.from({ length: gliders }, (_, i) => batch.alike(sailor, () => glider(coat, i))),
+  ]
+  const roots = birds.map(b => b.root)
+  group.add(...roots)
+  batch.build(group, palette.fur, palette.polished, !mobile, (x, z) => sampler.heightAt(x, z))
+  group.visible = false
+  scene.add(group)
+  markStaticCurveTree(group)
+  const fields = new SeaFields(scene, size, mobile)
+  const fits = new Map<string, ShieldEllipsoid>()
+  const residents = birds.map((b, i) => {
+    const shape = i < 2 * couples ? `booby ${i % 2}` : i === 2 * couples ? 'tern' : 'glider'
+    const bounds = fits.get(shape) ?? batch.fitEllipsoid(b.root, b.fit, .025)!
+    fits.set(shape, bounds)
+    b.root.userData.shieldBounds = bounds
+    const { place, pose }: Resident = b
+    return {
+      ...b, place, pose, bounds, centre: new Vector3(), field: newShielded(), standingY: 0,
+      /** This beach has room for it. */
+      here: false,
+      /** The room time its joints are at. */
+      posed: NaN,
+      /** A large bird high in the sky must not blink out there: it is drawn until it is this wide, metres a point. */
+      sails: i > 2 * couples ? b.model.span / 8 : 0,
+    }
+  })
+  function* warm(): Iterable<Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    yield* fields.warm(camera)
+  }
+  const warmUp = {
+    precompileMeshes: warm, precompileQualityMeshes: warm,
+    async warmCpuDuringBatch() { await prepare() },
+    dispose() {},
+  }
+  const registered = typeof game.add === 'function'
+  if (registered) game.add(warmUp, 'Tropic shore birds warm-up')
+
+  const view = { x: 0, y: 0, z: 0, size, reach: 1 }
+  const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
+  let placed: Shore | undefined
+  function move(p: Shore | undefined) {
+    placed = p
+    if (!p) return
+    for (const b of residents) {
+      b.here = b.place(p, frame.t, size)
+      b.posed = NaN
+      if (!b.here) continue
+      b.standingY = b.root.position.y
+      const { offsetX, offsetY } = b.bounds
+      b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
+    }
+  }
+  // A visitor can ask before the first draw, or from across the world.
+  const unregister = registerWildlifeSource(visit => {
+    if (!introduced || !(faunaRange.value > 0)) return
+    const p = plan()
+    if (p !== placed) move(p)
+    if (!p) return
+    for (const { centre, bounds, kind, label, here } of residents) {
+      if (here) visit(centre.x, centre.y, centre.z, bounds.radius, 3.4, kind, label, true, notices)
+    }
+  })
+
+  const eye = new Vector3(), clip = new Matrix4(), frustum = new Frustum(), body = new Sphere()
+  const reach = mobile ? 80 : 120
+  /** How far off a bird is drawn, metres. */
+  function drawnTo(sails: number) {
+    if (!sails) return reach * faunaRange.value
+    // The canvas's own size over its pixel ratio. Asking the page for it can force a layout in the middle of a frame.
+    const { renderer } = game, high = renderer?.domElement?.height / renderer?.getPixelRatio?.() || (mobile ? 844 : 1080)
+    return sails * high / 2 * camera.projectionMatrix.elements[5]
+  }
+  // On a new waterline, wait until the whole family can enter unseen.
+  function inPicture() {
+    clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
+    for (const { centre, bounds, here, sails } of residents) {
+      if (!here) continue
+      body.center.set(nearestImage(centre.x, eye.x, size), centre.y, nearestImage(centre.z, eye.z, size))
+      body.radius = bounds.radius + 1
+      if (body.center.distanceTo(eye) < drawnTo(sails) + body.radius && frustum.intersectsSphere(body)) return true
+    }
+    return false
+  }
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    fields.settle()
+    if (game.worldInView && sea !== settled) prepare()
+    const p = plan()
+    const first = !Number.isFinite(frame.now)
+    frame.dt = !first && !game.isPaused && seconds > frame.now ? seconds - frame.now : 0
+    if (first || frame.dt > 0) {
+      frame.now = seconds
+      frame.t = dayNow()
+      frame.people = worldPeople()
+      frame.vehicles = worldVehicles()
+      move(p)
+    } else if (p !== placed) move(p)
+    view.reach = faunaRange.value
+    camera.getWorldPosition(eye)
+    if (!p) introduced = false
+    else if (!introduced && (!game.worldInView || !inPicture())) introduced = true
+    group.visible = !!p && introduced && view.reach > 0
+    if (!group.visible) {
+      // A shield hangs in the scene, outside the hidden group.
+      for (const b of residents) {
+        b.root.visible = false
+        fields.release(b.field)
+      }
+      batch.sync()
+      return
+    }
+    view.x = eye.x
+    view.y = eye.y
+    view.z = eye.z
+    // Scale the measured 70 degree switches by projected pixels per metre.
+    // Draw range can shorten the view, but must not bring a coarse mesh closer.
+    const height = mobile ? 844 : 1080
+    const pixels = game.renderer?.domElement?.height || height
+    const scale = pixels / height * camera.projectionMatrix.elements[5] * Math.tan(35 * Math.PI / 180)
+    for (const b of residents) {
+      const { root, model, centre } = b
+      if (!b.here) {
+        root.visible = false
+        fields.release(b.field)
+        continue
+      }
+      const at = root.position
+      at.x = nearestImage(at.x, eye.x, size)
+      at.z = nearestImage(at.z, eye.z, size)
+      const d = at.distanceTo(eye)
+      root.visible = d < drawnTo(b.sails)
+      if (root.visible && b.posed !== frame.t) {
+        b.pose(p!, frame.t, size, frame.people)
+        b.posed = frame.t
+      }
+      // Keep the shared seats on the collider. Only the picture follows
+      // the finer sand triangles, always from the pose even while paused.
+      const sand = root.visible && root.userData.onLegs && ctx.drawnGround
+        ? ctx.drawnGround.heightAt(at.x, at.z) - sampler.heightAt(at.x, at.z) : 0
+      at.y = b.standingY + sand
+      root.userData.level = d < model.near * scale ? 0 : d < model.mid * scale ? 1 : 2
+      fields.sync(b.field, b.bounds, nearestImage(centre.x, eye.x, size), centre.y + sand,
+        nearestImage(centre.z, eye.z, size), root.rotation.y, frame, !root.visible)
+    }
+    batch.sync()
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    stop()
+    unregister()
+    if (registered) game.remove(warmUp)
+    for (const b of residents) fields.release(b.field)
+    fields.dispose()
+    batch.dispose()
+    scene.remove(group)
+    retire(group)
+    palette.dispose()
+  }
+  function whereabouts(animal: string, _t: number) {
+    // Only a visit to the pair needs the beach before the covered warm-up
+    // picks its centre. Flora reuses this map at the incoming waterline.
+    if (animal === 'booby' && !game.worldInView && available()) {
+      const target = worldLavaAltitude.value
+      if (sea !== target) {
+        tropicFloraAt(data, target)
+        begin(target)
+      }
+      if (search) drain(advance(search, true))
+      return shore && beside(shore, animal, size)
+    }
+    const p = plan()
+    return introduced && p ? beside(p, animal, size) : undefined
+  }
+  return { roots, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
+}
+
+export const TROPIC_SHORE_BIRDS = { id: 'tropic-shore-birds', matches: isTropicSea, create } as const
