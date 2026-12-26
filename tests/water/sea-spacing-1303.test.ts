@@ -87,7 +87,14 @@ function sharkSections() {
 
 const sections = sharkSections()
 function hull(p: WhaleSharkPose, length: number, stroke: number, cruise: number) {
-  const out = newPose(), turn = Math.max(-1, Math.min(1, p.turn))
+  // Transform the three axes once per pose. All 61 samples use this frame.
+  const axis = (x: number, y: number, z: number) => {
+    const a = newPose()
+    anchorOf(p, x, y, z, 1, a)
+    return { x: a.x - p.x, y: a.y - p.y, z: a.z - p.z }
+  }
+  const forward = axis(length, 0, 0), side = axis(0, length, 0), up = axis(0, 0, length)
+  const turn = Math.max(-1, Math.min(1, p.turn))
   const size = (.05 + .035 * Math.min(1, p.speed / Math.max(1, cruise))) * stroke
   const lift = .012 * Math.sin(p.tail * .5 + 1.3)
   function smooth(x: number) {
@@ -98,12 +105,35 @@ function hull(p: WhaleSharkPose, length: number, stroke: number, cruise: number)
   const points = sections.map(({ a, along, x, y, r, span }) => {
     const wave = Math.sin(p.tail - a * 5) * smooth((a - .22) / .78) ** 2 * size
     const curve = turn * .6 * (a - .3) ** 2 * (smooth((a - .3) / .3) + .2)
-    anchorOf(p, along * length, (x + wave + curve) * length, (y + span * lift) * length, 1, out)
-    low = Math.min(low, out.y - r * length)
-    high = Math.max(high, out.y + r * length)
-    return { x: out.x - p.x, y: out.y - p.y, z: out.z - p.z, r: r * length }
+    const across = x + wave + curve, above = y + span * lift
+    const dy = forward.y * along + side.y * across + up.y * above
+    low = Math.min(low, p.y + dy - r * length)
+    high = Math.max(high, p.y + dy + r * length)
+    return {
+      x: forward.x * along + side.x * across + up.x * above, y: dy,
+      z: forward.z * along + side.z * across + up.z * above, r: r * length,
+    }
   })
   return { low, high, points }
+}
+
+// The bell and wing tests below bound each resident to its own cell.
+// Only step the camera simulation when a shark can reach their water.
+function residentWater(field: AbyssalField, size: number) {
+  const n = Math.round(size / SWIM_CELL), width = size / n
+  const top = new Float64Array(n * n).fill(-Infinity)
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const cell = field.cellAt(i, j), k = j * n + i
+    for (const a of cell.jellies) top[k] = Math.max(top[k], a.y + a.sway + .8 * a.scale)
+    for (const m of cell.mantas) top[k] = Math.max(top[k], m.y + m.heave + m.scale + .05)
+  }
+  return (p: WhaleSharkPose, length: number) => {
+    const u = (p.x + size / 2) / width, v = (p.z + size / 2) / width, r = .72 * length / width
+    for (let j = Math.floor(v - r); j <= v + r; j++) for (let i = Math.floor(u - r); i <= u + r; i++) {
+      if (p.y - .72 * length <= top[((j + n) % n) * n + (i + n) % n]) return true
+    }
+    return false
+  }
 }
 
 // Read the game positions at the same room time as each shark. The public
@@ -149,6 +179,7 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
           throw Error(`Seed ${seed}, shark ${fi}.${mi} jumps at a ${leg.kind} boundary at ${edge}`)
       }
     }
+    const near = residentWater(field, data.size)
     const watch = plan.watch, start = 1_800_000_000
     // The circuit outlasts a Tropic day. The crowded departure was
     // 2,364 seconds in, long after the sun had come round again.
@@ -158,10 +189,11 @@ it('keeps shark bodies apart at ordinary vents and meetings and out of the whale
         const p = whaleSharkPose(plan, a.fi, a.mi, t, a.p)
         if (p.mood !== 'breach' && Math.abs(p.vy) > 1.5)
           throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} moves vertically at ${p.vy} m/s at ${t}`)
-        // One camera per family, without reactions from lenses or vehicles.
-        if (!a.mi) field.step(.1, p, [], 1, data.size, t)
-        const hit = neighbour(field, p, a.length, a.stroke, plan.cruise)
-        if (hit) throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} meets a ${hit} at ${t} in ${p.x},${p.y},${p.z}`)
+        if (near(p, a.length)) {
+          field.step(.1, p, [], 1, data.size, t)
+          const hit = neighbour(field, p, a.length, a.stroke, plan.cruise)
+          if (hit) throw Error(`Seed ${seed}, shark ${a.fi}.${a.mi} meets a ${hit} at ${t} in ${p.x},${p.y},${p.z}`)
+        }
         a.spine = null
         if (watch && wrapDistance(p.x, p.z, watch.x, watch.z, plan.size) < watch.radius + .5 * a.length)
           throw Error(`Seed ${seed}, shark ${i} enters the great whales' orbit at ${t}`)
