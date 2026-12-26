@@ -27,7 +27,7 @@ function fly(kind: VehicleKind, wall: boolean) {
   return null
 }
 
-/** Drop `kind` on its roof at 12 m/s onto rolling ground, the heightfield the game drives on, and report the first blow. */
+/** Drop `kind` upside down from about 6 m up, already falling at 12 m/s, onto rolling ground, the heightfield the game drives on, and report the first blow. */
 function fallOnRoof(kind: VehicleKind) {
   const h = harness(9.81, false), resolution = 65, cell = 4, size = (resolution - 1) * cell
   const heights = new Float32Array(resolution * resolution)
