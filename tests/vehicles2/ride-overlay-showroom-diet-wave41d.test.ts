@@ -15,42 +15,7 @@ import {
 } from '../../src/fx/post/rideHullOverlay'
 import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { mergeStatic } from '../../src/vehicles/skins/mergeStatic'
-import { shaderScopeErrors } from '../lib/shaderScope'
-
-type Built = {
-  scene: THREE.Scene
-  camera: THREE.Camera
-  lightsNode: THREE.LightsNode
-  build(): void
-  vertexShader: string
-  fragmentShader: string
-}
-
-function buildWithF16(
-  mesh: THREE.Mesh,
-  Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder,
-  hasF16: boolean,
-): { vertex: string; fragment: string } {
-  const renderer = new THREE.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-  Object.assign(renderer, { _bindings: undefined })
-  Object.assign(renderer.backend, { renderer })
-  renderer.hasFeature = (feature: string) => hasF16 && feature === 'shader-f16'
-  ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), sky = new THREE.HemisphereLight()
-  let top: THREE.Object3D = mesh
-  while (top.parent) top = top.parent
-  scene.add(top, sky)
-  try {
-    const b = new Builder(mesh, renderer) as unknown as Built
-    b.scene = scene
-    b.camera = camera
-    b.lightsNode = new THREE.LightsNode().setLights([sky])
-    b.build()
-    return { vertex: b.vertexShader, fragment: b.fragmentShader }
-  } finally {
-    scene.remove(top)
-  }
-}
+import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 function wgslTextureUse(fragment: string) {
   const allTextures = new Set(Array.from(
@@ -100,9 +65,9 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const mesh = new THREE.Mesh(geom, material)
       try {
         return {
-          wgslF16: buildWithF16(mesh, THREE.WGSLNodeBuilder, true),
-          wgslF32: buildWithF16(mesh, THREE.WGSLNodeBuilder, false),
-          glsl: buildWithF16(mesh, THREE.GLSLNodeBuilder, false),
+          wgslF16: buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16']),
+          wgslF32: buildStages(mesh, THREE.WGSLNodeBuilder),
+          glsl: buildStages(mesh, THREE.GLSLNodeBuilder),
         }
       } finally {
         material.dispose()
@@ -162,11 +127,11 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
       const revMat = new THREE.NodeMaterial()
       try {
         fbMat.fragmentNode = buildRideFallbackFragmentNode(pass.uniforms, THREE.ACESFilmicToneMapping, THREE.SRGBColorSpace)
-        const fbG = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder, false)
+        const fbG = buildStages(new THREE.Mesh(geom, fbMat), THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(fbG.vertex, fbG.fragment, 'glsl')).toEqual([])
         for (const hasF16 of [true, false]) {
           const label = `fallback, ${hasF16 ? 'half' : 'full'} precision`
-          const fbW = buildWithF16(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, hasF16)
+          const fbW = buildStages(new THREE.Mesh(geom, fbMat), THREE.WGSLNodeBuilder, [], hasF16 ? ['shader-f16'] : [])
           expect(shaderScopeErrors(fbW.vertex, fbW.fragment, 'wgsl'), label).toEqual([])
           expect(wgslTextureUse(fbW.fragment).sampledTextures, `${label}: sampled texture bindings`).toBeLessThanOrEqual(16)
           expectExplicitSampling(fbW.fragment, label)
@@ -201,8 +166,8 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
           pass.uniforms,
           { reversedDepth: true },
         )
-        const revW = buildWithF16(new THREE.Mesh(geom, revMat), THREE.WGSLNodeBuilder, true)
-        const revG = buildWithF16(new THREE.Mesh(geom, revMat), THREE.GLSLNodeBuilder, false)
+        const revW = buildStages(new THREE.Mesh(geom, revMat), THREE.WGSLNodeBuilder, [], ['shader-f16'])
+        const revG = buildStages(new THREE.Mesh(geom, revMat), THREE.GLSLNodeBuilder)
         expect(shaderScopeErrors(revW.vertex, revW.fragment, 'wgsl')).toEqual([])
         expect(shaderScopeErrors(revG.vertex, revG.fragment, 'glsl')).toEqual([])
         expect(wgslTextureUse(revW.fragment).unresolvedTextureQueries).toEqual([])
@@ -214,7 +179,7 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
         const shiftedMat = new THREE.NodeMaterial()
         try {
           shiftedMat.fragmentNode = revMat.fragmentNode
-          const secondW = buildWithF16(new THREE.Mesh(geom, shiftedMat), THREE.WGSLNodeBuilder, false)
+          const secondW = buildStages(new THREE.Mesh(geom, shiftedMat), THREE.WGSLNodeBuilder)
           expect(shaderScopeErrors(secondW.vertex, secondW.fragment, 'wgsl')).toEqual([])
           expect(wgslTextureUse(secondW.fragment).unresolvedTextureQueries).toEqual([])
         } finally {
@@ -278,9 +243,9 @@ describe('Wave 41D: rideHullOverlay & showroom shader diet (#151, #445)', () => 
           [`paint-t${tier}`, paintMesh],
           [`tyre-t${tier}`, buggyTyreMesh],
         ] as const) {
-          const f16 = buildWithF16(mesh, THREE.WGSLNodeBuilder, true)
-          const f32 = buildWithF16(mesh, THREE.WGSLNodeBuilder, false)
-          const glsl = buildWithF16(mesh, THREE.GLSLNodeBuilder, false)
+          const f16 = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
+          const f32 = buildStages(mesh, THREE.WGSLNodeBuilder)
+          const glsl = buildStages(mesh, THREE.GLSLNodeBuilder)
           expect(shaderScopeErrors(f16.vertex, f16.fragment, 'wgsl'), `${label} WGSL f16`).toEqual([])
           expect(shaderScopeErrors(f32.vertex, f32.fragment, 'wgsl'), `${label} WGSL f32`).toEqual([])
           expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl'), `${label} GLSL`).toEqual([])
