@@ -8,7 +8,7 @@ import type { Terrain } from '../world/Terrain'
 import { RAPIER } from '../core/physics'
 import { hoverJumpFeedback, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
-import { seaFloeSkirt, seaFloeSlickAt } from '../../shared/seaFloeParams'
+import { skirtHoldDegrees } from '../../shared/seaFloeParams'
 import { hoverLowGravityDrive, hoverSkidFriction, autoDepth as hoverSubAutoDepth, autoHold as hoverSubAutoHold, autoReset as hoverSubAutoReset,
   planeGearing as hoverSubPlaneGearing, planeLimit as hoverSubPlaneLimit, planeRate as hoverSubPlaneRate,
   planePull as hoverSubPlanePull, climbAngle as hoverSubClimbAngle,
@@ -841,7 +841,7 @@ export class Hovercraft extends Vehicle {
     let sit=0
     if(adrift||this.skirtSat>0){
       // The ice's normal as the pads found it last step. Speed along the ice alone: sitting down is motion too.
-      const ice=this.avgNormal,holds=ice.y>ice.length()*Math.cos((seaFloeSlickAt.value+seaFloeSkirt.value)*Math.PI/180)
+      const ice=this.avgNormal,holds=ice.y>ice.length()*Math.cos(skirtHoldDegrees()*Math.PI/180)
       const idle=adrift&&holds&&this.wheelsGrounded>0&&Math.abs(this.input.x)<.05&&Math.abs(this.input.y)<.05&&!strafe&&!pressedSpecial&&v.x*v.x+v.z*v.z<SKIRT_STILL*SKIRT_STILL
       this.skirtRest=idle?this.skirtRest+dt:0
       this.skirtSat=this.skirtRest>=SKIRT_WAIT?Math.min(1,this.skirtSat+dt/SKIRT_SIT):Math.max(0,this.skirtSat-dt/SKIRT_LIFT)
@@ -1093,7 +1093,7 @@ export class Hovercraft extends Vehicle {
     if(sit>0&&adrift&&total>0){
       off.x+=v.x*dt;off.z+=v.z*dt
       let ax=-(SKIRT_SPRING*off.x+SKIRT_DAMPING*v.x),az=-(SKIRT_SPRING*off.z+SKIRT_DAMPING*v.z)
-      const most=2*g*Math.tan((seaFloeSlickAt.value+seaFloeSkirt.value)*Math.PI/180)*sit,pull=Math.hypot(ax,az)
+      const most=2*g*Math.tan(skirtHoldDegrees()*Math.PI/180)*sit,pull=Math.hypot(ax,az)
       if(pull>most){
         ax*=most/pull;az*=most/pull
         // Dragged, its spot comes along: the spring never holds more than it can pull.

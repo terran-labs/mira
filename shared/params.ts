@@ -461,22 +461,20 @@ export const surfaceIceGrip = defineParam({
   id: 'surface.grip.ice', label: 'Tyre grip on ice', group: 'Surfaces', scope: 'world',
   default: 0.55, min: 0.05, max: 1.5, step: 0.05,
 })
-/**
- * Tyre grip multiplier on floating sea-ice sheets and glacier floes (#1277).
- * Substantially increased from 0.35 to 0.90 so the Buggy and all wheeled vehicles can drive onto
- * a floating ice sheet, brake to a stop, carve tight turns, and play "push off the glacier" with
- * friends without sliding straight off into the sea.
- */
-export const surfaceSeaIceGrip = defineParam({
-  id: 'surface.grip.seaIce', label: 'Tyre grip on floating ice sheets', group: 'Surfaces', scope: 'world',
+/** Floating slabs rock under the vehicle. The fixed sea around them is skating ice (#1403). */
+export const surfaceIceSlabGrip = defineParam({
+  id: 'surface.grip.iceSlab', label: 'Tyre grip on floating ice slabs', group: 'Surfaces', scope: 'world',
   default: 0.9, min: 0.05, max: 1.5, step: 0.05,
 })
-/**
- * Rapier collider friction on floating sea-ice sheets (#1277).
- * Raised from 0.06 to 0.45 so hulls, bumpers, skids, roofs, and Zorbs hold cleanly on floating
- * ice sheets while staying distinct from the terrain heightfield's 1.0.
- */
-export const surfaceSeaIceFriction = defineParam({
-  id: 'surface.friction.seaIce', label: 'Collider friction on floating ice sheets', group: 'Surfaces', scope: 'world',
+export const surfaceIceSlabFriction = defineParam({
+  id: 'surface.friction.iceSlab', label: 'Collider friction on floating ice slabs', group: 'Surfaces', scope: 'world',
   default: 0.45, min: 0.05, max: 1.0, step: 0.05,
+})
+export const surfaceSeaIceGrip = defineParam({
+  id: 'surface.grip.seaIce', label: 'Tyre grip on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+export const surfaceSeaIceFriction = defineParam({
+  id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.06, min: 0.05, max: 1.0, step: 0.01,
 })

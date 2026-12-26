@@ -35,7 +35,7 @@
  * (the room's part is src/net). Offline, this client integrates them all.
  */
 import * as THREE from 'three/webgpu'
-import { surfaceSeaIceFriction } from '../../../../shared/params'
+import { surfaceIceSlabFriction } from '../../../../shared/params'
 import { seaFloeMid, seaFloeNear, seaFloeSlick, seaFloeSlickAt, seaFloeSlickFrom, seaFloeSwell } from '../../../../shared/seaFloeParams'
 import { wrapCoord } from '../../../../shared/wrap'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
@@ -69,7 +69,7 @@ const CUSHION_REACH = 1.6, DOWNWASH_REACH = 6
 const CLOCK_GAP = 0.5
 /** The share of the difference between the two clocks taken up each step. */
 const CLOCK_LEAN = 0.1
-/** The hardest a floe is pushed while it glides after a gap, m/s²: half of what holds on ice with a friction of 0.06, about what a tipped slab has. */
+/** The hardest a floe is pushed while it glides after a gap, m/s². */
 const GLIDE_ACCEL = 0.3
 /** The fastest a slab with a body is brought to the lean its simulator has, at its highest and beyond its own motion, m/s, and how hard that starts and stops, m/s²: a lift, not a kick. */
 const CATCH_UP = 3, CATCH_ACCEL = 5
@@ -154,10 +154,7 @@ const smooth = (u: number): number => { const v = Math.min(1, Math.max(0, u)); r
 const SEEN_OVER = 40
 const _qOwn = new THREE.Quaternion(), _qIce = new THREE.Quaternion()
 
-/**
- * What is left of level sea ice's hold on a slab that leans by `lean` degrees, for tyres and hulls alike:
- * all of it while nearly level, falling to `sea.floes.slick` as meltwater sheets across it.
- */
+/** Fraction of level slab traction at this lean in degrees, shared by tyres and hulls. */
 export function floeHold(lean: number): number {
   const from = seaFloeSlickFrom.value, full = Math.max(from + 0.1, seaFloeSlickAt.value)
   const u = Math.min(1, Math.max(0, (lean - from) / (full - from))), ease = u * u * (3 - 2 * u)
@@ -688,8 +685,8 @@ export class Floes {
       // The top's triangles act as one face: without the flag their seams stop whatever slides over them.
       const top = RAPIER.ColliderDesc.trimesh(solid.top, solid.topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       slot.colliders.push(
-        world.createCollider(top.setCollisionGroups(ice).setFriction(surfaceSeaIceFriction.value).setRestitution(0), slot.body),
-        world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceSeaIceFriction.value).setRestitution(0), slot.body),
+        world.createCollider(top.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
+        world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
         // The underside grips nothing, and takes the lesser friction of any pair: see floeSolid.
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
@@ -714,9 +711,9 @@ export class Floes {
       if (dx || dz) { p.x += dx; p.z += dz; s.body.setTranslation(p, false) }
       s.body.setNextKinematicTranslation(pNext)
       s.body.setNextKinematicRotation(qNext)
-      // A hull, a skid or a Zorb slides off a tipped slab as a tyre does: level, the ice holds as the sheet does (#1277).
+      // Apply the same tilt curve to both solid faces. The keel stays frictionless.
       const lean = Math.acos(Math.max(-1, 1 - 2 * (qNext.x * qNext.x + qNext.z * qNext.z))) * 180 / Math.PI
-      const friction = surfaceSeaIceFriction.value * floeHold(lean), [top, slab] = s.colliders
+      const friction = surfaceIceSlabFriction.value * floeHold(lean), [top, slab] = s.colliders
       if (Math.abs(top.friction() - friction) > 0.002) { top.setFriction(friction); slab.setFriction(friction) }
     }
   }
@@ -815,7 +812,7 @@ export class Floes {
   under(x: number, y: number, z: number): boolean { return this.gripOn(x, y, z) > 0 }
 
   /**
-   * Tyre grip at (x, y, z) as a share of the grip on level ice: 0 when the point is not on a
+   * Tyre grip at (x, y, z) as a share of the grip on a level slab: 0 when the point is not on a
    * floe's top, 1 on a level floe, falling to `sea.floes.slick` as the floe tips.
    */
   gripOn(x: number, y: number, z: number): number {

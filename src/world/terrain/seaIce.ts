@@ -6,7 +6,7 @@
  *    the same window of ground as the terrain's heightfield and moved with it;
  *  - the sea's meshes drawn with an ice material: pale floes, blue only in the cracks
  *    between them and in shadow, a little gloss.
- * Inland Alpine ice uses the same material and friction with its own clipped surfaces.
+ * Inland Alpine ice uses the same material with its own clipped surfaces.
  */
 import * as THREE from 'three/webgpu'
 import { Fn, If, Loop, abs, attribute, cameraPosition, color, dot, float, floor, glslFn, int, min, mix, output, positionLocal, positionWorld, select, smoothstep, uint, uniform, uniformArray, vec2, vec3, vec4, wgslFn } from 'three/tsl'
@@ -27,8 +27,10 @@ import { LEAD_LIP, SUNK_SIZE, sunkIceDepth } from './sunkIce'
 import { resolvedQualityProfile } from '../../core/quality'
 import { shadeAt } from './seamShift'
 
-/** Default collider friction of a body on the floating ice sheet (#1277): the heightfield's is 1. */
+/** Default collider friction of a body on the frozen sea: the heightfield's is 1. */
 export const SEA_ICE_FRICTION = surfaceSeaIceFriction.def.default
+/** Frozen lakes and rivers keep their existing friction when the sea is retuned. */
+export const INLAND_ICE_FRICTION = 0.45
 /** Half the slab's thickness. Thick enough that nothing tunnels through it at speed. */
 const SLAB = 2
 
