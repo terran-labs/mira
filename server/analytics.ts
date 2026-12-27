@@ -373,12 +373,13 @@ export function cleanClientPost(body: unknown, rawKey: unknown, geo: Geo, channe
       return { key, row: { event: 'client', common, extra: { vehicle: kind, ref: facts.ref } } }
     }
     if (kind === 'entry_done' || kind === 'entry_giveup') {
-      // Automated browsers carry auto: 1 (clientFacts, #759) and are excluded from entry timing (#1134).
-      if (b.auto === 1 || b.auto === true) return null
+      // Only human entries with a usable device and renderer belong in the breakdown.
+      if (b.auto !== undefined || !facts.device || !facts.backend) return null
       if (typeof b.attempt !== 'number' || !Number.isInteger(b.attempt) || b.attempt < 0 || b.attempt > ENTRY_MAX_SECONDS) {
         return null
       }
-      return { key, row: { event: 'client', common, extra: { vehicle: kind, seconds: b.attempt } } }
+      const entry = { ...EMPTY_COMMON, channel, build: facts.build, device: facts.device, backend: facts.backend }
+      return { key, row: { event: 'client', common: entry, extra: { vehicle: kind, seconds: b.attempt } } }
     }
     const attempt = Number.isInteger(b.attempt) && (b.attempt as number) >= 0 && (b.attempt as number) < 1000 ? (b.attempt as number) : 0
     return { key, row: { event: 'client', common, extra: { vehicle: kind, seconds: attempt } } }

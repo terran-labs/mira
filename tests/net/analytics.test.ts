@@ -362,7 +362,7 @@ describe('client posts and the Worker', () => {
   it('POST /e stores valid entry_done and entry_giveup seconds, rejects malformed payloads, and drops automated browsers (#1134)', async () => {
     const geo = geoOf({ country: 'US', continent: 'NA' }, 'production')
     const done = cleanClientPost({
-      type: 'event', kind: 'entry_done', attempt: 17, device: 'phone', backend: 'webgl2', aid: AID,
+      type: 'event', kind: 'entry_done', attempt: 17, device: 'phone', backend: 'webgl2', aid: AID, recipe: 'private', ref: 'invite',
     }, AID, geo, 'production')
     expect(done).not.toBeNull()
     expect(done!.row.event).toBe('client')
@@ -374,6 +374,7 @@ describe('client posts and the Worker', () => {
     expect(donePt.blobs[5]).toBe('phone')
     expect(donePt.blobs[6]).toBe('webgl2')
     expect(donePt.blobs[10]).toBe('entry_done')
+    expect(donePt.blobs.filter(Boolean)).toEqual(['client', 'production', 'phone', 'webgl2', 'entry_done'])
     expect(donePt.doubles[0]).toBe(17)
 
     const giveup = cleanClientPost({
@@ -382,6 +383,9 @@ describe('client posts and the Worker', () => {
     expect(giveup).not.toBeNull()
     expect(giveup!.row.extra.vehicle).toBe('entry_giveup')
     expect(giveup!.row.extra.seconds).toBe(30)
+    for (const invalid of [{ backend: 'metal' }, { device: 'unknown' }, { device: undefined }, { backend: undefined }, { auto: '1' }]) {
+      expect(cleanClientPost({ type: 'event', kind: 'entry_done', attempt: 4, device: 'desktop', backend: 'webgpu', ...invalid }, AID, geo, 'production')).toBeNull()
+    }
 
     // Automated browsers (auto: 1 from navigator.webdriver, #759) are excluded server-side too.
     expect(cleanClientPost({ type: 'event', kind: 'entry_done', attempt: 5, auto: 1, device: 'desktop', backend: 'webgpu' }, AID, geo, 'production')).toBeNull()

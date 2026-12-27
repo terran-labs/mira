@@ -6,7 +6,7 @@ import { cleanClientPost, dataPoint, NO_GEO } from '../../server/analytics'
 import {
   anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, ENTRY_MAX_SECONDS, EVENTS_PER_PAGE,
   PAGE_KEY, recordInvitedPlay, recordRoomEntry, reportCrash, reportEntry, reportEvent, reportInvite,
-  resetEntryReport, setReportContext, setReportTransport, stackHash, topFrames,
+  setReportContext, setReportTransport, stackHash, topFrames,
 } from '../../src/net/analytics'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
@@ -203,57 +203,54 @@ describe('crash and health reports', () => {
     expect(beaconMock).not.toHaveBeenCalled()
   })
 
-  // Bug (#1134): entry timing sent more than once per page, conflating finished vs give-up,
-  // sending from webdriver/automated browsers, throwing on failure, or dropping backend.
-  it('sends entry timing once per page, distinguishes done vs giveup, and skips webdriver browsers (#1134)', () => {
-    const sent: { body: Record<string, unknown>; key: string }[] = []
-    setReportContext(() => ({}))
-    setReportTransport((body, key) => { sent.push({ body: JSON.parse(body), key }) })
+  it('sends only bounded first-entry facts without the player, campaign, room, cookies or referral URL (#1134)', () => {
+    const post = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    vi.stubGlobal('fetch', post)
+    setReportContext(() => ({ name: 'Private', room: 'Private', recipe: 'x'.repeat(5000), backend: 'webgl' }))
+    setReportTransport(defaultReportTransport)
+    try {
+      expect(post).not.toHaveBeenCalled()
+      reportEntry('done', 15_001, 'webgpu')
+      reportEntry('giveup', 32_000, 'webgl')
+      expect(post).toHaveBeenCalledOnce()
+      const [url, init] = post.mock.calls[0]
+      expect(url).toBe(`/e?k=${PAGE_KEY}`)
+      expect(init).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' })
+      const raw = String(init?.body)
+      expect(new TextEncoder().encode(raw).length).toBeLessThan(160)
+      expect(JSON.parse(raw)).toEqual({
+        type: 'event', kind: 'entry_done', attempt: 16, backend: 'webgpu', device: 'desktop', build: expect.any(String),
+      })
+    } finally { setReportContext(() => ({})) }
+  })
 
-    // Automated browser (navigator.webdriver === true) sends nothing and does not poison later tests.
-    vi.stubGlobal('navigator', { webdriver: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
+  it('excludes automated and invalid samples and never retries a failed post (#1134)', () => {
+    const send = vi.fn(() => { throw new Error('offline') })
+    vi.stubGlobal('navigator', { webdriver: true })
+    setReportTransport(send)
     reportEntry('done', 4_200, 'webgpu')
-    reportEvent('entry_giveup', 18)
-    expect(sent).toHaveLength(0)
-
-    // Normal desktop WebGPU entry finishes in 4.6 s -> rounds to 5 whole seconds; second call is ignored.
-    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
-    reportEntry('done', 4_600, 'webgpu')
-    reportEntry('giveup', 22_000, 'webgl')
-    reportEvent('entry_done', 9)
-    expect(sent).toHaveLength(1)
-    expect(sent[0].body.type).toBe('event')
-    expect(sent[0].body.kind).toBe('entry_done')
-    expect(sent[0].body.attempt).toBe(5)
-    expect(sent[0].body.backend).toBe('webgpu')
-    expect(sent[0].body.auto).toBeUndefined()
-
-    // Resetting per-page state lets a give-up report fire once with WebGL 2 mapping and clamped bounds.
-    resetEntryReport()
-    reportEntry('giveup', 18_400, 'webgl')
-    reportEntry('done', 2_000, 'webgpu')
-    expect(sent).toHaveLength(2)
-    expect(sent[1].body.kind).toBe('entry_giveup')
-    expect(sent[1].body.attempt).toBe(18)
-    expect(sent[1].body.backend).toBe('webgl2')
-
-    // Non-finite, negative, and huge durations clamp cleanly, and failing transport never throws.
-    resetEntryReport()
-    reportEntry('done', Number.NaN, 'webgpu')
-    expect(sent[2].body.attempt).toBe(0)
-    resetEntryReport()
-    reportEntry('giveup', (ENTRY_MAX_SECONDS + 500) * 1000, 'webgpu')
-    expect(sent[3].body.attempt).toBe(ENTRY_MAX_SECONDS)
-    setReportTransport(() => { throw new Error('offline') })
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    for (const ms of [Number.NaN, -1, Infinity]) {
+      setReportTransport(send)
+      reportEntry('done', ms, 'webgpu')
+    }
+    expect(send).not.toHaveBeenCalled()
+    setReportTransport(send)
     expect(() => reportEntry('done', 3_000, 'webgpu')).not.toThrow()
-    // Even if EVENTS_PER_PAGE was already exhausted earlier on the page, the single entry report still fires.
-    const afterBudget: Record<string, unknown>[] = []
-    setReportTransport((body) => { afterBudget.push(JSON.parse(body)) })
+    reportEntry('done', 4_000, 'webgpu')
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the entry result separate from the health event budget and caps whole seconds (#1134)', () => {
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    const sent: Record<string, unknown>[] = []
+    setReportTransport(body => { sent.push(JSON.parse(body)) })
     for (let i = 0; i < EVENTS_PER_PAGE + 5; i++) reportEvent('ws_fail', i)
-    expect(afterBudget).toHaveLength(EVENTS_PER_PAGE)
-    reportEntry('done', 16_200, 'webgpu')
-    expect(afterBudget).toHaveLength(EVENTS_PER_PAGE + 1)
-    expect(afterBudget.at(-1)?.kind).toBe('entry_done')
-    expect(afterBudget.at(-1)?.attempt).toBe(16)
+    expect(sent).toHaveLength(EVENTS_PER_PAGE)
+    reportEntry('giveup', (ENTRY_MAX_SECONDS + 500) * 1000, 'webgl')
+    reportEntry('done', 2_000, 'webgpu')
+    expect(sent).toHaveLength(EVENTS_PER_PAGE + 1)
+    expect(sent.at(-1)).toMatchObject({ kind: 'entry_giveup', attempt: ENTRY_MAX_SECONDS, backend: 'webgl2' })
   })
 })

@@ -10,7 +10,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { QualityController, vehicleShading } from '../../src/core/quality'
 import { Game, MANUAL_PREPARE_HARD_MS, MANUAL_PREPARE_SOFT_MS, type CoveredWarm, type System } from '../../src/core/Game'
 import { startupReportLines } from '../../src/core/diagnostics'
-import { defaultReportTransport, setReportContext, setReportTransport } from '../../src/net/analytics'
+import { defaultReportTransport, setReportTransport } from '../../src/net/analytics'
 import { WaterfallMist } from '../../src/world/water/mist'
 import { worldName } from '../../src/world/worldName'
 import { Shell } from '../../src/ui/Shell'
@@ -39,7 +39,14 @@ function entry(systems: System[], gpuDone: () => Promise<void>) {
   return { shell, render, entering, progress }
 }
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
+function entryReports() {
+  const sent: Record<string, unknown>[] = []
+  vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+  setReportTransport(body => { sent.push(JSON.parse(body)) })
+  return sent
+}
+
+afterEach(() => { setReportTransport(defaultReportTransport); vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 function flight() {
   vi.useFakeTimers()
@@ -346,6 +353,7 @@ it('holds input and stages a changed world until its destination draws are ready
 })
 
 it('opens play when GPU completion never arrives, even after a system fails', async () => {
+  const sent = entryReports()
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const laterSystem = vi.fn(async () => {})
   const gpuDone = vi.fn(() => new Promise<void>(() => {}))
@@ -353,8 +361,10 @@ it('opens play when GPU completion never arrives, even after a system fails', as
     { warmCovered: async () => { throw new Error('broken effect') } },
     { warmCovered: laterSystem },
   ], gpuDone)
+  shell.game.backend = 'webgpu'
   await vi.advanceTimersByTimeAsync(2100)
   await entering
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', backend: 'webgpu' })])
   expect(gpuDone).toHaveBeenCalledOnce()
   expect(laterSystem).toHaveBeenCalledOnce()
   expect(shell.game.holdDraws).toBe(false)
@@ -365,13 +375,16 @@ it('opens play when GPU completion never arrives, even after a system fails', as
 })
 
 it('opens play after preparation stalls and prevents a late system from drawing', async () => {
+  const sent = entryReports()
   let resume!: () => void
   const waiting = new Promise<void>(resolve => { resume = resolve })
   const { shell, render, entering } = entry([{
     async warmCovered(warm: CoveredWarm) { await waiting; warm.draw() },
   }], async () => {})
+  shell.game.backend = 'webgpu'
   await vi.advanceTimersByTimeAsync(16_000)
   await entering
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', attempt: 15 })])
   expect(shell.game.holdDraws).toBe(false)
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   const calls = render.mock.calls.length
@@ -430,6 +443,7 @@ it('draws distant waterfall mist through the main camera chain before a pinned e
 })
 
 it('keeps a slow WebGL discovery and confirmation covered while both advance', async () => {
+  const sent = entryReports()
   vi.useFakeTimers()
   const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
   const game = Object.assign(Object.create(Game.prototype), {
@@ -440,6 +454,7 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
         await pause()
         progress('Preparing vehicles')
       }
+      return true
     },
   })
   const finished = vi.fn()
@@ -449,6 +464,7 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   await vi.runAllTimersAsync()
   await run
   expect(game.incompleteEntryLevel).toBeUndefined()
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', attempt: 48, backend: 'webgl2' })])
 })
 
 it('finishes progressing vehicle poses before starting the separate scenery budget', async () => {
@@ -1410,6 +1426,7 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
 })
 
 it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path with one ready() barrier (#151)', async () => {
+  const sent = entryReports()
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
   const warn = vi.spyOn(console, 'warn')
@@ -1482,6 +1499,7 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
   // The first draw, one discovery sweep, then one confirmation pass after the pipelines are built.
   expect(labels.filter(l => l === 'Preparing world')).toHaveLength(3)
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', backend: 'webgl2' })])
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')
   const idxFar = events.indexOf('farFleet')
@@ -1492,66 +1510,26 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(idxCpu).toBeGreaterThan(idxFar)
 })
 
-// Bug (#1134): Game.precompile failing to report first-entry duration/outcome once per page,
-// conflating clean finish vs timeout give-up, or reporting from webdriver browsers.
-it('reports first entry_done or entry_giveup once per page from Game.precompile and skips webdriver (#1134)', async () => {
+it('reports the first entry once, even across a second world, and never waits on reporting (#1134)', async () => {
   vi.useFakeTimers()
-  const sent: Record<string, unknown>[] = []
-  setReportContext(() => ({}))
-  try {
-    // Clean finish on WebGPU: emits entry_done once, ignores a second precompile on the same page.
-    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
-    setReportTransport((body) => { sent.push(JSON.parse(body)) })
-    const okGame = Object.assign(Object.create(Game.prototype), {
-      backend: 'webgpu',
-      renderer: {},
-      warmEntry: () => new Promise<void>(resolve => setTimeout(resolve, 4_200)),
-    })
-    const first = okGame.precompile()
-    await vi.advanceTimersByTimeAsync(4_200)
-    await first
-    const second = okGame.precompile()
-    await vi.advanceTimersByTimeAsync(4_200)
-    await second
-    expect(sent).toHaveLength(1)
-    expect(sent[0].kind).toBe('entry_done')
-    expect(sent[0].attempt).toBe(4)
-    expect(sent[0].backend).toBe('webgpu')
-
-    // Timeout give-up on WebGL 2: emits entry_giveup with >= 15 whole seconds and never throws on failing transport.
-    sent.length = 0
-    setReportTransport((body) => { sent.push(JSON.parse(body)) })
-    const stuckGame = Object.assign(Object.create(Game.prototype), {
-      backend: 'webgl',
-      renderer: {},
-      warmEntry: () => new Promise<void>(() => {}),
-    })
-    const timedOut = stuckGame.precompile()
-    await vi.runAllTimersAsync()
-    await timedOut
-    expect(sent).toHaveLength(1)
-    expect(sent[0].kind).toBe('entry_giveup')
-    expect(Number(sent[0].attempt)).toBeGreaterThanOrEqual(15)
-    expect(sent[0].backend).toBe('webgl2')
-
-    // Automated browser (navigator.webdriver === true) reports nothing.
-    sent.length = 0
-    vi.stubGlobal('navigator', { webdriver: true, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
-    setReportTransport((body) => { sent.push(JSON.parse(body)) })
-    const autoRun = okGame.precompile()
-    await vi.advanceTimersByTimeAsync(4_200)
-    await autoRun
-    expect(sent).toHaveLength(0)
-
-    // Throwing transport never delays or breaks Game.precompile.
-    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome', maxTouchPoints: 0 })
-    setReportTransport(() => { throw new Error('transport down') })
-    const safeRun = okGame.precompile()
-    await vi.advanceTimersByTimeAsync(4_200)
-    await expect(safeRun).resolves.toBeUndefined()
-  } finally {
-    setReportTransport(defaultReportTransport)
-  }
+  const sent = entryReports()
+  const game = Object.assign(Object.create(Game.prototype), {
+    systems: [], backend: 'webgpu', renderer: {},
+    warmEntry: () => new Promise<boolean>(resolve => setTimeout(() => resolve(true), 4_000)),
+  })
+  const first = game.precompile()
+  await vi.advanceTimersByTimeAsync(3_999)
+  expect(sent).toHaveLength(0)
+  await vi.advanceTimersByTimeAsync(1)
+  await first
+  const second = game.precompile()
+  await vi.advanceTimersByTimeAsync(4_000)
+  await second
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_done', attempt: 4, backend: 'webgpu' })])
+  setReportTransport(() => { throw new Error('transport down') })
+  const safe = game.precompile()
+  await vi.runAllTimersAsync()
+  await expect(safe).resolves.toBeUndefined()
 })
 
 it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain target (#1252)', async () => {

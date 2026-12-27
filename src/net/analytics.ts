@@ -8,9 +8,9 @@
  * - Entry campaign tag (?ref=): read once at first load, cleaned (lower-case letters, digits,
  *   dash, at most 24 characters, else dropped), kept for the tab, and sent with each hello.
  *   It never selects a room or a world; src/ui/LobbyAddress.ts removes it from the bar.
- * - Reports to /e: at most CRASHES_PER_PAGE crash reports (one per distinct stack) and
- *   EVENTS_PER_PAGE health events per page load, sent with sendBeacon (fetch with keepalive
- *   as a fallback), never awaited, never retried. A crash loop costs a handful of requests.
+ * - Reports to /e: at most CRASHES_PER_PAGE crash reports (one per distinct stack),
+ *   EVENTS_PER_PAGE health events and one first-entry result per page load.
+ *   The entry result uses credential-free keepalive fetch, never awaited or retried.
  */
 import { levelNumber, qualityLevel } from '../core/quality'
 import { deviceClassSync as deviceClass } from '../core/device'
@@ -127,7 +127,7 @@ export function clientFacts(backend: 'webgpu' | 'webgl' | string | undefined): {
 // ---------------------------------------------------------------------------------------------
 // Reports to /e
 
-export type ClientEvent = 'arrive' | 'physics_retry' | 'physics_fail' | 'ws_fail' | 'entry_done' | 'entry_giveup'
+export type ClientEvent = 'arrive' | 'physics_retry' | 'physics_fail' | 'ws_fail'
 export type CrashKind = 'device_lost' | 'error' | 'rejection' | 'physics_wasm' | 'ws_connect'
 
 /** What the game can say about where it is, read when a report is made. Never throws out. */
@@ -181,9 +181,6 @@ export function setReportTransport(fn: Send): void {
   stacksSent.clear()
 }
 
-/** Tests. */
-export function resetEntryReport(): void { entrySent = false }
-
 export function reportInvite(kind: InviteEvent): void {
   try {
     if (inviteCount >= 100) return
@@ -216,10 +213,6 @@ function base(c: ReportContext): { key: string; body: Record<string, unknown> } 
 /** A health or tagged-arrival event (bounded per page). */
 export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void {
   try {
-    if (kind === 'entry_done' || kind === 'entry_giveup') {
-      reportEntry(kind === 'entry_done' ? 'done' : 'giveup', Number.isFinite(attempt) ? attempt * 1000 : 0)
-      return
-    }
     if (events >= EVENTS_PER_PAGE) return
     events++
     const { key, body } = base(readContext())
@@ -233,24 +226,17 @@ export function reportEvent(kind: ClientEvent, attempt = 0, ref?: string): void 
   } catch { /* never affects play */ }
 }
 
-/**
- * First entry warm-up duration (whole seconds) and outcome, posted at most once per page (#1134).
- * Automated browsers (navigator.webdriver === true) are excluded using the same signal as
- * clientFacts (#759). Never awaited, never retried, never throws.
- */
-export function reportEntry(outcome: 'done' | 'giveup', durationMs: number, backendOverride?: string): void {
+/** Report only the first covered warm-up. Use the page key and omit identity and room context. */
+export function reportEntry(outcome: 'done' | 'giveup', durationMs: number, renderer: 'webgpu' | 'webgl'): void {
+  if (entrySent) return
+  entrySent = true
   try {
-    if (entrySent) return
-    if (typeof navigator !== 'undefined' && navigator.webdriver === true) return
-    entrySent = true
-    const c = readContext()
-    const ctx = backendOverride && !c.backend ? { ...c, backend: backendOverride } : c
-    const { key, body } = base(ctx)
-    const seconds = Number.isFinite(durationMs)
-      ? Math.min(ENTRY_MAX_SECONDS, Math.max(0, Math.round(durationMs / 1000)))
-      : 0
-    const kind: ClientEvent = outcome === 'done' ? 'entry_done' : 'entry_giveup'
-    send(JSON.stringify({ ...body, type: 'event', kind, attempt: seconds }), key)
+    if (typeof navigator === 'undefined' || navigator.webdriver || !Number.isFinite(durationMs) || durationMs < 0) return
+    // Round up so 15,001 ms counts as over 15 seconds but 15,000 ms does not.
+    const attempt = Math.min(ENTRY_MAX_SECONDS, Math.ceil(durationMs / 1000))
+    const kind = outcome === 'done' ? 'entry_done' : 'entry_giveup'
+    const backend = renderer === 'webgl' ? 'webgl2' : renderer
+    send(JSON.stringify({ type: 'event', kind, attempt, backend, device: deviceClass(), build: buildVersion() }), PAGE_KEY, true)
   } catch { /* never affects play */ }
 }
 

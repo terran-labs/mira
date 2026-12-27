@@ -187,5 +187,5 @@ test('entry warm-up counts >15s and give-ups weighted by sample interval, split 
   assert.match(text, /webgl2\s+7 entries, 6 over 15 s, 3 gave up/)
   assert.match(text, /Entries by device and backend:/)
   assert.match(text, /phone \/ webgl2\s+6 entries, 6 over 15 s, 2 gave up/)
-  assert.match(text, /pages closed while still loading are not counted\./)
+  assert.match(text, /pages closed while still loading are not counted\./i)
 })

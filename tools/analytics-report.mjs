@@ -280,7 +280,8 @@ export function format(r, window) {
     'Entries by device:', ...entryLines(entries.byDevice),
     'Entries by backend:', ...entryLines(entries.byBackend),
     'Entries by device and backend:', ...entryLines(entries.byDeviceBackend),
-    'Entry figures count only pages that finish preparing or give up; pages closed while still loading are not counted.',
+    'The first graphics warm-up on each page counts once. Times round up to whole seconds.',
+    'Give-ups include timeouts and failures, including the final GPU wait. Pages closed while still loading are not counted.',
     'Crash and health rows are reported by clients to an open endpoint and are not authenticated: read them as indications.',
     'Each row carries its channel; this report shows one channel at a time (--channel).',
   ].join('\n')
