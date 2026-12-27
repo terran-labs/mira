@@ -2,6 +2,7 @@ import { growTimber } from '../timber'
 import type { HardParts, HardRole } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { closeTubes, type Grid } from '../tubeJoin'
 
 export const species = ['bristlecone', 'sunrose', 'chimes'] as const
 export type GlacialSpeciesKind = (typeof species)[number]
@@ -71,7 +72,7 @@ export function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, measure
     tissue: number[] = [],
     index: number[] = []
   /** Tubes, as [first vertex, sides, rings]: their first and last columns are one line on the skin. */
-  const tubes: number[][] = []
+  const tubes: Grid[] = []
   /** Vertices whose normal leans to another surface's, as [vertex, share, x, y, z]. */
   const leans: number[][] = []
   function put(s: Sample, u: number, v: number) {
@@ -519,16 +520,7 @@ export function grow(kind: GlacialSpeciesKind, tier: Tier, seed: number, measure
   const normal = geo.getAttribute('normal')
   const n = new V(),
     m = new V()
-  // A tube closes on itself: the two columns that meet there share one normal, or the light
-  // breaks along a hard line from its foot to its end.
-  for (const [first, sides, rings] of tubes)
-    for (let j = 0; j <= rings; j++) {
-      const a = first + j * (sides + 1),
-        b = a + sides
-      n.fromBufferAttribute(normal, a).add(m.fromBufferAttribute(normal, b)).normalize()
-      normal.setXYZ(a, n.x, n.y, n.z)
-      normal.setXYZ(b, n.x, n.y, n.z)
-    }
+  closeTubes(geo, tubes)
   for (const [k, share, x, y, z] of leans) {
     n.fromBufferAttribute(normal, k).lerp(m.set(x, y, z), share).normalize()
     normal.setXYZ(k, n.x, n.y, n.z)

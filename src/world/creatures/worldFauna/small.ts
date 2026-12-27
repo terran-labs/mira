@@ -64,6 +64,8 @@ export interface SmallLook {
 /** A small animal built to be driven by `creatures/rig.ts`. */
 export interface SmallAnimal {
   rig: CreatureRig
+  /** What `animate` and the rig turn as one body, for a fade between two poses. */
+  turns?: THREE.Object3D[]
   /** Rear up or carry the fore paws for the moment, before the rig is applied. Display only. */
   posture(pose: CreaturePose, member: CreatureMember, look: SmallLook): void
   animate(t: number, look: SmallLook): void
