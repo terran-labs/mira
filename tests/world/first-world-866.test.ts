@@ -9,6 +9,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../src/core/publicWorlds'
 import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
 import type { BootGround } from '../../src/world/terrain/bootTerrain'
+import { CaveGlowWorms } from '../../src/world/terrain/caves/glowWorms/CaveGlowWorms'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
 
 /**
@@ -251,5 +252,23 @@ describe('the world built in pieces', () => {
         expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
       }
     }, 120_000)
+  }
+
+  // Its two materials belong to no mesh yet, so nothing in the scene could give them back.
+  for (const id of ['alpine', 'archipelago', 'swamp']) {
+    it(`${id}: a build stopped right after the glow worms gives back both their materials`, () => {
+      applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
+      const { game, systems } = stage()
+      const job = terrainSteps(game, worldSeed.value)
+      const last = () => systems[systems.length - 1]
+      while (!(last() instanceof CaveGlowWorms)) expect(job.next().done).toBeFalsy()
+      const { material, washMaterial } = last() as unknown as Record<'material' | 'washMaterial', THREE.Material | null>
+      const freed = vi.fn()
+      expect([material, washMaterial]).not.toContain(null)
+      for (const m of [material!, washMaterial!]) m.addEventListener('dispose', freed)
+      job.return(undefined as never)
+      expect(freed).toHaveBeenCalledTimes(2)
+      expect(systems).toEqual([])
+    }, 60_000)
   }
 })
