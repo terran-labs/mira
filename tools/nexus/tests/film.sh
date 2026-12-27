@@ -11,8 +11,11 @@ printf '#!/bin/bash\nsleep "${2##*-}"; echo "NEXUS CAPTURE DONE x rc=0 wall=1s"\
 N=$(date +%s)
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",${4:-}\"args\":[\"x\",\"$1\"],\"added\":$((N - $3 * 60))}" > "$W/.$1"; mv "$W/.$1" "$W/$1.json"; }
 J a-6 capture 9; J b-8 capture 8; J c-20 capture 7; J d-22 capture 6; for n in 1 2 3; do J "late$n-4" capture 2; done
-( sleep 4; J film-8 film 1 '"next":true,'; sleep 45; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
-python3 -I "$NEW" work --hours 0.03 --memory 40 > "$H/work.log" 2>&1; wait
+# Each step waits for the one before it and not for a clock: a busy machine needs longer than four seconds to start a worker.
+seen() { local n=0; until [ -e "$H/mira-queue/$1.json" ] || [ $n -gt 400 ]; do sleep 0.2; n=$((n + 1)); done; }
+( for j in a-6 b-8 c-20 d-22; do seen "running/$j"; done; J film-8 film 1 '"next":true,'
+  for j in film-8 c-20 d-22 late1-4 late2-4 late3-4; do seen "done/$j"; done; python3 -I "$NEW" drain ) > /dev/null 2>&1 &
+python3 -I "$NEW" work --hours 0.05 --memory 40 > "$H/work.log" 2>&1; wait
 python3 -I - "$H/work.log" "$H/mira-queue/done" <<'PY'
 import re, sys
 from pathlib import Path

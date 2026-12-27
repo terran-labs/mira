@@ -94,8 +94,9 @@ Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, n
 # One whose pictures cannot be read: half a folder must not pass for a whole one.
 U=$(Q add capture "$C" 915-unread -- 1.2 | tail -1); until_ 'grep -q "could not be packed" "$M/away.log"'
 echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'
-# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one.
-echo 20 > "$B/idle"; sleep 2; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
+# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one. They
+# are free only once both adds are through: on a busy machine the worker here took the first one before the second came.
+echo 20 > "$B/idle"; sleep 2; full; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; echo 90 > "$B/cores"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
 HOME="$N" python3 -I "$NEW" add --away capture "$C" 917-fps -- 1 > /dev/null 2> "$N/only-said.txt"; echo "rc=$?" >> "$N/only-said.txt"; echo 85 > "$B/idle"; until_ '[ "$(has done "$X")" = 1 ]'
 # One it cannot make goes there three times and ends. And one with 250 MB of pictures, which never pass through a script's memory.
 Z=$(Q add --away --base capture "$C2" 918-never -- 1 | tail -1); until_ '[ "$(has done "$Z")" = 1 ]'; Q wait "$Z" > "$N/never.txt"

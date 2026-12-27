@@ -12,13 +12,18 @@ S() { local n="$1"; shift; (exec -a "sshd-session: t@notty" bash -c 'python3 -I 
 E() { mv "$H/mira-queue/waiting/$1.json" "$H/mira-queue/done/$1.json"; }  # the job ends, as far as a wait can see
 one=$(A t1 900-one); two=$(A t1 900-two); three=$(A t1 900-three); other=$(A t2 900-other); last=$(A t3 900-last)
 for i in "$one" "$two" "$three" "$other" "$last"; do echo "result of $i" > "$H/mira-queue/results/$i.txt"; done
-S first "$one" "$two"; sleep 2
-S second "$three"; S guest "$other"; sleep 3
-NEXUS_SESSIONS=0 S full "$last"; sleep 2
+# Each step waits for the one before it and not for a clock. A wait has looked at the other connections once its process
+# sleeps and has used no more time for a second; before that the next one could come first and the wrong one is refused.
+until_() { local n=0; until eval "$1" || [ $n -gt 300 ]; do sleep 0.2; n=$((n + 1)); done; }
+settled() { local n=0 was='' now; while [ $n -lt 60 ]; do now=$(ps -axww -o state=,time=,command= | grep "[n]exus-queue.py wait $*$" | grep '^S' | grep -v bash | awk '{print $2}' | head -1)
+  [ -n "$now" ] && [ "$now" = "$was" ] && return; was="$now"; sleep 1; n=$((n + 1)); done; }
+S first "$one" "$two"; settled "$one" "$two"
+S second "$three"; S guest "$other"; until_ '[ -s "$H/second.rc" ]'; settled "$other"
+NEXUS_SESSIONS=0 S full "$last"; until_ '[ -s "$H/full.rc" ]'
 python3 -I "$NEW" wait "$three" > "$H/plain.txt" 2>&1 & plain=$!
-E "$two"; sleep 4
-cp "$H/guest.txt" "$H/guest-before.txt"; kill "$(cat "$H/guest.pid")"; sleep 6
-ps -axww -o command= | grep -c "[n]exus-queue.py wait $other" > "$H/orphans"
+E "$two"; until_ '[ -s "$H/first.rc" ]'
+cp "$H/guest.txt" "$H/guest-before.txt"; kill "$(cat "$H/guest.pid")"
+left() { ps -axww -o command= | grep -c "[n]exus-queue.py wait $other"; }; until_ '[ "$(left)" = 0 ]'; left > "$H/orphans"
 E "$three"; wait $plain; echo $? > "$H/plain.rc"
 python3 -I "$NEW" wait "$one" '../x' > "$H/odd.txt" 2>&1; echo $? > "$H/odd.rc"
 F=0; ok() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; F=$((F + 1)); fi; N=$((N + 1)); }; N=0
