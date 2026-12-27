@@ -270,13 +270,15 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     body.yaw = turnTo(yawOf(resting[0], resting[1]), yawOf(dx, dz), settle)
     body.pitch = 0
     if (humping) {
+      // It takes the weight up with the first hump of four and lets it down with the last. Lower the
+      // head before the pause and lift it again afterwards.
+      const elapsed = local - (local < restAt ? HITCH_LEAD : again)
+      const heaves = ease(Math.min(elapsed, batch - elapsed) / .24)
       // The second four are a little less convinced than the first.
-      pose.hump = done < HITCH_HUMPS / 2 ? 1 : 0.85
+      pose.hump = (done < HITCH_HUMPS / 2 ? 1 : 0.85) * heaves
       pose.humpPhase = turn * Math.PI * 2
       pose.bend = 0.1 * settle * Math.sin(turn * Math.PI * 2)
-      // Lower the head before the pause and lift it again afterwards.
-      const elapsed = local - (local < restAt ? HITCH_LEAD : again)
-      pose.headPitch = -.15 * settle * ease(Math.min(elapsed, batch - elapsed) / .24)
+      pose.headPitch = -.15 * settle * heaves
     } else if (rest >= 0) {
       // Flat out, chin on the ice, eyes shut, breathing. Then one look to the side, and on.
       const lie = Math.sin(rest * Math.PI)
