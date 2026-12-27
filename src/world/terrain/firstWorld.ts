@@ -29,7 +29,7 @@ const WAITING_BUDGET_MS = 100
  * after its budget is spent, so this leaves room for the last step: no stop of 100 ms on a browser
  * slowed four times (#1435).
  */
-const OWN_GROUND_BUDGET_MS = 50
+const OWN_GROUND_BUDGET_MS = 40
 /** A setting may change many times in a row (a slider); wait for it to rest before starting again. */
 const SETTLE_MS = 150
 /** With the engine up, a worker that has not said one word in this long is not waited for. */

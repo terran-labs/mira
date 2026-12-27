@@ -788,7 +788,11 @@ export const forestPass = {
         yield
         for (const tree of giants.singles) place(tree)
         yield
-        if (young) for (const tree of redwoodCandidates(rwKinds, 'young').singles) place(tree)
+        if (young) {
+          const saplings = redwoodCandidates(rwKinds, 'young').singles
+          yield
+          for (const tree of saplings) place(tree)
+        }
       }
       // Giants, rings and the avenue in every prospect decide which groves the world keeps.
       yield* plan(false)

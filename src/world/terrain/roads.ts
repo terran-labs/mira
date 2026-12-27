@@ -29,7 +29,7 @@ import {
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
-import type { SliceStep } from '../../core/sliced'
+import { type SliceStep, drain } from '../../core/sliced'
 import { slicedPass } from './slicedPass'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
@@ -1122,7 +1122,13 @@ function* hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches:
 }
 
 /** Level the ground under every road and record the distance field for road paint. */
-export function flattenRoads(data: TerrainData, roads: readonly Road[]): void {
+export function flattenRoads(data: TerrainData, roads: readonly Road[]): void { drain(flattenRoadsSteps(data, roads)) }
+
+/** Road spans and heights levelled in one piece. */
+const FLATTEN_SPANS = 128
+const FLATTEN_HEIGHTS = 65536
+
+function* flattenRoadsSteps(data: TerrainData, roads: readonly Road[]): Generator<SliceStep, void> {
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
   const r2 = reach * reach
   const best = data.roadDist
@@ -1137,6 +1143,7 @@ export function flattenRoads(data: TerrainData, roads: readonly Road[]): void {
     const ptsLen = pts.length
     const segs = road.closed ? ptsLen : ptsLen - 1
     for (let s = 0; s < segs; s++) {
+      if (s % FLATTEN_SPANS === 0) yield
       const a = pts[s]
       const bPt = pts[s + 1 < ptsLen ? s + 1 : 0]
       const ax = a.x, az = a.z, bx = bPt.x, bz = bPt.z
@@ -1177,6 +1184,7 @@ export function flattenRoads(data: TerrainData, roads: readonly Road[]): void {
   }
   const h = data.heights
   for (let i = 0; i < h.length; i++) {
+    if (i % FLATTEN_HEIGHTS === 0) yield
     const d = best[i]
     if (d >= reach) continue
     const w = d <= ROAD_FLAT_HALF ? 1 : smoothstep(reach, ROAD_FLAT_HALF, d)
@@ -2241,7 +2249,8 @@ export const roadsPass = slicedPass('roads', function* (data) {
       yield* gradeMassifBanks(data)
       yield
       const preHeights = legacySave ? null : data.heights.slice()
-      flattenRoads(data, data.roads)
+      yield* flattenRoadsSteps(data, data.roads)
+      yield
       if (!legacySave && preHeights) {
         pendingRoadFinalizer.set(data, { ...meta, preHeights, postHeights: data.heights.slice() })
       }
@@ -2275,7 +2284,8 @@ export const roadsPass = slicedPass('roads', function* (data) {
     yield
     data.roads = [main, rim, foot, ...rawApproaches, ...hills]
     const preHeights = legacySave ? null : data.heights.slice()
-    flattenRoads(data, data.roads)
+    yield* flattenRoadsSteps(data, data.roads)
+    yield
     if (!legacySave && preHeights) {
       pendingRoadFinalizer.set(data, {
         style: 0, main, rim, foot, rawApproaches, hills,

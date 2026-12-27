@@ -734,8 +734,9 @@ function dilateGradientMask(src: Uint8Array, n: number): Uint8Array {
   return out
 }
 
-/** Rows of the erosion filter and of the last blend, and cells of the pit flood, done in one piece. */
+/** Rows of the erosion filter, of its slopes and of the last blend, and cells of the pit flood, done in one piece. */
 const EROSION_ROWS = 64
+const SLOPE_ROWS = 256
 const COMPOSE_ROWS = 96
 const FLOOD_CELLS = 16384
 
@@ -833,6 +834,7 @@ function* erosionFilter(
     masks = new Array(validSpacings.length)
     masks[validSpacings.length - 1] = finalNeedMask
     for (let idx = validSpacings.length - 2; idx >= 0; idx--) {
+      yield
       masks[idx] = dilateGradientMask(masks[idx + 1]!, n)
     }
   }
@@ -851,6 +853,7 @@ function* erosionFilter(
     const need = masks ? masks[sIdx] : null
 
     for (let j = 0; j < n; j++) {
+      if (j % SLOPE_ROWS === 0) yield
       const up = (j + 2 < n ? j + 2 : j + 2 - n) * n
       const down = (j >= 2 ? j - 2 : j - 2 + n) * n
       const row = j * n

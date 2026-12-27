@@ -1588,6 +1588,9 @@ export const ridgeSmoothPostRoadSnapshotPass: TerrainPass = {
   },
 }
 
+/** Rows of the height field in one piece of the ridge smoothing. */
+const RIDGE_ROWS = 64
+
 export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
     const snap = preFeatureSnapshots.get(data)
     preFeatureSnapshots.delete(data)
@@ -1657,6 +1660,7 @@ export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
       const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
     for (let iz = 0; iz < period; iz++) {
+        if (iz && iz % RIDGE_ROWS === 0) yield
         const zm = iz === 0 ? period - 1 : iz - 1
         const zp = iz === period - 1 ? 0 : iz + 1
         const rowM = zm * period
@@ -1719,6 +1723,7 @@ export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
       const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
     for (let iz = 0; iz < period; iz++) {
+        if (iz && iz % RIDGE_ROWS === 0) yield
         const hRow = iz * n
         const sRow = iz * period
         for (let ix = 0; ix < period; ix++) {
@@ -1745,6 +1750,7 @@ export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
         const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
     for (let iz = 0; iz < period; iz++) {
+          if (iz && iz % RIDGE_ROWS === 0) yield
           const zm = iz === 0 ? period - 1 : iz - 1
           const zp = iz === period - 1 ? 0 : iz + 1
           const rowM = zm * period, rowC = iz * period, rowP = zp * period
@@ -1857,9 +1863,11 @@ export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
       }
     }
 
+    yield
     const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
     for (let iz = 0; iz < period; iz++) {
+      if (iz && iz % RIDGE_ROWS === 0) yield
       const hRow = iz * n
       const sRow = iz * period
       for (let ix = 0; ix < period; ix++) {
@@ -1900,6 +1908,7 @@ export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
       if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
       const g = c.ground
       if (!g) continue
+      yield
       for (let dz = 0; dz < g.nz; dz++) {
         const iz = g.iz0 + dz
         const izp = iz === period ? 0 : iz

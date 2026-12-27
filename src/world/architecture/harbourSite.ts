@@ -149,6 +149,7 @@ export function* fitHarbourSiteSteps(
       const counts = audit.counts[scale] ??= {}
       counts[why] = (counts[why] ?? 0) + 1
     }
+    yield
     const core = buildTropicHarbour(seed, scale)
     const roads = core.primitives.filter(p => p.kind === 'ramp')
     const toes = roads.map(p => p.points[0])
@@ -217,6 +218,7 @@ export function* fitHarbourSiteSteps(
       yield
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
+      yield
       if (audit && minWet) {
         const best = audit.closest[scale]
         if (!best || traps.length < best.traps.length) audit.closest[scale] = { x, z, yaw, traps }

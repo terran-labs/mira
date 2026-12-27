@@ -956,7 +956,9 @@ export function* surveyCavernSitesSteps(data: TerrainData): Generator<SliceStep,
  * mouths into the ridge only where galleries can form a covered circuit. */
 function* carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: CavernPlacement[]): Generator<SliceStep, void> {
   const survey = yield* surveyCavernSitesSteps(data)
+  yield
   data.marsRocks = plantMarsRocks(survey, new HeightSampler(survey))
+  yield
   // Boulders outside the pit can still stand on the shallow outer ring.
   // Preserve the samples beneath each footprint, including its rim.
   const { size, cell, resolution } = data
