@@ -235,7 +235,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
         [.178,.148,side*.017,.0004]],ink,{rings:4,steps:1,near:'only'})
     }
   }
-  body.finish(true,groom(ctx,{
+  const comb = groom(ctx,{
     hairs:chip ? [690,95,0,0] : [1030,164,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
     thick(p) {
       if (chip) return p.x<-.078 ? 3 : p.x>.061 || p.y<.018 ? 0 : 1
@@ -248,7 +248,8 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       hair.spread = brush ? 1.55 : 1.12
       return (brush ? .011 : chip ? .005 : p.x<-.136 ? .012 : .008)*(.6+.7*random())
     },
-  }))
+  })
+  body.finish(false,(surface,level) => { comb(surface,level) })
   const nose = features(ctx,root,head,eye,kind)
   return {
     rig:{root,trunk,legs:joints,fold:chip ? [.7,.35] : [.6,.3]},
