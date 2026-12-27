@@ -25,8 +25,6 @@ const WORLD = 2048
 /** The smallest radius the planner places (floes/plan.ts), and on up to the widest slab. */
 const SMALLEST = 5, RADII = [SMALLEST, 7.2, 11, 15, 22, 30, seaFloeGiant.def.default / 2]
 const PLACES = 10
-/** A tongue's solid top runs on past its drawn one under the firm ice and across the crack to its slab; the look stops this far short of both, metres. */
-const SHORT = 0.05
 /** Metres between a tyre and the ice it is seen to stand on. */
 const LIMIT = 0.01
 
@@ -63,14 +61,13 @@ describe('the drawn top of an ice slab', () => {
   beforeEach(() => { params.set(seaFloeNear.def.id, 0); params.set(seaFloeMid.def.id, 400) })
   afterEach(() => { params.set(seaFloeNear.def.id, seaFloeNear.def.default); params.set(seaFloeMid.def.id, seaFloeMid.def.default) })
 
-  it.each([0, 1].flatMap(build => [...RADII, TONGUE_RADIUS].map(radius => [build, radius] as const)))('build %s, %s m in radius: a tyre stands on the ice it is drawn on, from the middle to the solid edge', (build, radius) => {
+  it.each([0, 1].flatMap(build => RADII.map(radius => [build, radius] as const)))('build %s, %s m in radius: a tyre stands on the ice it is drawn on, from the middle to the solid edge', (build, radius) => {
     let worst = { off: 0, at: '' }, looked = 0
     // Over the slab's middle for the near build, off its rim for the mid one.
     const camera = new THREE.Vector3(build ? -radius - 2 : 0, 2, 0)
     if (!build) params.set(seaFloeNear.def.id, 120)
     updateCurve(camera, WORLD)
-    const tongue = radius === TONGUE_RADIUS
-    for (const shape of tongue ? [TONGUE_SHAPE] : Array.from({ length: FLOE_DRIFT_SHAPES }, (_, s) => s)) {
+    for (let shape = 0; shape < FLOE_DRIFT_SHAPES; shape++) {
       const plan = sea(radius, shape)
       const floes = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.copy(camera),
         tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value, damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }) }, null)
@@ -81,12 +78,11 @@ describe('the drawn top of an ice slab', () => {
       for (let i = 0; i < plan.count; i++) {
         mesh.getMatrixAt(i, at)
         const corners = Array.from({ length: position.count }, (_, v) => drawn(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(at)))
-        const r = plan.radius[i], solid = floeSolid(shape, r).top, rim = floeOutline(shape).length / 2
-        const along = (corner: number) => tongue ? Math.min(TONGUE.end - SHORT, Math.max(TONGUE.hinge + SHORT, solid[corner * 3])) : solid[corner * 3]
+        const r = plan.radius[i], solid = floeSolid(shape, r).top, rim = solid.length / 3
         // Out toward each corner of the solid top and the middle of each of its sides.
         for (let side = 0; side < rim * 2; side++) {
           const a = side >> 1, b = side % 2 ? (a + 1) % rim : a
-          const x = (along(a) + along(b)) / 2 / r, z = (solid[a * 3 + 2] + solid[b * 3 + 2]) / 2 / r
+          const x = (solid[a * 3] + solid[b * 3]) / 2 / r, z = (solid[a * 3 + 2] + solid[b * 3 + 2]) / 2 / r
           for (let place = 0; place < PLACES; place++) {
             const share = place / (PLACES - 1), tyre = drawn(new THREE.Vector3(x * share, 0, z * share).applyMatrix4(at)), off = tyre.y - iceUnder(corners, triangles, tyre.x, tyre.z)
             looked++
@@ -98,6 +94,37 @@ describe('the drawn top of an ice slab', () => {
     }
     expect(looked).toBeGreaterThan(0)
     expect(Math.abs(worst.off), `${(worst.off * 100).toFixed(1)} cm of air under the tyre (negative: sunk in) at ${worst.at}`).toBeLessThan(LIMIT)
+  })
+})
+
+describe('the drawn top of a tongue', () => {
+  afterEach(() => { params.set(seaFloeNear.def.id, seaFloeNear.def.default); params.set(seaFloeMid.def.id, seaFloeMid.def.default) })
+
+  it.each([0, 1])('build %s: a tyre on its way over stands on the ice it is drawn on, and no crack under it is wider than a hand', build => {
+    // The bug: the cracks are open to the eye and closed to a wheel. A wide one, or a plate set too high or low, shows the wheel rolling on air or through ice.
+    const HAND = 0.15, STEP = 0.03, UNEVEN = 0.03
+    params.set(seaFloeNear.def.id, build ? 0 : 120); params.set(seaFloeMid.def.id, 400)
+    const camera = new THREE.Vector3(0, 2, 0), plan = sea(TONGUE_RADIUS, TONGUE_SHAPE)
+    updateCurve(camera, WORLD)
+    const floes = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.copy(camera),
+      tuning: () => ({ tipGiant: seaFloeTipAtRim.value, tipSmall: seaFloeTipSmall.value, refMass: seaFloeRefMass.value, period: seaFloePeriod.value, damping: seaFloeDamping.value, giantRadius: seaFloeGiant.value / 2, gravity: 9.81, massShare: seaFloeMassShare.value }) }, null)
+    floes.update()
+    const mesh = floes.meshes[build * FLOE_SHAPES + TONGUE_SHAPE], { position } = mesh.geometry.attributes, { start, count } = mesh.geometry.drawRange
+    const triangles = Array.from(mesh.geometry.index!.array).slice(start, start + count), at = new THREE.Matrix4()
+    mesh.getMatrixAt(0, at)
+    const corners = Array.from({ length: position.count }, (_, v) => drawn(new THREE.Vector3().fromBufferAttribute(position, v).applyMatrix4(at)))
+    let cracks = 0, widest = 0
+    for (let z = -3; z <= 3; z++) {
+      let open = 0
+      for (let x = TONGUE.hinge + STEP; x < TONGUE.joint; x += STEP) {
+        const tyre = drawn(new THREE.Vector3(x / TONGUE_RADIUS, 0, z / TONGUE_RADIUS).applyMatrix4(at))
+        if (Math.abs(tyre.y - iceUnder(corners, triangles, tyre.x, tyre.z)) <= UNEVEN) open = 0
+        else { if (!open) cracks++; open += STEP; widest = Math.max(widest, open) }
+      }
+    }
+    floes.dispose()
+    expect(cracks, 'the cracks are there to be seen').toBeGreaterThan(8)
+    expect(widest, 'metres of nothing drawn under a tyre').toBeLessThanOrEqual(HAND + STEP)
   })
 })
 
