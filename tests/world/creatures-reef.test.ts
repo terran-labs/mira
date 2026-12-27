@@ -110,7 +110,7 @@ describe('the reef animals', () => {
     }
   })
 
-  it.each([false, true])('keeps the shade on sloping sand and removes it with the den (mobile %s)', mobile => {
+  it.each([false, true])('seats every den stone and the contact shade on sloping sand (mobile %s)', mobile => {
     const group = new THREE.Group(), palette = seaSkin(mobile), batch = new FaunaBatch()
     const cast = new ReefDwellers(group, { mobile, batch, palette, random: randomStream(1) }, mobile)
     try {
@@ -130,6 +130,11 @@ describe('the reef animals', () => {
       const bed = { ...plan.bed, oceanDepthAt: (x: number, z: number) => plan.bed.sea - ground(x,z) }
       const homes = { ...plan, bed, octopuses: { ...plan.octopuses, dwellers: [d] } }
       cast.update(d.leaves, 0, homes, view, [], [])
+      group.updateMatrixWorld(true)
+      for (const level of ['near', 'middle', 'far']) {
+        const mesh = group.getObjectByName(`Octopus den 0, ${level} coat`) as THREE.SkinnedMesh
+        checkDenStones(mesh, ground)
+      }
       expect(shade.visible).toBe(true)
       const matrix = new THREE.Matrix4(), p = new THREE.Vector3()
       for (let i = 0; i < shade.count; i++) {
@@ -342,3 +347,30 @@ describe('the reef animals', () => {
     expect(wildlifeSourceCount()).toBe(before)
   })
 })
+
+// The seven lofts have the same topology. Through the middle half of
+// each one, the sand must meet stone, not air above or below it.
+function checkDenStones(mesh: THREE.SkinnedMesh, ground: (x: number, z: number) => number) {
+  const points = Array.from({ length: mesh.geometry.attributes.position.count }, (_, i) =>
+    mesh.getVertexPosition(i, new THREE.Vector3()).applyMatrix4(mesh.matrixWorld))
+  const faces = mesh.geometry.index!.array, stride = faces.length / 7
+  const ray = new THREE.Ray(new THREE.Vector3(), new THREE.Vector3(0, 1, 0)), hit = new THREE.Vector3()
+  for (let i = 0; i < 7; ++i) {
+    const start = i * stride, end = start + stride, box = new THREE.Box3()
+    for (let j = start; j < end; ++j) box.expandByPoint(points[faces[j]])
+    for (const [u, v] of [[.5, .5], [.25, .5], [.75, .5], [.5, .25], [.5, .75]]) {
+      const x = THREE.MathUtils.lerp(box.min.x, box.max.x, u)
+      const z = THREE.MathUtils.lerp(box.min.z, box.max.z, v)
+      ray.origin.set(x, box.min.y - 1, z)
+      const sand = ground(x, z)
+      let low = Infinity, high = -Infinity
+      for (let j = start; j < end; j += 3) {
+        if (!ray.intersectTriangle(points[faces[j]], points[faces[j+1]], points[faces[j+2]], false, hit)) continue
+        low = Math.min(low, hit.y)
+        high = Math.max(high, hit.y)
+      }
+      expect(low).toBeLessThanOrEqual(sand)
+      expect(high).toBeGreaterThan(sand)
+    }
+  }
+}

@@ -172,6 +172,7 @@ export function eelResponse(x: number, y: number, z: number, yaw: number, bodies
 interface Octopus {
   root: THREE.Group
   den: THREE.Group
+  seated?: Dweller
   joints: OctopusJoints
   pose: SwimPose
   /** 0 to 1: how crowded it feels, eased on this client. */
@@ -371,7 +372,11 @@ export class ReefDwellers {
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
-      o.den.rotation.set(0, TAU * draw(d.seed, 0, 75), 0)
+      // The octopus needs its den's heading even before the deferred sculpt.
+      if (o.seated !== d) {
+        seatDen(o.den, d, sea)
+        if (o.den.children.length) o.seated = d
+      }
       if (dt > 0) {
         const want = crowding(pose.x, pose.z, size, crowd, CROWD_NEAR, CROWD_FAR)
         o.shy += (want - o.shy) * (1 - Math.exp(-dt / CROWD_EASE))
@@ -698,30 +703,51 @@ const bed: BedPlane = { y: 0, sx: 0, sz: 0 }
 const ARM_SPAN = 0.4
 const UP = new THREE.Vector3(0, 1, 0), leanUp = new THREE.Vector3(), lean = new THREE.Quaternion()
 
+// A den can straddle two different slopes. Read the sand in the den's
+// local axes so each stone pitches with the ground directly below it.
+function seatDen(den: THREE.Group, d: Dweller, sea: DwellerPlans['bed']) {
+  const yaw = TAU * draw(d.seed, 0, 75), c = Math.cos(yaw), s = Math.sin(yaw)
+  den.rotation.set(0, yaw, 0)
+  const height = (x: number, z: number) => {
+    const depth = sea.oceanDepthAt(d.x + c*x + s*z, d.z - s*x + c*z)
+    return depth > 0 ? sea.sea - depth - d.y : 0
+  }
+  const span = .07
+  for (const stone of den.children) {
+    const { x, z } = stone.position
+    stone.position.y = height(x, z)
+    const dx = height(x - span, z) - height(x + span, z)
+    const dz = height(x, z - span) - height(x, z + span)
+    stone.quaternion.setFromUnitVectors(UP, leanUp.set(dx, 2*span, dz).normalize())
+  }
+}
+
 /** Seven water-worn cobbles, open toward +X. Sample the same weathering
  * on every level before the loft joins the seams and makes its normals. */
 export function octopusDen(coat: Coat, den: THREE.Group) {
-  const stones = new Sculpt(coat, den, 'Den cobbles')
+  // Seven rigid anchors still share one static coat at each distance.
+  den.userData.steadyTemporal = true
   const dark = color(0x786b60), pale = color(0xc1b9a2)
   const ring = [
     [-.3, .02, .17, .2], [-.12, -.3, .19, 1.1], [-.14, .3, .16, -.9],
     [.18, -.33, .13, .4], [.2, .31, .14, -.3], [-.33, .24, .12, .7], [-.31, -.2, .11, -.5],
   ]
   ring.forEach(([x, z, radius, tilt], i) => {
+    const stone = new Sculpt(coat, den, `Den cobble ${i}`)
     const r = .6 * radius, seed = 1065 + i * 17
     const rows = Array.from({ length: 15 }, (_, j) => {
       const angle = Math.PI * j / 14, width = Math.sin(angle)
       return [-Math.cos(angle), 0, 0, width, width]
     })
-    stones.loft(rows, p => {
+    stone.loft(rows, p => {
       const u = p.x + .45*p.y, v = p.z - .7*p.y
       const lump = perlin(1.1*u, 1.1*v, seed), grain = perlin(4*u, 4*v, seed+1)
       const shade = .46 + .17*tilt + .27*lump + .14*grain
       const size = r * (1 + .14*lump + .036*grain)
       const height = p.y * (.46 + .055*tilt) + .09*tilt*p.x
-      p.set(.9*x + size*p.x, .27*r + size*height, .9*z + size*(.8*p.z + .13*tilt*p.x))
+      p.set(size*p.x, size*height - .04*r, size*(.8*p.z + .13*tilt*p.x))
       return mix(dark, pale, shade).multiplyScalar(.77 + .23*smooth(height*2 + .5))
     }, { nearRings: coat.mobile ? 34 : 28, rings: 20, steps: 1, fixedUp: [0,1,0] })
+    stone.finish(true).position.set(.9*x, 0, .9*z)
   })
-  stones.finish()
 }
