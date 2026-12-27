@@ -31,7 +31,9 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       dwellers.visit(visit, t, plan)
       puffers.visit(visit, t, plan)
     },
-    whereabouts: puffers.whereabouts,
+    whereabouts(animal, t, current) {
+      return dwellers.whereabouts(animal, t, current) ?? puffers.whereabouts(animal, t, current)
+    },
     hide() { dwellers.hide(); puffers.hide() },
     dispose() { dwellers.dispose() },
   }

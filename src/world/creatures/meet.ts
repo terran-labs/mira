@@ -68,6 +68,8 @@ interface Found extends Place {
   tall?: number
   /** Can cross the whole camera range while the cover lifts. Only move a safe start for a better picture. */
   roaming?: boolean
+  /** Lives on the seabed under liquid water: parking, lens and line of sight stay beneath the water surface and within water visibility (#1259). */
+  underwater?: boolean
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly Relative[]
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
@@ -166,6 +168,8 @@ export interface MeetGround {
   size?: number
   /** Toward the sun along the ground, a unit vector. Undefined when it is down, or too near overhead to light one flank more than the other. */
   sunAt?(x: number, z: number): { x: number; z: number } | undefined
+  /** Underwater visibility in metres (distance at which a tenth of colour survives). Defaults to 38 m. */
+  waterVisibility?: number
 }
 
 /** A start beside an animal: a place, the height of the surface there, and a heading (radians about +Y, 0 faces -Z). */
@@ -243,28 +247,39 @@ const CAMP_ARC_OFFSETS = [0, 5, 8, 12, 17, 23, 30, 38] as const
 const CAMP_ARC_ANGLES = [0, 12, -12, 24, -24, 36, -36, 48, -48, 60, -60, 74, -74, 88, -88, 104, -104, 122, -122, 145, -145, 170, -170] as const
 const CAMP_ARC_TARGET = 16
 
-/** The surface a vehicle may be put on: no lava, no water, nothing solid within its hull, no steeper than `least`. NaN where it may not. */
-function footing(ground: MeetGround, x: number, z: number, least: number, room: number): number {
+/** Default underwater visibility (metres, matches UNDERWATER_DEFAULTS.visibility) and clear sight share (#1259). */
+const WATER_VISIBILITY_DEFAULT = 38, WATER_VISIBILITY_SHARE = .45
+/** Minimum water depth for seabed parking and minimum lens clearance below the water surface, metres (#1259). */
+const WATER_PARK_DEPTH = 1.5, WATER_LENS_HEADROOM = .3
+const waterSightLimit = (ground: MeetGround): number => Math.max(0, (ground.waterVisibility ?? WATER_VISIBILITY_DEFAULT) * WATER_VISIBILITY_SHARE)
+
+/** The surface a vehicle may be put on: no lava, dry ground (or seabed under liquid water when `underwater`), nothing solid within its hull, no steeper than `least`. NaN where it may not. */
+function footing(ground: MeetGround, x: number, z: number, least: number, room: number, underwater = false): number {
   const y = ground.heightAt(x, z)
-  if (!Number.isFinite(y) || ground.lavaAt(x, z) || ground.liquidHeightAt(x, z) > y + .15) return NaN
+  if (!Number.isFinite(y) || ground.lavaAt(x, z)) return NaN
+  const liquid = ground.liquidHeightAt(x, z)
+  if (underwater ? !(Number.isFinite(liquid) && liquid >= y + WATER_PARK_DEPTH) : liquid > y + .15) return NaN
   if (!(ground.upAt(x, z) >= least) || ground.clear?.(x, z, room) === false) return NaN
   // Nor a lip or the foot of a wall: no steeper than that across the length of a vehicle.
   const step = 3 * Math.sqrt(1 - least * least) / least + .2
   for (const [dx, dz] of [[3, 0], [-3, 0], [0, 3], [0, -3]]) {
-    const h = ground.heightAt(x + dx, z + dz)
+    const h = ground.heightAt(x + dx, z + dz), lh = ground.liquidHeightAt(x + dx, z + dz)
     // Nor with its nose over the edge of an open lead (#892), whose ice slopes down under the water.
-    if (!(Math.abs(h - y) < step) || ground.liquidHeightAt(x + dx, z + dz) > h + .15) return NaN
+    if (!(Math.abs(h - y) < step) || ground.lavaAt(x + dx, z + dz)) return NaN
+    if (underwater ? !(Number.isFinite(lh) && lh >= h + .5) : lh > h + .15) return NaN
   }
   return y
 }
 
-/** Whether the ground leaves the line from a lens to a point open, and with `girth` whether every trunk and rock does. */
-function sight(ground: MeetGround, eye: Place, to: Place, over: number, girth?: number): boolean {
+/** Whether the ground leaves the line from a lens to a point open, and with `girth` whether every trunk and rock does. Underwater rays also check water visibility and stay beneath the surface (#1259). */
+function sight(ground: MeetGround, eye: Place, to: Place, over: number, girth?: number, underwater = false): boolean {
   const size = ground.size, dx = size ? wrapCoord(to.x - eye.x, size) : to.x - eye.x, dz = size ? wrapCoord(to.z - eye.z, size) : to.z - eye.z
   const dy = to.y + over - eye.y, length = Math.hypot(dx, dz), steps = Math.max(2, Math.ceil(length))
+  if (underwater && Math.hypot(length, dy) > waterSightLimit(ground)) return false
   for (let i = 1; i < steps; i++) {
-    const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k
-    if (ground.heightAt(x, z) > eye.y + dy * k) return false
+    const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k, ry = eye.y + dy * k
+    if (ground.heightAt(x, z) > ry) return false
+    if (underwater && !(ground.liquidHeightAt(x, z) > ry + .25)) return false
     // A trunk is asked for from two metres off the lens to a metre and a half short of the animal, which may stand at one.
     if (girth !== undefined && length * k >= 2 && length * (1 - k) >= 1.5 && ground.clear?.(x, z, girth) === false) return false
   }
@@ -570,12 +585,14 @@ function companyIn(ground: MeetGround, pose: MeetPose, animal: Whereabouts, aspe
  * The way from a low lens to a small animal's feet stays over the ground and clear of trunks and rocks, which `sight` asks of too
  * few places for one so near the ground. Not of a trunk within the animal's own height of it, which it may sit against.
  */
-function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: number): boolean {
+function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: number, underwater = false): boolean {
   const size = ground.size, dx = size ? wrapCoord(to.x - eye.x, size) : to.x - eye.x, dz = size ? wrapCoord(to.z - eye.z, size) : to.z - eye.z
-  const length = Math.hypot(dx, dz), steps = Math.max(5, Math.ceil(length / .5))
+  const dy = to.y - eye.y, length = Math.hypot(dx, dz), steps = Math.max(5, Math.ceil(length / .5))
+  if (underwater && Math.hypot(length, dy) > waterSightLimit(ground)) return false
   for (let i = 1; i < steps; i++) {
-    const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k
-    if (ground.heightAt(x, z) > eye.y + (to.y - eye.y) * k - up * (1 - k) * .4) return false
+    const k = i / steps, x = eye.x + dx * k, z = eye.z + dz * k, ry = eye.y + dy * k
+    if (ground.heightAt(x, z) > ry - up * (1 - k) * .4) return false
+    if (underwater && !(ground.liquidHeightAt(x, z) > ry + .25)) return false
     if (length * (1 - k) > tall && ground.clear?.(x, z, SMALL_GIRTH) === false) return false
   }
   return true
@@ -599,6 +616,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
   const cx = near(spot.x - animal.x), cz = near(spot.z - animal.z), car = Math.atan2(cx, cz), off = Math.hypot(cx, cz)
   const ex = cx + Math.sin(spot.look) * MEET_CAMERA_BACK, ez = cz + Math.cos(spot.look) * MEET_CAMERA_BACK
   const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), small = tall < MEET_SMALL, sun = ground.sunAt?.(animal.x, animal.z)
+  const underwater = animal.underwater === true, maxWater = underwater ? waterSightLimit(ground) : Infinity
   // How far from there it stands whenever it may be looked at, and the lens with it: before it has come there, and as it walks on.
   const moves = [{ x: 0, z: 0 }, ...(animal.looks ?? []).map(one => ({ x: near(one.x - animal.x), z: near(one.z - animal.z) }))]
   // A row of writing disappears behind its maker in a head-on view.
@@ -609,7 +627,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
   // A vehicle that stands is looked for from a few of those: the lens goes between them in a line.
   const passes = crowd ? [undefined, ...[1, 6, 12, 18].flatMap(i => moves[i] ?? [])] : []
   for (const back of lensBacks(animal, aspect)) {
-    if (back * Math.cos(SWINGS[0]) > off - HULL_ROOM) continue
+    if (back * Math.cos(SWINGS[0]) > off - HULL_ROOM || (underwater && back > maxWater)) continue
     for (const swing of swings) {
       const [beside, across] = [car + swing, car - swing].sort((a, b) => Math.hypot(Math.sin(a) * back - ex, Math.cos(a) * back - ez) - Math.hypot(Math.sin(b) * back - ex, Math.cos(b) * back - ez))
       const ways = swing === 0 && preferred ? preferred :
@@ -628,10 +646,12 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
           price += animal.lensCost(way, back, animal.looks ?? [animal])
           if (price >= (least?.price ?? limit)) continue
         }
-        const under = ground.heightAt(x, z)
-        if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
+        const under = ground.heightAt(x, z), surface = ground.liquidHeightAt(x, z)
+        if (!Number.isFinite(under) || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
+        if (underwater ? !(Number.isFinite(surface) && surface > under + .5) : surface > under) continue
         const up = small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
-        if (!(small ? lowSight(ground, eye, animal, up, tall) : sight(ground, eye, animal, .25, .45))) continue
+        if (underwater && (eye.y > surface - WATER_LENS_HEADROOM || Math.hypot(ox, eye.y - animal.y, oz) > maxWater)) continue
+        if (!(small ? lowSight(ground, eye, animal, up, tall, underwater) : sight(ground, eye, animal, .25, .45, underwater))) continue
         // Nor another of its family at the lens or before it, nor the vehicle, wherever the lens goes with the animal.
         let blocked = false
         for (const one of animal.herd ?? []) {
@@ -661,11 +681,13 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
 }
 
 /** Room behind a vehicle for the chase camera: no bank and nothing solid on its line. */
-function cameraRoom(ground: MeetGround, x: number, y: number, z: number, look: number): boolean {
+function cameraRoom(ground: MeetGround, x: number, y: number, z: number, look: number, underwater = false): boolean {
   const bx = Math.sin(look), bz = Math.cos(look)
   for (let back = 1; back <= 10; back++) {
     const px = x + bx * back, pz = z + bz * back
-    if (!(Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz)) <= y + .5 + .5 * back / MEET_CAMERA_BACK)) return false
+    const ceiling = underwater ? ground.heightAt(px, pz) : Math.max(ground.heightAt(px, pz), ground.liquidHeightAt(px, pz))
+    if (!(ceiling <= y + .5 + .5 * back / MEET_CAMERA_BACK)) return false
+    if (underwater && !(ground.liquidHeightAt(px, pz) > y + .5)) return false
     if (back >= 2 && ground.clear?.(px, pz, 1.5) === false) return false
   }
   return true
@@ -711,7 +733,7 @@ export function meetFind(animal: Whereabouts, ground: MeetGround, aspect?: numbe
 function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = MEET_ASPECT, about?: MeetAbout, crowd?: MeetCrowd): Generator<SliceStep, MeetSpot | undefined> {
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
-  const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
+  const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}, underwater = animal.underwater === true
   ground = withSolids(ground, about?.solids)
   // One that answers only a near visitor is met by the nearer lens, so that the vehicle behind that lens is near enough.
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
@@ -727,7 +749,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
       const lit = sun ? (1 - (sx * sun.x + sz * sun.z)) / 2 * SHADE : 0, seenFrom = lens ? faceCost(way, at, at.aside?.length ? Math.PI / 3 : Math.max(...SWINGS)) : Math.abs(turn) * FACE + lit
       const base = seenFrom + (distance - distances[0]) * .15
       if (base >= cost) continue
-      const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4)
+      const x = near(at.x + sx * distance), z = near(at.z + sz * distance), y = footing(ground, x, z, bench, 4, underwater)
       if (!Number.isFinite(y)) continue
       const within = (p: { x: number; z: number }, r: number) => Math.hypot(near(p.x - x), near(p.z - z)) < r
       const joins = crowd ? crowdCost(crowd, { x, y, z }, at, size) : 0
@@ -737,7 +759,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
       if (camp && within(camp.hearth, CAMP_GROUND + HULL)) continue
       // The nose to the animal, and the chase camera's line off it, so that the animal shows left of the vehicle.
       const heading = way, line = way - asideAt(distance, aspect)
-      if (!cameraRoom(ground, x, y, z, line)) continue
+      if (!cameraRoom(ground, x, y, z, line, underwater)) continue
       const spot: MeetSpot = { x, y, z, heading, look: line, distance, seen }
       let more = joins
       if (lens) {
@@ -748,8 +770,8 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
         more += lensed.price + viewCost(Math.atan2(near(spot.pose.x - at.x), near(spot.pose.z - at.z)), at, sun) - seenFrom
       } else if (seen) {
         const eye = chaseEye(spot, line)
-        if (!sight(ground, eye, at, MEET_BACK)) continue
-        if (!sight(ground, eye, at, MEET_BACK, .3)) more += HIDDEN
+        if (!sight(ground, eye, at, MEET_BACK, undefined, underwater)) continue
+        if (!sight(ground, eye, at, MEET_BACK, .3, underwater)) more += HIDDEN
       }
       // Level with it or a little over it is best; up at it from below is worst.
       const rise = y - at.y, all = base + more + (rise < 0 ? -rise * 1.5 : Math.max(0, rise - 3))
@@ -770,7 +792,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
  * Where others who open the same link stand while somebody is at the start: in rows behind it, away from the family, and then
  * beside it. Off the way they walk and the camp's ground, as the start is.
  */
-function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGround, about?: MeetAbout): { x: number; z: number }[] {
+function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGround, about?: MeetAbout, underwater = false): { x: number; z: number }[] {
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, out: { x: number; z: number }[] = []
   const dx = near(spot.x - from.x), dz = near(spot.z - from.z), long = Math.hypot(dx, dz) || 1, ax = dx / long, az = dz / long
   for (const back of [1, 2, 3, 4, 0]) for (const across of [0, 1, -1, 2, -2, 3, -3]) {
@@ -778,7 +800,7 @@ function besideStart(spot: MeetSpot, from: Place, room: number, ground: MeetGrou
     const x = near(spot.x + (ax * back + az * across) * APART), z = near(spot.z + (az * back - ax * across) * APART)
     const off = (p: { x: number; z: number }) => Math.hypot(near(p.x - x), near(p.z - z))
     if (off(from) < room || about?.camp && off(about.camp.hearth) < CAMP_GROUND + HULL || about?.way.some(one => off(one) < WAY_ROOM)) continue
-    if (Number.isFinite(footing(ground, x, z, EASY, MEET_BERTH))) out.push({ x, z })
+    if (Number.isFinite(footing(ground, x, z, EASY, MEET_BERTH, underwater))) out.push({ x, z })
   }
   return out
 }
@@ -887,10 +909,10 @@ const NEXT_ONES = [[1, 0, 2], [-1, 0, 1], [0, 1, 1], [0, -1, 2], [1, -1, 1], [-1
  * Where a place of the pattern is once it is settled. Between cliffs few are where a vehicle can stand, so one that is no good is moved to
  * the next ledge, clear of its six neighbours. It hangs on nothing but the ground close by: whoever asks, at whatever moment, finds the same.
  */
-function settler(ground: MeetGround) {
+function settler(ground: MeetGround, underwater = false) {
   // Not on what grows or stands there: that is set out late, and by then somebody may have asked.
   const size = ground.size, bare: MeetGround = { ...ground, clear: undefined }, near = (d: number) => size ? wrapCoord(d, size) : d
-  const stands = (at: { x: number; z: number }) => footing(bare, at.x, at.z, EASY, MEET_BERTH), { dx, dz } = patternOf(size), known = new Map<string, Place | null>(), firm = new Map<string, number>()
+  const stands = (at: { x: number; z: number }) => footing(bare, at.x, at.z, EASY, MEET_BERTH, underwater), { dx, dz } = patternOf(size), known = new Map<string, Place | null>(), firm = new Map<string, number>()
   const key = (at: { x: number; z: number }) => `${at.x.toFixed(1)} ${at.z.toFixed(1)}`
   const firmAt = (at: { x: number; z: number }) => { const id = key(at), y = firm.get(id) ?? stands(at); firm.set(id, y); return y }
   const settle = (at: { x: number; z: number; turn: number }): Place | null => {
@@ -957,12 +979,13 @@ interface SeatRound {
 /** What a place gives up. */
 function seatRules(ground: MeetGround, { met, its, firsts, spare, begins = [] }: SeatRound, away: number) {
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d, off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(near(a.x - b.x), near(a.z - b.z))
+  const underwater = met.underwater === true
   const family = [met, ...met.herd ?? []], way = its?.way ?? []
   const lenses: SeatLens[] = firsts.flatMap(({ pose, shape }) => pose ? [{ pose, aspect: shape, back: off(pose, met) }] : [])
   /** Off the family, its way and its camp. */
   const free = (at: { x: number; z: number }) => !family.some(one => off(one, at) < MEET_HERD) && !way.some(one => off(one, at) < WAY_ROOM) && !(its?.camp && off(its.camp.hearth, at) < CAMP_GROUND + HULL)
     && !its?.solids?.some(p => off(p, at) < MEET_BERTH + p.radius)
-  const firm = (at: { x: number; z: number }) => footing(ground, at.x, at.z, EASY, MEET_BERTH)
+  const firm = (at: { x: number; z: number }) => footing(ground, at.x, at.z, EASY, MEET_BERTH, underwater)
   /** Infinity where a vehicle may not stand at all, else the less the better. `more` are the lenses of those heard from. */
   const price = (car: Place & { hears?: boolean }, more: readonly SeatLens[] = []): number => {
     if ([...spare ? [] : firsts, ...begins].some(one => off(one, car) < FIRST_ROOM)) return Infinity
@@ -976,7 +999,7 @@ function seatRules(ground: MeetGround, { met, its, firsts, spare, begins = [] }:
     }
     if (!spare && firsts.some(one => off(car, met) < off(one, met) + APART)) price += 100
     const distance = off(car, met)
-    if (!cameraRoom(ground, car.x, car.y, car.z, Math.atan2(near(car.x - met.x), near(car.z - met.z)) - asideAt(distance, MEET_ASPECT))) price += 50
+    if (!cameraRoom(ground, car.x, car.y, car.z, Math.atan2(near(car.x - met.x), near(car.z - met.z)) - asideAt(distance, MEET_ASPECT), underwater)) price += 50
     return price
   }
   return { near, off, family, firsts, lenses, free, firm, price, from: firsts[0]?.pose ?? firsts[0] ?? met }
@@ -1099,8 +1122,8 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     const next = first ?? farther()
     if (!next) return kept
     if (next.spot.pose) return next
-    const world = withSolids(ground, round.its?.solids)
-    const sees = (p: MeetSpot) => cameraRoom(world, p.x, p.y, p.z, p.look) && sight(world, chaseEye(p, p.look), met, MEET_BACK, .3)
+    const world = withSolids(ground, round.its?.solids), underwater = met.underwater === true
+    const sees = (p: MeetSpot) => cameraRoom(world, p.x, p.y, p.z, p.look, underwater) && sight(world, chaseEye(p, p.look), met, MEET_BACK, .3, underwater)
     if (!sees(next.spot)) return kept
     if (next.spot.distance >= parked.distance && sees(parked)) return kept
     return { ...next, how: ', at their own place' }
@@ -1118,7 +1141,7 @@ function hearingPlaces(at: Whereabouts, within: number, away: number, ground: Me
   for (const last of [false, true]) for (let k = 0; k <= 180; k += 2) for (const side of k ? [1, -1] : [1]) for (const r of [within - .2, (within + away) / 2, away + .1]) {
     const way = from + side * k * Math.PI / 180, x = near(at.x + Math.sin(way) * r), z = near(at.z + Math.cos(way) * r)
     if (r < away || begin({ x, z }) !== last || !free({ x, z }) || out.some(one => off(one, { x, z }) < PLACE)) continue
-    const y = footing(bare, x, z, EASY, MEET_BERTH)
+    const y = footing(bare, x, z, EASY, MEET_BERTH, at.underwater === true)
     if (Number.isFinite(y)) out.push({ x, y, z })
   }
   return out.map((one, i) => ({ ...one, of: (i + 1) % SEATS, hears: true }))
@@ -1237,8 +1260,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   if (number !== undefined) now = Math.round(now / SEAT_STEP) * SEAT_STEP
   const here = ask(now)
   if (!here) return undefined
-  const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour
-  const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about, row = besideStart(spot, at, here.keep ?? MEET_BIG, ground, its)): MeetStart => ({
+  const about = here.about?.(), camp = about?.camp, home = about?.home ?? here.x, hour = about?.hour, underwater = here.underwater === true
+  const reply = (at: Place, spot: MeetSpot, note: string, follow?: string, its = about, row = besideStart(spot, at, here.keep ?? MEET_BIG, ground, its, underwater)): MeetStart => ({
     animal: { x: at.x, y: at.y, z: at.z }, home: its?.home ?? home, hour, position: new Vector3(spot.x, spot.y, spot.z), heading: spot.heading, look: spot.look,
     ...(spot.pose ? { pose: spot.pose, follow } : {}), note, beside: row,
   })
@@ -1331,7 +1354,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   // A second look under the lifting cover is already at the animal. Looking ten seconds
   // further ahead again can put a fast skimmer sixty metres beyond a perfectly good lens.
   const untilView = mine && here.roaming ? 0 : MEET_LATER
-  const settle = settler(ground), first = ask(now + untilView) ?? here, names = [animal, ...first.instead ?? []]
+  const settle = settler(ground, underwater), first = ask(now + untilView) ?? here, names = [animal, ...first.instead ?? []]
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.
   if (about?.view) {
     const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
@@ -1363,7 +1386,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const eyes = seen.looks!.filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) }))
       const hidden = (car: Place) => eyes.every(eye => off(car, eye) > HULL + HULL_ROOM / 2 && !showsHull(eye, car, aspect ?? MEET_ASPECT, ground.size))
       const free = (car: Place) => crowd.cars.every(one => off(one, car) >= APART - .5) && hidden(car) && !crowd.lenses.some(one => showsHull(one.pose, car, one.aspect, ground.size))
-      row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its).filter(p => free({ ...p, y: ground.heightAt(p.x, p.z) })) : []
+      row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its, underwater).filter(p => free({ ...p, y: ground.heightAt(p.x, p.z) })) : []
       if (row.length) spot = { ...spot, x: row[0].x, y: ground.heightAt(row[0].x, row[0].z), z: row[0].z, distance: off(row[0], met) }
     }
     // A lens at all, then the company in it: nothing else is asked of one that is to be met in another's place.

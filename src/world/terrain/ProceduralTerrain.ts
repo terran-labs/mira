@@ -2778,10 +2778,12 @@ export class ProceduralTerrain implements Terrain {
   /** What a link's start asks of this world: its own answers, nothing kept. */
   private meetGround(): MeetGround {
     const up = new THREE.Vector3()
+    const rawVis = params.get('water.underVisibility')?.value
     return {
       heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      ...(typeof rawVis === 'number' && Number.isFinite(rawVis) ? { waterVisibility: rawVis } : {}),
     }
   }
 

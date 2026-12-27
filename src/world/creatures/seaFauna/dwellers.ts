@@ -27,6 +27,7 @@ import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
+import { memberOf, type Whereabouts } from '../meet'
 import { reefPaint } from './models/reefPaint'
 import { crowding } from '../swim/behave'
 import { draw, type Dweller } from '../swim/plan'
@@ -443,6 +444,42 @@ export class ReefDwellers {
       const d = plans.eels.dwellers[i]
       for (const e of this.colonies[i]) visit(d.x + e.dx, e.y, d.z + e.dz, .05, 1, 'garden-eels', 'spotted garden eels', true, EEL_NOTICE)
     }
+  }
+
+  /** Where a garden eel colony stands for `?meet=garden-eel` (#1259). Targets a tall central eel facing into the current, with the other colonies as fallbacks. */
+  whereabouts(animal: string, t: number, plans: DwellerPlans): Whereabouts | undefined {
+    const which = memberOf(animal, 'garden-eel')
+    if (which === undefined) return undefined
+    this.settle(plans)
+    const d = plans.eels.dwellers[which], colony = this.colonies[which]
+    if (!d || !colony?.length) return undefined
+    // Pick the tallest eel near the middle of the colony so the lens frames a >= 40 pt focal eel
+    // with the rest of the 36-eel colony swaying across the foreground and midground.
+    let focal = colony[0]
+    let focalNear = Math.hypot(focal.dx, focal.dz) <= 1.2
+    for (const eel of colony) {
+      const near = Math.hypot(eel.dx, eel.dz) <= 1.2
+      if (near && (!focalNear || eel.scale > focal.scale)) { focal = eel; focalNear = true }
+      else if (!focalNear && Math.hypot(eel.dx, eel.dz) < Math.hypot(focal.dx, focal.dz)) focal = eel
+    }
+    const size = plans.bed.size
+    const current = TAU * draw(d.seed, 0, 76) + 0.35 * Math.sin(t * 0.05 + d.seed)
+    const base = {
+      x: wrapCoord(d.x + focal.dx, size),
+      y: focal.y,
+      z: wrapCoord(d.z + focal.dz, size),
+      hx: Math.cos(current),
+      hz: -Math.sin(current),
+      tall: EEL_HEIGHT * focal.scale,
+      keep: 9.2,
+      underwater: true,
+      about: () => ({ home: d.x, hour: 12, way: [] }),
+    }
+    if (which === 0 && plans.eels.dwellers.length > 1) {
+      const instead = plans.eels.dwellers.slice(1).map((_, i) => `garden-eel:${i + 1}`)
+      return { ...base, instead, lives: { x: d.x, z: d.z } }
+    }
+    return base
   }
 
   /** Triangles in one eel at each level. */
