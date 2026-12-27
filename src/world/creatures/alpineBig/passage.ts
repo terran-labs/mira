@@ -25,6 +25,17 @@ function portion(m: CreatureMember, leg: CreatureLeg, offset: number, n: number)
   leg.gait, m.spec.scale, leg.speed, leg.to)
 }
 
+// A new stop can be less than one stride away. Preserve the strides
+// already in progress, including the print under a supporting hoof.
+function approach(m: CreatureMember, out: CreatureLeg, n: number) {
+  const first = portion(m, out, 0, n)
+  first.path.u.set(out.path.u.subarray(0,n))
+  first.start = out.start
+  first.turn = out.turn
+  first.to = 0
+  return first
+}
+
 // The room records a stand in quarter metres. Use the first print in
 // that square on both clients, including the client that chose it.
 function print(leg: CreatureLeg, x: number, z: number) {
@@ -68,10 +79,7 @@ function halt(m: CreatureMember, k: number, skipLap: boolean, turnAt: number) {
   const legs = skipLap ? [] : m.legs.slice(0, -2)
   const n = k+1
   if (n > 1) {
-    const there = portion(m, out, 0, n), here = portion(m, back, back.path.n-n, n)
-    there.start = out.start
-    there.turn = out.turn
-    there.to = 0
+    const there = approach(m, out, n), here = portion(m, back, back.path.n-n, n)
     here.start = back.start + span(back) - span(here)
     const p = there.path, q = here.path
     here.turn = turnOnSpot(m.spec, p.x[n-1], p.z[n-1], p.hx[n-1], p.hz[n-1], q.hx[0], q.hz[0], there.to)
@@ -154,10 +162,7 @@ function resume(m: CreatureMember, e: CreatureEvent, arrival: number, turnAt: nu
   walk.start = arrival - span(walk)
   if (walk.start < out.start) return
   if (k) {
-    const first = portion(m, out, 0, k+1)
-    first.turn = out.turn
-    first.start = out.start
-    first.to = 0
+    const first = approach(m, out, k+1)
     if (first.start + span(first) > walk.start) return
     legs.push(first)
   } else if (out.turn) walk.turn = { ...out.turn, start: Math.min(out.turn.start, turnAt) }
@@ -198,7 +203,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       return { e, member: halt(m, k, false, turnAt),
         renew: arrival >= homeAt ? Infinity : e.end - arrival + homeAt - CREATURE_TRIP_LIMITS[CREATURE_ASIDE].most }
     }
-    const member = resume(m, e, arrival, turnAt)
+    const member = resume(m, e, arrival, clock(e.start) > turnAt ? Infinity : turnAt)
     if (!member) return
     const walk = member.legs[member.legs.length-2]
     return { e, member, renew: e.end - span(walk) - 2*CREATURE_EVENT_LEAD }
@@ -292,7 +297,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     }
     if (!skipLap && cutoff === Infinity) return
     // They browse on dry ground when they have stopped short of water.
-    return { ...group, cutoff, members: members.map(m => shorten(m, cutoff, skipLap, turnAt)) }
+    return { ...group, cutoff, members: members.map(m => shorten(m, cutoff, skipLap, phase > turnAt ? Infinity : turnAt)) }
   }
   function advance(t: number, phase: number, vehicles: readonly WorldPerson[], away = 0) {
     cars.length = 0

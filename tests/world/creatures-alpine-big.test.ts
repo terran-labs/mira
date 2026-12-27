@@ -599,7 +599,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
             for (let j = 0; j < p.feet.length; j++) {
               const foot = p.feet[j], prior = prints[i][j]
               if (prior.stance && foot.stance && Math.hypot(foot.x-prior.x,foot.y-prior.y,foot.z-prior.z) > 1e-5) {
-                if (!s.slides++) failures.add('planted hoof ' + [label, i, j, hz, t])
+                if (!s.slides++) failures.add('planted hoof ' + [label, i, j, hz, t, prior.x, foot.x, p.speed])
               }
               prior.x = foot.x; prior.y = foot.y; prior.z = foot.z; prior.stance = foot.stance
             }

@@ -14,7 +14,9 @@ export const along = 1 / Math.sqrt(1 + rise * rise)
  * Cache the short sliding window so each support pose is solved once. */
 export function support(group: CreatureGroup, i: number, ground: CreatureGround, top: number) {
   const sample = newCreaturePose(4)
-  const hz = 60, half = hz / 2, count = 2*half + 2, up = top * along * rise / hz
+  // Include the preceding and following strides. Stopping the window
+  // inside a long stride can drop its lowest print all at once.
+  const hz = 60, half = hz * 2, count = 2*half + 2, up = top * along * rise / hz
   const heights = new Float64Array(count), stamps = new Float64Array(count)
   let track: object | undefined
   return (path: CreaturePlan, time: number, trip?: CreatureVisit) => {
