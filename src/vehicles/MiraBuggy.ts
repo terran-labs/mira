@@ -41,6 +41,7 @@ import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
+import type { ReyRig } from './rey/ReyRig'
 import { RayCaster, ShapeCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
@@ -955,11 +956,15 @@ export class MiraBuggy extends Vehicle {
     this.fallback.visible = !this.skinReady
   }
 
+  // While boarding and seated, the Buggy receives the player's paint edits.
+  boardedDriver?: ReyRig
+
   protected override applyColors(): void {
     this.fbBase[0]?.set(this.colors.body)
     this.fbAccent.set(this.colors.accent)
     this.shadeGhost(this.fbPulse)
     this.skin?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+    this.boardedDriver?.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin)
   }
 
   /** VB 178-179. Only touches Rapier when the centre of mass moved. */

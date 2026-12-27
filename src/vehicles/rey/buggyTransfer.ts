@@ -52,6 +52,8 @@ export class BuggyTransfer {
     rig.boardAnchor.visible = false
     rig.object.userData.rideDriver = true
     car.object.attach(rig.object)
+    // On exit Rey already owns the controls and updates the rig directly.
+    if (this.entering) car.boardedDriver = rig
     this.turn.copy(rig.object.quaternion)
     this.refreshRide()
     plan.entry.open(true)
@@ -149,6 +151,7 @@ export class BuggyTransfer {
     this.unregister?.()
     this.unregister = undefined
     this.plan.entry.open(false)
+    if (this.car.boardedDriver === rig) this.car.boardedDriver = undefined
     this.home.add(rig.object)
     rig.object.position.copy(this.position)
     rig.object.quaternion.copy(this.facing)

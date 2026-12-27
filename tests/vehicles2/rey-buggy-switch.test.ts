@@ -8,6 +8,7 @@ import { castWheelGround } from '../../src/vehicles/chassis/WheelContact'
 import { RayCaster } from '../../src/vehicles/rayCast'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
+import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { drawPlayerVehicleWarm } from '../../src/vehicles/PlayerVehicleWarm'
 import type { Rey } from '../../src/vehicles/rey/Rey'
@@ -73,6 +74,34 @@ async function besideBuggy(pitch = 0) {
   rey.wheelsGrounded = 2
   return { ...scene, rey }
 }
+
+it('keeps Skin Tone live on the attached rider during entry, driving and exit', async () => {
+  const { car, rey, slot, swap, frame } = await besideBuggy()
+  const checkSkin = (hex: number) => {
+    expect(rey.rig.object.parent).toBe(car.object)
+    for (const name of ['rey-sculpt-head', 'rey-sculpt-body']) {
+      const mesh = rey.rig.object.getObjectByName(name) as T.Mesh
+      expect(mergedSurfaces.get(mesh.material as T.Material)?.map(m => m.color.getHex())).toContain(hex)
+    }
+  }
+  expect(swap()).toBe(true)
+  frame(.3)
+  checkSkin(0xef7719)
+  slot.current.setColors('#175555', '#12aa55', '#333333', '#ab674f')
+  checkSkin(0xab674f)
+  for (let i = 0; i < 180; i++) frame()
+  slot.current.setColors('#456789', '#bb2211', '#000000', '#e4b487')
+  checkSkin(0xe4b487)
+  car.wheelsGrounded = 4
+  expect(swap()).toBe(true)
+  frame(.3)
+  checkSkin(0xe4b487)
+  slot.current.setColors('#456789', '#bb2211', '#000000', '#864522')
+  checkSkin(0x864522)
+  frame(BUGGY_EXIT_SECONDS)
+  expect(rey.rig.object.parent).toBe(rey.object)
+  expect(car.boardedDriver).toBeUndefined()
+})
 
 it('leaves the same Buggy parked, pauses without advancing the rig and boards it again', async () => {
   const { game, car, slot, swap, frame } = await park()
