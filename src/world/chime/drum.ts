@@ -2,11 +2,12 @@
  * The three little tables are ideal circular membranes held at the rim.
  * Their standing modes are J_m(z r) cos(m theta), where z is a zero of
  * J_m and r is distance from the centre divided by the drum radius.
- * Mix the fourth radial mode with one angular mode per register. Both
- * move at the driving frequency. Ash collects where they cancel.
+ * Mix the fourth radial mode with a different angular order per register.
+ * All move at the driving frequency. Ash collects where they cancel.
  */
-const orders = [0, 3, 4, 6]
-const roots = [11.791534439, 6.380161896, 7.588342435, 9.936109524]
+const orders = [0, 3, 4, 7]
+const roots = [11.791534439, 6.380161896, 7.588342435, 11.086370019]
+const SECOND_J7_ZERO = 14.821268727
 
 /** J_m(x) by its power series. The largest argument here is under 12. */
 function bessel(m: number, x: number): number {
@@ -20,7 +21,7 @@ function bessel(m: number, x: number): number {
   return sum
 }
 
-// One signed sample per mode at each point of the grain solver's grid.
+// One signed sample per channel at each point of the grain solver's grid.
 // The shader reads exactly these samples, also on levels without grains.
 export const GRID = 96
 let modes: Uint8Array | undefined
@@ -34,7 +35,13 @@ export function drumModes(): Uint8Array {
     if (r >= 1) continue
     const angle = Math.atan2(v, u)
     for (let i = 0; i < orders.length; i++) {
-      const wave = bessel(orders[i], roots[i] * r) * Math.cos(orders[i] * angle)
+      const order = orders[i]
+      let radial = bessel(order, roots[i] * r)
+      // The first J7 alone draws points. The second changes sign near
+      // the rim, closing each petal into a loop. The high drum drives
+      // both in a fixed proportion, so they share one texture channel.
+      if (order === 7) radial = .8 * radial + .68 * bessel(order, SECOND_J7_ZERO * r)
+      const wave = radial * Math.cos(order * angle)
       modes[4 * (y * (GRID + 1) + x) + i] = 128 + Math.round(wave * 127)
     }
   }
@@ -54,7 +61,7 @@ export function driveDrum(d: Float64Array, voice: DrumVoice, hz: number): void {
   const response = (mode: number) => (mode >= drive ? 1 : -1) / Math.hypot(mode - drive, drive / 30)
   const radial = response(a), angular = response(b)
   const scale = 2 / Math.hypot(radial, angular)
-  d[0] = -1 // One circular mode pair, with the four channel weights in the usual gain slot.
+  d[0] = -1 // Circular motion, with the four channel weights in the usual gain slot.
   d[4] = radial * scale
   d[4 + channel] = angular * scale
 }

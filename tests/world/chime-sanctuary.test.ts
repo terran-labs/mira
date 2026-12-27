@@ -5,6 +5,7 @@ import type { Game } from '../../src/core/Game'
 import { initPhysics, createWorld } from '../../src/core/physics'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { Choir } from '../../src/world/chime/choir'
+import { GRID, drumMotion } from '../../src/world/chime/drum'
 import { ASH_REACH, energyAt, figureFor, grainHomes, plateTuning, settleGrains } from '../../src/world/chime/figure'
 import { chimeSites, chimeObstacles, singerPlace, TABLE_HEIGHT } from '../../src/world/chime/sites'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -68,6 +69,22 @@ describe('Chime sanctuary', () => {
       }
       expect(signs.size).toBe(3)
     } finally { plates.dispose() }
+  })
+
+  it('separates seven petals on the high drum instead of tracing one pointed ring', () => {
+    const drum = { index: 2, pitch: 440 }
+    const note = figureFor({ ...plateTuning(1), drum }, [{ hz: drum.pitch, gain: 1 }])
+    // Walk a circle through the petals. Each entry crosses a still line.
+    let petals = 0, inside = false
+    for (let i = 0; i <= 84; i++) {
+      const angle = 2 * Math.PI * i / 84
+      const x = Math.round(GRID * (.5 + .3 * Math.cos(angle)))
+      const y = Math.round(GRID * (.5 + .3 * Math.sin(angle)))
+      const up = drumMotion(note.data, y * (GRID + 1) + x) > 0
+      if (i > 0 && up && !inside) petals++
+      inside = up
+    }
+    expect(petals).toBe(7)
   })
 
   it('draws all five singers again after the court goes over the horizon', () => {
