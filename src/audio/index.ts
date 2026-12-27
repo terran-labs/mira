@@ -1798,6 +1798,7 @@ export class GameAudio implements System {
   private readonly singingMouth = (voice: WhaleVoice, member: number) => {
     const extras = this.underwaterExtras
     if (extras?.song?.singer === member) extras.mouth = voice.mouth
+    else if (extras?.song && member < 2) extras.reply = voice.mouth
   }
   /** Live cavern, tunnel, hydrothermal vent, and sea-cave acoustic telemetry (#662 + #694). */
   readonly acoustics = {
@@ -2302,6 +2303,7 @@ export class GameAudio implements System {
         extras.seaCaveEnclosure = seaCaveEnc
         extras.song = song
         extras.mouth = undefined
+        extras.reply = undefined
         if (song && whales) {
           extras.listener = p
           extras.size = this.worldSize()

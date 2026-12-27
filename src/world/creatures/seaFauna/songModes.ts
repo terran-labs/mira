@@ -31,15 +31,17 @@ function table(mode: typeof MODES[number]) {
 
 // The plankton gather at a common amplitude. Dividing by the magnitude
 // of the local gradient makes the bands about equally wide in metres.
-function band(height: number, slope: number, grain: number) {
-  const d = (height - .204) * SONG_RADIUS / Math.max(.85, slope)
+function band(height: number, slope: number, width: number, density: number) {
+  const d = (height - .204) * SONG_RADIUS / (Math.max(.85, slope) * width)
   const q = d * d
-  return Math.min(1, grain * Math.exp(-q / .027) + .22 * Math.exp(-q / .16) + .042 * Math.exp(-q / 1.3))
+  return Math.min(1, density * (.82 * Math.exp(-q / .024) + .26 * Math.exp(-q / .17)
+    + .09 * Math.exp(-q / 1.1) + .022))
 }
 
 /** One channel per figure. The last is the root sum of squares of
  * the new radial mode and the eight lobes still ringing from the second
- * note. Alpha carries the fine variations in the plankton. */
+ * note. Store density rather than the individual flecks so the shader
+ * can resolve them even within one texel at the side of a boat. */
 export function* songMapSteps(): Generator<void, Uint8Array> {
   const data = new Uint8Array(SONG_SIZE * SONG_SIZE * 4)
   const [first, lobes, last] = MODES.map(table)
@@ -64,13 +66,15 @@ export function* songMapSteps(): Generator<void, Uint8Array> {
       const dr = p*dp + q*dq
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
       const fleck = seed / 4294967296
-      const grain = .2 + .58 * fleck + .58 * fleck ** 6
+      const patch = Math.sin(x*39 + y*67 + 1.3*Math.sin(21*y)) * Math.sin(y*29 - x*15)
+      const width = 1 + .46 * patch
+      const density = (.7 + .57 * fleck) * Math.min(1, 1 + .97 * patch)
       const edge = Math.min(1, (1 - r) / .072)
       const peak = 255 * edge * edge * (3 - 2 * edge)
       const at = (j * SONG_SIZE + i) * 4
-      data[at] = Math.round(peak * band(Math.abs(m), Math.abs(first[n+1] - first[n]) * STEPS, grain))
-      data[at+1] = Math.round(peak * band(Math.abs(p), Math.sqrt(dp*dp + dt*dt), grain))
-      data[at+2] = Math.round(peak * band(h, Math.sqrt(dr*dr + (p*dt)**2) / Math.max(.0001, h), grain))
+      data[at] = Math.round(peak * band(Math.abs(m), Math.abs(first[n+1] - first[n]) * STEPS, width, density))
+      data[at+1] = Math.round(peak * band(Math.abs(p), Math.sqrt(dp*dp + dt*dt), width, density))
+      data[at+2] = Math.round(peak * band(h, Math.sqrt(dr*dr + (p*dt)**2) / Math.max(.0001, h), width, density))
       data[at+3] = Math.round(255 * fleck)
     }
   }

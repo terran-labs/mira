@@ -1,5 +1,5 @@
 import * as THREE from 'three/webgpu'
-import { Fn, If, dot, positionView, positionWorld, renderGroup, sin, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, dot, mix, positionView, positionWorld, renderGroup, sin, smoothstep, texture, uniform, vec2, vec3, vec4 } from 'three/tsl'
 import { whaleSongLight } from '../../../../shared/skyFloorParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
@@ -33,15 +33,11 @@ export function illuminateSong(song: WhaleSong, eye: THREE.Vector3, sea: number,
   const { x, z, radius, elapsed, drift, heading, note } = song
   const cx = nearestImage(x, eye.x, size), cz = nearestImage(z, eye.z, size)
   const distance = Math.hypot(cx-eye.x, cz-eye.z, sea-eye.y)
-  // The water keeps drifting after the last note has stopped.
-  const last = note === 2
-  const sustain = last ? song.night * THREE.MathUtils.smoothstep(song.seconds, 0, 1.9) : song.amplitude
-  const fall = Math.exp(-.66 * drift) * (1 - THREE.MathUtils.smoothstep(drift, 2, 4))
-  const gain = whaleSongLight.value * sustain * fall * (1 - THREE.MathUtils.smoothstep(distance, 190, 340))
-  if (gain <= 0) { quietSea(); return }
+  const gain = whaleSongLight.value * song.glow * (1 - THREE.MathUtils.smoothstep(distance, 190, 340))
+  if (gain <= 0) { quietSea(); return 0 }
   centre.value.set(cx, cz, sea, gain)
-  axis.value.set(Math.cos(heading), Math.sin(heading), 1 / radius, elapsed)
-  light.value.set(Number(note === 0), Number(note === 1), Number(last), drift)
+  axis.value.set(Math.cos(heading), Math.sin(heading), (1 + .006 * song.bend) / radius, elapsed)
+  light.value.set(Number(note === 0), Number(note === 1), Number(note === 2), drift)
 
   // Only the closest moving hull or swimmer in the patch. Deflect
   // water in the direction of passage without disturbing the clock.
@@ -59,6 +55,7 @@ export function illuminateSong(song: WhaleSong, eye: THREE.Vector3, sea: number,
     const scale = (1 - height / 3) / (speed + 2)
     wake.value.set(dx, dz, vx * scale, vz * scale)
   }
+  return gain
 }
 
 // The two sea tiers meet here after shading both faces. Explicit mip
@@ -73,18 +70,36 @@ export const songLight = Fn(([colour, ocean]: [THREE.Node<'vec4'>, THREE.Node<'b
       const swell = positionWorld.y.sub(centre.z).toVar()
       const d = p.sub(wake.xy).toVar()
       const pulled = wake.zw.mul(smoothstep(0, 16, dot(d, d)).oneMinus())
-      const flow = sin(p.xy.mul(.73).add(p.yx.mul(.39)).add(time.mul(.55))).toVar()
-      const chop = sin(p.yx.mul(3.7).sub(p.xy.mul(2.2)).sub(time)).toVar()
-      const offset = flow.mul(.055).add(chop.mul(.031)).add(swell.mul(.09))
-        .sub(pulled).sub(flow.mul(.55).add(chop.mul(.15)).add(vec2(.48, .07)).mul(light.w))
-      const q = p.add(offset).mul(axis.z).toVar()
+      // Backtrace the surface current. Broad eddies stretch the figure
+      // without amplifying the little ripples as the note dies.
+      const ripple = sin(p.yx.mul(vec2(1.9, 1.37)).add(p.mul(.74)).sub(time.mul(.53)))
+      const eddy = sin(p.yx.mul(vec2(.28, .39)).add(sin(p.mul(.31).sub(time.mul(.07)))))
+        .mul(vec2(.69, -.55)).add(vec2(.46, .09))
+      const water = p.add(swell.mul(vec2(.51, -.41))).add(ripple.mul(.073))
+        .sub(pulled).sub(eddy.mul(light.w)).toVar()
+      const q = water.mul(axis.z).toVar()
       const uv = vec2(dot(q, axis.xy), q.y.mul(axis.x).sub(q.x.mul(axis.y))).mul(.5).add(.5)
-      const mip = positionView.z.negate().mul(axis.z).mul(.18).max(1).log2()
+      const range = positionView.z.negate().mul(axis.z).toVar()
+      const mip = range.mul(.18).max(1).log2()
       const texel = atlas.sample(uv).level(mip).toVar()
-      const shine = dot(texel.rgb, light.xyz).mul(centre.w).mul(smoothstep(.84, 1.25, r2).oneMinus())
-      const sparkle = sin(texel.a.mul(18).add(time.mul(2.3))).mul(.2).add(.8)
-      const tint = vec3(.046, flow.x.mul(.068).add(.49), flow.x.mul(-.085).add(.54))
-      result.rgb.addAssign(tint.mul(shine).mul(sparkle))
+      const density = dot(texel.rgb, light.xyz).toVar()
+      // One jittered mote per palm of water. Hash a *local* address
+      // so the seed survives world wraps and the short phone floats.
+      const grid = water.mul(8).add(water.yx.mul(vec2(3.1, -3.1))).toVar()
+      const cell = grid.floor().toVar()
+      const seed = vec3(cell, cell.x).mul(vec3(.1031, .103, .0973)).fract().toVar()
+      const h = seed.add(dot(seed, seed.yzx.add(3.33))).toVar()
+      const dice = h.xxy.add(h.yzz).mul(h.zyx).fract().toVar()
+      const offset = grid.fract().sub(.5).sub(dice.xy.sub(.5).mul(.48)).toVar()
+      const radius = dice.z.mul(.24).add(.12).toVar()
+      const spot = smoothstep(0, radius.mul(radius).mul(1.75), dot(offset, offset)).oneMinus()
+      const glint = sin(time.mul(1.62).add(texel.a.mul(9)).add(dice.y.mul(5))).mul(.38).add(.68)
+      const core = spot.mul(glint).mul(dice.x.mul(dice.x).mul(2.3).add(.31))
+      const life = smoothstep(dice.z.mul(1.95).add(.28), 4, light.w).oneMinus()
+      const bright = mix(core, texel.a.mul(.35), smoothstep(1.5, 5, range)).add(.036)
+      const shine = bright.mul(life).mul(density).mul(centre.w).mul(smoothstep(.84, 1.25, r2).oneMinus())
+      const tint = vec3(.054, dice.y.mul(.39).add(.42), dice.y.mul(-.45).add(.85))
+      result.rgb.addAssign(tint.mul(shine))
     })
   })
   return vec4(result)

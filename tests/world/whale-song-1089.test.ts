@@ -61,6 +61,9 @@ it('gives a late arrival the same elder, notes and dissolving figure, with quiet
         const arc = adultBearing(site, p.singer, t, clock, 1)
         expect(Math.hypot(p.x-site.x-WHALE_ORBIT*Math.cos(arc), p.z-site.z-WHALE_ORBIT*Math.sin(arc))).toBeLessThan(.00001)
         expect(new WhaleSong().at(site, size, t)).toEqual(p)
+        if (p.amplitude > 0 && !(p.glow > 0)) throw Error('A call without its figure')
+        if (p.seconds >= p.duration - .5) expect(p.amplitude).toBe(0)
+        expect(p.hz).toBeCloseTo(p.restingHz * 2 ** (p.bend / 12), 7)
         if (p.drift > 0) expect(p.amplitude).toBe(0)
       }
       expect(elders.size).toBe(2)

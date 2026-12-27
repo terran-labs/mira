@@ -7,11 +7,14 @@ import { clampAudioHz } from './nyquist'
 export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
 
 type Point = { x: number; y: number; z: number }
-type Song = Pick<WhaleSong, 'singer' | 'x' | 'y' | 'z' | 'hz' | 'amplitude' | 'duration' | 'seconds'>
+type Song = Pick<WhaleSong, 'singer' | 'x' | 'y' | 'z' | 'hz' | 'amplitude' | 'duration' | 'seconds' |
+  'elapsed' | 'other' | 'throat' | 'night' | 'restingHz'>
+type Answer = { source: OscillatorNode; gain: GainNode; pan: PannerNode }
 
 export interface UnderwaterAcousticExtras {
   song?: Song | null
   mouth?: Point
+  reply?: Point
   listener?: Point
   size?: number
   /** Proximity [0..1] to the nearest open-ocean hydrothermal vent (#694). */
@@ -60,7 +63,10 @@ export class UnderwaterAmbience {
   private gain = -1
   private shrimpAt = 0
   private whaleAt = Infinity
-  private call?: { source: OscillatorNode; filter: BiquadFilterNode; envelope: GainNode; trim: GainNode; panner?: PannerNode }
+  private call?: {
+    source: OscillatorNode; filter: BiquadFilterNode; envelope: GainNode; trim: GainNode
+    panner?: PannerNode; echo?: GainNode; answer?: Answer
+  }
   private harmonics?: PeriodicWave
   private creakAt = 0
   private bubbleAt = 0
@@ -240,33 +246,60 @@ export class UnderwaterAmbience {
     const song = extras?.song, listener = extras?.listener, size = extras?.size ?? 0
     const now = this.ctx.currentTime
     let level = 0, x = 0, y = 0, z = 0
-    if (song && listener && song.seconds < song.duration) {
+    const wet = depthRamp(depth, 0, 2)
+    if (song && listener) {
       const at = extras?.mouth ?? song
       x = size > 0 ? nearestImage(at.x, listener.x, size) : at.x
       y = at.y
       z = size > 0 ? nearestImage(at.z, listener.z, size) : at.z
       const d = Math.hypot(x - listener.x, y - listener.y, z - listener.z)
       const range = (1 - depthRamp(d, 200, 340)) / (1 + (d / 75) ** 2)
-      level = volume * whaleSongVolume.value * range * (.074 + .138 * depthRamp(depth, 0, 2))
+      level = volume * whaleSongVolume.value * range * (.088 + .18 * wet)
     }
     if (this.call && (!this.call.panner || !(level > 0))) {
       // Retire a distant call, including its echo, before the first attack.
-      const { source, trim } = this.call
+      const { source, trim, answer } = this.call
       this.call = undefined
       trim.gain.setTargetAtTime(0, now, .006)
+      answer?.gain.gain.setTargetAtTime(0, now, .006)
       source.stop(now + .045)
     }
-    if (!song || !(level > 0)) return
+    if (!song || !listener || !(level > 0)) return
     if (!this.call) this.note('whale', song.hz, song.duration, 0, now, true)
     const call = this.call!
     const pan = call.panner!
     pan.positionX.setTargetAtTime(x, now, .025)
     pan.positionY.setTargetAtTime(y, now, .025)
     pan.positionZ.setTargetAtTime(z, now, .025)
-    call.source.frequency.setValueAtTime(song.hz, now)
-    const colour = 3 * (1.7 / 3) ** (song.seconds / song.duration)
-    call.filter.frequency.setTargetAtTime(clampAudioHz(this.ctx, song.hz * colour, 1), now, .04)
+    // A little flutter as the throat opens, then the resonant band
+    // travels up the harmonics. Keep the fundamental at the wave pitch.
+    const rasp = (1 - depthRamp(song.seconds, .15, 1.9)) * Math.sin(58 * song.seconds + Math.sin(27 * song.seconds))
+    call.source.frequency.setTargetAtTime(song.hz * (1 + .026 * rasp), now, .018)
+    const colour = 2.15 + 5.3 * song.throat + .75 * rasp
+    call.filter.frequency.setTargetAtTime(clampAudioHz(this.ctx, song.hz * colour, 1), now, .033)
+    call.filter.Q.setTargetAtTime(.81 + .5 * song.throat, now, .04)
     call.envelope.gain.setTargetAtTime(level * song.amplitude, now, .025)
+    call.echo!.gain.setTargetAtTime(.48 - .33 * wet, now, .08)
+    call.trim.gain.setTargetAtTime(1 - depthRamp(song.elapsed, 41, 43.6), now, .025)
+
+    // The other adult answers the first and last calls. The higher
+    // whistle comes from her mouth, not from the centre of the figure.
+    const reply = call.answer!
+    const u = (song.elapsed - (song.elapsed < 20 ? 8.05 : 33.4)) / 2.35
+    const strength = depthRamp(u, 0, .31) * (1 - depthRamp(u, .42, 1))
+    let gain = 0
+    if (strength > 0) {
+      const at = extras?.reply ?? song.other
+      const rx = size > 0 ? nearestImage(at.x, listener.x, size) : at.x
+      const rz = size > 0 ? nearestImage(at.z, listener.z, size) : at.z
+      const away = Math.hypot(rx - listener.x, at.y - listener.y, rz - listener.z)
+      reply.pan.positionX.setTargetAtTime(rx, now, .025)
+      reply.pan.positionY.setTargetAtTime(at.y, now, .025)
+      reply.pan.positionZ.setTargetAtTime(rz, now, .025)
+      reply.source.frequency.setTargetAtTime(song.restingHz * (6.7 + 1.3*Math.sin(3.8*u) + .045*Math.sin(36*u)), now, .03)
+      gain = .052 * level * song.night * strength / (1 + (away / 90) ** 2)
+    }
+    reply.gain.gain.setTargetAtTime(gain, now, .025)
   }
 
   private note(kind: 'shrimp' | 'whale' | 'creak' | 'bubble' | 'crystal', hz: number, duration: number, gain: number, t: number, singing = false) {
@@ -294,8 +327,10 @@ export class UnderwaterAmbience {
       voice.type = kind === 'whale' ? 'triangle' : 'sawtooth'
       voice.frequency.setValueAtTime(hz, t)
       if (singing) {
-        // The third and fourth partials carry the call on a phone speaker.
-        this.harmonics ??= ctx.createPeriodicWave(new Float32Array(7), Float32Array.of(0, 1, .14, .33, .14, .08, .03))
+        // A moving formant needs partials to pass through. The third
+        // and higher carry the call on a small speaker.
+        this.harmonics ??= ctx.createPeriodicWave(new Float32Array(17),
+          Float32Array.of(0, 1, .38, .64, .34, .38, .25, .22, .17, .14, .11, .096, .086, .07, .06, .045, .035))
         voice.setPeriodicWave(this.harmonics)
         panner = ctx.createPanner()
         panner.rolloffFactor = 0 // attenuation above uses the wrapped distance
@@ -330,12 +365,21 @@ export class UnderwaterAmbience {
     let tail = 0
     let delay: DelayNode | null = null
     let feedback: GainNode | null = null
+    let answer: Answer | undefined
     if (kind === 'whale' || kind === 'crystal') {
       delay = ctx.createDelay(); feedback = ctx.createGain()
-      delay.delayTime.value = kind === 'whale' ? .37 : .29
+      delay.delayTime.value = singing ? .76 : kind === 'whale' ? .37 : .29
       feedback.gain.value = kind === 'whale' ? .35 : .42
       envelope.connect(delay).connect(feedback).connect(delay)
       feedback.connect(destination)
+      if (singing && this.call) {
+        this.call.echo = feedback
+        answer = this.call.answer = { source: ctx.createOscillator(), gain: ctx.createGain(), pan: ctx.createPanner() }
+        answer.gain.gain.value = 0
+        answer.pan.rolloffFactor = 0
+        answer.source.connect(answer.gain).connect(answer.pan).connect(this.output)
+        answer.source.start(t)
+      }
       tail = kind === 'whale' ? 2.6 : 1.4
     }
     envelope.gain.setValueAtTime(0, t)
@@ -353,6 +397,12 @@ export class UnderwaterAmbience {
       envelope.disconnect()
       if (delay) delay.disconnect()
       if (feedback) feedback.disconnect()
+      if (answer) {
+        answer.source.stop()
+        answer.source.disconnect()
+        answer.gain.disconnect()
+        answer.pan.disconnect()
+      }
       if (this.call?.source === source) this.call = undefined
       trim?.disconnect()
       panner?.disconnect()

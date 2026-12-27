@@ -6,12 +6,14 @@ import { solarCoordinates, sunDirection } from '../../sky/skyMath'
 import { sunSpatialScale, sunTilt } from '../../sky/skyParams'
 import { MODES, SONG_RADIUS } from './songModes'
 import { WHALE_DEPTH, WHALE_ORBIT, type WhaleSite } from './whaleSite'
-import { adultBearing, WATCH_CYCLE, WATCH_STAGGER } from './whaleWatch'
+import { adultBearing, WATCH_CYCLE, WATCH_STAGGER, watchClock } from './whaleWatch'
 
 const { smoothstep } = MathUtils
 const LENGTH = 40, START = 25
 export const DRIFT_SECONDS = 4
 const notes = [0, 13, 26, LENGTH]
+const entry = [-4.1, -2.8, -5.2]
+const turn = [1.9, -2.3, 2.6]
 // The frequencies of the modes in the study, made audible eight octaves
 // up. The pitches and the light always refer to the same radial modes.
 const pitches = MODES.map(({ k }) => {
@@ -29,6 +31,11 @@ export class WhaleSong {
   seconds = 0
   duration = 0
   hz = 0
+  restingHz = 0
+  bend = 0
+  throat = 0
+  glow = 0
+  readonly other = { x: 0, y: 0, z: 0 }
   x = 0
   y = 0
   z = 0
@@ -66,6 +73,11 @@ export class WhaleSong {
     this.start = start
     this.x = site.x + WHALE_ORBIT * site.scale * Math.cos(arc)
     this.z = site.z + WHALE_ORBIT * site.scale * Math.sin(arc)
+    const reply = 1 - singer
+    const phase = watchClock(t + site.bearing * 13 + reply * WATCH_STAGGER)
+    const bearing = adultBearing(site, reply, t, phase, 1)
+    this.other.x = site.x + WHALE_ORBIT * site.scale * Math.cos(bearing)
+    this.other.z = site.z + WHALE_ORBIT * site.scale * Math.sin(bearing)
     this.heading = arc + .235
     this.radius = SONG_RADIUS * site.scale
     this.night = night
@@ -73,10 +85,27 @@ export class WhaleSong {
     this.drift = Math.max(0, elapsed - LENGTH)
     const i = this.note = elapsed < notes[1] ? 0 : elapsed < notes[2] ? 1 : 2
     // The surveyed depth and the disc scale together with the adult.
-    this.hz = pitches[i] / Math.sqrt(site.scale)
+    this.restingHz = pitches[i] / Math.sqrt(site.scale)
     this.seconds = elapsed - notes[i]
     this.duration = notes[i+1] - notes[i]
-    this.amplitude = night * smoothstep(this.seconds, 0, 1.9) * smoothstep(this.duration - this.seconds, 0, 2.2)
+    // She approaches the mode from below, settles, bends away from it
+    // and returns. Leave a breath between calls. All curves can be read
+    // mid-note without starting an envelope on the listener's clock.
+    const last = i === 2
+    const u = Math.min(1, this.seconds / (this.duration - (last ? .55 : 1.4)))
+    const arrive = smoothstep(u, 0, .26)
+    const bow = smoothstep(u, .37, .58) * (1 - smoothstep(u, .58, .78))
+    const tremor = .11 * Math.sin(this.seconds * 12 + i) * bow
+    this.bend = entry[i] * (1 - arrive) + turn[i] * bow + tremor - 1.7 * smoothstep(u, .84, 1)
+    this.hz = this.restingHz * 2 ** (this.bend / 12)
+    this.throat = (.19 + .61 * arrive - .51 * smoothstep(u, .28, .46) + .64 * bow) * (1 - smoothstep(u, .74, 1))
+    const swell = .55 + .43 * this.throat + .11 * Math.sin(15 * u + i)
+    this.amplitude = night * smoothstep(u, 0, .17) * swell * (1 - smoothstep(u, .63, 1))
+    const settle = smoothstep(u, 0, .22)
+    // The final figure lives on in the current after the voice stops.
+    const fall = last ? Math.exp(-.46 * this.drift) * (1 - smoothstep(this.drift, 2.5, DRIFT_SECONDS))
+      : 1 - smoothstep(u, .73, 1)
+    this.glow = night * settle * fall * (.86 + .14 * swell)
     return this
   }
 }
