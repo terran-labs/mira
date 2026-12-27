@@ -334,6 +334,11 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
   }
 }
 
+/** How far a fox stands on its own nose above the snow it has dived into, metres. */
+const DUG = .05
+/** How long it takes to push itself out again and onto its feet, seconds. */
+export const FOX_OUT = .55
+
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
  * from its slide the foxes follow it at a walk, a polite distance behind, curious. The rest of the
@@ -473,7 +478,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   } else if (s < listen + leap) {
     const k = (s - listen) / leap
     body.x = lx + hx * reach * k; body.z = lz + hz * reach * k
-    body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k)
+    body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k) + DUG * k
     pose.pounce = Math.sin(k * Math.PI * 0.5 + 0.2)
     body.pitch = -1.4 * k * k // nose over into the dive
     pose.ears = 1
@@ -482,13 +487,13 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     return
   } else if (s < listen + leap + buried) {
     body.x = lx + hx * reach; body.z = lz + hz * reach
-    body.y = world.ground(body.x, body.z) + 0.05 // the head is in the snow, the body is not
+    body.y = world.ground(body.x, body.z) + DUG // the head is in the snow, the body is not
     body.pitch = -1.2
     pose.pounce = 1
     pose.snow = 1
     pose.tailLift = 0.9
     pose.tailSway = 0.8 * Math.sin(t * 10) // tail waving above the snow
-    body.act = 'leap'
+    body.act = 'dig'
     return
   } else {
     const back = reach * (1 - home)
@@ -497,11 +502,14 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     // The shake: a full-body shiver, then a look round, pleased with itself.
     pose.snow = 1-ease((k-.23)/.72)
     pose.headRoll = k < 1 ? 0.5 * Math.sin(k * 30) * (1 - k) : 0
-    pose.headYaw = k >= 1 ? 0.6 * Math.sin(k * 0.8) : 0
-    pose.tailSway = k < 1 ? 0.9 * Math.sin(k * 26) : 0.3 * Math.sin(t)
+    const calm = ease((k - .8) / .6)
+    pose.headYaw = 0.6 * Math.sin(k * 0.8) * calm
+    pose.tailSway = 0.9 * Math.sin(k * 26) * (1 - calm) + 0.3 * Math.sin(t) * calm
     pose.gait = home > 0 && home < 1 ? 0.3 : 0
     pose.stride = back / 0.4
+    body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / FOX_OUT))
     body.act = 'shake'
+    return
   }
   body.y = world.ground(body.x, body.z)
 }
