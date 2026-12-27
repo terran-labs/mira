@@ -62,10 +62,12 @@ describe('underwater depth', () => {
     for (let i = 0; i < 40; i++) { ctx.currentTime++; bed.update(28, 20, 1, extras) }
     expect(singer.stop).not.toHaveBeenCalled()
     expect(distantCalls()).toHaveLength(1)
+    ctx.currentTime += 1 / 60
     deep()
     expect(singer.stop).toHaveBeenCalledOnce()
-    ctx.currentTime += 29
-    deep()
+    // Let the reef scheduler wake after the last singing frame, then give
+    // the first distant call its full random delay.
+    for (let i = 0; i < 30; i++) { ctx.currentTime++; deep() }
     expect(distantCalls()).toHaveLength(2)
     bed.dispose()
   })

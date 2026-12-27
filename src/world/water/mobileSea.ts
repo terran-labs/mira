@@ -842,7 +842,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const out = songLight(prevOutput.call(this, builder, output) as THREE.Node<'vec4'>, uIsSea)
+    const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
+    const out = still || alpineAscentLake ? colour : songLight(colour, uIsSea)
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 
