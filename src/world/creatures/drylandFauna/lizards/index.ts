@@ -208,8 +208,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
             const along=Math.tan(board.pitch), across=-Math.tan(board.roll)/Math.cos(board.pitch)
             p.slopeX+=(along*c+across*s-p.slopeX)*ride
             p.slopeZ+=(across*c-along*s-p.slopeZ)*ride
-            y+=ride*(board.y+.012-y+move.hop)
-            sand?.draw(t,board,turn,offsetX,offsetZ)
+            y+=ride*(board.y-y+move.hop)
+            sand?.draw(t,board,rider.handling.length,turn,offsetX,offsetZ)
           }
         }
         root.position.set(x,y,z)
@@ -230,7 +230,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     materials=courtMaterials(mobile)
     standIns=courtStandIns(top,mobile,materials)
     if (groups.some(g=>g.outing)) {
-      sand=edgeSand(top,materials.stone)
+      sand=edgeSand(top,materials.stone,drawn)
       drop.push(sand.dispose)
     }
     drop.push(standIns.dispose,materials.dispose,palette.dispose)

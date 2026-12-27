@@ -12,6 +12,23 @@ import { paddleSkin, sheathGrid } from './paddleSkin'
 import type { Fan } from './grove'
 import { angleDiff, ease } from './motion'
 
+const sideWidth=(t:number,blade:number)=>
+  (.102-.068*ease(t/.14))*(1-blade)+blade*.205*Math.sqrt(Math.max(.001,1-((t-.57)/.43)**2))
+
+function cup(t:number,z:number,blade:number,nose:number) {
+  const rim=Math.abs(z)
+  return .105*nose+.025*(1-blade)+(.048*blade*(1-nose)+.104*(1-blade))*rim**2+.009*(1-rim)**8
+    +rim**3*.007*Math.sin(18*t+z)*blade
+}
+
+/** Coordinates in the dry blade's own plane. Hands and feet stay on
+ * the broad part, before the turned up nose. Units follow length. */
+export function bladeSurface(x:number,z:number,length:number) {
+  const t=x/length+.5, blade=ease((t-.11)/.24)
+  const side=(z/length-.023*Math.sin(t*3.8))/sideWidth(t,blade)
+  return length*cup(t,Math.max(-1,Math.min(1,side)),blade,ease((t-.71)/.29))
+}
+
 /** Metres at unit length, local X along the keel. The first fifth is a
  * clasping sheath and stalk. The blade cups across the midrib, flattening
  * near its heel. Scaling the camber as it dries lifts just the nose. */
@@ -21,12 +38,11 @@ export function paddleGeometry(level:number) {
   for (let i=0;i<=rings;i++) {
     const t=.5-.5*Math.cos(Math.PI*i/rings)
     const blade=ease((t-.11)/.24), nose=ease((t-.71)/.29)
-    const half=(.102-.068*ease(t/.14))*(1-blade)+blade*.205*Math.sqrt(Math.max(.001,1-((t-.57)/.43)**2))
+    const half=sideWidth(t,blade)
     for (let j=0;j<=across;j++) {
       const z=j*2/across-1, rim=Math.abs(z)
       const x=t-.5-.018*nose*z*z
-      const y=.105*nose+.025*(1-blade)+(.048*blade*(1-nose)+.104*(1-blade))*rim**2+.009*(1-rim)**8
-        +rim**3*.007*Math.sin(18*t+z)*blade
+      const y=cup(t,z,blade,nose)
       positions.push(x,y,half*z+.023*Math.sin(t*3.8))
       const vein=.16*(1-rim)**8+.1*rim**6+.035*Math.sin(t*44-5*rim)
       colors.push(.48+.36*t+vein,.64+.23*t+vein,.47+.25*t+vein*.52)

@@ -3,7 +3,7 @@ import { outings, period, tagRound, within, type schedule } from './games'
 import { along, lane, type Point, type Slide } from './grove'
 import { world, type Site } from './habitat'
 import { angleDiff, clamp, ease, sit, type Move } from './motion'
-import { blendBlade, grounded, type Harvest } from './paddles'
+import { blendBlade, grounded, type Blade, type Harvest } from './paddles'
 
 const pi=Math.PI
 const span=(a:Point,b:Point)=>Math.hypot(b.u-a.u,b.v-a.v)
@@ -78,7 +78,7 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
   return {at,duration:times[n]}
 }
 
-export type Handling={hold:number; ride:number; turn:number; grip:number}
+export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; board?:Blade}
 
 /** Rust slips away during the chases. The court has all its players
  * back before bowling. The plant owns the board even in the air. */
@@ -96,10 +96,11 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   const harvest:Harvest={period,elapsed:0}
   // The board goes onto the sand beside the toes. Only then does the
   // animal step across onto it. Reverse those steps at the bottom.
-  const onSide=(p:Point,a:number)=>seat(along(p,a,-.1,-.36),a)
+  const beside=.174*fan.length+.086*size
+  const onSide=(p:Point,a:number)=>seat(along(p,a,-.15*size,-beside),a)
   const plant=onSide(slide.harvest[id],fan.direction-yaw)
   const lip=onSide(along(foot,uphill,length),down)
-  const base=seat(along(foot,uphill,0,.36),uphill)
+  const base=seat(along(foot,uphill,0,beside),uphill)
   const finish=onSide(foot,down)
   const climb=leave+(lay-leave)*span(plant,base)/(span(plant,base)+length)
   const release=back+(end-back-2)*span(finish,plant)/(span(finish,plant)+Math.hypot(plant.u,plant.v))
@@ -113,7 +114,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     ripen(t)
     if (t>=end) return
     const glide=glideAt(t-launch)
-    const ride=within(t,launch-1.8,stop+1.8,1.45)
+    const ride=within(t,launch-1.8,stop+1.8,1.24)
     const hold=within(t,pick,lay+2,2)+within(t,back-2,release+2,2)
     const grip=within(t,pick-.8,lay+2.6,.6)+within(t,back-2.6,release+2.8,.6)
     let move:Move
@@ -121,37 +122,43 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
     else if(t<lay) move=cross(base,lip,t-climb,lay-climb)
     else if(t<back) {
-      const p=along(glide.point,glide.heading,-.1*(1-ride),-.36*(1-ride))
-      move=seat(p,glide.heading+ride*(1.03-.16*glide.turn))
+      const p=along(glide.point,glide.heading,-.15*size*(1-ride),-beside*(1-ride))
+      move=seat(p,glide.heading+ride*(1.42-.19*glide.turn))
       move.speed=glide.speed
       move.hop=.086*Math.sin(pi*ride)
     } else if(t<release+2) move=cross(finish,plant,t-back,release-back)
     else move=cross(plant,games.choice(cycle*7+outings).seats[id],t-release-2,end-release-2)
-    const handling:Handling={hold,ride,turn:glide.turn,grip}
+    const handling:Handling={hold,ride,turn:glide.turn,grip,length:fan.length}
     return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden}
   }
 
   function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
     const {hold,ride,turn}=trip.handling
-    if (!trip.carried) return
-    harvest.hidden=false
+    if (!trip.carried && !trip.handling.grip) return
     const {u,v,heading}=trip.move
     const {x,z}=world(site,u,v)
     const a=yaw+heading, angle=ride ? trip.bearing : a
     const reach=1-ride, c=Math.cos(angle),s=Math.sin(angle)
-    const board=grounded(x+reach*(c*.1-s*.36),z+reach*(s*.1+c*.36),angle,fan.length,drawn)
-    board.roll+=turn*.1
+    const board=grounded(x+reach*(c*.15*size-s*beside),z+reach*(s*.15*size+c*beside),angle,fan.length,drawn)
+    if (!trip.carried) {
+      trip.handling.board=board
+      return
+    }
+    harvest.hidden=false
+    // Press the keel into the drawn surface as weight comes onto the
+    // leaf. The curvature that lifts the stalk and tip is in the mesh.
+    board.y+=ride*(drawn(board.x,board.z)-.01-board.y)
+    board.roll+=turn*.066
     if (hold) {
       const step=grounded(x,z,a,.6,drawn)
-      // Lift along the outside shoulder before bringing the blade in.
-      const side=.36*(1-ease((hold-.52)/.48))
-      const lift=ease(hold/.76)
-      const raised={x:x+.1*c-side*s,z:z+.1*s+side*c,y:step.y+.391*size,
-        bearing:a,pitch:step.pitch*.62,roll:step.roll*.45}
-      const p=blendBlade(board,raised,lift)
-      p.roll+=.42*Math.sin(pi*hold)
-      harvest.board=p
+      // The rig seats this on the crown once the shoulders are posed.
+      // Keep the same path when the rig is out of sight.
+      const side=beside*(1-ease((hold-.42)/.46))
+      const raised={x:x+.08*size*c-side*s,z:z+.08*size*s+side*c,y:step.y+.42*size,
+        bearing:a,pitch:step.pitch,roll:step.roll}
+      harvest.board=blendBlade(board,raised,ease(hold/.54))
     } else harvest.board=board
+    trip.handling.board=harvest.board
     return harvest.board
   }
   return {id,fan,harvest,ripen,sample,place,climb,lay,launch,stop,back,release}

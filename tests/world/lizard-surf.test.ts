@@ -11,7 +11,7 @@ import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { schedule, period, tagRound, outings } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { paddleStands } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories, world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
+import { paddleGeometry, shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
 import { descent, leafOuting } from '../../src/world/creatures/drylandFauna/lizards/surf'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -75,6 +75,61 @@ describe('Surfing a fallen paddle leaf',()=>{
     expect(last.v).toBeCloseTo(next.v)
     expect(o.sample(end,0)).toBeUndefined()
     console.info('Leaf ride',{travel,peak,seconds:stop-launch,jump})
+  })
+
+  it('lifts with both hands, clears the casque and plants both hind paws on the moving blade',()=>{
+    const {ctx,site,h,outing:o}=slope()
+    let clock=0
+    setDayClock(()=>clock)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    camera.position.set(site.x,site.y+1,site.z)
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    const geometry=paddleGeometry(0)
+    const pos=geometry.getAttribute('position'),tri=geometry.getIndex()!
+    const a=new T.Vector3(),b=a.clone(),c=a.clone(),hit=a.clone(),ray=new T.Ray()
+    const centre=a.clone(),inverse=new T.Quaternion()
+    try {
+      const g=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups.find((v:{outing:unknown})=>v.outing)
+      const root=g.animals[o.id].root as T.Group
+      const length=o.fan.length
+      // Intersect the actual triangles independently of the rig's analytic surface.
+      function gap(joint:string,x=0,y=0) {
+        const p=root.getObjectByName(joint)!.localToWorld(new T.Vector3(x,y,0))
+          .sub(centre).applyQuaternion(inverse).divideScalar(length)
+        ray.origin.set(p.x,1,p.z)
+        ray.direction.set(0,-1,0)
+        for (let j=0;j<tri.count;j+=3) {
+          a.fromBufferAttribute(pos,tri.getX(j))
+          b.fromBufferAttribute(pos,tri.getX(j+1))
+          c.fromBufferAttribute(pos,tri.getX(j+2))
+          if (ray.intersectTriangle(a,b,c,false,hit)) return (p.y-hit.y)*length
+        }
+        throw new Error(joint+' missed the leaf at '+clock)
+      }
+      let hand=0,foot=0,crest=-Infinity
+      for (const t of [11.5,12.1,12.6,14,o.climb,37,41, ...Array.from({length:41},(_,i)=>o.launch+(o.stop-o.launch)*i/40)]) {
+        clock=t
+        system.update(t)
+        const leaf=g.outing.harvest.board
+        centre.set(leaf.x,leaf.y,leaf.z)
+        inverse.setFromEuler(new T.Euler(leaf.roll,-leaf.bearing,leaf.pitch,'YZX')).invert()
+        if (t<o.launch) {
+          for(const side of ['left','right']) hand=Math.max(hand,Math.abs(gap(side+' fore paw',5,.12)))
+          if (t>=12.6) crest=Math.max(crest,gap('head',-6.7,9),gap('head',-4,8.5),gap('head',2,5.5))
+        } else {
+          expect(leaf.y).toBeLessThanOrEqual(h(leaf.x,leaf.z))
+          for(const side of ['left','right']) foot=Math.max(foot,Math.abs(gap(side+' hind paw')))
+        }
+      }
+      console.info('Rust contact in metres',{hand,foot,crest})
+      expect(hand).toBeLessThan(.01)
+      expect(crest).toBeLessThanOrEqual(0)
+      expect(foot).toBeLessThan(.01)
+    } finally {
+      geometry.dispose()
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
   })
 
   it('holds the rider and board through pause and shows a late arrival the same turn',()=>{
