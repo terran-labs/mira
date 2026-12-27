@@ -268,8 +268,12 @@ export interface System {
   renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
   precompileMeshes?(): Iterable<THREE.Mesh>
+  /** Use the same full sweep on a relief target without marking the main view ready. */
+  precompileReliefMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
+  /** Pending preparation of the first draw's hidden meshes, excluding any later site planning. */
+  stageLongestMeshes?(): Promise<void> | undefined
   /**
    * Hidden meshes whose shaders take the longest to build. They start with the very first covered draw, beside the
    * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
@@ -1922,7 +1926,7 @@ export class Game {
       check()
     }
     let helpersDiscovered = false
-    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'relief' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -1954,7 +1958,7 @@ export class Game {
         syncShowroomEnvironment()
       }
       const culled: THREE.Object3D[] = []
-      if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all' || view === 'relief' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
       const drawRanges: SavedDrawRange[] = []
       const seenRanges = new Set<THREE.BufferGeometry>()
@@ -1974,10 +1978,12 @@ export class Game {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
+            : view === 'quality' ? system.precompileQualityMeshes?.()
+            : view === 'relief' && system.precompileReliefMeshes ? system.precompileReliefMeshes()
+            : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
-        if (view === 'settled' && discover) for (const system of this.systems) {
+        if (view === 'settled' && discover && !vehicleRoot) for (const system of this.systems) {
           const longest = [...system.precompileLongestMeshes?.() ?? []]
           expose(longest)
           for (const mesh of longest) if (mesh.frustumCulled) { mesh.frustumCulled = false; culled.push(mesh) }
@@ -2129,7 +2135,7 @@ export class Game {
           // graph and Minimal's direct-to-canvas warm matches the exact tier kept at Minimal (#962, #151).
           const skipLowerShade = entryLevel >= 2 && shade < entryShade
           const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-          const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
+          const drawView = () => draw(undefined, existingPreview ? 'relief' : 'quality')
           const drawVariants = () => (!skipLowerShade && (shade === 0 || shade === 1 || shade === 2))
             ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
           // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
@@ -2389,6 +2395,10 @@ export class Game {
       // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
       // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
       await yieldFrame('Preparing world')
+      // Give outstanding imports at most one entry slice. A slow connection must
+      // still let terrain start, with late meshes picked up by warmCovered.
+      const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
+      if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       draw(undefined, 'settled')
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)

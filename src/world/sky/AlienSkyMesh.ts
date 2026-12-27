@@ -2474,6 +2474,7 @@ export class AlienSkyMesh extends Mesh {
       const rawLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
       if (autoDrop && rawLegacyIceHalo) latchedLegacyIceHalo = true
       const includeLegacyIceHalo = rawLegacyIceHalo || (autoDrop && latchedLegacyIceHalo)
+      const volcanic = volcanicSky(terrainLook)
       return {
         sunLookMode,
         includeIono,
@@ -2490,12 +2491,13 @@ export class AlienSkyMesh extends Mesh {
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
         // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
-        volcanic: volcanicSky(terrainLook),
-        paintedLook: paintedDeckLook(),
+        volcanic,
+        // Volcanic skies replace the painted deck. Its settings cannot change this graph.
+        paintedLook: volcanic ? 0 as const : paintedDeckLook(),
         // The painted deck's churn on the room's clock or the page's (sharedTurn, weatherStateNodes.ts): another
         // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
         // flags are read again every frame. It changes nothing the builder is handed: the deck reads it as it builds.
-        paintedShared: paintedDeckShared(),
+        paintedShared: !volcanic && paintedDeckShared(),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>

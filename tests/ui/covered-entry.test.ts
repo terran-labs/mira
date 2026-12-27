@@ -1283,9 +1283,14 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
       warm.stage?.({ key: 'far:1', owner: farMesh, expose: draw => draw('buggy', farMesh, 'far:1') })
     },
   }
+  let staged = false
   const smallSystem = {
+    async stageLongestMeshes() {
+      await Promise.resolve()
+      staged = true
+    },
     *precompileLongestMeshes() {
-      yield slowMesh
+      if (staged) yield slowMesh
     },
     *precompileMeshes() {
       events.push('hiddenWorldFx')

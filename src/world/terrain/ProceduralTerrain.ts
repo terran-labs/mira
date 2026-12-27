@@ -602,6 +602,7 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
     recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
     this.sampler = new HeightSampler(this.data)
+    ObsidianFlora.prefetch(this.data)
     takeSkySettings()
     yield
     // Nothing without weather.lightMap. With it, before anything that reads the land's shade.
