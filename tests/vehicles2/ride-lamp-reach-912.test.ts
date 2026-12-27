@@ -631,11 +631,13 @@ describe('Ride camera night road reach (#912)', () => {
       expect(pools.drawn).toBe(1)
 
       const posAttr = pools.mesh.geometry.getAttribute('position')
+      const slopeAttr = pools.mesh.geometry.getAttribute('poolSlope')
+      const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
       const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
       const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
       const idxAttr = pools.mesh.geometry.getIndex()!
       const drawCount = pools.mesh.geometry.drawRange.count
-      let adjacentDryRockCount = 0
+      let adjacentDryRockCount = 0, elevatedRiverCount = 0
       const seen = new Set<number>()
       for (let k = 0; k < drawCount; k++) {
         const i = idxAttr.getX(k)
@@ -651,9 +653,16 @@ describe('Ride camera night road reach (#912)', () => {
             adjacentDryRockCount++
             expect(delta, `dry rock bank at (${x}, ${z})`).toBeLessThanOrEqual(-0.5)
           }
+        } else if (beneath > 0.5 && x >= 4 && x <= 14 && z <= -12 && z >= -44) {
+          // Elevated river vertices bordering lower dry rock bake directly to 1x plain strength
+          // (poolSlope.z = 1) so no fragment-shader wetAtten cliff forms on the exposed rock wall.
+          elevatedRiverCount++
+          expect(slopeAttr.getZ(i), `elevated river wetAtten at (${x}, ${z})`).toBeCloseTo(1, 5)
+          expect(strAttr.getX(i), `elevated river plain strength at (${x}, ${z})`).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
         }
       }
       expect(adjacentDryRockCount).toBeGreaterThan(0)
+      expect(elevatedRiverCount).toBeGreaterThan(0)
     } finally {
       pools.dispose()
     }

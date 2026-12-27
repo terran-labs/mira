@@ -509,6 +509,37 @@ export class GroundPools {
                 }
               }
             }
+            // Keep deferred dry-strength + per-fragment wetAtten ONLY on submerged vertices that
+            // border a horizontal shoreline (every adjacent dry vertex sits at or above this water
+            // surface). Deep submerged vertices and elevated sloping-river vertices bordering lower
+            // dry canyon rock bake directly to 1x plain strength so exposed rock faces beside alpine
+            // rivers never show a sharp wetAtten step (#912).
+            if (submerged === 0 && d[o + BENEATH] > 0.5 && d[o + SLOPE + 2] < 1) {
+              const bw = (d[o + POS + 1] - patchLift) + d[o + WATER_DELTA]
+              let hasDryShore = false, hasDryBelowWater = false
+              if (hasW && d[o - STRIDE + BENEATH] < 0.5) {
+                if (bw > (d[o - STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasE && d[o + STRIDE + BENEATH] < 0.5) {
+                if (bw > (d[o + STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasN && d[o + north + BENEATH] < 0.5) {
+                if (bw > (d[o + north + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasS && d[o + south + BENEATH] < 0.5) {
+                if (bw > (d[o + south + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasE && hasN && d[o + STRIDE + north + BENEATH] < 0.5) {
+                if (bw > (d[o + STRIDE + north + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasW && hasS && d[o - STRIDE + south + BENEATH] < 0.5) {
+                if (bw > (d[o - STRIDE + south + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (!hasDryShore || hasDryBelowWater) {
+                d[o + STRENGTH] *= d[o + SLOPE + 2]
+                d[o + SLOPE + 2] = 1
+              }
+            }
             if (!hasE || !hasS) continue
             indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
