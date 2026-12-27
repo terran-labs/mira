@@ -4,7 +4,7 @@ import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
-import { initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { harness } from '../vehicles2/harness'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
@@ -950,6 +950,63 @@ it.each(['calf', 'cow', 'bull', 'adult', 'cub'] as const)('turns a Buggy away be
     guards.dispose()
     batch.dispose()
     palette.dispose()
+    buggy.dispose()
+    bed.world.free()
+  }
+})
+
+it('cushions a Buggy sliding off one animal into its neighbour without moving it once parked', async () => {
+  await initPhysics()
+  const bed = harness(0, false), tile = new THREE.Vector3()
+  const first = new THREE.Group(), next = new THREE.Group()
+  next.position.set(1.6, 0, 1.2) // two metres apart
+  const bounds = { radius: .4, rx: .4, ry: .5, rz: .4, offsetX: 0, offsetY: .5 }
+  const guards = guardResidents(bed.game, [{ root: first, bounds }, { root: next, bounds }], bed.terrain.size, false)
+  const heading = -3 * Math.PI / 4
+  const buggy = new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(-.15, .5, 1.85), heading)
+  const body = buggy.body
+  const car = { ...buggy.standingPlan(), id: 0, heading, chassis: body, ...body.translation(), vx: 3, vy: 0, vz: 0 }
+  const vehicles = vi.spyOn(people, 'worldVehicles').mockReturnValue([car])
+  const deflect = vi.spyOn(people, 'deflectVehicle').mockImplementation((_id, x, y, z) => {
+    body.setLinvel({ x, y, z }, true)
+    return true
+  })
+  const away = () => {
+    const v = body.linvel(), p = body.translation()
+    return (p.x - next.position.x) * v.x + (p.z - next.position.z) * v.z
+  }
+  function advance(i: number) {
+    bed.world.step()
+    const v = body.linvel()
+    Object.assign(car, body.translation(), { vx: v.x, vy: v.y, vz: v.z })
+    guards.update(FIXED_DT, i * FIXED_DT, tile)
+  }
+  try {
+    guards.ready()
+    body.setLinvel({ x: car.vx, y: 0, z: 0 }, true)
+    guards.update(FIXED_DT, 0, tile)
+    expect(deflect).toHaveBeenCalledOnce()
+    expect(away()).toBeLessThan(0)
+    const rebound = body.linvel()
+    // The full rebound is still cooling down when the other flank meets the hull.
+    for (let i = 1; i <= 6; i++) advance(i)
+    expect(away()).toBeGreaterThan(0)
+    const cushion = body.linvel()
+    expect(Math.hypot(cushion.x, cushion.z)).toBeLessThanOrEqual(Math.hypot(rebound.x, rebound.z))
+    expect(cushion.y).toBeCloseTo(rebound.y)
+    body.setLinvel({ x: 0, y: 0, z: 0 }, true)
+    const parked = body.translation()
+    deflect.mockClear()
+    for (let i = 7; i <= 60; i++) advance(i)
+    expect(deflect).not.toHaveBeenCalled()
+    const p = body.translation(), drift = Math.hypot(p.x - parked.x, p.y - parked.y, p.z - parked.z)
+    expect(drift).toBe(0)
+    console.info('Alpine contact between neighbours', { rebound: Math.hypot(rebound.x, rebound.z),
+      cushion: Math.hypot(cushion.x, cushion.z), parked: drift })
+  } finally {
+    deflect.mockRestore()
+    vehicles.mockRestore()
+    guards.dispose()
     buggy.dispose()
     bed.world.free()
   }

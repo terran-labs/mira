@@ -1,11 +1,14 @@
 import * as THREE from 'three/webgpu'
 import { faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { wrapDelta } from '../../../../shared/wrap'
 import type { Game } from '../../../core/Game'
 import { FIXED_DT } from '../../../core/physics'
 import { deflectVehicle, worldVehicles } from '../../people'
+import { chassisGap } from '../../terrain/sceneryContact'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
-  type ShieldActor } from '../shield'
+  SHIELD_FAST_SPEED, type ShieldActor } from '../shield'
+import { CAMP_COOLDOWN, cushionCampBounce } from '../glacialFauna/yetiPassage'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
 import { parked } from './passage'
@@ -28,6 +31,8 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
   const shields: ReturnType<typeof shield>[] = []
   const contact = createShieldBounce()
   const moving: ReturnType<typeof worldVehicles>[number][] = []
+  const touching: typeof moving = []
+  const probe = new THREE.Vector3()
   const cooldowns = new Map<number, number>()
   const pool = [new CreatureShieldVisual(game.scene)]
   pool[0].resetForPool()
@@ -62,7 +67,26 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
       if (root.visible && faunaShield.value) {
         // A standing animal may have no time to step aside. Only moving
         // vehicles reach this check, so a parked visitor stays put.
-        if (stepCreatureShield(state, actor, moving, seconds, faunaShieldBounce.value, contact, undefined, cooldowns, size)) {
+        let bounced = stepCreatureShield(state, actor, moving, seconds, faunaShieldBounce.value, contact, undefined, cooldowns, size)
+        // A slow glance off one animal can carry a wheel into its neighbour
+        // before the next full bounce. The camp cushion needs real hull contact.
+        if (!bounced) {
+          touching.length = 0
+          for (const car of moving) {
+            if (!car.chassis || (car.vx ?? 0) ** 2 + (car.vz ?? 0) ** 2 >= SHIELD_FAST_SPEED ** 2) continue
+            const dx = wrapDelta(car.x, actor.x, size), dz = wrapDelta(car.z, actor.z, size)
+            if (dx * dx + dz * dz > (actor.radius + 8) ** 2) continue
+            probe.set(car.x + dx, THREE.MathUtils.clamp(car.y, root.position.y, actor.y + bounds.ry), car.z + dz)
+            // The widest tyres extend .39 m beyond the solid chassis.
+            if (chassisGap(car.chassis, probe) < actor.radius + .4) touching.push(car)
+          }
+          if (touching.length) {
+            bounced = stepCreatureShield(state, actor, touching, seconds, faunaShieldBounce.value, contact,
+              undefined, cooldowns, size, CAMP_COOLDOWN)
+            if (bounced) cushionCampBounce(contact, touching)
+          }
+        }
+        if (bounced) {
           deflectVehicle(contact.vehicleId, contact.vx, contact.vy, contact.vz, contact.wx, contact.wy, contact.wz)
         }
         if (state.pulseSeq > field.pulse && !field.visual) {
