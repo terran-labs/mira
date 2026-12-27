@@ -189,7 +189,7 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, cub:
   const nose = joint(head, 'Nose tip', end+.022, -.041)
   const leather = new Sculpt(ctx, head, 'Nose pad', false, fixed(root,head))
   const front = cub ? end+.014 : end+.002, y = cub ? -.032 : -.039
-  const charcoal = color(0x191817), ridge = color(0x353432), hollow = color(0x060504)
+  const charcoal = color(0x3a3532), ridge = color(0x5e5650), hollow = color(0x060504)
   // Bury the back of the pad in the bridge. The wings curl back from
   // the flat face and narrow towards the lip.
   leather.loft([
