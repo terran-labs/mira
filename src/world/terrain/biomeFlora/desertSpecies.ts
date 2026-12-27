@@ -1,6 +1,7 @@
 import type { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { closeTubes, type Grid } from '../tubeJoin'
 import { tile } from './biomeFloraAtlas'
 import { sunvaultFan, sunvaultWood } from './sunvaultShapes'
 import { dawnBlade, dawnStamen } from './dawnwheelShapes'
@@ -33,6 +34,7 @@ export function grow(name: Species, lod: Tier, seed: number, measure?: HardParts
   const random = rng(seed)
   const detail = (hero: number, mid: number, far: number) => [hero, mid, far][lod]
   const pos: number[] = [], rgb: number[] = [], sap: number[] = [], uv: number[] = [], faces: number[] = []
+  const grids: Grid[] = []
   const root = new V(0, -.17, 0)
   function vertex(region: number, u: number, t: number, [p, color, glow, part = 0]: ReturnType<Sample>) {
     const i = pos.length / 3
@@ -44,6 +46,7 @@ export function grow(name: Species, lod: Tier, seed: number, measure?: HardParts
   }
   function patch(w: number, h: number, region: number, sample: Sample) {
     if (region === tile.fan && lod !== 0) return sunvaultFan(lod, sample, vertex, faces)
+    grids.push([pos.length / 3, w, h])
     for (let y = 0; y <= h; y++) for (let x = 0; x <= w; x++) {
       const u = x / w, t = y / h
       const i = vertex(region, u, t, sample(u, t))
@@ -251,6 +254,7 @@ export function grow(name: Species, lod: Tier, seed: number, measure?: HardParts
     geo.setAttribute(key, new T.Float32BufferAttribute(values, key === 'uv' ? 2 : key === 'sap' ? 4 : 3))
   }
   geo.computeVertexNormals()
+  closeTubes(geo, grids)
   const normal = geo.getAttribute('normal')
   for (const [i, facing, share] of joints) {
     const n = new V().fromBufferAttribute(normal, i).lerp(facing, share).normalize()
