@@ -3,9 +3,14 @@ import { Fn, If, cos, exp, float, max, sin, smoothstep, uniform, vec2, vec3, vec
 import { nightVisNode } from './bioGlow'
 import { nearestImage } from '../../../shared/wrap'
 import type { Face } from '../dunes/face'
-import { crossGain, ridgeRise, ridgeWidth, sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
+import { crossGain, ridgeRise, ridgeWidth, sandEnvelope, wakeRise, waveSpeed, type Song } from '../dunes/mode'
 import { duneHeight } from '../dunes/params'
 import type { GroundNode } from './material'
+
+// The normal pass applies terrain.relief to the whole field. Put both
+// physical heights in that pass's units before combining them.
+const defaultRelief=.2
+export const sandPeaks={travel:wakeRise/defaultRelief,settled:ridgeRise/defaultRelief}
 
 // xz relative to the camera's tile. Only these constants move, never a vertex.
 const patch=uniform(new Vector4(0,0,0,0)).setName('dunePatch')
@@ -61,7 +66,9 @@ function relief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:GroundNode) {
           const reach=smoothstep(-.6,.6,strike.z.sub(r))
           const wake=smoothstep(2,5.6,r).oneMinus().mul(reach).mul(settle.oneMinus()).toVar()
           const crest=cos(r.mul(mode.z).sub(strike.w)).mul(.5).add(.5).toVar()
-          h.addAssign(crest.mul(crest).mul(crest).mul(wake).mul(.021))
+          // Both heights use the same ground relief scale. At a crossing
+          // only lift the grains the first crest has not already carried up.
+          h.addAssign(crest.mul(crest).mul(crest).mul(wake).mul(float(sandPeaks.travel).sub(h)))
           calm.assign(max(calm,wake.mul(.65)))
         }
       })
@@ -81,7 +88,7 @@ function relief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:GroundNode) {
         const fill=smoothstep(-.85,.69,c.x.add(c.z.mul(.61)).add(c.y.mul(c.w).mul(.47))).toVar()
         const width=fill.mul(-.64).add(1.38)
         const ridge=exp(d2.mul(-1/(ridgeWidth**2)).mul(width)).toVar()
-        h.addAssign(ridge.mul(ridgeRise/.2).mul(fill.mul(.54).add(.46)).mul(mask))
+        h.addAssign(ridge.mul(sandPeaks.settled).mul(fill.mul(.54).add(.46)).mul(mask))
         calm.mulAssign(fill.mul(.78).add(.22))
         If(nightVisNode.greaterThan(.001).and(ridge.greaterThan(.24)),()=>{
           // The Song Rings' jittered cells, in metres from the patch centre.

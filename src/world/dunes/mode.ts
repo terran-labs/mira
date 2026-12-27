@@ -10,6 +10,7 @@ export const crossGain=.72
 export const waveSpeed=57
 export const ridgeWidth=.0189
 export const ridgeRise=.042
+export const wakeRise=.6*ridgeRise
 export function modeOf(span:number,index:number) {
   const [m,n]=pairs[index]
   const frequency=waveSpeed*Math.hypot(m,n)/(2*span)

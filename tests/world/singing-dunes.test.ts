@@ -9,7 +9,8 @@ import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { CREATURE_ASIDE, CREATURE_PLANS, DUNE_SECONDS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { duneTrack } from '../../src/world/dunes/track'
-import { humEnvelope, modeOf, pressure, ridgeHeight, sandEnvelope, waveSpeed } from '../../src/world/dunes/mode'
+import { humEnvelope, modeOf, pressure, ridgeHeight, ridgeRise, sandEnvelope, wakeRise, waveSpeed } from '../../src/world/dunes/mode'
+import { sandPeaks } from '../../src/world/terrain/duneRelief'
 import { findFace, type Face } from '../../src/world/dunes/face'
 import { dunePath } from '../../src/world/dunes/clearing'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -53,21 +54,29 @@ it('leaves sand along the nodes of the very wave the driver hears',()=>{
   }
 })
 
-it('leaves an audible body above the fundamental for speakers that lose the bass',()=>{
+it('keeps the moving wakes on the same height scale as the figure they leave',()=>{
+  expect(sandPeaks.travel/sandPeaks.settled).toBeCloseTo(wakeRise/ridgeRise,6)
+})
+
+it('keeps the fundamental strongest while carrying the note in the upper partials on a phone',()=>{
   const sound=duneGrains(), period=grainRate/grainFundamental
-  let power=0, overtones=0
+  const harmonics=new Float64Array(8)
+  let power=0
   for (let i=0;i<sound.length;i+=period) {
-    let s=0,c=0,energy=0
-    for (let j=0;j<period;j++) {
-      const x=sound[i+j],a=2*Math.PI*j/period
-      s+=x*Math.sin(a); c+=x*Math.cos(a); energy+=x*x
+    for (let j=0;j<period;j++) power+=sound[i+j]**2
+    for (let h=1;h<=harmonics.length;h++) {
+      let s=0,c=0
+      for (let j=0;j<period;j++) {
+        const x=sound[i+j],a=h*2*Math.PI*j/period
+        s+=x*Math.sin(a); c+=x*Math.cos(a)
+      }
+      harmonics[h-1]+=2*(s*s+c*c)/period
     }
-    power+=energy
-    overtones+=energy-2*(s*s+c*c)/period
   }
   expect(Number.isFinite(power)).toBe(true)
-  expect(overtones).toBeGreaterThan(power*.01)
-  expect(power-overtones).toBeGreaterThan(overtones)
+  expect(harmonics[0]).toBeGreaterThan(Math.max(...harmonics.slice(1)))
+  // Counting all non-bass energy would let a silent phone pass on hiss alone.
+  expect(harmonics.slice(3).reduce((a,b)=>a+b,0)).toBeGreaterThan(power*.01)
 })
 
 it('accepts downhill or traverse prints, and ignores climbing, stopped and airborne vehicles',()=>{
