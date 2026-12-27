@@ -124,20 +124,17 @@ export function valley(ctx: Habitat, includeBears: boolean) {
   // Prefer open ground on several sides. A track can be clear yet leave
   // visitors nowhere dry and level to stop between the lake and the forest.
   function openness(s: Site, water: number) {
-    // Keep both sides of the walk in view. The bull is the one whose
-    // whereabouts a visitor asks for, and he stands on the left.
-    const home = at(s, 13, -2)
+    const home = at(s, 13)
     let open = 0
     for (let k = 0; k < 20; k++) {
       const direction = circle(k / 20)
-      for (const r of [12, 18, 27, 36]) {
+      for (const r of [12, 21, 31]) {
         const p = { x: home.x + r * direction.x, z: home.z + r * direction.z }
         const y = ground(p)
         if (y < water || !clear(p.x, p.z, 3.1)) continue
-        // Room to park level across the length and breadth of a vehicle.
-        if (Math.abs(sampler.heightAt(p.x - 3, p.z) - y) > 1 || Math.abs(sampler.heightAt(p.x + 3, p.z) - y) > 1 ||
-            Math.abs(sampler.heightAt(p.x, p.z - 3) - y) > 1 || Math.abs(sampler.heightAt(p.x, p.z + 3) - y) > 1) continue
-        open += r <= 18 ? 2 : 1
+        const along = { ...p, dx: direction.x, dz: direction.z }
+        if ([at(along, 3), at(along, -3), at(along, 0, 3), at(along, 0, -3)]
+          .every(q => ground(q) >= water && Math.abs(ground(q) - y) < 1)) open++
       }
     }
     return open
@@ -184,7 +181,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
               space = score
             }
             // Visit more than the first lake, which can lie in a ravine.
-            if (++choices === 12) break shore
+            if (++choices === 8) break shore
           }
         }
       }
