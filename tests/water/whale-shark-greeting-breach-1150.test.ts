@@ -136,6 +136,38 @@ describe('whale shark curious greeting and turnaround tow invitation (#1150)', (
 })
 
 describe('whale sharks make room for vehicles (#1426)', () => {
+  it.each([1, 65])('resumes steering on both screens after the clock goes back %i s', rewind => {
+    // Isolate the detour from the itinerary clock. Both screens see
+    // the same swimming line while one clock estimate is corrected.
+    const plan = archipelagoPlan(), member = plan.families[0].members[0]
+    const leg = plan.families[0].legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const start = leg.start + leg.duration * .5 - plan.families[0].phase
+    const free = (s: number) => whaleSharkPose(plan, 0, 0, start + s, newPose())
+    const onRoute = free(2), y = onRoute.y, radius = 2.5
+    const hull = { id: 8, radius, y, x: onRoute.x - radius * Math.cos(onRoute.yaw),
+      z: onRoute.z + radius * Math.sin(onRoute.yaw) }
+    const cars: (typeof hull)[] = []
+    const returning = new SharkTraffic(() => cars), fresh = new SharkTraffic(() => cars)
+    const clock = 1_800_000_000
+    let last = free(-1 / 60), peak = 0, mismatch = 0
+    returning.bend(plan, member, clock + rewind, last, false, false)
+    cars.push(hull)
+    for (let i = 0; i <= 120; i++) {
+      const s = i / 60, p = free(s)
+      returning.bend(plan, member, clock + s, p, false, false)
+      peak = Math.max(peak, Math.hypot(wrapDelta(last.x, p.x, plan.size), p.y - last.y, wrapDelta(last.z, p.z, plan.size)))
+      if (i % 2 === 0) {
+        const q = free(s)
+        fresh.bend(plan, member, clock + s, q, false, false)
+        if (s >= 1) mismatch = Math.max(mismatch, Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z))
+      }
+      last = p
+    }
+    expect(peak).toBeLessThanOrEqual(.5)
+    expect(mismatch).toBeLessThan(.001)
+    expect(Math.hypot(last.x - hull.x, last.z - hull.z)).toBeGreaterThan(radius)
+  })
+
   it('starts a dodge from the clear stroke, with the same centre on the map, cord and skin', () => {
     const plan = archipelagoPlan(), family = plan.families[0]
     const leg = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]

@@ -184,14 +184,15 @@ export class SharkTraffic {
   bend(plan: WhaleSharkPlan, member: WhaleSharkMember, t: number, p: WhaleSharkPose, visit: boolean, towing: boolean) {
     let last = this.tracks.get(member)
     // Only an observer's very first pose may start part way round a hull.
-    // Remember even a completely clear stroke. An older sample cannot
-    // spend the same movement twice.
+    // Remember even a completely clear stroke. A clock correction
+    // spends no movement, but becomes the origin of the next step.
+    // Keeping a high water mark would freeze steering until it caught up.
     const dt = last ? Math.max(0, t - last.time) : Infinity
     if (!last) {
       last = { time: t, x: 0, z: 0, down: 0 }
       this.tracks.set(member, last)
     }
-    last.time = Math.max(t, last.time)
+    last.time = t
     const cars = p.mood === 'breach' ? empty : this.nearby(plan, t, p)
     if (!cars.length && !last.x && !last.z && !last.down) return
     const rider = towing ? this.self?.() : undefined
