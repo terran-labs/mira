@@ -268,7 +268,7 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     // back. Every screen uses the same room clock and nearest person.
     const attention = noticed * (.8 - .4 * smooth(Math.cos(.93 * t), 0, 1))
     const quiet = idle * smooth(best, 13, 25) * (1 - attention)
-    look.glance = quiet * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
+    look.glance = quiet * (1 - Math.min(1, forage + stars)) * (.36 + .32 * Math.sin(.33 * t + .6 * Math.sin(.17 * t)))
     // Draw back into cover if the car closes in, even if there isn't
     // another reachable tree beyond this one.
     const duck = hiding ? smooth(best,5,10) : 1
@@ -280,7 +280,6 @@ export function bigfootWalker(trail: BigfootTrail, size: number) {
     look.sit = .36*forage + .15*(1-duck)*Math.abs(lean)
     cue.lean = .44*forage
     cue.nod = forage*(.48+.16*Math.sin(t*1.8)) + .13*wave*Math.sin(2.6*t) - .55*stars
-    if (forage || stars) look.glance = 0
     look.alert = 1 - .74 * quiet
     const headingHome = purpose === 'rest' && pose.moving
     activity = wave ? 'Waving hello' : state.trip?.gaze ? 'Curious about a visitor'
