@@ -37,14 +37,18 @@ it('tells a skin over bones from hard parts on joints, from what a shader bends,
   }
   const skin = skinned(box(.5), all, i => [0, 1, i % 2 ? .5 : 1])
   const on = (slot: number) => skinned(box(0), all, () => [slot, 0, 1])
-  // The horn never moves against the neck. The lid does.
-  expect(says(skin, on(2))).toBe('Its skin bends over 2 bones.')
-  expect(says(skin, on(2), on(3))).toBe('Its skin bends over 2 bones, and 1 more joint turns a hard part.')
-  expect(says(on(0), on(1), on(2), on(3), on(4))).toBe('Hard parts on 4 joints. No bending skin yet.')
+  expect(says(skin)).toBe('Its skin bends over 2 bones.')
+  // The horn never moves against the neck and the lid does. Both are joints of its rig: a body that has not blinked yet
+  // must not say less than its brother.
+  expect(says(skin, on(2))).toBe('Its skin bends over 2 bones, and 1 more joint carries a hard part.')
+  expect(says(skin, on(2), on(3))).toBe('Its skin bends over 2 bones, and 2 more joints carry hard parts.')
+  expect(says(on(0), on(1), on(2), on(3), on(4))).toBe('Hard parts on 5 joints. No bending skin yet.')
+  // Two shares of one bone bend nothing.
+  expect(says(skinned(box(0), all, () => [2, 2, .5]), on(3))).toBe('Hard parts on 2 joints. No bending skin yet.')
   expect(says(on(0))).toBe('One hard part. No bending skin yet.')
   const jelly = new THREE.Mesh(box(0), new THREE.MeshBasicNodeMaterial())
   jelly.material.positionNode = positionLocal.mul(2)
-  expect(says(jelly)).toBe('A shader bends it. It has no bones.')
+  expect(says(jelly)).toBe('Moved by a shader. No bones.')
   const hidden = on(3)
   hidden.visible = false
   expect(says(skin, hidden)).toBe('Its skin bends over 2 bones.')

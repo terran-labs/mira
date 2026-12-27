@@ -103,8 +103,10 @@ export class Anatomy {
         else if (now.some(({ at, turn }, i) => was[i].turn.angleTo(turn) > TURNS || was[i].at.distanceTo(at) > SHIFTS)) this.joints.add(node)
       }
     }
-    look()
-    this.model.through?.(look)
+    // Only the times of its round that never change: compared with the moment the page was opened at, a joint that turns a
+    // little was counted on one visit and not on the next.
+    if (this.model.through) this.model.through(look)
+    else look()
   }
 
   /** The joint a hard part turns with: the nearest above it, itself included. */
@@ -127,11 +129,16 @@ export class Anatomy {
       const joint = this.jointOf(of), node = shared.has(of) ? of : stiff.get(joint) ?? joint
       parts.set(node, [...parts.get(node) ?? [], { of, load }])
     }
-    const skin = shared.size, hard = parts.size - shared.size
+    // Counted by build: every bone of its rig with a hard part on it, whether or not it turns in what the animal does here.
+    // Two bodies of one kind say the same then, and one that blinks says no more than one that has not yet. Loose meshes
+    // are not joints of anything by themselves: those count by the joint they are seen to turn with.
+    const rig = new Set(drawn.flatMap(mesh => (mesh as THREE.SkinnedMesh).isSkinnedMesh ? (mesh as THREE.SkinnedMesh).skeleton.bones as THREE.Object3D[] : []))
+    const carrying = new Set([...loads.keys()].map(of => rig.has(of) ? of : stiff.get(this.jointOf(of)) ?? this.jointOf(of)))
+    const skin = shared.size, hard = [...carrying].filter(node => !shared.has(node)).length
     // Visitors read this: no word of the trade, and "yet" only where a skin is meant to come. Mostly hard parts: not "its skin".
-    const turning = hard === 1 ? 'turns a hard part' : 'turn hard parts', mostlyHard = hard > skin
-    this.sentence = skin ? `${mostlyHard ? 'Skin' : 'Its skin'} bends over ${count(skin, 'bone')}${hard ? `, and ${count(hard, mostlyHard ? 'joint' : 'more joint')} ${turning}` : ''}.`
-      : drawn.some(bent) ? 'A shader bends it. It has no bones.'
+    const carry = hard === 1 ? 'carries a hard part' : 'carry hard parts', mostlyHard = hard > skin
+    this.sentence = skin ? `${mostlyHard ? 'Skin' : 'Its skin'} bends over ${count(skin, 'bone')}${hard ? `, and ${count(hard, mostlyHard ? 'joint' : 'more joint')} ${carry}` : ''}.`
+      : drawn.some(bent) ? 'Moved by a shader. No bones.'
         : hard > 1 ? `Hard parts on ${count(hard, 'joint')}. No bending skin yet.`
           : drawn.length ? 'One hard part. No bending skin yet.' : ''
 
@@ -245,8 +252,9 @@ function weigh(mesh: THREE.Mesh, loads: Map<THREE.Object3D, Load>, shared: Map<T
       for (let k = 0; k < 4; k++) if (skinWeight.getComponent(i, k) > most) { most = skinWeight.getComponent(i, k); slot = skinIndex.getComponent(i, k) }
       bone = skinned.skeleton.bones[slot]
       if (most < ALONE) {
-        const pull = [0, 1, 2, 3].filter(k => skinWeight.getComponent(i, k) > PULLS).map(k => skinned.skeleton.bones[skinIndex.getComponent(i, k)] as THREE.Object3D)
-        for (const one of pull) {
+        // Two shares of one bone are not two bones.
+        const pull = new Set([0, 1, 2, 3].filter(k => skinWeight.getComponent(i, k) > PULLS).map(k => skinned.skeleton.bones[skinIndex.getComponent(i, k)] as THREE.Object3D))
+        if (pull.size > 1) for (const one of pull) {
           let others = shared.get(one)
           if (!others) shared.set(one, others = new Map())
           for (const other of pull) if (other !== one) others.set(other, (others.get(other) ?? 0) + 1)

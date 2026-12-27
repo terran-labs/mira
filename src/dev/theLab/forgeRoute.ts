@@ -51,6 +51,11 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     const value = query.get(key)
     if (value && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value)) result.set(key, value)
   }
+  /** An animal's name as the game spells it. The page takes it only if the family has one of that name. */
+  const name = (key: string) => {
+    const value = query.get(key)
+    if (value && /^[a-z0-9][a-z0-9 .,'-]{0,59}$/i.test(value)) result.set(key, value)
+  }
   if (section === 'planets') {
     choice('planet', RECIPE_IDS, query.get('planet') === 'mire' ? 'swamp' : 'volcanic')
     choice('volcano', ['breached-caldera', 'rift-spine', 'sector-collapse', 'basalt-trap', 'spire-crown', 'stock'], 'breached-caldera')
@@ -124,7 +129,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
       choice('biome', RECIPE_IDS, query.get('biome') === 'mire' ? 'swamp' : undefined)
     } else {
       id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
-      if (section === 'npcs') { id('pose'); id('view'); choice('detail', ['near', 'middle', 'far']); choice('shapes', ['desktop', 'phone']); choice('light', ['day', 'night', 'own']); choice('show', ['coat', 'skeleton']) }
+      if (section === 'npcs') { name('who'); choice('planet', RECIPE_IDS); id('pose'); id('view'); choice('detail', ['near', 'middle', 'far']); choice('shapes', ['desktop', 'phone']); choice('light', ['day', 'night', 'own']); choice('show', ['coat', 'skeleton']) }
     }
   }
   return result

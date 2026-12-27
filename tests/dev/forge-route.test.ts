@@ -143,4 +143,8 @@ it('opens one animal at the pose, detail, shapes and light asked for', () => {
     section: 'npcs', item: 'deer-buck', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night', show: 'skeleton',
   })
   expect(route('forge=npcs&item=deer-buck&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'npcs', item: 'deer-buck' })
+  // One animal of a whole family, by the name the game gives it.
+  expect(route('forge=npcs&item=everybody-glacial-ice&who=Arctic+fox+0.1')).toEqual({ section: 'npcs', item: 'everybody-glacial-ice', who: 'Arctic fox 0.1' })
+  expect(route('forge=npcs&item=everybody-drylands-cast&who=Chime,+number+2&planet=badlands')).toEqual({ section: 'npcs', item: 'everybody-drylands-cast', who: 'Chime, number 2', planet: 'badlands' })
+  expect(route('forge=npcs&item=everybody-chime&who=%3Cscript%3E&planet=pluto')).toEqual({ section: 'npcs', item: 'everybody-chime' })
 })
