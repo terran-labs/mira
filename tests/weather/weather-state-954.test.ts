@@ -24,7 +24,7 @@ import {
   WEATHER_MAP_COARSE_CELLS, buildWeatherMap, computeWindTerrain, createWeatherMap, rainRule, sampleWeatherMap, weatherMapSteps,
 } from '../../src/world/weather/weatherMap'
 import {
-  type DriftLaw, NUMBERS, type WeatherDeck, type WeatherFrame, type WeatherSource, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, fallAllowed, mapRain, rainLet, weatherAt, weatherColumn,
+  type DriftLaw, NUMBERS, type WeatherDeck, type WeatherFrame, type WeatherSource, DOME_TURN_REPEAT, cloudDriftAt, cloudTurnAt, createWeatherState, emptyWeather, fallAllowed, mapRain, rainLet, weatherAt, weatherColumn,
 } from '../../src/world/weather/weatherState'
 import { sharedTurn, viewColumnNode, weatherColumnNode } from '../../src/world/weather/weatherStateNodes'
 import { createWorldWeather } from '../../src/world/weather/worldWeather'
@@ -242,6 +242,20 @@ describe('cloud drift', () => {
     }
     // Once for each way at the very most in a day.
     expect(rounds).toBeLessThan(3)
+  })
+
+  // The dome's noise repeats over no turn, so each time its turn comes round every cloud of the lowest levels is another (#871).
+  it('turns the dome\'s clouds as fast as the baked ones, and round no oftener than the drift', () => {
+    const at = (t: number) => cloudTurnAt(law.speed, 1.79e9 + t, DOME_TURN_REPEAT), rate = cloudTurnAt(law.speed, 1.79e9 + 100) - cloudTurnAt(law.speed, 1.79e9)
+    let turns = 0, drifts = 0, was = { ...cloudDriftAt(law, 1.79e9) }
+    expect(at(100) - at(0)).toBeCloseTo(rate, 6)
+    for (let t = 100; t <= 40 * 86400; t += 100) {
+      if (at(t) < at(t - 100)) turns++
+      const now = { ...cloudDriftAt(law, 1.79e9 + t) }
+      if (Math.abs(now.x - was.x) > law.cells || Math.abs(now.z - was.z) > law.cells) drifts++
+      was = now
+    }
+    expect(turns).toBeGreaterThan(0); expect(turns).toBeLessThan(drifts)
   })
 
   it('stays finite for any law, and still with no speed', () => {

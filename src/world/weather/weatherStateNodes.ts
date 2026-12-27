@@ -7,7 +7,8 @@
  *
  * To put a cloud noise on the room's clock, wrap the product it already has:
  *
- *   const evolve: N = sharedTurn(time.mul(speed).mul(300))          // cloudStrata.ts, AlienSkyMesh.ts (both places)
+ *   const evolve: N = sharedTurn(time.mul(speed).mul(300))          // cloudStrata.ts, paintedDeck.ts
+ *   const evolve: N = sharedDomeTurn(time.mul(speed).mul(300))      // AlienSkyMesh.ts, whose noise repeats nowhere
  *
  * The cloud shadow has its turn in uniforms already and needs none of this (cloudShadow.ts, CloudShadowFrame.turn).
  *
@@ -48,7 +49,7 @@ const shared4 = () => uniform(new Vector4()).setGroup(renderGroup) as N
 const deckA = shared4(), deckB = shared4(), view = shared4()
 /** The land's share in the cloud (x), whether rain answers to the cover over the place (y), and the planet's say in the soak (z). w is not used. */
 const deckC = shared4()
-/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over (z), from the room's clock. w is not used. */
+/** The cloud noise's drift in lattice cells (x, y) and how far it has turned over, the baked clouds' (z) and the dome's (w), from the room's clock. */
 export const weatherMotion = shared4()
 
 const SHARED: WeatherDeck<N> = {
@@ -89,6 +90,8 @@ export function wetnessNode(rain: N, soak: N): N {
 export function sharedTurn(today: N, scale = 1): N {
   return sharedWeather() ? weatherMotion.z.mul(scale) : today
 }
+/** sharedTurn for the dome's own noise, which has a turn of its own (weatherState.ts DOME_TURN_REPEAT). */
+export function sharedDomeTurn(today: N): N { return sharedWeather() ? weatherMotion.w : today }
 /** What a graph that calls sharedTurn adds to its build key: nothing with the setting off, so today's keys stand. */
 export const sharedTurnKey = (): string => sharedWeather() ? '|room' : ''
 
@@ -100,5 +103,5 @@ export function showWeather(state: WeatherState | null, own?: Pick<WeatherDeck, 
   ;(deckB.value as Vector4).set(d.spread, d.base, d.thickness, moving ? 1 : 0)
   ;(deckC.value as Vector4).set(d.liftShare * sky, d.local, soakLet(moving?.rule ?? null, d.planetCover) * sky, 0)
   ;(view.value as Vector4).set(mine.amount, mine.spread, mine.base, mine.thickness)
-  ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, 0)
+  ;(weatherMotion.value as Vector4).set(state.drift.x, state.drift.z, state.turn, state.domeTurn)
 }

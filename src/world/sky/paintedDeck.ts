@@ -465,7 +465,7 @@ export function paintedDeckLook(): 0 | 1 | 2 | 3 {
  * which, by slice A's sharedTurnKey(). Never by weatherShared.value itself, which moves before the veil is up.
  */
 export function paintedDeckKey(): string { const look = paintedDeckLook(); return look ? `|pd${look}${sharedTurnKey()}` : '' }
-/** Whether painted graphs built now put the churn on the room's clock: the dome's build flag (bit 22). False at look 0, which calls no sharedTurn of the deck's. */
+/** Whether painted graphs built now put the churn on the room's clock. False at look 0, which calls no sharedTurn of the deck's. */
 export function paintedDeckShared(): boolean { return paintedDeckLook() > 0 && sharedWeather() }
 /** The look and the clock together as one number, for the post chain to compare a kept graph by. */
 export function paintedDeckBuildId(): number { return paintedDeckLook() + (paintedDeckShared() ? 4 : 0) }

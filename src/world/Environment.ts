@@ -30,7 +30,6 @@ import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
-import { paintedDeckLook } from './sky/paintedDeck'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -1046,20 +1045,16 @@ export function createEnvironment(
     updateCloudShadow(f)
   }
 
-  // One weather for everyone (#954) is another shader wherever cloud noise turns, so there a switch of it waits for the
-  // settings veil, whoever made it: for a guest it comes from the room. The veil has two gaps of its own, where the
+  // One weather for everyone (#954) is another shader wherever cloud noise turns, and the dome's does at every level: a
+  // switch of it waits for the settings veil, whoever made it. For a guest it comes from the room. The veil has two gaps, where the
   // change applies at once and is built in view: a paused Ultra capture, and a viewer with no Shell over the game.
   const behindVeil = (adopt: () => void) => {
     const apply = () => { if (!envDisposed) adopt() }
     if (game.quality) game.quality.preparePostChange('Updating the weather', apply)
     else apply()
   }
-  /** Some cloud drawn may turn on that clock (sharedTurn): the march's second look, or the painted deck. Where none does there is nothing to build. */
-  const cloudsTurn = () => postClouds.value > 0 && postCloudLook.value >= 2 || paintedDeckLook() > 0
   const switchSharedWeather = () => {
-    if (sharedWeather() === weatherShared.value > 0) return
-    if (cloudsTurn()) behindVeil(adoptSharedWeather)
-    else adoptSharedWeather()
+    if (sharedWeather() !== weatherShared.value > 0) behindVeil(adoptSharedWeather)
   }
   // Weather that starts to travel brings a pass with it, and weather that stops drops one. From one speed to another builds nothing.
   const switchSystemSpeed = () => {

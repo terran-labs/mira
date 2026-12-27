@@ -487,7 +487,7 @@ interface GraphSpec {
   cloudAdaptive: boolean
   cloudBeforeTaau: boolean
   cloudLightTaps: number
-  /** The clock look 2's noise turns over on (#954, weatherStateNodes.ts sharedTurnKey): '' is the page's own. */
+  /** The clock the clouds' noise turns over on, the march's look 2 and the sun mask's dome (#954, weatherStateNodes.ts sharedTurnKey): '' is the page's own. */
   cloudClock: string
   /** Volumetric fog march steps (0 is off) and its resolution scale. */
   fogSteps: number
@@ -1509,7 +1509,7 @@ export class PostChain {
     const cloudAdaptive = !!cloudLook && postValue(P.postCloudAdaptive, preset)
     const cloudChromaClamp = cloudTemporal && postValue(P.postCloudChromaClamp, preset)
     const cloudLightTaps = cloudLook && vPostCloudLightTaps < 2.5 ? 2 : 3
-    const cloudClock = cloudLook === 2 ? sharedTurnKey() : ''
+    const cloudClock = sharedTurnKey()
     // The froxel volume (issue 403): the level gives the slices (PRESET_TABLE: 0 below Cinematic); post.froxelFog is the preview switch.
     const vFroxelFog = preset ? postValue(P.postFroxelFog, preset) : P.postFroxelFog.value
     const vFroxelSlices = preset ? postValue(P.postFroxelSlices, preset) : P.postFroxelSlices.value
@@ -1621,7 +1621,7 @@ export class PostChain {
     // A drop that parks every atmospheric effect can reuse either order.
     if ((raw.cloudsOn || raw.fogSteps > 0 || raw.froxelSlices > 0) && raw.cloudBeforeTaau !== latched.cloudBeforeTaau) return false
     if (raw.cloudsOn) {
-      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook || raw.cloudClock !== latched.cloudClock) return false
+      if (!latched.cloudsOn || raw.cloudLook !== latched.cloudLook) return false
       if (raw.cloudScale > latched.cloudScale + 1e-4 || raw.cloudSteps > latched.cloudSteps || raw.cloudLightTaps > latched.cloudLightTaps) return false
       if ((raw.cloudHighRes && !latched.cloudHighRes) || (raw.cloudTemporal && !latched.cloudTemporal)) return false
       if (raw.cloudChromaClamp !== latched.cloudChromaClamp || raw.cloudAdaptive !== latched.cloudAdaptive) return false
@@ -1631,6 +1631,8 @@ export class PostChain {
     // dome no longer paints. The selector has one value at every level today. If it ever gets a value per
     // level, this line forces a rebuild on each automatic drop between levels that differ: look at it again then.
     if (raw.paintedDeck !== latched.paintedDeck) return false
+    // So is the clock its noise turns on: the sun mask reads the dome's clouds with no march in the graph.
+    if (raw.cloudClock !== latched.cloudClock) return false
     if (raw.fogSteps > latched.fogSteps || (raw.fogSteps > 0 && raw.fogScale > latched.fogScale + 1e-4)) return false
     if (raw.froxelSlices > latched.froxelSlices || (raw.froxelSun && !latched.froxelSun)) return false
     if (raw.froxelSun && raw.froxelMist !== latched.froxelMist) return false

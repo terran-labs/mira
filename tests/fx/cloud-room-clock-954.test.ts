@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { texture, uniform } from 'three/tsl'
+import { positionLocal, texture, uniform, vec4 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { resolvedQualityProfile } from '../../src/core/quality'
 import { PostChain } from '../../src/fx/post/PostChain'
 import { cloudVolumeStrata } from '../../src/fx/post/cloudStrata'
+import { skyCloudField } from '../../src/world/sky/AlienSkyMesh'
 import { adoptSharedWeather, weatherShared } from '../../src/world/weather/params'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
@@ -19,13 +20,20 @@ function march(look: 1 | 2, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE
     clouds: { coverage: 0.15, density: 0.16, atmosphere: 1, scale: 0.00017, elevation: 0.8, speed: 0.002, offset: { x: 0, y: 0 }, worldSize: 2048, look },
   }
   const volume = cloudVolumeStrata(texture(new THREE.DepthTexture(2, 2)), camera, source, { scale: 0.5, steps: 24, lightTaps: 3, look }) as unknown as { node: THREE.Node; dispose?: () => void }
+  try { return shaderOf(volume.node, Builder) } finally { volume.dispose?.() }
+}
+/** The dome's own clouds, whole as the sky draws them or lean as the sun's mask reads them. */
+const dome = (lean: boolean, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder) => shaderOf(vec4(skyCloudField(positionLocal.normalize(), {
+  coverage: uniform(0.4), density: uniform(0.16), scale: uniform(0.00017), elevation: uniform(0.8), speed: uniform(0.000008), offset: uniform(new THREE.Vector2()),
+} as never, undefined, lean).opacity), Builder)
+function shaderOf(node: THREE.Node, Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder): string {
   const material = new THREE.MeshBasicNodeMaterial(), plane = new THREE.PlaneGeometry(2, 2)
-  material.fragmentNode = volume.node
+  material.fragmentNode = node
   try {
     const { vertex, fragment } = buildStages(new THREE.Mesh(plane, material), Builder), seen = new Map<string, string>()
     expect(shaderScopeErrors(vertex, fragment, Builder === THREE.GLSLNodeBuilder ? 'glsl' : 'wgsl')).toEqual([])
     return fragment.replace(/\b([A-Za-z]\w*?_)(\d+)\b/g, (whole, stem) => { if (!seen.has(whole)) seen.set(whole, `${stem}#${seen.size}`); return seen.get(whole)! })
-  } finally { material.dispose(); plane.dispose(); volume.dispose?.() }
+  } finally { material.dispose(); plane.dispose() }
 }
 
 describe('cloud noise on the room\'s clock (#954)', () => {
@@ -42,6 +50,18 @@ describe('cloud noise on the room\'s clock (#954)', () => {
     }
   })
 
+  // At the lowest levels the dome draws the clouds, and two players in one room saw different ones (#871).
+  it('turns the dome\'s clouds with weather.shared, in the sky and in the sun\'s mask', () => {
+    for (const Builder of [THREE.WGSLNodeBuilder, THREE.GLSLNodeBuilder]) for (const lean of [false, true]) {
+      share(0)
+      const page = dome(lean, Builder)
+      share(1)
+      expect(dome(lean, Builder)).not.toBe(page)
+      share(0)
+      expect(dome(lean, Builder)).toBe(page)
+    }
+  })
+
   // A guest whose level was eased down keeps the graph of the level above. When the host switches the weather that
   // graph is on the wrong clock, and their clouds would be shaped unlike everybody else's.
   it('does not keep an eased level on the graph of the other clock', () => {
@@ -52,6 +72,8 @@ describe('cloud noise on the room\'s clock (#954)', () => {
       chain['standby'].set('held', {} as never)
       expect(chain['canReuseLatchedDrop']({ ...held }, 3, false, 'srgb')).toBe(true)
       expect(chain['canReuseLatchedDrop']({ ...held, cloudClock: '|room' }, 3, false, 'srgb')).toBe(false)
+      // With no march in the graph the sun's mask still reads the dome's clouds.
+      expect(chain['canReuseLatchedDrop']({ ...held, cloudsOn: false, cloudClock: '|room' }, 3, false, 'srgb')).toBe(false)
     } finally {
       chain['standby'].clear()
       chain.dispose()

@@ -113,8 +113,8 @@ describe('Environment disposal and live texture lifecycle', () => {
     }
   })
 
-  // The loading cover went up on every player in the room, at the levels where the switch builds nothing as well.
-  it('switches to one weather for every player with no veil where no cloud drawn turns on its clock', () => {
+  // The dome's clouds turn on that clock at every level (#871), so with no march and no painted deck it is a build too.
+  it('switches to one weather for every player behind the veil where only the dome draws clouds', () => {
     const saved = params.snapshot('all'), behindVeil: (() => void)[] = []
     const game = {
       scene: new Scene(),
@@ -128,12 +128,10 @@ describe('Environment disposal and live texture lifecycle', () => {
     try {
       for (const on of [1, 0]) {
         params.set('weather.shared', on, 'remote')
+        expect([Number(sharedWeather()), behindVeil.length]).toEqual([1 - on, 1])
+        behindVeil.pop()!()
         expect([Number(sharedWeather()), behindVeil.length]).toEqual([on, 0])
       }
-      // The painted deck turns on it at any level.
-      params.set('sky.paintedDeck', 1)
-      params.set('weather.shared', 1, 'remote')
-      expect([sharedWeather(), behindVeil.length]).toEqual([false, 1])
     } finally {
       env.dispose?.()
       params.applySnapshot(saved)

@@ -57,7 +57,8 @@
  *
  * DRIFT AND TURNOVER are closed forms of the clock, never sums of frame times, and wrap: the drift by many whole
  * worlds at once (DRIFT_MOST) and the turn every TURN_REPEAT. Noise that reads them must repeat over one world and
- * over the turn, as the baked atlas does. The dome's old hashed noise does not, and jumps at each wrap of the drift.
+ * over the turn, as the baked atlas does. The dome's old hashed noise does neither: it jumps at each wrap of the drift,
+ * and has a turn of its own that comes round more seldom (DOME_TURN_REPEAT).
  */
 import { BASE_DIP, BASE_LIFT, OROGRAPHIC_DIP, TOWER_RISE } from '../../fx/post/cloudColumns'
 import { COVER_MOST, KIND_TOP, LIFT_COVER, MOIST_TOP } from '../../fx/post/cloudLook'
@@ -273,6 +274,14 @@ export interface DriftLaw {
 const SWAY = [{ period: 540, slope: 0.2 }, { period: 1270, slope: 0.15 }] as const
 /** The cloud noise turns over at this many units a second per unit of cloud speed, and repeats after this many. */
 const TURN_RATE = 300, TURN_REPEAT = 250
+/**
+ * The dome's noise turns over as fast and repeats nowhere, so each time its turn comes round every cloud of the lowest levels
+ * is another at once. Every 1,024 that is about every five days at the usual speed, where TURN_REPEAT would be every 29 hours.
+ * Further still and the finest wisps, which take seven times the turn, are read too coarsely.
+ * TODO(#954): the cross-fade planned for the cloud speed slider should cover this wrap too, and the drift's (DRIFT_MOST), so
+ * that all of these jumps go together.
+ */
+export const DOME_TURN_REPEAT = 1024
 
 /**
  * The drift is kept under this many lattice cells, and comes round after as many whole worlds as fit. Noise that repeats over
@@ -306,10 +315,10 @@ export function cloudDriftAt(law: DriftLaw, t: number, out = { x: 0, z: 0 }): { 
   return out
 }
 
-/** How far the cloud noise has turned over at room second `t`: `time * speed * 300`, kept within the turn both baked volumes repeat on. */
-export function cloudTurnAt(speed: number, t: number): number {
+/** How far the cloud noise has turned over at room second `t`: `time * speed * 300`, kept within the turn both baked volumes repeat on, or within `round`. */
+export function cloudTurnAt(speed: number, t: number, round = TURN_REPEAT): number {
   const v = speed * TURN_RATE * t
-  return Number.isFinite(v) ? wrapTo(v, TURN_REPEAT) : 0
+  return Number.isFinite(v) ? wrapTo(v, round) : 0
 }
 
 // ---------------------------------------------------------------------------------------
@@ -407,9 +416,10 @@ export interface WeatherState {
   readonly revision: number
   /** This frame's inputs. One object, filled in again by each update. */
   readonly frame: WeatherFrame
-  /** Cloud drift now in lattice cells, and the noise's turning over. */
+  /** Cloud drift now in lattice cells, and the noise's turning over: the baked clouds' and the dome's. */
   readonly drift: { readonly x: number; readonly z: number }
   readonly turn: number
+  readonly domeTurn: number
   /** weatherAt for this world, at the last update's time unless given one. */
   at(x: number, z: number, t?: number, out?: WeatherAt, y?: number): WeatherAt
   /**
@@ -433,7 +443,7 @@ let active: WeatherState | null = null
 export function activeWeather(): WeatherState | null { return active }
 
 export function createWeatherState(source: WeatherSource): WeatherState {
-  let version = 1, frame = source.frame(), turn = 0, clock = source.now()
+  let version = 1, frame = source.frame(), turn = 0, domeTurn = 0, clock = source.now()
   const drift = { x: 0, z: 0 }
   const seen = { layout: source.weatherMap.layout, fog: frame.fog, air: frame.air > 0, clock: NaN, law: { ...source.law() }, on: sharedWeather() }
   const update = (now = source.now(), hold = false): boolean => {
@@ -456,6 +466,7 @@ export function createWeatherState(source: WeatherSource): WeatherState {
     if (jumped) version++
     cloudDriftAt(law, clock, drift)
     turn = cloudTurnAt(law.speed, clock)
+    domeTurn = cloudTurnAt(law.speed, clock, DOME_TURN_REPEAT)
     source.show?.(state)
     return placed
   }
@@ -466,6 +477,7 @@ export function createWeatherState(source: WeatherSource): WeatherState {
     get frame() { return frame },
     drift,
     get turn() { return turn },
+    get domeTurn() { return domeTurn },
     at: (x, z, t = clock, out, y) => weatherAt(frame, x, z, t, out, y),
     update,
     dispose() { if (active === state) { active = null; source.show?.(null) } },
