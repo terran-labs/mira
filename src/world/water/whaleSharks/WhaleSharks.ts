@@ -101,6 +101,8 @@ export interface WhaleSharkHooks {
   game: object
   /** The planet's look (`terrain.look`), for the sea-tinted glow. */
   look?(): number
+  /** True while a `?meet=` link's first-look camera hold is active so sharks stay on their planned route until the player takes over (#1259). */
+  quiet?(): boolean
 }
 
 interface Drawn {
@@ -526,7 +528,7 @@ export class WhaleSharks {
       if (!Number.isFinite(eye.x + eye.y + eye.z)) { bodies.end(); return }
       // Step curious greeting / turnaround tow-invite / breaching tow ride at fixed physics rate.
       if (this.held === null && safeDt > 0) {
-        this.interaction.step(plan, t, safeDt, eye, fi => this.curiousAt.get(fi) ?? null)
+        this.interaction.step(plan, t, safeDt, this.hooks.quiet?.() ? null : eye, fi => this.curiousAt.get(fi) ?? null)
         for (let i = 0; i < this.interaction.events.length; i++) this.pendingEvents.push(this.interaction.events[i])
       }
       this.drawn.length = 0

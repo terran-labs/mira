@@ -13,7 +13,7 @@ import { applyBounce, groundReference, lightSkyReflection } from '../../../world
 import { AlienSkyMesh } from '../../../world/sky/AlienSkyMesh'
 import { addAirlessFloor } from '../../../world/sky/airlessFloorParams'
 import { starRadiance } from '../../../world/sky/airlessLighting'
-import { dimAmount, dimLight, lightDimContrast } from '../../../world/sky/dimLight'
+import { dimAmount, dimLight, duskGroundFloor, lightDimContrast } from '../../../world/sky/dimLight'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from '../../../world/sky/SkyEnvironmentMap'
 import {
   TWILIGHT_LEVEL, autoExposure, betaM, betaR, glowTint, horizonColors, lowSunGrade, luminance, moonAmount, nightAmount, nightTint,
@@ -96,6 +96,7 @@ function lightSet(sky: AlienSkyMesh, reflections: SkyEnvironmentMap, held: THREE
   const lit = (c: THREE.Color) => luminance([c.r, c.g, c.b]) / Math.PI
   skyAccessLight.keyIsSky = moon > 0 ? 1 : 0
   skyAccessLight.night = dimAmount(sun[1])
+  skyAccessLight.duskFloor = duskGroundFloor(sun[1], air)
   skyAccessLight.sky = lit(fill.color)
   skyAccessLight.bounce = lit(fill.groundColor)
   skyAccessLight.key = skyAccessLight.keyIsSky * lit(key.color)

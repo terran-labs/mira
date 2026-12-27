@@ -58,6 +58,8 @@ export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
+  /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
+  fixed?: boolean
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
@@ -316,6 +318,8 @@ export interface Terrain {
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
   onRegenerate?(listener: () => void): () => void
+  /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
+  afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

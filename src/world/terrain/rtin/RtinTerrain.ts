@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
+import { startRatio, type QualityController } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree, overHorizon } from '../../curve'
 import { snapRing } from '../clipmapGrid'
@@ -91,6 +92,7 @@ export class RtinTerrain implements System {
   private readonly frustum = new THREE.Frustum()
   private readonly projScreen = new THREE.Matrix4()
   private readonly box = new THREE.Box3()
+  private readonly viewport = new THREE.Vector2()
   stats: RtinStats = { chunks: 0, drawn: 0, triangles: 0, byBound: {}, buildMs: 0, bytes: 0, worker: false }
 
   constructor(
@@ -101,14 +103,29 @@ export class RtinTerrain implements System {
     private readonly materialOf: () => THREE.Material | null,
     /** The near rings' square reach round the eye (metres, clipmapField farReach). */
     private readonly nearReachOf: () => number,
-    /** Drawing buffer height in pixels, for the screen error budget. */
-    private readonly viewHeightOf: () => number = () => 900,
+    private readonly view?: {
+      renderer: Pick<THREE.WebGPURenderer, 'getSize' | 'getPixelRatio'>
+      quality: Pick<QualityController, 'governor' | 'isUltraCapturing'>
+    },
     /** The terrain worker, or null to build on the main thread (tests, no Worker, a broken one). */
     private readonly workerOf: () => TerrainWorkerLike | null = () => null,
   ) {
     this.group.name = 'terrain-rtin'
     this.group.matrixAutoUpdate = false
     scene.add(this.group)
+  }
+
+  /** Keep the preset's pixel budget across governor steps (#1022). Only an Ultra Shot
+   * deliberately sizes detail to its temporary output resolution. */
+  private viewHeight(): number {
+    if (!this.view?.renderer?.getSize) return 900
+    const { renderer, quality } = this.view
+    const height = renderer.getSize(this.viewport).y
+    if (!quality?.governor) return height
+    const g = quality.governor
+    const ratio = quality.isUltraCapturing ? renderer.getPixelRatio()
+      : startRatio(g.level, g.devicePixelRatio, null, g.ratioCap())
+    return height * ratio
   }
 
   private clear(): void {
@@ -260,7 +277,7 @@ export class RtinTerrain implements System {
     const clipMinX = clipOx - ringHalfSpan, clipMaxX = clipOx + ringHalfSpan
     const clipMinZ = clipOz - ringHalfSpan, clipMaxZ = clipOz + ringHalfSpan
     // Metres of error per metre of distance that make one pixel.
-    const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeightOf())
+    const perPixel = 2 * Math.tan((this.camera.fov * Math.PI) / 360) / Math.max(1, this.viewHeight())
     const budget = rtinPixels.value * perPixel
     // The renderer cannot cull these: on a round world the curve walk turns frustum culling off
     // (curve.ts walkCurve), as the limb drop moves vertices off their flat bounds. So cull here, as
