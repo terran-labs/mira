@@ -181,7 +181,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
         emit(quiet, null, 0)
       }
-      if (caveVillageWork && sanctuary) {
+      if (caveVillageWork && sanctuary && seconds > 0) {
         const cx = nearestImage(sanctuary.hearthX, eye.x, size), cz = nearestImage(sanctuary.hearthZ, eye.z, size)
         const cDist = Math.hypot(cx - eye.x, sanctuary.hearthY - eye.y, cz - eye.z)
         if (residentsOn.value > 0 && (cDist < 150 || cDist < (mobile ? 480 : 850) * reach)) ensureCaveVillage(true)
@@ -189,7 +189,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       caveVillage?.update(Number.isFinite(room) ? room : 0, 0, 2)
       return
     }
-    if (caveVillageWork) ensureCaveVillage(true)
+    if (caveVillageWork && seconds > 0) ensureCaveVillage(true)
     camp.visible = true
     fire.followSnow(x, z)
     prints?.update(distance, eye)

@@ -176,11 +176,6 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
   const w = { x: 0, z: 0 }
   let best: CavernPlacement | null = null
   let bestScore = Infinity
-  // Defer expensive branch/loop generation until after the grid scan so only the
-  // lowest-scoring candidate ridges pay for it, preserving exact score/order tie-breaking (#1424).
-  type ScoredRidge = { score: number; seq: number; c: CavernPlacement; alt?: { score: number; c: CavernPlacement } }
-  const deferred: ScoredRidge[] = []
-  let seq = 0
   const reach = step < 20 ? drivableReach(data, s) : undefined
 
   const bend = ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend
