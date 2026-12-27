@@ -54,7 +54,7 @@ function checkFold(mesh: T.SkinnedMesh, span: number) {
 
   const v = new T.Vector3(), face = new T.Vector3()
   const transforms = bones.map(() => new T.Matrix3())
-  return (fold: number) => {
+  return (phase: string) => {
     const placed = skinPlacer(mesh, new T.Matrix4())
     bones.forEach((b,i) => transforms[i].setFromMatrix4(new T.Matrix4().multiplyMatrices(b.matrixWorld, boneInverses[i])))
     for (let i = 0; i < points.length; i++) {
@@ -66,14 +66,14 @@ function checkFold(mesh: T.SkinnedMesh, span: number) {
       }
     }
     for (const [i,j] of seams) {
-      if (points[i].distanceTo(points[j]) > 1e-5) throw Error(mesh.name + ' split seam at fold ' + fold)
+      if (points[i].distanceTo(points[j]) > 1e-5) throw Error(mesh.name + ' split seam at ' + phase)
     }
     // A face large enough to cover a pixel at a 300 px wingspan must
     // never face away from the entire patch it grows on.
     for (const [a,b,c] of faces) {
       face.subVectors(points[b],points[a]).cross(v.subVectors(points[c],points[a]))
       if (face.length() > 2*(span/300)**2 && face.dot(normals[a]) < 0 && face.dot(normals[b]) < 0 && face.dot(normals[c]) < 0) {
-        throw Error(mesh.name + ' reversed wing at fold ' + fold + ', vertices ' + [a,b,c])
+        throw Error(mesh.name + ' reversed wing at ' + phase + ', vertices ' + [a,b,c])
       }
     }
   }
@@ -141,7 +141,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             const f = step/80
             bird.pose({ ...soar, dihedral, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
             top.updateMatrixWorld(true)
-            for (const check of folds) check(f)
+            for (const check of folds) check('fold ' + f)
           }
           // A clear fold can still pinch under the breast at the bottom
           // of the power stroke. Exercise both directions at full effort.
@@ -149,7 +149,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             const phase = 2 * Math.PI * step/80
             bird.pose({ ...soar, flex: .15, flap: Math.sin(phase), strokeSpeed: Math.cos(phase) }, 2)
             top.updateMatrixWorld(true)
-            for (const check of folds) check(step/80)
+            for (const check of folds) check('stroke ' + step/80)
           }
         }
         const v = new T.Vector3()

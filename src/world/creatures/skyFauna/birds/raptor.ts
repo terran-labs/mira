@@ -60,7 +60,7 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
       }
       // The short upper margin ends above a round, inset iris. Both
       // corners stay level, with a small warm reflection under the rim.
-      s.loft([[-.015,.016,z*.91,.002,.002],[.002,.018,z,.003,.005],[.015,.015,z*.89,.001,.002]],
+      s.loft([[-.015,.016,z*.8,.002,.002],[.002,.016,z*.91,.003,.005],[.015,.015,z*.73,.001,.002]],
         plum.face(V(.026,.02,z),.6,side,.8), { rings: 5, steps: 1 })
       s.oval([0,0,z],[.014,.013,.008],plum.iris,0,8)
       s.oval([.002,0,side*(eyeZ+.005)],[.009,.009,.005],black,0,6)
@@ -97,8 +97,8 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     const rows = [
       [-.246,.018,0,.008,.021],[-.198,.006,0,.053,.063],[-.119,0,0,.088,.087],
       [-.058,-.004,0,.097,.096],[.005,-.004,0,.103,.1],[.071,0,0,.105,.099],
-      [.125,.006,0,.099,.092],[.157,.016,0,.078,.077],[x-.056,.027,0,.067,.061],
-      [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
+      [.125,.006,0,.099,.092],[.157,.016,0,.083,.077],[x-.056,.027,0,.064,.061],
+      [x-.034,.038,0,.063,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
       [x+.049,.045,0,.051,.049],[x+.069,.039,0,.031,.026],[x+.08,.033,0,.012,.013],
     ]
     const selected = tier === 2 ? [0,2,3,5,7,9,11,12,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
@@ -115,14 +115,15 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       if (!tier) {
         profile.splice(9,0,[.10,.002,0,.103,.096])
         profile.splice(11,0,[.141,.011,0,.089,.086])
-        profile.splice(13,0,[.172,.021,0,.071,.067])
-        profile.splice(17,0,[x+.007,.048,0,.059,.058])
+        profile.splice(13,0,[.172,.021,0,.074,.067])
+        profile.splice(15,0,[x-.045,.033,0,.064,.061])
+        profile.splice(18,0,[x+.007,.048,0,.059,.058])
       }
     }
     s.loft(profile, (v,h,f,t) => {
       if (tier === 2 && t === 1) return color(0x23232b)
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
-      const down = (1-smooth(h,-.87,-.12))*smooth(v.x,.127,.19)*(1-smooth(v.x,.192,.24))
+      const down = (1-smooth(h,-.87,-.12))*smooth(v.x,.082,.145)*(1-smooth(v.x,.152,.224))
       v.y -= .65*plum.throat*down
       // Round the keel without moving the sockets or their seams.
       v.y -= .013*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.067)*(1-smooth(v.x,.067,.155))
