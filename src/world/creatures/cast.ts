@@ -74,6 +74,7 @@ export interface CastHandle extends CastMember {
   /** The Alpine valley family's handle when it is mounted (its plans, for tools and the lab). */
   readonly alpine?: WorldFaunaHandle
   readonly elk?: ReturnType<typeof createAlpineBig>
+  readonly forest?: ReturnType<typeof import('./bigfootAlpine').createForestWalker>
   /** Glacial's Yeti family and polar bears when they are mounted (#1012), for tools. */
   readonly glacial?: GlacialResidentsHandle
   /** The first view, and which family lives in it (#863), for tools and tests. */
@@ -182,7 +183,7 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
   const living = suited.filter(family => mounted.has(family)), ids = living.map(family => family.id), members = living.map(family => mounted.get(family)!)
   if (!members.length) return undefined
   return {
-    ids, alpine, elk, glacial, arrival,
+    ids, alpine, elk, glacial, arrival, forest: mounted.get(BIGFOOT_CAST) as CastHandle['forest'],
     update(seconds) { for (let i = 0; i < members.length; i++) members[i].update(seconds) },
     dispose() { for (let i = 0; i < members.length; i++) members[i].dispose() },
     whereabouts(animal, t) {

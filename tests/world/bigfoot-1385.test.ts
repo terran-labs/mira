@@ -3,6 +3,9 @@ import { MeshStandardNodeMaterial, PerspectiveCamera } from 'three/webgpu'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { drain } from '../../src/core/sliced'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { carveHome } from '../../src/world/creatures/bigfootHomeShapes'
+import { homeSolids } from '../../src/world/creatures/bigfootHomeSolids'
 import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { bigfootWalker } from '../../src/world/creatures/bigfootWalker'
@@ -82,6 +85,45 @@ it('keeps the home off his feet on every outing, including the night walk', () =
   }
   for (const p of [site.log, site.stand, ...site.plants])
     expect(p.y).toBeCloseTo(world.ground(p.x,p.z))
+})
+
+it('keeps the water level, lets a saved driver out and blocks driving back into the hollow', async () => {
+  await initPhysics()
+  const { trail, data } = valley(373048)
+  const site = drain(bigfootHomeSite(trail))!
+  const h = site.hollow!, pond = site.pond!
+  for (const far of [false,true]) {
+    const { body,water } = drain(carveHome(site,trail.world.ground,far))
+    try {
+      if (!Number.isFinite(body.boundingSphere?.radius)) throw Error('Broken redwood')
+      if (!far) {
+        const p = water!.getAttribute('position')
+        for (let i=0;i<p.count;i++) expect(site.log.y+p.getY(i)).toBeCloseTo(pond.y,5)
+      }
+    } finally {
+      body.dispose()
+      water?.dispose()
+    }
+  }
+  const world = createWorld(0)
+  try {
+    const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(h.x,h.y+.6,h.z))
+    world.createCollider(RAPIER.ColliderDesc.ball(.62),car)
+    const before = world.colliders.len(), house = homeSolids(world,data.size,site)
+    const drive = (speed:number) => {
+      car.setLinvel({ x:speed*h.dx, y:0, z:speed*h.dz },true)
+      for (let i=0;i<30;i++) {
+        house.syncColliders(car,[])
+        world.step()
+      }
+      const p = car.translation()
+      return (p.x-h.x)*h.dx+(p.z-h.z)*h.dz
+    }
+    expect(drive(6)).toBeGreaterThan(3)
+    expect(drive(-10)).toBeGreaterThan(.6)
+    house.dispose()
+    expect(world.colliders.len()).toBe(before)
+  } finally { world.free() }
 })
 
 it('keeps fronds out of the room across the world seam and restores them when it leaves', () => {

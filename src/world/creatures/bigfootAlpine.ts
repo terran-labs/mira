@@ -13,6 +13,7 @@ import { freezeMatrix } from '../staticMatrix'
 import { keepGroveFloor } from '../terrain/groveFernSites'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
+import { redwoodHome } from './bigfootHome'
 import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
@@ -48,6 +49,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
   const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
+  const house = redwoodHome(ctx)
   made.drop = releaseBody
   const adult = yield* bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
   yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
@@ -63,6 +65,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield* guards.warm()
+    yield* house.warm()
   }
   const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   game.add(warmUp, 'Bigfoot warm-up')
@@ -138,6 +141,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     const first = !Number.isFinite(last)
     const frozen = !first && (game.isPaused || seconds <= last)
     const dt = frozen || first ? 0 : seconds - last
+    if (home) house.update(home,dt)
     const vehicles = worldVehicles()
     if (!frozen) {
       last = seconds
@@ -180,6 +184,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     releaseBody()
   }
   function releaseBody() {
+    house.dispose()
     releaseFloor?.()
     top.removeFromParent()
     batch.dispose()
@@ -189,6 +194,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     top.clear()
   }
   const handle = {
+    house,
     get home() { return home },
     get trail() { return trail },
     get walker() { return walker },
