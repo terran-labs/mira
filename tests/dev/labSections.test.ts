@@ -85,6 +85,9 @@ it('offers every meet and discovery once, with Open and Copy pointing to the sam
   lifetime.abort()
 })
 
+// The shell loads its sections as modules of their own: a busy machine takes longer than waitFor's one second.
+const LOADS = { timeout: 20_000 }
+
 it.each(sections)('mounts %s from its navigation link', async (section) => {
   vi.resetModules()
   const url = new URL('https://example.test/lab.html?section=' + section.toLowerCase())
@@ -141,7 +144,7 @@ it.each(sections)('mounts %s from its navigation link', async (section) => {
     expect(get('nav').children.map((link) => new URL(link.href, url).searchParams.get('section'))).toEqual(
       sections.map((s) => s.toLowerCase()),
     )
-  })
+  }, LOADS)
   if (section === 'Alpine') {
     const [panel, signal] = views.alpine.mock.calls[0]
     // Back/forward between fragment entries stays within the mounted Alpine document.
@@ -179,8 +182,7 @@ it('opens a legacy vehicle link from the standalone shell and returns to a clean
     body: new Element(),
   }))
   await import('../../src/dev/theLab/shell')
-  await vi.dynamicImportSettled()
-  expect(get('main').dataset.ready).toBe('true')
+  await vi.waitFor(() => expect(get('main').dataset.ready).toBe('true'), LOADS)
   expect(url.pathname).toBe('/forge')
   expect(url.searchParams.get('section')).toBe('vehicles')
   expect(url.searchParams.has('room')).toBe(false)

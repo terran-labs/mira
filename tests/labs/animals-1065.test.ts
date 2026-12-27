@@ -87,6 +87,20 @@ describe('on the stand', () => {
     }
   })
 
+  // The manatees and the glass birds are sculpted only once the world is in view, a piece a frame, and their stands stood empty.
+  it.each(CAST.filter(({ id }) => id !== 'waft' && !ANIMALS.some(({ family }) => family === id)))('shows somebody of $id, who have no entry of their own', async family => {
+    const model = await standAnimal(anyOf(family))
+    stood.push(model)
+    const who = () => model.choices!().find(each => each.id === 'who')!
+    expect(who().options.length).toBeGreaterThan(0)
+    for (const { value } of who().options) {
+      await who().set(value)
+      const coats: string[] = []
+      model.object.traverse(node => { if ((node as THREE.SkinnedMesh).isSkinnedMesh && seen(node)) coats.push(node.name) })
+      expect(coats, value).not.toEqual([])
+    }
+  })
+
   // The carrier's trunk was offered as an animal, and penguins of a longer file than this world has, who are never drawn.
   // And one that swims is lit under water, though it comes up to breathe; a seal on the sea ice is not.
   it('offers only animals that live there, and knows who swims', async () => {
