@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { MeshStandardNodeMaterial, PerspectiveCamera } from 'three/webgpu'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { drain } from '../../src/core/sliced'
@@ -13,6 +14,7 @@ import { planetById } from '../../src/world/planetRecipes'
 import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { groveShade } from '../../src/world/terrain/forest'
+import { GroveFerns } from '../../src/world/terrain/groveFerns'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
 import { onPlanetDay } from './planetDay'
@@ -80,6 +82,24 @@ it('keeps the home off his feet on every outing, including the night walk', () =
   }
   for (const p of [site.log, site.stand, ...site.plants])
     expect(p.y).toBeCloseTo(world.ground(p.x,p.z))
+})
+
+it('keeps fronds out of the room across the world seam and restores them when it leaves', () => {
+  const camera = new PerspectiveCamera()
+  camera.position.x = 511
+  const material = new MeshStandardNodeMaterial()
+  const ferns = new GroveFerns(Float32Array.of(-511,0,0,1,0, 508,0,0,1,0),1024,material)
+  try {
+    ferns.update(camera,null,200)
+    expect(ferns.stats.near).toBe(2)
+    ferns.update(camera,null,200,[{ x:511, z:0, radius:1 }])
+    expect(ferns.stats.near).toBe(1)
+    ferns.update(camera,null,200)
+    expect(ferns.stats.near).toBe(2)
+  } finally {
+    ferns.dispose()
+    material.dispose()
+  }
 })
 
 it('stops on dry ground within reach of lake water at twilight', () => {

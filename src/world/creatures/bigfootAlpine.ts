@@ -10,6 +10,7 @@ import { markStaticCurveTree } from '../curve'
 import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
+import { keepGroveFloor } from '../terrain/groveFernSites'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
@@ -38,6 +39,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   let introduced = false, disposed = false
   let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
   let home: BigfootHomeSite | undefined
+  let releaseFloor: (() => void) | undefined
   const { game, data } = ctx, { scene, camera } = game
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -77,6 +79,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
           const next = site.next()
           if (next.done) {
             home = next.value
+            if (home) releaseFloor = keepGroveFloor(data,home.solids)
             trail = found
             walker = bigfootWalker(found, size)
             break
@@ -177,6 +180,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     releaseBody()
   }
   function releaseBody() {
+    releaseFloor?.()
     top.removeFromParent()
     batch.dispose()
     palette.dispose()
