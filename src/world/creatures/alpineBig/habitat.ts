@@ -69,13 +69,13 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     }
     return true
   }
-  // Test the complete strip used by the family, including the play area.
-  function walkable(s: Site, from: number, end: number, width: number, water: number, slope: number, tree = false) {
+  // The bears come right up to their own tree to rub against it.
+  function walkable(s: Site, from: number, end: number, width: number, water: number, slope: number) {
     for (let d = from; d <= end; d++) {
       for (let j = -width; j <= width; j++) {
         const p = at(s, d, j), y = ground(p)
         if (!safe(p, 1.6, water)) return false
-        if ((!tree || d >= 2 || Math.abs(j) >= 2) && !clear(p.x, p.z, tree ? .79 : 1.03)) return false
+        if ((d >= 2 || Math.abs(j) >= 2) && !clear(p.x, p.z, .79)) return false
         if (d < end && Math.abs(y - ground(at(s, d + 1, j))) > slope) return false
         if (j < width && Math.abs(y - ground(at(s, d, j + 1))) > slope) return false
       }
@@ -108,41 +108,80 @@ export function valley(ctx: Habitat, includeBears: boolean) {
       }
       shore.push(end)
     }
-    if (!walkable(s, 16, 22, 3, water, slope)) return
+    // The calves run opposite sides of one circle. Test its swept path.
+    for (let j = 0; j < 64; j++) {
+      const dir = circle(j / 64), p = at(s, 19 + 2.25 * dir.x, 2.25 * dir.z)
+      if (!safe(p, 1.2, water) || !clear(p.x, p.z, .94)) return
+      const across = at(s, 19 + 2.9 * dir.x, 2.9 * dir.z)
+      if (Math.abs(ground(p) - ground(across)) > slope * .65) return
+    }
     return { ...s, water, shore }
   }
 
-  function meadow() {
-    for (const lake of lakes) {
-      const water = lake.elevation
-      const banks: Site[] = []
-      for (let i = 0; i < 256; i++) {
-        const { x: dx, z: dz } = circle(i / 256)
-        const ray = { x: lake.x, z: lake.z, dx, dz }
-        let hi = lake.radius * 1.3 + 5
-        if (ground(at(ray, hi)) <= water) continue
-        let lo = 0
-        for (let k = 0; k < 12; k++) {
-          const mid = .5 * (lo + hi)
-          if (ground(at(ray, mid)) > water) hi = mid
-          else lo = mid
-        }
-        banks.push({ ...at(ray, hi), dx, dz })
+  // Prefer open ground on several sides. A track can be clear yet leave
+  // visitors nowhere dry and level to stop between the lake and the forest.
+  function openness(s: Site, water: number) {
+    const home = at(s, 13)
+    let open = 0
+    for (let k = 0; k < 20; k++) {
+      const direction = circle(k / 20)
+      for (const r of [12, 21, 31]) {
+        const p = { x: home.x + r * direction.x, z: home.z + r * direction.z }
+        const y = ground(p)
+        if (y < water || !clear(p.x, p.z, 3.1)) continue
+        const along = { ...p, dx: direction.x, dz: direction.z }
+        if ([at(along, 3), at(along, -3), at(along, 0, 3), at(along, 0, -3)]
+          .every(q => ground(q) >= water && Math.abs(ground(q) - y) < 1)) open++
       }
-      banks.sort((a, b) => dist2(a, pad) - dist2(b, pad))
-      // Try the normal first. A shallow diagonal can pass between two
-      // stands of trees even when a straight walk from the shore cannot.
-      for (const slope of [.23, .38]) for (const turn of [0, 1, -1, 2, -2]) {
-        const direction = circle(turn / 40)
-        for (const s of banks) {
-          const mouth = approach({ ...s,
-            dx: s.dx * direction.x - s.dz * direction.z,
-            dz: s.dz * direction.x + s.dx * direction.z,
-          }, slope, water)
-          if (mouth) return mouth
+    }
+    return open
+  }
+
+  function meadow() {
+    let best: ReturnType<typeof approach>, space = -1, choices = 0
+    // A narrow clearing can fall between rays. Only subdivide on a world
+    // which gave us no bank at all on the first pass.
+    for (const samples of [256, 1024]) {
+      if (best) break
+      for (const lake of lakes) {
+        const water = lake.elevation
+        const banks: Site[] = []
+        for (let i = 0; i < samples; i++) {
+          if (samples > 256 && i % 4 === 0) continue
+          const { x: dx, z: dz } = circle(i / samples)
+          const ray = { x: lake.x, z: lake.z, dx, dz }
+          let hi = lake.radius * 1.3 + 5
+          if (ground(at(ray, hi)) <= water) continue
+          let lo = 0
+          for (let k = 0; k < 12; k++) {
+            const mid = .5 * (lo + hi)
+            if (ground(at(ray, mid)) > water) hi = mid
+            else lo = mid
+          }
+          banks.push({ ...at(ray, hi), dx, dz })
+        }
+        banks.sort((a, b) => dist2(a, pad) - dist2(b, pad))
+        // Try the normal first. A shallow diagonal can pass between two
+        // stands of trees even when a straight walk from the shore cannot.
+        for (const turn of [0, 1, -1, 2, -2]) {
+          const { x, z } = circle(Math.abs(turn) / 48), side = turn < 0 ? -z : z
+          for (const s of banks) {
+            const found = approach({ ...s,
+              dx: s.dx * x - s.dz * side,
+              dz: s.dz * x + s.dx * side,
+            }, .38, water)
+            if (!found) continue
+            const score = openness(found, water)
+            if (score > space) {
+              best = found
+              space = score
+            }
+            if (++choices === 12) return best
+          }
         }
       }
     }
+    return best
   }
 
   function grove(bank?: Site) {
@@ -174,7 +213,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
         const axis = { ...tree, dx: dir.x, dz: dir.z }
         const s = { ...axis, ...at(axis, .71 + trees[i + 3] * .44) }
         if (bank && dist2(at(s, 10), home) < 15 * 15) continue
-        if (walkable(s, 0, 12, 2, water, slope, true) && (!clearing || open(s, i))) return { ...s, tree }
+        if (walkable(s, 0, 12, 2, water, slope) && (!clearing || open(s, i))) return { ...s, tree }
       }
     }
   }

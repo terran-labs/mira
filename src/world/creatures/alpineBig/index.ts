@@ -193,7 +193,6 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const calf = which > 1
     return {
       ...at, keep: MEET_BIG, company: 1, tall: calf ? 1.18 : which ? 2.1 : 2.85, long: calf ? 1.9 : 3.1,
-      lives: group.stops[0], instead: which ? undefined : ['elk:1'],
       about: () => ({ home: valley.sites.elk!.x, way: planWay(plan, index, clock, ground) }),
     }
   }

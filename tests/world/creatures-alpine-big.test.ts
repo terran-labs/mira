@@ -57,6 +57,7 @@ for (const seed of [373048, 1, 4242, 90210]) {
     const v = planValley(ctx, true)
     expect(v.sites.bears, 'tree beside safe ground').toBeDefined()
     expect(v.sites.elk, 'meadow beside drinking water').toBeDefined()
+    console.info('Elk meadow', seed, v.sites.elk)
     expect(planValley(ctx, true)).toEqual(v)
     const land = (x: number, z: number) => sampler.heightAt(x, z)
     const lakes = freshwaterLakesOf(data)
@@ -422,7 +423,7 @@ it('keeps the herd clear of the whole valley at every step', async () => {
   expect(trail, 'a walk for Bigfoot').toBeDefined()
   const walkers = [...group.members, ...deer.groups[0].members, trail!.member]
   const bodies = walkers.map(m => newCreaturePose(m.spec.species.legs.length))
-  const radii = walkers.map(({ spec }) => .8 * spec.species.radius * spec.scale)
+  const radii = walkers.map(({ spec }) => .85 * spec.species.radius * spec.scale)
   for (const hz of [20, 30, 60]) {
     for (let k = 0; k <= group.cycle * hz; k++) {
       const t = k / hz
