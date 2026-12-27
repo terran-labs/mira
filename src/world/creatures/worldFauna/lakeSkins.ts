@@ -332,7 +332,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     flesh.loft([[.216,.035,.028*s,.0016],[.232,.035,.03*s,.0032],[.249,.035,.027*s,.0026],[.267,.034,.018*s,.0013]],amber,{rings:5,steps:1,near:'only'})
   }
   yield* face.finishSteps()
-  const limbs = []
+  const limbs: { s: number; fore: boolean; shoulder: T.Group; elbow: T.Group; wrist: T.Group }[] = []
   for(const socket of sockets){
     const {s,end}=socket, fore=end>0
     const shoulder=joint(trunk,fore?'Shoulder':'Hip',end*.079,.022,.064*s)
