@@ -34,7 +34,8 @@ const aliases: Record<string, readonly string[]> = {
   randomize: ['randomize', 'randomise', 'random colours', 'random colors', 'random paint', 'shuffle', 'reroll colors'],
   flip: ['flip', 'unstuck', 'upside down', 'rollover', 'recover', 'right vehicle', 'stuck', 'upright'],
   zorb: ['bubble', 'hamster ball', 'sphere', 'shield', 'ball', 'rescue ball'],
-  horn: ['honk', 'beep', 'toot'],
+  horn: ['h', 'honk', 'beep', 'toot', 'h horn', 'horn key'],
+  scope: ['t', 'scope', 'quick ride', 'ride scope', 'snipe', 'sniping', 'snipe zoom', 'scope zoom', 'hold t', 't scope'],
   roof: ['convertible', 'top', 'sunroof', 'sky roof', 'open roof', 'close roof'],
   crab: ['crab', 'sideways', 'diagonal', 'crab steer', 'strafe'],
   wings: ['open wings', 'close wings', 'glider'],
@@ -79,8 +80,9 @@ const aliases: Record<string, readonly string[]> = {
     'report player', 'room',
   ],
   leave: ['leave', 'exit', 'lobby', 'galaxy', 'planets', 'home', 'main menu', 'quit', 'return to lobby'],
-  about: [
-    'welcome', 'about', 'help', 'controls', 'keys', 'how to play', 'keyboard', 'shortcuts', 'guide', 'steer',
+  about: ['welcome', 'about'],
+  help: [
+    'help', 'controls', 'keys', 'keybinds', 'key bindings', 'how to play', 'keyboard', 'shortcuts', 'manual', 'guide', 'steer',
     'brake', 'drive', 'gamepad', 'controller', 'tutorial',
   ],
   updates: ['patch notes', 'release notes', 'what s new', 'changelog', 'version'],
