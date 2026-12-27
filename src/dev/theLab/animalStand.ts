@@ -267,10 +267,14 @@ async function mount(chosen: Animal, phone: boolean): Promise<Live> {
     if (!first) throw new Error(`${animal.name} does nothing the stand can show`)
     if (animal.lives) return { ...live, names, animal }
     // Where it is for most of its round: a whale comes up to breathe, a bird comes down to sleep and a penguin goes for a swim.
+    // The middle of its bones says whether it is under water: the whales' own place is an anchor held above their backs.
     const sea = sampler.data.settings.dry > 0 ? -Infinity : seaLevel(), spent = { water: 0, land: 0, air: 0 }
+    const skin = live.drawn.find(({ node, ours }) => ours && (node as THREE.SkinnedMesh).isSkinnedMesh && under((node as THREE.SkinnedMesh).skeleton.bones[0], live.root))
+    const bones = skin ? [...new Set((skin.node as THREE.SkinnedMesh).skeleton.bones)] : [live.root]
+    const middle = () => bones.reduce((sum, bone) => sum + bone.getWorldPosition(place).y, 0) / bones.length
     for (let k = 0; k < ROUND_LOOKS; k++) {
       const { x, y, z } = live.life.at(EPOCH + live.life.cycle * k / ROUND_LOOKS), earth = sampler.heightAt(x, z)
-      spent[earth < sea && y < sea - .2 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air']++
+      spent[earth < sea && middle() < sea - .2 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air']++
     }
     const lives = (Object.keys(spent) as (keyof typeof spent)[]).reduce((most, each) => spent[each] > spent[most] ? each : most)
     return { ...live, names, animal: { ...animal, lives } }
