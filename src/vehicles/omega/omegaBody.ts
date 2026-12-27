@@ -97,7 +97,7 @@ const TAIL_GUIDE_BRAKE = 7.2
  * Set by the redness on the screen beside the full truck at the first change (#1015, 27 December
  * 2026). It is far below the ratio of the areas, because a bright lamp's light is clipped on screen.
  */
-export const FAR_LAMPS = { lens: 0.06, bar: 0.07, amber: 0.04 } as const
+export const FAR_LAMPS = { lens: 0.06, bar: 0.07, amber: 0.08 } as const
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
