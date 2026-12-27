@@ -122,6 +122,7 @@ import { applySubmerge } from './score/ScoreSynth'
 import { WeatherWind } from './weatherWind'
 import { LandmarkVoice } from './landmarkVoice'
 import { ChimeSong } from './song/ChimeSong'
+import { worldPeople } from '../world/people'
 import { chimeStage } from './song/chimeStage'
 import { SongVoice } from './song/SongVoice'
 import { songMusicDip, songVolume } from './song/params'
@@ -1070,7 +1071,7 @@ export class GameAudio implements System {
     if (!this.song && !this.chime) return
     const room = dayNow(), size = this.worldSize()
     this.song?.update(songStage.circles, this.position, hear, now, room, worldVolume.value, transmission, size)
-    this.chime?.update(this.position, hear, now, room, worldVolume.value, transmission, size, this.motion.throttle)
+    this.chime?.update(this.position, hear && !this.silenced, now, room, worldVolume.value, transmission, size, this.motion.throttle)
     this.followFireSong(now, !!this.song?.nearby || !!this.chime?.nearby)
   }
 
@@ -1556,6 +1557,7 @@ export class GameAudio implements System {
     if (this.paused || (!running && !this.silenced)) return
     this.hornUp()
     const hz = this.score?.hornHz ?? HORN_HZ
+    chimeStage.part?.choir?.horn(dayNow(), worldPeople()[0], hz)
     this.hornDownAt = performance.now()
     if (this.local) wildlifeHorn(this.local.object.position)
     if (running) this.holdHorn(OWN_HORN, hz, this.hornVoice?.() ?? 0, HORN_LONGEST)
@@ -1663,6 +1665,7 @@ export class GameAudio implements System {
   remoteHornDown(from: number, at: () => Position | undefined, hz: number, voice = 0): void {
     const place = at()
     if (place) wildlifeHorn(place)
+    chimeStage.part?.choir?.horn(dayNow(), at(), heardHorn(hz))
     if (this.context?.state !== 'running' || this.paused || !this.enabled) return
     this.holdHorn(from, heardHorn(hz), voice, HORN_HOLD_MS / 1000, at)
   }

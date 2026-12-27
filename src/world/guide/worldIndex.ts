@@ -89,7 +89,7 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\b(eel|trout|salmon|carp|bass|koi)/, 'fish freshwater'],
   [/\b(beluga|humpback)/, 'whale cetacean pod'], [/\bwhale\b(?! shark)/, 'cetacean pod'],
   [/\b(newt|salamander)/, 'amphibian'], [/\b(bat|bats)\b/, 'flying cave'],
-  [/\bchime/, 'glass singer bell song obsidian'],
+  [/\bchime/, 'glass singer bell song obsidian sanctuary tribe choir cymatics ash tables'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
   [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],

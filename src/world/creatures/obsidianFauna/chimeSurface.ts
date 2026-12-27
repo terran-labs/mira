@@ -29,6 +29,22 @@ function band(low: number, span: number, wrap = false) {
   }
 }
 
+export function chimeAir() {
+  const response = new THREE.Vector3()
+  return {
+    response, far: 0,
+    breath({ x: breast, y: throat, z: bell, w: breath }: THREE.Vector4, distanceSq: number) {
+      this.far = smooth(distanceSq, 12**2, 30**2)
+      const ember = skyAccessLight.night * (.1 + .025*breath)
+      response.set(
+        .92 * (breast + (1-breast)*.34*ember),
+        1.12 * (throat + (1-throat)*.65*ember),
+        1.48 * (bell + (1-bell)*ember),
+      )
+    },
+  }
+}
+
 // The trunk is the first loft. Its travel increases from the tail to
 // the muzzle, then starts again at the first thigh. Keep the spine's
 // channels on the trunk and let the limbs use the plain scale strip.
@@ -131,12 +147,13 @@ export function chimeSurface(mobile: boolean) {
   const map = texture(skin), glow = texture(lit)
   // The far mesh combines both materials. Locate the resonating part in
   // the atlas so a change of detail cannot change the timing of a breath.
-  const response = uniform(new THREE.Vector3())
+  // Every level of each singer reads its own breath through the same two materials.
+  const response = uniform(new THREE.Vector3()).onObjectUpdate(({ object }) => object?.userData.chimeAir?.response)
   const body = mix(response.x, response.y, smoothstep(.34,.53,uv().x))
   const power = mix(body, response.z, smoothstep(.492,.51,uv().y))
   // At road distance the two narrow channels average into the dark
   // glass. Carry their peak over the existing lip, on the same breath.
-  const far = uniform(0)
+  const far = uniform(0).onObjectUpdate(({ object }) => object?.userData.chimeAir?.far ?? 0)
   const lip = smoothstep(.56,.79,uv().x).mul(smoothstep(.496,.51,uv().y))
     .mul(smoothstep(.74,.759,uv().y).oneMinus()).mul(far)
   const trace = sample(glow).rgb.max(vec3(1,.08,.38).mul(lip))
@@ -166,20 +183,6 @@ export function chimeSurface(mobile: boolean) {
   const palette = { fur, polished, dispose() { fur.dispose(); polished.dispose() } }
   return {
     palette,
-    response: response.value,
-    breath({ x: breast, y: throat, z: bell, w: breath }: THREE.Vector4, distanceSq: number) {
-      // The phone changes mesh sooner. Let the pink of the two lines
-      // spread across the lip at the same distance on both screens.
-      far.value = smooth(distanceSq, 12**2, 30**2)
-      // The sleeping light follows the same breath as the keel. Each
-      // channel rises from its ember to the original peak of the note.
-      const ember = skyAccessLight.night * (.1 + .025*breath)
-      response.value.set(
-        .92 * (breast + (1-breast)*.34*ember),
-        1.12 * (throat + (1-throat)*.65*ember),
-        1.48 * (bell + (1-bell)*ember),
-      )
-    },
     dispose() {
       deferTextureDispose(map)
       deferTextureDispose(glow)

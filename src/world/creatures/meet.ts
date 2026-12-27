@@ -101,6 +101,8 @@ export interface MeetAbout {
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
   camp?: MeetCamp
+  /** Fixed obstacles known before the terrain finishes placing plants. */
+  solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
   view?: { entry: { x: number; z: number }; eye: Place; aim: Place }
 }
@@ -694,6 +696,14 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
+  // Parking and the sight lines must agree even while the terrain is
+  // still planting. Numbered friends reserve places from that early view.
+  const solids = about?.solids
+  if (solids?.length) {
+    const clear = ground.clear
+    ground = { ...ground, clear: (x,z,r) => !solids.some(p =>
+      Math.hypot(near(p.x-x),near(p.z-z)) < p.radius+r) && clear?.(x,z,r) !== false }
+  }
   // One that answers only a near visitor is met by the nearer lens, so that the vehicle behind that lens is near enough.
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
@@ -942,6 +952,7 @@ function seatRules(ground: MeetGround, { met, its, firsts, spare, begins = [] }:
   const lenses: SeatLens[] = firsts.flatMap(({ pose, shape }) => pose ? [{ pose, aspect: shape, back: off(pose, met) }] : [])
   /** Off the family, its way and its camp. */
   const free = (at: { x: number; z: number }) => !family.some(one => off(one, at) < MEET_HERD) && !way.some(one => off(one, at) < WAY_ROOM) && !(its?.camp && off(its.camp.hearth, at) < CAMP_GROUND + HULL)
+    && !its?.solids?.some(p => off(p, at) < MEET_BERTH + p.radius)
   const firm = (at: { x: number; z: number }) => footing(ground, at.x, at.z, EASY, MEET_BERTH)
   /** Infinity where a vehicle may not stand at all, else the less the better. `more` are the lenses of those heard from. */
   const price = (car: Place & { hears?: boolean }, more: readonly SeatLens[] = []): number => {
