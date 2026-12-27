@@ -529,7 +529,7 @@ export class Shell implements System {
     if (recipe === this.lastWorldBiome) return
     this.lastWorldBiome = recipe
     applyWorldBiomePalette(this.element, recipe)
-    applyWorldBiomePalette(this.touch.element, recipe)
+    if (this.touch?.element) applyWorldBiomePalette(this.touch.element, recipe)
   }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
