@@ -144,6 +144,8 @@ export class ObsidianFlora implements System {
   // Start the lazy import before the first visible world draw.
   prepareEntryMaterials() { this.prepareCoveredDraw() }
 
+  stageLongestMeshes() { return this.staged ? undefined : this.staging }
+
   prepareCoveredDraw() {
     if (this.startLoad()) this.turnMs = COVERED_MS
   }

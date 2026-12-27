@@ -272,6 +272,8 @@ export interface System {
   precompileReliefMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
+  /** Pending preparation of the first draw's hidden meshes, excluding any later site planning. */
+  stageLongestMeshes?(): Promise<void> | undefined
   /**
    * Hidden meshes whose shaders take the longest to build. They start with the very first covered draw, beside the
    * visible world's: the wait at the end of entry is as long as the last build to finish (#1019).
@@ -2393,6 +2395,10 @@ export class Game {
       // then stageFleet(true) immediately so heavy vehicle pipelines (#85 Mid suspension, #86 glass)
       // compile in Dawn in parallel while warmCurrentWorld() exposes smaller hidden world FX (#151).
       await yieldFrame('Preparing world')
+      // Give outstanding imports at most one entry slice. A slow connection must
+      // still let terrain start, with late meshes picked up by warmCovered.
+      const staging = this.systems.map(system => system.stageLongestMeshes?.()).filter(Boolean)
+      if (staging.length) await withDeadline(Promise.all(staging), entrySliceMs.value)
       draw(undefined, 'settled')
       const nearStart = markPhase('worldPrimaryDiscovery', worldStart)
       const nearStaged = await stageFleet(true, batch)
