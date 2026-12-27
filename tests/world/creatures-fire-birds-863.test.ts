@@ -10,7 +10,7 @@ import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../.
 import { atBank, FIRE_GLASS_BIRDS } from '../../src/world/creatures/obsidianFauna/fireBirds'
 import { birdFrames } from '../../src/world/creatures/obsidianFauna/birdBodies'
 import { birdEncounter, sampleBirds } from '../../src/world/creatures/obsidianFauna/birdEncounter'
-import { glassBankSteps, perchOf, ROOSTS } from '../../src/world/creatures/obsidianFauna/glassBank'
+import { glassBankSteps, onBank, perchOf, ROOSTS, type GlassBank } from '../../src/world/creatures/obsidianFauna/glassBank'
 import { GLASSWING_SPEED, GRIP_OFFSET } from '../../src/world/creatures/obsidianFauna/glassFlight'
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -87,6 +87,8 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   expect(shore).toBeDefined()
   // At the warm end of the walk the birds face a bank close enough to share the picture.
   expect(shore!-3.55).toBeLessThan(20)
+  crossing('public',at,data.size,ground,(x,z) =>
+    ground(x,z)>liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(sampler,x,z)>=.58)
   // Outside the published earshot the scene cannot play. Leave room for the moving caller too.
   expect(wrapDistance(at.x,at.z,singer.x,singer.z,data.size)).toBeLessThan(190)
   for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {
@@ -156,6 +158,23 @@ it('keeps feet clear and flies over a vehicle parked on the walk, the perch or t
   meter.report('parked, including rest and hop')
   console.info('Parked vehicle replay', {crossings,samples})
   expect(crossings).toBe(0)
+})
+
+it('rejects a waiting spot on a hot fracture even when the vehicle leaves it clear', () => {
+  const plan = planEmberlings(bank,seed), frames = birdFrames(plan,bank)
+  const cars = [{id:1,x:2,y:.8,z:0,radius:2.2}]
+  const flat = () => 0
+  sampleBirds(bank,plan,2048,18,flat,frames,undefined,undefined,cars)
+  const fissure = frames.walkers[0].body.x
+  const cool = (x:number) => Math.abs(x-fissure)>.28
+  const live = birdFrames(plan,bank)
+  for (let k=0;k<=120;k++) {
+    sampleBirds(bank,plan,2048,18+k/60,flat,live,undefined,undefined,cars,cool)
+    for (const {body} of live.walkers) {
+      expect(cool(body.x) && body.feet.every(f=>cool(f.x))).toBe(true)
+      expect(Math.hypot(body.x-2,body.z)).toBeGreaterThan(cars[0].radius+.42)
+    }
+  }
 })
 
 it('chooses the same open lane for overlapping vehicles in either local order', () => {
@@ -260,16 +279,20 @@ it('keeps the full path clear through drift, braking and departure under a perch
 })
 
 it.each(['along','across','widest','landing','night'])('stays cool and clear through %s', scenario => {
-  const hz = 60, meter = travel(hz), plan = planEmberlings(bank,seed)
-  const frames = birdFrames(plan,bank), flat = ()=>0
+  // A hot lip on the warm side and a fissure behind the dust bath.
+  crossing(scenario,bank,2048,()=>0,(x,z)=>x<5.5 && !(x< -3 && z>.7))
+})
+
+function crossing(scenario:string, site:GlassBank, size:number, ground:typeof land,
+  cool:(x:number,z:number)=>boolean) {
+  const hz = 60, meter = travel(hz), plan = planEmberlings(site,seed)
+  const frames = birdFrames(plan,site)
   const car = {id:1,x:2,y:.8,z:0,vx:0,vz:0,vy:0,radius:2.2}
-  const other = {...car,id:2,x:3,z:2.1,radius:1.6}
+  const other = {...car,id:2,x:2,z:.85,radius:1.6}
   const cars = scenario==='widest' ? [car,other] : [car]
   const from = cars.map(c=>({...c}))
   const all = [...frames.walkers.map(w=>w.body), ...frames.wings, ...frames.walkers.flatMap(w=>w.body.feet)]
   const last = all.map(()=>({x:0,y:0,z:0}))
-  // A hot lip on the warm side and a fissure behind the dust bath.
-  const cool = (x:number,z:number)=>x<5.5 && !(x< -3 && z>.7)
   let hot = 0, crossings = 0, samples = 0, naps = 0
   for (let k=0;k<=20*hz;k++) {
     const t = k/hz, d = Math.min(8,t,20-t)
@@ -279,11 +302,16 @@ it.each(['along','across','widest','landing','night'])('stays cool and clear thr
     if (scenario==='widest') {
       car.z=-1.3
       other.radius=1.6+.15*d
-      if (k%2===0) cars.reverse()
-      from.sort((a,b)=>cars[0].id===a.id ? -1 : 1)
+      if (k%2===0) { cars.reverse(); from.reverse() }
     }
     if (scenario==='landing') { car.x=2.7; car.y=.8+(8-d)*1.5; car.vy=-1.5*v }
-    sampleBirds(bank,plan,2048,(scenario==='night'?50:17)+t,flat,frames,undefined,undefined,cars,cool)
+    if (scenario==='public') {
+      const p = onBank(site,.85,-2.4+.6*d)
+      car.x=p.x; car.z=p.z; car.y=ground(p.x,p.z)+.8
+      car.vx=-site.hz*.6*v; car.vz=site.hx*.6*v
+    }
+    const phase = scenario==='night' || scenario==='public' ? 30 : 17
+    sampleBirds(site,plan,size,phase-site.phase+t,ground,frames,undefined,undefined,cars,cool)
     meter.measure(frames,k===0)
     for (const w of frames.walkers) if (w.frame.nap>.99) naps++
     for (let i=0;i<all.length;i++) {
@@ -307,7 +335,7 @@ it.each(['along','across','widest','landing','night'])('stays cool and clear thr
   if (scenario==='night') expect(naps).toBeGreaterThan(0)
   expect(hot).toBe(0)
   expect(crossings).toBe(0)
-})
+}
 
 it('plays only a room-approved lift, including on late join, and rejoins the same round', () => {
   const pack = planEmberlings(bank,seed), live = birdFrames(pack,bank), joined = birdFrames(pack,bank)

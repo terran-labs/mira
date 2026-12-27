@@ -65,7 +65,7 @@ function listen(part: ChimePart, x:number, z:number, hx:number, hz:number, size:
 export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:number, ground:CreatureGround,
   frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty,
   cool?:CoolGround, elapsed?:number) {
-  const dt = !Number.isFinite(frames.sampled) || t<frames.sampled ? Infinity : elapsed ?? (t-frames.sampled)
+  const dt = !Number.isFinite(frames.sampled) ? Infinity : elapsed ?? (t<frames.sampled ? Infinity : t-frames.sampled)
   frames.sampled = t
   const ago = pass ? t-pass.start : -Infinity
   const lift = ease((ago-.15)/1.05)*ease((duration-.65-ago)/1.25)
@@ -86,7 +86,9 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
     const ox = body.x, oy = body.y, oz = body.z
     emberlingPose(pack,i,t,ground,body,frame)
     const into = Math.min(ago-i*.055,duration-ago-i*.055)
-    const u = ease(into/.72), distance = side*1.55*u
+    // Leave enough time for the smallest bird's return before the
+    // invitation ends, including the height of the hop.
+    const u = ease(into/1.65), distance = side*1.55*u
     const look = frame.look
     if (song && hear && (i===1 || i===3)) {
       const attention = hear*(1-look.sleep)

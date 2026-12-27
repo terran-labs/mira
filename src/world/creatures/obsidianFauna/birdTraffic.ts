@@ -124,6 +124,8 @@ export function walkClear(bank:GlassBank, body:CreaturePose, ground:CreatureGrou
       const k = budget/distance
       x = ox+(x-ox)*k
       z = oz+(z-oz)*k
+      // The last few millimetres can put a toe back over the hot edge.
+      if (cool && !allowed(x,z,body,ox,oz,cars,size,cool)) { x=ox; z=oz }
       const rise = Math.sqrt(Math.max(0,budget*budget-(x-ox)**2-(z-oz)**2))
       y = Math.max(oy-rise,Math.min(oy+rise,ground(x,z)+height))
     }
