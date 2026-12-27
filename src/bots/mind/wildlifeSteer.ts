@@ -94,6 +94,7 @@ export class WildlifeAvoidBuffer {
     radius: number,
     buffer?: number,
   ): void => {
+    if (buffer === 0) return
     const dy = y - this.refY
     if (dy < -WILDLIFE_VERTICAL_BAND || dy > WILDLIFE_VERTICAL_BAND) return
     const wx = this.wrapSize ? nearestImage(x, this.refX, this.wrapSize) : x

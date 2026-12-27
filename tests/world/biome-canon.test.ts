@@ -254,14 +254,16 @@ describe('All 10 presets positive/negative controls and cold lead / transition c
     expect(isOceanWaterAt({ ...deepLeadWater, waterPropertiesAt: (x, z, o) => waterPropertiesAt(glacialIndex, x, z, { body: { kind: 'sea', liquid: 'water', frozen: false }, level: 0, depth: 36 }, o) }, 0, 0)).toBe(false)
   })
 
-  it('enforces Moon and Mars lifelessness while keeping Mars shield volcano and dust devils', () => {
+  it('keeps the Moon lifeless and permits only the desert residents on Mars, with or without seas', () => {
     const moon = recipeData('moon', 3)
     const mars = recipeData('ares', 7)
     const marsNoOceans = recipeData('ares', 7, { marsOceans: 0 })
 
     expect(hasCast(moon)).toBe(false)
-    expect(hasCast(mars)).toBe(false)
-    expect(hasCast(marsNoOceans)).toBe(false)
+    for (const world of [mars, marsNoOceans]) {
+      expect(hasCast(world)).toBe(true)
+      expect(hasCast(world, CAST.filter(family => family.id !== 'ares-cast'))).toBe(false)
+    }
 
     for (const [label, data] of [['moon', moon], ['mars', mars], ['mars-no-oceans', marsNoOceans]] as const) {
       const p = grottoProbes(data)
