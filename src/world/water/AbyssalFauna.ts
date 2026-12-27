@@ -1451,7 +1451,11 @@ export class AbyssalFauna {
       const tide2 = sin(time.mul(own1.mul(0.045).add(0.05)).add(pose.z.mul(31))).mul(0.5).add(0.5)
       const tide = tide1.mul(0.6).add(tide2.mul(0.4)).toVar()
       const swell = tide.mul(tide).max(flare).mul(1 - MANTA_REST_FLOOR).add(MANTA_REST_FLOOR)
-      const vMantaHueSeen = vec4(hue2, seen.mul(tint.w)).toVarying('vMantaHueSeen')
+      // Inside the translucent disc a second layer would leave a dark square
+      // at each root. Reach full coverage as the fin or tail clears the skin.
+      const emerge = part.z.greaterThan(1.5).select(.45, .17)
+      const coverage = part.z.lessThan(.5).select(1, smoothstep(emerge.mul(.6), emerge, part.y))
+      const vMantaHueSeen = vec4(hue2, seen.mul(tint.w).mul(coverage)).toVarying('vMantaHueSeen')
       const vMantaWave = vec3(
         emission,
         swell,
