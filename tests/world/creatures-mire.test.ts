@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { faunaRange, faunaShield } from '../../shared/faunaParams'
 import { onZorbPulse } from '../../src/vehicles/zorb'
 import { drain } from '../../src/core/sliced'
@@ -9,7 +10,7 @@ import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { Arrival } from '../../src/world/creatures/arrival'
 import * as curve from '../../src/world/curve'
 import { MIRE_CAST, type MireFamily } from '../../src/world/creatures/mireFauna'
-import { planMire } from '../../src/world/creatures/mireFauna/bank'
+import { frogPads, planMire, rippleRest } from '../../src/world/creatures/mireFauna/bank'
 import { loafShift } from '../../src/world/creatures/mireFauna/models/capybara'
 import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { disturbanceListeners, DISTURBANCE_LASER, emitDisturbance } from '../../src/world/disturbance'
@@ -17,12 +18,15 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
-import { MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
+import { createGrove, MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
 import { LodField } from '../../src/world/lod/lodTransitions'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
+import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
+import { waterRiverLines } from '../../src/world/water/falls'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wrapCoord } from '../../shared/wrap'
@@ -158,6 +162,49 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
   }
 })
 
+it('gives both visitors the same occupied Ripple Pads on the public Mire', () => {
+  params.set(worldSeaKind.def.id,1)
+  const data = sharedTerrain(canonicalSeed('swamp'),settings,{sealed:true})
+  const sampler = new HeightSampler(data), normal = new T.Vector3()
+  const ground = (x: number,z: number) => sampler.heightAt(x,z)
+  const rivers = waterRiverLines(data,sampler,0)
+  const seated = data.settings.riverSeating && !data.settings.waterwaysV2
+  const water = (x: number,z: number) => springCavePoolSurfaceAt(data.caves ?? [],x,z,
+    lavaSurfaceAt(data.lava,x,z,0,rivers,seated ? ground(x,z) : undefined))
+  const grottos = buildGrottoLayout(data,ground,(x,z)=>1-sampler.normalAt(x,z,normal).y,
+    water,(x,z)=>ground(x,z)<=water(x,z),1,0,.5)
+  function visit(mobile: boolean) {
+    params.set(qualityProfile.def.id,mobile ? 1 : 2)
+    params.set(qualityLevel.def.id,mobile ? 2 : 3)
+    const grove = createGrove(new T.Scene(),sampler,water,grottos)!
+    try {
+      const cups = grove.cups!.items
+      const ctx = {data,sampler,game:{} as Game,liquidHeightAt:water,grove:{waterAt:water,grottos}}
+      const { bank } = planMire(ctx)!
+      // A late visitor can find a driver's spring already bent.
+      if (mobile) for (const cup of cups) cup.leaves[2].tilt.setFromAxisAngle(new T.Vector3(0,0,1),.25)
+      const choose = frogPads(ctx,bank)
+      const places = choose(cups).slice(0,3)
+      expect(places.length).toBeGreaterThan(0)
+      expect(new Set(places).size).toBe(places.length)
+      const seats = places.map(i => {
+        expect(cups[i].p.kind).toBe('ripple')
+        return [0,1].map(end => rippleRest(cups[i],end,new T.Vector3()))
+      })
+      // A rebuilt grove can keep the same stems with one landing underwater.
+      const wet = seats[0][1].clone()
+      wet.x = wrapCoord(wet.x,data.size)
+      wet.z = wrapCoord(wet.z,data.size)
+      ctx.grove.waterAt = (x,z) => Math.hypot(x-wet.x,z-wet.z)<.01 ? wet.y+.01 : water(x,z)
+      expect(choose([...cups])).not.toContain(places[0])
+      return seats
+    } finally {
+      grove.dispose()
+    }
+  }
+  expect(visit(true)).toEqual(visit(false))
+})
+
 // Crowd all nine into drawing range, with the pads on the next image of
 // the bank. A pulse used to flash and sound a whole world from its frog.
 it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shield (mobile %s)', mobile => {
@@ -171,7 +218,7 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
   let pads: ReturnType<typeof lobeGrove> | undefined
   const ctx = { game,sampler,data,arrival:new Arrival(data,sampler),liquidHeightAt:()=>0,
     garden:{layout:()=>[],tend(){},lantern(){}},
-    grove:{grottos:[],waterAt:()=>pads ? Infinity : 0,cups:()=>pads?.items} }
+    grove:{grottos:[],waterAt:()=>pads ? -Infinity : 0,cups:()=>pads?.items} }
   const plan = planMire(ctx)!, {x,z} = plan.bank, y = plan.water
   plan.frogs = [
     {kind:'crown',x:x-4,y,z:z-4,yaw:0,scale:1},

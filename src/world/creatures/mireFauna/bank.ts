@@ -6,10 +6,10 @@ import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } 
 import { lavaSurfaceAt } from '../../terrain/lava'
 import { mireSites, type Site } from '../../terrain/mireFlora/grove'
 import { lobeSites } from '../../terrain/mireFlora/lobeSites'
-import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Bank extends Site {
@@ -53,11 +53,54 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 /** Eight ways round a stem. */
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
 
-// Use the actual grove, including pads behind the camera. Favour a short
-// distance to open water, then the family's own bank. One frog per pad.
+// The centre and height are in plant coordinates. Tilt is the outward normal.
+// The contact test checks this circle for the toes, in metres regardless of plant scale.
+function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
+  return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
+}
+
+// The two ends of each hop are surface vertices shared by the near and middle leaves.
+// Follow the ribs on the lanterns and cross the keel on crown leaves 0, 2 and 3.
+export const frogSeats = {
+  lantern: [
+    [seat(2.0435,4.2459,.0153, .817,.575,.044), seat(1.7547,4.2459,.2735, -.044,.575,.817)],
+    [seat(-1.3691,3.3559,.3682, .817,.575,.044), seat(-1.6579,3.3559,.6263, -.044,.575,.817)],
+    [seat(.3683,2.2454,.9694, .817,.575,.044), seat(.1434,2.2454,1.1705, -.044,.575,.817)],
+  ],
+  crown: [
+    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
+    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
+    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
+  ],
+  // Centres of the clear triangles on the facing lips of blades 2 and 3.
+  // Each is local to its own blade, before the spring bends the neck.
+  ripple: [
+    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
+    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
+  ],
+} as const
+
+// The room chooses both landings at rest. Only the drawing and the local
+// measurement of a dip depend on a vehicle bending a leaf.
+export function rippleRest({ p, leaves }: MireCup, end: number, out: Vector3) {
+  const leaf = leaves[2+end], { centre, height } = frogSeats.ripple[end]
+  out.set(centre.x,height,centre.z).applyQuaternion(leaf.rest).multiplyScalar(leaf.scale)
+  out.x += p.x+leaf.x
+  out.y += p.y+leaf.y
+  out.z += p.z+leaf.z
+  return out
+}
+
+// Rank dry pads by proximity to water, then the bank. Missing the shore
+// on all eight rays used to leave the public Mire without a single rider.
 export function frogPads(ctx: WorldFaunaContext, bank: Site) {
   const { sampler, grove, data: { size } } = ctx
   const choices = new WeakMap<readonly MireCup[], number[]>()
+  const lip = new Vector3()
+  function dry(cup: MireCup, end: number) {
+    const { x, y, z } = rippleRest(cup,end,lip)
+    return grove && y > grove.waterAt(wrapCoord(x,size),wrapCoord(z,size))
+  }
   function shore(p: Site) {
     if (!grove) return Infinity
     for (const r of [8,16,32,64]) for (const [dx,dz] of AROUND) {
@@ -69,13 +112,14 @@ export function frogPads(ctx: WorldFaunaContext, bank: Site) {
   return (cups: readonly MireCup[]) => {
     const known = choices.get(cups)
     if (known) return known
-    const pads = cups.flatMap(({ p }, index) => {
-      if (p.kind !== 'ripple') return []
+    const pads = cups.flatMap((cup, index) => {
+      const { p } = cup
+      if (p.kind !== 'ripple' || !dry(cup,0) || !dry(cup,1)) return []
       const water = shore(p)
       const distance = wrapDelta(bank.x,p.x,size)**2+wrapDelta(bank.z,p.z,size)**2
-      return Number.isFinite(water) ? [{ index, water, distance }] : []
+      return [{ index, water, distance }]
     })
-    pads.sort((a,b) => a.water-b.water || a.distance-b.distance || a.index-b.index)
+    pads.sort((a,b) => a.water===b.water ? a.distance-b.distance || a.index-b.index : a.water-b.water)
     const order = pads.map(p => p.index)
     choices.set(cups,order)
     return order

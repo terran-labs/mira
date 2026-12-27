@@ -10,7 +10,8 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
-import { capybara, frog, frogSeats, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { frogSeats } from '../../src/world/creatures/mireFauna/bank'
+import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
 import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'

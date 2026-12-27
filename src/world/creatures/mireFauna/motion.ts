@@ -9,7 +9,7 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, lane, LAWN_WALK, lawnPoint, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, frogSeats, lane, LAWN_WALK, lawnPoint, rippleRest, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
@@ -335,36 +335,9 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*smooth(p.dip ?? 0,0,.86))}}
 }
 
-// The centre and height are in plant coordinates. Tilt is the outward normal.
-// The contact test checks this circle for the toes, in metres regardless of plant scale.
-function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
-  return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
-}
-
-// The two ends of each hop are surface vertices shared by the near and middle leaves.
-// Follow the ribs on the lanterns and cross the keel on crown leaves 0, 2 and 3.
-export const frogSeats = {
-  lantern: [
-    [seat(2.0435,4.2459,.0153, .817,.575,.044), seat(1.7547,4.2459,.2735, -.044,.575,.817)],
-    [seat(-1.3691,3.3559,.3682, .817,.575,.044), seat(-1.6579,3.3559,.6263, -.044,.575,.817)],
-    [seat(.3683,2.2454,.9694, .817,.575,.044), seat(.1434,2.2454,1.1705, -.044,.575,.817)],
-  ],
-  crown: [
-    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
-    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
-    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
-  ],
-  // Centres of the clear triangles on the facing lips of blades 2 and 3.
-  // Each is local to its own blade, before the spring bends the neck.
-  ripple: [
-    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
-    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
-  ],
-} as const
-
 function bankHop(plant: FrogPlant, i: number, world: Vector3) {
   const [from,to] = frogSeats[plant.kind][i]
-  const at = ({centre,height}: ReturnType<typeof seat>) => new Vector3(centre.x,height,centre.z)
+  const at = ({centre,height}: typeof from) => new Vector3(centre.x,height,centre.z)
     .applyAxisAngle(world,plant.yaw).multiplyScalar(plant.scale).add(plant)
   const start = at(from), end = at(to)
   const faceStart = from.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
@@ -427,9 +400,7 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
       if (hop && (u===0 || u===1)) {
         const leaf = pad.leaves[2+u]
         if (leaf.tilt.w!==1) {
-          const {centre,height} = frogSeats.ripple[u]
-          const rest = touch.set(centre.x,height,centre.z).applyQuaternion(leaf.rest)
-          const drop = pad.p.y+leaf.y+rest.y*leaf.scale-root.position.y
+          const drop = rippleRest(pad,u,touch).y-root.position.y
           if (drop>HOP_HEIGHT) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
         }
       }
