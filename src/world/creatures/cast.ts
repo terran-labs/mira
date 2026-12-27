@@ -28,6 +28,7 @@ import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { manateeSteps } from './mireFauna/manatees'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
+import { FIRE_GLASS_BIRDS } from './obsidianFauna/fireBirds'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SHORE_BIRDS } from './tropicBirds'
@@ -58,7 +59,7 @@ const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSt
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
-  CHIME_CAST,
+  CHIME_CAST, FIRE_GLASS_BIRDS,
   WAFT,
   MANATEES,
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
@@ -151,7 +152,12 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
           if (elk) taken.push(...elk.valley.plan.groups)
           habitat = { ...here, clear: besideValley(here, taken) }
         }
-        const made = family === MANATEES ? manateeSteps(habitat, mounted.get(WAFT) as Gardeners | undefined) : family.create(habitat)
+        // The tortoises chose their bank first. The glass flock must not land on their walk.
+        const made = family === FIRE_GLASS_BIRDS
+          ? FIRE_GLASS_BIRDS.create(habitat, mounted.get(VOLCANIC_CAST))
+          : family === MANATEES
+            ? manateeSteps(habitat, mounted.get(WAFT) as Gardeners | undefined)
+            : family.create(habitat)
         const member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_BIG_CAST) elk = member as CastHandle['elk']

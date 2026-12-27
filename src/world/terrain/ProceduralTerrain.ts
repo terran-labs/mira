@@ -88,7 +88,7 @@ import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBr
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { type TerrainData, generateTerrain } from './generate'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
-import { type SliceStep, drain, runSliced } from '../../core/sliced'
+import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
 import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import type { WorkerCaves } from './caves/caveWorkerClient'
@@ -397,8 +397,14 @@ export class ProceduralTerrain implements Terrain {
     return sites.map(fireFootprint)
   }
 
+  private fireRefresh?: LateJob
   private refreshFauna(): void {
-    drain(this.faunaSteps())
+    this.fireRefresh?.drop()
+    if (this.data.settings.look !== 0) return drain(this.faunaSteps())
+    // Grotto placement can change during play. A synchronous drain would
+    // turn every spoke of Fire's bank survey back into one long frame.
+    this.fireRefresh = new LateJob(this.faunaSteps())
+    void this.fireRefresh.sliced(1)
   }
 
   private *faunaSteps(): Generator<SliceStep, void> {
@@ -1788,6 +1794,7 @@ export class ProceduralTerrain implements Terrain {
   private serial = 0
 
   private *rebuildSteps(token: number): Generator<SliceStep> {
+    this.fireRefresh?.drop()
     const superseded = () => token !== 0 && this.building !== token
     // Each stage is a `mira:terrain ...` user-timing measure, so a frame profile can name it.
     let mark = performance.now()
@@ -1964,7 +1971,8 @@ export class ProceduralTerrain implements Terrain {
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.fireFlora = undefined
-      if (village) {
+      if (village || this.data.settings.look === 0) {
+        this.fireRefresh?.drop()
         for (const step of this.faunaSteps()) {
           longFrames.end('terrain.rebuild.trees', treesStart)
           treesStart = undefined
@@ -3326,6 +3334,7 @@ export class ProceduralTerrain implements Terrain {
 
   dispose(): void {
     this.disposed = true
+    this.fireRefresh?.drop()
     // A world dropped while it was being built (`build`) has only some of its parts.
     const remove = (system: System | undefined) => { if (system) this.game.remove(system) }
     this.starBlooms?.dispose()
