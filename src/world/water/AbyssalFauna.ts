@@ -343,6 +343,7 @@ export interface Manta extends Reactive {
   heave: number
   /** Last visible position relative to this cell's circuit centre. */
   lastX?: number; lastY?: number; lastZ?: number; lastTime?: number
+  arcX?: number; arcZ?: number; edge?: number; lift?: number
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
@@ -990,34 +991,42 @@ export class AbyssalField {
       const k = clear / Math.sqrt(d2) - 1
       px += k * dx; py += k * dy; pz += k * dz
     }
-    let depth = 0, nx = 0, nz = 0, lift = 0
+    let depth = 0, nx = 0, nz = 0, lift = 0, edge = 0
     for (const s of stimuli) {
       if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius + s.vx + s.vy + s.vz)) continue
-      const clear = s.radius + m.scale + .6
+      const clear = s.radius + m.scale + 1
       // Include the part of a landing or departure that crosses this arc,
       // even when the vehicle has already lifted out of the wing's reach.
-      const lead = (clear + AVOID_MARGIN) / (Math.min(m.a, m.b) * Math.abs(m.rate))
+      const lead = (clear + AVOID_MARGIN) / Math.max(.1, Math.min(m.a, m.b) * Math.abs(m.rate))
       const dy = s.y - m.y
       if (Math.abs(dy) > clear + m.heave + Math.abs(s.vy) * lead) continue
-      const hx = s.x - cx, hz = s.z - cz, distance = Math.hypot(hx, hz)
-      if (!distance) continue
-      const dx = hx / distance, dz = hz / distance
-      const u = dx * m.ct + dz * m.st, v = dz * m.ct - dx * m.st
-      const span = Math.hypot(u * m.a, v * m.b)
-      const along = (px - cx) * dx + (pz - cz) * dz
-      const reach = clear + lead * Math.hypot(s.vx, s.vz)
-      if (Math.abs(distance - span) > reach) continue
-      // Exchange inward travel for depth. The derivative of this rounded
-      // corner is in [0,1], so a parked hull cannot accelerate the ray.
-      const over = clear - (span - along)
-      if (over <= -.6) continue
-      const amount = over < .6 ? (over + .6) ** 2 / 2.4 : over
+      const hx = s.x - cx, hz = s.z - cz
+      // The normal to an ellipse at the hull is not the radial direction.
+      // A radial cut through the tight end of the circuit can catch the tail.
+      const u = (hx * m.ct + hz * m.st) / (m.a * m.a), v = (hz * m.ct - hx * m.st) / (m.b * m.b)
+      const len = Math.hypot(u, v)
+      if (!len) continue
+      const dx = (u * m.ct - v * m.st) / len, dz = (u * m.st + v * m.ct) / len
+      const span = Math.hypot(u * m.a, v * m.b) / len
+      if (Math.abs(hx * dx + hz * dz - span) > clear + lead * Math.hypot(s.vx, s.vz)) continue
+      const amount = (px - cx) * dx + (pz - cz) * dz - (span - clear)
       const sign = dy < -m.heave ? 1 : -1
       if (amount > depth || (amount === depth && (dx > nx || (dx === nx && (dz > nz || (dz === nz && sign < lift)))))) {
-        depth = amount; nx = dx; nz = dz; lift = sign
+        depth = amount; nx = dx; nz = dz; lift = sign; edge = span - clear
       }
     }
-    px -= depth * nx; pz -= depth * nz; py += depth * lift
+    // Finish an interrupted dive on the same arc. Chasing the moving point
+    // on the free circuit instead can leave the ray behind for half a lap.
+    if (!depth && m.lastTime === previous && m.edge !== undefined) {
+      nx = m.arcX!; nz = m.arcZ!; lift = m.lift!; edge = m.edge
+      depth = Math.max(0, (px - cx) * nx + (pz - cz) * nz - edge)
+    }
+    if (depth > 0) {
+      m.arcX = nx; m.arcZ = nz; m.lift = lift; m.edge = edge
+      // Round the corner with slope between zero and one.
+      depth = depth < .5 ? depth * depth : depth - .25
+      px -= depth * nx; pz -= depth * nz; py += depth * lift
+    } else m.edge = undefined
     if (px !== x || py !== y || pz !== z) {
       if (!isOceanWaterAt(this.water, px, pz)) { px = x; pz = z }
       const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
