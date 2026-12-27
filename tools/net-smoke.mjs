@@ -172,12 +172,7 @@ async function open(name, extra) {
   // ?autoplay=1 joins the room but leaves the start screen's input suspension on, so press
   // Play as a person would (it is idempotent with autoplay's join).
   await page.waitForFunction(() => window.mira?.shell, null, { timeout: 30000 })
-  const daydream = await page.evaluate(() => {
-    window.mira.shell.play()
-    document.activeElement?.blur?.()
-    return window.mira.params.get('daydream.seconds')?.value
-  })
-  console.log(`${name} daydream.seconds=${daydream}`)
+  await page.evaluate(() => { window.mira.shell.play(); document.activeElement?.blur?.() })
   return page
 }
 
@@ -693,7 +688,9 @@ try {
     const { body } = window.mira.player, p = body.translation(), q = body.rotation(), v = body.linvel()
     return { put, at: p, moved: +Math.hypot(p.x - put.x, p.z - put.z).toFixed(2), fell: +(put.y - p.y).toFixed(2), up: +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
   }, parkedB), (r) => r.fell > 0.3 && r.speed < 0.1)).value
-  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95, rest)
+  const [idleA, idleB] = await both(() => window.mira.params.get('daydream.seconds')?.value)
+  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95,
+    { ...rest, daydreamSeconds: { Alice: idleA, Bob: idleB } })
   })
 
   // 8. Hidden tab heartbeat.
