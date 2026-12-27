@@ -206,20 +206,25 @@ it('keeps both cubs folded continuously through their whole round', () => {
         bearPose(v, i, t - group.phase, ground, frame)
         cubHop(frame.body, t - start, floor, coat)
         applyCreaturePose(model.rig, member, frame.body)
-        model.pose(frame.bear)
+        model.pose(frame.bear, t - start)
         root.updateMatrixWorld(true)
       }
       // One pass. Use the same frames for the two slower display intervals.
-      const peaks = [1, 2, 3].map(span => ({ span, angle: 0, bone: tracks[0].bone, k: 0 }))
+      const peak = () => ({ angle: 0, bone: tracks[0].bone, k: 0 })
+      const peaks = [1, 2, 3].map(span => ({ span, round: peak(), roll: peak(), climb: peak() }))
+      let lastRoll = -Infinity
       let step = 0, at = 0, paw = tracks[0].bone
       for (let k = 0; k <= 60 * group.cycle; k++) {
         sample(k / 60)
+        if (frame.bear.roll) lastRoll = k
         for (const { bone, past, last } of tracks) {
           bone.matrixWorld.decompose(pos, turn, scale)
-          for (const peak of peaks) if (k >= peak.span) {
-            const angle = past[(k - peak.span) % 4].angleTo(turn)
+          for (const { span, round, roll, climb } of peaks) if (k >= span) {
+            const angle = past[(k - span) % 4].angleTo(turn)
             if (!Number.isFinite(angle)) throw Error('Invalid turn of ' + bone.name)
-            if (angle > peak.angle) { peak.angle = angle; peak.bone = bone; peak.k = k }
+            if (angle > round.angle) Object.assign(round, { angle, bone, k })
+            if (lastRoll >= k - span && angle > roll.angle) Object.assign(roll, { angle, bone, k })
+            if (frame.climb && angle > climb.angle) Object.assign(climb, { angle, bone, k })
           }
           past[k % 4].copy(turn)
           if (bone.name === 'Paw') {
@@ -230,7 +235,9 @@ it('keeps both cubs folded continuously through their whole round', () => {
       }
       // A snap stays as large in one sixteenth of the time.
       const lastTurn = new THREE.Quaternion(), lastPos = new THREE.Vector3()
-      for (const { k, span, angle, bone } of peaks) {
+      for (const { span, round: { k, angle, bone }, roll, climb } of peaks) {
+        console.info('Cub roll', i, 60 / span, roll.bone.name, roll.k / 60, THREE.MathUtils.radToDeg(roll.angle))
+        console.info('Cub climb', i, 60 / span, climb.bone.name, climb.k / 60 - start, THREE.MathUtils.radToDeg(climb.angle))
         let small = 0
         for (let j = 0; j <= 16; j++) {
           sample((k - span + span * j / 16) / 60)

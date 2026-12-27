@@ -4,6 +4,7 @@ import { carryHead, placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { legs } from './shared'
 import type { Frame } from '../pose'
+import { RIDE } from '../ride'
 import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
 
 export type BearKind = 'adult' | 'cub'
@@ -89,6 +90,20 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     return mix(mix(mask, cinnamon, .43 * throat), mix(umber,cinnamon,.67 - .31 * h), bridge)
   }, {rings:14, nearRings:20, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
   const blink = lids(ctx, body, b, eyes, fur)
+  if (cub) {
+    // The glossy pupil is near only. Keep a dark centre on the same gaze
+    // bone when the middle eye becomes part of the coat draw.
+    body.over(fixed(root, b.gaze))
+    for (const eye of eyes) {
+      const { at, way, up, unit } = eye
+      const rim = (depth: number, radius: number) =>
+        [...at.clone().addScaledVector(way, depth * unit).toArray(), .9 * radius * unit, 1.13 * radius * unit]
+      body.loft([], 0x090707, {
+        middlePoints: [rim(.18, .77), rim(.44, .66), rim(.54, .005)],
+        near: true, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
+      })
+    }
+  }
   hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
     const { footX:x, footZ:z, fore } = bearLegs[i]
     const row = (shift: number, y: number, h: number, w: number, outside = 1) =>
@@ -226,23 +241,29 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
   const sway = (t: number, angle: THREE.Euler) => angle.set(0,.17*Math.sin(t*2.7),.08*Math.sin(t*3.4))
   return {
     rig, nose, eyes, ears,
-    pose(p: BearLook) {
+    pose(p: BearLook, ride = 0) {
       const time = p.time ?? 0, roll = cub ? 0 : Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
+      const rest = cub ? smooth(ride,2.6,RIDE.lies) * (1-smooth(ride,RIDE.slides-.3,RIDE.slides+.3)) : 0
       const stand = p.stand*(1-p.roll), sit = p.sit*(1-p.stand)*(1-p.roll)
       const draw = sit*(p.gather ?? 0), chew = p.chew ?? 0, rub = p.scratch*stand
       const yaw = lerp(p.yaw,.29,draw), pitch = 1.31*stand + .59*sit
       const lean = Math.sin(time*2.4)
-      pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*tuck, 0)
+      // Gather the paws before the hips settle. On the way out the hips
+      // rise first, leaving the hocks below them as the knees open.
+      pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*(cub ? tuck*tuck : tuck), 0)
       pelvis.rotation.set(roll+.092*rub,0,pitch,'ZXY')
-      loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit)
+      loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit-.11*rest)
       chest.rotation.set(.066*rub-.065*draw,-.046*yaw,.007*lean-.124*draw)
-      b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit, draw)
+      // Let the chest lie on the coat. The shoulder blades slide back
+      // while the forepaws keep their prints on either side of her.
+      b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit - .115*rest, draw)
+      if (rest) for (const limb of b.limbs) if (limb.blade) limb.blade.position.x -= .095*rest
       support[1] = (1 - stand)*(1 - tuck)
       support[0] = support[1]*(1 - draw)
       support[2] = support[3] = (1 - sit)*(1 - tuck)
       b.balance(load)
-      neck.spread(-.55*yaw,.22*p.sniff-.81*stand-.48*sit-.46*draw,.13*draw)
-      aim.setFromEuler(turn.set(.19*draw,-yaw,.245*p.sniff-pitch-.37*draw+.14*tuck,'YZX'))
+      neck.spread(-.55*yaw,.22*p.sniff-.81*stand-.48*sit-.46*draw-.28*rest,.13*draw)
+      aim.setFromEuler(turn.set(.19*draw,-yaw,.245*p.sniff-pitch-.37*draw+.14*tuck-.18*rest,'YZX'))
       carryHead(neck,head,nose.position,aim,1.18)
       jaw.rotation.z = -.068*chew
       jaw.position.z = .009*chew
@@ -262,8 +283,12 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          if (cub) target.set(hipX + (fore ? .125 : -.086),.155,z*1.08)
-          else {
+          if (cub) {
+            // Measure from the tilted trunk so the low hip on a slope
+            // has the same clearance above its folded pad as the high hip.
+            target.set(hipX + (fore ? .125 : -.086),(fore ? .108 : .042) - b.high,z*1.08)
+              .applyQuaternion(rig.trunk.quaternion).add(rig.trunk.position)
+          } else {
             target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
             target.y = Math.max(.116,target.y + .358)
           }
