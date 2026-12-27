@@ -1,6 +1,7 @@
 import * as THREE from 'three/webgpu'
 import { faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import type { Game } from '../../../core/Game'
+import { FIXED_DT } from '../../../core/physics'
 import { deflectVehicle, worldVehicles } from '../../people'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
@@ -12,11 +13,15 @@ import { parked } from './passage'
 export interface Resident {
   root: THREE.Group
   bounds: ShieldEllipsoid
+  bear?: boolean
 }
 
 export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean) {
-  function shield({ root, bounds }: Resident) {
+  function shield({ root, bounds, bear }: Resident) {
     const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
+    // A Buggy can cross the cub's remaining clearance in one physics step.
+    // Sweep the approach without enlarging the field beside a passing car.
+    if (bear) actor.sweepSeconds = FIXED_DT
     return { root, bounds, actor, state: createCreatureShieldState(), pulse: 0,
       visual: undefined as CreatureShieldVisual | undefined }
   }

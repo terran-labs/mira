@@ -887,19 +887,22 @@ it('keeps every elk within its gait and clear of cars, including across a room r
 }, 30000)
 
 // A flash alone used to let the Buggy drive straight through a standing elk.
-it.each(['calf', 'cow', 'bull'] as const)('turns a Buggy away before its nose enters a standing elk %s', async kind => {
+it.each(['calf', 'cow', 'bull', 'adult', 'cub'] as const)('turns a Buggy away before its nose enters a standing %s', async kind => {
   await initPhysics()
   const bed = harness(), buggy = new MiraBuggy(bed.game, bed.terrain, new THREE.Vector3(0, 1, 0), 0)
   const top = new THREE.Group(), root = new THREE.Group(), tile = new THREE.Vector3()
   top.add(root)
   root.name = kind
   const batch = new FaunaBatch(), palette = materials(false)
-  const model = elk({ batch, palette, mobile: false, random: randomStream(373048) }, root, kind)
+  const bear = kind === 'adult' || kind === 'cub'
+  const coatContext = { batch, palette, mobile: false, random: randomStream(373048) }
+  const model = bear ? blackBear(coatContext, root, kind) : elk(coatContext, root, kind)
   batch.build(top, palette.fur, palette.polished, false)
   const shield = movingShield(top, root)
-  model.pose({ graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, yaw: 0, blink: 0 })
+  model.pose({ graze: 0, listen: 0, bugle: 0, lie: 0, chew: 0, yaw: 0, blink: 0,
+    stand: 0, sit: 0, roll: 0, scratch: 0, sniff: 0 })
   shield.fit()
-  const guards = guardResidents(bed.game, [{ root, bounds: shield.bounds }], bed.terrain.size, false)
+  const guards = guardResidents(bed.game, [{ root, bounds: shield.bounds, bear }], bed.terrain.size, false)
   const car = { ...buggy.standingPlan(), id: 0, heading: 0, x: 0, y: .5, z: 0, vx: 0, vy: 0, vz: 0 }
   const vehicles = vi.spyOn(people, 'worldVehicles').mockReturnValue([car])
   const deflect = vi.spyOn(people, 'deflectVehicle').mockImplementation((id, vx, vy, vz) => {
@@ -940,7 +943,7 @@ it.each(['calf', 'cow', 'bull'] as const)('turns a Buggy away before its nose en
       expect(flank - nearest, label).toBeLessThanOrEqual(.25)
       expect(car.vz, label).toBeGreaterThan(0)
     }
-    console.info('Elk contact', kind, { clearance, brush: Math.max(0, flank - clearance) })
+    console.info('Alpine contact', kind, { clearance, brush: Math.max(0, flank - clearance) })
   } finally {
     deflect.mockRestore()
     vehicles.mockRestore()
