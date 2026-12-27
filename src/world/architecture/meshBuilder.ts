@@ -24,6 +24,7 @@ import { fuseDecks, type FusedDeck } from './deckFuse'
 import { avenueNormalSampler, terrainAvenueSurface } from './avenueSurface'
 import { SupportClearance } from './supportClearance'
 import { emitShard } from './shardMesh'
+import { VOLCANIC_GLASS_BODY, VOLCANIC_GLASS_SURFACE } from './volcanicGlass'
 import {
   RAMP_APPROACH,
   LEVIATHAN_MIN_CEILING,
@@ -57,6 +58,8 @@ export interface RoleMeshData {
   readonly normals: Float32Array
   readonly indices: Uint32Array
   readonly avenueRanges?: ReadonlyArray<{ start: number; end: number }>
+  /** Vertices of volcanic glass (volcanicGlass.ts), start to end. */
+  readonly glassRanges?: ReadonlyArray<{ start: number; end: number }>
 }
 
 export { anchorRampPointsToTerrain } from './rampGrounding'
@@ -137,6 +140,7 @@ class MeshCollector {
   }
   private readonly normalOverrides: Partial<Record<ArchMaterialRole, Map<number, V3>>> = {}
   private readonly avenueRanges: Partial<Record<ArchMaterialRole, Array<{ start: number; end: number }>>> = {}
+  private readonly glassRanges: Array<{ start: number; end: number }> = []
   private readonly colPos: number[] = []
   private readonly colIdx: number[] = []
   private readonly solids: [number, number][] = []
@@ -437,6 +441,14 @@ class MeshCollector {
     if (this.colIdx.length > start) this.solids.push([start, this.colIdx.length])
   }
 
+  /** Everything `build` adds to the trim is volcanic glass. */
+  volcanicGlass(build: () => void): void {
+    const start = this.pos.trim.length / 3
+    build()
+    const end = this.pos.trim.length / 3
+    if (end > start) this.glassRanges.push({ start, end })
+  }
+
   addQuad(role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3, collide = false): void {
     this.addTri(role, a, b, c, collide)
     this.addTri(role, a, c, d, collide)
@@ -644,7 +656,7 @@ class MeshCollector {
       }
       for (const [vertex, normal] of this.normalOverrides[role] ?? []) nArr.set(normal, vertex * 3)
       triCount += iArr.length / 3
-      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role] }
+      meshes[role] = { positions: pArr, normals: nArr, indices: iArr, avenueRanges: this.avenueRanges[role], ...(role === 'trim' && this.glassRanges.length ? { glassRanges: this.glassRanges } : {}) }
     }
     return {
       plan,
@@ -2277,12 +2289,13 @@ function* emitBasePrimitives(
       case 'girih-rosette': emitGirihRosette(m, prim, lod); break
       case 'oasis-pool': emitOasisPool(m, prim, lod); break
       case 'sail': emitSail(m, prim, lod, footingBottomY(prim.x, prim.z, -6, localGroundY)); break
-      case 'shard': emitShard(m, prim, lod, localGroundY); break
+      case 'shard': m.volcanicGlass(() => emitShard(m, prim, lod, localGroundY)); break
     }
   }
 }
 
-export const SPACE_BASE_FINISH = { plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
+/** Above 0 is weathered (spaceBaseFinish.ts). Volcanic glass is below it: nothing settles on it. */
+export const SPACE_BASE_FINISH = { volcanicGlass: -1, plain: 0, shell: 1, concrete: 2, trim: 3, asphalt: 4 } as const
 
 const ROLE_FINISH: Partial<Record<ArchMaterialRole, number>> = {
   deck: SPACE_BASE_FINISH.concrete,
@@ -2330,6 +2343,7 @@ const partsOf = (table: typeof ROLE_SURFACE) => OPAQUE_ARCH_ROLES.map(role => {
   return { own, paved: role === 'deck' || role === 'trim' ? partAt([0.94, 0, surface[2], surface[3]], SPACE_BASE_FINISH.asphalt) : own }
 })
 const ROLE_PARTS = partsOf(ROLE_SURFACE), MOON_PARTS = partsOf(MOON_SURFACE)
+const VOLCANIC_GLASS_PART = partAt(VOLCANIC_GLASS_SURFACE, SPACE_BASE_FINISH.volcanicGlass)
 
 /** Normals to within half a degree, in four bytes instead of twelve. */
 function packedNormals(normals: Float32Array, out = new Int8Array(normals.length / 3 * 4), at = 0): Int8Array {
@@ -2389,6 +2403,10 @@ export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceS
       // The shoulder stays lighter than the lane. Both are rough pavement, not architectural trim.
       color.set(role === 'deck' ? pal.deck : pal.trim).multiplyScalar(role === 'deck' ? 0.58 : 0.86)
       painted(vCursor + start, vCursor + end, parts[r].paved)
+    }
+    for (const { start, end } of d.glassRanges ?? []) {
+      color.set(pal[role]).multiplyScalar(VOLCANIC_GLASS_BODY)
+      painted(vCursor + start, vCursor + end, VOLCANIC_GLASS_PART)
     }
     for (let k = 0; k < d.indices.length; k++) {
       indices[iCursor + k] = d.indices[k] + vCursor
