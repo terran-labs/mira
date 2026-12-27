@@ -20,6 +20,9 @@ import { addFootprints } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
 import { fireLight } from './fire/warmth'
 import { createContactShadows } from './contactShadows'
+import { harpStage, type HarpPart } from '../../audio/song/harpStage'
+import { createIceHarp } from './iceHarp'
+import { harpTuning } from './life/harpTune'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
@@ -112,11 +115,17 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     game.backend === 'webgpu', fire.warmth, family.plans)
   markStaticCurveTree(camp)
   game.scene.add(camp)
+  const harpSite = family.plans.harp
+  const harp = harpSite && createIceHarp({
+    harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
+  })
+  if (harp) game.scene.add(harp.root)
 
   // Include hidden distance shapes in both covered draws. Swapping looks at
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
+  if (harp) meshes.push(...harp.meshes)
   if (caveVillage) {
     caveVillage.mount()
     meshes.push(...caveVillage.meshes)
@@ -129,6 +138,12 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   game.add?.(warm, 'Yeti camp warm-up')
 
   const quiet = createYetiSpeechCue()
+  const silence: HarpPart['notes'] = []
+  const tune: HarpPart | undefined = harpSite && { x: harpSite.x, y: harpSite.y, z: harpSite.z, hz: harpTuning(seed).hz, notes: silence }
+  const hideHarp = () => {
+    if (harp) harp.root.visible = false
+    if (harpStage.part === tune) harpStage.part = undefined
+  }
   const frame = { plan, walkers: family.residents.yeti, active: false, level: 0 }
   const emit = createYetiSpeechEmitter()
   const mouth = new THREE.Vector3()
@@ -141,6 +156,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     const eye = game.camera.position
     if (!Number.isFinite(seconds) || !Number.isFinite(eye.x + eye.y + eye.z)) {
       hideGathering(frame)
+      hideHarp()
       emit(quiet, null, 0)
       return
     }
@@ -177,6 +193,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     const visible = residentsOn.value > 0 && (distance < 120 || campMargin > 0)
     if (!visible) {
       hideGathering(frame)
+      hideHarp()
       if (camp.visible) {
         camp.visible = false
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
@@ -215,6 +232,12 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
 
     const shown = family.shownSeconds
     const state = family.gatheringState
+    if (harp && family.harp) {
+      harp.root.visible = true
+      harp.update(Number.isFinite(shown) ? shown : room, eye, family.harp)
+      tune!.notes = !game.isPaused && family.harp.turn.playing ? family.harp.turn.notes : silence
+      harpStage.part = tune
+    }
     if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {
       hideGathering(frame)
       emit(quiet, null, 0)
@@ -222,7 +245,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     }
     // A quiet or hidden speaker does not make the other seats empty.
     const weight = gatheringWeight(hourWhere(home.x, size, shown))
-    frame.active = weight > 0 && state === 'present'
+    // While the harp is played nobody sings, and the mixer hears the same rest that the mouths keep.
+    frame.active = weight > 0 && state === 'present' && !family.harp?.turn.hush(shown)
     // The family can disappear before the fire, or the reverse when flying overhead.
     frame.level = THREE.MathUtils.smoothstep(Math.min(family.gatheringMargin, campMargin), 0, 40)
     showGathering(frame)
@@ -251,6 +275,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       releaseHiddenWarm?.()
       releaseHiddenWarm = null
       hideGathering(frame)
+      hideHarp()
       emit(quiet, null, 0)
       game.remove?.(warm, false)
       // Dispose interior village before outdoor fire so stacked fireLight warmth unwinds in LIFO order.
@@ -259,6 +284,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       camp.removeFromParent()
       retire(camp)
       prints?.dispose()
+      if (harp) { harp.root.removeFromParent(); retire(harp.root); harp.dispose() }
       shade.dispose()
       fire.dispose()
       air.dispose()

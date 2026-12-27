@@ -233,7 +233,7 @@ const SEA_ICE_WORDS = 'frozen ocean'
 /** What a slab adrift answers to besides its name: the owner looks for one by "sheet", "ice sheet" and "glacier" (#1277). */
 const SLAB_WORDS = 'sheet glacier pack drift drifting iceberg berg'
 
-export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
+export type FindTerrain = Pick<Terrain, 'size' | 'heightAt'> & Partial<Pick<Terrain, 'wrapSize' | 'landmarks' | 'yetiHarp' | 'geography' | 'liquidLevelAt' | 'liquidKindAt' | 'liquidBodyAt' | 'isInsideEnclosureAt' | 'materializationPoint' | 'seaLeads' | 'isSeaIceAt' | 'seaFloes' | 'floeTopAt'>>
 
 /** The fixed places of a world. Call again when the terrain regenerates. */
 export function placeFinds(terrain: FindTerrain): WorldFind[] {
@@ -255,6 +255,9 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
+  const harp = terrain.yetiHarp?.()
+  if (harp) out.push({ id: `harp:${Math.round(harp.x)}:${Math.round(harp.z)}`, name: 'Ice harp', kind: 'Yeti camp', group: 'landmark',
+    words: 'singing ice music instrument xylophone marimba frost figure yeti tribe family play song', x: harp.x, y: harp.y, z: harp.z, radius: 12 })
   // The frozen sea's firm ice beside its open water (#1277, #1019): each target stands on it
   // (`isSeaIceAt === true`), right by the rim, so driving there ends on ice and not in the water.
   const leads = terrain.seaLeads?.()

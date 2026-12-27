@@ -68,7 +68,7 @@ function clearHand(goal: YetiHandGoal): void {
 export function cueFor(index: number, seconds: number, out: YetiCue, context: YetiContext): YetiCue {
   clearHand(out.left)
   clearHand(out.right)
-  out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
+  out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = out.twist = 0
   if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
   const weight = gatheringWeight(context.hour, context.sunset) * Math.min(1, context.settled)
   if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)

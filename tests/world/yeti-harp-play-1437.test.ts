@@ -1,0 +1,107 @@
+import * as THREE from 'three/webgpu'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { roomSeconds } from '../../src/core/clock'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
+import { HARP_REACH } from '../../src/world/creatures/glacialFauna/yetiHarpPlay'
+import { FROST_AHEAD, harpPoint, harpStayAt, type HarpStay } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { createIceHarp } from '../../src/world/yetiCamp/iceHarp'
+import { campSolids } from '../../src/world/yetiCamp/solids'
+import { harpWorld } from './harpWorld'
+
+// The bugs this file would catch: a mallet that stops in the air or sinks into the blade as the note sounds, an
+// arm that snaps when the mallet is taken up or laid down, a harp one drives through and frost one drives into.
+
+beforeAll(initPhysics)
+afterAll(() => setDayClock(roomSeconds))
+
+describe('playing the ice harp', () => {
+  const { data, sampler, plants } = harpWorld(526290)
+  const camera = new THREE.PerspectiveCamera()
+  const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
+  let now = 1_800_000_000, frame = 0
+  setDayClock(() => now)
+  const family = createGlacialResidents({ game, data, sampler, plants, liquidHeightAt: () => 0 })
+  const site = family.plans.harp!, group = family.plans.yetiPlan.groups[0]
+  camera.position.set(site.x, site.y + 2, site.z)
+  const stays = new Map<number, HarpStay>()
+  for (let t = now; t < now + group.cycle; t += 3) {
+    const stay = harpStayAt(group, site, t)
+    if (stay && stay.from > now) stays.set(stay.from, stay)
+  }
+  const players = [...new Set([...stays.values()].map(s => s.player.index))]
+
+  it.each(players)('player %i strikes every blade where the ice is, at the moment it sounds', index => {
+    const stay = [...stays.values()].find(s => s.player.index === index)!, head = new THREE.Vector3(), { harp } = family
+    now = stay.from + 4
+    family.update(frame += 100)
+    expect(harp!.turn.playing).toBe(true)
+    const notes = harp!.turn.notes.map(n => ({ ...n }))
+    expect(notes.length).toBeGreaterThan(4)
+    const off = notes.map(note => {
+      now = note.time
+      family.update(frame += 100)
+      expect(harp!.held).toBe(true)
+      head.copy(harp!.at).addScaledVector(harp!.along, HARP_REACH.shaft)
+      return head.distanceTo(HARP_REACH.strikes[note.blade]) - HARP_REACH.felt
+    })
+    console.info(`player ${index}: felt to ice at ${notes.length} strokes, cm: ${off.map(d => (d * 100).toFixed(1)).join(' ')}`)
+    for (const d of off) {
+      expect(d).toBeGreaterThan(-.03)
+      expect(d).toBeLessThan(.03)
+    }
+  })
+
+  it.each(players)('player %i takes the mallet from its rest and lays it back without a jump', index => {
+    const stay = [...stays.values()].find(s => s.player.index === index)!, { harp } = family, was = new THREE.Vector3(), dt = 1 / 60
+    let fastest = 0, taken = NaN, laid = NaN
+    for (const [from, to] of [[stay.from, stay.from + 7], [stay.to - 7, stay.to - .2]]) {
+      now = from - .5
+      family.update(frame += 100)
+      let held = harp!.held
+      for (; now < to; now += dt) {
+        family.update(frame += dt)
+        if (harp!.held && held) fastest = Math.max(fastest, harp!.at.distanceTo(was) / dt)
+        if (harp!.held && !held) taken = harp!.at.distanceTo(HARP_REACH.rest.at)
+        if (!harp!.held && held) laid = was.distanceTo(HARP_REACH.rest.at)
+        held = harp!.held; was.copy(harp!.at)
+      }
+    }
+    console.info(`player ${index}: the hand's fastest ${fastest.toFixed(1)} m/s, off the rest when taken ${(taken * 100).toFixed(1)} cm, when laid ${(laid * 100).toFixed(1)} cm`)
+    expect(taken).toBeLessThan(.05)
+    expect(laid).toBeLessThan(.05)
+    expect(fastest).toBeLessThan(6)
+  })
+
+  it('is one wall to a vehicle, and nothing before it is solid', () => {
+    const world = createWorld(9.81)
+    const solids = campSolids(world, family.plans.gathering!, data.size, (x, z) => sampler.heightAt(x, z), site)
+    const driver = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(site.x + 12 * site.hx, site.y + 1, site.z + 12 * site.hz))
+    try {
+      solids.syncColliders(driver, [])
+      world.step()
+      const solid = (x: number, z: number) => {
+        let touched = false
+        const at = harpPoint(site, x, z), ball = new RAPIER.Ball(.05)
+        world.forEachCollider(c => { touched ||= !c.parent() && c.isEnabled() && c.intersectsShape(ball, { x: at.x, y: site.y + 1, z: at.z }, { x: 0, y: 0, z: 0, w: 1 }) })
+        return touched
+      }
+      for (const x of [-1.1, 0, 1.1]) expect(solid(x, 0)).toBe(true)
+      for (const x of [-2, 0, 2]) for (const z of [-1, -FROST_AHEAD, -5]) expect(solid(x, z)).toBe(false)
+      expect(solids.obstacles!.some(o => Math.hypot(o.x - site.x, o.z - site.z) < .01)).toBe(true)
+    } finally { solids.dispose() }
+  })
+
+  it('keeps to its budget of draws and triangles, and lets go of everything', () => {
+    const harp = createIceHarp({ harp: site, seed: family.plans.gathering!.seed, mobile: false, size: data.size, cell: data.cell, heightAt: (x, z) => sampler.heightAt(x, z) })
+    try {
+      harp.update(now, camera.position, family.harp!)
+      expect(harp.meshes.filter(m => m.visible).length).toBeLessThanOrEqual(4)
+      console.info('[ice harp] triangles', harp.triangles)
+      expect(harp.triangles.harp + harp.triangles.patch).toBeLessThanOrEqual(3200)
+    } finally { harp.dispose() }
+    expect(harp.root.parent).toBeNull()
+    family.dispose()
+  })
+})

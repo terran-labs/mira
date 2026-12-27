@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import { tribeOf } from '../../../audio/song/compose'
 import { YETI } from '../../../audio/song/people'
 import { nextRest, type SongRest } from '../../../audio/song/rest'
+import { HARP_MALLET_REST, HARP_STRIKES, MALLET_HEAD } from '../../yetiCamp/iceHarpShape'
 import { harpNotes, type HarpNote } from '../../yetiCamp/life/harpTune'
 import { placeOf } from '../chain'
 import type { CreatureGroup } from '../plan'
@@ -14,7 +15,7 @@ import type { CreaturePose } from '../pose'
 import { padTurn } from '../rig'
 import { smooth } from '../worldFauna/sculpt'
 import { hold, palmPad } from './yetiHands'
-import { harpStayAt, type HarpPlayer, type HarpSite } from './yetiHarpWalk'
+import { harpStayAt, PLAYER_ACROSS, PLAYER_BEHIND, type HarpPlayer, type HarpSite } from './yetiHarpWalk'
 import type { YetiCue } from './yetiLife'
 import type { YetiSkeleton } from './yetiSkeleton'
 
@@ -27,6 +28,15 @@ export interface HarpReach {
   rest: { at: Readonly<THREE.Vector3>; along: Readonly<THREE.Vector3> }
   /** From the grip to the middle of the head, and the head's radius. */
   shaft: number; felt: number
+}
+export const HARP_REACH: HarpReach = { strikes: HARP_STRIKES, rest: HARP_MALLET_REST, shaft: MALLET_HEAD.x, felt: .1 }
+
+/** What the camp draws of a turn: the piece, and the mallet where the hand has it, in the harp's frame. */
+export interface HarpHeld {
+  turn: HarpTurn
+  /** False while the mallet lies in its rest. */
+  held: boolean
+  at: THREE.Vector3; along: THREE.Vector3
 }
 
 /** Seconds after arriving at which the hand closes on the mallet, and before leaving at which it opens. */
@@ -162,6 +172,9 @@ export function harpBody(g: HarpGesture, cue: YetiCue, pose: CreaturePose, scale
   cue.twist = -.42 * (g.across + .15) * g.arm
   cue.nod += .16 * g.arm + .2 * g.squat
 }
+
+/** Where the head turns to watch the blade that is struck next, radians to the left. */
+export const harpGaze = (g: HarpGesture) => -.55 * Math.atan2(g.across - PLAYER_ACROSS, PLAYER_BEHIND)
 
 const at = new V(), fingers = new V(), palm = new V(), along = new V(), pole = new V(), pad = new V()
 const turnTo = new THREE.Quaternion(), into = new THREE.Quaternion(), frame = new THREE.Quaternion(), wrist = new THREE.Quaternion()

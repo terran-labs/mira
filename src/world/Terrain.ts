@@ -353,6 +353,8 @@ export interface Terrain {
   landmarks?(): readonly TerrainLandmark[]
   /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
   setSkyFloor?(at: { x: number; z: number } | null): void
+  /** The Yetis' ice harp (#1437), for Search. Null in a world without one. */
+  yetiHarp?(): { readonly x: number; readonly y: number; readonly z: number } | null
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
