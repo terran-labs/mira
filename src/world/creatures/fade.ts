@@ -2,10 +2,12 @@
  * A change of what an animal is doing, without a snap (#1148).
  *
  * The new pose plays from its first frame. How far the last drawn pose was from it is kept, laid on top and let go
- * of over `seconds`. Nothing lags, nothing is played twice, and with no change going on it costs two comparisons.
+ * of over `seconds`. Nothing lags, nothing is played twice, and with no change going on it costs two comparisons and
+ * a note of where the feet are.
  *
- *   fade.begin(t, act, manner)   before the pose is written: the joints still hold what was drawn last. An act that
- *                                takes the whole body somewhere else may ask for longer, as a fourth argument
+ *   fade.begin(t, act, manner)   before the joints are written: they still hold what was drawn last. The feet may be
+ *                                written already. An act that takes the whole body somewhere else may ask for longer,
+ *                                as a fourth argument
  *   ... write the pose, and where each foot has to go ...
  *   fade.carry()                 once each time the pose was written, before the legs are solved
  *
@@ -21,11 +23,19 @@ const GAP = .25
 /** How high a foot is lifted on its way to another place, against how far it has to go. */
 const STEP = .3
 
+/** Where a sole is to go. With `swing`, how far it is through its step, 0 to 1, as the leg solver folds it. */
+export interface FootAt { x: number; y: number; z: number; swing?: number }
+
 const turn = new THREE.Quaternion()
+/** How far off the ground a step has a foot: the solver folds a leg as much before the middle as after it. */
+const folded = ({ swing = 0 }: FootAt) => Math.min(swing, 1 - swing)
 
 export class PoseFade {
   private readonly turnsBy: THREE.Quaternion[]
   private readonly placesBy: THREE.Vector3[]
+  /** Place and fold of each foot as last drawn, and how far that is from where it has to go. */
+  private readonly stood: THREE.Vector4[]
+  private readonly feetBy: THREE.Vector4[]
   private act: unknown
   private manner = 0
   private nextAct: unknown
@@ -39,13 +49,15 @@ export class PoseFade {
 
   /**
    * `turns`: joints whose turn fades. `places`: anything whose place does, such as the position of a joint that the
-   * pose moves. `feet`: where each sole is to go, in the animal's own frame. A foot that stands where it stood stays
-   * there; one that has to stand elsewhere takes a short step.
+   * pose moves. `feet`: where each sole is to go, in the frame its leg is solved from. A foot that stands where it
+   * stood stays there; one that has to stand elsewhere takes a short step.
    */
   constructor(readonly turns: THREE.Object3D[], private readonly places: readonly THREE.Vector3[] = [],
-    private readonly feet: readonly THREE.Vector3[] = [], private readonly seconds = .3) {
+    private readonly feet: readonly FootAt[] = [], private readonly seconds = .3) {
     this.turnsBy = turns.map(() => new THREE.Quaternion())
-    this.placesBy = [...places, ...feet].map(() => new THREE.Vector3())
+    this.placesBy = places.map(() => new THREE.Vector3())
+    this.stood = feet.map(() => new THREE.Vector4())
+    this.feetBy = feet.map(() => new THREE.Vector4())
   }
 
   /**
@@ -61,18 +73,23 @@ export class PoseFade {
     this.changed = true
     this.from = this.last
     this.lasts = act === this.act ? this.seconds : seconds
-    const { turns, places, feet, turnsBy, placesBy } = this
+    const { turns, places, turnsBy, placesBy, stood, feetBy } = this
     for (let i = 0; i < turns.length; i++) (turnsBy[i] ??= new THREE.Quaternion()).copy(turns[i].quaternion)
     for (let i = 0; i < places.length; i++) placesBy[i].copy(places[i])
-    for (let i = 0; i < feet.length; i++) placesBy[places.length + i].copy(feet[i])
+    for (let i = 0; i < stood.length; i++) feetBy[i].copy(stood[i])
   }
 
   /** Lay what is left of the last pose over the one just written. */
   carry(): void {
     this.act = this.nextAct; this.manner = this.nextManner; this.last = this.now
-    const { turns, places, feet, turnsBy, placesBy, changed } = this
     const u = Math.max(0, (this.now - this.from) / this.lasts)
-    if (!(u < 1)) return
+    if (u < 1) this.lay(u)
+    const { feet, stood } = this
+    for (let i = 0; i < feet.length; i++) stood[i].set(feet[i].x, feet[i].y, feet[i].z, folded(feet[i]))
+  }
+
+  private lay(u: number): void {
+    const { turns, places, feet, turnsBy, placesBy, feetBy, changed } = this
     this.changed = false
     const left = 1 - u * u * (3 - 2 * u)
     for (let i = 0; i < turns.length; i++) {
@@ -81,10 +98,16 @@ export class PoseFade {
       to.multiply(turn.identity().slerp(by, left))
     }
     for (let i = 0; i < placesBy.length; i++) {
-      const foot = i - places.length, to = foot < 0 ? places[i] : feet[foot], by = placesBy[i]
+      const to = places[i], by = placesBy[i]
       if (changed) by.sub(to)
       to.addScaledVector(by, left)
-      if (foot >= 0) to.y += STEP * Math.hypot(by.x, by.z) * 4 * left * (1 - left)
+    }
+    for (let i = 0; i < feet.length; i++) {
+      const to = feet[i], by = feetBy[i], fold = folded(to)
+      if (changed) by.set(by.x - to.x, by.y - to.y, by.z - to.z, by.w - fold)
+      to.x += by.x * left; to.z += by.z * left
+      to.y += by.y * left + STEP * Math.hypot(by.x, by.z) * 4 * left * (1 - left)
+      if (to.swing !== undefined) to.swing = Math.min(.5, Math.max(0, fold + by.w * left))
     }
   }
 }

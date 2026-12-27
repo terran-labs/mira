@@ -99,6 +99,9 @@ export class ValleyPassage {
 
   get waiting() { return this.held }
 
+  /** A car has it standing still, from the frame that stopped it: anywhere in its stride. */
+  get stopped() { return this.held && (!this.back || this.last<this.back.start) }
+
   private blocked(a: Point, b: Point, from:number, to=from, exiting=false) {
     // A dive can come up against the underside of a parked vehicle.
     for (const h of this.obstacles) {

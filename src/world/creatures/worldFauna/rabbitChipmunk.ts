@@ -289,6 +289,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   let earTime = NaN, earPace = 0, lastPace = 0
   return {
     rig:{root,trunk,legs:joints,fold:chip ? [.7,.35] : [.6,.3]},
+    turns:[trunk,hips,chest,head],
     lookout:!chip,
     posture(pose,member,look) {
       const up = Math.max(look.alert,look.play ?? 0)

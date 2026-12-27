@@ -71,6 +71,20 @@ describe('the fade between two poses', () => {
     for (const t of [2, -50]) { const one = animal(); one.draw(0, true); expect(one.draw(t, false)).toBe(0) }
   })
 
+  it('lets a foot stopped in the air land, though its new place was written before it was told', () => {
+    const foot = { x: 0, y: .05, z: 0, swing: .7 }, fade = new PoseFade([], [], [foot])
+    fade.begin(0, 'walks'); fade.carry()
+    let swing = .3, y = .05
+    for (let k = 1; k <= 30; k++) {
+      Object.assign(foot, { x: .1, y: 0, swing: 0 })
+      fade.begin(k / 60, 'stands'); fade.carry()
+      expect(Math.abs(foot.swing - swing)).toBeLessThan(.06)
+      expect(Math.abs(foot.y - y)).toBeLessThan(.015)
+      swing = foot.swing; y = foot.y
+    }
+    expect(foot).toEqual({ x: .1, y: 0, z: 0, swing: 0 })
+  })
+
   it('does not hide a joint that jumps while the animal does the same thing', () => {
     const { draw } = animal()
     draw(0, true, true)
