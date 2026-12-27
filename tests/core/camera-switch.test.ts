@@ -80,10 +80,12 @@ describe('switching vehicles keeps the camera where it was looking', () => {
     const hover = vehicle('hovercraft', 3, 0, new Vector3(1.5, 1, 0), velocity)
     chase.setVehicle(buggy)
     chase.update(DT)
+    const start = camera.position.z
     chase.setVehicle(hover)
     hover.object.position.addScaledVector(velocity, DT)
     chase.update(DT)
     expect(camera.position.x).toBeLessThan(0.5)
+    expect(camera.position.z - start).toBeCloseTo(velocity.z * DT, 1)
     const before = camera.position.z
     hover.object.position.addScaledVector(velocity, DT)
     chase.update(DT)
