@@ -1,9 +1,9 @@
 import { wrapDelta } from '../../../../shared/wrap'
-import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, creatureTripFits, toQuarters, type CreatureEvent } from '../../../../shared/creatureEvents'
+import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_TRIP_LIMITS, creatureTripFits, toQuarters, type CreatureEvent } from '../../../../shared/creatureEvents'
 import type { WorldPerson } from '../../people'
 import { creatureKept, creatureRoom } from '../events'
 import { legDistance, legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreatureMember } from '../plan'
-import { pathSeat, type CreatureGround, type CreatureSeat } from '../pose'
+import { pathSeat, seatOnPath, type CreatureGround, type CreatureSeat } from '../pose'
 
 export const parked = (v: WorldPerson) => (v.vx ?? 0) ** 2 + (v.vz ?? 0) ** 2 < .5 ** 2
 // A turn has an angular clock, not a ground speed. A detour uses the
@@ -49,17 +49,29 @@ export function crosses(v: WorldPerson, size: number, reach: number,
  * those same prints, with the ordinary planted turn and original arrival.
  * No leg in the world's timetable is edited. */
 function shorten(m: CreatureMember, cutoff: number, skipLap: boolean, turnAt: number) {
-  const out = m.legs[m.legs.length-2], back = m.legs[m.legs.length-1]
-  const home = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
-  if (cutoff === Infinity) return { ...m, ...home, legs: m.legs.slice(-2) }
-  const legs = skipLap ? [] : m.legs.slice(0, -2)
+  if (cutoff === Infinity) {
+    const home = pathSeat(m.legs[m.legs.length-1].path, true, { x: 0, z: 0, hx: 1, hz: 0 })
+    return { ...m, ...home, legs: m.legs.slice(-2) }
+  }
+  return halt(m, stopOn(m.legs[m.legs.length-2], cutoff), skipLap, turnAt)
+}
+
+function stopOn(out: CreatureLeg, cutoff: number) {
   const distance = legDistance(out, cutoff - out.start - out.pre)
   const k = Math.min(out.path.n-1, Math.floor(distance / out.path.ds))
-  const n = print(out, toQuarters(out.path.x[k]), toQuarters(out.path.z[k])) + 1
+  return print(out, toQuarters(out.path.x[k]), toQuarters(out.path.z[k]))
+}
+
+function halt(m: CreatureMember, k: number, skipLap: boolean, turnAt: number) {
+  const out = m.legs[m.legs.length-2], back = m.legs[m.legs.length-1]
+  const home = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
+  const legs = skipLap ? [] : m.legs.slice(0, -2)
+  const n = k+1
   if (n > 1) {
     const there = portion(m, out, 0, n), here = portion(m, back, back.path.n-n, n)
     there.start = out.start
     there.turn = out.turn
+    there.to = 0
     here.start = back.start + span(back) - span(here)
     const p = there.path, q = here.path
     here.turn = turnOnSpot(m.spec, p.x[n-1], p.z[n-1], p.hx[n-1], p.hz[n-1], q.hx[0], q.hz[0], there.to)
@@ -161,46 +173,78 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
   const turnAt = Math.min(...members.filter(m => m.legs.length > 2)
     .map(m => m.legs[m.legs.length-2].turn?.start ?? Infinity))
   const cars: WorldPerson[] = []
-  const holds: ({ end: number; member: CreatureMember } | undefined)[] = []
+  const first = centre.legs[centre.legs.length-2]
+  const deadline = Math.min(...members.map(m => {
+    const back = m.legs[m.legs.length-1]
+    return (back.turn ?? back).start
+  }))
+  const homeAt = Math.max(...members.map(m => {
+    const back = m.legs[m.legs.length-1]
+    return back.start + span(back)
+  }))
+  const holds: ({ e: CreatureEvent; member: CreatureMember; renew: number } | undefined)[] = []
+  let retry = -Infinity
   let signature = '', shown = NaN, last = NaN
-  let route: { groups: CreatureGroup[] } | undefined, stopped: CreatureGroup | undefined
+  let route: { groups: CreatureGroup[] } | undefined, stopped: (CreatureGroup & { cutoff?: number }) | undefined
   let dirty = false
+  // A short hold ends at the lake. When there is no longer time for
+  // everyone to drink, keep the abbreviated outing through the return.
+  // Long stays need more than one room record, each within its own limit.
+  function rebuild(e: CreatureEvent) {
+    const m = members[e.member], out = m.legs[m.legs.length-2]
+    const k = print(out, e.x, e.z), arrival = clock(e.end)
+    if (k < 0 || k >= out.path.n-1) return
+    if (e.after && arrival >= deadline) {
+      return { e, member: halt(m, k, false, turnAt),
+        renew: arrival >= homeAt ? Infinity : e.end - arrival + homeAt - CREATURE_TRIP_LIMITS[CREATURE_ASIDE].most }
+    }
+    const member = resume(m, e, arrival, turnAt)
+    if (!member) return
+    const walk = member.legs[member.legs.length-2]
+    return { e, member, renew: e.end - span(walk) - 2*CREATURE_EVENT_LEAD }
+  }
   function accept(e: CreatureEvent) {
-    if (!e.from || e.after || e.x !== e.from[0] || e.z !== e.from[1]) return false
-    const member = resume(members[e.member], e, clock(e.end), turnAt)
-    if (!member) return false
-    holds[e.member] = { end: e.end, member }
+    if (!e.from || e.x !== e.from[0] || e.z !== e.from[1]) return false
+    if (e.after && holds[e.member]?.e.start !== e.after) return false
+    const hold = rebuild(e)
+    if (!hold) return false
+    holds[e.member] = hold
     dirty = true
     return true
   }
-  function reserve(t: number, phase: number, waiting: CreatureGroup, car: WorldPerson) {
+  function reserve(t: number, phase: number, cutoff: number, car: WorldPerson, extending: boolean) {
     const room = creatureRoom()
-    if (room && !room.speaksFor(car.id)) return
+    if (t < retry || (room && !room.speaksFor(car.id))) return
+    retry = t + CREATURE_EVENT_LEAD
     const start = Math.ceil((t + CREATURE_EVENT_LEAD)*2)/2
     const records: CreatureEvent[] = []
+    const limit = CREATURE_TRIP_LIMITS[CREATURE_ASIDE].most
     for (const [i, m] of members.entries()) {
-      const out = m.legs[m.legs.length-2], rest = waiting.members[i]
-      const there = rest.legs.find(l => l.to === out.to)
-      const k = there ? there.path.n-1 : 0
-      if (k >= out.path.n-1 || (room && creatureKept(key, 0, i, car.id, t, start) === undefined)) return
+      const out = m.legs[m.legs.length-2]
+      const prior = holds[i]?.e
+      if (extending && (!prior || start >= prior.end)) return
+      const k = prior ? print(out, prior.x, prior.z) : stopOn(out, cutoff)
+      if (k < 0 || k >= out.path.n-1 || (room && creatureKept(key, 0, i, car.id, t, start) === undefined)) return
       const x = toQuarters(out.path.x[k]), z = toQuarters(out.path.z[k])
       // The cow and both calves start together, in the same order as
       // their meadow prints. A calf leaving first overtakes the cow.
       const cow = members[1]
-      const delay = i ? Math.max(0, cow.legs[cow.legs.length-2].start - phase) : 0
+      const delay = i && !extending ? Math.max(0, cow.legs[cow.legs.length-2].start - phase) : 0
       const walk = portion(m, out, k, out.path.n-k)
       const end = Math.ceil((start + 10 + delay + span(walk))*64)/64
-      const e: CreatureEvent = { plan: key, group: 0, member: i, kind: CREATURE_ASIDE,
-        start, end, who: car.id, x, z, from: [x,z] }
-      if (!creatureTripFits(e) || !resume(m, e, clock(end), turnAt)) return
-      records.push(e)
+      records.push({ plan: key, group: 0, member: i, kind: CREATURE_ASIDE,
+        start, end, who: car.id, x, z, from: [x,z], after: prior?.start })
     }
+    if (extending && records.some(e => clock(e.end) >= deadline)) {
+      for (const e of records) e.end = Math.min(start + limit, Math.ceil((t + homeAt - phase)*64)/64)
+    }
+    if (!records.every(e => creatureTripFits(e) && rebuild(e))) return
     for (const e of records) {
       if (room) room.send(e)
       else accept(e)
     }
   }
-  function choose(away: number) {
+  function choose(away: number, phase: number) {
     if (!cars.length) return
     const occupied = (m: CreatureMember, k: number) => {
       const p = m.legs[m.legs.length-1].path
@@ -208,7 +252,17 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     }
     // A driver across an agreed return has parked on an empty print.
     // Only the returning animal waits there. Its neighbours stay put.
-    if (members.some((m, i) => !(away & (1 << i)) && occupied(m, m.legs[m.legs.length-1].path.n-1))) {
+    const homeBlocked = members.some((m, i) => !(away & (1 << i)) && occupied(m, m.legs[m.legs.length-1].path.n-1))
+    // If both ends fill mid-walk, use the clear stretch the herd is
+    // already on. A hull behind the bull can still be ahead of a calf.
+    const here = { x: 0, z: 0, hx: 1, hz: 0 }
+    const between = homeBlocked && phase >= first.start && phase < first.start + span(first) &&
+      members.every(m => {
+        const out = m.legs[m.legs.length-2]
+        seatOnPath(out.path, legDistance(out, phase - out.start - out.pre), here)
+        return cars.every(v => !crosses(v, size, radius(m)+.2, here.x, here.z))
+      })
+    if (homeBlocked && !between) {
       const clearBank = members.every(m => !occupied(m, 0))
       const seats = clearBank ? members.map(m => ({ ...m,
         ...pathSeat(m.legs[m.legs.length-2].path, true, { x: 0, z: 0, hx: 1, hz: 0 }), legs: [] })) : refuge(group, cars, size)
@@ -218,12 +272,12 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     for (const m of members) {
       if (m.legs.length > 2 && firstApproach(m.legs[0], radius(m)+.2, cars, size) < Infinity) skipLap = true
       const leg = m.legs[m.legs.length-2]
-      cutoff = Math.min(cutoff, firstApproach(leg, radius(m)+.2, cars, size))
+      const ahead = between ? cars.filter(v => !crosses(v, size, radius(m)+.2, leg.path.x[0], leg.path.z[0])) : cars
+      cutoff = Math.min(cutoff, firstApproach(leg, radius(m)+.2, ahead, size))
     }
     if (!skipLap && cutoff === Infinity) return
     // They browse on dry ground when they have stopped short of water.
-    const stops = cutoff === Infinity ? group.stops : group.stops.map(s => ({ ...s, activity: 'graze' as const }))
-    return { ...group, stops, members: members.map(m => shorten(m, cutoff, skipLap, turnAt)) }
+    return { ...group, cutoff, members: members.map(m => shorten(m, cutoff, skipLap, turnAt)) }
   }
   function advance(t: number, phase: number, vehicles: readonly WorldPerson[], away = 0) {
     cars.length = 0
@@ -239,24 +293,28 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     const cold = !(t-last >= 0 && t-last <= 1)
     const together = phase <= 3 || (phase >= 28 && phase <= 38) || phase >= 136
     for (let i = 0; i < holds.length; i++) {
-      if (holds[i] && t >= holds[i]!.end) { holds[i] = undefined; dirty = true }
+      if (holds[i] && t >= holds[i]!.e.end) { holds[i] = undefined; dirty = true }
     }
-    const held = holds.some(Boolean)
+    let held = holds.some(Boolean)
     if (cold || (key !== signature && (cars.length || together || !stopped || held))) {
-      const changed = choose(away)
-      const first = members[0].legs[0]
-      if (!cold && !stopped && changed && !away && !held && changed.stops !== group.stops &&
-          phase >= first.start && phase < first.start + span(first)) {
-        reserve(t, phase, changed, cars[0])
-      }
-      // The refuge is a place to open a world. A herd already on the
-      // trail must stop on its own prints, even with both ends blocked.
+      const changed = choose(away, phase)
       if (cold || !changed || changed.members.some(m => m.legs.length)) stopped = changed
       dirty = true
       signature = key
     }
+    // A car can have been here since the world opened. The walk,
+    // rather than a change in the cars, starts and renews its records.
+    if (cars.length && stopped?.cutoff !== undefined && stopped.cutoff < Infinity && !away) {
+      const start = first.start + first.pre + first.ramp
+      if (!held && phase >= start && phase < first.start + span(first)) {
+        reserve(t, phase, stopped.cutoff, cars[0], false)
+      } else if (held && holds.some(h => h && t >= h.renew)) {
+        reserve(t, phase, stopped.cutoff, cars[0], true)
+      }
+    }
     if (dirty) {
-      const active = stopped ?? (held ? { ...group, members: members.map((m, i) => holds[i]?.member ?? m) } : undefined)
+      held = holds.some(Boolean)
+      const active = held ? { ...group, members: members.map((m, i) => holds[i]?.member ?? m) } : stopped
       route = active ? { groups: [active] } : undefined
       dirty = false
     }
