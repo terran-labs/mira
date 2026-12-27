@@ -77,7 +77,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
       if (step.done) {
         const found = step.value
         if (!found) return
-        const site = bigfootHomeSite(found)
+        const site = bigfootHomeSite(found,data,ctx.grove?.waterAt)
         while (!disposed && ctx.sampler.data === data) {
           const next = site.next()
           if (next.done) {

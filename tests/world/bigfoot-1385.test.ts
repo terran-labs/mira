@@ -71,13 +71,14 @@ it.each([856324,373048,894493,4242])('keeps Bigfoot under real redwood cover bet
 })
 
 it('keeps the home off his feet on every outing, including the night walk', () => {
-  const { trail } = valley(373048)
-  const site = drain(bigfootHomeSite(trail))
-  if (!site?.hollow || !site.pond || !site.plants.length) throw Error('Missing Sierra home')
+  const { trail, data } = valley(373048)
+  const site = drain(bigfootHomeSite(trail,data))
+  if (!site?.hollow || !site.plants.length) throw Error('Missing Sierra home')
   expect(trail.redwoods).toContain(site.hollow.tree)
   const { world, member } = trail
   for (const p of site.solids) {
-    expect(world.clear!(p.x,p.z,p.radius)).toBe(true)
+    // The root flare is the only part that encloses a living tree.
+    if (p!==site.hollow.skirt) expect(world.clear!(p.x,p.z,p.radius)).toBe(true)
     for (const path of trail.paths) for (let i=0; i<path.n; i++) {
       if (Math.hypot(path.x[i]-p.x,path.z[i]-p.z) < member.spec.species.radius+p.radius)
         throw Error('The trail crosses a fixture')
@@ -87,24 +88,40 @@ it('keeps the home off his feet on every outing, including the night walk', () =
     expect(p.y).toBeCloseTo(world.ground(p.x,p.z))
 })
 
-it('keeps the water level, lets a saved driver out and blocks driving back into the hollow', async () => {
-  await initPhysics()
-  const { trail, data } = valley(373048)
-  const site = drain(bigfootHomeSite(trail))!
-  const h = site.hollow!, pond = site.pond!
-  for (const far of [false,true]) {
-    const { body,water } = drain(carveHome(site,trail.world.ground,far))
+it('keeps the trunk rooted through each handover and leaves water to the terrain', () => {
+  const { trail,data } = valley(373048)
+  const site = drain(bigfootHomeSite(trail,data))!
+  const h = site.hollow!
+  if (site.shore) {
+    const { x,y,z } = site.shore
+    expect(y).toBeGreaterThan(trail.world.ground(x,z))
+    expect(freshwaterLakesOf(data).some(l=>l.elevation===y && Math.hypot(x-l.x,z-l.z)<l.radius)).toBe(true)
+  }
+  for (const detail of ['near','mid','far'] as const) {
+    const { body,finds } = drain(carveHome(site,trail.world.ground,detail,data.settings.look))
     try {
-      if (!Number.isFinite(body.boundingSphere?.radius)) throw Error('Broken redwood')
-      if (!far) {
-        const p = water!.getAttribute('position')
-        for (let i=0;i<p.count;i++) expect(site.log.y+p.getY(i)).toBeCloseTo(pond.y,5)
+      const pos = body.getAttribute('position')
+      let buried = false, joined = false
+      for (let i=0;i<pos.count;i++) {
+        const x = site.log.x+pos.getX(i), z = site.log.z+pos.getZ(i), y = site.log.y+pos.getY(i)
+        const r = Math.hypot(x-h.tree.x,z-h.tree.z)
+        if (r<h.tree.bark && y>h.y+3.5) joined = true
+        if (r>h.tree.radius && r<h.tree.radius+3 && y<trail.world.ground(x,z)) buried = true
       }
+      if (!Number.isFinite(body.boundingSphere?.radius)) throw Error('Broken redwood')
+      expect(buried && joined).toBe(true)
     } finally {
       body.dispose()
-      water?.dispose()
+      finds?.dispose()
     }
   }
+})
+
+it('lets a saved driver out and blocks driving back into the hollow', async () => {
+  await initPhysics()
+  const { trail, data } = valley(373048)
+  const site = drain(bigfootHomeSite(trail,data))!
+  const h = site.hollow!
   const world = createWorld(0)
   try {
     const car = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(h.x,h.y+.6,h.z))

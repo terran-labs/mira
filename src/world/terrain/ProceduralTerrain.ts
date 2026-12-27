@@ -453,6 +453,7 @@ export class ProceduralTerrain implements Terrain {
       ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
       grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      groveAtlas: () => this.trees.groveAtlas(),
       garden: this.grottos,
       plants,
       leads: this.faunaLeads,

@@ -687,6 +687,8 @@ export class Trees implements System {
   private ferns?: GroveFerns
   private fernMaterial?: THREE.MeshStandardNodeMaterial
   private coniferAtlasTexture?: THREE.DataTexture
+  /** Borrowed by the living hollow. The forest owns the paint and its updates. */
+  groveAtlas() { return this.coniferAtlasTexture ??= this.paintConiferAtlas() }
   private atlasWorker?: Worker
   private finerAtlas?: AtlasLevels
   private coniferMaterial?: THREE.MeshStandardNodeMaterial

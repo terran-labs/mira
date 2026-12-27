@@ -287,6 +287,7 @@ export interface WorldFaunaHandle {
 }
 
 export interface WorldFaunaContext {
+  groveAtlas?: () => THREE.Texture
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game

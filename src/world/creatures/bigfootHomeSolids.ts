@@ -23,7 +23,12 @@ export function homeSolids(world: RAPIER.World, size: number, site: BigfootHomeS
     })
   }
   const { hollow, log } = site
-  if (hollow) add(hollow,1.86,-1.12,3.38,.69,.31,TIMBER_GROUPS)
+  if (hollow) {
+    add(hollow,1.78,-1.12,3.38,.8,.54,TIMBER_GROUPS)
+    // The old trunk already has a solid core. Round the wider base into
+    // it so neither shoulder has a slot between the tree and the jamb.
+    add({ ...hollow, ...hollow.skirt },2.46,-1.35,3.7,2.48,2.35,TIMBER_GROUPS)
+  }
   add(log,1.56,-.09,.91,.51,.33,groups(GROUP_TERRAIN,GROUP_ALL))
 
   const position = new Vector3(), rotation = new Quaternion(), at = new Vector3(), turn = new Quaternion()

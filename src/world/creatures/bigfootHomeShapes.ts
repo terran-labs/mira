@@ -1,28 +1,57 @@
 /** A root hollow, a drum and a nursery. All coordinates in a carving are
  * metres from its feet, with +Z looking out and +X along the threshold. */
 import { BufferGeometry, Color, Float32BufferAttribute, Vector3 } from 'three/webgpu'
+import { barkGroundBlend, groundTones } from '../terrain/barkGround'
+import { barkUV, sprayUV } from '../terrain/conifers/coniferAtlasPaint'
+import { largeFern } from '../terrain/redwoods/largeFern'
+import { barkTint, DEFAULT_REDWOOD_LOOK } from '../terrain/redwoods/redwoodLook'
 import type { BigfootHomeSite, Facing } from './bigfootHomeSite'
 
 type V = [number, number, number]
 type Point = Pick<Facing, 'x' | 'y' | 'z'>
+type Hollow = NonNullable<BigfootHomeSite['hollow']>
+export type HomeLevel = 'near' | 'mid' | 'far'
 type Ground = (x: number, z: number) => number
 const { sin, cos } = Math, tau = 2*Math.PI
 
-/** Pack the whole clearing relative to the log. Only the water needs
- * another surface up close. Ring seams share vertices and normals. */
+const sat = (x:number) => Math.max(0,Math.min(1,x))
+const blend = (a:number,b:number,t:number) => a + (b-a)*t
+const grain = (s:number) => sin(3*s+cos(5*s))*.6 + sin(17*s+1.2)*.4
+const plain = barkUV('pine',.61,.54)
+
+/** Pack the whole clearing in the log's frame. The lightest mesh folds
+ * its few small wooden objects into the bark draw as well. */
 class Carving {
   private positions: number[] = []
   private colours: number[] = []
+  private uv: number[] = []
+  private leaf: number[] = []
   private faces: number[] = []
   private tint = new Color()
-  constructor(readonly origin: Point, public feet: Facing, readonly far: boolean) {}
+  constructor(readonly origin: Point, public feet: Facing, readonly level: HomeLevel) {}
+  get far() { return this.level==='far' }
+  get near() { return this.level==='near' }
+  count(near:number,mid:number,far:number) { return this.near ? near : this.far ? far : mid }
 
-  point([x,y,z]: V, colour: number, light = 1) {
+  point([x,y,z]: V, colour: number | V, light = 1, st = plain, leaf = 0) {
     const p = this.feet, o = this.origin
     this.positions.push(p.x-o.x + p.dz*x + p.dx*z, p.y-o.y + y, p.z-o.z - p.dx*x + p.dz*z)
-    const c = this.tint.setHex(colour)
+    const c = typeof colour==='number' ? this.tint.setHex(colour) : this.tint.fromArray(colour)
+    if (this.far && st===plain) light *= 4
     this.colours.push(c.r*light,c.g*light,c.b*light)
+    this.uv.push(...st)
+    this.leaf.push(leaf)
     return this.positions.length/3 - 1
+  }
+
+  /** Split at atlas tile boundaries without stretching the grain across the cut. */
+  grid(cols:number, rows:number, vertex:(i:number,j:number)=>number) {
+    for (let j=0;j<=rows;j++) for (let i=0;i<=cols;i++) {
+      const k = vertex(i,j)
+      if (!i || !j) continue
+      this.tri(k-cols-2,k-cols-1,k)
+      this.tri(k-cols-2,k,k-1)
+    }
   }
 
   tri(a: number,b: number,c: number) { this.faces.push(a,b,c) }
@@ -76,6 +105,8 @@ class Carving {
     const g = new BufferGeometry()
     g.setAttribute('position',new Float32BufferAttribute(this.positions,3))
     g.setAttribute('color',new Float32BufferAttribute(this.colours,3))
+    g.setAttribute('uv',new Float32BufferAttribute(this.uv,2))
+    g.setAttribute('leaf',new Float32BufferAttribute(this.leaf,1))
     g.setIndex(this.faces)
     g.computeVertexNormals()
     g.computeBoundingSphere()
@@ -83,81 +114,139 @@ class Carving {
   }
 }
 
-function hollow(m: Carving, h: NonNullable<BigfootHomeSite['hollow']>) {
-  const d = h.tree.radius+1.18, n = m.far ? 12 : 32
-  // Follow a split from deep in the old stem over a lip of live bark,
-  // round the worn edge and into the darker, fire-hollowed heartwood.
-  let row: number[] | undefined
-  const rib = (width: number, top: number, z: number, colour: number, bottom = -.95) => {
-    row = m.ring(n,(t,i) => {
-      const grain = sin(9*t+.16*z)*.42 + .44*sin(13*t) + .14*cos(6*t)
-      const v = (cos(t)+1)/2
-      const y = bottom+(top-bottom)*v + .08*sin(3*t)
-      const x = width*sin(t)*(1.04-.17*cos(t)+.035*grain) + .12*sin(y*1.4)
-      return m.point([x,y,z + .07*grain + .06*sin(3*t)],colour,.86+.34*grain+.1*(i%2)-.24*(1-v))
-    },row)
+/** A fire scar between two living ribs. The outside turns around the
+ * planted stem. The last course sinks inside it, below the first boughs. */
+function* hollow(m:Carving, h:Hollow, soil:Color) {
+  const d = h.tree.radius+1.18
+  const levels = m.far ? [-1,0,1.6,2.7,3.55,5.8,8.5]
+    : m.near ? [-1.35,0,.28,.68,1.12,1.6,2.06,2.54,2.85,3.12,3.37,3.55,4.5,5.8,7,8.5]
+      : [-1.35,0,.68,1.6,2.54,3.12,3.55,4.5,5.8,8.5]
+  const tip = levels.indexOf(3.55)
+  const sectors = 6, steps = m.count(8,5,2)
+  function outside(t:number, y:number): V {
+    const height = Math.max(y,0), u = sat(height/3.55)
+    const swell = sat(1-(height/8.5)**2)
+    const crown = h.tree.bark*.79
+    const width = blend(crown,2.42,swell)+.12*Math.exp(-height)
+    const depth = blend(crown,d,swell)+.09*Math.exp(-height)
+    const split = (1.37-.46*u+.052*sin(4*y))*Math.sqrt(sat(1-u**5))
+    const lean = (-.32*u+.064*sin(2.2*y))*swell
+    const edge = Math.asin(Math.min(.93,split/width))
+    const a = edge+(tau-2*edge)*t
+    // Seven buttresses fork and run out under the litter. Their high
+    // crests die away before the bark meets that of the parent tree.
+    const ridge = .5+.5*cos(7*a+.34*sin(3*a+.85*y)-.09*y)
+    const rib = Math.pow(ridge,4)*(.24*swell+.77*Math.exp(-height*2.25))
+    const seam = sat(Math.min(t,1-t)*14)
+    const relief = seam*(rib+.072*swell*grain(a+.036*y))
+    const z = -d + swell*(1+.39*(1-seam)) + (depth+relief)*cos(a)
+    return [lean+(width+relief)*sin(a),y,z]
   }
-  rib(h.tree.bark*.81,6.5,-d,0x643320)
-  if (!m.far) rib(1.6,4.95,-1.55,0x84412b)
-  rib(1.84,3.95,-.24,0x8e452d)
-  if (!m.far) rib(1.77,3.48,.32,0xb55a35)
-  rib(1.57,3.18,.55,0xc37547,-.73)
-  rib(1.43,2.92,.5,0x915237,-.66)
-  if (!m.far) rib(1.43,2.94,.25,0x79422b,-.7)
-  rib(1.5,2.96,-.65,0x542a1b,-.78)
-  rib(1.21,2.6,-.96,0x3b2118,-.56)
-  m.cap(row!,m.point([0,1.2,-1.08],0x281513))
-  const floor = m.ring(n,t => m.point([1.76*sin(t),.02,.77*cos(t)-.09],0x794830))
-  m.ring(n,t => m.point([1.84*sin(t),-1.28,.81*cos(t)-.09],0x59301f),floor)
-  m.cap(floor,m.point([0,.025,0],0x8d5530))
-  // The middle has been slept in. The raised edge holds the moss.
-  let bed: number[] | undefined
-  for (const [width,y,tint] of [[1,.01,0x393920],[1,.23,0x68772e],[.83,.35,0xaab94c],[.58,.2,0x798736]]) {
-    bed = m.ring(m.far?7:18,t => m.point([-.55+width*1.02*sin(t),y+.046*cos(t*4),-.12+width*.57*cos(t)],
-      tint,.91+.22*sin(7*t)+.12*cos(3*t)),bed)
-  }
-  m.cap(bed!,m.point([-.54,.17,-.1],0x778434))
-  if (m.far) return
-  m.lump([-1.16,.36,-.27],[.35,.17,.32],0x97a942,9,3)
-  for (let i=0;i<28;i++) {
-    const a = tau*i/28, x = -.55+.93*sin(a), z = -.12+.54*cos(a)
-    const y = .27+.046*cos(a*4)
-    m.tri(m.point([x-.05,y,z],0x6b842d),m.point([x+.05,y,z],0x86933a),m.point([x+.06*sin(i),y+.14+.04*cos(i),z+.065*cos(a)],0xc6ce55))
-  }
-}
 
-/** Two bent saplings hold the woven fern screen to one side of the door. */
-function doorway(m: Carving) {
-  const curve = (a: number): V => [1.43*sin(a)+.09*sin(4*a),1.01+1.84*cos(a),.56+.038*sin(5*a)]
-  for (const sign of [-1,1]) {
-    const path = Array.from({length:10},(_,i)=>curve(sign*(2.17-i*.254)))
-    m.branch(path,.066,.026,0xd09a56)
+  const bands = m.far ? [0,tip,levels.length-1] : [0,levels.indexOf(1.6),levels.indexOf(4.5),levels.length-1]
+  for (let band=1;band<bands.length;band++) {
+    const start = bands[band-1], end = bands[band]
+    for (let s=0;s<sectors;s++) {
+      m.grid(steps,end-start,(i,j)=>{
+        const t = (s+i/steps)/sectors, y = levels[start+j]
+        const a = tau*t, p = outside(t,y)
+        const tone = barkTint(DEFAULT_REDWOOD_LOOK,a,y,cos(a+.71))
+        // Let the soil show gradually through the low velvet in the grooves.
+        const moss = sat((1.21-y+.43*grain(a))*barkGroundBlend.value)
+        tone[0] *= 1-moss*(1-soil.r)
+        tone[1] += moss*(.45+soil.g)
+        tone[2] *= 1-moss*.57
+        const shade = (.51+.49*sat(y+.25))*(.87+.12*grain(a+.02*y))
+        return m.point(p,tone,shade,barkUV('redwood',i/steps,(y-levels[start])/(levels[end]-levels[start])))
+      })
+    }
+    yield
   }
-  for (let k=0; k<9; k++) {
-    const [x,y,z] = curve(k<7 ? -1.56+.23*k : .37+.43*(k-7))
-    const reach = .38+.28*(.5+.5*cos(k*2)), lean = .23*cos(k*2.3)
-    const stem = (f:number): V => [x+lean*f+.09*sin(f*3),y-reach*f,z+.06+.09*sin(f*3)]
-    m.branch([stem(0),stem(.5),stem(1)],.014,.003,0xacb54e,3)
-    for (let i=0;i<6;i++) for (const side of [-1,1]) {
-      const v = i/6, a = stem(v), b = stem(v+.19)
-      const tip: V = [a[0]+side*(.15-.09*v),a[1]-.16+.045*v,a[2]+.04*sin(i*3)]
-      m.tri(m.point(a,0x526322),m.point(b,0x637c29),m.point(tip,i%2?0xb9ce51:0x95ae41))
+
+  // Turn both lips inward, round the shoulders and return around a
+  // charred recess. The roof of the recess closes at the very same seam.
+  const outline = (side:number,y:number): V[] => {
+    const [x,,z] = outside(side===1?0:1,y), top = sat((3.55-y)/.92)
+    const q = sat((3.55-y)/.53), pinch = .30*q
+    const cheek = x-side*pinch
+    const wall = (f:number,back:number): V =>
+      [blend(x,side*f,top),y,z+(back-z)*top]
+    const shoulder = .07*sin(y*3+side)
+    const back = wall(0,-1.12)
+    back[0] = (outside(0,y)[0]+outside(1,y)[0])*.5*(1-top)
+    return [
+      [x,y,z],[x-side*pinch*.43,y,z+.12*q],
+      [cheek,y,z+.07*q],[cheek-side*.017*q,y,z-.09*q],
+      [cheek+side*.06*q,y,z-.23*q],
+      wall(1.29+shoulder,.015),wall(1.56,-.31),wall(1.58,-.8),
+      wall(1.44,-1.37),wall(1.23,-1.64),wall(.99,-1.54),
+      wall(.68,-1.27),wall(.36,-1.13),back,
+    ]
+  }
+  const indices = m.far ? [0,2,4,6,8,11,13] : m.near
+    ? Array.from({length:14},(_,i)=>i) : [0,1,2,3,4,6,8,9,11,13]
+  const half = indices.length-1
+  for (const side of [-1,1]) {
+    const rows = levels.slice(0,tip+1).map(y=>outline(side,y))
+    for (let start=0;start<half;) {
+      const end = Math.min(half,start+Math.ceil(half/3))
+      m.grid(end-start,tip,(i,j)=>{
+        const at = side<0 ? start+i : end-i, k = indices[at]
+        const y = levels[j], p = rows[j][k]
+        const rub = Math.exp(-((y-1.7)**2)*2.2)*sat(1-Math.abs(k-4)/3)
+        const char = sat((k-2)/4)
+        const tint = barkTint(DEFAULT_REDWOOD_LOOK,side*.37*k,y,.45)
+        tint[0] *= 1-.93*char+.64*rub
+        tint[1] *= 1-.86*char+.46*rub
+        tint[2] *= 1-.77*char+.19*rub
+        return m.point(p,tint,(.82+.16*cos(k*2.9))*(.62+.38*sat(y+.15)),
+          barkUV('redwood',i/(end-start),(y-levels[0])/(3.55-levels[0])))
+      })
+      start = end
     }
   }
+  // Short, broken mats hang in the sheltered furrows. Each spray lies
+  // almost against the wood, with just the ends curling away.
+  for (let i=0;i<m.count(52,16,0);i++) {
+    const side = i%2 ? 1 : -1
+    const y = .21+.52*(1+sin(i*4.17))+.56*(i%7===0?1:0)
+    const t = .032+.021*grain(i)+.056*(i%5===0?1:0)
+    const edge = Math.floor(t*steps*sectors), j = levels.findIndex(h=>h>=y)
+    const anchor = (s:number) => outside(side===1?s:1-s,levels[j])
+    const a = anchor(edge/(steps*sectors)), b = anchor((edge+1)/(steps*sectors))
+    const f = t*steps*sectors-edge
+    spray(m,[blend(a[0],b[0],f),a[1],blend(a[2],b[2],f)],side*.56,.068,.081,-.22-.08*grain(i),.051,[1.5,1.63,.63])
+  }
+  yield
 }
 
+/** A broken burl that runs all the way into the right wall. Only the top
+ * has been planed smooth. Growth rings, a stone, a moulted feather and
+ * a dented hubcap catch the light just inside the split. */
 function shelf(m: Carving) {
-  // A shelf cut on the curve of the wall. Two roots bear its weight.
-  for (const x of [.34,1.19]) m.branch([[x,.5,-.73],[x-.06,.91,-.6],[x,1.07,-.12]],.11,.075,0x8f4a29)
-  let plank: number[] | undefined
-  for (const [y,c] of [[.99,0x63371d],[1.09,0x9f5933],[1.14,0xe39d56]]) {
-    plank = m.ring(14,a => m.point([.74+.85*sin(a),y+.018*cos(3*a),-.36+.42*cos(a)],c),plank)
+  let burl: number[] | undefined
+  const rings = [[.39,.26,0x281b16],[.72,.58,0x503322],[.91,.81,0x68412c],[1.05,1,0x83522e],
+    [1.14,.97,0xc68448],[1.14,.87,0x92522e],[1.14,.77,0xbb7941],[1.14,.5,0xd39659]]
+  for (const [i,[y,f,c]] of rings.entries()) {
+    if (!m.near && ![0,3,4].includes(i)) continue
+    burl = m.ring(m.count(17,10,7),a=>{
+      const r = f*(1+.046*grain(a))
+      return m.point([1.75-f*(.91+.92*sin(a)),y+Math.min(.065,1.14-y)*grain(a+.7),
+        -.63+f*(.2+.56*cos(a))],c,.83+.12*grain(a))
+    },burl)
   }
-  m.cap(plank!,m.point([.74,1.14,-.36],0xc1844a),true)
+  m.cap(burl!,m.point([1,1.14,-.45],0xb07a48),true)
+  if (m.far) {
+    m.lump([.29,1.25,-.26],[.19,.12,.13],0xaba298,5,1)
+    m.tri(m.point([.5,1.14,-.19],0xe2c395),m.point([.54,1.48,-.2],0xddab69),m.point([.76,1.76,-.3],0xfae6c8))
+    const rim = m.ring(8,t=>m.point([1.05+.3*sin(t),1.44+.3*cos(t),-.35],0x81abc4))
+    m.cap(rim,m.point([1.05,1.44,-.28],0xf4e0b7))
+    return
+  }
   // A river stone split by a tilted vein of quartz.
   let stone: number[] | undefined
   for (const [y,r,c] of [[-.109,.48,0x575457],[-.023,1,0x737073],[-.017,1.03,0xefdfb8],[.002,1.03,0xf8eccb],[.012,1,0x858082],[.085,.74,0x979497]]) {
-    stone = m.ring(11,t => m.point([.29+.19*r*sin(t),1.258+y+.047*r*sin(t),-.26+.127*r*cos(t)],c),stone)
+    stone = m.ring(m.near?11:6,t => m.point([.29+.19*r*sin(t),1.247+y+.047*r*sin(t),-.26+.127*r*cos(t)],c),stone)
   }
   m.cap(stone!,m.point([.29,1.383,-.26],0xa3a09b))
   // A barred feather, one vane wider than the other.
@@ -175,10 +264,10 @@ function shelf(m: Carving) {
     m.tri(a,c,d)
   }
   // Weathered blue enamel rim, dish, six raised ribs and a polished boss.
-  const wheel = (t:number,r:number,z:number): V => [1.055+r*sin(t),1.455+r*cos(t),-.385+z-.25*r*cos(t)]
+  const wheel = (t:number,r:number,z:number): V => [1.055+r*sin(t)*(1-.086*Math.exp(28*(cos(t-1.2)-1))),1.44+r*cos(t),-.385+z-.25*r*cos(t)]
   let cap: number[] | undefined
   for (const [r,z,c] of [[.304,0,0x254557],[.307,.053,0x558db0],[.282,.065,0x85afc7],[.264,.056,0xceb691],[.248,.01,0x807165],[.08,.033,0xaf9f85]]) {
-    cap = m.ring(18,t => m.point(wheel(t,r,z),c,1+.18*sin(3*t)),cap)
+    cap = m.ring(m.near?18:10,t => m.point(wheel(t,r,z),sin(7*t+z)>.87 && r>.28?0x93472c:c,1+.18*sin(3*t)),cap)
   }
   for (let i=0;i<6;i++) {
     const t = i*tau/6+.23
@@ -187,144 +276,168 @@ function shelf(m: Carving) {
     m.tri(a,b,c)
     m.tri(a,c,d)
   }
-  m.lump([1.055,1.455,-.33],[.099,.099,.073],0xe0cfaf,10,3)
+  m.lump([1.055,1.44,-.33],[.099,.099,.073],0xe0cfaf,10,3)
 }
 
-/** A little redwood carries its foliage in sprays, each a row of paired needles. */
-function sapling(m: Carving, [x,y,z]: V, height: number, staked: boolean) {
-  const small = m.far || !staked
-  m.lump([x,y,z],[.32,.14,.31],0x67402d,small?5:9,small?1:2)
-  const stem = (f: number): V => [x+.05*f*f,y+.1+height*f,z+.024*sin(f*4)]
-  m.branch([stem(0),stem(1)],height*.035,.009,0xb27642,small?3:5)
-  const tiers = small ? 3 : 5
-  for (let j=0;j<tiers;j++) {
-    const f = .23+.72*j/tiers, spread = (.42-.29*f)*height
-    const [cx,cy,cz] = stem(f)
-    for (let b=0;b<4;b++) {
-      const a = j*1.27+b*tau/4, dx = sin(a), dz = cos(a)
-      const leaf = (s: number, w: number, tint: number) => m.point(
-        [cx+spread*(s*dx+w*dz),cy+height*(s*s*.116-.077*s+.052*f*s),cz+spread*(s*dz-w*dx)],tint)
-      const base = leaf(0,0,0x48662b), tip = leaf(1,0,0xc5d966)
-      const width = small ? .35 : .14
-      m.tri(base,leaf(.44,width,0x799d3a),tip)
-      if (!small) {
-        m.tri(base,tip,leaf(.5,-width,0x97bf49))
-        for (const side of [-1,1]) for (const s of [.21,.48,.67]) {
-          m.tri(leaf(s,0,0x589335),leaf(s+.22,0,0x759637),leaf(s+.28,side*.24,0xb8d966))
-        }
-      }
-    }
+/** Paired needles from the same atlas card as a redwood bough. */
+function spray(m:Carving, [x,y,z]:V, angle:number, span:number, width:number,
+  rise:number, curl:number, tint:V, tilt=0) {
+  const dx = sin(angle), dz = cos(angle), n = m.near && span>.105 ? 2 : 1
+  m.grid(1,n,(i,j)=>{
+    const s = j/n, side = (1-i*2)*width
+    return m.point([x+dx*span*s+dz*side,y+rise*s+curl*s*s+tilt*side,z+dz*span*s-dx*side],
+      tint,.69+.4*s,sprayUV('pine',s,i),1)
+  })
+}
+
+/** The same arched, folded fronds as the floor of the grove, flattened
+ * in the middle. Pack their stalks in dry needles, curl the tips up. */
+function nest(m:Carving, finds:Carving, ground:Ground) {
+  const h = m.feet
+  const floor = (x:number,z:number) => ground(h.x+x*h.dz+z*h.dx,h.z-x*h.dx+z*h.dz)-h.y
+  const height = (x:number,z:number) => {
+    const r = Math.hypot((x+.39)/1.02,(z+.24)/.64)
+    return floor(x,z)+.045+.15*sat((r-.42)*2.03)
   }
-  if (!staked) return
-  // Each one tied by hand to a forked hazel stick.
-  const h = .63+.24*height
-  m.branch([[-.22,-.17,.11],[-.19,h,.08]],.043,.026,0xb97942,m.far?3:6)
+  const n = m.count(44,23,10)
+  for (let i=0;i<n;i++) {
+    const a = 2.4*i, r = .65+.25*sin(i*5.67)
+    const x = -.39+.95*r*sin(a), z = -.24+.61*r*cos(a)
+    spray(m,[x,height(x,z)-.026,z],a+1.74,.42,.12,-.14,.085,
+      i%4===0 ? [2.1,1.73,.62] : [3.76,1.05,.54],.15*sin(i))
+  }
   if (m.far) return
-  m.branch([[-.2,h-.14,.08],[-.28,h-.035,.08]],.026,.015,0xd39454,4)
-  const tie = .2+.27*height
-  const loop: V[] = []
-  for (let j=0;j<=10;j++) loop.push([-.094+.158*cos(tau*j/10),tie+.025*sin(tau*j/5),.048+.088*sin(tau*j/10)])
-  m.branch(loop,.017,.015,0xebba68,3)
-  m.branch([[-.16,tie,-.024],[-.195,tie-.08,-.11],[-.16,tie-.155,-.11]],.02,.011,0xffcf73,3)
+  const bed = largeFern(7,m.near?'mid':'far')
+  const uv = bed.getAttribute('uv'), pos = bed.getAttribute('position'), colour = bed.getAttribute('color')
+  for (let i=0;i<pos.count;i++) {
+    const x = -.39+pos.getX(i)*.67, z = -.24+pos.getZ(i)*.44
+    const y = height(x,z)+.12*pos.getY(i)
+    const k = finds.point([x,y,z],[colour.getX(i)*1.75,colour.getY(i)*1.27,colour.getZ(i)*.9],
+      1,[uv.getX(i),uv.getY(i)],1)
+    if (i%3===2) finds.tri(k-2,k-1,k)
+  }
+  bed.dispose()
 }
 
-/** The rotten core is open at both ends. It is one continuous shell,
- * from the dark bore, over both torn rims and along the ridged bark. */
-function drum(m: Carving, ground: Ground) {
-  const n = m.far ? 9 : 23
+function sapling(wood:Carving, m:Carving, height:number, ground:Ground) {
+  const stem = (f: number): V => [.052*f*f,.01+height*f,.021*sin(f*4)]
+  const tiers = m.count(7,5,3), whorl = m.count(5,4,3)
+  m.branch([stem(-.14),stem(.43),stem(1)],height*.022,.004,0x935f36,m.far?3:5)
+  for (let i=0;i<tiers*whorl;i++) {
+    const f = .16+.8*i/(tiers*whorl)
+    const a = i*2.4+.21*sin(i), span = height*(.31-.21*f)*(1+.17*grain(i))
+    spray(wood,stem(f),a,span,span*.38,span*(f*.68-.32),span*.51,
+      [1.16+.37*grain(i),1.15+.54*f,.83+f*.35],.63*cos(i))
+  }
+  // Stagger the two sides of the leader, which grows almost vertically.
+  for (const a of [1,3.1])
+    spray(wood,stem(.82),a,.044*height,.038*height,.21*height,.029,[1.75,1.89,.92])
+  const h = .48+.26*height, tie = .21+.27*height
+  const fork:V = [-.206,h-.12,.08]
+  m.branch([[-.225,-.18,.11],[-.184,tie,.08],fork,[-.18,h,.07]],.033,.017,0x945b32,m.far?3:5)
+  if (!m.far) m.branch([fork,[-.28,h-.013,.104]],.019,.009,0xb97945,4)
+  const loops = m.count(2,1,1)
+  for (let k=0;k<loops;k++) {
+    const loop:V[] = [], sides = m.far?5:10
+    for (let i=0;i<=sides;i++) {
+      const a = tau*i/sides
+      loop.push([-.085+.129*cos(a),tie+.018*k+.023*sin(2*a+k),.048+.096*sin(a)])
+    }
+    m.branch(loop,.012,.01,0xd7a965,3)
+  }
+  if (m.far) return
+  m.branch([[-.16,tie,-.024],[-.195,tie-.08,-.11],[-.16,tie-.13,-.11]],.014,.006,0xe3bc79,3)
+  // Fallen redwood sprays follow the slope around the foot of the stake.
   const p = m.feet
-  const slope = (x:number) => ground(p.x+p.dz*x,p.z-p.dx*x)-p.y
-  let row: number[] | undefined
-  const end = (x: number,r: number,c: number, split=0) => {
-    const y = slope(x)+.4
-    row = m.ring(n,(a,i) => {
-      const grain = .5*cos(5*a)+.5*sin(11*a)
-      const width = r*(1+.043*grain+.023*cos(3*a+x))
-      return m.point([x+split*(grain+.33*sin(7*a)),y+width*cos(a),width*sin(a)],c,.84+.27*grain+.11*(i%2))
-    },row)
-  }
-  end(-1.5,.31,0x593220)
-  end(-1.57,.36,0xa66635,-.08)
-  end(-1.57,.51,0xd79453,-.08)
-  end(-1.31,.54,0x73412b)
-  if (!m.far) {
-    end(-.68,.515,0x904f2c)
-    end(.13,.52,0xb4763c)
-    end(.76,.5,0x93502b)
-  }
-  end(1.34,.52,0x753a22)
-  end(1.59,.51,0xde975b,.09)
-  end(1.59,.355,0xb47038,.09)
-  end(1.5,.31,0x583221)
-  end(0,.295,0x241815)
-  end(-1.5,.31,0x593220)
-  if (m.far) return
-  m.branch([[-.79,slope(-.79)+.68,.21],[-.91,slope(-.91)+1.08,.29]],.16,.092,0x70402a,7)
-  for (let j=0;j<7;j++) {
-    const x = j<4 ? -1.32+j*.2 : .13+j*.18
-    m.lump([x,slope(x)+.82,.23+.042*sin(3*j)],[.2,.1,.16],j%2 ? 0x7f9a36 : 0x61772c,6)
+  for (let i=0;i<m.count(14,7,0);i++) {
+    const a = i*2.4, x = .19*cos(a), z = .17*sin(a)
+    const y = ground(p.x+p.dz*x+p.dx*z,p.z-p.dx*x+p.dz*z)-p.y
+    spray(wood,[x,y+.024,z],a+.8,.2,.057,.025,-.051,[4.1,1.33,.58])
   }
 }
 
-function shore(m: Carving, water: Carving, r: number, ground: Ground) {
-  const p = m.feet, n = m.far ? 16 : 44
-  const rim = (t: number) => r+.049*cos(5*t)+.056*sin(3*t+.2)
-  let row: number[] | undefined
-  for (const [extra,y,tint] of [[-.07,-.1,0x574130],[.065,.083,0x777038],[.28,.13,0x889443],[.64,0,0x55412e]]) {
-    row = m.ring(n,(t,i) => {
-      const d = rim(t)+extra, x = d*sin(t), z = d*cos(t)
-      const height = extra>.5 ? ground(x+p.x,z+p.z)-p.y-.16 : y+.035*sin(11*t)
-      return m.point([x,height,z],tint,.84+.16*sin(t*5)+.12*(i%3))
-    },row)
+/** Follow the grain along the length of the fallen limb. Each tooth
+ * breaks at a different station, with pale wood inside the bark. */
+function drum(wood:Carving,m:Carving,ground:Ground) {
+  const p = m.feet
+  const y = (x:number) => ground(p.x+p.dz*x,p.z-p.dx*x)-p.y+.407
+  const n = m.count(24,16,8)
+  const split = (a:number,sign:number) => sign*(1.39+.09*cos(3*a)+
+    (sign>0 ? .19*grain(a)+.055*sin(11*a) : .09*sin(5*a)))
+  const cut = (x:number,r:number,a:number):V => {
+    const width = r*(1+.054*grain(a)+.04*cos(3*a+x))
+    return [x,y(x)+width*cos(a),width*sin(a)]
   }
-  // A level surface even over sloping ground. The lighter gravel shows
-  // along the shoal, with a dark centre reflecting the redwoods.
-  let edge: number[] | undefined
-  for (const f of m.far ? [1] : [1,.84,.48]) {
-    edge = water.ring(n,t => {
-      const d = f*rim(-t)
-      return water.point([-d*sin(t),0,d*cos(t)], f===1 ? 0x819a78 : f>.6 ? 0x347b71 : 0x1c5156,1+.16*sin(6*t))
-    },edge)
+  const count = m.count(6,4,2)
+  for (let j=0;j<2;j++) {
+    wood.grid(n/2,count,(i,k)=>{
+      const u = i*2/n, v = k/count, a = Math.PI*(j+u)
+      const x = blend(split(a,-1),split(a,1),v)
+      const tint = barkTint(DEFAULT_REDWOOD_LOOK,a,.92+.4*grain(x),cos(3*x+a))
+      return wood.point(cut(x,.54-.05*v,a),tint,.82+.16*cos(a),barkUV('redwood',u,v))
+    })
   }
-  water.cap(edge!,water.point([0,0,0],0x173e48),true)
+
+  // Even on the lightest model one can look right through the bore.
+  let row:number[] | undefined
+  const rim = (end:number,r:number,colour:number) => {
+    row = m.ring(n,a=>m.point(cut(end ? split(a,end) : 0,r,a),colour,.83+.21*grain(a)),row)
+  }
+  rim(-1,.54,0x4c3224)
+  if (!m.far) rim(-1,.48,0xc59665)
+  rim(-1,.33,0x724224)
+  rim(0,.29,0x130e0d)
+  rim(1,.32,0x5c321b)
+  if (!m.far) rim(1,.446,0xc88845)
+  rim(1,.49,0x523021)
   if (m.far) return
-  for (let i=0;i<16;i++) {
-    const a = i*2.4+sin(i)*.07, d = rim(a)+.16
-    const size = .17+.066*sin(i*4)
-    m.lump([d*sin(a),.11,d*cos(a)],[size,.68*size,size*1.18],i%3 ? 0x787466 : 0xa39a80,6)
+  for (let i=0;i<n;i++) {
+    const a = tau*i/n, x = split(a,1)
+    if (cos(a)<-.6) continue
+    const foot = cut(x,.434,a)
+    const end = m.point([x+.13+.1*grain(i),foot[1]+.052*cos(a),foot[2]+.04*sin(a)],0xca945b)
+    const left = m.point(cut(x-.115,.47,a-.11),0x743718)
+    const right = m.point(cut(x-.055,.47,a+.095),0xa76232)
+    const root = m.point(cut(x-.077,.36,a),0x64331b)
+    m.tri(left,end,right)
+    m.tri(root,end,left)
+    m.tri(right,end,root)
+  }
+
+  // Worn through to the sapwood on the side that faces his hand.
+  const worn = (a:number,r:number) => {
+    const x = .18+.28*r*sin(a), angle = -.66+.32*r*cos(a)
+    return cut(x,.526-.032*r**5,angle)
+  }
+  let patch:number[] | undefined
+  for (const [r,tone] of [[1.04,0x92522b],[.93,0xc28546],[.74,0xdca864]]) {
+    patch = m.ring(m.near?13:8,a=>m.point(worn(a,r+.067*grain(a)),tone,.91+.08*cos(4*a)),patch)
+  }
+  m.cap(patch!,m.point(worn(0,0),0xe5bd81))
+  for (let i=0;i<m.count(21,10,0);i++) {
+    const x = -.88+.39*cos(i*2.4)
+    spray(wood,cut(x,.533,.12+.29*sin(i)),1.5+i*1.8,.098,.054,.052,-.091,[1.58,1.67,.65])
   }
 }
 
-export function* carveHome(site: BigfootHomeSite, ground: Ground, far: boolean) {
-  const { hollow:h, log, plants, pond } = site
-  const m = new Carving(log,h ?? log,far)
+export function* carveHome(site:BigfootHomeSite,ground:Ground,level:HomeLevel,look:number) {
+  const { hollow:h, log, plants } = site
+  const wood = new Carving(log,h ?? log,level)
+  const m = wood.far ? wood : new Carving(log,h ?? log,level)
   if (h) {
-    hollow(m,h)
+    yield* hollow(wood,h,groundTones(look).soil)
+    shelf(m)
     yield
-    if (!far) {
-      doorway(m)
-      yield
-      shelf(m)
-      yield
-      for (let i=0;i<3;i++) sapling(m,[.55+.283*i,.114,.23-.092*i],.28+i*.069,false)
-      yield
-    }
+    nest(wood,m,ground)
+    yield
   }
-  m.feet = log
-  drum(m,ground)
+  wood.feet = m.feet = log
+  drum(wood,m,ground)
   yield
   for (const [stage,p] of plants.entries()) {
-    m.feet = p
-    sapling(m,[0,.01,0],.48+.36*stage,true)
+    wood.feet = m.feet = p
+    sapling(wood,m,.49+.35*stage,ground)
     yield
   }
-  let surface: Carving | undefined
-  if (pond) {
-    m.feet = { ...pond, dx:0, dz:1 }
-    if (!far) surface = new Carving(log,m.feet,false)
-    shore(m,surface ?? m,pond.radius,ground)
-    yield
-  }
-  const body = m.geometry()
-  return { body, water:surface?.geometry() }
+  return { body:wood.geometry(), finds:wood.far ? undefined : m.geometry() }
 }

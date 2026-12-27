@@ -1,4 +1,7 @@
 /** A home belongs to the stand. Nothing here depends on the time, camera or graphics level. */
+import { wrapDelta } from '../../../shared/wrap'
+import { freshwaterLakesOf } from '../terrain/forestLayout'
+import type { TerrainData } from '../terrain/generate'
 import type { Giant } from './bigfootGrove'
 import type { BigfootTrail } from './bigfootTrail'
 import type { CreaturePath } from './plan'
@@ -8,10 +11,10 @@ type Position = Point & { y: number }
 export type HomeDisc = Point & { radius: number; low?: boolean }
 export type Facing = Position & { dx: number; dz: number }
 export interface BigfootHomeSite {
-  hollow?: Facing & { tree: Giant }
+  hollow?: Facing & { tree: Giant; skirt: HomeDisc; cheeks: HomeDisc[] }
   log: Facing
   stand: Position
-  pond?: Position & { radius: number }
+  shore?: Position
   plants: Facing[]
   solids: HomeDisc[]
 }
@@ -32,8 +35,6 @@ function besidePath(path: CreaturePath, p: HomeDisc, room: number) {
   return (path.x[path.n-1]-p.x)**2 + (path.z[path.n-1]-p.z)**2 >= r2
 }
 
-/** Use the ground under the rim as well as the middle. The horizontal
- * water must clear the uphill bank without a dam on the downhill side. */
 function levels(p: Point, r: number, ground: (x: number, z: number) => number) {
   let high = ground(p.x,p.z), low = high
   for (let i = 0; i < 32; i++) {
@@ -47,7 +48,45 @@ function levels(p: Point, r: number, ground: (x: number, z: number) => number) {
   return { high, rise: high-low }
 }
 
-export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHomeSite | undefined> {
+/** The outline of a lake is only a search bound. Use the first submerged
+ * ground inside it. Along a stream check the drawn water against the bed. */
+function* shoreBy(tree: Point, data: TerrainData, ground: (x:number,z:number)=>number,
+  waterAt?: (x:number,z:number)=>number) {
+  let best: Position | undefined, reach = 40
+  const local = (p: Point) => ({
+    x:tree.x+wrapDelta(tree.x,p.x,data.size), z:tree.z+wrapDelta(tree.z,p.z,data.size),
+  })
+  for (const lake of freshwaterLakesOf(data)) {
+    const centre = local(lake)
+    if (gap(tree,centre)>reach+lake.radius) continue
+    const face = Math.atan2(centre.z-tree.z,centre.x-tree.x)
+    for (let i=-6;i<=6;i++) {
+      const a = face+i*Math.PI/14
+      for (let d=3; d<=reach; d++) {
+        const p = step(tree,Math.cos(a),Math.sin(a),d)
+        if (gap(p,centre)>=lake.radius || ground(p.x,p.z)>=lake.elevation-.1) continue
+        best = { ...p,y:lake.elevation }
+        reach = d
+        break
+      }
+      yield
+    }
+  }
+  if (waterAt) for (const river of data.lava.rivers) {
+    for (let i=0;i<river.points.length;i++) {
+      if (i%128===0) yield
+      const p = local(river.points[i]), d = gap(p,tree)
+      if (d>reach) continue
+      const y = waterAt(p.x,p.z)
+      if (!(y>ground(p.x,p.z)+.04)) continue
+      best = { ...p,y }
+      reach = d
+    }
+  }
+  return best
+}
+
+export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt?: (x:number,z:number)=>number): Generator<void, BigfootHomeSite | undefined> {
   const { world, group, member } = trail, { ground } = world
   const paths = trail.redwoods ? trail.paths : member.legs.map(l => l.path)
   const home = group.stops[0], room = member.spec.species.radius
@@ -57,32 +96,39 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
     && solids.every(q => gap(p,q) > p.radius + q.radius)
     && paths.every(path => besidePath(path,p,room))
 
-  // The existing living stem is the back wall. Two great roots reach
-  // around the bed, opening towards the place where he already rests.
+  // Do not move a planted tree or any part of his walk. The wider foot
+  // belongs to the existing trunk, so test it against the paths separately.
   function* door() {
+    let dry: BigfootHomeSite['hollow']
     for (const tree of trail.redwoods ?? []) {
-      const d = gap(home,tree)
-      if (d > 22) break
+      if (gap(home,tree)>22) break
       const facing = Math.atan2(home.z-tree.z,home.x-tree.x)
-      // Tuck the back of the bed between the buttresses. A footpath
-      // beside one jamb need not rule out the whole tree.
       for (const turn of [0,1,-1,2,-2,3,-3,4,-4]) {
         yield
         const a = facing + turn*Math.PI/16, dx = Math.cos(a), dz = Math.sin(a)
         const foot = step(tree,dx,dz,tree.radius+1.18)
         const cheeks = [-1.32,-.66,0,.66,1.32].map(side => disc(step(foot,dx,dz,0,side),.74,false))
         if (!cheeks.every(clear)) continue
+        const skirt = disc(step(tree,dx,dz,1),2.56,false)
+        if (!paths.every(path=>besidePath(path,skirt,room))) continue
         const floor = levels(foot,1.85,ground)
         if (floor.rise > 1.1) continue
-        solids.push(...cheeks)
-        return { ...foot, y: floor.high+.06, dx, dz, tree }
+        const place = { ...foot, y:ground(foot.x,foot.z), dx, dz, tree, skirt, cheeks }
+        const shore = yield* shoreBy(tree,data,ground,waterAt)
+        if (shore) return { hollow:place, shore }
+        dry ??= place
+        break
       }
     }
+    if (dry) return { hollow:dry, shore:undefined }
+    const shore = yield* shoreBy(home,data,ground,waterAt)
+    return { hollow:undefined, shore }
   }
-  const hollow = yield* door()
+  const { hollow, shore } = yield* door()
+  if (hollow) solids.push(...hollow.cheeks,hollow.skirt)
 
   // Rest and patrol stops first. If the trees enclose both, try beside
-  // the existing route. Always leave him the drum, even without a pool.
+  // the existing route. Always leave him the drum, even away from water.
   function* banks() {
     yield home
     yield group.stops[1]
@@ -93,7 +139,7 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
       }
     }
   }
-  type Bank = Pick<BigfootHomeSite, 'log' | 'pond' | 'stand'> & { feet: HomeDisc[]; score: number }
+  type Bank = Pick<BigfootHomeSite, 'log' | 'stand'> & { feet: HomeDisc[]; score: number }
   function* drum() {
     let best: Bank | undefined
     for (const stand of banks()) {
@@ -106,22 +152,11 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
         const feet = [-1.12,-.56,0,.56,1.12].map(side => disc(step(log,dx,dz,0,side),.61))
         if (!feet.every(clear)) continue
         const ends = feet.map(p => ground(p.x,p.z))
-        if (Math.max(...ends) - Math.min(...ends) > .52) continue
-        if (!best) best = { log, feet, stand:seated(stand), score:Infinity }
-        for (const radius of [4.2, 3.35, 2.5, 1.8]) {
-          const cost = walk + (4.2-radius)*9
-          if (cost >= best.score) break
-          // The bank can curve round either broken end of the log.
-          for (const side of [0,1.9,-1.9,3.8,-3.8]) {
-            const p = step(log,dx,dz,radius+1.46,side), rim = disc(p,radius+.76)
-            if (!clear(rim)) continue
-            const { high, rise } = levels(p,radius,ground)
-            if (rise > .88) continue
-            const score = cost + rise*5 + Math.abs(side)*.65
-            if (score >= best.score) continue
-            best = { log, stand:seated(stand), feet:[...feet,rim], pond:{ ...p, y:high+.11, radius }, score }
-          }
-        }
+        const slope = Math.max(...ends)-Math.min(...ends)
+        if (slope>.52) continue
+        const toward = shore ? (dx*(shore.x-stand.x)+dz*(shore.z-stand.z))/Math.max(.01,gap(stand,shore)) : 0
+        const score = walk + slope*3 + 4*(1-toward)
+        if (!best || score<best.score) best = { log, feet, stand:seated(stand), score }
       }
     }
     return best
@@ -153,5 +188,5 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
     const terrain = grid.clearPath
     grid.clearPath = (path,r) => (terrain?.(path,r) ?? true) && solids.every(p => besidePath(path,p,r))
   }
-  return { hollow, log:bank.log, stand:bank.stand, pond:bank.pond, plants, solids }
+  return { hollow, log:bank.log, stand:bank.stand, shore, plants, solids }
 }

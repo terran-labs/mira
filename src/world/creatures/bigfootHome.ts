@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { uniform } from 'three/tsl'
+import { attribute, float, mix, positionView, uniform, vec3 } from 'three/tsl'
+import { resolvedQualityProfile } from '../../core/quality'
 import { faunaRange } from '../../../shared/faunaParams'
 import { nearestImage } from '../../../shared/wrap'
 import { retire } from '../../core/retire'
@@ -7,15 +8,16 @@ import { LateJob } from '../../core/sliced'
 import { applyCurve, markStaticCurveTree } from '../curve'
 import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
-import { WATER_RENDER_ORDER } from '../terrain/volcanics'
+import { BARK_RELIEF, coniferMaterial } from '../terrain/conifers/coniferMaterial'
+import { fernSurface } from '../terrain/redwoods/largeFern'
 import { carveHome } from './bigfootHomeShapes'
 import type { BigfootHomeSite } from './bigfootHomeSite'
 import { homeSolids } from './bigfootHomeSolids'
 import type { WorldFaunaContext } from './worldFauna'
 
 const levels = registerLodKind({
-  id:'alpine.redwoodHollow', levels:['near','far'], transition:'dither', shadow:'none',
-  reaches: () => [48*faunaRange.value],
+  id:'alpine.redwoodHollow', levels:['near','middle','far'], transition:'dither', shadow:'none',
+  reaches: () => [32*faunaRange.value,80*faunaRange.value],
 })
 
 /** Give the covered draw just one triangle with the final vertex layout.
@@ -24,41 +26,53 @@ function sample() {
   const g = new T.BufferGeometry()
   g.setAttribute('position',new T.Float32BufferAttribute([0,0,0, .001,0,0, 0,.001,0],3))
   g.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(9),3))
+  g.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(6),2))
+  g.setAttribute('leaf',new T.Float32BufferAttribute(new Float32Array(3),1))
   g.setIndex([0,1,2])
   g.computeVertexNormals()
   return g
 }
 
-export function redwoodHome({ game, data, sampler }: WorldFaunaContext) {
+export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaContext) {
   const { scene, camera } = game
   const root = new T.Group()
   root.name = 'Redwood hollow'
   root.visible = false
   const field = new LodField(levels,1)
-  const weights = [uniform(1),uniform(1)]
+  const atlas = groveAtlas?.()
+  const relief = resolvedQualityProfile()==='mobile' ? 0 : BARK_RELIEF
   const standIn = sample()
 
-  function part(name: string, level: number, water = false) {
-    const m = new T.MeshStandardNodeMaterial({
-      vertexColors:true, transparent:water, opacity:water ? .86 : 1, depthWrite:!water,
-      roughness:water ? .19 : .94, side:water ? T.FrontSide : T.DoubleSide,
-    })
-    m.name = name
-    m.maskNode = lodDitherKeep(weights[level])
-    applyCurve(m)
-    const mesh = new T.Mesh(standIn,m)
-    mesh.name = name
-    mesh.frustumCulled = false
-    mesh.visible = false
-    if (water) mesh.renderOrder = WATER_RENDER_ORDER
-    root.add(mesh)
-    return mesh
+  function level(name:string, far=false) {
+    const fade = uniform(1)
+    const mesh = (m:T.MeshStandardNodeMaterial,label:string) => {
+      m.name = label
+      m.maskNode = lodDitherKeep(fade)
+      applyCurve(m)
+      const part = new T.Mesh(standIn,m)
+      part.name = label
+      part.frustumCulled = false
+      part.visible = false
+      root.add(part)
+      return part
+    }
+    // The stand lends its paint to every part of the tree and to the
+    // fallen limb. A headless placement study has no forest renderer.
+    const plain = () => new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide,roughness:.87})
+    const wood = mesh(atlas ? coniferMaterial(atlas,{relief}) : plain(),name)
+    if (far) return { fade, wood, finds:undefined }
+    // The fern blades and keepsakes share a draw. Evaluate derivatives
+    // before selecting the coverage so that leaf edges stay continuous.
+    const m = plain()
+    const leaf = attribute('leaf','float')
+    const { color,coverage } = fernSurface(positionView.length())
+    m.colorNode = mix(vec3(1),color,leaf)
+    m.opacityNode = mix(float(1),coverage,leaf)
+    m.alphaTest = .5
+    return { fade, wood, finds:mesh(m,name+' interior') }
   }
-
-  const close = part('Redwood bed and drum',0)
-  const far = part('Redwood clearing',1)
-  const pool = part('Still water at the log',0,true)
-  const parts = [close,far,pool]
+  const views = [level('Fire hollow'),level('Redwood base'),level('Redwood clearing',true)]
+  const parts = views.flatMap(v=>v.finds ? [v.wood,v.finds] : [v.wood])
   markStaticCurveTree(root)
   scene.add(root)
   let site: BigfootHomeSite | undefined
@@ -66,12 +80,12 @@ export function redwoodHome({ game, data, sampler }: WorldFaunaContext) {
   let built = false
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
   function* make(place: BigfootHomeSite) {
-    const near = yield* carveHome(place,ground,false)
-    close.geometry = near.body
-    if (near.water) pool.geometry = near.water
-    yield
-    far.geometry = (yield* carveHome(place,ground,true)).body
-    yield
+    for (const [i,detail] of (['near','mid','far'] as const).entries()) {
+      const { body,finds } = yield* carveHome(place,ground,detail,data.settings.look)
+      views[i].wood.geometry = body
+      if (finds) views[i].finds!.geometry = finds
+      yield
+    }
     for (const mesh of parts) mesh.frustumCulled = true
     if (game.world) solids = homeSolids(game.world,data.size,place)
     built = true
@@ -102,11 +116,12 @@ export function redwoodHome({ game, data, sampler }: WorldFaunaContext) {
       if (!root.visible) return
       const level = field.step(0,distance*lodViewFactor(camera.fov),dt)
       const mix = field.mix[0]
-      weights[level].value = mix
-      if (mix<1) weights[field.from[0]].value = lodFadeValue(mix,true)
-      close.visible = level===0 || mix<1
-      pool.visible = !!place.pond && close.visible
-      far.visible = level===1 || mix<1
+      for (let i=0;i<views.length;i++) {
+        const v = views[i]
+        v.wood.visible = i===level || (mix<1 && i===field.from[0])
+        if (v.finds) v.finds.visible = v.wood.visible
+        v.fade.value = lodFadeValue(mix,i!==level)
+      }
     },
     dispose() {
       job?.drop()
