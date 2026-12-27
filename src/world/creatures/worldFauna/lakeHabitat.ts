@@ -83,6 +83,7 @@ export interface ResolvedFreshwaterHabitat {
 }
 
 const TAU = Math.PI * 2
+const angle = (radians: number) => Math.atan2(Math.sin(radians), Math.cos(radians))
 const clamp = (v: number, lo: number, hi: number) => !Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v
 const smooth01 = (x: number) => !(x > 0) ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x)
 const lerp = (a: number, b: number, t: number) => a + (b - a) * t
@@ -417,6 +418,7 @@ export function evaluateBeaverLodgePose(
   t: number,
   retreatDepth: number,
   out: AquaticPose,
+  crossing?: Vec2XZ & { yaw: number; leaving: boolean },
 ): AquaticPose {
   const r = clamp(retreatDepth, 0, 1)
   const ent = lodge.underwaterEntrance
@@ -427,7 +429,7 @@ export function evaluateBeaverLodgePose(
   const safePace = clamp(patrolPace, 0, 1)
   const safeSurfaceY = Number.isFinite(surfaceY) ? surfaceY : exit.y
 
-  if (r <= 1e-4) {
+  if (!r) {
     out.x = safeX
     out.z = safeZ
     out.y = safeSurfaceY
@@ -445,7 +447,8 @@ export function evaluateBeaverLodgePose(
   // Smooth 2-stage underwater retreat into the lodge:
   //   r in [0, 0.55]: curve from patrol point smoothly down to `underwaterEntrance`
   //   r in [0.55, 1.0]: glide smoothly along tunnel from `underwaterEntrance` into `lodgeInterior`
-  let x: number, y: number, z: number, tx: number, tz: number, pitch: number
+  const clearance = .28
+  let x: number, y: number, z: number, pitch: number
   if (r < 0.55) {
     const u = smooth01(r / 0.55)
     // Arc gently through `surfaceExit` on the way down so the beaver never clips the bank/dam.
@@ -457,34 +460,37 @@ export function evaluateBeaverLodgePose(
     z = lerp(q0z, q1z, u)
     const floor = land(x, z)
     const targetY = lerp(safeSurfaceY, ent.y, u * u)
-    y = Number.isFinite(floor) ? Math.max(floor + 0.28, targetY) : targetY
-    tx = ent.x - x
-    tz = ent.z - z
+    y = Number.isFinite(floor) ? Math.max(floor + clearance, targetY) : targetY
     pitch = -0.32 * Math.sin(u * Math.PI)
   } else {
     const u = smooth01((r - 0.55) / 0.45)
     x = lerp(ent.x, lodgeInterior.x, u)
-    y = lerp(ent.y, lodgeInterior.y, u)
     z = lerp(ent.z, lodgeInterior.z, u)
-    tx = lodgeInterior.x - ent.x
-    tz = lodgeInterior.z - ent.z
-    pitch = -0.14 * (1 - u)
+    // Start at the same height above the bed as the last open-water stroke.
+    // The tunnel itself can run under the bank.
+    const floor = land(ent.x, ent.z)
+    const mouthY = Number.isFinite(floor) ? Math.max(floor + clearance, ent.y) : ent.y
+    y = lerp(mouthY, lodgeInterior.y, u)
+    pitch = -.14 * Math.sin(u * Math.PI)
   }
 
-  const hLen = Math.hypot(tx, tz)
-  const travelYaw = hLen > 1e-3 ? Math.atan2(-tz, tx) : safeYaw
-  // Blend yaw smoothly from patrol heading to tunnel heading.
-  const yawBlend = smooth01(r / 0.22)
-  const diff = Math.atan2(Math.sin(travelYaw - safeYaw), Math.cos(travelYaw - safeYaw))
+  // Choose the two turns from the start of the crossing. A heading taken
+  // from the last millimetre to the mouth collapses to zero on arrival.
+  const reverse = crossing?.leaving ? Math.PI : 0
+  const tunnel = Math.atan2(ent.z - lodgeInterior.z, lodgeInterior.x - ent.x) + reverse
+  const dx = ent.x - (crossing?.x ?? safeX), dz = ent.z - (crossing?.z ?? safeZ)
+  const approach = Math.hypot(dx, dz) > 1e-3 ? Math.atan2(-dz, dx) + reverse : tunnel
+  const start = crossing?.yaw ?? safeYaw
+  const surface = approach + angle(start - approach) + angle(safeYaw - start)
   out.x = x
   out.y = y
   out.z = z
-  out.yaw = safeYaw + diff * yawBlend
-  out.pitch = pitch
+  out.yaw = lerp(surface, approach, smooth01(r / .32)) + angle(tunnel - approach) * smooth01((r - .25) / .30)
+  out.pitch = crossing?.leaving ? -pitch : pitch
   out.roll = 0
   out.submerged = smooth01(r / 0.35)
-  out.pace = Math.max(safePace, 0.65)
-  out.rest = 0
+  out.pace = lerp(safePace, Math.max(safePace, .65), out.submerged)
+  out.rest = (1 - safePace) * (1 - out.submerged)
   out.play = 0
   out.visible = r < 0.96
   return out

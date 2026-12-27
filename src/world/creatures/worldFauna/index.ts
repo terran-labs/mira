@@ -539,6 +539,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
     const lodgePose = newAquaticPose(), prior = newAquaticPose()
+    const crossing = { x: 0, z: 0, yaw: 0, leaving: false }
     let previousDepth=0
     const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
     const patrol = {
@@ -571,11 +572,18 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const pace = Math.min(1,pose.speed/cruise)
       patrol.tunnelStep=0
       if (lodge && interior) {
-        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
+        if (depth > 0 && (previousDepth === 0 || (previousDepth === 1 && depth < 1))) {
+          // Turn around only inside the lodge. A car may have held her outside.
+          crossing.leaving = patrol.inside()
+          crossing.x = pose.x
+          crossing.z = pose.z
+          crossing.yaw = pose.yaw
+        }
+        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose, crossing)
         // Sample the two phases at the same patrol point. A changing route
         // or a suddenly clear way home cannot add to the timed dive.
         if (previousDepth!==depth) {
-          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior)
+          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior, crossing)
           patrol.tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
         }
         previousDepth=depth
