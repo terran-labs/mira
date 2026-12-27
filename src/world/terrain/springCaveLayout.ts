@@ -5,7 +5,8 @@
  */
 import { defineParam } from '../../../shared/params'
 import { wrapDelta } from '../../../shared/wrap'
-import { type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS } from './generate'
+import { type TerrainData, SPAWN_BLEND_RADIUS } from './generate'
+import { slicedPass } from './slicedPass'
 import { hasSpringHeadwaterSupport } from './hydrology'
 import { findDrops, RIVER_LAVA_DEPTH, type LavaRiver } from './lava'
 import { perlin, rng, smoothstep, subSeed } from './noise'
@@ -219,9 +220,7 @@ function connectSpring(data: TerrainData, ground: HeightSampler, river: LavaRive
   })
 }
 
-export const springCavesPass: TerrainPass = {
-  name: 'springCaves',
-  run(data: TerrainData): void {
+export const springCavesPass = slicedPass('springCaves', function* (data) {
     if (data.settings.dry > 0 || data.lava.rivers.length === 0) {
       data.caves = []
       return
@@ -247,6 +246,7 @@ export const springCavesPass: TerrainPass = {
       const r = data.lava.rivers[ri]
       if (r.overflow || r.points.length < 4) continue
       remainingEligible--
+      yield
       const p0 = r.points[0]
       const p2 = r.points[2]
       const [dirX, dirZ] = normalize2(p2.x - p0.x, p2.z - p0.z)
@@ -436,8 +436,8 @@ export const springCavesPass: TerrainPass = {
     }
 
     for (const river of data.lava.rivers) {
+      yield
       if (!river.source && !river.overflow && river.points.length > 1) connectSpring(data, s, river, cavesByRiver.get(river))
     }
     data.caves = caves
-  },
-}
+})

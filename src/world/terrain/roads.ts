@@ -29,6 +29,7 @@ import {
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
+import type { SliceStep } from '../../core/sliced'
 import { slicedPass } from './slicedPass'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
@@ -511,7 +512,7 @@ function rayWithin2D(px: number, pz: number, dx: number, dz: number, dist: numbe
  * between adjacent spawn corridors while keeping the central foot/caldera, spawn pads,
  * tile seams, and river spillway clear. Uses integer/IEEE arithmetic only.
  */
-function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, extraAvoid: readonly Road[] = []): Road[] {
+function* hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: readonly Road[], main: Road, extraAvoid: readonly Road[] = []): Generator<SliceStep, Road[]> {
   const sset = data.settings
   if (sset.hillRoads <= 0) return []
   const L = data.layout
@@ -1073,6 +1074,7 @@ function hillRoads(data: TerrainData, s: HeightSampler, foot: Road, approaches: 
     for (const wp of pickedWps) {
       for (const [a0, b0] of pairs) {
         if (sq(a0.pt.x - b0.pt.x) + sq(a0.pt.z - b0.pt.z) < sq(90)) continue
+        yield
         const road = traceRoute(a0, b0, wp)
         if (!road) continue
         let minY = Infinity
@@ -1531,7 +1533,7 @@ function alignCrossing(primary: Road, secondary: Road): void {
 
 /** A folded climb on the arrival flank. Each reversal is a pair of quarter-circle
  * Beziers. The tread stays wide at the inside of the turn even on small planets. */
-function massifRoads(data: TerrainData, s: HeightSampler, style: number): { roads: Road[]; meta: Omit<PendingRoadFinalize, 'preHeights' | 'postHeights'> } {
+function* massifRoads(data: TerrainData, s: HeightSampler, style: number): Generator<SliceStep, { roads: Road[]; meta: Omit<PendingRoadFinalize, 'preHeights' | 'postHeights'> }> {
   const { volcano: v, summitHeight, spawnRadius } = data.layout
   const R = v.radius
   const random = rng(subSeed(data.seed, 318))
@@ -1687,7 +1689,9 @@ function massifRoads(data: TerrainData, s: HeightSampler, style: number): { road
   alignCrossing(main, foot)
   const outsideOutlet = (road: Road) => road.points.every(p => rayDist2D(p.x - v.x, p.z - v.z, sx, sz) >= clearance)
   const rawApproaches = approachRoads(data, s, foot).filter(outsideOutlet)
-  const hills = hillRoads(data, s, foot, rawApproaches, main).filter(outsideOutlet)
+  yield
+  const hills = (yield* hillRoads(data, s, foot, rawApproaches, main)).filter(outsideOutlet)
+  yield
   return {
     roads: [main, rim, foot, ...rawApproaches, ...hills],
     meta: {
@@ -2226,7 +2230,7 @@ export const roadsPass = slicedPass('roads', function* (data) {
     const style = data.layout.massif
     const legacySave = isLegacyAlpineSave(data)
     if (style) {
-      const { roads, meta } = massifRoads(data, s, style)
+      const { roads, meta } = yield* massifRoads(data, s, style)
       data.roads = roads
       yield
       gradeMassifBanks(data)
@@ -2262,7 +2266,7 @@ export const roadsPass = slicedPass('roads', function* (data) {
     alignCrossing(main, foot)
     const rawApproaches = approachRoads(data, s, foot)
     yield
-    const hills = hillRoads(data, s, foot, rawApproaches, main)
+    const hills = yield* hillRoads(data, s, foot, rawApproaches, main)
     yield
     data.roads = [main, rim, foot, ...rawApproaches, ...hills]
     const preHeights = legacySave ? null : data.heights.slice()
