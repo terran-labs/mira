@@ -13,6 +13,7 @@ import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { creatureRoom } from '../events'
+import { fireLightFor } from '../fireLight'
 import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreatureMember, CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
@@ -94,12 +95,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     model.rig.tread = land
     const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
-    return { root, model, member, frame, visitor }
+    const light = fireLightFor(root, sampler, .65*member.spec.scale, game.renderer)
+    return { root, model, member, frame, visitor, light }
   }
   const moth = (pose: FamilyPose['moths'][number], n: number) => {
     const wing = joint(top, 'Cinder moth ' + (n + 1))
     wing.scale.setScalar(pose.scale)
-    return { root: wing, model: cinderMoth(coat, wing, n % 4), pose }
+    const model = cinderMoth(coat, wing, n % 4)
+    return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer) }
   }
   const families: (ReturnType<typeof tortoise> & { moths: ReturnType<typeof moth>[] })[] = []
   for (const [i, member] of group.members.entries()) {
@@ -190,6 +193,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         root.userData.level = 0
         extra--
       } else root.userData.level = d < middle * middle ? 1 : 2
+    }
+    if (top.visible) for (const family of families) {
+      if (family.root.visible) family.light(dt)
+      for (const wing of family.moths) if (wing.root.visible) wing.light(dt)
     }
     if (!frozen) guards.update(dt, seconds, vehicles, top.position)
     batch.sync()
