@@ -30,6 +30,7 @@ import { PLANT_SHADOW_LAYER } from './terrain/plantShadows'
 import { usesGlacialDaylight } from './terrain/worldTraits'
 import { IBL_GROUND_BOUNCE_GAIN, SkyEnvironmentMap } from './sky/SkyEnvironmentMap'
 import { AlienSkyMesh } from './sky/AlienSkyMesh'
+import { paintedDeckLook } from './sky/paintedDeck'
 import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
@@ -82,9 +83,9 @@ import { wrapDelta } from '../../shared/wrap'
 import { discharge, volcanicSky } from './weather/volcanicSky'
 import { seaLevel } from './seaLevel'
 import { advanceCloudDrift } from './weather/clouds'
-import { createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
+import { WEATHER_PICTURE_READERS, createWeatherMap, weatherMapTargetCells, type WeatherMap } from './weather/weatherMap'
 import { createWorldWeather } from './weather/worldWeather'
-import { adoptSharedWeather, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, weatherShared } from './weather/params'
+import { adoptSharedWeather, adoptSystemSpeed, atmosphereValue, AURORA_CYCLE_SECONDS, auroraFrequency, nightClouds, rareSkyEnvelope, sharedWeather, storminess, sunDogFrequency, systemSpeed, weatherShared, weatherSystemSpeed } from './weather/params'
 import { AURORA_MIN_LEVEL, AURORA_STYLE_STRENGTH, auroraPoleHeading, auroraSeed, auroraStyleFor, turnToward, auroraTonight, auroraWeatherFade, nightNumber, skyAuroraHeight, skyAuroraSpeed, skyAuroraStyle } from './sky/aurora'
 import { sunDogForceFloor, sunDogOccurrence } from './sky/sunDogOccurrence'
 import { sunDayEpoch } from './sky/dayParams'
@@ -551,7 +552,7 @@ export function createEnvironment(
     game.camera.far = far
     game.camera.updateProjectionMatrix()
   }
-  adoptSharedWeather() // before anything of this world is built from it
+  adoptSharedWeather(); adoptSystemSpeed() // before anything of this world is built from them
   const sky = new AlienSkyMesh()
   // Manual Settings level picks pin the governor level while leaving gfx.auto true; diagnostic
   // sweeps leave pinned=false and gfx.auto=true so Auto-drop latching still runs during sweeps (#408).
@@ -927,6 +928,7 @@ export function createEnvironment(
   const discoverReflections = () => {
     castForPreparation()
     sky.discoverViewLut(game.renderer)
+    weatherMap.discover(game.renderer)
     reflections.discover()
   }
   const prepareWorldDraw = () => {
@@ -952,6 +954,8 @@ export function createEnvironment(
       aerialLive.altitude = altitude
     }
     sky.updateViewLut(game.renderer)
+    // Before the capture below, which may have cloud in it.
+    weatherMap.draw(game.renderer)
     const elapsed = reflectionElapsed
     reflectionElapsed = 0
     reflections.update(elapsed, P.shadowQuality.value, snapReflections)
@@ -971,10 +975,7 @@ export function createEnvironment(
     sky.cloudNightGlow.value = nightClouds.value
   }
   applyUniforms()
-  const weatherMap = createWeatherMap(
-    _terrain,
-    () => weatherMapTargetCells(postClouds.value, weatherCloudShadows.value, skyLimbShafts.value),
-  )
+  const weatherMap = createWeatherMap(_terrain, weatherMapTargetCells)
   // Fog and cloud read each other once, when either map is rebuilt (fogBridge.ts, post.cloudFogBridge).
   const fogCloudBridge = createFogCloudBridge(banks, weatherMap)
   if (!deferFogMap) fogCloudBridge.update()
@@ -1045,20 +1046,31 @@ export function createEnvironment(
     updateCloudShadow(f)
   }
 
-  // One weather for everyone (#954) is another shader wherever cloud noise turns, so a switch of it waits for the
+  // One weather for everyone (#954) is another shader wherever cloud noise turns, so there a switch of it waits for the
   // settings veil, whoever made it: for a guest it comes from the room. The veil has two gaps of its own, where the
   // change applies at once and is built in view: a paused Ultra capture, and a viewer with no Shell over the game.
-  const switchSharedWeather = () => {
-    if (sharedWeather() === weatherShared.value > 0) return
-    const apply = () => { if (!envDisposed) adoptSharedWeather() }
+  const behindVeil = (adopt: () => void) => {
+    const apply = () => { if (!envDisposed) adopt() }
     if (game.quality) game.quality.preparePostChange('Updating the weather', apply)
     else apply()
   }
+  /** Some cloud drawn may turn on that clock (sharedTurn): the march's second look, or the painted deck. Where none does there is nothing to build. */
+  const cloudsTurn = () => postClouds.value > 0 && postCloudLook.value >= 2 || paintedDeckLook() > 0
+  const switchSharedWeather = () => {
+    if (sharedWeather() === weatherShared.value > 0) return
+    if (cloudsTurn()) behindVeil(adoptSharedWeather)
+    else adoptSharedWeather()
+  }
+  // Weather that starts to travel brings a pass with it, and weather that stops drops one. From one speed to another builds nothing.
+  const switchSystemSpeed = () => {
+    if (systemSpeed() === weatherSystemSpeed.value) return
+    if (systemSpeed() > 0 && weatherSystemSpeed.value > 0) adoptSystemSpeed()
+    else behindVeil(adoptSystemSpeed)
+  }
   const unlisten = params.onChange((id, value) => {
     if (id === weatherShared.def.id) switchSharedWeather()
-    if (id === postClouds.def.id || id === weatherCloudShadows.def.id || id === skyLimbShafts.def.id) {
-      ensureWeatherResolution()
-    }
+    if (id === weatherSystemSpeed.def.id) switchSystemSpeed()
+    if (WEATHER_PICTURE_READERS.includes(id)) ensureWeatherResolution()
     if (/^(sky|sun|weather)\./.test(id) || id === 'world.atmosphere') reflections.invalidate()
     if (id === P.shadowQuality.def.id) buildLight(value as number)
     else if (id === captureShadowFar.def.id) {
