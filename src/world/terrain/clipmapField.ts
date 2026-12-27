@@ -840,11 +840,15 @@ export class ClipmapField {
         out.xyz.assign(cav)
       })
       // insetFrame.w = share + 2 * round(ao * 255): where the inset stands over a carved pit its own
-      // pre-carve occlusion stands in for the atlas's, which describes the pit.
+      // pre-carve occlusion stands in for the atlas's, which describes the pit. Below zero the atlas
+      // holds the hill itself, over a land cave: there only the light is the inset's own, and its ash,
+      // cavity and road stay the hill's (#1383).
       If(isInset, () => {
-        const code = insetFrame.w.mul(0.5).floor()
-        const share = insetFrame.w.sub(code.mul(2)).clamp(0, 1)
-        out.assign(mix(vec4(0, code.mul(1 / 255), 0, ROAD_DIST_CAP), out, share))
+        const w = insetFrame.w.abs()
+        const code = w.mul(0.5).floor()
+        const share = w.sub(code.mul(2)).clamp(0, 1)
+        const own = code.mul(1 / 255)
+        out.assign(mix(select(insetFrame.w.lessThan(0), vec4(out.x, own, out.zw), vec4(0, own, 0, ROAD_DIST_CAP)), out, share))
       })
       return out
     })().toVarying('vClipAttrs')

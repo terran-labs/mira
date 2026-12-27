@@ -32,7 +32,8 @@ import type { HeightSampler } from '../sampler'
 import { worldSpringCaveGlow } from '../springCaveLayout'
 import { smoothstep } from '../noise'
 import { shapeYetiVault } from './yetiVault'
-import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
+import { type CavernPlacement, floorAt, isVolcanoChamber, toLocal } from './cavernShape'
+import { terrainNormalAt } from './realHoles'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
@@ -350,10 +351,12 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
  * surface). Positions are metres from (wx, 0, wz). `cover` is how far each vertex lies under a cave's
  * roof or toward the cave's own stone, 0 to 1; there the atlas gives way to `edgeLight`, which both
- * materials hold where they meet.
+ * materials hold where they meet. `whole`: the atlas holds the hill itself here, over a land cave, so
+ * only the light gives way; ash, cavity and road stay the hill's. Without that the floor in a mouth lay
+ * as a slab of bare dust on Fire's ash (#1383).
  */
 function* insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array): Generator<void, THREE.BufferGeometry> {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array, whole = false): Generator<void, THREE.BufferGeometry> {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -369,9 +372,9 @@ function* insetGeometry(name: string, positions: Float32Array, normals: Float32A
     // or a magma chamber, once took the throat's shade out in the open and stood dark in its hill (#1383).
     const near = cover?.[i] ?? 0, pit = t * t * (3 - 2 * t) * (1 - near), rest = near + pit, hill = ao?.[i] ?? 1
     const light = rest > 0 ? (near * (edgeLight?.[i] ?? hill) + pit * hill) / rest : hill
-    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths (clipmapField.ts).
+    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths, below zero for `whole` (clipmapField.ts).
     const own = Math.round(Math.min(1, Math.max(0, light)) * 255)
-    frame[i * 4 + 3] = 1 - rest + 2 * own
+    frame[i * 4 + 3] = (1 - rest + 2 * own) * (whole ? -1 : 1)
   }
   const g = new THREE.BufferGeometry()
   g.name = name
@@ -412,6 +415,9 @@ function shadeEntrance(geo: THREE.BufferGeometry, c: CavernPlacement): void {
 }
 
 export { OUTER_ROCK_ISO }
+
+/** Rock this close to a cave's floor line is its floor, metres. */
+const MOUTH_FLOOR = 1.5
 
 /**
  * Split the rock mesh along a smooth per-vertex iso-contour (`outerScore == OUTER_ROCK_ISO`)
@@ -626,6 +632,7 @@ function* buildSplitRockGeometries(
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
   const oLight = wrap ? new Float32Array(oCount) : undefined
+  const hillNormal = [0, 1, 0]
   for (let i = 0; i < oCount; i++) {
     if (i % MESH_BATCH === 0) yield
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
@@ -636,8 +643,20 @@ function* buildSplitRockGeometries(
     oAo[i] = aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
     if (oLight) oLight[i] = lightF[vi]
+    // The floor of a land cave's mouth crosses the hill's own ground in front of it. In the open the two are one
+    // surface and take one light: the hill's daylight and slope, down to 1.5 m under the hill.
+    if (!cover || !placement.realHole || oNor[i3 + 1] <= 0.3) continue
+    const x = oPos[i3] + wx, y = oPos[i3 + 1], z = oPos[i3 + 2] + wz
+    if (y > floorAt(placement, toLocal(placement, x, z, local).s) + MOUTH_FLOOR) continue
+    const open = smoothstep(0.3, 0.8, oNor[i3 + 1]) * (1 - smoothstep(0, 1.5, sampler.heightAt(x, z) - y))
+    if (open <= 0) continue
+    cover[i] *= 1 - open
+    terrainNormalAt(sampler.data, x, z, hillNormal, 0)
+    for (let k = 0; k < 3; k++) oNor[i3 + k] += (hillNormal[k] - oNor[i3 + k]) * open
+    const l = Math.hypot(oNor[i3], oNor[i3 + 1], oNor[i3 + 2])
+    for (let k = 0; k < 3; k++) oNor[i3 + k] /= l
   }
-  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight)
+  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight, wrap && Boolean(placement.realHole))
   if (!wrap) return { rockGeo, outerGeo }
   // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
   // walls and roof, all of the lip that is not the hill's old surface, stay in the rock's shadow.
