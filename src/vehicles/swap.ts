@@ -24,6 +24,8 @@ import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { planBoarding } from './rey/buggyBoarding'
+import { BuggyTransfer } from './rey/buggyTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
@@ -228,7 +230,9 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
+  let transfer: { look: OmegaTransfer | BuggyTransfer; presentation: SwapPresentation } | null = null
+  // Only a car the local player actually left is available for the return.
+  let parked: MiraBuggy | undefined
   const cancelTransfer = () => {
     transfer?.look.cancel()
     transfer = null
@@ -388,31 +392,43 @@ export function createVehicleSwapper(
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
         const effect = presentation?.materialize
-        if (previous instanceof Rey && baseKind !== 'rey') {
-          const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
+        let boarding = presentation?.permitted() && previous instanceof MiraBuggy && next instanceof Rey
+          ? planBoarding(previous, next, false, terrain, pose, presentation.wasHeld)
+          : previous instanceof Rey && parked && next === parked && presentation?.permitted()
+            ? planBoarding(parked, previous, true, terrain, pose, presentation.wasHeld)
+            : undefined
+        if (boarding || (previous instanceof Rey && baseKind !== 'rey')) {
+          const climb = !!(animateTransfer && effect && previous instanceof Rey && next instanceof Omega && next.craft.sculpted
             && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
-          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
+          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb, boarding)
           if (!mark) {
             next.setParked(true)
             return previous
           }
           position.copy(mark.at)
           rotation.copy(mark.facing)
-          if (effect) animateTransfer = mark.climb
+          if (!mark.climb) boarding = undefined
+          if (effect) animateTransfer = !boarding && mark.climb
         } else if (animateTransfer && effect && previous instanceof Omega && next instanceof Rey) {
           const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
             ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
           if (mark?.climb) position.copy(mark.at)
           else animateTransfer = false
         }
-        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
-        next.teleport(position, place.heading)
+        parked?.object.removeFromParent()
+        parked = undefined
+        // Re-enable the parked body exactly where it was. Placing it anew
+        // would turn it towards the rider and lose the original suspension pose.
+        if (!boarding?.entering) {
+          if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
+          next.teleport(position, place.heading)
+        }
         next.setParked(false)
-        // Teleport resets the cached controller. Seed the exact pose and interpolation before
-        // handing the new rig to effects, camera and room listeners.
-        next.snapPose(position, rotation)
-        next.object.position.copy(position)
-        next.object.quaternion.copy(rotation)
+        if (!boarding?.entering) {
+          next.snapPose(position, rotation)
+          next.object.position.copy(position)
+          next.object.quaternion.copy(rotation)
+        }
         next.isLocal = previous.isLocal
         next.id = previous.id
         next.name = previous.name
@@ -433,8 +449,10 @@ export function createVehicleSwapper(
           next.input[axis] = game.input.state[axis]
         }
         const linear = pose.linvel, angular = pose.angvel
-        next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
-        next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        if (!boarding?.entering) {
+          next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
+          next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        }
         // The old vehicle's zorb ball goes with it; the zorb toggle is the player's and carries in
         // the input, so the new vehicle grows its own ball if the mode is still on.
         previous.zorb.remove()
@@ -452,7 +470,13 @@ export function createVehicleSwapper(
           game.remove(previous, false)
           previous.setParked(true)
         }
-        if (animateTransfer && presentation) {
+        if (boarding && presentation) {
+          if (!boarding.entering) {
+            parked = boarding.car
+            game.scene.add(parked.object)
+          }
+          transfer = { look: new BuggyTransfer(boarding), presentation }
+        } else if (animateTransfer && presentation) {
           const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
             ? OmegaTransfer.start(game.scene, previous, next, true, terrain, effect)
             : previous instanceof Omega && next instanceof Rey
@@ -462,7 +486,7 @@ export function createVehicleSwapper(
         }
         next.standHold = wasStanding || Boolean(transfer?.look.entering)
         // A dismount already has a visible rider. Only the truck gets a beam.
-        if (effect && (!transfer || transfer.look.entering)) {
+        if (effect && !boarding && (!transfer || transfer.look.entering)) {
           void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })
         }
         return next
@@ -474,6 +498,7 @@ export function createVehicleSwapper(
       if (disposed) return
       disposed = true
       cancelTransfer()
+      parked?.object.removeFromParent()
       delete game.scene.userData.playerVehicleCache
       detach()
       for (const vehicle of cache.values()) if (vehicle !== slot.current) vehicle.dispose()
@@ -491,8 +516,11 @@ export function createVehicleSwapper(
     update(dt) {
       if (!transfer) return
       const { look, presentation } = transfer
-      if (!presentation.permitted()) cancelTransfer()
-      else if (look.update(dt, slot.current, presentation.isHeld(look.active))) transfer = null
+      if (look instanceof BuggyTransfer && game.isPaused) return
+      if (!presentation.permitted()) {
+        if (look instanceof BuggyTransfer && look.entering) look.finish()
+        else cancelTransfer()
+      } else if (look.update(dt, slot.current, presentation.isHeld(look.active))) transfer = null
     },
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current

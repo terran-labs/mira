@@ -886,6 +886,9 @@ export class MiraBuggy extends Vehicle {
     return this.skinReady
   }
 
+  /** Only the generated cabin can supply reliable palm and foot contacts. */
+  getEntryPoints() { return this.skinReady ? this.skin?.entry : undefined }
+
   override get mountsUnseen(): boolean { return !!this.mounting }
   override async waitForCoveredBody(): Promise<boolean> {
     return !!(await this.mounting?.ready) && !this.disposed
