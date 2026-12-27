@@ -1898,7 +1898,7 @@ export class Room {
       let changed = false
       const accepts = (id: string) => {
         const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
-        return !(this.createdWorld && (identity || id === 'terrain.look'))
+        return !BUILDER_PARAMS.has(id) && !(this.createdWorld && (identity || id === 'terrain.look'))
           && !(wrongPlanet && identity)
           && !(alpine && (!this.vacant || wrongPlanet) && Object.hasOwn(alpine, id))
       }
