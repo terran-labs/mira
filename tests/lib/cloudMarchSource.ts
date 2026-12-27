@@ -15,12 +15,18 @@ const hazeInput = () => {
   }
 }
 
-/** The cloud march as Cinematic builds it, through three's own shader builder. */
-export function marchSource(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder, f16: boolean, options: { airFloor?: boolean; skySun?: boolean; groundLight?: boolean; shape?: number; steps?: number } = {}): { vertex: string; fragment: string } {
+/** A number the march works out once a frame, and what works it out. */
+export interface FrameValue { value: unknown; update(frame: { renderId: number }): void }
+
+/**
+ * The cloud march as Cinematic builds it, through three's own shader builder. `clouds` adds to what the world tells the march.
+ * That object is handed back, for a test to change as the game does, with the numbers the march reads anew each frame.
+ */
+export function marchSource(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE.GLSLNodeBuilder, f16: boolean, options: { airFloor?: boolean; skySun?: boolean; groundLight?: boolean; shape?: number; steps?: number } = {}, clouds: Record<string, unknown> = {}): { vertex: string; fragment: string; clouds: Record<string, unknown>; perFrame: FrameValue[] } {
   const camera = { projInv: uniform(new THREE.Matrix4()), camWorld: uniform(new THREE.Matrix4()), camPos: uniform(new THREE.Vector3(0, 6, 0)) }
   const source = {
     sunDirection: new THREE.Vector3(0.4, 0.6, 0.7).normalize(), sunColor: new THREE.Color(1, 0.98, 0.95), horizonColor: new THREE.Color(0.5, 0.7, 0.95),
-    clouds: { coverage: 0.2, density: 0.16, atmosphere: 1, scale: 0.00017, elevation: 0.8, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048, look: 2, haze: hazeInput() },
+    clouds: { coverage: 0.2, density: 0.16, atmosphere: 1, scale: 0.00017, elevation: 0.8, speed: 0, offset: { x: 0, y: 0 }, worldSize: 2048, look: 2, haze: hazeInput(), ...clouds } as Record<string, unknown>,
   }
   const volume = cloudVolumeStrata(texture(new THREE.DepthTexture(2, 2)), camera as never, source as never, { scale: 0.5, steps: 24, lightTaps: 3, look: 2, adaptive: true, ...options }) as unknown as { node: THREE.Node }
   const material = new THREE.MeshBasicNodeMaterial()
@@ -31,8 +37,8 @@ export function marchSource(Builder: typeof THREE.WGSLNodeBuilder | typeof THREE
   Object.assign(renderer.backend, { renderer })
   renderer.hasFeature = (feature: string) => f16 && feature === 'shader-f16'
   ;(renderer as unknown as { hasCompatibility: () => boolean }).hasCompatibility = () => false
-  const b = new Builder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; build(): void; vertexShader: string; fragmentShader: string }
+  const b = new Builder(mesh, renderer) as unknown as { scene: THREE.Scene; camera: THREE.Camera; lightsNode: THREE.LightsNode; build(): void; vertexShader: string; fragmentShader: string; updateNodes: FrameValue[] }
   b.scene = new THREE.Scene(); b.scene.add(mesh); b.camera = new THREE.PerspectiveCamera(); b.lightsNode = new THREE.LightsNode().setLights([new THREE.HemisphereLight()])
   b.build()
-  return { vertex: b.vertexShader, fragment: b.fragmentShader }
+  return { vertex: b.vertexShader, fragment: b.fragmentShader, clouds: source.clouds, perFrame: b.updateNodes }
 }

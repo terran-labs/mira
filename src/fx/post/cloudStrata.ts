@@ -645,12 +645,14 @@ export function cloudVolumeStrata(
       s.airGrade.set(a.pale, 1, 2 * a.radius, Math.exp(-Math.min(a.altitude, a.top) * a.invHr))
     }
     s.sunY = sunDirection.y
+    // The Mire keeps the dark sky of its own cloud look (#1321): neither light there, read each frame as that look is.
+    const keepsDark = mireSporeVeilActive(clouds.look)
     if (options.skySun) {
-      const strength = postCloudSun.value
+      const strength = keepsDark ? 0 : postCloudSun.value
       if (sky && strength > 0) s.skySun.fromArray(skySunCurve(sky.params, sky.intensity)).multiplyScalar(strength)
       else s.skySun.set(0, 0, 0, 0)
     }
-    if (options.groundLight) cloudGroundLight(s.base, sky ? postCloudGround.value : 0, s.ground)
+    if (options.groundLight) cloudGroundLight(s.base, sky && !keepsDark ? postCloudGround.value : 0, s.ground)
     return s
   }
   type Frame = { renderId?: number }

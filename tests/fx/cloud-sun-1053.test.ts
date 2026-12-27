@@ -2,7 +2,8 @@
  * The two lights a cloud was missing (issue 1053): the sky's own sun (post.cloudSun) and the sunlit ground's light on its
  * base (post.cloudGround). What must stay true at any setting and on any world, a player's own included: clouds are never
  * darker for them, do not glow at sunset or at night, never jump in brightness as the sun moves, keep the ground's own
- * colour, and are never non-finite; at 0 the march is today's shader; and moving either by hand is covered.
+ * colour, and are never non-finite; at 0 the march is today's shader; moving either by hand is covered; and the Mire keeps
+ * its own dark sky (#1321).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -13,6 +14,7 @@ import { postCloudGround, postCloudSun } from '../../src/fx/post/params'
 import { applyBounce, lightBounce } from '../../src/world/lightRig'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { currentSkyParams, skyTurbidity, sunIntensity } from '../../src/world/sky/skyParams'
+import { mireSporeVeil } from '../../src/world/weather/mireSporeVeil'
 import { atmosphereValue } from '../../src/world/weather/params'
 import { marchSource, shaderReads } from '../lib/cloudMarchSource'
 import { shaderScopeErrors } from '../lib/shaderScope'
@@ -20,7 +22,7 @@ import { shaderScopeErrors } from '../lib/shaderScope'
 const SETTINGS = [postCloudSun, postCloudGround]
 afterEach(() => {
   vi.unstubAllGlobals()
-  for (const p of SETTINGS) params.set(p.def.id, p.def.default, 'preset')
+  for (const p of [...SETTINGS, mireSporeVeil]) params.set(p.def.id, p.def.default, 'preset')
   applyPlanet('volcanic', 1, { source: 'preset' })
 })
 const sky = () => ({ params: currentSkyParams(), intensity: sunIntensity.value })
@@ -117,4 +119,36 @@ describe('both settings in the march (#1053)', () => {
       expect(built.size, name).toBe(5)
     }
   }, 30_000)
+
+  it('leave the Mire its own dark sky, and are back at once in a world a player changes to', () => {
+    const rgb: [number, number, number] = [0.3, 0.4, 0.5]
+    const { clouds, perFrame } = marchSource(THREE.WGSLNodeBuilder, false, { skySun: true, groundLight: true }, { sky: { params: currentSkyParams(), intensity: sunIntensity.value, zenith: rgb, toward: rgb, twilight: rgb, aurora: rgb } })
+    let renderId = 0
+    const go = (world: string): void => {
+      applyPlanet(world, 1, { source: 'preset' })
+      Object.assign(clouds, { look: Number(params.get('terrain.look')!.value) })
+      Object.assign(clouds.sky as object, { params: currentSkyParams(), intensity: sunIntensity.value })
+    }
+    const vectors = perFrame.filter(n => n.value instanceof THREE.Vector3 || n.value instanceof THREE.Vector4)
+    const frame = (): string[] => { renderId++; return vectors.map(n => { n.update({ renderId }); return (n.value as THREE.Vector4).toArray().join() }) }
+    const set = (sun: number, ground: number): void => { params.set(postCloudSun.def.id, sun); params.set(postCloudGround.def.id, ground) }
+    // The two lights are the numbers that move with the two settings, and no other does.
+    go('alpine'); set(0, 0)
+    const none = frame()
+    set(0.3, 0.5)
+    const alpine = frame(), lights = alpine.flatMap((v, i) => v === none[i] ? [] : [i])
+    expect(lights).toHaveLength(2)
+    const now = (): string[] => { const all = frame(); return lights.map(i => all[i]) }, on = lights.map(i => alpine[i]), off = ['0,0,0,0', '0,0,0']
+    expect(now()).toEqual(on)
+    // There and back twice with nothing built again, and the settings left where they were.
+    for (let n = 0; n < 2; n++) {
+      go('swamp')
+      expect(now().sort()).toEqual([...off].sort())
+      go('alpine')
+      expect(now()).toEqual(on)
+    }
+    // It is the Mire's own cloud look that keeps them out: a host who turns that off has them there too.
+    go('swamp'); params.set(mireSporeVeil.def.id, 0)
+    for (const v of now()) expect(off).not.toContain(v)
+  })
 })
