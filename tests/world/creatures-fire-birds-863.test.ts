@@ -13,6 +13,7 @@ import { birdEncounter, sampleBirds } from '../../src/world/creatures/obsidianFa
 import { glassBankSteps, onBank, perchOf, ROOSTS, type GlassBank } from '../../src/world/creatures/obsidianFauna/glassBank'
 import { GLASSWING_SPEED, GRIP_OFFSET } from '../../src/world/creatures/obsidianFauna/glassFlight'
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
+import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { setVehicleDeflector, type WorldPerson } from '../../src/world/people'
@@ -580,4 +581,33 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
   expect(wildlifeSourceCount()).toBe(before)
   expect(trackedAcrossWater().size).toBe(water)
   expect(scene.children).toHaveLength(0)
+})
+
+// A brush stroke in build mode makes them again (#542). Each one put the graphics cover over the game for a third of a second.
+it('asks for no cover when they are made again in the coat that was drawn', () => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera(), keep = new Keepsakes()
+  type Cover = { precompileMeshes(): Iterable<T.Mesh> }
+  let warm: Cover | undefined, requests = 0
+  const quality = {isUltraCapturing:false,preparePostChange(){ requests++ }}
+  const game = {scene,camera,quality,isPaused:false,worldInView:true,isApplyingQuality:false,add(c:Cover){ warm=c },remove(){}}
+  const ctx = {game,sampler:{heightAt:land},liquidHeightAt:()=>-10,data:{seed,size:2048}} as unknown as WorldFaunaContext
+  const make = () => {
+    const family = keep.make('fire-glass-birds',()=>atBank(ctx,bank))
+    family.skins.bodies.now()
+    family.update(0)
+    return family
+  }
+  const first = make()
+  expect(requests,'never drawn: they wait for a cover').toBe(1)
+  expect(first.skins.top.visible).toBe(false)
+  const pane = [...warm!.precompileMeshes()].find(m=>!Array.isArray(m.material) && m.material.transparent)!
+  Reflect.apply(pane.onAfterRender,pane,[])
+  first.update(.1)
+  expect(first.skins.top.visible).toBe(true)
+  first.dispose()
+  const again = make()
+  expect(requests).toBe(1)
+  expect(again.skins.top.visible).toBe(true)
+  again.dispose()
+  keep.dispose()
 })
