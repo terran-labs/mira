@@ -47,6 +47,7 @@ import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { waterUnderwater } from '../water/underwater'
 import { Clipmap, clipmapLayoutFor, clipmapReach } from '../water/clipmap'
 import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
@@ -545,6 +546,7 @@ export class Volcanics implements System {
   }
   // Sea water and unified inland water (still lakes/pools carry settled confluence=(1,1) attributes).
   private ocean?: ReturnType<typeof createWaterSurface>
+  private singingOcean?: ReturnType<typeof createWaterSurface>
   private basinWater?: ReturnType<typeof createWaterSurface>
   private newSea!: ReturnType<typeof createWaterSurface>
   private readonly newRiver = createWaterSurface('river')
@@ -1021,24 +1023,43 @@ export class Volcanics implements System {
     this.bed = this.groundFor(data, qualityOnly)
     yield
     this.builtSea = this.bed.reference
-    const previousSea = this.newSea
-    this.newSea = hasMountainLakeWater(data)
-      ? (this.basinWater ??= createWaterSurface('sea', true))
-      : (this.ocean ??= createWaterSurface('sea'))
-    if (previousSea !== this.newSea) this.sunDirtyMask |= 1
-    for (const w of [this.newSea, this.newRiver]) { w.setColours(palette.seaShallow, palette.seaDeep); w.setBed(this.bed) }
-    if (hasMountainLakeWater(data)) {
-      // #762: a clear mountain lake, dark blue-green in depth (the owner's reference), not turquoise.
-      this.newSea.setColours(0x2e5f52, 0x0a2c35)
+    const bed = this.bed, lake = hasMountainLakeWater(data)
+    const selectSea = (water: ReturnType<typeof createWaterSurface>) => {
+      if (this.newSea !== water) this.sunDirtyMask |= 1
+      this.newSea = water
+      if (lake) water.setColours(0x2e5f52, 0x0a2c35) // Clear mountain lake (#762).
+      else water.setColours(palette.seaShallow, palette.seaDeep)
+      water.setBed(bed)
+      water.setCanopy?.(data)
+      water.setWaveSource(() => { SEA_BODY.frozen = waterSeaFrozen.value; return liquidWaves(SEA_BODY) })
     }
-    // The shore's crowns over the water bed, on every world; a surface that does not read them has no setter.
-    this.newSea.setCanopy?.(data)
+    // Match the whale family's habitat even if the host later thaws the sea.
+    const sings = isFeaturePermitted(resolveBiomeContext({ settings: data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')
+    if (lake) selectSea(this.basinWater ??= createWaterSurface('sea', true))
+    else if (!sings) selectSea(this.ocean ??= createWaterSurface('sea'))
+    else if (this.singingOcean || !this.veil) selectSea(this.singingOcean ??= createWaterSurface('singing-sea'))
+    else {
+      // During entry the veil applies immediately. A live rebuild keeps the plain
+      // ocean until the covered draw can prepare both the clipmap and the horizon.
+      const revision = this.warmRevision
+      this.veil('Preparing the Tropic sea', () => {
+        if (revision !== this.warmRevision || this.sampler.data !== data) return
+        selectSea(this.singingOcean ??= createWaterSurface('singing-sea'))
+        if (this.clip && this.apron && !this.seaIsLava && !seaFrozen()) {
+          this.clip.material = this.apron.material = this.newSea.material
+          markStaticCurveTree(this.clip.group)
+          markStaticCurveTree(this.apron)
+        }
+      })
+      if (!this.singingOcean) selectSea(this.ocean ??= createWaterSurface('sea'))
+    }
+    this.newRiver.setColours(palette.seaShallow, palette.seaDeep)
+    this.newRiver.setBed(bed)
     setWaterSplitBed(this.bed)
     this.ambient.setBed(this.bed)
     // Every surface shows the shared field for its body (liquidWaves.ts): what floats and what is
     // drawn are the same surface. Lava has one field everywhere.
     for (const l of [this.lavaSea, this.lavaRiver]) { l.setBed(this.bed); l.setWaveSource(() => liquidWaves(LAVA_BODY)) }
-    this.newSea.setWaveSource(() => { SEA_BODY.frozen = waterSeaFrozen.value; return liquidWaves(SEA_BODY) })
     this.newRiver.setWaveSource(() => liquidWaves(INLAND_BODY))
     const seaMaterial = this.seaMaterial()
     // A dry world (the Moon) has no sea, however deep its craters: draw none of it. Nor a landlocked
@@ -2040,7 +2061,7 @@ export class Volcanics implements System {
     this.bankRocks?.dispose()
     this.bankEmbers?.dispose()
     this.scene.remove(this.group)
-    for (const l of [this.lavaSea, this.lavaRiver, this.ocean, this.basinWater, this.newRiver]) l?.material.dispose()
+    for (const l of [this.lavaSea, this.lavaRiver, this.ocean, this.singingOcean, this.basinWater, this.newRiver]) l?.material.dispose()
     this.ascentLake?.material.dispose()
     this.calmLake?.material.dispose()
     this.riverIce.dispose()

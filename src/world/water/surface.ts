@@ -89,7 +89,7 @@ const hermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSp
 const invHermite = (x: THREE.Node<'float'>, lo: number | THREE.Node<'float'>, invSpan: number | THREE.Node<'float'>): THREE.Node<'float'> =>
   float(1).sub(hermite(x, lo, invSpan))
 
-export type WaterMode = 'sea' | 'still' | 'river'
+export type WaterMode = 'sea' | 'singing-sea' | 'still' | 'river'
 
 export interface WaterSurface {
   material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial
@@ -747,14 +747,16 @@ fn waterRoughnessF16(
  * `least` (#1019): metres of water that a marked receiver (refraction.ts SurfaceOptics.marked) is taken to lie under at
  * the least, seen from above where the frame copy is read. A lead's water passes its shelf's (seaIce.ts leadLipDepth).
  */
-export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce, least?: THREE.Node<'float'>): WaterSurface {
+export function createWaterSurface(variant: WaterMode, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce, least?: THREE.Node<'float'>): WaterSurface {
   if (resolvedQualityProfile() === 'mobile') {
-    return createMobileSeaSurface(mode, {
+    return createMobileSeaSurface(variant, {
       hermite, invHermite, waterPath, sightPath, callWaterOpacity, waterNoise3DFn,
       callChopSlot, swellSlotF16, waterBodyLiftedF16,
       chopLostBase, configureWaterBlending, filteredRoughness,
     }, alpineAscentLake, calmLake, still, sunk)
   }
+  // The singing sea shares the ocean's motion and optics, but has its own shader graph.
+  const mode = variant === 'singing-sea' ? 'sea' : variant
   // The level, waves and shoaling are one body's, the same for every mesh and pass that draws
   // it, and update() writes them once a frame. In the shared render group they are uploaded once
   // per pass; in the default per-object group every water mesh re-uploaded its own copy of the
@@ -1771,7 +1773,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${foamInGraph ? ':shore' : ''}`
+  material.customProgramCacheKey = () => `water:${variant}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${foamInGraph ? ':shore' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -2125,7 +2127,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
-    const out = still || alpineAscentLake ? colour : songLight(colour, uIsSea)
+    const out = variant === 'singing-sea' ? songLight(colour, uIsSea) : colour
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }

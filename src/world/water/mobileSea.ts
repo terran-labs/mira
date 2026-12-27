@@ -102,7 +102,8 @@ export interface MobileSeaHelpers {
 /** Metres down to the ice in the water, or its bed `bed` metres down, given the unit vector to the camera and the sine the line of sight goes down at. */
 export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>) => THREE.Node<'float'>
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
+export function createMobileSeaSurface(variant: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
+  const mode = variant === 'singing-sea' ? 'sea' : variant
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -177,7 +178,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
+  material.customProgramCacheKey = () => `water:${variant}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
   if (!alpineAscentLake) material.userData.noAlpineMist = true
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
@@ -843,7 +844,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
     const colour = prevOutput.call(this, builder, output) as THREE.Node<'vec4'>
-    const out = still || alpineAscentLake ? colour : songLight(colour, uIsSea)
+    const out = variant === 'singing-sea' ? songLight(colour, uIsSea) : colour
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 
