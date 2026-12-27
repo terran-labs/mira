@@ -1,6 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as curve from '../../src/world/curve'
 import { linkCameraHold, LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
+import { camFov } from '../../src/core/ChaseCamera'
 import { readLinkStart } from '../../src/world/linkStart'
 import { meetReply } from '../../src/world/creatures/meet'
 import type { MeetPose } from '../../src/world/Terrain'
@@ -250,19 +251,23 @@ it('keeps the whole family clear through every interval, including a drifting hu
   const traffic: WorldPerson[] = []
   const hz = 30, frames = hz * CIRCUIT
   const peaks = lengths.map(() => 0), faults: string[] = []
-  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing', 'centre', 'west', 'east'] as const) {
+  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing', 'centre', 'west', 'east', 'inward', 'outward'] as const) {
+    const double = mode === 'inward' || mode === 'outward'
     let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
     const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
     for (const at of starts) {
       const poses = lengths.map(swimmer), reversed = lengths.map(swimmer)
       const path = swim(swimmer(), home, 0, at, [])
-      const cars = mode === 'pair' ? [car(7, 0), car(0, 7, 2)] :
+      const cars = double ? [car(-2.03, 0), car(5.5, 0, 2)] : mode === 'pair' ? [car(7, 0), car(0, 7, 2)] :
         mode === 'overlap' ? [car(5.5, 0), car(0, 0, 2)] : [car(path.x, path.z)]
       const fixed = structuredClone(cars)
       const prev = poses.map(() => cars.map(() => ({ x: 0, z: 0, active: false })))
       const visitor = manateeVisitor()
       for (let f = 0; f <= frames; f++) {
-        const t = f / hz
+        // Cross the inner lane at phase zero, once each way, with a
+        // continuous swimmer for half a circuit before and after.
+        const t = f / hz + (double ? CIRCUIT / 2 : 0)
+        if (double) cars[0].x = -2.03 + (mode === 'inward' ? 1 : -1) * (f < frames / 2 ? -.001 : .001)
         if (mode === 'centre') cars[0].x = .01 * (t / 48 - 1)
         if (mode === 'west' || mode === 'east') {
           cars[0].x = -2.5
@@ -285,7 +290,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
           const root = models[age].root, previous = root.position.clone()
           swim(pose, home, age, t, traffic, trip)
           if (!pose.clear) throw Error('No safe lane through the boats')
-          if ((mode === 'centre' || mode === 'west' || mode === 'east') && (age === 0 || age === 3)) {
+          if ((double || mode === 'centre' || mode === 'west' || mode === 'east') && (age === 0 || age === 3)) {
             const late = swim(swimmer(), home, age, t, traffic, trip)
             const parked = swim(swimmer(), home, age, t - 2, traffic, trip)
             swim(parked, home, age, t, traffic, trip)
@@ -479,9 +484,9 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       upAt: (x: number, z: number) => ctx.sampler.normalAt(x, z, new T.Vector3()).y }
     const ask = (t: number) => family.whereabouts('manatee', t)
     const url = new URLSearchParams('planet=swamp&seed=562949&meet=manatee')
-    const terrain = { size, meetStart: (name: string, aspect?: number) => meetReply(name, ask, time - 10, land, aspect) }
-    for (const still of [false, true]) {
-      const world = { terrain, aspect: still ? 390 / 844 : 1.6, opens: false, setHour() {} }
+    const terrain = { size, meetStart: (name: string, aspect?: number) => meetReply(name, ask, time, land, aspect) }
+    for (const [still, aspect] of [[false, 1.6], [false, 390 / 844], [true, 390 / 844]] as const) {
+      const world = { terrain, aspect, opens: false, setHour() {} }
       const start = readLinkStart(url, () => {}).take(world)
       if (!start?.pose || start.follow !== 'manatee') throw Error('No underwater view')
       const { position, pose } = start
@@ -495,6 +500,17 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       hold.take(start, 0)
       const frame = (t: number, drive = false) => hold.step(1/60, 1, position.x, position.z, drive, ask(t))
       frame(time)
+      // A still lens aimed ten seconds ahead held steady on an empty
+      // bed. Project both swimmers at the instant the cover lifts.
+      const lens = new T.PerspectiveCamera(camFov.value, aspect, .1, 100)
+      lens.position.set(eye!.x, eye!.y, eye!.z)
+      lens.rotation.set(eye!.pitch, eye!.yaw, 0, 'YXZ')
+      lens.updateMatrixWorld()
+      const here = ask(time)!
+      for (const animal of [here, here.herd![2]]) {
+        const centre = new T.Vector3(animal.x, animal.y! + animal.tall! / 2, animal.z).project(lens)
+        expect(Math.max(Math.abs(centre.x), Math.abs(centre.y), Math.abs(centre.z))).toBeLessThan(1)
+      }
       frame(time + 1)
       expect(hold.posed).toBe(true)
       expect(eye!.y).toBeLessThan(family.home!.water)

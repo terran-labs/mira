@@ -1271,8 +1271,11 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       .map(({ x, z }) => ({ x, z }))
     return reply(camp.hearth, chosen, 'the family at its fire', undefined, about, backup)
   }
-  const settle = settler(ground), first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
   if (animal === 'manatee' && about?.pool) {
+    // The cover asks again as it lifts. The lens stays still under
+    // reduced motion, so frame the swimmer now, not ten seconds ahead.
+    // Only the parking order uses the shared, rounded room time.
+    const first = ask(arrival) ?? here
     const seats = yield* shorePlaces(about.pool, ground)
     const free = (p: Place) => others.every(other => off(p, other) >= APART)
     const index = number ?? 0, reserved = seats[index]
@@ -1281,11 +1284,12 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     if (!park) return
     const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
     const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
-    const back = (aspect ?? MEET_ASPECT) < 1 ? 4.75 : 2.95
+    const portrait = (aspect ?? MEET_ASPECT) < 1
+    const back = portrait ? 5.6 : 2.95
     const aim = first.y + (first.tall ?? 1) * .5
     // Look in from the calf's side first. Test the whole line to the
     // swimmer and keep the lens over the bed, clear of rocks and hulls.
-    for (const angle of [1.3, .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]) {
+    for (const angle of [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]) {
       const yaw = Math.atan2(first.hx, first.hz) + angle
       const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
       const surface = ground.liquidHeightAt(x, z)
@@ -1302,6 +1306,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
     return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
   }
+  const settle = settler(ground), first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.
   if (about?.view) {
     const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)

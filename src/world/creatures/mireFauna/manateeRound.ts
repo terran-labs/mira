@@ -53,9 +53,13 @@ export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[],
 // A radial correction against a second boat can put the calf right back
 // inside the first. The nearest free point lies on a circle, or where two
 // circles meet. Include the edge of the surveyed bed in that search.
-function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], reach: number) {
+function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], reach: number, budget: number) {
   const limit = POOL_RADIUS - reach
   const circles = [{ x: 0, z: 0, r: limit }]
+  // Clipping to a hull after limiting the stroke can spend the distance
+  // twice. Intersect the reachable disc with the bed and the clear water.
+  if (budget < Infinity) circles.push({ x: p.previousX, z: p.previousZ, r: budget })
+  const boatsFrom = circles.length
   for (const v of boats) {
     if (v.y > home.water + 3) continue
     circles.push({ x: wrapDelta(home.x, v.x, home.size), z: wrapDelta(home.z, v.z, home.size),
@@ -66,7 +70,8 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
   function tryPoint(a: number, b: number) {
     const distance = (a - x) ** 2 + (b - z) ** 2
     if (distance >= best || hypot(a, b) > limit + 1e-6) return
-    for (let i = 1; i < circles.length; i++) {
+    if (hypot(a - p.previousX, b - p.previousZ) > budget + 1e-7) return
+    for (let i = boatsFrom; i < circles.length; i++) {
       const c = circles[i]
       if (hypot(a - c.x, b - c.z) < c.r - 1e-6) return
     }
@@ -109,15 +114,21 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     // would turn +pi and -pi into two different detours. A boat well
     // inside the swimming ring leaves the circuit itself unchanged.
     const inner = 7 - .35 + (pair ? .25 : 0)
-    // When two boats overlap, the outer boat can send the pair inside
-    // the ring. Pass both on its side, including a boat dead centre.
-    const central = vehicles.length > 1 && d + keep < inner
-    const other = central && vehicles.find(u => u !== v && u.y <= home.water + 3 &&
-      wrapDistance(u.x, u.z, v.x, v.z, home.size) < keep + hull(u) + reach)
-    const pressure = other ? 1 : smoothstep(d + keep, inner - 1.5, inner)
+    // Overlapping envelopes may leave no passage between the boats.
+    // Project along their common radial direction on BOTH sides of the
+    // inner ring. The radius affects the strength, never the bearing.
+    let rx = x, rz = z, overlap = 0
+    if (vehicles.length > 1) for (const u of vehicles) {
+      if (u === v || u.y > home.water + 18) continue
+      const ux = wrapDelta(home.x, u.x, home.size), uz = wrapDelta(home.z, u.z, home.size)
+      const gap = hypot(ux - x, uz - z) - keep - hull(u) - reach - .08
+      const together = (1 - smoothstep(gap, 0, 1)) * (1 - smoothstep(u.y - home.water, 3, 18))
+      rx += together * ux
+      rz += together * uz
+      overlap = max(overlap, together)
+    }
+    const pressure = max(overlap, smoothstep(d + keep, inner - 1.5, inner))
     if (!pressure) continue
-    const rx = other ? wrapDelta(home.x, other.x, home.size) : x
-    const rz = other ? wrapDelta(home.z, other.z, home.size) : z
     const radial = hypot(rx, rz)
     const nx = radial ? rx / radial : 1, nz = radial ? rz / radial : 0
     const along = (p.x - x) * nx + (p.z - z) * nz
@@ -128,6 +139,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
   }
   // If a second vehicle narrows the lane, follow the nearest free
   // edge instead of snapping to the other side of either obstacle.
+  let budget = Infinity
   if (dt > 0 && dt < 1) {
     const step = hypot(p.x - p.previousX, p.z - p.previousZ)
     // Reserve part of the stroke for rising. Both swimmers spend the
@@ -136,7 +148,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const phase = (now + home.phase) % CIRCUIT
     const slip = pair ? .97 * Math.abs(bout(phase, 3, 37, 6) - bout(phase - dt, 3, 37, 6)) : 0
     const orbit = pair ? (1.39 + .16) * tau / CIRCUIT : 0
-    const budget = max(0, dt * (.9 * SWIM_SPEED - orbit) - slip)
+    budget = max(0, dt * (.9 * SWIM_SPEED - orbit) - slip)
     if (step > budget) {
       p.x = lerp(p.previousX, p.x, budget / step)
       p.z = lerp(p.previousZ, p.z, budget / step)
@@ -148,7 +160,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const dx = p.x - wrapDelta(home.x, v.x, home.size), dz = p.z - wrapDelta(home.z, v.z, home.size)
     if (hypot(dx, dz) < hull(v) + reach + .04) { p.clear = false; break }
   }
-  if (!p.clear && !freeEdge(p, home, vehicles, reach)) {
+  if (!p.clear && !freeEdge(p, home, vehicles, reach, budget)) {
     p.last = -Infinity
     return
   }
