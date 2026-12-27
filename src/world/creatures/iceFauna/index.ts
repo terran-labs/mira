@@ -196,7 +196,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
   function* findBank(): Generator<SliceStep, void> {
-    slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data) : undefined
+    slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
     family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
   }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)

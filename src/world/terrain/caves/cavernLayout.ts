@@ -176,6 +176,11 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
   const w = { x: 0, z: 0 }
   let best: CavernPlacement | null = null
   let bestScore = Infinity
+  // Defer expensive branch/loop generation until after the grid scan so only the
+  // lowest-scoring candidate ridges pay for it, preserving exact score/order tie-breaking (#1424).
+  type ScoredRidge = { score: number; seq: number; c: CavernPlacement; alt?: { score: number; c: CavernPlacement } }
+  const deferred: ScoredRidge[] = []
+  let seq = 0
   const reach = step < 20 ? drivableReach(data, s) : undefined
 
   const bend = ((seed >>> 3) & 1 ? 1 : -1) * SHAPE.bend
@@ -461,6 +466,11 @@ function findThroughTunnel(
 
   let best: CavernPlacement | null = null
   let bestScore = Infinity
+  // Defer expensive branch/loop generation until after the grid scan so only the
+  // lowest-scoring candidate ridges pay for it, preserving exact score/order tie-breaking (#1424).
+  type ScoredRidge = { score: number; seq: number; c: CavernPlacement; alt?: { score: number; c: CavernPlacement } }
+  const deferred: ScoredRidge[] = []
+  let seq = 0
 
   const cand: CavernPlacement = {
     x: 0, z: 0, y: 0, dirX: 0, dirZ: 0,
@@ -541,6 +551,7 @@ function findThroughTunnel(
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
+      let firstForLength: ScoredRidge | null = null
       for (let bi = 0; bi < bendSigns.length; bi++) {
         const bend = bendSigns[bi] * spec.bendMag
         cand.bend = bend
@@ -626,28 +637,70 @@ function findThroughTunnel(
           const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
           score += Math.sqrt(dx * dx + dz * dz) * 0.55
         }
-        if (score < bestScore) {
-          const candidate = {
-            ...cand,
-            portal: entryPortal,
-            exitPortal,
-            centreX: candCX,
-            centreZ: candCZ,
-            clearRadius,
-            ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+        if (legacy || survey) {
+          if (score < bestScore) {
+            best = {
+              ...cand,
+              portal: entryPortal,
+              exitPortal,
+              centreX: candCX,
+              centreZ: candCZ,
+              clearRadius,
+              ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+            }
+            bestScore = score
           }
-          // Test the complete network before committing the cut. A rejected
-          // isolated bore must not displace the next viable ridge.
-          if (!legacy && !survey) {
-            attachCavernBranches(data, s, candidate, existing)
-            if ((candidate.branches?.length ?? 0) < 2) continue
-            attachCavernNetworkEnhancements(data, s, candidate, existing)
-            if (!candidate.loops?.length) continue
-          }
-          best = candidate
-          bestScore = score
+          break // First valid bend sign at this (x, z, L) suffices
         }
-        break // First valid bend sign at this (x, z, L) suffices
+        const candidate: CavernPlacement = {
+          ...cand,
+          portal: entryPortal,
+          exitPortal,
+          centreX: candCX,
+          centreZ: candCZ,
+          clearRadius,
+          ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+        }
+        if (!firstForLength) {
+          firstForLength = { score, seq: seq++, c: candidate }
+          deferred.push(firstForLength)
+        } else {
+          firstForLength.alt = { score, c: candidate }
+        }
+      }
+    }
+  }
+  if (!legacy && !survey && deferred.length > 0) {
+    // Evaluate candidates in ascending score order; a second bend sign is only eligible
+    // if its primary bend sign beat the running best score and failed network checks.
+    const checkNetwork = (candidate: CavernPlacement): boolean => {
+      attachCavernBranches(data, s, candidate, existing)
+      if ((candidate.branches?.length ?? 0) < 2) return false
+      attachCavernNetworkEnhancements(data, s, candidate, existing)
+      return Boolean(candidate.loops?.length)
+    }
+    deferred.sort((a, b) => a.score - b.score || a.seq - b.seq)
+    const alts: { score: number; seq: number; c: CavernPlacement }[] = []
+    for (let i = 0; i < deferred.length; i++) {
+      const item = deferred[i]
+      if (item.score >= bestScore) break
+      if (checkNetwork(item.c)) {
+        best = item.c
+        bestScore = item.score
+        break
+      }
+      if (item.alt) alts.push({ score: item.alt.score, seq: item.seq, c: item.alt.c })
+    }
+    if (alts.length > 0) {
+      alts.sort((a, b) => a.score - b.score || a.seq - b.seq)
+      for (let i = 0; i < alts.length; i++) {
+        const alt = alts[i]
+        if (alt.score >= bestScore) break
+        if (checkNetwork(alt.c)) {
+          best = alt.c
+          bestScore = alt.score
+          break
+        }
       }
     }
   }
@@ -1009,10 +1062,10 @@ export const cavernPass: TerrainPass = {
       const glacial = data.settings.look === LOOK_GLACIAL
       if (glacial) {
         const options = placed.slice()
+        // Disposable candidate survey: skip branch/loop generation because upgradeGlacialYetiHomeCave
+        // evaluates only main-bore portals/meadows and restores every non-home candidate (#1424).
         const survey = (c: CavernPlacement) => {
-          attachCavernBranches(data, sampler, c, options)
           const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
-          attachCavernNetworkEnhancements(data, sampler, extended, options)
           carveCavern(data, extended)
           options.push(extended)
         }
