@@ -166,7 +166,7 @@ export const exhibits: Exhibit[] = [
   { id: 'groundcover', label: 'Meadow grass', category: 'Vegetation', build: (look) => flower(look, true) },
   { id: 'lava', label: 'Molten lava', category: 'FX', build: (look) => surface(look, true) },
   { id: 'water', label: 'Water surface', category: 'FX', build: (look) => surface(look, false) },
-  { id: 'fireflies', label: 'Firefly glade', category: 'Creatures', build: glade },
+  { id: 'fireflies', label: 'Firefly glade', category: 'NPCs', build: glade },
   { id: 'thermal', label: 'Thermal column', category: 'FX', build: thermal },
   { id: 'plasma', label: 'Plasma charge', category: 'FX', build: plasma },
   { id: 'wake', label: 'Hull wake', category: 'FX', build: () => waterMotion(true) },
