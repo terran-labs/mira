@@ -1,15 +1,16 @@
 import { afterEach, expect, it } from 'vitest'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
-import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { CREATURE_PLANS, CREATURE_VISIT, decodeCreatureEvent, encodeCreatureEvent, toQuarters, type CreatureEvent } from '../../shared/creatureEvents'
 import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
+import { smallLife } from '../../src/world/creatures/iceFauna/smallLife'
 import { PolarDraw } from '../../src/world/creatures/iceFauna/smallLife/draw'
 import { SmallSwim } from '../../src/world/creatures/iceFauna/smallLife/motion'
-import { MARGIN, planNursery, type Nursery } from '../../src/world/creatures/iceFauna/smallLife/nursery'
+import { ANGELS, CLUSTERS, COD, MARGIN, planNursery, type Nursery } from '../../src/world/creatures/iceFauna/smallLife/nursery'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -92,6 +93,32 @@ it('waits for the room before visiting the lights and gives a late visitor the s
   for (const a of first.angels) expect(wrapDistance(a.x,a.z,vehicle.x,vehicle.z,home.size)).toBeGreaterThan(3)
 })
 
+it('keeps the same lamp visit as a late joiner when the beluga lane replans', () => {
+  const {data,leads,sampler,pod} = glacial(526290)
+  const h = planNursery(data,leads,undefined,pod)!
+  let family: {x:number; z:number} | null = null
+  const client = () => smallLife({data,sampler,game:{} as Game},new Group(),()=>leads,()=>pod,()=>family)
+  const first = client(), late = client()
+  const record: CreatureEvent = { plan:CREATURE_PLANS.seaAngels,kind:CREATURE_VISIT,group:0,member:0,
+    who:3,start:now,end:now+32,x:toQuarters(h.x),z:toQuarters(h.z) }
+  const positions = (life: typeof first, t: number) => {
+    const points: number[][] = []
+    life.visit(t,(x,y,z)=>points.push([x,y,z]))
+    return points
+  }
+  setCreatureRoom({active:()=>true,speaksFor:()=>false,send:()=>{}})
+  try {
+    resetCreatureEvents([record])
+    positions(first,now+4) // This client has consumed the record.
+    family = {x:h.x+100,z:h.z}
+    const midway = positions(first,now+15)
+    resetCreatureEvents([record]) // A late visitor receives the same record on arrival.
+    expect(positions(late,now+15)).toEqual(midway)
+    const [x,,z] = midway[0]
+    expect(wrapDistance(x,z,h.x,h.z,h.size)).toBeLessThan(1)
+  } finally { first.dispose(); late.dispose() }
+})
+
 it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m off centre at the world seam', offset => {
   const a = new SmallSwim(home), b = new SmallSwim(home)
   const visitor = {id:9,x:-1025,y:-2,z:20+offset,radius:2,vx:5}
@@ -116,6 +143,37 @@ it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m 
   expect(a.school).toEqual(b.school)
 })
 
+const hull = { id:3,radius:1.4671,long:2.0375,nose:2.0375 }
+type Path = (s: number) => {x:number; y:number; z:number; heading:number; vx?:number; vz?:number}
+
+function replayHull(h: Nursery, seconds: number, path: Path) {
+  const life = new SmallSwim(h)
+  const swimmers = [...life.angels,...life.school]
+  const last = swimmers.map(()=>new Vector3())
+  const p = new Vector3(), step = new Vector3(), travel = new Vector3()
+  let least = Infinity, jump = 0, previous = path(0)
+  for (let frame=0; frame<seconds*60; frame++) {
+    const boat = { ...hull,...path(frame/60) }
+    travel.set(wrapDelta(previous.x,boat.x,h.size),boat.y-previous.y,wrapDelta(previous.z,boat.z,h.size))
+    life.place(now+frame/60,[boat],null)
+    for (const [i,a] of swimmers.entries()) {
+      if (!a.visible) throw new Error('A swimmer disappeared beside the hull')
+      p.set(wrapDelta(boat.x,a.x,h.size),a.y-boat.y,wrapDelta(boat.z,a.z,h.size))
+      if (frame) {
+        // Both ends can be clear while the segment crosses the hull.
+        step.subVectors(p,last[i])
+        const u = Math.max(0,Math.min(1,-last[i].dot(step)/(step.lengthSq() || 1)))
+        least = Math.min(least,step.multiplyScalar(u).add(last[i]).length())
+        jump = Math.max(jump,step.subVectors(p,last[i]).add(travel).length()/a.length)
+      }
+      last[i].copy(p)
+    }
+    previous = boat
+  }
+  expect(least).toBeGreaterThan(Math.hypot(hull.long,hull.radius)+MARGIN)
+  expect(jump).toBeLessThan(1)
+}
+
 it.each([526290,1,373048])('swims around a parked hull even between frames on Glacial %i', seed => {
   const {data,leads,pod,arrival} = glacial(seed)
   const h = planNursery(data,leads,arrival,pod)!
@@ -124,29 +182,19 @@ it.each([526290,1,373048])('swims around a parked hull even between frames on Gl
   // Park a hovercraft in the middle, then directly across four paths.
   const centre = {x:h.x,y:h.sea-1.95,z:h.z}
   for (const {x,y,z} of [centre,free.angels[1],free.angels[12],free.school[2],free.school[28]]) {
-    const boat = { id:3,x,y,z,radius:1.4671,long:2.0375,nose:2.0375,heading:Math.atan2(x-h.x,z-h.z) }
-    const life = new SmallSwim(h)
-    const swimmers = [...life.angels,...life.school]
-    const last = swimmers.map(()=>new Vector3())
-    const p = new Vector3(), step = new Vector3()
-    let least = Infinity, jump = 0
-    for (let frame=0; frame<45*60; frame++) {
-      life.place(now+frame/60,[boat],null)
-      for (const [i,a] of swimmers.entries()) {
-        if (!a.visible) throw new Error('A swimmer disappeared beside a parked hull')
-        p.set(wrapDelta(boat.x,a.x,h.size),a.y-boat.y,wrapDelta(boat.z,a.z,h.size))
-        if (frame) {
-          // Both ends can be clear while the segment crosses the hull.
-          step.subVectors(p,last[i])
-          jump = Math.max(jump,step.length()/a.length)
-          const u = Math.max(0,Math.min(1,-last[i].dot(step)/(step.lengthSq() || 1)))
-          least = Math.min(least,step.multiplyScalar(u).add(last[i]).length())
-        }
-        last[i].copy(p)
-      }
-    }
-    expect(least).toBeGreaterThan(Math.hypot(boat.long,boat.radius)+MARGIN)
-    expect(jump).toBeLessThan(1)
+    replayHull(h,45,()=>({x,y,z,heading:Math.atan2(x-h.x,z-h.z)}))
+  }
+})
+
+it('stays on a continuous route as the bow drifts past the centre and brakes', () => {
+  const {x,z} = home, y = -1.95
+  // Back over the old change of bearing, then drift across it sideways and astern.
+  replayHull(home,12,t=>({x,y,z:z-.02*Math.max(0,10-t)**2/10,vz:.04*Math.max(0,10-t)/10,heading:0}))
+  for (const offset of [0,1.7]) {
+    replayHull(home,14,t=>({x:x-.22+.04*Math.min(t,11),y,z:z-offset,vx:t<11?.04:0,heading:0}))
+  }
+  for (const heading of [0,Math.PI/2,-Math.PI/2]) {
+    replayHull(home,12,t=>({x:x-.125*Math.max(0,8-t)**2,y,z,vx:.25*Math.max(0,8-t),heading}))
   }
 })
 
@@ -158,6 +206,8 @@ it('keeps both skins attached while the nearest members exchange places and deta
     const draw = new PolarDraw(species,groupOf.length,group)
     try {
       drain(draw.build())
+      const capacity = draw.meshes.reduce((n,m)=>n+m.geometry.index!.count/3,0)
+      expect(draw.triangles(0)+draw.triangles(1)+draw.triangles(2)).toBe(capacity)
       for (let j=0; j<90; j++) {
         life.place(now+j/30,[],null)
         eye.set(home.x+10*Math.sin(j*.12),-2,home.z+2)
@@ -198,12 +248,21 @@ it('keeps Search working out of view, freezes through pause and removes both ent
     fauna.update(1)
     const before = found()
     expect(before.map(f=>f.name).sort()).toEqual(['Sea angel','Silver cod'])
+    const residents = () => fauna.animals().filter(a=>/^(Sea angel|Silver cod) /.test(a.name))
+    const all = residents()
+    expect(all.filter(a=>a.name.startsWith('Sea angel '))).toHaveLength(CLUSTERS*ANGELS)
+    expect(all.filter(a=>a.name.startsWith('Silver cod '))).toHaveLength(COD)
+    expect(all.some(a=>a.shown)).toBe(false)
+    state.camera.position.set(all[0].x,all[0].y,all[0].z)
+    state.camera.updateMatrixWorld(true)
     state.isPaused = true
     clock += 30
     fauna.update(2)
     expect(found()).toEqual(before)
+    expect(residents().every(a=>a.shown)).toBe(true)
     setSeaLeads(false,()=>Infinity,null)
     expect(found()).toHaveLength(0)
+    expect(residents()).toEqual([])
   } finally { fauna.dispose() }
   expect(found()).toHaveLength(0)
 })

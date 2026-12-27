@@ -179,7 +179,8 @@ function pack(forms: T.BufferGeometry[], count: number, stride: number) {
   // A real triangle lets the covered pass upload the complete buffer when out of range.
   add(2,0,1)
   commit()
-  return { geo, add, commit }
+  const triangles = forms.map((g,tier)=>g.index!.count*capacities[tier]/3)
+  return { geo, add, commit, triangles }
 }
 
 function meshFor(geometry: T.BufferGeometry, material: T.MeshStandardNodeMaterial, skeleton: T.Skeleton, name: string) {
@@ -267,6 +268,20 @@ export class PolarDraw {
         shape.parts.length = 0
       }
     }
+  }
+
+  triangles(level: number) {
+    return this.pieces.reduce((n,p)=>n+p.triangles[level],0)
+  }
+
+  animals(swimmers: readonly Swimmer[]) {
+    const angel = this.species === 'angel'
+    return swimmers.map((a,i) => {
+      const shown = this.meshes[0].visible && Number.isFinite(this.distances[i])
+      const {x,y,z} = shown ? this.rigs[i].root.position : a
+      return {name:(angel ? 'Sea angel ' : 'Silver cod ')+i,
+        act:angel ? (a.phase < 2*Math.PI ? 'row' : 'glide') : 'swim', x,y,z,shown}
+    })
   }
 
   sync(swimmers: readonly Swimmer[], eye: T.Vector3, size: number, dt: number, reach: number) {

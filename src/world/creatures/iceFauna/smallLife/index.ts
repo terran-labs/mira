@@ -20,6 +20,7 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   const { game, data } = ctx
   let prior: LeadPlan | null | undefined, white: Point | null | undefined
   let kind = NaN, at = NaN, swim: SmallSwim | undefined
+  let habitable = false
   const angels = new PolarDraw('angel',ANGELS*CLUSTERS,group)
   const cod = new PolarDraw('cod',COD,group)
   const meshes = [...angels.meshes,...cod.meshes]
@@ -44,9 +45,15 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
       white = beluga
       kind = worldSeaKind.value
       const home = planNursery(data,plan,ctx.arrival,narwhals(),beluga)
-      swim = home ? new SmallSwim(home) : undefined
+      // The residents own the room's lamp visits, even across a beluga replan.
+      habitable = !!home
+      if (home) {
+        if (swim) swim.replan(home)
+        else swim = new SmallSwim(home)
+      }
       at = NaN
     }
+    if (!habitable) return
     if (swim && t !== at) {
       at = t
       swim.home.sea = seaLevel()
@@ -56,6 +63,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   }
 
   return {
+    triangles: (level: number) => angels.triangles(level)+cod.triangles(level),
+    animals: () => habitable && swim ? [...angels.animals(swim.angels),...cod.animals(swim.school)] : [],
     update(t: number, dt: number, eye: Vector3, reach: number) {
       if (!skins.done && game.worldInView) void skins.sliced()
       const live = reach > 0 ? place(t) : undefined

@@ -743,12 +743,12 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       current()
       return nextNarwhalMeeting(pod, data.size, now)
     },
-    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + (i < 2 ? track.geometry.index!.count / 3 : 0)),
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + small.triangles(i) + (i < 2 ? track.geometry.index!.count / 3 : 0)),
     // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...belugas, ...seals, ...foxes].map(a => ({
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
-    })),
+    })).concat(small.animals()),
     dispose(): void {
       if (active === handle) active = null
       small.dispose()
