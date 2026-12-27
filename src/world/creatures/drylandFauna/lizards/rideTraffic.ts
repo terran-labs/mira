@@ -1,7 +1,6 @@
 import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, creatureKey, toQuarters } from '../../../../../shared/creatureEvents'
 import type { WorldPerson } from '../../../people'
 import { creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../../events'
-import type { Ground } from '../../worldFauna/sculpt'
 import { period } from './games'
 import type { Point } from './grove'
 import { world, type Site } from './habitat'
@@ -41,7 +40,7 @@ function across(run:Run,car:WorldPerson,h:Hull,t:number) {
  * once by the lowest numbered driver. A vehicle blocking the lane can
  * veto it independently, even after launch. Only its driver (the host
  * for a bot) speaks for it. A missed start always leaves the leaf up. */
-export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
+export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>number) {
   const key=(group:number)=>creatureKey({plan,group,member:run.id})
   const startKey=key(0),stopKey=key(1)
   const {lay,launch,stop,repeat,home}=run
