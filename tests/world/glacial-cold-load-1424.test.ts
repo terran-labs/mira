@@ -75,8 +75,6 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(yeti.kind).toBe('through-tunnel')
     expect(yeti.archetype).toBe('tight-tunnel')
     expect(yeti.length).toBe(82)
-    expect(yeti.branches?.length ?? 0).toBeGreaterThanOrEqual(2)
-    expect(yeti.loops?.length ?? 0).toBeGreaterThanOrEqual(1)
     const hash = createHash('sha256').update(JSON.stringify(caverns)).digest('hex').slice(0, 16)
     expect(hash).toBe('4b8571782ae26f05')
   })

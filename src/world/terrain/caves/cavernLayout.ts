@@ -666,36 +666,61 @@ function findThroughTunnel(
     }
   }
   if (!legacy && !survey && deferred.length > 0) {
-    // Evaluate candidates in ascending score order; a second bend sign is only eligible
-    // if its primary bend sign beat the running best score and failed network checks.
-    const checkNetwork = (candidate: CavernPlacement): boolean => {
+    // Evaluate candidates in ascending score order while preserving exact equivalence with
+    // the grid-order scan (including bi=1 fallback whenever bi=0 beat the running bestScore
+    // at its grid position and failed network checks, #1424).
+    const primChecked = new Map<number, boolean>()
+    const checkPrimary = (item: ScoredRidge): boolean => {
+      let ok = primChecked.get(item.seq)
+      if (ok !== undefined) return ok
+      attachCavernBranches(data, s, item.c, existing)
+      ok = (item.c.branches?.length ?? 0) >= 2
+      if (ok) {
+        attachCavernNetworkEnhancements(data, s, item.c, existing)
+        ok = Boolean(item.c.loops?.length)
+      }
+      primChecked.set(item.seq, ok)
+      return ok
+    }
+    const checkAlt = (candidate: CavernPlacement): boolean => {
       attachCavernBranches(data, s, candidate, existing)
       if ((candidate.branches?.length ?? 0) < 2) return false
       attachCavernNetworkEnhancements(data, s, candidate, existing)
       return Boolean(candidate.loops?.length)
     }
     deferred.sort((a, b) => a.score - b.score || a.seq - b.seq)
-    const alts: { score: number; seq: number; c: CavernPlacement }[] = []
+    let bestSeq = Infinity
     for (let i = 0; i < deferred.length; i++) {
       const item = deferred[i]
       if (item.score >= bestScore) break
-      if (checkNetwork(item.c)) {
+      if (checkPrimary(item)) {
         best = item.c
         bestScore = item.score
+        bestSeq = item.seq
         break
       }
-      if (item.alt) alts.push({ score: item.alt.score, seq: item.seq, c: item.alt.c })
     }
-    if (alts.length > 0) {
-      alts.sort((a, b) => a.score - b.score || a.seq - b.seq)
-      for (let i = 0; i < alts.length; i++) {
-        const alt = alts[i]
-        if (alt.score >= bestScore) break
-        if (checkNetwork(alt.c)) {
-          best = alt.c
-          bestScore = alt.score
-          break
-        }
+    // Check any bi=1 alternative that could beat bestScore and was reachable before bestSeq.
+    const alts = deferred
+      .filter(it => it.alt && it.alt.score < bestScore && (it.score < bestScore || it.seq < bestSeq))
+      .sort((a, b) => a.alt!.score - b.alt!.score || a.seq - b.seq)
+    for (let i = 0; i < alts.length; i++) {
+      const item = alts[i]
+      if (item.alt!.score >= bestScore) break
+      // In grid order, bi=0 at item.seq is only attempted if no earlier passing candidate had score <= item.score.
+      let blocked = false
+      for (let j = 0; j < deferred.length; j++) {
+        const earlier = deferred[j]
+        if (earlier.score > item.score) break
+        if (earlier.seq >= item.seq) continue
+        if (checkPrimary(earlier)) { blocked = true; break }
+      }
+      if (blocked) continue
+      if (checkPrimary(item)) continue
+      if (checkAlt(item.alt!.c)) {
+        best = item.alt!.c
+        bestScore = item.alt!.score
+        bestSeq = item.seq
       }
     }
   }
