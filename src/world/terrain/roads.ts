@@ -1946,6 +1946,14 @@ export function finalizeRoads(data: TerrainData): void {
     const survivingBoxes = surviving.map(makeRoadBox)
     const heights = data.heights
     const roadDist = data.roadDist
+    const caverns = data.caverns ?? []
+    const inCavernGround = (ix: number, iz: number): boolean => {
+      for (let ci = 0; ci < caverns.length; ci++) {
+        const g = caverns[ci].ground
+        if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
+      }
+      return false
+    }
     for (const idx of dirtyCells) {
       // Never undo cells modified by later passes (lava, monument, spaceBases, caverns, seaCaves).
       if (Math.abs(heights[idx] - postHeights[idx]) >= 1e-4) continue
@@ -1970,14 +1978,15 @@ export function finalizeRoads(data: TerrainData): void {
           }
         }
       }
+      const freezeH = inCavernGround(ix, iz)
       if (bestD2 < r2) {
         const d = Math.sqrt(bestD2)
         const w = d <= ROAD_FLAT_HALF ? 1 : smoothstep(reach, ROAD_FLAT_HALF, d)
         roadDist[idx] = d
-        heights[idx] = preHeights[idx] + (bestY - preHeights[idx]) * w
+        if (!freezeH) heights[idx] = preHeights[idx] + (bestY - preHeights[idx]) * w
       } else {
         roadDist[idx] = ROAD_DIST_CAP
-        heights[idx] = preHeights[idx]
+        if (!freezeH) heights[idx] = preHeights[idx]
       }
     }
   }

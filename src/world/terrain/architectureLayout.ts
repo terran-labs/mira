@@ -1465,6 +1465,15 @@ function tryApplySiteRoads(
     roadDist[idx] = nextD
   }
 
+  const caverns = data.caverns ?? []
+  const inCavernGround = (ix: number, iz: number): boolean => {
+    for (let ci = 0; ci < caverns.length; ci++) {
+      const g = caverns[ci].ground
+      if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
+    }
+    return false
+  }
+
   for (const [i, rec] of best) {
     const { row, col, d2, targetY, ends } = rec
     const dist = Math.sqrt(d2)
@@ -1472,7 +1481,9 @@ function tryApplySiteRoads(
     const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, dist)
     const oldBlendEnd = reach - (ROAD_SHOULDER - shoulderBlend) * stripWeight
     const oldWeight = oldD > ROAD_FLAT_HALF && dist <= ROAD_FLAT_HALF ? 1 : smoothstep(ROAD_FLAT_HALF, oldBlendEnd, oldD)
-    const nextY = heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
+    const nextY = inCavernGround(col, row)
+      ? heights[i]
+      : heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
     const nextD = Math.min(oldD, dist)
     saveAndWrite(i, nextY, nextD)
     if (row === 0 || col === 0) {
@@ -2116,6 +2127,17 @@ export const connectRampRoadsPass: TerrainPass = {
     //    cells untouched by later passes (spaceBases / caverns / seaCaves) BEFORE
     //    finalizeRoads so cells shared with removed dead-end approach tails also restore.
     if (bundles && bundles.length > 0) {
+      const caverns = data.caverns ?? []
+      const res = data.resolution
+      const inCavernGround = (cellIdx: number): boolean => {
+        if (caverns.length === 0) return false
+        const ix = cellIdx % res, iz = (cellIdx - ix) / res
+        for (let ci = 0; ci < caverns.length; ci++) {
+          const g = caverns[ci].ground
+          if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
+        }
+        return false
+      }
       for (let bi = bundles.length - 1; bi >= 0; bi--) {
         const { roads, snapshot } = bundles[bi]
         for (const r of roads) {
@@ -2124,7 +2146,7 @@ export const connectRampRoadsPass: TerrainPass = {
         }
         for (const [cellIdx, rec] of snapshot) {
           if (Math.abs(heights[cellIdx] - rec.writtenH) < 1e-4) {
-            heights[cellIdx] = rec.prevH
+            if (!inCavernGround(cellIdx)) heights[cellIdx] = rec.prevH
             roadDist[cellIdx] = rec.prevD
           }
         }
