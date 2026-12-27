@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'gridStep2' | 'gridStep4' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'sendShaders' | 'holdScenery' | 'ddgi0' | 'ddgi1' | 'gridStep2' | 'gridStep4' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -107,6 +107,8 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
   { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
   { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
+  { key: 'sendShaders', name: 'sendShaders', value: '1', values: '`1`', label: 'World shaders sent at once', note: 'While a world is prepared under the cloud, send its shader requests on to the browser as they are made, not when the page next pauses. WebGPU only.', live: false, group: 'Renderer', row: true },
+  { key: 'holdScenery', name: 'holdScenery', value: '1', values: '`1`', label: 'Scenery built after the shaders', note: 'While a world is prepared under the cloud, start the scenery work that shares the processor with the shader builds only once those are done, or after six seconds. WebGPU only.', live: false, group: 'Renderer', row: true },
   { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
   { key: 'ddgi1', name: 'ddgi', value: '1', values: '`1`', label: 'On', note: 'Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit.', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
   { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },

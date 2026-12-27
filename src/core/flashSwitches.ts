@@ -40,6 +40,8 @@
  *   ?shadowFade=0       no blend between sun shadow cascades
  *   ?presentLate=1      the canvas texture taken at the end of the frame and filled with one copy
  *                       (core/presentLate.ts), not taken first and held across the frame
+ *   ?sendShaders=1      an entry's shader requests sent on while the page is still asking (requestSender.ts, #904)
+ *   ?holdScenery=1      an entry's scenery work held until its shaders are built, six seconds at most (#904)
  *   ?frameCap=30        in play, draw at most every 30 ms: about 30 frames a second
  *   ?textures=16        hold the graphics device to the 16 textures per shader every device allows
  *                       (core/textureBudget.ts), so the ground's fallback shows: three sun cascades at Ultra
@@ -95,6 +97,10 @@ export interface FlashSwitches {
   pbrRocks0: boolean
   /** Keep pipeline requests and hand them over at the tap (1), or not (0), whatever the setting says (#904, Game.ts). */
   tapPipes: 0 | 1 | null
+  /** ?sendShaders=1: an entry's shader requests leave the page while it is still asking (#904, requestSender.ts). */
+  sendShaders: boolean
+  /** ?holdScenery=1: an entry's scenery work waits until its shaders are built (#904, Game.warmEntry). */
+  holdScenery: boolean
   /** ?ddgi=0 / ?ddgi=1: disable or force 2-cascade toroidal DDGI outdoor GI (#1339). */
   ddgi0: boolean
   ddgi1: boolean
@@ -162,6 +168,8 @@ export function readFlashSwitches(search: string): FlashSwitches {
     airVolume0: on(q, 'airVolume', '0'),
     pbrRocks0: on(q, 'pbrRocks', '0'),
     tapPipes: on(q, 'tapPipes') ? 1 : on(q, 'tapPipes', '0') ? 0 : null,
+    sendShaders: on(q, 'sendShaders'),
+    holdScenery: on(q, 'holdScenery'),
     ddgi0: on(q, 'ddgi', '0'),
     ddgi1: on(q, 'ddgi', '1'),
     gridStep: gridStep === '2' ? 2 : gridStep === '4' ? 4 : null,
@@ -217,6 +225,8 @@ export function flashSwitchNames(s: FlashSwitches): string[] {
   if (s.airVolume0) out.push('airVolume=0')
   if (s.pbrRocks0) out.push('pbrRocks=0')
   if (s.tapPipes !== null) out.push('tapPipes=' + s.tapPipes)
+  if (s.sendShaders) out.push('sendShaders=1')
+  if (s.holdScenery) out.push('holdScenery=1')
   if (s.ddgi0) out.push('ddgi=0')
   if (s.ddgi1) out.push('ddgi=1')
   if (s.gridStep) out.push('gridStep=' + s.gridStep)

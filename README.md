@@ -131,6 +131,8 @@ effect at once or after a reload). This table is written from the switch list in
 | `?pbrRocks=0` | `0` | Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs. | at once |
 | `?tapPipes=1` | `1` | World shaders built at the tap: Keep each planet's shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it. | after a reload |
 | `?tapPipes=0` | `0` | World shaders built at the tap: Never keep or hand over shader requests: every entry builds its shaders after the flight down. | after a reload |
+| `?sendShaders=1` | `1` | While a world is prepared under the cloud, send its shader requests on to the browser as they are made, not when the page next pauses. WebGPU only. | after a reload |
+| `?holdScenery=1` | `1` | While a world is prepared under the cloud, start the scenery work that shares the processor with the shader builds only once those are done, or after six seconds. WebGPU only. | after a reload |
 | `?ddgi=0` | `0` | Outdoor GI (DDGI): Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled). | after a reload |
 | `?ddgi=1` | `1` | Outdoor GI (DDGI): Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit. | after a reload |
 | `?gridStep=2` | `2` | Heightfield grid step: Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit. | after a reload |

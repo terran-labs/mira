@@ -1,4 +1,5 @@
 import { CoveredPipelines } from './coveredPipelines'
+import { RequestSender } from './requestSender'
 import { KeptPipelines, type KeptWorker } from './keptPipelines'
 import { drawLobbyLook, LobbyWarm } from './lobbyWarm'
 import { stageCoveredFleet, warmCoveredFleet, type StageCoveredPose, type StagedCoveredFleet } from './coveredFleet'
@@ -327,6 +328,11 @@ const INV_FIXED_DT = 1 / FIXED_DT
  * WebGL 2 at Ultra on a loaded machine has been measured needing more than 15 s.
  */
 export const MANUAL_PREPARE_SOFT_MS = 15_000, MANUAL_PREPARE_HARD_MS = 45_000
+/**
+ * With ?holdScenery=1 an entry's scenery work waits this long at most for its shaders (#904), then runs beside them as it
+ * does without the switch. The reference phone waited 3.9 to 4.4 s for them (v26.12.2705, 27 December 2026).
+ */
+export const SCENERY_HOLD_MS = 6_000
 
 // ES modules are all fetched before any of them runs, and this one runs once three, Rapier
 // and their dependencies have run. On the unbundled dev server the gap from navigation
@@ -1846,6 +1852,8 @@ export class Game {
       }
     } finally {
       this.preparingWorld = false
+      this.entrySender?.close()
+      this.entrySender = null
       // A skin load or frame callback may settle after the overlay has gone.
       stop.abort()
       if (!(this.renderer as unknown as GuardedRenderer)._isDeviceLost) this.quality?.finishEntryLoad?.()
@@ -1884,12 +1892,16 @@ export class Game {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }
 
+  /** Sends the running entry's shader requests on (?sendShaders=1); null outside its covered preparation. */
+  private entrySender: RequestSender | null = null
+
   private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<boolean> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
     const touchProgress = () => progress?.()
     let batch = CoveredPipelines.forRenderer(this.renderer, this.scene, touchProgress)
+    if (batch && flashSwitches.sendShaders) batch.sender = this.entrySender = RequestSender.forRenderer(this.renderer)
     const check = () => {
       signal.throwIfAborted()
       if ((this.renderer as unknown as GuardedRenderer)._isDeviceLost) throw new Error('GPU device lost during entry')
@@ -2419,7 +2431,21 @@ export class Game {
       const farStaged = await stageFleet(false, batch)
       phaseAt = markPhase('fleetFar', phaseAt)
       progress?.('Compiling graphics pipelines')
-      const [batchOk] = await Promise.all([wait(batch.ready()), runCpuWarm(true)])
+      // Every request is made: nothing is sent on from here.
+      this.entrySender?.close()
+      if (this.entrySender) {
+        const { sends, asked } = this.entrySender
+        try { performance.mark('mira:precompile:sends', { detail: { sends, asked } }) } catch { /* Older engines. */ }
+      }
+      const building = wait(batch.ready())
+      const scenery = async () => {
+        // Still under the cover, before the first trial draw, whichever comes first: the last shader or the limit.
+        if (flashSwitches.holdScenery && this.backend === 'webgpu') await withDeadline(building, SCENERY_HOLD_MS)
+        const start = performance.now()
+        await runCpuWarm(true)
+        try { performance.measure('mira:precompile:scenery', { start, end: performance.now() }) } catch { /* Older engines. */ }
+      }
+      const [batchOk] = await Promise.all([building, scenery()])
       if (!batchOk) recordEntryWarmIssue('Pipeline compilation failed')
       recordEntryStep('pipeline wait')
       check()

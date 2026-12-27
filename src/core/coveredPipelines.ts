@@ -1,4 +1,5 @@
 import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
+import type { RequestSender } from './requestSender'
 
 const composites = new WeakSet<object>()
 const deferredMaterials = new WeakSet<object>()
@@ -103,6 +104,8 @@ const rendererDraws = new WeakMap<CoveredBackend, ConfirmedDraws>()
 export class CoveredPipelines {
   private readonly pending: Promise<void>[] = []
   needsConfirmation = false
+  /** Set by the covered entry with ?sendShaders=1: sends requests on while a sweep is still asking (#904). */
+  sender: RequestSender | null = null
   get pendingCount(): number { return this.pending.length }
   private constructor(private readonly backend: CoveredBackend, private readonly clock: FrameClock, private readonly scene: object, private readonly confirmed: ConfirmedDraws, private readonly onProgress?: () => void) {}
 
@@ -176,7 +179,8 @@ export class CoveredPipelines {
         if (backend.parallel && !backend.device && (object.material?.type === 'Line2NodeMaterial' ||
           name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
-        return requestPipeline(this, create, object, promises ?? requests)
+        requestPipeline(this, create, object, promises ?? requests)
+        batch.sender?.request(object.material?.name === 'terrain')
       }
       backend.draw = function (object, ...args) {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
@@ -249,7 +253,8 @@ export class CoveredPipelines {
     const batch = this
     backend.createRenderPipeline = function (object, promises) {
       batch.needsConfirmation = true
-      return requestPipeline(this, create, object, promises ?? requests)
+      requestPipeline(this, create, object, promises ?? requests)
+      batch.sender?.request(false)
     }
     backend.draw = function () {
       batch.needsConfirmation = true
