@@ -796,7 +796,8 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       const curve = curveFactor()
       // A new world or a changed planet is swept whole and shown at once: there is nothing to glide from.
       const land = sampled()
-      if (immediate || land.version !== sweptVersion || curve !== (stage > 0 ? sweepingCurve : sweptCurve)) {
+      const changedMode = (curve > 0) !== ((stage > 0 ? sweepingCurve : sweptCurve) > 0)
+      if (immediate || land.version !== sweptVersion || changedMode) {
         sweptVersion = land.version
         sweeping.copy(dir); sweepingCurve = curve
         for (stage = 1; stage <= STAGES;) work()
@@ -812,7 +813,9 @@ export function createTerrainShade(terrain: Pick<Terrain, 'size' | 'heightAt' | 
       if (now - stagedAt < SAME_FRAME_MS) return
       if (stage === 0) {
         const step = resweepStep(dir.y)
-        if (dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180) || now - startedAt < step.ms) return
+        // Flight changes the drawn radius continuously. Finish the current
+        // staged sweep and blend to the next instead of restarting every frame.
+        if ((curve === sweptCurve && dir.dot(swept) >= Math.cos((step.degrees * Math.PI) / 180)) || now - startedAt < step.ms) return
         // The blend takes as long as the light took to move a step, so the shadow arrives as the next sweep is ready.
         blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
         sweeping.copy(dir); sweepingCurve = curve; startedAt = now

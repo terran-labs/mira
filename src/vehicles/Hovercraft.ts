@@ -5,7 +5,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import { retire } from '../core/retire'
 import type { Terrain } from '../world/Terrain'
-import { RAPIER } from '../core/physics'
+import { GROUP_ALL, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, groups } from '../core/physics'
 import { hoverJumpFeedback, hoverLandingDrop, hoverStunts, hoverSubMode, hoverSubMorphTime, hoverBrakeTurnBank, hoverTurnBank, hoverStrafeThrust } from '../../shared/previewParams'
 import { defineParam } from '../../shared/params'
 import { skirtHoldDegrees } from '../../shared/seaFloeParams'
@@ -17,7 +17,8 @@ import { attackAngle, planeCommand } from './hover/hullFluid'
 import { defaultPreset, definePresets } from '../../shared/presets'
 import { Vehicle, type LiquidTransitionFx } from './Vehicle'
 import { GameHover } from './hover/GameHover'
-import { LOWWING_SPEC } from './hover/lowwing'
+import { LOWWING, LOWWING_SPEC } from './hover/lowwing'
+import { hoverHull } from './hover/kit'
 import { headsIntoWater, HoverSubPhysics, waterSurface } from './hover/subPhysics'
 import { RayCaster } from './rayCast'
 import { BodyWriter } from './bodyWrite'
@@ -33,6 +34,7 @@ import {
   armedAirInput, createAirGyroState, resetAirGyroState, stepAirArming,
   type AirArmInput,
 } from './chassis/BrushDrivetrain'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { atmosphereValue, MAX_ATMOSPHERE } from '../world/weather/params'
 
@@ -413,6 +415,8 @@ export class Hovercraft extends Vehicle {
   private closing = 0
   private lastRemoteSpecial = false
   private hitStructure = false
+  private padTarget: RAPIER.RigidBody | null = null
+  private readonly padContact = new THREE.Vector3()
   private remoteSpecialSynced = false
   /** Each pad's push this step, newtons: what the pad's glow, pulse and rings show. */
   readonly padForces = [0, 0, 0, 0]
@@ -436,15 +440,37 @@ export class Hovercraft extends Vehicle {
     this.pads=study.liftPorts.map(p=>new THREE.Vector3(p.x,p.y,p.z))
     const t=study.levels[0].thruster.position
     this.duct=new THREE.Vector3(0,t.y,t.z)
-    // The collision hull covers the body's whole outline: when the pads bottom out, it lands on it.
-    const b=study.bounds,e={x:b.min.x,w:b.max.x-b.min.x,y0:Math.max(0,b.min.y),y1:b.max.y,z:b.min.z,l:b.max.z-b.min.z}
+    // Keep the flat skid under the pads, but a tyre at the bow should climb
+    // the deck before it reaches the raised cockpit and the rear wing.
+    const b = study.bounds, points: number[] = []
+    for (const [z, width, top, , y] of hoverHull(LOWWING)) {
+      for (const side of [-1, 1]) {
+        points.push(side * width, Math.max(0, b.min.y), z, side * width, y, z,
+          side * width * .7, y + top, z)
+      }
+    }
+    const cabin = LOWWING.canopy
+    const mid = (cabin.z0 + cabin.z1) / 2
+    // The Lowwing spoiler sits well below the crown. Sample the arch on
+    // both sides of its peak so a tyre leaves the glass before the spoiler.
+    for (const side of [-1, 1]) {
+      const x = side * cabin.width * .5
+      points.push(x, b.max.y, mid,
+        x, b.max.y - .1, (mid + cabin.z0) / 2,
+        x, b.max.y - .1, (mid + cabin.z1) / 2,
+        side * .6, .8, 1.38, side * .45, .55, b.max.z)
+    }
+    // The full skid and bumper box is also the craft's rollover contact. Keep
+    // it for body collisions. Only suspension probes use the tapered upper hull.
     const bounce=hoverBounce.value
     this.lastBounce=bounce
-    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(e.w/2,(e.y1-e.y0)/2,e.l/2)
-      .setTranslation(e.x+e.w/2,(e.y0+e.y1)/2,e.z+e.l/2).setDensity(0)
+    const y0 = Math.max(0, b.min.y)
+    this.chassis=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid((b.max.x-b.min.x)/2,(b.max.y-y0)/2,(b.max.z-b.min.z)/2)
+      .setTranslation((b.min.x+b.max.x)/2,(y0+b.max.y)/2,(b.min.z+b.max.z)/2).setDensity(0)
       .setFriction(this.skidFriction).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
       .setRestitution(bounce).setRestitutionCombineRule(RAPIER.CoefficientCombineRule.Min)
-      .setCollisionGroups(Vehicle.chassisGroups()),this.body)
+      .setCollisionGroups(groups(GROUP_VEHICLE, GROUP_ALL & ~GROUP_WHEEL)),this.body)
+    addWheelSurface(this.game.world, this.body, new Float32Array(points))
     this.configureMass()
     this.applyColors()
   }
@@ -540,7 +566,8 @@ export class Hovercraft extends Vehicle {
     ray.origin.x=at.x; ray.origin.y=at.y-.35; ray.origin.z=at.z
     ray.dir.x=dx; ray.dir.y=dy; ray.dir.z=dz
     const hit=castWheelGround(this.rays,world,ray.origin,ray.dir,speed*rampLead,this.body)
-    if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
+    // Only a stationary ramp warrants anticipatory lift. Vehicles push back at the actual pads.
+    if(!hit || supportingVehicle(hit.collider) || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || hit.normal.y<.55)return 0
     const distance=hit.timeOfImpact
     const terrainY=this.terrain.heightAt(ray.origin.x+dx*distance,ray.origin.z+dz*distance)
     if(ray.origin.y+dy*distance<=terrainY+SURFACE_TOLERANCE)return 0
@@ -625,6 +652,9 @@ export class Hovercraft extends Vehicle {
     ray.dir.x=d.x; ray.dir.y=d.y; ray.dir.z=d.z
     const hit=castWheelGround(this.rays,world,ray.origin,ray.dir,range+PAD_RAY_BIAS,this.body)
     if(!hit || hit.collider.shapeType()===RAPIER.ShapeType.HeightField || !(d.dot(hit.normal)<-.05)) return null
+    // The raised origin rescues pads under terrain. A vehicle above the pad
+    // is a bumper collision, not a surface the air cushion can push against.
+    if (hit.timeOfImpact < PAD_RAY_BIAS && supportingVehicle(hit.collider)) return null
     return hit
   }
 
@@ -671,6 +701,7 @@ export class Hovercraft extends Vehicle {
    */
   gapAlong(p:THREE.Vector3,d:THREE.Vector3):number {
     const range=hoverPadRange.value,t=this.terrain,n=this.hitNormal.set(0,1,0)
+    this.padTarget=null
     this.hitLiquid=false;this.hitStructure=false;this.hitSubmergedDepth=0;this.hitLiquidKind=null;this.hitX=p.x;this.hitZ=p.z
     if(d.y>-.05)return Infinity
     const invNegDy = -1 / d.y
@@ -703,6 +734,8 @@ export class Hovercraft extends Vehicle {
       gap=Math.max(0,hit.timeOfImpact-PAD_RAY_BIAS)
       n.copy(hit.normal)
       this.hitStructure=true
+      this.padTarget = supportingVehicle(hit.collider)
+      if (this.padTarget) this.padContact.copy(p).addScaledVector(d, gap)
     }
     const k0 = t.liquidKindAt ? t.liquidKindAt(p.x, p.z) : null
     const l0 = t.liquidKindAt && !k0 ? undefined : t.liquidHeightAt?.(p.x, p.z)
@@ -722,7 +755,7 @@ export class Hovercraft extends Vehicle {
         if(over<gap){
           gap=over
           if (t.liquidNormalAt) t.liquidNormalAt(lvx, lvz, n); else n.set(0, 1, 0)
-          this.hitLiquid=true;this.hitStructure=false
+          this.hitLiquid=true;this.hitStructure=false;this.padTarget=null
           this.hitSubmergedDepth=Math.max(0,liquid-p.y)
           this.hitLiquidKind=lk
           this.hitX=lvx;this.hitZ=lvz
@@ -959,7 +992,10 @@ export class Hovercraft extends Vehicle {
       const gap=this.gapAlong(at,down),n=this.hitNormal
       if(gap<minPadGap)minPadGap=gap
       const rx=at.x-com.x,ry=at.y-com.y,rz=at.z-com.z
-      const vpx=v.x+(w.y*rz-w.z*ry),vpy=v.y+(w.z*rx-w.x*rz),vpz=v.z+(w.x*ry-w.y*rx)
+      const surface = this.padTarget?.velocityAtPoint(this.padContact)
+      const vpx = v.x + (w.y * rz - w.z * ry) - (surface?.x ?? 0)
+      const vpy = v.y + (w.z * rx - w.x * rz) - (surface?.y ?? 0)
+      const vpz = v.z + (w.x * ry - w.y * rx) - (surface?.z ?? 0)
       const liquidRise=this.hitLiquid?(this.terrain.liquidVerticalSpeedAt?.(this.hitX,this.hitZ)??0):0
       // Real normal pad velocity without finite-difference dt aliasing; widen closing slope damping
       // on genuinely steep dry dunes (> 14 deg) while keeping shallow rolling bumps calm (#1366).
@@ -970,7 +1006,7 @@ export class Hovercraft extends Vehicle {
       // Sitting, each pad pushes as if it stood that much higher, so the hull comes down.
       const dryCloseHeadroom = this.hitLiquid ? 0 : closingHeadroom * Math.max(steepSlope, THREE.MathUtils.smoothstep(-vpy, 3, 8))
       let rawForce=padForce(gap+SKIRT_DROP*sit,rate,scale,dryCloseHeadroom)
-      if(this.hitStructure && n.y>.55 && vpx*n.x+vpz*n.z < -1){
+      if(this.hitStructure && !this.padTarget && n.y>.55 && vpx*n.x+vpz*n.z < -1){
         // Deck seams change slope within a step. Arrest inward pad motion over the
         // remaining normal clearance, allowing for the nose beyond the front pads.
         const closing=-(vpx*n.x+vpy*n.y+vpz*n.z)
@@ -1015,7 +1051,7 @@ export class Hovercraft extends Vehicle {
         ? this.terrainApproachForce(at,vpx,vpy,vpz,dt,mass,maxPadForce*(1+0.25*duneCushion),Math.max(surfaceForce,structApproach),rampLead,duneCushion,pad.z<0)
         : 0
       const approach=Math.max(structApproach,duneApproach)
-      const force=Math.max(surfaceForce,approach)*tiltScale
+      const force=vehicleLoad(this.padTarget, Math.max(surfaceForce,approach)*tiltScale, rate, mass, 4, dt, g)
       forces[i]=force;total+=force
       // Repulsion acts between the pad and the surface under it: along that surface's normal.
       if(force>0){
@@ -1023,6 +1059,7 @@ export class Hovercraft extends Vehicle {
         if(this.hitLiquid)anyPadLiquid=true
         avgNormal.addScaledVector(n,force)
         const pfx=n.x*force,pfy=n.y*force,pfz=n.z*force
+        reactAt(this.padTarget, this.padContact, pfx, pfy, pfz, dt)
         sumFx+=pfx;sumFy+=pfy;sumFz+=pfz
         sumTx+=ry*pfz-rz*pfy;sumTy+=rz*pfx-rx*pfz;sumTz+=rx*pfy-ry*pfx
       }
@@ -1698,15 +1735,19 @@ export class Hovercraft extends Vehicle {
         )
         const gap = this.gapAlong(at, down), n = this.hitNormal
         const rx = at.x - com.x, ry = at.y - com.y, rz = at.z - com.z
-        const vpx = v.x + (w.y * rz - w.z * ry), vpy = v.y + (w.z * rx - w.x * rz), vpz = v.z + (w.x * ry - w.y * rx)
+        const surface = this.padTarget?.velocityAtPoint(this.padContact)
+        const vpx = v.x + (w.y * rz - w.z * ry) - (surface?.x ?? 0)
+        const vpy = v.y + (w.z * rx - w.x * rz) - (surface?.y ?? 0)
+        const vpz = v.z + (w.x * ry - w.y * rx) - (surface?.z ?? 0)
         const liquidRise = this.hitLiquid ? (this.terrain.liquidVerticalSpeedAt?.(this.hitX, this.hitZ) ?? 0) : 0
         const rate = THREE.MathUtils.clamp((vpy - liquidRise) * n.y + THREE.MathUtils.clamp(vpx * n.x + vpz * n.z, -10, 10), -40, 40)
         const raw = padForce(gap, rate, scale)
         const capped = this.hitLiquid ? Math.min(raw, this.padLiquidCap(gap, padWeight, scale)) : raw
-        const force = Math.min(maxPadForce, capped * padScale * tiltScale)
+        const force = vehicleLoad(this.padTarget, Math.min(maxPadForce, capped * padScale * tiltScale), rate, mass, padCount, dt, g)
         forces[i] = force
         if (force > 0) {
           const fx = n.x * force, fy = n.y * force, fz = n.z * force
+          reactAt(this.padTarget, this.padContact, fx, fy, fz, dt)
           sumFx += fx; sumFy += fy; sumFz += fz
           sumTx += ry * fz - rz * fy
           sumTy += rz * fx - rx * fz

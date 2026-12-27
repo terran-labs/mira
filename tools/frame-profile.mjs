@@ -47,7 +47,8 @@ try {
       s.params.set('bots.count',level===2?8:level===1?4:2)
     }
     const adapter=await navigator.gpu.requestAdapter(),i=adapter.info
-    r.backend.trackTimestamp=r.hasFeature('timestamp-query')
+    const timer = g.profiler.createGpuTimer(r)
+    let timing = false
     const systems=g.systems, effects=systems.find(x=>x.constructor.name==='EffectWorld')
     if(variant.startsWith('shadow'))s.params.set('gfx.shadowQuality',Number(variant.slice(6)))
     if(variant==='terrainLow'||variant==='terrainMedium')s.terrain.setRenderQuality({level:variant==='terrainLow'?0:1,drawDistance:variant==='terrainLow'?700:1400,detail:variant==='terrainLow'?.5:.75})
@@ -101,7 +102,7 @@ try {
     if(variant==='uniformSweep')setInterval(()=>s.params.set('weather.cloudCoverage',.15+.05*Math.sin(performance.now()/500)),100)
     if(variant.startsWith('pixel'))r.setPixelRatio({pixel075:.75,pixel15:1.5,pixel2:2}[variant])
     const cpu={}, originalRender=r.render.bind(r)
-    let renderMs=0,lastTick=g.tick,gpuPending=false,lastGpu=null,pipelines=0
+    let renderMs=0,lastTick=g.tick,pending=false,lastGpu=null,pipelines=0
     const createPipeline=r.backend.createRenderPipeline.bind(r.backend)
     r.backend.createRenderPipeline=(...args)=>{pipelines++;return createPipeline(...args)}
     let instrumentIndex=0
@@ -116,10 +117,17 @@ try {
     g.quality.frame=metrics=>{
       if(collecting)samples.push({fwOn:window.__fwOn,...metrics,cpu:{...cpu},renderCpuMs:renderMs,pipelines,gpuMs:lastGpu,steps:g.tick-lastTick,environmentCaptures:g.scene.userData.skyEnvironment?.captures,effectsMs:g.scene.userData.vehicleEffects?.updateMs})
       for(const key of Object.keys(cpu))cpu[key]=0;renderMs=0;pipelines=0;lastTick=g.tick
-      if(r.backend.trackTimestamp&&!gpuPending){gpuPending=true;r.resolveTimestampsAsync().then(value=>{lastGpu=value}).finally(()=>{gpuPending=false})}
+      if (timer && !pending) {
+        if (!timing) { timer.begin(); timing = true }
+        else {
+          timing = false
+          pending = true
+          timer.end().then(v => { lastGpu = v?.delta ?? null }).finally(() => { pending = false })
+        }
+      }
     }
     window.frameProfile={samples,start(){samples.length=0;collecting=true;if(variant==='moving'||variant==='movingEffectsOff'||variant.endsWith('Moving'))g.input.external.y=1},stop(){collecting=false;return {samples,terrain:s.terrain.triangleStats?.(),pixelRatio:r.getPixelRatio(),drawingBuffer:[r.domElement.width,r.domElement.height],devicePixelRatio:window.devicePixelRatio,rendererMemory:r.info.memory,botCount:s.bots.vehicles.length}}}
-    return {adapter:{vendor:i.vendor,architecture:i.architecture,description:i.description,fallback:i.isFallbackAdapter},timestampQueries:r.backend.trackTimestamp,backend:g.backend}
+    return {adapter:{vendor:i.vendor,architecture:i.architecture,description:i.description,fallback:i.isFallbackAdapter},timestampQueries:!!timer,backend:g.backend}
    },variant)
    await page.waitForTimeout(2500)
    await page.evaluate(()=>window.frameProfile.start());await page.waitForTimeout(process.argv[5]==='fireworks'?20000:5000)

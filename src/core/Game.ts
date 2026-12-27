@@ -1099,11 +1099,26 @@ export class Game {
     try { this.onCaptureEnded?.(reason) } catch (error) { console.error('Ending capture', error) }
   }
 
+  // Late-built scenery warms one hidden surface per presented frame.
+  // Each batch is owned by its system and can be withdrawn on a rebuild.
+  private readonly distantMeshes = new Set<THREE.Mesh>()
+  warmHiddenMeshes(meshes: THREE.Mesh[]): () => void {
+    for (const mesh of meshes) this.distantMeshes.add(mesh)
+    return () => { for (const mesh of meshes) this.distantMeshes.delete(mesh) }
+  }
+
   // Only a presented world frame selects the diagnostic source. Covered preparation
   // may draw another graph, and switching chains can precede the next actual draw.
   private presentedWorldSurface: { readonly width: number; readonly height: number } | null = null
   private drawPresentedWorld(frameMs: number): void {
-    drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+    const hidden = this.distantMeshes?.size ? this.distantMeshes.values().next().value : undefined
+    if (hidden) {
+      this.distantMeshes.delete(hidden)
+      const batch = CoveredPipelines.forRenderer(this.renderer, this.scene)
+      const draw = () => drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
+      if (batch) batch.discoverHidden(hidden, draw)
+      else draw()
+    } else drawFrame(this.renderer, this.scene, this.camera, this.postChain, frameMs)
     if (!this.postChain) renderRideHullDirectFallback(this.renderer, this.scene, this.camera)
     this.presentedWorldSurface = this.postChain?.drawnSceneTarget?.() ?? this.canvas
   }

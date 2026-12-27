@@ -4,7 +4,7 @@ import { currentPlanet, PLANETS } from '../planets'
 import { orbitalPaths, solarDeclination } from '../../ui/galaxy/Galaxy'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from './skyParams'
 import { dayCompression, dayFloor, spreadDays, sunYearDays } from './dayParams'
-import { wrapHour } from './skyMath'
+import { SUMMER_DECLINATION, wrapHour } from './skyMath'
 import { roomSeconds } from '../../core/clock'
 
 /** `sun.dayLength` value meaning "follow the planet's orbit". */
@@ -37,8 +37,7 @@ const planetById = new Map(PLANETS.map(planet => [planet.id, planet]))
  * ~60-64% geometric daylight (~61.9% at 50°N: sunrise ~04:35, sunset ~19:25) and long golden twilights
  * with strictly constant planet spin and zero polar-day bugs.
  */
-export const SUMMER_DECLINATION_DEG = 17
-export const SUMMER_DECLINATION = SUMMER_DECLINATION_DEG * Math.PI / 180
+export { SUMMER_DECLINATION, SUMMER_DECLINATION_DEG } from './skyMath'
 
 /** Last camera coordinates, used when the lobby camera lifts off the surface. */
 export const surfaceObserver = { longitude: 0, latitude: 0 }

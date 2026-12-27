@@ -8,6 +8,35 @@ type WebKitDocument = Document & {
 type FullscreenRoot = HTMLElement & { webkitRequestFullscreen?: () => void | Promise<void> }
 type AppWindow = Window & { Capacitor?: { isNativePlatform?: () => boolean } }
 
+function canEnter(doc: WebKitDocument, root: FullscreenRoot): boolean {
+  const native = (window as AppWindow).Capacitor?.isNativePlatform?.() ||
+    (navigator as Navigator & { standalone?: boolean }).standalone
+  return !native && !!(doc.fullscreenEnabled || doc.webkitFullscreenEnabled) &&
+    (typeof root?.requestFullscreen === 'function' || typeof root?.webkitRequestFullscreen === 'function')
+}
+
+export function canToggleFullscreen(): boolean {
+  const doc = document as WebKitDocument
+  return doc.fullscreenElement || doc.webkitFullscreenElement
+    ? !!(doc.exitFullscreen || doc.webkitExitFullscreen)
+    : canEnter(doc, doc.documentElement) && !window.matchMedia?.('(display-mode: fullscreen)').matches &&
+      !window.matchMedia?.('(display-mode: standalone)').matches
+}
+
+export async function toggleFullscreen(): Promise<void> {
+  const doc = document as WebKitDocument
+  const root = doc.documentElement as FullscreenRoot
+  try {
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') await doc.exitFullscreen()
+      else await doc.webkitExitFullscreen?.()
+    } else if (doc.fullscreenEnabled && typeof root.requestFullscreen === 'function' && typeof doc.exitFullscreen === 'function') await root.requestFullscreen()
+    else await root.webkitRequestFullscreen?.()
+  } catch {
+    // The browser may deny a request even during a user gesture.
+  }
+}
+
 const EXPAND = 'M6 18L18 6M12 6H18V12M6 12V18H12'
 const COLLAPSE = 'M18 6L13.5 10.5M13.5 6V10.5H18M6 18L10.5 13.5M6 13.5H10.5V18'
 
@@ -45,15 +74,7 @@ export function fullscreenButton(place: 'lobby' | 'rail', signal: AbortSignal): 
   standalone?.addEventListener('change', sync, { signal })
   button.addEventListener('click', async () => {
     if (button.hidden) return
-    try {
-      if (active()) {
-        if (doc.fullscreenElement && typeof doc.exitFullscreen === 'function') await doc.exitFullscreen()
-        else await doc.webkitExitFullscreen?.()
-      } else if (standard()) await root.requestFullscreen()
-      else await root.webkitRequestFullscreen?.()
-    } catch {
-      // Only a browser event changes the icon, so denial leaves the correct action available.
-    }
+    await toggleFullscreen()
   }, { signal })
   return button
 }

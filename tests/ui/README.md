@@ -33,7 +33,7 @@ The coordinator has wired saved kinds and colours into the vehicle factory and n
 The chooser supports Mira Buggy, Classic, Hovercraft and Jet. `?vehicle=...` overrides
 the spawned vehicle; help and touch controls follow the actual spawned kind.
 
-Vehicle controls appear in the lobby and for 8.5 seconds on spawn, H or ?. Jet touch
+Vehicle controls appear in the lobby and for 8.5 seconds on spawn, ? for the full sheet. Jet touch
 controls add independent thrust up and down buttons; opposite holds cancel and releasing
 one preserves the other. The vehicle GLB previews for Jet and Hovercraft show their own
 materials; the colour controls still save the colours applied by the actual vehicles.
@@ -211,7 +211,7 @@ swift tests/ui/decode-qr.swift tests/ui/artifacts/narrow-qr.png
 The first five seconds after Play are checked by `node tests/ui/first-impression.mjs <label>`
 against the lane dev server. It asserts, at 1280 by 720, 1920 by 1080 and a 390 by 844
 touch screen, that the controls card shows, never overlaps the vehicle in the chase camera,
-leaves on first input (or after five seconds), and that H reopens and closes the full list.
+leaves on first input (or after five seconds), and that ? reopens and closes the full list.
 It then photographs pad 0 and the summit rim at the hours given, for choosing lighting.
 `--az=335` tries a sun azimuth; `--record` captures a build that fails the assertions.
 

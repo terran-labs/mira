@@ -9,7 +9,7 @@
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
-import { curveParam, curveRadius, floorEyeAngle, getWorldLowest, lowestHeight, overHorizon, setWorldLowest, updateCurve, viewFloor } from '../../src/world/curve'
+import { curveFactor, curveParam, curveRadius, floorEyeAngle, getWorldLowest, lowestHeight, overHorizon, setWorldLowest, updateCurve, viewFloor } from '../../src/world/curve'
 import { applyPlanet } from '../../src/world/planets'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -160,12 +160,13 @@ describe('the horizon culling', () => {
       }
     }
   })
-  it('hides exactly as shipped from height 0 and above', () => {
+  it('uses the sea horizon of the drawn sphere from height 0 and above', () => {
     curveParam.value = 0.75
     setWorldLowest(lowest)
     for (const y of [0, 0.5, 3, 40, 400]) {
       camera.set(0, y, 0)
       updateCurve(camera, SIZE)
+      const R = 1 / curveFactor()
       const eye = Math.max(y, 1), margin = Math.acos(R / (R + eye)) + 0.02
       expect(floorEyeAngle(R, eye, viewFloor(y, lowest))).toBe(Math.acos(R / (R + eye)))
       for (let d = 0; d < 2000; d += 7) {

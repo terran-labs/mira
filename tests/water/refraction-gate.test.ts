@@ -70,6 +70,7 @@ describe('refraction gate', () => {
     let activeTarget = targetA
     const copyFramebufferToTexture = vi.fn()
     const renderer = {
+      _precompilationState: null,
       getRenderTarget: () => activeTarget,
       getCanvasTarget: () => null,
       copyFramebufferToTexture,

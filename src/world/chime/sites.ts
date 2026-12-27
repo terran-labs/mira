@@ -36,10 +36,20 @@ const SEAM_MARGIN = 160
 /** The lava's level when a world is generated: heights are metres above it (generate.ts). */
 const LAVA_LEVEL = 0
 
-export interface ChimeSite { x: number; y: number; z: number; yaw: number; plates: { x: number; y: number; z: number }[] }
+interface Point { x: number; y: number; z: number }
+export interface Drum extends Point { radius: number }
+export interface Stone extends Drum { height: number; fork: boolean }
+export interface ChoirSeat extends Point { yaw: number; age: 'adult' | 'elder' | 'child' }
+export interface ChimeSite extends Point {
+  yaw: number
+  plates: Drum[]
+  sanctuary?: { stones: Stone[]; choir: ChoirSeat[] }
+}
 
 /** Radius that covers a plate's rounded corners, for steering close by. */
 const PLATE_REACH = 1.5
+export const TABLE_HEIGHT = .77
+export const SKIRT_DEPTH = 2
 /** What planning a route adds to that, so a bot gives the row room. */
 const ROUTE_ROOM = 1.3
 
@@ -48,8 +58,11 @@ const ROUTE_ROOM = 1.3
  * solid shapes themselves for steering close by, where the bot adds its own width.
  */
 export function chimeObstacles(data: TerrainData, use: 'route' | 'steer'): TerrainStaticObstacle[] {
-  const radius = PLATE_REACH + (use === 'route' ? ROUTE_ROOM : 0)
-  return chimeSites(data).flatMap(site => site.plates.map(p => ({ x: p.x, z: p.z, radius, topY: p.y + 2.2 })))
+  const pad = use === 'route' ? ROUTE_ROOM : 0
+  return chimeSites(data).flatMap(site => [
+    ...site.plates.map(p => ({ x: p.x, z: p.z, radius: p.radius + pad, topY: p.y + TABLE_HEIGHT })),
+    ...(site.sanctuary?.stones ?? []).map(p => ({ x: p.x, z: p.z, radius: p.radius + pad, topY: p.y + p.height })),
+  ])
 }
 
 /**
@@ -57,14 +70,16 @@ export function chimeObstacles(data: TerrainData, use: 'route' | 'steer'): Terra
  * every other plant in the world stands exactly where it did.
  */
 export function clearOfPlates<P extends { x: number; z: number }>(data: TerrainData, plants: P[], reach: (plant: P) => number): P[] {
-  const plates = chimeSites(data).flatMap(site => site.plates)
+  const plates = plateClearings(data)
   if (!plates.length) return plants
-  return plants.filter(p => !plates.some(at => wrapDistance(p.x, p.z, at.x, at.z, data.size) < PLATE_REACH + reach(p)))
+  return plants.filter(p => !plates.some(at => wrapDistance(p.x, p.z, at.x, at.z, data.size) < at.radius + reach(p)))
 }
 
-/** The ground a plate keeps bare of small plants: itself and a strip in front, where a driver reads it from. */
+/** Leave the courtyard and its entrance open to drivers. */
 export function plateClearings(data: TerrainData): { x: number; z: number; radius: number }[] {
-  return chimeSites(data).flatMap(site => site.plates.map(p => ({ x: p.x + Math.sin(site.yaw) * 0.9, z: p.z + Math.cos(site.yaw) * 0.9, radius: 2.5 })))
+  return chimeSites(data).flatMap(site => site.sanctuary
+    ? [{ x: site.x, z: site.z, radius: 17 }, { ...site.sanctuary.choir[0], radius: 17 }]
+    : site.plates.map(p => ({ x: p.x, z: p.z, radius: 2.5 })))
 }
 
 /** One search a world: the drawing, the obstacle lists and every kind of plant ask. */
@@ -151,6 +166,55 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
       volcanic: sampleGrid(data, data.volcanic, x, z), roadDist: roadDistance(x, z), madeRoad: false, obsidianZone,
     }) === 'glass'
   }
+  // One inhabited court. The three outer drums teach the notes. The broad
+  // centre drum plays their sum. Keep the east drum next to the original
+  // singer so that shared encounter links still see a sign beside its face.
+  function court(site: ChimeSite, home: SingerPlace): ChimeSite | undefined {
+    const end = site.plates.at(-1)!, { yaw } = site
+    const c = Math.cos(yaw), s = Math.sin(yaw)
+    const point = (u: number, v: number) => {
+      const x = end.x + (u - 8.5)*c + v*s, z = end.z - (u - 8.5)*s + v*c
+      return { x, y: sampler.heightAt(x, z), z }
+    }
+    const centre = point(0, 0)
+    if (roadDistance(centre.x, centre.z) < 20) return
+    const clear = ({ x, y, z }: Point) => Number.isFinite(y) && Math.abs(y - centre.y) < 3 &&
+      roadDistance(x, z) >= 8 && lava(x, z) < y - 1 && !blocked(x, z)
+    const plates: Drum[] = []
+    for (const [u, v, radius, tier] of [[-8.5,0,1.45,.18],[0,-8.5,1.4,.38],[8.5,0,1.2,0],[0,0,2.42,.26]]) {
+      const at = point(u, v)
+      if (!clear(at) || !isGlass(at.x, at.z)) return
+      let min = at.y, max = at.y
+      for (let i = 0; i < 24; i++) {
+        const a = i*Math.PI/12
+        const p = point(u + radius*Math.cos(a), v + radius*Math.sin(a))
+        if (!clear(p)) return
+        min = Math.min(min, p.y)
+        max = Math.max(max, p.y)
+      }
+      if (max + tier - min > SKIRT_DEPTH - .3) return
+      plates.push({ ...at, y: max + tier, radius })
+    }
+    // The two front forks carry a vault. Leave the east side open for
+    // the singer's two walks and a clear lane straight through the gate.
+    const stones: Stone[] = []
+    // Keep the eastern pair of forks inside the caller's parking arc.
+    // A fork on the arc costs two friends their places within earshot.
+    for (const side of [-1, 1]) {
+      for (const [u, v, height, fork] of [[7.2,7.5,8,1],[13.8,6.1,3.3,0],[13.8,-6.1,4.4,0],[7.2,-7.5,7,1],[2.6,-15.3,5.1,0]]) {
+        const p = point(side*u, v)
+        if (!clear(p)) return
+        stones.push({ ...p, height, radius: fork ? 1 : .73, fork: !!fork })
+      }
+    }
+    const choir: ChoirSeat[] = [{ ...home, age: 'adult' }]
+    for (const [u, v, age] of [[-4.6,-1.3,'elder'],[-1.9,-4.6,'adult'],[1.8,-4.6,'child'],[4.45,-1.4,'child']] as const) {
+      const p = point(u,v)
+      if (!clear(p)) return
+      choir.push({ ...p, age, yaw: yaw + Math.atan2(v, -u) })
+    }
+    return { ...centre, yaw, plates, sanctuary: { stones, choir } }
+  }
   function row(x: number, z: number, spin: number): ChimeSite | undefined {
     // Face the road if one is near: toward where its distance falls fastest.
     let fx = roadDistance(x - 8, z) - roadDistance(x + 8, z), fz = roadDistance(x, z - 8) - roadDistance(x, z + 8)
@@ -171,10 +235,8 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
         const sx = px + Math.cos(a) * PLATE_HALF * 1.3, sz = pz + Math.sin(a) * PLATE_HALF * 1.3, sy = sampler.heightAt(sx, sz)
         if (!Number.isFinite(sy) || Math.abs(sy - py) > 0.3 || lava(sx, sz) > sy - 1) ok = false
       }
-      // The plate leans low toward the driver: the ground there must not rise to meet its lip.
-      if (sampler.heightAt(px + fx * PLATE_HALF, pz + fz * PLATE_HALF) - py > 0.08) ok = false
       low = Math.min(low, py); high = Math.max(high, py)
-      plates.push({ x: px, y: py, z: pz })
+      plates.push({ x: px, y: py, z: pz, radius: PLATE_HALF })
     }
     if (!ok || high - low > 1.2) return
     // Nothing molten within a few plates' width either.
@@ -197,18 +259,32 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     }
   }
 
-  // Choose the closest safe word. Keep all three rows and their signs
-  // unchanged when one is already a short drive from arrival.
+  // Only the closest suitable site grows into a sanctuary.
   const distance = (p: { x: number; z: number }) => wrapDistance(from.x, from.z, p.x, p.z, size)
   yield
   const beside = singerSearch(data, sampler)
-  let home: SingerPlace | undefined
+  // A row and its caller fit more places than the full ring of stones.
+  let fallback: { site: ChimeSite; singer: SingerPlace } | undefined
+  let home: SingerPlace | undefined, chosen: ChimeSite | undefined
   for (const [i, site] of sites.entries()) {
     const p = beside(site, i)
-    if (p && (!home || distance(p) < distance(home))) home = p
+    if (!p || (home && distance(p) >= distance(home))) continue
+    if (!fallback || distance(p) < distance(fallback.singer)) fallback = { site, singer: p }
+    const candidate = court(site, p)
+    if (candidate) { home = p; chosen = candidate }
+  }
+  // Commit the court only after the spiral has had its chance. Otherwise
+  // a nearer replacement in a different slot leaves an empty second court.
+  const finish = () => {
+    if (home && chosen) sites[home.site] = chosen
+    else if (fallback) {
+      home = fallback.singer
+      sites[home.site] = fallback.site
+    }
+    return { sites, home }
   }
   const original = home ? distance(home) : Infinity
-  if (original <= 400) return { sites, home }
+  if (original <= 400) return finish()
 
   // Spiral out from the base. The end of a row plus its singer is at
   // most ten metres from its centre. Start just past the longest preset
@@ -232,8 +308,11 @@ function* search(data: TerrainData): Generator<SliceStep, Plan> {
     if (!site) continue
     const near = beside(site, index)
     if (!near || distance(near) < 145 || distance(near) >= original) continue
-    sites[index] = site
+    if (!fallback || distance(near) < distance(fallback.singer)) fallback = { site, singer: near }
+    const candidate = court(site, near)
+    if (!candidate) continue
+    sites[index] = candidate
     return { sites, home: near }
   }
-  return { sites, home }
+  return finish()
 }

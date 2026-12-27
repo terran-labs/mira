@@ -80,6 +80,7 @@ import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
+import { permitsRoot } from './surface'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
@@ -893,8 +894,8 @@ export class MergedCover {
     const rowsNode: any = uniformArray(this.rows, 'vec4')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const reachNode: any = uniformArray(this.reachRows, 'vec4')
-    const plantNode = storage(this.plants, 'vec4', this.plants.count).toReadOnly()
-    const shapeNode = storage(this.shapes, 'vec4', this.shapes.count).toReadOnly()
+    const plantNode = storage(this.plants, 'vec4').toReadOnly()
+    const shapeNode = storage(this.shapes, 'vec4').toReadOnly()
     // Which row this vertex belongs to: the last row starting at or before it, by binary
     // search (row starts never decrease; row 0 starts at 0).
     const found = Fn(() => {
@@ -2348,6 +2349,7 @@ class Layer {
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
+    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]

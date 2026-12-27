@@ -31,8 +31,10 @@ import { activeSeaFamily, fromEye2, levelAt, nearX, nearZ, newShielded } from '.
 import { placeRoot } from '../../src/world/creatures/seaFauna/rigs'
 import { strokePhase, swimArm, swimBody, swimSpine, swimWave } from '../../src/world/creatures/seaFauna/swimBody'
 import { activeTropicWhales } from '../../src/world/creatures/seaFauna/activeWhales'
-import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
-import { dwellerPose, newSwimPose } from '../../src/world/creatures/swim/pose'
+import { DOLPHIN_POD, planTropicSea, TURTLES } from '../../src/world/creatures/seaFauna/world'
+import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
+import { lagoon } from '../../src/world/creatures/seaFauna/lagoon'
+import { dwellerPose, newSwimPose, podPose } from '../../src/world/creatures/swim/pose'
 import { color } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { sharedTerrain } from './sharedTerrain'
@@ -126,6 +128,86 @@ const coats = (scene: THREE.Scene) => {
   scene.traverse(o => { if (o instanceof THREE.SkinnedMesh && o.name.startsWith('Plain fish')) out.push(o) })
   return out
 }
+
+describe('travelling swimmers', () => {
+  it.each([8526, 4242])('keeps the whole circuit over water and rests clear of the bed in world %i', seed => {
+    const { data, sea } = worldFor('archipelago', seed)
+    const plan = planTropicSea(data, sea)
+    expect(plan.dolphins.members).toHaveLength(DOLPHIN_POD.members)
+    expect(plan.turtles).toHaveLength(TURTLES)
+    const p = newSwimPose()
+    for (const pod of [plan.dolphins, ...plan.turtles]) {
+      let rested = false
+      for (let m = 0; m < pod.members.length; m++) for (let t = 0; t < pod.path.period; t += 1.5) {
+        podPose(pod, plan.sea, m, t, p)
+        const depth = plan.sea.oceanDepthAt(p.x, p.z)
+        if (!(Number.isFinite(p.yaw + p.pitch + p.roll + p.speed) && depth > 0 && p.y >= sea.sea - depth &&
+            (p.air > 0 || p.upright > 0 || p.y <= sea.sea))) throw Error(`Swimmer outside water at ${t} s`)
+        if (p.rest === 1) {
+          rested = true
+          if (p.speed > .1 || p.breath > 0) throw Error('A resting turtle is still swimming')
+        }
+      }
+      if (pod.options.restFor) expect(rested).toBe(true)
+    }
+  })
+
+  it('warms the swimmers before play and keeps Search and the pod mark accurate across a sea change', async () => {
+    const sources = wildlifeMarkSourceCount()
+    const room = 1_800_000_000
+    setDayClock(() => room)
+    const { data, scene, camera, family, systems } = mount(8526, [lagoon])
+    const reported = () => {
+      const positions: number[][] = []
+      forEachWildlife((x, y, z, _r, _margin, name) => {
+        if (name === 'spinner-dolphins' || name === 'green-turtles') positions.push([x, y, z])
+      })
+      return positions
+    }
+    const marks = () => {
+      const positions: number[][] = []
+      forEachWildlifeMark(mark => {
+        if (mark.kind === 'dolphin') positions.push([wrapCoord(mark.x, data.size), wrapCoord(mark.z, data.size)])
+      })
+      return positions
+    }
+    try {
+      const locations = reported()
+      expect(locations).toHaveLength(DOLPHIN_POD.members + TURTLES)
+      const here = family.whereabouts('spinner-dolphins', room)!
+      camera.position.set(here.x, here.y + 1, here.z + 3)
+      camera.updateMatrixWorld(true)
+      family.update(1)
+      const warmed = new Map<THREE.Material, string>()
+      for (const system of systems) {
+        for (const mesh of system.precompileMeshes?.() ?? []) {
+          const material = (mesh as THREE.Mesh).material as THREE.Material
+          warmed.set(material, material.customProgramCacheKey())
+        }
+        await system.warmCpuDuringBatch?.(async () => {})
+      }
+      let near = false
+      scene.traverseVisible(o => {
+        if (!(o instanceof THREE.SkinnedMesh) || !o.name.startsWith('Spinner dolphin')) return
+        near = true
+        expect(warmed.get(o.material)).toBe(o.material.customProgramCacheKey())
+      })
+      expect(near).toBe(true)
+      expect(marks()).toEqual(locations.slice(0, DOLPHIN_POD.members).map(([x,,z]) => [x, z]))
+      family.whereabouts('green-turtles', room + 6000)
+      expect(reported()).toEqual(locations)
+      params.set('world.seaKind', 0)
+      family.update(1.1)
+      expect(reported()).toEqual([])
+      expect(marks()).toEqual([])
+      expect(family.whereabouts('green-turtles', room)).toBeUndefined()
+    } finally {
+      params.set('world.seaKind', 1)
+      family.dispose()
+    }
+    expect(wildlifeMarkSourceCount()).toBe(sources)
+  })
+})
 
 describe('homes in the Tropic sea', () => {
   // The public sea had no circle. Probe whole footprints, including the outermost

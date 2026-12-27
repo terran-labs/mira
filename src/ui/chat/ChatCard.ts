@@ -366,6 +366,12 @@ export class ChatCard {
   attachVoice(body: HTMLElement, summary: () => string): () => void {
     this.voiceSummary = summary
     this.hasVoice = true
+    chatLink.voice = () => {
+      if (!this.hasVoice || !chatShow.value) return
+      this.setTab('voice')
+      this.host.showCard(CHAT_CARD)
+      this.voiceTab.focus({ preventScroll: true })
+    }
     this.voicePane.replaceChildren(body)
     this.card.classList.add('has-voice')
     this.syncTabs()
@@ -380,6 +386,7 @@ export class ChatCard {
   /** Remove room voice from the Chat card and return to the Messages tab. */
   detachVoice(): void {
     this.hasVoice = false
+    chatLink.voice = null
     this.voiceSummary = null
     this.voicePane.replaceChildren()
     this.card.classList.remove('has-voice')
@@ -445,6 +452,7 @@ export class ChatCard {
 
   dispose(): void {
     chatLink.setOpener(null)
+    chatLink.voice = null
     chatLink.setPersonMenu(null)
     chatLink.setEscape(null)
     for (const t of this.speaking.values()) clearTimeout(t)
