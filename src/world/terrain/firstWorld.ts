@@ -54,6 +54,10 @@ async function afterFrame(): Promise<void> {
   await new Promise(resolve => setTimeout(resolve))
 }
 
+/** Measuring only: ?arm=worker-pieces (as before), main-pieces, worker-whole, main-whole (the change, and the default). */
+const ARM = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('arm')
+const OWN_GROUND = !ARM?.startsWith('worker'), WHOLE = !ARM?.endsWith('pieces')
+
 export class FirstWorld {
   private key = keyNow()
   private boot: BootTerrain | null
@@ -75,7 +79,7 @@ export class FirstWorld {
   /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
   constructor(private readonly selfStart = false) {
     this.waiting = selfStart
-    this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
+    this.boot = selfStart && OWN_GROUND ? null : startBootTerrain(worldSeed.value)
   }
 
   /** Somebody waits to enter: finish fast. */
@@ -141,7 +145,7 @@ export class FirstWorld {
     if (this.built || key === this.key) return
     this.key = key
     this.turn++
-    if (this.selfStart) return
+    if (this.selfStart && OWN_GROUND) return
     const worker = this.boot?.release()
     // Null: a worker cannot run on this page, and the next world must be told so too.
     if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
@@ -167,9 +171,9 @@ export class FirstWorld {
     const slowest: Step[] = []
     try {
       for (;;) {
-        if (!this.selfStart) await afterFrame()
+        if (!this.selfStart || !WHOLE) await afterFrame()
         if (turn !== this.turn) return undefined
-        const start = performance.now(), budget = this.selfStart ? Infinity : this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        const start = performance.now(), budget = this.selfStart && WHOLE ? Infinity : this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
         let spent: number
         pieces++
         do {
