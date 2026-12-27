@@ -880,7 +880,7 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,local:false,skipCaveFloor:false}
+    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -955,7 +955,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;local:boolean;skipCaveFloor:boolean}
+  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;farRatio:number;graze:number;local:boolean;skipCaveFloor:boolean}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -1043,6 +1043,7 @@ class VehicleEffects {
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
     this.pool.pose=rideLampPose(lampPoseFor(this.vehicle.kind),ride)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
+    this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
     this.pool.local=isLocalPool
     this.pool.skipCaveFloor=isLocalPool
@@ -1343,7 +1344,10 @@ class VehicleEffects {
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
       const ride=rideLampView(inRideCamera(w.game.camera))
       const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
-      for(const spot of this.spots)if(spot instanceof HeadlightSpot)spot.rideNear.set(ride.near0,ride.near1)
+      for(const spot of this.spots)if(spot instanceof HeadlightSpot){
+        spot.rideNear.set(ride.near0,ride.near1)
+        spot.rideFar.set(ride.farRatio,ride.graze)
+      }
       if(intensity>0){
         const pose=rideLampPose(lampPoseFor(v.kind),ride)
         const setting=underwaterReachScale.value
