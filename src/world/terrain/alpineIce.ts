@@ -128,7 +128,17 @@ export class AlpineIceGround {
 
   clear(): void { this.cells.clear() }
 
-  add(geometry: BufferGeometry): void {
+  /** Everything `other` holds too: a lake or stream that stayed through a reshape (#542). */
+  merge(other: AlpineIceGround): this {
+    for (const [key, from] of other.cells) {
+      const cell = this.cells.get(key)
+      if (cell) cell.push(...from)
+      else this.cells.set(key, from.slice())
+    }
+    return this
+  }
+
+  add(geometry: BufferGeometry): this {
     const p = geometry.getAttribute('position')
     const index = geometry.getIndex()
     for (let i = 0; i < (index?.count ?? p.count); i += 3) {
@@ -150,6 +160,7 @@ export class AlpineIceGround {
         }
       }
     }
+    return this
   }
 
   heightAt(x: number, z: number, normal?: Vector3): number {

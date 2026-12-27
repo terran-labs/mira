@@ -128,6 +128,32 @@ describe('the rolling field', () => {
     field.dispose()
   })
 
+  it('is written again only near lava that somebody poured, moved or dried up, and then holds what a new one would (#542)', () => {
+    // The bug this catches: one brush stroke anywhere on Kalraith wrote the whole of both layers again and held a frame for 200 ms.
+    params.set(lavaBankStyle.def.id, 1)
+    const size = 2048, was: BankSources = { ...sources, worldSize: size }, [river] = sources.strips, [pool] = sources.discs
+    const bent = river.points.map((p, i) => i === 2 ? { ...p, z: 14, y: 9 } : { ...p }), far = { x: 900, z: 900, radius: 9, surface: 4 }
+    const texels = (field: LavaBankField) => { const { buffer, byteOffset, byteLength } = field.texture.image.data as Uint16Array; return Buffer.from(buffer, byteOffset, byteLength) }
+    // Beside the seam too, where the lava lies on the other side of it.
+    for (const over of [0, size]) for (const [name, now, most] of [
+      ['the same lava, laid again', { ...was, strips: [{ half: river.half, points: river.points.map(p => ({ ...p })) }], discs: [{ ...pool }] }, 0],
+      ['a pool poured half a world away', { ...was, discs: [pool, far] }, 0],
+      ['a pool poured near by', { ...was, discs: [pool, { x: 30, z: 40, radius: 5, surface: 7 }] }, .3],
+      ['a river turned at its end', { ...was, strips: [{ half: river.half, points: bent }] }, .5],
+      ['a pool dried up', { ...was, discs: [] }, .3],
+    ] as [string, BankSources, number][]) {
+      const field = new LavaBankField(), fresh = new LavaBankField(), x = 20 + over, where = `${name}, camera at ${x}`
+      field.setSources(was)
+      const whole = field.update(x, 30, 1), written = field.setSources(now)
+      expect(written, where).toBeLessThanOrEqual(whole * most)
+      if (most) expect(written, where).toBeGreaterThan(0)
+      expect(field.update(x, 30, 1), where).toBe(0)
+      fresh.setSources(now); fresh.update(x, 30, 1)
+      expect(texels(field).equals(texels(fresh)), `as a new one would, ${where}`).toBe(true)
+      field.dispose(); fresh.dispose()
+    }
+  })
+
   it('is off, and reads nothing, with the setting at 0 or on a world with no lava', () => {
     const field = new LavaBankField()
     field.setSources(sources)
