@@ -1,5 +1,5 @@
 /**
- * Regression invariants for #949: vehicle kind, configuration, paint colours, trim,
+ * Regression invariants for #949: vehicle kind, configuration, paint colours, trim, skin,
  * display name and location-sharing changes made while the connection is down (or
  * while hello is in flight) must be announced to the room after welcome, while
  * preserving normal-join silence and the held-slot rename contract (tests/net/rename.test.ts).
@@ -7,8 +7,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { type Peer, Room } from '../../server/room'
-import { DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
-import { NetClient } from '../../src/net'
+import { DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
+import { NetClient, type PlayerColors } from '../../src/net'
 import { emptyInputLike } from './helpers'
 
 class ObserverPeer implements Peer {
@@ -25,9 +25,12 @@ class ObserverPeer implements Peer {
   }
 }
 
-function makeRoomHarness(opts: { holdMessages?: boolean; kind?: 'buggy' | 'jet' | 'cyber'; colors?: { body: string; accent: string; trim?: string } } = {}) {
+type VehicleChoice = { kind?: 'buggy' | 'jet' | 'cyber'; config?: number; colors?: PlayerColors }
+
+function makeRoomHarness(opts: VehicleChoice & { holdMessages?: boolean; room?: string } = {}) {
   let clock = 100_000
-  const room = new Room('public-alpine', { now: () => clock })
+  const address = opts.room ?? 'public-alpine'
+  const room = new Room(address, { now: () => clock })
   const observer = new ObserverPeer()
   room.connect(observer)
   room.receive(observer, JSON.stringify({
@@ -145,13 +148,13 @@ function makeRoomHarness(opts: { holdMessages?: boolean; kind?: 'buggy' | 'jet' 
   vi.stubGlobal('location', new URL('https://mira.cc/'))
   vi.stubGlobal('MutationObserver', class { observe() {} disconnect() {} })
 
-  const createClient = (clientOpts: { kind?: 'buggy' | 'jet' | 'cyber'; colors?: { body: string; accent: string; trim?: string } } = {}) => {
+  const createClient = (clientOpts: VehicleChoice = {}) => {
     const vehiclePosition = new Vector3()
     const kind = clientOpts.kind ?? opts.kind ?? 'buggy'
     const colors = clientOpts.colors ?? opts.colors ?? { body: '#112233', accent: '#445566' }
     const fakeVehicle = {
       kind,
-      config: 0,
+      config: clientOpts.config ?? opts.config ?? 0,
       colors: { ...colors },
       object: Object.assign(new Scene(), { userData: {} }),
       body: {
@@ -196,7 +199,7 @@ function makeRoomHarness(opts: { holdMessages?: boolean; kind?: 'buggy' | 'jet' 
       kind,
       colors,
       bots: { remote: true, vehicles: [], setPlayerCount: vi.fn(), setGear: vi.fn() } as never,
-      room: 'public-alpine',
+      room: address,
       nameplates: { shell: docTarget.body as never, visible: () => true, presentation: () => false },
       setStatus: () => {},
     })
@@ -227,7 +230,7 @@ afterEach(() => {
 })
 
 describe('profile changes during a connection dropout (#949)', () => {
-  it('re-announces vehicle kind, config, colours, trim, display name and location preference after a held rejoin', () => {
+  it('replays vehicle, build, paint, trim, skin, name and location preference in one profile after a held rejoin', () => {
     vi.useFakeTimers()
     const h = makeRoomHarness()
     try {
@@ -254,7 +257,7 @@ describe('profile changes during a connection dropout (#949)', () => {
       h.net.setProfile({
         kind: 'cyber',
         config: 1,
-        colors: { body: '#aa2233', accent: '#11cc88', trim: '#f0b429' },
+        colors: { body: '#aa2233', accent: '#11cc88', trim: '#f0b429', skin: '#21bfad' },
       })
       h.net.setName('Pippo')
       h.net.setShareLocation(false)
@@ -265,6 +268,7 @@ describe('profile changes during a connection dropout (#949)', () => {
       const rejoinSocket = h.sockets.at(-1)!
       expect(rejoinSocket).not.toBe(h.sockets[0])
       rejoinSocket.openOnRoom()
+      expect(rejoinSocket.sentProfiles()).toHaveLength(1)
 
       // Same held player id, and both our roster and the observer received every offline change.
       expect(h.selfInfo()?.id).toBe(firstId)
@@ -275,6 +279,7 @@ describe('profile changes during a connection dropout (#949)', () => {
         vcfg: 1,
         colors: ['#aa2233', '#11cc88'],
         trim: '#f0b429',
+        skin: '#21bfad',
       }
       expect(h.selfInfo()).toMatchObject(expected)
       expect(h.selfInfo()?.country).toBeUndefined()
@@ -284,12 +289,12 @@ describe('profile changes during a connection dropout (#949)', () => {
       expect(observed?.country).toBeUndefined()
       expect(observed?.region).toBeUndefined()
 
-      // Second dropout: resetting vcfg back to 0 and trim back to DEFAULT_TRIM also propagates on rejoin.
+      // Resetting a custom build, trim and skin must clear all three on peers.
       rejoinSocket.drop(1006)
       h.net.setProfile({
         kind: 'cyber',
         config: 0,
-        colors: { body: '#aa2233', accent: '#11cc88', trim: DEFAULT_TRIM },
+        colors: { body: '#aa2233', accent: '#11cc88', trim: DEFAULT_TRIM, skin: DEFAULT_SKIN },
       })
       h.advance(RENAME_INTERVAL_MS + 1000)
       vi.advanceTimersByTime(500)
@@ -299,9 +304,70 @@ describe('profile changes during a connection dropout (#949)', () => {
       expect(h.selfInfo()?.trim).toBeUndefined()
       expect(h.observer.last('profile')?.player.vcfg).toBeUndefined()
       expect(h.observer.last('profile')?.player.trim).toBeUndefined()
+      expect(h.observer.last('profile')?.player.skin).toBeUndefined()
     } finally {
       h.net.setName('')
       h.net.dispose()
+    }
+  })
+
+  it('sends a skin-only change once even when paint and trim match the held profile', () => {
+    vi.useFakeTimers()
+    const paint = { body: '#112233', accent: '#445566', trim: '#334455' }
+    const h = makeRoomHarness({ colors: { ...paint, skin: '#21bfad' } })
+    try {
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      expect(h.selfInfo()?.skin).toBe('#21bfad')
+      expect(h.sockets[0].sentProfiles()).toHaveLength(0)
+      h.sockets[0].drop()
+      h.net.setProfile({ colors: { ...paint, skin: '#f0b429' } })
+      vi.advanceTimersByTime(500)
+      h.sockets[1].openOnRoom()
+      expect(h.sockets[1].sentProfiles()).toHaveLength(1)
+      expect(h.observer.last('profile')?.player).toMatchObject({
+        colors: [paint.body, paint.accent], trim: paint.trim, skin: '#f0b429',
+      })
+      h.sockets[1].drop()
+      vi.advanceTimersByTime(500)
+      h.sockets[2].openOnRoom()
+      expect(h.sockets[2].sentProfiles()).toHaveLength(0)
+    } finally {
+      h.net.dispose()
+    }
+  })
+
+  it('recovers an offline rename and the selected build and colours on reload into a held public world', () => {
+    vi.useFakeTimers()
+    const h = makeRoomHarness({ room: 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104' })
+    let reloaded: NetClient | undefined
+    try {
+      h.net.setName('Ann')
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      const id = h.selfInfo()!.id
+      h.sockets[0].drop()
+      const choice = {
+        kind: 'cyber' as const, config: 1,
+        colors: { body: '#aa2233', accent: '#11cc88', trim: '#f0b429', skin: '#21bfad' },
+      }
+      h.net.setProfile(choice)
+      h.net.setName('Nova')
+      window.dispatchEvent(new Event('pagehide'))
+      h.net.dispose()
+      h.advance(5_000)
+      reloaded = h.createClient(choice)
+      reloaded.setName('Nova')
+      reloaded.conn.open()
+      const socket = h.sockets.at(-1)!
+      socket.openOnRoom()
+      expect(socket.sentProfiles()).toHaveLength(1)
+      const expected = { id, name: 'Nova', kind: 'cyber', vcfg: 1, colors: ['#aa2233', '#11cc88'], trim: '#f0b429', skin: '#21bfad' }
+      expect(h.selfInfo(reloaded)).toMatchObject(expected)
+      expect(h.observer.last('profile')?.player).toMatchObject(expected)
+    } finally {
+      reloaded?.setName('')
+      reloaded?.dispose()
     }
   })
 
@@ -314,7 +380,7 @@ describe('profile changes during a connection dropout (#949)', () => {
       // Hello left the socket, welcome has not arrived yet.
       expect(h.net.connected).toBe(false)
 
-      h.net.setProfile({ kind: 'jet', colors: { body: '#336699', accent: '#eedd88' } })
+      h.net.setProfile({ kind: 'jet', colors: { body: '#336699', accent: '#eedd88', skin: '#997755' } })
       h.net.setName('Nova')
 
       // Welcome arrives carrying the pre-change hello values; client immediately syncs the changes.
@@ -330,6 +396,7 @@ describe('profile changes during a connection dropout (#949)', () => {
         name: 'Nova',
         kind: 'jet',
         colors: ['#336699', '#eedd88'],
+        skin: '#997755',
       })
     } finally {
       h.net.setName('')
