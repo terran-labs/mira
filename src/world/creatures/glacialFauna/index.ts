@@ -357,11 +357,13 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     yield* batch.warmMeshes(camera)
     const festiveWarm = celebrationWardrobe.warmMesh()
     if (festiveWarm) yield festiveWarm
+    // The middle pack shares the near cloth. The far pack uses plain wool.
+    if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes.slice(1)
   }
   const warmMeshes = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* warmSkins()
-    if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
+    if (carrier?.yeti?.pack) yield carrier.yeti.pack.meshes[0]
     if (bodies.length) yield bodies[0].shade
     yield* holes
     const warm = shieldPool[0]

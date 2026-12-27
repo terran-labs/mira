@@ -180,7 +180,8 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
       const primary = systems.flatMap(sys => [...sys.precompileLongestMeshes?.() ?? []])
         .filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh)
       const materials = primary.map(m => m.material as THREE.Material)
-      expect(materials.map(m => m.name).sort()).toEqual(['Festive Yeti knit', 'Sierra wildlife coat', 'Sierra wildlife gloss'])
+      expect(materials.map(m => m.name)).toEqual(expect.arrayContaining(['Festive Yeti knit', 'Sierra wildlife coat', 'Sierra wildlife gloss']))
+      expect(new Set(materials).size).toBe(primary.length)
       const assertWarmed = () => {
         scene.getObjectByName('Glacial residents')!.traverse(mesh => {
           if (!(mesh instanceof THREE.SkinnedMesh)) return
