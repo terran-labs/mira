@@ -166,8 +166,17 @@ describe('lobby turning-view fading reservations (#1349)', () => {
         }
 
         const hitsBlocking = (id: string, box: ScreenBox) => {
+          for (const [oid, rbox] of activeHeld) {
+            if (oid !== id && captionBlocked(box, [rbox], 0)) return true
+          }
           for (const [oid, r] of fading) {
             if (oid !== id && r.blockUntil > now && captionBlocked(box, [r.box], 0)) return true
+          }
+          return false
+        }
+        const hitsOtherShown = (id: string, box: ScreenBox) => {
+          for (const [oid, other] of layout) {
+            if (oid !== id && !fading.has(oid) && captionBlocked(box, [other.box], 0)) return true
           }
           return false
         }
@@ -178,6 +187,8 @@ describe('lobby turning-view fading reservations (#1349)', () => {
             const since = freeSince.get(b.id) ?? now
             freeSince.set(b.id, since)
             if (now - since < SHOW_HOLD_MS || hitsBlocking(b.id, placement.box)) placement = undefined
+          } else if (placement && !shownBox.has(b.id) && !fading.has(b.id) && hitsBlocking(b.id, placement.box)) {
+            placement = undefined
           } else if (!placement) {
             freeSince.delete(b.id)
           }
@@ -220,10 +231,17 @@ describe('lobby turning-view fading reservations (#1349)', () => {
               shownBox.set(b.id, placement.box)
               arriving.set(b.id, { box: placement.box, startedAt: now })
             } else {
-              // Same anchor: hold clear drawn box if orbital drift touches a >=0.5 fading neighbour.
+              // Same anchor: hold clear drawn box if orbital drift touches a >=0.5 fading neighbour;
+              // otherwise fade out cleanly so two labels never overlap at >= 0.5 opacity.
               const cur = shownBox.get(b.id)
-              if (mode === 'soft-220' && cur && hitsBlocking(b.id, placement.box) && !hitsBlocking(b.id, cur)) {
-                // Keep cur until neighbour drops below 0.5 opacity.
+              if (mode === 'soft-220' && hitsBlocking(b.id, placement.box)) {
+                if (cur && !hitsBlocking(b.id, cur) && !hitsOtherShown(b.id, cur)) {
+                  // Keep cur until neighbour drops below 0.5 opacity.
+                } else if (cur) {
+                  fading.set(b.id, { box: cur, startedAt: now, until: now + FADE_MS, blockUntil: now + BLOCK_MS })
+                  shownBox.delete(b.id)
+                  arriving.delete(b.id)
+                }
               } else {
                 keys.set(b.id, nextKey)
                 shownBox.set(b.id, placement.box)

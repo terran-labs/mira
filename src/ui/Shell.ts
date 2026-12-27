@@ -5168,6 +5168,10 @@ export class Shell implements System {
         layout = captionLayout(ordered, undefined, reserved)
       }
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      const hitsReservedFade = (id: string, box: ScreenBox): boolean => {
+        for (const [other, rbox] of reserved) if (other !== id && captionBlocked(box, [rbox], 0)) return true
+        return this.hitsBlockingReservation(id, box, now, 0)
+      }
       const placedChips: { box: ScreenBox }[] = []
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
@@ -5184,10 +5188,12 @@ export class Shell implements System {
               ? compactCaptionReturn(id, candidate.options, layout, box => this.captionOccupied(id, box, undefined, 0))
               : undefined
             if (placement) layout.set(id, placement)
-          } else if (this.captionOccupied(id, placement.box, layout)) {
+          } else if (this.captionOccupied(id, placement.box, layout) || hitsReservedFade(id, placement.box)) {
             // A neighbour may still be fading at its old anchor.
             placement = undefined
           }
+        } else if (placement && chip.hidden && hitsReservedFade(id, placement.box)) {
+          placement = undefined
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
         const own = byId.get(id)
@@ -5235,10 +5241,11 @@ export class Shell implements System {
         // hold its current clear drawn box until the neighbour fades below half opacity (or fade
         // out cleanly if it cannot stay clear), preventing any >= 0.5 opacity overlap (#1349).
         const hitsBlockingFade = !returning && !fromOpening && !chip.classList.contains('is-reflowing') &&
-          this.hitsBlockingReservation(id, box, now, 0)
+          hitsReservedFade(id, box)
         if (hitsBlockingFade) {
           const currentDrawn = this.drawnBox(id, chip)
-          if (currentDrawn && oldSafe(currentDrawn) && !this.hitsBlockingReservation(id, currentDrawn, now, 0) &&
+          if (currentDrawn && oldSafe(currentDrawn) && !hitsReservedFade(id, currentDrawn) &&
+            !this.captionOccupied(id, currentDrawn, layout, 0, false, short) &&
             !jumped && this.captionKeys.get(id) === captionKey(placement)) {
             placedChips.push({ box: currentDrawn })
             scene?.refreshCaptions()
