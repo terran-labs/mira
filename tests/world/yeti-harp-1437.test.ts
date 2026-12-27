@@ -17,7 +17,7 @@ import { harpWorld } from './harpWorld'
 const day = sunDayLength.value
 afterEach(() => { sunDayLength.value = day })
 
-describe.each([3, 58, 526290])('the ice harp of the family on %i', seed => {
+describe.each([526290, 5, 17])('the ice harp of the family on %i', seed => {
   const { data, plants, plans, sampler } = harpWorld(seed)
   const { harp } = plans, group = plans.yetiPlan.groups[0], hearth = plans.gathering?.hearth
   const players = [harp?.day, harp?.evening].filter(p => p !== undefined)
@@ -29,16 +29,17 @@ describe.each([3, 58, 526290])('the ice harp of the family on %i', seed => {
       expect(Math.hypot(p.x - frost.x, p.z - frost.z)).toBeGreaterThan(p.reach + FROST_HALF)
     }
     expect(Math.hypot(parking.x - harp!.x, parking.z - harp!.z)).toBeGreaterThan(6)
-    const own = new Set(players.flatMap(p => [p.out.path, p.back.path]))
+    const walkers = harp!.listener ? [...players, harp!.listener] : players
+    const own = new Set(walkers.flatMap(p => [p.out.path, p.back.path]))
     for (const [i, { legs }] of group.members.entries()) for (const { path, still } of legs) {
       if (still || own.has(path)) continue
       const line = Array.from(path.x, (x, k) => ({ x, z: path.z[k] }))
       expect(distanceToPolyline(line, false, harp!.x, harp!.z)).toBeGreaterThan(coatRadius(i) + 1.4)
       expect(distanceToPolyline(line, false, frost.x, frost.z)).toBeGreaterThan(FROST_HALF)
     }
-    for (const { index, out } of players) {
+    for (const { index, out } of walkers) {
       const line = Array.from(out.path.x, (x, k) => ({ x, z: out.path.z[k] }))
-      for (const p of plants) if (Math.hypot(p.x - hearth!.x, p.z - hearth!.z) < 60 + p.reach) {
+      for (const p of plants) if (Math.hypot(p.x - hearth!.x, p.z - hearth!.z) < 100 + p.reach) {
         expect(distanceToPolyline(line, false, p.x, p.z)).toBeGreaterThanOrEqual(coatRadius(index) + p.reach - 1e-6)
       }
     }
@@ -71,6 +72,18 @@ describe.each([3, 58, 526290])('the ice harp of the family on %i', seed => {
     } finally { family.dispose() }
     expect([...played].sort()).toEqual(players.map(p => p.index).sort())
   }, 60_000)
+
+  it.runIf(harp?.listener)('has the young one crouched beside the harp while it is played by day', () => {
+    const { index, x, z } = harp!.listener!, pose = newCreaturePose(2)
+    let heard = 0
+    for (let t = -group.phase; t < group.cycle - group.phase; t += 1) {
+      const stay = harpStayAt(group, harp!, t)
+      if (!stay || stay.evening || t < stay.from + 12 || t > stay.to - 2) continue
+      creaturePose(plans.yetiPlan, 0, index, t, () => 0, pose)
+      if (Math.hypot(pose.x - x, pose.z - z) < .05 && !pose.moving) heard++
+    }
+    expect(heard).toBeGreaterThan(8)
+  })
 
   it.runIf(harp)('gives a friend who joins late the same notes', () => {
     const early = new Residents(plans, sampler, data.size), late = new Residents(plans, sampler, data.size)

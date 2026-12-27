@@ -118,6 +118,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const harpSite = family.plans.harp
   const harp = harpSite && createIceHarp({
     harp: harpSite, seed, mobile, size, cell: data.cell, drawnGround, heightAt: (x, z) => sampler.heightAt(x, z),
+    fire: fire.tint,
   })
   if (harp) game.scene.add(harp.root)
 

@@ -502,6 +502,11 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       turn = THREE.MathUtils.lerp(turn, harpGaze(tune), busy)
       alert *= 1 - busy; tilt *= 1 - busy; wave *= 1 - busy
     }
+    // The young one who came along looks at the blades, and at a driver only for a moment.
+    const beside = harp?.harp.listener
+    if (beside?.index === one.index && !pose.moving && Math.hypot(pose.x - beside.x, pose.z - beside.z) < .3) {
+      turn = THREE.MathUtils.lerp(turn, turnTo(b, harp!.harp.x, harp!.harp.z), pose.rest * (1 - .6 * warmth))
+    }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
     // A youngster flings both arms out at play. Ease them down as a

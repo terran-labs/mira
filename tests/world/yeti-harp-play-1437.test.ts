@@ -107,7 +107,7 @@ describe('playing the ice harp', () => {
       harp.update(now, camera.position, family.harp!)
       expect(harp.meshes.filter(m => m.visible).length).toBeLessThanOrEqual(4)
       console.info('[ice harp] triangles', harp.triangles)
-      expect(harp.triangles.harp + harp.triangles.patch).toBeLessThanOrEqual(3200)
+      expect(harp.triangles.harp + harp.triangles.patch).toBeLessThanOrEqual(3300)
     } finally { harp.dispose() }
     expect(harp.root.parent).toBeNull()
     family.dispose()
