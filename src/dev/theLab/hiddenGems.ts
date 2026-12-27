@@ -19,6 +19,8 @@ const visits = {
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
+  glasswing: ['Glasswings', 'Watch the low sun shine through a flock of Glasswings on Fire.'],
+  emberling: ['Emberlings', 'Join the Emberlings warming their feathers on Fire’s glass banks.'],
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
