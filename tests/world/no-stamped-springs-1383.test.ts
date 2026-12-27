@@ -6,12 +6,16 @@
  * these worlds began in one and the same bore, 24 m deep, two of them on public worlds. The bug this catches is that
  * bore, or another like it, coming back to a stream's head. It draws all 34 worlds, about a second each, because the
  * seven were found one here and one there and a shorter list would have missed most of them.
+ *
+ * The same worlds hold a second fault: a stream filled in. The last road pass (#1325) takes out road ends that lead
+ * nowhere and puts the old hill back in their cuttings. Public Desert's first stream began in such a cutting, and its
+ * spring ended under 23 m of ground. No stream that ran in the open before that pass may be under ground after it.
  */
 import { afterAll, describe, expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { applyPlanet } from '../../src/world/planets'
 import { planDistance, toLocal } from '../../src/world/terrain/caves/cavernShape'
-import { generateTerrain } from '../../src/world/terrain/generate'
+import { type TerrainData, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
@@ -26,7 +30,18 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
   for (const [id, seeds] of Object.entries(WORLDS)) for (const seed of [canonicalSeed(id), ...seeds]) {
     it(`${id} ${seed}`, () => {
       applyPlanet(id, seed, { fresh: true, resetWorld: true })
-      const data = generateTerrain(seed, currentTerrainSettings()), ground = new HeightSampler(data), at = { s: 0, t: 0 }
+      const open: { x: number; z: number; y: number; river: number }[] = []
+      const passes = defaultPasses().map(p => p.name !== 'connectRampRoads' ? p : { ...p, run(d: TerrainData) {
+        const before = new HeightSampler(d)
+        for (const [river, r] of d.lava.rivers.entries()) for (const q of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])]) {
+          if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river })
+        }
+        p.run(d)
+      } })
+      const data = generateTerrain(seed, currentTerrainSettings(), { passes }), ground = new HeightSampler(data), at = { s: 0, t: 0 }
+      for (const q of open) {
+        expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
+      }
       for (const [i, r] of data.lava.rivers.entries()) {
         if (r.overflow || !r.source) continue
         for (const p of [r.source, ...r.points.slice(0, 4)]) for (const c of data.caverns ?? []) {

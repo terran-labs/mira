@@ -1899,6 +1899,40 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
   }
 }
 
+/** Slope of the hillside a stream cuts for itself, metres up a metre out (lava.ts, the canyon rule). */
+const STREAM_CANYON_SLOPE = 0.58
+/** How far from the water that is looked at, metres: a canyon 35 m deep. */
+const STREAM_CANYON_REACH = 60
+
+/**
+ * Ground about to be put back where a road is taken out, with the streams that were laid while the road
+ * was there left as they are (#1383). A stream can begin in a road's cutting or run along its fill. The
+ * cutting filled to the old hill buried a spring under 23 m of ground, and a fill taken away would leave
+ * the water without its bank. `was` is the ground as it stands, `back` the ground from before the road.
+ */
+function besideStreams(data: TerrainData, x: number, z: number, was: number, back: number): number {
+  if (was === back) return back
+  let next = back
+  const hold = (d: number, surface: number) => {
+    // Under the water nothing moves. Beside it a hill rises no steeper than the stream's own canyon,
+    const open = d <= 0 ? was : surface + 0.25 + d * STREAM_CANYON_SLOPE
+    if (next > was) next = Math.min(next, Math.max(was, open))
+    // and the bank that holds the water keeps its crest.
+    else if (d < 10) next = Math.max(next, Math.min(was, surface + 1.2))
+  }
+  for (const r of data.lava.rivers) {
+    const wet = r.width * 0.5, b = r.bounds, pad = wet + STREAM_CANYON_REACH
+    if (x < b.minX - pad || x > b.maxX + pad || z < b.minZ - pad || z > b.maxZ + pad) continue
+    for (let i = 0; i + 1 < r.points.length; i++) {
+      const p = r.points[i], q = r.points[i + 1], dx = q.x - p.x, dz = q.z - p.z, len2 = dx * dx + dz * dz
+      const t = len2 > 0 ? Math.max(0, Math.min(1, ((x - p.x) * dx + (z - p.z) * dz) / len2)) : 0
+      hold(Math.hypot(p.x + dx * t - x, p.z + dz * t - z) - wet, p.y + (q.y - p.y) * t)
+    }
+    if (r.source) hold(Math.hypot(r.source.x - x, r.source.z - z) - r.source.radius, r.source.surface)
+  }
+  return next
+}
+
 /**
  * Finalize the road network AFTER space bases, caverns (including Yeti halls and mountain
  * tunnels), and sea caves have chosen their sites (#1325):
@@ -2005,7 +2039,7 @@ export function finalizeRoads(data: TerrainData): void {
         roadDist[idx] = ROAD_DIST_CAP
         nextH = preHeights[idx]
       }
-      setRoadHeight(data, ix, iz, nextH)
+      setRoadHeight(data, ix, iz, besideStreams(data, x, z, heights[idx], nextH))
     }
   }
 
