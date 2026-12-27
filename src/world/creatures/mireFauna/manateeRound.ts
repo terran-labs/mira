@@ -189,7 +189,8 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
   p.beat = tau * ((now + home.phase) % CIRCUIT) / CIRCUIT * (calf ? 28 : 20) + age
   p.shelter = pair ? bout(t, 0, 40, 5) : 0
   p.breath = bout(t, 38, 58, 8)
-  p.graze = bout(t, 61, 95, 10)
+  // Twelve seconds down and up: in the deepest pool the search allows, ten took more than SWIM_SPEED (#542).
+  p.graze = bout(t, 59, 96, 12)
   p.roll = !pair ? tau * smoothstep(t, 7, 26) : 0
   p.look = 0
   if (age === 1 && visit) {

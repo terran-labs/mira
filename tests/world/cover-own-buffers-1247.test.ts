@@ -9,22 +9,26 @@ import { GroundCover } from '../../src/world/terrain/groundcover'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { defaultTerrainSettings } from '../../src/world/terrain/settings'
 import { standInRenderer } from '../helpers/standInGpu'
+import { meadow } from './meadow'
 
 const settings = defaultTerrainSettings()
 settings.look = 1
 const first = generateTerrain(7, settings), second = generateTerrain(8, settings)
 
-async function meadow() {
+/** Where most grows beside a pad of each world. */
+const places = new Map([first, second].map(data => [data, meadow(new HeightSampler(data))]))
+
+async function planted() {
   const gpu = await standInRenderer()
   const sampler = new HeightSampler(first)
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
   const cover = new GroundCover(scene, sampler, camera, () => 1, null, undefined, true)
   cover.setLevel(2)
   cover.sliceMs = Infinity
-  /** Stand beside the pad of the world the sampler holds and draw one frame, as the game does. */
+  /** Stand in the meadow of the world the sampler holds and draw one frame, as the game does. */
   const frame = () => {
-    const pad = sampler.data.layout.spawns[0]
-    camera.position.set(pad.x - pad.dirZ * 45, 0, pad.z + pad.dirX * 45)
+    const at = places.get(sampler.data)!
+    camera.position.set(at.x, 0, at.z)
     camera.updateMatrixWorld()
     cover.update()
     gpu.renderer.render(scene, camera)
@@ -49,7 +53,7 @@ describe('a meadow draws its own plants', () => {
   beforeEach(() => { clearRetired() })
 
   it('after a change of world to another seed', async () => {
-    const { sampler, cover, frame, mesh, readsItsOwn } = await meadow()
+    const { sampler, cover, frame, mesh, readsItsOwn } = await planted()
     try {
       frame()
       readsItsOwn()
@@ -63,7 +67,7 @@ describe('a meadow draws its own plants', () => {
   })
 
   it('after a replanting in place', async () => {
-    const { cover, frame, readsItsOwn } = await meadow()
+    const { cover, frame, readsItsOwn } = await planted()
     try {
       frame()
       cover.rebuild()
@@ -75,7 +79,7 @@ describe('a meadow draws its own plants', () => {
   // The two things a name of its own could cost: the shader compiled again (#1133), and every
   // old meadow kept for the life of the page because nothing else will ever use its graph.
   it('with no shader compiled again and no old meadow left behind', async () => {
-    const { gpu, cover, frame, mesh, readsItsOwn } = await meadow()
+    const { gpu, cover, frame, mesh, readsItsOwn } = await planted()
     try {
       frame()
       const compiled = { ...gpu.compiled }, graphs = gpu.graphs()
