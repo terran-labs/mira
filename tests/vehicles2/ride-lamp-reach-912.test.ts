@@ -537,12 +537,13 @@ describe('Ride camera night road reach (#912)', () => {
       expect(pools.drawn).toBe(1)
 
       const posAttr = pools.mesh.geometry.getAttribute('position')
+      const slopeAttr = pools.mesh.geometry.getAttribute('poolSlope')
       const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
       const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
       const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
       const idxAttr = pools.mesh.geometry.getIndex()!
       const drawCount = pools.mesh.geometry.drawRange.count
-      let shoreDryCount = 0, wetCount = 0
+      let shoreDryCount = 0, wetCount = 0, farShoreWetCount = 0
       const seen = new Set<number>()
       for (let k = 0; k < drawCount; k++) {
         const i = idxAttr.getX(k)
@@ -552,13 +553,28 @@ describe('Ride camera night road reach (#912)', () => {
         const g = groundAt(x, z)
         const beneath = beneathAttr.getX(i)
         const delta = deltaAttr.getX(i)
+        const wetScale = slopeAttr.getZ(i)
         if (g < -0.01) {
           wetCount++
           expect(beneath).toBe(1)
           // Submerged vertex carries exact positive water depth (waterY - groundY = 0 - g).
           expect(delta).toBeCloseTo(-g, 3)
-          // Dry-air lamp must NOT stack dry farRatio/graze onto submerged far-shore seabed vertices.
-          expect(strAttr.getX(i)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+          // Vertex poolStrength preserves full dry farRatio (no dry-side dip above the waterline),
+          // while per-fragment attenuation poolStrength * min(poolSlope.z, 1) damps submerged
+          // fragments back to 1x plain strength (<= 0.125 * view.gain) with zero dry grazing boost.
+          expect(wetScale).toBeGreaterThan(0)
+          expect(wetScale).toBeLessThanOrEqual(1 + 1e-5)
+          expect(strAttr.getX(i) * Math.min(wetScale, 1)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+          if (Math.abs(z - -40) < 0.1) {
+            farShoreWetCount++
+            // 1-ring horizontal shoreline vertex (z = -40 is submerged at -1.5 m, directly touching
+            // dry far-shore z < -40) keeps full boosted dry farRatio (>= 2x plain) so dry sand never dips.
+            expect(strAttr.getX(i)).toBeGreaterThanOrEqual(0.125 * view.gain * 2.0)
+          } else if (Math.abs(z - -28) < 0.1) {
+            // Deep water vertex not touching dry land bakes directly to 1x plain strength (poolSlope.z = 1).
+            expect(wetScale).toBeCloseTo(1, 5)
+            expect(strAttr.getX(i)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+          }
         } else {
           expect(beneath).toBe(0)
           expect(delta).toBeLessThan(0)
@@ -573,6 +589,7 @@ describe('Ride camera night road reach (#912)', () => {
         }
       }
       expect(wetCount).toBeGreaterThan(0)
+      expect(farShoreWetCount).toBeGreaterThan(0)
       expect(shoreDryCount).toBeGreaterThan(0)
 
       // Pool material with per-fragment vWaterDelta compiles cleanly in WGSL and GLSL.
@@ -580,6 +597,142 @@ describe('Ride camera night road reach (#912)', () => {
         const stages = buildStages(pools.mesh, Builder, [])
         expect(shaderScopeErrors(stages.vertex, stages.fragment, lang), `pools ${lang}`).toEqual([])
       }
+    } finally {
+      pools.dispose()
+    }
+  })
+
+  it('keeps dry canyon rock vertices beside an elevated sloping river strictly dry (no -0.001 clamp or mid-rock light cut)', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(2)
+    try {
+      // Steep rock wall on x <= 2 rising up to y = 195 m, beside an elevated sloping Alpine river
+      // channel at x > 2 whose surface sits up to 5 m higher than adjacent dry rock vertices.
+      const groundAt = (x: number, z: number) => 170 + Math.max(0, -(z + 10) * 0.9) + Math.max(0, 2 - x) * 1.2
+      const waterTopAt = (x: number, z: number) => {
+        const g = groundAt(x, z)
+        // River channel occupies x in [4, 14] with a sloping elevated water surface above dry bank at x = 2.
+        if (x >= 4 && x <= 14 && z <= -12 && z >= -44) return g + 5.0
+        return g
+      }
+      const obj = new T.Object3D()
+      obj.position.set(0, groundAt(0, 0) + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const src: PoolSource = {
+        object: obj,
+        pose: aimed,
+        size: 1,
+        strength: 0.125 * view.gain,
+        near0: view.near0,
+        near1: view.near1,
+        farRatio: view.farRatio,
+        graze: view.graze,
+        local: true,
+      }
+      pools.update([src], new T.Vector3(0, groundAt(0, 0) + 2, 4), waterTopAt, (_x, _z, out) => { out.r = 0.2; out.g = 0.2; out.b = 0.2 }, 4, 0, groundAt)
+      expect(pools.drawn).toBe(1)
+
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const slopeAttr = pools.mesh.geometry.getAttribute('poolSlope')
+      const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
+      const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
+      const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      let adjacentDryRockCount = 0, elevatedRiverCount = 0
+      const seen = new Set<number>()
+      for (let k = 0; k < drawCount; k++) {
+        const i = idxAttr.getX(k)
+        if (seen.has(i)) continue
+        seen.add(i)
+        const x = posAttr.getX(i), z = posAttr.getZ(i)
+        const beneath = beneathAttr.getX(i)
+        const delta = deltaAttr.getX(i)
+        if (beneath < 0.5 && x < 4 && x >= 0 && z <= -12 && z >= -44) {
+          // Dry bank vertices touching the elevated river must stay strictly negative (<= -0.5),
+          // never pinned to -0.001 where under/wetAtten would cut a straight line across the rock.
+          if (delta > -50) {
+            adjacentDryRockCount++
+            expect(delta, `dry rock bank at (${x}, ${z})`).toBeLessThanOrEqual(-0.5)
+          }
+        } else if (beneath > 0.5 && x >= 4 && x <= 14 && z <= -12 && z >= -44) {
+          // Elevated river vertices bordering lower dry rock bake directly to 1x plain strength
+          // (poolSlope.z = 1) so no fragment-shader wetAtten cliff forms on the exposed rock wall.
+          elevatedRiverCount++
+          expect(slopeAttr.getZ(i), `elevated river wetAtten at (${x}, ${z})`).toBeCloseTo(1, 5)
+          expect(strAttr.getX(i), `elevated river plain strength at (${x}, ${z})`).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+        }
+      }
+      expect(adjacentDryRockCount).toBeGreaterThan(0)
+      expect(elevatedRiverCount).toBeGreaterThan(0)
+    } finally {
+      pools.dispose()
+    }
+  })
+
+  it('tints rock and grass per vertex inside the cone so turning 2 deg off grass never dims or yellows a rock wall (#912)', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(2)
+    try {
+      // Flat grass apron in front of the car (z > -14) meeting a rising rock wall at z <= -14.
+      // A small narrow patch of dark grass sits right at the 8 m probe (x in [-1.2, 1.2], z in [-11, -5])
+      // so turning yaw by 0.04 rad (~2.3 deg) moves the 8 m probe onto or off grass while the rock wall
+      // ahead stays rock.
+      const groundAt = (_x: number, z: number) => (z <= -14 ? (-14 - z) * 0.85 : 0)
+      const rockColor = { r: 0.42, g: 0.42, b: 0.44 }
+      const grassColor = { r: 0.09, g: 0.14, b: 0.05 }
+      const tintAt = (x: number, z: number, out: { r: number; g: number; b: number }) => {
+        const isRock = z <= -14 || (z > -14 && Math.abs(x) > 1.2)
+        const c = isRock ? rockColor : grassColor
+        out.r = c.r; out.g = c.g; out.b = c.b
+      }
+      const obj = new T.Object3D()
+      const sampleRockAndGrass = (yaw: number) => {
+        obj.position.set(0, pose.restHeight - pose.y, 0)
+        obj.rotation.set(0, yaw, 0)
+        obj.updateMatrixWorld(true)
+        const src: PoolSource = {
+          object: obj, pose: aimed, size: 1, strength: 0.125 * view.gain,
+          near0: view.near0, near1: view.near1, farRatio: view.farRatio, graze: view.graze, local: true,
+        }
+        pools.update([src], new T.Vector3(0, 2, 4), groundAt, tintAt, 4, 0, groundAt)
+        const posAttr = pools.mesh.geometry.getAttribute('position')
+        const tintAttr = pools.mesh.geometry.getAttribute('poolTint')
+        const idxAttr = pools.mesh.geometry.getIndex()!
+        let rockVerts = 0, grassVerts = 0
+        let minRockB = Infinity, maxRockR = 0, maxGrassB = 0
+        const seen = new Set<number>()
+        for (let k = 0; k < pools.mesh.geometry.drawRange.count; k++) {
+          const i = idxAttr.getX(k)
+          if (seen.has(i)) continue
+          seen.add(i)
+          const x = posAttr.getX(i), z = posAttr.getZ(i)
+          if (Math.abs(x) <= 6 && z <= -16 && z >= -28) {
+            rockVerts++
+            minRockB = Math.min(minRockB, tintAttr.getZ(i))
+            maxRockR = Math.max(maxRockR, tintAttr.getX(i))
+          } else if (Math.abs(x) <= 1.0 && z <= -6 && z >= -10) {
+            grassVerts++
+            maxGrassB = Math.max(maxGrassB, tintAttr.getZ(i))
+          }
+        }
+        return { rockVerts, grassVerts, minRockB, maxRockR, maxGrassB }
+      }
+
+      // yaw = 0 puts the 8 m probe squarely on dark grass; yaw = 0.25 puts it on rock.
+      const onGrassProbe = sampleRockAndGrass(0)
+      const onRockProbe = sampleRockAndGrass(0.25)
+      expect(onGrassProbe.rockVerts).toBeGreaterThan(0)
+      expect(onGrassProbe.grassVerts).toBeGreaterThan(0)
+      // Rock wall stays neutral bright rock (blue ~0.44) even when the 8 m probe lands on dark grass!
+      expect(onGrassProbe.minRockB).toBeGreaterThan(0.35)
+      expect(onGrassProbe.minRockB).toBeCloseTo(onRockProbe.minRockB, 3)
+      // Foreground grass vertex simultaneously keeps its dark grass tint (low blue channel).
+      expect(onGrassProbe.maxGrassB).toBeLessThan(0.2)
     } finally {
       pools.dispose()
     }
