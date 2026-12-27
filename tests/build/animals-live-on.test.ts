@@ -97,7 +97,7 @@ function meshes(scene: THREE.Object3D) {
 const families = (scene: THREE.Scene) => [...scene.children].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
 /** Those that were sculpted: the animals' own bodies, without the hidden triangle each family is warmed up with. */
-const bodiesOf = (scene: THREE.Scene) => families(scene).flatMap(meshes).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh && m.name !== 'Wildlife warm-up')
+const bodiesOf = (scene: THREE.Scene) => families(scene).flatMap(meshes).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh && !m.name.endsWith('warm-up'))
 
 /** What was sculpted under each name, in order. */
 function shapesByName(all: THREE.Mesh[]) {
@@ -118,7 +118,13 @@ function seen(cast: CastHandle, { game }: WorldFaunaContext, at: Spot, y: number
     cast.update(clock - NOON)
   }
   scene.updateMatrixWorld(true)
-  for (const family of families(scene)) family.traverse(node => out.push({ name: node.name, visible: node.visible, at: node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) }))
+  // What is hidden keeps whatever pose it had: it is posed as it comes into view.
+  const look = (node: THREE.Object3D) => {
+    const { name, visible } = node
+    out.push({ name, visible, at: visible ? node.matrixWorld.elements.map(v => Math.round(v * 1000) / 1000 + 0) : [] })
+    if (visible) node.children.forEach(look)
+  }
+  families(scene).forEach(look)
   setDayClock(() => NOON)
   return out
 }
@@ -154,8 +160,8 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   // And they are what somebody who joins now meets: nothing of the old place is left on them.
   const theirs = context(), joined = createCast(theirs)!, at = homeIn(theirs, joined) ?? lived, y = ground.heightAt(at.x, at.z)
   expect(seen(next, now, at, y)).toEqual(seen(joined, theirs, at, y))
-  // Glacial's bears and Alpine's lake lie too far off to be shown from there.
-  for (const far of [...joined.glacial?.plans.bears ?? [], joined.alpine?.freshwater?.loonHome]) if (far) {
+  // Glacial's bears, Alpine's lake and its elk lie too far off to be shown from there.
+  for (const far of [...joined.glacial?.plans.bears ?? [], joined.alpine?.freshwater?.loonHome, joined.elk?.valley.sites.elk]) if (far) {
     const high = ground.heightAt(far.x, far.z)
     expect(seen(next, now, far, high), `from ${Math.round(far.x)}, ${Math.round(far.z)}`).toEqual(seen(joined, theirs, far, high))
   }
