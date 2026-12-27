@@ -1234,18 +1234,20 @@ function emitBiosphereGarden(m: MeshCollector, d: DomeSpec, bio: BiosphereSpec, 
   if (lod <= 1) {
     const blossomCount = lod === 0 ? Math.round(bio.blossoms * 1.25) : bio.blossoms
     const petals = lod === 0 ? 6 : 5
+    // The ferns and succulents shrink with the glass. So do these, or a small dome wears its flowers on the outside (#1172).
+    const small = Math.min(1, radius / 5.8)
     for (let b = 0; b < blossomCount; b++) {
       const ang = (b / blossomCount) * Math.PI * 2 + range(next, -0.3, 0.3)
       const dist = usableR * range(next, 0.14, 0.68)
       const bx = x + Math.cos(ang) * dist
       const bz = z + Math.sin(ang) * dist
       const by = groundHeightAt(dist)
-      const stalkH = range(next, 1.8, Math.min(4.8, radius * 0.48))
-      const leanX = Math.cos(ang + 0.6) * range(next, 0.25, 0.75)
-      const leanZ = Math.sin(ang + 0.6) * range(next, 0.25, 0.75)
+      const stalkH = small * range(next, 1.8, Math.min(4.8, radius * 0.48))
+      const leanX = small * Math.cos(ang + 0.6) * range(next, 0.25, 0.75)
+      const leanZ = small * Math.sin(ang + 0.6) * range(next, 0.25, 0.75)
       const top: V3 = [bx + leanX, by + stalkH, bz + leanZ]
       m.addBeam('foliage', [bx, by, bz], top, 0.075, false)
-      const petalR = range(next, 0.38, 0.65)
+      const petalR = small * range(next, 0.38, 0.65)
       for (let p = 0; p < petals; p++) {
         const pa = (p / petals) * Math.PI * 2 + b
         const pdx = Math.cos(pa), pdz = Math.sin(pa)

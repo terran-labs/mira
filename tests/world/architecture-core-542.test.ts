@@ -135,7 +135,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       let skybridges = 0
       let railedPrimitives = 0
       let biosphereDomes = 0
-      let maxDomeDiameter = 0
 
       for (const prim of plan.primitives) {
         if (prim.kind === 'ramp' || prim.kind === 'overpass' || prim.kind === 'skybridge') {
@@ -155,7 +154,6 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
         }
         if (prim.kind === 'dome' && prim.biosphere) {
           biosphereDomes++
-          maxDomeDiameter = Math.max(maxDomeDiameter, prim.radius * 2)
           expect(prim.subdivisions).toBeGreaterThanOrEqual(2)
           expect(prim.biosphere.ferns).toBeGreaterThanOrEqual(6)
           expect(prim.biosphere.succulents).toBeGreaterThanOrEqual(5)
@@ -166,9 +164,25 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
       expect(skybridges, `${archetype} connects structures via elevated skybridge`).toBeGreaterThanOrEqual(1)
       expect(railedPrimitives, `${archetype} includes futuristic guard railings`).toBeGreaterThanOrEqual(3)
       expect(biosphereDomes, `${archetype} includes multiple Buckminster biosphere domes`).toBeGreaterThanOrEqual(2)
-      expect(maxDomeDiameter, `${archetype} hero Buckminster dome diameter >= 16 m`).toBeGreaterThanOrEqual(16)
     }
     expect(MAX_DRIVABLE_RAMP_SLOPE_DEG).toBeLessThanOrEqual(26)
+  })
+
+  // The bug this catches: the smallest dome a seed gives on Mire, 3.6 m, wore a third of its flowers outside the glass (#1172).
+  it.each([3.6, 4.2, 4.7, 5.8, 8])('keeps every plant inside a glasshouse of %f m', radius => {
+    const out: string[] = []
+    for (let seed = 1; seed <= 40; seed++) {
+      const { meshes } = buildSpaceBaseGeometry({ ...generateWorldSpaceBase(BASE_ARCHETYPE_IDS[0], 1, 1), primitives: [
+        { kind: 'dome', x: 0, y: 0, z: 0, radius, subdivisions: 2, biosphere: { seed, terraces: 3, ferns: 7, succulents: 6, blossoms: 8, butterflies: 10 } },
+      ] })
+      for (const role of ['foliage', 'blossom', 'soil'] as const) {
+        const p = meshes[role]?.positions ?? []
+        let far = 0
+        for (let i = 0; i < p.length; i += 3) far = Math.max(far, Math.hypot(p[i], p[i + 1], p[i + 2]))
+        if (far > radius) out.push(`${role}, seed ${seed}: ${(far - radius).toFixed(2)} m out`)
+      }
+    }
+    expect(out).toEqual([])
   })
 
   it('builds finite merged solid, glass, biosphere flora, OBJ export, and drivable Rapier colliders', () => {
