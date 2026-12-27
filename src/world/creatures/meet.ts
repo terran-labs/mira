@@ -66,6 +66,8 @@ export interface MeetFilm {
   toward?: { hx: number; hz: number }
   /** The place whose nearest dry ground the vehicles wait on. The same at every moment, so that friends agree on it. */
   shore: { x: number; z: number }
+  /** Logs lying in the water about it: the lens goes round them, and none lies between it and the animal. */
+  wood?: readonly { start: Place; end: Place; radius: number }[]
 }
 /** Where one animal is, and the way it faces: a unit vector over the ground. */
 interface Found extends Place {
@@ -656,20 +658,21 @@ function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: n
 export function meetWatch(ground: MeetGround, spot: Place & { look: number }, animal: Whereabouts, aspect: number = MEET_ASPECT): MeetPose | undefined {
   return watch(ground, spot, animal, aspect)?.pose
 }
-/** What a lens costs with one of another kind before the animal, and with one that is nearer and so larger in the picture. */
+/** What a lens costs with one of another kind before the animal, at least, and with one that is nearer and so larger in the picture. */
 const AMONG_BEFORE = 60, AMONG_LARGER = 14
 /** What those `among` it cost a lens on that side of it, over the time a visitor may be looking. */
 function amongCost(animal: Whereabouts, way: number, back: number, aspect: number, size?: number): number {
   if (!animal.among) return 0
   const near = (d: number) => size ? wrapCoord(d, size) : d, sin = Math.sin(way), cos = Math.cos(way), half = Math.atan(MEET_LENS * aspect)
-  let worst = 0
+  let worst = 0, before = 0
   for (const at of animal.looks ?? [animal]) for (const one of at.among ?? []) {
     // From the lens: how far along its line to the animal the other is, and how far off that line.
     const dx = near(one.x - at.x), dz = near(one.z - at.z), along = back - (dx * sin + dz * cos), across = Math.abs(dx * cos - dz * sin), off = Math.hypot(along, across)
-    if (off < one.wide + 1 || along > 0 && along < back - .5 && across < one.wide) return AMONG_BEFORE
+    if (off < one.wide + 1 || along > 0 && along < back - .5 && across < one.wide) before++
     if (off < back && Math.atan2(across, along) - Math.asin(Math.min(1, one.wide / off)) < half) worst = AMONG_LARGER
   }
-  return worst
+  // The longer one is before it, the more it costs, so that of two such lenses the clearer one is taken.
+  return before ? AMONG_BEFORE + before : worst
 }
 
 /** The same, and what it gives up of the animal's `company`, and with `crowd` for one more visitor: the first lens that gives up nothing, or else the one that costs least, under `limit`. */
@@ -1183,20 +1186,27 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   }
   // Where others stand about it, the first of the nearer places whose picture has none of them before the animal.
   // One with none of them nearer the lens than the animal, at the edge of the picture either, goes before that.
-  let open: Seat | undefined
+  let open: Seat | undefined, clearest: Seat | undefined, least = Infinity
   if (met.among) for (const car of places) {
     const { pose: lens } = pictured(car), price = lens ? amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) : Infinity
+    if (price < least) { least = price; clearest = car }
     if (price < AMONG_BEFORE) open ??= car
     if (price < AMONG_LARGER) { open = car; break }
   }
   // Everywhere of their own somebody is before it, seen from their own side: they share the picture of whoever comes first, while no vehicle shows in it.
+  // Whoever came first stands close behind that lens, as in their own picture: it is enough that no vehicle is in it or shows through it
+  // wherever it goes. The newcomer's own, far off beyond the animal, may be in it, as in any picture (`pictured`).
   let shared: Seated | undefined
-  if (met.among && !open) for (const car of places) {
-    const lens = round.firsts.find(one => one.pose && one.shape < 1 === aspect < 1 && amongCost(met, Math.atan2(near(one.pose.x - met.x), near(one.pose.z - met.z)), off(one.pose, met), aspect, size) < AMONG_BEFORE
-      && off(one.pose, car) <= SEAT_REACH && [car, ...cars].every(at => off(one.pose!, at) >= CROWD_LENS && !showsHull(one.pose!, at, aspect, size)))?.pose
-    if (lens) { shared = { ...seated(car, ', at their own place, with the first one\'s picture', places), spot: put(car, lens) }; break }
+  if (met.among && !open) {
+    const theirs = round.firsts.flatMap(({ pose: lens, shape }) => lens && shape < 1 === aspect < 1 && amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) < AMONG_BEFORE ? [lens] : [])
+    const goes = (lens: MeetPose) => [lens, ...(met.looks ?? []).filter((_, i) => i % JUDGED === 0).map(at => ({ ...lens, x: lens.x + near(at.x - met.x), z: lens.z + near(at.z - met.z) }))]
+    const bare = theirs.filter(lens => goes(lens).every(eye => cars.every(at => off(eye, at) > HULL + HULL_ROOM / 2 && !showsHull(eye, at, aspect, size))))
+    for (const wholly of [true, false]) for (const car of shared ? [] : places) {
+      const lens = bare.find(one => off(one, car) <= SEAT_REACH && (wholly ? off(one, car) >= CROWD_LENS && !showsHull(one, car, aspect, size) : bars(one, car, aspect, off(one, met), size) < 2))
+      if (lens) { shared = { ...seated(car, ', at their own place, with the first one\'s picture', places), spot: put(car, lens) }; break }
+    }
   }
-  const best = open ?? places[0]
+  const best = open ?? clearest ?? places[0]
   const first = shared ?? (best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places))
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
@@ -1383,8 +1393,14 @@ function alongEye(at: Whereabouts, side: number, back: number, up: number, groun
  * The lens that goes with an animal and turns with it (`MeetPose.turn`), from the side where the bank, the bed, a rock and its own family are
  * least in the way over the next minute. `path` is where the animal is every `ALONG_STEP` seconds of it, beginning with the first picture.
  */
-function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly number[], up: number, ground: MeetGround, aspect: number): MeetPose | undefined {
+function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly number[], up: number, ground: MeetGround, aspect: number, wood: MeetFilm['wood'] = []): MeetPose | undefined {
   const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d, first = path[0], turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect)
+  /** Metres from a point to the middle line of a log. */
+  const offLog = (x: number, y: number, z: number, { start, end }: { start: Place; end: Place }) => {
+    const lx = near(end.x - start.x), ly = end.y - start.y, lz = near(end.z - start.z), px = near(x - start.x), py = y - start.y, pz = near(z - start.z)
+    const k = Math.max(0, Math.min(1, (px * lx + py * ly + pz * lz) / (lx * lx + ly * ly + lz * lz || 1)))
+    return Math.hypot(px - lx * k, py - ly * k, pz - lz * k)
+  }
   let best: MeetPose | undefined, fewest = Infinity
   for (const side of sides) {
     let poor = 0
@@ -1395,7 +1411,9 @@ function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly n
         const dx = near(one.x - at.x), dz = near(one.z - at.z), along = back - (dx * sin + dz * cos), across = Math.abs(dx * cos - dz * sin), high = (one.y ?? at.y) - at.y
         return Math.abs(high) < 2 && (Math.hypot(along, across) < ALONG_NEAR || along > 0 && along < back - .6 && across < ALONG_BEFORE)
       })
-      if (wall || before || ground.clear?.(eye.x, eye.z, LINK_POSE_GIRTH) === false || !sight(ground, eye, at, middle, LINK_POSE_GIRTH)) poor += i < ALONG_FIRST ? 6 : 1
+      const log = wood.some(one => offLog(eye.x, eye.y, eye.z, one) < one.radius + LINK_POSE_GIRTH
+        || [.25, .5, .75].some(k => offLog(eye.x + near(at.x - eye.x) * k, eye.y + (at.y + middle - eye.y) * k, eye.z + near(at.z - eye.z) * k, one) < one.radius))
+      if (wall || before || log || ground.clear?.(eye.x, eye.z, LINK_POSE_GIRTH) === false || !sight(ground, eye, at, middle, LINK_POSE_GIRTH)) poor += i < ALONG_FIRST ? 6 : 1
       if (poor >= fewest) break
     }
     if (poor >= fewest) continue
@@ -1548,7 +1566,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const path = [first]
     for (let i = 1; i < ALONG_LOOKS; i++) { const at = ask(from + i * ALONG_STEP, name); if (at) path.push(at); if (i % 6 === 0) yield }
     const shape = aspect ?? MEET_ASPECT, { hx, hz } = film.toward ?? first, up = typeof film.up === 'function' ? film.up(shape) : film.up ?? 0
-    const pose = lensAlong(film.level ? path.map(at => ({ ...at, hx, hz })) : path, film.back(shape), film.sides, up, ground, shape)
+    const pose = lensAlong(film.level ? path.map(at => ({ ...at, hx, hz })) : path, film.back(shape), film.sides, up, ground, shape, film.wood)
     if (film.level && pose?.turn) pose.turn.level = true
     yield
     const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z)), spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: !!pose, ...(pose ? { pose } : {}) }

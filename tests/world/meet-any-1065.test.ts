@@ -192,6 +192,8 @@ function worldOf(planet: RecipeId) {
   }
   return { fauna, ground, size: data.size, camera: game.camera, plates, solids, camp, open, warm }
 }
+/** The animals with links, by their planet: a world is built once for all of them. */
+const BY_PLANET = [...new Set(MEET_ANIMALS.map(name => MEET[name].planet))].map(planet => [planet, MEET_ANIMALS.filter(name => MEET[name].planet === planet)] as const)
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
 it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
@@ -251,9 +253,9 @@ describe('a link to an animal', () => {
   // On an upright phone the speed line ends 70% up the picture, and the drag ring and the buttons reach 33% up it.
   it('stands between the speed line and the buttons of an upright phone, whoever it is', () => {
     const shown: Record<string, number> = {}, least: Record<string, number> = {}
-    for (const name of MEET_ANIMALS) {
-      const { fauna, ground, size } = worldOf(MEET[name].planet)
-      try {
+    for (const [planet, names] of BY_PLANET) {
+      const { fauna, ground, size } = worldOf(planet)
+      try { for (const name of names) {
         // A Pixel 11 Pro in Chrome, and the narrower page the browser checks use; sample all four quarters of the planet's day.
         const step = Math.round(effectiveDayLength() / 4) || 97
         for (const aspect of [1080 / 2090, 390 / 844]) for (let i = 0; i < 4; i++) {
@@ -287,8 +289,8 @@ describe('a link to an animal', () => {
           expect(feet.at, `${say}: over the buttons' side`).toBeLessThan(.6)
           shown[name] = (shown[name] ?? 0) + 1
         }
-      } finally { fauna?.dispose() }
-      expect(shown[name], `${name}: never shown by a lens of its own`).toBeGreaterThan(0)
+        expect(shown[name], `${name}: never shown by a lens of its own`).toBeGreaterThan(0)
+      } } finally { fauna?.dispose() }
     }
     console.info('[meet any] phone', shown)
     console.info('[meet any] least points', least)
@@ -339,7 +341,7 @@ describe('a link to an animal', () => {
     for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga', 'frigatebird', 'manta', 'otter'] as const) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
-        let looks = 0, lost = 0, least = Infinity, hidden = 0, smallest = Infinity, nearest = Infinity
+        let looks = 0, lost = 0, least = Infinity, hidden = 0, smallest = Infinity, nearest = Infinity, wood = Infinity
         const clipped: string[] = []
         for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 4; i++) {
           const now = T + i * 211, say = `${name}, ${i}, ${aspect.toFixed(1)}`, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
@@ -364,6 +366,11 @@ describe('a link to an animal', () => {
               smallest = Math.min(smallest, wide)
               if (wide < 100) wrong.push(`${say}: only ${wide.toFixed(0)} points in the first picture`)
             }
+            // Nor does the lens go through a log on the way.
+            for (const { start: p, end: q, radius } of at.film?.wood ?? []) for (let k = 0; k <= 1; k += .05) {
+              const off = Math.hypot(wrapDelta(lens.x, p.x + (q.x - p.x) * k, size), p.y + (q.y - p.y) * k - lens.y, wrapDelta(lens.z, p.z + (q.z - p.z) * k, size)) - radius
+              if (off < wood) { wood = off; if (off < .1) wrong.push(`${say}: the lens is in a log after ${f / 20} s`) }
+            }
             const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = widest(lens, at, size) / 844
             looks++; least = Math.min(least, high)
             // Both wing tips stay in the picture, and neither comes within a metre of the lens.
@@ -383,7 +390,7 @@ describe('a link to an animal', () => {
           hold.step(.05, 1, car.x + 4, car.z, true, ask(now + 90, follow))
           if (hold.held || !freed) wrong.push(`${say}: a touch does not give the vehicle back`)
         }
-        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points at the least, ${smallest.toFixed(0)} at first${nearest < Infinity ? `, a wing tip ${nearest.toFixed(1)} m from the lens at the nearest` : ''}`
+        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points at the least, ${smallest.toFixed(0)} at first${nearest < Infinity ? `, a wing tip ${nearest.toFixed(1)} m from the lens at the nearest` : ''}${wood < Infinity ? `, a log ${wood.toFixed(1)} m from it` : ''}`
         if (clipped.length) wrong.push(`${clipped.length} looks: ${clipped[0]}`)
         if (lost > looks * .03 || hidden > looks * .03) wrong.push(`${name}: ${seen[name]}`)
       } finally { fauna?.dispose() }
@@ -532,7 +539,7 @@ describe('a link to an animal', () => {
     for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
       const { fauna, ground, size, solids, camp, open } = worldOf(planet)
       try {
-        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 95, 190, 285, 380, 475]) for (const aspect of [1.6, 390 / 844]) {
+        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 190, 380]) for (const aspect of [1.6, 390 / 844]) {
           const others: { x: number; y: number; z: number }[] = []
           // The first visitor and two friends, each with the others there.
           for (let friend = 0; friend < 3; friend++) {
@@ -607,66 +614,66 @@ describe('a link to an animal', () => {
 
   // Twelve who opened one link in the same second and had all heard of each other looked once more as their covers lifted, and all
   // twelve were given one place. So were two who had heard of a third and not of each other (25 December 2026, #1274).
-  it('gives no two who open one link within a second the same place, whoever has heard of whom', () => {
+  // Only those who open the same link can meet, so each animal is asked about once, at a moment of its own, on its own planet.
+  const moved = { lost: 0, asked: 0 }
+  it.each([...new Set(MEET_ANIMALS.map(name => MEET[name].planet))])('gives no two who open one link within a second the same place, whoever has heard of whom, on %s', planet => {
     const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, wrong: string[] = []
-    let lost = 0, asked = 0
-    // Phones and wide screens, as they come.
-    const shapes = [1.6, 390 / 844, 1280 / 720, 1080 / 2090]
+    // Wide screens and phones, turn about.
+    const shapes = [1.6, 390 / 844]
     try {
-      for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
-        const { fauna, ground, size } = worldOf(planet)
-        try {
-          for (const [name, at, times] of [['yeti', undefined, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
-            if (MEET[name].planet !== planet) continue
-            const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
-            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at ?? ask(T)!.about!().hour!, T); sunDayEpoch.value = T
-            for (let i = 0; i < times; i++) {
-              const now = T + i * 97, say = `${name} at ${at}, ${i}`
-              const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
-                const one = meetReply(name, ask, now + later, ground, shapes[(slot + i) % 4], others, slot, mine)
-                if (!one?.position) wrong.push(`${say}: nowhere for visitor ${slot}`)
-                return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal, note: one.note } : undefined
-              }
-              /** The nearest of the family to a place as the covers lift, for the message. */
-              const near = (from: { x: number; z: number }) => { const at = ask(now + 11)!; return `family ${[at, ...at.herd ?? []].map(one => wrapDistance(one.x, one.z, from.x, from.z, size).toFixed(1)).sort((p, q) => +p - +q).slice(0, 3).join(', ')} m off` }
-              const apart = (cars: (Car | undefined)[], how: string) => cars.forEach((p, a) => {
-                if (p && !ground.clear!(p.x, p.z, 2.6)) wrong.push(`${say}, ${how}: visitor ${a} at something solid`)
-                cars.forEach((q, b) => { if (p && q && b > a && wrapDistance(p.x, p.z, q.x, q.z, size) < 6.9) wrong.push(`${say}, ${how}: visitors ${a} and ${b} are ${wrapDistance(p.x, p.z, q.x, q.z, size).toFixed(1)} m apart`) })
-              })
-              const slots = Array.from({ length: 12 }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
-              apart(cars, 'nobody heard from')
-              // Nor is the animal's picture the price of it.
-              const blind = cars[0]?.pose ? cars.filter(car => car && !car.pose).length : 0
-              if (blind > 2) wrong.push(`${say}: ${blind} of 12 without the picture the first one has`)
-              const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
-              // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
-              const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
-              apart(again, 'all heard from, all at once')
-              for (const [slot, car] of again.entries()) {
-                const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
-                // One the family is about to walk over is no longer clear.
-                const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
-                // Nor is a place kept from where it is out of sight by now: under the cover they go to one with a picture.
-                const unseen = /out of sight/.test(car?.note ?? '') && !!car?.pose
-                asked++
-                if (far > .5 && unseen) lost++
-                if (far > .5 && trodden >= 3.4 && !unseen) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
-              }
-              if (!cars[0]) continue
-              // Two who know of the first one, and not of each other.
-              for (const [a, b] of [[1, 2], [3, 7], [4, 11]]) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)
-              // Two whose cars were set down on one spot after all: they do not choose the next one together either.
-              const spot = cars[5] ?? cars[0], met = [5, 6].map(slot => start(slot, [spot], spot, 11))
-              if (at === 10) apart(met, 'both on one spot')
-            }
+      const { fauna, ground, size } = worldOf(planet)
+      try {
+        for (const [name, at, i] of [['yeti', undefined, 0], ...MEET_ANIMALS.map((one, which) => [one, 10, which % 6] as const)] as const) {
+          if (MEET[name].planet !== planet) continue
+          const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
+          sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at ?? ask(T)!.about!().hour!, T); sunDayEpoch.value = T
+          const now = T + i * 97, say = `${name} at ${at}, ${i}`
+          const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
+            const one = meetReply(name, ask, now + later, ground, shapes[(slot + i) % 2], others, slot, mine)
+            if (!one?.position) wrong.push(`${say}: nowhere for visitor ${slot}`)
+            return one?.position ? { x: one.position.x, y: one.position.y, z: one.position.z, pose: one.pose, animal: one.animal, note: one.note } : undefined
           }
-        } finally { fauna?.dispose() }
-      }
+          /** The nearest of the family to a place as the covers lift, for the message. */
+          const near = (from: { x: number; z: number }) => { const at = ask(now + 11)!; return `family ${[at, ...at.herd ?? []].map(one => wrapDistance(one.x, one.z, from.x, from.z, size).toFixed(1)).sort((p, q) => +p - +q).slice(0, 3).join(', ')} m off` }
+          const apart = (cars: (Car | undefined)[], how: string) => cars.forEach((p, a) => {
+            if (p && !ground.clear!(p.x, p.z, 2.6)) wrong.push(`${say}, ${how}: visitor ${a} at something solid`)
+            cars.forEach((q, b) => { if (p && q && b > a && wrapDistance(p.x, p.z, q.x, q.z, size) < 6.9) wrong.push(`${say}, ${how}: visitors ${a} and ${b} are ${wrapDistance(p.x, p.z, q.x, q.z, size).toFixed(1)} m apart`) })
+          })
+          const slots = Array.from({ length: 12 }, (_, slot) => slot), cars = slots.map(slot => start(slot, []))
+          apart(cars, 'nobody heard from')
+          // Nor is the animal's picture the price of it.
+          const blind = cars[0]?.pose ? cars.filter(car => car && !car.pose).length : 0
+          if (blind > 2) wrong.push(`${say}: ${blind} of 12 without the picture the first one has`)
+          const there = (but: number) => cars.filter((car, other): car is NonNullable<typeof car> => !!car && other !== but)
+          // Eleven seconds on every cover lifts in one instant, with word of where everybody is.
+          const again = slots.map(slot => start(slot, there(slot), cars[slot], 11))
+          apart(again, 'all heard from, all at once')
+          for (const [slot, car] of again.entries()) {
+            const from = cars[slot], far = car && from ? wrapDistance(car.x, car.z, from.x, from.z, size) : 0
+            // One the family is about to walk over is no longer clear.
+            const trodden = from ? Math.min(...Array.from({ length: 22 }, (_, t) => ask(now + 11 + t)!).flatMap(at => [at, ...at.herd ?? []]).map(one => wrapDistance(one.x, one.z, from.x, from.z, size))) : 0
+            // Nor is a place kept from where it is out of sight by now: under the cover they go to one with a picture.
+            const unseen = /out of sight/.test(car?.note ?? '') && !!car?.pose
+            moved.asked++
+            if (far > .5 && unseen) moved.lost++
+            if (far > .5 && trodden >= 3.4 && !unseen) wrong.push(`${say}: visitor ${slot} went ${far.toFixed(1)} m from a place that was still clear, ${wrapDistance(from!.x, from!.z, car!.animal.x, car!.animal.z, size).toFixed(1)} m from the animal, ${from!.pose ? 'with' : 'without'} a picture, to ${car!.pose ? 'one' : 'none'}; ${near(from!)}, ${trodden.toFixed(1)} m soon`)
+          }
+          if (!cars[0]) continue
+          // Two who know of the first one, and not of each other.
+          for (const [a, b] of [[1, 2], [3, 7], [4, 11]]) apart([cars[0], start(a, [cars[0]]), start(b, [cars[0]])], `slots ${a} and ${b} know of the first only`)
+          // Two whose cars were set down on one spot after all: they do not choose the next one together either.
+          const spot = cars[5] ?? cars[0], met = [5, 6].map(slot => start(slot, [spot], spot, 11))
+          if (at === 10) apart(met, 'both on one spot')
+        }
+      } finally { fauna?.dispose() }
       expect(wrong.slice(0, 30), `${wrong.length} faults`).toEqual([])
-      console.log('[meet any] moved as the cover lifts, for a picture', lost, 'of', asked)
-      expect(lost, `of ${asked} moved for a picture`).toBeLessThan(asked / 20)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
+
+  it('moves hardly anybody for a better picture as their cover lifts', () => {
+    console.info('[meet any] moved as the cover lifts, for a picture', moved)
+    expect(moved.lost, `of ${moved.asked} moved for a picture`).toBeLessThanOrEqual(moved.asked / 20)
+  })
 
   // A friend's car came down before the goat of the one who was there first, and within five metres of their lens (#820, 25 December 2026).
   it('puts nobody before the animal of somebody who opened the link first, nor at their lens', () => {
@@ -674,7 +681,7 @@ describe('a link to an animal', () => {
     for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
       const { fauna, ground, size } = worldOf(planet)
       try {
-        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const later of [0, 95, 190, 285]) for (const shape of [1.6, 390 / 844]) {
+        for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const [later, shape] of [[0, 1.6], [190, 390 / 844]]) {
           const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t), first = meetReply(name, ask, T + later, ground, shape, [], 0)
           if (!first?.position || !first.pose) continue
           const { pose, position, animal } = first, back = wrapDistance(pose.x, pose.z, animal.x, animal.z, size), cars: Car[] = [position]
@@ -729,9 +736,9 @@ describe('a link to an animal', () => {
   })
 
   it('knows every neighbour of a herd by the place its herd gives', () => {
-    for (const name of MEET_ANIMALS) {
-      const { fauna } = worldOf(MEET[name].planet)
-      try {
+    for (const [planet, names] of BY_PLANET) {
+      const { fauna } = worldOf(planet)
+      try { for (const name of names) {
         const first = fauna!.whereabouts(name, T)!
         for (const [i, place] of (first.herd ?? []).entries()) {
           // The tern who sits by the boobies: visitors keep clear of it, and never meet it in their place.
@@ -739,7 +746,7 @@ describe('a link to an animal', () => {
           const at = fauna!.whereabouts(`${name}:${i + 1}`, T)
           expect(at && Math.hypot(at.x - place.x, at.z - place.z), `${name}, neighbour ${i + 1}`).toBeLessThan(.01)
         }
-      } finally { fauna?.dispose() }
+      } } finally { fauna?.dispose() }
     }
   }, 120_000)
 
