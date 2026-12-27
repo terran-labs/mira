@@ -70,15 +70,17 @@ print('made', away.new_mark())  # the first one is there already, and is not thi
 PY
 has() { ls "$N/mira-queue/$1" 2>/dev/null | grep -c "$2"; }
 until_() { local n=0; until eval "$1" || [ $n -gt 200 ]; do sleep 0.3; n=$((n + 1)); done; }
+# What the other Mac does shows in `list` a moment later, on a busy machine a good moment. The look at what runs comes after that.
+says() { until_ "Q list | grep -q '$1'"; }
 # The cores here fill up. The next step waits until the worker has seen it: before that it would take the job itself.
 full() { local n; n=$(grep -c "cores are busy" "$N/work.log"); echo 5 > "$B/cores"; until_ "[ \"\$(grep -c 'cores are busy' '$N/work.log')\" -gt $n ]"; }
 echo 5 > "$B/cores"; echo 20 > "$B/idle"
 HOME="$N" python3 -I "$NEW" work --hours 0.5 --memory 40 > "$N/work.log" 2>&1 & W=$!
 HOME="$M" GITHUB_TOKEN=secret NEXUS_TOKEN=secret python3 -I "$HERE/nexus-away.py" m5 --take captures --hours 1 > "$M/away.log" 2>&1 & AWAY=$!
 ( while kill -0 "$AWAY"; do ps -o rss= -p "$AWAY"; sleep 0.2; done ) > "$M/rss.txt" 2>/dev/null &
-sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
-echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
-echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
+sleep 4; HOME="$M" python3 -I "$HERE/nexus-away.py" m5 --take captures > "$M/second.txt" 2>&1; echo "rc=$?" >> "$M/second.txt"; says 'percent idle'; Q list > "$N/list-busy.txt"; touch "$M/mira-lent/timing"; echo 95 > "$B/idle"; sleep 3; ls "$N/mira-queue/running" > "$N/running-busy.txt"
+echo 'Battery Power' > "$B/power"; rm "$M/mira-lent/timing"; sleep 4; says 'on battery power'; ls "$N/mira-queue/running" > "$N/running-battery.txt"; Q list > "$N/list-battery.txt"
+echo 41 > "$B/load"; echo 'AC Power' > "$B/power"; sleep 4; says 'it is 41'; ls "$N/mira-queue/running" > "$N/running-load.txt"; Q list > "$N/list-load.txt"
 echo 20 > "$B/idle"; sleep 2; echo 39 > "$B/load"; Q away add 900 > /dev/null; sleep 1.5
 echo 36 > "$B/idle"; until_ '[ "$(has running "$A")" = 1 ]'; sleep 1.5; Q list > "$N/list-one.txt"; wc -l < "$M/started" > "$N/started-one.txt"
 # The other Mac gets busy and the cores here clear: the worker starts the rest and leaves 900-two for the other Mac.
@@ -94,8 +96,9 @@ Y=$(Q add capture "$C" 914-link -- 1.5 | tail -1); until_ 'grep -q "goes back, n
 # One whose pictures cannot be read: half a folder must not pass for a whole one.
 U=$(Q add capture "$C" 915-unread -- 1.2 | tail -1); until_ 'grep -q "could not be packed" "$M/away.log"'
 echo 90 > "$B/cores"; until_ '[ "$(has done "$P")$(has done "$Y")$(has done "$U")" = 111 ]'
-# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one.
-echo 20 > "$B/idle"; sleep 2; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
+# Captures for the other Mac alone. It is busy and the cores here are free, and still this machine does not start one. They
+# are free only once both adds are through: on a busy machine the worker here took the first one before the second came.
+echo 20 > "$B/idle"; sleep 2; full; X0=$(Q add capture "$C" 917-only -- 1 | tail -1); X=$(Q add --away capture "$C" 917-only -- 1 | tail -1); [ "$X0" = "$X" ] && echo same > "$N/only-same.txt"; echo 90 > "$B/cores"; H=$(Q add --here capture "$C" 917-here -- 1 | tail -1); until_ '[ "$(has done "$H")" = 1 ]'; sleep 2.5; has waiting "$X" > "$N/only.txt"; Q list > "$N/list-only.txt"
 HOME="$N" python3 -I "$NEW" add --away capture "$C" 917-fps -- 1 > /dev/null 2> "$N/only-said.txt"; echo "rc=$?" >> "$N/only-said.txt"; echo 85 > "$B/idle"; until_ '[ "$(has done "$X")" = 1 ]'
 # One it cannot make goes there three times and ends. And one with 250 MB of pictures, which never pass through a script's memory.
 Z=$(Q add --away --base capture "$C2" 918-never -- 1 | tail -1); until_ '[ "$(has done "$Z")" = 1 ]'; Q wait "$Z" > "$N/never.txt"
