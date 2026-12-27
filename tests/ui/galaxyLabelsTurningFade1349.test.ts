@@ -139,8 +139,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
 
         const activeHeld = new Map<string, ScreenBox>()
         for (const [id, r] of fading) {
-          if (r.until <= now) fading.delete(id)
-          else if (r.blockUntil > now) activeHeld.set(id, r.box)
+          if (r.blockUntil > now) activeHeld.set(id, r.box)
         }
 
         const ordered = preferPrevious(candidates, keys)
@@ -194,6 +193,8 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           }
 
           if (!placement) {
+            const stale = fading.get(b.id)
+            if (stale && stale.until <= now) fading.delete(b.id)
             if (!suppressed.has(b.id)) {
               const cur = shownBox.get(b.id)
               if (cur && !fading.has(b.id)) {
@@ -223,9 +224,15 @@ describe('lobby turning-view fading reservations (#1349)', () => {
             } else if (changed) {
               sideFlips++
               const cur = shownBox.get(b.id)
-              if (cur) fading.set(b.id, { box: cur, startedAt: now, until: now + FADE_MS, blockUntil: now + BLOCK_MS })
-              shownBox.delete(b.id)
-              arriving.delete(b.id)
+              if (cur) {
+                fading.set(b.id, { box: cur, startedAt: now, until: now + FADE_MS, blockUntil: now + BLOCK_MS })
+                shownBox.delete(b.id)
+                arriving.delete(b.id)
+              } else {
+                keys.set(b.id, nextKey)
+                shownBox.set(b.id, placement.box)
+                arriving.set(b.id, { box: placement.box, startedAt: now })
+              }
             } else if (wasSuppressed) {
               keys.set(b.id, nextKey)
               shownBox.set(b.id, placement.box)
