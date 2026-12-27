@@ -52,18 +52,20 @@ const walkers = (cast: CastHandle) => cast.living.flatMap(({ family, member }) =
 it.each([['alpine', 6], ['ice', 6]] as const)('goes round a plaza on every family\'s way on %s', (planet, seed) => {
   const { data, cast } = world(planet, seed), { size } = data, families = walkers(cast)
   expect(families.length, 'families that walk').toBeGreaterThan(planet === 'ice' ? 1 : 0)
-  for (const { id, ways } of families) {
+  // Early on their round and late on it.
+  const plazas = families.flatMap(({ id, ways }) => [.15, .7].map(share => {
     expect(ways.length, id).toBeGreaterThan(100)
-    // Early on their round and late on it.
-    for (const share of [.15, .7]) {
-      const at = ways[Math.floor(ways.length * share)], piece = pieceAt(at, size, 7), where = `${id}, a plaza at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}`
-      expect(makesRoom(data, piece), where).toBe(true)
-      const next = world(planet, seed, data, [piece]).cast
-      // A path is drawn smoothly between places that were looked at, so its side may come a little nearer than they do.
-      for (const now of walkers(next)) expect(crossesWay({ ...piece, r: piece.r - .5 }, now.ways, size), `${now.id} walks through it: ${where}`).toBe(false)
-      expect(walkers(next).map(now => now.id), where).toEqual(families.map(f => f.id))
-      next.dispose()
-    }
+    const piece = pieceAt(ways[Math.floor(ways.length * share)], size, 7)
+    return { piece, where: `${id}, a plaza at ${piece.x.toFixed(0)}, ${piece.z.toFixed(0)}` }
+  }))
+  // Asked of them all while the first animals live there: whoever plans round a plaza answers for the ways they walk from then on.
+  for (const { piece, where } of plazas) expect(makesRoom(data, piece), where).toBe(true)
+  for (const { piece, where } of plazas) {
+    const next = world(planet, seed, data, [piece]).cast
+    // A path is drawn smoothly between places that were looked at, so its side may come a little nearer than they do.
+    for (const now of walkers(next)) expect(crossesWay({ ...piece, r: piece.r - .5 }, now.ways, size), `${now.id} walks through it: ${where}`).toBe(false)
+    expect(walkers(next).map(now => now.id), where).toEqual(families.map(f => f.id))
+    next.dispose()
   }
   cast.dispose()
 }, 120_000)
@@ -76,7 +78,8 @@ it('finds a home next door for an Alpine animal whose whole home is built over',
     const piece = pieceAt({ ...home, radius: 0 }, size, 14), { cast: next } = world('alpine', 6, data, [piece])
     const [{ ways }] = walkers(next)
     expect(crossesWay({ ...piece, r: piece.r - .5 }, ways, size), `somebody stands in the walls over home ${g}`).toBe(false)
-    expect(next.alpine!.smallCreatures.groups[g].members.some(m => m.legs.length), `group ${g} walks`).toBe(true)
+    // The beaver, last of them, goes to another bank of its lake, and need not find a walk there.
+    if (g < small.length - 1) expect(next.alpine!.smallCreatures.groups[g].members.some(m => m.legs.length), `group ${g} walks`).toBe(true)
     next.dispose()
   }
   cast.dispose()

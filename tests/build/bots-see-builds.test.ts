@@ -27,7 +27,8 @@ function plain() {
   const w = testWorld(() => 0, 400, 4)
   const none: never[] = [], off = { active: false, obstacles: () => none }
   const listed = Object.assign(Object.create(ProceduralTerrain.prototype), {
-    data: { settings: { look: 0 }, trees: new Float32Array(0), size: 400, seed: 1 }, version: 1, staticObstacleVer: -1, moonMarker: off, marsRocks: off, outcroppings: off, lakeFloor: off,
+    // No planet's look: Kalraith would search it for level glass to lay its words on.
+    data: { settings: { look: -1 }, trees: new Float32Array(0), size: 400, seed: 1 }, version: 1, staticObstacleVer: -1, moonMarker: off, marsRocks: off, outcroppings: off, lakeFloor: off,
     spaceBases: { setPlayerBases() {} }, playerBases: [], builtListeners: new Set(), heightAt: w.terrain.heightAt,
   }) as ProceduralTerrain
   Object.assign(w.terrain, {
