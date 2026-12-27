@@ -771,8 +771,9 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
     const { x, z } = seat, body = goat(names[2]).position
     for (let i = 0; i < 20; i++) drive(x - lead, z, 0, 0)
     const game = { time: goOn(), camera }, floor = body.y, high: number[] = []
-    // Where each one's head is as its body stands, and the furthest it went in a picture, metres a second.
-    const heads = names.map(name => ({ name, root: goat(name), head: goat(name).getObjectByName('Poll')!, was: new THREE.Vector3(NaN), at: new THREE.Vector3(), most: 0 }))
+    // The root follows the ground but stays upright. Measure in the trunk's frame so the
+    // pitch of a normal bound does not count as the head snapping round to look at the car.
+    const heads = names.map(name => ({ name, trunk: goat(name).getObjectByName('Goat trunk')!, head: goat(name).getObjectByName('Poll')!, was: new THREE.Vector3(NaN), at: new THREE.Vector3(), most: 0 }))
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
       game, share: 0, animalsAt: -Infinity, followCamera() {}, caverns: { afterCamera() {} }, volcanics: { afterCamera() {} }, fauna, goatTrails: { update() {} },
     }) as ProceduralTerrain
@@ -783,7 +784,7 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
       }
       goOn(1 / rate); terrain.afterCamera(left / FIXED_DT); high.push(body.y - floor)
       for (const it of heads) {
-        it.root.updateMatrixWorld(true); it.root.worldToLocal(it.head.getWorldPosition(it.at))
+        it.trunk.worldToLocal(it.head.getWorldPosition(it.at))
         const went = it.was.distanceTo(it.at) * rate
         if (went > it.most) it.most = went
         it.was.copy(it.at)
