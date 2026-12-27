@@ -1,68 +1,22 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
-import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
+import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
 import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
-import { forestOccupancy } from '../forest'
-import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
-import { structuralOccupancy } from '../sceneryOccupancy'
-import { materializationPointOf } from '../spawn'
 import type { RAPIER } from '../../../core/physics'
 import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
 import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
 import { bloomGeometry, bloomStem } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
-import { spaceBaseDiscs } from '../../architecture/baseFootprint'
-import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import type { Site, WaterLevel } from './bloomSites'
+import { mireBlooms } from '../mireFlora/planting'
 
-type Site = { x: number; z: number }
-type WaterLevel = (x: number, z: number) => number
+export { bloomSites } from './bloomSites'
 
-/** Placement stays independent of camera distance and the state of the flower. */
-export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
-  const { data } = sampler
-  const sites: (Site & { y: number; yaw: number; scale: number; phase: number; response: number })[] = []
-  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-star-blooms')) return sites
-  const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
-  function reserve(p: Site, radius: number) {
-    occupied.register({ x: p.x, z: p.z, radius, category: 'star-bloom clearance', clearance: 0 })
-  }
-  reserve(materializationPointOf(sampler), 42)
-  for (const base of data.spaceBases ?? []) {
-    for (const d of spaceBaseDiscs(base)) reserve(d, d.r + 10)
-    if (base.featured) reserve(base.featured, 36)
-  }
-  for (const g of grottos) reserve(g, 32)
-
-  const random = rng(data.seed ^ 0x802), size = data.size
-  const normal = new T.Vector3()
-  function plant(x: number, z: number, margin: number) {
-    const y = sampler.heightAt(x, z)
-    const depth = water(x, z) - y
-    if (!(depth >= -margin && depth <= .7) || sampler.normalAt(x, z, normal).y < .98) return false
-    if (occupied.overlaps(x, z, 3, 3) || forest.overlaps(x, z, 3)) return false
-    const site = { x, y: y - .075, z, yaw: random() * Math.PI * 2, scale: .86 + random() * .16,
-      phase: random() * Math.PI * 2, response: 0 }
-    sites.push(site)
-    reserve(site, 1)
-    return true
-  }
-  // Scatter the first root along a shoreline, then follow its bank into the clearing.
-  const want = Math.min(36, Math.max(6, Math.round(size / 75)))
-  for (let i = 0, clusters = 0; i < 6000 && clusters < want; i++) {
-    const x = size * (random() - .5), z = size * (random() - .5)
-    if (!plant(x, z, i < 4500 ? .45 : 1.6)) continue
-    clusters++
-    for (let j = 0, count = 1; j < 12 && count < 4; j++) {
-      const a = random() * Math.PI * 2, r = 7 + random() * 12
-      if (plant(wrapCoord(x + r * Math.cos(a), size), wrapCoord(z + r * Math.sin(a), size), 1.8)) count++
-    }
-  }
-  return sites
-}
-
+/** Metres from a vehicle's middle to a bloom it may touch: the longest hull's half length, and the bloom's leaves. */
+const UNDER = 9
 const levels = ['hero', 'mid', 'far'] as const
 /** Reaches in metres at full detail (issue 1015). Phones, and desktops at Medium and below, draw nearer. */
 const view = { detail: 1, small: false }
@@ -71,10 +25,15 @@ export const STAR_BLOOM_LOD = registerLodKind({
   reaches: () => [(view.small ? 16 : 30) * view.detail, (view.small ? 54 : 90) * view.detail],
 })
 
-/** Construct only on world entry. All tiers share one shader, atlas and clock. */
+/**
+ * Construct only on world entry. All tiers share one shader, atlas and clock.
+ * `parked` says whether a vehicle stands within some metres of a place. The shore is planted again when the water level
+ * changes, and a bloom that comes up under a vehicle is not solid until it has driven off. It stands there for everybody:
+ * a place left empty for a vehicle would be a bloom that a friend who joins later has and the others have not.
+ */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
-  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World) {
-  const sites = bloomSites(sampler, water, grottos)
+  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World, parked?: (x: number, z: number, radius: number) => boolean) {
+  const sites = mireBlooms(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
   const atlas = paint(802)
@@ -102,9 +61,10 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
   const shape = cachedAstraChainShape('mire:star-bloom', tiers[1].mesh.geometry)
   const wood = bloomStem()
   const plants = sites.map(p => ({ p, tilt: new T.Quaternion() }))
+  const under = new Set(parked ? sites.filter(p => parked(p.x, p.z, UNDER)) : [])
   physics.setSites(size, [], plants.map(({ p, tilt }) => ({
-    ...p, girth: p.scale, radius: 2.5 * p.scale, shape, tilt, wood, bow: true,
-  })))
+    ...p, girth: p.scale, radius: 2.5 * p.scale, shape, tilt, wood, bow: true, visible: () => !under.has(p),
+  })), () => under.size)
   const root = new T.Vector3()
   const translation = new T.Matrix4()
   const warmPos = new T.Vector3()
@@ -142,6 +102,7 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         surface.seconds.value += safeDt
         if (Number.isFinite(daylight)) surface.daylight.value = daylight
       }
+      for (const p of under) if (!parked!(p.x, p.z, UNDER)) under.delete(p)
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of tiers) {
         clearLandChainPatch(tier.mesh.userData.chainPatch)
