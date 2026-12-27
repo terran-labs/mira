@@ -14,18 +14,34 @@ function radius(v:WorldPerson) {
   return Math.max(box,v.hull || v.radius || SHIELD_DEFAULT_VEHICLE_RADIUS)
 }
 
-/** A low vehicle blocks the bank before it touches down. Release the
- * footprint gradually as it climbs. The flight limit also applies on exit. */
-export function roofHeight(x:number, y:number, z:number, size:number, cars:readonly WorldPerson[]) {
-  let lift = 0
+function ease(t:number) {
+  const u = Math.min(1,Math.max(0,t))
+  return u*u*(3-2*u)
+}
+
+/** Slide past a descending hull on the cool side before climbing above
+ * its roof. The same path in reverse leaves room for it to take off. */
+export function roofHeight(bank:GlassBank, frame:{x:number;z:number}, y:number, flight:number,
+  size:number, cars:readonly WorldPerson[]) {
+  const {x,z} = frame
+  let lift = 0, aside = 0
   for (let i=0;i<cars.length;i++) {
     const v = cars[i], dx = wrapDelta(x,v.x,size), dz = wrapDelta(z,v.z,size)
     if (dx*dx+dz*dz>32*32) continue
     const r = radius(v)
-    const gap = Math.max(Math.hypot(dx,dz)-r-1.5,Math.abs(v.y-y)-r-2)
-    const u = Math.min(1,Math.max(0,1-gap/3))
-    lift = Math.max(lift,u*u*(3-2*u)*Math.max(4.3,Math.min(v.y-y,2)+r+1.8))
+    const height = v.y-y
+    const edge = Math.hypot(dx,dz)-r-1.5
+    const gap = Math.max(edge,Math.abs(height)-r-2)
+    lift = Math.max(lift,ease(1-gap/3)*Math.max(4.3,Math.min(height,2)+r+1.8))
+    // At 3 m the roof just clears the bird on its way up. Finish the
+    // lateral move before the two elevations can overlap on either leg.
+    if (height<=1.25 || edge>=3) continue
+    const around = ease((height-1.25)/1.75)*ease(1-(height-r-5-flight)/3)*ease(1-edge/3)
+    aside = Math.max(aside,around*(r+1.5-dx*bank.hx-dz*bank.hz))
+    lift = Math.max(lift,around)
   }
+  frame.x -= bank.hx*aside
+  frame.z -= bank.hz*aside
   return lift
 }
 
@@ -36,7 +52,9 @@ export type CoolGround = (x:number,z:number)=>boolean
 // waiting line through a semicircle. A member always takes the shoulder
 // of its assigned lane, even if the car stops or a viewer arrives halfway.
 const perch = -1.25, middle = 2
-function waitAt(bank:GlassBank, body:CreaturePose, cars:readonly WorldPerson[], size:number, side:number) {
+export function waitAt(bank:GlassBank, body:CreaturePose, cars:readonly WorldPerson[], size:number,
+  lane:number, wait:{along:number;out:number}) {
+  const side = lane<0 ? -1 : 1
   let forward = 0, back = 0, out = 0
   const along = (body.x-bank.x)*bank.hx+(body.z-bank.z)*bank.hz
   const across = (body.z-bank.z)*bank.hx-(body.x-bank.x)*bank.hz
@@ -61,9 +79,8 @@ function waitAt(bank:GlassBank, body:CreaturePose, cars:readonly WorldPerson[], 
     back = Math.min(back,depth*nx)
     out = Math.max(out,depth*nz)
   }
-  const alongStep = forward+back
-  body.x += bank.hx*alongStep-bank.hz*side*out
-  body.z += bank.hz*alongStep+bank.hx*side*out
+  wait.along = forward+back
+  wait.out = out
 }
 
 // Test the whole step, with room for both feet and the chest. Fast
@@ -105,12 +122,12 @@ function allowed(x:number,z:number,body:CreaturePose,ox:number,oz:number,cars:re
  * the last pose, including a hop, a change of slope or a sudden obstruction.
  * Search around a blocked step, never jump to the far end of a vehicle. */
 export function walkClear(bank:GlassBank, body:CreaturePose, ground:CreatureGround,
-  cars:readonly WorldPerson[], size:number, ox:number,oy:number,oz:number, budget:number, lane:number, cool?:CoolGround) {
+  cars:readonly WorldPerson[], size:number, previous:{x:number;y:number;z:number}, budget:number,
+  along:number, across:number, cool?:CoolGround) {
   const initial = !Number.isFinite(budget)
-  const planX = body.x, planZ = body.z
-  waitAt(bank,body,cars,size,lane<0 ? -1 : 1)
-  const targetX = body.x, targetZ = body.z
-  body.x=planX; body.z=planZ
+  const {x:ox,y:oy,z:oz} = previous
+  const targetX = body.x+along*bank.hx-across*bank.hz
+  const targetZ = body.z+along*bank.hz+across*bank.hx
   const base = ground(body.x,body.z)
   const height = body.y-base
   let dx = targetX-ox, dz = targetZ-oz

@@ -29,7 +29,7 @@ import { newEmberlingFrame } from './pack'
 
 export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
   const walkers = plan.groups[0].members.map(member => ({
-    member, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
+    member, previous:{x:0,y:0,z:0}, wait:{along:0,out:0}, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
   }))
   return { sampled:NaN, walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }

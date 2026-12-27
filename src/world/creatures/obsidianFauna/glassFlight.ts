@@ -36,7 +36,7 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   frame.z = at.z + bank.hz*along + bank.hx*across
   frame.hx = bank.hx*Math.cos(angle)-bank.hz*Math.sin(angle)
   frame.hz = bank.hz*Math.cos(angle)+bank.hx*Math.sin(angle)
-  const roof = cars && cars.length ? roofHeight(frame.x,home,frame.z,size,cars) : 0
+  const roof = cars && cars.length ? roofHeight(bank,frame,home,Math.max(7*fly,4.3*lift),size,cars) : 0
   const air = Math.max(fly,lift,Math.min(1,roof/4.3))
   const climb = Math.max(4.3*air,roof) + 2.6*fly*Math.sin(Math.PI*u)
   const clear = Math.max(0,ground(frame.x,frame.z)-home)

@@ -9,7 +9,7 @@ import type { CreatureGround } from '../pose'
 import type { birdFrames } from './birdBodies'
 import type { GlassBank } from './glassBank'
 import { glassFlight } from './glassFlight'
-import { walkClear, type CoolGround } from './birdTraffic'
+import { waitAt, walkClear, type CoolGround } from './birdTraffic'
 import { emberlingPose } from './pack'
 
 const plan = CREATURE_PLANS.fireGlassBirds
@@ -81,9 +81,9 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       f.pose.tilt += .22*attention
     }
   }
+  let left = 0, right = 0
   for (let i=0;i<frames.walkers.length;i++) {
-    const {body,frame,member} = frames.walkers[i]
-    const ox = body.x, oy = body.y, oz = body.z
+    const {body,frame,member,wait} = frames.walkers[i]
     emberlingPose(pack,i,t,ground,body,frame)
     const into = Math.min(ago-i*.055,duration-ago-i*.055)
     // Leave enough time for the smallest bird's return before the
@@ -115,7 +115,16 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
         if (rise>.001) { foot.stance = 0; foot.swing = .5; foot.lift += rise }
       }
     }
+    waitAt(bank,body,cars,size,member.spec.side,wait)
+    if (member.spec.side<0) left = Math.max(left,wait.out)
+    else right = Math.max(right,wait.out)
+  }
+  // Move a whole side of the file by the clearance its innermost bird
+  // needs. Projecting each bird onto the same edge loses the lane gaps.
+  for (let i=0;i<frames.walkers.length;i++) {
+    const {body,member,previous,wait} = frames.walkers[i]
     const speed = member.spec.species.fast.speed*member.spec.scale
-    walkClear(bank,body,ground,cars,size,ox,oy,oz,speed*dt,member.spec.side,cool)
+    walkClear(bank,body,ground,cars,size,previous,speed*dt,wait.along,member.spec.side<0 ? -left : right,cool)
+    previous.x=body.x; previous.y=body.y; previous.z=body.z
   }
 }
