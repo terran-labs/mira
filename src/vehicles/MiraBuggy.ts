@@ -1522,9 +1522,10 @@ export class MiraBuggy extends Vehicle {
     const widthScale = (1 + (this.tyreSize - 1) * TYRE_WIDTH_RATE) * (this.chassis.wheelRadius / WHEEL_RADIUS)
     const wheelHalfWidth = TYRE_HALF_WIDTH * widthScale
     const buggyGroups = this.chassis === BUGGY_CHASSIS ? undefined : RAY_GROUPS
-    if (this.chassis === BUGGY_CHASSIS && ub.r11 > OMNI_SUSPENSION_HANDOFF && smoothed.y > THROTTLE_DEADZONE) {
-      this.absorbWallImpact(dt)
-    }
+    // A blocked nose leaves the driven tyres slipping. Retain pressure against
+    // the wall without letting rear traction jack up the front axle.
+    const driveShare = this.chassis === BUGGY_CHASSIS && ub.r11 > OMNI_SUSPENSION_HANDOFF &&
+      smoothed.y > THROTTLE_DEADZONE && !this.brakes && this.absorbWallImpact(dt) ? 0.15 : 1
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const eff = this.wheelEffects[i]
@@ -1680,7 +1681,7 @@ export class MiraBuggy extends Vehicle {
       }
 
       if (nextGen) {
-        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target)
+        const load = this.tyre(i, dt, nextGenGrip, mass, damp, invMotorTorque, traction, landing, freeLongMass, inverted, shocksVal, reboundVal, bumpVal, sideGripVal, sideHoldVal, handbrakeGripVal, creepCurvature, serviceBrakeMoving, realReboundShare, bodyBroadsideAngle, target, driveShare)
         if (!inverted && load !== 0) ub.addForceAtPosition(this.v2.set(this.up.x * load, this.up.y * load, this.up.z * load), worldOrigin)
         continue
       }
@@ -1689,12 +1690,13 @@ export class MiraBuggy extends Vehicle {
         gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
       // Vector3.Min against (1000, 1000, 1000): an upper clamp only, as in the source.
       const fx = Math.min(-hitVel.x * friction, 1000) // Sideslip
-      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) // Motor
+      const shareZ = this.motorSpeed > hitVel.z ? driveShare : 1
+      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) * shareZ
       if (this.lastSteerQ === 0) ub.transformDirectionUnity(fx, 0, fz, this.v2)
       else ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
       ub.addForceAtPosition(this.v2, this.hitPoint)
       reactAt(target, this.hitPoint, this.v2.x, this.v2.y, this.v2.z, dt)
-      this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque
+      this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque * shareZ
       if (!inverted) {
         const spring = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
         const f = vehicleLoad(target, spring, hitVel.y, mass, this.wheelCount, dt, 9.81)
@@ -1888,23 +1890,24 @@ export class MiraBuggy extends Vehicle {
    * impact above the centre of mass, the rear tyres can lever the nose over it
    * even without any front traction (#1121). Resolve the closing speed along
    * the wall normal over two physics ticks, leaving steering and grip alone. */
-  private absorbWallImpact(dt: number): void {
+  private absorbWallImpact(dt: number): boolean {
     const { pos, linvel, r02, r22, world, mass } = this.ub
     const dir = this.v1.set(-r02, 0, -r22).normalize()
     const speed = dir.dot(linvel)
-    if (speed <= 0) return
     const nose = Math.max(BUGGY_NOSE, this.hubZ + this.wheelRadius)
     const from = this.v2.set(pos.x, pos.y + HULL_CUT, pos.z)
-    const hit = this.rays.cast(world, from, dir, nose + speed * 2 * dt, true,
+    const reach = nose + Math.max(WHEEL_RADIUS, speed * 2 * dt)
+    const hit = this.rays.cast(world, from, dir, reach, true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3)
-    if (!hit || Math.abs(hit.normal.y) >= WALL_NORMAL_Y || hit.collider.parent()?.isDynamic()) return
+    if (!hit || Math.abs(hit.normal.y) >= WALL_NORMAL_Y || hit.collider.parent()?.isDynamic()) return false
     const n = hit.normal
     const facing = -(dir.x * n.x + dir.z * n.z)
-    if (facing < 0.5) return
+    if (facing < 0.5) return false
     const gap = Math.max(0, hit.timeOfImpact - nose) * facing
     const closing = -(linvel.x * n.x + linvel.z * n.z)
     const excess = closing - gap / (2 * dt)
     if (excess > 0) this.ub.addForce(this.v2.set(n.x, 0, n.z).multiplyScalar(excess * mass / dt))
+    return true
   }
 
   /** Vertical clearance above terrain or decks minus rest ride height (m), used to gate low bump hops (#4, #555). */
@@ -2158,6 +2161,7 @@ export class MiraBuggy extends Vehicle {
     realReboundShare = 1,
     bodyBroadsideAngle = 0,
     target: RAPIER.RigidBody | null = null,
+    driveShare = 1,
   ): number {
     const hv = this.hitVelocity[i]
     const eff = this.wheelEffects[i]
@@ -2282,6 +2286,7 @@ export class MiraBuggy extends Vehicle {
       fz *= f
       this.windZ[i] *= f
     }
+    if (fz > 0) fz *= driveShare
     if (this.lastSteerQ === 0) this.ub.transformDirectionUnity(fx, 0, fz, this.v2)
     else this.ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
     if (driftForceProbe) {

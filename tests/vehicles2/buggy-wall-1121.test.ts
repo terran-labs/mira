@@ -12,10 +12,10 @@ const terrainGroups = groups(GROUP_TERRAIN, GROUP_ALL)
 const steps = (seconds: number) => Math.round(seconds / FIXED_DT)
 
 describe('Buggy under held throttle (#1121)', () => {
-  for (const [run, size] of [[3, 1], [8, 1], [20, 1], [8, 1.5], [20, 2.5], [20, 3]]) {
-    it(`stops on four wheels against a wall after ${run} m on ${size}x tires`, () => {
+  for (const [run, size, gravity = 9.81] of [[3, 1], [8, 1], [20, 1], [8, 1.5], [20, 2.5], [20, 3], [8, 1, 1.62]]) {
+    it(`stops on four wheels after ${run} m on ${size}x tires at gravity ${gravity}`, () => {
       const previous = params.get('buggy.tyreSize')!.value
-      const { world, game, terrain, step } = harness()
+      const { world, game, terrain, step } = harness(gravity)
       params.set('buggy.tyreSize', size)
       const v = new MiraBuggy(game, terrain, new Vector3(0, 1.5, 0), 0)
       try {
