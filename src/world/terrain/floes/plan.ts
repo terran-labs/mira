@@ -18,7 +18,6 @@
  * the same candidates. Where a floe is at a given moment (floePoseAt) uses sine and cosine of the
  * room clock; engines may differ there in the last bit, which moves nothing a player could see.
  */
-import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../noise'
 import { DIRS, FLOE_DRIFT_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
@@ -280,7 +279,7 @@ function* moorSteps(site: FloeSite, shape: number, r: number, deep: (x: number, 
  */
 export function onTongueWay(plan: FloePlan, x: number, z: number, room: number): boolean {
   for (const m of plan.moorings ?? []) {
-    const dx = wrapDelta(plan.homeX[m.tongue], x, plan.size), dz = wrapDelta(plan.homeZ[m.tongue], z, plan.size)
+    const dx = wrapDelta(x - plan.homeX[m.tongue], plan.size), dz = wrapDelta(z - plan.homeZ[m.tongue], plan.size)
     const out = dx * m.x + dz * m.z
     if (out > TONGUE.hinge - APPROACH - room && out < TONGUE.joint + room && Math.abs(dz * m.x - dx * m.z) < TONGUE.half + room) return true
   }
