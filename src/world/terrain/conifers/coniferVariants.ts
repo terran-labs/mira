@@ -167,6 +167,7 @@ export function growVariant(def: ConiferVariantDef, deep: boolean): { base: Buff
     const skeleton = growConifer(coniferSpec(def.form, def.stem, limit), def.seed)
     base = coniferGeometry(skeleton, 'mid', deep)
     detail = coniferGeometry(skeleton, 'detail', deep)
+    if (def.form === 'sierraPine') far = coniferGeometry(skeleton, 'farPine', deep)
   }
   return { base, detail, far }
 }

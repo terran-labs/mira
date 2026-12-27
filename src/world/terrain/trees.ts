@@ -53,7 +53,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, pineFarReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -659,6 +659,7 @@ export class Trees implements System {
     patches: WeakMap<THREE.InstancedMesh, CanopyPatch>
   }
   private lastForestReach = -1
+  private lastPineReach = -1
   private readonly lastForestLight = new THREE.Vector3()
   private lastCanopyDetail = -1
   private lastCanopyMobile = false
@@ -1391,7 +1392,7 @@ export class Trees implements System {
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || mobile !== this.lastCanopyMobile
       || impostorShadows !== this.lastImpostorShadows
-      || (!!this.conifers && (forestShadowReach !== this.lastForestReach
+      || (!!this.conifers && (forestShadowReach !== this.lastForestReach || pineFarReach.value !== this.lastPineReach
         || (forestShadowReach > 0 && this.lastForestLight.distanceToSquared(shadowLight) >= 1e-5)))
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
@@ -1408,6 +1409,7 @@ export class Trees implements System {
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
       this.lastForestReach = forestShadowReach
+      this.lastPineReach = pineFarReach.value
       this.lastForestLight.copy(shadowLight)
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
         // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone

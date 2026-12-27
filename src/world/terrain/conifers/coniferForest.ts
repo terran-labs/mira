@@ -58,6 +58,11 @@ export const coniferMidReach = defineParam({
   id: 'trees.coniferMidReach', label: 'Mesh conifers out to, metres (impostors beyond)', group: 'Graphics', scope: 'client',
   default: 140, min: 30, max: 400, step: 5,
 })
+export const pineFarReach = defineParam({
+  id: 'trees.pineFarReach', label: 'Light Sierra pines out to, metres', group: 'Graphics', scope: 'client',
+  default: 0, min: 0, max: 240, step: 5,
+})
+const pine = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
 
 /**
  * How far distant conifers are drawn as impostors: the forest's draw distance, at most 1,600 m on
@@ -135,7 +140,7 @@ interface Built {
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
   horizRadius: number; minY: number; maxY: number; top: number
-  /** A light mesh drawn from the level's mesh reach out to `farReach` (a giant redwood), or none. */
+  /** A light mesh beyond the common reach. Redwoods have a fixed reach, pines follow quality. */
   far: THREE.BufferGeometry | null; farReach: number
   /** Mesh only out to this (a fallen log): no impostor. 0 for a variant that has a picture. */
   meshOnly: number
@@ -229,7 +234,6 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
   try {
     // Use the near pine's existing second faces to keep thin limbs in the
     // 64 px picture (#1136), alongside fitted variant widths (#1256).
-    const pine = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
     const shoots = pictured[pine]?.detail
     return bakeImpostors(
       renderer, meshes, sprays, frame, upright, undefined,
@@ -427,6 +431,7 @@ export class ConiferForest {
       const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
+      if (pictured[pine]?.far) atlas.variants[pine].liveReach = pineFarReach
       impostorCache = { key, atlas }
     }
     const geometry = impostorGeometry(this.count)
@@ -525,7 +530,9 @@ export class ConiferForest {
     // lies past the level's: there it draws the far mesh, and its impostor starts beyond.
     let gather = meshGather
     for (let v = 0; v < this.variants.length; v++) {
-      const ownReach = this.farOf[v] ? this.variants[v].farReach : this.variants[v].meshOnly
+      const far = this.farOf[v]
+      const ownReach = far ? (v === pine ? pineFarReach.value : this.variants[v].farReach) : this.variants[v].meshOnly
+      if (far && v === pine) far.userData.coniferReach = ownReach
       const own = this.impostor && ownReach > midReach ? ownReach + view.band + meshMargin : 0
       this.limits[v] = Math.max(meshGather, own)
       gather = Math.max(gather, own)
@@ -577,8 +584,7 @@ export class ConiferForest {
     for (const i of order) {
       const o = i * STRIDE
       const variant = d[o + 7], dist = this.dist[i]
-      // Past the mesh reach a giant draws its far mesh, which fades in over the band the full
-      // mesh fades out over; nothing else is gathered out there.
+      // The light mesh arrives over the first half of the band before the full mesh leaves.
       const far = this.farOf[variant]
       if (this.inView[i] && far && dist > midReach && this.limits[variant] > meshGather) {
         let list = this.wanted.get(far)

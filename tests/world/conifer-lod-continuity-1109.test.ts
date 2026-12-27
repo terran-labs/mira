@@ -4,11 +4,13 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { presetCell } from '../../src/core/quality'
 import {
   CONIFER_HANDOVER_BAND,
   CONIFER_VARIANTS,
   ConiferForest,
   coniferHandoverBand,
+  pineFarReach,
   type PlantedConifer,
 } from '../../src/world/terrain/conifers/coniferForest'
 import {
@@ -38,6 +40,7 @@ const atlas: ImpostorAtlas = {
     halfWidth: v.upright || v.fitted ? 4.5 : 10,
     centerY: 9,
     near: v.farReach,
+    liveReach: v.form === 'sierraPine' ? pineFarReach : undefined,
     upright: !!v.upright,
     col: i % 4,
     row: Math.floor(i / 4),
@@ -76,6 +79,44 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
           expect(card.y).toBeCloseTo(trunk.y, 6)
         }
       }
+    }
+  })
+
+  it('keeps the pine connected through both fades without a second material or shadow draw', () => {
+    const variant = pictured.findIndex(v => v.form === 'sierraPine')
+    const tree = { x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant }
+    const material = new THREE.MeshStandardNodeMaterial()
+    const forest = new ConiferForest([tree], 2048, material, false)
+    const camera = new THREE.PerspectiveCamera()
+    const midReach = Number(presetCell('trees.coniferMidReach', 2, 'mobile'))
+    const band = coniferHandoverBand(true, midReach)
+    const view = { midReach, band, heroReach: 0, heroCount: 0, shadowReach: 0, shadows: false, far: 1200 }
+    const previous = pineFarReach.value
+    try {
+      Object.assign(forest, { impostor: new THREE.Mesh() })
+      pineFarReach.value = Number(presetCell('trees.pineFarReach', 2, 'mobile'))
+      const far = forest.group.getObjectByName(`Conifer ${variant} far`) as THREE.InstancedMesh
+      expect(far.material).toBe(material)
+      expect(far.castShadow).toBe(false)
+      const triangles = far.geometry.index!.count / 3
+      expect(triangles).toBeLessThanOrEqual(300)
+      console.info('Light Sierra pine triangles', triangles)
+      for (const z of [midReach, midReach + 1, midReach + band + 1, pineFarReach.value, pineFarReach.value + band + 1]) {
+        camera.position.z = z
+        forest.update(camera, null, view)
+        expect(far.count).toBe(Number(z > midReach && z <= pineFarReach.value + band))
+        expect(forest.stats.mid + far.count).toBeGreaterThanOrEqual(Number(z <= pineFarReach.value))
+      }
+      camera.position.z = midReach + 1
+      forest.update(camera, null, view)
+      expect(far.count).toBe(1)
+      pineFarReach.value = 0
+      forest.update(camera, null, view)
+      expect(far.count).toBe(0)
+    } finally {
+      pineFarReach.value = previous
+      forest.dispose()
+      material.dispose()
     }
   })
 

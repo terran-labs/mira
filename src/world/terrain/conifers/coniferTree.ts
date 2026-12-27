@@ -338,15 +338,16 @@ export const SHELL_LEAF = 0.97
  * hero: full bough wood, every bough with layered main and side sprays.
  * mid: whorl boughs only, one folded spray per bough plus a crossing spray on long ones.
  */
-export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true): BufferGeometry {
+export function coniferGeometry(tree: Skeleton, level: ConiferLevel | 'farPine', deep = true): BufferGeometry {
   const { spec, axis, stemRadius, crownRadius } = tree
   const out = new MeshOut()
   // 'mid' is the base crown, drawn at every mesh distance. 'detail' is only what a near
   // tree adds on top of it (bough wood, stubs, fine side sprays, inner layers, curtains),
   // so nearing a tree adds sprays and never rearranges them. 'hero' is both in one mesh,
   // the earlier near level, kept for the lab.
-  const hero = level !== 'mid'
-  const baseOn = level !== 'detail', detailOn = level !== 'mid'
+  const farPine = level === 'farPine'
+  const hero = level !== 'mid' && !farPine
+  const baseOn = level !== 'detail', detailOn = hero
   const H = spec.height
   const base = H * spec.crownBase
   const sierra = spec.form === 'sierraPine'
@@ -378,12 +379,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
 
   // -- Stem ------------------------------------------------------------------
   // The base crown is seen up close too: its trunk has the full nine sides.
-  const sides = 9
+  const sides = farPine ? 4 : 9
 
   const barkTint = sierra ? [1.53, 1.17, 0.96] as const : WHITE
   // The bark tile repeats round the stem (once per sector) and every barkRepeat metres up
   // it, so a metre-wide trunk is not one 256 px tile stretched around it.
-  const sectors = 3
+  const sectors = farPine ? 2 : 3
   const perSector = sides / sectors
   const foot = -0.6
   // With the deeper pine foot, 1.3 m lands on exactly four phone texels
@@ -397,7 +398,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   for (let y = foot; y < extraTop; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
   for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
-  const ringYs = [...ringSet].sort((a, b) => a - b)
+  // Keep the buried foot, flare and bends of the stem. Stretch one bark repeat
+  // over each span when the trunk is only a few pixels wide.
+  const ringYs = farPine ? [-1.2, 0.35, 1.65, 5, 8, 11, 14, 17] : [...ringSet].sort((a, b) => a - b)
   ringYs.push(H)
   const ringPoints = (y: number) => {
     const c = axis(y)
@@ -420,7 +423,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   for (let i = 0; baseOn && i + 1 < ringYs.length; i++) {
     const y0 = ringYs[i], y1 = ringYs[i + 1]
     // Each segment carries its own ring vertices so bark v can restart at tile edges.
-    const v0 = (y0 - foot) / barkRepeat, v1 = (y1 - foot) / barkRepeat
+    const v0 = farPine ? 0 : (y0 - foot) / barkRepeat, v1 = farPine ? 1 : (y1 - foot) / barkRepeat
     // A ring exactly on a tile edge can land a hair under it; without the nudge the next
     // segment would clamp to one texel row and smear.
     const k = Math.floor(v0 + 1e-6)
@@ -466,7 +469,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       out.quad(a, a + n, b + n, b)
     }
   }
-  if (baseOn && sierra) {
+  if (baseOn && sierra && !farPine) {
     // Four crooked ribs dive back into the hill. Start inside the stem
     // and finish below grade even on its exposed side.
     for (const [angle, reach, bend] of [[0.06, 1.48, 0.13], [1.43, 1.16, -0.17], [2.27, 1.39, 0.21], [4.17, 1.54, -0.1]]) {
@@ -544,10 +547,17 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   // out each fork up close, keeping the first face fixed.
   const pineBough = (b: Bough) => {
     const root = b.points[0], elbow = at(b, 0.5), tip = at(b, 0.96)
-    if (baseOn) limb([root, elbow, tip], Math.min(0.09, 0.022 + b.length * 0.022), 0.018, 3)
+    if (farPine) {
+      // One tapered, double-sided sliver of bark ties each tier to the stem.
+      const up = v3(0, Math.min(0.11, 0.04 + b.length * 0.022), 0)
+      const n = norm(v3(-Math.sin(b.azimuth), 0.35, Math.cos(b.azimuth)))
+      const wood = (p: Vec, u: number, v: number) => out.vertex(p, n, 0.52, barkTint, barkUV(spec.bark, u, v), 0)
+      out.tri(wood(add(root, up), 0, 0), wood(add(root, up, -1), 0.25, 0), wood(tip, 0.12, 1))
+    } else if (baseOn) limb([root, elbow, tip], Math.min(0.09, 0.022 + b.length * 0.022), 0.018, 3)
     for (let i = 0; i < 5; i++) {
       const t = (i + lerp(0.4, 1, random())) / 5
-      const from = t < 0.5 ? add(root, sub(elbow, root), t * 2) : add(elbow, sub(tip, elbow), t * 2 - 1)
+      const from = farPine ? add(root, sub(tip, root), t)
+        : t < 0.5 ? add(root, sub(elbow, root), t * 2) : add(elbow, sub(tip, elbow), t * 2 - 1)
       const azimuth = b.azimuth + (random() - 0.5) * 0.9
       // Taller shoots at the leader align the 80 pixel bake with the bark repeat, striping the trunk.
       const size = lerp(0.72, 1.24, random()) * lerp(1, 0.243, smooth(0.77, 1, b.t))
@@ -558,6 +568,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         const side = v3(-Math.sin(angle), 0, Math.cos(angle))
         const across = cross(dir, side)
         const spin = random() * Math.PI
+        // Keep three of the ten shoots, alternating sides. Draw the same
+        // random numbers first so the forks keep their angles and roll.
+        if (farPine && (hand === 1 ? i !== 1 && i !== 4 : i !== 3)) continue
         const brush = (origin: Vec, end: Vec, roll: number, width: number) => {
           const fan = add(add(v3(0, 0, 0), side, Math.cos(roll)), across, Math.sin(roll))
           const centre = add(origin, sub(end, origin), 0.55)
@@ -574,9 +587,11 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         // Open fans cover about two thirds as much of a card. Spread the same
         // shoots both ways along the twig, leaving the leader's bake height alone.
         const spread = 1 - smooth(0.76, 0.96, b.t)
-        const start = add(from, dir, -0.1 * spread * length)
-        const end = add(from, dir, length * (1 + 0.12 * spread))
-        if (baseOn) brush(start, end, spin, length * (0.48 + 0.13 * spread))
+        // Spread the extra area mostly back along each shoot to keep the
+        // crown's outline and leave the gaps between the tiers open.
+        const start = add(from, dir, -(farPine ? 0.56 : 0.1) * spread * length)
+        const end = add(from, dir, length * (1 + (farPine ? 0.34 : 0.12) * spread))
+        if (baseOn) brush(start, end, spin, length * (0.48 + (farPine ? 0.53 : 0.13) * spread))
         if (detailOn) {
           brush(from, end, spin + Math.PI / 2, length * 0.43)
           if (hand === 1) {

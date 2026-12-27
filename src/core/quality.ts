@@ -376,6 +376,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'trees.coniferHeroReach': [0, 16, 22, 28, 32, 40],
   'trees.coniferHeroCount': [0, 4, 6, 10, 12, 16],
   'trees.coniferMidReach': [60, 90, 110, 140, 170, 200],
+  'trees.pineFarReach': [0, 0, 0, 0, 0, 0],
   'trees.coniferDeepCrowns': [true, true, true, true, true, true],
   'trees.coniferImpostorViews': [3, 3, 3, 3, 3, 3],
   'cover.flowers': [0, 0.5, 1, 1, 1, 1],
@@ -537,6 +538,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
   // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
   'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
+  // Keep sky between pine boughs until a 64 px picture can carry the silhouette.
+  'trees.pineFarReach': [0, 0, 120, 120, 120, 120],
   // Phones keep the hero conifer at its earlier triangle count.
   'trees.coniferDeepCrowns': [false, false, false, false, false, false],
   // Two baked views per distant conifer pixel on phones: four texture reads instead of six
