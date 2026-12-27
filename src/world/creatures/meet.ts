@@ -653,8 +653,10 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const under = ground.heightAt(x, z), surface = ground.liquidHeightAt(x, z)
         if (!Number.isFinite(under) || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         if (underwater ? !(Number.isFinite(surface) && surface > under + .5) : surface > under) continue
-        const up = animal.lensUp ?? (small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85)), eye = { x, y: Math.max(animal.y, under) + up, z }
-        if (underwater && (eye.y > surface - WATER_LENS_HEADROOM || Math.hypot(ox, eye.y - animal.y, oz) > maxWater)) continue
+        const up = animal.lensUp ?? (small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85))
+        const rawEyeY = Math.max(animal.y, under) + up
+        const eye = { x, y: underwater ? Math.min(rawEyeY, surface - WATER_LENS_HEADROOM) : rawEyeY, z }
+        if (underwater && (eye.y <= under + LINK_POSE_CLEAR || eye.y > surface - WATER_LENS_HEADROOM || Math.hypot(ox, eye.y - animal.y, oz) > maxWater)) continue
         if (!(small ? lowSight(ground, eye, animal, up, tall, underwater) : sight(ground, eye, animal, .25, .45, underwater))) continue
         // Nor another of its family at the lens or before it, nor the vehicle, wherever the lens goes with the animal.
         let blocked = false

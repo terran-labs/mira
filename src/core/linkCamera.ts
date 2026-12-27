@@ -52,6 +52,8 @@ export interface LinkPicture {
 /** What the hold asks of the world for a lens that follows an animal: the ground's height, and whether a place is free of trunks and rocks. */
 export interface LinkLensWorld {
   ground?(x: number, z: number): number
+  /** Upper bound on lens height (e.g. below the water surface for a traveling underwater lens, #1259). */
+  ceiling?(x: number, z: number): number
   clear?(x: number, z: number, r: number): boolean
   /** True where motion is to be reduced: the lens stands still, further off. */
   still?(): boolean
@@ -112,7 +114,9 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
         // In the copy of a repeating world that the vehicle stands in.
         const tx = x + near(pose.x + mx - x), tz = z + near(pose.z + mz - z)
         const floor = world.ground?.(tx, tz)
-        const ty = Math.max(pose.y + my, floor !== undefined && Number.isFinite(floor) ? floor + LINK_POSE_CLEAR : -Infinity)
+        const ceil = world.ceiling?.(tx, tz)
+        let ty = Math.max(pose.y + my, floor !== undefined && Number.isFinite(floor) ? floor + LINK_POSE_CLEAR : -Infinity)
+        if (ceil !== undefined && Number.isFinite(ceil)) ty = Math.min(ty, ceil)
         const lens = hold.lens
         if (!lens || Math.hypot(near(tx - lens.x), near(tz - lens.z)) > LINK_POSE_JUMP) hold.lens = { ...pose, x: tx, y: ty, z: tz }
         else {
