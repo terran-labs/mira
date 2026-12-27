@@ -152,6 +152,10 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         for (const p of people) if (p.id === visit.guest) guest.set(p.x, p.y, p.z)
       }
       const pass = podPassAt(pod, shown)
+      // Curl the flipper as the strand comes into reach and open it as
+      // the strand slips away. Both holders share the transfer in between.
+      const grip = pass ? smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12) : 0
+      const transfer = pass ? smoothStep((pass.u - 0.4) / 0.2) : 0
       for (let m = 0; m < dolphins.length; m++) {
         const d = dolphins[m], member = pod.members[m]
         if (!member) { d.root.visible = false; fields.release(d); continue }
@@ -186,7 +190,7 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
         fields.sync(d, DOLPHIN_FIELD, d.x, pose.y, d.z, pose.yaw, frame, mobile || d2 > 55 * 55)
         d.root.userData.level = levelAt(frame, d2, DOLPHIN_NEAR, DOLPHIN_MID)
         d.d2 = d2
-        const carry = pass ? (pass.from === m ? 1 - smoothStep((pass.u - 0.4) / 0.2) : pass.to === m ? smoothStep((pass.u - 0.4) / 0.2) : 0) : 0
+        const carry = pass?.from === m ? grip * (1 - transfer) : pass?.to === m ? grip * transfer : 0
         // A glance at whoever is being visited, by the one doing the visiting.
         const glance = m === 0 ? 0.3 * visit.weight : 0
         if (glance) visitor.set(d.x + wrapCoord(guest.x - d.x, size), guest.y, d.z + wrapCoord(guest.z - d.z, size))
@@ -224,13 +228,13 @@ export function* lagoon(stage: SeaStage, initial: TropicSeaPlan): Generator<Slic
       const from = pass ? dolphins[pass.from] : undefined, to = pass ? dolphins[pass.to] : undefined
       strand.visible = Boolean(pass && from?.root.visible && to?.root.visible)
       if (pass && from && to && strand.visible) {
-        const u = smoothStep((pass.u - 0.4) / 0.2)
+        const u = transfer
         holdPoint(from, hold0); holdPoint(to, hold1)
         strand.position.set(hold0.x + (hold1.x - hold0.x) * u, hold0.y + (hold1.y - hold0.y) * u, hold0.z + (hold1.z - hold0.z) * u)
         const yaw0 = from.pose.yaw, turn = Math.atan2(Math.sin(to.pose.yaw - yaw0), Math.cos(to.pose.yaw - yaw0))
         strand.rotation.set(0, yaw0 + turn * u, 0.25 * Math.sin(shown * 1.3))
         // Picked up small and let go small: it never pops into a flipper.
-        strand.scale.setScalar(Math.max(0.001, smoothStep(pass.u / 0.12) * smoothStep((1 - pass.u) / 0.12)))
+        strand.scale.setScalar(Math.max(0.001, grip))
         strand.userData.level = Math.max(from.root.userData.level ?? 0, to.root.userData.level ?? 0)
       }
     } else {
