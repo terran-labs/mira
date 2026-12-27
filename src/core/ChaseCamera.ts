@@ -652,6 +652,8 @@ export function holdLensInOpen(
 const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 /** How fast the camera comes back from a link's arm to the player's own distance, per second: about two seconds, so nothing on screen jumps (#1065). */
 const LINK_ARM_EASE = 1.5
+/** How closely the camera follows the fall into a world down to a link's lens, per second: within half a metre of it when the fall ends. */
+const LINK_FALL_EASE = 6
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
 /** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */
@@ -2331,12 +2333,16 @@ export class ChaseCamera implements System {
     // so the world is bent about this frame's camera, not the last one's.
     this.direct(dt)
     if (this.cinematic) {
-      const camera = this.game.camera, c = this.cinematic, k = ease(dt, 2)
+      const camera = this.game.camera, c = this.cinematic, lens = this.linkPose
+      // Down to a link's lens it keeps up with the fall: at the ordinary ease it was still 28 m over the animal when the fall ended (#1065).
+      const k = ease(dt, lens ? LINK_FALL_EASE : 2)
+      // And may come as low as that lens stands, or a small animal is under the picture until the handover.
+      const rest = lens ? Math.min(camClearance.value, Math.max(0, lens.y - surfaceHeight(this.terrain, lens.x, lens.z))) : camClearance.value
       this.restoreVisibility()
       // Keep the shot above the ground even if the script asks for a point inside a hill.
-      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + camClearance.value + 1)
+      const y = Math.max(c.position.y, surfaceHeight(this.terrain, c.position.x, c.position.z) + rest + (lens ? 0 : 1))
       camera.position.lerp(this.desired.set(c.position.x, y, c.position.z), k)
-      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + camClearance.value)
+      camera.position.y = Math.max(camera.position.y, surfaceHeight(this.terrain, camera.position.x, camera.position.z) + rest)
       c.look.lerp(c.target, k)
       // A far subject is drawn round the curve of the planet, below and nearer than its flat
       // position: aim at where it appears. No effect on a flat world or on close shots.

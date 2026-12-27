@@ -3350,8 +3350,10 @@ export class NetClient implements System {
     const wrap = this.ctx.terrain.wrapSize ?? 0
     const padGround = this.ctx.terrain.heightAt(pad.position.x, pad.position.z)
     const padLiquid = this.ctx.terrain.liquidHeightAt?.(pad.position.x, pad.position.z) ?? -Infinity
+    // On the bed, not merely lower than the wave: a crest over a start on the surface once sent a Hovercraft 58 m down (#1065).
     const underwater = Number.isFinite(padGround + padLiquid) && padLiquid > padGround + 0.15 &&
-      pad.position.y < padLiquid && this.ctx.terrain.liquidKindAt?.(pad.position.x, pad.position.z) !== 'lava'
+      pad.position.y < padLiquid && pad.position.y - padGround < Math.max(padLiquid - pad.position.y, this.ctx.player.restHeight() + 0.5) &&
+      this.ctx.terrain.liquidKindAt?.(pad.position.x, pad.position.z) !== 'lava'
     const padSpot = { x: pad.position.x, y: padGround + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading }
     const places = this.besideStart ?? this.ctx.terrain.arrivalPlaces?.()
     const effective: MaterializationOccupant[] = [...occupants]

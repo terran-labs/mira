@@ -1152,7 +1152,9 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   const cost = (car: Seat): number => {
     if (taken(car, APART) || !free(car)) return Infinity
     const lens = off(pose ?? from, car)
-    return price(car, lenses) + lens + (pose && !hidden(car) ? 400 : 0) + (pose && lens > SEAT_REACH ? 2000 : pose && lens > SEAT_REACH - WALKS_ON ? 30 : 0)
+    // On the animal's own side of the lava, where there is one, so that the visitor can drive up to it.
+    const cutOff = [.25, .5, .75].some(k => ground.lavaAt(near(car.x + near(met.x - car.x) * k), near(car.z + near(met.z - car.z) * k)))
+    return price(car, lenses) + lens + (cutOff ? 60 : 0) + (pose && !hidden(car) ? 400 : 0) + (pose && lens > SEAT_REACH ? 2000 : pose && lens > SEAT_REACH - WALKS_ON ? 30 : 0)
   }
   /** One that answers only near is there to be heard: a place in its hearing with a picture goes before any other, however much nicer. */
   const answered = ({ car, cost }: { car: Seat; cost: number }) => !!car.hears && cost < 2000
@@ -1173,10 +1175,14 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
   }
   // Where others stand about it, the first of the nearer places whose picture has none of them before the animal.
-  const open = met.among && places.slice(0, 8).find(car => {
-    const { pose: lens } = pictured(car)
-    return lens && amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) < AMONG_BEFORE
-  }), best = open ?? places[0]
+  // One with none of them nearer the lens than the animal, at the edge of the picture either, goes before that.
+  let open: Seat | undefined
+  if (met.among) for (const car of places.slice(0, 8)) {
+    const { pose: lens } = pictured(car), price = lens ? amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) : Infinity
+    if (price < AMONG_BEFORE) open ??= car
+    if (price < AMONG_LARGER) { open = car; break }
+  }
+  const best = open ?? places[0]
   const first = best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)

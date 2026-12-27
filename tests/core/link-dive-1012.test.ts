@@ -23,15 +23,15 @@ const FAMILY = { x: 1.8, y: 2.3, z: -4.6, yaw: .24, pitch: -.1, near: .1 }
 interface Shot { at: THREE.Vector3; turn: THREE.Quaternion }
 
 /** A vehicle at rest that faces -Z on open ground, in a world that repeats every `wrap` metres (0: it does not). */
-function visit(link: boolean, wrap = 0) {
+function visit(link: boolean, wrap = 0, sea?: number) {
   const lens = new THREE.PerspectiveCamera(65, 16 / 9, .5, 2000), object = new THREE.Object3D()
-  const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => 0 } as unknown as Terrain
+  const terrain = { size: 2048, wrapSize: wrap || undefined, heightAt: () => sea === undefined ? 0 : -8, ...(sea === undefined ? {} : { liquidKindAt: () => 'water', liquidHeightAt: () => sea }) } as unknown as Terrain
   const chase = new ChaseCamera({ camera: lens, canvas: new EventTarget(), input: { state: emptyInput(), suspended: false } } as unknown as Game, terrain)
   object.position.set(0, .6, 0); object.updateMatrixWorld(true)
   chase.setVehicle({ kind: 'buggy', object, zorb: { active: false, radius: 0 }, teleportSeq: 0,
     body: { isValid: () => true, linvel: () => ({ x: 0, y: 0, z: 0 }), translation: () => object.position } } as unknown as CameraVehicle)
   chase.update(DT)
-  const hold = linkCameraHold(chase, () => wrap, { ground: () => 0 })
+  const hold = linkCameraHold(chase, () => wrap, { ground: () => terrain.heightAt(0, 0) })
   // Planned in the next copy of a world that repeats, as a start near its edge is.
   if (link) hold.take({ heading: 0, pose: { ...FAMILY, x: FAMILY.x + wrap }, animal: { x: wrap, y: 0, z: -9 } }, 0)
   const shell = { arrivalVehicle: () => ({ x: 0, z: 0, heading: 0, altitude: .6 }), ground: terrain, cinematic: chase, telemetry: { altitude: .6 } } as unknown as { descentTop?: THREE.Vector3 }
@@ -75,6 +75,27 @@ describe('the fall into a world by a link to an animal', () => {
     }
     expect(away(last)).toBeLessThan(1e-6)
     expect(aside(last)).toBeLessThan(1e-4)
+    end()
+  })
+
+  // The bug: the camera trailed the fall by 28 m, so as the cover lifted an Emberling was a speck under the picture (27 December 2026).
+  it.each([2.4, 1.7])('is at the animal when a fall of %s s ends', seconds => {
+    const { fall, end } = visit(true)
+    const landed = fall(seconds).at(-1)!
+    expect(away(landed)).toBeLessThan(1)
+    expect(aside(landed)).toBeLessThan(.1)
+    end()
+  })
+
+  // The bug: a manatee's visitor saw the town from the air, then the shore, and only then the sea.
+  it('opens under water, at the animal, and stays there', () => {
+    const { chase, fall, run, end } = visit(true, 0, 6)
+    const shots = fall(1.7)
+    chase.clearCinematicPose(HANDOVER)
+    for (const [i, shot] of [...shots, ...run(HANDOVER + 1)].entries()) {
+      expect(away(shot), `frame ${i}`).toBeLessThan(.01)
+      expect(aside(shot), `frame ${i}`).toBeLessThan(.01)
+    }
     end()
   })
 
