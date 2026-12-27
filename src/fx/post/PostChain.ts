@@ -548,6 +548,8 @@ interface Built {
   froxelFog?: FroxelFogNode
   cloudHistory?: CloudTemporal
   cloudPasses: Array<{ autoUpdate: boolean; textureNeedsUpdate: boolean }>
+  /** True when CloudBackdrop paints open-sky fog banks before transparents, so AlienSkyMesh skips them (#1048). */
+  backdropSkyBanks: boolean
   clouds: boolean
   worldRevision: number
   scenePass: ReturnType<typeof pass>
@@ -1004,6 +1006,7 @@ export class PostChain {
       } else if (this.built || this.standby.size) {
         this.clearGraphs()
       }
+      this.syncSkyBanks(false)
       renderer.render(scene, camera)
       if (this.covered) this.rideOverlay.warmFallback(renderer)
       else this.rideOverlay.renderFallback(renderer, scene, camera)
@@ -1342,6 +1345,7 @@ export class PostChain {
       built.froxelFog.resetHistory()
     }
     this.setGraphEffectsActive(built.clouds, froxelWanted ? built.froxelFog : undefined, undefined, volumeShare)
+    this.syncSkyBanks(built.backdropSkyBanks)
     if (this.covered) this.rideOverlay.uniforms.active.value = 0
     this.drewGraph = true
     try {
@@ -1417,7 +1421,10 @@ export class PostChain {
           this.cachedSunScene = null
         }
       }
-      if (this.sky && this.sky !== sky) this.sky.rays.strength.value = 0
+      if (this.sky && this.sky !== sky) {
+        this.sky.rays.strength.value = 0
+        this.sky.skyBankOn.value = 1
+      }
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
       this.hasPrev = false
@@ -1676,17 +1683,20 @@ export class PostChain {
     const volumeShare = this.u.cloudActive.value
     const froxelFog = this.activeFroxelFog
     const beams = this.froxelBeams
+    const prevSkyBankOn = this.sky?.skyBankOn.value
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
       this.finishWarmGraph()
       this.rememberPreset(preset.level, 'off')
       try {
         this.setGraphEffectsActive(false)
+        this.syncSkyBanks(false)
         renderer.render(scene, camera)
         this.rideOverlay.warmFallback(renderer)
         this.coveredDraws++
         this.warmGraph = null
       } finally {
+        if (this.sky && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
         this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       }
       return
@@ -1748,6 +1758,7 @@ export class PostChain {
     try {
       if (this.updateCloudPasses(graph, presetCloudsWanted)) this.resetHistory(graph)
       this.setGraphEffectsActive(graph.clouds, graph.froxelFog)
+      this.syncSkyBanks(graph.backdropSkyBanks)
       this.rideOverlay.uniforms.active.value = 0
       graph.pipeline.render()
       if (graph.glass) {
@@ -1773,6 +1784,7 @@ export class PostChain {
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
       this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
+      if (this.sky && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
@@ -2004,8 +2016,15 @@ export class PostChain {
     this.scope = null
     this.reportActive(false)
     // The sky's cheap rays follow this chain's settings; without it they stop.
-    if (this.sky) this.sky.rays.strength.value = 0
+    if (this.sky) {
+      this.sky.rays.strength.value = 0
+      this.sky.skyBankOn.value = 1
+    }
     this.sky = null
+  }
+
+  private syncSkyBanks(coveredByBackdrop: boolean): void {
+    if (this.sky) this.sky.skyBankOn.value = coveredByBackdrop ? 0 : 1
   }
 
   private active = false
@@ -2666,7 +2685,9 @@ export class PostChain {
       return mix(cloud.rgb, bankColor, bankShare)
     }
     const cloudDepth = backdrop ? texture(scenePass.getTexture('depth')) : depth
-    if ((inlineCloud || backdrop) && skyBanks?.openBank) {
+    const hasBackdropSkyBanks = Boolean(backdrop && skyBanks?.openBank)
+    const hasPostSkyBanks = Boolean((inlineCloud || backdrop) && skyBanks?.openBank)
+    if (hasPostSkyBanks) {
       const compositeCloudAndSkyBanks = (inHdr: N, ctx: HdrPixelCtx, opacity?: N): N => {
         const vis = ctx.vis
         const cloud = vec4(0).toVar()
@@ -2676,43 +2697,59 @@ export class PostChain {
           cloud.assign(deck.mul(vis.mul(u.cloudActive)))
         })
         const bankShare = float(0).toVar()
-        const weights = skyBanks.openBank!.input.weights
+        const weights = skyBanks!.openBank!.input.weights
         If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
           const p = ctx.p
           const openSkyAboveSea = float(0).toVar()
-          // Test seaShieldOpen using vertex-interpolated ctx.ray BEFORE touching the full-res depth
-          // buffer: pixels below the horizon (~55-65% of the screen) with no cloud skip ALL depth reads.
-          If(vis.greaterThan(0.0005), () => {
-            ctx.ensureRay()
-            openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
-          })
+          // Only paint open-sky banks here when inside CloudBackdrop (before transparents).
+          // Without CloudBackdrop, AlienSkyMesh already painted open-sky banks before transparents,
+          // so only fog the inline cloud layer here (#1048).
+          if (hasBackdropSkyBanks) {
+            // Test seaShieldOpen using vertex-interpolated ctx.ray BEFORE touching the full-res depth
+            // buffer: pixels below the horizon (~55-65% of the screen) with no cloud skip ALL depth reads.
+            If(vis.greaterThan(0.0005), () => {
+              ctx.ensureRay()
+              openSkyAboveSea.assign(seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y))
+            })
+          }
           const hasCloud = cloud.a.greaterThan(0.003).toVar()
-          const aboveSea = openSkyAboveSea.greaterThan(0.005).toVar()
-          If(hasCloud.or(aboveSea), () => {
+          const aboveSea = hasBackdropSkyBanks ? openSkyAboveSea.greaterThan(0.005).toVar() : float(0).greaterThan(1)
+          const needBank = hasBackdropSkyBanks ? hasCloud.or(aboveSea) : hasCloud
+          If(needBank, () => {
             ctx.ensureDepth()
             const d0 = ctx.d0
             const cloudNeed = hasCloud.and(d0.lessThan(0.99995)).toVar()
-            const far = float(d0).toVar()
-            const edge = float(1).toVar()
-            if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
-              edge.assign(0.5)
-              const t = backdrop ? vec2(1).div(vec2(cloudDepth.size())) : u.invScreenSize
-              far.assign(max(
-                max(ctx.sampleDepth(p.add(vec2(t.x, 0))), ctx.sampleDepth(p.sub(vec2(t.x, 0)))),
-                max(ctx.sampleDepth(p.add(vec2(0, t.y))), ctx.sampleDepth(p.sub(vec2(0, t.y)))),
-              ))
-            })
-            const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
-            If(cloudNeed.or(skyOpen), () => {
-              ctx.ensureRay()
-              const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.toVar()
-              If(cloudNeed.and(share.greaterThan(0)), () => {
-                cloud.assign(vec4(mix(cloud.rgb, skyBanks.bankColor.mul(cloud.a), share), cloud.a))
+            if (hasBackdropSkyBanks) {
+              const far = float(d0).toVar()
+              const edge = float(1).toVar()
+              if (tier === 'full') If(aboveSea.and(far.lessThan(0.99995)), () => {
+                edge.assign(0.5)
+                const t = backdrop ? vec2(1).div(vec2(cloudDepth.size())) : u.invScreenSize
+                far.assign(max(
+                  max(ctx.sampleDepth(p.add(vec2(t.x, 0))), ctx.sampleDepth(p.sub(vec2(t.x, 0)))),
+                  max(ctx.sampleDepth(p.add(vec2(0, t.y))), ctx.sampleDepth(p.sub(vec2(0, t.y)))),
+                ))
               })
-              If(skyOpen, () => {
-                bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+              const skyOpen = far.greaterThanEqual(0.99995).and(aboveSea).toVar()
+              If(cloudNeed.or(skyOpen), () => {
+                ctx.ensureRay()
+                const share = skyBankFactor(skyBanks!, u.camPos, ctx.ray)!.toVar()
+                If(cloudNeed.and(share.greaterThan(0)), () => {
+                  cloud.assign(vec4(mix(cloud.rgb, skyBanks!.bankColor.mul(cloud.a), share), cloud.a))
+                })
+                If(skyOpen, () => {
+                  bankShare.assign(share.mul(edge).mul(vis).mul(openSkyAboveSea))
+                })
               })
-            })
+            } else {
+              If(cloudNeed, () => {
+                ctx.ensureRay()
+                const share = skyBankFactor(skyBanks!, u.camPos, ctx.ray)!.toVar()
+                If(share.greaterThan(0), () => {
+                  cloud.assign(vec4(mix(cloud.rgb, skyBanks!.bankColor.mul(cloud.a), share), cloud.a))
+                })
+              })
+            }
           })
         })
         return compositeAtmosphere(inHdr, cloud, bankShare, ctx, opacity)
@@ -2730,53 +2767,6 @@ export class PostChain {
         return result
       }
       cloudStages.push(compositeCloud)
-    } else if (skyBanks?.openBank) {
-      const bankOnSky = (inHdr: N, ctx: HdrPixelCtx): N => {
-        const out = vec3(inHdr).toVar()
-        const weights = skyBanks.openBank!.input.weights
-        If(unifiedFogOn.greaterThan(0.5).and(weights.x.add(weights.y).greaterThan(0)), () => {
-          const vis = ctx.vis
-          If(vis.greaterThan(0.0005), () => {
-            if (tier !== 'full') {
-              // On lite and base tiers (Mobile Medium and High), only open-sky pixels (d0 >= 0.99995)
-              // take sky banks. Check depth first so terrain and vehicle pixels skip view-ray
-              // normalization and sea-shield evaluation completely (#445).
-              ctx.ensureDepth()
-              If(ctx.d0.greaterThanEqual(0.99995), () => {
-                ctx.ensureRay()
-                const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-                If(openSkyAboveSea.greaterThan(0.005), () => {
-                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(vis).mul(openSkyAboveSea).toVar()
-                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
-                })
-              })
-            } else {
-              const p = ctx.p
-              ctx.ensureRay()
-              const openSkyAboveSea = seaShieldOpenSoft(u.camPos.y.add(skyBankSeaLift(u.camPos.y)), ctx.ray.y).toVar()
-              If(openSkyAboveSea.greaterThan(0.005), () => {
-                ctx.ensureDepth()
-                const far = ctx.d0.toVar()
-                const edge = float(1).toVar()
-                If(far.lessThan(0.99995), () => {
-                  edge.assign(0.5)
-                  const t = u.invScreenSize
-                  far.assign(max(
-                    max(sampleDepthFn(p.add(vec2(t.x, 0))), sampleDepthFn(p.sub(vec2(t.x, 0)))),
-                    max(sampleDepthFn(p.add(vec2(0, t.y))), sampleDepthFn(p.sub(vec2(0, t.y)))),
-                  ))
-                })
-                If(far.greaterThanEqual(0.99995), () => {
-                  const share = skyBankFactor(skyBanks, u.camPos, ctx.ray)!.mul(edge).mul(vis).mul(openSkyAboveSea).toVar()
-                  If(share.greaterThan(0), () => { out.assign(mix(out, skyBanks.bankColor, share)) })
-                })
-              })
-            }
-          })
-        })
-        return out
-      }
-      hdrStages.push((inHdr, ctx) => bankOnSky(inHdr, ctx))
     }
     if (fogSteps > 0) {
       // Volumetric fog lies in front of the clouds, so it goes over them. The march is filtered
@@ -3703,8 +3693,8 @@ export class PostChain {
 
     // Evaluate the drawn-surface waterline state, center depth, and lazy shared view/ray/distance
     // once at root scope so clouds, sky banks, froxels, and shafts never repeat getViewPosition or camWorld*vec4.
-    const needsSharedView = Boolean(froxelFog || sunProbeOn || skyBanks?.openBank || inlineCloud)
-    const needsSharedVis = Boolean(inlineCloud || skyBanks?.openBank || fogSteps > 0 || froxelFog)
+    const needsSharedView = Boolean(froxelFog || sunProbeOn || hasPostSkyBanks || inlineCloud)
+    const needsSharedVis = Boolean(inlineCloud || hasPostSkyBanks || fogSteps > 0 || froxelFog)
     // Keep `evalPostWaterSurface` in active post graphs (`base`, `lite`, `full`) so waterline
     // meniscus blur stays crisp even when the governor sheds effects to `base` (#1328). Away from
     // water `postNear == 0` skips the entire lookup via one uniform branch.
@@ -3900,7 +3890,7 @@ export class PostChain {
     }
     for (const node of disposables) registerCoveredPassNode(node)
     this.builds++
-    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, giTex: giFilteredRef, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, clouds: false, worldRevision: this.worldRevision, scenePass }
+    return { key, tier, pipeline, glass, disposables, targets: ownedTargets(disposables, glass?.blur?.passes), maskTex: maskRef, sunSeenTex: sunSeenRef, raysTex: raysRef, raysFirstTex: raysFirstRef, focusTex: focusRef, focusHorizontal: horizontalRef, mantaFocus, fogMarched: fogMarchedRef, fogAveraged: fogAveragedRef, fogVolume: fogVolumeRef, aoNode, aoFilterNode, sssNode, giNode, giTex: giFilteredRef, temporalNode, hasVelocityMrt: !!velocity, froxelFog, cloudHistory, cloudPasses, backdropSkyBanks: hasBackdropSkyBanks, clouds: false, worldRevision: this.worldRevision, scenePass }
   }
 }
 

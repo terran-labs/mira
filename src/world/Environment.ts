@@ -825,6 +825,7 @@ export function createEnvironment(
     banks.input,
   )
   ;(scene as unknown as { fogNode: unknown }).fogNode = weatherFog(haze)
+  sky.setSkyBanks(haze)
 
   // State ---------------------------------------------------------------------------------
   const unbindDay = bindDayClock()
