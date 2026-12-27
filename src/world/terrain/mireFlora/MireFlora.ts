@@ -2,6 +2,7 @@ import { runSliced } from '../../../core/sliced'
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
 import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
+import { seaLevel } from '../../seaLevel'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
@@ -15,6 +16,8 @@ export class MireFlora implements System {
   private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
+  /** The water level the pads float on. Undefined until they are planted. */
+  plantedSea?: number
   private readonly frustum = new Frustum()
   private readonly projection = new Matrix4()
 
@@ -63,6 +66,7 @@ export class MireFlora implements System {
     this.loading = undefined
     this.grove?.dispose()
     this.grove = undefined
+    this.plantedSea = undefined
   }
 
   rebuild() {
@@ -80,6 +84,7 @@ export class MireFlora implements System {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
+      this.plantedSea = seaLevel()
       const grottos = this.grottos()
       const work = prepareGrove(this.sampler, this.level, grottos, this.drawn)
       const self = this

@@ -4,8 +4,8 @@ import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { buildGrottoLayout, worldGrottoDensity, worldGrottoSeed, worldGrottos } from '../../terrain/Grottos'
 import { lavaSurfaceAt } from '../../terrain/lava'
-import { mireSites, type Site } from '../../terrain/mireFlora/grove'
-import { lobeSites } from '../../terrain/mireFlora/lobeSites'
+import { mirePlants } from '../../terrain/mireFlora/planting'
+import type { Site } from '../../terrain/mireFlora/sites'
 import { hash2 } from '../../terrain/noise'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { materializationPointOf } from '../../terrain/spawn'
@@ -130,17 +130,13 @@ function firstRise({ data, sampler, clear, arrival }: WorldFaunaContext, water: 
 // own levels and grottos. Without them (tests, tools) the sea stands in for both,
 // never an animated wave, which must not decide what a late joiner finds here.
 function vegetation({data, sampler, grove}: WorldFaunaContext, water: number) {
-  if (grove) {
-    const plants = mireSites(sampler, grove.waterAt, grove.grottos)
-    return { grottos: grove.grottos, plants, lobes: lobeSites(sampler, grove.waterAt, grove.grottos, plants) }
-  }
+  if (grove) return { grottos: grove.grottos, ...mirePlants(sampler, grove.waterAt, grove.grottos) }
   const normal = new Vector3()
   const height = (x: number, z: number) => sampler.heightAt(x,z)
   const level = () => water
   const grottos: readonly Site[] = buildGrottoLayout(data, height, (x,z) => 1 - sampler.normalAt(x,z,normal).y,
     level, (x,z) => height(x,z) <= water, Math.round(worldGrottos.value), worldGrottoSeed.value, worldGrottoDensity.value)
-  const plants = mireSites(sampler, level, grottos)
-  return { grottos, plants, lobes: lobeSites(sampler, level, grottos, plants) }
+  return { grottos, ...mirePlants(sampler, level, grottos) }
 }
 
 // Share the original bank and wild plant reservations for the lifetime of this cast.
@@ -264,7 +260,9 @@ function* surveyMire(ctx: WorldFaunaContext): Generator<SliceStep, MireHome> {
   const distance = (p: Site) => wrapDelta(bank.x,p.x,size)**2 + wrapDelta(bank.z,p.z,size)**2
   // The lowest leaf a frog hops to is a little over a plant's own scale up, and no more than 2.5 of it out from the stem (motion.ts).
   // On a slope the hill can come up through that leaf, and a frog on it would sit in the ground.
+  // Under the water no less: the trees stand where they are when the level rises.
   const overGround = (p: typeof plants[number]) => {
+    if (water > p.y+.85*p.scale) return false
     for (const r of [1.4,1.9,2.5]) for (let j=0; j<8; j++) {
       const [x,z] = AROUND[j]
       if (ground(p.x+x*r*p.scale,p.z+z*r*p.scale) > p.y+.85*p.scale) return false
