@@ -1092,8 +1092,13 @@ while True:
             if child is not None:
                 try:
                     os.killpg(child.pid, sig)
-                except (ProcessLookupError, PermissionError):  # it has ended; see below
+                except ProcessLookupError:
                     pass
+                except PermissionError as refused:
+                    # macOS answers so for a job that has ended and was not collected yet, and that is no fault.
+                    # When the job lives it is a real refusal: said here, and the job stays ours until it ends.
+                    if child.poll() is None:
+                        os.write(2, f'heavy: signal {sig} did not reach pid {child.pid}, which runs on: {refused}\n'.encode())
 
         signal.signal(signal.SIGTERM, forward)
         signal.signal(signal.SIGINT, forward)

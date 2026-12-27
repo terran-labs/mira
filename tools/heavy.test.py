@@ -296,6 +296,43 @@ runpy.run_path({script!r}, run_name='__main__')
         self.assertEqual(result.returncode, 143)
         self.assertEqual(self.run_job('pass').wait(timeout=LIMIT), 0)
 
+    def test_a_refused_signal_is_said_only_when_the_job_lives(self):
+        # macOS refuses a signal to a job that has just ended. To one that lives it is a real refusal: the
+        # runner says so and stays with the job. Both ways the job's own exit code comes through.
+        script = str(SCRIPT.with_suffix('.py'))
+        for ended in (True, False):
+            waits, go, said = (self.root / f'{name}-{ended}' for name in ('waits', 'go', 'said'))
+            code = f'''
+import os, runpy, subprocess, sys, time
+from pathlib import Path
+real, wait = os.killpg, subprocess.Popen.wait
+def waiting(self, timeout=None):  # from here on the runner does nothing but wait for its job
+    if self.args[0] == 'nice':
+        Path({str(waits)!r}).touch()
+    return wait(self, timeout)
+subprocess.Popen.wait = waiting
+def refuse(group, sig):
+    os.killpg = real
+    if {ended}:
+        Path({str(go)!r}).touch()
+        while not subprocess.run(['ps', '-o', 'state=', '-p', str(group)], capture_output=True, text=True).stdout.startswith('Z'):
+            time.sleep(.05)
+    raise PermissionError(1, 'Operation not permitted')
+os.killpg = refuse
+sys.argv = [{script!r}, 'sh', '-c', 'while [ -d "{self.root}" ] && [ ! -e "{go}" ]; do sleep .05; done; exit 5']
+runpy.run_path({script!r}, run_name='__main__')
+'''
+            with self.subTest(ended=ended), open(said, 'w') as err:
+                wrapper = self.start(['python3', '-c', code], stderr=err)
+                self.until('the runner waiting for its job', waits.exists)
+                wrapper.terminate()
+                if not ended:
+                    self.until('the refusal said', lambda: 'did not reach pid' in said.read_text())
+                    self.assertIsNone(wrapper.poll(), 'the runner stays with its job')
+                    go.touch()
+                self.assertEqual(wrapper.wait(timeout=LIMIT), 5, said.read_text())
+                self.assertEqual('did not reach pid' in said.read_text(), not ended)
+
     def test_term_reaches_command_process_group(self):
         ready = self.root / 'ready'
         stopped = self.root / 'stopped'
