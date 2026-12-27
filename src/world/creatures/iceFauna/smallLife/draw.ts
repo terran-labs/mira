@@ -29,9 +29,11 @@ class ScaleLighting extends T.PhysicalLightingModel {
   override direct(input: Parameters<T.PhysicalLightingModel['direct']>[0], builder: T.NodeBuilder) {
     const source = input as typeof input & { lightNode?: { light?: { isSpotLight?: boolean } } }
     if (!source.lightNode?.light?.isSpotLight) return super.direct(input,builder)
-    const incident = input.lightColor
+    // Three types both light inputs as generic nodes, but a spot always
+    // supplies RGB and a view-space direction.
+    const incident = input.lightColor as T.Node<'vec3'>
     const peak = incident.r.max(incident.g).max(incident.b)
-    const half = positionViewDirection.add(input.lightDirection).normalize()
+    const half = positionViewDirection.add(input.lightDirection as T.Node<'vec3'>).normalize()
     const flash = normalView.dot(half).clamp().pow(32)
     const returnScale = flash.mul(2.35).add(1).div(peak.mul(.72).add(1))
     super.direct({...input, lightColor:incident.mul(returnScale)},builder)

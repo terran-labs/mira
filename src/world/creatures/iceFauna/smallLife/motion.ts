@@ -109,11 +109,11 @@ function cod(a: Swimmer, i: number, t: number, h: Nursery) {
   const heading = atan2(-2.42*x,-3.65*z)
   const fx = cos(heading), fz = -sin(heading)
   const beat = t*.39 + a.offset
-  const along = .69*rank + .24*layer + .065*sin(beat) + .09*file
-  const across = .67*file + .23*layer + .055*cos(beat) + .036*rank*rank
+  const along = .74*rank + .24*layer + .065*sin(beat) + .09*file
+  const across = .72*file + .23*layer + .055*cos(beat) + .036*rank*rank
   a.x = k*(3.65*x + along*fx - across*fz)
   a.z = k*(2.42*z + along*fz + across*fx)
-  a.y = 2.04 + .57*layer + .075*sin(beat) + .11*sin(2*u+rank*.16) + .048*file
+  a.y = 2.02 + .62*layer + .075*sin(beat) + .11*sin(2*u+rank*.16) + .048*file
   // Each rank starts turning a little before the one behind it.
   const next = u + .062*rank + .018*file
   a.yaw = atan2(-2.42*cos(next),-3.65*sin(next)) + .055*sin(beat)
