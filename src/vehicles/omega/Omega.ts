@@ -1002,13 +1002,20 @@ export class Omega extends Vehicle {
         }
       }
       if (!groundedWheel) {
-        // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
+        // Off the ground the wheel hangs and carries its rolling momentum unless driven or braked (#555, #1371).
         this.steer[i] = smoothWheelSteer(this.steer[i], airYaw, dt)
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
         const airCmd = brakes ? 0 : (Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle)
-        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
-        else this.spin[i] -= airCmd * top / radius * dt
-        this.rimSpeed[i] = airCmd * top
+        if (pods) {
+          this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6)
+          this.run[i] += airCmd * top * dt
+          this.rimSpeed[i] = airCmd * top
+        } else {
+          if (brakes) this.rimSpeed[i] = 0
+          else if (Math.abs(rawThrottle) > DEADZONE) this.rimSpeed[i] = moveToward(this.rimSpeed[i], rawThrottle * top, 160 * dt)
+          else this.rimSpeed[i] *= Math.max(0, 1 - 0.45 * dt)
+          this.spin[i] -= this.rimSpeed[i] / radius * dt
+        }
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
         continue
