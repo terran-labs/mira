@@ -105,7 +105,8 @@ export function basilisk(root: T.Group) {
     body.finish()
     blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
   }
-  function pose(p: Pose) {
+  const shoulder=V()
+  function pose(p: Pose, board=0) {
     onSand(frame,p)
     const { phase, run, rise, pitch, bob, glance, tilt, joy } = p
     const swing = Math.sin(phase)*run
@@ -118,12 +119,23 @@ export function basilisk(root: T.Group) {
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.y = (.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
+      if (board) b.rotation.z+=board*(i ? -.024 : .15*pitch)
     }
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
-      if (l.fore) l.plant((l.foot.x+step*5)*(1-rise)+(16+step*3)*rise,
+      if (board && !p.wet) {
+        // Spread the forefeet for balance or hold the stone from above.
+        const s=l.side, up=rise>0
+        if (l.fore && up) frame.worldToLocal(l.arm.getWorldPosition(shoulder))
+        const x=l.fore ? (up ? shoulder.x+.4+5*s : 21+2*s) : (up ? -3+6*s : -6+2*s)
+        const y=l.fore && up ? shoulder.y+2.3-s*(1.45+4*p.lean) : 0
+        const z=s*(l.fore ? (up ? 14 : 9.5) : 8)
+        l.plant((1-board)*(l.foot.x+step*(l.fore ? 5 : 10))+board*x,(1-board)*lift*5+board*y,
+          l.foot.z*(1-board)+board*z,up && l.fore ? -.22*board : 0,
+          -s*board*(l.fore ? (up ? 1.28 : .41) : .18),.92-.37*board,up && l.fore ? .41*board : 0)
+      } else if (l.fore) l.plant((l.foot.x+step*5)*(1-rise)+(16+step*3)*rise,
         lift*5+26*rise,l.foot.z*(1-rise)+8*l.side*rise,-lift*.51*(1-rise)-.84*rise,0,.92+.08*rise)
       else l.plant(l.foot.x+step*10,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
     }
