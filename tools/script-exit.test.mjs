@@ -141,6 +141,9 @@ test('the bundled Android build and the Nexus build end 0 when they finish', () 
   for (const script of [android, nexus]) {
     const out = run(script, cases[script].args, cases[script])
     assert.equal(out.status, 0, `${script}: ${out.stderr}`)
-    if (script === nexus) assert.match(out.stdout, /mira-builds\/012345678\n$/, 'the folder is the last line, as its callers read it')
+    if (script === nexus) {
+      assert.match(out.stdout, /mira-builds\/012345678\n$/, 'the folder is the last line, as its callers read it')
+      assert.ok(out.left.includes('mira-builds/012345678/dist/.assetsignore'), 'source maps stay out of the upload, as in a release')
+    }
   }
 })
