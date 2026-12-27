@@ -212,6 +212,28 @@ it.each(['quiet', 'driving', 'pushed', 'rocking', 'one wheel up'] as const)(
     if (mode === 'driving') expect(slot.current.input.y).toBe(.3)
   })
 
+it.each([
+  { travelMm: 1.5, speedMmS: .4, climbs: false },
+  { travelMm: 1.5, speedMmS: 0, climbs: false },
+  { travelMm: .5, speedMmS: .4, climbs: true },
+  { travelMm: .5, speedMmS: 5, climbs: false },
+])('checks planted Rey’s recent $travelMm mm and current $speedMmS mm/s before boarding',
+  async ({ travelMm, speedMmS, climbs }) => {
+    const { car, slot, swap, frame, sample } = await park()
+    expect(swap()).toBe(true)
+    frame(BUGGY_EXIT_SECONDS + .1)
+    const rey = slot.current
+    expect(rey.standHold).toBe(true)
+    rey.wheelsGrounded = 2
+    for (let i = 0; i < 30; i++) sample()
+    const p = rey.body.translation()
+    rey.body.setTranslation({ ...p, x: p.x + travelMm / 1000 }, true)
+    sample()
+    rey.body.setLinvel({ x: speedMmS / 1000, y: 0, z: 0 }, true)
+    expect(swap()).toBe(climbs)
+    expect(slot.current).toBe(car)
+  })
+
 it.each(['wall', 'cave', 'occupied'] as const)('never climbs through a %s at the landing', async mode => {
   const { terrain, swap, car, slot, frame } = await park()
   if (mode === 'cave') terrain.supportBelow = () => -4

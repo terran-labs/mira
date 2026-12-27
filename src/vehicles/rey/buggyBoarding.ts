@@ -66,14 +66,14 @@ export class BuggyRest {
 
   ready(vehicle: Vehicle, pose: PlayerSwapPose) {
     if (!supported(vehicle)) return false
-    if (pose.atRest) return true
+    // A resting pose can start without a history. Once sampled, a stop
+    // cannot erase the distance travelled just before the press.
+    const tracked = this.owner === vehicle
+    if (!pose.atRest && (!tracked || this.count < STILL_STEPS)) return false
+    const travel = tracked ? this.total + this.travel(pose.position, pose.rotation) : 0
     // Recheck velocity at the press itself. A push may have arrived since the last tick.
     const v = pose.linvel, w = pose.angvel
-    // Two planted boots under the bank hold can receive a small uphill
-    // contact correction even with less than a millimetre of motion by speed.
-    const allowance = vehicle.kind === 'rey' && vehicle.standHold ? .002 : RIM_TRAVEL
-    return this.owner === vehicle && this.count === STILL_STEPS
-      && this.total + this.travel(pose.position, pose.rotation) < allowance
+    return travel < RIM_TRAVEL
       && (Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z)) * STILL_SECONDS < RIM_TRAVEL
   }
 }
