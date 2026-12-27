@@ -19,7 +19,7 @@ import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
 import type { TerrainData } from '../generate'
 import { penguinsCross } from '../../creatures/iceFauna/leadPenguins'
-import { planNarwhalsSteps } from '../../creatures/iceFauna/narwhals'
+import { planNarwhalsSteps, type NarwhalPod } from '../../creatures/iceFauna/narwhals'
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
 import { floeBuildSteps, type FloeMeshData } from './geometry'
@@ -84,13 +84,7 @@ export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array |
   return drain(narwhalWaterSteps(data, leads))
 }
 
-function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
-  if (!leads.count) return null
-  const sampler = new HeightSampler(data)
-  // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
-  const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
-  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
-  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
+function narwhalWaterFromPod(pod: NarwhalPod | null): Float64Array | null {
   if (!pod) return null
   const runs: number[] = [], { line, shores } = pod, last = line.length / 2 - 1
   const points: number[] = []
@@ -100,6 +94,16 @@ function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<Slice
   for (const along of [line, ...shores]) for (let k = 1; k < points.length; k++) join(along, points[k - 1], along, points[k])
   for (const shore of shores) for (const i of points) join(line, i, shore, i)
   return Float64Array.from(runs)
+}
+
+function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
+  if (!leads.count) return null
+  const sampler = new HeightSampler(data)
+  // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
+  const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
+  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
+  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
+  return narwhalWaterFromPod(pod)
 }
 
 /** Metres from (x, z) to the nearest of a run of line segments (narwhalWater) on a wrapping tile. */
@@ -156,11 +160,11 @@ export function currentFloeHomes(entry: FloeHomes): boolean {
   return true
 }
 
-export function* floeHomesSteps(leads: LeadPlan, seed: number, data: TerrainData | null): Generator<SliceStep, FloeHomes> {
+export function* floeHomesSteps(leads: LeadPlan, seed: number, data: TerrainData | null, knownPod?: NarwhalPod | null): Generator<SliceStep, FloeHomes> {
   const old = homes.get(leads)
   if (old && old.data === data && old.seed === seed && currentFloeHomes(old)) return old
   const settings = PLANNED_BY.map(p => p.value)
-  const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
+  const avoid = knownPod !== undefined ? narwhalWaterFromPod(knownPod) : (data ? yield* narwhalWaterSteps(data, leads) : null)
   yield
   const plan = yield* planWorldFloesSteps(leads, seed, avoid)
   const entry = { data, seed, settings, plan }

@@ -974,8 +974,10 @@ export class Caverns implements System {
       return
     }
     const held = this.takeHeld(entry)
-    const volume = held?.volume ?? this.fromWorker?.takeFull(this.sampler.data, entry.placement) ?? buildCavernVolume(this.sampler.data, entry.placement, nearVoxel(entry.placement))
-    const wondersPlan = planCavernWonders(this.sampler.data, entry.placement, volume)
+    const c = entry.placement
+    const volume = held?.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
+    const wondersPlan = planCavernWonders(this.sampler.data, c, volume)
     this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers, null, held?.surface)
   }
 
@@ -994,8 +996,10 @@ export class Caverns implements System {
       pending.entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
-    const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, pending.entry.placement)
-      ?? pending.stepper?.finish() ?? buildCavernVolume(this.sampler.data, pending.entry.placement, nearVoxel(pending.entry.placement))
+    const c = pending.entry.placement
+    const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
+      ?? pending.stepper?.finish()
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
     const prepared = pending.preparing ? drain(pending.preparing) : pending.prepared
     this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, prepared, pending.surface)
@@ -1135,15 +1139,14 @@ export class Caverns implements System {
     return this.addFarEntry(c, this.fromWorker?.take(this.sampler.data, c) ?? buildCavernVolume(this.sampler.data, c, 2))
   }
 
-  private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
+  private *farEntrySteps(c: CavernPlacement, eagerNear = false): Generator<SliceStep, void> {
     const data = this.sampler.data
     const volume = yield* this.farVolumeSteps(c)
     yield
     const entry = this.addFarEntry(c, volume)
     yield
-    // The meet link opens beside this hall. Finish both distances under
-    // cover so driving through the door never starts a mesh build.
-    if (c.yetiSanctuary && this.lazyNear) {
+    // Finish both distances under cover only when the player starts near this hall (#1424).
+    if (eagerNear && c.yetiSanctuary && this.lazyNear) {
       const near = yield* cavernVolumeSteps(data, c, nearVoxel(c), 1.5)
       yield
       const plan = planCavernWonders(data, c, near)
@@ -1346,16 +1349,25 @@ export class Caverns implements System {
     const caverns = data.caverns ?? []
     this.hasVolcanoChamber = caverns.some(c => isVolcanoChamber(c) || (c.volcanicGlow ?? 0) > 0)
     if (this.deferFar && caverns.length > 1) {
-      // Prepare the spawn and the Yeti arrival before deferring the other caves.
+      // Prepare the nearest cavern (and Yeti sanctuary only when within near range of spawn)
+      // before deferring distant caves to warmCpuDuringBatch (#1424).
+      const pad = data.layout.spawns[0]
+      const nearSpawn = (c: CavernPlacement): boolean => {
+        if (!pad) return false
+        const dx = wrapDelta(pad.x, c.centreX, data.size), dz = wrapDelta(pad.z, c.centreZ, data.size)
+        const r = c.clearRadius + PLAYER_RING
+        return dx * dx + dz * dz <= r * r
+      }
       const nearestIdx = nearestCavern(data)
-      yield* this.farEntrySteps(caverns[nearestIdx])
+      yield* this.farEntrySteps(caverns[nearestIdx], Boolean(caverns[nearestIdx].yetiSanctuary && nearSpawn(caverns[nearestIdx])))
       for (let i = 0; i < caverns.length; i++) {
         if (i === nearestIdx) continue
-        if (caverns[i].yetiSanctuary || (caverns[i].outletPilot && !this.groundMaterial())) yield* this.farEntrySteps(caverns[i])
+        const yetiNear = Boolean(caverns[i].yetiSanctuary && nearSpawn(caverns[i]))
+        if (yetiNear || (caverns[i].outletPilot && !this.groundMaterial())) yield* this.farEntrySteps(caverns[i], yetiNear)
         else this.pendingFar.push(caverns[i])
       }
     } else {
-      for (const c of caverns) yield* this.farEntrySteps(c)
+      for (const c of caverns) yield* this.farEntrySteps(c, Boolean(c.yetiSanctuary))
     }
     this.sunCursor = 0
     this.lastSyncX = NaN
@@ -1397,6 +1409,44 @@ export class Caverns implements System {
   /** True while a cave in range is still to be made, in pieces: its coarse surface, or its full detail (#408). */
   get hasPendingNearBuild(): boolean {
     return this.pendingBuild !== null || this.hasDeferredNear
+  }
+
+  /** Prepare solid arrival colliders and finish a nearby Yeti sanctuary before cover lifts (#1424). */
+  prepareArrival(px: number, pz: number): void {
+    if (!Number.isFinite(px + pz)) return
+    const size = this.sampler.data.size, half = size * 0.5, invSize = 1 / size
+    // Build any deferred Yeti sanctuary within near range before syncing colliders.
+    for (let i = this.pendingFar.length - 1; i >= 0; i--) {
+      const c = this.pendingFar[i]
+      if (!c.yetiSanctuary) continue
+      const dx = wrapDelta(px, c.centreX, size), dz = wrapDelta(pz, c.centreZ, size)
+      const r = c.clearRadius + PLAYER_RING
+      if (dx * dx + dz * dz > r * r) continue
+      if (c === this.farNow) while (this.farNow === c) this.stepPendingFar()
+      else {
+        this.pendingFar.splice(i, 1)
+        this.buildFarEntry(c)
+      }
+      markStaticCurveTree(this.group)
+    }
+    this.syncColliders(px, pz)
+    let builtYeti = false
+    for (const entry of this.entries) {
+      const c = entry.placement
+      if (!c.yetiSanctuary || entry.near !== null) continue
+      const relX = c.centreX - px, relZ = c.centreZ - pz
+      const wx = relX >= -half && relX < half ? c.centreX : c.centreX - size * Math.floor(relX * invSize + 0.5)
+      const wz = relZ >= -half && relZ < half ? c.centreZ : c.centreZ - size * Math.floor(relZ * invSize + 0.5)
+      const dx = wx - px, dz = wz - pz
+      if (dx * dx + dz * dz <= entry.nearBuildDSq) {
+        this.ensureNear(entry, wx, wz, true)
+        builtYeti = true
+      }
+    }
+    if (builtYeti) {
+      this.placedCamX = NaN
+      this.place()
+    }
   }
 
   /** Shift each collider to the tile image nearest the player (`keepSeam()`), materializing lazy caverns for approaching players or movers. */
