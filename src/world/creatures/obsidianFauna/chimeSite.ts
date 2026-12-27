@@ -32,6 +32,7 @@ export interface SingerHooks {
   seed?: number
   now?: () => number | undefined
   liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
+  lavaBanks?: WorldFaunaContext['lavaBanks']
   voice?: (site: number, cue: ChimeCue | undefined) => void
 }
 
@@ -49,7 +50,7 @@ export const CHIME_CAST: CastFamily = {
     const site = chimeSites(ctx.data)[place.site]
     const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
     return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
-      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
+      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, lavaBanks: ctx.lavaBanks, choir,
     })
   },
 }
@@ -85,7 +86,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     object.name = 'Chime by the ash word'
     object.rotation.y = yaw
     object.position.set(x,y,z)
-    light = fireLightFor(object, sampler, 1.5, game.renderer)
+    light = fireLightFor(object, sampler, 1.5, game.renderer, hooks.lavaBanks, tile)
     object.visible = false
     respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
     attach(singer)
@@ -103,7 +104,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       field.rotation.y = actor.object.rotation.y = seat.yaw
       actor.object.name = 'Chime ' + seat.age
       actor.object.visible = false
-      ensemble.push({ actor, field, light: fireLightFor(actor.object, sampler, 1.5*actor.bones.f.scale, game.renderer), ground: (u,v) =>
+      const light = fireLightFor(actor.object, sampler, 1.5*actor.bones.f.scale, game.renderer, hooks.lavaBanks, tile)
+      ensemble.push({ actor, field, light, ground: (u,v) =>
         sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
       yield
       residents.push({ root: field, bounds: actor.shieldBounds() })

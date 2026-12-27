@@ -27,6 +27,7 @@ import type { TerrainData } from '../../terrain/generate'
 import type { Grottos } from '../../terrain/Grottos'
 import type { TerrainMaterial } from '../../terrain/material'
 import type { HeightSampler } from '../../terrain/sampler'
+import type { LavaBankField } from '../../terrain/lavaBanks'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import type { WorldPlant } from '../plantClearance'
 import { sierraBasinFrame } from '../../terrain/glacialBasinFrame'
@@ -268,6 +269,8 @@ export interface WorldFaunaContext {
   game: Game
   sampler: HeightSampler
   liquidHeightAt: Ground
+  /** Reflected light only. Homes and paths use Fire's fixed base level. */
+  lavaBanks?: Pick<LavaBankField, 'current'>
   clear?: (x: number, z: number, radius: number) => boolean
   /** `clear`, and outside the whole of every crag and fallen stone, not only its solid middle: where a bird can sit. */
   bare?: (x: number, z: number, radius: number) => boolean

@@ -5,7 +5,7 @@ import { shaderF16Enabled } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
 import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { fireBaseGround } from '../terrain/fireFlora/layout'
-import { bankAt, type BankSources } from '../terrain/lavaBanks'
+import { bankAt, type BankSources, type LavaBankField } from '../terrain/lavaBanks'
 import { smoothstep } from '../terrain/noise'
 import { ROCK_NOISE } from '../terrain/rockCover'
 import { HeightSampler } from '../terrain/sampler'
@@ -20,8 +20,6 @@ const fold = (n: number) => Math.abs(n - Math.floor(n) - .5)
 /** The two joints and heat in volcanicRifts, averaged over a patch of ground.
  * Find stretches of hot glass, without trying to resolve a centimetre-wide lip. */
 function rift(x: number, y: number, z: number, f16: boolean) {
-  x += seamShift.value.x
-  z += seamShift.value.y
   const noise = (k: number) => shaderNoise3(x*k, y*k, z*k, f16)
   const big = noise(ROCK_NOISE.broad), mid = noise(ROCK_NOISE.mid), grit = noise(ROCK_NOISE.fine)
   const heat = smoothstep(-.15, .42, mid + big*.58 + grit*.19)
@@ -33,7 +31,8 @@ function rift(x: number, y: number, z: number, f16: boolean) {
 }
 
 /** XYZ points towards the hot ground. W is the light left at the animal. */
-export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, y: number, z: number, f16: boolean, out: Vector4) {
+export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, y: number, z: number,
+  f16: boolean, out: Vector4, shiftX = 0, shiftZ = 0) {
   out.set(0,0,0,0)
   function consider(dx: number, dy: number, dz: number, heat: number) {
     const d2 = dx*dx + dy*dy + dz*dz
@@ -49,19 +48,41 @@ export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, 
     // Use the same minimum downward slope as bankGround.
     const down = Math.min(dy, -.35 * Math.hypot(dx,dz))
     const length = Math.hypot(dx,down,dz)
+    if (!length) return
     out.set(dx/length,down/length,dz/length,weight)
   }
   const hit = { distance:0, dirX:0, dirZ:0, surface:0 }
-  if (bankAt(banks,x,z,reach,hit)) {
+  function bank() {
     const d = hit.distance + 2
     consider(d*hit.dirX,hit.surface-y,d*hit.dirZ,1)
+  }
+  if (bankAt(banks,x,z,reach,hit)) {
+    bank()
+    // Only look past a hidden edge. Another pool or the next bend of the
+    // same river can still light this side of the ridge.
+    if (!out.w) {
+      const { worldSize } = banks
+      for (const disc of banks.discs) {
+        if (bankAt({ worldSize, discs: [disc], strips: [] },x,z,reach,hit)) bank()
+      }
+      for (const strip of banks.strips) {
+        if (!bankAt({ worldSize, strips: [strip], discs: [] },x,z,reach,hit)) continue
+        const points = [strip.points[0],strip.points[1]]
+        const bend = { worldSize, strips: [{ half: strip.half, points }], discs: [] }
+        for (let i = 1; i < strip.points.length; i++) {
+          points[0] = strip.points[i-1]
+          points[1] = strip.points[i]
+          if (bankAt(bend,x,z,reach,hit)) bank()
+        }
+      }
+    }
   }
   // A dry court can stand a hundred metres from open lava. Sample fixed
   // patches so the pattern does not travel with a walking singer.
   const cx = 2*Math.round(x/2), cz = 2*Math.round(z/2)
   for (let px = cx-12; px <= cx+12; px += 2) for (let pz = cz-12; pz <= cz+12; pz += 2) {
     const h = land.heightAt(px,pz)
-    const hot = rift(px,h,pz,f16)
+    const hot = rift(px+shiftX,h,pz+shiftZ,f16)
     if (hot <= out.w || sampleGrid(land.data,land.data.roadDist,px,pz) < ROAD_WIDTH/2) continue
     const glass = 1 - volcanicSoilShareAt(land,px,pz,h)
     consider(px-x,h-y,pz-z,hot*smoothstep(.48,.93,glass))
@@ -74,31 +95,44 @@ const dark = new Vector4(0,0,0,0)
 
 /** All levels use the same bones even though the meshes are detached.
  * Survey between frames, at most twice a second. A change of bank takes
- * about a second (95%) and a stationary animal needs no further surveys. */
-export function fireLightFor(root: Object3D, land: Pick<HeightSampler,'heightAt'>, height: number, renderer: WebGPURenderer) {
+ * about a second (95%). A stationary animal only needs another survey
+ * when the drawn banks or the pattern on the ground change. */
+export function fireLightFor(root: Object3D, land: Pick<HeightSampler,'heightAt'>, height: number, renderer: WebGPURenderer,
+  banks: Pick<LavaBankField,'current'> | undefined, tile: { x: number; z: number }) {
   const current = dark.clone(), target = dark.clone()
   root.traverse(o => lights.set(o,current))
-  let left = 0, pending = false, lastX = Infinity, lastY = Infinity, lastZ = Infinity
-  return (dt: number, at = root.position) => {
-    if (!(land instanceof HeightSampler) || !skyAccessLight.night) return
+  let left = 0, pending = false
+  let lastBanks: BankSources | undefined, lastShiftX = 0, lastShiftZ = 0
+  let shiftX = 0, shiftZ = 0
+  const point = root.position.clone(), last = point.clone().setScalar(Infinity)
+  const survey = () => {
+    pending = false
+    if (!root.parent || !(land instanceof HeightSampler)) return
+    const f16 = shaderF16Enabled.value && renderer?.hasFeature?.('shader-f16') === true
+    lastBanks = banks?.current
+    lastShiftX = shiftX
+    lastShiftZ = shiftZ
+    last.copy(point)
+    fireLightAt(land,lastBanks ?? fireBaseGround(land).banks,last.x,last.y+height,last.z,f16,target,shiftX,shiftZ)
+  }
+  return (dt: number, at = root.position): Readonly<Vector4> => {
+    if (!(land instanceof HeightSampler) || !skyAccessLight.night) return current
     current.lerp(target, 1 - Math.exp(-3*dt))
     left -= dt
-    if (pending || left > 0) return
-    const { x,y,z } = at
-    if ((x-lastX)**2 + (y-lastY)**2 + (z-lastZ)**2 < .25**2) return
+    if (!pending && left > 0) return current
+    // Take the drawn tile and the shading odometer together, even while
+    // waiting for idle time. Only the crack pattern uses their sum.
+    point.copy(at)
+    shiftX = tile.x + seamShift.value.x
+    shiftZ = tile.z + seamShift.value.y
+    if (pending) return current
+    if (banks?.current === lastBanks && shiftX === lastShiftX && shiftZ === lastShiftZ &&
+      last.distanceToSquared(at) < .25**2) return current
     pending = true
     left = .5
-    const survey = () => {
-      pending = false
-      if (!root.parent) return
-      const f16 = shaderF16Enabled.value && renderer?.hasFeature?.('shader-f16') === true
-      fireLightAt(land,fireBaseGround(land).banks,x,y+height,z,f16,target)
-      lastX = x
-      lastY = y
-      lastZ = z
-    }
     if (typeof requestIdleCallback === 'function') requestIdleCallback(survey, { timeout: 200 })
     else setTimeout(survey,0)
+    return current
   }
 }
 

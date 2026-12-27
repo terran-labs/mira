@@ -95,14 +95,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     model.rig.tread = land
     const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
-    const light = fireLightFor(root, sampler, .65*member.spec.scale, game.renderer)
+    const light = fireLightFor(root, sampler, .65*member.spec.scale, game.renderer, ctx.lavaBanks, top.position)
     return { root, model, member, frame, visitor, light }
   }
   const moth = (pose: FamilyPose['moths'][number], n: number) => {
     const wing = joint(top, 'Cinder moth ' + (n + 1))
     wing.scale.setScalar(pose.scale)
     const model = cinderMoth(coat, wing, n % 4)
-    return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer) }
+    return { root: wing, model, pose, light: fireLightFor(wing, sampler, 0, game.renderer, ctx.lavaBanks, top.position) }
   }
   const families: (ReturnType<typeof tortoise> & { moths: ReturnType<typeof moth>[] })[] = []
   for (const [i, member] of group.members.entries()) {
