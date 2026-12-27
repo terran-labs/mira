@@ -101,7 +101,7 @@ export class WaterEffects implements System {
     })
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
-    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera,true)
     setActiveAbyssalFauna(this.fauna)
     this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
     this.hideUnusedLiquidMeshes()
@@ -498,6 +498,10 @@ export class WaterEffects implements System {
     }
   }
   private sortedFrame=-1
+  warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>){
+    return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
+  }
+
   discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
   prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.
