@@ -2,7 +2,7 @@ import * as THREE from 'three/webgpu'
 import type { LegSpec } from '../plan'
 import { groom } from './groom'
 import { color, joint, mix, Sculpt, sides, smooth, type Coat, type Paint } from './sculpt'
-import { fixed, strand } from './skin'
+import { fixed, strand, type Hold } from './skin'
 import type { SmallAnimal } from './small'
 import { cut, smallLegs } from './smallSkeleton'
 import { sitUp } from './speciesSmall'
@@ -46,9 +46,10 @@ function pelt(kind: Kind, eye: THREE.Vector3): Paint {
 
 // The first ring meets the belly at the socket. The last rings turn around
 // the heel onto the long flat sole, keeping the wrist and toes in one skin.
-function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
+function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color, coat: Hold) {
   const { spec, elbow, wrist, socket, hold, limb } = leg
   const { fore, hipX, hipY:h, footX:x, footZ:z, ankle } = spec
+  const haunch = !chip && !fore
   const length = chip ? (fore ? .016 : .034) : (fore ? .033 : .088)
   const breadth = chip ? (fore ? .006 : .008) : (fore ? .012 : .017)
   const w = h * (fore ? .157 : .34)
@@ -59,7 +60,16 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
   const grip = strand(hold.root, hold, [
     {bone:limb.foot, at:new V(x, ankle*2.05, z), way:new V(0,-1,0), soft:ankle*.81},
   ])
-  body.over(grip)
+  // Continue the flank's weights across the top of the folded thigh. Below
+  // the hock the same bones and weights as before carry the heel and toes.
+  body.over(haunch ? {
+    root:coat.root, bones:coat.bones,
+    weigh(p,amount,shares) {
+      const flank = smooth(p.y,wrist.y,.82*h)
+      if (flank > 0) coat.weigh(p,amount*flank,shares)
+      if (flank < 1) grip.weigh(p,amount*(1-flank),shares)
+    },
+  } : grip)
   const sections = [
     [hipX*.75+knee*.25,.66*h,z*1.04,Math.max(.012,w*1.31),w*1.01],
     [knee,y,z*1.06,w*1.15,w*.94],
@@ -82,8 +92,9 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
       p.x += top * radius * (Math.cos(turn)-1)
       p.y += top * radius * Math.sin(turn)
     }
-    p.y += .17*h*side*Math.sign(z)*(1-smooth(t,0,.27))
-    return mix(tint, chip ? fawn : cream, .12+.58*smooth(t,.15,1))
+    p.y += (haunch ? .11 : .17)*h*side*Math.sign(z)*(1-smooth(t,0,.27))
+    const pale = haunch ? .12*(1-smooth(p.y,wrist.y,.7*h)) : .12
+    return mix(tint, chip ? fawn : cream, pale+.58*smooth(t,.15,1))
   }, {rings:8,nearRings:body.mobile ? 7 : 10,steps:1,fixedUp:[1,0,0]})
 }
 
@@ -228,7 +239,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   body.loft(shape,pelt(kind,eye),{sockets,fixedUp:[0,1,0],steps:2,
     rings:chip ? 47 : 21,nearRings:chip ? (ctx.mobile ? 28 : 30) : (ctx.mobile ? 18 : 22),
     farRings:chip ? undefined : 8,grain:chip ? 3 : 2})
-  for (const leg of legs) paw(body,leg,chip,chip ? russet : kit ? silver : agouti)
+  for (const leg of legs) paw(body,leg,chip,chip ? russet : kit ? silver : agouti,skin)
 
   const ears: ReturnType<typeof rabbitEar>[] = []
   const tail = chip ? brush(body,root,hips) : undefined
@@ -250,8 +261,17 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
         [.178,.148,side*.017,.0004]],ink,{rings:4,steps:1,near:'only'})
     }
   }
+  const rounded = new V()
   const comb = groom(ctx,{
     hairs:chip ? [760,52,0,0] : [1030,72,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
+    // On the coarse rings a single bright face cuts across the haunch in
+    // flight. Give both sides of the seam the same rounded flank normal.
+    under:chip ? undefined : (p,_uv,n) => {
+      const side = smooth(Math.abs(p.z),.039,.073)
+      const fold = smooth(p.y,.04,.065)*(1-smooth(p.y,.085,.123))
+      const share = side*fold*(1-smooth(Math.abs(p.x-rear.hipX),.036,.071))
+      if (share > 0) n.lerp(rounded.set(p.x-rear.hipX,p.y-.117,p.z).normalize(),share).normalize()
+    },
     thick(p) {
       if (chip) return p.x<-.078 ? 3 : p.x>.061 || p.y<.018 ? 0 : 1
       return p.x>.123 || p.y>.254 || p.y<.024 ? 0 : 1
