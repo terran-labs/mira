@@ -170,6 +170,65 @@ it('keeps both cubs’ elbows and knees on their own side of the fold during the
   }
 })
 
+// The cub turned its wrist nearly half a revolution in one frame as it
+// rolled. Measure the skin's bones through the roll, climb and slide.
+it('keeps both cubs folded continuously through their whole round', () => {
+  const palette = materials(false), batch = new FaunaBatch(), scene = new THREE.Group(), root = new THREE.Group()
+  scene.add(root)
+  const model = blackBear({ batch, palette, random: randomStream(373048), mobile: false }, root, 'cub')
+  const frame = newFrame(), turn = new THREE.Quaternion(), pos = new THREE.Vector3(), scale = new THREE.Vector3()
+  try {
+    batch.build(scene, palette.fur, palette.polished, false)
+    const bones = new Set<THREE.Bone>()
+    for (const node of scene.children) if (node instanceof THREE.SkinnedMesh) {
+      for (const bone of node.skeleton.bones) bones.add(bone)
+    }
+    expect(bones.size).toBeGreaterThan(0)
+    const tracks = [...bones].map(bone => ({ bone, past: [0, 1, 2, 3].map(() => new THREE.Quaternion()) }))
+    for (const seed of [373048, 1, 4242, 90210]) {
+      const ctx = habitat(seed), v = planValley(ctx, true), group = v.plan.groups[v.bears]
+      const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+      model.rig.tread = ground
+      for (const i of [1, 2]) {
+        const member = group.members[i]
+        const sample = (t: number) => {
+          bearPose(v, i, t - group.phase, ground, frame)
+          applyCreaturePose(model.rig, member, frame.body)
+          model.pose(frame.bear)
+          root.updateMatrixWorld(true)
+        }
+        const peaks = [1, 2, 3].map(span => ({ span, angle: 0, bone: tracks[0].bone, k: 0 }))
+        for (let k = 0; k <= 60 * group.cycle; k++) {
+          sample(k / 60)
+          for (const { bone, past } of tracks) {
+            bone.matrixWorld.decompose(pos, turn, scale)
+            for (const peak of peaks) if (k >= peak.span) {
+              const angle = past[(k - peak.span) % 4].angleTo(turn)
+              if (!Number.isFinite(angle)) throw Error('Invalid turn of ' + bone.name)
+              if (angle > peak.angle) { peak.angle = angle; peak.bone = bone; peak.k = k }
+            }
+            past[k % 4].copy(turn)
+          }
+        }
+        for (const { k, span, angle, bone } of peaks) {
+          const last = new THREE.Quaternion()
+          let small = 0
+          for (let j = 0; j <= 16; j++) {
+            sample((k - span + span * j / 16) / 60)
+            bone.matrixWorld.decompose(pos, turn, scale)
+            if (j) small = Math.max(small, turn.angleTo(last))
+            last.copy(turn)
+          }
+          const where = [seed, i, 60 / span, bone.name, k / 60].join(' ')
+          console.info('Cub turn', where, angle * 180 / Math.PI, 'sixteenth', small * 180 / Math.PI)
+          expect.soft(angle, where).toBeLessThan(Math.PI / 3)
+          expect.soft(small, where).toBeLessThan(angle / 2)
+        }
+      }
+    }
+  } finally { batch.dispose(); palette.dispose() }
+}, 20000)
+
 it('keeps each cub paw on the same slope as it starts to slide off the mother', () => {
   const ctx = habitat(373048), v = planValley(ctx, true), group = v.plan.groups[v.bears]
   const land = (x: number, z: number) => ctx.sampler.heightAt(x, z)

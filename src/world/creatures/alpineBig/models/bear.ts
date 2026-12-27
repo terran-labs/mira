@@ -194,13 +194,13 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
   return {
     rig, nose, eyes, ears,
     pose(p: BearLook) {
-      const time = p.time ?? 0, roll = Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
+      const time = p.time ?? 0, tuck = smooth(p.roll,0,.34)
       const stand = p.stand*(1-p.roll), sit = p.sit*(1-p.stand)*(1-p.roll)
       const draw = sit*(p.gather ?? 0), chew = p.chew ?? 0, rub = p.scratch*stand
       const yaw = lerp(p.yaw,.29,draw), pitch = 1.31*stand + .59*sit
       const lean = Math.sin(time*2.4)
       pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*tuck, 0)
-      pelvis.rotation.set(roll+.092*rub,0,pitch,'ZXY')
+      pelvis.rotation.set(.092*rub,0,pitch,'ZXY')
       loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit)
       chest.rotation.set(.066*rub-.065*draw,-.046*yaw,.007*lean-.124*draw)
       b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit, draw)
@@ -229,9 +229,8 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
-          target.y = Math.max(.116,target.y + .358)
-          turn.set(roll,0,fore ? -.53 : .43,'XYZ')
+          target.set(hipX + (fore ? .125 : -.086),.155,z*1.08)
+          turn.set(0,0,fore ? -.53 : .43,'XYZ')
           pole.z = side*.42
         } else if (fore) {
           target.set(.177,.898,z*1.23)
@@ -248,8 +247,9 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         }
         b.step(i,weight,target,turn,pole,p.brace ? side*1.3*p.brace : 0)
       }
+      // Fold against the belly first. Turning the paws through the ground
+      // frame made the wrist and hock change sides as the cub rolled.
+      if (p.roll) pelvis.rotation.x += Math.PI * smooth(p.roll,.34,1)
     },
   }
 }
-
-const axis = V(1)
