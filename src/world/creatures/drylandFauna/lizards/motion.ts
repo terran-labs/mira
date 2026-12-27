@@ -57,7 +57,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   // same rise as a continuous run. A foot only splashes on actual water.
   let rise=p.wet ? 1 : 0
   if (!p.wet && move.speed>0) for (const direction of [-1,1]) {
-    const reach=direction*.24*move.speed
+    const reach=direction*Math.min(3,.24*move.speed)
     const wetAt=(f:number)=>water(x+dx*f*reach,z+dz*f*reach)>=ground(x+dx*f*reach,z+dz*f*reach)
     if (!wetAt(1)) continue
     let lo=0,hi=1

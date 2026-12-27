@@ -44,6 +44,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     top.clear()
   }
   made.drop=dispose
+  // All residents share a shape. Fit it once, before the first one is shown.
+  const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   function group(site:Site) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
@@ -178,8 +180,6 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     markStaticCurveTree(top)
   })())
   for (const site of sites) { groups.push(group(site)); yield }
-  // All residents share a shape. Fit it once, before the first one is shown.
-  const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   const guards=guardBodies(game,groups.flatMap(g=>g.animals),size,mobile)
   drop.push(guards.dispose)
   function* warm() {
