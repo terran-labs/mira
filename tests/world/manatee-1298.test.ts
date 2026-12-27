@@ -3,7 +3,7 @@ import * as T from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game, System } from '../../src/core/Game'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
-import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, takeCreatureEvent } from '../../src/world/creatures/events'
 import { manateeSteps } from '../../src/world/creatures/mireFauna/manatees'
 import { manateeVisitor } from '../../src/world/creatures/mireFauna/manateeVisitor'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
@@ -162,6 +162,12 @@ it('waits for the room before swimming over and gives a late arrival the same de
     receiveCreatureEvent(echoed)
     const visit = visitor(home, -4, 7, 963, guests)
     expect(visit).toBeDefined()
+    // A rebuilt family sees the active record even after a consuming
+    // reader has taken it. An empty room welcome cancels it at once.
+    takeCreatureEvent(calls[0].plan, 0, 0, 964)
+    expect(manateeVisitor()(home, -4, 7, 967, guests)).toEqual(visit)
+    resetCreatureEvents()
+    expect(visitor(home, -4, 7, 968, [])).toBeUndefined()
     resetCreatureEvents([echoed])
     expect(manateeVisitor()(home, -4, 7, 978, guests)).toEqual(visit)
   } finally { setCreatureRoom(undefined); resetCreatureEvents() }
@@ -272,5 +278,22 @@ it('keeps the whole family clear through every interval, including a drifting hu
     expect(entries + crossed).toBe(0)
     expect(familyError).toBe(0)
     expect(step).toBeLessThan(.06)
+  }
+})
+
+it('gives a late visitor the same side of a slow detour', () => {
+  const home = { x: 0, z: 0, size: 2048, water: 0, phase: 0 }
+  const hull = 2.6
+  const crossing = 9.7 - (hull + 2.19 + .08)
+  for (const direction of [-1, 1]) {
+    const veteran = swimmer()
+    for (let i = -120; i <= 120; i++) {
+      const t = CIRCUIT + i / 30
+      const visitors = [{ id: 1, x: crossing + direction * i * .002, y: 0, z: 0, hull }]
+      swim(veteran, home, 0, t, visitors)
+      if (i < 0) continue
+      const arrival = swim(swimmer(), home, 0, t, visitors)
+      expect(Math.hypot(arrival.x - veteran.x, arrival.z - veteran.z)).toBeLessThan(.001)
+    }
   }
 })

@@ -47,7 +47,13 @@ export function refuseCreatureEvent(e: CreatureEvent): void {
     e.end === step.e.end && e.x === step.e.x && e.z === step.e.z) step.refused = true
 }
 
-export function setCreatureRoom(next: CreatureRoom | undefined): void { room = next }
+/** A welcome can replace the world even if the network adapter itself stays the same. */
+export let creatureRoomEpoch = 0
+
+export function setCreatureRoom(next: CreatureRoom | undefined): void {
+  room = next
+  creatureRoomEpoch++
+}
 
 /** The room, when one is listening for creature records; otherwise trips stay local. */
 export function creatureRoom(): CreatureRoom | undefined { return room?.active() ? room : undefined }
@@ -62,10 +68,19 @@ export function receiveCreatureEvent(e: CreatureEvent): void {
 
 /** A fresh welcome or a new world: the room's list is the whole truth. */
 export function resetCreatureEvents(list: readonly CreatureEvent[] = []): void {
+  creatureRoomEpoch++
   live.clear()
   proposed.clear()
   rests.clear()
   for (const e of list) receiveCreatureEvent(e)
+}
+
+/** For a simple, unchained gesture sampled from the clock. Rebuilding the family
+ * or another reader taking the record must not end the gesture early. */
+export function currentCreatureEvent(key: number, now: number): CreatureEvent | undefined {
+  const chain = live.get(key)
+  const event = chain?.[chain.length-1].e
+  return event && now < event.end ? event : undefined
 }
 
 /**

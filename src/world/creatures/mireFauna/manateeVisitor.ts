@@ -1,10 +1,10 @@
 import {
-  CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT, toQuarters, VISIT_STILL_SPEED,
+  CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT, creatureKey, toQuarters, VISIT_STILL_SPEED,
 } from '../../../../shared/creatureEvents'
 import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
-import { creatureKept, creatureRoom, takeCreatureEvent } from '../events'
+import { creatureKept, creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../events'
 import { CIRCUIT, NOTICE, type Visit } from './manateeRound'
 import type { ManateePool } from './manateeSite'
 
@@ -12,13 +12,19 @@ import type { ManateePool } from './manateeSite'
  * beginning of the visit, so it won't chase someone who drives away. */
 export function manateeVisitor() {
   const plan = CREATURE_PLANS.mireManatees
-  let trip: Visit | undefined, retry = -Infinity
+  const key = creatureKey({ plan, group: 0, member: 0 })
+  let trip: Visit | undefined, retry = -Infinity, epoch = creatureRoomEpoch
   return (home: ManateePool, x: number, z: number, now: number, vehicles: readonly WorldPerson[]) => {
     const room = creatureRoom()
-    const event = room && takeCreatureEvent(plan, 0, 0, now)
-    if (event?.kind === CREATURE_VISIT) {
-      trip = { x: event.x / 4, z: event.z / 4, start: event.start, end: event.end, who: event.who }
+    if (epoch !== creatureRoomEpoch) {
+      trip = undefined
+      retry = -Infinity
+      epoch = creatureRoomEpoch
     }
+    const event = room && currentCreatureEvent(key, now)
+    if (event?.kind === CREATURE_VISIT) {
+      if (!trip || trip.start !== event.start) trip = { x: event.x / 4, z: event.z / 4, start: event.start, end: event.end, who: event.who }
+    } else if (room) trip = undefined
     if (trip && now < trip.end) return trip
     trip = undefined
     if (!vehicles.length || now < retry) return

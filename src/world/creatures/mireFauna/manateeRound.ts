@@ -20,7 +20,7 @@ export interface Visit {
 
 export function swimmer() {
   return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0,
-    last: -Infinity, previousX: 0, previousZ: 0, outside: new Map<number, boolean>() }
+    last: -Infinity, previousX: 0, previousZ: 0 }
 }
 type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
@@ -32,7 +32,7 @@ function excess(x: number) {
   return x > 1 ? x : x < -1 ? 0 : .25 * (1 + x) ** 2
 }
 export function hull(v: WorldPerson) {
-  return max(v.hull ?? v.radius ?? 2.6, hypot(v.beam ?? 0, v.long ?? 0))
+  return max(v.hull ?? v.radius ?? 2.6, hypot(v.beam ?? 0, max(v.long ?? 0, v.nose ?? 0, v.tail ?? 0)))
 }
 
 const byId = (a: WorldPerson, b: WorldPerson) => a.id - b.id
@@ -45,33 +45,25 @@ export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[],
   return traffic
 }
 
-/** Choose a side when the vehicle comes within reach and keep it until
- * the swimmer is clear. A drifting hull cannot flip a detour mid-stroke.
- * The mother and calf take the same detour around their combined outline. */
+/** Take the inshore arc on every client, including one that just joined.
+ * In coordinates along and across a hull, -r + across² / (2r) lies
+ * outside the entire disc. That gives the detour a rounded shoulder and
+ * avoids choosing a different side when the vehicle has drifted a little.
+ * Mother and calf take the same arc around their combined outline. */
 function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], reach: number, now: number) {
   const dt = now - p.last
-  if (dt < 0 || dt > 1) p.outside.clear()
   for (const v of vehicles) {
     if (v.y > home.water + 3) continue
     const x = wrapDelta(home.x, v.x, home.size), z = wrapDelta(home.z, v.z, home.size)
     const keep = hull(v) + reach + .08
     const d = hypot(x, z)
-    if (d > 11 + keep) { p.outside.delete(v.id); continue }
-    const dx = p.x - x, dz = p.z - z
-    const gap = hypot(dx, dz)
-    const inward = d ? (dx * x + dz * z) / d + keep : -Infinity
-    if (gap > keep + 1 && inward < -1) { p.outside.delete(v.id); continue }
-    const outer = p.outside.get(v.id) ?? (d + keep < 9.7)
-    p.outside.set(v.id, outer)
-    if (outer || !d) {
-      const grow = excess(keep - gap) / max(.001, gap)
-      p.x += grow * dx
-      p.z += grow * dz
-    } else {
-      const move = excess(inward)
-      p.x -= move * x / d
-      p.z -= move * z / d
-    }
+    if (d > 11 + keep) continue
+    const nx = d ? x / d : 1, nz = d ? z / d : 0
+    const along = p.x * nx + p.z * nz - d
+    const across = p.z * nx - p.x * nz
+    const move = excess(along + keep - across * across / (2 * keep))
+    p.x -= move * nx
+    p.z -= move * nz
   }
   // If a second vehicle narrows the lane, follow the nearest free
   // edge instead of snapping to the other side of either obstacle.
@@ -95,7 +87,6 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], re
     }
     if (clear) break
   }
-  if (!vehicles.length) p.outside.clear()
   p.previousX = p.x
   p.previousZ = p.z
   p.last = now
