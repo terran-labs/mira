@@ -60,7 +60,7 @@ function distantCanopy(): THREE.BufferGeometry {
   return dome.geometry()
 }
 
-type DistantSurfaceKind = 'paint' | 'accent' | 'chrome' | 'lamp' | 'rubber' | 'wing'
+type DistantSurfaceKind = 'paint' | 'accent' | 'chrome' | 'dome' | 'lamp' | 'rubber' | 'wing'
 
 interface CachedDistantBodyTemplate {
   /** Shared pre-folded (`wingAmount = 0`) merged geometry; never disposed by a single skin. */
@@ -88,6 +88,13 @@ function createDistantSurfaceMaterial(kind: DistantSurfaceKind, body: THREE.Colo
     return m
   }
   if (kind === 'chrome') return setRole(new THREE.MeshStandardMaterial({ color: 0xc4ccd6 }), 'chrome')
+  if (kind === 'dome') {
+    // The near energy field stays luminous when the sky reflection turns dark.
+    // The packed draw reads this same accent on every repaint.
+    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xdfe8ea, roughness: .6, emissiveIntensity: .35 }), 'trim')
+    m.emissive = accent
+    return m
+  }
   if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp')
   if (kind === 'rubber') {
     // Distant LOD2 wheels (> 30-60 m away) where tyre tread bump is sub-pixel: tag as trim with
@@ -141,7 +148,7 @@ function getDistantBodyTemplate(far: boolean): CachedDistantBodyTemplate {
     else if (role === 'paint' || role === 'accent' || role === 'chrome') add(geometry, role)
     else add(geometry, 'rubber')
   }
-  add(distantCanopy(), 'chrome')
+  add(distantCanopy(), 'dome')
   if (far) {
     // Keep daylight through each hub even after the suspension drops away.
     for (const x of [-1.1, 1.1]) for (const z of [-1.3, 1.3]) {

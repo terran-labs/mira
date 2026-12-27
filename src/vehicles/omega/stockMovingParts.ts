@@ -383,20 +383,30 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     }
   // The two rear uprights follow the end cap, including Leviathan's longer bay.
   const rear = rings[rings.length - 1]
-  const inset = (id: number) => {
+  const inset = (id: number, width: number) => {
     const [x, y, z] = points[id]
-    return points.push([x - Math.sign(x) * 0.1, y, z]) - 1
+    return points.push([x - Math.sign(x) * width, y, z]) - 1
   }
   const cap = rear.flatMap((id, j) => {
     if (j < 3 || j > 8) return []
     if (j !== 3 && j !== 7) return [id]
     const [a, b] = lensEnds(rear, j, 0.079, 0.429)
-    const innerA = inset(a), innerB = inset(b)
-    facesByRole.tail.push([a, b, innerB, innerA])
+    // Keep the full lamp opening. Only its outer guide is lit.
+    const innerA = inset(a, 0.1), innerB = inset(b, 0.1)
+    const edgeA = inset(a, 0.025), edgeB = inset(b, 0.025)
+    facesByRole.tail.push([a, b, edgeB, edgeA])
+    facesByRole.gloss.push([edgeA, edgeB, innerB, innerA])
     return [id, a, innerA, innerB, b]
   })
   const nose = rings[0]
-  facesByRole.gloss.push(nose.slice(3, 9).reverse())
+  // Carry the two white bars around the corners into the grille. From
+  // three quarters the further bar would otherwise be almost edge on.
+  const { height, halfHeight } = HEADLAMP_STRIP
+  const [r0, r1] = lensEnds(nose, 3, height - halfHeight, height + halfHeight)
+  const [l1, l0] = lensEnds(nose, 7, height - halfHeight, height + halfHeight)
+  const [a, b, c, d] = [r0, r1, l1, l0].map(id => inset(id, 0.24))
+  facesByRole.head.push([r0, a, b, r1], [d, l0, l1, c])
+  facesByRole.gloss.push([nose[3], nose[8], l0, r0], [a, d, c, b], [r1, l1, nose[7], nose[6], nose[5], nose[4]])
   facesByRole.silver.push([nose[0], nose[11], nose[10], nose[1]])
   facesByRole.accent.push([nose[1], nose[10], nose[9], nose[8], nose[3], nose[2]],
     [...rear.slice(8), ...rear.slice(0, 4)])
@@ -481,6 +491,10 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   })
   p.polygon('gloss', [...panes[0]].reverse())
   p.polygon('gloss', panes[panes.length - 1])
+  // A single strip under the roof lip carries the lit area of the high
+  // brake light and three clearance markers on the near truck.
+  const spoiler = spec.rear + 0.345, y = spoiler - 0.03, z = spec.crown(spoiler) - 0.045
+  p.polygon('tail', [[0.26, y, z - 0.017], [0.26, y, z + 0.017], [-0.26, y, z + 0.017], [-0.26, y, z - 0.017]])
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
     p.polygon(role, [a[0], a[1], b[1], b[0]])
@@ -499,7 +513,7 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
       p.box('paint', [0.22, 0.135, 0.18], [side * 1.07, 0.67, 0.526])
       p.box('gloss', [0.16, 0.08, 0.08], [side * 0.96, 0.67, 0.46])
       for (const y of [-0.064, -0.82]) p.box('matte', [0.055, 0.185, 0.04], [side * 0.946, y, 0.302])
-      p.box('accent', [0.18, sillFront - sillBack, 0.22], [side * 0.97, (sillFront + sillBack) / 2, -0.49])
+      p.box('accent', [0.18, sillFront - sillBack, 0.22], [side * 0.97, (sillFront + sillBack) / 2, -0.49], 0, [0, 0, 0], 0)
     }
   }
   deck(0.715, forward + 0.41, -0.76, 0.76)
