@@ -699,7 +699,7 @@ def show():
     minutes = max([ours[k] * MINUTES[k] / MOST[k] for k in ('suite', 'capture', 'film', 'run', 'rest')]) + ours['cost'] * MINUTES['cost'] if order else 0
     print(f"{len(order)} waiting ({', '.join(f'{n} {k}' for k, n in left.items() if n)}), about {minutes:.0f} minutes if other people leave us the room" + (f'. {held} of them wait for midnight' if held else ''))
     short = [j for j in order if may_be_fast(j)]
-    print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for the cores, only for the load')
+    print(f"fast lane: {sum(bool(j.get('fast')) for j in jobs(RUNNING))} of {FAST_SLOTS} running, {len(short)} waiting" + (f", the oldest for {(time.time() - min(j['added'] for j in short)) / 60:.0f} minutes" if short else '') + '. It does not wait for busy cores, but for the load, the disk and a release suite')
     for host in hosts():
         note, able, runs = note_of(host), sum(may_be_lent(j) and not waits_for_night(j) for j in order), sum(may_be_lent(j, 'run') for j in order)
         ago = time.time() - note.get('seen', 0)
@@ -707,12 +707,12 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{passes(gate['by'])}; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{passes(gate['by'])}; what is running finishes{by_hand(gate['by'])}")
     except (OSError, ValueError, KeyError):
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
     if disk:
-        print(f'no job starts in any lane, because the disk is short: {disk}. Say `space` for more')
+        print(f'no job starts in any lane without a `space pass`, because the disk is short: {disk}. Say `space` for more')
     try:
         nexus_keep.kept()
     except (OSError, ValueError, KeyError) as e:
@@ -1289,6 +1289,13 @@ def passes(by):
     if by == 'release':
         return ', except jobs with release priority'
     return ', except in the fast lane' + (', and there only jobs with release priority' if 'release' in by else '')
+
+
+def by_hand(by):
+    """The words after it: what somebody can let through for one job while `by` holds the line (may_pass)."""
+    some = [f"a release's suite named with `release`, once it has waited {RELEASE_WAITS_S / 60:.0f} minutes"] if 'cores' in by or 'load' in by else []
+    some += ['a job with a `space pass`'] if 'space' in by else []
+    return f". Let through by hand, each past its own limit: {' and '.join(some)}" if some else ''
 
 
 def release_suite(job):
