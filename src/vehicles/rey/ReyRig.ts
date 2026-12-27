@@ -52,7 +52,8 @@ function leg(parent: T.Group, side: -1 | 1) {
 function arm(parent: T.Group, side: -1 | 1) {
   const shoulder = joint(parent, 'rey-shoulder', side * 0.23, 0.38, 0.005)
   const elbow = joint(shoulder, 'rey-elbow', 0, -0.26, 0)
-  return { shoulder, elbow }
+  const wrist = joint(elbow, 'rey-wrist', 0, -.236, 0)
+  return { shoulder, elbow, wrist }
 }
 
 /** One skeleton and contact history survive changes in distance and camera. */
@@ -66,6 +67,11 @@ export class ReyRig {
   readonly rightLeg = leg(this.pelvis, 1)
   readonly leftArm = arm(this.torso, -1)
   readonly rightArm = arm(this.torso, 1)
+  readonly transferJoints = [this.pelvis, this.torso, this.head,
+    this.leftLeg.hip, this.leftLeg.knee, this.leftLeg.ankle,
+    this.rightLeg.hip, this.rightLeg.knee, this.rightLeg.ankle,
+    this.leftArm.shoulder, this.leftArm.elbow, this.leftArm.wrist,
+    this.rightArm.shoulder, this.rightArm.elbow, this.rightArm.wrist]
 
   private readonly motion = new ReyMotion()
   private readonly views: { sculpt: ReturnType<typeof buildSculpt>; drape?: ReyDrape }[]
@@ -107,6 +113,10 @@ export class ReyRig {
   get footfalls(): number { return this.motion.footfalls }
   /** Where the newest of them landed, for the print it leaves (#887). */
   get footfall(): ReyMotion['footfall'] { return this.motion.footfall }
+
+  recordLanding(side: -1 | 1, point: T.Vector3, facing: T.Vector3): void {
+    this.motion.recordLanding(side, point, facing)
+  }
 
   get detail(): ReyDetail {
     return this.level
@@ -208,7 +218,7 @@ export class ReyRig {
   }
 
   /** Transfers pose the joints directly while vehicle physics stays in the active slot. */
-  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0): void {
+  syncPose(dt: number, gather = 0, tailDeflection = 0, gaze = 0, grip = 0, tailLift = 0, seat = 0, flight = 0): void {
     const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
     const safeGather = Number.isFinite(gather) ? Math.max(0, Math.min(1, gather)) : 0
     const safeTail = Number.isFinite(tailDeflection) ? Math.max(-1.5, Math.min(1.5, tailDeflection)) : 0
@@ -221,7 +231,11 @@ export class ReyRig {
     this.transferLift = Number.isFinite(tailLift) ? T.MathUtils.clamp(tailLift, 0, 2) : 0
     this.transferPose.dt = safeDt
     this.transferPose.reset = safeDt === 0
-    drape?.update(this.transferPose, safeGather, safeTail, this.transferLift)
+    if (drape) {
+      // The folded cape and coiled tail are below the rim in the distant seat.
+      drape.object.visible = this.level === 0 || seat < 1
+      if (drape.object.visible) drape.update(this.transferPose, safeGather, safeTail, this.transferLift, seat, flight)
+    }
   }
 
   get triangles(): number {

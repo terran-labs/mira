@@ -171,7 +171,7 @@ export class ReyDrape {
     this.tailTurn = source.tailTurn
   }
 
-  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0): void {
+  update(p: ReyPoseInput, gather = 0, tailDeflection = 0, tailLift = 0, seat = 0, flight = 0): void {
     const dt = bounded(p.dt, 0, 0.1)
     const forward = bounded(p.forwardSpeed, -20, 60)
     const speed = bounded(p.speed, 0, 60)
@@ -205,8 +205,40 @@ export class ReyDrape {
     const safeTail = bounded(tailDeflection, -1.5, 1.5)
     this.writeCape(speed, safeGather)
     this.writeTail(speed, board, glide, safeTail, bounded(tailLift, 0, 2))
+    if (seat || flight) this.foldIntoSeat(seat, flight)
     this.position.needsUpdate = true
     this.object.geometry.computeVertexNormals()
+  }
+
+  /** Pool the hem behind the hips, then curl the tail along the well.
+   * During the hop the lower cloth catches the air after the shoulders. */
+  private foldIntoSeat(seat: number, flight: number): void {
+    const a = this.position
+    const { width, shoulder, drop, sides, rings } = this.detail
+    for (let i = 0; i < this.tailStart; i++) {
+      const row = Math.floor(i / (width + 1))
+      const loose = Math.max(0, (row - shoulder) / drop)
+      const y = a.getY(i), rise = Math.max(0, .072 - y)
+      const fold = seat * rise * rise / (rise + .07)
+      const tuck = T.MathUtils.smoothstep(.212 - y, 0, .27) * seat
+      const lift = flight * loose * loose
+      a.setXYZ(i, a.getX(i) * (1 - .18 * tuck + .20 * lift),
+        y + fold + .32 * lift, a.getZ(i) + .25 * fold + .30 * lift)
+    }
+    if (!seat) return
+    for (let ring = 0; ring <= rings; ring++) {
+      const t = ring / rings, start = this.tailStart + ring * sides
+      const count = ring === rings ? 1 : sides
+      const weight = T.MathUtils.smoothstep(seat, .34 * t, .68 + .32 * t)
+      this.point.set(0, 0, 0)
+      for (let i = start; i < start + count; i++) this.point.add(this.cross.fromBufferAttribute(a, i))
+      this.point.divideScalar(count)
+      this.cross.set(.18 * Math.sin(Math.PI * t), -.018 + .05 * t * t, .116 + .54 * t)
+        .sub(this.point).multiplyScalar(weight)
+      for (let i = start; i < start + count; i++) {
+        a.setXYZ(i, a.getX(i) + this.cross.x, a.getY(i) + this.cross.y, a.getZ(i) + this.cross.z)
+      }
+    }
   }
 
   private writeCape(speed: number, gather: number): void {

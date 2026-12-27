@@ -133,7 +133,8 @@ export class Rey extends Vehicle {
   override readonly ridePosition = new THREE.Object3D()
 
   private readonly collider: RAPIER.Collider
-  private readonly ray = new RayCaster()
+  private readonly ray = new RayCaster(2)
+  parkedSupport?: readonly RAPIER.Collider[]
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
     const w = this.bodyWriter
@@ -415,7 +416,14 @@ export class Rey extends Vehicle {
     // Cast a ray downward through shared WheelContact filters (catches bridges, arches, ramps, terrain; excludes sensors).
     this.rayOrigin.x = x; this.rayOrigin.y = y + 0.15; this.rayOrigin.z = z
     this.rayDir.x = 0; this.rayDir.y = -1; this.rayDir.z = 0
-    const hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, rayLength, this.body, 0)
+    let hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, rayLength, this.body, 0)
+    // The parked shell is solid only to walkers. A separate ray slot keeps
+    // the wheel hit intact if the closer face is a wall or an unrelated prop.
+    if (this.parkedSupport) {
+      const roof = this.ray.cast(this.game.world, this.rayOrigin, this.rayDir, hit?.timeOfImpact ?? rayLength,
+        false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALKER_WALL_GROUPS, this.body, 1)
+      if (roof && roof.normal.y > .2 && this.parkedSupport.includes(roof.collider)) hit = roof
+    }
     let terrainY = hit ? (y + 0.15 - hit.timeOfImpact) : (t.heightAt?.(x, z) ?? 0)
     if (!Number.isFinite(terrainY)) terrainY = 0
     // On hoverboard, Rey rides over water/lava surfaces just as smoothly as over ground, aligned to wave faces!
@@ -1024,7 +1032,7 @@ export class Rey extends Vehicle {
     // (b) Speeding nearby vehicles in this same physics world (deflects both away gently before contact; zero violence!).
     const wrapSize = this.terrain.wrapSize ?? 0
     for (const other of activeVehicles) {
-      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid()) continue
+      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid() || !other.body.isEnabled()) continue
       const op = other.body.translation()
       const ov = other.body.linvel()
       const rx = wrapSize > 0 ? wrapDelta(p.x, op.x, wrapSize) : op.x - p.x
@@ -1160,7 +1168,10 @@ export class Rey extends Vehicle {
     this.towTimer = 0
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     resetAirGyroState(this.boardArming)
     this.resetMotion = true
