@@ -24,11 +24,12 @@
  * the material's road paint.
  */
 import {
-  FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
+  FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, approachMeander, rimRadius,
 } from './generate'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
 import { CAVERN_REACH } from './caves/cavernShape'
+import { slicedPass } from './slicedPass'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -2220,16 +2221,16 @@ function gradeMassifBanks(data: TerrainData): void {
   }
 }
 
-export const roadsPass: TerrainPass = {
-  name: 'roads',
-  run(data) {
+export const roadsPass = slicedPass('roads', function* (data) {
     const s = new HeightSampler(data)
     const style = data.layout.massif
     const legacySave = isLegacyAlpineSave(data)
     if (style) {
       const { roads, meta } = massifRoads(data, s, style)
       data.roads = roads
+      yield
       gradeMassifBanks(data)
+      yield
       const preHeights = legacySave ? null : data.heights.slice()
       flattenRoads(data, data.roads)
       if (!legacySave && preHeights) {
@@ -2238,6 +2239,7 @@ export const roadsPass: TerrainPass = {
       return
     }
     const rimFull = rimRoad(data, s)
+    yield
     const main = volcanoRoad(data, s, rimFull)
     let rim = rimFull
     let rimClearance = 0
@@ -2255,10 +2257,13 @@ export const roadsPass: TerrainPass = {
         }
       }
     }
+    yield
     const foot = footRoad(data, s)
     alignCrossing(main, foot)
     const rawApproaches = approachRoads(data, s, foot)
+    yield
     const hills = hillRoads(data, s, foot, rawApproaches, main)
+    yield
     data.roads = [main, rim, foot, ...rawApproaches, ...hills]
     const preHeights = legacySave ? null : data.heights.slice()
     flattenRoads(data, data.roads)
@@ -2268,5 +2273,4 @@ export const roadsPass: TerrainPass = {
         footClearance: 0, rimClearance, preHeights, postHeights: data.heights.slice(),
       })
     }
-  },
-}
+})

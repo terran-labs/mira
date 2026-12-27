@@ -8,7 +8,9 @@
  */
 import { defineParam } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from './generate'
+import type { SliceStep } from '../../core/sliced'
+import { SPAWN_BLEND_RADIUS, type TerrainData } from './generate'
+import { slicedPass } from './slicedPass'
 import type { MonumentPlacement } from "./monumentLayout"
 import { hash2, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, distanceToPolylineCapped, normalize2, steer, withinPolyline } from './raster'
@@ -1590,9 +1592,7 @@ export function applyRouteSurfaces(data: TerrainData, sampler: HeightSampler, ap
   if (approach && palette.monument) gradeRampRoad(data, sampler, approach, palette.monument)
 }
 
-export const architecturePass: TerrainPass = {
-  name: 'architecture',
-  run(data) {
+export const architecturePass = slicedPass('architecture', function* (data) {
     const s = new HeightSampler(data)
     const L = data.layout
     const look = Math.max(0, Math.min(PALETTES.length - 1, Math.round(data.settings.look)))
@@ -1737,6 +1737,7 @@ export const architecturePass: TerrainPass = {
     const roadDistGrid = data.roadDist
 
     for (let i = 0; i < rawCount; i++) {
+      if (i % 256 === 0) yield
       const cx = rawX[i]
       const cz = rawZ[i]
       const ix = Math.max(0, Math.min(resMax, Math.round((cx + half) / cell)))
@@ -1871,11 +1872,11 @@ export const architecturePass: TerrainPass = {
       }
     }
 
-    const findBest = (
+    const findBest = function* (
       kind: ArchitectureKind,
       slotIdx: number,
       strict: boolean,
-    ): ArchitecturePlacement | null => {
+    ): Generator<SliceStep, ArchitecturePlacement | null> {
       const baseR = ARCH_FOOTPRINT_RADIUS[kind]
       const scale = 0.94 + unit(hash2(slotIdx, seed, 907)) * 0.14
       const radius = Math.round(baseR * scale)
@@ -1910,6 +1911,7 @@ export const architecturePass: TerrainPass = {
         }
 
         if (!clearsDynamic(c, radius, roadMargin, spacing)) continue
+        yield
 
         let scores = cache.get(i)
         if (!scores) {
@@ -2024,11 +2026,11 @@ export const architecturePass: TerrainPass = {
     ]
     for (let slot = 0; slot < targetCount; slot++) {
       const kind = PLAN_SEQUENCE[slot % PLAN_SEQUENCE.length]
-      let pick = findBest(kind, slot, true) ?? findBest(kind, slot, false)
+      let pick = (yield* findBest(kind, slot, true)) ?? (yield* findBest(kind, slot, false))
       if (!pick) {
         for (const alt of fallbackKinds) {
           if (alt === kind) continue
-          pick = findBest(alt, slot, true) ?? findBest(alt, slot, false)
+          pick = (yield* findBest(alt, slot, true)) ?? (yield* findBest(alt, slot, false))
           if (pick) break
         }
       }
@@ -2037,15 +2039,18 @@ export const architecturePass: TerrainPass = {
         invalidateNear(pick.x, pick.z)
       }
     }
+    yield
     if (mon) shapeApron(data, mon)
     const apronSnapshots = new Map<ArchitecturePlacement, CellSnapshot>()
     for (const site of placed) {
+      yield
       const snap: CellSnapshot | undefined = legacySave ? undefined : new Map()
       shapeApron(data, site, snap)
       if (snap) apronSnapshots.set(site, snap)
     }
     const pendingBundles: PendingSiteBundle[] = []
     for (const site of placed) {
+      yield
       const p = plans.get(site)
       if (!p) continue
       const snapshot: CellSnapshot | undefined = legacySave ? undefined : new Map()
@@ -2071,8 +2076,7 @@ export const architecturePass: TerrainPass = {
       pendingRampBundles.set(data, pendingBundles)
     }
     data.architectures = placed
-  },
-}
+})
 
 interface PendingRunway {
   plan: RampRoadPlan
@@ -2098,9 +2102,7 @@ const pendingRampBundles = new WeakMap<TerrainData, PendingSiteBundle[]>()
  * caves, and settlements never shift; any baseline stub that cannot leave its site without
  * violating clearance or grade caps is removed cleanly so zero dead-end roads remain.
  */
-export const connectRampRoadsPass: TerrainPass = {
-  name: 'connectRampRoads',
-  run(data) {
+export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (data) {
     // Tag every pre-finalization road with its stable original index before splicing unused
     // dead-end approach tails; added roads use 10000+ so post-pass mountain roads never collide (#1325).
     const origCount = data.roads.length
@@ -2162,7 +2164,9 @@ export const connectRampRoadsPass: TerrainPass = {
     }
 
     // 2. Trim unused dead-end approach tails and close spillway/summit loops on still-free ground.
+    yield
     finalizeRoads(data)
+    yield
     if (!bundles || bundles.length === 0) {
       tagAddedRoads()
       return
@@ -2199,6 +2203,7 @@ export const connectRampRoadsPass: TerrainPass = {
     }
 
     for (const bundle of bundles) {
+      yield
       const { site, entry, reverse, landing } = bundle
       const others = placed.filter(o => o !== site)
 
@@ -2380,6 +2385,7 @@ export const connectRampRoadsPass: TerrainPass = {
               const cx = pts[pi].x + nx * side * off
               const cz = pts[pi].z + nz * side * off
               const cy = siteOk(cx, cz)
+              yield
               if (!Number.isFinite(cy)) continue
               const rot = hash2(ri * 97 + pi, off + side, data.seed) & 15
               for (let k = 0; k < 16; k++) {
@@ -2413,5 +2419,4 @@ export const connectRampRoadsPass: TerrainPass = {
       void reach
     }
     tagAddedRoads()
-  },
-}
+})

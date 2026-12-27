@@ -33,6 +33,8 @@
 import {
   type TerrainData, type TerrainPass, SPAWN_BLEND_RADIUS, randomDirection, volcanoT,
 } from './generate'
+import type { SliceStep } from '../../core/sliced'
+import { slicedPass } from './slicedPass'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
 import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
@@ -605,7 +607,7 @@ function carveCalderaOutflow(data: TerrainData, river: LavaRiver, scratch: Carve
  * ocean (<= -1.2 m), merges as an acute-angle tributary into a primary river, or feeds a broad
  * natural terminal lake (radius 26..48 m, zero cramped 9..14 m box canyons).
  */
-function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Planned[] {
+function* planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Generator<SliceStep, Planned[]> {
   const L = data.layout
   const v = L.volcano
   const next = rng(subSeed(data.seed, 50))
@@ -616,7 +618,9 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
   const ringR = rimRoadRadius(data)
   const fords = fordsOn(data)
 
+  yield
   const ctx = buildWatershedContext(data, s, fords)
+  yield
   const accepted: Planned[] = []
   const bookedPools: { x: number; z: number; radius: number }[] = []
 
@@ -742,6 +746,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
     }
   }
 
+  yield
   // 24 seeded candidate azimuths around the mountain flank.
   const C15 = 0.9659258262890683
   const S15 = 0.25881904510252074
@@ -779,6 +784,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         const sz = v.z + dz0 * r0
         if (half - Math.max(Math.abs(sx), Math.abs(sz)) < 75) continue
         if (!roadClear(sx, sz) || !startClearOfRivers(sx, sz)) continue
+        yield
         const groundY = s.heightAt(sx, sz)
         if (groundY < 8) continue
         const surfaceY = groundY - CHANNEL_DEPTH + RIVER_LAVA_DEPTH
@@ -817,6 +823,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
   if (ctx.volcanic) {
     const calderaHardClear = Math.min(ctx.hardClear, ROAD_FLAT_HALF + ROAD_SHOULDER + 4)
     for (const plan of accepted) {
+      yield
       if (plan.overflow && plan.routedStart === undefined) continue
       if (!plan.seaMouth && !plan.tributary && plan.lakeRadius) {
         let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
@@ -1033,9 +1040,7 @@ function carveRiverChannelV2(
   }
 }
 
-export const lavaPass: TerrainPass = {
-  name: 'lava',
-  run(data) {
+export const lavaPass = slicedPass('lava', function* (data) {
     // A dry world (the Moon) has nothing that flows: an empty crater and bare ground.
     if (data.settings.dry > 0) { data.lava = { lake: null, rivers: [], pools: [] }; return }
     const s = new HeightSampler(data)
@@ -1066,7 +1071,8 @@ export const lavaPass: TerrainPass = {
       }
     }
 
-    for (const plan of v2 ? planRiversV2(data, s, lake) : planRivers(data, s)) {
+    for (const plan of v2 ? yield* planRiversV2(data, s, lake) : planRivers(data, s)) {
+      yield
       // Pool at the river mouth, backing up the river if the pool would touch a road.
       let pts = plan.pts
       const end = pts[pts.length - 1]
@@ -1192,6 +1198,7 @@ export const lavaPass: TerrainPass = {
     const rimBreachOuter = rimRoadRadius(data) + 32
     const carveScratch = rivers.length > 0 && (v2 || outflow) ? makeCarveScratch(data.heights.length) : null
     for (const r of rivers) {
+      yield
       if (v2) {
         if (data.layout.massif && fording) gradeFordBanks(data, s, r)
         carveRiverChannelV2(data, r, lake, pools, rivers, fording, carveScratch!)
@@ -1248,6 +1255,7 @@ export const lavaPass: TerrainPass = {
       const siteLimit = sites.length + 4
       const springCtx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: -Infinity, seaKind: 1 })
       for (let attempt = 0; attempt < 96 && sites.length < siteLimit; attempt++) {
+        if (attempt % 8 === 0) yield
         const [dx, dz] = randomDirection(roll)
         const distance = v.radius * (0.55 + roll() * 1.45)
         const x = v.x + dx * distance, z = v.z + dz * distance
@@ -1269,6 +1277,7 @@ export const lavaPass: TerrainPass = {
       }
     }
     for (const p of pools) {
+      yield
       const broadLake = v2 && !p.hotSpring && p.radius >= 24
       const floor = p.surface - (broadLake ? 3.2 : 2.5)
       const reach = p.radius + (broadLake ? 22 : SCORCH_RADIUS)
@@ -1293,7 +1302,9 @@ export const lavaPass: TerrainPass = {
     data.lava = { lake, rivers, pools }
     // Ensure every inland lake and pool above sea level sits inside a containing terrain basin
     // rim outside genuine river channels, preventing open-air vertical water walls (#521).
+    yield
     containBasins(data)
+    yield
     // Record where roads now run under water, so drivers and bots know a ford from a river.
     if (fording) {
       const after = new HeightSampler(data)
@@ -1311,8 +1322,7 @@ export const lavaPass: TerrainPass = {
         road.fords = fords
       }
     }
-  },
-}
+})
 
 function poolBank(data: TerrainData, p: LavaPool, i: number): number {
   const dx = (i % data.resolution) * data.cell - data.size / 2 - p.x
