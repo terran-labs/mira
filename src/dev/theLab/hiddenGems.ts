@@ -26,6 +26,7 @@ const visits = {
   manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
   'garden-eel': ['Garden Eels', 'Park on the turquoise sand beside a swaying colony of spotted garden eels on Tropic.'],
+  octopus: ['Day Octopus', 'Watch a day octopus beside its cobble den on the reef floor of Tropic.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 
 export const encounters: Gem[] = MEET_LINKS.map(name => {
