@@ -201,9 +201,12 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     // For the smallest distant birds keep just the joints and the tip.
     const far = articulatedFan ? [2,1,1] : tips.length || jointsOnly ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [3, articulatedFan ? 6 : 4, 4] : [8,12,14]
-    // A thin edge vanishes on a phone. Keep the broad hand a pixel
-    // deep at a projected wingspan of 50 px, as on the original fan.
-    const depth = tier && tips.length ? plum.span / (2 * plum.length * 50) : 0
+    // At a 50 pixel wingspan keep the flying hand one pixel deep.
+    // The far fan needs a little more from the wrist to the tip as
+    // the section tilts and foreshortens on a fast stroke.
+    const farFan = tier === 2 && tips.length > 0
+    const pixel = plum.span / (plum.length * 50)
+    const depth = tier && tips.length ? .5 * pixel * (farFan ? 1.15 : 1) : 0
     const lastSecondary = tips.length ? split : .7
     const rootFront = articulatedFan ? .133 : .08
     const rootBack = articulatedFan ? -.11 : tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
@@ -218,11 +221,11 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
         // breast as the elbow comes in on the last part of the fold.
         const back = edge(t,1)*(1-root) + rootBack*root
         centers.push((front + back) / 2)
-        const thickness = Math.max(.043 - .039*t - (articulatedFan ? .021 : .017)*root, i === 2 ? depth : 0)
+        const minimum = i === 2 || (farFan && i === 1) ? depth : 0
+        const thickness = Math.max(.043 - .039*t - (articulatedFan ? .021 : .017)*root, minimum)
         rows.push([0, height, side*shoulder + span*t, thickness, (front - back) / 2])
       }
     }
-    const farFan = tier === 2 && tips.length > 0
     if (farFan) {
       // At distance each pair of primaries reads as a single finger.
       const a = (tips[0][0] + tips[1][0]) / 2
@@ -287,10 +290,11 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
       const mid = Math.floor(tips.length/2)
       const [x, end, up] = tips[Math.floor((tips.length-1)/2)]
       const start = split - .036
-      s.loft([[0,height,side*shoulder + span*start,depth*.6,.082],
-        [0,height,side*shoulder + span*end,depth*4/3,.021]], (v, top, _flank, u) => {
+      const radius = depth*4/3
+      s.loft([[0,height,side*shoulder + span*start,radius,.082],
+        [0,height,side*shoulder + span*end,radius,.021]], (v, top, _flank, u) => {
         v.x += (x + tips[mid][0])*.5*u
-        v.y += .005 + (.76*up - depth/3)*u
+        v.y += .005 - depth/3 + .76*up*u
         return plum.vane(end,top,1)
       }, { axis, rings: 3, steps: 1 })
       return
