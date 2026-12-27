@@ -30,7 +30,7 @@ import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
-import { exposedGlass, volcanicRifts } from './volcanicRifts'
+import { exposedGlass, openGlassLighting, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -2632,11 +2632,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // for nothing would put a step, drawn as a row of dots, along every parting between the two.
           if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
           if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
+          // What is left still dips at every open parting, and glass mirrors that groove as a string of beads. There the
+          // whole relief leaves for one flat height, by a measure all beds share, so no step stands between two of them.
+          const whole: GroundNode = foot && glassWorld() ? invHermite(foot.div(bedWidth), 0.045, 1 / 0.1).toVar() : float(1)
+          if (foot && glassWorld()) nose = mix(float(0.4), nose, whole)
           // On gentler slopes where hard beds protrude as ribs (bedIn.z > rockBase), bedIn.z jumps across bed
           // boundaries from hard to soft beds. Keep the non-zero healed plateau on continuous rockBase only, while
           // the rib-only relief returns to 0 at x = +-1 so dFdx/dFdy never sees a step across a healed parting (#898).
           const ribExtra = bedIn.z.sub(rockBase).max(0)
-          out.assign(nose.mul(rockBase).add(ribNose.mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
+          out.assign(nose.mul(rockBase).add(ribNose.mul(whole).mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
         } else {
           out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
         }
@@ -2862,10 +2866,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
       // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
       // With the bed breakup (#898) a band is one of the beds and ends with it: a massive bed pale, a run of thin ones
-      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland.
+      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland: at a third of their
+      // strength they are a hint of layers, at full strength a hill of stripes (#898).
       const facetBand: GroundNode = bedTone
         ? smoothstep(0.1, 0.5, bedTone).mul(cliff)
-        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff)
+        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff).mul(0.35)
       const deep: GroundNode = bedTone ? smoothstep(0.1, 0.5, bedTone.negate()).mul(0.4).add(0.38) : float(0.38)
       const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(deep))
       const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
@@ -3359,6 +3364,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     } else {
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
+        : biomeKalraith || biomeSeam ? openGlassLighting(vec3(surfaceNormal).y, curKalraithObs, curRoadPad.paved)
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
       delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
     }

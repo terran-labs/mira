@@ -3,6 +3,7 @@ import { Vector4, type Object3D, type SkinnedMesh, type WebGPURenderer } from 't
 import { attribute, normalView, normalWorld, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
 import { shaderF16Enabled } from '../../core/shaderF16'
 import { hotExposureNode } from '../../vehicles/skins/hotExposure'
+import { seaLevel } from '../seaLevel'
 import { skyAccessLight } from '../terrain/caves/skyAccessNodes'
 import { fireBaseGround } from '../terrain/fireFlora/layout'
 import { bankAt, type BankSources, type LavaBankField } from '../terrain/lavaBanks'
@@ -10,12 +11,17 @@ import { smoothstep } from '../terrain/noise'
 import { ROCK_NOISE } from '../terrain/rockCover'
 import { HeightSampler } from '../terrain/sampler'
 import { seamShift } from '../terrain/seamShift'
+import { isLandlocked, worldSeaKind } from '../terrain/settings'
 import { shaderNoise3 } from '../terrain/snowCover'
 import { sampleGrid, volcanicSoilShareAt } from '../terrain/surface'
 import { ROAD_WIDTH } from '../terrain/roadConstants'
 
 const reach = 35
 const fold = (n: number) => Math.abs(n - Math.floor(n) - .5)
+
+function lavaSea({ data: { settings } }: HeightSampler) {
+  return settings && !settings.dry && !isLandlocked(settings) && worldSeaKind.value === 0 ? seaLevel() : -Infinity
+}
 
 /** The two joints and heat in volcanicRifts, averaged over a patch of ground.
  * Find stretches of hot glass, without trying to resolve a centimetre-wide lip. */
@@ -32,7 +38,7 @@ function rift(x: number, y: number, z: number, f16: boolean) {
 
 /** XYZ points towards the hot ground. W is the light left at the animal. */
 export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, y: number, z: number,
-  f16: boolean, out: Vector4, shiftX = 0, shiftZ = 0) {
+  f16: boolean, out: Vector4, shiftX = 0, shiftZ = 0, sea = lavaSea(land)) {
   out.set(0,0,0,0)
   function consider(dx: number, dy: number, dz: number, heat: number) {
     const d2 = dx*dx + dy*dy + dz*dz
@@ -53,6 +59,7 @@ export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, 
   }
   const hit = { distance:0, dirX:0, dirZ:0, surface:0 }
   function bank() {
+    if (hit.surface < sea) return
     const d = hit.distance + 2
     consider(d*hit.dirX,hit.surface-y,d*hit.dirZ,1)
   }
@@ -77,11 +84,24 @@ export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, 
       }
     }
   }
+  // Rivers and pools have surveyed edges. The sea meets the actual ground
+  // as its level moves. Sample fixed patches of open lava between frames.
+  const dy = sea-y
+  if (Math.abs(dy) < reach) {
+    const r2 = reach*reach - dy*dy
+    for (let px = 4*Math.ceil((x-reach)/4); px < x+reach; px += 4) {
+      for (let pz = 4*Math.ceil((z-reach)/4); pz < z+reach; pz += 4) {
+        const dx = px-x, dz = pz-z
+        if (dx*dx+dz*dz < r2 && land.heightAt(px,pz) < sea) consider(dx,dy,dz,1)
+      }
+    }
+  }
   // A dry court can stand a hundred metres from open lava. Sample fixed
   // patches so the pattern does not travel with a walking singer.
   const cx = 2*Math.round(x/2), cz = 2*Math.round(z/2)
   for (let px = cx-12; px <= cx+12; px += 2) for (let pz = cz-12; pz <= cz+12; pz += 2) {
     const h = land.heightAt(px,pz)
+    if (h < sea) continue
     const hot = rift(px+shiftX,h,pz+shiftZ,f16)
     if (hot <= out.w || sampleGrid(land.data,land.data.roadDist,px,pz) < ROAD_WIDTH/2) continue
     const glass = 1 - volcanicSoilShareAt(land,px,pz,h)
@@ -102,7 +122,7 @@ export function fireLightFor(root: Object3D, land: Pick<HeightSampler,'heightAt'
   const current = dark.clone(), target = dark.clone()
   root.traverse(o => lights.set(o,current))
   let left = 0, pending = false
-  let lastBanks: BankSources | undefined, lastShiftX = 0, lastShiftZ = 0
+  let lastBanks: BankSources | undefined, lastShiftX = 0, lastShiftZ = 0, lastSea = -Infinity
   let shiftX = 0, shiftZ = 0
   const point = root.position.clone(), last = point.clone().setScalar(Infinity)
   const survey = () => {
@@ -110,10 +130,11 @@ export function fireLightFor(root: Object3D, land: Pick<HeightSampler,'heightAt'
     if (!root.parent || !(land instanceof HeightSampler)) return
     const f16 = shaderF16Enabled.value && renderer?.hasFeature?.('shader-f16') === true
     lastBanks = banks?.current
+    lastSea = lavaSea(land)
     lastShiftX = shiftX
     lastShiftZ = shiftZ
     last.copy(point)
-    fireLightAt(land,lastBanks ?? fireBaseGround(land).banks,last.x,last.y+height,last.z,f16,target,shiftX,shiftZ)
+    fireLightAt(land,lastBanks ?? fireBaseGround(land).banks,last.x,last.y+height,last.z,f16,target,shiftX,shiftZ,lastSea)
   }
   return (dt: number, at = root.position): Readonly<Vector4> => {
     if (!(land instanceof HeightSampler) || !skyAccessLight.night) return current
@@ -126,7 +147,7 @@ export function fireLightFor(root: Object3D, land: Pick<HeightSampler,'heightAt'
     shiftX = tile.x + seamShift.value.x
     shiftZ = tile.z + seamShift.value.y
     if (pending) return current
-    if (banks?.current === lastBanks && shiftX === lastShiftX && shiftZ === lastShiftZ &&
+    if (banks?.current === lastBanks && lavaSea(land) === lastSea && shiftX === lastShiftX && shiftZ === lastShiftZ &&
       last.distanceToSquared(at) < .25**2) return current
     pending = true
     left = .5

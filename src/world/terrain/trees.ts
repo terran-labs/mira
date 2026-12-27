@@ -1077,6 +1077,9 @@ export class Trees implements System {
       + (prep.paintMs !== undefined ? ` (worker paint ${Math.round(prep.paintMs)} ms, grow ${Math.round(prep.growMs ?? 0)} ms)` : ''))
     this.conifers.group.matrixAutoUpdate = false
     this.group.add(this.conifers.group)
+    // A world changed in play has no covered draw to come. Without its pictures a forest draws whole
+    // trees to the horizon: 3.4 million triangles on Alpine in place of 0.24 (#1247).
+    this.bakeConifers(true)
     this.conifers.group.updateMatrixWorld(true)
     this.cullDirty = true
     yield
@@ -1167,14 +1170,20 @@ export class Trees implements System {
     console.info(`[conifers] adopted the ${levels[0].width} px needle atlas painted in a worker`)
   }
 
-  /** Bake the far conifers once the renderer exists, behind the cover. */
-  private bakeConifers(): void {
+  /**
+   * Bake the far conifers once the renderer exists, behind the cover. With `readyOnly`, only where the
+   * session has painted these pictures already: placing the trees is all that is left, and may be done in view.
+   */
+  private bakeConifers(readyOnly = false): void {
     const renderer = this.renderer?.()
     if (!this.conifers || this.conifers.baked || !renderer) return
     // Twelve variants pack 4 by 3 blocks: 80 px frames keep the desktop atlas near 2560 by 1920.
     // A world with redwoods packs sixteen 4 by 4 (coniferVariants.ts has the cost).
     const mobileProfile = resolvedQualityProfile() === 'mobile'
     const frame = mobileProfile ? 64 : 80
+    const views = coniferImpostorViews.value <= 2 ? 2 : 3
+    const ready = this.conifers.picturesReady(frame, views)
+    if (readyOnly && !ready) return
     const shadowReach = coniferShadowReach(mobileProfile, shadowQuality.value, coniferMidReach.value)
     const impostorShadows = coniferImpostorsReceiveShadow(
       mobileProfile, shadowReach, coniferMidReach.value,
@@ -1186,9 +1195,9 @@ export class Trees implements System {
       usePlantIrradiance(material)
       Object.assign(material, { stationaryPositionHistory: stationaryHistory() })
       applyCurve(material)
-    }, coniferImpostorViews.value <= 2 ? 2 : 3, impostorShadows)
+    }, views, impostorShadows)
     // Field evidence for the bake's cost (CPU submission and pipeline setup, behind the cover).
-    console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
+    if (!ready) console.info(`[conifers] impostors baked in ${Math.round(this.conifers.bakeMs)} ms at ${frame} px`)
     this.cullDirty = true
   }
 

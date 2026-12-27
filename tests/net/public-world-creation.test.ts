@@ -284,8 +284,8 @@ describe('player-created public worlds', () => {
     expect(exactPublicRoom(created.room)).toBe(created.room)
     expect(publicRoomAddress(created.room)).toBe(created.room)
     expect(registry.assign({ base: 'public-alpine', cap: MAX_ROOM_PLAYERS, open: true }, now)).toBe('public-alpine')
-    expect(worlds.forGuest(created.room, now)).toBeNull()
-    expect(worlds.canReport(created.room, 1, 0, now)).toBe(false)
+    expect(worlds.forGuest(created.room)).toBeNull()
+    expect(worlds.canReport(created.room, 1, 0)).toBe(false)
     worlds = wake()
     expect(await worlds.reserve(proposal, now)).toEqual(created)
     expect(publicWorldReservation(created, created.expiresAt - 10_000).ttlMs).toBe(10_000)
@@ -295,8 +295,10 @@ describe('player-created public worlds', () => {
     expect(await Promise.all([
       worlds.consume(created.room, proposal.attempt, now),
       worlds.consume(created.room, proposal.attempt, now),
-    ])).toEqual([true, false])
-    expect(worlds.forSocket(created.room, now)).toBe('joining')
+    ])).toEqual([true, true])
+    // A second connection carrying the same proof, after the first dropped before its welcome (#1443).
+    expect(worlds.forSocket(created.room, now)).toMatchObject({ pending: false })
+    expect(await worlds.consume(created.room, attempt(2), now)).toBe(false)
   })
 
   it('lists only admitted humans, pins the seeds and keeps an occupied room on host transfer', async () => {
@@ -309,13 +311,12 @@ describe('player-created public worlds', () => {
     const first = peer(), guest = peer()
     const report = async () => {
       const presence = room.presence()
-      if (!worlds.canReport(room.name, presence.players, presence.held, now)) return
+      if (!worlds.canReport(room.name, presence.players, presence.held)) return
       registry.report(room.name, presence.players, now, presence.recipeId, presence.active, presence.held, presence.seed, room.worldNameSeed)
-      if (!registry.entry(room.name)) await worlds.retire(room.name)
     }
     room.connect(first); room.receive(first, hello('Creator', rejoinSecret))
     await report()
-    expect(worlds.forGuest(created.room, now)).toMatchObject({ seed: proposal.seed, nameSeed: proposal.nameSeed })
+    expect(worlds.forGuest(created.room)).toMatchObject({ seed: proposal.seed, nameSeed: proposal.nameSeed })
     expect(registry.publicDirectory(new URLSearchParams('recipe=alpine&order=recommended'), now, MAX_ROOM_PLAYERS))
       .toMatchObject({ rows: [{ room: created.room, players: 1, name: expect.any(String) }] })
     room.connect(guest); room.receive(guest, hello('Guest'), true)
@@ -328,15 +329,12 @@ describe('player-created public worlds', () => {
     expect(room.presence()).toMatchObject({ players: 1, seed: proposal.seed })
     room.receive(guest, JSON.stringify({ type: 'leave' }))
     await report()
+    // Empty, it is listed nowhere, and still answers to its address (#1443).
     worlds = wake()
-    expect(worlds.forGuest(created.room, now)).toBeNull()
-    expect(registry.publicDirectory(new URLSearchParams('recipe=alpine&order=recommended'), now + 5000, MAX_ROOM_PLAYERS))
+    expect(worlds.forGuest(created.room)).toMatchObject({ seed: proposal.seed })
+    now += 5000
+    expect(registry.publicDirectory(new URLSearchParams('recipe=alpine&order=recommended'), now, MAX_ROOM_PLAYERS))
       .toMatchObject({ rows: [], total: 0 })
-    now++
-    const replacement = worldOf(await worlds.reserve({ ...proposal, attempt: attempt(2) }, now))
-    expect(createdPublicRoom(replacement.room)?.slot).toBe(createdPublicRoom(created.room)?.slot)
-    expect(replacement.room).not.toBe(created.room)
-    expect(worlds.forSocket(created.room, now)).toBeNull()
   })
 
   it('keeps two concurrent creations and their exact guests on separate terrain', async () => {
@@ -399,7 +397,7 @@ describe('player-created public worlds', () => {
     expect(worlds.forSocket(created.room, created.expiresAt)).toBeNull()
   })
 
-  it('returns JSON on the public Worker route and exposes metadata only after a claimed admission', async () => {
+  it('returns JSON on the public Worker route and exposes metadata from a claimed admission on, empty or not', async () => {
     const stored = new Map<string, unknown>()
     const registry = new RoomDO({
       storage: {
@@ -427,7 +425,7 @@ describe('player-created public worlds', () => {
     expect((await lookup()).status).toBe(404)
     const proof = await registry.fetch(new Request(`https://registry/public-world-claim?room=${room}`, { method: 'POST', body: proposal.attempt }))
     expect(proof.status).toBe(204)
-    expect((await lookup()).status).toBe(404)
+    expect((await lookup()).status).toBe(200)
     const report = (players: number) => registry.fetch(new Request('https://registry/report', {
       method: 'POST', body: JSON.stringify({ room: created.room, players, seed: proposal.seed, nameSeed: proposal.nameSeed }),
     }))
@@ -437,7 +435,7 @@ describe('player-created public worlds', () => {
     expect(live.headers.get('content-type')).toContain('application/json')
     expect(await live.json()).toEqual(created)
     await report(0)
-    expect((await lookup()).status).toBe(404)
+    expect((await lookup()).status).toBe(200)
   })
 
   it('returns 400 on POST /public-worlds when the request body stream aborts, and parseRequestUrl rejects malformed targets', async () => {

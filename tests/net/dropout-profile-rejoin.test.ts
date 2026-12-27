@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { type Peer, Room } from '../../server/room'
-import { DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
+import { CLOSE_BUSY, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, RENAME_INTERVAL_MS, type PlayerInfo, type ServerMessage } from '../../shared/protocol'
 import { NetClient, type PlayerColors } from '../../src/net'
 import { emptyInputLike } from './helpers'
 
@@ -368,6 +368,36 @@ describe('profile changes during a connection dropout (#949)', () => {
     } finally {
       reloaded?.setName('')
       reloaded?.dispose()
+    }
+  })
+
+  // #1443: three busy answers, about a second of a deploy, took the driver off the planet for good.
+  it('stays with a made planet through any number of busy answers and another room\'s welcome', () => {
+    vi.useFakeTimers()
+    const address = 'public-alpine#1025~3dc0856d-e59d-4239-83c5-db296a418104'
+    const h = makeRoomHarness({ room: address })
+    try {
+      h.net.conn.open()
+      h.sockets[0].openOnRoom()
+      const id = h.selfInfo()!.id
+      h.sockets[0].drop()
+      const next = () => { vi.advanceTimersByTime(5_000); return h.sockets.at(-1)! }
+      for (let i = 0; i < 6; i++) {
+        const socket = next()
+        socket.onopen?.()
+        socket.peer.close(CLOSE_BUSY, 'busy')
+      }
+      const astray = next()
+      astray.onopen?.()
+      astray.deliver(JSON.stringify({ type: 'welcome', room: 'public-alpine-1025-3dc0856d-e59d', params: {} }))
+      expect(h.sockets).toHaveLength(8)
+      expect(h.net.joinStatus).toBe('')
+      next().openOnRoom()
+      expect(h.net.connected).toBe(true)
+      expect(h.net.room).toBe(address)
+      expect(h.selfInfo()!.id).toBe(id)
+    } finally {
+      h.net.dispose()
     }
   })
 

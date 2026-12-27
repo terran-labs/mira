@@ -1,6 +1,7 @@
 /** Exterior volcanic glass. Built only for Fire and old Obsidian saves. */
 import { Fn, If, cameraPosition, color, float, max, min, mix, sin, smoothstep, time, vec3, vec4 } from 'three/tsl'
-import { RIFT, soilClassifier } from './regionalGeology'
+import * as THREE from 'three/webgpu'
+import { GLASS_FLASH, GLASS_OPEN, RIFT, soilClassifier } from './regionalGeology'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Signal = any
@@ -10,6 +11,28 @@ const soil = soilClassifier<Signal>((a, b, x) => smoothstep(a, b, x), (a, b) => 
 export function exposedGlass(height: Signal, up: Signal, rock: Signal, flow: Signal): Signal {
   return float(1).sub(soil(height, up, rock, flow)).toVar()
 }
+
+/** How open to the sky glass lies that stands `up` (its normal's height): 0 on a sheared face, 1 on an open slope. */
+const openGlass = (up: Signal): Signal => smoothstep(GLASS_OPEN[0], GLASS_OPEN[1], up)
+
+/** Holds down the sun's own highlight on open glass, and nothing else: the sky, the lamps and the daylight stay as they are. */
+class OpenGlassLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly kept: Signal) { super() }
+
+  override direct(input: Signal, builder: THREE.NodeBuilder): void {
+    if (!input.lightNode?.light?.isDirectionalLight) { super.direct(input, builder); return }
+    const flash = vec3(0).toVar()
+    super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
+    input.reflectedLight.directSpecular.addAssign(flash.mul(this.kept))
+  }
+}
+
+/** The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. */
+export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): THREE.NodeMaterial['setupLightingModel'] => Object.assign(
+  () => new OpenGlassLighting(float(1).sub(openGlass(up).mul(glass).mul(float(1).sub(paved)).mul(1 - GLASS_FLASH))),
+  // Lets the sun's node skip ground turned away from it, as it does for the standard material (terminatorNodes.ts).
+  { frontFacesOnly: true },
+)
 
 /** Distance in metres to two joint families. Fractures change direction at
  * brittle corners, then branch into thinner transverse joints. The folding
@@ -36,17 +59,19 @@ export function volcanicRifts(
       const warp = mid.mul(2.7).add(big.mul(4)).add(grit.mul(0.27)).toVar()
       // Flow banding: glass that folded over itself while it still ran. The run leans, and the ground's own noise turns
       // it as fast as the lean carries it, so nothing keeps to a level. `slow` gathers thin layers into a family round one
-      // fold and spaces them unevenly; `turn` gives each family a brighter one. They swell and pinch along their length,
+      // fold and spaces them unevenly; `turn` pushes neighbours apart by different amounts, or a broad crag would show ten
+      // stripes of one width side by side, and gives each family a brighter one. They swell and pinch along their length,
       // and lie in patches with soft ends. A layer leaves before it is finer than a few pixels, and its patch keeps a sheen.
       const run = at.dot(vec3(3.8, 4.2, -3.1)).add(big.mul(50)).add(mid.mul(44)).add(grit.mul(4.4)).toVar()
       const slow = sin(run.mul(0.43).add(mid.mul(6))).toVar(), turn = sin(run.mul(1.7)).toVar()
-      const layer = sin(run.mul(6).add(slow.mul(4)).add(grit.mul(1.5))).mul(0.5).add(0.5)
+      const layer = sin(run.mul(6).add(slow.mul(4)).add(turn.mul(2.4)).add(grit.mul(1.5))).mul(0.5).add(0.5)
       const from = float(0.45).sub(grit.mul(0.9)).sub(turn.mul(0.25)).clamp(0.1, 0.85)
       const single = smoothstep(from, 1, layer).mul(smoothstep(0, 1, turn).mul(0.4).add(0.34))
-      const patch = smoothstep(-0.3, 0.25, slow.mul(0.22).add(grit.mul(0.6)).add(mid.mul(1.5)))
+      const patch = smoothstep(-0.3, 0.25, slow.mul(0.5).add(grit.mul(0.6)).add(mid.mul(1.5)))
       const near = float(1).sub(smoothstep(0.012, 0.045, pixel))
       const stria = single.sub(0.08).mul(near).add(0.1).mul(patch)
-      out.w.addAssign(stria.mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
+      // An open slope has none: under a low sun they drew it as a contour map (#898).
+      out.w.addAssign(stria.mul(float(1).sub(openGlass(normal.y))).mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
 
       const heat = smoothstep(-0.15, 0.42, mid.add(big.mul(0.58)).add(grit.mul(0.19))).toVar()
       const width = heat.mul(0.16).add(0.035).toVar()
