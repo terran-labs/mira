@@ -2012,7 +2012,7 @@ export class ProceduralTerrain implements Terrain {
     this.byReshape = reshaping
     this.before = reshaping ? new HeightSampler(old) : null
     // What stands on this ground from here on compares itself with everything that moved since all of it last did.
-    const moved = reshaping ? changedGround(old, this.data) : null
+    const moved = this.movedNow = reshaping ? changedGround(old, this.data) : null
     const changed = this.owed = this.owed === undefined ? moved : moved && this.owed ? moved.add(this.owed) : null
     const listenersStart = longFrames.start()
     // The local and room listeners can seat the same body. Keep just one check, local to
@@ -2023,7 +2023,7 @@ export class ProceduralTerrain implements Terrain {
       for (const l of this.listeners) l()
       if (!reshaping) for (const l of this.pictures) l()
     } finally {
-      this.before = null
+      this.before = this.movedNow = null
       this.afterRockRebuild = undefined
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
@@ -3610,8 +3610,9 @@ export class ProceduralTerrain implements Terrain {
   /** The staged rebuild a reshape started, so its listeners can be told it was one. */
   private reshapeToken = -1
   private byReshape = false
-  /** The ground a reshape replaced, while its listeners run. */
+  /** The ground a reshape replaced, and where it moved, while its listeners run. */
   private before: HeightSampler | null = null
+  private movedNow: GroundTiles | null = null
   /**
    * Regenerate to what the player shaped, laid and painted. Does nothing when the ground already
    * has it, so a caller may ask whenever any of it might have changed (a stroke, a room's build arriving).
@@ -3630,6 +3631,7 @@ export class ProceduralTerrain implements Terrain {
     const rise = this.sampler.heightAt(wx, wz) - this.before.heightAt(wx, wz)
     return Number.isFinite(rise) ? rise : 0
   }
+  groundMovedNear(x: number, z: number, reach: number): boolean { return this.movedNow?.touches(x, z, reach) ?? true }
   /** Bases the player built in this world, drawn and collided by the world's base system (#542). */
   setPlayerBases(placements: readonly SpaceBasePlacement[], arrive?: BaseArrivalCue): void { this.spaceBases.setPlayerBases(placements, arrive) }
   builtSolidAt(x: number, y: number, z: number, rest: number): boolean {
