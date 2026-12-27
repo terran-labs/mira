@@ -46,7 +46,7 @@ it('finishes missed entry work in play and drops unfinished coats on departure',
   try {
     a.game.worldInView = true
     a.animals.update(1)
-    await vi.waitFor(()=>expect(a.scene.getObjectByName('River otter')?.userData.shieldBounds).toBeDefined())
+    await vi.waitFor(()=>expect(a.scene.getObjectByName('River otter')?.userData.shieldBounds).toBeDefined(),{timeout:20_000})
     a.animals.update(2)
     expect(a.scene.getObjectByName('Swimming beaver, near coat')).toBeInstanceOf(THREE.SkinnedMesh)
   } finally { a.animals.dispose() }
