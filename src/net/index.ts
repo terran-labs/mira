@@ -262,8 +262,12 @@ export interface NetContext {
   onJoinStatus?(message: string): void
   /** Keep the play address and resume target in sync before the replacement hello. */
   onPublicRoomRecovery?(room: string): void
-  /** Each welcome into the room (first entry and every rejoin). */
-  onWelcome?(): void
+  /**
+   * Each welcome into the room (first entry and every rejoin). `movedTo` is the extra public planet
+   * the server chose because those before it were full; null when the player had that seat already,
+   * asked for that very room, or is on the first planet.
+   */
+  onWelcome?(movedTo: string | null): void
   /** Restore a valid in-play reload pose before publishing the first position. */
   restoreArrivalPose?(offline?: boolean): boolean
   /**
@@ -1285,11 +1289,7 @@ export class NetClient implements System {
     } catch { /* sessionStorage optional */ }
   }
 
-  private clearAssignedSeat(base: string): void {
-    try {
-      sessionStorage.removeItem(this.publicSeatKey(base))
-    } catch { /* sessionStorage optional */ }
-  }
+  private clearAssignedSeat(base: string): void { forgetPublicSeat(base) }
 
   private wsUrl(): string {
     return roomWsUrl(this.ctx.room, this.assignedRoom, this.refusedRoom, this.ctx.meet === true)
@@ -3667,6 +3667,8 @@ export class NetClient implements System {
         this.overflowRetries = 0
         this.busyRetries = 0
         this.refusedRoom = null
+        // Seats are given lowest first, so a later planet that was not this tab's own means the first is full.
+        const movedTo = isDefaultRoom(this.ctx.room) && typeof msg.room === 'string' && msg.room.includes('#') && msg.room !== this.assignedRoom ? msg.room : null
         if (typeof msg.room === 'string' && (isDefaultRoom(this.ctx.room) || exactPublicRoom(this.ctx.room) === msg.room)) {
           this.assignedRoom = msg.room
           if (isDefaultRoom(this.ctx.room)) this.saveAssignedSeat(canonicalRoom(this.ctx.room), msg.room)
@@ -3737,7 +3739,7 @@ export class NetClient implements System {
         this.ctx.proposeAlpineCreation = false
         this.mapTimer = 0
         if (this.everWelcomed && !this.welcomed) this.sessionRejoins++
-        try { this.ctx.onWelcome?.() } catch (error) { console.error('Mira: the welcome hook failed', error) }
+        try { this.ctx.onWelcome?.(movedTo) } catch (error) { console.error('Mira: the welcome hook failed', error) }
         this.welcomed = true
         this.syncBotPlayerCount()
         if (msg.voice) void this.enterVoiceRoom(msg.id, msg.room)
@@ -4710,6 +4712,11 @@ function loadSavedPublicSeat(room: string): string | null {
   } catch {
     return null
   }
+}
+
+/** The next entry to this public room asks for no planet of its own: the server seats it as a newcomer. */
+export function forgetPublicSeat(room: string): void {
+  try { sessionStorage.removeItem(`mira.publicSeat.${canonicalRoom(room)}`) } catch { /* sessionStorage optional */ }
 }
 
 /** Build the room WebSocket URL shared by NetClient.wsUrl() and preconnectRoom() (#151). */

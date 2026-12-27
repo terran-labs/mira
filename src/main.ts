@@ -19,7 +19,7 @@ import { initializeFrozenResources } from './core/frozenResources'
 import { ResumeSession, RESUME_KEY } from './core/resume'
 import { applyStartWorld, refuseNewerLink } from './core/startWorld'
 import { createWorldEntry, freshVehicle, seatAfterRebuild } from './core/worldEntry'
-import { applyPlanet, currentPlanet, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
+import { applyPlanet, currentPlanet, currentWorldName, encodeWorld, freshAlpineWorldCode, randomSeed } from './world/planets'
 import { ALPINE_SIERRA_SETTINGS } from '../shared/alpineSierra'
 import { lobbyTwinsEnabled } from './core/twinPreview'
 import { privateTwinURL } from './ui/galaxy/privateTwinInvite'
@@ -28,7 +28,7 @@ import { canonicalNameSeed, canonicalSeed, joinRoom, namesItsOwnWorld, proposesN
 import { createdPublicRoom, exactPublicRoom, publicRoomAddress } from '../shared/publicRooms'
 import { createPublicWorld, publicWorldClaim, resolvePublicWorldLink } from './net/publicWorlds'
 import { twinWorldCode } from './ui/galaxy/twinActions'
-import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine } from './ui/parallelUniverse'
+import { ParallelUniverses, gameOnScreen, holdVeil, moveVeilLine, nextPlanetLine } from './ui/parallelUniverse'
 import { PageLifecycle } from './core/lifecycle'
 import { PauseState, type PauseControl } from './core/pause'
 import { cssGlassLine, glassShaderSelected, liquidEligible, liquidSelected, restoreGlassMaterial, liquidQualityHint, setGlassForVisit } from './ui/glassMaterial'
@@ -1002,12 +1002,12 @@ async function main(): Promise<void> {
           shell.showRoomNotice(message === ROOM_FULL_STATUS ? 'That public world is full.' : message, actions)
         } else if (!universes.onJoinStatus(message)) shell.showRoomNotice(message, [])
       },
-      onWelcome: () => {
+      onWelcome: movedTo => {
         if (joinedRoom && (proposeAlpineCreation || createdPublicRoom(joinedRoom)?.recipeId === 'alpine')) {
           // Welcome carries the established room's version, even when an old invite omitted it.
           lobbyAddress.showPlay(joinedRoom, encodeWorld())
         }
-        universes.onWelcome()
+        universes.onWelcome(nextPlanetLine(movedTo, currentPlanet(), currentWorldName(), worldNameSeed.value))
       },
       restoreArrivalPose: offline => linkStart.orSaved(() => !preparedArrival && sessionResume?.restoreOnEntry(offline) === true),
       arrivalStart,

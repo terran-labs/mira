@@ -268,6 +268,7 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       spawnPoint: () => ({ position: new Vector3(0, 2, 0), heading: 0 }),
     }
     const bots = { remote: true, vehicles: [], setPlayerCount: vi.fn(), setGear: vi.fn() }
+    const movedOn: (string | null)[] = []
     const net = new NetClient({
       game: fakeGame as never,
       terrain: fakeTerrain as never,
@@ -276,6 +277,7 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       room: 'public-volcanic',
       nameplates: { shell: docTarget.body as never, visible: () => true, presentation: () => false },
       setStatus: () => {},
+      onWelcome: movedTo => { movedOn.push(movedTo) },
     })
 
     // First connection carries assign=1 on public base.
@@ -298,6 +300,8 @@ describe('RemotePlayer.reseat and NetClient overflow / room switching', () => {
       }),
     })
     expect(store.get('mira.publicSeat.public-volcanic')).toBe('public-volcanic#2')
+    // The server chose the next planet for a newcomer: that is worth a word (#1447).
+    expect(movedOn).toEqual(['public-volcanic#2'])
     const binOnWelcome = sockets[0].sent.filter(x => x instanceof Uint8Array || ArrayBuffer.isView(x))
     expect(binOnWelcome.length).toBeGreaterThanOrEqual(1)
     const wsUrlAfterWelcome = (net as unknown as { wsUrl(): string }).wsUrl()
