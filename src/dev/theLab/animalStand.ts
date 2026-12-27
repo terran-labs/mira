@@ -12,7 +12,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
 import { qualityProfile } from '../../core/quality'
-import { drain } from '../../core/sliced'
+import { drain, nextFrame } from '../../core/sliced'
 import { CAST, hasCast, type CastFamily, type CastMember } from '../../world/creatures/cast'
 import { MEET_ANIMALS } from '../../world/meetLinks'
 import { placeOf } from '../../world/creatures/chain'
@@ -102,6 +102,8 @@ const ROUND_LOOKS = 24
 /** How far above the animal the game's camera may be, metres: somewhere among them is every level of every animal. */
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
+/** How many frames a family that is sculpted in play is waited for. */
+const LATE = 3600
 
 const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler; leads: LeadKeeper }>()
 /** Make this planet the world in force, and its ground. The ground is kept: a second animal of the same world opens at once. */
@@ -141,7 +143,10 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   const family = CAST.find(each => each.id === id)
   if (!family?.matches(data)) throw new Error(`${world} has no ${id}`)
   const covers: Partial<System>[] = []
-  const game = { scene, camera, isPaused: false, add(system: System) { covers.push(system) }, remove() {} } as unknown as Game
+  const game = {
+    scene, camera, isPaused: false, worldInView: false, add(system: System) { covers.push(system) }, remove() {},
+    quality: { preparePostChange(_label: string, apply: () => void) { apply() } },
+  }
   // No hull comes near them here, so nobody needs a force field.
   faunaShield.value = 0
   const profile = qualityProfile as { value: number }, before = profile.value
@@ -149,7 +154,7 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   setDayClock(() => clock)
   profile.value = phone ? 1 : 2
   try {
-    const made = family.create({ data, sampler, game, liquidHeightAt: () => 0, leads: leads.plan })
+    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0, leads: leads.plan })
     // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
     const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     for (const name of ASKED) cast.whereabouts?.(name, EPOCH)
@@ -157,6 +162,14 @@ async function mountFamily(id: string, world: string, phone: boolean) {
     for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
     const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
+    // The manatees and the glass birds are sculpted once the world is in view, a piece a frame, and the birds wait for
+    // their glass to have been drawn as well.
+    game.worldInView = !drawnBy(scene).size
+    for (let frame = 1; frame < LATE && !drawnBy(scene).size; frame++) {
+      run(EPOCH + frame / 60, 1 / 60)
+      scene.traverse(node => { if (node.name === 'Wildlife glass warm-up') (node.onAfterRender as () => void)() })
+      await nextFrame()
+    }
     return { cast, scene, camera, sampler, run }
   } finally { profile.value = before }
 }
