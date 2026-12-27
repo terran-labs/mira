@@ -19,7 +19,9 @@ import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
 
 /** How far a Glasswing's open wing reaches from the middle of it, metres. */
-const WING = 2.3
+export const GLASSWING_REACH = 2.3
+/** A bird higher than this over the Emberling flies above the picture of it, metres. */
+const OVERHEAD = 3
 
 export const FIRE_GLASS_BIRDS = {
   id:'fire-glass-birds',
@@ -89,8 +91,9 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) 
     })
     if (runner !== undefined) {
       // A Glasswing's open wing once stood between the lens and these small ones, and filled half the picture (27 December 2026).
+      // Only the low ones: counting those overhead gave the good places away, and a friend was left behind the one bird on the ground.
       const at = planWhereabouts(plan,0,runner,t,land)
-      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:flock.map(({x,z}) => ({x,z,wide:WING})),about }
+      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:flock.filter(({y}) => y < at.y+OVERHEAD).map(({x,z}) => ({x,z,wide:GLASSWING_REACH})),about }
     }
     if (glider===undefined) return
     return {...flock[glider],herd:flock.filter((_,i)=>i!==glider),keep:7,long:4,about}
