@@ -1474,6 +1474,10 @@ function tryApplySiteRoads(
     return false
   }
 
+  const maxGrade = 0.262 // ~14.7 deg, safely below 15 deg cap
+  const maxCross = 0.067 // ~3.83 deg, safely below 4 deg cap
+  let valid = true
+
   for (const [i, rec] of best) {
     const { row, col, d2, targetY, ends } = rec
     const dist = Math.sqrt(d2)
@@ -1481,9 +1485,13 @@ function tryApplySiteRoads(
     const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, dist)
     const oldBlendEnd = reach - (ROAD_SHOULDER - shoulderBlend) * stripWeight
     const oldWeight = oldD > ROAD_FLAT_HALF && dist <= ROAD_FLAT_HALF ? 1 : smoothstep(ROAD_FLAT_HALF, oldBlendEnd, oldD)
-    const nextY = inCavernGround(col, row)
-      ? heights[i]
-      : heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
+    const gradedY = heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
+    if (inCavernGround(col, row)) {
+      if (Math.abs(gradedY - heights[i]) > 0.05) { valid = false; break }
+      saveAndWrite(i, heights[i], Math.min(oldD, dist))
+      continue
+    }
+    const nextY = gradedY
     const nextD = Math.min(oldD, dist)
     saveAndWrite(i, nextY, nextD)
     if (row === 0 || col === 0) {
@@ -1493,9 +1501,6 @@ function tryApplySiteRoads(
     }
   }
 
-  const maxGrade = 0.262 // ~14.7 deg, safely below 15 deg cap
-  const maxCross = 0.067 // ~3.83 deg, safely below 4 deg cap
-  let valid = true
   for (let pi = 0; valid && pi < allPolys.length; pi++) {
     const pts = allPolys[pi].pts
     for (let i = 2; i < pts.length; i++) {
@@ -1504,8 +1509,8 @@ function tryApplySiteRoads(
       if (len < 0.5) continue
       const ha = sampler.heightAt(a.x, a.z), hb = sampler.heightAt(b.x, b.z)
       if (Math.abs(hb - ha) / len > maxGrade) { valid = false; break }
-      // Match roads.test.ts interior() span (i >= 8 && i <= pts.length - 9) with 1-pt margin.
-      if (i >= 7 && i <= pts.length - 8) {
+      // Match roads.test.ts interior() span (a = pts[8] .. pts[pts.length - 9]) with 1-pt margin.
+      if (i >= 9 && i <= pts.length - 6) {
         if (Math.abs(ha - a.y) > 0.72) { valid = false; break }
         const nx = -(b.z - a.z) / len, nz = (b.x - a.x) / len
         const cross = Math.abs(
