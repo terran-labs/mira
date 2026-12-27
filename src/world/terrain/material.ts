@@ -30,7 +30,7 @@ import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
 import { applyFireHistory } from './fireHistoryShading'
-import { exposedGlass, volcanicRifts } from './volcanicRifts'
+import { dulledGlass, exposedGlass, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -59,7 +59,7 @@ import {
 import { marsBasalt, marsRockRoughness, marsWallColour, marsWallRelief } from './marsStrata'
 import {
   BADLANDS_ALKALI_ROUGHNESS, BADLANDS_BASALT_ROUGHNESS, BADLANDS_PROVINCE_COLORS,
-  GLASS_DULLED, KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
+  GLASS_ASH, KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
   BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM, RIB_FULL,
@@ -2829,12 +2829,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   // A place's own fields, as the two world layers below read them: the terrain hands in its pixel's, a
   // plant's foot hands in its own (#1067). `road` is what a road or a pad does to the layer; bare ground has none.
-  type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode }
+  type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode; up: GroundNode }
   type RoadOver = { paved: GroundNode; rut: GroundNode; keep: GroundNode }
 
   /** Black obsidian flows over Fire's rust soil, laid onto `out` by `mask` (evalKalraithObsidian, #690). */
   const paintObsidian = (out: GroundNode, mask: GroundNode, place: GroundPlace, road?: RoadOver, bedTone?: GroundNode | null): void => {
-    const { y, big, mid, fine, cliff, rockAmount } = place
+    const { y, big, mid, fine, cliff, rockAmount, up } = place
     const obs = mask.toVar()
     If(obs.greaterThan(0.005), () => {
       const edgeMask = obs.mul(float(1).sub(obs)).mul(4)
@@ -2856,8 +2856,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(deep))
       const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
       const obsTerrain = mix(obsGround, obsCliff, max(cliff, rockAmount.mul(0.75)))
+      // Ash on open glass lets the soil's colour through; a road is swept (GLASS_ASH).
+      const ash = float(1).sub(dulledGlass(up).mul(road ? float(1).sub(road.paved) : 1).mul(GLASS_ASH))
+      const cover = obsCrisp.mul(KALRAITH_GLASS_COVER).mul(ash)
       if (!road) {
-        out.assign(mix(mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32)), obsTerrain, obsCrisp.mul(KALRAITH_GLASS_COVER)))
+        out.assign(mix(mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32)), obsTerrain, cover))
         return
       }
       const { paved, rut, keep } = road
@@ -2866,7 +2869,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsRoadBlend = smoothstep(0.06, 0.9, paved.add(fine.mul(0.1)).clamp(0, 1))
       const obsCol = mix(obsTerrain, obsRoad, obsRoadBlend.mul(0.92))
       const soilScorched = mix(out, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), scorchedRim.mul(0.32).mul(float(1).sub(paved)))
-      out.assign(mix(soilScorched, obsCol, obsCrisp.mul(KALRAITH_GLASS_COVER).mul(keep)))
+      out.assign(mix(soilScorched, obsCol, cover.mul(keep)))
     })
   }
 
@@ -3197,7 +3200,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         // Kalraith dual-geology (#690): coalesced black obsidian lava-flow veins interwoven through
         // Volfana's Martian rust soil, with crisp cooled-lava tongues at vein edges and dark
         // crushed-obsidian slate roads where routes cross veins.
-        paintObsidian(out, curKalraithObs, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
+        paintObsidian(out, curKalraithObs, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount, up: vec3(surfaceNormal).y }, {
           paved, rut,
           // Keep procedural route-look flagstones/pass readable where routes cross obsidian provinces (#319).
           keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
@@ -3208,12 +3211,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (legacyObsidian) {
         const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
-        paintObsidian(out, curKalraithObs.mul(natural), { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount })
+        paintObsidian(out, curKalraithObs.mul(natural), { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount, up: vec3(surfaceNormal).y })
       }
       if (withBadlands) {
         // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
         // hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
-        paintBadlandsProvinces(out, curBadlandsProv, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
+        paintBadlandsProvinces(out, curBadlandsProv, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount, up: vec3(surfaceNormal).y }, {
           paved, rut, keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
         }, { shift: curBed ? float(curBed.x) : null })
       }
@@ -3544,9 +3547,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
       : shoreWet
     const wetted = (r: GroundNode): GroundNode => withWetShore ? wetGroundRoughness(r, mid, sheenWet) : r
-    // How much of the ground is polished glass: all bare glass on a sheared face, none where it lies open to the sky (GLASS_DULLED).
+    // How much of the ground is polished glass: all of it on a sheared face and on a swept road, none on an open slope.
     const polished: GroundNode = biomeKalraith || biomeSeam
-      ? curKalraithObs.mul(float(1).sub(smoothstep(GLASS_DULLED[0], GLASS_DULLED[1], vec3(surfaceNormal).y))).toVar()
+      ? curKalraithObs.mul(float(1).sub(dulledGlass(vec3(surfaceNormal).y).mul(float(1).sub(curRoadPad.paved)))).toVar()
       : curKalraithObs
     // Volcanic glass: narrow polished bands catch grazing light. Tracks and pads are left alone. It goes in ahead of
     // `steadyHighlight`: taken off afterwards it undid that guard on every ledge a pixel wide, which then mirrored the
@@ -4741,7 +4744,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const cliff = float(g.cliff).toVar(), big = float(g.big).toVar(), mid = float(g.mid).toVar(), fine = float(g.grit).toVar()
       // The drawn ground's fine grit takes this much of its colour on average.
       const out = vec3(g.col).mul(0.96).toVar()
-      const place = { y: at.y, big, mid, fine, cliff, rockAmount: g.rockAmount }
+      const place = { y: at.y, big, mid, fine, cliff, rockAmount: g.rockAmount, up: n.y }
       if (layers.fire) {
         If(uKalraithObs.greaterThan(0.5), () => {
           const obsidian = exposedGlass(at.y, n.y, reading.rock, evalKalraithObsidian(at))
