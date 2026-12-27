@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { beforeAll, describe, expect, it } from 'vitest'
-import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, FIXED_HZ, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import type { System } from '../../src/core/Game'
 import { createVehicle, isVehicleAvailable, type VehicleKind } from '../../src/vehicles'
 import { Materialize } from '../../src/vehicles/effects/Materialize'
@@ -8,6 +8,7 @@ import { Omega } from '../../src/vehicles/omega/Omega'
 import { loadOmegaShape } from '../../src/vehicles/omega/stockBase'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { Rey } from '../../src/vehicles/rey/Rey'
+import { reyBootSize, reyWalkSpeed } from '../../src/vehicles/rey/params'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
 import { harness } from './harness'
 
@@ -22,7 +23,7 @@ function bank(degrees: number, initialKind: VehicleKind = 'buggy', heading = Mat
   const normal = new T.Vector3(0, 1, 0).applyQuaternion(slope)
   terrain.heightAt = (x, z) => -(x * normal.x + z * normal.z) / normal.y
   terrain.normalAt = (_x, _z, out) => out.copy(normal)
-  markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(300, 0.5, 300).setRotation(slope)
+  const floor = markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(300, 0.5, 300).setRotation(slope)
     .setTranslation(-normal.x / 2, -normal.y / 2, -normal.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
   world.step()
   const systems = new Set<System>()
@@ -74,10 +75,63 @@ function bank(degrees: number, initialKind: VehicleKind = 'buggy', heading = Mat
     world.free()
   }
 
-  return { world, game, terrain, normal, slot, swapper, materialize, presentation, step, placeStanding, frame, dispose }
+  return { world, game, terrain, normal, floor, slot, swapper, materialize, presentation, step, placeStanding, frame, dispose }
 }
 
 describe('standing switch and Rey boarding slope hold (#1345)', () => {
+  it('keeps planted boots still for ten seconds without pinning Rey against a shove, wave or tilting slab', () => {
+    const tolerance = .001 * reyBootSize.value
+    const rows: string[] = []
+    for (const degrees of [0, 15, 24]) for (const heading of [-Math.PI / 2, Math.PI / 2, 0]) for (const fps of [30, 60]) {
+      const b = bank(degrees, 'rey', heading)
+      try {
+        const rey = b.slot.current, body = rey.body
+        rey.standHold = true
+        b.placeStanding(rey, heading)
+        const start = new T.Vector3().copy(body.translation())
+        let drift = 0, speed = 0, accumulator = 0
+        for (let frame = 0; frame < 10 * fps; frame++) {
+          accumulator += FIXED_HZ
+          while (accumulator >= fps) {
+            b.step(rey)
+            accumulator -= fps
+            const p = body.translation(), v = body.linvel(), w = body.angvel()
+            drift = Math.max(drift, Math.hypot(p.x - start.x, p.y - start.y, p.z - start.z))
+            speed = Math.max(speed, Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z) * rey.restHeight())
+          }
+          rey.update(1 / fps, accumulator / fps)
+        }
+        const name = [degrees, heading === 0 ? 'across' : heading < 0 ? 'up' : 'down', fps].join('/')
+        rows.push(name + ' ' + (1000 * drift).toFixed(4) + ' ' + (1000 * speed).toFixed(4))
+        expect(rey.wheelsGrounded, name).toBe(2)
+        expect(rey.standHold, name).toBe(true)
+        expect.soft(drift, name).toBeLessThan(tolerance)
+        // A motionless pose with residual velocity would still refuse boarding.
+        expect.soft(speed * .25, name).toBeLessThan(tolerance)
+
+        if (degrees === 0 && heading === 0) {
+          const tilt = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 12)
+          b.normal.set(0, 1, 0).applyQuaternion(tilt)
+          b.floor.setRotation(tilt)
+          b.floor.setTranslation(b.normal.clone().multiplyScalar(-.5))
+          b.step(rey, 10)
+          expect(body.translation().y - start.y, 'tilting slab').toBeGreaterThan(tolerance)
+        } else if (degrees === 0 && heading > 0) {
+          b.terrain.liquidHeightAt = () => start.y + rey.restHeight()
+          b.step(rey, 10)
+          expect(body.translation().y - start.y, 'rising water').toBeGreaterThan(tolerance)
+        } else {
+          // A lateral collision must survive the next controller update.
+          const push = new T.Vector3(Math.sin(AZIMUTH), 0, Math.cos(AZIMUTH))
+          body.applyImpulse(push.clone().multiplyScalar(body.mass() * reyWalkSpeed.value), true)
+          b.step(rey)
+          expect(new T.Vector3().copy(body.translation()).sub(start).dot(push), name).toBeGreaterThan(tolerance)
+        }
+      } finally { b.dispose() }
+    }
+    console.info('Rey bank/heading/fps, maximum travel (mm) and speed at boot height (mm/s)\n' + rows.join('\n'))
+  })
+
   const standingTargets: { from: VehicleKind; to: VehicleKind; config: number; degrees: number }[] = [
     { from: 'buggy', to: 'omega', config: 0, degrees: 19 },
     { from: 'buggy', to: 'omega', config: 0, degrees: 25 },

@@ -93,6 +93,7 @@ const REY_INERTIA_Y = 4.0
 const REY_INERTIA_Z = 6.5
 const CAPSULE_HALF_HEIGHT = 0.56
 const CAPSULE_RADIUS = 0.36
+const MASS_CENTRE_Y = -0.05
 
 /** Nimble speeder-bike tuning for Rey's energy hoverboard on Stage 3's shared ChassisStability primitives (#570 Stage 4). */
 export const REY_SPEEDER_MAGLEV: Readonly<MaglevAttitudeTune> = {
@@ -273,7 +274,7 @@ export class Rey extends Vehicle {
     )
     this.body.setAdditionalMassProperties(
       REY_MASS,
-      { x: 0, y: -0.05, z: 0 },
+      { x: 0, y: MASS_CENTRE_Y, z: 0 },
       { x: REY_INERTIA_X, y: REY_INERTIA_Y, z: REY_INERTIA_Z },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
@@ -640,13 +641,17 @@ export class Rey extends Vehicle {
     }
 
     if (this.standHold && this.groundedNow) {
-      // Hold Rey in place on banks up to 25 degrees after a standing switch until input arrives (#1345).
-      const vn = v.x * nx + v.y * ny + v.z * nz
-      const vtx = v.x - vn * nx, vty = v.y - vn * ny, vtz = v.z - vn * nz
-      this.tmpImpulse.x = m * (-vtx - g * nx * ny * dt)
-      this.tmpImpulse.y = m * (-vty + g * (1 - ny * ny) * dt)
-      this.tmpImpulse.z = m * (-vtz - g * nz * ny * dt)
-      this.writer.applyImpulse(this.tmpImpulse, true)
+      // Balance gravity throughout Rapier's substeps. A single uphill impulse
+      // at the start of each tick walks the capsule up the bank (#1345).
+      // Leave velocity alone so an impact can still knock him off his spot.
+      const weight = m * g
+      const normal = this.surfNormal.set(nx, ny, nz)
+      const reaction = weight * ny
+      this.writer.addForce(this.supportOffset.set(0, weight, 0).addScaledVector(normal, -reaction))
+      // The normal reaction passes through the lower cap's centre, below the
+      // centre of mass. Balance its turning moment as well as the slope force.
+      this.writer.addTorque(this.supportTorque.crossVectors(this.tmpUp, normal)
+        .multiplyScalar((CAPSULE_HALF_HEIGHT + MASS_CENTRE_Y) * reaction))
       return
     }
 
