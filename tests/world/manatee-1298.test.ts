@@ -85,6 +85,7 @@ it.each([true, false])('keeps four distinct bodies, paddle tips and flippers whe
   } finally { family.dispose() }
 })
 
+const SURVEY = { timeout: 25_000 }
 const settings = settingsForRecipe(PLANETS.find(p => p.id === 'swamp')!)
 function marsh(seed: number) {
   const sampler = new HeightSampler(sharedTerrain(seed, settings))
@@ -456,7 +457,9 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
     t += 1
     gardeners.route = { ...waft }
     family.update(3)
-    await vi.waitFor(() => expect(family.home).toBeDefined())
+    // The survey runs two milliseconds at a time between timers. On a busy machine that takes
+    // longer than waitFor's one second.
+    await vi.waitFor(() => expect(family.home).toBeDefined(), SURVEY)
     family.update(4)
     expect(root.position.equals(held)).toBe(true)
     expect(calls).toHaveLength(1)
@@ -476,7 +479,7 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
     expect(top.visible).toBe(false)
     clock += GLIDE_SECONDS + .1
     family.update(8)
-    await vi.waitFor(() => expect(family.home?.water).toBe(altitude + 1))
+    await vi.waitFor(() => expect(family.home?.water).toBe(altitude + 1), SURVEY)
     family.update(9)
     expect(family.roots.every(m => m.position.toArray().every(Number.isFinite))).toBe(true)
   } finally {
