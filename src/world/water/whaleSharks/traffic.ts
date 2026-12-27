@@ -137,29 +137,28 @@ export class SharkTraffic {
         best = car.id
       }
     }
-    // Limit in world axes so a turn cannot swing the old offset through
-    // a hull. Only then choose the dive under the hulls actually in reach.
-    const dx = side * fz - last.x, dz = -side * fx - last.z
+    // A cell boundary can change the target by several metres at a
+    // corner. Clip the goal, then limit the step in world axes.
+    let tx = side * fz, tz = -side * fx
+    const { grid } = plan, bottom = plan.sea - y + .12 * length + 1
+    if (side && grid.n && grid.depth[cellOf(grid, plan.size, x + tx, z + tz)] < bottom) {
+      const cell = grid.cell
+      const u = (wrapCoord(x, plan.size) + plan.size / 2) % cell
+      const v = (wrapCoord(z, plan.size) + plan.size / 2) % cell
+      tx = Math.max(-u, Math.min(tx, cell - u - .001))
+      tz = Math.max(-v, Math.min(tz, cell - v - .001))
+    }
+    const dx = tx - last.x, dz = tz - last.z
     const fraction = strokeFraction(dx * dx + dz * dz, step * step, 1)
-    out.x = fraction < 1 ? last.x + dx * fraction : side * fz
-    out.z = fraction < 1 ? last.z + dz * fraction : -side * fx
+    out.x = fraction < 1 ? last.x + dx * fraction : tx
+    out.z = fraction < 1 ? last.z + dz * fraction : tz
     if (!out.x && !out.z && !last.down && !cars.length) {
       out.down = 0
       return false
     }
-    let px = x + out.x, pz = z + out.z
-    let room = diveRoom(plan, px, y, pz, length)
-    if (room < 0) {
-      // The lateral stroke would enter a cell shallower than the
-      // undisturbed route. Stay on the safe side of its boundary.
-      const cell = plan.grid.cell
-      const u = (wrapCoord(x, plan.size) + plan.size / 2) % cell
-      const v = (wrapCoord(z, plan.size) + plan.size / 2) % cell
-      out.x = Math.max(-u, Math.min(out.x, cell - u - .001))
-      out.z = Math.max(-v, Math.min(out.z, cell - v - .001))
-      px = x + out.x; pz = z + out.z
-      room = diveRoom(plan, px, y, pz, length)
-    }
+    // Check the bed and hulls where this stroke actually ends.
+    const px = x + out.x, pz = z + out.z
+    const room = diveRoom(plan, px, y, pz, length)
     for (const car of cars) {
       if (car.id === rider) continue
       const dx = wrapDelta(car.x, px, plan.size) - dt * (car.vx ?? 0)
@@ -171,10 +170,11 @@ export class SharkTraffic {
       const weight = fade(end, end + (visit ? .35 : 1.65) * length, along) * fade(.55 * keep, keep + 1, Math.abs(dy))
       if (weight) down = Math.max(down, weight * bowAround(dy, across, keep))
     }
-    // The ground has priority even during a limited return to the route.
-    const applied = Math.max(last.down - step, Math.min(last.down + step, down))
-    out.down = Math.max(0, Math.min(applied, room))
-    return fraction < 1 || applied !== down
+    // Negative room calls for a climb, bounded by the water surface
+    // and the same stroke allowance as the dive.
+    const target = Math.max(Math.min(0, y - plan.sea + .12 * length + 1), Math.min(down, room))
+    out.down = Math.max(last.down - step, Math.min(last.down + step, target))
+    return fraction < 1 || out.down !== target
   }
 
   private readonly here = { x: 0, z: 0, down: 0 }

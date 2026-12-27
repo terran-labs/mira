@@ -216,6 +216,25 @@ describe('whale sharks make room for vehicles (#1426)', () => {
     expect(jump).toBeLessThanOrEqual(.5)
   })
 
+  it('turns back from a shallow corner without snapping sideways to the cell edge', () => {
+    const depth = new Float32Array(64).fill(40)
+    const plan = { ...archipelagoPlan(), size: 256, grid: { n: 8, cell: 32, depth, safe: new Uint8Array(64).fill(1) } }
+    const m = plan.families[0].members[0], y = plan.sea - 7
+    depth[4 * 8 + 4] = 7 + .12 * m.length // The route is 1 m west of this corner.
+    const traffic = new SharkTraffic(() => [{ id: 8, x: -1, y, z: 0, radius: 2.5 }])
+    const step = plan.cruise * FIXED_DT
+    let last = 0, peak = 0
+    for (let i = -1; i <= Math.ceil(m.length / step); i++) {
+      const p = { ...newPose(), x: -1, y, z: i * step, vz: plan.cruise }
+      traffic.bend(plan, m, i * FIXED_DT, p, false, false)
+      if (i < 0) expect(p.x).toBeGreaterThan(3)
+      else peak = Math.max(peak, Math.abs(p.x - last))
+      last = p.x
+    }
+    expect(peak).toBeLessThanOrEqual(step + 1e-8)
+    expect(last).toBeLessThan(0)
+  })
+
   it('passes a stopped submarine on one curve, including for a second observer arriving beside it', () => {
     const plan = archipelagoPlan(), family = plan.families[0], m = family.members[0]
     const road = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
