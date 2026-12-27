@@ -397,7 +397,7 @@ async function main(): Promise<void> {
 
   let worldAttached = false
   let initialChoiceKind: string | undefined
-  let linkVehicle: 'buggy' | undefined
+  let linkVehicle: 'buggy' | 'hovercraft' | undefined
   // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
   // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
   // float off the bed unless the visitor explicitly named `?vehicle=`.
@@ -450,10 +450,12 @@ async function main(): Promise<void> {
     await firstWorld.gap()
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259), then a matching resume or saved preference.
+    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259) or one that floats for a link that begins at sea (#1065),
+    // then a matching resume or saved preference.
     const choice = readVehicleChoice()
     initialChoiceKind = choice.vehicleKind
-    linkVehicle = !saved && !query.has('vehicle') && linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy' : undefined
+    linkVehicle = saved || query.has('vehicle') ? undefined : linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy'
+      : linkStart.afloat && choice.vehicleKind !== 'hovercraft' ? 'hovercraft' : undefined
     const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())

@@ -21,7 +21,7 @@ import { resolvedQualityProfile } from '../../../core/quality'
 import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude, worldSeed } from '../../../../shared/params'
-import { nearestImage } from '../../../../shared/wrap'
+import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
 import { freezeMatrix } from '../../staticMatrix'
@@ -32,6 +32,7 @@ import { alpineRevision } from '../../terrain/settings'
 import { hasAlpineFaunaHabitat, hasGlacialBasin, usesGlacialBasinPasses } from '../../terrain/worldTraits'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
+import { memberOf, type Whereabouts } from '../meet'
 import { planFlightSteps, type FlightPlan, type FlightSpec, type FlightWorld } from '../flight/plan'
 import { flightPose, newFlightPose, type FlightPose } from '../flight/pose'
 import { FaunaBatch } from '../worldFauna/batch'
@@ -48,6 +49,8 @@ import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
 
 /** Tallest Alpine canopy plus a margin: the clear air a bird keeps under it in cruise. */
 export const ALPINE_CANOPY = 38
+/** How tall a link takes an eagle for, metres: the body, sitting or on open wings. */
+const EAGLE_TALL = .8
 /** How far from the lake the birds range, metres. */
 export const ALPINE_SKY_RANGE = 460
 
@@ -353,9 +356,29 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     group.removeFromParent()
   }
 
+  /** The eagles, for a link (`golden-eagle`, and `golden-eagle:1` the mate): by their plan, high over the valley or on their crag. */
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    const which = memberOf(animal, 'golden-eagle')
+    if (which === undefined || which > 1 || disposed || !Number.isFinite(t)) return undefined
+    const place = (i: number) => {
+      const f = flightPose(plan.paths[i], t, newFlightPose()), hx = Math.cos(f.yaw), hz = -Math.sin(f.yaw)
+      // On the crag its feet are at the place, and in the air the middle of it is.
+      return { x: size > 0 ? wrapCoord(f.x, size) : f.x, y: f.y - EAGLE_TALL / 2 * (1 - f.perched), z: size > 0 ? wrapCoord(f.z, size) : f.z, hx, hz }
+    }
+    const at = place(which), mate = place(1 - which), crag = plan.paths[0].perches[0] ?? home
+    if (!Number.isFinite(at.x + at.y + at.z)) return undefined
+    // From the side away from the mate, who is then beyond it in the picture and never before it.
+    const dx = size > 0 ? wrapDelta(at.x, mate.x, size) : mate.x - at.x, dz = size > 0 ? wrapDelta(at.z, mate.z, size) : mate.z - at.z, side = dx * at.hz - dz * at.hx > 0 ? -1 : 1
+    return {
+      ...at, tall: EAGLE_TALL, long: 1.2, herd: [mate],
+      film: { back: aspect => aspect < 1 ? 5.6 : 4.6, sides: [.8, 1.15, .5, -.8, -1.15].map(a => a * side), up: .55, shore: { x: crag.x, z: crag.z } },
+      about: () => ({ home: at.x, hour: 11, way: [] }),
+    }
+  }
+
   made.drop = dispose
   update(0)
-  return { update, dispose, plan, birds }
+  return { update, dispose, whereabouts, plan, birds }
 }
 
 /** The Alpine sky lives wherever the Alpine valley animals do. */

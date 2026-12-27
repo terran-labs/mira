@@ -18,6 +18,9 @@ import { glassBankSteps, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
 
+/** How far a Glasswing's open wing reaches from the middle of it, metres. */
+const WING = 2.3
+
 export const FIRE_GLASS_BIRDS = {
   id:'fire-glass-birds',
   matches: data => isFeaturePermitted(resolveBiomeContext({ settings:data.settings }),'fauna:fire-glass-birds'),
@@ -78,16 +81,18 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) 
     if (disposed || !present || !faunaRange.value) return
     const runner = memberOf(animal,'emberling'), glider = memberOf(animal,'glasswing')
     const about = () => ({home:bank.x,way:[...roosts,...planWay(plan,0,t,land)],hour:17})
-    if (runner !== undefined) {
-      const at = planWhereabouts(plan,0,runner,t,land)
-      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,about }
-    }
-    if (glider===undefined || glider>=roosts.length) return
+    if (runner === undefined && (glider===undefined || glider>=roosts.length)) return
     const flock = roosts.map((at,i) => {
       const f = gliderFrame()
       glassFlight(bank,i,t,land,f,at)
       return {x:f.x,y:f.y-.45,z:f.z,hx:f.hx,hz:f.hz,tall:.95}
     })
+    if (runner !== undefined) {
+      // A Glasswing's open wing once stood between the lens and these small ones, and filled half the picture (27 December 2026).
+      const at = planWhereabouts(plan,0,runner,t,land)
+      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:flock.map(({x,z}) => ({x,z,wide:WING})),about }
+    }
+    if (glider===undefined) return
     return {...flock[glider],herd:flock.filter((_,i)=>i!==glider),keep:7,long:4,about}
   }
   function dispose() {

@@ -13,6 +13,10 @@ import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { groveShade } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
+import { onPlanetDay } from './planetDay'
+
+// His round is planned by Alpine's own day, as the page binds it, and not by the 720 s a fresh page has on Fire.
+onPlanetDay('alpine')
 
 function valley(seed: number) {
   const alpine = planetById('alpine')!

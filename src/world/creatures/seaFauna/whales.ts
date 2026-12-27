@@ -24,6 +24,7 @@ import { tropicWhaleSteps } from './models/tropicWhale'
 import { whaleLight } from './models/tropicWhaleLight'
 import { seaSkin } from './skin'
 import { findWhaleSite, findWhaleSiteSteps, WHALE_REACH, type WhaleSite } from './whaleSite'
+import { whaleSeat } from './whaleSeat'
 import { WhaleVisitor } from './whaleVisitor'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
 import { WhaleBreath } from './whaleBreath'
@@ -269,7 +270,7 @@ export class GreatWhales {
   }
 
   whereabouts(animal: string, t: number, water: SwimSea): Whereabouts | undefined {
-    const index = animal === 'great-whales' ? 0 : animal === 'great-whale-calf' ? 2 : -1
+    const index = animal === 'great-whales' || animal === 'great-whale' ? 0 : animal === 'great-whale-calf' ? 2 : -1
     if (index < 0 || !Number.isFinite(t)) return
     const site = water === this.water && this.length === tropicWhaleLength.value
       ? this.site : findWhaleSite(this.data, water, tropicWhaleLength.value)
@@ -277,7 +278,11 @@ export class GreatWhales {
     const { position, turn } = this.forecast(index, site, water.sea, t)
     const h = new THREE.Vector3(1, 0, 0).applyQuaternion(turn).setY(0).normalize()
     const size = this.data.size
-    return { x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z }
+    return {
+      x: wrapCoord(position.x, size), y: position.y, z: wrapCoord(position.z, size), hx: h.x, hz: h.z,
+      // The link's own name: at night one of the two adults is always up, and by day they rise only to a visitor.
+      ...(animal === 'great-whale' ? { about: () => ({ home: site.x, hour: 23, way: [], seat: (at: number) => whaleSeat(site, size, water.sea, at) }) } : {}),
+    }
   }
 
   /** The map, Search and a pinned guide share one adult. Near the

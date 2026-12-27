@@ -8,7 +8,7 @@ import * as THREE from 'three/webgpu'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
-import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL } from '../../src/core/linkCamera'
+import { LINK_POSE_CLEAR, LINK_POSE_FAR, LINK_POSE_HULL, linkCameraHold } from '../../src/core/linkCamera'
 import { CROWD_LENS, MEET, MEET_ANIMALS, MEET_BERTH, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_LEAST, MEET_LENS, MEET_NEAREST, MEET_SMALL, MEET_STAY, meetFind, memberOf, meetReply, meetThrough, planWhereabouts, type MeetGround } from '../../src/world/creatures/meet'
 import { createCast } from '../../src/world/creatures/cast'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
@@ -17,8 +17,8 @@ import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
-import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
-import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
+import { effectiveDayLength, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import { waterRiverLines } from '../../src/world/water/falls'
 import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
@@ -119,6 +119,8 @@ function worldOf(planet: RecipeId) {
   const seed = canonicalSeed(planet)
   setDayClock(() => T)
   applyPlanet(planet, seed, { nameSeed: 1, fresh: true })
+  // The planet's own day, as the page binds it (Environment, `bindDayClock`): Bigfoot's and the elk's rounds are planned by it.
+  params.set(sunDayLength.def.id, planetDayLength(planet), 'preset')
   snapSeaLevel()
   // The seam sealed, the caves open and Fire without the trees its plants replaced, as the game makes them ready.
   // This writes to the shared world, which is safe here: the copy on disk is saved before, the one in memory is this file's alone,
@@ -194,7 +196,8 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
       for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && name !== 'waft') {
         const start = meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T - MEET_LATER, ground)
         expect(start?.position, `a link to ${name}`).toBeDefined()
-        if (!start?.position || (name === 'yeti' && !start.pose)) continue
+        // One the lens goes with leaves its visitor on dry ground, where Daydream waits for their first touch (main.ts).
+        if (!start?.position || (name === 'yeti' && !start.pose) || start.pose?.turn) continue
         expect(wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
       }
     } finally { fauna?.dispose() }
@@ -298,6 +301,78 @@ describe('a link to an animal', () => {
       console.info('[meet any]', { starts, lenses })
       expect(lenses, 'opened from behind the vehicle, as a speck').toBe(starts)
     } finally { fauna!.dispose() }
+  }, 120_000)
+
+  // The manatees' picture went back to the Buggy after five seconds (27 December 2026), and an eagle or a dolphin would leave a lens
+  // that only slides beside it.
+  it('keeps an animal in the picture for as long as nobody touches the controls, wherever it swims or flies', () => {
+    const wrong: string[] = [], seen: Record<string, string> = {}
+    for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga'] as const) {
+      const { fauna, ground, size } = worldOf(MEET[name].planet)
+      try {
+        let looks = 0, lost = 0, least = Infinity, hidden = 0
+        for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 4; i++) {
+          const now = T + i * 211, say = `${name}, ${i}, ${aspect.toFixed(1)}`, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
+          const early = meetReply(name, ask, now - MEET_LATER, ground, aspect, [], 0), start = early?.position && meetReply(name, ask, now, ground, aspect, [], 0, early.position)
+          if (!start?.position || !start.pose?.turn) { wrong.push(`${say}: no lens that goes with it`); continue }
+          const { position: car, pose } = start, follow = start.follow!, wet = ground.liquidHeightAt(pose.x, pose.z) > pose.y
+          let lens: MeetPose = pose, freed = 0
+          const hold = linkCameraHold({ armHeld: true, holdArm() {}, holdLine() {}, releaseArm() { freed++ }, holdPose(p) { if (p) lens = { ...p } } }, () => size, {
+            ground: (x, z) => wet ? ground.heightAt(x, z) : Math.max(ground.heightAt(x, z), ground.liquidHeightAt(x, z)),
+            ...(wet ? { ceiling: (x: number, z: number) => ground.liquidHeightAt(x, z) - .3 } : {}), clear: ground.clear,
+          })
+          hold.take(start, 0)
+          for (let f = 0; f <= 1800; f++) {
+            // The car slides four metres down its bank meanwhile.
+            const t = now + f / 20, at = ask(t, follow)!
+            hold.step(.05, 1, car.x + Math.min(4, f * .01), car.z, false, at)
+            if (!hold.held) { wrong.push(`${say}: let go after ${(f / 20).toFixed(1)} s`); break }
+            if (f % 10) continue
+            const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = (at.tall ?? 0) / (2 * MEET_LENS * shown.ahead)
+            looks++; least = Math.min(least, high)
+            const out = !(shown.ahead > 1.5 && shown.at > .12 && shown.at < .88 && shown.up > .25 && shown.up < .75) || high < MEET_LEAST * .8
+            if (out) lost++
+            // The ground or the bed between the lens and the animal.
+            const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size)
+            if ([.25, .5, .75].some(k => ground.heightAt(lens.x + dx * k, lens.z + dz * k) > lens.y + (middle - lens.y) * k)) hidden++
+            if (out && f <= 200) wrong.push(`${say}: out of the picture after ${f / 20} s (${shown.at.toFixed(2)}, ${shown.up.toFixed(2)}, ${(high * 844).toFixed(0)} points)`)
+          }
+          hold.step(.05, 1, car.x + 4, car.z, true, ask(now + 90, follow))
+          if (hold.held || !freed) wrong.push(`${say}: a touch does not give the vehicle back`)
+        }
+        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points`
+        if (lost > looks * .03 || hidden > looks * .03) wrong.push(`${name}: ${seen[name]}`)
+      } finally { fauna?.dispose() }
+    }
+    console.info('[meet any] alongside', seen)
+    expect(wrong).toEqual([])
+  }, 120_000)
+
+  // A Glasswing's wing filled half the picture of the Emberlings, and the elk stood behind a fir (27 December 2026).
+  it('shows no other animal before the one that is named, nor boughs, by itself or with a friend there', () => {
+    const wrong: string[] = [], count: Record<string, number[]> = {}
+    for (const name of ['emberling', 'elk'] as const) {
+      const { fauna, ground, size } = worldOf(MEET[name].planet), times = 12
+      try {
+        for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < times; i++) for (const slot of [0, 1]) {
+          const now = T + i * 97, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t), say = `${name}, ${i}, ${aspect.toFixed(1)}, visitor ${slot + 1}`
+          const first = meetReply(name, ask, now, ground, aspect, [], 0), start = slot ? meetReply(name, ask, now, ground, aspect, first?.position ? [first.position] : [], 1) : first
+          const tally = count[name + (slot ? ' joined' : '')] ??= [0, 0, 0]
+          tally[0]++
+          if (!start?.position || !start.pose) { wrong.push(`${say}: no lens`); continue }
+          const { pose, animal } = start, dx = wrapDelta(pose.x, animal.x, size), dz = wrapDelta(pose.z, animal.z, size), back = Math.hypot(dx, dz)
+          const at = ask(now + MEET_LATER, start.follow)!, before = (at.among ?? []).some(one => {
+            const px = wrapDelta(pose.x, one.x, size), pz = wrapDelta(pose.z, one.z, size), along = (px * dx + pz * dz) / back
+            return along > 0 && along < back - .5 && Math.abs(px * dz - pz * dx) / back < one.wide * .8
+          })
+          if (before) { tally[1]++; wrong.push(`${say}: a neighbour's wing before it`) }
+          if (name === 'elk') for (let d = 1; d < back - 2; d += 1) if (ground.clear!(pose.x + dx * d / back, pose.z + dz * d / back, 1.8) === false) { tally[2]++; break }
+        }
+      } finally { fauna?.dispose() }
+    }
+    console.info('[meet any] lens, neighbour before, boughs before', count)
+    expect(wrong).toEqual([])
+    expect(count.elk[2] + count['elk joined'][2], `elk behind boughs in ${JSON.stringify(count)}`).toBeLessThan(6)
   }, 120_000)
 
   const FLAT: MeetGround = { heightAt: () => 0, liquidHeightAt: () => -Infinity, lavaAt: () => false, upAt: () => 1 }

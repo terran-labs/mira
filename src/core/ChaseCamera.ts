@@ -654,6 +654,8 @@ const ease = (dt: number, rate: number) => 1 - Math.exp(-Math.max(0, dt) * rate)
 const LINK_ARM_EASE = 1.5
 /** How long the view takes to ease back from a link's lens of its own to the chase camera, seconds; and the nearest that lens's near plane comes, metres. */
 const LINK_POSE_EASE = 1.1, LINK_POSE_NEAR = 0.1
+/** A lens of its own further than this from the vehicle's camera, metres, is left by a cut. */
+const LINK_POSE_CUT = 60
 const clamp = THREE.MathUtils.clamp
 
 type CameraTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt'> & Partial<Pick<Terrain, 'liquidKindAt' | 'viewHeightAt' | 'supportBelow' | 'hasLava' | 'isInsideCavernAt'>>
@@ -1315,7 +1317,9 @@ export class ChaseCamera implements System {
     // Under a shot (the fall into a world) it was not on screen: the shot goes on, and hands over to the chase camera.
     if (!own || this.cinematic) return
     const calm = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (eased && !calm) {
+    // Out at sea or in the air beside an animal, with the vehicle on shore: a second's flight back over all that is no ease.
+    const far = camera.position.distanceTo(own.position) > LINK_POSE_CUT
+    if (eased && !calm && !far) {
       // From where the lens stands, as low as it stands: the floor of the ease rises with it (`update`).
       const low = Math.max(0, camera.position.y - surfaceHeight(this.terrain, camera.position.x, camera.position.z))
       this.blend = { from: camera.position.clone(), turn: camera.quaternion.clone(), fov: camera.fov, time: 0, length: LINK_POSE_EASE, own, low }

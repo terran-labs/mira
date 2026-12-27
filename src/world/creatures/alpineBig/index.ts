@@ -32,6 +32,9 @@ const curiosity = defineParam({ ...options, id: 'fauna.valleyCuriosity', label: 
 const detail = defineParam({ ...options, id: 'fauna.valleyDetail', label: 'Elk detail distance (scale)',
   min: .5, max: 2, default: 1, step: .1 })
 
+/** How far a link's lens stands from an elk, and how wide the boughs of a fir are at its height, metres. */
+const LENS_AWAY = 12, BOUGHS = 2.2
+
 function watch(p: Frame['body'], gaze: Gaze, vehicles: readonly WorldPerson[], size: number, dt: number) {
   const range = curiosity.value
   let best = range * range, side = 0
@@ -186,6 +189,24 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     top.clear()
     residents.length = actors.length = 0
   }
+  /** What the firs cost a lens: the part of its lines to the animal and to its herd, over the time a visitor may be looking, that passes under boughs. */
+  function boughs(way: number, back: number, looks: NonNullable<Whereabouts['looks']>): number {
+    if (!ctx.clear) return 0
+    let own = 0, theirs = 0, all = 0, others = 0
+    const sx = Math.sin(way) * back, sz = Math.cos(way) * back
+    for (let i = 0; i < looks.length; i += 4) {
+      const at = looks[i], ex = at.x + sx, ez = at.z + sz
+      const crossed = (one: { x: number; z: number }) => {
+        const dx = wrapDelta(ex, one.x, data.size), dz = wrapDelta(ez, one.z, data.size), steps = Math.max(2, Math.ceil(Math.hypot(dx, dz) / 1.5))
+        for (let k = 0; k < steps - 1; k++) if (ctx.clear!(ex + dx * k / steps, ez + dz * k / steps, BOUGHS) === false) return true
+        return false
+      }
+      all++
+      if (crossed(at)) own++
+      for (const one of at.herd ?? []) { others++; if (crossed(one)) theirs++ }
+    }
+    return 14 * own / all + (others ? 4 * theirs / others : 0)
+  }
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     const which = memberOf(animal, 'elk')
     if (disposed || which === undefined) return
@@ -196,7 +217,10 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     return {
       ...at, keep: MEET_BIG, company: 1, within: curiosity.value > MEET_BIG ? curiosity.value : undefined,
       tall: calf ? 1.18 : which ? 2.1 : 2.85, long: calf ? 1.9 : 3.1,
-      about: () => ({ home: valley.sites.elk!.x, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
+      // Near enough to fill the picture, and with no fir's boughs across it: a trunk's own room is not theirs (27 December 2026).
+      lensDistance: LENS_AWAY, lensCost: (way: number, back: number, looks: NonNullable<Whereabouts['looks']>) => boughs(way, back, looks),
+      // At noon, when the shade of the firs is shortest.
+      about: () => ({ home: valley.sites.elk!.x, hour: 12, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
     }
   }
   const handle = { valley, frames, update, dispose, whereabouts }

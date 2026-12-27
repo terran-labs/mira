@@ -306,7 +306,7 @@ describe('on Glacial', () => {
 describe('the camera of a link', () => {
   beforeAll(initPhysics)
 
-  it('goes with an animal that walks, and is let go by the first touch or by driving off, not by the landing', () => {
+  it('goes with an animal that walks, and is let go by the first touch, not by the landing or by a car that slides', () => {
     const made = () => {
       const poses: MeetPose[] = []
       let held = false, freed = 0
@@ -328,7 +328,11 @@ describe('the camera of a link', () => {
     walked.hold.step(.02, 1, 9.8, 0, true)
     expect([walked.hold.held, walked.freed()]).toEqual([false, 1])
     const driven = made()
+    // A car that slides down its bank with nobody at the controls: the manatees went out of the picture so (27 December 2026).
     driven.hold.step(.02, 1, 9 + LINK_HOLD_MOVE + .01, 0)
+    expect([driven.hold.held, driven.freed()]).toEqual([true, 0])
+    // One that is put somewhere else is another visit.
+    driven.hold.step(.02, 2, 9 + LINK_HOLD_MOVE + .01, 0)
     expect([driven.hold.held, driven.freed()]).toEqual([false, 1])
     // Put at the pad after all, half a world from the family: an ordinary visit, and not a car nobody can see.
     const camera = { armHeld: true, holdArm() {}, holdLine() {}, holdPose() {}, releaseArm: vi.fn() }, lost = linkCameraHold(camera)

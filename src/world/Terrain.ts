@@ -60,6 +60,11 @@ export interface MeetPose {
   still?: number
   /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
   fixed?: boolean
+  /**
+   * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
+   * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
+   */
+  turn?: { hx: number; hz: number }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
