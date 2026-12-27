@@ -601,6 +601,19 @@ export function evaluateRiverOtterPose(
     }
   }
 
+  // The log lies above the bed and can slope uphill. Sample its actual
+  // segment, even when a parked car has moved the crossing along the trunk.
+  if (log && backFloat < 1) {
+    const { start, end, radius } = log
+    const dx = end.x - start.x, dz = end.z - start.z
+    const length2 = dx * dx + dz * dz
+    const along = length2 ? clamp(((x - start.x) * dx + (z - start.z) * dz) / length2, 0, 1) : 0
+    const gap = Math.hypot(x - (start.x + dx * along), z - (start.z + dz * along)) - radius
+    const over = Math.min(sY - .22, lerp(start.y, end.y, along) + radius + .44)
+    // Start lifting a body length before the nose reaches the wood.
+    y += Math.max(0, over - y) * smooth01((1.65 - gap) / 1.3)
+  }
+
   const hSpeed = Math.hypot(vx, vz)
   const yaw = hSpeed > 1e-3 ? Math.atan2(-vz, vx) : 0
   const swimPitch = clamp(Math.atan2(dy, Math.max(0.4, hSpeed)), -0.45, 0.45)

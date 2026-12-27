@@ -8,13 +8,20 @@ import { materials, randomStream } from '../../src/world/creatures/worldFauna/sc
 it('lets the pair drift together, take separate dives and pass the crossing without touching', () => {
   const home = { x: 0, z: 0, radius: 7.5 }
   const water = () => 0, bed = () => -4
+  const log = new THREE.Line3(new THREE.Vector3(-3.5, -1.15, 0), new THREE.Vector3(3.5, -2.6, 0))
+  const trunk = { start: log.start, end: log.end, radius: .38 }
+  const near = new THREE.Vector3(), at = new THREE.Vector3()
+  let clearance = Infinity
   const poses = OTTERS.map(() => newAquaticPose())
   let together = false, youngDives = false, adultDives = false, closest = Infinity
   let drift = 0, swim = 0
   for (let tick = 0; tick <= 44 * 20; tick++) {
     const { x, z } = poses[0]
-    OTTERS.forEach(({ phase, scale }, i) =>
-      evaluateRiverOtterPose(home, undefined, bed, water, 1800000000 + tick / 20, phase, scale, undefined, poses[i]))
+    OTTERS.forEach(({ phase, scale }, i) => {
+      const p = evaluateRiverOtterPose(home, trunk, bed, water, 1800000000 + tick / 20, phase, scale, undefined, poses[i])
+      at.set(p.x, p.y, p.z)
+      clearance = Math.min(clearance, log.closestPointToPoint(at, true, near).distanceTo(at) - trunk.radius)
+    })
     const [a, b] = poses
     const gap = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
     closest = Math.min(closest, gap)
@@ -28,6 +35,7 @@ it('lets the pair drift together, take separate dives and pass the crossing with
     youngDives ||= !b.rest && a.rest === 1
   }
   expect(together && adultDives && youngDives).toBe(true)
+  expect(clearance).toBeGreaterThan(.1) // room for the belly
   expect(closest).toBeGreaterThan(1.2) // about one adult from nose to tail
   expect(drift).toBeLessThan(swim)
 })
