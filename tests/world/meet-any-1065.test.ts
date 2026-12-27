@@ -51,6 +51,7 @@ import { iceTopAt, leadEdgeAt, LEAD_WATER_EPS } from '../../src/world/terrain/se
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
+import { GLASSWING_REACH } from '../../src/world/creatures/obsidianFauna/fireBirds'
 import { VISIT_FAR, VISIT_NEAR } from '../../shared/creatureEvents'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params, worldLavaAltitude } from '../../shared/params'
@@ -462,7 +463,10 @@ describe('a link to an animal', () => {
             return along > 0 && along < back - .5 && Math.abs(px * dz - pz * dx) / back < one.wide * .8
           })
           if (before) tally[1]++
-          const wings = (at.among ?? []).map((one, which) => ({ ...ask(now + MEET_LATER, which ? `glasswing:${which}` : 'glasswing')!, wide: one.wide })), seen = wings.map(one => wingBefore(pose, at, one, aspect, size))
+          const wings: { x: number; y: number; z: number; tall?: number; wide: number }[] = []
+          // Every bird there is, the high ones too, though the lens is told of the low ones only.
+          if (name === 'emberling') for (let one = ask(now + MEET_LATER, 'glasswing'); one; one = ask(now + MEET_LATER, `glasswing:${wings.length}`)) wings.push({ ...one, wide: GLASSWING_REACH })
+          const seen = wings.map(one => wingBefore(pose, at, one, aspect, size))
           for (const [which, one] of seen.entries()) if (one) {
             const line = `${say}: a Glasswing ${wrapDistance(pose.x, pose.z, wings[which].x, wings[which].z, size).toFixed(1)} m from the lens and ${(wings[which].y - at.y).toFixed(1)} m up, the animal at ${back.toFixed(1)} m, covers ${(one.share * 100).toFixed(0)}% of the width${one.hides ? ' and the whole animal' : ''} (${start.note})`
             between.push(line)
