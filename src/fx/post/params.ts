@@ -252,6 +252,28 @@ export const postCloudLimbRing = defineParam({ id: 'post.cloudLimbRing', label: 
  * uniform: dragging one rebuilds nothing.
  */
 export const postCloudDetail = defineParam({ id: 'post.cloudDetail', label: 'Cloud edge wisps (detail erosion)', group: g, scope: c, default: 0.5, min: 0, max: 1, step: 0.05 })
+/**
+ * Shape and self-shadow of the low deck (#954, #859; cloudRelief.ts). This chooses what the march is built with, so
+ * a change rebuilds the cloud pass behind the settings veil (a row of PRESET_TABLE). 0 is the shader as it was.
+ */
+export const postCloudShape = defineParam({ id: 'post.cloudShape', label: 'Cloud shape: 0 as now, 1 solid with light and shade, 2 and round billows, 3 and small knobs on them, in more march steps', group: g, scope: c, default: 0, min: 0, max: 3, step: 1, deferred: true })
+/** Tuning inside a build that has them, each a uniform: free to drag, and read by nothing while the shape is 0. */
+export const postCloudSelfShadow = defineParam({ id: 'post.cloudSelfShadow', label: 'Cloud shape 1 up: dark bases and folds, bright heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudSilverEdge = defineParam({ id: 'post.cloudSilverEdge', label: 'Cloud shape 2 up: silver edge against the sun', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBody = defineParam({ id: 'post.cloudBody', label: 'Cloud shape 1 up: solid bodies', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/**
+ * The eye gets the whole body, the way to the sun this share of it. The whole would make that way six times as deep
+ * over Alpine, and at dusk, when light crosses the deck at a slant, each cloud would put out the ones behind it and
+ * the sky's pink underlighting (#646, #649) with them. The default is worked out, not measured: at dusk Alpine's
+ * light step is 94 m, so a cloud 200 m sunward is seen by the far sun tap alone, at an optical depth of 1.4 with
+ * three taps and 1.7 with two before any body. At 0.1 that is 2.1 and 3.0, and the cloud behind keeps 60 to 75
+ * percent of the direct light it has now. Seen away from the sun it would keep about 40 at 0.45, a third at 1.
+ */
+export const postCloudBodySun = defineParam({ id: 'post.cloudBodySun', label: 'Cloud shape 1 up: how much of that the sunlight must cross', group: g, scope: c, default: 0.1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowDomes = defineParam({ id: 'post.cloudBillowDomes', label: 'Cloud shape 2 up: round heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+export const postCloudBillowLumps = defineParam({ id: 'post.cloudBillowLumps', label: 'Cloud shape 2 up: lumps on the heads', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
+/** How much of the billows a cloud's outline takes: 0 draws them in light alone, as a level with few march steps does (cloudRelief.ts OUTLINE_STEPS). */
+export const postCloudBillowOutline = defineParam({ id: 'post.cloudBillowOutline', label: 'Cloud shape 2 up: billows in the outline (0 in light only)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 export const postCloudMultiScatter = defineParam({ id: 'post.cloudMultiScatter', label: 'Cloud light scattered many times', group: g, scope: c, default: 1, min: 0, max: 2, step: 0.05 })
 export const postCloudWeather = defineParam({ id: 'post.cloudWeather', label: 'Cloud weather map (0 even cover)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
 /**
