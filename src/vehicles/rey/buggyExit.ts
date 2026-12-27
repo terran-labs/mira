@@ -115,7 +115,8 @@ export class BuggyExit {
       // Lead outward with the elbow as the palm moves from the front lip
       // to the side rail. A rearward pole crosses the upper arm during the turn.
       pole.set(-side * .24, -1, .05).applyAxisAngle(xAxis, -lean)
-        .lerp(b.set(side * 1.2, -.65, .05), press).lerp(b.set(side * .24, -.15, 1), leave)
+        .lerp(b.set(side * 1.2, -.65, .05), smoothstep(t, .09, .20))
+        .lerp(b.set(side * .24, -.15, 1), leave)
       this.ik.solve(arm.shoulder, arm.elbow, a, pole, arm.wrist.position.length())
       q.setFromEuler(angles.set(1.93, -side * .805, 0, 'YXZ'))
         .slerp(to.setFromEuler(angles.set(1.74, -side * 1.46, 0)), press)

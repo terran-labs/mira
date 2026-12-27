@@ -8,7 +8,8 @@ const down = new T.Vector3(0, -1, 0)
 const xAxis = new T.Vector3(1, 0, 0)
 const entryYaw = -Math.PI / 2
 const pushAt = .72, holdPush = .1
-export const BUGGY_ENTRY_SECONDS = 1.85 + holdPush
+const trackSeconds = 1.85
+export const BUGGY_ENTRY_SECONDS = trackSeconds + holdPush + .05
 const sole = new T.Vector3(0, .109, .039)
 const sideGrip = new T.Quaternion().setFromEuler(new T.Euler(1.68, entryYaw, 0, 'YXZ'))
 
@@ -46,7 +47,12 @@ export class BuggyClimb {
     const clock = phase * BUGGY_ENTRY_SECONDS
     const local = clock > pushAt ? Math.max(pushAt, clock - holdPush) : clock
     const r = T.MathUtils.clamp((local - pushAt) / .11, -1, 1)
-    const t = (local - .11 * r * (1 - Math.abs(r)) ** 2) / (BUGGY_ENTRY_SECONDS - holdPush)
+    // Give the bent knees time to fold as the hips settle between the heels.
+    // Spend the extra time after the last hand releases, never at a grip.
+    const tuck = .725
+    const u = (local - tuck * trackSeconds) / (BUGGY_ENTRY_SECONDS - holdPush - tuck * trackSeconds)
+    const t = u <= 0 ? (local - .11 * r * (1 - Math.abs(r)) ** 2) / trackSeconds
+      : lerp(tuck, 1, .625 * u + .225 * smoothstep(u, 0, .24) + .15 * smoothstep(u, .81, 1))
     const { rig, entry, ground } = this
     if (this.blending && this.approach) {
       for (const { bone } of this.approach) bone.quaternion.identity()
