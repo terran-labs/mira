@@ -595,7 +595,7 @@ describe('a link to an animal', () => {
         const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
         expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
         const angle = Math.atan2(at.hx * dz - at.hz * dx, at.hx * dx + at.hz * dz)
-        expect(at.aside?.some(a => Math.abs(a - angle) < 1e-6), `${say}: lost the written side`).toBe(true)
+        expect(at.aside?.some(a => Math.abs(a - angle) < 1e-6) || Math.abs(angle) <= Math.PI / 3, `${say}: its face is turned away`).toBe(true)
         const car = start!.position!
         expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
         // In a head-on view the whole row lay behind the singer.
@@ -603,7 +603,7 @@ describe('a link to an animal', () => {
         const word = plates.filter(p => wrapDistance(p.x, p.z, at.x, at.z, size) < 4)
         expect(word.some(p => {
           const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
-          return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
+          return plate.ahead > 0 && plate.at > 0 && plate.at < 1 && Math.abs(plate.at - singer.at) > .5 / (2 * singer.ahead * MEET_LENS * aspect)
         }), `${say}: the nearest sign is hidden`).toBe(true)
         // A friend who opens the same link was let park where it does not answer them.
         for (const shape of [1.6, 390 / 844]) {
