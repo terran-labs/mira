@@ -5,7 +5,7 @@
 import { defineParam, type Param, worldSeed } from '../../../shared/params'
 import {
   alpineAscent, alpineGeomorph, alpineGranite, alpineIceLine, alpineRelief, alpineRevisionParam, alpineRiverBanks, alpineValleyPilot, planetRouteStyles, macroShapes, massifStyle, marsButtes,
-  riverSeating, terrainCaves, terrainGridStep, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
+  riverSeating, terrainCaves, terrainGridStep, terrainRidgeSmooth, terrainWaterwaysV2, worldArrivalCourt, worldSpaceBases,
 } from '../../../shared/previewParams'
 import type { DeviceClass } from '../../../shared/device'
 import { floraLivingArrival } from '../../../shared/livingArrivalParams'
@@ -268,6 +268,8 @@ export interface TerrainSettings {
   spaceBases?: number
   /** The connected complex at the primary arrival pad, independent of secondary bases. */
   arrivalCourt?: number
+  /** 1: curvature- and slope-aware Nyquist ridge smoothing after landform generation (#1352). */
+  ridgeSmooth?: number
   /**
    * 1: the fuller planting of landings, shores and seabed (#864). Read it from the world's own
    * settings, never from the registry: the terrain worker plants the forest and sees only these.
@@ -320,6 +322,7 @@ export const TERRAIN_PARAMS: Record<keyof TerrainSettings, Param<number>> = {
   hillRoads: terrainHillRoads,
   spaceBases: worldSpaceBases,
   arrivalCourt: worldArrivalCourt,
+  ridgeSmooth: terrainRidgeSmooth,
   livingArrival: floraLivingArrival,
 }
 
@@ -451,6 +454,7 @@ export function defaultTerrainSettings(): TerrainSettings {
     hillRoads: terrainHillRoads.def.default,
     spaceBases: worldSpaceBases.def.default,
     arrivalCourt: worldArrivalCourt.def.default,
+    ridgeSmooth: terrainRidgeSmooth.def.default,
     livingArrival: floraLivingArrival.def.default,
   }
 }
@@ -501,6 +505,7 @@ export function currentTerrainSettings(): TerrainSettings {
     hillRoads: terrainHillRoads.value,
     spaceBases: worldSpaceBases.value,
     arrivalCourt: worldArrivalCourt.value,
+    ridgeSmooth: terrainRidgeSmooth.value,
     livingArrival: floraLivingArrival.value,
   }
 }
