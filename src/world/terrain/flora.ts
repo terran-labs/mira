@@ -263,8 +263,11 @@ export function matchFarShape(near: THREE.BufferGeometry, far: THREE.BufferGeome
 /** A repeatable 0..1 sequence for shaping, so geometry is the same on every client. */
 const r01 = (i: number, k: number) => (((i * k) % 97) / 97)
 
-/** How far under the ground a narrowed blade foot goes, metres, before the plant's own size. */
-const FOOT_DEEP = 0.03
+/**
+ * How far under the ground a narrowed blade foot goes, metres, before the plant's own size. The ground's
+ * colour fades out from the foot up, so what is buried is lost to it: at 3 cm the blades met the sand green.
+ */
+const FOOT_DEEP = 0.01
 
 interface TuftOptions { glow?: number; curl?: number; width?: number; foot?: number }
 
@@ -308,13 +311,12 @@ export function tuft(blades: number, height: number, root: number, tip: number, 
  * The same tuft for the distance: about half the blades, one triangle each and about twice
  * as wide, so a far meadow keeps its height, colour and cover at a seventh of the
  * triangles. At 24 m a blade is a few pixels wide and its bend cannot be seen.
- * With a narrowed `foot` the triangle stands on its point, as wide at the bend as the plain one is at the
- * ground: the same height and area, and no foot that shrinks as you drive up to it (#1067).
+ * It keeps its broad base whatever `foot` says: stood on its point, a far meadow turned into kites (#1067).
  */
 export function farTuft(blades: number, height: number, root: number, tip: number, opts: TuftOptions = {}): THREE.BufferGeometry {
-  const { glow = 0, curl = 0, width = 0.028, foot = 1 } = opts
+  const { glow = 0, curl = 0, width = 0.028 } = opts
   const b = new Builder(height * 0.45)
-  const cr = C(root), ct = C(tip), cm = cr.clone().lerp(ct, 0.55)
+  const cr = C(root), ct = C(tip)
   const n = Math.max(3, Math.round(blades / 2))
   const w = width * 0.9 * blades / n
   // As tall as the full tuft, whose tallest blade may be one this shape leaves out.
@@ -337,13 +339,6 @@ export function farTuft(blades: number, height: number, root: number, tip: numbe
     const wx = -oz * w, wz = ox * w
     const lean = 0.18 + curl + 0.12 * r01(i, 71)
     const t = [cx + ox * h * lean * 1.4, h, cz + oz * h * lean * 1.4]
-    if (foot < 1) {
-      // One side of the blade each, by turns, so the tuft leans no way.
-      const side = i % 2 ? 2 : -2, bend = 0.55
-      const m = [cx + (t[0] - cx) * bend + wx * side, h * bend, cz + (t[2] - cz) * bend + wz * side]
-      b.tri([cx, -FOOT_DEEP, cz], m, t, [cr, cm, ct], [0, 0.45, 1], 1, [0, 0, glow])
-      continue
-    }
     b.tri([cx - wx, 0, cz - wz], [cx + wx, 0, cz + wz], t, [cr, cr, ct], [0, 0, 1], 1, [0, 0, glow])
   }
   return b.build()

@@ -34,23 +34,4 @@ describe('a plant looks the same at the distance it changes shape (#1035)', () =
       if (name.startsWith('look 2')) expect(pairs).toBeGreaterThan(0)
     })
   }
-
-  // The bug this catches (#1067): the Tropic turf's blades leave the sand on a narrow foot close by, and stood on one
-  // three times as wide in the distance, so every foot shrank as you drove up to it.
-  it('the Tropic turf stands on no wider a foot in the distance than close by', () => {
-    const turf = FLORA[3].layers(100).find(spec => spec.shade)!, [{ geometry, far }] = layerShapes(turf)
-    /** The widest cut the ground makes through one blade, metres. */
-    const foot = (g: typeof geometry) => {
-      const pos = g.getAttribute('position'), sway = g.getAttribute('aShape')
-      let widest = 0
-      for (let i = 0; i < pos.count; i += 3) {
-        const low = [i, i + 1, i + 2].filter(k => sway.getX(k) === 0)
-        for (const a of low) for (const b of low) widest = Math.max(widest, Math.hypot(pos.getX(a) - pos.getX(b), pos.getZ(a) - pos.getZ(b)))
-        expect(low.every(k => pos.getY(k) < 0), 'the end of a blade is under the ground').toBe(true)
-      }
-      return widest
-    }
-    expect(foot(geometry)).toBeGreaterThan(0)
-    expect(foot(far!)).toBeLessThanOrEqual(foot(geometry))
-  })
 })
