@@ -1,9 +1,10 @@
 import * as T from 'three/webgpu'
 import {
-  attribute, float, Fn, If, mix, normalLocal, normalView, positionGeometry, positionLocal, positionView,
-  renderGroup, smoothstep, uniform, uv, varying, vec3,
+  attribute, cameraViewMatrix, diffuseColor, float, Fn, If, mix, normalLocal, normalView, positionGeometry, positionLocal, positionView,
+  renderGroup, smoothstep, uniform, uv, varying, vec3, vec4,
 } from 'three/tsl'
 import { applyCurve } from '../../../curve'
+import { outdoorMinimum } from '../../../terrain/alpineCliffs/surface'
 import { DESERT_SHADOWS, desertDaylight } from '../../../terrain/biomeFlora/biomeFloraMaterial'
 import { holdPlantAtNight } from '../../../terrain/barkGround'
 import { plantShadowMask } from '../../../terrain/plantShadows'
@@ -68,7 +69,7 @@ export function paddleSkin(near:boolean,mobile:boolean) {
     })
     return p
   })()
-  const season=varying(state.xyz)
+  const season=varying(state)
   const t=uv().x, side=uv().y.abs()
   const blade=smoothstep(.13,.39,t).mul(smoothstep(0,.01,season.x.add(1)))
   const rim=smoothstep(.76,1,side).mul(blade)
@@ -106,6 +107,23 @@ export function paddleSkin(near:boolean,mobile:boolean) {
   // Exclude the fallen board. Otherwise it takes the sand's colour over
   // its entire length at the very moment a lizard should notice it.
   rootInGround(mat,{layers:{shore:true},wood:float(1),takes:state.x.abs().greaterThan(.01),skirt:true,reach:.84})
+  // The drift shares the sand's slope even where the sheath turns away
+  // from the sky. Count the finished light, including the root blend and
+  // any headlights, and fill only the shortfall below the bare ground.
+  const rooted=mat.setupLighting
+  mat.setupLighting=function(builder) {
+    const lit=rooted.call(this,builder) as T.Node<'vec3'>
+    return Fn(()=>{
+      const out=lit.toVar()
+      If(season.x.lessThan(0).and(uv().y.lessThan(0)).and(daylight.lessThan(1)),()=>{
+        const normal=cameraViewMatrix.mul(vec4(season.z.negate(),1,season.w.negate(),0)).xyz.normalize()
+        const shown=out.dot(vec3(.2126,.7152,.0722))
+        const sand=outdoorMinimum(normal,diffuseColor.rgb,shown)
+        out.addAssign(sand.floor.mul(smoothstep(-.48,0,uv().y).oneMinus()))
+      })
+      return out
+    })()
+  }
   // The heart belongs to the plant. Only flecks along the midrib survive
   // the fall. A fixed offset per blade keeps neighbouring breaks apart.
   const attached=season.x.clamp(0,1)
