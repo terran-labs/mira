@@ -94,7 +94,15 @@ const SMOKE_QUALITY = { level: 1, auto: false, pinned: true, overrides: {} }
 const SMOKE_VIEWPORT = { width: 960, height: 540 }
 const errors = []
 const handlerErrors = []
-async function open(name, extra = '') {
+
+function clientAddress(name, extra = '') {
+  // Teleports and shots don't reset the idle timer. On a slow join Daydream drove Bob off his mark (#1425).
+  const url = new URL(`${base}?room=${room}&name=${name}&autoplay=1${extra}`)
+  if (!url.searchParams.has('daydream')) url.searchParams.set('daydream', '0')
+  return url.href
+}
+
+async function open(name, extra) {
   const browser = await launch(name)
   browsers.push(browser)
   const ctx = await browser.newContext({ viewport: SMOKE_VIEWPORT })
@@ -148,7 +156,7 @@ async function open(name, extra = '') {
   page.on('requestfailed', (r) => console.log(`REQUEST FAILED ${r.url()} ${r.failure()?.errorText}`))
   // A transport error, or a 5xx or 429 for the page itself, is retried twice (after 1 s, then
   // 3 s) and logged with its URL; any other answer is tested as it is.
-  const address = `${base}?room=${room}&name=${name}&autoplay=1${extra}`
+  const address = clientAddress(name, extra)
   for (const [attempt, delay] of [1000, 3000, null].entries()) {
     let problem = null
     try {
@@ -164,7 +172,12 @@ async function open(name, extra = '') {
   // ?autoplay=1 joins the room but leaves the start screen's input suspension on, so press
   // Play as a person would (it is idempotent with autoplay's join).
   await page.waitForFunction(() => window.mira?.shell, null, { timeout: 30000 })
-  await page.evaluate(() => { window.mira.shell.play(); document.activeElement?.blur?.() })
+  const daydream = await page.evaluate(() => {
+    window.mira.shell.play()
+    document.activeElement?.blur?.()
+    return window.mira.params.get('daydream.seconds')?.value
+  })
+  console.log(`${name} daydream.seconds=${daydream}`)
   return page
 }
 
