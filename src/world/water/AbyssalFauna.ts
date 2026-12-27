@@ -997,21 +997,24 @@ export class AbyssalField {
       const clear = s.radius + m.scale + 1
       // Include the part of a landing or departure that crosses this arc,
       // even when the vehicle has already lifted out of the wing's reach.
-      const lead = (clear + AVOID_MARGIN) / Math.max(.1, Math.min(m.a, m.b) * Math.abs(m.rate))
+      const margin = clear + AVOID_MARGIN
+      const lead = margin / Math.max(.1, Math.min(m.a, m.b) * Math.abs(m.rate))
       const dy = s.y - m.y
-      if (Math.abs(dy) > clear + m.heave + Math.abs(s.vy) * lead) continue
+      if (Math.abs(dy) > clear + m.heave + Math.min(margin, Math.abs(s.vy) * lead)) continue
       const hx = s.x - cx, hz = s.z - cz
-      // The normal to an ellipse at the hull is not the radial direction.
-      // A radial cut through the tight end of the circuit can catch the tail.
+      // Use the ellipse gradient at the hull. Cutting radially across
+      // the tight end of the circuit can catch the tail.
       const u = (hx * m.ct + hz * m.st) / (m.a * m.a), v = (hz * m.ct - hx * m.st) / (m.b * m.b)
       const len = Math.hypot(u, v)
       if (!len) continue
       const dx = (u * m.ct - v * m.st) / len, dz = (u * m.st + v * m.ct) / len
       const span = Math.hypot(u * m.a, v * m.b) / len
-      if (Math.abs(hx * dx + hz * dz - span) > clear + lead * Math.hypot(s.vx, s.vz)) continue
+      if (Math.abs(hx * dx + hz * dz - span) > clear + Math.min(margin, lead * Math.hypot(s.vx, s.vz))) continue
       const amount = (px - cx) * dx + (pz - cz) * dz - (span - clear)
       const sign = dy < -m.heave ? 1 : -1
-      if (amount > depth || (amount === depth && (dx > nx || (dx === nx && (dz > nz || (dz === nz && sign < lift)))))) {
+      // Resolve equal cuts geometrically, independent of vehicle order.
+      const first = dx !== nx ? dx > nx : dz !== nz ? dz > nz : sign < lift
+      if (amount > depth || (amount === depth && first)) {
         depth = amount; nx = dx; nz = dz; lift = sign; edge = span - clear
       }
     }
@@ -1033,24 +1036,28 @@ export class AbyssalField {
       py = Math.min(top, Math.max(this.water.heightAt(px, pz) + m.scale + .4, py))
     }
 
-    // A hull outside the free ellipse can still block the dive. Check the
-    // actual destination against every hull, deepest first, after bed clamping.
+    // At the proposed X,Z, every nearby hull excludes a vertical interval.
+    // Find both ends of their union at this point. Moving the ray clear of
+    // one hull must never put it back inside another, even off the free orbit.
+    let below = py, above = py
     for (let cut = 0; cut < stimuli.length; cut++) {
-      let push = 0, ax = 0, ay = 0, az = 0
+      const lo = below, hi = above
       for (const s of stimuli) {
         if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.radius)) continue
-        const dx = px - s.x, dy = py - s.y, dz = pz - s.z
-        const r = s.radius + m.scale + .1, d2 = dx * dx + dy * dy + dz * dz
-        if (!(d2 < r * r)) continue
-        const d = Math.sqrt(d2), gap = r - d
-        if (gap > push || (gap === push && (dx > ax || (dx === ax && (dz > az || (dz === az && dy > ay)))))) {
-          push = gap; ax = dx; ay = dy; az = dz
-        }
+        const dx = px - s.x, dz = pz - s.z
+        const reach2 = (s.radius + m.scale + .1) ** 2 - dx * dx - dz * dz
+        if (!(reach2 > 0)) continue
+        const height = Math.sqrt(reach2)
+        if (Math.abs(lo - s.y) < height) below = Math.min(below, s.y - height)
+        if (Math.abs(hi - s.y) < height) above = Math.max(above, s.y + height)
       }
-      if (push <= 1e-9) break
-      const length = Math.hypot(ax, ay, az)
-      if (!length) py -= push
-      else { px += push * ax / length; py += push * ay / length; pz += push * az / length }
+      if (lo === below && hi === above) break
+    }
+    if (below < above) {
+      const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
+      const bed = this.water.heightAt(px, pz) + m.scale + .4
+      const down = above > top || (below >= bed && py - below <= above - py)
+      py = Math.min(top, Math.max(bed, down ? below : above))
     }
 
     // A moving or departing hull can change the chord faster than the ray
@@ -1066,20 +1073,20 @@ export class AbyssalField {
         const k = Math.sqrt(max2 / step2)
         px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
       }
-      // The first obstacle along the limited step wins, regardless of list
-      // order. Work in the hull's frame to include its travel between ticks.
+      // Bound the whole step by the separating plane at the previous
+      // point. Carry that plane with the hull. Only the ray's displacement
+      // can be shortened, since the vehicle still makes its full move.
       let fraction = 1
       const fromX = cx + m.lastX, fromZ = cz + m.lastZ
       const sx = px - fromX, sy = py - m.lastY, sz = pz - fromZ
       for (const s of stimuli) {
-        if (!(s.radius > 0) || s.presence === 0) continue
+        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.radius)) continue
         const qx = fromX - s.x + dt * s.vx, qy = m.lastY - s.y + dt * s.vy, qz = fromZ - s.z + dt * s.vz
-        const vx = sx - dt * s.vx, vy = sy - dt * s.vy, vz = sz - dt * s.vz
-        const approach = -(qx * vx + qy * vy + qz * vz)
+        const approach = -(qx * sx + qy * sy + qz * sz)
         if (!(approach > 0)) continue
-        const gap = qx * qx + qy * qy + qz * qz - (s.radius + m.scale) ** 2
-        const disc = approach * approach - (vx * vx + vy * vy + vz * vz) * gap
-        if (disc > 0 && gap >= 0) fraction = Math.min(fraction, gap / (approach + Math.sqrt(disc)))
+        const distance = Math.sqrt(qx * qx + qy * qy + qz * qz)
+        const room = distance * (distance - s.radius - m.scale) - dt * (qx * s.vx + qy * s.vy + qz * s.vz)
+        fraction = Math.min(fraction, Math.max(0, room / approach))
       }
       if (fraction < 1) {
         px = fromX + fraction * sx; py = m.lastY + fraction * sy; pz = fromZ + fraction * sz

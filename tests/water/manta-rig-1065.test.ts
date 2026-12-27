@@ -77,25 +77,26 @@ describe('the manta in open water', () => {
     const pos = rig.geometry.attributes.position
     const vertex = new T.Vector3(), eye = { x: 16, y: -14, z: 18 }
     const water = { heightAt: () => -35, liquidKindAt: () => 'water' as const, liquidLevelAt: () => 0, liquidHeightAt: () => 0 }
-    const run = (xs: number[], view: 'early' | 'join' | 'cull', action: 'park' | 'drift' | 'stop' | 'land' = 'park') => {
+    const run = (xs: number[], action: 'park' | 'drift' | 'stop' | 'land',
+      join = -360, cull = false, stride = 1, remove = 360) => {
       const field = new AbyssalField(water, 880)
       // At zero the free circuit crosses the parked hull, heading along Z.
       const ray = { cx: 0, cz: 0, y: eye.y, a: 16, b: 14, ct: 1, st: 0, turn: 0, rate: .15,
         scale: 2.5, phase: 0, rank: 0, heave: 0, hue: 0, ox: 0, oy: 0, oz: 0, flare: 0 }
       field.cellAt(10, 10).mantas.unshift(ray)
       const hulls = xs.map(x => ({ x, y: ray.y, z: 0, radius: 2.2, vx: 0, vy: 0, vz: 0, beam: 0, fx: 0, fy: 0, fz: -1 }))
-      const h = hulls[0], dt = 1 / 60, maxStep = ray.a * Math.abs(ray.rate) * dt
+      const h = hulls[0], dt = stride / 60, maxStep = ray.a * Math.abs(ray.rate) * dt
       const bounds = new T.Box3(), now = new T.Box3(), swept = new T.Box3()
       const last = hulls.map(() => new T.Box3()), origin = new T.Vector3()
       const path: number[] = [], previous = new T.Vector3(), point = new T.Vector3()
       let seen = false, peak = 0, gap = Infinity
-      for (let j = view === 'join' ? 0 : -360; j <= 1800; j++) {
-        const t = j * dt, hidden = view === 'cull' && j >= -133 && j < 0
+      for (let j = cull ? -360 : join; j <= 1800; j += stride) {
+        const t = j / 60, hidden = cull && j >= join - 132 && j < join
         const distance = Math.max(-2 - t, 0, t - 1), direction = t < -2 ? -1 : t > 1 ? 1 : 0
         if (action === 'drift') { h.x = ray.a + .05 * t; h.vx = .05 }
         if (action === 'stop') { h.x = ray.a + 1.5 * distance; h.vx = 1.5 * direction }
         if (action === 'land') { h.y = ray.y + 2.5 * distance; h.vy = 2.5 * direction }
-        field.step(dt, hidden ? { ...eye, x: -230 } : eye, j <= 360 ? hulls : [], 1, 880, t)
+        field.step(dt, hidden ? { ...eye, x: -230 } : eye, j <= remove ? hulls : [], 1, 880, t)
         if (hidden) { seen = false; continue }
         const k = field.mantaPose.findIndex((v, i) => i % 4 === 2 && i < field.mantaCount * 4 && v === 0) - 2
         if (k < 0) throw Error('Manta disappeared on approach')
@@ -104,10 +105,9 @@ describe('the manta in open water', () => {
         if (seen) peak = Math.max(peak, previous.distanceTo(point))
         previous.copy(point)
         seen = true
-        if (j > 360) continue
         const yaw = field.mantaPose[k], bank = field.mantaPose[k + 1]
-        if (j >= 0) path.push(field.mantaAt[k], field.mantaAt[k + 1], field.mantaAt[k + 2], yaw, bank)
-        if (view !== 'early') continue
+        if (j >= Math.max(0, join)) path.push(field.mantaAt[k], field.mantaAt[k + 1], field.mantaAt[k + 2], yaw, bank)
+        if (j > remove || join !== -360 || stride !== 1) continue
         rig.pose(0, t, 0, bank)
         // A box around both endpoints in the hull's frame contains every
         // triangle swept between them, even while the wings are folding.
@@ -125,18 +125,27 @@ describe('the manta in open water', () => {
         }
       }
       expect(peak).toBeLessThanOrEqual(maxStep + 1e-12)
-      if (view === 'early') expect(gap).toBeGreaterThan(0)
+      if (join === -360 && stride === 1) expect(gap).toBeGreaterThan(0)
       expect(Math.hypot(ray.ox, ray.oy, ray.oz)).toBeLessThan(.001)
       return path
     }
     try {
-      for (const xs of [[13.5, 19], [13.6, 18.1], [16.25]]) {
-        const early = run(xs, 'early')
-        expect(run(xs, 'join')).toEqual(early)
-        expect(run(xs, 'cull')).toEqual(early)
-        if (xs.length > 1) expect(run(xs.reverse(), 'join')).toEqual(early)
+      for (const xs of [[7.8, 13.5], [13.5, 19], [13.6, 18.1], [16.25]]) {
+        const path = run(xs, 'park')
+        expect(run(xs, 'park', 0)).toEqual(path)
+        expect(run(xs, 'park', 0, true)).toEqual(path)
+        if (xs.length > 1) expect(run([...xs].reverse(), 'park')).toEqual(path)
       }
-      for (const action of ['drift', 'stop', 'land'] as const) run([16], 'early', action)
+      for (const action of ['park', 'land', 'stop', 'drift'] as const) {
+        const xs = action === 'park' ? [13.5, 19] : [16]
+        const path = run(xs, action)
+        const join = action === 'land' ? 197 : 361
+        expect(run(xs, action, join)).toEqual(path.slice(join * 5))
+        expect(run(xs, action, join, true)).toEqual(path.slice(join * 5))
+        expect(run(xs, action, -360, false, 2)).toEqual(path.filter((_, i) => i % 10 < 5))
+      }
+      // A hull that vanishes at closest approach still cannot teleport the ray.
+      run([7.8, 13.5], 'park', -360, false, 1, 0)
     } finally {
       ;(mesh.material as T.Material).dispose()
       rig.geometry.dispose()
