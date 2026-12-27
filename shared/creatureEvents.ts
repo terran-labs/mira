@@ -39,6 +39,7 @@ export const CREATURE_PLANS = {
   mireWaft: 6,
   tropicWhales: 7,
   fireChime: 8,
+  alpineElk: 12,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -58,6 +59,7 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
   [CREATURE_PLANS.alpineBigfoot]: [1],
+  [CREATURE_PLANS.alpineElk]: [4],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
@@ -210,7 +212,7 @@ export type CreatureEventWire = [number, number, number, number, number, number,
 
 /** Bigfoot uses the same moving departure and return as the goats. */
 const saysFrom = (plan: number, kind: number) => kind === CREATURE_ASIDE &&
-  (plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot)
+  (plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot || plan === CREATURE_PLANS.alpineElk)
 
 function tripLimit(plan: number | undefined, kind: number, ordinary: number): number {
   if (plan === CREATURE_PLANS.alpineGoats) return GOAT_TRIP_MAX

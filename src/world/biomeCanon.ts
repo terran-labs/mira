@@ -109,6 +109,7 @@ export type FaunaFeatureId =
   | 'fauna:alpine-valley-fauna'
   | 'fauna:alpine-sky'
   | 'fauna:alpine-bigfoot'
+  | 'fauna:alpine-elk'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
@@ -317,6 +318,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'fauna:alpine-valley-fauna',
       'fauna:alpine-sky',
       'fauna:alpine-bigfoot',
+      'fauna:alpine-elk',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -642,6 +644,7 @@ export interface BiomeContext {
   readonly landlocked: boolean
   readonly freshwater: boolean
   readonly marsOceans: boolean
+  readonly sierra: boolean
   readonly alpineRev: number
   readonly sea: number
   readonly seaKind: 'lava' | 'water' | 'none'
@@ -721,6 +724,7 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
     landlocked,
     freshwater,
     marsOceans,
+    sierra: kind === KIND_ALPINE && s.alpineAscent === 1 && (s.alpineRelief === 3 || s.alpineRelief === 4),
     alpineRev,
     sea,
     seaKind,
@@ -980,6 +984,10 @@ export function defaultCanonPolicy(
       if (ctx.dry || !ctx.freshwater || ctx.seaFrozen) return false
       break
 
+    case 'fauna:alpine-elk':
+      if (!ctx.sierra || ctx.dry) return false
+      break
+
     case 'fauna:alpine-valley-fauna':
     case 'fauna:alpine-sky':
     case 'fauna:alpine-bigfoot':
@@ -1167,6 +1175,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-valley-fauna': 'fauna:alpine-valley-fauna',
   'alpine-sky': 'fauna:alpine-sky',
   'alpine-bigfoot': 'fauna:alpine-bigfoot',
+  'alpine-elk': 'fauna:alpine-elk',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
@@ -1218,6 +1227,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:alpine-valley-fauna',
   'fauna:alpine-sky',
   'fauna:alpine-bigfoot',
+  'fauna:alpine-elk',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
