@@ -321,12 +321,16 @@ describe('the family in a game', () => {
     const { scene, systems, family } = mount(8526, parts)
     try {
       for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
-      const coat = (name: string) => scene.getObjectByName(name + ' 0, middle coat') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
+      // The octopus has a modelled pupil until the far level. Its skin
+      // dapples come from the vertices at every distance.
+      const coat = (name: string) => {
+        const level = name === 'Day octopus' ? 'far' : 'middle'
+        return scene.getObjectByName(name + ' 0, ' + level + ' coat') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
+      }
       const skin = coat('Pufferfish').material
       expect(layers.size).toBe(2)
       skin.colorNode?.traverse(node => { layers.delete(node) })
       expect(layers.size).toBe(0)
-      // At middle distance even the octopus eyes are on the common coat.
       for (const name of ['Pufferfish', 'Day octopus', 'Green sea turtle']) {
         const mesh = coat(name)
         expect(mesh.material).toBe(skin)
