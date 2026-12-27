@@ -1,5 +1,6 @@
 import type { HardParts, HardRole } from '../hardParts'
 import { BufferGeometry, Float32BufferAttribute, Vector3 as V } from 'three/webgpu'
+import { closeTubes, type Grid } from '../tubeJoin'
 import { volcanicLight } from '../volcanicPalette'
 import { random, tile } from './surface'
 
@@ -27,6 +28,7 @@ class Plant {
   leaf: number[] = []
   warmth: number[] = []
   indices: number[] = []
+  grids: Grid[] = []
   grid(
     rows: number,
     cols: number,
@@ -39,6 +41,7 @@ class Plant {
     red: (t: number) => number = () => 0,
   ) {
     const base = this.leaf.length
+    this.grids.push([base, cols, rows])
     for (let i = 0; i <= rows; i++)
       for (let j = 0; j <= cols; j++) {
         const t = i / rows,
@@ -121,6 +124,7 @@ class Plant {
       g.setAttribute(key, new Float32BufferAttribute(this[key], key === 'color' ? 3 : key === 'uv' ? 2 : 1))
     g.setAttribute('position', new Float32BufferAttribute(this.pos, 3))
     g.computeVertexNormals()
+    closeTubes(g, this.grids)
     g.computeBoundingSphere()
     return g
   }
