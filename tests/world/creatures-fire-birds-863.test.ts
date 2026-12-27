@@ -1,0 +1,150 @@
+import * as T from 'three/webgpu'
+import { expect, it } from 'vitest'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { wrapDistance } from '../../shared/wrap'
+import { ChimePart } from '../../src/audio/song/chimeStage'
+import { qualityProfile } from '../../src/core/quality'
+import { drain } from '../../src/core/sliced'
+import { plateClearings, singerClearings, singerPlace } from '../../src/world/chime/sites'
+import { Arrival } from '../../src/world/creatures/arrival'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { atBank, FIRE_GLASS_BIRDS } from '../../src/world/creatures/obsidianFauna/fireBirds'
+import { birdFrames } from '../../src/world/creatures/obsidianFauna/birdBodies'
+import { birdEncounter, sampleBirds } from '../../src/world/creatures/obsidianFauna/birdEncounter'
+import { glassBankSteps, perchOf, ROOSTS } from '../../src/world/creatures/obsidianFauna/glassBank'
+import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
+import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { forestOccupancy } from '../../src/world/terrain/forest'
+import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { firePlants } from './firePlants'
+import { sharedTerrain } from './sharedTerrain'
+
+const seed = 982014
+const bank = { x:0,z:0,hx:1,hz:0,phase:0,warmth:1 }
+const land = (x:number,z:number) => .03*x+.01*z
+
+it('lets only Fire mount the birds and leaves open glass around all three perches on public Fire', () => {
+  const suited = PLANETS.filter(p=>FIRE_GLASS_BIRDS.matches({settings:settingsForRecipe(p)}))
+  expect(suited.map(p=>p.id)).toEqual(['volcanic'])
+  const data = sharedTerrain(seed,settingsForRecipe(suited[0]),{sealed:true}), sampler = new HeightSampler(data)
+  const forest = forestOccupancy(data)
+  const clear = (x:number,z:number,r:number) => !forest.overlaps(x,z,r)
+  const plants = firePlants(sampler,0), arrival = new Arrival(data,sampler,clear,plants)
+  const liquidHeightAt = (x:number,z:number) => lavaSurfaceAt(data.lava,x,z,0)
+  const start = performance.now()
+  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt} as WorldFaunaContext))
+  expect(at).toBeDefined()
+  if (!at) return
+  console.info('Fire bank',at,'survey ms',performance.now()-start,'singer',singerPlace(data))
+  for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {
+    expect(obsidianCountry(data.settings.look,p.x,p.z,data.size)).toBeGreaterThan(.55)
+    expect(sampler.heightAt(p.x,p.z)).toBeGreaterThan(liquidHeightAt(p.x,p.z))
+    for (const d of [...plateClearings(data),...singerClearings(data)]) {
+      expect(wrapDistance(p.x,p.z,d.x,d.z,data.size)).toBeGreaterThan(d.radius+2)
+    }
+  }
+})
+
+it('plays only a room-approved lift, including on late join, and rejoins the same round', () => {
+  const pack = planEmberlings(bank,seed), live = birdFrames(pack), joined = birdFrames(pack)
+  const car = {id:7,x:6,y:1,z:1,vx:-5,vz:0}
+  let sent: CreatureEvent | undefined
+  setCreatureRoom({active:()=>true,speaksFor:id=>id===car.id,send:e=>{sent=e}})
+  try {
+    const local = birdEncounter(bank,0,2048)
+    expect(local(20,[car])).toBeUndefined()
+    const agreed = decodeCreatureEvent(encodeCreatureEvent(sent!))!
+    expect(agreed).toBeTruthy()
+    receiveCreatureEvent(agreed)
+    const pass = local(agreed.start,[])
+    expect(pass).toEqual(agreed)
+    const t = agreed.start+2
+    sampleBirds(bank,pack,2048,t,land,live,pass)
+    expect(live.wings.every(f=>f.y>3 && f.pose.spread>.9)).toBe(true)
+    resetCreatureEvents([agreed])
+    const remote = birdEncounter(bank,0,2048)
+    sampleBirds(bank,pack,2048,t,land,joined,remote(t,[]))
+    expect(joined).toEqual(live)
+    sampleBirds(bank,pack,2048,agreed.end,land,live,local(agreed.end,[]))
+    sampleBirds(bank,pack,2048,agreed.end,land,joined)
+    expect(joined).toEqual(live)
+    const song = new ChimePart(seed,0)
+    song.z = 50
+    song.cue = {breathAt:18,noteAt:19,endAt:22,plate:0,gain:1}
+    sampleBirds(bank,pack,2048,20,land,joined,undefined,song)
+    sampleBirds(bank,pack,2048,20,land,live)
+    expect(joined.walkers[1].frame.look.headYaw).not.toEqual(live.walkers[1].frame.look.headYaw)
+    expect(joined.walkers[0]).toEqual(live.walkers[0])
+    expect(joined.wings[0].pose.tilt).not.toEqual(live.wings[0].pose.tilt)
+  } finally {
+    setCreatureRoom(undefined)
+    resetCreatureEvents()
+  }
+})
+
+it.each([1,2])('defers skins and keeps wings sorted across water through all three shapes on profile %i', profile => {
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const game = {scene,camera,isPaused:false}
+  const ctx = {game,sampler:{heightAt:land},liquidHeightAt:()=>-10,data:{seed,size:2048}} as unknown as WorldFaunaContext
+  const original = qualityProfile.value, water = trackedAcrossWater().size, before = wildlifeSourceCount()
+  qualityProfile.value = profile
+  const start = performance.now()
+  const family = atBank(ctx,bank)
+  try {
+    const opening = performance.now()-start
+    expect(family.skins.bodies.done).toBe(false)
+    expect(scene.children).toHaveLength(0)
+    expect(family.whereabouts('emberling',0)).toBeTruthy()
+    expect(family.whereabouts('glasswing',0)).toBeTruthy()
+    const marks = new Set<string>()
+    forEachWildlifeMark(m=>marks.add(m.kind))
+    expect(marks.has('emberling') && marks.has('glasswing')).toBe(true)
+    const costs:number[] = [], steps = family.skins.bodies.steps()
+    let built = false
+    while (!built) {
+      const t = performance.now()
+      built = !!steps.next().done
+      costs.push(performance.now()-t)
+    }
+    family.update(1)
+    const meshes = family.skins.top.children.filter((m):m is T.SkinnedMesh=>
+      m instanceof T.SkinnedMesh && /^(Emberling|Glasswing) /.test(m.name))
+    const metrics = ['Emberling','Glasswing'].map(name => ['near','middle','far'].map(level => {
+      const active = meshes.filter(m=>m.name.startsWith(name+' 1, '+level))
+      const used = new Set<number>()
+      let triangles = 0, bent = false
+      for (const m of active) {
+        const {skinIndex,skinWeight} = m.geometry.attributes
+        triangles += m.geometry.index!.count/3
+        for (let i=0;i<skinIndex.count;i++) {
+          if (skinWeight.getY(i)>0) bent = true
+          for (let j=0;j<4;j++) if (skinWeight.getComponent(i,j)>0) used.add(skinIndex.getComponent(i,j))
+        }
+      }
+      expect(bent,name+' '+level).toBe(true)
+      return {name,level,triangles,bones:used.size,slots:active[0].skeleton.bones.length,draws:active.length}
+    }))
+    const films = meshes.filter(m=>!Array.isArray(m.material) && m.material.transparent)
+    expect(films).toHaveLength(ROOSTS.length*3)
+    expect(films.every(m=>trackedAcrossWater().get(m)==='above')).toBe(true)
+    game.isPaused = true
+    const held = JSON.stringify(family.frames)
+    camera.position.set(0,2,22)
+    family.update(2)
+    expect(JSON.stringify(family.frames)).toBe(held)
+    console.info(JSON.stringify({profile,opening,later:costs.reduce((a,b)=>a+b,0),slices:costs.length,max:Math.max(...costs),metrics}))
+  } finally {
+    family.dispose()
+    qualityProfile.value = original
+  }
+  expect(wildlifeSourceCount()).toBe(before)
+  expect(trackedAcrossWater().size).toBe(water)
+  expect(scene.children).toHaveLength(0)
+})

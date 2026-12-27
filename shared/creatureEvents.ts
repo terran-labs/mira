@@ -39,6 +39,7 @@ export const CREATURE_PLANS = {
   mireWaft: 6,
   tropicWhales: 7,
   fireChime: 8,
+  fireGlassBirds: 14,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -60,6 +61,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.alpineBigfoot]: [1],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
+  // One agreed lift for the flock. The birds follow the leader a fraction of a beat apart.
+  [CREATURE_PLANS.fireGlassBirds]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
   [CREATURE_PLANS.mireWaft]: [1],
   // Only the two adults stand watch. The calf stays below.

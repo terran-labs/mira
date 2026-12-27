@@ -502,6 +502,10 @@ export class Minimap {
   // A capybara standing, seen from the side: blunt square muzzle, small ear, barrel body, short legs (#863).
   private readonly capybara = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-7.6 -.6 Q-7 -3.2 -3 -3.4 L3 -3.6 L3.6 -4.8 L4.8 -4.6 L5 -3.6 Q7.8 -3.4 8.2 -1.6 L8.2 .4 Q7 1.6 5 1.6 L4.6 5 L3 5 L2.8 2.6 L-3.2 2.8 L-3.4 5 L-5 5 L-5.4 2.6 Q-7.8 2 -7.6 -.6Z')
+  private readonly glasswing = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M0 -2 Q-3 -6 -10 -4 L-4 0 L-1 1 L0 5 L1 1 L4 0 L10 -4 Q3 -6 0 -2Z')
+  private readonly emberling = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-7 2 L-3 2 Q-3 -1 0 -1 Q1 -4 -1 -6 L2 -5 L3 -7 L4 -4 L7 -2 L4 -1 Q4 4 0 4 L-2 7 L-2 4Z')
   // Chime in profile. The crest sweeps back to the flared mouth of the horn.
   private readonly chime = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-8 8 C0 6 -5 -2 1 -4.8 Q-4 -5 -7 -3.8 Q-8.8 -5 -7.5 -9.4 Q-3.5 -7 2.3 -7 Q5 -7 6 -4.6 ' +
@@ -1512,6 +1516,21 @@ export class Minimap {
         ctx.fill(this.yetiFace)
         ctx.fillStyle = '#0b1726'
         ctx.fill(this.yetiEyes)
+      }
+      ctx.restore()
+      return
+    }
+    if (kind === 'glasswing' || kind === 'emberling') {
+      const icon = this[kind]
+      if (icon) {
+        ctx.scale(m, m)
+        // The two flocks can share a bank. Leave room for the other silhouette.
+        ctx.translate(0, kind === 'glasswing' ? -5 : 6)
+        ctx.lineWidth = 2.2
+        ctx.strokeStyle = 'rgba(33, 19, 32, .9)'
+        ctx.stroke(icon)
+        ctx.fillStyle = kind === 'glasswing' ? '#ffc6ee' : '#ff9e4a'
+        ctx.fill(icon)
       }
       ctx.restore()
       return

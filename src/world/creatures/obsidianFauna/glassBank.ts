@@ -1,0 +1,95 @@
+import { wrapDistance } from '../../../../shared/wrap'
+import type { SliceStep } from '../../../core/sliced'
+import { plateClearings, singerClearings, singerPlace } from '../../chime/sites'
+import { lavaSurfaceAt } from '../../terrain/lava'
+import { obsidianCountry } from '../../terrain/regionalGeology'
+import { classifySurface, sampleGrid } from '../../terrain/surface'
+import type { CreaturePlan } from '../plan'
+import { plantClearance } from '../plantClearance'
+import type { WorldFaunaContext } from '../worldFauna'
+
+interface Point { x: number; z: number }
+export interface GlassBank extends Point {
+  hx: number
+  hz: number
+  warmth: number
+  phase: number
+}
+
+/** +X faces the heat. Three four-metre wings can open abreast on the cool side. */
+export const ROOSTS = [0, -4.25, 4.25]
+export function onBank(bank: GlassBank, along: number, across: number) {
+  return { x: bank.x + bank.hx*along - bank.hz*across, z: bank.z + bank.hz*along + bank.hx*across }
+}
+
+export function perchOf(bank: GlassBank, i: number) {
+  return onBank(bank, i ? -1.9 : -1.25, ROOSTS[i])
+}
+
+/** The ash words, their walking lanes and the whole choir court all use these clearings.
+ * Use the original surveyed lava level, including on a late join after a host raised it. */
+export function* glassBankSteps(ctx: WorldFaunaContext, herd?: CreaturePlan): Generator<SliceStep, GlassBank | undefined> {
+  const { data, sampler, arrival } = ctx
+  const { size, seed, lava, settings } = data
+  const singer = singerPlace(data)
+  const keep = [...plateClearings(data), ...singerClearings(data)]
+  if (herd) {
+    const [a,b] = herd.groups[0].stops
+    keep.push({ x:(a.x+b.x)/2, z:(a.z+b.z)/2, radius:5+Math.hypot(a.x-b.x,a.z-b.z)/2 })
+  }
+  const plants = plantClearance(size, ctx.plants ?? [], 'reach')
+  const bare = ctx.bare ?? ctx.clear
+  const normal = { x:0, y:1, z:0 }
+  const distance = (a: Point, b: Point) => wrapDistance(a.x,a.z,b.x,b.z,size)
+  const sources = [...lava.pools, ...(lava.lake ? [lava.lake] : [])].map(p => ({x:p.x,z:p.z,r:p.radius}))
+  for (const river of lava.rivers) {
+    for (let n=1; n<river.points.length; n+=3) {
+      const {x,z} = river.points[n]
+      sources.push({x,z,r:river.width/2})
+    }
+  }
+  const near = singer ?? arrival
+  if (near) sources.sort((a,b) => distance(a,near)-distance(b,near))
+  // A dry vent is a second choice only on a world with no suitable river or pool bank.
+  for (const {x,z} of data.vents) sources.push({x,z,r:0})
+  yield
+  const dryGlass = (x: number, z: number) => {
+    const obsidianZone = obsidianCountry(settings.look,x,z,size)
+    if (obsidianZone <= .55) return false
+    const height = sampler.heightAndNormalAt(x,z,normal)
+    if (normal.y < .965 || !(height > lavaSurfaceAt(lava,x,z,0)+.4)) return false
+    const roadDist = sampleGrid(data,data.roadDist,x,z)
+    return roadDist > 6 && classifySurface({ look:settings.look, slope:1-normal.y, height, sea:0,
+      lavaSea:true, snowHeight:1e6, volcanic:sampleGrid(data,data.volcanic,x,z), roadDist,
+      madeRoad:false, obsidianZone }) === 'glass'
+  }
+  const acceptable = (bank: GlassBank) => {
+    const {x,z} = bank
+    if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z)) return false
+    if (arrival && !arrival.open(x,z,7)) return false
+    if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
+    if (bare?.(x,z,6) === false || !plants.circle(x,z,6)) return false
+    for (const i of ROOSTS.keys()) {
+      const at = perchOf(bank,i)
+      if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || !plants.circle(at.x,at.z,2.1)) return false
+    }
+    // Walks, landings and the little sideways hops all end on dry glass.
+    for (let s=-3; s<=3; s++) for (let f=-1; f<=5; f++) {
+      const p = onBank(bank,f,s)
+      if (!dryGlass(p.x,p.z)) return false
+    }
+    return true
+  }
+  for (const source of sources) {
+    for (const gap of [8, 12, 18, 26, 36]) {
+      yield
+      if (obsidianCountry(settings.look,source.x,source.z,size) < .1 && gap+source.r < 10) continue
+      for (let n=0; n<16; n++) {
+        const a = ((seed+n*7)&15)*Math.PI/8, hx = Math.cos(a), hz = Math.sin(a)
+        const bank = { x:source.x-(source.r+gap)*hx, z:source.z-(source.r+gap)*hz, hx,hz,
+          warmth:8/gap, phase:(seed>>>0)%43 }
+        if (acceptable(bank)) return bank
+      }
+    }
+  }
+}

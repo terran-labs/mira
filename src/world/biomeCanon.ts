@@ -112,6 +112,7 @@ export type FaunaFeatureId =
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
+  | 'fauna:fire-glass-birds'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
   | 'fauna:chime'
@@ -148,7 +149,6 @@ export type ReservedCanonId =
   | 'reserved:bigfoot'
   | 'reserved:murmur'
   | 'reserved:glass-flora'
-  | 'reserved:glasswings-emberlings'
   | 'reserved:badlands-arid-flora'
   | 'reserved:tilting-slabs'
   | 'reserved:yeti-footprints'
@@ -228,6 +228,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:volcanic-cast',
+      'fauna:fire-glass-birds',
       'fauna:chime',
     ]),
     peoples: set(['chime']),
@@ -456,7 +457,6 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     reserved: set([
       'reserved:glass-flora',
-      'reserved:glasswings-emberlings',
     ]),
   },
 
@@ -986,6 +986,7 @@ export function defaultCanonPolicy(
       // Requires Alpine look AND Sierra/glacial-basin traits; Sierra relief on another look never grants Alpine wildlife.
       break
 
+    case 'fauna:fire-glass-birds':
     case 'fauna:volcanic-cast':
       if (ctx.dry || ctx.kind !== KIND_VOLCANIC) return false
       break
@@ -1170,6 +1171,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
+  'fire-glass-birds': 'fauna:fire-glass-birds',
   'drylands-cast': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
   chime: 'fauna:chime',
@@ -1221,6 +1223,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
+  'fauna:fire-glass-birds',
   'fauna:drylands-cast',
   'fauna:mire-cast',
   'fauna:chime',

@@ -85,11 +85,13 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\b(cottontail|rabbit|hare)/, 'rabbit bunny hare'], [/\bchipmunk/, 'squirrel'], [/\bjerboa/, 'mouse rodent hopping'],
   [/\bprairie dog/, 'gopher marmot meerkat burrow'], [/\bcapybara/, 'rodent guinea pig'], [/\bfrog/, 'toad amphibian'],
   [/\bchime/, 'glass singer bell song obsidian'],
+  [/\bglasswing/, 'bird glider wing glass obsidian flock fire'],
+  [/\bemberling/, 'bird feather crest ember lava bank fire obsidian'],
   [/\bwaft/, 'mushroom gardener mycelium spore cap'],
   [/\b(eagle|hawk|falcon|peregrine|osprey)/, 'bird raptor eagle hawk falcon flying wing'], [/\bowl/, 'bird raptor wing'],
   [/\braven/, 'bird crow flock wing'], [/\b(heron|flamingo)/, 'bird wader crane stork wing'],
   [/\b(booby|boobies|tern|gull|puffin|albatross|frigatebird|tropicbird|pelican)/, 'bird seabird seagull flock wing'],
-  [/\b(loon|duck|goose|geese)/, 'bird duck waterfowl'], [/\bbird/, 'flock wing'], [/\b(moth|glasswing|butterfly|butterflies)/, 'moth butterfly insect bug wing'],
+  [/\b(loon|duck|goose|geese)/, 'bird duck waterfowl'], [/\bbird/, 'flock wing'], [/\b(moth|butterfly|butterflies)/, 'moth butterfly insect bug wing'],
 ]
 
 /** "a swimming beaver" as a title: "Swimming beaver". */
