@@ -4,12 +4,12 @@ import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
-import { SEA_LEVEL } from '../generate'
+import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
-import type { HeightSampler } from '../sampler'
+import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
 import { materializationPointOf } from '../spawn'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
@@ -46,7 +46,8 @@ interface FireBaseGround {
   banks: BankSources
 }
 
-const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
+/** By world: the terrain keeps one sampler and gives it every new world in turn. */
+const baseGroundCache = new WeakMap<TerrainData, FireBaseGround>()
 
 /**
  * Fire's own base-sea liquid surface and lava banks (at `SEA_LEVEL = 0`), matching
@@ -55,12 +56,13 @@ const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
  * Planning against this fixed baseline guarantees every client — early host or late joiner —
  * builds the exact same Fire forest regardless of live `world.lavaAltitude`.
  */
-export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBaseGround {
+export function fireBaseGround({ data }: Pick<HeightSampler, 'data'>, sea = SEA_LEVEL): FireBaseGround {
   if (sea === SEA_LEVEL) {
-    const cached = baseGroundCache.get(sampler)
+    const cached = baseGroundCache.get(data)
     if (cached) return cached
   }
-  const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
+  // A sampler of its own: the caller's may be reading another world by the time `liquid` is asked.
+  const sampler = new HeightSampler(data), { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
   const lines = waterRiverLines(data, sampler, sea)
   const seated = Boolean(settings.riverSeating) && !settings.waterwaysV2
   const strips = lava.rivers.flatMap((r, i) => {
@@ -76,7 +78,7 @@ export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBas
       springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
   }
   const ground = { liquid, banks }
-  if (sea === SEA_LEVEL) baseGroundCache.set(sampler, ground)
+  if (sea === SEA_LEVEL) baseGroundCache.set(data, ground)
   return ground
 }
 
