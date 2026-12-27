@@ -45,6 +45,16 @@ describe('the fade between two poses', () => {
     for (let k = 0; k < 5; k++) expect(few.draw(.15, false)).toBe(there)
   })
 
+  it('keeps fading when the clock is put back a little', () => {
+    const { draw } = animal()
+    draw(1, true)
+    draw(1.01, false)
+    const before = draw(1.1, false), after = draw(1.08, false)
+    expect(after).toBeLessThan(before)
+    expect(after).toBeGreaterThan(DOWN)
+    expect(draw(.99, false), 'before the change it has not begun').toBeCloseTo(DOWN, 9)
+  })
+
   it('leaves somebody drawn for the first time, after a while or at another hour as they are', () => {
     expect(animal().draw(0, false)).toBe(0)
     for (const t of [2, -50]) { const one = animal(); one.draw(0, true); expect(one.draw(t, false)).toBe(0) }

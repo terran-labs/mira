@@ -14,7 +14,8 @@
  */
 import * as THREE from 'three/webgpu'
 
-/** Out of the picture for longer than this, seconds, and the last drawn pose no longer counts. */
+/** Out of the picture for longer than this, seconds, and the last drawn pose no longer counts. A clock that is put
+ * right by less than this, either way, is no reason to let go of a fade. */
 const GAP = .25
 /** How high a foot is lifted on its way to another place, against how far it has to go. */
 const STEP = .3
@@ -50,7 +51,7 @@ export class PoseFade {
     const since = t - this.last
     this.now = t; this.nextAct = act; this.nextManner = manner
     this.changed = false
-    if (!(since >= 0 && since <= GAP)) { this.from = NaN; return }
+    if (!(Math.abs(since) <= GAP)) { this.from = NaN; return }
     if (act === this.act && manner === this.manner) return
     this.changed = true
     this.from = this.last
@@ -64,7 +65,7 @@ export class PoseFade {
   carry(): void {
     this.act = this.nextAct; this.manner = this.nextManner; this.last = this.now
     const { turns, places, feet, turnsBy, placesBy, changed } = this
-    const u = (this.now - this.from) / this.seconds
+    const u = Math.max(0, (this.now - this.from) / this.seconds)
     if (!(u < 1)) return
     this.changed = false
     const left = 1 - u * u * (3 - 2 * u)
