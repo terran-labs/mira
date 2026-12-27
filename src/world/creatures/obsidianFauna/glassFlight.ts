@@ -6,6 +6,9 @@ import type { GlasswingPose } from './models/types'
 import type { GlassBank } from './glassBank'
 
 export const GLIDER_SIZE = 1.25
+/** The Glasswing's original SOARER flight spec, metres per second. */
+export const GLASSWING_SPEED = 12
+export const GRIP_OFFSET = .21*GLIDER_SIZE
 const tau = Math.PI*2
 const ease = (t: number) => MathUtils.smoothstep(t,0,1)
 
@@ -18,7 +21,9 @@ export function gliderFrame() {
 /** The same loop for all three centres, stagger only the wrists and the last lowering of the feet.
  * A passing car can lift the formation without restarting the orbit or changing its phase. */
 export function glassFlight(bank: GlassBank, i: number, time: number, ground: CreatureGround,
-  frame: ReturnType<typeof gliderFrame>, at: {x:number; z:number}, lift = 0, open = 0, cars?: readonly WorldPerson[], size = 0) {
+  frame: ReturnType<typeof gliderFrame>, at: {x:number; z:number}, lift = 0, open = 0, cars?: readonly WorldPerson[], size = 0, dt = Infinity) {
+  const ox = frame.x+GRIP_OFFSET*frame.pose.grip*frame.hx, oy = frame.y
+  const oz = frame.z+GRIP_OFFSET*frame.pose.grip*frame.hz
   const p = frame.pose
   const t = MathUtils.euclideanModulo(time+bank.phase,43)
   const fly = ease((t-2)/2.3)*ease((16-t)/2.3)
@@ -56,4 +61,15 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   p.tilt = .23*p.neck*Math.sin(time*.72+i)**3
   p.beak = .07*air*(1-soar)
   p.sleep = 0
+  // Bound the drawn root, including the shift when the feet release.
+  const gx = GRIP_OFFSET*p.grip*frame.hx, gz = GRIP_OFFSET*p.grip*frame.hz
+  const dx = frame.x+gx-ox, dy = frame.y-oy, dz = frame.z+gz-oz
+  const step = Math.hypot(dx,dy,dz), limit = GLASSWING_SPEED*dt
+  if (step>limit) {
+    const ratio = limit/step
+    frame.x = ox+dx*ratio-gx
+    frame.y = oy+dy*ratio
+    frame.z = oz+dz*ratio-gz
+    frame.airborne = true
+  }
 }

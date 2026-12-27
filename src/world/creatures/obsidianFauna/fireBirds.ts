@@ -3,6 +3,7 @@ import { chimeStage } from '../../../audio/song/chimeStage'
 import type { SliceStep } from '../../../core/sliced'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { worldVehicles } from '../../people'
+import { volcanicSoilShareAt } from '../../terrain/surface'
 import { dayNow } from '../../sky/dayCycle'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
@@ -11,6 +12,7 @@ import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreaturePlan } from '../plan'
 import type { WorldFaunaContext } from '../worldFauna'
 import { birdBodies, birdFrames } from './birdBodies'
+import type { CoolGround } from './birdTraffic'
 import { birdEncounter, NOTICE, sampleBirds } from './birdEncounter'
 import { glassBankSteps, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
@@ -22,11 +24,14 @@ export const FIRE_GLASS_BIRDS = {
   *create(ctx:WorldFaunaContext, herd?:CastMember & { plan?:CreaturePlan }): Generator<SliceStep,CastMember> {
     const bank = yield* glassBankSteps(ctx,herd?.plan)
     if (!bank) return {update(){},dispose(){}}
-    return atBank(ctx,bank)
+    return atBank(ctx,bank,(x,z) => {
+      const floor = ctx.sampler.heightAt(x,z)
+      return floor>ctx.liquidHeightAt(x,z)+.2 && volcanicSoilShareAt(ctx.sampler,x,z,floor)>=.58
+    })
   },
 } satisfies CastFamily
 
-export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
+export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) {
   const {game,sampler,data} = ctx
   const land = (x:number,z:number) => sampler.heightAt(x,z)
   const plan = planEmberlings(bank,data.seed), frames = birdFrames(plan,bank)
@@ -35,7 +40,7 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
   let last = NaN, held = dayNow(), disposed = false
   const dry = () => ctx.liquidHeightAt(bank.x,bank.z) < land(bank.x,bank.z)
   let present = dry()
-  sampleBirds(bank,plan,data.size,held,land,frames)
+  sampleBirds(bank,plan,data.size,held,land,frames,undefined,undefined,worldVehicles(),cool)
   const mark: WildlifeMark = { kind:'glasswing',x:0,z:0 }
   const unmark = registerWildlifeMarkSource(emit => {
     if (!present || !faunaRange.value) return
@@ -60,7 +65,7 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
     present = dry()
     if (fresh || dt>0) {
       held = dayNow()
-      sampleBirds(bank,plan,data.size,held,land,frames,encounter(held,vehicles),chimeStage.part,vehicles)
+      sampleBirds(bank,plan,data.size,held,land,frames,encounter(held,vehicles),chimeStage.part,vehicles,cool,dt)
     }
     if (present) skins.draw(held,dt,seconds,vehicles)
     else skins.hide()

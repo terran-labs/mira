@@ -31,7 +31,7 @@ export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
   const walkers = plan.groups[0].members.map(member => ({
     member, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
   }))
-  return { walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
+  return { sampled:NaN, walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }
 
 /** The local stretch of lava acts as a broad source below the bank.

@@ -9,8 +9,8 @@ import type { CreatureGround } from '../pose'
 import type { birdFrames } from './birdBodies'
 import type { GlassBank } from './glassBank'
 import { glassFlight } from './glassFlight'
-import { clearLane } from './birdTraffic'
-import { EMBERLING_PACK, emberlingPose } from './pack'
+import { walkClear, type CoolGround } from './birdTraffic'
+import { emberlingPose } from './pack'
 
 const plan = CREATURE_PLANS.fireGlassBirds
 const flock = creatureKey({plan,group:0,member:0})
@@ -63,7 +63,10 @@ function listen(part: ChimePart, x:number, z:number, hx:number, hz:number, size:
 /** Sample the ordinary round first. A hop carries both soles by the same amount and rejoins the
  * exact round, even when the bird would otherwise have started walking while the car passed. */
 export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:number, ground:CreatureGround,
-  frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty) {
+  frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty,
+  cool?:CoolGround, elapsed?:number) {
+  const dt = !Number.isFinite(frames.sampled) || t<frames.sampled ? Infinity : elapsed ?? (t-frames.sampled)
+  frames.sampled = t
   const ago = pass ? t-pass.start : -Infinity
   const lift = ease((ago-.15)/1.05)*ease((duration-.65-ago)/1.25)
   const spread = ease(ago/.32)*ease((duration-ago)/.82)
@@ -71,7 +74,7 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
   const side = pass && wrapDelta(bank.x,pass.x/4,size)*bank.hx+wrapDelta(bank.z,pass.z/4,size)*bank.hz > 0 ? -1 : 1
   for (let i=0;i<frames.wings.length;i++) {
     const f = frames.wings[i]
-    glassFlight(bank,i,t,ground,f,frames.roosts[i],lift,spread,cars,size)
+    glassFlight(bank,i,t,ground,f,frames.roosts[i],lift,spread,cars,size,dt)
     if (song && hear && !i) {
       const attention = hear*f.pose.neck
       f.pose.headYaw += (listen(song,f.x,f.z,f.hx,f.hz,size)-f.pose.headYaw)*attention
@@ -79,12 +82,11 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
     }
   }
   for (let i=0;i<frames.walkers.length;i++) {
-    const {body,frame} = frames.walkers[i]
+    const {body,frame,member} = frames.walkers[i]
+    const ox = body.x, oy = body.y, oz = body.z
     emberlingPose(pack,i,t,ground,body,frame)
-    const track = EMBERLING_PACK[i].side
     const into = Math.min(ago-i*.055,duration-ago-i*.055)
     const u = ease(into/.72), distance = side*1.55*u
-    if (cars.length) clearLane(bank,track,body,ground,cars,size,distance)
     const look = frame.look
     if (song && hear && (i===1 || i===3)) {
       const attention = hear*(1-look.sleep)
@@ -92,23 +94,26 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       look.tilt += (.42-look.tilt)*attention
       look.crest += (.95-look.crest)*attention
     }
-    if (into<=0) continue
-    const rise = .32*Math.sin(Math.PI*u)
-    const dx = bank.hx*distance, dz = bank.hz*distance
-    const step = ground(body.x+dx,body.z+dz)-ground(body.x,body.z)
-    const wake = ease(into/.26)
-    body.y += step+rise+.285*frames.walkers[i].member.spec.scale*Math.max(frame.bath,frame.nap)*wake
-    body.x += dx
-    body.z += dz
-    look.sleep *= 1-wake
-    look.curl *= 1-wake
-    look.tailWrap *= 1-wake
-    look.arms = Math.max(look.arms,2.7*rise)
-    for (const foot of body.feet) {
-      foot.y += ground(foot.x+dx,foot.z+dz)-ground(foot.x,foot.z)+rise
-      foot.x += dx
-      foot.z += dz
-      if (rise>.001) { foot.stance = 0; foot.swing = .5; foot.lift += rise }
+    if (into>0) {
+      const rise = .32*Math.sin(Math.PI*u)
+      const dx = bank.hx*distance, dz = bank.hz*distance
+      const step = ground(body.x+dx,body.z+dz)-ground(body.x,body.z)
+      const wake = ease(into/.26)
+      body.y += step+rise+.285*frames.walkers[i].member.spec.scale*Math.max(frame.bath,frame.nap)*wake
+      body.x += dx
+      body.z += dz
+      look.sleep *= 1-wake
+      look.curl *= 1-wake
+      look.tailWrap *= 1-wake
+      look.arms = Math.max(look.arms,2.7*rise)
+      for (const foot of body.feet) {
+        foot.y += ground(foot.x+dx,foot.z+dz)-ground(foot.x,foot.z)+rise
+        foot.x += dx
+        foot.z += dz
+        if (rise>.001) { foot.stance = 0; foot.swing = .5; foot.lift += rise }
+      }
     }
+    const speed = member.spec.species.fast.speed*member.spec.scale
+    walkClear(bank,body,ground,cars,size,ox,oy,oz,speed*dt,cool)
   }
 }

@@ -11,6 +11,7 @@ import { atBank, FIRE_GLASS_BIRDS } from '../../src/world/creatures/obsidianFaun
 import { birdFrames } from '../../src/world/creatures/obsidianFauna/birdBodies'
 import { birdEncounter, sampleBirds } from '../../src/world/creatures/obsidianFauna/birdEncounter'
 import { glassBankSteps, perchOf, ROOSTS } from '../../src/world/creatures/obsidianFauna/glassBank'
+import { GLASSWING_SPEED, GRIP_OFFSET } from '../../src/world/creatures/obsidianFauna/glassFlight'
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { settingsForRecipe } from '../../src/world/planetMap'
@@ -97,9 +98,42 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   }
 })
 
+// Measure the root animated by each model, including the reach of a
+// perched Glasswing's feet. A small Emberling has its own slower gait.
+function travel(hz:number) {
+  const tally = () => ({steps:0,peak:0,rate:0,violations:0})
+  const walkers = tally(), flyers = tally()
+  const last = Array.from({length:8},()=>({x:0,y:0,z:0}))
+  function record(i:number,x:number,y:number,z:number,limit:number,reset:boolean) {
+    const old = last[i]
+    if (!reset) {
+      const stats = i<5 ? walkers : flyers
+      const step = Math.hypot(x-old.x,y-old.y,z-old.z)
+      stats.steps++
+      stats.peak = Math.max(stats.peak,step)
+      stats.rate = Math.max(stats.rate,step*hz)
+      if (!(step<=limit/hz+1e-9)) stats.violations++
+    }
+    old.x=x; old.y=y; old.z=z
+  }
+  function measure(f:ReturnType<typeof birdFrames>,reset:boolean) {
+    f.walkers.forEach(({body,member},i)=>record(i,body.x,body.y,body.z,member.spec.species.fast.speed*member.spec.scale,reset))
+    f.wings.forEach((p,i)=>{
+      const g = GRIP_OFFSET*p.pose.grip
+      record(f.walkers.length+i,p.x+g*p.hx,p.y,p.z+g*p.hz,GLASSWING_SPEED,reset)
+    })
+  }
+  function report(name:string) {
+    console.info('Travel',name,JSON.stringify({hz,walkers,flyers}))
+    expect(walkers.violations+flyers.violations).toBe(0)
+  }
+  return {measure,report}
+}
+
 it('keeps feet clear and flies over a vehicle parked on the walk, the perch or the orbit', () => {
   const plan = planEmberlings(bank,seed), frames = birdFrames(plan,bank)
   let crossings = 0, samples = 0
+  const meter = travel(24)
   for (const [x,z] of [[2,0],[3.5,1],[.5,-2],[-1.25,0],[-1.9,-4.25],[-1.25,11.2]]) {
     const car = {id:8,x,y:land(x,z)+.8,z,radius:2.2,beam:1,long:1.95,vx:0,vz:0}
     const parked = [car]
@@ -107,6 +141,7 @@ it('keeps feet clear and flies over a vehicle parked on the walk, the perch or t
     for (let k=0;k<96*24;k++) {
       const t = k/24
       sampleBirds(bank,plan,2048,t,land,frames,pass,undefined,parked)
+      meter.measure(frames,k===0)
       for (const {body} of frames.walkers) {
         samples++
         if (Math.hypot(body.x-x,body.z-z)<car.radius+.42 ||
@@ -118,6 +153,7 @@ it('keeps feet clear and flies over a vehicle parked on the walk, the perch or t
       }
     }
   }
+  meter.report('parked, including rest and hop')
   console.info('Parked vehicle replay', {crossings,samples})
   expect(crossings).toBe(0)
 })
@@ -170,7 +206,7 @@ it('keeps the full path clear through drift, braking and departure under a perch
     const feet = frames.walkers.flatMap(w=>w.body.feet)
     const prints = feet.map(()=>({x:0,y:0,z:0}))
     let footCrossings = 0, comparisons = 0, stopped = 0, mismatch = 0
-    const hz = 60
+    const hz = 60, meter = travel(hz)
     // Start after landing and finish before the next ordinary flight.
     for (let k=0;k<=20*hz;k++) {
       const elapsed = k/hz
@@ -180,6 +216,7 @@ it('keeps the full path clear through drift, braking and departure under a perch
       if (scenario==='drift') car.z = -1.2+.3*Math.min(elapsed,8,20-elapsed)
       else if (k) { car.x+=car.vx/hz; car.z+=car.vz/hz }
       sampleBirds(bank,plan,2048,17+elapsed,flat,frames,undefined,undefined,cars)
+      meter.measure(frames,k===0)
       // Recreate the entire family at each instant. A new arrival has no
       // trajectory samples, including through all four seconds of the stop.
       const fresh = birdFrames(plan,bank)
@@ -214,13 +251,62 @@ it('keeps the full path clear through drift, braking and departure under a perch
       Object.assign(from,car)
     }
     console.info('Late arrivals',scenario,{comparisons,mismatch,stopped})
-    expect(mismatch).toBe(0)
     console.info('Swept vehicle paths',scenario,{hz,crossings,samples,footCrossings,footSamples:feet.length*20*hz,groundStep,flightStep})
+    meter.report(scenario)
+    expect(mismatch).toBe(0)
     expect(crossings).toBe(0)
     expect(footCrossings).toBe(0)
-    // A single frame must never carry a bird by its whole body width.
-    expect(Math.max(groundStep,flightStep)).toBeLessThan(plan.groups[0].members[0].spec.species.radius*2)
   }
+})
+
+it.each(['along','across','widest','landing','night'])('stays cool and clear through %s', scenario => {
+  const hz = 60, meter = travel(hz), plan = planEmberlings(bank,seed)
+  const frames = birdFrames(plan,bank), flat = ()=>0
+  const car = {id:1,x:2,y:.8,z:0,vx:0,vz:0,vy:0,radius:2.2}
+  const other = {...car,id:2,x:3,z:2.1,radius:1.6}
+  const cars = scenario==='widest' ? [car,other] : [car]
+  const from = cars.map(c=>({...c}))
+  const all = [...frames.walkers.map(w=>w.body), ...frames.wings, ...frames.walkers.flatMap(w=>w.body.feet)]
+  const last = all.map(()=>({x:0,y:0,z:0}))
+  // A hot lip on the warm side and a fissure behind the dust bath.
+  const cool = (x:number,z:number)=>x<5.5 && !(x< -3 && z>.7)
+  let hot = 0, crossings = 0, samples = 0, naps = 0
+  for (let k=0;k<=20*hz;k++) {
+    const t = k/hz, d = Math.min(8,t,20-t)
+    const v = t<8 ? 1 : t<12 ? 0 : -1
+    if (scenario==='along') { car.x=.85-2.4+.6*d; car.vx=.6*v }
+    if (scenario==='across' || scenario==='night') { car.x=.85; car.z=-2.4+.6*d; car.vz=.6*v }
+    if (scenario==='widest') {
+      car.z=-1.3
+      other.radius=1.6+.15*d
+      if (k%2===0) cars.reverse()
+      from.sort((a,b)=>cars[0].id===a.id ? -1 : 1)
+    }
+    if (scenario==='landing') { car.x=2.7; car.y=.8+(8-d)*1.5; car.vy=-1.5*v }
+    sampleBirds(bank,plan,2048,(scenario==='night'?50:17)+t,flat,frames,undefined,undefined,cars,cool)
+    meter.measure(frames,k===0)
+    for (const w of frames.walkers) if (w.frame.nap>.99) naps++
+    for (let i=0;i<all.length;i++) {
+      const p = all[i], wing = i>=5 && i<8, a=last[i]
+      if (!wing && !cool(p.x,p.z)) hot++
+      if (k) for (let j=0;j<cars.length;j++) {
+        const c = cars[j], r = Math.max(from[j].radius,c.radius)
+        if (Math.min(c.y,from[j].y)>r+1) continue
+        samples++
+        if (swept(a,p,from[j],c,r+(wing ? 1 : i<5 ? .42 : 0),wing ? r+1 : Infinity)) {
+          if (!crossings) console.info('First crossing',scenario,k,i,c.id,a.x,a.z,p.x,p.z)
+          crossings++
+        }
+      }
+      a.x=p.x; a.y=p.y; a.z=p.z
+    }
+    cars.forEach((c,i)=>Object.assign(from[i],c))
+  }
+  console.info('Vehicle sweep',scenario,{crossings,samples,hot,naps})
+  meter.report(scenario)
+  if (scenario==='night') expect(naps).toBeGreaterThan(0)
+  expect(hot).toBe(0)
+  expect(crossings).toBe(0)
 })
 
 it('plays only a room-approved lift, including on late join, and rejoins the same round', () => {
