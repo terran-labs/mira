@@ -201,6 +201,7 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
           expect(distanceToPolylineCapped(river.points, false, x + dx, z + dz, limit)).toBeGreaterThanOrEqual(limit)
         }
       }
+      let nearShells = 0
       for (const lod of [0, 1, 2, 3] as const) {
         const geo = mars.buildSite!(site, sampler, lod)
         if (lod === 1) expect(geo.index!.count / 3).toBeLessThanOrEqual(2500)
@@ -228,6 +229,9 @@ it('keeps each rock closed, grounded and inside the avoidance footprint at all f
         expect(radius).toBeLessThanOrEqual(site.radius)
         expect(edges.size).toBe(0)
         const airborne = new Set(parent.map((_, i) => root(i)))
+        // The first switch used to drop the smaller stones beside the buggy.
+        if (lod === 0) nearShells = airborne.size
+        if (lod === 1) expect(airborne.size).toBe(nearShells)
         const cos = Math.cos(site.yaw), sin = Math.sin(site.yaw)
         for (let i = 0; i < p.count && airborne.size; i++) {
           if (!airborne.has(root(i))) continue
