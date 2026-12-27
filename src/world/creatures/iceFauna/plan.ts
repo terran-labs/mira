@@ -436,7 +436,7 @@ function* planFoxes(world: IceWorld, files: readonly PenguinFile[], index: numbe
     const legs = stops.length - 1
     const trot = route.length / legs / FOX_TROT
     const stay = (ring - legs * trot) / legs
-    // Long enough for a listen, a leap and the walk back to its spot, or a game.
+    // Long enough for a listen, a leap, the shake and a look round, or a game.
     if (!(stay >= 9)) continue
     return {
       file: f, route, stops: at, scales: [0.95 + 0.1 * unit(hash2(attempt, 2, seed)), 0.9 + 0.1 * unit(hash2(attempt, 3, seed))],

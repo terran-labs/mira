@@ -340,6 +340,12 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
 const DUG = .05
 /** How long it takes to push itself out again and onto its feet, seconds. */
 export const FOX_OUT = .55
+/** How far a fox leaps on along its way, metres. It goes on from where it comes down. */
+const LEAP = 2.2
+/** At which stops the pair plays. At the others it hunts, but for the last. */
+const plays = (stop: number) => stop % 3 === 1
+/** All its ways have the same time. On a short one it stays at its stop longer rather than go slower than this, metres a second. */
+const FOX_SLOWEST = 1
 
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
@@ -390,12 +396,15 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   const w = v - file.walkBack
   const leg = round.trot + round.stay
   const legs = round.stops.length
-  const i = Math.min(legs - 1, Math.floor(w / leg))
-  const u = w - i * leg
-  const sAt = round.stops[i]
-  const sNext = i + 1 < legs ? round.stops[i + 1] : round.route.length
+  let i = Math.min(legs - 1, Math.floor(w / leg))
+  let u = w - i * leg
+  let sNext = i + 1 < legs ? round.stops[i + 1] : round.route.length
+  // A hunt has brought it a leap on its way already.
+  const from = round.stops[i] + (i && !plays(i - 1) ? LEAP : 0), way = sNext - from
+  const late = i ? Math.max(0, round.trot - way / FOX_SLOWEST) : 0
+  if (u < late) { i--; u += leg; sNext = round.stops[i + 1] }
   if (u < round.trot) {
-    const dist = sAt + (sNext - sAt) * (u / round.trot)
+    const dist = from + way * ((u - late) / (round.trot - late))
     routeAt(round.route, dist, at)
     body.x = at.x + ox; body.z = at.z + oz
     body.y = world.ground(body.x, body.z)
@@ -428,7 +437,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.y = world.ground(body.x, body.z)
     return
   }
-  if (i % 3 === 1) {
+  if (plays(i)) {
     // Play: a bow to the other fox, then a chase round a small loop, then back to its spot.
     const cx = at.x, cz = at.z
     const loop = (q: number, out: { x: number; z: number }): number => {
@@ -467,9 +476,6 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
   }
   // Listen, then the leap: up and over in a high arc, nose first into the snow, a moment buried, out and shake.
   const listen = 3.2, leap = 1.0, buried = 0.9
-  const reach = 2.2
-  // Back to its own spot beside the stop by the end of the stay, so the next leg starts where it stands.
-  const home = ease((s - (round.stay - 1.5)) / 1.5)
   if (s < listen) {
     pose.ears = 1
     pose.crouch = 0.25
@@ -479,7 +485,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'listen'
   } else if (s < listen + leap) {
     const k = (s - listen) / leap
-    body.x = lx + hx * reach * k; body.z = lz + hz * reach * k
+    body.x = lx + hx * LEAP * k; body.z = lz + hz * LEAP * k
     body.y = world.ground(body.x, body.z) + 2.4 * k * (1 - k) + DUG * k
     pose.pounce = Math.sin(k * Math.PI * 0.5 + 0.2)
     body.pitch = -1.4 * k * k // nose over into the dive
@@ -488,7 +494,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'leap'
     return
   } else if (s < listen + leap + buried) {
-    body.x = lx + hx * reach; body.z = lz + hz * reach
+    body.x = lx + hx * LEAP; body.z = lz + hz * LEAP
     body.y = world.ground(body.x, body.z) + DUG // the head is in the snow, the body is not
     body.pitch = -1.2
     pose.pounce = 1
@@ -498,8 +504,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     body.act = 'dig'
     return
   } else {
-    const back = reach * (1 - home)
-    body.x = lx + hx * back; body.z = lz + hz * back
+    body.x = lx + hx * LEAP; body.z = lz + hz * LEAP
     const k = s - listen - leap - buried
     // The shake: a full-body shiver, then a look round, pleased with itself.
     pose.snow = 1-ease((k-.23)/.72)
@@ -507,8 +512,6 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     const calm = ease((k - .8) / .6)
     pose.headYaw = 0.6 * Math.sin(k * 0.8) * calm
     pose.tailSway = 0.9 * Math.sin(k * 26) * (1 - calm) + 0.3 * Math.sin(t) * calm
-    pose.gait = home > 0 && home < 1 ? 0.3 : 0
-    pose.stride = back / 0.4
     body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / FOX_OUT))
     body.act = 'shake'
     return

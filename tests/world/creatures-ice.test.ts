@@ -24,7 +24,7 @@ import { ICE_FAMILY, createIceFauna, iceWorldOf, isGlacial } from '../../src/wor
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
-import { buildPenguin, buildSeal, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
+import { buildPenguin, buildSeal, type FoxPose, type IceBuilder } from '../../src/world/creatures/iceFauna/models'
 import { iceSkin } from '../../src/world/creatures/iceFauna/skin'
 import { crossingPenguinAt, planLeadCrossings, type LeadCrossing } from '../../src/world/creatures/iceFauna/leadPenguins'
 import { FOXES, PENGUIN_FILES, PENGUIN_FILE_MOST, PENGUIN_WALK, SEALS, planIce, type IcePlan, type IceWorld } from '../../src/world/creatures/iceFauna/plan'
@@ -367,6 +367,17 @@ describe('nobody jumps', () => {
       for (let i = 0; i < now.length; i++) {
         const [a] = prev[i], [b] = now[i]
         expect(Math.hypot(b.x - a.x, b.z - a.z), `animal ${i} at ${t.toFixed(2)} s (${a.act} to ${b.act})`).toBeLessThan(10 * step)
+      }
+      // A fox goes where it looks: after each leap it used to walk back to its stop tail first. At a trot its feet
+      // cover the ground it covers, .55 m a stride, and it never creeps.
+      for (let i = now.length - 2 * plan.foxes.length; i < now.length; i++) {
+        const [a, was] = prev[i] as [IceBody, FoxPose], [b, pose] = now[i] as [IceBody, FoxPose], where = `fox ${i} at ${t.toFixed(2)} s (${b.act})`
+        const ahead = (b.x - a.x) * Math.cos(b.yaw) - (b.z - a.z) * Math.sin(b.yaw)
+        // Not in play: into its chase and out of it a fox is still moved sideways.
+        if (b.act !== 'play') expect(ahead, `${where} goes backwards`).toBeGreaterThan(-.5 * step)
+        if (a.act !== 'trot' || b.act !== 'trot') continue
+        expect((pose.stride - was.stride) * .55, `${where} slides`).toBeCloseTo(ahead, 3)
+        expect(ahead, `${where} creeps`).toBeGreaterThan(.6 * step)
       }
       prev = now
     }
