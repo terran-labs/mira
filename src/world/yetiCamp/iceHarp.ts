@@ -90,7 +90,10 @@ function bladeIce(mobile: boolean) {
   const lit: N = varying(blade.sub(struck.x).abs().lessThan(.5).select(struck.y, float(0)).add(blade.sub(struck.z).abs().lessThan(.5).select(struck.w, float(0))))
   const at: N = uv()
   const cloud: N = fastNoise3(vec3(at.mul(vec2(31, 19)), blade.mul(7.3))).toVar()
-  m.colorNode = vec3(float(.88).add(smoothstep(.22, .5, cloud).mul(.75)).add(cloud.mul(.12)))
+  // Where a slow noise crosses zero there is a thin sheet of white: a crack that runs up through the ice, seen from either side.
+  const sheet: N = fastNoise3(vec3(at.x.mul(6).add(cloud.mul(.25)), at.y.mul(2.6), blade.mul(3.1).add(9)))
+  const crack = float(1).sub(smoothstep(.012, .05, sheet.abs())).mul(.55).toVar()
+  m.colorNode = vec3(float(.88).add(smoothstep(.22, .5, cloud).mul(.75)).add(cloud.mul(.12)).add(crack))
   m.roughnessNode = float(.12).add(smoothstep(.22, .5, cloud).mul(.3))
   m.emissiveNode = vec3(.2, .62, .72).mul(lit).mul(exp(at.dot(at).mul(-13)).mul(.85).add(.09)) as unknown as THREE.Node<'vec3'>
   return { material: m, struck }
