@@ -108,7 +108,7 @@ export function sampleCompositeCloud(
           })
           If(sky.greaterThanEqual(0.99995), () => {
             const cubic = smoothSkyCloud(volume, cell, fraction, invSize)
-            out.assign((rounded ? cubic : mix(quick, cubic, smoothing)).mul(visibility))
+            out.assign((rounded ? cubic : mix(quick, cubic, smoothing!)).mul(visibility))
           })
         }
         if (rounded) smooth()
