@@ -1,6 +1,6 @@
 /** Volcanic skies share the dome's view ray, exposure, extinction and horizon veil.
  * Only the chosen branch is assembled. Distances in the plume are in units of 400 m. */
-import { Break, If, Loop, abs, dot, exp, float, length, max, mix, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
+import { Break, Fn, If, Loop, abs, dot, exp, float, length, max, mix, sin, smoothstep, time, vec2, vec3 } from 'three/tsl'
 import { fastNoise3 } from '../../core/shaderF16'
 import type { VolcanicSky } from '../weather/volcanicSky'
 
@@ -91,11 +91,19 @@ function lightning(rgb: N, p: N, storm: N, weight: N, noise: Noise) {
     const x = p.x.sub(h.mul(storm.y.sub(0.5).mul(0.94))).sub(bend(h)).toVar()
     const line = (dx: N): N => bell(dx.mul(237)).mul(2.7).add(bell(dx.mul(50)).mul(0.48))
     const bolt = line(x).mul(smoothstep(0, 0.21, h)).mul(fade(1.05, 1.3, h)).toVar()
-    for (const [fork, slope] of [[0.93, 0.68], [0.68, -0.62], [0.51, 0.52]]) {
+    // Give the three forks a single function with a stable name across beauty passes.
+    const branch = Fn(([h, x, seed, fork, slope]: [N, N, N, N, N]) => {
       const t = h.sub(fork).toVar()
       const off = t.mul(slope).add(sin(t.mul(45)).mul(0.018))
         .add(noise(vec2(t.mul(21), seed.add(fork))).mul(smoothstep(0, 0.12, abs(t))).mul(0.079))
-      bolt.addAssign(line(x.add(off)).mul(smoothstep(-0.37, -0.14, t)).mul(fade(-0.02, 0, t)).mul(0.58))
+      return line(x.add(off)).mul(smoothstep(-0.37, -0.14, t)).mul(fade(-0.02, 0, t)).mul(0.58)
+    }).setLayout({
+      name: 'lightningFork',
+      type: 'float',
+      inputs: ['h', 'x', 'seed', 'fork', 'slope'].map(name => ({ name, type: 'float' })),
+    }) as (h: N, x: N, seed: N, fork: N, slope: N) => N
+    for (const [fork, slope] of [[0.93, 0.68], [0.68, -0.62], [0.51, 0.52]]) {
+      bolt.addAssign(branch(h, x, seed, float(fork), float(slope)))
     }
     rgb.addAssign(vec3(1.7, 1.36, 2).mul(bolt.mul(storm.x).mul(weight)))
   })

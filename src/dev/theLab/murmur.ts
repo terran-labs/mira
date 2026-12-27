@@ -37,7 +37,7 @@ const SEED = 1094
 export const exhibits: Exhibit[] = [{
   id: 'murmur',
   label: 'The Murmur draws your vehicle',
-  // The Creatures page stages every tile under water; a flock belongs in open air.
+  // The NPCs page stages every tile under water; a flock belongs in open air.
   category: 'FX',
   parameters: [murmurBirds.def.id, murmurBirdSize.def.id, murmurDrawingLength.def.id],
   async build(_look, ctx) {

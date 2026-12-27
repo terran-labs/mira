@@ -58,10 +58,25 @@
 .mira-shell .world-inspector .wi-vehicle-note { margin: 4px 2px 0; min-height: 0; font-size: 12px; color: var(--s3-soft, #989898); }
 .mira-shell .world-inspector .wi-vehicle-note:empty { display: none; }
 
-/* Three paint swatches above two actions. The icons sit outside the centred text. */
+/* Four named channels above the skin presets and paint actions. The icons sit outside the centred text. */
 .mira-shell :is(.world-inspector, .play-help-dialog) .wi-tint {
-  display: grid; container-type: inline-size; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; width: 100%; margin-top: 8px; box-sizing: border-box;
+  display: grid; container-type: inline-size; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; width: 100%; margin-top: 8px; box-sizing: border-box;
 }
+.mira-shell .wi-skin-tones {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: inherit;
+}
+.mira-shell.exploration-ui .wi-skin-tones button {
+  display: grid; place-items: center; min-width: 0; min-height: 40px; padding: 0; cursor: pointer;
+  background: transparent; border: 1px solid transparent; border-radius: var(--glass-control-radius, 24px);
+}
+.mira-shell .wi-skin-tones button > span {
+  display: block; flex: none; width: 22px; height: 22px; border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / .2);
+}
+.mira-shell.exploration-ui .wi-skin-tones button:is(:hover, :focus-visible, [aria-pressed=true]) {
+  border-color: var(--s3-line); transform: none;
+}
+.mira-shell .wi-skin-tones button[aria-pressed=true] > span { outline: 2px solid white; outline-offset: 3px; }
 .mira-shell .play-help-dialog .wi-tint { gap: 8px; margin-top: 10px; }
 .mira-shell :is(.world-inspector, .play-help-dialog) label.wi-swatch {
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-width: 0; min-height: 44px; height: 44px; margin: 0; padding: 0 12px; box-sizing: border-box;

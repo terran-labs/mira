@@ -1,7 +1,7 @@
 import { RECIPE_IDS } from '../../../shared/recipes'
 import { GAMEPLAY_STATES } from '../../audio/score/soundscapes'
 import { ATMOSPHERE_CAMERA_IDS, DEFAULT_ATMOSPHERE_PLANET, normalizeAtmospherePlanet } from './atmospherePresets'
-import { npcStudyFromQuery, sections } from './routes'
+import { FORMER_NAMES, sections } from './routes'
 import {
   parseSpaceBasesState,
   SPACE_BASE_DESIGN_IDS,
@@ -34,7 +34,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
     : slug === 'space-bases' || slug === 'spacebases' || slug === 'arrival-court' ? 'space bases'
     : slug === 'audio' || slug === 'music' || slug === 'soundscapes' ? 'audio'
     : exhibit === 'water-splashes' ? 'effects'
-    : sections.find(name => name.toLowerCase() === slug)?.toLowerCase() ?? 'in this build'
+    : sections.find(name => name.toLowerCase() === (FORMER_NAMES[slug] ?? slug))?.toLowerCase() ?? 'in this build'
   result.set('section', section)
   const choice = (key: string, choices: readonly string[], fallback?: string) => {
     const raw = query.get(key)
@@ -50,6 +50,11 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
   const id = (key: string) => {
     const value = query.get(key)
     if (value && /^[a-z0-9][a-z0-9-]{0,79}$/.test(value)) result.set(key, value)
+  }
+  /** An animal's name as the game spells it. The page takes it only if the family has one of that name. */
+  const name = (key: string) => {
+    const value = query.get(key)
+    if (value && /^[a-z0-9][a-z0-9 .,'-]{0,59}$/i.test(value)) result.set(key, value)
   }
   if (section === 'planets') {
     choice('planet', RECIPE_IDS, query.get('planet') === 'mire' ? 'swamp' : 'volcanic')
@@ -107,8 +112,6 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
         choice('env', ['surface', 'underwater']); number('morph', 0, 100)
         break
     }
-  } else if (section === 'npcs') {
-    result.set('item', npcStudyFromQuery(query).id)
   } else if (section === 'ufo studies') {
     // The studies' own selectors, so a link can open a particular shape or finish. Only the keys
     // the studies read are forwarded; their page validates each value against its own lists.
@@ -126,6 +129,7 @@ export function forgeRoute(query: URLSearchParams): URLSearchParams {
       choice('biome', RECIPE_IDS, query.get('biome') === 'mire' ? 'swamp' : undefined)
     } else {
       id('item'); choice('biome', RECIPE_IDS); choice('lineup', ['0', '1'])
+      if (section === 'npcs') { name('who'); choice('planet', RECIPE_IDS); id('pose'); id('view'); choice('detail', ['near', 'middle', 'far']); choice('shapes', ['desktop', 'phone']); choice('light', ['day', 'night', 'own']); choice('show', ['coat', 'skeleton']) }
     }
   }
   return result

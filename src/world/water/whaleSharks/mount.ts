@@ -70,7 +70,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     towed: () => hooks.towed(),
     look: () => Math.round(hooks.data()?.settings.look ?? 3),
     game,
-  }, game.world)
+  }, game.world, true)
   setActiveWhaleSharks(sharks)
   return {
     sharks,
@@ -79,6 +79,7 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     // loaded shared desktop, 15 December 2026, alpine and archipelago seed 7).
     warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
       await yieldFrame('whale sharks')
+      await sharks.shapeJob.covered(yieldFrame, 'whale shark bodies')
       await runSliced(prepare())
       if (plan.families.length) await runSliced(warmSharkPoses(plan, waterTime()))
     },

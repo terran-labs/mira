@@ -19,6 +19,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { fireLightFor } from '../fireLight'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -31,6 +32,7 @@ export interface SingerHooks {
   seed?: number
   now?: () => number | undefined
   liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
+  lavaBanks?: WorldFaunaContext['lavaBanks']
   voice?: (site: number, cue: ChimeCue | undefined) => void
 }
 
@@ -48,7 +50,7 @@ export const CHIME_CAST: CastFamily = {
     const site = chimeSites(ctx.data)[place.site]
     const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
     return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
-      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
+      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, lavaBanks: ctx.lavaBanks, choir,
     })
   },
 }
@@ -62,11 +64,12 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
-  const ensemble: { actor: Chime; field: Group; ground: typeof ground }[] = []
+  const ensemble: { actor: Chime; field: Group; ground: typeof ground; light: ReturnType<typeof fireLightFor> }[] = []
   const field = new Group(), tile = new Vector3()
   field.rotation.y = yaw
   field.visible = false
   let singer: Chime | undefined
+  let light: ReturnType<typeof fireLightFor>
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
@@ -75,14 +78,18 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     markStaticCurveTree(actor.object)
     registerAcrossWater(actor.object, 'above')
   }
-  // One caller gives the renderer both shared surfaces. Sculpt the rest
-  // while the driver compiles them, even for an arrival inside the court.
+  // The caller alone warms both surfaces for every age. Allow for the
+  // caller walking towards a camera or a saved vehicle during arrival.
+  const drawReach = (range: number) => Math.max(70, (mobile ? 70 : 120) * range)
+  const tribeInView = () => nearChime(game, place, size, drawReach(faunaRange.value) + 2*CHIME_STEP*CHIME_STRIDES)
+  let callerCovered = false
   const caller = new LateJob((function* (): Generator<SliceStep, void> {
     singer = yield* chimeSteps(mobile)
     const { object, bones } = singer
     object.name = 'Chime by the ash word'
     object.rotation.y = yaw
     object.position.set(x,y,z)
+    light = fireLightFor(object, sampler, 1.5, game.renderer, hooks.lavaBanks, tile)
     object.visible = false
     respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
     attach(singer)
@@ -100,7 +107,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       field.rotation.y = actor.object.rotation.y = seat.yaw
       actor.object.name = 'Chime ' + seat.age
       actor.object.visible = false
-      ensemble.push({ actor, field, ground: (u,v) =>
+      const light = fireLightFor(actor.object, sampler, 1.5*actor.bones.f.scale, game.renderer, hooks.lavaBanks, tile)
+      ensemble.push({ actor, field, light, ground: (u,v) =>
         sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
       yield
       residents.push({ root: field, bounds: actor.shieldBounds() })
@@ -108,24 +116,24 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     guard = guardBodies(game, residents, size, mobile)
     for (const { actor } of ensemble) attach(actor)
     // All ages share the caller's skin and crest pipelines.
-    if (game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
+    if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
   function* warm() {
-    if (singer) yield* singer.warmMeshes(game.camera)
+    if (singer) {
+      yield* singer.warmMeshes(game.camera)
+      callerCovered = true
+    }
     if (guard) yield* guard.warm()
   }
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!caller.done && nearChime(game, place, size)) {
-        caller.now()
-        // Use the frames between discovery passes too. The covered hook
-        // finishes any remaining work before the first playable frame.
-        void bodies.sliced()
-      }
+      if (!caller.done && nearChime(game, place, size)) caller.now()
+      // Only nearby arrivals need the other four bodies on the first frame.
+      if (caller.done && !bodies.done && tribeInView()) void bodies.sliced()
     },
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      if (caller.done && !bodies.done) await bodies.covered(yieldFrame, 'Building the Chime tribe')
+      if (caller.done && !bodies.done && tribeInView()) await bodies.covered(yieldFrame, 'Building the Chime tribe')
     },
     dispose() {},
   }
@@ -153,13 +161,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
-    if (!bodies.done) {
-      if (game.worldInView) void bodies.sliced()
-      return
-    }
-    if (!singer || !guard) return
+    if (!bodies.done && game.worldInView) void bodies.sliced()
+    // At the landing the caller is audible before the other bodies are visible.
+    if (!singer) return
     const { object, bones } = singer
-    guard.finishWarm()
+    guard?.finishWarm()
     const dt = Number.isFinite(last) && !game.isPaused ? Math.max(0,seconds-last) : 0
     const vehicles = worldVehicles()
     if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
@@ -189,7 +195,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     for (const member of ensemble) member.field.visible = field.visible
     field.position.set(liveX,floor,liveZ)
     tile.set(object.position.x-x,0,object.position.z-z)
-    if (dt > 0 || !field.visible) guard.update(dt,seconds,vehicles,tile)
+    if (dt > 0 || !field.visible) guard?.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
@@ -199,7 +205,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     if (inEarshot || audible) hooks.voice?.(site,inEarshot ? cue : undefined)
     audible = inEarshot
     // Keep the lit crest past 60 m even at the smallest phone preset.
-    object.visible = range > 0 && distance < Math.max(70,(mobile ? 70 : 120)*range)**2
+    object.visible = range > 0 && distance < drawReach(range)**2
     if (!object.visible) {
       for (const {actor} of ensemble) actor.object.visible = false
       return
@@ -207,12 +213,14 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
     bones.root.visible = true
+    light(dt,field.position)
     const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
     singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
     for (const [i, member] of ensemble.entries()) {
       const actor = member.actor, at = member.field.position
       actor.object.position.copy(at).add(tile)
       actor.object.visible = member.field.visible
+      member.light(dt,at)
       const d = actor.object.position.distanceToSquared(eye)
       const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
         : faunaDetail.value >= 1 && d < ((mobile ? 12 : 20)*range)**2 ? 1 : 2

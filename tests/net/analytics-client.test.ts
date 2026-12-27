@@ -4,9 +4,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanClientPost, dataPoint, NO_GEO } from '../../server/analytics'
 import {
-  anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, EVENTS_PER_PAGE,
-  PAGE_KEY, recordInvitedPlay, recordRoomEntry, reportCrash, reportEvent, reportInvite,
-  setReportTransport, stackHash, topFrames,
+  anonymousId, cleanRef, CRASHES_PER_PAGE, defaultReportTransport, deviceClass, entryRef, ENTRY_MAX_SECONDS, EVENTS_PER_PAGE,
+  PAGE_KEY, recordInvitedPlay, recordRoomEntry, reportCrash, reportEntry, reportEvent, reportInvite,
+  setReportContext, setReportTransport, stackHash, topFrames,
 } from '../../src/net/analytics'
 import { LobbyAddress } from '../../src/ui/LobbyAddress'
 
@@ -201,5 +201,56 @@ describe('crash and health reports', () => {
     vi.stubGlobal('fetch', undefined)
     reportInvite('copied')
     expect(beaconMock).not.toHaveBeenCalled()
+  })
+
+  it.each([[15_000, 15], [15_001, 16]])('sends only bounded first-entry facts at %i ms without identity, room or cookies (#1134)', (ms, seconds) => {
+    const post = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    vi.stubGlobal('fetch', post)
+    setReportContext(() => ({ name: 'Private', room: 'Private', recipe: 'x'.repeat(5000), backend: 'webgl' }))
+    setReportTransport(defaultReportTransport)
+    try {
+      expect(post).not.toHaveBeenCalled()
+      reportEntry('done', ms, 'webgpu')
+      reportEntry('giveup', 32_000, 'webgl')
+      expect(post).toHaveBeenCalledOnce()
+      const [url, init] = post.mock.calls[0]
+      expect(url).toBe(`/e?k=${PAGE_KEY}`)
+      expect(init).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' })
+      const raw = String(init?.body)
+      expect(new TextEncoder().encode(raw).length).toBeLessThan(160)
+      expect(JSON.parse(raw)).toEqual({
+        type: 'event', kind: 'entry_done', attempt: seconds, backend: 'webgpu', device: 'desktop', build: expect.any(String),
+      })
+    } finally { setReportContext(() => ({})) }
+  })
+
+  it('excludes automated and invalid samples and never retries a failed post (#1134)', () => {
+    const send = vi.fn(() => { throw new Error('offline') })
+    vi.stubGlobal('navigator', { webdriver: true })
+    setReportTransport(send)
+    reportEntry('done', 4_200, 'webgpu')
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    for (const ms of [Number.NaN, -1, Infinity]) {
+      setReportTransport(send)
+      reportEntry('done', ms, 'webgpu')
+    }
+    expect(send).not.toHaveBeenCalled()
+    setReportTransport(send)
+    expect(() => reportEntry('done', 3_000, 'webgpu')).not.toThrow()
+    reportEntry('done', 4_000, 'webgpu')
+    expect(send).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the entry result separate from the health event budget and caps whole seconds (#1134)', () => {
+    vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
+    const sent: Record<string, unknown>[] = []
+    setReportTransport(body => { sent.push(JSON.parse(body)) })
+    for (let i = 0; i < EVENTS_PER_PAGE + 5; i++) reportEvent('ws_fail', i)
+    expect(sent).toHaveLength(EVENTS_PER_PAGE)
+    reportEntry('giveup', (ENTRY_MAX_SECONDS + 500) * 1000, 'webgl')
+    reportEntry('done', 2_000, 'webgpu')
+    expect(sent).toHaveLength(EVENTS_PER_PAGE + 1)
+    expect(sent.at(-1)).toMatchObject({ kind: 'entry_giveup', attempt: ENTRY_MAX_SECONDS, backend: 'webgl2' })
   })
 })

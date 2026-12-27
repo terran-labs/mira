@@ -12,13 +12,18 @@ interface Gem {
 
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
+  'dust-skimmer': ['Dust Skimmers', 'Watch three skimmers bank over the red sand of Mars.'],
+  'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
+  glasswing: ['Glasswings', 'Watch the low sun shine through a flock of Glasswings on Fire.'],
+  emberling: ['Emberlings', 'Join the Emberlings warming their feathers on Fire’s glass banks.'],
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
+  manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 

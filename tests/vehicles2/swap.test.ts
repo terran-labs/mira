@@ -141,6 +141,24 @@ describe('swapping the player vehicle in place',()=>{
    expect(sparks.geometry.instanceCount).toBeGreaterThan(0)
   } finally {buggy.dispose();w.physics.free()}
  })
+ it('carries skin into the parked driver and refreshes it on each handoff', async () => {
+  const w = world(), { slot, swapper } = player(w, 'rey')
+  try {
+   expect(slot.current.colors.skin).toBe('#ef7719')
+   slot.current.setColors('#446688', '#201000', '#112233', '#aa79e6')
+   await swapper.prepare('omega')
+   expect(swapper.cached('omega')?.colors.skin).toBe('#aa79e6')
+   slot.current.setColors('#446688', '#201000', '#112233', '#21bfad')
+   const truck = swapper.swap('omega')
+   expect(truck.colors.skin).toBe('#21bfad')
+   truck.setColors('#ffffff', '#000000', '#555555')
+   expect(swapper.swap('rey').colors).toEqual({ body: '#ffffff', accent: '#000000', trim: '#555555', skin: '#21bfad' })
+  } finally {
+   swapper.dispose()
+   slot.current.dispose()
+   w.physics.free()
+  }
+ })
  it('keeps the full pose, velocity, identity and controls',()=>{
   const w=world(),{slot,swapper}=player(w);w.step(60)
   const old=slot.current,p=old.body.translation()
@@ -155,7 +173,7 @@ describe('swapping the player vehicle in place',()=>{
   expect([w3.x,w3.y,w3.z]).toEqual([.25,-.5,.75])
   expect(Math.abs(attitude.dot(new T.Quaternion().copy(r)))).toBeCloseTo(1,6)
   expect(Math.abs(attitude.dot(next.object.quaternion))).toBeCloseTo(1,6)
-  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11'},throttle:1})
+  expect({id:next.id,name:next.name,slot:next.spawnSlot,colors:next.colors,throttle:next.input.y}).toEqual({id:'7',name:'Ada',slot:3,colors:{body:'#ff8800',accent:'#00ffaa',trim:'#0c0e11',skin:'#ef7719'},throttle:1})
   expect(next.wind.toArray()).toEqual([1,0,2])
   expect(old.body.isEnabled()).toBe(false)
   w.physics.free()

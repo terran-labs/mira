@@ -1,4 +1,5 @@
 /** Tab-local recovery. Read before building terrain; restore only after room welcome. */
+import { DEFAULT_SKIN } from '../../shared/protocol'
 import { longFrames } from './longFrames'
 import { endRestoredOverlap, holdRestoredOverlap } from './restoredOverlap'
 import { Vector3, Quaternion } from 'three/webgpu'
@@ -26,7 +27,7 @@ export interface ResumeSnapshot {
   /** `?world=` code in the page URL when saved, which may predate host edits (#973). */
   entryWorld?: string | null
   world: Record<string, ParamValue>
-  kind: VehicleKind; colors: { body: string; accent: string; trim?: string }
+  kind: VehicleKind; colors: { body: string; accent: string; trim?: string; skin?: string }
   p: number[]; q: number[]; v: number[]; w: number[]
   /** Where on a drifting ice slab the vehicle rested (#1019): by the time it is back, `p` may be open water. */
   ice?: IcePlace
@@ -53,6 +54,7 @@ export function parseResume(raw: string | null, room?: string, seed?: number, no
     if (!s.colors || !color(s.colors.body) || !color(s.colors.accent)) return null
     // The trim (issue 529) is optional: a snapshot from before it, or a malformed one, keeps gloss black.
     if (s.colors.trim !== undefined && !color(s.colors.trim)) delete s.colors.trim
+    if (s.colors.skin !== undefined && !color(s.colors.skin)) delete s.colors.skin
     if (!vector(s.p, 3, 1e6) || !vector(s.q, 4, 1) || Math.abs(Math.sqrt(s.q[0] * s.q[0] + s.q[1] * s.q[1] + s.q[2] * s.q[2] + s.q[3] * s.q[3]) - 1) > 0.01 || !vector(s.v, 3, 500) || !vector(s.w, 3, 100)) return null
     if (s.ice !== undefined && !isIcePlace(s.ice)) delete s.ice
     if (typeof s.wasHost !== 'boolean' || typeof s.wingsOpen !== 'boolean' || typeof s.special !== 'boolean') return null
@@ -168,7 +170,7 @@ function raisedLayer(saved: ResumeSnapshot, terrain: ResumeGround): 'support' | 
 export function resumePose(saved: ResumeSnapshot, terrain: Pick<Terrain, 'icePose'>): Pick<ResumeSnapshot, 'p' | 'q' | 'v' | 'w'> {
   return (saved.ice && terrain.icePose?.(saved.ice)) || saved
 }
-interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void }
+interface ResumeNetwork { connected: boolean; isHost: boolean; lastKnownHost?: boolean; setProfile?(profile: { colors: { body: string; accent: string; trim?: string; skin?: string } }): void }
 interface ResumeOptions {
   game: Game; terrain: Terrain; player: Vehicle; room: string; saved: ResumeSnapshot | null
   /** Omit for offline play. A connected client has received and applied welcome. */
@@ -288,8 +290,9 @@ export class ResumeSession implements System {
         o.game.input.state.zorb = true
         o.player.input.zorb = true
       }
-      o.player.setColors(s.colors.body, s.colors.accent, s.colors.trim)
-      o.network?.setProfile?.({ colors: s.colors })
+      const colors = { ...s.colors, skin: s.colors.skin ?? DEFAULT_SKIN }
+      o.player.setColors(colors.body, colors.accent, colors.trim, colors.skin)
+      o.network?.setProfile?.({ colors })
       params.set('camera.mode', normalizeCameraMode(s.cameraMode))
       ;(o.toast ?? resumedToast)('Resumed where you left off')
       this.restored = true

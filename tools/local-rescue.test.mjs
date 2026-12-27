@@ -159,7 +159,7 @@ const root = realpathSync(mkdtempSync(join(tmpdir(), 'rescue-')))
 after(() => rmSync(root, { recursive: true, force: true }))
 
 /** A bare origin, a checkout of it and a stand-in for Nexus. */
-function setUp(name) {
+function setUp(name, nodeArgs = []) {
   const at = join(root, name), repo = join(at, 'repo'), nexus = join(at, 'nexus'), bin = join(at, 'bin')
   for (const d of [repo, nexus, bin]) mkdirSync(d, { recursive: true })
   const env = { ...process.env, HOME: at, GIT_CONFIG_GLOBAL: '/dev/null', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com', PATH: `${bin}${delimiter}${process.env.PATH}`, MIRA_HEAVY_ROOT: join(at, 'heavy') }
@@ -178,7 +178,7 @@ function setUp(name) {
   const record = join(at, 'record.json')
   writeFileSync(join(at, 'local-rescue-skip.txt'), '# places that are never opened\n')
   const tool = (...args) => {
-    const r = spawnSync(process.execPath, [TOOL, '--out', record, ...args, ...(args.includes('--load') ? [] : ['--load', '1000'])], { // however busy the machine is that tests it
+    const r = spawnSync(process.execPath, [...nodeArgs, TOOL, '--out', record, ...args, ...(args.includes('--load') ? [] : ['--load', '1000'])], { // however busy the machine is that tests it
       cwd: repo, env, encoding: 'utf8' })
     assert.ok(existsSync(record), `the tool wrote no record: ${r.stderr}`)
     return { ...r, record: JSON.parse(readFileSync(record, 'utf8')) }
@@ -607,32 +607,46 @@ test('backup saves the commits origin lacks, and a clone of origin gets them bac
 
 // Bug: nobody could save the commits first, and look at the result before any file was sent.
 test('a backup of the commits alone sends no file, and leaves the record as it was', () => {
-  const { at, bin, nexus, git, commit, write, tool } = setUp('commits')
+  const { at, bin, nexus, git, commit, write, tool } = setUp('commits', ['--require', '../watch-git.cjs'])
   git('checkout', '-q', '-b', 'fix/60-only')
   commit('src/b.ts', 'x\n')
   write('src/c.ts', 'nobody committed this\n')
-  const before = tool().record, sent = () => readdirSync(join(nexus, 'mira-rescue'), { recursive: true })
   // Bug: a backup ran several git processes at once while the owner was at work on this Mac.
-  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), alone = join(at, 'alone')
-  writeFileSync(join(bin, 'git'), `#!/bin/sh\nmkdir "${alone}" 2>/dev/null || echo "$*" >> "${alone}.no"\n"${real}" "$@"\ncode=$?\nrmdir "${alone}" 2>/dev/null\nexit $code\n`)
-  chmodSync(join(bin, 'git'), 0o755)
+  // Count calls until the close event that releases the tool's slot. Two concurrent
+  // searches can finish in separate time slices before a shell wrapper sees its peer.
+  writeFileSync(join(at, 'watch-git.cjs'), `
+    let running = 0, peak = 0
+    require('node:diagnostics_channel').subscribe('child_process', ({ process: child }) => {
+      child.once('spawn', () => {
+        if (child.spawnfile !== 'git') return
+        peak = Math.max(peak, ++running)
+        child.once('close', () => running--)
+      })
+    })
+    process.on('exit', () => require('node:fs').writeFileSync(__dirname + '/peak', String(peak)))
+  `)
+  const peak = () => Number(readFileSync(join(at, 'peak'), 'utf8'))
+  const before = tool().record, sent = () => readdirSync(join(nexus, 'mira-rescue'), { recursive: true })
   const commits = tool('--backup', '--commits')
   assert.deepEqual([commits.status, commits.record], [0, before], commits.stderr)
-  assert.equal(existsSync(`${alone}.no`), false)
+  assert.equal(peak(), 1, 'commit backup runs one git at a time')
   assert.deepEqual([sent().filter((f) => f.endsWith('.bundle')).length, sent().filter((f) => f.endsWith('.tgz')).length], [1, 0])
-  const after = tool().record.rows[0]
+  git('worktree', 'add', '-q', '--detach', join(at, 'second'), 'main')
+  const list = tool()
+  assert.equal(list.status, 0, list.stderr)
+  const after = list.record.rows[0]
   assert.ok(after.bundledAt && !after.copiedAt)
-  assert.ok(existsSync(`${alone}.no`)) // a plain list does run several, so the check above can see them
-  rmSync(`${alone}.no`)
+  assert.ok(peak() > 1, 'a plain list runs concurrent git calls')
   assert.equal(tool('--backup', '--files').status, 0)
-  assert.equal(existsSync(`${alone}.no`), false)
+  assert.equal(peak(), 1, 'file backup runs one git at a time')
   assert.deepEqual([sent().filter((f) => f.endsWith('.bundle')).length, sent().filter((f) => f.endsWith('.tgz')).length], [1, 1])
   assert.equal(tool('--backup', '--commits', '--files').status, 2) // each leaves the other out, so nothing was saved
   // Bug: a release began while a backup was still reading 1,700 worktrees, and it read on.
-  git('worktree', 'add', '-q', '--detach', join(at, 'second'))
   const last = tool().record
   mkdirSync(join(at, 'heavy'), { recursive: true })
+  const real = execFileSync('which', ['git'], { encoding: 'utf8' }).trim()
   writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase " $* " in *" status "*) printf '%s\\ngate\\n' ${process.pid} > "${join(at, 'heavy', 'hold')}" ;; esac\nexec "${real}" "$@"\n`)
+  chmodSync(join(bin, 'git'), 0o755)
   const stopped = tool('--backup')
   assert.deepEqual([stopped.status, stopped.record], [1, last])
   assert.match(stopped.stderr, /everything is left to do\. The backup stopped while it was still looking, because a release holds this Mac/)

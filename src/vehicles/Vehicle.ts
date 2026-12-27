@@ -25,7 +25,7 @@ import {applyVehicleLiquid,createLiquidState,registerLiquidTerrain} from './lava
  */
 import { reportRescue } from '../core/rescueLog'
 import { worldGravity } from '../../shared/params'
-import { DEFAULT_TRIM } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../shared/protocol'
 import * as THREE from 'three/webgpu'
 import { VehicleSurfaceResponse, vehicleWetBounce } from './wetBounce'
 import { vehicleReach } from './buggyHull'
@@ -396,15 +396,16 @@ export abstract class Vehicle implements System {
     return pickEnergyTint(this.colors.accent, [this.colors.body, this.colors.trim])
   }
   /** Body, accent and trim colours, kept here so networking can replicate them. */
-  readonly colors = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM }
+  readonly colors = { body: '#1768b4', accent: '#49e6ff', trim: DEFAULT_TRIM, skin: DEFAULT_SKIN }
 
   private lastLuminousEnergy = fxLuminousEnergy.value
   /**
    * Tint the vehicle. Subclasses apply it to their visuals in `applyColors`. `trim` is the third
    * colour (issue 529): trim, intakes and cockpit shells; left out, the vehicle keeps its own.
    */
-  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation): void {
+  setColors(body: THREE.ColorRepresentation, accent: THREE.ColorRepresentation, trim?: THREE.ColorRepresentation, skin?: string): void {
     this.lastLuminousEnergy = fxLuminousEnergy.value
+    if (skin !== undefined) this.colors.skin = skin
     this.liveColors.body.set(body); this.liveColors.accent.set(accent)
     if (trim !== undefined) this.liveColors.trim.set(trim)
     this.colors.body = `#${this.liveColors.body.getHexString()}`

@@ -1,11 +1,10 @@
 import { hudScanAllowed, scanHud } from '../hudScan'
-import { DEFAULT_TRIM } from '../../../shared/protocol'
 import type { SpotlightResult } from '../galaxy/LobbySpotlight'
 import { formatInt } from '../formatNumber'
 import { bindMuteButton } from '../muteToggle'
 import { CREATOR_KEY_EVENT } from '../../core/creatorKey'
 import { canShowProjectSetting, VEHICLE_ACCESS_EVENT } from '../../vehicles/available'
-import { configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
+import { type PlayerTint, type TintControls, type TintKey, configOption, createTintControls, DICE_GLYPH, vehicleOption } from '../VehicleChoice'
 import { glassStyleChoice, glassStyles, LIQUID_TUNING_GROUPS, liquidEligible, liquidQualityHint } from '../glassMaterial'
 import { CARD_CLOSE } from '../cardClose'
 import { setLiveText } from '../liveText'
@@ -231,9 +230,9 @@ export interface InspectorOptions {
   /** A freshly generated name, for the dice beside the name. */
   rollName?(): string
   /** The player's vehicle colours as #rrggbb, as showing now (they ease when changed). */
-  colors?(): { body: string; accent: string; trim?: string }
+  colors?(): PlayerTint
   /** Called on every movement in the colour picker, so the vehicle can repaint as it is dragged. */
-  onColor?(key: 'body' | 'accent' | 'trim', value: string): void
+  onColor?(key: TintKey, value: string): void
   /** Pick a new pleasing pair of colours, for the Randomize button. */
   onRandomizeColors?(): void
   /** Open the per-user Saved Color Palette modal. */
@@ -756,6 +755,7 @@ export class Inspector {
   private lastColorBody = ''
   private lastColorAccent = ''
   private lastColorTrim?: string
+  private lastSkin?: string
   private lastVehicleCurrent = ''
   private lastVehiclePending: string | null | undefined = undefined
   private lastVehicleNote: string | undefined = undefined
@@ -828,12 +828,13 @@ export class Inspector {
     }
     const colors = this.options.colors?.()
     // Written on a change only: this runs every frame while the panels are open.
-    if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent || colors.trim !== this.lastColorTrim)) {
+    if (colors && (colors.body !== this.lastColorBody || colors.accent !== this.lastColorAccent || colors.trim !== this.lastColorTrim || colors.skin !== this.lastSkin)) {
       this.lastColorBody = colors.body
       this.lastColorAccent = colors.accent
       this.lastColorTrim = colors.trim
+      this.lastSkin = colors.skin
       for (const dots of this.live.colourDots) for (const dot of dots.children as HTMLCollectionOf<HTMLElement>) { const colour = colors[dot.dataset.colour as 'body' | 'accent']; if (dot.dataset.shown !== colour) { dot.dataset.shown = colour; dot.style.backgroundColor = colour } }
-      for (const input of this.tintInputs) { const key = input.dataset.tint as 'body' | 'accent' | 'trim'; const value = colors[key] ?? DEFAULT_TRIM; if (input.value !== value && document.activeElement !== input) input.value = value }
+      this.tintControls?.sync(colors)
     }
   }
   private build(): void {
@@ -1216,7 +1217,7 @@ export class Inspector {
       onOpenPalette: this.options.onOpenPalette ? () => this.options.onOpenPalette!() : undefined,
       signal: this.abort.signal,
     })
-    this.tintInputs.push(...tintControls.inputs)
+    this.tintControls = tintControls
     wrap.append(tintControls.element); return wrap
   }
   private vehiclePickerGroup?: HTMLElement
@@ -1341,7 +1342,7 @@ export class Inspector {
       vehicleNotes: this.vehicleControl.getElementsByClassName('wi-vehicle-note') as HTMLCollectionOf<HTMLElement>,
     }
   }
-  private readonly tintInputs: HTMLInputElement[] = []
+  private tintControls?: TintControls
   /** Opens the existing registered GI slider, rather than creating a second control. */
   private showGI(): void {
     const search = this.element.querySelector<HTMLInputElement>('.wi-search')!; search.value = ''; this.search('')

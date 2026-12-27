@@ -104,7 +104,7 @@ effect at once or after a reload). This table is written from the switch list in
 | `?post=off` | `off` | No post chain: the scene is drawn straight to the canvas, with Flat interface glass. | at once |
 | `?lowrest=1` | `1` | Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life. | at once |
 | `?gfx=N` | `0` to `5` | Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card's level picker does the same. | after a reload |
-| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `chime`, `capybara`, `waft`, `bigfoot` or `cyber` | Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis and polar bears on Glacial, tortoises and the Chime on Fire, capybaras and the Waft garden on Mire, and Bigfoot on Alpine. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
+| `?meet=ANIMAL` | `yeti`, `polar-bear`, `tortoise`, `glasswing`, `emberling`, `chime`, `capybara`, `manatee`, `waft`, `bigfoot`, `dust-skimmer`, `rust-tumbler` or `cyber` | Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis and polar bears on Glacial, tortoises, Glasswings, Emberlings and the Chime on Fire, capybaras, manatees and the Waft garden on Mire, Bigfoot on Alpine, and dust skimmers and rust tumblers on Mars. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. For the manatees the vehicle stays on shore while the camera dives. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so. | after a reload |
 | `?shadowCascades=1` | `1` | One sun shadow cascade instead of the level's two or three. | after a reload |
 | `?shadowMap=512` | `512` | Shadow map size: Every sun shadow cascade 512 pixels square, whatever the level. | after a reload |
 | `?shadowMap=1024` | `1024` | Shadow map size: Every sun shadow cascade 1024 pixels square, whatever the level. | after a reload |
@@ -202,13 +202,14 @@ Existing `/?forge=…` links still work. Use `?forge=1` or `?forge=showcase` for
 | `jet-headlights`, `buggy-headlights` | The corresponding headlight study in Vehicles. |
 | `hover-sub-morph`, `hover-sub` | The hovercraft submarine study. The default scheme is `mantle`. |
 | `planets`, `volcanoes` | The planet workbench, initially on the volcanic planet with the breached caldera. |
-| `vehicles`, `vegetation`, `creatures`, `structures`, `effects` | The matching section. |
+| `vehicles`, `vegetation`, `npcs`, `structures`, `effects` | The matching section. `creatures`, its former name, opens NPCs. |
 
 Append options to the destination, for example `/?forge=hover-sub-morph&scheme=mantle&morph=50` or `/?forge=planets&planet=volcanic&volcano=breached-caldera`.
 
 | Section or study | Optional parameters |
 | --- | --- |
-| Vegetation, Creatures, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Vegetation, NPCs, Structures, Effects | `item`, `biome`, `lineup` (0 or 1). |
+| Rey or one animal in NPCs | `item`, `pose`, `detail` (`near`, `middle` or `far`), `light` (`day` or `night`), `show` (`coat` or `skeleton`), and for an animal `shapes` (`desktop` or `phone`). An item that ends in “everybody” also takes `who`, the animal's name in the game, and `planet` where the family lives on more than one. |
 | Planets | `planet`, `volcano`, `camera`, `display`, `seed` (1 to 999998), `hour` (0 to 23.75), `roads` and `flows` (0 or 1). Terrain controls are `height`, `angle`, `sharpness`, `erosion`, `vents` and `depth`. |
 | Vehicles | `vehicle`, `group`, `design`. |
 | Jet headlights | `scheme`, `pair`, `angle`. |

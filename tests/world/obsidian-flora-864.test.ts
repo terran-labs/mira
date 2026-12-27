@@ -291,15 +291,22 @@ describe('the setting', () => {
   it('takes back what was begun when the world goes away, and plants the next one whole', async () => {
     const sampler = world(7, 1, 'volcanic'), scene = new T.Scene(), ground = fireGround(sampler)
     const steps = obsidianGroveSteps(scene, sampler, [], ground)
-    let pieces = 0
-    for (; !scene.children.length; pieces++) expect(steps.next().done).toBe(false)
-    expect(pieces).toBeGreaterThan(100)
+    expect(steps.next().done).toBe(false)
+    expect(scene.children[0].children.map(mesh => mesh.visible)).toEqual([false, false])
     steps.return(null)
     expect(scene.children.length).toBe(0)
 
     const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], () => ground)
-    flora.update(1 / 60)
+    flora.prepareEntryMaterials()
     await vi.waitFor(() => expect(scene.children.length).toBe(1), { timeout: 20_000, interval: 1 })
+    // A quality draw can arrive first. It cannot stand in for the main target.
+    const alternate = [...flora.precompileQualityMeshes()]
+    expect(alternate.map(mesh => mesh.castShadow)).toEqual([true, false])
+    expect([...flora.precompileReliefMeshes()]).toEqual(alternate)
+    const primary = vi.fn(() => [...flora.precompileLongestMeshes()])
+    await flora.warmCovered({ draw: primary, yieldFrame: async () => {} })
+    expect(primary).toHaveBeenCalledOnce()
+    expect(primary.mock.results[0].value).toEqual(alternate)
     flora.rebuild()
     expect(scene.children.length).toBe(0)
     // The first world sweep can run before the sliced build has a mesh to submit.
@@ -311,6 +318,9 @@ describe('the setting', () => {
     expect(draw.mock.results[0].value).toHaveLength(2)
     await flora.warmCovered(warm)
     expect(draw).toHaveBeenCalledTimes(1)
+    await flora.warmCpuDuringBatch(async () => {})
+    expect(scene.children[0].children.length).toBeGreaterThan(2)
+    expect([...flora.precompileMeshes()]).toEqual(draw.mock.results[0].value)
     expect(scene.children.length).toBe(1)
     expect([...flora.precompileMeshes()].length).toBe(2)
     flora.dispose()

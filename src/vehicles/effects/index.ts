@@ -880,7 +880,7 @@ class VehicleEffects {
     // lights, the beam in mist and the ground pool.
     const pose=lampPoseFor(vehicle.kind)
     const width=pose.x*s,front=-pose.z*s,lampY=pose.y*s
-    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,local:false,skipCaveFloor:false}
+    this.pool={object:vehicle.object,pose,size:s,strength:0,near0:0,near1:0,farRatio:1,graze:0,local:false,skipCaveFloor:false}
     this.lampAt.set(pose.x,pose.y,pose.z)
     this.mounts=headlampMounts(vehicle.kind,pose,s)
     for(const sign of [-1,1]){
@@ -955,7 +955,7 @@ class VehicleEffects {
   private get events(){return this.vehicle.object as T.Object3D<VehicleObjectEvents>}
   /** This vehicle's headlight cones (cones.ts) at `night` (the beam ramp times the cone setting). */
   /** This vehicle's lamps and their strength on the ground (pools.ts), reused each frame. */
-  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;local:boolean;skipCaveFloor:boolean}
+  private readonly pool:{object:T.Object3D;pose:LampPose;size:number;strength:number;near0:number;near1:number;farRatio:number;graze:number;local:boolean;skipCaveFloor:boolean}
   /** Each real spot's lamp x in the vehicle's frame, for re-posing it when the pose is retuned. */
   private readonly spotX:number[]=[]
   private readonly coneLengths=[0,0]
@@ -1036,13 +1036,21 @@ class VehicleEffects {
    * local vehicle when real-time SpotLights are off and #549 twilight readability supplies a
    * zero-SpotLight ground pool (`allowLocal = true`).
    */
+  private lampSubmergence(pose:LampPose):number {
+    const o=this.vehicle.object
+    coneOrigin.set(0,pose.y*this.size,pose.z*this.size).applyQuaternion(o.quaternion).add(o.position)
+    return lampWetness(this.lampWaterDepth(coneOrigin.x,coneOrigin.y,coneOrigin.z))
+  }
   poolSource(night:number,allowLocal=false):PoolSource|null{
     if((this.local&&!allowLocal)||this.vehicle.zorbed)return null
-    // Your own pool from the Ride camera takes the driver's lamp look (#858); everyone else's is as built.
-    const ride=rideLampView(this.local&&inRideCamera(this.world.game.camera))
+    // Your own pool from the Ride camera takes the driver's lamp look (#858, #912); everyone else's is as built.
+    const basePose=lampPoseFor(this.vehicle.kind)
+    const isRide=this.local&&inRideCamera(this.world.game.camera)
+    const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
     this.pool.strength=night*(this.buggy?headlightScale().beam:1)*beamFactorFor(this.vehicle.kind)*ride.gain
-    this.pool.pose=rideLampPose(lampPoseFor(this.vehicle.kind),ride)
+    this.pool.pose=rideLampPose(basePose,ride)
     this.pool.near0=ride.near0;this.pool.near1=ride.near1
+    this.pool.farRatio=ride.farRatio;this.pool.graze=ride.graze
     const isLocalPool=this.local&&allowLocal
     this.pool.local=isLocalPool
     this.pool.skipCaveFloor=isLocalPool
@@ -1341,11 +1349,16 @@ class VehicleEffects {
       // Decay 0 within the reach (lamps.ts): SPOT_MATCH keeps the old brightness near the car.
       // The Jet's two spots share the same total intensity as its former single spot.
       // From the Ride camera the driver's own lamps take the look in rideLamp.ts (#858).
-      const ride=rideLampView(inRideCamera(w.game.camera))
+      const basePose=lampPoseFor(v.kind)
+      const isRide=inRideCamera(w.game.camera)
+      const ride=rideLampView(isRide,undefined,isRide?this.lampSubmergence(basePose):0)
       const intensity=level*(v.kind==='jet'?600:1600)/this.spots.length*(this.buggy?headlightScale().beam:1)*SPOT_MATCH*ride.gain
-      for(const spot of this.spots)if(spot instanceof HeadlightSpot)spot.rideNear.set(ride.near0,ride.near1)
+      for(const spot of this.spots)if(spot instanceof HeadlightSpot){
+        spot.rideNear.set(ride.near0,ride.near1)
+        spot.rideFar.set(ride.farRatio,ride.graze)
+      }
       if(intensity>0){
-        const pose=rideLampPose(lampPoseFor(v.kind),ride)
+        const pose=rideLampPose(basePose,ride)
         const setting=underwaterReachScale.value
         const changed=pose.landing!==this.lastSpotLanding||pose.reach!==this.lastSpotReach||pose.spread!==this.lastSpotSpread||setting!==this.lastRangeSetting
         if(setting>1||changed){

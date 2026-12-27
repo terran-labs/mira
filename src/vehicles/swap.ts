@@ -24,6 +24,8 @@ import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
+import { BuggyRest, ParkedBuggy, planBoarding } from './rey/buggyBoarding'
+import { BuggyTransfer } from './rey/buggyTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
 import { unseenBodiesPending, unseenBodiesSettled } from './unseenBody'
@@ -228,16 +230,33 @@ export function createVehicleSwapper(
   const cache = new Map<string, Vehicle>([[cacheKey(slot.current.kind, slot.current.config), slot.current]])
   let detach = attachEffects(slot.current)
   let disposed = false
-  let transfer: { look: OmegaTransfer; presentation: SwapPresentation } | null = null
+  let transfer: { look: OmegaTransfer | BuggyTransfer; presentation: SwapPresentation } | null = null
+  // Only a car the local player actually left is available for the return.
+  let parked: ParkedBuggy | undefined
+  let boardingOwner: Rey | MiraBuggy | undefined
+  const buggyRest = new BuggyRest()
   const cancelTransfer = () => {
     transfer?.look.cancel()
     transfer = null
+  }
+  // A fresh arrival resets the active vehicle even if the vehicle kind
+  // did not change. Its old world owns the parked shell and the driver.
+  const clearBoarding = () => {
+    if (boardingOwner) boardingOwner.onBoardingReset = undefined
+    boardingOwner = undefined
+    cancelTransfer()
+    parked?.dispose()
+    parked = undefined
+    buggyRest.sample(undefined)
   }
   // Read live from isVehicleSelectable so cold entry warms Cyber and Omega for every player while the
   // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
   // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
   const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
-  const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
+  const warmStats = {
+    pending: true, current: null as string | null, get active() { return slot.current },
+    get boardingStill() { return buggyRest.ready(slot.current, capturePlayerSwap(slot.current, game.world)) },
+  }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
   let treadsWarmed = false
@@ -271,7 +290,7 @@ export function createVehicleSwapper(
       const vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
       vehicle.setParked(true)
       vehicle.isLocal = true
-      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim)
+      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim, player.colors.skin)
       cache.set(key, vehicle)
       return vehicle
     } catch (error) {
@@ -368,7 +387,6 @@ export function createVehicleSwapper(
       const cfg = resolveVehicleConfig(baseKind, config)
       const key = cacheKey(kind, cfg)
       if (baseKind === prevBaseKind && cfg === previous.config) return previous
-      cancelTransfer()
       const spanStart = longFrames.start()
       try {
         longFrames.event('vehicle.swap')
@@ -388,36 +406,47 @@ export function createVehicleSwapper(
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
         cache.set(key, next)
         const effect = presentation?.materialize
-        if (previous instanceof Rey && baseKind !== 'rey') {
-          const climb = !!(animateTransfer && effect && next instanceof Omega && next.craft.sculpted
+        let boarding = presentation?.permitted() && previous instanceof MiraBuggy && next instanceof Rey
+          ? planBoarding(previous, next, undefined, terrain, pose, presentation.wasHeld, buggyRest)
+          : previous instanceof Rey && parked && next === parked.car && presentation?.permitted()
+            ? planBoarding(parked.car, previous, parked, terrain, pose, presentation.wasHeld, buggyRest)
+            : undefined
+        if (boarding || (previous instanceof Rey && baseKind !== 'rey')) {
+          const climb = !!(animateTransfer && effect && previous instanceof Rey && next instanceof Omega && next.craft.sculpted
             && next.craft.level === 0 && !next.underwaterSeal && !previous.isGliding && !previous.isHoverboarding)
-          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb)
+          const mark = vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, climb, boarding)
           if (!mark) {
-            next.setParked(true)
+            if (next !== parked?.car) next.setParked(true)
             return previous
           }
           position.copy(mark.at)
           rotation.copy(mark.facing)
-          if (effect) animateTransfer = mark.climb
+          if (!mark.climb) boarding = undefined
+          if (effect) animateTransfer = !boarding && mark.climb
         } else if (animateTransfer && effect && previous instanceof Omega && next instanceof Rey) {
           const mark = previous.craft.sculpted && previous.craft.level === 0 && !previous.underwaterSeal
             ? vehicleSpace(game.world, terrain, previous, next, pose, position, rotation, true) : null
           if (mark?.climb) position.copy(mark.at)
           else animateTransfer = false
         }
-        if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
-        next.teleport(position, place.heading)
+        clearBoarding()
+        // Re-enable the parked body exactly where it was. Placing it anew
+        // would turn it towards the rider and lose the original suspension pose.
+        if (!boarding?.entering) {
+          if (previous instanceof Rey && next.getWaterWheels().length > 0) alignWheelSwap(previous, pose, terrain, position, rotation)
+          next.teleport(position, place.heading)
+        }
         next.setParked(false)
-        // Teleport resets the cached controller. Seed the exact pose and interpolation before
-        // handing the new rig to effects, camera and room listeners.
-        next.snapPose(position, rotation)
-        next.object.position.copy(position)
-        next.object.quaternion.copy(rotation)
+        if (!boarding?.entering) {
+          next.snapPose(position, rotation)
+          next.object.position.copy(position)
+          next.object.quaternion.copy(rotation)
+        }
         next.isLocal = previous.isLocal
         next.id = previous.id
         next.name = previous.name
         next.spawnSlot = previous.spawnSlot
-        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
+        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim, previous.colors.skin)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
         if (baseKind !== prevBaseKind || baseKind === 'cyber') {
@@ -433,8 +462,10 @@ export function createVehicleSwapper(
           next.input[axis] = game.input.state[axis]
         }
         const linear = pose.linvel, angular = pose.angvel
-        next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
-        next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        if (!boarding?.entering) {
+          next.body.setLinvel({ x: finite(linear.x), y: finite(linear.y), z: finite(linear.z) }, true)
+          next.body.setAngvel({ x: finite(angular.x), y: finite(angular.y), z: finite(angular.z) }, true)
+        }
         // The old vehicle's zorb ball goes with it; the zorb toggle is the player's and carries in
         // the input, so the new vehicle grows its own ball if the mode is still on.
         previous.zorb.remove()
@@ -452,7 +483,15 @@ export function createVehicleSwapper(
           game.remove(previous, false)
           previous.setParked(true)
         }
-        if (animateTransfer && presentation) {
+        if (boarding && presentation) {
+          if (!boarding.entering) {
+            parked = new ParkedBuggy(boarding.car, game.world, boarding.rey, boarding.carSupported, boarding.wheels)
+            game.scene.add(parked.car.object)
+          }
+          transfer = { look: new BuggyTransfer(boarding), presentation }
+          boardingOwner = boarding.entering ? boarding.car : boarding.rey
+          boardingOwner.onBoardingReset = clearBoarding
+        } else if (animateTransfer && presentation) {
           const look = previous instanceof Rey && next instanceof Omega && !previous.isHoverboarding && !previous.isGliding
             ? OmegaTransfer.start(game.scene, previous, next, true, terrain, effect)
             : previous instanceof Omega && next instanceof Rey
@@ -462,7 +501,7 @@ export function createVehicleSwapper(
         }
         next.standHold = wasStanding || Boolean(transfer?.look.entering)
         // A dismount already has a visible rider. Only the truck gets a beam.
-        if (effect && (!transfer || transfer.look.entering)) {
+        if (effect && !boarding && (!transfer || transfer.look.entering)) {
           void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })
         }
         return next
@@ -473,7 +512,7 @@ export function createVehicleSwapper(
     dispose() {
       if (disposed) return
       disposed = true
-      cancelTransfer()
+      clearBoarding()
       delete game.scene.userData.playerVehicleCache
       detach()
       for (const vehicle of cache.values()) if (vehicle !== slot.current) vehicle.dispose()
@@ -488,11 +527,31 @@ export function createVehicleSwapper(
   }
   game.add({
     warmInLobby: true,
+    postPhysics() {
+      const active = slot.current
+      buggyRest.sample(active.kind === 'buggy' || (parked && active instanceof Rey) ? active : undefined)
+    },
     update(dt) {
-      if (!transfer) return
+      if (!transfer) {
+        // Terrain can be rebuilt or flooded in place without a world reset.
+        if (parked && !game.isPaused && !parked.supported()) clearBoarding()
+        return
+      }
       const { look, presentation } = transfer
-      if (!presentation.permitted()) cancelTransfer()
-      else if (look.update(dt, slot.current, presentation.isHeld(look.active))) transfer = null
+      if (look instanceof BuggyTransfer) {
+        if (game.isPaused) return
+        if (!look.supported) {
+          // The controller already changed at the press. Return the rig
+          // to it immediately without touching either body's motion.
+          if (look.entering) look.finish()
+          else clearBoarding()
+          return
+        }
+      }
+      if (!presentation.permitted()) {
+        if (look instanceof BuggyTransfer && look.entering) look.finish()
+        else cancelTransfer()
+      } else if (look.update(dt, slot.current, presentation.isHeld(look.active))) transfer = null
     },
     drawEntrySubmarine(draw: (root: THREE.Object3D) => void) {
       const player = slot.current

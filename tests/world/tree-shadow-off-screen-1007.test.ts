@@ -22,6 +22,7 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { shadowQuality } from '../../src/world/sky/skyParams'
 import { ArchipelagoFerns } from '../../src/world/terrain/ArchipelagoFerns'
 import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
+import { ConiferForest } from '../../src/world/terrain/conifers/coniferForest'
 import { GlacialFlora } from '../../src/world/terrain/glacialFlora/GlacialFlora'
 import { PLANT_SHADOW_LAYER, PlantShadowReach, plantShadowReach, PlantShadows } from '../../src/world/terrain/plantShadows'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -51,7 +52,7 @@ function alpine(seed: number, relief: number): Bed {
   return { shadows: casters(trees), group: groupOf(trees), size: data.size, step: () => trees.update(), dispose: () => trees.dispose() }
 }
 
-/** A planted world and the systems in it that cast. Conifers are tracked separately (#1109/#1256). */
+/** A planted world and the systems in it that cast. */
 const BEDS: Record<string, () => Bed> = {
   'Alpine bank willows': () => alpine(4, 4),
   'older Alpine tree patches': () => alpine(1, 1),
@@ -124,10 +125,9 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
           camera.updateMatrixWorld()
           bed.step()
           // What is drawn for the eye never casts, whatever level it is at.
-          // ConiferForest meshes are tracked separately (#1109/#1256) and stay untouched here.
           bed.group.traverse(o => {
             const mesh = o as THREE.InstancedMesh
-            if (mesh.isInstancedMesh && mesh.visible && mesh.count && !/^Conifer /.test(mesh.name)) {
+            if (mesh.isInstancedMesh && mesh.visible && mesh.count) {
               expect(mesh.castShadow, mesh.name).toBe(mesh.layers.mask === 1 << PLANT_SHADOW_LAYER)
             }
           })
@@ -165,6 +165,39 @@ describe.each(Object.keys(BEDS))('shadows of %s (#1007)', name => {
       bed.dispose()
     }
   })
+})
+
+it('keeps a bent fir casting across the road after the camera turns past it', () => {
+  const material = new THREE.MeshStandardNodeMaterial()
+  const forest = new ConiferForest([{ x: 0, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant: 0 }], 2048, material)
+  const eye = new THREE.PerspectiveCamera(45, 1, 0.1, 300)
+  const view = { heroCount: 2, heroReach: 48, midReach: 140, band: 20, shadowReach: 50, shadows: true, far: 1600 }
+  eye.position.set(34, 8, 18)
+  const draw = (x: number, light: number, shadows = true) => {
+    eye.lookAt(x, 0, 0)
+    eye.updateMatrixWorld()
+    shadowLight.set(light, 0.25, 0).normalize()
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse))
+    forest.update(eye, frustum, { ...view, shadows })
+    return forest.group.children.filter(o => o.visible) as THREE.InstancedMesh[]
+  }
+  try {
+    const seen = draw(0, -1)
+    const caster = seen.find(mesh => mesh.castShadow)!
+    expect(caster.layers.mask).toBe(1 << PLANT_SHADOW_LAYER)
+    expect(seen.some(mesh => mesh.layers.test(eye.layers) && !mesh.castShadow)).toBe(true)
+    const outside = draw(34, -1)
+    expect(outside).toHaveLength(1)
+    expect(outside[0]).toBe(caster)
+    forest.flex(0, 0.04, 0)
+    expect(caster.instanceMatrix.array[4]).toBeCloseTo(0.04)
+    expect(draw(34, 1)).toHaveLength(0)
+    expect(draw(34, -1, false)).toHaveLength(0)
+  } finally {
+    forest.dispose()
+    material.dispose()
+    shadowLight.set(0, 1, 0)
+  }
 })
 
 describe('where a shadow can land (#1007)', () => {

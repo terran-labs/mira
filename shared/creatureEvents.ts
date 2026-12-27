@@ -17,6 +17,7 @@
  *   [plan, group, member, kind, start, end, x, z, who]
  * and for a goat's step aside three more, [..., fromX, fromZ, after]: where it sets off from in quarter
  * metres, and the start of the trip it breaks off, or 0.
+ * A skimmer sends two more numbers instead, the dust trail's velocity in cm/s.
  * plan, group and member name an animal in CREATURE_PLAN_SHAPES; kind is CREATURE_VISIT or
  * CREATURE_ASIDE, and a room refuses any kind it has no CREATURE_TRIP_LIMITS for, so a newer
  * kind needs a newer room; start and end are room seconds; x and z are the trip's target in
@@ -40,6 +41,10 @@ export const CREATURE_PLANS = {
   tropicWhales: 7,
   fireChime: 8,
   alpineElk: 12,
+  fireGlassBirds: 14,
+  aresFauna: 15, aresTumblers: 16,
+  seaAngels: 17,
+  mireManatees: 18,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -62,14 +67,25 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.alpineElk]: [4],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
+  // One agreed lift for the flock. The birds follow the leader a fraction of a beat apart.
+  [CREATURE_PLANS.fireGlassBirds]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
   [CREATURE_PLANS.mireWaft]: [1],
   // Only the two adults stand watch. The calf stays below.
   [CREATURE_PLANS.tropicWhales]: [2],
+  // The adult without a calf swims over to inspect a quiet vehicle.
+  [CREATURE_PLANS.mireManatees]: [1],
+  // A single reservation for all three skimmers. They choose a wing from the agreed track.
+  [CREATURE_PLANS.aresFauna]: [1],
+  [CREATURE_PLANS.aresTumblers]: [5],
+  // One invitation moves a whole group towards a parked vehicle's lamps.
+  [CREATURE_PLANS.seaAngels]: [1, 1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
 export const CREATURE_EVENT_LEAD = 0.5
+/** Seconds the Mars flock may accompany a driver on one pass. */
+export const ESCORT_SECONDS = 9
 /** The room refuses a start further than this from its own clock, seconds. */
 export const CREATURE_EVENT_WINDOW = 2
 /**
@@ -203,6 +219,8 @@ export interface CreatureEvent {
   who: number
   /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
   chimeVehicle?: WireVehicleKind
+  /** Course of a Mars vehicle at the start of a pass, in centimetres per second. */
+  course?: readonly [number, number]
   /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
@@ -228,7 +246,8 @@ export const toQuarters = (metres: number) => Math.round(metres * 4)
 
 export function encodeCreatureEvent(e: CreatureEvent): CreatureEventWire {
   const wire: CreatureEventWire = [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
-  if (e.from) wire.push(e.from[0], e.from[1], e.after ?? 0)
+  if (e.course) wire.push(e.course[0], e.course[1])
+  else if (e.from) wire.push(e.from[0], e.from[1], e.after ?? 0)
   return wire
 }
 
@@ -247,6 +266,14 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
+  if (plan === CREATURE_PLANS.aresFauna) {
+    if (kind !== CREATURE_ASIDE || raw.length !== 11 || Math.abs(end - start - ESCORT_SECONDS) > .001
+      || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null
+    const speed = Math.hypot(fromX as number, fromZ as number)
+    if (speed < 100 || speed > 4500) return null
+    return { ...e, course: [fromX as number, fromZ as number] }
+  }
+  if (plan === CREATURE_PLANS.aresTumblers && kind !== CREATURE_ASIDE) return null
   if (!saysFrom(plan, kind)) return raw.length === 9 ? e : null
   // It walks no further than a goat in somebody's way ever needs to, and breaks off only what came before it.
   if (raw.length !== 12 || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null

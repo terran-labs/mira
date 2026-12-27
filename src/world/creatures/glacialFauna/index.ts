@@ -221,6 +221,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
+    root.visible = false
     root.scale.setScalar(member.spec.scale)
     const patch = new THREE.Mesh(home === 0 ? haunches : shade, shadeMaterial)
     patch.name = `${name} shade`
@@ -329,6 +330,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     wardrobeTargets,
     keystoneCelebrationFor('glacial-yeti'),
     mobile,
+    true,
   )
 
   // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
@@ -350,18 +352,24 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   const fallbackSpeed = (id: number) => residents.speedOf(id)
 
-  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+  const warmSkins = function* (): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
-    if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes
     const festiveWarm = celebrationWardrobe.warmMesh()
     if (festiveWarm) yield festiveWarm
+    // The middle pack shares the near cloth. The far pack uses plain wool.
+    if (carrier?.yeti?.pack) yield* carrier.yeti.pack.meshes.slice(1)
+  }
+  const warmMeshes = function* (): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* warmSkins()
+    if (carrier?.yeti?.pack) yield carrier.yeti.pack.meshes[0]
     if (bodies.length) yield bodies[0].shade
     yield* holes
     const warm = shieldPool[0]
     if (warm) { warm.prepareForWarm(camera); shieldWarmPending = true; yield warm.mesh }
   }
-  const warmUp = { precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
+  const warmUp = { precompileLongestMeshes: warmSkins, precompileMeshes: warmMeshes, precompileQualityMeshes: warmMeshes, dispose() {} }
   const warming = typeof (game as Game).add === 'function'
   if (warming) (game as Game).add(warmUp, 'Glacial residents warm-up')
   markStaticCurveTree(group)
@@ -870,6 +878,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
 
   partial.drop = dispose
+  yield
+  // Finish the first set in small pieces before the camp lights the family.
+  // A change of celebration after entry uses the same pieces in play.
+  yield* celebrationWardrobe.preparation.steps()
   yield
 
   // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its

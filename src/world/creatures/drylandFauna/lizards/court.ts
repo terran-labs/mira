@@ -3,9 +3,10 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { joint, scenery, type Ground } from '../../worldFauna/sculpt'
 import { clearance, type Hull } from './traffic'
 import { ease } from './motion'
-import { world, type Site } from './habitat'
+import { world, shoulders, ledge, type Site } from './habitat'
 import { rack } from './bowling'
-import { courtStart, gridStart, square, toss, type Match } from './games'
+import { courtStart, gridStart, restStart, toss, type Match } from './games'
+import { contact, square } from './board'
 
 const jade=0x12c1a1, coral=0xf76026, quartz=0xffedae, basalt=0x2a2234
 const sides=[-1,1]
@@ -18,13 +19,13 @@ export function courtMaterials(mobile:boolean) {
 
 // Match the instance buffer lengths, colour attributes and shadows of the
 // real draws without carving a distant court during world entry.
-const boardCount=2, pebbleCount=64, rimCount=24
+const boardCount=2, pebbleCount=64, rimCount=24, ringCount=5
 export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<typeof courtMaterials>) {
   const strip=new T.PlaneGeometry()
   strip.setAttribute('color',new T.BufferAttribute(new Float32Array(16),4))
   const grooves=new T.Mesh(strip,materials.sand)
   grooves.receiveShadow=!mobile
-  const stones=[boardCount,pebbleCount,rimCount].map(count=>{
+  const stones=[boardCount,pebbleCount,ringCount,rimCount].map(count=>{
     const mesh=new T.InstancedMesh(new T.PlaneGeometry(),materials.stone,count)
     mesh.setColorAt(0,new T.Color())
     mesh.castShadow=mesh.receiveShadow=count!==rimCount && !mobile
@@ -44,7 +45,7 @@ export function courtStandIns(top:T.Group,mobile:boolean,materials:ReturnType<ty
   }}
 }
 
-/** The courts share three draws. A low ridge on each side of a
+/** The courts share stone and sand materials. A low ridge on each side of a
  * darker trench makes a scratch legible even in overhead sun. */
 export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materials:ReturnType<typeof courtMaterials>,drawn?:WorldFaunaContext['drawnGround']) {
   const group=joint(top,'Lizard Games')
@@ -153,7 +154,11 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
       rims.instanceColor!.needsUpdate=true
     }
   }
-  const meshes=[grooves,boards,pebbles]
+  // A ring is real open stonework. One instanced draw, only during a game.
+  const rings=new T.InstancedMesh(new T.TorusGeometry(.106,.029,8,24).rotateX(-Math.PI/2),stone,ringCount)
+  rings.name='Ivory noughts'
+  rings.setColorAt(0,tint.set(quartz))
+  const meshes=[grooves,boards,pebbles,rings]
   for (const mesh of meshes) {
     mesh.receiveShadow=!mobile
     mesh.castShadow=mesh!==grooves && !mobile
@@ -196,11 +201,10 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
       const u=s*1.78
       const top=sand(s*1.48,2)+.172, ground=sand(u,2)
       put(u,(top+ground)/2,2,.114,(top-ground)*.56,.21,0x85492a)
-      for (let i=-1;i<=1;i++) {
-        const v=s*2.79
-        put(.47*i,sand(.47*i,v)+.055,v,.25,.078,.164,0x986039,.05*i,.36*i)
-      }
     }
+    for (const [i,{u,v}] of (site.shelves ?? shoulders).entries())
+      put(u,sand(u,v)-ledge.buried,v,ledge.width,ledge.height,ledge.depth,
+        [0x9c6040,0xbb7446,0x99563a,0xc88755][i])
     boards.instanceMatrix.needsUpdate=true
   }
   settle()
@@ -215,8 +219,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   }
   function draw(m:Match,animals:{root:T.Group;rig:{jaw:T.Group}}[],away:boolean,hulls:readonly Hull[],time:number) {
     const runner=animals[m.runner]
-    const picked=m.game==='huddle' && m.leg>.72 && m.leg<1
-    const carry=!away && (m.game==='chase' || picked) && runner.root.visible
+    const carry=!away && m.game==='chase' && m.cast.length>1 && runner.root.visible && runner.root.userData.visiting===undefined
     group.visible ||= carry
     if (!group.visible) return
     if (drawn?.patchAt(site.x,site.z,4,patch)) settle()
@@ -257,25 +260,41 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
       const level=m.miss && m.flight>2.2 ? sand(a.u,a.v) : from+(to-from)*a.f
       put(a.u,level+a.height,2,.076,.076,.076,m.side>0 ? jade : coral)
     }
-    if (m.game==='grid') {
-      const turn=Math.floor((m.t-gridStart)/1.62)
-      if (!away && m.placed===turn && turn<m.book.turns.length) {
-        const player=animals[turn%2]
-        player.rig.jaw.getWorldPosition(point)
-        field.worldToLocal(point)
-        put(point.x,point.y,point.z,.064,.041,.061,turn%2 ? quartz : basalt)
+    rings.count=0
+    if (m.game==='grid' && !away) {
+      const turn=m.active
+      if (m.placed===turn && turn<m.book.turns.length) {
+        const player=animals[m.cast[turn%2]]
+        field.worldToLocal(player.rig.jaw.getWorldPosition(point))
+        const size=.052*ease(m.step*4)
+        put(point.x,point.y,point.z,size,size*.64,size,turn%2 ? quartz : basalt)
       }
-      const sweep=ease((m.t-gridStart-16.7)/.87)
-      for (let i=0;sweep<1 && i<m.placed;i++) {
+      // The pebble opens into the mark at contact. Leave the last
+      // position on the sand long enough to read even a nine-turn draw.
+      const fade=ease((restStart-m.t)/.9)
+      for (let i=0;i<m.placed;i++) {
         const {u,v}=square(m.book.turns[i])
-        const x=u+(i%2 ? 1 : -1)*sweep
-        put(x,sand(x,v)+.054,v,.137*(1-sweep),.071,.129*(1-sweep),i%2 ? quartz : basalt,.07,i)
+        const k=fade*(i===turn ? .3+.7*ease((m.step-contact)/.23) : 1)
+        const h=sand(u,v)+.029
+        if (i%2) {
+          obj.position.set(u,h,v)
+          obj.rotation.set(0,0,0)
+          obj.scale.setScalar(k)
+          obj.updateMatrix()
+          rings.setColorAt(rings.count,tint.set(quartz))
+          rings.setMatrixAt(rings.count++,obj.matrix)
+        } else for (const side of sides) put(u,h,v,.158*k,.026*k,.031*k,basalt,0,side*.785)
+      }
+      if (rings.count) {
+        rings.instanceMatrix.needsUpdate=true
+        rings.instanceColor!.needsUpdate=true
       }
     }
+    rings.visible=rings.count>0
     if (carry) {
       field.worldToLocal(runner.rig.jaw.getWorldPosition(point))
       put(point.x,point.y,point.z,.03,.024,.028,coral,.2)
-    } else if (m.game==='huddle') rock(0,0,.035,.038,coral)
+    }
     pebbles.count=count
     pebbles.instanceMatrix.needsUpdate=true
     pebbles.instanceColor!.needsUpdate=true
@@ -284,7 +303,7 @@ export function court(top:T.Group,site:Site,ground:Ground,mobile:boolean,materia
   function dispose() {
     for (const mesh of meshes) mesh.geometry.dispose()
     rims.removeFromParent(); rims.geometry.dispose(); rims.dispose()
-    boards.dispose(); pebbles.dispose()
+    boards.dispose(); pebbles.dispose(); rings.dispose()
     group.removeFromParent()
   }
   return { group,draw,warm,dispose,strike,foam }

@@ -155,8 +155,11 @@ async function main(): Promise<void> {
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
+    const lens = start.pose
+    const submerged = start.follow === 'manatee' && lens &&
+      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
-      ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
+      ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })
@@ -447,8 +450,8 @@ async function main(): Promise<void> {
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = tintFor(choice, player.kind)
-    player.setColors?.(tint.body, tint.accent, tint.trim)
+    const tint = { ...tintFor(choice, player.kind), skin: choice.skinColor }
+    player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
     // in place without rebuilding those systems. `player` is only the vehicle spawned first.
@@ -941,8 +944,8 @@ async function main(): Promise<void> {
     }
     const name = shell.playerName
     player.name = name
-    const tint = shell.entryTint()
-    player.setColors?.(tint.body, tint.accent, tint.trim)
+    const tint = { ...shell.entryTint(), skin: shell.skinColor }
+    player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
     let notifyVoice: (() => void) | undefined
