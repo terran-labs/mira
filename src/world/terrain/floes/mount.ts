@@ -294,6 +294,9 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   active = floes
   /** The slabs for a covered preparation: all of them on a world with open water, none on any other. */
   const prepare = (): Iterable<THREE.Mesh> => {
+    // The cover hides what is left of a plan under way: no slab may come up after it has gone.
+    refresh()
+    late?.now()
     prepared = !!hooks.leads()?.count
     return prepared ? floes.precompileMeshes() : []
   }
