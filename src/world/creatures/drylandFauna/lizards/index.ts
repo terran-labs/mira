@@ -20,6 +20,7 @@ import { period, play, schedule } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
 import { leafOuting } from './surf'
+import { rideTraffic } from './rideTraffic'
 import { edgeSand } from './surfSand'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import { baskHeight, desert, territories, world, type Site } from './habitat'
@@ -118,6 +119,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const {x,z}=world(site,move.u,move.v)
       return Math.max(ground(x,z)+baskHeight(site,move.u,move.v),ctx.liquidHeightAt(x,z))+move.hop
     }
+    const traffic=outing && rideTraffic(site,outing,size,height)
     function dry(u:number,v:number) {
       const {x,z}=world(site,u,v)
       return ground(x,z)>ctx.liquidHeightAt(x,z)+.035 && (!ctx.bare || ctx.bare(x,z,.55))
@@ -152,18 +154,22 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const shown=range>0 && d<reach+(outing ? 70 : 24)
       arena.group.visible=range>0 && d<42*range
       if (outing && sand) sand.grains.visible=false
+      // Vehicle ownership is independent of the camera and wildlife range.
+      const cycle=Math.floor(t/period), local=t-cycle*period
+      const vehicles=worldVehicles(),people=worldPeople()
+      const cars=vehicles.length ? vehicles : people
+      const interrupt=traffic?.signal(local,cycle,cars,game.isPaused)??Infinity
       if (!shown && t>=last && t-last<.2) {
-        outing?.ripen(t-Math.floor(t/period)*period)
+        outing?.ripen(local)
         arena.foam(t)
         for (const a of animals) a.root.visible=false
         return
       }
-      const vehicles=worldVehicles(),people=worldPeople()
-      const hulls=footprints(site,vehicles.length ? vehicles : people,size)
+      const hulls=footprints(site,cars,size)
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
       const match=play(games,t)
-      const trip=outing?.sample(match.t,match.cycle)
+      const trip=outing?.sample(match.t,match.cycle,interrupt)
       if (trip && outing) {
         match.moves[outing.id]=trip.move
         if (match.cast.includes(outing.id)) {
@@ -185,8 +191,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
           move.tilt+=.31*Math.sin((t-horn)*Math.PI/1.4)
           move.nod+=.36*Math.sin((t-horn)*Math.PI*4/1.4)
         }
-        makeRoom(move,hulls)
-        if (continuous && a.drawn) stride(move,a.drawn,t-last,hulls,height)
+        if (rider && traffic) traffic.walk(rider,cars,a.drawn,t-last,interrupt,local)
+        else {
+          makeRoom(move,hulls)
+          if (continuous && a.drawn) stride(move,a.drawn,t-last,hulls,height)
+        }
         root.userData.visiting=visiting ? guest.id : undefined
         a.drawn=move
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)

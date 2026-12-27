@@ -3,6 +3,11 @@ import { describe, expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import type { CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { rideTraffic } from '../../src/world/creatures/drylandFauna/lizards/rideTraffic'
+import { clearance, footprints, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
+import type { Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -174,6 +179,129 @@ describe('Surfing a fallen paddle leaf',()=>{
       geometry.dispose()
       system.dispose()
       setDayClock(()=>Date.now()/1000)
+    }
+  })
+
+  it('carries the board around parked cars and waits before setting it down on a blocked run',()=>{
+    const {ctx,site,h,outing:o}=slope()
+    const height=(p:{u:number;v:number})=>{
+      const at=world(site,p.u,p.v)
+      return h(at.x,at.z)
+    }
+    const middle=o.sweep[o.sweep.length>>1]
+    const walk={u:(o.plant.u+o.base.u)/2,v:(o.plant.v+o.base.v)/2}
+    for (const [where,p] of Object.entries({crest:o.lip,laying:o.sweep[0],lane:middle,foot:o.foot,walk})) {
+      const car={id:2,...world(site,p.u,p.v),y:height(p)+.6,beam:1,long:1.86,radius:2.18,
+        heading:-Math.atan2(site.dz,site.dx)-o.uphill+Math.PI/2}
+      const traffic=rideTraffic(site,o,ctx.data.size,height)
+      const [hull]=footprints(site,[car],ctx.data.size,'sweep')
+      let previous:Move|undefined, lastBoard:{x:number;z:number}|undefined
+      let riding=false, waited=false, samples=0, crossings=0, jump=0, boardJump=0
+      for(let i=0;i<outings*tagRound*30;i++) {
+        const t=i/30,stop=traffic.signal(t,0,[car])
+        const trip=o.sample(t,0,stop)!
+        traffic.walk(trip,[car],previous,1/30,stop,t)
+        const m=trip.move,leaf=o.place(trip,h)
+        if (previous) jump=Math.max(jump,Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-height(previous)))
+        previous=m
+        riding ||= trip.handling.ride>0
+        waited ||= t>=o.launch && trip.handling.hold===1 && Math.hypot(m.u-o.lip.u,m.v-o.lip.v)<5
+        samples++
+        let gap=clearance(hull,m.u,m.v)-.58
+        if (leaf) {
+          const x=leaf.x-site.x,z=leaf.z-site.z
+          gap=Math.min(gap,clearance(hull,x*site.dx+z*site.dz,z*site.dx-x*site.dz)-o.fan.length*.5)
+          if(lastBoard) boardJump=Math.max(boardJump,Math.hypot(leaf.x-lastBoard.x,leaf.z-lastBoard.z))
+        }
+        lastBoard=leaf
+        if (gap<0) crossings++
+      }
+      console.info('Parked Buggy at '+where,{crossings,samples,jump,boardJump,riding,waited})
+      expect(crossings,where).toBe(0)
+      expect(jump,where).toBeLessThanOrEqual(topSpeed/30+.001)
+      expect(boardJump,where).toBeLessThan(o.fan.length*.2)
+      expect(riding,where).toBe(where==='walk')
+      if (where!=='walk') expect(waited,where).toBe(true)
+    }
+  })
+
+  it('brakes on the same carve before a crossing and walks home without trying to launch again',()=>{
+    const {ctx,site,h,outing:o}=slope()
+    const height=(m:Move)=>{
+      const p=world(site,m.u,m.v)
+      return h(p.x,p.z)
+    }
+    const traffic=rideTraffic(site,o,ctx.data.size,height)
+    const angle=Math.atan2(site.dz,site.dx)+o.uphill
+    const at=o.sweep[Math.floor(o.sweep.length*.65)]
+    const center=world(site,at.u,at.v)
+    const vx=-Math.sin(angle)*2.6,vz=Math.cos(angle)*2.6
+    let previous:Move|undefined,braked=false,stopped=false,walking=false,minimum=Infinity,jump=0
+    for(let i=0;i<=30*(o.release-o.lay+2);i++) {
+      const t=o.lay-2+i/30,until=o.launch+at.time-t
+      const x=center.x-until*vx,z=center.z-until*vz
+      const cars=[{x,z,id:1,y:h(x,z)+.64,vx,vz,beam:1,long:1.87,heading:-angle}]
+      const stop=traffic.signal(t,0,cars)
+      const trip=o.sample(t,0,stop)!
+      traffic.walk(trip,cars,previous,1/30,stop,t)
+      const m=trip.move
+      const [car]=footprints(site,cars,ctx.data.size,'sweep')
+      minimum=Math.min(minimum,clearance(car,m.u,m.v)-o.fan.length*.5)
+      if (previous) jump=Math.max(jump,Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-height(previous)))
+      previous=m
+      braked ||= t>o.launch && stop>o.launch && stop<o.stop && m.speed>0 && trip.handling.ride>0
+      stopped ||= braked && trip.handling.ride===1 && m.speed<.01
+      if (walking) expect(trip.handling.ride).toBe(0)
+      walking ||= stopped && trip.handling.hold===1 && m.speed>0
+    }
+    console.info('Crossing Buggy',{minimum,jump,braked,stopped,walking})
+    expect(minimum).toBeGreaterThan(0)
+    expect(jump).toBeLessThanOrEqual(topSpeed/30+.001)
+    expect(walking).toBe(true)
+  })
+
+  it('holds without clearance, then follows the agreed stop even if the driver leaves or a viewer joins',()=>{
+    const {ctx,site,outing:o}=slope()
+    const active=()=>rideTraffic(site,o,ctx.data.size,()=>site.y)
+    const at=o.sweep[Math.floor(o.sweep.length*.83)]
+    const driver={id:1,x:site.x,z:site.z,y:site.y}
+    const car={id:2,...world(site,at.u,at.v),y:at.y+.5,beam:1,long:1.9}
+    const sent:CreatureEvent[]=[]
+    let speaker=driver.id
+    const cycle=17
+    try {
+      resetCreatureEvents()
+      setCreatureRoom({active:()=>true,speaksFor:id=>id===speaker,send:e=>sent.push(e)})
+      const a=active(),b=active()
+      a.signal(o.lay-1,cycle,[driver])
+      expect(sent).toHaveLength(1)
+      expect(b.signal(o.lay,cycle,[driver])).toBe(o.lay)
+      receiveCreatureEvent(sent[0])
+      const entry=o.launch+2
+      expect(a.signal(entry,cycle,[driver,car])).toBe(Infinity)
+      expect(sent).toHaveLength(1)
+      speaker=car.id
+      b.signal(entry,cycle,[driver,car])
+      expect(sent).toHaveLength(2)
+      receiveCreatureEvent(sent[1])
+      speaker=0
+      const decision=sent[1].start-period*cycle
+      const t=entry+2
+      const stopped=o.sample(t,cycle,a.signal(t,cycle,[driver]))!
+      expect(stopped.move.speed).toBe(0)
+      expect(stopped.handling.ride).toBeGreaterThan(0)
+      expect(b.signal(t,cycle,[driver])).toBe(decision)
+      resetCreatureEvents(sent)
+      for(const offset of [0,1,2,4,8,12]) {
+        const time=t+offset
+        const late=active().signal(time,cycle,[driver])
+        expect(o.sample(time,cycle,late)).toEqual(o.sample(time,cycle,decision))
+      }
+      expect(o.sample(t+3,cycle,decision)!.handling.ride).toBe(0)
+      expect(o.sample(t+3,cycle,decision)!.handling.hold).toBe(1)
+    } finally {
+      resetCreatureEvents()
+      setCreatureRoom(undefined)
     }
   })
 

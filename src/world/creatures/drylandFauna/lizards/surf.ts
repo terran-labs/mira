@@ -46,6 +46,8 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
   const start=trace(0).point
   let prev=world(site,start.u,start.v)
   let height=h(prev.x,prev.z)
+  // The preflight check sweeps the actual bends, including both ends.
+  const sweep=[{...start,y:height,time:0}]
   for(let i=1;i<=n;i++) {
     const {point}=trace(i/n), p=world(site,point.u,point.v)
     const y=h(p.x,p.z), drop=height-y
@@ -59,6 +61,7 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
     distances.push(ds)
     speeds.push(next)
     times.push(times[i-1]+2*ds/(v+next))
+    sweep.push({...point,y,time:times[i]})
     prev=p
     height=y
   }
@@ -75,7 +78,7 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
     const {point,heading,turn}=trace((a+s)/n)
     return {point,heading,speed,turn:turn*clamp(speed/2)}
   }
-  return {at,duration:times[n]}
+  return {at,duration:times[n],sweep}
 }
 
 export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; board?:Blade}
@@ -110,18 +113,36 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     harvest.board=undefined
     harvest.hidden=t>=pick && t<=release+2
   }
-  function sample(t:number,cycle:number) {
+  // The decision is a time in this outing. Replaying it needs no history
+  // of the leaf, the vehicle or how far the last frame happened to get.
+  function sample(t:number,cycle:number,interrupt=Infinity) {
     ripen(t)
     if (t>=end) return
-    const glide=glideAt(t-launch)
-    const ride=within(t,launch-1.8,stop+1.8,1.24)
-    const hold=within(t,pick,lay+2,2)+within(t,back-2,release+2,2)
-    const grip=within(t,pick-.8,lay+2.6,.6)+within(t,back-2.6,release+2.8,.6)
+    const blocked=interrupt<launch
+    const braking=interrupt>=launch && interrupt<stop
+    const brake=braking ? Math.min(.78,(stop-interrupt)*.44) : 0
+    const halt=braking ? interrupt+brake : stop
+    const walk=blocked ? Math.max(launch+1.4,2*interrupt-lay+.5) : halt+4
+    // Reverse a partly completed set down. On a moving leaf, dig one
+    // edge in and integrate a linear fall in speed along the very same S.
+    const dt=Math.max(0,t-interrupt)
+    const clock=interrupt===lay ? lay : blocked ? Math.max(lay,t-(dt<.5 ? 2*dt*dt : 2*dt-.5)) : t
+    const q=brake ? clamp(dt/brake) : 0
+    const glide=glideAt((q ? interrupt+brake*q*(1-.5*q) : clock)-launch)
+    glide.speed*=1-q
+    glide.turn=(1-q)*glide.turn+(glide.turn<0 ? -1 : 1)*.82*Math.sin(pi*q)
+    const ride=within(clock,launch-1.8,halt+1.8,1.24)
+    const hold=blocked && t>=lay ? 1-ease((clock-lay)/2)-ease((t-release)/2)
+      : within(t,pick,lay+2,2)+within(t,walk-2,release+2,2)
+    const grip=blocked && t>=lay ? 1-ease((clock-lay-2)/.6)-ease((t-release-2.2)/.6)
+      : within(t,pick-.8,lay+2.6,.6)+within(t,walk-2.6,release+2.8,.6)
     let move:Move
     if (t<leave) move=cross(games.choice(cycle*7).seats[id],plant,t,pick)
     else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
     else if(t<lay) move=cross(base,lip,t-climb,lay-climb)
-    else if(t<back) {
+    else if(t>=walk && t<back) {
+      move=cross(blocked ? lip : onSide(glide.point,glide.heading),finish,t-walk,back-walk)
+    } else if(t<back) {
       const p=along(glide.point,glide.heading,-.15*size*(1-ride),-beside*(1-ride))
       move=seat(p,glide.heading+ride*(1.42-.19*glide.turn))
       move.speed=glide.speed
@@ -129,7 +150,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     } else if(t<release+2) move=cross(finish,plant,t-back,release-back)
     else move=cross(plant,games.choice(cycle*7+outings).seats[id],t-release-2,end-release-2)
     const handling:Handling={hold,ride,turn:glide.turn,grip,length:fan.length}
-    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=back}
+    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=walk}
   }
 
   function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
@@ -159,5 +180,5 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     trip.handling.board=harvest.board
     return harvest.board
   }
-  return {id,fan,harvest,ripen,sample,place,climb,lay,launch,stop,back,release}
+  return {id,fan,harvest,ripen,sample,place,climb,lay,launch,stop,back,release,plant,base,lip,foot,uphill,sweep:path.sweep}
 }

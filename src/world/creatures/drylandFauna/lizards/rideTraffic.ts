@@ -1,0 +1,150 @@
+import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, creatureKey, toQuarters } from '../../../../../shared/creatureEvents'
+import type { WorldPerson } from '../../../people'
+import { creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../../events'
+import type { Ground } from '../../worldFauna/sculpt'
+import { period } from './games'
+import type { Point } from './grove'
+import { world, type Site } from './habitat'
+import { angleDiff, clamp, ease, type Move } from './motion'
+import type { leafOuting } from './surf'
+import { clearance, footprints, keepClear, stride, type Hull } from './traffic'
+
+type Run=NonNullable<ReturnType<typeof leafOuting>>
+type Trip=NonNullable<ReturnType<Run['sample']>>
+const plan=CREATURE_PLANS.lizardSurf
+
+/** Test the blade and tail along the carve, including the place the
+ * board goes down and its last centimetre at the foot. For a crossing
+ * car compare arrival times, allowing for the room echo and the stop. */
+function across(run:Run,car:WorldPerson,h:Hull,t:number) {
+  const radius=Math.hypot(h.beam,h.length)
+  const speed=Math.hypot(h.du,h.dv)
+  const range=28+radius+speed*2.3+Math.hypot(run.lip.u-run.foot.u,run.lip.v-run.foot.v)
+  if ((h.u-run.foot.u)**2+(h.v-run.foot.v)**2>range*range) return false
+  const pad=1.27+Math.min(.9,.08*speed)
+  for (const p of run.sweep) {
+    const until=run.launch+p.time-t
+    if (until<-.15 || (speed>.14 && t>=run.launch && until>2.3)) continue
+    const lead=Math.min(2.3,Math.max(0,until))
+    const dy=car.y+(car.vy??0)*lead-p.y
+    if (Math.abs(dy)>7) continue
+    const u=p.u-h.du*lead,v=p.v-h.dv*lead
+    if ((u-h.u)**2+(v-h.v)**2>(28+radius)**2) continue
+    // Include a step off the side, half a sample interval and the
+    // distance a moving bumper covers between two samples.
+    if (clearance(h,u,v)<pad || (t<=run.launch && clearance(h,p.u,p.v)<pad)) return true
+  }
+  return false
+}
+
+/** The two records serve different purposes. A clear start is proposed
+ * once by the lowest numbered driver. A vehicle blocking the lane can
+ * veto it independently, even after launch. Only its driver (the host
+ * for a bot) speaks for it. A missed start always leaves the leaf up. */
+export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
+  const key=(group:number)=>creatureKey({plan,group,member:run.id})
+  const startKey=key(0),stopKey=key(1)
+  const {lay,launch,stop,back}=run
+  let epoch=-1, outing=-Infinity, last=-Infinity
+  let permission=false, reported=false, brake=Infinity
+  function signal(t:number,cycle:number,cars:readonly WorldPerson[],paused=false) {
+    if (epoch!==creatureRoomEpoch || cycle!==outing || t<last) {
+      epoch=creatureRoomEpoch
+      outing=cycle
+      permission=reported=false
+      brake=Infinity
+      last=-Infinity
+    }
+    const first=last<lay-1.6
+    const active=!paused && t!==last
+    last=t
+    if (t<lay-1.6 || t>=back) return Infinity
+    const room=creatureRoom(), base=cycle*period, now=base+t
+    const clear=room && currentCreatureEvent(startKey,now)
+    const halt=room && currentCreatureEvent(stopKey,now)
+    if (halt && halt.start>=base+lay && halt.start<base+stop) {
+      return !clear || halt.start===base+lay ? lay : halt.start-base
+    }
+    if (active && !reported && t<stop && (!room || clear || t<lay)) {
+      const lane=footprints(site,cars,size,'sweep')
+      let blocked=false
+      for (const h of lane) {
+        const car=cars.find(c=>c.id===h.id)!
+        if (!across(run,car,h,t)) continue
+        blocked=true
+        if (!room) {
+          brake=first || t<=lay ? lay : t
+          reported=true
+          break
+        }
+        if (room.speaksFor(car.id) && t+CREATURE_EVENT_LEAD<stop) {
+          reported=true
+          room.send({plan,group:1,member:run.id,kind:CREATURE_ASIDE,who:car.id,
+            start:base+Math.max(lay,t+CREATURE_EVENT_LEAD),end:base+back+1,
+            x:toQuarters(car.x),z:toQuarters(car.z)})
+          break
+        }
+      }
+      if (room && !blocked && !permission && !clear && t<=lay-CREATURE_EVENT_LEAD) {
+        let driver:WorldPerson|undefined
+        for (const c of cars) if (c.id>0 && (!driver || c.id<driver.id)) driver=c
+        if (driver && room.speaksFor(driver.id)) {
+          permission=true
+          room.send({plan,group:0,member:run.id,kind:CREATURE_ASIDE,who:driver.id,
+            start:base+lay,end:base+back+1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
+        }
+      }
+    }
+    if (!room) return brake
+    return clear?.start===base+lay ? Infinity : lay
+  }
+  function walk(trip:Trip,cars:readonly WorldPerson[],previous:Move|undefined,dt:number,interrupt:number,t:number) {
+    const m=trip.move
+    const hulls=footprints(site,cars,size,{u:m.u,v:m.v,y:height(m)})
+    const margin=trip.carried ? run.fan.length*.5+.25 : .68
+    if (trip.handling.hold>0) {
+      for (const car of hulls) {
+        walkRound(run,m,car,margin,ease(trip.handling.hold))
+        if (interrupt<=lay && t>=lay && t<launch+1.4) {
+          m.look=Math.max(-.7,Math.min(.7,angleDiff(Math.atan2(car.v-m.v,car.u-m.u)-m.heading)))
+        }
+      }
+    }
+    keepClear(m,hulls,margin)
+    if (previous && dt>=0 && dt<.2) stride(m,previous,dt,hulls,height,margin)
+  }
+  return {signal,walk}
+}
+
+/** Bend both walks around the same end of a parked vehicle. Choose
+ * the side from its position relative to the route, never from which
+ * direction the rider happens to be walking this frame. */
+function walkRound(run:Run,m:Move,h:Hull,margin:number,amount:number) {
+  const radius=Math.hypot(h.beam,h.length)+margin+.16
+  if (Math.hypot(m.u-h.u,m.v-h.v)>radius*2.5) return
+  function projection(a:Point,b:Point) {
+    const x=b.u-a.u,z=b.v-a.v
+    const f=clamp(((h.u-a.u)*x+(h.v-a.v)*z)/(x*x+z*z))
+    const u=a.u+f*x-h.u,v=a.v+f*z-h.v
+    return {u,v,d:Math.hypot(u,v),x,z}
+  }
+  const low=projection(run.plant,run.base),high=projection(run.base,run.lip)
+  const edge=low.d<high.d ? low : high
+  const bend=high.d<radius && low.d<radius
+  let x=edge.u,z=edge.v
+  if (bend) {
+    // At the foot both legs of the walk must clear the same corner.
+    const a=Math.hypot(low.x,low.z),b=Math.hypot(high.x,high.z)
+    x=low.x/a-high.x/b
+    z=low.z/a-high.z/b
+    if ((run.base.u-h.u)*x+(run.base.v-h.v)*z<0) {x=-x;z=-z}
+  }
+  if (Math.hypot(x,z)<.01) { x=-edge.z;z=edge.x }
+  const len=Math.hypot(x,z)
+  x/=len;z/=len
+  const du=m.u-h.u,dv=m.v-h.v
+  const side=du*x+dv*z,along=Math.abs(du*z-dv*x)
+  const push=Math.max(0,radius-side)*ease((radius*2-along)/radius)*ease((side+radius*1.8)/radius)
+  m.u+=push*x*amount
+  m.v+=push*z*amount
+}
