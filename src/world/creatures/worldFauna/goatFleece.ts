@@ -26,7 +26,7 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
   const chin = patch === 'chin'
   const lie = new THREE.Vector3()
   const straw = new THREE.Vector3().fromArray(new THREE.Color(0xe0cea2).toArray())
-  return groom(ctx, {
+  const brush = groom(ctx, {
     hairs: hairs[patch], length, root: kid ? 1.08 : 1, tip: kid ? 1.18 : 1.28,
     // Disturb the rows of the undercoat at two scales so the fibres follow little locks.
     under(p, uv, n, shade, level) {
@@ -99,4 +99,6 @@ export function comb(ctx: Coat, patch: Patch, length: number, kid = false) {
       return length * (1 + .21 * mane + .28 * fold) * (1 - .45 * flyaway) * (phone && chin ? .59 : 1) * (.48 + .69 * random()) * (1 - .42 * crown)
     },
   })
+  // Only paired coats need the second layer's vertex offset.
+  return (surface: THREE.BufferGeometry, level: number) => { brush(surface, level) }
 }

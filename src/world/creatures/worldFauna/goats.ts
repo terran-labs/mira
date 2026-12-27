@@ -44,7 +44,7 @@ import { FaunaBatch, type ShieldEllipsoid } from './batch'
 import type { DeerLook } from './deer'
 import { GOAT_MEMBERS, goatLedgesOf, goatPlanSteps, highLedgesOf, planGoats, type GoatBands, type GoatTuning } from './goatHabitat'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext } from './index'
-import { mountainGoat } from './mountainGoat'
+import { sculptGoat } from './mountainGoat'
 import { joint, materials, randomStream, type Ground } from './sculpt'
 
 // In GOAT_MEMBERS order: name, sculpt and sculpt seed.
@@ -184,7 +184,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
       const root = joint(top, name)
       root.position.set(member.x, land(member.x, member.z), member.z)
       root.scale.setScalar(scale)
-      const { rig, animate } = mountainGoat({ mobile, palette, batch, random: randomStream(seed ^ salt) }, root, kind, species.legs, trunkHeight(member), grass)
+      const { rig, animate } = yield* sculptGoat({ mobile, palette, batch, random: randomStream(seed ^ salt) }, root, kind, species.legs, trunkHeight(member), grass)
       const hooves = mobile ? [] : species.legs.map(() => {
         const contact = new THREE.Mesh(shade, shadeMaterial)
         contact.name = 'Hoof shade'
@@ -211,7 +211,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     const still: DeerLook = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
     for (const goat of flock) {
       const at = goat.root.position.clone(), member = { ...goat.member, legs: [], x: 0, z: 0, hx: 1, hz: 0 }
-      creaturePose({ groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }, 0, 0, 0, flat, goat.pose)
+      creaturePose({ groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }, 0, 0, 0, FLAT, goat.pose)
       applyCreaturePose(goat.rig, goat.member, goat.pose)
       const samples: [look: Partial<DeerLook>, t?: number][] = [
         [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
@@ -575,11 +575,11 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     if (calm.size > vehicles.length + 16) for (const [id, { seen }] of calm) if (now - seen > 30) calm.delete(id)
   }
 
-  const scratch = newCreaturePose(4), flat: Ground = () => 0
+  const scratch = newCreaturePose(4)
   const clock = () => Number.isFinite(shown) ? shown : dayNow()
   /** Where a goat is: as drawn, or where its round has it. */
   const placeOf = (g: number, i: number, ground: Ground) => {
-    if (top.visible && g === band && (ground === flat || flock[i].root.visible)) return flock[i].pose
+    if (top.visible && g === band && (ground === FLAT || flock[i].root.visible)) return flock[i].pose
     creaturePose(bands.plan, g, i, clock(), ground, scratch)
     return scratch
   }
@@ -587,7 +587,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'goat', groupId: 0 }
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     for (let g = 0; g < bands.homes.length; g++) {
-      const p = placeOf(g, 0, flat)
+      const p = placeOf(g, 0, FLAT)
       mark.x = p.x; mark.z = p.z; mark.heading = p.yaw; mark.groupId = g
       emit(mark)
     }

@@ -741,12 +741,13 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
     return best
   }
   const beside = PAST.map(more => least + more), wide = [...beside, ...WIDE.filter(d => d > least + 5)]
-  // From behind the vehicle a small one is a speck, so its own lens is tried first from every distance the
-  // hold keeps a lens at (`LINK_POSE_FAR`): the vehicle is not in that picture.
+  // Small animals need the close lens. On a busy ledge the first clear parking place can also be
+  // further out than the usual five metres of search. Keep the lens close in either case.
+  const tryWideLens = animal.tall !== undefined && (animal.tall < MEET_SMALL || about?.wayRoom !== undefined)
   const heard = animal.within === undefined ? [] : beside.filter(distance => distance <= animal.within!)
   // One more visitor's vehicle may stand further off, since the lens does not go with it.
   if (crowd) return (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(wide.filter(d => d <= CROWD_FAR), EASY, true)) ?? (yield* look(wide, EASY, false))
-  return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (animal.tall !== undefined && animal.tall < MEET_SMALL ? (yield* look(wide.filter(d => d < LINK_POSE_FAR), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
+  return (yield* look(heard, BENCH, true)) ?? (yield* look(heard, EASY, true)) ?? (yield* look(beside, BENCH, true)) ?? (yield* look(beside, EASY, true)) ?? (tryWideLens ? (yield* look(wide.filter(d => d < LINK_POSE_FAR && d > least + 5), EASY, true)) : undefined) ?? (yield* look(wide, EASY, false)) ?? (yield* look(wide, EASY, false, false))
 }
 
 /**

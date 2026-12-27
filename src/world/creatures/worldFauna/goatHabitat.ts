@@ -285,7 +285,18 @@ export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning
   }
   // An alp is known by one spot and its size: about that far round the spot, and as high, is meadow.
   const alps = benches.filter(bench => bench.alp)
-  const grassy = (x: number, z: number, h: number) => alps.some(alp => Math.abs(h - alp.y) < 3 && within(x, z, alp, .5 * Math.sqrt(alp.area)))
+  // Two connected meadows include the slope between them, even halfway up a tall step.
+  const slopes = (data.benchLinks ?? []).flatMap(link => {
+    const a = benches[link.a], b = benches[link.b]
+    if (!a?.alp || !b?.alp) return []
+    return [{
+      x: a.x + .5 * wrapDelta(a.x, b.x, size), z: a.z + .5 * wrapDelta(a.z, b.z, size),
+      radius: .5 * Math.sqrt(Math.min(a.area, b.area)), lo: Math.min(a.y, b.y) - 3, hi: Math.max(a.y, b.y) + 3,
+    }]
+  })
+  const grassy = (x: number, z: number, h: number) =>
+    alps.some(alp => Math.abs(h - alp.y) < 3 && within(x, z, alp, .5 * Math.sqrt(alp.area))) ||
+    slopes.some(s => s.lo < h && h < s.hi && within(x, z, s, s.radius))
   // Benches the mountain has of its own, read off the height grid: the best of each patch of eight cells by
   // eight, asked only for room enough for a band, not for a hillside a goat could walk all over.
   yield

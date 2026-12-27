@@ -26,7 +26,7 @@ import type { CreatureGroup, CreatureMember, CreaturePlan } from '../../src/worl
 import { MEET_LATER, MEET_LEAST, MEET_LENS, meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
 import { applyFieldLift, BODY, comerOf, newFieldLift, stayPut, stepFieldLift, type Comer } from '../../src/world/creatures/fieldLift'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight } from '../../src/world/creatures/rig'
-import { visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
+import { planVisit, visitPose, type CreatureVisit } from '../../src/world/creatures/visit'
 import { setVehicleDeflector, setWorldVehicles, type WorldPerson } from '../../src/world/people'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { createMountainGoats } from '../../src/world/creatures/worldFauna/goats'
@@ -774,7 +774,7 @@ it.each([60, 120])('are lifted and set down a little further in every picture at
     // Where each one's head is as its body stands, and the furthest it went in a picture, metres a second.
     const heads = names.map(name => ({ name, root: goat(name), head: goat(name).getObjectByName('Poll')!, was: new THREE.Vector3(NaN), at: new THREE.Vector3(), most: 0 }))
     const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
-      game, share: 0, animalsAt: -Infinity, followCamera() {}, volcanics: { afterCamera() {} }, fauna, goatTrails: { update() {} },
+      game, share: 0, animalsAt: -Infinity, followCamera() {}, caverns: { afterCamera() {} }, volcanics: { afterCamera() {} }, fauna, goatTrails: { update() {} },
     }) as ProceduralTerrain
     for (let i = 0, left = 0, gone = -lead; i < (2 * lead / speed + 3) * rate; i++) {
       for (left += 1 / rate; left >= FIXED_DT; left -= FIXED_DT) {
@@ -874,18 +874,31 @@ it('are heard to step off only where they are drawn', () => {
   const { ground } = worlds.get(SEEDS[0])!
   const heard = [GOATS_PER_BAND, 1].map(drawn => {
     goatsDrawn.value = drawn
-    const { fauna, seat, camera, drive, settle } = buggyAmongGoats()
+    const { fauna, camera, drive, goOn } = buggyAmongGoats()
     setWorldVehicles(() => [])
     let hooves = 0
     const deaf = onCreatureSound(kind => { if (kind === CREATURE_SOUND_HOOVES) hooves++ })
     try {
-      // At a long stop the kid comes to look at somebody who waits quietly a few metres in front of it.
-      for (let stop = 0; stop < 8; stop++) {
-        settle(1, 200, 20)
-        const x = seat.x + 5.5 * seat.hx, z = seat.z + 5.5 * seat.hz
-        camera.position.set(x, ground(x, z) + 1, z)
-        for (let i = 0; i < 200; i++) drive(x, z, 0, 0)
+      // On a narrow shelf the way straight ahead can be a cliff. Choose a real visit the kid can make.
+      const { plan } = fauna.bands(), group = plan.groups[0], seat = { x: 0, z: 0, hx: 0, hz: 0 }
+      const epoch = 1_800_000_000
+      let found = false
+      for (let second = 0; second < group.cycle && !found; second++) {
+        const start = epoch + second + 3.5
+        if (creatureStanding(plan, 0, 1, start - 3.5, seat) < 17) continue
+        const spare = creatureStanding(plan, 0, 1, start, seat) - 3
+        for (let a = 0; a < 2 * Math.PI; a += Math.PI / 6) {
+          const x = seat.x + 5.5 * Math.cos(a), z = seat.z + 5.5 * Math.sin(a)
+          const trip = planVisit(group, 1, seat, start, x, z, spare)
+          if (!trip || trip.out.path.length <= .5) continue
+          goOn(second)
+          camera.position.set(x, ground(x, z) + 1, z)
+          for (let i = 0; i < 120; i++) drive(x, z, 0, 0)
+          found = true
+          break
+        }
       }
+      expect(found, 'a reachable visit').toBe(true)
     } finally { deaf(); fauna.dispose() }
     return hooves
   })

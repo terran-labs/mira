@@ -3,6 +3,7 @@
  * All ages wear the same skeleton and the same continuous loft over the back and neck.
  */
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../core/sliced'
 import type { Coat } from './sculpt'
 import type { LegSpec } from '../plan'
 import type { CreatureRig } from '../rig'
@@ -229,7 +230,7 @@ function goatLeg(ctx: Coat, root: THREE.Group, spec: LegSpec, limb: GoatSkeleton
 }
 
 /** A single loft runs from the rump over the withers to the cleft lip. */
-function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuild, legs: readonly LegSpec[]) {
+function* goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuild, legs: readonly LegSpec[]) {
   const { pelvis, loin, chest, base, middle, upper, head, withers: y, tail, tip } = b
   const { hump, shag, head: size, muzzle } = build
   const kid = build === BUILDS.kid
@@ -294,7 +295,11 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
     const crease = Math.exp(-(((p.x + .17 - h * .088) / .069) ** 2)) * (1 - smooth(h, .1, .8))
     return mix(mix(mix(ridge, oat, under + .17 * crease), umber, .62 * under * under), face, smooth(t, .49, .7))
   }, { rings, steps: 2, fixedUp: [0, 1, 0], sockets: [...sockets, ...orbits] })
-  legs.forEach((spec, i) => goatLeg(ctx, root, spec, b.limbs[i], body.over(skin.legs[i]), sockets[i], kid))
+  yield
+  for (const [i, spec] of legs.entries()) {
+    goatLeg(ctx, root, spec, b.limbs[i], body.over(skin.legs[i]), sockets[i], kid)
+    yield
+  }
   // The orbit grows out of the skull. The first ring carries the brow,
   // the next falls away into the cheek, and the last two form the bare rim.
   for (const [i, orbit] of orbits.entries()) {
@@ -315,7 +320,7 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
       return mix(cheek, soot, smooth(t, .45, .73))
     }, { rings: 14, steps: 1, fixedUp: [0, 1, 0], near: true })
   }
-  body.finish(true, comb(ctx, 'back', shag, kid))
+  yield* body.finishSteps(true, comb(ctx, 'back', shag, kid))
   const flag = new Sculpt(ctx, tail, 'Stub tail', false, strand(root, pelvis, [
     { bone: tail, at: V(-.53, .828), way: V(-1, -.2), soft: .036 },
     { bone: tip, at: V(-.589, .758), way: V(-.3, -1), soft: .066 },
@@ -326,12 +331,17 @@ function goatBody(ctx: Coat, root: THREE.Group, b: GoatSkeleton, build: GoatBuil
   flag.finish(true, comb(ctx, 'tail', shag * .57))
 }
 
-export function mountainGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs: readonly LegSpec[], hipHeight: number,
+export function mountainGoat(...args: Parameters<typeof sculptGoat>) {
+  return drain(sculptGoat(...args))
+}
+
+export function* sculptGoat(ctx: Coat, root: THREE.Group, kind: GoatKind, legs: readonly LegSpec[], hipHeight: number,
   land: (x: number, z: number) => number) {
   const build = BUILDS[kind], young = kind === 'kid'
   const bones = goatSkeleton(root, legs, hipHeight, build)
   const { trunk, pelvis, loin, chest, base, middle, upper, head, jaw, beardRoot, ears, eyes, tail, tip, limbs } = bones
-  goatBody(ctx, root, bones, build, legs)
+  yield* goatBody(ctx, root, bones, build, legs)
+  yield
   const lips = goatHead(ctx, root, bones, build)
   const neck = new Chain([base, middle, upper], head, limits.neck, [.5, .31, .19])
   const flag = new Chain([tail, tip], new THREE.Group(), limits.tail, [.65, .35])

@@ -13,6 +13,7 @@ interface Gem {
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
+  goat: ['Mountain Goats', 'Follow a family along the granite ledges of Alpine.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
