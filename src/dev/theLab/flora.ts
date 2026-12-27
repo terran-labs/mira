@@ -93,14 +93,13 @@ function seabedSpecimen(kind: SeabedPlant): Model {
     const frame = new THREE.Box3(new THREE.Vector3(-reach,-.4*reach,-reach),new THREE.Vector3(reach,.4*reach,reach))
     return { object, frame, dispose() { object.removeFromParent(); life.dispose() } }
   }
-  const grass = kind === 'grass'
-  const origin = geometry.getAttribute(grass ? 'grassOrigin' : 'floraOrigin')
+  const origin = geometry.getAttribute('floraOrigin')
   origin.setXYZ(0, 0, 0, 0)
   origin.needsUpdate = true
   geometry.computeBoundingBox()
   const bounds = geometry.boundingBox!
   const height = origin.getW(0)
-  const width = grass ? height : geometry.getAttribute('floraSpin').getZ(0)
+  const width = geometry.getAttribute('floraSpin').getZ(0)
   const span = Math.hypot(
     Math.max(Math.abs(bounds.min.x), bounds.max.x),
     Math.max(Math.abs(bounds.min.z), bounds.max.z),
