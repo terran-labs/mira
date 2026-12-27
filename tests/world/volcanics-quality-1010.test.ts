@@ -6,6 +6,7 @@ import { qualityLevel } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain } from '../../src/world/terrain/generate'
+import { GroundTiles } from '../../src/world/terrain/groundTiles'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { Volcanics } from '../../src/world/terrain/volcanics'
@@ -108,5 +109,44 @@ it.each(['archipelago', 'volcanic', 'alpine'])('keeps %s surfaces and ice solid 
   for (const [mesh, count] of disposed) {
     expect(count).toBe(1)
     expect(mesh.parent || trackedAcrossWater().has(mesh)).toBeFalsy()
+  }
+})
+
+// A brush stroke keeps the lakes and streams it did not touch (#542). Kept from the middle of a change of quality, they
+// would be the old level's beside the new one's, with seams where the two meet.
+it.each(['archipelago', 'volcanic', 'alpine'])('never mixes two levels on %s when a brush stroke lands in the middle of a quality step', async planet => {
+  applyPlanet(planet, 4)
+  level(3)
+  snapSeaLevel()
+  const data = generateTerrain(4, currentTerrainSettings())
+  sealSeam(data)
+  const sampler = new HeightSampler(data), world = createWorld(9.81)
+  const water = new Volcanics(new Scene(), sampler, undefined, undefined, undefined, undefined, world, true)
+  const pool = data.lava.pools[0], stroke = new GroundTiles(data.size)
+  stroke.mark(pool.x, pool.z)
+  try {
+    await water.warmCpuDuringBatch(async () => {})
+    level(1)
+    water.update()
+    for (let i = 0; i < 3; i++) water.renderUpdate(1 / 60)
+    expect(water['replacement'], 'still changing when the stroke lands').toBeDefined()
+    water.rebuild(stroke)
+    water.renderUpdate(1 / 60)
+    expect(water['replacement']).toBeUndefined()
+    const eager = new Volcanics(new Scene(), sampler)
+    try { expect(signature(water)).toEqual(signature(eager)) } finally { eager.dispose() }
+    expect(world.colliders.len()).toBe(water['meshes'].filter(m => m.collider).length)
+    // The change over, the next stroke keeps what it did not touch.
+    level(2)
+    water.update()
+    for (let i = 0; i < 300 && water['replacement']; i++) water.renderUpdate(1 / 60)
+    const before = new Set(water['meshes'].map(m => m.mesh))
+    water.rebuild(stroke)
+    const kept = water['meshes'].filter(m => before.has(m.mesh)).length
+    expect(kept).toBeGreaterThan(0)
+    expect(kept).toBeLessThan(before.size)
+  } finally {
+    water.dispose()
+    world.free()
   }
 })
