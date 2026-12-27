@@ -2,7 +2,7 @@
 # limit.sh <nexus-queue.py>: what does not stop when it is asked at its limit is ended for certain a few seconds later, with
 # everything it started. On 25 December 2026 a capture that ignored the first stood still for half an hour. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-HERE="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"
+HERE="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)" || exit 1
 # Deaf ones do not only stay, each starts something new when it is asked to stop.
 DEAF='late() { [ -z "$L" ] || return; sleep 300 & L=$!; echo $L >> "$HOME/pids"; }; L=""; trap late TERM; echo $$ >> "$HOME/pids"; while :; do sleep 1; done'
 echo "$DEAF" > "$H/deaf.sh"; { echo 'bash "$HOME/deaf.sh" &'; echo "$DEAF"; } > "$H/deaf-with-child.sh"

@@ -2,7 +2,7 @@
 # tidy.sh <nexus-queue.py>: a capture's folder goes once it is old and its archive holds all of it, and stays in every other case
 # (nexus-tidy.py, #1066). It deletes what builders look at, so each reason to stay has a case. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FREE_FOR_TEST="$H/free" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000; unset NEXUS_TIDY_S NEXUS_TIDY_EVERY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; O="$H/mira-out"; R="$Q/results"; mkdir -p "$H/bin" "$H/mira-runner" "$Q/waiting" "$Q/running" "$R" "$O" "$H/elsewhere"
 tidy() { python3 -I "$HERE/nexus-tidy.py" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }

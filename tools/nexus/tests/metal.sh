@@ -3,7 +3,7 @@
 # log says so. A script's own choice stays, and a run, a job added with --alone and a start without the mark get nothing. The
 # real capture script and the real nexus-chrome-exec, with a stand-in for the browser, in a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_LENT NEXUS_LANE NEXUS_METAL NEXUS_OUT NEXUS_FULL_CHROME
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_LENT NEXUS_LANE NEXUS_METAL NEXUS_OUT NEXUS_FULL_CHROME
 B="$H/Library/Caches/ms-playwright"; mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner" "$B/chromium-1/chrome-mac-arm64/Chrome.app/Contents/MacOS" "$B/chromium_headless_shell-1/mac"
 cp "$HERE"/*.sh "$HERE"/*.py "$HERE/nexus-chrome-exec" "$H/mira-runner/"
 ln -s "$(command -v node)" "$H/toolchains/ffmpeg/bin/node"  # the scripts look for programs in this home folder only

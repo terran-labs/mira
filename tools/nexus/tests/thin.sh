@@ -3,7 +3,7 @@
 # needs loses nothing (nexus-tidy.py, nexus_keep.py, `add --needs`, #1066). What goes here is gone for good, so each reason to stay whole has a case.
 # In a throwaway home folder. "Large" is 200 kB here and "old" is three seconds.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"
 export HOME="$H" COPYFILE_DISABLE=1 NEXUS_NIGHT=off NEXUS_TIDY_BIG=200000 NEXUS_TIDY_THIN_S=3; unset NEXUS_TIDY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; R="$Q/results"; W="$Q/waiting"; mkdir -p "$W" "$Q/running" "$Q/done" "$R" "$H/mira-out" "$H/lists"
 quiet() { grep -v -i 'safe-chain\|npm install'; }

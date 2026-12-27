@@ -7,7 +7,7 @@
 # capture goes; and the worker ends after the number of runs it was given.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"
 . "$(dirname "$0")/own-folder.sh"
-N="$(mktemp -d)" && M="$(mktemp -d)" && B="$(mktemp -d)" || exit 1; N="$(cd "$N" && pwd -P)"; M="$(cd "$M" && pwd -P)"; B="$(cd "$B" && pwd -P)"
+N="$(mktemp -d)" && M="$(mktemp -d)" && B="$(mktemp -d)" || exit 1;
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
 export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_FAST_LIMIT_S=20 PATH="$B:$B/node/bin:$PATH"
 mkdir -p "$B/node/bin"; printf '#!/bin/bash\ntrue\n' > "$B/node/bin/node"
