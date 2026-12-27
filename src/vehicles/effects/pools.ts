@@ -76,9 +76,9 @@ export const groundPools = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-// 44 cells at 4 m pitch covers 172 m without step-doubling, keeping every vehicle's pool flush
-// with the 4 m terrain/seabed grid both on dry Ride beams and underwater (up to 150 m on Jet).
-const MAX_CELLS = 44
+// 56 cells holds 110 m at 2 m pitch (every vehicle's dry Ride beam on steep #1352 curved hills)
+// and 220 m at 4 m pitch (every vehicle's underwater beam), preventing coarse 8 m cutouts (#912).
+const MAX_CELLS = 56
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
 const LIFT = 0.06
@@ -316,7 +316,34 @@ export class GroundPools {
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
-        const basePitch = cave !== null && !cave.sealed ? cell * 0.5 : cell
+        // For the local dry pool, also refine to half-cell pitch whenever the beam crosses steep
+        // curved terrain (#1352 bicubic > 32 deg) whose 2 m midpoint bows past LIFT, keeping the
+        // pool flush with the 2 m phone clipmap with zero extra vertices on flat roads (#912).
+        let needHalfPitch = cave !== null && !cave.sealed
+        if (!needHalfPitch && s.local === true && submerged === 0 && cell >= 4) {
+          const probeReach = Math.min(reach, 72)
+          const halfCell = cell * 0.5
+          const halfRad = cachedTanSpread * 0.55
+          for (let k = 1; k <= 6 && !needHalfPitch; k++) {
+            const dist = probeReach * (k / 6)
+            const cx = lx + alongX * dist, cz = lz + alongZ * dist
+            const side = dist * halfRad
+            for (let sgn = -1; sgn <= 1; sgn++) {
+              const px = cx - alongZ * (side * sgn), pz = cz + alongX * (side * sgn)
+              const x0 = origin + cell * Math.floor((px - origin) / cell)
+              const z0 = origin + cell * Math.floor((pz - origin) / cell)
+              const mid = surfaceAt(x0 + halfCell, z0 + halfCell)
+              const lin = 0.5 * (surfaceAt(x0 + cell, z0) + surfaceAt(x0, z0 + cell))
+              const edgeMid = surfaceAt(x0 + halfCell, z0)
+              const edgeLin = 0.5 * (surfaceAt(x0, z0) + surfaceAt(x0 + cell, z0))
+              if (Math.abs(mid - lin) > 0.03 || Math.abs(edgeMid - edgeLin) > 0.03) {
+                needHalfPitch = true
+                break
+              }
+            }
+          }
+        }
+        const basePitch = needHalfPitch ? cell * 0.5 : cell
         const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
         const pitch = minPitch <= basePitch ? basePitch : basePitch * (1 << Math.ceil(Math.log(minPitch / basePitch) * INV_LN2))
         const invPitch = 1 / pitch
@@ -419,6 +446,16 @@ export class GroundPools {
             if (!hasE || !hasS) continue
             indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
+          }
+        }
+        // Keep steep-cliff perpendicular clearance near LIFT (vertical y + 0.06 m collapses to ~1.2 cm
+        // perpendicular on a 78 deg cliff); flat/gentle slopes (sec <= 1.05) stay bit-exact at LIFT.
+        if (needHalfPitch && !onFloor) {
+          for (let k = first, end = first + rows * cols; k < end; k++) {
+            const o = k * STRIDE
+            const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
+            const sec = Math.hypot(sxV, 1, szV)
+            if (sec > 1.05) d[o + POS + 1] += LIFT * (Math.min(3, sec) - 1)
           }
         }
         // Carry the lowest adjacent solid vertex's slope onto cut-opening vertices so triangles

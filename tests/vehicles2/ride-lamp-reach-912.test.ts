@@ -425,7 +425,72 @@ describe('Ride camera night road reach (#912)', () => {
         if (dx > 1e-3 && dx < minStep) minStep = dx
         if (dz > 1e-3 && dz < minStep) minStep = dz
       }
-      expect(minStep, `${kind} hilly land pool pitch`).toBeCloseTo(4, 4)
+      // Never step-doubles past 4 m on rough hills (stays at native 4 m or refines to 2 m when curved).
+      expect(minStep, `${kind} hilly land pool pitch`).toBeLessThanOrEqual(4 + 1e-4)
+      expect(minStep, `${kind} hilly land pool pitch`).toBeGreaterThanOrEqual(2 - 1e-4)
+    } finally {
+      pools.dispose()
+    }
+  })
+
+  it('refines local GroundPools to 2 m pitch on steep #1352 curved slopes while staying at 4 m on flat roads', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(4)
+    try {
+      // Synthetic steep terrain with +0.8 m sub-cell bicubic bulge at 2 m midpoints inside 4 m cells
+      // (mimicking #1352 Phase 2 BICUBIC_STEEP_CLAMP on steep Tropic slopes).
+      const curvedSteepAt = (x: number, z: number) => {
+        const base = Math.max(0, -(z + 10) * 1.1)
+        const fx = ((x % 4) + 4) % 4 / 4
+        const fz = ((z % 4) + 4) % 4 / 4
+        const bulge = 0.8 * Math.sin(fx * Math.PI) * Math.sin(fz * Math.PI)
+        return base + bulge
+      }
+      const obj = new T.Object3D()
+      obj.position.set(0, curvedSteepAt(0, 0) + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const src: PoolSource = {
+        object: obj,
+        pose: aimed,
+        size: 1,
+        strength: 0.125 * view.gain,
+        near0: view.near0,
+        near1: view.near1,
+        farRatio: view.farRatio,
+        graze: view.graze,
+        local: true,
+      }
+      pools.update([src], new T.Vector3(0, 2, 4), curvedSteepAt, (_x, _z, out) => { out.r = 0.08; out.g = 0.12; out.b = 0.06 }, 4, 0, curvedSteepAt)
+      expect(pools.drawn).toBe(1)
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      let minStep = Infinity
+      for (let k = 0; k < drawCount; k += 3) {
+        const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
+        const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
+        const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
+        if (dx > 1e-3 && dx < minStep) minStep = dx
+        if (dz > 1e-3 && dz < minStep) minStep = dz
+      }
+      expect(minStep).toBeCloseTo(2, 4)
+
+      // On flat ground with zero sub-cell sag, pitch stays at lean 4 m.
+      obj.position.set(0, pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      pools.update([src], new T.Vector3(0, 2, 4), () => 0, (_x, _z, out) => { out.r = 0.08; out.g = 0.12; out.b = 0.06 }, 4, 0, () => 0)
+      const drawFlat = pools.mesh.geometry.drawRange.count
+      let flatStep = Infinity
+      for (let k = 0; k < drawFlat; k += 3) {
+        const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
+        const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
+        const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
+        if (dx > 1e-3 && dx < flatStep) flatStep = dx
+        if (dz > 1e-3 && dz < flatStep) flatStep = dz
+      }
+      expect(flatStep).toBeCloseTo(4, 4)
     } finally {
       pools.dispose()
     }
