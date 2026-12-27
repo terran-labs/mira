@@ -85,7 +85,7 @@ const camera = new THREE.PerspectiveCamera()
 const SYSTEMS: Record<string, Make> = {
   bases: (s, w, g) => new SpaceBaseSystem(s, w, g, camera),
   trees: (s, w, g) => new Trees(s, g, camera, w),
-  cliffs: (s, w, g) => new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES),
+  cliffs: (s, w, g) => { const rocks = new TerrainOutcroppings(s, w, g, camera, DEFAULT_OUTCROP_RECIPES); return { rebuild: changed => drain(rocks.rebuildSteps(changed)), dispose: () => rocks.dispose() } },
   rocks: (s, w, g) => new MarsRocks(s, w, g, camera),
   'lake floor': (s, w, g) => { const floor = new LakeFloorScenery(s, w, g, camera); return { rebuild: changed => floor.rebuild(undefined, changed), dispose: () => floor.dispose() } },
   water: (s, w, g) => new Volcanics(s, g, () => 1, () => 1, camera, undefined, w),
@@ -181,7 +181,7 @@ describe.each(['alpine', 'ares', 'volcanic'])('a stroke on %s', planet => {
       const next = world(sculpt, false, paths), changed = changedGround(now, next)
       expect(changed!.empty, what).toBe(false)
       ground.data = now = next
-      mine.rebuild(changed)
+      drain(mine.rebuildSteps(changed))
       const has = shaded(mine)
       count.push(has.length)
       expect(has, what).toEqual(shaded(cliffsOf(new HeightSampler(world(sculpt, true, paths)))))

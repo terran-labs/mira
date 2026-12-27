@@ -10,6 +10,7 @@ import { markStaticCurveTree } from '../curve'
 import { worldPeople, worldVehicles } from '../people'
 import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
+import { sameWorld } from '../terrain/madeGround'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { guardWalker } from './bigfootShield'
@@ -19,6 +20,7 @@ import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
 import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
+import { keepsake } from './keepsakes'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
 
@@ -43,9 +45,9 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   top.name = 'Alpine tree line'
   freezeMatrix(top)
   const root = joint(top, 'Bigfoot')
-  const batch = new FaunaBatch(), palette = bigfootMaterials(mobile)
+  const batch = new FaunaBatch(), palette = keepsake('coat', () => bigfootMaterials(mobile))
   made.drop = releaseBody
-  const adult = yield* bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root)
+  const adult = yield* batch.alikeSteps('bigfoot', () => bigfootSteps({ batch, palette, mobile, detail: 1, random: randomStream(bigfootSeed(data.seed)) }, root))
   yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, (x, z) => ctx.sampler.heightAt(x, z))
   root.visible = false
   batch.sync()
@@ -77,7 +79,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   }
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'bigfoot' || disposed || ctx.sampler.data !== data) return
+    if (animal !== 'bigfoot' || disposed || !sameWorld(ctx.sampler.data, data)) return
     if (!introduced && !game.worldInView) {
       // An offline study can ask for a visit without opening a link.
       if (!started) {
@@ -109,7 +111,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const activity = () => walker?.activity ?? ''
 
   function update(seconds: number) {
-    if (disposed || ctx.sampler.data !== data || !Number.isFinite(seconds)) return
+    if (disposed || !sameWorld(ctx.sampler.data, data) || !Number.isFinite(seconds)) return
     guards.finishWarm()
     if (!started && game.worldInView && !game.isPaused) {
       started = true

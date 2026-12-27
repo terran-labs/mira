@@ -11,6 +11,7 @@ import { afterEach, beforeAll, expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
 import { ChimePlates } from '../../src/world/chime/ChimePlates'
 import { chimeSites, singerPlace } from '../../src/world/chime/sites'
+import { stoneSolids } from '../../src/world/chime/stone'
 import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -49,11 +50,14 @@ it('keeps the words, the singer and every plate through strokes, and puts a row 
   const plates = new ChimePlates(game, terrain)
   const bodies = () => { const out: THREE.Object3D[] = []; scene.traverse(o => { if ((o as THREE.Mesh).isMesh) out.push(o) }); return out }
   const was = bodies(), all = rows.flatMap((row, site) => row.plates.map((at, index) => ({ ...at, site, index })))
+  // A court's drums stand on steps of their own above the glass, and its stones are solid as well.
+  const glass = new HeightSampler(made), step = new Map(all.map(p => [`${p.site} ${p.index}`, p.y - glass.heightAt(p.x, p.z)]))
+  const solidOf = rows.map(row => { let n = row.plates.length; if (row.sanctuary) stoneSolids(row, () => { n++ }); return n })
   const stands = (sites: number[], what: string) => {
     const ground = new HeightSampler(terrain.data), there = plates.sites
     expect(there.map(({ x, z, site, index }) => ({ x, z, site, index })), what).toEqual(all.filter(p => sites.includes(p.site)).map(({ x, z, site, index }) => ({ x, z, site, index })))
-    for (const p of there) expect(p.y, what).toBeCloseTo(ground.heightAt(p.x, p.z), 6)
-    expect(world.colliders.len(), `${what}: as many solid ones as stand`).toBe(there.length * 2)
+    for (const p of there) expect(p.y - ground.heightAt(p.x, p.z), what).toBeCloseTo(step.get(`${p.site} ${p.index}`)!, 6)
+    expect(world.colliders.len(), `${what}: as many solid ones as stand`).toBe(sites.reduce((n, site) => n + solidOf[site], 0))
     expect(bodies(), `${what}: nothing was made again`).toEqual(was)
   }
   const everyRow = rows.map((_, i) => i), spoiled = everyRow.find(i => i !== home.site)!, { x, z } = rows[spoiled]

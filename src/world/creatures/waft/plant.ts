@@ -25,7 +25,7 @@ export interface WaftPlan extends GardenSpot { planted: boolean }
 /** Try the sheltered side of the first hills before looking for a wild
  * home, one clearing at a time (#866). Nothing is written into the mushroom
  * stands here. */
-function* chooseBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): Generator<SliceStep, GardenSpot | undefined> {
+export function* plantBedSteps(ctx: WorldFaunaContext, wild: readonly GrottoSite[]): Generator<SliceStep, GardenSpot | undefined> {
   const { data, sampler, garden, arrival, grove } = ctx
   if (!garden?.plantGarden || !arrival || !grove || !wild.length) return
   const { seed, size, settings: { look } } = data
@@ -89,7 +89,7 @@ export const WAFT_HOME: HomeRecipe<WaftPlan> = {
     const wild = data.made && garden ? garden.layout() : grove?.grottos ?? garden?.layout() ?? []
     // A grove that comes or goes may make another place the best: whoever notes what this plan read hears of them all.
     for (const grove of wild) sampler.note(grove.x, grove.z, 16)
-    const bed = yield* chooseBed(ctx, wild)
+    const bed = yield* plantBedSteps(ctx, wild)
     if (bed) return { ...bed, planted: true }
     const water = (x: number, z: number) => grove ? grove.waterAt(x, z, data) : ctx.liquidHeightAt(x, z)
     const spot = yield* chooseGardenSteps(seed, look, wild, (x, z) => sampler.heightAt(x, z), water, ctx.clear, { size, arrival: materializationPointOf(sampler), roads })

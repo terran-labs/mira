@@ -74,7 +74,7 @@ function overhang(ground: HeightSampler, x: number, y: number, z: number, foot: 
   return most
 }
 
-const worlds = [['alpine', 6], ['alpine', 42], ['volcanic', 7], ['archipelago', 5]] as const
+const worlds = [['alpine', 6], ['alpine', 42], ['volcanic', 7], ['desert', 5]] as const
 describe.each(worlds)('trees on %s, seed %i, after its shores are shaped', (id, seed) => {
   const settings = settingsOf(id)
   const plain = generateTerrain(seed, settings)

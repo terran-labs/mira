@@ -21,6 +21,9 @@ import { worldSeaKind } from './settings'
 export type WaterIn = (x: number, z: number, world: TerrainData) => number
 
 const samplers = new WeakMap<TerrainData, HeightSampler>()
+/** Whether two grounds are one world, shaped or not: a stroke puts new data in the sampler, and nobody has left. */
+export const sameWorld = (a: TerrainData, b: TerrainData): boolean => (a.made ?? a) === (b.made ?? b)
+
 /** The world with nothing shaped on it; the ground itself while nobody has shaped it. */
 export function madeGround(now: HeightSampler): HeightSampler {
   return now.data.made ? madeWorld(now) : now

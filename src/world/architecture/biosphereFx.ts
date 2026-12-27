@@ -78,9 +78,9 @@ export interface ArrivalUniforms {
 export function createSpaceBaseSolidMaterial(
   clock: UniformFloat,
   emissiveScale?: UniformFloat,
-  arrival?: ArrivalUniforms,
   night?: UniformFloat,
   holiday?: SpaceBaseHolidayUniforms,
+  arrival?: ArrivalUniforms,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
@@ -145,9 +145,9 @@ export function createSpaceBaseSolidMaterial(
 export function createGeodesicGlassMaterial(
   glassTint: UniformColor,
   clock?: UniformFloat,
-  arrival?: ArrivalUniforms,
   night?: UniformFloat,
   holiday?: SpaceBaseHolidayUniforms,
+  arrival?: ArrivalUniforms,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,

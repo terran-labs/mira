@@ -22,7 +22,6 @@ import { clearLandChainPatch, landChainPatch, landChainPosition, showStemBend, s
 import { impostorGeometry } from '../conifers/coniferImpostor'
 import { bakeFireImpostors, fireImpostorMaterial } from './fireImpostor'
 import type { BankSources } from '../lavaBanks'
-import type { WaterIn } from '../madeGround'
 import type { HeightSampler } from '../sampler'
 import { rootInGround, usePlantIrradiance } from '../vegBlend'
 import { firePlantAboveSea, fireSites } from './layout'
@@ -261,7 +260,7 @@ export function createFireFlora(
   scene: T.Scene,
   renderer: T.WebGPURenderer,
   sampler: HeightSampler,
-  liquid: WaterIn,
+  liquid: (x: number, z: number) => number,
   banks: BankSources,
   sun: T.Vector3,
   world?: RAPIER.World,

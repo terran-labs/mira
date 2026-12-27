@@ -15,6 +15,7 @@ import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { applyCreaturePose } from '../rig'
 import { type WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, movingShield } from './guards'
@@ -63,7 +64,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Sierra elk')
   freezeMatrix(top)
-  const palette = materials(mobile), batch = new FaunaBatch()
+  const palette = keepsake('coat', () => materials(mobile)), batch = new FaunaBatch()
   const actors = group.members.map((member, i) => {
     const frame = frames[index][i], gaze = { side: 0, weight: 0 }
     const root = joint(top, 'Elk ' + elkKinds[i] + ' ' + (i + 1))
@@ -90,12 +91,13 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const guards = guardResidents(game, residents, data.size, mobile)
   batch.standIn(top, palette.fur, palette.polished, !mobile, 32, ground)
   markStaticCurveTree(top)
+  const shapes = actors.map(({ i }) => `elk ${i}`)
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
     const models: ReturnType<typeof elk>[] = []
     for (const { i, root, member } of actors) {
       yield
       const coat = { mobile, palette, batch, random: randomStream(member.seed ^ 0x863a) }
-      const model = yield* elkSteps(coat, root, elkKinds[i])
+      const model = yield* batch.alikeSteps(shapes[i], () => elkSteps(coat, root, elkKinds[i]))
       model.rig.tread = ground
       models.push(model)
     }
@@ -107,6 +109,8 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     guards.ready()
     markStaticCurveTree(top)
   })())
+  // Made again after a brush stroke (#542), they wear the shapes they had, and nobody sees the herd go and come.
+  const worn = batch.expect(shapes)
   function* warm(): Iterable<THREE.Mesh> {
     if (disposed) return
     yield* batch.warmMeshes(camera)
@@ -202,7 +206,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const handle = { valley, frames, update, dispose, whereabouts }
   top.userData.fauna = handle
   try {
-    if (!warming || game.worldInView === undefined) bodies.now()
+    if (!warming || worn || game.worldInView === undefined) bodies.now()
     update(0)
     return handle
   } catch (error) {

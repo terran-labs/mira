@@ -171,8 +171,8 @@ describe('a room carries its host\'s build', () => {
   })
 
   it('is still there, and still its builder\'s, after their tab has been hidden longer than an idle world is kept', () => {
-    for (const built of [true, false]) {
-      room = new Room('t', { now: () => clock })
+    for (const [name, built] of [['t', true], ['t', false], ['public-alpine', false]] as const) {
+      room = new Room(name, { now: () => clock })
       const owner = join('Owner')
       if (built) owner.copy.push('p', KEY, pieces(3))
       for (let t = 0; t < IDLE_RESET_MS * 2; t += 1000) {
@@ -180,8 +180,8 @@ describe('a room carries its host\'s build', () => {
         room.receive(owner.peer, encodeState({ id: owner.welcome.id, t: 1, p: [0, 41, 0], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0], input: { x: 0, y: 0, z: 0 }, speed: 0, paused: true } as never))
         room.tick()
       }
-      // A hidden tab with nothing built holds the world for nobody, as before.
-      expect(owner.peer.of('reset').length > 0, `built ${built}`).toBe(!built)
+      // A hidden tab holds a private world for as long as it is connected (#965), and a public one with nothing built for nobody.
+      expect(owner.peer.of('reset').length > 0, `${name}, built ${built}`).toBe(name !== 't')
       if (!built) continue
       const stranger = join('Stranger')
       expect(stranger.copy.pieces(KEY)!.length).toBe(3)

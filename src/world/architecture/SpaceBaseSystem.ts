@@ -242,8 +242,8 @@ export class SpaceBaseSystem implements System {
   ) {
     this.group.name = 'space-bases'
     const arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, arrival, this.night, this.holiday)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, arrival, this.night, this.holiday)
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, this.night, this.holiday, arrival)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, this.night, this.holiday, arrival)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
     this.syncCelebration()

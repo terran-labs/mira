@@ -10,6 +10,7 @@ import { markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
+import { sameWorld } from '../../terrain/madeGround'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { plantedTropicFlora, tropicFloraAt } from '../../terrain/tropicFlora/tropicLayout'
@@ -17,6 +18,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { newShielded, SeaFields, type SeaFrame } from '../seaFauna/family'
 import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { gliders } from './flight'
@@ -26,6 +28,21 @@ import { couples, findShore, type Shore } from './shore'
 /** The bones of the bird that has the most, for the shader all of them share. */
 export const BIRD_BONES = 23
 type Bird = ReturnType<typeof dancer | typeof tern | typeof glider>
+
+function feathers(mobile: boolean) {
+  const palette = materials(mobile, true)
+  // The hair map mottles the white feathers and puts a blue cast on them.
+  // Keep its colour and relief on the brown wings and the crown markings.
+  // The material still multiplies this light by the feather's own paint.
+  const paint = vertexColor()
+  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
+  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
+  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
+  return palette
+}
+
+/** One of each shape is sculpted. The others have joints of their own and wear its feathers. */
+const SHAPES = ['booby', 'booby hen', 'tern', 'frigatebird'] as const
 
 function create(ctx: WorldFaunaContext) {
   const { data, game, sampler } = ctx
@@ -38,7 +55,7 @@ function create(ctx: WorldFaunaContext) {
   let search: ReturnType<typeof findShore> | undefined
   const stop = onSeaSettled(() => { settled = worldLavaAltitude.value })
   function available() {
-    return !disposed && sampler.data === data && worldSeaKind.value === 1 && !seaFrozen()
+    return !disposed && sameWorld(sampler.data, data) && worldSeaKind.value === 1 && !seaFrozen()
   }
   function current(level: number) {
     return available() && level === settled && level === worldLavaAltitude.value && level === seaLevel()
@@ -82,14 +99,7 @@ function create(ctx: WorldFaunaContext) {
   }
 
   let placed: Shore | undefined
-  const group = new Group(), batch = new FaunaBatch(), palette = materials(mobile, true)
-  // The hair map mottles the white feathers and puts a blue cast on them.
-  // Keep its colour and relief on the brown wings and the crown markings.
-  // The material still multiplies this light by the feather's own paint.
-  const paint = vertexColor()
-  const white = smoothstep(.4, .66, min(paint.r, min(paint.g, paint.b)))
-  palette.fur.colorNode = mix(materialColor.rgb, vec3(1.18, 1.02, .94), white)
-  if (palette.fur.bumpMap) palette.fur.normalNode = mix(materialNormal, normalViewGeometry, white).normalize()
+  const group = new Group(), batch = new FaunaBatch(), palette = keepsake('coat', () => feathers(mobile))
   group.name = 'Tropic shore birds'
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   batch.standIn(group, palette.fur, palette.polished, !mobile, BIRD_BONES, ground)
@@ -112,20 +122,20 @@ function create(ctx: WorldFaunaContext) {
   let residents: ReturnType<typeof resident>[] = [], roots: Group[] = []
   // Sculpted while the entry's shaders compile (#1113), a bird at a time.
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
-    const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
-    // One of each shape is sculpted. The others have joints of their own and wear its feathers.
-    const male = {}, female = {}, whiteTern = {}, sailor = {}
+    const [male, female, whiteTern, sailor] = SHAPES
     const birds: Bird[] = []
+    // Each draws from a stream of its own: one that wears a finished shape draws fewer numbers, and the next bird must not notice.
+    const coat = () => ({ mobile, batch, palette, random: randomStream(data.seed ^ (1171 + birds.length * 977)) })
     for (let i = 0; i < couples; i++) {
-      birds.push(batch.alike(male, () => dancer(coat, false, i)))
+      birds.push(batch.alike(male, () => dancer(coat(), false, i)))
       yield
-      birds.push(batch.alike(female, () => dancer(coat, true, i)))
+      birds.push(batch.alike(female, () => dancer(coat(), true, i)))
       yield
     }
-    birds.push(batch.alike(whiteTern, () => tern(coat)))
+    birds.push(batch.alike(whiteTern, () => tern(coat())))
     yield
     for (let i = 0; i < gliders; i++) {
-      birds.push(batch.alike(sailor, () => glider(coat, i)))
+      birds.push(batch.alike(sailor, () => glider(coat(), i)))
       yield
     }
     group.add(...birds.map(b => b.root))

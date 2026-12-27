@@ -17,6 +17,7 @@ import { applyCreaturePose, trunkHeight } from '../rig'
 import { guardBodies } from '../volcanicFauna/guards'
 import { volcanicMaterials } from '../volcanicFauna/models/parts'
 import type { WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch, shieldBetween, type ShieldEllipsoid } from '../worldFauna/batch'
 import { useAnimalLight } from '../worldFauna/coatLight'
 import { joint, randomStream, scenery } from '../worldFauna/sculpt'
@@ -80,6 +81,18 @@ function glassFilm(mobile: boolean, light?: ReturnType<typeof bankLight>) {
   return film
 }
 
+/** Feathers and glass, lit by the lava at `source` when they live on its shore. */
+function birdCoats(mobile: boolean, shoreLit: boolean) {
+  const source = new T.Vector3(), palette = volcanicMaterials(mobile)
+  const light = shoreLit ? bankLight(source) : undefined
+  if (light) {
+    const tips = palette.fur.emissiveNode as T.Node<'vec3'>
+    palette.fur.emissiveNode = vec3(tips).add(light.coat)
+  }
+  const glass = glassFilm(mobile,light)
+  return { palette,glass,source,dispose() { glass.dispose(); palette.dispose() } }
+}
+
 /** Only three specks and a ground shade go into the covered entry. The full birds wait for play. */
 export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: ReturnType<typeof birdFrames>) {
   const { game,data,sampler } = ctx, { camera } = game
@@ -94,20 +107,14 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   let guards: ReturnType<typeof guardBodies> | undefined
   const distance = (bank.shore ?? 0)+2
   const lava = new T.Vector3(bank.x+distance*bank.hx,ground(bank.x,bank.z)-6,bank.z+distance*bank.hz)
-  const source = lava.clone()
-  const palette = volcanicMaterials(mobile)
-  const light = bank.shore ? bankLight(source) : undefined
-  if (light) {
-    const tips = palette.fur.emissiveNode as T.Node<'vec3'>
-    palette.fur.emissiveNode = vec3(tips).add(light.coat)
-  }
-  const glass = glassFilm(mobile,light)
+  const shoreLit = !!bank.shore, coats = keepsake('coat',() => birdCoats(mobile,shoreLit),shoreLit)
+  const { palette,glass } = coats, source = coats.source.copy(lava)
   // The visible skins share the batch's padded skeleton length. A transparent
   // material on an ordinary mesh or a shorter skeleton would warm the wrong shader.
   batch.standIn(top,palette.fur,palette.polished,!mobile,22,ground)
-  const coats = [...batch.warmMeshes(camera)]
-  for (const mesh of coats) if (mesh instanceof T.SkinnedMesh) mesh.userData.articulatedFauna = true
-  const pane = (coats[0] as T.SkinnedMesh).clone()
+  const specks = [...batch.warmMeshes(camera)]
+  for (const mesh of specks) if (mesh instanceof T.SkinnedMesh) mesh.userData.articulatedFauna = true
+  const pane = (specks[0] as T.SkinnedMesh).clone()
   pane.material = glass
   pane.name = 'Wildlife glass warm-up'
   top.add(pane)
@@ -251,8 +258,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     films.length = 0
     top.removeFromParent()
     batch.dispose()
-    glass.dispose()
-    palette.dispose()
+    coats.dispose()
     retire(top)
     top.clear()
   }

@@ -10,6 +10,7 @@ import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBa
 import type { TerrainData } from '../generate'
 import { laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
+import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { HeightSampler } from '../sampler'
 import { permitsRoot } from '../surface'
@@ -97,6 +98,8 @@ export function firePlantStack(p: FireSite) {
   })
 }
 
+const growsFire = ({ settings }: TerrainData): boolean => isFeaturePermitted(resolveBiomeContext({ settings }), 'flora:fire-flora')
+
 /** `grottos`: the mushrooms the world was made with (Grottos.laid), so one a stroke has removed shifts nothing here. */
 interface FireOptions { grottos?: readonly GrottoSite[]; unfiltered?: boolean }
 
@@ -118,6 +121,7 @@ export function fireSites(sampler: HeightSampler, liquid: (x: number, z: number)
 /** `fireSites`, a grove at a time (#866). */
 export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: number) => number, banks: BankSources,
   margin: number, options: FireOptions = {}): Generator<SliceStep, FireSite[]> {
+  if (!growsFire(now.data)) return []
   const laid = yield* fireLaidSteps(now, options), made = madeGround(now), planned = channels(now.data)
   // A player's wider bank hides plants only after everyone has planned the same forest.
   const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, wide, margin, banks, planned) : left
@@ -134,7 +138,7 @@ function* layFire(sampler: HeightSampler, options: FireOptions): Generator<Slice
   const actual = sampler.data
   const data = actual.firePlantingSites ? { ...actual, caverns: actual.firePlantingSites } : actual
   const sites: FireSite[] = []
-  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:fire-flora')) return sites
+  if (!growsFire(data)) return sites
   const { size, layout, lava } = data
   // Plan every player's Fire forest against Fire's own base sea level (SEA_LEVEL = 0) so early
   // and late joiners always get the same plants in the same places (#1247). Submerged trees are

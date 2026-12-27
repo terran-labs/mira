@@ -302,7 +302,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       const made = body(v.name, v.member, caveHomeIdx, .62, .5)
       made.caveVillager = v
       const dress = () => yetiSteps({ ...shaggy, random: randomStream(seed ^ v.salt) }, made.root, v.age, yetiVariant, v.member.spec.species.legs, trunkHeight(v.member))
-      const built = yield* batch.alikeSteps(wardrobe[v.age] ??= {}, dress)
+      const built = yield* batch.alikeSteps(`yeti ${v.age} ${cut}`, dress)
       made.rig = built.rig
       made.yeti = { ...built, look: yetiLookAtRest(), age: v.age, carries: false }
       caveVillagerBodies.push(made)

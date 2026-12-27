@@ -17,6 +17,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
 import type { WorldFaunaContext } from '../worldFauna'
+import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { BED_JOINTS, grazingBed } from './manateeBed'
 import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
@@ -25,6 +26,24 @@ import { poolSteps } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
 import { chorus } from './motion'
 import { frogSkin } from './skin'
+
+function manateeSkin(mobile: boolean) {
+  const palette = frogSkin(mobile), night = uniform(0), skin = palette.fur
+  skin.name = 'Manatee skin'
+  skin.side = DoubleSide
+  // Uneven skin folds turn round the neck and all but disappear over
+  // the ribs. In bind space the ridges stay with the animal as it bends.
+  const q = positionGeometry
+  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
+  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
+  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
+  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
+  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
+  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
+  skin.roughnessNode = mix(.56, .14, uv().x)
+  skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
+  return { skin, night, dispose() { palette.dispose() } }
+}
 
 export function manateeSteps(ctx: WorldFaunaContext, waft?: Gardeners) {
   return orTakenBack(made => build(made, ctx, waft))
@@ -41,22 +60,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   far.name = 'Manatee family'
   far.userData.level = 2
   const mobile = resolvedQualityProfile() === 'mobile'
-  const palette = frogSkin(mobile), batch = new FaunaBatch()
-  const night = uniform(0)
-  const skin = palette.fur
-  skin.name = 'Manatee skin'
-  skin.side = DoubleSide
-  // Uneven skin folds turn round the neck and all but disappear over
-  // the ribs. In bind space the ridges stay with the animal as it bends.
-  const q = positionGeometry
-  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
-  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
-  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
-  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
-  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
-  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
-  skin.roughnessNode = mix(.56, .14, uv().x)
-  skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
+  const batch = new FaunaBatch(), coat = keepsake('manatee skin', () => manateeSkin(mobile)), { skin, night } = coat
   const animals = lengths.map((_, age) => manateeSkeleton(age))
   const roots = animals.map(m => m.root)
   const poses = lengths.map(swimmer)
@@ -216,7 +220,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     batch.dispose()
     top.removeFromParent()
     retire(top)
-    palette.dispose()
+    coat.dispose()
   }
   made.drop = dispose
   const handle = { update, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }

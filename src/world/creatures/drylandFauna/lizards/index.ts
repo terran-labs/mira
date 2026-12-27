@@ -12,6 +12,7 @@ import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../../worldFauna'
+import { keepsake } from '../../keepsakes'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
@@ -30,8 +31,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
   const drawn=ctx.drawnGround?.heightAt ?? ground
   const top=joint(game.scene,'Desert Lizards')
-  let palette:ReturnType<typeof scales>
-  let materials:ReturnType<typeof courtMaterials>
+  // What they and their courts are painted with waits for their next making after a brush stroke (#542, keepsakes.ts).
+  const palette=keepsake('coat',()=>scales(mobile)), materials=keepsake('court',()=>courtMaterials(mobile))
   let standIns:ReturnType<typeof courtStandIns>
   const drop:(()=>void)[]=[]
   let disposed=false
@@ -58,6 +59,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       root.userData.onLegs=true
       return { root,rig,p,self,bounds:bounds[i],drawn:undefined as Move|undefined }
     })
+    // Two groups may be sculpted side by side, so each has shapes of its own.
+    const nth=groups.length, shapeOf=({self}:{self:{id:number}})=>`lizard ${nth} ${self.id} ${site.shore}`
     const bodies=new LateJob((function*():Generator<SliceStep,void>{
       stage.now()
       arena=court(top,site,drawn,mobile,materials,ctx.drawnGround)
@@ -66,8 +69,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       yield
       const coat={batch,palette,mobile,random:randomStream(ctx.data.seed)}
       for (const a of animals) {
-        const morph=a.self.coat
-        yield* batch.alikeSteps(morph,()=>a.rig.sculpt(coat,morph))
+        yield* batch.alikeSteps(shapeOf(a),()=>a.rig.sculpt(coat,a.self.coat))
         a.rig.pose(a.p)
         yield
       }
@@ -89,6 +91,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       markStaticCurveTree(top)
     })())
     drop.push(()=>{ bodies.drop(); batch.dispose() })
+    const worn=batch.expect(animals.map(shapeOf))
     function height(move:Move) {
       const {x,z}=world(site,move.u,move.v)
       return Math.max(ground(x,z)+baskHeight(site,move.u,move.v),ctx.liquidHeightAt(x,z))+move.hop
@@ -167,13 +170,11 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       arena.foam(t)
       last=t
     }
-    return {site,animals,batch,bodies,games,get arena(){return arena},update}
+    return {site,animals,batch,bodies,worn,games,get arena(){return arena},update}
   }
   const groups:ReturnType<typeof group>[]=[]
   // Only the shader inputs need to exist for the covered GPU draw.
   const stage=new LateJob((function*():Generator<SliceStep,void>{
-    palette=scales(mobile)
-    materials=courtMaterials(mobile)
     standIns=courtStandIns(top,mobile,materials)
     drop.push(standIns.dispose,materials.dispose,palette.dispose)
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
@@ -221,7 +222,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   }
   top.userData.fauna={groups}
   // Headless simulations have no cover or render loop.
-  if (!game.add) for (const g of groups) g.bodies.now()
+  for (const g of groups) if (!game.add || g.worn) g.bodies.now()
   update(0)
   return {update,dispose}
 }

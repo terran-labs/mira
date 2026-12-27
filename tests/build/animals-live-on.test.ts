@@ -198,7 +198,8 @@ it('plans the homes on the Tropic sea bed again when the bed moves, with the bod
   const moved = stroke(SCULPT.raise, den, 20, 5), next = reshapeCast(cast, context(scene), asked => !moved.meets(asked))!, joined = createCast(context())!
   expect(homes(next)).not.toEqual(before)
   expect(homes(next)).toEqual(homes(joined))
-  expect(meshes(scene)).toEqual(bodies)
+  expect(meshes(scene).filter(mesh => !bodies.includes(mesh)).map(mesh => `${mesh.parent?.name}: ${mesh.name}`), 'made again').toEqual([])
+  expect(meshes(scene).length).toBe(bodies.length)
   joined.dispose()
   next.dispose()
 }, 60_000)

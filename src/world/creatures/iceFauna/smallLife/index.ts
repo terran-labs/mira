@@ -78,8 +78,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
         for (const mesh of meshes) mesh.visible = false
         return
       }
-      angels.sync(live.angels,eye,data.size,dt,reach)
-      cod.sync(live.school,eye,data.size,dt,reach)
+      angels.sync(live.angels,eye,ctx.data.size,dt,reach)
+      cod.sync(live.school,eye,ctx.data.size,dt,reach)
     },
     visit(t: number, visit: WildlifeVisitor) {
       const live = place(t)

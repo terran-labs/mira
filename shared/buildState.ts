@@ -56,7 +56,7 @@ export const BUILD_KINDS: Readonly<Record<string, 'piece' | 'span' | 'base'>> = 
 export const BUILD_BASE_WEIGHT = 20
 export const BUILD_SPAN_PER_PIECE = 50
 const BUILD_HEAVY: Readonly<Record<string, number>> = { garden: 3, minaret: 2, onion: 2, ring: 2, spiral: 2 }
-export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic']
+export const BUILD_FINISHES: readonly string[] = ['mire', 'utopian', 'alpine', 'desert', 'volcanic', 'moon']
 
 export type BuildHalf = 'p' | 's' | 'c' | 'r'
 export const BUILD_HALVES: readonly BuildHalf[] = ['s', 'r', 'c', 'p']
