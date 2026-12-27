@@ -1180,7 +1180,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   prepareArrivalColliders(x: number, z: number): void {
-    this.caverns.syncColliders(x, z)
+    this.caverns.prepareArrival(x, z)
   }
 
   /**

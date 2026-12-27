@@ -20,6 +20,7 @@ import { LateJob, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { placeOf } from '../chain'
 import { grip, restOf, strand, type Hold, type Shares } from '../worldFauna/skin'
+import { skinSpeck } from '../worldFauna/batch'
 import { smooth } from '../worldFauna/sculpt'
 import type { CelebrationCycle } from '../celebrations'
 import { createFestiveKnitMaterial, type FestiveKnitMaterialHandle } from '../festiveKnit'
@@ -672,8 +673,8 @@ function* buildYetiOutfitGeometry(
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(mb.positions, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mb.normals, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mb.uvs, 2))
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(mb.colors, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mb.uvs, 2))
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(mb.skinIndices, 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mb.skinWeights, 4))
   geometry.setIndex(mb.indices)
@@ -733,9 +734,15 @@ export function createYetiCelebrationWardrobe(
   let requested = initialCycle
   let knit: FestiveKnitMaterialHandle | null = null
   let meshes: THREE.SkinnedMesh[] = []
+  let warm: THREE.SkinnedMesh | undefined
   let triangles = 0
 
   function clear(items: THREE.SkinnedMesh[]) {
+    if (items === meshes && warm) {
+      warm.removeFromParent()
+      warm.geometry.dispose()
+      warm = undefined
+    }
     for (const m of items) {
       m.removeFromParent()
       m.geometry.dispose()
@@ -847,7 +854,21 @@ export function createYetiCelebrationWardrobe(
     get activeCycle() { return activeCycle },
     get meshes() { return meshes },
     get triangles() { return triangles },
-    warmMesh() { return meshes[0] },
+    warmMesh() {
+      // Every outfit uses the same 13 bones. Share the first skeleton and its
+      // lit material, but submit only a triangle even for a full winter knit.
+      const first = meshes[0]
+      if (first && !warm) {
+        warm = new THREE.SkinnedMesh(skinSpeck(), first.material)
+        warm.name = 'Wildlife warm-up'
+        warm.bindMode = first.bindMode
+        warm.bind(first.skeleton, IDENTITY)
+        warm.castShadow = warm.receiveShadow = !mobile
+        warm.visible = warm.frustumCulled = false
+        group.add(warm)
+      }
+      return warm
+    },
     sync(nextCycle: CelebrationCycle | null) {
       if (nextCycle?.id !== requested?.id) {
         job.drop()
