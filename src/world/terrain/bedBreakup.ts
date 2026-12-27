@@ -328,8 +328,10 @@ export function bedLedgeHeight(
     const joint = jointRaw * (massExtra + 0.15)
     nose -= joint * 0.6 * (1 - smooth(JOINT_PIXELS.cut, JOINT_PIXELS.dark, foot))
   }
+  const whole = glass ? 1 - smooth(0.045, 0.145, foot / bedWidth) : 1
+  nose = 0.4 + (nose - 0.4) * whole
   const ribExtra = Math.max(0, rock - cliff)
-  return (nose * cliff + ribNose * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
+  return (nose * cliff + ribNose * whole * ribExtra) * NOSE_HEIGHT * bedWidth * seenBase
 }
 
 // The shader's copy. `style` is vec4(slope, throw metres, joint darkness, seed).

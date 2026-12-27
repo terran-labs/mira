@@ -59,14 +59,15 @@ export function volcanicRifts(
       const warp = mid.mul(2.7).add(big.mul(4)).add(grit.mul(0.27)).toVar()
       // Flow banding: glass that folded over itself while it still ran. The run leans, and the ground's own noise turns
       // it as fast as the lean carries it, so nothing keeps to a level. `slow` gathers thin layers into a family round one
-      // fold and spaces them unevenly; `turn` gives each family a brighter one. They swell and pinch along their length,
+      // fold and spaces them unevenly; `turn` pushes neighbours apart by different amounts, or a broad crag would show ten
+      // stripes of one width side by side, and gives each family a brighter one. They swell and pinch along their length,
       // and lie in patches with soft ends. A layer leaves before it is finer than a few pixels, and its patch keeps a sheen.
       const run = at.dot(vec3(3.8, 4.2, -3.1)).add(big.mul(50)).add(mid.mul(44)).add(grit.mul(4.4)).toVar()
       const slow = sin(run.mul(0.43).add(mid.mul(6))).toVar(), turn = sin(run.mul(1.7)).toVar()
-      const layer = sin(run.mul(6).add(slow.mul(4)).add(grit.mul(1.5))).mul(0.5).add(0.5)
+      const layer = sin(run.mul(6).add(slow.mul(4)).add(turn.mul(2.4)).add(grit.mul(1.5))).mul(0.5).add(0.5)
       const from = float(0.45).sub(grit.mul(0.9)).sub(turn.mul(0.25)).clamp(0.1, 0.85)
       const single = smoothstep(from, 1, layer).mul(smoothstep(0, 1, turn).mul(0.4).add(0.34))
-      const patch = smoothstep(-0.3, 0.25, slow.mul(0.22).add(grit.mul(0.6)).add(mid.mul(1.5)))
+      const patch = smoothstep(-0.3, 0.25, slow.mul(0.5).add(grit.mul(0.6)).add(mid.mul(1.5)))
       const near = float(1).sub(smoothstep(0.012, 0.045, pixel))
       const stria = single.sub(0.08).mul(near).add(0.1).mul(patch)
       // An open slope has none: under a low sun they drew it as a contour map (#898).
