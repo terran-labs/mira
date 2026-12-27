@@ -257,7 +257,7 @@ it.each(['wall', 'cave', 'occupied'] as const)('never climbs through a %s at the
 })
 
 it.each([0, 15, -15])('finishes the hop clear of the parked hull and boards again on a %s degree grade', async angle => {
-  const { car, terrain, slot, swap, frame, step, sample } = await park(angle * Math.PI / 180)
+  const { game, car, terrain, slot, swap, frame, step, sample } = await park(angle * Math.PI / 180)
   const rest = snapshot(car)
   expect(swap()).toBe(true)
   const rey = slot.current as Rey
@@ -271,6 +271,8 @@ it.each([0, 15, -15])('finishes the hop clear of the parked hull and boards agai
   }
   expect(rey.rig.object.parent === rey.object).toBe(true)
   expect(rey.footfalls - landings).toBe(2)
+  expect(game.scene.userData.playerVehicleCache.boardingStill).toBe(true)
+  expect(car.object.worldToLocal(new T.Vector3().copy(rey.body.translation())).length()).toBeLessThan(3)
   expect(swap()).toBe(true)
   expect(snapshot(car)).toEqual(rest)
 })

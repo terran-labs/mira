@@ -1,6 +1,5 @@
 import * as T from 'three/webgpu'
 import type { Terrain } from '../../world/Terrain'
-import { hullOf } from '../../world/terrain/seaShaft'
 import type { MiraBuggy } from '../MiraBuggy'
 import type { Vehicle } from '../Vehicle'
 import {
@@ -93,11 +92,12 @@ export class ParkedBuggy {
   private readonly boundary: RAPIER.Collider[]
 
   constructor(readonly car: MiraBuggy, private readonly world: RAPIER.World) {
-    this.boundary = [car.hull, car.roof, car.skid].map(part => {
-      const p = part.translation()
-      return world.createCollider(new RAPIER.ColliderDesc(part.shape)
-        .setTranslation(p.x, p.y, p.z).setRotation(part.rotation()).setCollisionGroups(WALKER_ONLY_GROUPS))
-    })
+    // All three shapes are authored at the chassis origin. Their world
+    // transforms can still be one physics step behind a newly placed car.
+    const p = car.body.translation(), q = car.body.rotation()
+    this.boundary = [car.hull, car.roof, car.skid].map(part =>
+      world.createCollider(new RAPIER.ColliderDesc(part.shape)
+        .setTranslation(p.x, p.y, p.z).setRotation(q).setCollisionGroups(WALKER_ONLY_GROUPS)))
   }
 
   clearLeg(rey: Rey, a: T.Vector3, b: T.Vector3): boolean {
@@ -149,7 +149,10 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
   // bank the upright capsule can lean back towards it in the car's frame.
   const capsule = rey.body.collider(0)
   const inward = new T.Vector3(1, 0, 0).applyQuaternion(car.object.quaternion).y
-  const exitX = -hullOf(car.body).halfWidth - capsule.radius()
+  const { hull, skid } = car.chassis
+  let edge = skid.center.x - skid.half.x
+  for (let i = 0; i < hull.length; i += 3) edge = Math.min(edge, hull[i])
+  const exitX = edge - capsule.radius()
     - Math.max(0, inward) * (REY_REST_HEIGHT + capsule.halfHeight())
   const leftX = entering ? -1.11 : exitX - x, leftZ = entering ? -.155 : EXIT_Z + z
   const rightX = entering ? -1.12 : exitX + x, rightZ = entering ? .16 : EXIT_Z - z
