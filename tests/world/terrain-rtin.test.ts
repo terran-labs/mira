@@ -187,8 +187,10 @@ describe('far terrain RTIN chunks (#762)', () => {
     const scene = new THREE.Scene()
     const mat = new THREE.MeshBasicMaterial()
     const cam = new THREE.PerspectiveCamera(62, 1.6, 0.5, 6000)
-    const governor = new QualityGovernor({ level: 2, devicePixelRatio: 1 })
-    let height = 900, scale = 1
+    const governor = new QualityGovernor({ level: 4, devicePixelRatio: 1 })
+    // At a tall viewport the whole tile fits inside the finest level's distance.
+    const fullHeight = 420
+    let height = fullHeight, scale = 1
     const renderer = {
       getSize: (v: THREE.Vector2) => v.set(height * cam.aspect, height),
       getPixelRatio: () => scale,
@@ -228,14 +230,14 @@ describe('far terrain RTIN chunks (#762)', () => {
 
       // A different set of visible squares alone does not count as a level change.
       const changed = () => [...levels()].some(([key, name]) => full.has(key) && full.get(key) !== name)
-      height = 360
+      height = fullHeight / 2
       expect(changed()).toBe(true)
-      height = 900
+      height = fullHeight
       expect(levels()).toEqual(full)
       governor.setManualLevel(0)
       params.set(rtinPixels.def.id, Number(presetCell(rtinPixels.def.id, governor.level)))
       expect(changed()).toBe(true)
-      governor.setManualLevel(2)
+      governor.setManualLevel(4)
       params.set(rtinPixels.def.id, Number(presetCell(rtinPixels.def.id, governor.level)))
       expect(levels()).toEqual(full)
       cam.position.set(eye.x + dirX * 600, y, eye.z + dirZ * 600)
