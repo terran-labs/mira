@@ -249,7 +249,7 @@ function roundSnowRim(data: TerrainData, x: number, z: number, y: number, radius
 }
 
 /** Restore a cavern's saved pre-carve ground patch back into `data.heights` / `data.volcanic`. */
-function restoreGroundPatch(data: TerrainData, c: CavernPlacement): void {
+export function restoreGroundPatch(data: TerrainData, c: CavernPlacement): void {
   const g = c.ground
   if (!g.heights.length) return
   const n = data.resolution

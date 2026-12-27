@@ -11,6 +11,7 @@ import { CLUMP, clumpAt } from '../groundcover'
 import { bankAt, type BankSources } from '../lavaBanks'
 import { phash2, pperlin } from '../noise'
 import type { HeightSampler } from '../sampler'
+import { permitsRoot } from '../surface'
 import { terrainFloraSeed } from '../settings'
 
 /** The ground cover's own numbers: how far from lava its growth is fed, and the bare margin at the shore. */
@@ -37,6 +38,7 @@ export function emberSprouts(sampler: HeightSampler, banks: BankSources) {
         const x = (cx + 0.1 + 0.8 * unit(h, 0)) * s, z = (cz + 0.1 + 0.8 * unit(h, 10)) * s
         if ((x - px) ** 2 + (z - pz) ** 2 > radius * radius) continue
         const y = sampler.heightAt(x, z)
+        if (!permitsRoot(sampler, x, z)) continue
         let away = Math.max(0, y - SHORE) * 2.5
         if (bankAt(banks, x, z, FED, bank)) away = Math.min(away, Math.max(0, bank.distance))
         const fed = Math.max(0, 1 - away / FED)

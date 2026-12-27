@@ -2,6 +2,7 @@
  * Named sky presets. Plain objects keyed by parameter id, so they can be saved, sent over
  * the network or typed into the console. No renderer imports.
  */
+import { DEFAULT_DAYLIGHT } from './skyMath'
 import { params, type ParamSource, type ParamValue } from '../../../shared/params'
 
 export interface SkyPreset {
@@ -37,7 +38,7 @@ export const SKY_PRESETS = {
     'sky.rayleighR': 2.6, 'sky.rayleighG': 22.0, 'sky.rayleighB': 20.5, 'sky.rayleigh': 0.86,
     'sky.turbidity': 2.3, 'sky.mieCoefficient': 0.0046, 'sky.mieDirectionalG': 0.82,
     'sky.nightBrightness': 1.45, 'sky.blueSunset': 0, 'weather.cloudCoverage': 0.56, 'weather.fogDensity': 0.00044,
-    'sun.timeOfDay': 15,
+    'sun.timeOfDay': DEFAULT_DAYLIGHT.sunrise + .6,
   },
   /** Red and blue scattering with little green, low sun. */
   'Violet dusk': {

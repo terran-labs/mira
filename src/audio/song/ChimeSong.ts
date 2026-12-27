@@ -1,5 +1,5 @@
 /**
- * One Chime, one throat, up to three simultaneous pitches. The ash and the singer
+ * Three voices share one breath and sing from different places in the court. The ash and the singer
  * agree on the word. The room decides when the intake begins. Audio time only
  * schedules the sound from that intake to its release.
  */
@@ -109,7 +109,9 @@ export class ChimeSong {
   private readonly nodes: AudioNode[]
   private readonly air: BiquadFilterNode
   private readonly mix: GainNode
-  private readonly pan: PannerNode
+  private readonly pans: PannerNode[]
+  private readonly stone: OscillatorNode
+  private readonly resonance: GainNode
   private readonly vibrato: OscillatorNode
   private readonly depth: GainNode
   private readonly drift: ConstantSourceNode
@@ -145,11 +147,20 @@ export class ChimeSong {
     this.air = ctx.createBiquadFilter()
     this.air.type = 'lowpass'
     this.air.Q.value = -3
-    this.pan = ctx.createPanner()
-    this.pan.panningModel = 'equalpower'
-    this.pan.rolloffFactor = 0
-    this.mix.connect(this.air).connect(this.pan)
-    this.plug = new TimedPlug(this.pan, output)
+    this.pans = [0,1,2].map(() => {
+      const pan = ctx.createPanner()
+      pan.panningModel = 'equalpower'
+      pan.rolloffFactor = 0
+      pan.connect(this.mix)
+      return pan
+    })
+    this.mix.connect(this.air)
+    this.plug = new TimedPlug(this.air, output)
+    this.stone = ctx.createOscillator()
+    this.resonance = ctx.createGain()
+    this.resonance.gain.value = 0
+    this.stone.connect(this.resonance).connect(this.pans[0])
+    this.stone.start()
 
     this.depth = ctx.createGain()
     this.depth.gain.value = 0
@@ -160,7 +171,7 @@ export class ChimeSong {
     this.drift = ctx.createConstantSource()
     this.drift.offset.value = 0
     this.drift.start()
-    this.tones = [0, 1, 2].map(() => throat(ctx, this.mix, this.depth, this.drift))
+    this.tones = this.pans.map(pan => throat(ctx, pan, this.depth, this.drift))
 
     this.noise = ctx.createBufferSource()
     this.noise.buffer = whiteBuffer(ctx)
@@ -176,7 +187,7 @@ export class ChimeSong {
     this.noise.start()
     this.breathPlug = new TimedPlug(this.close, this.mix)
     this.nodes = [this.noise, this.mouth, this.intake, this.close, this.vibrato,
-      this.depth, this.drift, this.pan, this.mix, this.air]
+      this.depth, this.drift, ...this.pans, this.stone, this.resonance, this.mix, this.air]
     kRate(this.mix.gain, this.air.frequency, this.close.gain, this.mouth.frequency)
   }
 
@@ -187,6 +198,7 @@ export class ChimeSong {
     this.sequence = -1
     this.joined = false
     if (this.plugged) {
+      hush(this.resonance.gain, now)
       hush(this.intake.gain, now)
       hush(this.depth.gain, now)
       this.drift.offset.cancelScheduledValues(now)
@@ -233,20 +245,32 @@ export class ChimeSong {
       if (this.availableFrom <= cue.breathAt && room - cue.breathAt < .35 && Number.isFinite(cue.noteAt) &&
           Number.isFinite(cue.endAt) && cue.noteAt > room && cue.endAt > cue.noteAt &&
           Number.isInteger(cue.plate) && cue.plate >= 0 && cue.plate <= 3) {
-        if (cue.plate === 0 || cue.visitorId !== undefined) this.joined = true
+        if (part.choir || cue.plate === 0 || cue.visitorId !== undefined) this.joined = true
         due = this.joined
       }
     }
+    const choir = part.choir
+    if (choir?.pulse) {
+      this.fadeUntil = Infinity
+      this.plug.wake(now+.35)
+    }
     if (!due && !this.plugged) return false
+    if (choir) {
+      this.stone.frequency.setTargetAtTime(choir.pitches[0], now, .08)
+      this.resonance.gain.setTargetAtTime(.18 * choir.pulse, now, .09)
+    }
     // A tap on either pedal must not pump the reply. The written word stays level.
     const pedal = Number.isFinite(throttle) ? Math.min(1, Math.abs(throttle)) : 0
     const reduction = cue?.vehicle === 'tank' ? 4.5 : 3
     const motor = cue?.visitorId !== undefined ? 10 ** (-reduction * pedal / 20) : 1
     this.mix.gain.setTargetAtTime(level * motor, now, .064)
     this.air.frequency.setTargetAtTime(clampAudioHz(this.ctx, Math.max(1350, songCutoff(open))), now, .05)
-    this.pan.positionX.value = x
-    this.pan.positionY.value = part.y
-    this.pan.positionZ.value = z
+    for (const [i, pan] of this.pans.entries()) {
+      const seat = choir?.seats[choir.seatFor(i, cue?.noteAt ?? room)]
+      pan.positionX.value = seat ? nearestImage(seat.x, listener.x, choir!.size) : x
+      pan.positionY.value = seat ? seat.y + (seat.age === 'child' ? 1.6 : 2.6) : part.y
+      pan.positionZ.value = seat ? nearestImage(seat.z, listener.z, choir!.size) : z
+    }
     this.close.gain.setTargetAtTime(Math.max(0, Math.min(1, (36 - distance) / 24)), now, .045)
     if (!due || !cue) return false
     this.fadeUntil = Infinity
@@ -274,7 +298,13 @@ export class ChimeSong {
     this.depth.gain.linearRampToValueAtTime(shape.vibrato, at + .85)
     this.depth.gain.linearRampToValueAtTime(shape.vibrato * .38, end)
 
-    if (answering) {
+    const choir = this.part?.choir
+    if (choir && !answering) {
+      const all = cue.plate === 3
+      choir.pitches.forEach((hz, i) => {
+        if (all || i === cue.plate) this.tones[i].sing(hz, all ? .54 : .9, at, end, false)
+      })
+    } else if (answering) {
       const name = vehicleName(cue.vehicle)
       this.tones[0].sing(name, .85, at, end, answering)
       this.tones[1].sing(harmony(cue.vehicle), .58, at + .28, end, answering)
@@ -306,6 +336,7 @@ export class ChimeSong {
     this.plug.step(Infinity)
     this.breathPlug.step(Infinity)
     for (const tone of this.tones) tone.dispose()
+    this.stone.stop()
     this.noise.stop()
     this.vibrato.stop()
     this.drift.stop()

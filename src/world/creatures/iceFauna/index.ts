@@ -7,7 +7,7 @@
  *
  * Draws: two FaunaBatches. The penguins and seals wear the ice skin (skin.ts: the land coat with no
  * hair texture), the foxes the land animals' fur coat; both share one polished material for eyes. So
- * the family adds one material, the skin. The narwhals' breath is one more draw, only while one of
+ * the family adds one material, the skin. The whales' breath is one more draw, only while one of
  * them breathes out in range (`WhaleBreath`, shared with the great whales). Everything is built and
  * added under the loading cover.
  *
@@ -55,6 +55,12 @@ import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } f
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaFrozen, seaLeadRevision } from '../../terrain/seaIce'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
+import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, BELUGA_SURFACE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
+import { BelugaRings } from './belugaRings'
+import { rippleField } from '../../water/ripples'
+import { belugaSteps, buildBeluga, buildBelugaCalf } from './models/beluga'
+import type { IceModelBuild } from './models/types'
 import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import type { Arrival } from '../arrival'
@@ -82,6 +88,8 @@ export interface IceFaunaHandle {
   plan(): IcePlan
   /** Where the first penguin, seal or fox is at room time `t`, and where the narwhals next show themselves (`cast.ts`). */
   whereabouts(animal: string, t: number): Whereabouts | undefined
+  /** Open water and the bank facing the spyhop, where they fit. */
+  belugaHome(): Readonly<BelugaHome> | null
   /** Where and when the pod next crosses tusks, even outside the camera's draw range. */
   nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
   /** Triangles in the batched animals at the near, middle and far levels. */
@@ -124,7 +132,7 @@ const NARWHAL_SOON = 60, NARWHAL_CROSSING = 18, NARWHAL_OPEN = 2.78
  * A narwhal's breath, metres high at scale 1: the great whales' cloud (`WhaleBreath`) at a narwhal's size. And where its
  * one blowhole is on the body, metres at scale 1.
  */
-const PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
+const BELUGA_PUFF = 1.15, PUFF_HEIGHT = 1.8, PUFF_MOST = 3, BLOWHOLE = new THREE.Vector3(1.12, .37, 0)
 
 /** The Glacial world. */
 export function isGlacial(data: Pick<TerrainData, 'settings'>): boolean {
@@ -185,7 +193,13 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let key = NaN, leadKey = -1, frozenKey: boolean | undefined
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
+  let family: BelugaHome | null = null
+  let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
+  function* findBank(): Generator<SliceStep, void> {
+    slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data) : undefined
+    family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
+  }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
   function* replan(): Generator<SliceStep, void> {
     // Should the leads move between two pieces, `current` finds it and plans once more.
@@ -203,9 +217,12 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
     pod = frozen ? (yield* planNarwhalsSteps(world, leads, data.cell)) : null
     leadsNow = leads
+    yield
+    yield* findBank()
   }
   const current = (): IcePlan => {
     if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) drain(replan())
+    else if (slabs && !currentFloeHomes(slabs)) drain(findBank())
     return plan
   }
   yield* replan()
@@ -221,9 +238,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   const random = randomStream(data.seed ^ 0x1ce)
   const smooth: Coat = { mobile, batch: smoothBatch, palette: skin, random }
   const furred: Coat = { mobile, batch: furBatch, palette: fur, random }
-  // `shared` for a colony of one shape at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
-  const make = <P>(build: (c: Coat, s: number) => { model: IceModel<P>; root: THREE.Group }, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> => {
-    const { model, root } = shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale)
+  const mount = <P>({ model, root }: IceModelBuild<P>, name: string, pose: P): Animal<P> => {
     const holder = new THREE.Group()
     holder.name = name
     holder.visible = false
@@ -231,6 +246,9 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     group.add(holder)
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
+  // Share a shape for a colony at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
+  const make = <P>(build: (c: Coat, s: number) => IceModelBuild<P>, scale: number, name: string, pose: P, shared = false, coat: Coat = smooth): Animal<P> =>
+    mount(shared ? smoothBatch.alike(build, () => build(coat, scale)) : build(coat, scale), name, pose)
   const each = function* <T>(count: number, one: (i: number) => T): Generator<SliceStep, T[]> {
     const all: T[] = []
     for (let i = 0; i < count; i++) { all.push(one(i)); yield }
@@ -251,6 +269,26 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   for (const seal of seals) seal.root.userData.bellyShade = true
   const foxes = yield* each(FOXES * 2, k => { const i = k >> 1, w = k & 1; return make(buildFox, plan.foxes[i]?.scales[w] ?? 1, `Arctic fox ${i}.${w}`, newFoxPose(), false, furred) })
   for (const { root } of foxes) root.userData.onLegs = true
+  // Last in the stream so the shapes and colours of the other families stay put.
+  const belugas: Animal<WhalePose>[] = []
+  for (let m = 0; m < 3; m++) {
+    const calf = m === 2
+    const built = yield* smoothBatch.alikeSteps(calf ? buildBelugaCalf : buildBeluga,
+      () => belugaSteps(smooth, calf ? BELUGA_CALF : 1, calf))
+    belugas.push(mount(built, 'Beluga ' + m, newWhalePose()))
+    yield
+  }
+  // Warm poses while the cover is still up, before registering any live
+  // sources. A cancelled build at this step leaves nothing in Search.
+  if (family) {
+    const t = dayNow()
+    for (let m = 0; m < belugas.length; m++) {
+      const a = belugas[m]
+      belugaAt(family, m, t, a.body, a.pose)
+      a.model.pose(a.pose, t)
+    }
+    yield
+  }
   const track = sealTrail(mobile)
   group.add(track)
   const footing = (x: number, z: number) => world.ground(x, z) // read late: the ice is planned anew with the sea
@@ -259,11 +297,12 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   yield* furBatch.buildSteps(group, fur.fur, skin.polished, !mobile, footing)
   yield
   // The pod swims under the ice, where the sun's shadows never fall: none of it is drawn into them (#1019).
-  for (const part of group.children) if (part.name.startsWith('Narwhal')) part.castShadow = false
+  for (const part of group.children) if (part.name.startsWith('Narwhal') || part.name.startsWith('Beluga')) part.castShadow = false
   markStaticCurveTree(group)
   // The great whales' own breath, one copy of it for both seas.
   const mist = new WhaleBreath(group, mobile, subSeed(data.seed, 0x1019b))
   mist.mesh.name = 'Narwhal breath'
+  const rings = new BelugaRings(group, mobile)
   const vent = new THREE.Vector3(), glide = new THREE.Vector3(), blowTurn = new THREE.Quaternion(), blowAngles = new THREE.Euler(0, 0, 0, 'YZX')
   const blew = { body: newBody(), pose: newWhalePose() }, sun: Vec3 = [0, 1, 0], sunPlace = { latitude: 0, longitude: 0 }
   /** The sun over a place on the sea, by the room's clock. */
@@ -310,6 +349,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     yield* smoothBatch.warmMeshes(camera)
     yield* furBatch.warmMeshes(camera)
     yield mist.mesh
+    yield* rings.meshes
     track.frustumCulled = false
     yield track
     const field = fieldPool[0]
@@ -331,6 +371,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     track.visible = false
     for (const file of [...penguins, ...crossers]) for (const a of file) hide(a)
     for (const a of narwhals) hide(a)
+    for (const a of belugas) hide(a)
     for (const a of seals) hide(a)
     for (const a of foxes) hide(a)
     smoothBatch.sync(); furBatch.sync()
@@ -392,6 +433,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     camera.getWorldPosition(eye)
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     if (fieldWarming) { fieldWarming = false; for (const field of fieldPool) field.resetForPool() }
+    const previous = shown
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     const paused = Boolean(game.isPaused)
@@ -407,6 +449,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     const reach = faunaRange.value
     small.update(shown, dt, eye, reach)
     mist.clear()
+    rings.hide()
     if (!(reach > 0)) { hideAll(); return }
     const size = data.size
     const vehicles = worldVehicles()
@@ -430,6 +473,28 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         if (m === 0) a.pose.display = Math.max(a.pose.display, 0.8 * interest * Math.max(0, Math.sin(shown * 0.7)))
         if (!paused) syncField(a, PENGUIN_FIELD, a.body.y + 0.35, dt, last, vehicles, true)
         a.model.pose(a.pose, shown)
+      }
+    }
+    for (let m = 0; m < belugas.length; m++) {
+      const a = belugas[m]
+      if (!family) { hide(a); continue }
+      const strength = belugaAt(family, m, shown, a.body, a.pose, people, vehicles)
+      if (!place(a, NARWHAL_LEVELS, reach, size)) continue
+      a.model.pose(a.pose, shown)
+      if (m === 0) rings.draw(family, shown, a.model.nose, a.x, a.z, lift, strength)
+      // A ring as each back clears the water and a second as the
+      // watcher bows. Never replay a missed rise on a clock jump.
+      const elapsed = shown - previous
+      if (placedPlan === p && elapsed > 0 && elapsed < .5 && (eye.x - a.x)**2 + (eye.z - a.z)**2 < 32**2) {
+        const s = belugaTime(family, shown), at = BELUGA_SURFACE[m]
+        const surfaced = s >= at && s - elapsed < at
+        if (m === 0 && (a.pose.shelfRise ?? 0) > .8) {
+          if (surfaced) rippleField.splash(a.x, a.z, 1.02, .41*strength)
+          if (s >= 3.05 && s - elapsed < 3.05) rippleField.splash(a.x, a.z, .86, .32*strength)
+        } else if (surfaced && a.body.act === 'breathe' && a.pose.blowhole > .8) {
+          const scale = m === 2 ? BELUGA_CALF : 1
+          rippleField.splash(a.x, a.z, 1.1*scale, .32*scale*strength)
+        }
       }
     }
     // Narwhals (#1019): the pod's round, and one adult that turns to look at someone waiting quietly
@@ -471,6 +536,24 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         if (!puffs) sunOver(a.body.x, a.body.z)
         mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, high, 1, glide)
         puffs++
+      }
+    }
+    // Use a free slot in the narwhals' cloud. Reconstruct the vent
+    // before the nod, so the puff does not follow the turning head.
+    if (family && belugas[0].root.visible && puffs < PUFF_MOST) {
+      const since = belugaTime(family, shown) - BELUGA_BLOW
+      if (since > 0 && since < breathLife(BELUGA_PUFF)) {
+        const { body, pose } = blew, half = BREATH_BURST * breathLife(BELUGA_PUFF) / 2
+        belugaAt(family, 0, shown - since + half, body, pose, people, vehicles)
+        blowTurn.setFromEuler(blowAngles.set(body.roll, body.yaw, body.pitch, 'YZX'))
+        vent.set(1.12, .344, 0).applyQuaternion(blowTurn)
+        vent.x += body.x + Math.round((eye.x - body.x)/size)*size
+        vent.z += body.z + Math.round((eye.z - body.z)/size)*size
+        vent.y += body.y + lift
+        if (vent.y > family.sea + lift && pose.blowhole > 0) {
+          sunOver(body.x, body.z)
+          mist.add(vent, eye, blowTurn, sun, since, pose.blowhole, BELUGA_PUFF, 1)
+        }
       }
     }
     mist.draw()
@@ -545,6 +628,16 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   // Search and the arrow need every member of the plan, even beyond the
   // horizon. The update already places them before culling. Only a query
   // before the first frame of a new plan needs to read the routes here.
+  // Map and pinned Search hits follow the adult watching the bank.
+  // Asking for her beyond the horizon must never advance the drawn pose.
+  const guideBody = newBody(), guidePose = newWhalePose()
+  const belugaMark = (): IceBody | undefined => {
+    current()
+    if (!family || !(faunaRange.value > 0)) return
+    const t = Number.isFinite(shown) ? shown : dayNow()
+    belugaAt(family, 0, t, guideBody, guidePose, worldPeople(), worldVehicles())
+    return guideBody
+  }
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!(faunaRange.value > 0)) return
     const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
@@ -569,6 +662,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (!ready) foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, t, a.body, a.pose)
       visit(a.body.x, a.body.y, a.body.z, 0.45, 3, 'arctic-foxes', 'an arctic fox', true, CURIOUS_RANGE)
     }
+    if (family) for (let m = 0; m < belugas.length; m++) {
+      belugaAt(family, m, t, guideBody, guidePose, worldPeople(), worldVehicles())
+      visit(guideBody.x, guideBody.y, guideBody.z, m === 2 ? 1.4 : 2.1, 5, 'belugas', 'a beluga', true, m === 0 ? BELUGA_NOTICE : 0, belugaMark)
+    }
     if (pod && leadsNow) for (let m = 0; m < pod.members.length; m++) {
       const a = narwhals[m]
       if (!ready) narwhalAt(pod, m, leadsNow, world, data.cell, t, a.body, a.pose)
@@ -577,6 +674,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   })
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
+  const whiteWhale: WildlifeMark = { x: 0, z: 0, kind: 'beluga', groupId: 1298 }
   const markBody = newBody(), markPose = newSealPose()
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     if (!(faunaRange.value > 0)) return
@@ -587,11 +685,14 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       else { sealAt(p.seals[i], i, world, t, markBody, markPose); mark.x = markBody.x; mark.z = markBody.z; mark.heading = markBody.yaw }
       emit(mark)
     }
+    const at = belugaMark()
+    if (at) { whiteWhale.x = at.x; whiteWhale.z = at.z; whiteWhale.heading = at.yaw; emit(whiteWhale) }
   })
 
   const handle: IceFaunaHandle = {
     update,
     plan: current,
+    belugaHome() { current(); return family },
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
       const p = current(), body = newBody(), file = p.files[0]
@@ -620,7 +721,10 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
       }
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
-      else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
+      else if (animal === 'beluga' && family) {
+        belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())
+        return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: 1.3, within: BELUGA_NOTICE }
+      } else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
         // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.
         // Nothing is moved: these are the plan's own places.
@@ -641,7 +745,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     },
     triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + (i < 2 ? track.geometry.index!.count / 3 : 0)),
     // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
-    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...seals, ...foxes].map(a => ({
+    animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...belugas, ...seals, ...foxes].map(a => ({
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
     })),
@@ -656,6 +760,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       for (const a of [...seals, ...foxes, ...narwhals]) { a.field?.dispose(); a.field = undefined }
       for (const field of fieldPool) field.dispose()
       fieldPool.length = 0
+      rings.dispose()
       mist.dispose()
       track.removeFromParent()
       track.geometry.dispose()

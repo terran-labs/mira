@@ -1,6 +1,7 @@
-import { Vector3, VelocityNode, type InstancedMesh, type NodeFrame, type NodeBuilder, type Object3D, type SkinnedMesh } from 'three/webgpu'
+import { outsideShaderStack } from '../../core/shaderStack'
+import { Vector3, Vector4, VelocityNode, type InstancedMesh, type NodeFrame, type NodeBuilder, type Object3D, type SkinnedMesh } from 'three/webgpu'
 import { cameraViewMatrix, dot, float, instanceIndex, modelWorldMatrix, positionLocal, positionPrevious, renderGroup, uniform, vec2, vec4 } from 'three/tsl'
-import { batchCurvePivot, copyCurveState, curveWorldOffset } from '../../world/curve'
+import { batchCurvePivot, copyCurveState, copyLimbState, curveWorldOffset } from '../../world/curve'
 
 /** An out-of-frame reprojection rejects history for procedural vertices without history. */
 export const REJECT_HISTORY_VELOCITY = 4
@@ -20,6 +21,8 @@ export class CurvedVelocity extends VelocityNode {
   private readonly carried = uniform(1)
   private readonly currentState = new Vector3()
   private readonly previousState = new Vector3()
+  private readonly currentLimb = new Vector4()
+  private readonly previousLimb = uniform(new Vector4()).setGroup(renderGroup)
   private readonly currentBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.currentState)
   private readonly previousBend = uniform(new Vector3()).setGroup(renderGroup).onRenderUpdate(() => this.previousState)
 
@@ -27,6 +30,9 @@ export class CurvedVelocity extends VelocityNode {
     super.update(frame)
     if (this.frame !== frame.frameId) {
       this.previousState.copy(this.currentState)
+      this.previousLimb.value.copy(this.currentLimb)
+      copyLimbState(this.currentLimb)
+      if (this.frame < 0) this.previousLimb.value.copy(this.currentLimb)
       copyCurveState(this.currentState)
       if (this.frame < 0) this.previousState.copy(this.currentState)
       this.frame = frame.frameId
@@ -74,29 +80,31 @@ export class CurvedVelocity extends VelocityNode {
     // original unit mesh. TRAA's depth dilation also rejects their immediate boundaries.
     const stationaryHistory = material.stationaryPositionHistory
     if ((material.positionNode && !stationaryHistory) || material.isSpriteNodeMaterial) return vec2(REJECT_HISTORY_VELOCITY)
-    const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
-    // Instances keep their previous matrices in a buffer only the shader reads, so leave out unseen meshes or new slots.
-    // Keep the predicate inline inside `previous` (no `.toVar()` around `positionPrevious`/`positionLocal`) so TSL
-    // evaluates it strictly in the vertex stage for `vVelPrev` instead of leaking two extra pixel varyings (#1067, #1231).
-    const instanced = (builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh
-    const hasHistory = instanced ? this.carried.greaterThan(0.5).and(instanceIndex.lessThan(this.known)) : null
-    const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
-    const previous: any = (hasHistory ? hasHistory.select(stayed, current) : stayed).toVar()
-    const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
-    const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix))), 1) : previous
-    // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
-    // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
-    // Right-associate P * (V * pos) so the vertex shader performs two mat4*vec4 products instead of mat4*mat4 per vertex.
-    const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix.mul(now)).toVarying('vVelCur')
-    let prior: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix.mul(then))
-    if (stationaryHistory) {
-      // This material carries its current deformation to positionPrevious. That is exact
-      // at rest. During motion encode the normal rejection in the same clip varying.
-      const change = positionPrevious.sub(positionLocal).toVar()
-      const reject = (hasHistory ? hasHistory.and(stationaryHistory) : stationaryHistory).and(dot(change, change).greaterThan(1e-10))
-      prior = reject.select(vec4(currentClip.xy.sub(currentClip.w.mul(REJECT_HISTORY_VELOCITY)), currentClip.zw), prior)
-    }
-    const previousClip: any = prior.toVarying('vVelPrev')
-    return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
+    return outsideShaderStack(() => {
+      const current: any = modelWorldMatrix.mul(vec4(positionLocal, 1)).toVar()
+      // Instances keep their previous matrices in a buffer only the shader reads, so leave out unseen meshes or new slots.
+      // Keep the predicate inline inside `previous` (no `.toVar()` around `positionPrevious`/`positionLocal`) so TSL
+      // evaluates it strictly in the vertex stage for `vVelPrev` instead of leaking two extra pixel varyings (#1067, #1231).
+      const instanced = (builder.object as Partial<InstancedMesh> | undefined)?.isInstancedMesh
+      const hasHistory = instanced ? this.carried.greaterThan(0.5).and(instanceIndex.lessThan(this.known)) : null
+      const stayed: any = this.previousModelWorldMatrix.mul(vec4(positionPrevious, 1))
+      const previous: any = (hasHistory ? hasHistory.select(stayed, current) : stayed).toVar()
+      const now = material.curved ? vec4(current.xyz.add(curveWorldOffset(current, this.currentBend, false, batchCurvePivot(material.curveBatch))), 1) : current
+      const then = material.curved ? vec4(previous.xyz.add(curveWorldOffset(previous, this.previousBend, true, batchCurvePivot(material.curveBatch, this.previousModelWorldMatrix), this.previousLimb)), 1) : previous
+      // Hoist current and previous curved clip-space positions to vertex varyings so curveWorldOffset
+      // runs per vertex (not per fragment) and keeps multi-attribute InstancedMeshes under WebGPU's 16-varying limit.
+      // Right-associate P * (V * pos) so the vertex shader performs two mat4*vec4 products instead of mat4*mat4 per vertex.
+      const currentClip: any = this.currentProjectionMatrix.mul(cameraViewMatrix.mul(now)).toVarying('vVelCur')
+      let prior: any = this.previousProjectionMatrix.mul(this.previousCameraViewMatrix.mul(then))
+      if (stationaryHistory) {
+        // This material carries its current deformation to positionPrevious. That is exact
+        // at rest. During motion encode the normal rejection in the same clip varying.
+        const change = positionPrevious.sub(positionLocal).toVar()
+        const reject = (hasHistory ? hasHistory.and(stationaryHistory) : stationaryHistory).and(dot(change, change).greaterThan(1e-10))
+        prior = reject.select(vec4(currentClip.xy.sub(currentClip.w.mul(REJECT_HISTORY_VELOCITY)), currentClip.zw), prior)
+      }
+      const previousClip: any = prior.toVarying('vVelPrev')
+      return currentClip.xy.mul(float(1).div(currentClip.w)).sub(previousClip.xy.mul(float(1).div(previousClip.w)))
+    })
   }
 }

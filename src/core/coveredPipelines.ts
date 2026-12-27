@@ -1,4 +1,4 @@
-import type { WebGPURenderer } from 'three/webgpu'
+import type { Mesh, Object3D, WebGPURenderer } from 'three/webgpu'
 
 const composites = new WeakSet<object>()
 const deferredMaterials = new WeakSet<object>()
@@ -42,7 +42,48 @@ interface CoveredBackend {
   device?: GPUDevice
   parallel?: unknown
   createRenderPipeline(object: RenderObject, promises: Promise<unknown>[] | null): void
+  destroyPipeline?(pipeline: object): void
   draw(object: RenderObject, ...args: unknown[]): void
+}
+
+// A target change can retire the last user of a program before Three's next
+// COMPLETION_STATUS_KHR poll. Keep its backend data alive until that poll finishes.
+// Multiple discovery batches may overlap on the same renderer.
+interface WebGLLinks {
+  pending: Map<object, boolean>
+  destroy: (pipeline: object) => void
+}
+const linking = new WeakMap<CoveredBackend, WebGLLinks>()
+
+function requestPipeline(backend: CoveredBackend, create: CoveredBackend['createRenderPipeline'],
+  object: RenderObject, requests: Promise<unknown>[]) {
+  if (backend.device || !backend.parallel || !backend.destroyPipeline) return create.call(backend, object, requests)
+  const index = requests.length
+  create.call(backend, object, requests)
+  if (index === requests.length) return
+
+  const pipeline = object.pipeline
+  let links = linking.get(backend)
+  if (!links) {
+    const pending = new Map<object, boolean>(), destroy = backend.destroyPipeline
+    links = { pending, destroy }
+    linking.set(backend, links)
+    backend.destroyPipeline = function (target) {
+      if (pending.has(target)) pending.set(target, true)
+      else destroy.call(this, target)
+    }
+  }
+  const { pending, destroy } = links
+  pending.set(pipeline, false)
+  requests[index] = requests[index].finally(() => {
+    const retired = pending.get(pipeline)
+    pending.delete(pipeline)
+    if (!pending.size) {
+      linking.delete(backend)
+      backend.destroyPipeline = destroy
+    }
+    if (retired) destroy.call(backend, pipeline)
+  })
 }
 const POST_QUAD_MATERIAL = /^(Bloom|RTT|Render Pipeline|GTAO|TRAA|TAAU|SSS|SSGI|Denoise|Cloud temporal|Froxel|ride-hull-fallback)/
 
@@ -75,17 +116,49 @@ export class CoveredPipelines {
     return new CoveredPipelines(backend, clock, scene, draws, onProgress)
   }
 
+  /** Request one invisible mesh's pipelines on the live post and shadow
+   * targets. Only this mesh is withheld from the draw. A separate Three
+   * compile context would bind the wrong camera uniforms (#1398). */
+  discoverHidden(mesh: Mesh, draw: () => void): void {
+    const path: Object3D[] = []
+    let parent: Object3D | null = mesh
+    while (parent && parent !== this.scene) {
+      path.push(parent)
+      parent = parent.parent
+    }
+    // A world change detached it, or ordinary play is already drawing it.
+    if (!parent || path.every(o => o.visible)) return draw()
+    const hidden: Object3D[] = [], siblings: Object3D[] = []
+    const culled = mesh.frustumCulled
+    try {
+      mesh.frustumCulled = false
+      for (let i = path.length - 1; i >= 0; i--) {
+        const o = path[i]
+        if (!o.visible) { hidden.push(o); o.visible = true }
+        // Opening a parent must never reveal a sleeping actor beside it.
+        if (hidden.length) for (const child of o.children) {
+          if (child !== path[i-1] && child.visible) { siblings.push(child); child.visible = false }
+        }
+      }
+      this.run(true, draw, undefined, undefined, mesh)
+    } finally {
+      mesh.frustumCulled = culled
+      for (const o of hidden) o.visible = false
+      for (const o of siblings) o.visible = true
+    }
+  }
+
   /** For a tracked look, return true when its selected materials have submitted geometry. */
   run(discover: boolean, draw: () => void, track?: (object: object, material?: object) => boolean,
-    report?: (object: object, submitted: boolean) => void): boolean {
+    report?: (object: object, submitted: boolean) => void, only?: Mesh): boolean {
     const { backend, scene } = this
     const create = backend.createRenderPipeline, submit = backend.draw
     const requests: Promise<unknown>[] = []
     let matched = false, missing = false
     // PassNode and the CSM camera cache use Three's frame serial. Advance it for
     // each distinct pose without advancing real time or stepping game physics.
-    this.clock.frameId++
-    const isDeferred = (object: RenderObject) =>
+    if (!only) this.clock.frameId++
+    const isDeferred = (object: RenderObject) => only ? object.object === only :
       object.scene === scene || composites.has(object.object) || (object.material !== undefined && deferredMaterials.has(object.material)) || isPostQuad(object)
     if (discover) {
       const batch = this
@@ -103,7 +176,7 @@ export class CoveredPipelines {
         if (backend.parallel && !backend.device && (object.material?.type === 'Line2NodeMaterial' ||
           name === 'RTT' || name === 'TAAU.resolve' || name === 'GTAO' || name === 'SSS' || name === 'SSGI'))
           return create.call(this, object, null)
-        return create.call(this, object, promises ?? requests)
+        return requestPipeline(this, create, object, promises ?? requests)
       }
       backend.draw = function (object, ...args) {
         if (!isDeferred(object)) return submit.call(this, object, ...args)
@@ -176,7 +249,7 @@ export class CoveredPipelines {
     const batch = this
     backend.createRenderPipeline = function (object, promises) {
       batch.needsConfirmation = true
-      return create.call(this, object, promises ?? requests)
+      return requestPipeline(this, create, object, promises ?? requests)
     }
     backend.draw = function () {
       batch.needsConfirmation = true

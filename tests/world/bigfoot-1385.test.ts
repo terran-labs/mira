@@ -8,7 +8,7 @@ import { asideUntil } from '../../src/world/creatures/makeWay'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { hourWhere } from '../../src/world/sky/hourWhere'
+import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
 import { groveShade } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -71,7 +71,7 @@ it('stops on dry ground within reach of lake water at twilight', () => {
   expect(world.ground(x+4*(lake.x-x)/d,z+4*(lake.z-z)/d)).toBeLessThan(lake.elevation)
   const leg = member.legs.find(l => l.to === stop)!
   const hour = hourWhere(member.x,data.size,leg.start+leg.pre+leg.move+leg.post-group.phase)
-  expect(Math.abs(hour-18)).toBeLessThan(2)
+  expect(Math.abs(hour - daylightWhere(member.z, data.size).sunset)).toBeLessThan(.5)
 })
 
 it.each(['rush','toot','park'])('replays a %s on the same feet and with the same gesture for a late observer', action => {
