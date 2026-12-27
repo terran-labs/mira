@@ -47,6 +47,7 @@ import { attachFollowingWaterHalf, inheritWaterHalf, weighWaterHalf } from '../.
 import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEitherSide } from './bothSides'
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
+import { wearShadowFade } from '../shadowFade'
 import { DynamicMeshBatch } from './dynamicBatch'
 import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
 import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
@@ -209,6 +210,9 @@ export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
   const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
   const context = { quality, revision, level, environment, fogNode }
+  // The walk gives new parts their shadow calls (Vehicle.meetPart). It has to come before the calls
+  // are wrapped here, or putting them back would take the new ones off again.
+  root.updateMatrixWorld(true)
   const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
@@ -387,6 +391,7 @@ function showroomProxy(mesh: T.Mesh, material: T.Material, castShadow: boolean):
   proxy.visible = true
   proxy.frustumCulled = false
   proxy.castShadow = castShadow
+  wearShadowFade(proxy)
   return proxy
 }
 function paintFor(object: T.Object3D): Paint | undefined {

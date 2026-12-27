@@ -294,8 +294,6 @@ export abstract class Vehicle implements System {
   /** Past its shadow's reach: the shadow is dissolving or gone. */
   private shadowGone = false
   private remoteShadowOff = false
-  private shadowChildCount = -1
-  private shadowStructure = -1
   private readonly authoredShadow = new WeakMap<THREE.Mesh, boolean>()
   readonly liquidState=createLiquidState()
   get lavaDepth():number {return this.liquidState.lavaDepth}
@@ -519,7 +517,7 @@ export abstract class Vehicle implements System {
         .setCcdEnabled(true),
     )
     this.state = new BodyState(this.body, game.world)
-    this.matrixWalk = new VehicleMatrixWalk(this.object)
+    this.matrixWalk = new VehicleMatrixWalk(this.object, part => this.meetPart(part))
     registerLiquidTerrain(this.body,terrain,this.liquidState)
     // Lily pads part for its cushion or downwash too (issue 1011), by this measure and not its kind.
     setPadAir(this.body, () => (this.zorbed ? null : this.liquidAir()))
@@ -1528,29 +1526,31 @@ export abstract class Vehicle implements System {
   protected shadowReach(): number { return vehicleShadowFar.value }
 
   /**
+   * A part of the vehicle, met by the matrix walk before it is first drawn. It has to wear the
+   * shadow fade by then: the renderer keeps the shader of a part's first shadow draw. A Buggy's
+   * body, built after its first frames, used to get the fade a draw late and so never dissolved.
+   * A model built after the shadow went casts none either.
+   */
+  private meetPart(part: THREE.Object3D): void {
+    if (!(part instanceof THREE.Mesh)) return
+    this.shadowFade.wear(part)
+    if (this.remoteShadowOff) this.castPart(part, false)
+  }
+
+  /**
    * Stop a remote or bot vehicle casting once its shadow has dissolved, without touching authored
-   * non-casters, and put the fade on every part, new ones too. The player's own vehicle wears the
-   * fade like the rest, but which of its parts cast is the ride view's to change.
+   * non-casters. Which parts of the player's own vehicle cast is the ride view's to change.
    */
   private applyRemoteShadow(off: boolean): void {
-    const children = this.object.children.length
-    // A detail model built or swapped in below the top level (a jet's medium and far models)
-    // changes the walk's structure version, not the child count: either sends this round again,
-    // so a model shown after the cut casts no shadow either.
-    const version = this.matrixWalk.structureVersion
-    if (off === this.remoteShadowOff && children === this.shadowChildCount && version === this.shadowStructure) return
-    const casting = off || this.remoteShadowOff
+    if (off === this.remoteShadowOff) return
     this.remoteShadowOff = off
-    this.shadowChildCount = children
-    this.shadowStructure = version
-    this.object.traverse(o => {
-      if (!(o instanceof THREE.Mesh)) return
-      this.shadowFade.wear(o)
-      if (!casting) return
-      let authored = this.authoredShadow.get(o)
-      if (authored === undefined) { authored = o.castShadow; this.authoredShadow.set(o, authored) }
-      if (authored) o.castShadow = !off
-    })
+    this.object.traverse(o => { if (o instanceof THREE.Mesh) this.castPart(o, !off) })
+  }
+
+  private castPart(part: THREE.Mesh, cast: boolean): void {
+    let authored = this.authoredShadow.get(part)
+    if (authored === undefined) { authored = part.castShadow; this.authoredShadow.set(part, authored) }
+    if (authored) part.castShadow = cast
   }
 
   /** One shield mesh per zorbed vehicle; level 0 and far remote copies get the fresnel-only one. */

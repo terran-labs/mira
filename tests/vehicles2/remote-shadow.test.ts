@@ -13,10 +13,10 @@ function standIn() {
   const scene = new THREE.Scene(), object = new THREE.Group(), model = new THREE.Group()
   const body = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); body.castShadow = true
   model.add(body); object.add(model); scene.add(object)
-  const walk = new VehicleMatrixWalk(object)
-  scene.updateMatrixWorld()
-  const v = { object, matrixWalk: walk, remoteShadowOff: false, shadowChildCount: -1, shadowStructure: -1, authoredShadow: new Map(), shadowFade: new VehicleShadowFade() } as unknown as Vehicle
-  const apply = (off: boolean) => (Vehicle.prototype as unknown as { applyRemoteShadow(off: boolean): void }).applyRemoteShadow.call(v, off)
+  type Inside = { applyRemoteShadow(off: boolean): void; meetPart(part: THREE.Object3D): void }
+  const v = Object.assign(Object.create(Vehicle.prototype) as Inside, { object, remoteShadowOff: false, authoredShadow: new Map(), shadowFade: new VehicleShadowFade() })
+  new VehicleMatrixWalk(object, part => v.meetPart(part))
+  const apply = (off: boolean) => v.applyRemoteShadow(off)
   return { scene, object, model, body, apply }
 }
 
@@ -63,19 +63,21 @@ it('dissolves a shadow over the shared fade, both ways, and starts a new vehicle
   expect(near.share).toBe(0)
 })
 
-it('puts the fade on every part, new ones too, and leaves the parts casting as they were', () => {
-  const { scene, model, body, apply } = standIn()
+// Bug it catches: a Buggy's shadow staying whole and blinking out, because its body, built after its
+// first frames, was drawn once without the fade and the renderer keeps a part's first shadow shader.
+it('puts the fade on every part before its first draw, however late and deep it is built, and leaves it casting as it was', () => {
+  const { scene, model, body } = standIn()
   const glass = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); model.add(glass)
   // Rey's outline narrows its own draw for the shadow pass; the fade must not replace that.
   const own: string[] = []
   const rey = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial())
   rey.onBeforeShadow = () => { own.push('before') }; rey.onAfterShadow = () => { own.push('after') }
   model.add(rey)
+  // The renderer walks the scene, then draws. No vehicle step comes in between.
   scene.updateMatrixWorld()
-  apply(false)
-  const late = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); model.add(late)
+  const holder = new THREE.Group(); model.add(holder)
+  const late = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); holder.add(late)
   scene.updateMatrixWorld()
-  apply(false)
   new VehicleShadowFade().step(0, false)
   expect([body.castShadow, glass.castShadow, late.castShadow]).toEqual([true, false, false])
   const whole = {}, material = { colorNode: whole as unknown }
