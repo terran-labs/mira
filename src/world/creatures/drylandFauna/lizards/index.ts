@@ -4,6 +4,7 @@ import { nearestImage, wrapDistance } from '../../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../../core/quality'
 import { mountDuneSound } from '../../../../audio/DuneHum'
 import { findFace, type Face } from '../../../dunes/face'
+import { setDunePath } from '../../../dunes/clearing'
 import { humEnvelope, type Song } from '../../../dunes/mode'
 import { duneTrack } from '../../../dunes/track'
 import { showSand } from '../../../terrain/duneRelief'
@@ -55,7 +56,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   const sound={x:0,y:0,z:0,hz:0,strength:0}
   let song:Song|undefined
   let stones:ReturnType<typeof skimmingStones>|undefined
-  if (face) drop.push(mountDuneSound(sound),()=>showSand(face,undefined,0,game.camera.position,size))
+  if (face) drop.push(setDunePath(ctx.data,face),mountDuneSound(sound),()=>showSand(face,undefined,0,game.camera.position,size))
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   function group(site:Site,dune?:Face) {

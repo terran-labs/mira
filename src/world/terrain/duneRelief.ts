@@ -2,7 +2,7 @@ import { Vector4 } from 'three/webgpu'
 import { If, cos, exp, max, sin, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
 import { nearestImage } from '../../../shared/wrap'
 import type { Face } from '../dunes/face'
-import { sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
+import { ridgeRise, ridgeWidth, sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
 import { duneHeight } from '../dunes/params'
 import type { GroundNode } from './material'
 
@@ -67,9 +67,9 @@ export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:Gr
         // Loose grains travel farther on one side of a crest. Leave gaps
         // in the thinnest ridges for the old wind ripples to show through.
         const fill=smoothstep(-.85,.69,c.x.add(c.z.mul(.61)).add(c.y.mul(c.w).mul(.47))).toVar()
-        const width=fill.mul(-.88).add(1.54)
-        const ridge=exp(d2.mul(-1/(.0063**2)).mul(width))
-        h.addAssign(ridge.mul(.08).mul(fill.mul(.84).add(.16)).mul(mask))
+        const width=fill.mul(-.64).add(1.38)
+        const ridge=exp(d2.mul(-1/(ridgeWidth**2)).mul(width))
+        h.addAssign(ridge.mul(ridgeRise/.2).mul(fill.mul(.54).add(.46)).mul(mask))
         calm.mulAssign(fill.mul(.78).add(.22))
       })
       result.assign(vec2(h.mul(weight),calm.mul(weight).min(1)))

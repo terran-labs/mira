@@ -11,6 +11,7 @@ import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/
 import { duneTrack } from '../../src/world/dunes/track'
 import { humEnvelope, modeOf, pressure, ridgeHeight, sandEnvelope, waveSpeed } from '../../src/world/dunes/mode'
 import { findFace, type Face } from '../../src/world/dunes/face'
+import { dunePath } from '../../src/world/dunes/clearing'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { designedArrival } from '../../src/world/terrain/spawn'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -173,6 +174,9 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
     const top=scene.getObjectByName('Desert Lizards')!
     const {riders}=top.userData.fauna
     expect(riders.animals).toHaveLength(3)
+    const path=dunePath(data)!
+    expect(path.overlaps(site.x+size,site.z,.12)).toBe(true)
+    expect(path.overlaps(site.x,site.z+40,.12)).toBe(false)
     driver.x+=1
     driver.y=sampler.heightAt(driver.x,driver.z)+.6
     system.update(time+=.1)
@@ -181,6 +185,7 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
     const stones=scene.getObjectByName('Skimming stones') as T.InstancedMesh
     expect(stones.visible).toBe(true)
     expect(stones.count).toBe(3)
+    expect(dunePath(data)).toBe(path)
     const before=stones.instanceMatrix.array.slice()
     expect(before.every(Number.isFinite)).toBe(true)
     game.isPaused=true
@@ -189,13 +194,14 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
     game.isPaused=false
     system.update(time+=1)
     expect(stones.visible).toBe(false)
-    console.info('Riders',riders.batch.triangles,'stones',stones.geometry.index!.count,'triangles')
+    console.info('Riders',riders.batch.triangles,'stones',stones.geometry.index!.count*stones.count/3,'triangles')
   } finally {
     system.dispose()
     setWorldVehicles(()=>[])
     setDayClock(roomSeconds)
   }
   expect(scene.getObjectByName('Skimming stones')).toBeUndefined()
+  expect(dunePath(data)).toBeUndefined()
 })
 
 it.each([558900,856324,540219])('selects only dry accessible faces on Desert %i',seed=>{

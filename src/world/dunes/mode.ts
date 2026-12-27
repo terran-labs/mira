@@ -6,6 +6,8 @@ import type { Face } from './face'
 // the two interchanged modes equally. Their nodal curves are the grain ridges.
 const pairs = [[4,8],[2,10],[2,12]] as const
 export const waveSpeed=57
+export const ridgeWidth=.0189
+export const ridgeRise=.042
 export function modeOf(span:number,index:number) {
   const [m,n]=pairs[index]
   const frequency=waveSpeed*Math.hypot(m,n)/(2*span)
@@ -25,7 +27,7 @@ export function ridgeHeight(mode:ReturnType<typeof modeOf>,u:number,v:number) {
   const dv=Math.PI*(n*Math.cos(m*a)*Math.sin(n*b)+m*Math.cos(n*a)*Math.sin(m*b))
   const d=pressure(mode,u,v)/Math.sqrt(du*du+dv*dv+5)
   const fill=ease((Math.cos(m*a)+.61*Math.cos(m*b)+.47*Math.cos(n*a)*Math.cos(n*b)+.85)/1.54)
-  return .016*(.16+.84*fill)*Math.exp(-((d/.0063)**2)*(1.54-.88*fill))
+  return ridgeRise*(.46+.54*fill)*Math.exp(-((d/ridgeWidth)**2)*(1.38-.64*fill))
 }
 
 export function ease(x:number) {

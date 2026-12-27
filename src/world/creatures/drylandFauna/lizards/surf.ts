@@ -54,7 +54,7 @@ export function surf(face:Face,i:number,t:number,song?:Song) {
   const board=ease((age-5.98)/.46)*ease((12.1-age)/.44)
   const bank=.15*Math.cos(a)*Math.sin(Math.PI*middle)
   const upright=Math.abs(side)*board
-  move.hop+=.044*board
+  move.hop+=.065*board
   return {move,board,upright,bank}
 }
 type Ride=ReturnType<typeof surf>
@@ -70,14 +70,19 @@ export function balance(p:Pose,r:Ride) {
 /** A thin river stone, nearly flat above. Share the court's stone material.
  * Bury it in the moving sand as the rider steps off. */
 export function skimmingStones(top:T.Group,material:T.Material,mobile:boolean) {
-  const geo=new T.SphereGeometry(1,12,5)
-  const pos=geo.getAttribute('position')
+  const geo=new T.SphereGeometry(1,28,6)
+  const pos=geo.getAttribute('position'), normals=geo.getAttribute('normal')
+  const normal=new T.Vector3()
   for (let i=0;i<pos.count;i++) {
     const x=pos.getX(i), y=pos.getY(i), z=pos.getZ(i)
-    const r=1+.048*Math.sin(5*x+2*z)+.03*Math.cos(5*z-3*x)
-    pos.setXYZ(i,.368*r*x+.043,y<0 ? -.02+.03*y : -.021*(1-y)**4,.216*r*z*(1-.13*x))
+    // Round the lip into a broad flat top. Use the same polar normal on
+    // both sides of the UV seam so the edge catches a continuous highlight.
+    const r=1+.055*Math.sin(3*x+1.4*z)+.033*Math.cos(3*z-2*x)
+    const h=y<0 ? -.038+.054*y : -.038*(1-y)**2.3
+    pos.setXYZ(i,.365*r*x+.043,h+.013*x*x*x+.005*x*z,.218*r*z*(1-.13*x))
+    normal.set(x/.365,y/.055,z/.218).normalize()
+    normals.setXYZ(i,normal.x,normal.y,normal.z)
   }
-  geo.computeVertexNormals()
   const mesh=new T.InstancedMesh(geo,material,3)
   mesh.name='Skimming stones'
   mesh.frustumCulled=mesh.visible=false
@@ -85,12 +90,12 @@ export function skimmingStones(top:T.Group,material:T.Material,mobile:boolean) {
   mesh.setColorAt(0,new T.Color(0x65727b))
   top.add(mesh)
   const m=new T.Object3D()
-  const colours=[0x546976,0x6b6260,0x445661].map(c=>new T.Color(c))
+  const colours=[0xc18963,0xb87a54,0xc8936f].map(c=>new T.Color(c))
   function begin() { mesh.visible=false; mesh.count=0 }
   function draw(i:number,root:T.Group,frame:T.Group,ride:Ride) {
     if (ride.board<=0) return
     m.position.copy(root.position)
-    m.position.y-=.065*(1-ride.board)
+    m.position.y-=.078*(1-ride.board)
     m.quaternion.multiplyQuaternions(root.quaternion,frame.quaternion)
     m.scale.copy(root.scale)
     m.updateMatrix()

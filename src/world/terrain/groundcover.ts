@@ -37,6 +37,7 @@ import * as THREE from 'three/webgpu'
 import { alpineForestFloorSampler, forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
 import type { SceneryOccupancy } from './sceneryOccupancy'
+import { dunePath } from '../dunes/clearing'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, sin, storage, texture, time, uint,
@@ -1535,8 +1536,15 @@ class Layer {
     this.queued.fill(0)
   }
 
+  private dune?: ReturnType<typeof dunePath>
+  setDune(path: ReturnType<typeof dunePath>): void {
+    if (this.dune === path) return
+    this.dune = path
+    if (path) this.clearUnder(path)
+  }
+
   /** Take away what already grows where these stand. Everything else stays as it is, so nothing is seen to grow back. */
-  clearUnder(feet: SceneryOccupancy): void {
+  clearUnder(feet: Pick<SceneryOccupancy, 'overlaps'>): void {
     if (this.spec.motes) return
     // From the end: taking a slot out moves the last one into its place.
     for (let i = this.activeCount - 1; i >= 0; i--) {
@@ -2238,6 +2246,7 @@ class Layer {
       roadScale = 0.55 + 0.45 * t
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.dune?.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.feet?.()?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
     const archs = this.nearArchs
@@ -4410,9 +4419,11 @@ export class GroundCover implements System {
     }
     this.compactBudget.used = false
     this.compactBudget.replantUsed = false
+    const path = this.sampler.data.settings.look === 1 ? dunePath(this.sampler.data) : undefined
     for (let li = 0; li < this.layers.length; li++) {
       const l = this.layers[li]
       const kind = l.kind
+      if (kind === 'grass') l.setDune(path)
       // Night life is planted all day and stays in the draw list all day: by day each light
       // is a quad of no size (fireflies.ts), so its pipeline is built with the world's first
       // frame and dusk has nothing to plant, show or compile.
