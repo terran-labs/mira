@@ -101,7 +101,7 @@ export class BuggyClimb {
     const swing = left ? smoothstep(t, .495, .80) : smoothstep(t, .25, .613)
     // Keep the trailing heel clear while the pelvis rolls back. Lay it
     // down gradually once the knee has room between hip and dashboard.
-    const land = left ? smoothstep(t, .703, .985) : smoothstep(t, .535, .787)
+    const land = left ? smoothstep(t, .703, .935) : smoothstep(t, .535, .787)
     target.set(left ? -1.11 : -1.12, ground[left ? 0 : 1], left ? -.155 : .16)
     rotation.setFromEuler(turn.set(0, left ? -1.56 : -1.38, 0))
     target.lerp(entry.foot.position, plant)
