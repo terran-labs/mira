@@ -24,7 +24,7 @@ import { Cyber, cyberBuildFor } from './cyber/Cyber'
 import { Omega } from './omega/Omega'
 import { Rey } from './rey/Rey'
 import { canTransfer, OmegaTransfer } from './rey/omegaTransfer'
-import { planBoarding } from './rey/buggyBoarding'
+import { BuggyRest, planBoarding } from './rey/buggyBoarding'
 import { BuggyTransfer } from './rey/buggyTransfer'
 import { vehicleSpace } from './rey/vehicleSpace'
 import { seabedFloor, type Materialize } from './effects/Materialize'
@@ -233,6 +233,7 @@ export function createVehicleSwapper(
   let transfer: { look: OmegaTransfer | BuggyTransfer; presentation: SwapPresentation } | null = null
   // Only a car the local player actually left is available for the return.
   let parked: MiraBuggy | undefined
+  const buggyRest = new BuggyRest()
   const cancelTransfer = () => {
     transfer?.look.cancel()
     transfer = null
@@ -241,7 +242,10 @@ export function createVehicleSwapper(
   // truck setting is enabled (#450), skips admin-only Rey for non-admins, and still warms it for
   // authenticated creator sessions; a remote admin's Rey renders via isVehicleAvailable (#151).
   const entryWarmKinds = () => (['jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey', 'buggy'] as const).filter(isVehicleSelectable)
-  const warmStats = { pending: true, current: null as string | null, get active() { return slot.current } }
+  const warmStats = {
+    pending: true, current: null as string | null, get active() { return slot.current },
+    get boardingStill() { return buggyRest.ready(slot.current, capturePlayerSwap(slot.current, game.world)) },
+  }
   game.scene.userData.playerVehicleCache = warmStats
   let warming: Promise<void> | null = null
   let treadsWarmed = false
@@ -393,9 +397,9 @@ export function createVehicleSwapper(
         cache.set(key, next)
         const effect = presentation?.materialize
         let boarding = presentation?.permitted() && previous instanceof MiraBuggy && next instanceof Rey
-          ? planBoarding(previous, next, false, terrain, pose, presentation.wasHeld)
+          ? planBoarding(previous, next, false, terrain, pose, presentation.wasHeld, buggyRest)
           : previous instanceof Rey && parked && next === parked && presentation?.permitted()
-            ? planBoarding(parked, previous, true, terrain, pose, presentation.wasHeld)
+            ? planBoarding(parked, previous, true, terrain, pose, presentation.wasHeld, buggyRest)
             : undefined
         if (boarding || (previous instanceof Rey && baseKind !== 'rey')) {
           const climb = !!(animateTransfer && effect && previous instanceof Rey && next instanceof Omega && next.craft.sculpted
@@ -513,6 +517,10 @@ export function createVehicleSwapper(
   }
   game.add({
     warmInLobby: true,
+    postPhysics() {
+      const active = slot.current
+      buggyRest.sample(active.kind === 'buggy' || (parked && active instanceof Rey) ? active : undefined)
+    },
     update(dt) {
       if (!transfer) return
       const { look, presentation } = transfer

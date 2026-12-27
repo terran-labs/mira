@@ -66,11 +66,13 @@ export class BuggyExit {
       const left = side < 0, index = left ? 0 : 1
       const leg = left ? rig.leftLeg : rig.rightLeg
       const step = smoothstep(t, left ? .204 : .298, left ? .386 : .458)
-      const heel = entry.heel.position
+      const heel = entry.heel
       a.set(heel.x * side, heel.y, heel.z)
       q.setFromEuler(angles.set(1.23, -side * .13, 0, 'YXZ'))
       const flat = smoothstep(t, .033, .234)
       a.lerp(b.set(side * .118, heel.y - .111, -.148), flat)
+      // Roll off the heel before drawing it back under the knee.
+      a.y += .026 * Math.sin(Math.PI * flat)
       q.slerp(to.identity(), flat)
       const over = smoothstep(step, .265, 1)
       a.x = lerp(a.x, left ? -.66 : -.484, over)

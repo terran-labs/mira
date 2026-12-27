@@ -27,7 +27,8 @@ export function buggyEntry(field: T.Group) {
     // The raised inner face of the scallop is the only purchase below the deck.
     foot: pose(-.886, .1712, -.147, -1.44, .42),
     seat: pose(0, TUB.floor + .168, TUB.y - .322, 0, 1.036),
-    heel: pose(.13, TUB.floor + .12, -.474, -.13, 1.23),
+    // Inboard of the hips so a heel never passes through its hip's IK axis.
+    heel: new T.Vector3(.097, TUB.floor + .12, -.474),
     // The detail switch owns the group. Only open the sheet inside it.
     open(open: boolean) {
       for (const mesh of field.children) mesh.visible = !open

@@ -106,7 +106,7 @@ export class BuggyClimb {
     target.x = lerp(target.x, left ? -.189 : -.235, delay)
     target.y = lerp(target.y, high, Math.min(1, swing / .88)) + Math.sin(swing * Math.PI) * .067
     target.z = lerp(target.z, clear, swing) + (left ? -.112 : .339) * Math.sin(Math.PI * swing)
-    const heel = entry.heel.position
+    const heel = entry.heel
     target.lerp(offset.set(heel.x * side, heel.y, heel.z), land)
     rotation.slerp(offsetRotation.setFromEuler(turn.set(-.28, -.43, 0, 'YXZ')), swing)
     rotation.slerp(offsetRotation.setFromEuler(turn.set(1.23, -side * .13, 0, 'YXZ')), land)

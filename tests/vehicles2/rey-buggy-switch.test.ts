@@ -1,7 +1,7 @@
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
-import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
+import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -52,7 +52,10 @@ async function park(incline = 0) {
     swapper.swap(slot.current === car ? 'rey' : 'buggy', 0, pose, presentation)
     return begin.mock.calls.length === 0
   }
-  return { game, car, terrain, slot, presentation, frame, swap, world }
+  const sample = () => {
+    for (const system of systems) if (system !== slot.current) system.postPhysics?.(FIXED_DT)
+  }
+  return { game, car, terrain, slot, presentation, frame, swap, world, sample }
 }
 
 it('leaves the same Buggy parked, pauses without advancing the rig and boards it again', async () => {
@@ -188,6 +191,26 @@ it('keeps an apparently quiet Buggy on the usual switch until the suspension rea
   expect(capturePlayerSwap(car, world).atRest).toBe(false)
   expect(swap()).toBe(false)
 })
+
+it.each(['quiet', 'driving', 'pushed', 'rocking', 'one wheel up'] as const)(
+  'answers the press immediately when the Buggy is %s', async mode => {
+    const { car, slot, sample, swap, world } = await park()
+    const p = car.body.translation()
+    car.body.setLinvel({ x: 0, y: .0004, z: 0 }, true)
+    for (let i = 0; i < 30; i++) {
+      if (mode === 'rocking') car.body.setTranslation({ ...p, y: p.y + (i % 2) * .0003 }, true)
+      sample()
+    }
+    // A nudge after the last physics tick must win over the quiet interval.
+    if (mode === 'driving') car.input.y = .3
+    if (mode === 'pushed') car.body.setLinvel({ x: .07, y: 0, z: 0 }, true)
+    if (mode === 'one wheel up') car.wheelsGrounded = 3
+    expect(capturePlayerSwap(car, world).atRest).toBe(false)
+    expect(swap()).toBe(mode === 'quiet')
+    expect(slot.current.kind).toBe('rey')
+    if (mode === 'pushed') expect(slot.current.body.linvel().x).toBeCloseTo(.07)
+    if (mode === 'driving') expect(slot.current.input.y).toBe(.3)
+  })
 
 it.each(['wall', 'cave', 'occupied'] as const)('never climbs through a %s at the landing', async mode => {
   const { terrain, swap, car, slot, frame } = await park()
