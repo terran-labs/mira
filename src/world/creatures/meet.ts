@@ -1206,7 +1206,10 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       .map(({ x, z }) => ({ x, z }))
     return reply(camp.hearth, chosen, 'the family at its fire', undefined, about, backup)
   }
-  const settle = settler(ground), first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
+  // A second look under the lifting cover is already at the animal. Looking ten seconds
+  // further ahead again can put a fast skimmer sixty metres beyond a perfectly good lens.
+  const untilView = mine && here.roaming ? 0 : MEET_LATER
+  const settle = settler(ground), first = ask(now + untilView) ?? here, names = [animal, ...first.instead ?? []]
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.
   if (about?.view) {
     const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
@@ -1252,7 +1255,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   const bestOf = function* (some: readonly string[], enough: number, best?: Tried): Generator<SliceStep, Tried | undefined> {
     for (const name of some) {
       if (best && best.worth >= enough) break
-      const met = name === animal ? first : ask(now + MEET_LATER, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
+      const met = name === animal ? first : ask(now + untilView, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
       if (tried && !(best && tried.worth <= best.worth)) best = tried
     }
     return best
@@ -1270,7 +1273,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     best = yield* find(animal, first, about)
     if (best.spot?.pose && best.turned > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
       if (off(one, first) > NEIGHBOUR) continue
-      const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
+      const name = neighbourName(animal, i + 1), met = ask(now + untilView, name)
       // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
       const tried = met && (yield* find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met, about))
       // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
@@ -1291,7 +1294,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     function* openedBy(some: readonly string[], screen: number, t: number): Generator<SliceStep, Opened> {
       let top: Opened
       for (const name of some) {
-        const at = ask(t + MEET_LATER, name)
+        const at = ask(t + untilView, name)
         if (!at || top && top.worth >= 1 + ONE_BACK) continue
         const met = lookedAt(name, at, t), one = yield* findSteps(met, ground, screen, ask(t, name)?.about?.()), worth = !one ? -1 : !one.pose ? 0 : 1 + companyIn(ground, one.pose, { ...met, x: near(at.x), z: near(at.z) }, screen)
         if (one && !(top && worth <= top.worth)) top = { name, spot: one, met, worth }
@@ -1301,7 +1304,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     /** The bands, where there are several to be met, always in one order: whoever has no place at one goes on to the next. */
     const bands: { names: string[]; at: Whereabouts }[] = []
     for (const name of first.instead ? names : [best.name]) {
-      const at = ask(now + MEET_LATER, name), one = at && bands.find(band => at.lives && band.at.lives ? off(band.at.lives, at.lives) < 1 : off(band.at, at) < BAND_WIDE)
+      const at = ask(now + untilView, name), one = at && bands.find(band => at.lives && band.at.lives ? off(band.at.lives, at.lives) < 1 : off(band.at, at) < BAND_WIDE)
       if (one) one.names.push(name)
       else if (at) bands.push({ names: [name], at })
     }
@@ -1312,7 +1315,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const begun = bands.length > 1 ? opened.map(one => bands[bandOf(one?.name)]) : bands
     const begins: MeetSpot[] = []
     for (const t of [now - SEAT_STEP, now, now + SEAT_STEP]) for (const [i, screen] of [MEET_ASPECT, MEET_PHONE].entries()) {
-      const one = opened[i], then = one && ask(t + MEET_LATER, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? yield* opens(all, screen, t) : undefined
+      const one = opened[i], then = one && ask(t + untilView, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? yield* opens(all, screen, t) : undefined
       if (at && (bands.length > 1 || t !== now)) begins.push(at.spot)
     }
     yield
@@ -1331,7 +1334,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
         const cars = others.filter(car => off(car, one.at) < SEAT_REACH), theirs = one !== band && cars.length ? yield* opens(one.names, screen, now) : undefined
         if (theirs?.spot.pose) elsewhere.push({ pose: theirs.spot.pose, aspect: screen, back: off(theirs.spot.pose, theirs.met) })
         for (const name of cars.length ? one.names : []) {
-          const at = name === which.name ? undefined : ask(now + MEET_LATER, name), looked = at && lookedAt(name, at)
+          const at = name === which.name ? undefined : ask(now + untilView, name), looked = at && lookedAt(name, at)
           if (looked) for (const car of cars) { const pose = lensBy(car, looked, screen); if (pose) elsewhere.push({ pose, aspect: screen, back: off(pose, looked) }); yield }
         }
       }
