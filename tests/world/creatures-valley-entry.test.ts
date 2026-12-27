@@ -3,6 +3,8 @@ import { expect, it, vi } from 'vitest'
 import type { Game, System } from '../../src/core/Game'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { setWorldVehicles } from '../../src/world/people'
+import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sierraWorld } from './sierraWorlds'
 
 function valley() {
@@ -51,4 +53,77 @@ it('finishes missed entry work in play and drops unfinished coats on departure',
   await b.warm.warmCpuDuringBatch!(async()=>{})
   expect(b.systems.size).toBe(0)
   expect(b.scene.getObjectByName('Sierra wildlife')).toBeUndefined()
+})
+
+it('keeps the same webbed stroke on a late join and across the hour',async()=>{
+  let room=1800000000-1/60
+  setDayClock(()=>room)
+  const a=valley(), b=valley()
+  try {
+    const sample=({scene,game,animals}:ReturnType<typeof valley>,elapsed:number)=>{
+      const root=scene.getObjectByName('Swimming beaver')!
+      game.camera.position.copy(root.position)
+      game.camera.position.x+=7
+      animals.update(elapsed)
+      expect(root.visible).toBe(true)
+      const paw=root.getObjectByName('Right hind paw')!
+      return paw.quaternion.clone()
+    }
+    for (const v of [a,b]) {
+      await v.warm.warmCpuDuringBatch!(async()=>{})
+      v.game.worldInView=true
+    }
+    const before=sample(a,7)
+    room+=1/60
+    const at=sample(a,7+1/60), joined=sample(b,32)
+    room+=1/60
+    const after=sample(a,7+2/60)
+    expect(joined.angleTo(at)).toBeLessThan(1e-5)
+    expect(before.angleTo(at)).toBeLessThan(2*at.angleTo(after)+1e-5)
+  } finally {
+    a.animals.dispose()
+    b.animals.dispose()
+    setDayClock(()=>Date.now()/1000)
+  }
+})
+
+it('finds the same side of the log after a late join and a camera trip away from the lake',async()=>{
+  let room=1800000000
+  setDayClock(()=>room)
+  const a=valley(), b=valley()
+  try {
+    const watch=async(v:ReturnType<typeof valley>)=>{
+      await v.warm.warmCpuDuringBatch!(async()=>{})
+      v.game.worldInView=true
+      const root=v.scene.getObjectByName('River otter')!
+      v.game.camera.position.copy(root.position)
+      v.game.camera.position.y+=5
+      return root
+    }
+    const first=await watch(a), next=await watch(b)
+    const {x,y,z}=first.position
+    const cars=[{id:1,x,y,z,beam:1,nose:2,tail:2},{id:2,x:x+4,y,z:z+2,beam:1,nose:2,tail:2}]
+    setWorldVehicles(()=>cars)
+    a.animals.update(1)
+    const eye=b.game.camera.position.clone()
+    for (let frame=1;frame<=120;frame++) {
+      room+=.05
+      a.animals.update(1+frame*.05)
+      if (frame<20) continue
+      const away=frame>=40 && frame<100
+      b.game.camera.position.copy(eye)
+      if (away) b.game.camera.position.x+=600
+      cars.reverse()
+      b.animals.update(30+frame*.05)
+      cars.reverse()
+      if (away) continue
+      expect(first.visible && next.visible).toBe(true)
+      expect(first.position.distanceTo(next.position)).toBeLessThan(1e-5)
+    }
+  } finally {
+    a.animals.dispose()
+    b.animals.dispose()
+    setWorldVehicles(()=>[])
+    setDayClock(()=>Date.now()/1000)
+  }
 })

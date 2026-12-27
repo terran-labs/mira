@@ -54,7 +54,7 @@ import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
-  newAquaticPose, resolveFreshwaterHabitat,
+  newAquaticPose, otterLoop, resolveFreshwaterHabitat,
   type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
@@ -234,6 +234,7 @@ interface Actor extends Watcher, Shielded {
   passage: ValleyPassage
   root: THREE.Group
   animate: Pose
+  patrol?: CreatureMember
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
   phase: number
@@ -557,7 +558,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     actors.push({
       passage:new ValleyPassage(dxW),
-      root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
+      root,animate,patrol:member,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       wildlifeId: 'sierra-beaver-swim', wildlifeLabel: 'a swimming beaver', wildlifeBuffer: 3.8,
       shieldState: createCreatureShieldState(),
       shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetX: 0, shieldOffsetY: .10,
@@ -579,6 +580,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const drive = later(riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
+      const passage = new ValleyPassage(dxW)
+      const course = otterLoop(otterHome,otterLog,scale)
       const guest = { x: 0, y: 0, z: 0, share: 0 }
       // Where it is shown, where its own round had it, and whether it is off that round.
       const round = newAquaticPose(), at = { x: 0, y: 0, z: 0, yaw: 0 }, was = { x: 0, y: 0, z: 0, yaw: 0 }
@@ -602,14 +605,17 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         asked = seconds
         if (!met && !along) friend = undefined
         guest.share = along * along * (3 - 2 * along)
-        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, along ? guest : undefined, aPose)
-        const own = along ? evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, undefined, round) : aPose
+        const loop = passage.otterCourse(course,parked,lakeWaterY,scale,otterWater)
+        evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, along ? guest : undefined, aPose, loop)
+        const own = along ? evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, undefined, round, loop) : aPose
         const { x, y, z, yaw } = own
         if (along || away) {
           // A departing diver can move the target behind the otter. Paddle round before
           // advancing, even inside the last metre or when the target is a single step away.
-          const most = Math.max(SWIM * dt, Math.hypot(x - was.x, y - was.y, z - was.z)), turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
-          const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z
+          const travel = Math.hypot(dxW(was.x,x), y - was.y, dxW(was.z,z))
+          const most = Math.max(SWIM * dt, Math.min(2*dt,travel))
+          const turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
+          const dx = dxW(at.x,aPose.x), dy = aPose.y - at.y, dz = dxW(at.z,aPose.z)
           const far = Math.hypot(dx, dy, dz), flat = Math.hypot(dx, dz)
           const bearing = flat > 1e-6 ? angle(Math.atan2(-dz, dx) - at.yaw) : 0
           const steer = far > most || Math.abs(bearing) > Math.PI / 4
@@ -656,7 +662,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         drive()(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64, bend: k % 2 ? 1 : -1 })
       })
       actors.push({
-        passage:new ValleyPassage(dxW),
+        passage,
         root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
@@ -828,7 +834,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const shieldVehicleCooldowns = new Map<number, number>()
   const parked: Parked[] = []
   const dry = (x:number,z:number) => land(x,z) > lakeWaterY && smallWorld.clear(x,z,.24)
-  const wet = (x:number,z:number) => land(x,z) < surface(x,z)-.1
+  const waterLane = (depth:number,belly:number,radius:number) => (x:number,z:number,y:number) => {
+    const floor=land(x,z)
+    return floor <= Math.min(surface(x,z)-depth,y-belly) && (clear?.(x,z,radius) ?? true)
+  }
+  const patrolWater = waterLane(.5,.28,.45)
+  const otterWater = waterLane(.42,.38,.22)
+  const shallow = waterLane(.1,.06,.16)
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
   const hideShield = (s: Shielded) => {
     if (!s.shieldVisual) return
@@ -854,7 +866,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     if (!(faunaShield.value > 0)) { hideShield(target); return }
     placeShieldActor(target, x, y, z, yaw, naturalEscape)
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
-      deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
+      // The animal steps off a parked hull. Its shield can still light up,
+      // but only a moving vehicle should receive a deflection.
+      if (!('passage' in target) || !parked.some(h=>h.id===bounceOut.vehicleId))
+        deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
     if (newPulse || target.shieldVisual) {
@@ -941,6 +956,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const eyeDy = eye.y - lakeWaterY
     const dOrig2 = dist2W(eye.x, eye.z, frame.origin.x, frame.origin.z) + eyeDy * eyeDy
     const dLake2 = dist2W(eye.x, eye.z, frame.lake.centre.x, frame.lake.centre.z) + eyeDy * eyeDy
+    const returning = !group.visible
     group.visible = dOrig2 < inletRadius * inletRadius || dLake2 < lakeRadius * lakeRadius
     // The quality level scales how far off animals are drawn; at zero none are.
     const reach = faunaRange.value
@@ -971,7 +987,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const room = dayNow()
       // Match WhaleSharkClock.SNAP_GAP (20 s) so resuming after a pause or Ultra Shot catches up
       // smoothly instead of teleporting wildlife forward on the first unpaused frame (#796).
-      if (!initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) shown = room
+      if (returning || !initialized || !(Math.abs(room-shown) < 20) || !(dt > 0 && dt < .6)) shown = room
       else shown += dt*(1+Math.max(-.5,Math.min(.5,(room-shown-dt)*.5)))
       // The loon wails now and then at dusk and dawn, from its home water, by the sun over that water (not over the
       // camera, #863). The first slot seen is skipped, so arriving at the lake never sets one off.
@@ -1215,8 +1231,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           }
         }
       }
-      animal.passage.walk(shown,parked,animal.shieldRx+Math.abs(animal.shieldOffsetX),pose,
-        smallPlan.groups[animal.group],animal.index,land,dry)
+      if (!animal.passage.walk(shown,parked,animal.shieldRx+Math.abs(animal.shieldOffsetX),pose,
+        smallPlan.groups[animal.group],animal.index,land,dry)) {
+        root.visible=false
+        hideShield(animal)
+        continue
+      }
       if (animal.passage.waiting) { animal.trip = undefined; smallVisiting = -1 }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range*reach)**2
@@ -1261,7 +1281,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       applyCreaturePose(model.rig,member,pose)
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
-      const t = shown%3600+phase
+      const t = shown+phase
       model.animate(t,look)
       applyCreatureLegs(model.rig,member,pose)
       if (model.paddle) {
@@ -1320,12 +1340,14 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
-      const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
-      const {x,z} = root.position
-      actor.passage.swim(shown,parked,actor.shieldRx+Math.abs(actor.shieldOffsetX),root.position,lakeWaterY,wet,root.rotation)
-      if (x!==root.position.x || z!==root.position.z) {
-        const bed = land(root.position.x,root.position.z)
-        root.position.y = Math.max(bed+.06,Math.min(surface(root.position.x,root.position.z),root.position.y))
+      const submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
+      const wet = actor.patrol ? patrolWater : actor.swimmer ? shallow : otterWater
+      if (!actor.passage.swim(shown,parked,actor.shieldRx+Math.abs(actor.shieldOffsetX),root.position,
+          lakeWaterY,wet,root.rotation,depth>0 ? undefined : actor.patrol)) {
+        root.visible=false
+        actor.posed=false
+        hideShield(actor)
+        continue
       }
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
