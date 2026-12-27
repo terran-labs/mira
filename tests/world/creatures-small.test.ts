@@ -4,14 +4,14 @@ import { CREATURE_ACTIVITIES, planCreatures, type CreatureMember } from '../../s
 import { REACH, legReach, creatureHip, creaturePose, newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
 import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
-import { valleyHopper } from '../../src/world/creatures/worldFauna/rabbitChipmunk'
+import { chipmunk, cottontail } from '../../src/world/creatures/worldFauna/small'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { lookout, SIERRA_CHIPMUNK, SIERRA_COTTONTAILS, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
 import { WATER, sierraWorld } from './sierraWorlds'
 
-it.each([false,true])('keeps the hind soles on the ground as the small animals sit up, phone %s', mobile => {
+it.each([false,true])('keeps the hind soles on the ground as the small animals sit up and greet a visitor, phone %s', mobile => {
   for (const kind of ['cottontail','kit','chipmunk'] as const) {
     const spec = kind === 'chipmunk' ? SIERRA_CHIPMUNK.members[0] : SIERRA_COTTONTAILS.members[Number(kind === 'kit')]
     const member: CreatureMember = { spec, legs:[], x:0, z:0, hx:1, hz:0, seed:373048 }
@@ -22,13 +22,17 @@ it.each([false,true])('keeps the hind soles on the ground as the small animals s
     top.add(root)
     const batch = new FaunaBatch(), palette = materials(mobile)
     try {
-      const body = valleyHopper({ mobile, batch, palette, random:randomStream(member.seed) },root,kind,legs,trunkHeight(member))
+      const ctx = { mobile, batch, palette, random:randomStream(member.seed) }
+      const body = kind === 'chipmunk' ? chipmunk(ctx,root,legs,trunkHeight(member))
+        : cottontail(ctx,root,kind === 'kit',legs,trunkHeight(member))
       batch.build(top,palette.fur,palette.polished,false)
       const flat = () => 0, pose = newCreaturePose(legs.length), point = new THREE.Vector3()
-      for (const alert of [0,.5,1]) {
+      // Compare the quiet upright pose with the spring and twist or tail wag
+      // at the same moment. Both should keep the weight on the hind soles.
+      for (const [alert,play] of [[0,0],[.5,0],[1,0],[1,1]]) {
         standPose(member,member,flat,pose)
         settlePose(member,flat,pose)
-        const look = { alert, turn:0, pace:0, stride:0, feed:0, rest:0 }
+        const look = { alert, play, turn:0, pace:0, stride:0, feed:0, rest:0 }
         body.posture(pose,member,look)
         applyCreaturePose(body.rig,member,pose)
         body.animate(.5,look)

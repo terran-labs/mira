@@ -151,7 +151,7 @@ function brush(body: Sculpt, root: THREE.Group, hips: THREE.Group) {
     tail.rotation.z = .26*pace+.06*pace*Math.sin(wave)-.96*rise
     curve.rotation.z = .35*pace+.11*pace*Math.sin(wave-.75)-.09*rise
     tip.rotation.z = .27*pace+.17*pace*Math.sin(wave-1.6)
-    tail.rotation.y = .32*play*Math.sin(t*9.2)
+    tail.rotation.y = .52*play*Math.sin(t*9.2)
     curve.rotation.x = .16*Math.sin(.82*t)*(1-pace)+.32*flick-.46*alert*(1-pace)
     tip.rotation.x = .32*flick+.08*Math.sin(1.5*t)
   }
@@ -302,14 +302,23 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       const rise = chip ? 1.2*Math.max(feed,alert,play)*(1-rest) : .85*Math.max(alert,play)
       const dip = feed*(1-alert)
       const beat = Math.sin(2*Math.PI*stride)*pace
+      if (!chip) {
+        // A visiting rabbit springs and twists over its haunches. The leg solve
+        // that follows still has the same foot targets and room-time stride.
+        const hop = play * Math.max(0,Math.sin(t*2.9))**6
+        trunk.position.y = height + .065*hop
+        trunk.rotation.y = .22*hop*Math.sin(t*8.5)
+      }
       // The girdles pivot through the hip centres, leaving the planted feet to the existing IK.
       hips.rotation.z = .063*beat
       chest.rotation.z = -.07*beat-.052*dip+.017*Math.sin(t*3.2)*(1-pace)
       head.rotation.z = -.74*rise-.12*pace+.03*Math.sin(t*3.7)-.18*rest
         - dip*(chip ? .24+.055*Math.sin(t*24) : .53+.06*Math.sin(t*9))
       head.rotation.y = turn*alert*.83+.22*Math.sin(t*.86)*(1-alert)*(1-dip)*(1-pace)
-      head.rotation.x = .16*play*Math.sin(t*2.6)
-      nose.position.y = (chip ? -.014 : -.009)+.0012*Math.sin(t*21)*(1-.6*pace)
+      if (chip) head.rotation.z += .08*play*Math.sin(t*6.5)
+      head.rotation.x = chip ? .2*play*Math.sin(t*3.4) : .18*play*Math.sin(t*2.6)
+      const sniff = chip ? Math.sin(t*21) : (1+.4*play)*((1-play)*Math.sin(t*21)+play*Math.sin(t*28))
+      nose.position.y = (chip ? -.014 : -.009)+.0012*sniff*(1-.6*pace)
       for (const move of ears) move(t,pace,Math.max(alert,play))
       tail?.(t,pace,stride,alert,play,rise)
     },
