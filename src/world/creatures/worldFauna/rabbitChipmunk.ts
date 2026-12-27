@@ -286,6 +286,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   })
   body.finish(false,(surface,level) => { comb(surface,level) })
   const nose = features(ctx,root,head,eye,kind)
+  let earTime = NaN, earPace = 0, lastPace = 0
   return {
     rig:{root,trunk,legs:joints,fold:chip ? [.7,.35] : [.6,.3]},
     lookout:!chip,
@@ -319,7 +320,18 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       head.rotation.x = chip ? .2*play*Math.sin(t*3.4) : .18*play*Math.sin(t*2.6)
       const sniff = chip ? Math.sin(t*21) : (1+.4*play)*((1-play)*Math.sin(t*21)+play*Math.sin(t*28))
       nose.position.y = (chip ? -.014 : -.009)+.0012*sniff*(1-.6*pace)
-      for (const move of ears) move(t,pace,Math.max(alert,play))
+      if (!chip) {
+        // A car pulling away can end a detour mid-bound. Give the ears a
+        // tenth of a second to unfold without delaying the feet or the gaze.
+        const dt = t-earTime
+        if (dt > 0) earPace = Math.max(pace,earPace-10*dt)
+        // Hold a paused redraw, but take independent poses at the same time
+        // (the shield fit) and clock resets as given.
+        else if (dt !== 0 || pace !== lastPace) earPace = pace
+        earTime = t
+        lastPace = pace
+        for (const move of ears) move(t,earPace,Math.max(alert,play))
+      }
       tail?.(t,pace,stride,alert,play,rise)
     },
   }
