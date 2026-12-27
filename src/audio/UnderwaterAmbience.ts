@@ -254,7 +254,9 @@ export class UnderwaterAmbience {
       z = size > 0 ? nearestImage(at.z, listener.z, size) : at.z
       const d = Math.hypot(x - listener.x, y - listener.y, z - listener.z)
       const range = (1 - depthRamp(d, 200, 340)) / (1 + (d / 75) ** 2)
-      level = volume * whaleSongVolume.value * range * (.088 + .18 * wet)
+      // At 40 m the strongest second matches the Chime solo above
+      // water. Below, the shorter echo leaves room for the direct call.
+      level = volume * whaleSongVolume.value * range * .35 * (1 + wet)
     }
     if (this.call && (!this.call.panner || !(level > 0))) {
       // Retire a distant call, including its echo, before the first attack.
