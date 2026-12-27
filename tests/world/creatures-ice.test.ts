@@ -368,16 +368,18 @@ describe('nobody jumps', () => {
         const [a] = prev[i], [b] = now[i]
         expect(Math.hypot(b.x - a.x, b.z - a.z), `animal ${i} at ${t.toFixed(2)} s (${a.act} to ${b.act})`).toBeLessThan(10 * step)
       }
-      // A fox goes where it looks: after each leap it used to walk back to its stop tail first. At a trot its feet
-      // cover the ground it covers, .55 m a stride, and it never creeps.
+      // A fox goes where it looks: after each leap it used to walk back to its stop tail first, and into a chase it was
+      // pulled backwards and sideways. Its feet cover the ground it covers, and at a trot it never creeps.
       for (let i = now.length - 2 * plan.foxes.length; i < now.length; i++) {
         const [a, was] = prev[i] as [IceBody, FoxPose], [b, pose] = now[i] as [IceBody, FoxPose], where = `fox ${i} at ${t.toFixed(2)} s (${b.act})`
-        const ahead = (b.x - a.x) * Math.cos(b.yaw) - (b.z - a.z) * Math.sin(b.yaw)
-        // Not in play: into its chase and out of it a fox is still moved sideways.
-        if (b.act !== 'play') expect(ahead, `${where} goes backwards`).toBeGreaterThan(-.5 * step)
-        if (a.act !== 'trot' || b.act !== 'trot') continue
-        expect((pose.stride - was.stride) * .55, `${where} slides`).toBeCloseTo(ahead, 3)
-        expect(ahead, `${where} creeps`).toBeGreaterThan(.6 * step)
+        const dx = b.x - a.x, dz = b.z - a.z, ahead = dx * Math.cos(b.yaw) - dz * Math.sin(b.yaw), aside = Math.abs(dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw))
+        expect(ahead, `${where} goes backwards`).toBeGreaterThan(-.5 * step)
+        // Behind the penguins it keeps beside the line they walk, at their slow pace, also round a corner.
+        if (b.act !== 'trail') expect(aside, `${where} goes sideways`).toBeLessThan(ahead / 3 + .1 * step)
+        const stride = b.act === 'trot' ? .55 : b.act === 'play' ? .587 : 0 // metres, models/fox.ts
+        if (a.act !== b.act || !stride) continue
+        expect((pose.stride - was.stride) * stride, `${where} slides`).toBeCloseTo(ahead, 2)
+        if (b.act === 'trot') expect(ahead, `${where} creeps`).toBeGreaterThan(.6 * step)
       }
       prev = now
     }

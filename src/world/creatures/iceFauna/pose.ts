@@ -346,6 +346,17 @@ const LEAP = 2.2
 const plays = (stop: number) => stop % 3 === 1
 /** All its ways have the same time. On a short one it stays at its stop longer rather than go slower than this, metres a second. */
 const FOX_SLOWEST = 1
+/** The chase, one lap: seconds, how many of them it takes to get up to speed, metres from the middle, and over how much of the lap it gets out there. */
+const CHASE = 5.5, QUICKEN = .9, WIDE = 2.2, OUT = 2
+/** How far round a fox is after `q` seconds, radians, and how far from the middle it is there when it began at `own`. */
+const lapAt = (q: number): number => {
+  const run = (q: number) => { const u = clamp01(q / QUICKEN); return QUICKEN * u ** 3 * (1 - u / 2) + Math.max(0, q - QUICKEN) }
+  return 2 * Math.PI * (q < CHASE / 2 ? run(q) / (CHASE - QUICKEN) : 1 - run(CHASE - q) / (CHASE - QUICKEN))
+}
+const wideAt = (lap: number, own: number): number => {
+  const u = clamp01(Math.min(lap, 2 * Math.PI - lap) / OUT)
+  return own + (WIDE - own) * u ** 3 * (10 - 15 * u + 6 * u * u) // no kink in its turning where it meets the circle
+}
 
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
@@ -438,34 +449,29 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     return
   }
   if (plays(i)) {
-    // Play: a bow to the other fox, then a chase round a small loop, then back to its spot.
-    const cx = at.x, cz = at.z
-    const loop = (q: number, out: { x: number; z: number }): number => {
-      // Start and finish on their own sides, half a lap apart throughout.
-      const a = Math.atan2(oz, ox) + q * (2 * Math.PI / 5.5)
-      out.x = cx + Math.cos(a) * 2.2; out.z = cz + Math.sin(a) * 2.2
-      return -a - Math.PI / 2
-    }
+    // Play: a bow to the other fox, then a chase of one lap round the middle, out from its own side and back to it.
+    // They start and finish on their own sides, half a lap apart throughout, and each looks where it runs.
+    const own = Math.hypot(ox, oz), side = Math.atan2(oz, ox), across = yawOf(-oz, ox)
     if (s < 2) {
-      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s)) // turning to face each other
+      // Turning to face each other, and out of the bow the way it will run.
+      body.yaw = turnTo(incoming, yawOf(-ox, -oz), ease(s))
+      body.yaw = turnTo(body.yaw, across, ease((s - 1.2) / 0.8))
       pose.playBow = Math.sin(clamp01(s / 2) * Math.PI)
       pose.tailLift = 0.8 * pose.playBow
       pose.tailSway = 0.6 * Math.sin(t * 8)
       body.act = 'play'
-    } else if (s < 7.5) {
-      const k = Math.min(ease((s - 2) / 0.8), ease((7.5 - s) / 0.8))
-      const y = loop(s - 2, spotA)
-      body.x = lx + (spotA.x - lx) * k; body.z = lz + (spotA.z - lz) * k
-      // Ease into the tangent from the bow. Interpolate fixed headings
-      // so that the shortest turn cannot flip mid-stride.
-      const tangent = yawOf(ox, oz) - Math.PI / 2
-      body.yaw = s < 4.75 ? turnTo(yawOf(-ox, -oz), tangent, k) + (y - tangent)
-        : turnTo(tangent, yawOf(hx, hz), 1-k) + (y - tangent)
-      pose.gait = k > 0.2 ? 1 : 0.4
-      pose.stride = (s - 2) * 6
+    } else if (s < 2 + CHASE) {
+      const lap = lapAt(s - 2), wide = wideAt(lap, own)
+      const slope = (lap: number) => (wideAt(lap + .01, own) - wideAt(lap - .01, own)) / .02
+      body.x = at.x + Math.cos(side + lap) * wide; body.z = at.z + Math.sin(side + lap) * wide
+      body.yaw = across - lap + Math.atan2(slope(lap), wide)
+      pose.gait = Math.min(s - 2, 2 + CHASE - s) > QUICKEN / 2 ? 1 : 0.5
+      // Its feet cover the way it has run, .587 m a stride (models/fox.ts).
+      for (let k = .5; k < 12; k++) pose.stride += Math.hypot(wideAt(lap * k / 12, own), slope(lap * k / 12)) * lap / 12 / .587
       pose.tailLift = 0.4
       body.act = 'play'
     } else {
+      body.yaw = turnTo(across, yawOf(hx, hz), ease(s - 2 - CHASE))
       pose.crouch = 0.5 * ease((s - 7.5) / 1)
       pose.ears = 0.5
       pose.curl = ease((s-8)/1.4) * ease((round.stay-s)/1.4)
