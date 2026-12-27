@@ -1118,7 +1118,14 @@ export class RoomDO {
   /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
   private readonly sharedToday = new SharedPlayersToday()
   private sharedTodayFlush: Promise<void> | null = null
-  private sharedBackfilled = false
+
+  private loadPopulation(store: LobbyPopulationStore, now: number): LobbyPopulation {
+    const population = store.load(now)
+    // A quiet host may receive /presence before its first room report after a deploy.
+    // Carry over unexpired visits on either path, keeping each original deadline.
+    if (this.env.PLAYERS_TODAY) this.sharedToday.note(population.seenEntries(now), now)
+    return population
+  }
 
   /**
    * Send what the shared counter is owed (or read its total) in the background, coalescing
@@ -1190,15 +1197,12 @@ export class RoomDO {
     try {
       if (!this.population) {
         if (!store.exists()) storage.transactionSync(() => store.create())
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       }
       storage.transactionSync(() => store.report(roomKey, members, now))
       if (members) this.population.report(roomKey, members, now)
       else this.population.awaitReport(roomKey, now)
       if (this.env.PLAYERS_TODAY) {
-        // The first time, everything this host already counted, each with its own expiry, so the
-        // shared count takes it over without extending any visit.
-        if (!this.sharedBackfilled) { this.sharedToday.note(this.population.seenEntries(now), now); this.sharedBackfilled = true }
         if (members?.length) this.sharedToday.note(members.map(key => [key, now + LOBBY_POPULATION_DAY_MS] as const), now)
         this.flushSharedToday(now)
       }
@@ -1226,7 +1230,7 @@ export class RoomDO {
           const today = await this.readSharedToday(now)
           return today === null ? { online: 0 } : { online: 0, today }
         }
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       } catch {
         return undefined
       }

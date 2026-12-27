@@ -1,6 +1,5 @@
 # Staging only: a second Worker for proving a frozen build on Cloudflare before production.
-# Its own name, so its own workers.dev address and its own Durable Object namespace (rooms are
-# never shared with production). No routes and no custom domain: it cannot serve www.syn3h.com.
+# beta.mira.cc has its own rooms and online counts. Only the daily counter spans both Workers.
 name = "syn3h-staging"
 main = "server/worker.ts"
 compatibility_date = "2026-11-01"
@@ -30,6 +29,12 @@ bucket_name = "syn3h-versions"
 [[durable_objects.bindings]]
 name = "ROOMS"
 class_name = "RoomDO"
+
+# Production owns this SQLite class and its migration. See ops/RELEASE.md before deploying.
+[[durable_objects.bindings]]
+name = "PLAYERS_TODAY"
+class_name = "PlayersTodayDO"
+script_name = "syn3h"
 
 [[migrations]]
 tag = "v1"

@@ -1,4 +1,5 @@
 import { cyclePhaseFromSolarHour } from '../../sky/dayCycle'
+import type { CreaturePlan } from '../plan'
 import { creaturePose, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import type { BearLook, ElkLook } from './models'
 import type { ValleyPlan } from './plan'
@@ -114,9 +115,10 @@ export function bearPose(plan: ValleyPlan, i: number, t: number, ground: Creatur
   }
 }
 
-export function elkPose(plan: ValleyPlan, i: number, t: number, clock: number, land: CreatureGround, out: Frame, gaze?: Gaze) {
+export function elkPose(plan: ValleyPlan, i: number, t: number, clock: number, land: CreatureGround, out: Frame,
+  gaze?: Gaze, route?: CreaturePlan) {
   const { body, elk } = out
-  creaturePose(plan.plan, plan.elk, i, clock, land, body)
+  creaturePose(route ?? plan.plan, route ? 0 : plan.elk, i, clock, land, body)
   const phase = plan.plan.groups[plan.elk].members[i].seed % 700 / 100
   const interest = gaze?.weight ?? 0
   const bite = .5 + .5 * Math.sin(.61 * t + phase)

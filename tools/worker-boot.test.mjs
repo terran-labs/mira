@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 
@@ -41,6 +42,49 @@ test('the Worker entry loads in workerd and answers /status and /presence', asyn
     assert.deepEqual((await directory.json()).byRecipe, [])
     // No switch secret configured: the switch does not exist.
     assert.equal((await mf.dispatchFetch('http://localhost/overflow')).status, 404)
+  } finally {
+    await mf.dispose()
+  }
+})
+
+test('the Wrangler bindings share unique players today but keep the two lobbies separate', async () => {
+  const { unstable_readConfig } = createRequire(import.meta.url)('wrangler')
+  const [prod, beta] = ['wrangler.toml', 'wrangler.staging.toml'].map(file =>
+    unstable_readConfig({ config: root + file }))
+  const binding = (config, name) => config.durable_objects.bindings.find(b => b.name === name)
+  for (const config of [prod, beta]) assert.equal(binding(config, 'ROOMS').script_name, undefined)
+  assert.equal(binding(prod, 'PLAYERS_TODAY').script_name, undefined)
+  assert.equal(binding(beta, 'PLAYERS_TODAY').script_name, prod.name)
+  const out = await build({
+    entryPoints: [prod.main],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  // Use the actual namespace owners. Two standalone counters would pass a single-host test.
+  const workers = [prod, beta].map(config => ({
+    name: config.name, modules: true, script: out.outputFiles[0].text,
+    compatibilityDate: config.compatibility_date,
+    durableObjects: Object.fromEntries(config.durable_objects.bindings.map(binding => [
+      binding.name, { className: binding.class_name, scriptName: binding.script_name, useSQLite: true },
+    ])),
+  }))
+  const mf = new Miniflare(convertV4MiniflareOptions({ workers }))
+  try {
+    const report = async (config, populationKeys) => {
+      const rooms = await mf.getDurableObjectNamespace('ROOMS', config.name)
+      const registry = rooms.get(rooms.idFromName('#status'))
+      const players = populationKeys.length
+      const result = await registry.fetch('https://registry/report', {
+        method: 'POST', body: JSON.stringify({ room: 'public-alpine', players, active: players, populationKeys }),
+      })
+      assert.equal(result.status, 204)
+      const worker = await mf.getWorker(config.name)
+      return (await (await worker.fetch('https://lobby/presence')).json()).population
+    }
+    const [a, b, c, d] = ['a', 'b', 'c', 'd'].map(char => char.repeat(64))
+    assert.deepEqual(await report(prod, [a, b]), { online: 2, today: 2 })
+    assert.deepEqual(await report(beta, [b, c, d]), { online: 3, today: 4 })
   } finally {
     await mf.dispose()
   }

@@ -20,7 +20,6 @@ import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, movingShield } from './guards'
 import { elkSteps, type elk } from './models/elk'
 import { makeRoom } from './passing'
-import { meadowPassage } from './passage'
 import { elkKinds, planValley } from './plan'
 import { elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
 import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
@@ -61,7 +60,6 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
   const passing = makeRoom(group, clockAt, ground, data.size)
-  const passage = meadowPassage(group, ground, data.size)
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Sierra elk')
   freezeMatrix(top)
@@ -135,13 +133,12 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     if (advancing) {
       last = seconds
       const t = dayNow(), vehicles = worldVehicles()
-      const clock = passage.advance(t, clockAt(t), vehicles)
+      const clock = clockAt(t), route = passing.advance(t, clock, vehicles)
       for (const { i, frame, gaze, mark } of actors) {
         const p = frame.body
         watch(p, gaze, vehicles, data.size, dt)
-        elkPose(valley, i, t, clock, ground, frame, gaze)
-        passage.settle(i, p)
-        passing(i, t, frame, vehicles)
+        elkPose(valley, i, t, clock, ground, frame, gaze, route)
+        passing.apply(i, t, frame, vehicles, route)
         mark.x = p.x
         mark.z = p.z
         mark.heading = p.yaw
@@ -192,13 +189,14 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
     const which = memberOf(animal, 'elk')
     if (disposed || which === undefined) return
-    const clock = passage.at(t, clockAt(t)), at = planWhereabouts(plan, index, which, clock, ground)
+    const clock = clockAt(t), route = passing.at(t, clock)
+    const at = planWhereabouts(route ?? plan, route ? 0 : index, which, clock, ground)
     if (!at) return
     const calf = which > 1
     return {
       ...at, keep: MEET_BIG, company: 1, within: curiosity.value > MEET_BIG ? curiosity.value : undefined,
       tall: calf ? 1.18 : which ? 2.1 : 2.85, long: calf ? 1.9 : 3.1,
-      about: () => ({ home: valley.sites.elk!.x, way: planWay(plan, index, clock, ground) }),
+      about: () => ({ home: valley.sites.elk!.x, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
     }
   }
   const handle = { valley, frames, update, dispose, whereabouts }
