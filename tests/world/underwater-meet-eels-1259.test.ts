@@ -102,21 +102,21 @@ describe('underwater meet links (#1259)', () => {
     expect(released).toBe(1)
   })
 
-  it('routes ?meet=garden-eel to Tropic in Omega and preserves the lobby card copy', () => {
+  it('routes ?meet=garden-eel to Tropic as an underwater link and preserves the lobby card copy', () => {
     expect(MEET['garden-eel'].planet).toBe('archipelago')
     const plain = readLinkStart(new URLSearchParams('meet=garden-eel'), () => {})
     expect(plain.asks).toBe(true)
     expect(plain.card).toBe('archipelago')
-    expect(plain.vehicle).toBe('omega')
+    expect(plain.underwater).toBe(true)
     expect(plain.says('archipelago')).toBe('Garden eels live here.')
 
     const tropicAlias = readLinkStart(new URLSearchParams('planet=tropic&meet=garden-eel'), () => {})
     expect(tropicAlias.card).toBe('archipelago')
-    expect(tropicAlias.vehicle).toBe('omega')
+    expect(tropicAlias.underwater).toBe(true)
 
-    // Naming another planet does not force Omega on that planet.
+    // Naming another planet does not mark it as an underwater garden eel start.
     const wrongPlanet = readLinkStart(new URLSearchParams('planet=alpine&meet=garden-eel'), () => {})
-    expect(wrongPlanet.vehicle).toBeUndefined()
+    expect(wrongPlanet.underwater).toBeUndefined()
   })
 
   it('opens on a Tropic 8526 garden eel colony with >= 40 pt framing on desktop and phone and eels staying upright', () => {
@@ -196,11 +196,11 @@ describe('underwater meet links (#1259)', () => {
     }
   }, 120_000)
 
-  it('keeps Omega planted on the seabed for 6 seconds by pure physics alone while Buggy floats up', () => {
+  it('keeps Buggy and Omega planted on the seabed for 6 seconds by pure physics alone while Cyber floats up', () => {
     expect(buoyancyOf('omega')).toBe(0)
-    expect(buoyancyOf('buggy')).toBeGreaterThan(1)
+    expect(buoyancyOf('cyber')).toBeGreaterThan(1)
 
-    const settle = (kind: 'omega' | 'buggy') => {
+    const settle = (kind: 'buggy' | 'omega' | 'cyber') => {
       const h = harness()
       const surface = 8 // 8 m deep Tropic sand bed (seabed at y = 0)
       h.terrain.liquidHeightAt = () => surface
@@ -226,14 +226,16 @@ describe('underwater meet links (#1259)', () => {
       return { end, startY, artificialWrites }
     }
 
-    const omega = settle('omega')
-    expect(omega.artificialWrites).toBe(0)
-    expect(Math.hypot(omega.end.x, omega.end.z)).toBeLessThan(0.5)
-    expect(Math.abs(omega.end.y - omega.startY)).toBeLessThan(0.5)
-    expect(omega.end.y).toBeLessThan(3) // firmly on the seabed under 8 m of water
+    for (const kind of ['buggy', 'omega'] as const) {
+      const res = settle(kind)
+      expect(res.artificialWrites, `${kind}: artificial write`).toBe(0)
+      expect(Math.hypot(res.end.x, res.end.z), `${kind}: drifted laterally`).toBeLessThan(0.5)
+      expect(Math.abs(res.end.y - res.startY), `${kind}: rose off seabed`).toBeLessThan(0.5)
+      expect(res.end.y, `${kind}: not on seabed`).toBeLessThan(3)
+    }
 
-    const buggy = settle('buggy')
-    expect(buggy.artificialWrites).toBe(0)
-    expect(buggy.end.y).toBeGreaterThan(5) // floats off the seabed toward y = 8 surface
+    const cyber = settle('cyber')
+    expect(cyber.artificialWrites).toBe(0)
+    expect(cyber.end.y).toBeGreaterThan(5) // buoyant sealed hull floats up toward y = 8 surface
   }, 30_000)
 })
