@@ -6,12 +6,14 @@
  *
  * LINK is a served build or a published address. Nothing in the game is moved or set: the tool reads where things are and
  * presses W, A, S, D and Shift, as a hand would. It drives up to the nearest animals it can see, a kind at a time, parks in
- * the way of each, waits, and drives once round it. A link with `meet=` decides who comes first.
+ * the way of each, waits, drives once round it, and last straight at it at an ordinary speed, as a careless hand would:
+ * its shield or its own steps have to keep it out of the car. A link with `meet=` decides who comes first.
  *
  * It reports what a player would call a fault, and nothing else:
  *   an animal's body inside the car, an animal or the car that jumps over half a metre in one frame, the car moved
  *   while it is parked, an error of the page, and a drive that met nobody.
- * Writes drive.json and three pictures of each animal into OUT, and one more as the first of its bones enters the car.
+ * Writes drive.json and four pictures of each animal into OUT, the last as the car meets it, and one more as the first of
+ * its bones enters the car.
  * Open the pictures: a clean line says nothing about how it looked. Ends in DRIVE CLEAN (exit 0) or DRIVE FAULTS (exit 1).
  * A review tool, not a blocking check. On a shared machine run it as one job of its queue.
  */
@@ -21,6 +23,8 @@ import { chromium } from 'playwright-core'
 
 /** How many kinds one drive visits, how far off the next may be, metres, and when no new one is begun, seconds. */
 const KINDS = 5, REACH = 140, ENOUGH = 240
+/** The run-up to an animal, metres, and how fast it is driven at, metres a second. */
+const RUN = 26, ORDINARY = 12
 /** A jump, metres in one frame, and how far a parked car may settle on its springs. */
 const JUMP = .5, SETTLES = .15
 
@@ -44,7 +48,7 @@ setTimeout(() => { console.log('DRIVE FAULTS the eight minutes are up'); process
 function watch(JUMP) {
   const m = window.mira, t = m.terrain, scene = m.game.scene, V = m.game.camera.position.constructor
   const size = t.wrapSize ?? 0, short = v => size ? v - size * Math.round(v / size) : v
-  const drive = window.drive = { faults: [], bodies: new Map(), nearest: {}, frames: 0, slowest: 0, parked: null, news: null }
+  const drive = window.drive = { faults: [], bodies: new Map(), nearest: {}, frames: 0, slowest: 0, parked: null, news: null, aim: null }
   /** How deep the water or lava is here. `heightAt` counts sea ice as ground, as a car does. */
   const depth = (x, z) => (t.liquidHeightAt?.(x, z) ?? -Infinity) - t.heightAt(x, z)
   const begun = performance.now(), told = new Map()
@@ -116,7 +120,8 @@ function watch(JUMP) {
     const ax = Math.sin(best), az = Math.cos(best)
     const { news } = drive
     drive.news = null
-    return { ...c, off, news, aside: Math.sin(best - straight), angle: Math.atan2(ax * c.fz - az * c.fx, ax * c.fx + az * c.fz) }
+    const { aim } = drive, past = !!aim && aim.near < 6 && off > aim.near + 4
+    return { ...c, off, news, past, aside: Math.sin(best - straight), angle: Math.atan2(ax * c.fz - az * c.fx, ax * c.fx + az * c.fz) }
   }
 
   const p = new V(), nearTo = new V()
@@ -152,6 +157,12 @@ function watch(JUMP) {
       body.at = here
       const off = Math.hypot(short(here[0] - c.x), here[1] - c.y, short(here[2] - c.z))
       if (!(drive.nearest[body.who] < off)) drive.nearest[body.who] = +off.toFixed(2)
+      const aim = drive.aim?.who === body.who ? drive.aim : null
+      if (aim) {
+        // Asked for a moment early: the car is a metre or two further by the time the picture is taken.
+        if (!aim.seen && off < 3 + .12 * Math.abs(c.speed)) { aim.seen = true; drive.news = { who: body.who, meets: true } }
+        if (off < aim.near) { aim.near = off; aim.speed = Math.abs(c.speed) }
+      }
       if (off > 9) continue
       let inside = 0
       for (const bone of body.bones) {
@@ -159,7 +170,7 @@ function watch(JUMP) {
         p.set(c.x + short(nearTo.x - c.x), nearTo.y, c.z + short(nearTo.z - c.z))
         if (solids.some(one => one.containsPoint(p))) inside++
       }
-      if (inside) { if (!told.has('is inside the car, bones' + body.who)) drive.news ??= body.who; fault('is inside the car, bones', body.who, inside) }
+      if (inside) { if (!told.has('is inside the car, bones' + body.who)) drive.news ??= { who: body.who }; if (aim) aim.inside++; fault('is inside the car, bones', body.who, inside) }
     }
     requestAnimationFrame(frame)
   }
@@ -178,21 +189,21 @@ async function keys(...want) {
 const picture = async name => { const file = `${String(pictures.length + 1).padStart(2, '0')}-${name}.jpg`; await page.screenshot({ path: join(out, file), type: 'jpeg', quality: 88 }); pictures.push({ file, at: at() }) }
 let taps = 0, aside = 0
 /** Steers to within `reach` metres of a place or of an animal, given as a function. False when it did not get there in time. */
-async function go(place, speed, reach, limit) {
+async function go(place, speed, reach, limit, steady = false) {
   const until = Date.now() + limit * 1000
   let before = 0
   for (let still = 0; Date.now() < until;) {
     const goal = await place()
     if (!goal) return false
     const c = await page.evaluate(([goal, last]) => window.drive.turn(goal, last), [goal, aside])
-    if (c.news) await inTheCar(c.news)
-    if (c.off < reach) return true
+    if (c.news) await show(c.news)
+    if (c.off < reach || (steady && c.past)) return true
     if (Math.abs(c.aside) > .1) aside = c.aside
     const ahead = c.angle + (c.angle - before) * 2 // where the nose will point by the time a key is felt
     before = c.angle
     still = Math.abs(c.speed) < .4 ? still + 1 : 0
     if (still > 45) { note('stood still for 3 s and backs out'); await keys('KeyS', c.angle > 0 ? 'KeyD' : 'KeyA'); await page.waitForTimeout(1500); still = 0; continue }
-    const pace = Math.abs(c.angle) > .9 ? Math.min(speed, 4) : Math.min(speed, 2.5 + c.off * .7), want = []
+    const pace = Math.abs(c.angle) > .9 ? Math.min(speed, 4) : steady ? speed : Math.min(speed, 2.5 + c.off * .7), want = []
     if (c.speed < pace) want.push('KeyW'); else if (c.speed > pace + 2) want.push('KeyS')
     if (Math.abs(ahead) > .22 || (Math.abs(ahead) > .05 && ++taps % 3 === 0)) want.push(ahead > 0 ? 'KeyA' : 'KeyD') // small angles are tapped
     await keys(...want)
@@ -200,12 +211,12 @@ async function go(place, speed, reach, limit) {
   }
   return false
 }
-const inTheCar = who => picture(`in-the-car-${who.toLowerCase().replace(/[^a-z]+$/, '').replace(/[^a-z]+/g, '-')}`)
+const show = ({ who, meets }) => picture(`${meets ? 'meets' : 'in-the-car'}-${who.toLowerCase().replace(/[^a-z]+$/, '').replace(/[^a-z]+/g, '-')}`)
 /** Waits, and still takes the picture the moment an animal is in the car: braking is when it happens. */
 async function wait(ms) {
   for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(50)) {
     const news = await page.evaluate(() => { const { news } = window.drive; window.drive.news = null; return news })
-    if (news) await inTheCar(news)
+    if (news) await show(news)
   }
 }
 /** Brakes, lets go of everything as a player who looks on would, and says how far the car was moved after that. */
@@ -250,6 +261,16 @@ try {
       await go(async () => { const p = await him() ?? centre, angle = first + k * Math.PI / 4; return { x: p.x + 8 * Math.sin(angle), z: p.z + 8 * Math.cos(angle) } }, 7, 3, 7)
       if (k === 4) await picture(`${name}-round`)
     }
+    // Straight at it. The run-up starts where the car is, further out.
+    const from = await page.evaluate(() => window.drive.car()), it = await him()
+    if (!it) continue
+    const way = Math.atan2(from.x - it.x, from.z - it.z)
+    await go(async () => ({ x: it.x + RUN * Math.sin(way), z: it.z + RUN * Math.cos(way) }), ORDINARY, 5, 8)
+    await page.evaluate(who => { window.drive.aim = { who, near: Infinity, speed: 0, inside: 0, seen: false } }, who)
+    await go(him, ORDINARY, .5, 9, true)
+    await wait(400)
+    const met = await page.evaluate(() => { const { aim } = window.drive; window.drive.aim = null; return aim })
+    note(met.near < 6 ? `drove at ${who}: ${met.speed.toFixed(1)} m/s at the nearest, ${met.near.toFixed(2)} m from middle to middle, in the car for ${met.inside} frames` : `drove at ${who} and did not get to it`)
   }
 } catch (e) { faults.push(String(e).slice(0, 300)) }
 try { await keys(); if (start) seen = await page.evaluate(() => { const { faults, nearest, slowest, frames } = window.drive; return { faults, nearest, slowest, frames } }) } catch (e) { faults.push(`the page is gone: ${String(e).slice(0, 120)}`) }
