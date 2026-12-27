@@ -89,7 +89,7 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
       waterVisibility: 38,
     }
     const seaPlan = planTropicSea(data, { sea, seaKind: 1, frozen: false })
-    expect(seaPlan.whaleSharks.families.length).toBeGreaterThan(0)
+    expect(seaPlan.whaleSharks?.families.length ?? 0).toBeGreaterThan(0)
     try {
       const ask = (t: number, who = 'whale-shark') => fauna!.whereabouts(who, t)
       for (const [label, aspect] of [['desktop', 1280 / 720], ['phone', 390 / 844]] as const) {

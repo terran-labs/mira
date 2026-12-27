@@ -26,15 +26,16 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
 
   const adultsOf = (current: TropicSeaPlan) => {
     const out: { fi: number; mi: number }[] = []
-    for (let fi = 0; fi < current.whaleSharks.families.length; fi++) {
-      const fam = current.whaleSharks.families[fi]
+    const families = current.whaleSharks?.families ?? []
+    for (let fi = 0; fi < families.length; fi++) {
+      const fam = families[fi]
       for (let mi = 0; mi < fam.members.length; mi++) {
         if (fam.members[mi].adult) out.push({ fi, mi })
       }
     }
     if (!out.length) {
-      for (let fi = 0; fi < current.whaleSharks.families.length; fi++) {
-        for (let mi = 0; mi < current.whaleSharks.families[fi].members.length; mi++) out.push({ fi, mi })
+      for (let fi = 0; fi < families.length; fi++) {
+        for (let mi = 0; mi < families[fi].members.length; mi++) out.push({ fi, mi })
       }
     }
     return out
@@ -49,6 +50,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
     visit(report) {
       const t = Number.isFinite(shown) ? shown : dayNow()
       const ws = plan.whaleSharks
+      if (!ws) return
       for (let fi = 0; fi < ws.families.length; fi++) {
         const fam = ws.families[fi]
         for (let mi = 0; mi < fam.members.length; mi++) {
@@ -63,6 +65,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       const which = memberOf(animal, 'whale-shark')
       if (which === undefined) return undefined
       const ws = current.whaleSharks
+      if (!ws) return undefined
       const adults = adultsOf(current)
       const pick = adults[which]
       if (!pick) return undefined
@@ -104,8 +107,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       }
       if (which === 0 && adults.length > 1) {
         const instead = adults.slice(1).map((_, i) => `whale-shark:${i + 1}`)
-        const homeStop = fam.stops[0]
-        return { ...base, instead, lives: { x: homeStop?.x ?? base.x, z: homeStop?.z ?? base.z } }
+        return { ...base, instead, lives: { x: base.x, z: base.z } }
       }
       return base
     },

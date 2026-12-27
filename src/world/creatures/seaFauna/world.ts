@@ -16,7 +16,7 @@ import { reefKindFamily } from '../../terrain/reefShapes'
 import type { TerrainData } from '../../terrain/generate'
 import { RECIPE_IDS } from '../../../../shared/recipes'
 import { whaleSharkWorldSteps, planWorldWhaleSharkSteps, whaleSharkOptions, type WhaleSharkSea } from '../../water/whaleSharks/world'
-import { emptyPlan, type WhaleSharkPlan } from '../../water/whaleSharks/plan'
+import { emptyPlan as emptyWhaleSharkPlan, type WhaleSharkPlan } from '../../water/whaleSharks/plan'
 import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { structuralOccupancy } from '../../terrain/sceneryOccupancy'
 import { reefCatalog } from '../../terrain/sceneryCatalog'
@@ -104,7 +104,7 @@ export interface TropicSeaPlan {
   puffers: DwellerPlan
   dolphins: PodPlan
   turtles: PodPlan[]
-  whaleSharks: WhaleSharkPlan
+  whaleSharks?: WhaleSharkPlan
 }
 
 /** True for a world whose sea these animals belong in. The sea itself is checked by the plan. */
@@ -209,7 +209,7 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
       dolphins: emptyPod(emptySea, DOLPHIN_POD), turtles: [],
       octopuses: emptyPlan(OCTOPUS_DENS), corals: [],
       eels: emptyPlan(EEL_FIELDS), puffers: emptyPlan(PUFFER_NESTS),
-      whaleSharks: emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }),
+      whaleSharks: emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea }),
     }
   }
   const sea = yield* whaleSharkWorldSteps(data, s)
@@ -283,6 +283,6 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
     if (!round.members.length) break
     turtles.push(round)
   }
-  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyPlan({ seed: data.seed, size: data.size, sea: s.sea })
+  const whaleSharks = live ? yield* planWorldWhaleSharkSteps(data, s, whaleSharkOptions()) : emptyWhaleSharkPlan({ seed: data.seed, size: data.size, sea: s.sea })
   return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles, whaleSharks }
 }
