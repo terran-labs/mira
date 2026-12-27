@@ -1525,7 +1525,7 @@ export class MiraBuggy extends Vehicle {
     // Even with no strut on the wall, full rear traction can lever the nose over the
     // back axle on tall tyres. Let the tyres spin against a blocked nose (#1121).
     const driveShare = this.chassis === BUGGY_CHASSIS && smoothed.y > THROTTLE_DEADZONE &&
-      !this.brakes && this.noseBlocked(pos) ? 0.2 : 1
+      !this.brakes && this.noseBlocked(pos) ? 0.05 : 1
     for (let i = 0; i < this.wheelCount; i++) {
       const worldOrigin = ub.transformPointLocal(this.origins[i], this.worldOrigins[i])
       const eff = this.wheelEffects[i]
