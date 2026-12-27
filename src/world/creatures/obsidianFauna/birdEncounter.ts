@@ -16,6 +16,7 @@ const plan = CREATURE_PLANS.fireGlassBirds
 const flock = creatureKey({plan,group:0,member:0})
 export const NOTICE = 11
 const duration = 6
+const empty: readonly WorldPerson[] = []
 const ease = (t:number) => MathUtils.smoothstep(t,0,1)
 
 /** Everyone plays only the echoed invitation, including the sender. A refusal leaves the old round intact. */
@@ -62,7 +63,9 @@ function listen(part: ChimePart, x:number, z:number, hx:number, hz:number, size:
 /** Sample the ordinary round first. A hop carries both soles by the same amount and rejoins the
  * exact round, even when the bird would otherwise have started walking while the car passed. */
 export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:number, ground:CreatureGround,
-  frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars?:readonly WorldPerson[]) {
+  frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty) {
+  const dt = Number.isFinite(frames.sampled) ? Math.max(0,t-frames.sampled) : 0
+  frames.sampled = t
   const ago = pass ? t-pass.start : -Infinity
   const lift = ease((ago-.15)/1.05)*ease((duration-.65-ago)/1.25)
   const spread = ease(ago/.32)*ease((duration-ago)/.82)
@@ -78,9 +81,10 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
     }
   }
   for (let i=0;i<frames.walkers.length;i++) {
-    const {body,frame} = frames.walkers[i]
+    const walker = frames.walkers[i], {body,frame} = walker
     emberlingPose(pack,i,t,ground,body,frame)
-    if (cars?.length) clearLane(bank,EMBERLING_PACK[i].side,body,ground,cars,size)
+    const track = EMBERLING_PACK[i].side
+    if (cars.length || walker.lane!==track) walker.lane = clearLane(bank,track,body,ground,cars,size,walker.lane,dt)
     const look = frame.look
     if (song && hear && (i===1 || i===3)) {
       const attention = hear*(1-look.sleep)

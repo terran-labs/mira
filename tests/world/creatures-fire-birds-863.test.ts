@@ -14,7 +14,7 @@ import { glassBankSteps, perchOf, ROOSTS } from '../../src/world/creatures/obsid
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { settingsForRecipe } from '../../src/world/planetMap'
-import { setVehicleDeflector } from '../../src/world/people'
+import { setVehicleDeflector, type WorldPerson } from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
@@ -122,6 +122,89 @@ it('keeps feet clear and flies over a vehicle parked on the walk, the perch or t
   expect(crossings).toBe(0)
 })
 
+it('chooses the same open lane for overlapping vehicles in either local order', () => {
+  const plan = planEmberlings(bank,seed), first = birdFrames(plan,bank), second = birdFrames(plan,bank)
+  const a = {id:1,x:0,y:0,z:4.3,radius:4}
+  const b = {id:2,x:0,y:0,z:-.9,radius:1}
+  const flat = () => 0
+  for (let k=0;k<=120;k++) {
+    const t = 18+k/60
+    sampleBirds(bank,plan,2048,t,flat,first,undefined,undefined,[a,b])
+    sampleBirds(bank,plan,2048,t,flat,second,undefined,undefined,[b,a])
+    if (!k) console.info('Two vehicle leader lanes',first.walkers[0].lane,second.walkers[0].lane)
+    expect(first.walkers.map(w=>w.lane)).toEqual(second.walkers.map(w=>w.lane))
+    for (const w of first.walkers) for (const car of [a,b]) {
+      expect(Math.abs(w.lane-car.z)).toBeGreaterThan(car.radius)
+    }
+    a.z -= .002
+    b.z += .002
+  }
+})
+
+type Point = {x:number;y:number;z:number}
+
+// Closest approach over the entire relative segment. For a flyer, clip the
+// interval to the part below roof clearance before checking the plan view.
+function swept(a: Point,b: Point,from: WorldPerson,to: WorldPerson,r:number,roof=Infinity) {
+  const x = a.x-from.x, z = a.z-from.z
+  const dx = b.x-to.x-x, dz = b.z-to.z-z
+  const start = a.y-from.y, end = b.y-to.y
+  if (start>=roof && end>=roof) return false
+  const low = start>=roof ? (roof-start)/(end-start) : 0
+  const high = end>=roof ? (roof-start)/(end-start) : 1
+  const u = Math.max(low,Math.min(high,-(x*dx+z*dz)/(dx*dx+dz*dz || 1)))
+  return Math.hypot(x+dx*u,z+dz*u)<r
+}
+
+it('keeps the full path clear through drift, braking and departure under a perch', () => {
+  const plan = planEmberlings(bank,seed), flat = () => 0
+  for (const scenario of ['drift','brake','perch']) {
+    const frames = birdFrames(plan,bank)
+    const car = {id:1,x:scenario==='brake' ? 11 : scenario==='perch' ? -1.25 : 2,
+      y:.8,z:scenario==='perch' ? -8 : scenario==='drift' ? -1.2 : .2,radius:2.2,vx:0,vz:0}
+    const from = {...car}, cars = [car]
+    let samples = 0, crossings = 0, groundStep = 0, flightStep = 0
+    const points = [...frames.walkers.map(w=>w.body),...frames.wings]
+    const last = points.map(()=>({x:0,y:0,z:0}))
+    const feet = frames.walkers.flatMap(w=>w.body.feet)
+    const prints = feet.map(()=>({x:0,y:0,z:0}))
+    let footCrossings = 0
+    const hz = 60
+    // Start after landing and finish before the next ordinary flight.
+    for (let k=0;k<=20*hz;k++) {
+      const elapsed = k/hz
+      const speed = elapsed<7.5 ? 1.02 : elapsed<8 ? .98 : elapsed<11 ? 0 : elapsed<11.5 ? -.98 : -1.02
+      car.vx = scenario==='brake' ? -speed : 0
+      car.vz = scenario==='drift' ? elapsed<8 ? .3 : elapsed<12 ? 0 : -.3 : scenario==='perch' ? speed : 0
+      if (k) { car.x+=car.vx/hz; car.z+=car.vz/hz }
+      sampleBirds(bank,plan,2048,17+elapsed,flat,frames,undefined,undefined,cars)
+      for (let i=0;i<points.length;i++) {
+        const a = last[i], b = points[i]
+        if (k) {
+          const step = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+          const flying = i>=frames.walkers.length
+          if (flying) flightStep = Math.max(flightStep,step)
+          else groundStep = Math.max(groundStep,step)
+          samples++
+          if (swept(a,b,from,car,car.radius+(flying ? 1 : .42),flying ? car.radius+1 : Infinity)) crossings++
+        }
+        a.x=b.x; a.y=b.y; a.z=b.z
+      }
+      for (let i=0;i<feet.length;i++) {
+        if (k && swept(prints[i],feet[i],from,car,car.radius)) footCrossings++
+        const {x,y,z} = feet[i]
+        prints[i].x=x; prints[i].y=y; prints[i].z=z
+      }
+      Object.assign(from,car)
+    }
+    console.info('Swept vehicle paths',scenario,{hz,crossings,samples,footCrossings,footSamples:feet.length*20*hz,groundStep,flightStep})
+    expect(crossings).toBe(0)
+    expect(footCrossings).toBe(0)
+    // A single frame must never carry a bird by its whole body width.
+    expect(Math.max(groundStep,flightStep)).toBeLessThan(plan.groups[0].members[0].spec.species.radius*2)
+  }
+})
+
 it('plays only a room-approved lift, including on late join, and rejoins the same round', () => {
   const pack = planEmberlings(bank,seed), live = birdFrames(pack,bank), joined = birdFrames(pack,bank)
   const car = {id:7,x:6,y:1,z:1,vx:-5,vz:0}
@@ -196,7 +279,9 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   type Cover = { precompileMeshes(): Iterable<T.Mesh> }
   let warm: Cover | undefined
-  const game = {scene,camera,isPaused:false,add(c:Cover){ warm=c },remove(c:Cover){ if (warm===c) warm=undefined }}
+  let requests = 0, apply: (()=>void) | undefined
+  const quality = {isUltraCapturing:false,preparePostChange(_label:string,fn:()=>void){ requests++; apply=fn }}
+  const game = {scene,camera,quality,isPaused:false,worldInView:false,isApplyingQuality:false,add(c:Cover){ warm=c },remove(c:Cover){ if (warm===c) warm=undefined }}
   const ctx = {game,sampler:{heightAt:land},liquidHeightAt:()=>-10,data:{seed,size:2048}} as unknown as WorldFaunaContext
   const original = qualityProfile.value, water = trackedAcrossWater().size, before = wildlifeSourceCount()
   qualityProfile.value = profile
@@ -222,10 +307,25 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
       built = !!steps.next().done
       costs.push(performance.now()-t)
     }
+    game.worldInView = true
     family.update(0)
+    family.update(.1)
+    expect(requests).toBe(1)
+    apply!() // A transition applied the change without a covered draw.
+    quality.isUltraCapturing = true
+    family.update(.2)
+    expect(requests).toBe(1)
+    quality.isUltraCapturing = false
+    family.update(.3)
+    expect(requests).toBe(2)
+    game.isApplyingQuality = true
+    apply!()
+    family.update(.4)
     expect(family.skins.top.visible).toBe(false)
     Reflect.apply(pane.onAfterRender,pane,[])
+    game.isApplyingQuality = false
     family.update(1)
+    expect(requests).toBe(2)
     expect(family.skins.top.visible).toBe(true)
     const meshes = family.skins.top.children.filter((m):m is T.SkinnedMesh=>
       m instanceof T.SkinnedMesh && /^(Emberling|Glasswing) /.test(m.name))

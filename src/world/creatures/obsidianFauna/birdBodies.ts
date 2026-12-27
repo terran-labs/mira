@@ -25,13 +25,13 @@ import { perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { GLIDER_SIZE, gliderFrame } from './glassFlight'
 import { emberling } from './models/emberling'
 import { glasswing, glasswingOrder } from './models/glasswing'
-import { newEmberlingFrame } from './pack'
+import { EMBERLING_PACK, newEmberlingFrame } from './pack'
 
 export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
-  const walkers = plan.groups[0].members.map(member => ({
-    member, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
+  const walkers = plan.groups[0].members.map((member,i) => ({
+    member, lane:EMBERLING_PACK[i].side as number, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
   }))
-  return { walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
+  return { sampled:NaN, walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }
 
 /** The local stretch of lava acts as a broad source below the bank.
@@ -122,6 +122,9 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose() {} }
   game.add(cover,'Fire glass bird warm-up')
   let requested = false
+  // Shell can run just the apply callback during a transition. Only an
+  // actual draw sets covered. Until then another quality pass may be needed.
+  const applied = () => { requested = false }
   const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
     const coat = (i:number) => ({ mobile,palette,batch,random:randomStream(data.seed ^ (0x3e61+i*0x9e3)) })
@@ -195,9 +198,9 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   function draw(time:number,dt:number,seconds:number,vehicles:readonly WorldPerson[]) {
     // A layout change can finish after the entry sweep. Keep the group hidden
     // until the new glass has been drawn by the quality pass as well.
-    if (!covered && game.worldInView && !game.isApplyingQuality && !requested) {
+    if (!covered && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
       requested = true
-      game.quality.preparePostChange('Preparing glass wings',()=>{})
+      game.quality.preparePostChange('Preparing glass wings',applied)
     }
     if (!bodies.done) {
       if (game.worldInView) void bodies.sliced()
