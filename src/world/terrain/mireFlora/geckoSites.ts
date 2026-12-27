@@ -5,7 +5,9 @@ import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
 import type { HeightSampler } from '../sampler'
-import type { Plant, Water } from './grove'
+import { SceneryOccupancy } from '../sceneryOccupancy'
+import { stem, type Plant, type Water } from './sites'
+import type { LobeSite } from './lobeSites'
 import type { Perch } from './flora'
 
 export interface Circle {
@@ -15,9 +17,19 @@ export interface Circle {
   wall?: Perch & { cave: CavernPlacement; meshId?: number; fitMs?: number }
 }
 
+/** Test the short path between the two seats too, in case it crosses a pool boundary. */
+export function dryPath(start: Vector3, end: Vector3, water: Water) {
+  const p = new Vector3()
+  for (let i=0;i<=4;i++) {
+    p.lerpVectors(start,end,i/4)
+    if (!(p.y > water(p.x,p.z))) return false
+  }
+  return true
+}
+
 /** Surface nets smooth away small cavities. Seat both ends on the drawn wall
  * once per level and retain only its id so a distant mesh can be evicted. */
-export function fitWall(site: Circle, rock: Mesh) {
+export function fitWall(site: Circle, rock: Mesh, water?: Water) {
   const wall = site.wall
   if (!wall || wall.meshId === rock.id) return
   wall.meshId = rock.id
@@ -30,7 +42,7 @@ export function fitWall(site: Circle, rock: Mesh) {
   const { index, attributes: { position } } = rock.geometry
   const count = index?.count ?? position.count, y = ray.origin.y
   const a = new Vector3(), b = new Vector3(), d = new Vector3(), hit = new Vector3()
-  const centre = new Vector3(), normal = wall.normal
+  const centre = new Vector3(), normal = new Vector3()
   let distance = 38*38
   for (let i=0;i<count;i+=3) {
     const u = index ? index.array[i] : i, v = index ? index.array[i+1] : i+1, w = index ? index.array[i+2] : i+2
@@ -53,11 +65,16 @@ export function fitWall(site: Circle, rock: Mesh) {
   centre.x += c.centreX
   centre.z += c.centreZ
   const up = new Vector3(0, 1, 0).projectOnPlane(normal).normalize()
-  wall.start.copy(centre).addScaledVector(up, -.18)
-  wall.end.copy(centre).addScaledVector(up, .18)
+  const start = a.copy(centre).addScaledVector(up, -.18)
+  const end = b.copy(centre).addScaledVector(up, .18)
+  if (water && !dryPath(start,end,water)) return
+  wall.normal.copy(normal)
+  wall.start.copy(start)
+  wall.end.copy(end)
 }
 
-export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[], drawn?: Water) {
+export function* circleSteps(sampler: HeightSampler, water: Water, plants: readonly Plant[],
+  lobes: readonly LobeSite[], blooms: readonly { x: number; z: number }[], drawn?: Water) {
   const { data } = sampler, { size, cell } = data
   const sites: Circle[] = []
   if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
@@ -95,11 +112,21 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       }
     }
     const start = wall(y + 1.5), end = wall(y + 1.94)
-    if (start && end && start.distanceTo(end) < .7) {
+    if (start && end && start.distanceTo(end) < .7 && dryPath(start,end,water)) {
       site.wall = { start, end, normal: new Vector3(side * c.dirZ, 0, -side * c.dirX), cave: c }
     }
   }
+  // Only contact with the visible surface may depend on the camera. Search,
+  // order and score all use the same full-resolution terrain for every player.
   const ground = drawn ?? ((x: number, z: number) => sampler.heightAt(x, z))
+  const occupied = new SceneryOccupancy(size)
+  function reserve({x,z}: {x:number; z:number}, radius: number) {
+    occupied.register({x,z,radius,category:'Mire plants',clearance:0})
+  }
+  for (const p of plants) reserve(p,stem(p.kind,p.scale))
+  for (const p of lobes) reserve(p,p.radius)
+  for (const p of blooms) reserve(p,1.4)
+  const floorRadius = 2.6
   let reefs = 0
   // Follow a lily pool up onto its bank, checking the entire dance floor.
   for (const p of plants) {
@@ -110,13 +137,14 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
     for (let i = 0; i < 72; i++) {
       const a = i * 2.39996, r = 5 + i * .16
       const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a)
-      const y = ground(x, z), height = y - water(x, z)
+      const y = sampler.heightAt(x, z), height = y - water(x, z)
       if (!(height > .38 && height < 1.6) || sampler.normalAt(x, z, normal).y < .97) continue
-      if (plants.some(q => !q.floating && wrapDistance(q.x, q.z, x, z, size) < 4)) continue
+      if (occupied.overlaps(x,z,floorRadius)) continue
       let clear = true
       for (let j = 0; j < 12; j++) {
-        const px = x + 2.6 * Math.cos(j * Math.PI / 6), pz = z + 2.6 * Math.sin(j * Math.PI / 6)
-        if (!(ground(px, pz) > water(px, pz) + .12) || Math.abs(ground(px, pz) - y) > .68) clear = false
+        const px = x + floorRadius * Math.cos(j * Math.PI / 6), pz = z + floorRadius * Math.sin(j * Math.PI / 6)
+        const h = sampler.heightAt(px,pz)
+        if (!(h > water(px, pz) + .12) || Math.abs(h - y) > .68) { clear = false; break }
       }
       if (!clear) continue
       sites.push({ kind: 'reef', x, y, z, ground })

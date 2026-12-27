@@ -994,7 +994,10 @@ export class ProceduralTerrain implements Terrain {
       isFloraActive, () => this.grottos.layout(),
       this.plantWaterAt, () => this.sunDirScratch.y, game.world,
       () => this.seam?.player.state?.translation() ?? this.seam?.player.body.translation(), this.caverns, game,
-      (x,z) => this.renderHeightAt(x,z)), 'Mire flora')
+      (x,z) => this.renderHeightAt(x,z), () => {
+        ensureStarBlooms()
+        return this.starBlooms?.sites ?? []
+      }), 'Mire flora')
     yield
     this.obsidianFlora = game.add(new ObsidianFlora(game.scene, this.sampler, game.camera, isFloraActive, () => this.grottos.layout(),
       () => {

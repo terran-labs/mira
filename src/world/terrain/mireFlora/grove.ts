@@ -26,9 +26,8 @@ import { paintVeins, surface } from './surface'
 import type { FloraWheels } from '../springFlora'
 import { lobeSurface } from './lobeSurface'
 import { lobeGrove } from './lobeGrove'
-import { mirePlants } from './planting'
+import { mireBlooms, mirePlants } from './planting'
 import { poolFits, type Site, type Water } from './sites'
-
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export { mirePlantStack, mireSites, poolFits, type Plant, type Site, type Water } from './sites'
@@ -57,13 +56,14 @@ export const MIRE_LOD = registerLodKind({
   reaches: () => [(view.small ? 18 : 40) * view.detail, (view.small ? 50 : 105) * view.detail],
 })
 
-export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[], drawn?: Water) {
+export function* prepareGrove(sampler: HeightSampler, level: Water, grottos: readonly Site[], drawn?: Water,
+  blooms?: readonly { x: number; z: number }[]) {
   const { plants: sites, lobes } = mirePlants(sampler, level, grottos)
   if (!sites.length) return null
   if (!isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings }), 'fauna:mire-geckos')) {
     return { sites, lobes, enabled: false, circles: [], searchMs: 0 }
   }
-  const search = circleSteps(sampler, level, sites, drawn)
+  const search = circleSteps(sampler, level, sites, lobes, blooms ?? mireBlooms(sampler, level, grottos), drawn)
   let searchMs = 0
   for (;;) {
     const t = performance.now()
@@ -104,7 +104,7 @@ export function createGrove(scene: T.Scene, sampler: HeightSampler, level: Water
     }
   })
   const field = new LodField(MIRE_LOD, items.length)
-  const geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, caves, game)
+  const geckos = createGeckos(scene, sampler, prepared.enabled ? items : [], prepared, level, caves, game)
   if (!defer) geckos.finish()
   const physics = new AstraFloraPhysics(world, size)
   const springPlants: SpringPlantSite[] = []

@@ -166,12 +166,21 @@ it('keeps sites searchable before sculpting and seats a nearby band before uncov
 it('stretches the skin above a sloping bank and keeps each singer planted', () => {
   const scene = new T.Scene()
   // Curvature makes an unscaled foot sample miss the surface even after tilting the animal.
-  const ground = (x: number, z: number) => .12*x + .024*(x*x + z*z)
+  let lift = 0
+  const ground = (x: number, z: number) => lift + .12*x + .024*(x*x + z*z)
   const grove = createGrove(scene,terrain('swamp'),()=>0,[],undefined,undefined,{
-    sites: [], enabled: true, searchMs: 0, circles: [{kind:'reef', x:0, y:0, z:0, ground}],
+    sites: [], lobes: [], enabled: true, searchMs: 0, circles: [{kind:'reef', x:0, y:0, z:0, ground}],
   })!
   const {cast,stages,concert} = grove.geckos
   const stage = stages[0]
+  // A finer triangle arrives after the band was planted. Only its visible contacts move.
+  lift = .25
+  grove.geckos.update(1/30,stage.site,true)
+  expect(stage.site.y).toBe(0)
+  const pad = new T.Matrix4()
+  stage.pads.getMatrixAt(0,pad)
+  const centre = new T.Vector3().setFromMatrixPosition(pad)
+  expect(Math.abs(centre.y-ground(centre.x,centre.z))).toBeLessThan(.1)
   let seconds = 0
   concert.clock = () => ({seconds,cheering:false})
   try {

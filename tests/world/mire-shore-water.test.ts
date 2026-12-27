@@ -4,6 +4,8 @@ import { params, worldLavaAltitude, worldSeed } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game, System } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
+import { composeTiltedMatrix } from '../../src/world/terrain/astraFloraPhysics'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
@@ -47,10 +49,11 @@ async function planted({ terrain, systems }: ReturnType<typeof build>) {
   const plants = grove.sites.map(({ kind, scale, yaw, floating, ...p }) => ({ kind, scale, yaw, floating, at: at(p) }))
   return {
     trees: plants.filter(p => !p.floating),
-    lobes: grove.cups!.items.map(({ p }) => ({ kind: p.kind, at: at(p) })),
+    lobes: (grove.cups?.items ?? []).map(({ p }) => ({ kind: p.kind, at: at(p) })),
     mushrooms: terrain['grottos'].layout().flatMap(g => g.plants.map(at)),
     pads: plants.filter(p => p.floating),
-    blooms: blooms.sites.map(p => ({ scale: p.scale, yaw: p.yaw, at: at(p) })),
+    blooms: (blooms?.sites ?? []).map(p => ({ scale: p.scale, yaw: p.yaw, at: at(p) })),
+    bands: terrain.geckoRaves?.map(at),
     animals: terrain['faunaSea'],
   }
 }
@@ -85,6 +88,65 @@ it('keeps every tree of the Mire where it stands, and gives a player who was the
   expect(await planted(host)).toEqual(before)
   host.terrain.dispose()
 }, 120_000)
+
+// A camera-dependent height once sent two friends to different concerts.
+it('shares the public Mire floors across cameras and keeps the music clear of plants as water settles', async () => {
+  setSeaClock(() => clock)
+  async function visit(phone: boolean) {
+    applyPlanet('swamp', 562949)
+    params.set(qualityProfile.def.id,phone ? 1 : 2)
+    params.set(qualityLevel.def.id,phone ? 2 : 3)
+    snapSeaLevel()
+    const world = build(), { terrain } = world
+    const results = []
+    try {
+      for (const level of [0,2,-1]) {
+        params.set(worldLavaAltitude.def.id,level)
+        clock += 10
+        expect(seaSettled()).toBe(true)
+        expect(seaLevel()).toBe(level)
+        const camera = terrain['game'].camera
+        camera.position.set(phone ? -820 : 600,8,phone ? -850 : 120)
+        terrain['meshes'].updateLod(camera.position)
+        await planted(world)
+        const grove = terrain['mireFlora']['grove']!
+        const {sites,climbs} = grove.geckos
+        const reefs = sites.filter(s => s.kind === 'reef')
+        const caves = sites.length-reefs.length
+        console.log('Public Mire',phone ? 'phone' : 'desktop',level,'m',reefs.length,'reefs',caves,'caves')
+        if (!level) {
+          expect(reefs.length).toBeGreaterThan(0)
+          expect(caves).toBeGreaterThan(0)
+        }
+        const obstacles = [
+          ...grove.sites.map(p => ({...p,radius:stem(p.kind,p.scale)})),
+          ...(grove.cups?.items ?? []).map(item => item.p),
+          ...(terrain['starBlooms']?.sites ?? []).map(p => ({...p,radius:1.31})),
+        ]
+        for (const site of reefs) {
+          expect(site.y).toBe(terrain['sampler'].heightAt(site.x,site.z))
+          const nearest = Math.min(...obstacles.map(p =>
+            wrapDistance(site.x,site.z,p.x,p.z,terrain.data.size)-p.radius))
+          expect(nearest).toBeGreaterThan(0)
+        }
+        for (const {host,perch} of climbs) {
+          const transform = new T.Matrix4()
+          if (host) {
+            const {x,y,z,yaw,scale} = host.p
+            composeTiltedMatrix(transform,x,y,z,yaw,scale,scale,scale,host.tilt)
+          }
+          for (const t of [0,.5,1]) {
+            const p = new T.Vector3().lerpVectors(perch.start,perch.end,t).applyMatrix4(transform)
+            expect(p.y).toBeGreaterThan(terrain['plantWaterAt'](p.x,p.z))
+          }
+        }
+        results.push(sites.map(s => [s.kind,...at(s),s.score.name]))
+      }
+    } finally { terrain.dispose() }
+    return results
+  }
+  expect(await visit(true)).toEqual(await visit(false))
+},120_000)
 
 it('lets a vehicle drive out of a star-bloom that came up under it, and is solid after that', () => {
   applyPlanet('swamp', 1); snapSeaLevel()

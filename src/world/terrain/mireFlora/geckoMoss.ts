@@ -143,30 +143,32 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
     geometry = cushion(tips,mobile,false)
     geometry.setAttribute('mossHue',far.getAttribute('mossHue'))
     geometry.setAttribute('mossPhase',far.getAttribute('mossPhase'))
-    for (const [i,site] of sites.entries()) {
+    for (let i=0;i<sites.length;i++) {
       yield
-      const mesh = pads[i]
-      const matrix = new T.Matrix4(), up = new T.Vector3(0,1,0)
-      const rot = new T.Quaternion(), scale = new T.Vector3(), normal = new T.Vector3()
-      const ground = site.ground
-      for (let j = 0; j < count; j++) {
-        const {x,z,size:w,angle:a} = patches[j], u = x+site.x, v = z+site.z
-        normal.set(ground(u-w,v)-ground(u+w,v),2*w,ground(u,v-w)-ground(u,v+w)).normalize()
-        rot.setFromUnitVectors(up,normal).multiply(new T.Quaternion().setFromAxisAngle(up,a))
-        matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
-        mesh.setMatrixAt(j,matrix)
-      }
-      for (const index of centres) {
-        const {x,z} = patches[index]
-        pools[i].push(fitPool(site,x,z))
-      }
+      seat(i)
     }
+  }
+  function seat(i: number) {
+    const site = sites[i]
+    const mesh = pads[i]
+    const matrix = new T.Matrix4(), up = new T.Vector3(0,1,0)
+    const rot = new T.Quaternion(), scale = new T.Vector3(), normal = new T.Vector3()
+    const ground = site.ground
+    for (let j = 0; j < count; j++) {
+      const {x,z,size:w,angle:a} = patches[j], u = x+site.x, v = z+site.z
+      normal.set(ground(u-w,v)-ground(u+w,v),2*w,ground(u,v-w)-ground(u,v+w)).normalize()
+      rot.setFromUnitVectors(up,normal).multiply(new T.Quaternion().setFromAxisAngle(up,a))
+      matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
+      mesh.setMatrixAt(j,matrix)
+    }
+    mesh.instanceMatrix.needsUpdate = true
+    centres.forEach((j,k) => { pools[i][k] = fitPool(site,patches[j].x,patches[j].z) })
   }
   const warm = new T.InstancedMesh(far,mat,1)
   warm.visible = warm.frustumCulled = false
   scene.add(warm)
   return {
-    pads, pools, wave, plant, centres,
+    pads, pools, wave, plant, centres, seat,
     detail(mesh: T.InstancedMesh, distance: number) {
       if (geometry) mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
     },

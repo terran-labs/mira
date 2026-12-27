@@ -14,10 +14,10 @@ import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import type { Perch } from './flora'
-import type { Plant } from './grove'
+import type { Plant, Water } from './sites'
 import { createMoss, mossWave } from './geckoMoss'
 import { dayNow } from '../../sky/dayCycle'
-import { fitWall, type Circle } from './geckoSites'
+import { dryPath, fitWall, type Circle } from './geckoSites'
 
 const { sin, cos, PI } = Math
 const tau = PI * 2
@@ -67,21 +67,27 @@ function* plantFeet(perch: Perch, plant: T.Mesh) {
 }
 
 export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host[],
-  prepared: { circles: Circle[]; searchMs: number },
+  prepared: { circles: Circle[]; searchMs: number }, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
   const { circles, searchMs } = prepared
   const sites = circles.map((site,i) => ({ ...site, score: scoreForSite(seed,i) }))
   const concert = new GeckoConcert(sites, size, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
-    ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock))] : [])
+    ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
   const random = rng(seed ^ 1388)
   const pathsByHost: { perch: Perch; host?: Host; site?: Circle; phase: number }[] = []
   for (const site of sites) if (site.wall) pathsByHost.push({ site, perch: site.wall, phase: random() * tau })
+  const plant = new T.Matrix4(), start = new T.Vector3(), end = new T.Vector3()
   for (const host of items) {
     const paths = host.tiers[0].mesh.geometry.userData.perches as Perch[] | undefined
     if (!paths?.length || random() > .42) continue
-    pathsByHost.push({ host, perch: paths[Math.floor(random() * paths.length)], phase: random() * tau })
+    const perch = paths[Math.floor(random() * paths.length)], phase = random() * tau
+    const { x,y,z,yaw,scale } = host.p
+    composeTiltedMatrix(plant,x,y,z,yaw,scale,scale,scale,host.tilt)
+    start.copy(perch.start).applyMatrix4(plant)
+    end.copy(perch.end).applyMatrix4(plant)
+    if (dryPath(start,end,water)) pathsByHost.push({ host, perch, phase })
   }
   const contacts = new Map<Perch,number[][]>()
   const climbs: (typeof pathsByHost[number] & {
@@ -245,23 +251,37 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     const pads = moss.pads[index]
     const players = roles.map((role, i) => {
       const a = tau * i / roles.length, x = 1.48 * sin(a), z = -1.48 * cos(a)
-      const n = new T.Vector3(floor(x - .5, z) - floor(x + .5, z), 1,
-        floor(x, z - .5) - floor(x, z + .5)).normalize()
-      const y = floor(x, z)
       const size = role === 'low' ? 1.22 : role === 'middle' ? 1.04 : role === 'high' ? .84 : .94
-      const resident = geckoResident(site.x + x, site.y + y, site.z + z,size)
+      const y = site.kind === 'reef' ? sampler.heightAt(site.x+x,site.z+z) : site.y+floor(x,z)
+      const resident = geckoResident(site.x+x,y,site.z+z,size)
       resident.root.rotation.y = -a - PI/2
-      const tilt = new T.Matrix4().makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up,n))
-      const frame = new T.Matrix4().makeRotationY(-a-PI/2).premultiply(tilt)
-      const feet = [-1,1].flatMap(s => [-1,1].map(e => {
-        const foot = new T.Vector3(e > 0 ? .24 : -.39,0,s*.39).multiplyScalar(size).applyMatrix4(frame)
-        // The wrist travels along the surface normal, so project the vertical gap.
-        const h = (floor(x+foot.x,z+foot.z)-y-foot.y)*n.y/size
-        return [h,h]
-      }))
-      return { x,y,z,a,role,resident,tilt,feet,size }
+      return { x,y:y-site.y,z,a,role,resident,tilt:new T.Matrix4(),feet:[] as number[][],size }
     })
-    return { site, pads, players, pools: moss.pools[index] }
+    // The map mark and shields keep their shared positions. Only the visible
+    // pose follows the finer ground triangles that arrive as the camera nears.
+    function seat() {
+      for (const p of players) {
+        const {x,z,a,size} = p
+        const n = new T.Vector3(floor(x - .5, z) - floor(x + .5, z), 1,
+          floor(x, z - .5) - floor(x, z + .5)).normalize()
+        p.y = floor(x,z)
+        p.tilt.makeRotationFromQuaternion(new T.Quaternion().setFromUnitVectors(up,n))
+        const frame = new T.Matrix4().makeRotationY(-a-PI/2).premultiply(p.tilt)
+        p.feet = [-1,1].flatMap(s => [-1,1].map(e => {
+          const foot = new T.Vector3(e > 0 ? .24 : -.39,0,s*.39).multiplyScalar(size).applyMatrix4(frame)
+          // The wrist travels along the surface normal, so project the vertical gap.
+          const h = (floor(x+foot.x,z+foot.z)-p.y-foot.y)*n.y/size
+          return [h,h]
+        }))
+      }
+    }
+    seat()
+    function followGround() {
+      if (site.kind !== 'reef' || !players.some(p => Math.abs(floor(p.x,p.z)-p.y) > .1)) return
+      seat()
+      moss.seat(index)
+    }
+    return { site, pads, players, pools: moss.pools[index], followGround }
   })
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
@@ -313,6 +333,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }
       const beat = pulse(seconds, cheering, stage?.site.score)
       if (stage) {
+        if (!game?.isPaused) stage.followGround()
         mossWave(beat, moss.wave.value)
         const {site,pads,players} = stage, {x,z} = pads.position
         const fade = 1-T.MathUtils.smoothstep(nearest,reach*.8,reach)

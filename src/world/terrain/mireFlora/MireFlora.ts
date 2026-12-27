@@ -30,6 +30,7 @@ export class MireFlora implements System {
     private caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
     private game?: Game,
     private drawn?: Water,
+    private blooms?: () => readonly { x: number; z: number }[],
   ) {}
 
   get geckos() { return this.grove?.geckos }
@@ -86,7 +87,7 @@ export class MireFlora implements System {
       this.retryAt = 0
       this.plantedSea = seaLevel()
       const grottos = this.grottos()
-      const work = prepareGrove(this.sampler, this.level, grottos, this.drawn)
+      const work = prepareGrove(this.sampler, this.level, grottos, this.drawn, this.blooms?.())
       const self = this
       await runSliced((function* () {
         while (revision === self.revision) {
