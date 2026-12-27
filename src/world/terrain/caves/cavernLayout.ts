@@ -439,11 +439,10 @@ function findThroughTunnel(
   STEP = 24,
   /** Search only round these points (where the usual grid's sites failed the approach rule). */
   around?: readonly [number, number][],
-  survey = false,
 ): CavernPlacement | null {
   const half = data.size / 2
   const legacy = isPreSierraSavedAlpine(data.settings)
-  if (!legacy && !survey && spec.archetype === 'tight-tunnel') {
+  if (!legacy && spec.archetype === 'tight-tunnel') {
     // The old low crown pinched the outer wheel tracks against the
     // weathered jambs. Survey for the wider envelope from the outset.
     spec = { ...spec, tunnelHeight: 6.6, tunnelHalf: 5.3 }
@@ -632,7 +631,7 @@ function findThroughTunnel(
           const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
           score += Math.sqrt(dx * dx + dz * dz) * 0.55
         }
-        if (legacy || survey) {
+        if (legacy) {
           if (score < bestScore) {
             best = {
               ...cand,
@@ -665,7 +664,7 @@ function findThroughTunnel(
       }
     }
   }
-  if (!legacy && !survey && deferred.length > 0) {
+  if (!legacy && deferred.length > 0) {
     // Evaluate candidates in ascending score order; a second bend sign is only eligible
     // if its primary bend sign beat the running best score and failed network checks.
     const checkNetwork = (candidate: CavernPlacement): boolean => {
@@ -703,7 +702,7 @@ function findThroughTunnel(
 }
 
 /** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
-export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], survey = false): CavernPlacement[] {
+export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[]): CavernPlacement[] {
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all = [...existing]
@@ -724,15 +723,15 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   const preSierra = isPreSierraSavedAlpine(data.settings)
   const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
     ? [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
     ]
     : [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar),
+      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar),
     ]
   const grand = first([24, 12, 8], grandSpecs)
   if (grand) {
@@ -740,8 +739,8 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
     all.push(grand)
   }
   const tight = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, survey),
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, survey),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar),
+    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar),
   ])
   if (tight) {
     placed.push(tight)
@@ -1057,15 +1056,17 @@ export const cavernPass: TerrainPass = {
       const glacial = data.settings.look === LOOK_GLACIAL
       if (glacial) {
         const options = placed.slice()
-        // Disposable candidate survey: skip branch/loop generation because upgradeGlacialYetiHomeCave
-        // evaluates only main-bore portals/meadows and restores every non-home candidate (#1424).
         const survey = (c: CavernPlacement) => {
+          // Through-tunnels from findMountainTunnels already carry their branches and loops;
+          // avoid redundant second branch/loop passes during the Glacial home survey (#1424).
+          if (!c.through) attachCavernBranches(data, sampler, c, options)
           const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
+          if (!c.through) attachCavernNetworkEnhancements(data, sampler, extended, options)
           carveCavern(data, extended)
           options.push(extended)
         }
         if (site) survey(site)
-        for (const t of findMountainTunnels(data, options, true)) survey(t)
+        for (const t of findMountainTunnels(data, options)) survey(t)
         for (const v of findVolcanoChambers(data, options)) survey(v)
         for (const b of findHillsideBurrows(data, options)) survey(b)
         const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)

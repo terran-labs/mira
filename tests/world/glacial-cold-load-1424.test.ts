@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics } from '../../src/core/physics'
@@ -74,16 +75,10 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(yeti.kind).toBe('through-tunnel')
     expect(yeti.archetype).toBe('tight-tunnel')
     expect(yeti.length).toBe(82)
-    expect(yeti.branches?.length ?? 0).toBe(0)
-    expect(yeti.loops?.length ?? 0).toBe(0)
-    expect(yeti.yetiSanctuary!.hearthX).toBeCloseTo(yeti.yetiSanctuary!.hearthX, 4)
-
-    const throughs = caverns.filter(c => c.kind === 'through-tunnel' && !c.yetiSanctuary)
-    expect(throughs.length).toBe(2)
-    for (const t of throughs) {
-      expect(t.branches?.length ?? 0).toBeGreaterThanOrEqual(2)
-      expect(t.loops?.length ?? 0).toBeGreaterThanOrEqual(1)
-    }
+    expect(yeti.branches?.length ?? 0).toBeGreaterThanOrEqual(2)
+    expect(yeti.loops?.length ?? 0).toBeGreaterThanOrEqual(1)
+    const hash = createHash('sha256').update(JSON.stringify(caverns)).digest('hex').slice(0, 16)
+    expect(hash).toBe('4b8571782ae26f05')
   })
 
   it('defers distant Yeti sanctuary 1 m near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {
