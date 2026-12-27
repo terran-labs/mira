@@ -2,24 +2,29 @@ import * as T from 'three/webgpu'
 import type { Terrain } from '../../world/Terrain'
 import type { MiraBuggy } from '../MiraBuggy'
 import type { Vehicle } from '../Vehicle'
-import { FIXED_DT } from '../../core/physics'
+import {
+  FIXED_DT, GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WALKER, groups, isTerrainFloor, RAPIER, WALKER_ONLY_GROUPS,
+} from '../../core/physics'
 import type { PlayerSwapPose } from '../swap'
 import type { Rey } from './Rey'
 import { EXIT_X, EXIT_YAW, EXIT_Z } from './buggyExit'
 import { boardingGround, canTransfer } from './omegaTransfer'
 import { REY_REST_HEIGHT } from './params'
 
-type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>
+type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'meetClear'>
 export type Boarding = NonNullable<ReturnType<typeof planBoarding>>
 
 const STILL_SECONDS = .25
 const STILL_STEPS = Math.ceil(STILL_SECONDS / FIXED_DT)
 const RIM_TRAVEL = .001
 
-function supported(vehicle: Vehicle) {
+function planted(vehicle: Vehicle) {
+  return vehicle.wheelsGrounded >= (vehicle.kind === 'buggy' ? 4 : 2) && !vehicle.body.isKinematic()
+}
+
+function permitted(vehicle: Vehicle) {
   const { x, y, z, w, brakes, special, fire, zorb } = vehicle.input
-  return vehicle.wheelsGrounded >= (vehicle.kind === 'buggy' ? 4 : 2)
-    && !(x || y || z || w || brakes || special || fire || zorb || vehicle.zorbed)
+  return planted(vehicle) && !(x || y || z || w || brakes || special || fire || zorb || vehicle.zorbed)
 }
 
 /** Supported suspensions can oscillate forever on a bank. Bound travel at
@@ -35,7 +40,8 @@ export class BuggyRest {
   private total = 0
 
   sample(vehicle?: Vehicle): void {
-    if (!vehicle || !supported(vehicle) || vehicle.body.isKinematic()) {
+    // An input can veto a climb, but it cannot erase motion during that tick.
+    if (!vehicle) {
       this.owner = undefined
       return
     }
@@ -49,7 +55,7 @@ export class BuggyRest {
       this.total += step - this.steps[this.cursor]
       this.steps[this.cursor] = step
       this.cursor = (this.cursor + 1) % STILL_STEPS
-      if (this.count < STILL_STEPS) this.count++
+      this.count = planted(vehicle) ? Math.min(this.count + 1, STILL_STEPS) : 0
     }
     this.p.copy(p)
     this.q.set(q.x, q.y, q.z, q.w)
@@ -65,7 +71,7 @@ export class BuggyRest {
   }
 
   ready(vehicle: Vehicle, pose: PlayerSwapPose) {
-    if (!supported(vehicle)) return false
+    if (!permitted(vehicle)) return false
     // A resting pose can start without a history. Once sampled, a stop
     // cannot erase the distance travelled just before the press.
     const tracked = this.owner === vehicle
@@ -75,6 +81,37 @@ export class BuggyRest {
     const v = pose.linvel, w = pose.angvel
     return travel < RIM_TRAVEL
       && (Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z)) * STILL_SECONDS < RIM_TRAVEL
+  }
+}
+
+const APPROACH_GROUPS = groups(GROUP_WALKER | GROUP_VEHICLE, GROUP_TERRAIN | GROUP_VEHICLE)
+
+/** The cached chassis stays disabled. A walker meets its fixed surfaces
+ * without pushing the suspension or leaving momentum for the next drive. */
+export class ParkedBuggy {
+  private readonly boundary: RAPIER.Collider[]
+
+  constructor(readonly car: MiraBuggy, private readonly world: RAPIER.World) {
+    this.boundary = [car.hull, car.roof, car.skid].map(part => {
+      const p = part.translation()
+      return world.createCollider(new RAPIER.ColliderDesc(part.shape)
+        .setTranslation(p.x, p.y, p.z).setRotation(part.rotation()).setCollisionGroups(WALKER_ONLY_GROUPS))
+    })
+  }
+
+  clearLeg(rey: Rey, a: T.Vector3, b: T.Vector3): boolean {
+    const from = this.car.object.localToWorld(a.clone())
+    const delta = this.car.object.localToWorld(b.clone()).sub(from)
+    // Sweep his whole capsule to the sill. Ignore the supporting floor
+    // and the parked surfaces he needs to reach.
+    return !this.world.castShape(from, rey.body.rotation(), delta, rey.body.collider(0).shape, 0, 1, true,
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, APPROACH_GROUPS, undefined, rey.body,
+      c => !isTerrainFloor(c) && !this.boundary.includes(c))
+  }
+
+  dispose() {
+    for (const part of this.boundary) this.world.removeCollider(part, false)
+    this.car.object.removeFromParent()
   }
 }
 
@@ -96,8 +133,9 @@ function boardingFloor(car: MiraBuggy, terrain: Ground, x: number, z: number) {
 
 /** Only a Buggy left by this rider can be boarded. The swapper keeps that
  * identity separate from all the cars it prewarms behind the loading screen. */
-export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrain: Ground,
+export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | undefined, terrain: Ground,
   pose: PlayerSwapPose, wasHeld: boolean, rest: BuggyRest) {
+  const entering = !!parked
   const current = entering ? rey : car
   const entry = car.getEntryPoints()
   if (!entry || car.kind !== 'buggy' || car.detached || !car.object.visible || !rest.ready(current, pose)
@@ -106,8 +144,10 @@ export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrai
   const origin = boardingFloor(car, terrain, 0, 0)
   if (!Number.isFinite(origin) || Math.abs(origin + car.restHeight()) > .18) return
   const x = Math.cos(EXIT_YAW) * .128, z = Math.sin(EXIT_YAW) * .128
-  const left = entering ? boardingFloor(car, terrain, -1.11, -.155) : boardingFloor(car, terrain, EXIT_X - x, EXIT_Z + z)
-  const right = entering ? boardingFloor(car, terrain, -1.12, .16) : boardingFloor(car, terrain, EXIT_X + x, EXIT_Z - z)
+  const leftX = entering ? -1.11 : EXIT_X - x, leftZ = entering ? -.155 : EXIT_Z + z
+  const rightX = entering ? -1.12 : EXIT_X + x, rightZ = entering ? .16 : EXIT_Z - z
+  const left = boardingFloor(car, terrain, leftX, leftZ)
+  const right = boardingFloor(car, terrain, rightX, rightZ)
   if (!Number.isFinite(left + right) || Math.abs(left - right) > .09 || Math.abs(right - origin) > .15) return
   const ground = [left, right] as const
   const outlet = car.object.localToWorld(new T.Vector3(EXIT_X, (left + right) / 2, EXIT_Z))
@@ -115,7 +155,7 @@ export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrai
   const f = new T.Vector3(-Math.sin(EXIT_YAW), 0, -Math.cos(EXIT_YAW)).applyQuaternion(car.object.quaternion)
   const heading = Math.atan2(-f.x, -f.z)
   const route: T.Vector3[] = []
-  if (entering) {
+  if (parked) {
     // The render pose may still be one interpolation behind a teleport.
     const start = car.object.worldToLocal(new T.Vector3().copy(pose.position))
     if (Math.hypot(start.x, start.z) > 3) return
@@ -128,6 +168,7 @@ export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrai
     }
     route.push(new T.Vector3(-.997, .866 + (left + right) / 2, .013))
     const point = new T.Vector3()
+    const radius = rey.body.collider(0).radius()
     let previous = start.y - REY_REST_HEIGHT
     for (let i = 1; i < route.length; i++) {
       const a = route[i - 1], b = route[i]
@@ -136,12 +177,26 @@ export function planBoarding(car: MiraBuggy, rey: Rey, entering: boolean, terrai
         point.lerpVectors(a, b, j / count)
         const y = boardingFloor(car, terrain, point.x, point.z)
         if (!Number.isFinite(y) || Math.abs(y - previous) > .16) return
+        car.object.localToWorld(point)
+        if (terrain.meetClear?.(point.x, point.z, radius) === false) return
         previous = y
       }
       if (i < route.length - 1) b.y = previous + REY_REST_HEIGHT
+      if (!parked.clearLeg(rey, a, b)) return
     }
   }
   const at = entering ? car.object.position.clone() : outlet
   const facing = entering ? car.object.quaternion.clone() : new T.Quaternion().setFromAxisAngle(T.Object3D.DEFAULT_UP, heading)
-  return { entering, car, rey, entry, ground, at, facing, route }
+  // Water and support can change between the press and the last footfall.
+  // Probe the original contact heights in the moving car's frame.
+  const probe = new T.Vector3()
+  function supportedAt(x: number, y: number, z: number) {
+    car.object.localToWorld(probe.set(x, y, z))
+    const h = boardingGround(terrain, probe.x, probe.y + REY_REST_HEIGHT, probe.z)
+    return Math.abs(h - probe.y) <= .15
+  }
+  const supported = (approach?: T.Vector3) => supportedAt(0, origin, 0)
+    && supportedAt(leftX, left, leftZ) && supportedAt(rightX, right, rightZ)
+    && (!approach || supportedAt(approach.x, approach.y - REY_REST_HEIGHT, approach.z))
+  return { entering, car, rey, entry, ground, at, facing, route, supported }
 }

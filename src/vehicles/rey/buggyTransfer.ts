@@ -32,6 +32,9 @@ export class BuggyTransfer {
   private readonly forward = new T.Vector3()
 
   get entering() { return this.plan.entering }
+  get supported() {
+    return this.finished || this.plan.supported(this.climb ? undefined : this.rig.object.position)
+  }
   get active() { return this.entering ? this.plan.car : this.plan.rey }
   private get car() { return this.plan.car }
   private get rig() { return this.plan.rey.rig }

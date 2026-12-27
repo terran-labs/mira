@@ -1024,7 +1024,7 @@ export class Rey extends Vehicle {
     // (b) Speeding nearby vehicles in this same physics world (deflects both away gently before contact; zero violence!).
     const wrapSize = this.terrain.wrapSize ?? 0
     for (const other of activeVehicles) {
-      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid()) continue
+      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid() || !other.body.isEnabled()) continue
       const op = other.body.translation()
       const ov = other.body.linvel()
       const rx = wrapSize > 0 ? wrapDelta(p.x, op.x, wrapSize) : op.x - p.x
@@ -1160,7 +1160,10 @@ export class Rey extends Vehicle {
     this.towTimer = 0
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     resetAirGyroState(this.boardArming)
     this.resetMotion = true

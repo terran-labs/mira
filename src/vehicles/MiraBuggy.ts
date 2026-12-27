@@ -2658,7 +2658,10 @@ export class MiraBuggy extends Vehicle {
     if (parked) this.resetTransientState()
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetTransientState()
   }

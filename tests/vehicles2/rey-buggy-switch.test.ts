@@ -16,7 +16,7 @@ import { harness } from './harness'
 beforeAll(initPhysics)
 
 async function park(incline = 0) {
-  const { game, world, terrain } = harness(9.81, false)
+  const { game, world, terrain, step } = harness(9.81, false)
   const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), incline)
   const up = new T.Vector3(0, 1, 0).applyQuaternion(q)
   terrain.heightAt = x => (x - 11) * Math.tan(incline)
@@ -55,7 +55,16 @@ async function park(incline = 0) {
   const sample = () => {
     for (const system of systems) if (system !== slot.current) system.postPhysics?.(FIXED_DT)
   }
-  return { game, car, terrain, slot, presentation, frame, swap, world, sample }
+  return { game, car, terrain, slot, presentation, frame, swap, world, sample, step }
+}
+
+async function besideBuggy() {
+  const scene = await park()
+  expect(scene.swap()).toBe(true)
+  scene.frame(BUGGY_EXIT_SECONDS + .1)
+  const rey = scene.slot.current as Rey
+  rey.wheelsGrounded = 2
+  return { ...scene, rey }
 }
 
 it('leaves the same Buggy parked, pauses without advancing the rig and boards it again', async () => {
@@ -112,7 +121,7 @@ it.each(['rolling', 'airborne', 'tilted', 'wet', 'ledge', 'reduced motion', 'out
     expect(swap()).toBe(false)
   })
 
-function snapshot(car: MiraBuggy) {
+function snapshot(car: Pick<MiraBuggy, 'body'>) {
   const body = car.body
   const { x, y, z } = body.translation(), q = body.rotation(), v = body.linvel(), w = body.angvel()
   return new Uint8Array(new Float64Array([x, y, z, q.x, q.y, q.z, q.w, v.x, v.y, v.z, w.x, w.y, w.z]).buffer)
@@ -257,4 +266,115 @@ it('returns to the same parked seat across a fifteen degree grade', async () => 
   rey.wheelsGrounded = 2
   expect(swap()).toBe(true)
   expect(snapshot(car)).toEqual(rest)
+})
+
+it('remembers a planted step across a one tick fire tap even at zero speed', async () => {
+  const { car, slot, rey, sample, swap } = await besideBuggy()
+  expect(rey.standHold).toBe(true)
+  for (let i = 0; i < 30; i++) sample()
+  const p = rey.body.translation()
+  rey.body.setTranslation({ ...p, x: p.x + .0015 }, true)
+  sample()
+  rey.input.fire = true
+  sample()
+  rey.input.fire = false
+  sample()
+  expect(swap()).toBe(false)
+  expect(slot.current).toBe(car)
+})
+
+it.each([.45, 1])('stops Rey at his parked hull at throttle %s without pushing the empty car', async throttle => {
+  const { game, car, rey, step, sample, swap } = await besideBuggy()
+  const rest = snapshot(car)
+  const landing = new T.Vector3().copy(rey.body.translation())
+  const approach = car.object.localToWorld(new T.Vector3(-3, 0, 0)).setY(REY_REST_HEIGHT)
+  rey.teleport(approach, car.object.rotation.y - Math.PI / 2)
+  game.input.state.y = throttle
+  let closest = -Infinity
+  for (let i = 0; i < 75; i++) {
+    step(rey)
+    const p = car.object.worldToLocal(new T.Vector3().copy(rey.body.translation()))
+    closest = Math.max(closest, p.x)
+  }
+  expect(closest).toBeGreaterThan(-2.5)
+  expect.soft(closest).toBeLessThan(0)
+  expect.soft(snapshot(car)).toEqual(rest)
+  game.input.state.y = rey.input.y = 0
+  rey.teleport(landing)
+  rey.wheelsGrounded = 2
+  for (let i = 0; i < 30; i++) sample()
+  expect(swap()).toBe(true)
+  expect(snapshot(car)).toEqual(rest)
+})
+
+it('keeps the parked car and Rey when every return is blocked, then lets him retry', async () => {
+  const { car, rey, game, slot, swap, terrain, presentation } = await besideBuggy()
+  terrain.meetClear = () => false
+  swap()
+  expect(slot.current).toBe(rey)
+  expect(presentation.materialize.begin).not.toHaveBeenCalled()
+  expect(rey.object.parent === game.scene).toBe(true)
+  expect(car.object.parent === game.scene).toBe(true)
+  expect(car.object.visible).toBe(true)
+  terrain.meetClear = () => true
+  expect(swap()).toBe(true)
+  expect(slot.current).toBe(car)
+})
+
+it.each([true, false])('checks the passenger detour around the rear (post present %s)', async blocked => {
+  const { car, rey, world, slot, swap } = await besideBuggy()
+  const passenger = car.object.localToWorld(new T.Vector3(2.5, 0, .4)).setY(REY_REST_HEIGHT)
+  rey.teleport(passenger)
+  if (blocked) {
+    const post = car.object.localToWorld(new T.Vector3(1.32, 0, 2.28))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(.04, 1, .04).setTranslation(post.x, post.y, post.z)
+      .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    world.step()
+    rey.teleport(passenger)
+  }
+  rey.wheelsGrounded = 2
+  expect(swap()).toBe(!blocked)
+  expect(slot.current).toBe(car)
+})
+
+it.each(['exit', 'parked', 'entry'])('leaves neither an old parked car nor a borrowed rig on world change during %s', async phase => {
+  const { car, slot, swap, frame } = await park()
+  expect(swap()).toBe(true)
+  const rey = slot.current as Rey
+  if (phase !== 'exit') frame(BUGGY_EXIT_SECONDS + .1)
+  if (phase === 'entry') {
+    rey.wheelsGrounded = 2
+    expect(swap()).toBe(true)
+  }
+  frame(.2)
+  slot.current.resetForWorld()
+  frame(.1)
+  expect(rey.rig.object.parent === rey.object).toBe(true)
+  expect(car.object.parent !== null).toBe(phase === 'entry')
+})
+
+it.each(['water', 'missing floor'])('ends the transfer safely when the ground changes to %s', async hazard => {
+  for (const entering of [false, true]) {
+    const { car, slot, terrain, swap, frame } = await park()
+    expect(swap()).toBe(true)
+    const rey = slot.current as Rey
+    if (entering) {
+      frame(BUGGY_EXIT_SECONDS + .1)
+      rey.wheelsGrounded = 2
+      expect(swap()).toBe(true)
+    }
+    frame(.2)
+    const before = snapshot(slot.current)
+    if (hazard === 'water') terrain.liquidHeightAt = () => 1
+    else terrain.supportBelow = () => -4
+    frame(.1)
+    expect(snapshot(slot.current)).toEqual(before)
+    if (entering) {
+      expect(rey.rig.object.parent === car.object).toBe(true)
+      expect.soft(rey.rig.object.position.distanceTo(car.getEntryPoints()!.seat.position)).toBeLessThan(.001)
+    } else {
+      expect.soft(rey.rig.object.parent === rey.object).toBe(true)
+      expect.soft(car.object.parent === null).toBe(true)
+    }
+  }
 })
