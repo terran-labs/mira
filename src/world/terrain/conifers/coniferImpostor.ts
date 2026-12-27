@@ -403,8 +403,6 @@ const octDecode = (Fn as any)(([e]: [any]) => {
  * pixels between clearly in and clearly out are leaf.
  */
 export interface TwigEdges {
-  /** Only phones use the light Sierra pine between the full tree and its picture. */
-  mobile?: boolean
   /** The live spray atlas. */
   sprays: THREE.Texture
   /** The spray of each variant in the picture atlas; none keeps that variant's plain edge. */
@@ -571,30 +569,9 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const projY = (cameraProjectionMatrix as any).element(1).element(1) as THREE.Node<'float'>
       const across = radius.mul(height).mul(2 / atlas.frame).mul(abs(projY)).mul(screenSize.y).mul(0.5).div(dist)
-      let twigSize = smoothstep(1, 2, across)
-      const push = of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1))
-      let reference = of(i => middles[i].mean)
-      const pine = twigs.mobile ? twigs.tiles.indexOf('sierra') : -1
-      if (pine >= 0 && table[pine].liveReach) {
-        // The pine picture includes fine shoots missing from the light mesh. Raise
-        // the leaf cutoff while the picture is large, most while both crowns draw.
-        // A warm phone in landscape can already be below one pixel per texel.
-        // Hold both the cutoff and the twig term that carries it through the
-        // entire handover. Then let small crowns recover first.
-        const active = form.z.equal(pine).and(meshReach.greaterThan(near))
-        const end = meshReach.add(band)
-        const distant = smoothstep(250, 300, dist).oneMinus()
-        const hold = smoothstep(end, end.add(80), dist).oneMinus().mul(distant)
-        twigSize = active.select(max(twigSize, hold), twigSize)
-        const large = max(hold, smoothstep(1, 2.35, across).mul(distant))
-        const overlap = smoothstep(meshReach.add(riseBand), meshReach.add(band), dist).oneMinus()
-        const cutoff = large.mul(overlap.mul(0.22).add(0.47))
-        // The existing twig term subtracts reference * push on leaves only.
-        // Fold the cutoff into that reference once per vertex, leaving bark alone.
-        reference = active.select(reference.add(cutoff.div(twigPush(middles[pine].mean))), reference)
-      }
-      const how = twigSize.mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
-      twigHow!.assign(vec4(push, reference, how, how.mul(log2(max(across, 1)).add(1))))
+      const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
+      twigHow!.assign(vec4(of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1)), of(i => middles[i].mean),
+        how, how.mul(log2(max(across, 1)).add(1))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
     // camera, but slowly at the distances impostors are drawn, so this keeps its history.
