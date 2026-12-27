@@ -5,11 +5,11 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { flight, glide } from './flight'
+import { flight, glide, gliders } from './flight'
 import { frigatebird } from './frigatebird'
 import type { SandSeat, Shore } from './shore'
 import { whiteTern, type TernPose } from './whiteTern'
@@ -21,7 +21,21 @@ const turn = Math.PI * 2
 const sun: [number, number, number] = [0, 0, 0]
 const mod = (v: number, period: number) => ((v % period) + period) % period
 
-export function beside(shore: Shore, animal: string, size: number): (Whereabouts & { long?: number }) | undefined {
+export function beside(shore: Shore, animal: string, size: number, t = 0): (Whereabouts & { long?: number }) | undefined {
+  const which = memberOf(animal, 'frigatebird')
+  if (which !== undefined && which < gliders) {
+    const { sky } = shore, f = flight(), at = Array.from({ length: gliders }, (_, i) => {
+      glide(i, t, sky.facing, f)
+      return { x: wrapCoord(sky.x + f.x, size), y: sky.y + f.y - .25, z: wrapCoord(sky.z + f.z, size), hx: Math.cos(f.heading), hz: Math.sin(f.heading), tall: .5 }
+    }), [one] = at.splice(which, 1)
+    return {
+      ...one, long: 2.3, herd: at,
+      // From the side they lean away from, and a little below, where the whole of both wings shows. It rounds a bend in every six
+      // seconds, so a lens that turned with it would swing the whole beach about.
+      film: { back: aspect => aspect < 1 ? 6.8 : 5.2, sides: [0, .4, -.4, .8, -.8, 1.3, -1.3, Math.PI], up: -1.1, level: true, toward: { hx: Math.sin(sky.facing), hz: Math.cos(sky.facing) }, shore: sky },
+      about: () => ({ home: sky.x, hour: 11, way: [] }),
+    }
+  }
   if (animal === 'booby') {
     const [a, b] = shore.pair
     const middle = (u: number, v: number) => wrapCoord(u + wrapDelta(u, v, size) / 2, size)

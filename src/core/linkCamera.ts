@@ -119,7 +119,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
   const alongside = (held: NonNullable<typeof hold>, pose: MeetPose, from: { x: number; y: number; z: number }, dt: number, at: LinkSubject): MeetPose | undefined => {
     const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
     const planned = Math.atan2(pose.turn!.hx, pose.turn!.hz), faces = Math.atan2(at.hx ?? pose.turn!.hx, at.hz ?? pose.turn!.hz)
-    const by = held.still ? 0 : Math.atan2(Math.sin(faces - planned), Math.cos(faces - planned)), was = held.round ?? by
+    const by = held.still || pose.turn!.level ? 0 : Math.atan2(Math.sin(faces - planned), Math.cos(faces - planned)), was = held.round ?? by
     const round = held.round = was + Math.atan2(Math.sin(by - was), Math.cos(by - was)) * (1 - Math.exp(-dt * LINK_TURN_FOLLOW))
     const ox = near(pose.x - from.x), oy = pose.y - from.y, oz = near(pose.z - from.z), c = Math.cos(round), s = Math.sin(round)
     const gap = held.gap ??= { x: 0, y: 0, z: 0 }, last = held.last, lens = held.lens

@@ -120,6 +120,8 @@ import { levelNumber, qualityLevel } from '../../core/quality'
 import type { Terrain } from '../Terrain'
 import type { TerrainData } from '../terrain/generate'
 import { waterTime } from './seaWaves'
+import { dayNow } from '../sky/dayCycle'
+import type { Whereabouts } from '../creatures/meet'
 import { passagesOf, SWIM_CELL as CELL } from './seaPassages'
 import { applyCurve } from '../curve'
 import { paletteFor } from '../terrain/palettes'
@@ -347,6 +349,17 @@ export interface Manta extends Reactive {
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
+
+/** The share of the mantas that Low draws, and so every level that draws any: a link names one of those. */
+const MANTA_MET = .3
+/** Where a manta is at a time of the water's clock while nobody is near it, and the way it swims, a unit vector over the ground. */
+export function mantaCourse(it: Manta, t: number): { x: number; y: number; z: number; hx: number; hz: number } {
+  const th = it.phase * Math.PI * 2 + t * it.rate, c = Math.cos(th), s = Math.sin(th), ex = c * it.a, ez = s * it.b, vx = -s * it.a * it.rate, vz = c * it.b * it.rate, v = Math.hypot(vx, vz) || 1
+  return {
+    x: it.cx + ex * it.ct - ez * it.st, y: it.y + Math.sin(t * 0.13 + it.phase * 40) * it.heave, z: it.cz + ex * it.st + ez * it.ct,
+    hx: (vx * it.ct - vz * it.st) / v, hz: (vx * it.st + vz * it.ct) / v,
+  }
+}
 
 /** Where a jelly's slow drift takes it round its home, metres. */
 const DRIFT_RING: readonly (readonly [number, number])[] = [[4, 0], [-4, 0], [0, 4], [0, -4]]
@@ -680,7 +693,7 @@ export class AbyssalField {
     }
     this.weights = hueWeights(this.look)
     this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
-    this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0
+    this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0; this.met = undefined
     this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
   }
 
@@ -725,6 +738,22 @@ export class AbyssalField {
       if (c.jellies.length) this.homes.swarms.push(c.jellies)
     }
     return this.surveyed >= total
+  }
+
+  /** The manta nearest the landing pad of those that every level draws, for a link (#1065): the cells are looked through from the pad outwards. */
+  private met: Manta | null | undefined
+  nearest(share: number): Manta | undefined {
+    this.readPassages()
+    if (this.met === undefined) {
+      const pad = this.water.data?.layout.spawns[0], half = this.size / 2, n = this.perSide, wrap = (v: number) => ((v % n) + n) % n
+      const i = Math.floor(((pad?.x ?? 0) + half) * this.invCell), j = Math.floor(((pad?.z ?? 0) + half) * this.invCell)
+      this.met = null
+      search: for (let r = 0; r <= n / 2; r++) for (let dj = -r; dj <= r; dj++) for (let di = -r; di <= r; di += Math.abs(dj) === r ? 1 : 2 * r) {
+        const one = this.layOut(wrap(i + di), wrap(j + dj)).mantas.find(manta => manta.rank < MANTA_MET)
+        if (one) { this.met = one; break search }
+      }
+    }
+    return this.met && this.met.rank < share ? this.met : undefined
   }
 
   /** Where each surveyed manta and jellyfish swarm is now on its own undisturbed course. */
@@ -1351,6 +1380,18 @@ function batch(
   return mesh
 }
 
+/** Where the manta a link meets is at room time `t`, the same one for everybody. The lens keeps out of the room she gives to whatever is near. */
+export function mantaWhereabouts(field: AbyssalField, share: number, t: number): Whereabouts | undefined {
+  const it = field.nearest(share)
+  if (!it) return undefined
+  const { cx, cz, scale } = it
+  return {
+    ...mantaCourse(it, waterTime() + t - dayNow()), tall: .4 * scale, long: 2 * scale,
+    film: { back: aspect => Math.max(LENS_CLEAR + AVOID_MARGIN + scale + .6, (aspect < 1 ? 4.4 : 2.6) * scale + 1), sides: [.9, -.9, .5, -.5, 1.4, -1.4, 2.2, -2.2], up: .35 * scale, shore: { x: cx, z: cz } },
+    about: () => ({ home: cx, hour: 12, way: [] }),
+  }
+}
+
 /** The two batches and their looks, fed each frame from an AbyssalField. */
 export class AbyssalFauna {
   readonly field: AbyssalField
@@ -1687,6 +1728,10 @@ export class AbyssalFauna {
   /** How much of the population this device draws; none is drawn, and none is found, at 0. */
   private share = 0
   survey(cells: number): boolean { return this.share <= 0 || this.field.survey(cells) }
+  /** Where the manta a link meets is at room time `t` (creatures/meet.ts). */
+  whereabouts(animal: string, t: number): Whereabouts | undefined {
+    return animal === 'manta' ? mantaWhereabouts(this.field, Math.min(1, waterAbyssalFauna.value * .6 * FAUNA_QUALITY[levelNumber(qualityLevel.value)]), t) : undefined
+  }
   visitHomes(visit: Parameters<AbyssalField['visitHomes']>[1]): void { if (this.share > 0) this.field.visitHomes(this.share, visit) }
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */

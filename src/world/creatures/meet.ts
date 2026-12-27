@@ -60,6 +60,10 @@ export interface MeetFilm {
   sides: readonly number[]
   /** How far over the middle of it the lens stands, metres. */
   up?: number
+  /** The lens goes along with it and does not turn: for one whose way bends all the time. */
+  level?: true
+  /** The way over the ground such a lens is wanted from, a unit vector, which its `sides` are counted from then. */
+  toward?: { hx: number; hz: number }
   /** The place whose nearest dry ground the vehicles wait on. The same at every moment, so that friends agree on it. */
   shore: { x: number; z: number }
 }
@@ -1519,7 +1523,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     if (!park) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
     const path = [first]
     for (let i = 1; i < ALONG_LOOKS; i++) { const at = ask(from + i * ALONG_STEP, name); if (at) path.push(at); if (i % 6 === 0) yield }
-    const pose = lensAlong(path, film.back(aspect ?? MEET_ASPECT), film.sides, film.up ?? 0, ground, aspect ?? MEET_ASPECT)
+    const shape = aspect ?? MEET_ASPECT, { hx, hz } = film.toward ?? first, pose = lensAlong(film.level ? path.map(at => ({ ...at, hx, hz })) : path, film.back(shape), film.sides, film.up ?? 0, ground, shape)
+    if (film.level && pose?.turn) pose.turn.level = true
     yield
     const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z)), spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: !!pose, ...(pose ? { pose } : {}) }
     const beside: { x: number; z: number }[] = []

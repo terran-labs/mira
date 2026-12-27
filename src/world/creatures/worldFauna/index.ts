@@ -46,7 +46,7 @@ import { muleDeerSteps, type DeerLook } from './deer'
 import { SIERRA_DEER_FAMILY, homeIn, identityFaunaFrame, multiLakeFaunaFrame, padKeepOut, type FaunaFrame } from './species'
 import { worldFaunaCover } from './cover'
 import type { Arrival } from '../arrival'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
 import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
@@ -231,6 +231,8 @@ const TURN = 1.6
 /** From `was` toward `to`: a visitor who slows down, a trip that begins and a walk that starts are all there in one frame, and a head is not. */
 const calmly = (was: number | undefined, to: number, most: number) => was === undefined ? to : Math.max(was - most, Math.min(was + most, to))
 
+/** The size of each otter and the clock it swims by, seconds past the room's: the grown one and the young one. */
+const OTTERS = [{ scale: 1, phase: 0 }, { scale: .84, phase: 15.5 }] as const
 /** How long an otter takes to join a diver, or to go back to its own round, seconds. */
 const ALONG = 4
 /** How fast it swims (m/s) and turns (radians a second) for a diver at most: about what its own round takes. */
@@ -614,8 +616,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const otterHome = freshwater.otterHome
     const otterLog = freshwater.sunkenLogs[0]
     const otterSpecs = [
-      ['River otter', 1.0, 0, 0x710a3],
-      ['Young river otter', 0.84, 15.5, 0x710b9],
+      ['River otter', OTTERS[0].scale, OTTERS[0].phase, 0x710a3],
+      ['Young river otter', OTTERS[1].scale, OTTERS[1].phase, 0x710b9],
     ] as const
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
@@ -1652,7 +1654,21 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // Tools without a loading cover expect to leave with fully posed animals.
   if (!warming) yield* bodies.steps()
   update(0)
-  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
+  /** `otter`, the grown one, and `otter:1`, the young one, on their own round of the lake: a link's lens swims along with one (#1065). */
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    const { otterHome: home, sunkenLogs: [log] } = freshwater, which = memberOf(animal, 'otter')
+    if (!home || which === undefined || which > 1) return undefined
+    const at = OTTERS.map(({ phase, scale }) => {
+      const { x, y, z, yaw } = evaluateRiverOtterPose(home, log, land, () => lakeWaterY, t, phase, scale, undefined, newAquaticPose())
+      return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), tall: .22 * scale }
+    }), { scale } = OTTERS[which]
+    return {
+      ...at[which], long: 1.28 * scale, herd: [at[1 - which]],
+      film: { back: () => 4.1, sides: [1.2, -1.2, .7, -.7, 1.8, -1.8, 2.5, -2.5], up: .2, level: true, shore: home },
+      about: () => ({ home: home.x, hour: 12, way: [] }),
+    }
+  }
+  return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater, whereabouts }
 }
 
 /** Alpine valley deer herd & lakeside residents recipe for `createWorldFauna`. */

@@ -17,6 +17,7 @@ import { applyPlanet } from '../../src/world/planets'
 import type { MeetPose } from '../../src/world/Terrain'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { planetHourFor, readLinkStart, type LinkWorld } from '../../src/world/linkStart'
+import { AbyssalField, mantaWhereabouts } from '../../src/world/water/AbyssalFauna'
 import { effectiveDayLength, planetDayLength, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunDayLength, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
@@ -166,6 +167,11 @@ function worldOf(planet: RecipeId) {
   // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).
   const footprints = planet === 'volcanic' ? firePlants(sampler, worldLavaAltitude.value) : planet === 'ice' ? planGlacialFlora(sampler, { grottos }).map(glacialFootprint) : []
   const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, leads, ...garden } as unknown as WorldFaunaContext)
+  // The mantas are none of the land's cast: they answer for themselves (ProceduralTerrain whereabouts).
+  if (planet === 'archipelago' && fauna) {
+    const cast = fauna.whereabouts.bind(fauna), deep = new AbyssalField({ data, heightAt: (x, z) => sampler.heightAt(x, z), liquidHeightAt, liquidLevelAt: () => sea, liquidKindAt: () => 'water' }, data.size)
+    fauna.whereabouts = (name, t) => cast(name, t) ?? (name === 'manta' ? mantaWhereabouts(deep, .3, t) : undefined)
+  }
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
   const ground: MeetGround = {
@@ -319,7 +325,7 @@ describe('a link to an animal', () => {
   // that only slides beside it.
   it('keeps an animal in the picture for as long as nobody touches the controls, wherever it swims or flies', () => {
     const wrong: string[] = [], seen: Record<string, string> = {}
-    for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga'] as const) {
+    for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga', 'frigatebird', 'manta', 'otter'] as const) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
         let looks = 0, lost = 0, least = Infinity, hidden = 0

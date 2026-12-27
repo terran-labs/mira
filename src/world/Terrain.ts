@@ -64,7 +64,7 @@ export interface MeetPose {
    * The way the animal faced when the lens was placed, a unit vector over the ground, for a lens that turns with it: it keeps its
    * place beside the animal round every bend, so one that swims or flies in circles never shows only its tail, or leaves.
    */
-  turn?: { hx: number; hz: number }
+  turn?: { hx: number; hz: number; /** It goes along with it and keeps looking the same way: for one that bends round every second or two. */ level?: true }
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */

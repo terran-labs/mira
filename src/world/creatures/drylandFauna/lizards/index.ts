@@ -11,17 +11,21 @@ import { dayNow } from '../../../sky/dayCycle'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
+import { memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
 import { court, courtMaterials, courtStandIns } from './court'
 import { play, schedule } from './games'
-import { baskHeight, desert, territories, world, type Site } from './habitat'
+import { baskHeight, circuit, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
-function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
+/** The order a link meets them in: the boldest first, which runs the most, and the smallest last (company.ts). */
+const metIn=[2,3,1,0]
+interface Handle { update:(seconds:number)=>void; dispose:()=>void; whereabouts?:(animal:string,t:number)=>Whereabouts|undefined }
+function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,Handle> {
   const {game,sampler,data:{size}}=ctx
   const sites=yield* territories(ctx)
   if (!sites.length) return { update(){},dispose(){} }
@@ -167,7 +171,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       arena.foam(t)
       last=t
     }
-    return {site,animals,batch,bodies,games,get arena(){return arena},update}
+    /** Where each of them is at room time t: as it is drawn, which knows of the cars it steps round, or else by the timetable. */
+    function where(t:number) {
+      const live=animals.every(a=>a.root.visible) && Math.abs(t-last)<.1
+      const moves=live ? [] : play(games,t).moves
+      return metIn.map(i=>{
+        const {p,self:{coat:{size:big}}}=animals[i]
+        if (live) return {x:p.x,y:p.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall:.28*big}
+        const move=moves[i], {x,z}=world(site,move.u,move.v), heading=Math.atan2(site.dz,site.dx)+move.heading
+        return {x,y:height(move),z,hx:Math.cos(heading),hz:Math.sin(heading),tall:.28*big}
+      })
+    }
+    return {site,animals,batch,bodies,games,get arena(){return arena},update,where}
   }
   const groups:ReturnType<typeof group>[]=[]
   // Only the shader inputs need to exist for the covered GPU draw.
@@ -223,7 +238,18 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // Headless simulations have no cover or render loop.
   if (!game.add) for (const g of groups) g.bodies.now()
   update(0)
-  return {update,dispose}
+  /** `desert-lizard`, and `desert-lizard:1` to `:3`, of the family at the water where there is one (#1065). */
+  function whereabouts(animal:string,t:number):Whereabouts|undefined {
+    const which=memberOf(animal,'desert-lizard'), home=groups[0]
+    if (which===undefined || which>3 || !home) return undefined
+    const herd=home.where(t), [one]=herd.splice(which,1), {site}=home
+    return {
+      ...one, herd, keep:7, long:.9, roaming:true,
+      // Nobody is put on their court, their shelves or their running track.
+      about:()=>({home:site.x, way:[...Array.from({length:24},(_,i)=>circuit(i*Math.PI/12)),...(site.shelves ?? []),{u:0,v:0}].map(({u,v})=>world(site,u,v))}),
+    }
+  }
+  return {update,dispose,whereabouts}
 }
 
 export const LIZARDS={
