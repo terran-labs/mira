@@ -66,6 +66,8 @@ describe('Surfing a fallen paddle leaf',()=>{
           secondRun=true
           expect(run.sample(when+run.repeat,round)!.handling.ride).toBe(1)
           expect(run.sample(when+run.repeat,round,run.launch+1)!.handling.ride).toBe(0)
+          expect(run.sample(run.home,round,run.launch+1)).toEqual(run.sample(run.home,round))
+          expect(run.sample(run.home,round,run.launch+run.repeat+1)).toEqual(run.sample(run.home,round))
           expect(run.home-run.lay).toBeLessThan(40)
         }
         run.sample(outings*tagRound,round)
@@ -394,6 +396,11 @@ describe('Surfing a fallen paddle leaf',()=>{
         const time=t+offset
         const late=active().signal(time,cycle,[driver])
         expect(o.sample(time,cycle,late)).toEqual(o.sample(time,cycle,decision))
+      }
+      for (const time of [o.home,o.home+.25,o.release+.5]) {
+        const home=o.sample(time,cycle)
+        expect(o.sample(time,cycle,decision)).toEqual(home)
+        expect(o.sample(time,cycle,o.lay)).toEqual(home)
       }
       expect(o.sample(t+3,cycle,decision)!.handling.ride).toBe(0)
       expect(o.sample(t+3,cycle,decision)!.handling.hold).toBe(1)

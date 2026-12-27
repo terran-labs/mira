@@ -166,6 +166,9 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   function sample(time:number,cycle:number,decision=Infinity,preview=false) {
     if (!preview) ripen(time)
     if (time>=end) return
+    // Everyone starts home from the foot. A late arrival no longer
+    // has the brake record, so the walk must not inherit its turn.
+    if (time>=home) decision=Infinity
     // An interrupted first descent ends this rider's turn. Wait beside
     // the foot with the board until the others are ready to go home.
     const again=repeat>0 && time>=back && decision>=stop
