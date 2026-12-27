@@ -201,9 +201,12 @@ describe('sky access in real caves', () => {
 })
 
 describe('the ground over and inside a cave', () => {
-  // Fire's steepest walls stand over its caverns: this world had 1300 square metres of open slope drawn black.
-  it('leaves the open mountainside over every cavern lit, and the carved floor inside dark', () => {
-    const data = world('volcanic', 3), ground = new HeightSampler(data), w = { x: 0, z: 0 }
+  // The roof grid mistook open slopes on Fire (#1202) and Badlands mesa creases (#1043) for cave interiors.
+  it.each([
+    ['volcanic', 3],
+    ['badlands', 373048],
+  ] as const)('keeps open rock lit and carved floors dark on %s seed %i', (planet, seed) => {
+    const data = world(planet, seed), ground = new HeightSampler(data), w = { x: 0, z: 0 }
     expect(data.caverns?.length ?? 0).toBeGreaterThan(0)
     for (const c of data.caverns!) {
       const grid = buildAccessGrid(data, c), name = `${c.kind} at ${c.centreX.toFixed(0)}, ${c.centreZ.toFixed(0)}`

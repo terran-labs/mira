@@ -47,7 +47,7 @@
  * The plain functions here are for tests; the `Fn` copies below them are the shader's.
  */
 import { Fn, If, cos, float, floor, fract, max, min, mix, round, select, sin, smoothstep, sqrt, vec2, vec3, vec4 } from 'three/tsl'
-import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT } from './cliffGeology'
+import { BED_HARD, BED_UNEVEN, BED_WAVE, NOSE_HEIGHT, NOSE_ROUND } from './cliffGeology'
 
 export const BED_BREAK = {
   /** The strike's direction on the map (cos and sin of 35 degrees) and the dip's (cos and sin of 105). */
@@ -298,6 +298,7 @@ export function bedLedgeHeight(
   ribBand: number,
   seam = 1,
   jointRaw = 0,
+  glass = false,
 ): number {
   if (!Number.isFinite(coord + x + z + bedWidth + foot + cliff + ribBand)) return 0
   const bedPixel = foot / bedWidth * 1.3
@@ -316,7 +317,8 @@ export function bedLedgeHeight(
   const edge = smooth(0, 1, Math.abs(u))
   const edgeDist = Math.min(through, 1 - through)
   const bedFade = 1 - smooth(0.045, 0.145, foot / (bedWidth * st.thick))
-  const baseNose = (1 - u2 * u2) * tall
+  const round = glass ? smooth(NOSE_ROUND[0], NOSE_ROUND[1], foot / bedWidth) : 0
+  const baseNose = (1 - u2 * u2 - (u2 - u2 * u2) * round) * tall
   const ribNose = baseNose * thin * bedFade
   let nose = (tall * thin + (0.4 - tall * thin) * edge) * (1 - open) + baseNose * thin * open
   const flat = 0.4 - edge * open * 0.4

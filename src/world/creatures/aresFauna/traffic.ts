@@ -217,25 +217,44 @@ export function joinRoll(p: Position & { yaw: number; speed: number }, from: Pos
 
 /** Only climb. Keep the plan view on the shared path, including the final glide
  * down to the night ring. A blocked landing place stays airborne until clear. */
-export function overfly(p: Position & { settle: number; amplitude: number }, vehicles: readonly WorldPerson[], size: number, dt: number, previous?: Position) {
-  const low = p.y
+export function overfly(p: Position & { settle: number; amplitude: number }, vehicles: readonly WorldPerson[], size: number,
+  dt: number, ground: (x: number, z: number) => number, previous?: Position) {
+  const low = p.y, from = previous?.y ?? low
+  // Leave the shared horizontal flight intact. A fast crossing leaves less
+  // speed for the climb, so start before the roof reaches the flight path.
+  const vx = previous ? (p.x - previous.x) / dt : 0, vz = previous ? (p.z - previous.z) / dt : 0
+  const spare = sqrt(max(0, ARES.flightLimit ** 2 - vx * vx - vz * vz))
+  const rise = min(18, spare), fall = min(10, spare)
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z)) continue
     const dx = nearestImage(v.x, p.x, size) - p.x, dz = nearestImage(v.z, p.z, size) - p.z
-    const r = reach(v), climb = (9 + .35 * hypot(v.vx ?? 0, v.vz ?? 0)) * (1 - p.settle)
-    const gap = hypot(dx, dz) - r - 1.05
-    if (gap >= climb) continue
-    const vertical = 1 - smooth((abs(v.y - low) - r - 1) / 4)
-    const share = vertical * (gap < 0 ? 1 : 1 - gap / climb)
+    const r = reach(v), distance = hypot(dx, dz), gap = distance - r - 1.05
+    const air = 1 - p.settle
+    const sx = vx - (v.vx ?? 0), sz = vz - (v.vz ?? 0), vy = v.vy ?? 0
+    const closing = max(0, (dx * sx + dz * sz) / max(.001, distance))
+    const approach = 9 * air + .35 * max(closing, hypot(v.vx ?? 0, v.vz ?? 0))
+    if (gap >= approach) continue
+
+    // Allow time for both wings to pass under a descending vehicle. Once
+    // underneath, never switch to a climb through its floor.
+    const enter = min(1.5, max(0, gap) / max(.01, closing))
+    // On a dune a car on its wheels can be metres above the wing.
+    const roof = v.y + max(1.5, r) + .85
+    if (from < v.y && v.y - ground(v.x, v.z) > 1.5) {
+      // Allow for a turn prolonging the pass. Above a full second of
+      // climbing height, let the aircraft fly over.
+      const climb = (roof - low) / max(.01, rise - vy)
+      const clear = enter + climb + 2 * (r + 1.05) / max(.01, hypot(sx, sz))
+      if (gap <= 0 || v.y - low > rise || v.y + min(0, vy) * clear - low > r) continue
+    }
+
     // Even the lowered wing clears the roof. A Zorb's top is a full radius up.
-    const height = v.y + max(1.5, r) + .85
-    p.y = max(p.y, low + (height - low) * share * share * (3 - 2 * share))
+    const meet = roof + max(0, vy) * enter
+    const profile = gap <= 0 ? 1 : smooth(1 - gap / approach)
+    const earliest = meet - rise * enter
+    p.y = max(p.y, low + (meet - low) * profile, earliest)
   }
-  if (previous) {
-    // Only altitude is local. Leave the shared horizontal flight intact.
-    const vertical = sqrt(max(0, (dt * ARES.flightLimit) ** 2 - (p.x - previous.x) ** 2 - (p.z - previous.z) ** 2))
-    p.y = max(previous.y - min(vertical, 10 * dt), min(previous.y + min(vertical, 18 * dt), p.y))
-  }
+  if (previous) p.y = max(from - fall * dt, min(from + rise * dt, p.y))
   if (p.y > low && p.settle > 0) {
     const up = min(1, (p.y - low) / .17)
     p.settle *= 1 - up
