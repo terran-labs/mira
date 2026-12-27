@@ -571,22 +571,29 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const projY = (cameraProjectionMatrix as any).element(1).element(1) as THREE.Node<'float'>
       const across = radius.mul(height).mul(2 / atlas.frame).mul(abs(projY)).mul(screenSize.y).mul(0.5).div(dist)
-      const how = smoothstep(1, 2, across).mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
+      let twigSize = smoothstep(1, 2, across)
       const push = of(i => twigPush(middles[i].mean, table[i].upright ? 0.68 : 1))
       let reference = of(i => middles[i].mean)
       const pine = twigs.mobile ? twigs.tiles.indexOf('sierra') : -1
       if (pine >= 0 && table[pine].liveReach) {
         // The pine picture includes fine shoots missing from the light mesh. Raise
         // the leaf cutoff while the picture is large, most while both crowns draw.
-        // At one pixel per texel (or by 300 m even under zoom) keep the full bake.
-        const large = smoothstep(1, 2.35, across).mul(smoothstep(250, 300, dist).oneMinus())
+        // A warm phone in landscape can already be below one pixel per texel.
+        // Hold both the cutoff and the twig term that carries it through the
+        // entire handover. Then let small crowns recover first.
+        const active = form.z.equal(pine).and(meshReach.greaterThan(near))
+        const end = meshReach.add(band)
+        const distant = smoothstep(250, 300, dist).oneMinus()
+        const hold = smoothstep(end, end.add(80), dist).oneMinus().mul(distant)
+        twigSize = active.select(max(twigSize, hold), twigSize)
+        const large = max(hold, smoothstep(1, 2.35, across).mul(distant))
         const overlap = smoothstep(meshReach.add(riseBand), meshReach.add(band), dist).oneMinus()
         const cutoff = large.mul(overlap.mul(0.22).add(0.47))
         // The existing twig term subtracts reference * push on leaves only.
         // Fold the cutoff into that reference once per vertex, leaving bark alone.
-        const active = form.z.equal(pine).and(meshReach.greaterThan(near))
         reference = active.select(reference.add(cutoff.div(twigPush(middles[pine].mean))), reference)
       }
+      const how = twigSize.mul(twigStrength!).mul(of(i => twigs.tiles[i] ? 1 : 0))
       twigHow!.assign(vec4(push, reference, how, how.mul(log2(max(across, 1)).add(1))))
     }
     // The motion vectors see the quad where it is drawn now. A billboard turns with the
