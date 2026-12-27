@@ -17,6 +17,8 @@ import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
 import { court, courtMaterials, courtStandIns } from './court'
 import { play, schedule } from './games'
+import { paddleStands } from './grove'
+import { paddleBed } from './paddles'
 import { baskHeight, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
@@ -24,7 +26,8 @@ import { newPose, stand, type Move, type Strike } from './motion'
 function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
   const {game,sampler,data:{size}}=ctx
   const sites=yield* territories(ctx)
-  if (!sites.length) return { update(){},dispose(){} }
+  const {fans,slides}=yield* paddleStands(ctx,sites)
+  if (!sites.length && !fans.length) return { update(){},dispose(){} }
   yield
   const mobile=resolvedQualityProfile()==='mobile'
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
@@ -44,6 +47,9 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     top.clear()
   }
   made.drop=dispose
+  const paddles=paddleBed(top,fans,size,drawn,mobile)
+  drop.push(paddles.dispose)
+  yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
   function group(site:Site) {
@@ -185,6 +191,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (disposed) return
     stage.now()
+    yield* paddles.meshes
     for (const g of groups) yield* g.batch.warmMeshes(game.camera)
     yield* standIns.meshes
     yield* guards.warm()
@@ -217,9 +224,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       g.update(last)
       g.batch.sync()
     }
+    paddles.draw(last,game.camera,faunaRange.value)
     guards.update(dt,seconds,[],top.position)
   }
-  top.userData.fauna={groups}
+  top.userData.fauna={groups,fans,slides}
   // Headless simulations have no cover or render loop.
   if (!game.add) for (const g of groups) g.bodies.now()
   update(0)

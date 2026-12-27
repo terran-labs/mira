@@ -143,6 +143,7 @@ import { castSteps, hasCast, type CastHandle } from '../creatures/cast'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { territories as desertCourts } from '../creatures/drylandFauna/lizards/habitat'
 import { duneSteps, type SingingDune } from '../dunes'
+import { dunePath } from '../dunes/clearing'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
@@ -471,6 +472,8 @@ export class ProceduralTerrain implements Terrain {
     if (this.data.settings.look === LOOK_DESERT) {
       context.desertCourts = yield* desertCourts(context)
       this.singingDune = yield* duneSteps(context)
+      context.desertPlants = this.biomeFlora.canopySpace()
+      context.desertStrip = dunePath(this.data)
     }
     this.fauna = yield* castSteps(context)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.

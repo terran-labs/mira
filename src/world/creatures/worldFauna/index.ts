@@ -287,6 +287,9 @@ export interface WorldFaunaHandle {
 export interface WorldFaunaContext {
   /** Planned once so the singing sand can give even an unseen court its full margin. */
   desertCourts?: import('../drylandFauna/lizards/habitat').Site[]
+  /** Read only. A return to the same terrain must find the same free ground. */
+  desertPlants?: import('../../terrain/plantSpace').PlantSpace
+  desertStrip?: { overlaps(x: number, z: number, r: number): boolean }
   interiorVisible?: (placement: import('../../terrain/caves/cavernShape').CavernPlacement) => boolean
   data: TerrainData
   game: Game
