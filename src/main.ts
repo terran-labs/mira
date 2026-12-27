@@ -524,11 +524,15 @@ async function main(): Promise<void> {
     enteredWorld = createWorldEntry()
     terrain.onRegenerate?.(() => {
       const entered = enteredWorld()
-      ddgi?.invalidateAll()
       // The player's own brush, road, plants or pieces changed the ground (#542): the same world,
       // and they have gone nowhere. Nothing is seated or reset; only ground that rose through the
       // vehicle lifts it clear, motion and attitude kept (settleAfterReshape).
-      if (!entered && terrain.regeneratedByReshape?.()) { settleAfterReshape(slot.current, terrain); return }
+      if (!entered && terrain.regeneratedByReshape?.()) {
+        ddgi?.refreshNear((x, z, reach) => terrain.groundMovedNear?.(x, z, reach) ?? true)
+        settleAfterReshape(slot.current, terrain)
+        return
+      }
+      ddgi?.invalidateAll()
       // Any other new heightfield invalidates a flight planned against the previous terrain.
       if (ufoSession && shell.playing) ufoSession.cancel()
       // A late welcome replaces the ground under a live drive. The network listener clears

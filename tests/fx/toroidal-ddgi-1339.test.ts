@@ -237,6 +237,28 @@ describe('2-cascade toroidal DDGI math, budgets, and physical bounce (#1339)', (
     ddgi.dispose()
   })
 
+  it('keeps the light everywhere else when somebody shapes the ground, and has it right beside the change within a second (#542)', () => {
+    const ddgi = new ToroidalDDGI(), src = makeBaseSource()
+    ddgi.warmUp(0, 4, 0, src, 150)
+    const lit = ddgiGpuState.data.slice(), [near, far] = ddgi.cascades
+    // A steep hill 40 m off: out of the near probes' sight, in the middle of some of the far ones.
+    const hill = { x: 40, z: 0, r: 16 }, flat = src.heightAt
+    src.heightAt = (x, z) => flat(x, z) + Math.max(0, 30 * (1 - Math.hypot(x - hill.x, z - hill.z) / hill.r))
+    ddgi.refreshNear((x, z, reach) => Math.hypot(x - hill.x, z - hill.z) < hill.r + reach)
+    expect(ddgiGpuState.data.every((v, i) => Object.is(v, lit[i])), 'no light is thrown away').toBe(true)
+    expect(near.dirtyQueue).toHaveLength(0)
+    expect(far.dirtyQueue.length).toBeGreaterThan(0)
+    expect(far.dirtyQueue.length, 'only those by the hill').toBeLessThan(DDGI_PROBES_PER_CASCADE / 2)
+    ddgi.warmUp(0, 4, 0, src, 60)
+    expect(far.dirtyQueue, 'done within a second').toHaveLength(0)
+    // The probe in the middle of the hill, 4 m or so up, is in the ground now, and is told so.
+    const gx = Math.round((hill.x - far.anchor[0]) / far.spacing), gz = Math.round((hill.z - far.anchor[2]) / far.spacing)
+    const gy = Math.round((2 - far.anchor[1]) / far.spacing), { physIdx } = logicalToPhysicalProbe(gx, gy, gz, far.scrollMod, far.counts)
+    const state = (data: Float32Array) => data[(DDGI_PROBES_PER_CASCADE + physIdx) * DDGI_PROBE_STRIDE_VEC4 * 4 + 3]
+    expect(state(ddgiGpuState.data)).not.toBe(state(lit))
+    ddgi.dispose()
+  })
+
   it('produces warm molten lava bounce on Fire, overhang occlusion on Alpine, headlight bounce at night, and zero non-finite values', () => {
     const ddgi = new ToroidalDDGI()
 
