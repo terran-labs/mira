@@ -91,11 +91,14 @@ function createDistantSurfaceMaterial(kind: DistantSurfaceKind, body: THREE.Colo
   if (kind === 'dome') {
     // The near energy field stays luminous when the sky reflection turns dark.
     // The packed draw reads this same accent on every repaint.
-    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xdfe8ea, roughness: .6, emissiveIntensity: .35 }), 'trim')
+    const m = setRole(new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: .6, emissiveIntensity: .16 }), 'trim')
     m.emissive = accent
     return m
   }
-  if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({ color: 0x660000, emissive: 0x990000 }), 'lamp')
+  // Match the resting tail light in MiraBuggySkin without importing the skin here.
+  if (kind === 'lamp') return setRole(new THREE.MeshStandardMaterial({
+    color: 0x400000, emissive: new THREE.Color(6.5, 0, 0)
+  }), 'lamp')
   if (kind === 'rubber') {
     // Distant LOD2 wheels (> 30-60 m away) where tyre tread bump is sub-pixel: tag as trim with
     // noScales so farBody merges into the shared merged16|p showroom pipeline instead of compiling

@@ -402,8 +402,9 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   // Carry the two white bars around the corners into the grille. From
   // three quarters the further bar would otherwise be almost edge on.
   const { height, halfHeight } = HEADLAMP_STRIP
-  const [r0, r1] = lensEnds(nose, 3, height - halfHeight, height + halfHeight)
-  const [l1, l0] = lensEnds(nose, 7, height - halfHeight, height + halfHeight)
+  const frontHalf = 2 * halfHeight
+  const [r0, r1] = lensEnds(nose, 3, height - frontHalf, height + frontHalf)
+  const [l1, l0] = lensEnds(nose, 7, height - frontHalf, height + frontHalf)
   const [a, b, c, d] = [r0, r1, l1, l0].map(id => inset(id, 0.24))
   facesByRole.head.push([r0, a, b, r1], [d, l0, l1, c])
   facesByRole.gloss.push([nose[3], nose[8], l0, r0], [a, d, c, b], [r1, l1, nose[7], nose[6], nose[5], nose[4]])
@@ -491,10 +492,11 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   })
   p.polygon('gloss', [...panes[0]].reverse())
   p.polygon('gloss', panes[panes.length - 1])
-  // A single strip under the roof lip carries the lit area of the high
-  // brake light and three clearance markers on the near truck.
+  // Group each row of roof markers into a strip large enough to survive
+  // the switch. The front strip follows the slope of the windscreen.
   const spoiler = spec.rear + 0.345, y = spoiler - 0.03, z = spec.crown(spoiler) - 0.045
-  p.polygon('tail', [[0.26, y, z - 0.017], [0.26, y, z + 0.017], [-0.26, y, z + 0.017], [-0.26, y, z - 0.017]])
+  p.polygon('tail', [[0.26, y, z - 0.03], [0.26, y, z + 0.03], [-0.26, y, z + 0.03], [-0.26, y, z - 0.03]])
+  p.polygon('amber', [[0.26, 0.746, 0.895], [-0.26, 0.746, 0.895], [-0.26, 0.69, 0.955], [0.26, 0.69, 0.955]])
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
     p.polygon(role, [a[0], a[1], b[1], b[0]])
