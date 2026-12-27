@@ -18,8 +18,8 @@ import type { TropicSeaPlan } from './world'
 /** Distance from which a parked visitor counts as keeping a cruising whale shark company (< 60 m alone check). */
 const WHALE_SHARK_NOTICE = 36
 
-/** Front-3/4 flank angles (~57 to 69 deg off nose) so both desktop and upright phone frame the whole 14 m whale shark head-to-tail. */
-const SHARK_ASIDE = [1.0, -1.0, 1.2, -1.2] as const
+/** Front-3/4 flank angles (~47 to 69 deg off nose) so desktop and upright phone frame the whole 14 m whale shark head-to-tail. */
+const SHARK_ASIDE = [1.0, -1.0, 0.82, -0.82, 1.2, -1.2] as const
 
 /** Translate a `dayNow()` timestamp onto `WhaleSharks`'s `waterTime()` clock. */
 const sharkTime = (t: number): number => waterTime() + (t - dayNow())
@@ -120,19 +120,24 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         lensDistance: (aspect: number) => aspect < 1 ? 16.5 : 13.5,
         lensUp: 0.4,
         aside: SHARK_ASIDE,
-        lensCost: (way: number, back: number, looks) => {
+        lensCost: (way: number, back: number, looks: NonNullable<Whereabouts['looks']>) => {
           const ox = Math.sin(way) * back, oz = Math.cos(way) * back
           const dot = Math.max(-1, Math.min(1, (ox * hx + oz * hz) / Math.max(1e-4, back)))
           const off = Math.acos(dot)
-          // Prefer a ~57 deg front-3/4 flank view so the 6.5 m nose never rushes behind phone touch buttons.
-          let cost = Math.abs(off - 1.0) * 6 + (off < 0.65 ? 20 : 0)
-          // Keep the lens on the open outer flank of the pod so a 13 m wingman never clips the foreground corner.
+          // Prefer ~57 deg on wide screens and ~47 deg on upright phones so the full 13 m body fits cleanly without clipping.
+          const ideal = back > 15 ? 0.82 : 1.0
+          let cost = Math.abs(off - ideal) * 6 + (off < 0.65 ? 20 : 0)
+          // Keep the lens on the open outer flank of the pod so a 15 m wingman's nose or tail never clips the foreground corners.
           const invBack2 = 1 / Math.max(1, back * back)
           for (const lk of looks) {
             for (const one of lk.herd ?? herd) {
               const dx = wrapCoord(one.x - lk.x, size), dz = wrapCoord(one.z - lk.z, size)
+              const whx = one.hx ?? hx, whz = one.hz ?? hz
               const k = Math.min(1, Math.max(0, (dx * ox + dz * oz) * invBack2))
-              if (Math.hypot(ox - dx, oz - dz) < 13 || (k > 0.15 && Math.hypot(dx - ox * k, dz - oz * k) < 7)) {
+              const nearEye = Math.hypot(ox - dx, oz - dz) < 18
+                || Math.hypot(ox - (dx + whx * 6), oz - (dz + whz * 6)) < 11
+                || Math.hypot(ox - (dx - whx * 6), oz - (dz - whz * 6)) < 11
+              if (nearEye || (k > 0.15 && Math.hypot(dx - ox * k, dz - oz * k) < 7)) {
                 cost += 35
                 break
               }
