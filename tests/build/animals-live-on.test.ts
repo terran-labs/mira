@@ -16,7 +16,7 @@ import { createCast, reshapeCast, type CastHandle } from '../../src/world/creatu
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
 import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
-import { Keepsakes } from '../../src/world/creatures/keepsakes'
+import { holding, keepsake, Keepsakes } from '../../src/world/creatures/keepsakes'
 import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
 import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
@@ -96,8 +96,8 @@ function meshes(scene: THREE.Object3D) {
 /** Who is in a scene, by name. A family that was made again stands last in it, and that is no difference anybody sees. */
 const families = (scene: THREE.Scene) => [...scene.children].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
 
-/** Those that were sculpted: the animals' own bodies. */
-const bodiesOf = (scene: THREE.Scene) => families(scene).flatMap(meshes).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh)
+/** Those that were sculpted: the animals' own bodies, without the hidden triangle each family is warmed up with. */
+const bodiesOf = (scene: THREE.Scene) => families(scene).flatMap(meshes).filter(m => (m as unknown as THREE.SkinnedMesh).isSkinnedMesh && m.name !== 'Wildlife warm-up')
 
 /** What was sculpted under each name, in order. */
 function shapesByName(all: THREE.Mesh[]) {
@@ -166,6 +166,17 @@ it.each(HOMES)('makes the animals of %s %i again out of what they were, when the
   next.dispose()
   keep.dispose()
 }, 120_000)
+
+it('keeps what a family makes in play, like the village in the cave, until the world goes', () => {
+  const keep = new Keepsakes(), free = vi.fn(), hut = () => keepsake('hut', () => ({ dispose: free }))
+  const later = keep.make('yeti', () => holding()), built = later(hut)
+  // Made again far from the cave: nobody asks for the hut yet.
+  const next = keep.make('yeti', () => holding())
+  expect(free).not.toHaveBeenCalled()
+  expect(next(hut)).toBe(built)
+  keep.dispose()
+  expect(free).toHaveBeenCalledOnce()
+})
 
 it('leaves the Yeti family, their camp and the bears alone while somebody builds beside the start', () => {
   const { context, stroke } = world('ice', 6), scene = new THREE.Scene(), first = createCast(context(scene))!, { x, z, hx, hz } = first.arrival

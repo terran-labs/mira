@@ -37,7 +37,7 @@ function forestWalkerSteps(ctx: WorldFaunaContext) {
 /** All the ground he walks on, his way round a vehicle and back included. */
 function groundsOf({ group: { grid }, line, member }: BigfootTrail): Grounds {
   if (grid) return [[grid.corner[0] + grid.n * grid.cell / 2, grid.corner[1] + grid.n * grid.cell / 2, grid.n * grid.cell / 2]]
-  return member.legs.flatMap(({ path: { x, z } }) => Array.from(x, (_, i) => [x[i], z[i], 6] as const)).concat([[line.x, line.z, 24]])
+  return [[line.x, line.z, 24], ...member.legs.flatMap(({ path: { x, z } }) => Array.from(x, (_, i): Grounds[number] => [x[i], z[i], 6]))]
 }
 /** His walk, found in the world as it was made (home.ts): a hill raised elsewhere leaves him on it. */
 const TRAIL: HomeRecipe<BigfootTrail> = {
@@ -207,7 +207,8 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const handle = {
     get trail() { return trail },
     get walker() { return walker },
-    root, update, whereabouts, stays, dispose, triangles: batch.triangles,
+    // He takes nobody's place in the first view, so he need not go when the others are made again to share it out.
+    root, update, whereabouts, stays, reseat() {}, dispose, triangles: batch.triangles,
   }
   top.userData.fauna = handle
   return handle

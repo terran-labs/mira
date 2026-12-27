@@ -17,7 +17,7 @@ export class FakePeer implements Peer {
 export function joinRoom(room: Room, name: string, reads = true, resume = '', copy = new RoomBuild(), aid = '', params: Record<string, unknown> = {}) {
   const peer = new FakePeer()
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, name, params, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}), ...(aid ? { aid } : {}) }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, alpineRelief4: true, name, params, ...(reads ? { buildSync: 1 } : {}), ...(resume ? { resume } : {}), ...(aid ? { aid } : {}) }))
   const welcome = peer.of('welcome')[0]
   let builder = welcome.game.builder ?? 0
   let lies = false

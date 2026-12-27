@@ -10,10 +10,12 @@
 import { drain, finished, type SliceStep } from '../../core/sliced'
 
 interface Thing { dispose(): void }
-interface Kept { thing: Thing; of: unknown; free(): void; wanted: boolean }
+interface Kept { thing: Thing; of: unknown; free(): void; wanted: boolean; late?: boolean }
 
 /** What the family being made now left last time. */
 let open: Map<string, Kept> | undefined
+/** Set while a family makes something long after it was mounted (`holding`). */
+let late = false
 
 export class Keepsakes {
   private readonly families = new Map<string, Map<string, Kept>>()
@@ -44,7 +46,7 @@ export class Keepsakes {
     } finally {
       // Closed early: it puts away what it had made.
       inside(() => job?.return(undefined as T))
-      for (const [key, kept] of own) if (!kept.wanted) { own.delete(key); kept.free() }
+      for (const [key, kept] of own) if (!kept.wanted && !kept.late) { own.delete(key); kept.free() }
     }
   }
 
@@ -52,6 +54,21 @@ export class Keepsakes {
   dispose(): void {
     for (const own of this.families.values()) for (const kept of own.values()) kept.free()
     this.families.clear()
+  }
+}
+
+/**
+ * For what the family being made now makes later, in play: run it in here, and it is kept too. It stays until the world goes,
+ * since the next making cannot tell whether it will be asked for again.
+ */
+export function holding(): <R>(work: () => R) => R {
+  const own = open
+  return work => {
+    if (!own) return work()
+    const outer = open, before = late
+    open = own
+    late = true
+    try { return work() } finally { open = outer; late = before }
   }
 }
 
@@ -70,14 +87,14 @@ export function keepsake<T extends Thing>(key: string, make: () => T, of?: unkno
 
 /** `keepsake`, for a thing made in pieces (#866). One closed early was never made. */
 export function* keepsakeSteps<T extends Thing>(key: string, make: () => Generator<SliceStep, T>, of?: unknown): Generator<SliceStep, T> {
-  const own = open
+  const own = open, inPlay = late
   if (!own) return yield* make()
   const had = own.get(key)
-  if (had?.of === of && had) { had.wanted = true; return had.thing as T }
+  if (had?.of === of && had) { had.wanted = true; had.late ||= late; return had.thing as T }
   if (had) { own.delete(key); had.free() }
   const thing = yield* make(), free = thing.dispose.bind(thing)
   // Out of sight of whoever lists a material's fields: the renderer does, to tell two of them apart.
   Object.defineProperty(thing, 'dispose', { value: () => {}, configurable: true, writable: true, enumerable: false })
-  own.set(key, { thing, of, free, wanted: true })
+  own.set(key, { thing, of, free, wanted: true, late: inPlay })
   return thing
 }

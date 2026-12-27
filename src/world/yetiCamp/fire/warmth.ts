@@ -78,7 +78,7 @@ export function snowGrid(ground: Ground, radius: number, surface?: SnowSurface, 
 /** Broken lobes of light escape between the stones. */
 export function snowPool(
   ground: Ground, seed: number, light: THREE.Node<'vec3'>, surface?: SnowSurface,
-  fireSource?: THREE.Node<'vec3'>, worldSize = 0,
+  fireSource?: THREE.Node<'vec3'>, worldSize = 0, place = 'camp',
 ) {
   const { g, followSnow } = snowGrid(ground, reach, surface)
   const p = g.getAttribute('position'), spill = []
@@ -93,7 +93,7 @@ export function snowPool(
   }
   g.setAttribute('spill', new THREE.Float32BufferAttribute(spill, 2))
   // The lamp keeps its own light and source, so one of them says whose light this is.
-  const m = keepsake('hearth on snow', () => {
+  const m = keepsake(`${place} hearth on snow`, () => {
     const made = new THREE.MeshBasicNodeMaterial({ name: 'Hearth reflected in snow', polygonOffset: true, polygonOffsetFactor: -1 })
     applyFireBlend(made)
     applyCurve(made)
@@ -133,9 +133,10 @@ function newLamp(worldSize: number) {
 }
 
 /** Illuminate only the hearth and its chosen neighbours. No scene lights or shadow passes.
- * The fauna skin is already in world space, including the animal's copy at the map seam. */
-export function fireLight(root: THREE.Group, worldSize: number) {
-  const lamp = keepsake('hearth light', () => newLamp(worldSize), worldSize), { source, tint, spill, copies } = lamp
+ * The fauna skin is already in world space, including the animal's copy at the map seam. `place`: whose fire it is, so the
+ * camp's and the cave's keep a lamp each. */
+export function fireLight(root: THREE.Group, worldSize: number, place = 'camp') {
+  const lamp = keepsake(`${place} hearth light`, () => newLamp(worldSize), worldSize), { source, tint, spill, copies } = lamp
   const warmth = spill(reach)
 
   // One private copy per material, including the copies on the off-screen warm-up meshes.

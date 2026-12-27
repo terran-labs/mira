@@ -19,6 +19,8 @@ interface CampFireOptions {
   surface?: SnowSurface
   /** The cave can light residents before it has any scenery. */
   light?: ReturnType<typeof fireLight>
+  /** Whose fire it is. Two in one world each keep their own things (keepsakes.ts). */
+  place?: string
   /** The stones at each distance, when they were made beforehand (`hearthSteps`). */
   stones?: readonly THREE.BufferGeometry[]
 }
@@ -67,12 +69,12 @@ function burning(gas: Pick<ReturnType<typeof livePlume>, 'clock' | 'look'>, warm
  * before their covered draw. Include the hidden levels below root in prewarm.
  * Commit the camp transform before update so its light follows the nearest copy.
  */
-export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes, light = fireLight(new THREE.Group(), worldSize) }: CampFireOptions) {
+export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes, place = 'camp', light = fireLight(new THREE.Group(), worldSize, place) }: CampFireOptions) {
   const { root } = light
   root.name = 'Yeti hearth'
-  const gas = keepsake('wisps', () => { const made = livePlume(); return { ...made, dispose() { made.material.dispose() } } })
-  const fuel = keepsake('hearth', () => burning(gas, light.warmth, mobile), light.warmth)
-  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface, light.source, worldSize)
+  const gas = keepsake(`${place} wisps`, () => { const made = livePlume(); return { ...made, dispose() { made.material.dispose() } } })
+  const fuel = keepsake(`${place} hearth`, () => burning(gas, light.warmth, mobile), light.warmth)
+  const { mesh: pool, followSnow } = snowPool(ground, seed, light.tint, surface, light.source, worldSize, place)
   pool.name = 'Hearth light on snow'
   root.add(pool)
   registerAcrossWater(pool, 'above')

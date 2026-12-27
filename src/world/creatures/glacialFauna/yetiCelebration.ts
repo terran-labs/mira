@@ -24,6 +24,7 @@ import { skinSpeck } from '../worldFauna/batch'
 import { smooth } from '../worldFauna/sculpt'
 import type { CelebrationCycle } from '../celebrations'
 import { createFestiveKnitMaterial, type FestiveKnitMaterialHandle } from '../festiveKnit'
+import { keepsake, keepsakeSteps } from '../keepsakes'
 import type { YetiSkeleton } from './yetiSkeleton'
 import type { YetiAge } from './yetiSpecies'
 
@@ -495,10 +496,11 @@ function* underSweater(mesh: THREE.SkinnedMesh, rig: YetiSkeleton, cut: SweaterC
   count += index.length - end
   kept.copyWithin(count, tail)
   const faces = new THREE.BufferAttribute(kept.subarray(0, count + index.length - tail), 1)
-  return {
+  const layers = {
     standing: coatLayer(bare, shape, faces), seated: coatLayer(bare, folded, faces),
     wave: coatLayer(bare, shape, faces, count), seatedWave: coatLayer(bare, folded, faces, count),
   }
+  return { ...layers, dispose() { for (const layer of Object.values(layers)) layer.dispose() } }
 }
 
 function* buildYetiOutfitGeometry(
@@ -507,7 +509,7 @@ function* buildYetiOutfitGeometry(
   hold: ReturnType<typeof makeHold>,
   cycle: CelebrationCycle,
   mobile: boolean,
-): Generator<SliceStep, { geometry: THREE.BufferGeometry; sweater?: SweaterCut }> {
+): Generator<SliceStep, THREE.BufferGeometry> {
   let sweater: SweaterCut | undefined
   let woolEnd: number | undefined
   const profile = AGE_PROFILES[target.age]
@@ -679,6 +681,7 @@ function* buildYetiOutfitGeometry(
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mb.skinWeights, 4))
   geometry.setIndex(mb.indices)
   geometry.userData.woolEnd = woolEnd
+  geometry.userData.sweater = sweater
   geometry.computeVertexNormals()
   const { normal } = geometry.attributes
   const sum = new V(), n = new V()
@@ -688,10 +691,10 @@ function* buildYetiOutfitGeometry(
     sum.normalize()
     for (const i of join) normal.setXYZ(i, sum.x, sum.y, sum.z)
   }
-  return { geometry, sweater }
+  return geometry
 }
 
-type TuckedCoat = Record<'standing' | 'seated' | 'wave' | 'seatedWave', THREE.BufferGeometry>
+type TuckedCoat = Record<'standing' | 'seated' | 'wave' | 'seatedWave', THREE.BufferGeometry> & { dispose(): void }
 
 export interface YetiCelebrationHandle {
   /** Entry shares this job with the terrain builder. Later changes use the frame budget. */
@@ -733,6 +736,9 @@ export function createYetiCelebrationWardrobe(
   let activeCycle: CelebrationCycle | null = null
   let requested = initialCycle
   let knit: FestiveKnitMaterialHandle | null = null
+  // The knit, the outfits and the coats under them fit the family wherever it lives, so one made again after a brush stroke
+  // wears them again (keepsakes.ts).
+  const kept = initialCycle && keepsake('festive knit', () => createFestiveKnitMaterial(mobile, initialCycle))
   let meshes: THREE.SkinnedMesh[] = []
   let warm: THREE.SkinnedMesh | undefined
   let triangles = 0
@@ -785,9 +791,10 @@ export function createYetiCelebrationWardrobe(
       const rig = atRest(target)
       restRig.push(rig)
       yield
-      for (const layer of rig.layers) {
+      for (const [i, layer] of rig.layers.entries()) {
         const { bare } = layer
-        layer.resting = seats.get(bare) ?? (yield* seatedCoat(bare, target.bones.height(.825), mobile))
+        layer.resting = seats.get(bare) ??
+          (yield* keepsakeSteps(`seated coat: ${target.name} ${i}`, () => seatedCoat(bare, target.bones.height(.825), mobile), bare))
         seats.set(bare, layer.resting)
       }
     }
@@ -798,12 +805,13 @@ export function createYetiCelebrationWardrobe(
     // Keep the previous outfits until every new one has its matching coat.
     // A second calendar change can cancel this batch between any two stitches.
     const next: THREE.SkinnedMesh[] = []
-    const material = knit ?? createFestiveKnitMaterial(mobile, cycle)
+    const material = knit ?? kept ?? createFestiveKnitMaterial(mobile, cycle)
     let total = 0
     try {
       yield
       for (const { target, restPos, hold, inverses, layers } of restRig) {
-        const { geometry, sweater } = yield* buildYetiOutfitGeometry(target, restPos, hold, cycle, mobile)
+        const geometry = yield* keepsakeSteps(`outfit: ${target.name}`, () => buildYetiOutfitGeometry(target, restPos, hold, cycle, mobile), cycle.id)
+        const sweater = geometry.userData.sweater as SweaterCut | undefined
         const skeleton = new THREE.Skeleton(hold.bones as THREE.Bone[], inverses.map(m => m.clone()))
         const mesh = new THREE.SkinnedMesh(geometry, material.material)
         next.push(mesh)
@@ -820,11 +828,11 @@ export function createYetiCelebrationWardrobe(
         yield
         if (!sweater) continue
         const cache = sweater.short ? shortSleeves : longSleeves
-        for (const layer of layers) {
+        for (const [i, layer] of layers.entries()) {
           // A seated or waving model can already be wearing a shortened
           // coat. Always fit from the original, unposed surface.
           layer.tucked = cache.get(layer.bare) ??
-            (yield* underSweater(layer.mesh, target.bones, sweater, layer.bare, layer.resting))
+            (yield* keepsakeSteps(`tucked coat: ${target.name} ${i}`, () => underSweater(layer.mesh, target.bones, sweater, layer.bare, layer.resting), geometry))
           cache.set(layer.bare, layer.tucked)
         }
       }
@@ -891,12 +899,13 @@ export function createYetiCelebrationWardrobe(
       clear(meshes)
       for (const { layers } of restRig) for (const layer of layers) layer.mesh.geometry = layer.bare
       knit?.dispose()
+      kept?.dispose()
       knit = activeCycle = requested = null
       triangles = 0
       for (const seat of seats.values()) seat.dispose()
       seats.clear()
       for (const cache of [longSleeves, shortSleeves]) {
-        for (const layers of cache.values()) for (const layer of Object.values(layers)) layer.dispose()
+        for (const coat of cache.values()) coat.dispose()
         cache.clear()
       }
     },
