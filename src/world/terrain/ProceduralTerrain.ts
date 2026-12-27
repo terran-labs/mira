@@ -1976,7 +1976,9 @@ export class ProceduralTerrain implements Terrain {
         for (const step of this.faunaSteps()) {
           longFrames.end('terrain.rebuild.trees', treesStart)
           treesStart = undefined
-          yield step
+          // The galaxy covers Glacial during entry. Keep the short slices for input and
+          // cancellation without spending a refresh on each piece of the Yeti family.
+          yield step ?? (village && this.staged ? 'task' : undefined)
           if (superseded()) return
           treesStart = longFrames.start()
         }
