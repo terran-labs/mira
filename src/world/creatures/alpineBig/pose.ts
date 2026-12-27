@@ -126,7 +126,8 @@ export function elkPose(plan: ValleyPlan, i: number, t: number, clock: number, l
   const graze = i < 2 ? 1 - during(clock, 38 + 3.6 * i, 129 - 3.6 * i, 2)
     : (1 - during(clock, 3, 28, 2)) * (1 - during(clock, 39 + 3.6 * i, 129 - 3.6 * i, 2))
   const drink = body.drink * (.78 + .22 * sip)
-  elk.graze = Math.max(drink, graze * (i ? .78 + .22 * bite : .14 * bite)) * (1 - interest)
+  const browse = plan.sites.elk!.browse ? body.graze * during(clock, 45, 108) * (.78 + .22 * bite) : 0
+  elk.graze = Math.max(drink, browse, graze * (i ? .78 + .22 * bite : .14 * bite)) * (1 - interest)
   elk.listen = (1 - elk.graze) * Math.max(interest, i ? .21 * bite : .78 + .21 * bite)
   elk.yaw = (.27 * Math.sin(.48 * t + phase) * (1 - interest) + .69 * (gaze?.side ?? 0) * interest) * (1 - .75 * drink)
   // The calves have finished their lap and the adults still stand side by side.

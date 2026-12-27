@@ -117,7 +117,7 @@ function family(site: Site, seed: number) {
     stops: [at(site, 0), at(site, 10), at(site, 10)].map(p => ({ ...p, activity: 'rest' as const })) }
 }
 
-function herd(site: Site & { shore: number[] }, seed: number) {
+function herd(site: Site & { shore: number[]; browse: boolean }, seed: number) {
   const members = elkKinds.map((kind, i) => {
     const side = i % 2 ? 1 : -1
     const start = meadowStart[i], end = site.shore[i]
@@ -141,7 +141,7 @@ function herd(site: Site & { shore: number[] }, seed: number) {
     return route.finish(kind === 'calf')
   })
   return { id: 8632, members, cycle: 144, phase: 0,
-    stops: [{ ...at(site, 16), activity: 'graze' as const }, { ...at(site, 0), activity: 'drink' as const }] }
+    stops: [{ ...at(site, 16), activity: 'graze' as const }, { ...at(site, 0), activity: site.browse ? 'graze' as const : 'drink' as const }] }
 }
 
 export function planValley(ctx: Habitat, includeBears = false) {

@@ -83,7 +83,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     return true
   }
 
-  function approach(s: Site, slope: number, water: number) {
+  function approach(s: Site, slope: number, water: number, browse: boolean) {
     // Test the calves' running circle and the space for turns at either end.
     // Requiring the same nine metre clearing along the single file track
     // discarded whole lakes for a trunk far from any hoof.
@@ -91,9 +91,12 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     const shore: number[] = []
     for (let i = 0; i < 4; i++) {
       const side = lakeSide[i], adult = i < 2
-      let d = -2
-      while (d <= 2 && ground(at(s, d, side)) <= water) d += .125
-      if (d > 2 || d === -2) return
+      let d = 0
+      if (!browse) {
+        d = -2
+        while (d <= 2 && ground(at(s, d, side)) <= water) d += .125
+        if (d > 2 || d === -2) return
+      }
       const end = d + (adult ? .96 : .58), start = meadowStart[i]
       const step = (start - end) / 80
       let previous = at(s, end, side), last = ground(previous)
@@ -115,7 +118,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
       const across = at(s, 19 + 2.9 * dir.x, 2.9 * dir.z)
       if (Math.abs(ground(p) - ground(across)) > slope * .65) return
     }
-    return { ...s, water, shore }
+    return { ...s, water, shore, browse }
   }
 
   // Prefer open ground on several sides. A track can be clear yet leave
@@ -138,16 +141,17 @@ export function valley(ctx: Habitat, includeBears: boolean) {
   }
 
   function meadow() {
-    let best: ReturnType<typeof approach>, space = -1, choices = 0
-    // A narrow clearing can fall between rays. Only subdivide on a world
-    // which gave us no bank at all on the first pass.
-    for (const samples of [256, 1024]) {
+    let best: ReturnType<typeof approach>, space = -1
+    // If every wet edge is blocked, graze on the bench above the lake.
+    // A driver should still find the family in a steep or wooded valley.
+    const samples = 256
+    for (const rise of [0, 7, 18]) {
       if (best) break
       for (const lake of lakes) {
         const water = lake.elevation
+        let choices = 0
         const banks: Site[] = []
         for (let i = 0; i < samples; i++) {
-          if (samples > 256 && i % 4 === 0) continue
           const { x: dx, z: dz } = circle(i / samples)
           const ray = { x: lake.x, z: lake.z, dx, dz }
           let hi = lake.radius * 1.3 + 5
@@ -158,25 +162,26 @@ export function valley(ctx: Habitat, includeBears: boolean) {
             if (ground(at(ray, mid)) > water) hi = mid
             else lo = mid
           }
-          banks.push({ ...at(ray, hi), dx, dz })
+          banks.push({ ...at(ray, hi + rise), dx, dz })
         }
         banks.sort((a, b) => dist2(a, pad) - dist2(b, pad))
         // Try the normal first. A shallow diagonal can pass between two
         // stands of trees even when a straight walk from the shore cannot.
-        for (const turn of [0, 1, -1, 2, -2]) {
+        shore: for (const turn of [0, 1, -1, 2, -2]) {
           const { x, z } = circle(Math.abs(turn) / 48), side = turn < 0 ? -z : z
           for (const s of banks) {
             const found = approach({ ...s,
               dx: s.dx * x - s.dz * side,
               dz: s.dz * x + s.dx * side,
-            }, .38, water)
+            }, .38, water, rise > 0)
             if (!found) continue
             const score = openness(found, water)
             if (score > space) {
               best = found
               space = score
             }
-            if (++choices === 12) return best
+            // Visit more than the first lake, which can lie in a ravine.
+            if (++choices === 8) break shore
           }
         }
       }
