@@ -2852,10 +2852,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const obsCliffRaw = mix(color(KALRAITH_OBSIDIAN_COLORS.rockDark), color(KALRAITH_OBSIDIAN_COLORS.rockLight), shadeT)
       // Deepen sheared vertical obsidian cleavage faces and pick out crisp fracture bands (#690).
       // With the bed breakup (#898) a band is one of the beds and ends with it: a massive bed pale, a run of thin ones
-      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland.
+      // deep. Without it the bands are an even wave of height, 11 m apart, right round a headland: at a third of their
+      // strength they are a hint of layers, at full strength a hill of stripes (#898).
       const facetBand: GroundNode = bedTone
         ? smoothstep(0.1, 0.5, bedTone).mul(cliff)
-        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff)
+        : smoothstep(0.58, 0.90, sin(y.mul(0.55).add(big.mul(4.5)).add(mid.mul(2.4))).mul(0.5).add(0.5)).mul(cliff).mul(0.35)
       const deep: GroundNode = bedTone ? smoothstep(0.1, 0.5, bedTone.negate()).mul(0.4).add(0.38) : float(0.38)
       const obsCliffDeep = mix(obsCliffRaw, color(KALRAITH_OBSIDIAN_COLORS.facetDeep), cliff.mul(deep))
       const obsCliff = mix(obsCliffDeep, color(KALRAITH_OBSIDIAN_COLORS.facetEdge), facetBand.mul(0.50))
