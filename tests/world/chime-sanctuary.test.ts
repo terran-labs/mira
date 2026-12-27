@@ -81,6 +81,41 @@ describe('Chime sanctuary', () => {
     }
   })
 
+  it('keeps the song in earshot while the hidden tribe grows, with no second skin warm-up', async () => {
+    const data = generateTerrain(982014, settings('volcanic'))
+    const home = singerPlace(data)!, site = chimeSites(data)[home.site]
+    const choir = new Choir(site, data.size, data.seed, home.site)
+    const camera = new PerspectiveCamera(), scene = new Scene()
+    camera.position.set(home.x+200, home.y, home.z)
+    let cover!: { prepareCoveredDraw(): void; precompileMeshes(): Iterable<Mesh>
+      warmCpuDuringBatch(frame: () => Promise<void>): Promise<void> }
+    const queued: Mesh[] = []
+    const game = {
+      backend: 'webgpu', scene, camera, worldInView: false,
+      add(system: typeof cover) { cover = system }, remove() {},
+      warmHiddenMeshes(meshes: Mesh[]) { queued.push(...meshes); return () => {} },
+    }
+    const cast = mountChime(game as unknown as Game, new HeightSampler(data), data.size, home, { choir, seed: data.seed })
+    try {
+      cover.prepareCoveredDraw()
+      const warm = [...cover.precompileMeshes()]
+      await cover.warmCpuDuringBatch(async () => {})
+      expect(warm.length).toBeGreaterThan(0)
+      expect(scene.getObjectByName('Chime child')).toBeUndefined()
+      game.worldInView = true
+      cast.update(1)
+      expect(chimeStage.part?.choir).toBe(choir)
+      await expect.poll(() => scene.children.filter(o => o.name.startsWith('Chime ')).length,
+        { timeout: 3000 }).toBe(choir.seats.length)
+      expect(queued).toHaveLength(0)
+      camera.position.set(home.x, home.y, home.z)
+      cast.update(2)
+      expect(scene.getObjectByName('Chime child')?.visible).toBe(true)
+    } finally {
+      cast.dispose()
+    }
+  })
+
   it('withdraws hidden pipeline requests when a distant court is replaced', async () => {
     const data = generateTerrain(28, settings('volcanic'))
     const home = singerPlace(data)!, site = chimeSites(data)[home.site]

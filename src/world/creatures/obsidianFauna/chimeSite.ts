@@ -78,8 +78,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     markStaticCurveTree(actor.object)
     registerAcrossWater(actor.object, 'above')
   }
-  // One caller gives the renderer both shared surfaces. Sculpt the rest
-  // while the driver compiles them, even for an arrival inside the court.
+  // The caller alone warms both surfaces for every age. Allow for the
+  // caller walking towards a camera or a saved vehicle during arrival.
+  const drawReach = (range: number) => Math.max(70, (mobile ? 70 : 120) * range)
+  const tribeInView = () => nearChime(game, place, size, drawReach(faunaRange.value) + 2*CHIME_STEP*CHIME_STRIDES)
+  let callerCovered = false
   const caller = new LateJob((function* (): Generator<SliceStep, void> {
     singer = yield* chimeSteps(mobile)
     const { object, bones } = singer
@@ -113,24 +116,24 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     guard = guardBodies(game, residents, size, mobile)
     for (const { actor } of ensemble) attach(actor)
     // All ages share the caller's skin and crest pipelines.
-    if (game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
+    if (!callerCovered && game.backend === 'webgpu' && game.worldInView) cancelWarm = game.warmHiddenMeshes([...singer.warmMeshes(game.camera)])
   })())
   function* warm() {
-    if (singer) yield* singer.warmMeshes(game.camera)
+    if (singer) {
+      yield* singer.warmMeshes(game.camera)
+      callerCovered = true
+    }
     if (guard) yield* guard.warm()
   }
   const precompile = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     prepareCoveredDraw() {
-      if (!caller.done && nearChime(game, place, size)) {
-        caller.now()
-        // Use the frames between discovery passes too. The covered hook
-        // finishes any remaining work before the first playable frame.
-        void bodies.sliced()
-      }
+      if (!caller.done && nearChime(game, place, size)) caller.now()
+      // Only nearby arrivals need the other four bodies on the first frame.
+      if (caller.done && !bodies.done && tribeInView()) void bodies.sliced()
     },
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      if (caller.done && !bodies.done) await bodies.covered(yieldFrame, 'Building the Chime tribe')
+      if (caller.done && !bodies.done && tribeInView()) await bodies.covered(yieldFrame, 'Building the Chime tribe')
     },
     dispose() {},
   }
@@ -158,13 +161,11 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   let last = NaN, room = NaN, disposed = false, audible = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
-    if (!bodies.done) {
-      if (game.worldInView) void bodies.sliced()
-      return
-    }
-    if (!singer || !guard) return
+    if (!bodies.done && game.worldInView) void bodies.sliced()
+    // At the landing the caller is audible before the other bodies are visible.
+    if (!singer) return
     const { object, bones } = singer
-    guard.finishWarm()
+    guard?.finishWarm()
     const dt = Number.isFinite(last) && !game.isPaused ? Math.max(0,seconds-last) : 0
     const vehicles = worldVehicles()
     if (!Number.isFinite(last) || (!game.isPaused && seconds !== last)) {
@@ -194,7 +195,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     for (const member of ensemble) member.field.visible = field.visible
     field.position.set(liveX,floor,liveZ)
     tile.set(object.position.x-x,0,object.position.z-z)
-    if (dt > 0 || !field.visible) guard.update(dt,seconds,vehicles,tile)
+    if (dt > 0 || !field.visible) guard?.update(dt,seconds,vehicles,tile)
     // Carry the cue beyond even the longest visual range, without
     // solving bones for a singer that only the listener can hear.
     const inEarshot = range > 0 && distance < 240**2
@@ -204,7 +205,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     if (inEarshot || audible) hooks.voice?.(site,inEarshot ? cue : undefined)
     audible = inEarshot
     // Keep the lit crest past 60 m even at the smallest phone preset.
-    object.visible = range > 0 && distance < Math.max(70,(mobile ? 70 : 120)*range)**2
+    object.visible = range > 0 && distance < drawReach(range)**2
     if (!object.visible) {
       for (const {actor} of ensemble) actor.object.visible = false
       return

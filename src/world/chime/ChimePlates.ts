@@ -167,6 +167,12 @@ export class ChimePlates implements System {
     }
   }
 
+  // The vault was often the last pipeline to finish on a cold Fire entry.
+  // Both stone and brass use it. Start one with the ground before the fleet.
+  *precompileLongestMeshes(): Iterable<THREE.Mesh> {
+    if (this.court) yield this.court.meshes[0]
+  }
+
   *precompileMeshes(): Iterable<THREE.Mesh> {
     if (this.court) yield* this.court.meshes
     for (const s of this.standing) yield* s.plate.meshes()
