@@ -10,7 +10,7 @@ import { applyCurve } from '../curve'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { MARS_SITE_LIMIT, MARS_SKIRT, marsBeds } from './marsBeds'
+import { MARS_SITE_LIMIT, MARS_SKIRT, SCREE_UNITS_PER_METRE, marsBeds } from './marsBeds'
 import { LOOK_MARS, MARS_COLORS, MARS_RIPPLE_SLOPE_HI, MARS_RIPPLE_SLOPE_LO, MARS_WIND } from './marsRegolith'
 import { marsBasalt, marsRockRoughness, marsTalusSignal, marsWallColour, marsWallRelief } from './marsStrata'
 import { paletteFor } from './palettes'
@@ -162,11 +162,11 @@ function createMaterial(mobile: boolean) {
   // Match the clipmap inset below. Only fallen stones use the two mask
   // bytes for height, and the low byte must never drive patches of sand.
   const fallen = bed.w.greaterThanEqual(0.99).and(bed.y.lessThan(0.5))
-  const shift = fallen.select(bed.y.mul(256).add(bed.z).mul(255 / 2048), float(0)).toVarying()
-  const apron = fallen.select(float(0), bed.z).toVarying()
+  const offset = bed.y.mul(256).add(bed.z).mul(255 / SCREE_UNITS_PER_METRE)
+  const surface = fallen.select(vec3(1, 0, offset), vec3(bed.y, bed.z, 0)).toVarying()
   const pal = paletteFor(LOOK_MARS)
   const p = positionWorld, pN = shadeAt(p).toVar()
-  const bedPoint = p.add(vec3(0, shift, 0))
+  const bedPoint = p.add(vec3(0, surface.z, 0))
   const big = mx_noise_float(pN.mul(0.012)).toVarying()
   const huge = mx_noise_float(pN.mul(0.0025)).toVarying()
   const mid = mx_noise_float(pN.mul(0.09)).toVar()
@@ -183,14 +183,13 @@ function createMaterial(mobile: boolean) {
   // Dust softens the colour at the foot, but a buried cliff is still
   // rock. Only shallow surfaces carry the ground's wind ripple pattern.
   const shallow = float(1).sub(smoothstep(MARS_RIPPLE_SLOPE_LO, MARS_RIPPLE_SLOPE_HI, steepness))
-  const wallRock = max(smoothstep(0.12, 0.42, steepness).mul(bed.y.mul(0.7).add(0.3)), bed.w).toVar()
+  const wallRock = max(smoothstep(0.12, 0.42, steepness).mul(surface.x.mul(0.7).add(0.3)), bed.w).toVar()
   const basalt = marsBasalt(bedPoint, big, mid, wallRock, wallRock)
   const ms = vec4(0, 0, 0, basalt).toVar()
   const worldFoot = max(p.dFdx().length(), p.dFdy().length()).toVar()
   const resolved = (frequency: number) => float(1).sub(smoothstep(0.25, 0.75, worldFoot.mul(frequency)))
   const inputs = { p: bedPoint, pN, big, mid, fine, ms, worldFoot, resolved, jointedMesh: true }
-  const sand = fallen.select(float(0), float(1).sub(bed.y)).toVarying()
-    .mul(shallow).mul(float(1).sub(smoothstep(0.18, 0.84, apron))).toVar()
+  const sand = shallow.mul(float(1).sub(surface.x)).mul(float(1).sub(smoothstep(0.18, 0.84, surface.y))).toVar()
   const drift = Fn(() => marsTalusSignal(sand, dist, inputs))().toVar()
   const grain = Fn(() => {
     const grit = float(0).toVar()
@@ -210,7 +209,7 @@ function createMaterial(mobile: boolean) {
     out.assign(mix(out, color(MARS_COLORS.ochreCrest), drift.y.mul(1.05).clamp(0, 0.44)))
     out.assign(mix(out, color(MARS_COLORS.hematiteTrough), drift.y.mul(-1.15).clamp(0, 0.42)))
     const lag = mix(color(MARS_COLORS.basaltSand), color(MARS_COLORS.charcoalBasalt), fine.mul(0.35).add(0.5).clamp(0, 1))
-    const scree = smoothstep(-0.12, 0.62, mid.mul(0.65).add(fine.mul(0.55))).mul(apron)
+    const scree = smoothstep(-0.12, 0.62, mid.mul(0.65).add(fine.mul(0.55))).mul(surface.y)
     out.assign(mix(out, lag, drift.z.mul(0.74).add(scree.mul(0.58))))
     const dust = smoothstep(0.06, 0.64, mid.negate().add(fine.mul(0.39))).mul(normalWorldGeometry.y.max(0))
     const ironstone = mix(rock.mul(0.56), lag, float(0.37).add(mid.mul(0.28)))
@@ -274,7 +273,7 @@ export function refreshMarsGround(outcrops: TerrainOutcroppings, ground: THREE.M
         // with any excess carrying its local bedding offset in metres.
         const cover = bed.getW(i)
         const shift = bed.getY(i) < 0.5
-          ? (256 * bed.getY(i) + bed.getZ(i)) * (255 / 2048)
+          ? (256 * bed.getY(i) + bed.getZ(i)) * (255 / SCREE_UNITS_PER_METRE)
           : 10 * bed.getZ(i)
         const stone = cover >= 0.99 ? 2 + shift : 1 + cover
         const slope = stone * (1 - 0.65 * sand)

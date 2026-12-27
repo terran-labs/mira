@@ -9,6 +9,9 @@ import type { OutcropArchetype, TerrainOutcropping } from './TerrainOutcroppings
 // Leave room for a foreground cliff even if all other silhouettes are visible.
 export const MARS_SITE_LIMIT = 14
 export const MARS_SKIRT = -0.26
+// Fallen stones encode a 0 to 16 metre offset in the lower 15 bits of
+// the wall and apron bytes. Standing cap rock always has wall >= 0.9.
+export const SCREE_UNITS_PER_METRE = 2048
 
 // Wind-cut shoulders wrap into a narrow keel at the top of a yardang.
 const beds = [
@@ -57,7 +60,11 @@ const screeDip = (seed: number, index: number) =>
 
 // A tumbled stone has its own bedding plane. The same fracture must survive a change of detail.
 export function buildMarsScreeBoulderGeometry(seed: number, index: number, detail = 2, large = true): THREE.BufferGeometry {
-  const tpl = unitSphereTemplate(detail)
+  // Resolve the chipped lip on the large foreground stones. Broaden that
+  // same lip slightly on the coarser mesh so it still spans several vertices.
+  const near = detail === 2 && large
+  const tpl = unitSphereTemplate(near ? 3 : 1)
+  const lip = near ? 0.20 : 0.28
   const rand = (k: number) => hash2(index, 910 + k, seed) / 0x100000000
   const ax = 0.90 + 0.24 * rand(1)
   const ay = 0.86 + 0.14 * rand(2)
@@ -85,9 +92,9 @@ export function buildMarsScreeBoulderGeometry(seed: number, index: number, detai
       // One side of the upper bed broke away. Round the lip and wear a bite
       // into the end of the joint without cutting a plane through the crown.
       const joint = bx - split + 0.12 * Math.sin(uz * 4 + p3)
-      const step = smoothstep(-0.16, 0.16, joint) * smoothstep(0.18, 0.76, by)
-      const notch = Math.exp(-8 * joint * joint - 10 * (by - 0.46) ** 2) * Math.max(0, end * uz)
-      rad -= 0.21 * step + 0.33 * notch
+      const step = smoothstep(-lip, lip, joint) * smoothstep(0.18, 0.76, by)
+      const notch = Math.exp(-5 * joint * joint - 6 * (by - 0.46) ** 2) * Math.max(0, end * uz)
+      rad -= 0.17 * step + 0.25 * notch
     }
     // Tuck only the buried lower hemisphere so the exposed crown keeps genuine rounded curvature.
     const sy = uy < 0 ? uy * 0.55 : uy
@@ -322,7 +329,7 @@ export function marsBeds(site: TerrainOutcropping, sampler: HeightSampler, lod: 
       const offset = 7 + 2 * strataPhase + lx0 * dx + ly0 * dy
       // Bare stone (w = 1) with y below the summit range uses y,z as
       // a 15-bit height. A single byte would quantize fine beds to 6 cm.
-      const code = THREE.MathUtils.clamp(Math.round(offset * 2048), 0, 32767)
+      const code = THREE.MathUtils.clamp(Math.round(offset * SCREE_UNITS_PER_METRE), 0, 32767)
       point(px, py, pz, light, (code >> 8) / 255, (code & 255) / 255, 1)
     }
     for (let k = 0; k < bIdx.length; k++) indices.push(first + bIdx[k])
