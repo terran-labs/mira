@@ -26,6 +26,11 @@ import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
+/** The rendered root follows the settled trunk, including its rise on each stride. */
+export function positionElk(root: THREE.Group, p: Frame['body'], eye: THREE.Vector3, size: number) {
+  root.position.set(nearestImage(p.x, eye.x, size), p.y, nearestImage(p.z, eye.z, size))
+}
+
 const options = { scope: 'client' as const, group: 'World: Animals' }
 const curiosity = defineParam({ ...options, id: 'fauna.valleyCuriosity', label: 'Elk attention range (m)',
   min: 0, max: 40, default: 18, step: 1 })
@@ -154,17 +159,17 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     for (const a of residents) {
       const { frame, root, member, model } = a
       const p = frame.body
-      const x = nearestImage(p.x, eye.x, data.size), z = nearestImage(p.z, eye.z, data.size)
-      const d = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
+      positionElk(root, p, eye, data.size)
+      const d = eye.distanceToSquared(root.position)
       const hidden = !root.visible
       root.visible = d < ((mobile ? 84 : 148) * range) ** 2
       root.userData.level = d < near * near ? 0 : d < middle * middle ? 1 : 2
       if (root.visible && (advancing || hidden)) {
         applyCreaturePose(model.rig, member, p)
         model.pose(frame.elk, p.feet)
-        root.position.set(x, p.y, z)
+        positionElk(root, p, eye, data.size)
         a.fit()
-      } else root.position.set(x, p.y, z)
+      }
     }
     guards.update(dt, seconds, top.position)
     batch.sync()
