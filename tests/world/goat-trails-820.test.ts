@@ -8,11 +8,11 @@
 import { beforeAll, describe, expect, it } from 'vitest'
 import { goatBands, goatLinger, goatPace, goatScurry } from '../../shared/faunaParams'
 import { wrapDelta } from '../../shared/wrap'
-import { goatLedgesOf, planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
+import { planGoats } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { applyPlanet } from '../../src/world/planets'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
-import { PINCH_REACH, TrailMap, goatTrailLines, joinCrossings, showsAsX, trailCrossings, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
+import { PINCH_REACH, TrailMap, goatTrailLines, joinCrossings, showsAsX, trailCrossings, trailLedges, treadsTrail } from '../../src/world/terrain/goatTrails/lines'
 import { hardGround } from '../../src/world/terrain/goatTrails/hardGround'
 import { GoatTrails, goatTrailWidth, ribbon } from '../../src/world/terrain/goatTrails/GoatTrails'
 import * as THREE from 'three/webgpu'
@@ -39,7 +39,7 @@ describe('goat trails', () => {
       const bands = planGoats(data, sampler, TUNING, (x, z, r) => !trees.overlaps(x, z, r))
       expect(bands.plan.groups.length, 'this world has goats').toBeGreaterThan(0)
       const ground = (x: number, z: number) => sampler.heightAt(x, z)
-      const lines = goatTrailLines(bands, goatLedgesOf(data), ground, data.size, { half: goatTrailWidth.def.default, trees: data.trees })
+      const lines = goatTrailLines(bands, trailLedges(data), ground, data.size, { half: goatTrailWidth.def.default, trees: data.trees })
       const map = new TrailMap(lines, data.size)
       expect(map.empty).toBe(false)
       // Every leader's step is beside a trail: on it, or within the reach where side-by-side threads
@@ -106,7 +106,17 @@ describe('goat trails', () => {
           if (path[4 * k + 3] > 3) expect(hard(path[4 * k], path[4 * k + 1]), 'the middle of a shelf').toBeGreaterThan(.8)
         }
         const [soil, rock] = [share(points, h => h < .35), share(points, h => h > .8)]
-        expect(soil, 'the trails still show where there is soil').toBeGreaterThan(0)
+        // A whole circuit can be on granite. Lay a metre of tread on each surface and check
+        // the hardness the trail actually sends to the shader, regardless of where this band lives.
+        const tread = ([x, z]: number[]) => {
+          const line = { pts: new Float32Array([x, z, x + 1, z]), wear: 1, half: goatTrailWidth.def.default }
+          const strip = ribbon([line], ground, undefined, undefined, true, () => 0, hard)
+          const hardness = strip.getAttribute('lies').getZ(1)
+          strip.dispose()
+          return hardness
+        }
+        expect(tread(level.find(([x, z]) => hard(x, z) < .35)!), 'worn soil on meadow').toBeLessThan(.35)
+        expect(tread(steep.find(([x, z]) => hard(x, z) > .8)!), 'polish on granite').toBeGreaterThan(.8)
         console.log(`seed ${seed}, ${pbr ? 'textured' : 'plain'} rock: ${Math.round(100 * soil)} % of the trails on soil, ${Math.round(100 * rock)} % on rock or a tread; ${steep.length} steep and ${level.length} level places`)
       }
       // A look only: building the trails leaves the ground the colliders use untouched.
