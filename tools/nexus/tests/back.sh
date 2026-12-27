@@ -16,7 +16,7 @@ sent() { mkdir -p "$D/pictures"; head -c "$1" /dev/zero > "$D/pictures/look.png"
 Q lent "$J" m5 123.5; echo "rc=$?" > "$N/lent.txt"; Q lent "$J" m5 99.5; echo "rc=$?" >> "$N/lent.txt"
 sent 3000000 'the first'; ( Q returned "$J" 0 m5 123.5 > "$N/first.txt"; echo "rc=$?" >> "$N/first.txt" ) & FIRST=$!
 # The second comes when the first has been taken, and not after a second: on a busy machine Python had not started by then.
-n=0; until [ -e "$D.taken" ] || [ $n -gt 600 ]; do sleep 0.1; n=$((n + 1)); done; sent 1000 'the second, half of it'
+n=0; until [ -e "$D.taken" ] || [ $n -gt 600 ]; do sleep 0.1; n=$((n + 1)); done; [ ! -e "$D.taken" ] || touch "$N/together"; sent 1000 'the second, half of it'
 Q returned "$J" 0 m5 123.5 > "$N/second.txt"; echo "rc=$?" >> "$N/second.txt"; wait $FIRST; Q lent "$J" m5 123.5; echo "rc=$?" >> "$N/lent.txt"
 # `next` has just read the record when the worker takes the job: played by a json.loads that moves it.
 K=1224-120001-run-abc; for n in 1 2; do echo "{\"id\":\"$K-$n\",\"kind\":\"v2\",\"type\":\"run\",\"args\":[\"abc\",\"901-a\",\"--\",\"1\"],\"name\":\"901-a\",\"issues\":[],\"added\":1.5}" > "$N/mira-queue/waiting/$K-$n.json"; done
@@ -45,7 +45,7 @@ at = lambda d, i: q / f'{d}/{k}-{i}.json'
 checks = {
     'the first result is in place and its picture is whole': (n / 'mira-out/900-two/look.png').stat().st_size == 3000000 and (n / 'first.txt').read_text().endswith('rc=0\n') and done.get('rc') == 0,
     'with its own log': 'the first' in log and 'the second' not in log,
-    'the second waited for it and changed nothing': (n / 'second.txt').read_text().endswith('rc=3\n') and 'is not lent to m5 any more' in (n / 'second.txt').read_text(),
+    'the second waited for it and changed nothing': (n / 'together').exists() and (n / 'second.txt').read_text().endswith('rc=3\n') and 'is not lent to m5 any more' in (n / 'second.txt').read_text(),
     'nothing is left over': not list((q / 'back').iterdir()) and not list((q / 'running').glob(f'{j}*')),
     'that Mac can ask whether a job is still its own': (n / 'lent.txt').read_text().split() == ['rc=0', 'rc=3', 'rc=3'],
     'a job that starts while it is being marked runs once, and whoever marked it is told': not at('waiting', 1).exists() and at('running', 1).exists() and 'next' not in json.loads(at('running', 1).read_text())

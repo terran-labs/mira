@@ -182,9 +182,10 @@ LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
 # workers at low priority: the coordinator's ruling of 24 December 2026, for that suite and for nothing else. For one
 # that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
-# While the suite of a release branch runs, nothing starts beside it but the release's own jobs; what runs already
-# finishes. On 27 December 2026 such a suite took 8 minutes alone and 20 to 22 beside five or six other jobs, and two
-# in a row failed on tests that wait one second for something. For so long at most, then the line moves again. 0 is off.
+# While the suite of a release branch runs, nothing starts beside it but what has the release's priority (rank 0: its
+# suite and checks, what its operator marked `first`, the urgent branches); what runs already finishes. On 27 December
+# 2026 such a suite took 8 minutes alone and 20 to 22 beside five or six other jobs, and two in a row failed on tests
+# that wait one second for something. For so long at most, then the line moves again. 0 is off.
 RELEASE_QUIET_S = float(os.environ.get('NEXUS_RELEASE_QUIET_S') or 900)
 TIDY_EVERY_S = float(os.environ.get('NEXUS_TIDY_EVERY_S') or 1800)  # how often nexus-tidy.py cleans and measures our home folder
 TIDY_AFTER_S, TIDY_SHORT_S = 60, 300  # it cleans after each job too, but not oftener than this, and while the disk is short it measures as often as that
@@ -706,7 +707,7 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] else ', except those of the release' if 'release' in gate['by'] else ', except in the fast lane'}; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] or 'release+' in gate['by'] else ', except jobs with release priority' if gate['by'] == 'release' else ', except in the fast lane'}; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
@@ -1549,8 +1550,9 @@ def work(hours, memory):
                     print(f"[queue {time.strftime('%H:%M:%S')}] held: {says}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
                 gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': says, 'seen': time.time()}
                 put(GATE, gate)
-                if quiet:  # in every lane, and a measurement that empties the box waits as well
-                    order, line = ([j for j in some if rank(j, accept)[0][0] == 0] for some in (order, line))
+                if quiet:  # In every lane. A measurement waits too, also one marked `first`: it cannot start beside the
+                    # suite, and at its turn it would keep the release's checks behind it from starting.
+                    order, line = ([j for j in some if rank(j, accept)[0][0] == 0 and not alone(j)] for some in (order, line))
                     cost_next = None
                 if why or short:
                     order = [j for j in order if may_pass(j, why, short)][:1]
