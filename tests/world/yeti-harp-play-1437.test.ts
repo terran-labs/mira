@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { roomSeconds } from '../../src/core/clock'
 import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
-import { HARP_REACH } from '../../src/world/creatures/glacialFauna/yetiHarpPlay'
+import { HARP_REACH, harpGesture, newHarpGesture } from '../../src/world/creatures/glacialFauna/yetiHarpPlay'
 import { FROST_AHEAD, harpPoint, harpStayAt, type HarpStay } from '../../src/world/creatures/glacialFauna/yetiHarpWalk'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { createIceHarp } from '../../src/world/yetiCamp/iceHarp'
@@ -55,23 +55,30 @@ describe('playing the ice harp', () => {
 
   it.each(players)('player %i takes the mallet from its rest and lays it back without a jump', index => {
     const stay = [...stays.values()].find(s => s.player.index === index)!, { harp } = family, was = new THREE.Vector3(), dt = 1 / 60
-    let fastest = 0, taken = NaN, laid = NaN
-    for (const [from, to] of [[stay.from, stay.from + 7], [stay.to - 7, stay.to - .2]]) {
+    const gesture = newHarpGesture()
+    let fastest = 0, taken = NaN, laid = NaN, arm = 0, jump = 0
+    for (const [from, to] of [[stay.from, stay.from + 7], [stay.to - 7, stay.to + .5]]) {
       now = from - .5
       family.update(frame += 100)
       let held = harp!.held
+      arm = harpGesture(harp!.turn, HARP_REACH, now, gesture).arm
       for (; now < to; now += dt) {
         family.update(frame += dt)
         if (harp!.held && held) fastest = Math.max(fastest, harp!.at.distanceTo(was) / dt)
         if (harp!.held && !held) taken = harp!.at.distanceTo(HARP_REACH.rest.at)
         if (!harp!.held && held) laid = was.distanceTo(HARP_REACH.rest.at)
         held = harp!.held; was.copy(harp!.at)
+        const given = harpGesture(harp!.turn, HARP_REACH, now, gesture).arm
+        jump = Math.max(jump, Math.abs(given - arm)); arm = given
       }
     }
     console.info(`player ${index}: the hand's fastest ${fastest.toFixed(1)} m/s, off the rest when taken ${(taken * 100).toFixed(1)} cm, when laid ${(laid * 100).toFixed(1)} cm`)
     expect(taken).toBeLessThan(.05)
     expect(laid).toBeLessThan(.05)
     expect(fastest).toBeLessThan(6)
+    // The arm is given over to the harp and taken back over many frames, from the first on.
+    expect(jump).toBeGreaterThan(0)
+    expect(jump).toBeLessThan(.05)
   })
 
   it('is one wall to a vehicle, and nothing before it is solid', () => {

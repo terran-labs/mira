@@ -47,6 +47,8 @@ const RAISE = 1.3
 const BACK = .34, SWING = .34, REBOUND = .45
 /** How near its mark a player has to stand, metres. */
 const ON_MARK = .1
+/** Until so long after arriving a player held up on its way may still begin. After that its arm could not get there without a snap. */
+const LATEST = .5
 
 export class HarpTurn {
   /** The strokes of this piece. Empty while nobody is at the harp. */
@@ -54,6 +56,8 @@ export class HarpTurn {
   /** The player's place in the family, or -1, and whether it holds its mark and so plays. */
   player = -1
   playing = false
+  /** Room time at which this player's arm may begin to move. */
+  begun = NaN
   /** Room seconds between which the family leaves the evening to the harp. */
   private hushFrom = Infinity
   private hushTo = -Infinity
@@ -87,12 +91,13 @@ export class HarpTurn {
     if (this.notes.length) { this.hushFrom = from; this.hushTo = to }
   }
 
-  /** Decide, once its hand is due at the mallet, whether this player got to its mark. */
+  /** Decide, as it arrives, whether this player got to its mark. Whoever sees it later finds it as far along as everybody else does. */
   settle(t: number, pose: CreaturePose): void {
     const { stay } = this
-    if (!stay || this.decided || t < stay.from + GRASP - .6) return
+    if (!stay || this.decided || !(t >= stay.from)) return
     this.playing = this.notes.length > 0 && Math.hypot(pose.x - stay.player.x, pose.z - stay.player.z) < ON_MARK
-    this.decided = true
+    this.begun = Math.min(t, stay.from + LATEST)
+    this.decided = this.playing || t > stay.from + LATEST
   }
 
   /** The family is silent, and so is its small talk. */
@@ -148,11 +153,11 @@ export function harpGesture(turn: HarpTurn, reach: HarpReach, t: number, out: Ha
   out.arm = out.squat = out.lean = 0
   out.held = false
   if (!turn.playing) return out
-  const grasp = from + GRASP, release = to - GRASP
-  out.arm = smooth(t, from + .25, from + 1.2) * (1 - smooth(t, to - 1.2, to - .25))
+  const grasp = from + GRASP, release = to - GRASP, { begun } = turn
+  out.arm = smooth(t, Math.max(from + .25, begun), grasp - .1) * (1 - smooth(t, to - 1.2, to - .25))
   out.held = t >= grasp && t < release
   const up = smooth(t, grasp, grasp + RAISE) * (1 - smooth(t, release - RAISE, release))
-  out.squat = smooth(t, from + .1, grasp - .1) * (1 - smooth(t, grasp + .1, grasp + RAISE)) +
+  out.squat = smooth(t, Math.max(from + .1, begun), grasp - .1) * (1 - smooth(t, grasp + .1, grasp + RAISE)) +
     smooth(t, release - RAISE, release - .1) * (1 - smooth(t, release + .1, to - .1))
   const { rest, shaft } = reach
   const back = malletHead(turn, reach, t, head)
