@@ -40,10 +40,10 @@ function sweptIce(mobile: boolean, seed: number) {
     name: 'Swept ice and frost', transparent: true, depthWrite: false, metalness: 0,
     polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
   }), mobile)
-  const p: N = varying((positionGeometry as N).xz).toVar()
+  const p: N = (varying((positionGeometry as N).xz) as N).toVar()
   const turn = seed % 628 / 100
   // A square with round corners, and an edge no broom ever kept straight.
-  const p2 = p.mul(p).toVar(), round = p2.dot(p2).sqrt().sqrt().toVar()
+  const p2: N = p.mul(p).toVar(), round: N = p2.dot(p2).sqrt().sqrt().toVar()
   const edge = round.add(sin(p.x.mul(1.9).add(turn)).mul(.11)).add(sin(p.y.mul(2.7).add(p.x.mul(1.1)).add(turn * 2)).mul(.09)).toVar()
   // Long across the sweep and short along it: the marks of the broom, and the crumbs in the bank.
   const strokes: N = fastNoise3(vec3(p.x.mul(1.1).add(p.y.mul(.5)), p.y.mul(8), turn)).mul(.5).add(.5).toVar()

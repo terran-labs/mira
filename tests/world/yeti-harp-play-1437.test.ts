@@ -61,6 +61,7 @@ describe('playing the ice harp', () => {
       now = from - .5
       family.update(frame += 100)
       let held = harp!.held
+      was.copy(harp!.at)
       arm = harpGesture(harp!.turn, HARP_REACH, now, gesture).arm
       for (; now < to; now += dt) {
         family.update(frame += dt)

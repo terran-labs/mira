@@ -48,19 +48,23 @@ export function harpTuning(seed: number): HarpTuning {
   for (let a = 1; a < scale.length - 1; a++) for (let b = scale.length === 7 ? a + 1 : a; b < (scale.length === 7 ? scale.length - 1 : a + 1); b++) {
     const notes = scale.filter((_, i) => i !== a && i !== b)
     if (notes.length !== HARP_BLADES) continue
-    for (const low of modes) for (const shift of [0, 8, -8, 15, -15]) {
+    for (const low of modes) for (const guess of [0, 12, -12, 24, -24]) {
       const picked: Mode[] = [low]
-      let off = Math.abs(shift)
+      // How far the plate's own steps lie above the scale's, at most and at least. The base note then splits the difference.
+      let above = 0, below = 0
       for (let i = 1; i < notes.length && picked.length === i; i++) {
         let near = Infinity, mode: Mode | undefined
         for (const one of modes) {
           if (one.q <= picked[i - 1].q) continue
-          const d = Math.abs(cents(one.q / low.q) + shift - notes[i])
+          const d = Math.abs(cents(one.q / low.q) + guess - notes[i])
           if (d < near) { near = d; mode = one }
         }
-        if (mode) picked.push(mode)
-        off = Math.max(off, near)
+        if (!mode) break
+        picked.push(mode)
+        const lies = cents(mode.q / low.q) - notes[i]
+        above = Math.max(above, lies); below = Math.min(below, lies)
       }
+      const off = (above - below) / 2, shift = -(above + below) / 2
       if (picked.length === notes.length && (!best || off < best.off - 1e-6)) {
         best = { off, picked, base: tribe.rootHz * 4 * 2 ** (shift / 1200) / low.q }
       }
