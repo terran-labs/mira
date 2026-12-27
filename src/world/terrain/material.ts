@@ -3485,8 +3485,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
               const d = at.sub(cell).sub(0.5).sub(place).toVar()
               const rise = d.dot(surfaceNormal.xz).div(surfaceNormal.y.max(0.2)).toVar()
               const inside = radius.sub(d.dot(d).add(rise.mul(rise)).sqrt()).div(foot).add(0.5).clamp(0, 1)
-              // What it lost in size it gets back in strength, as far as a glint can shine.
-              s.assign(hermite(sn, 0.42, 12.5).mul(amount).div(radius.mul(radius).mul(Math.PI).min(1)).min(1).mul(inside))
+              // What it lost in size it gets back in strength, but never past 0.4: a grain smoother than that sends
+              // the sun past the eye, and its middle goes darker than its rim.
+              s.assign(hermite(sn, 0.42, 12.5).mul(amount).div(radius.mul(radius).mul(Math.PI).min(1)).min(0.4).mul(inside))
             })
           })
         })
