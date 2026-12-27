@@ -4,16 +4,21 @@
  * Every planted fir, hemlock slot (drawn as a pine) and krummholz is assigned one of a
  * handful of grown variants. Each frame the camera moves, the trees near it are sorted
  * by distance: the nearest few get the hero mesh, the rest inside the mid reach get the
- * mid mesh (the nearer of those cast shadows), and every tree beyond is one impostor quad
+ * mid mesh, and every tree beyond is one impostor quad
  * in a single draw. Mid and impostor hand over with a matched screen-door dither.
+ * The sun sees a separate set of base crowns, including trees just outside the view.
  *
  * Positions, scales, turns and colliders are the planting's own (trees.ts); only how the
  * trees are drawn changes, so saved worlds load as before.
  */
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, type SliceStep } from '../../../core/sliced'
+import { shadowLight } from '../../lowSunShadow'
+import { PLANT_SHADOW_LAYER } from '../plantShadows'
+import { shadowSlide, slidSphereInView } from '../shadowInView'
 import { CONIFER_FADE } from './coniferMaterial'
 import { redwoodTree } from '../redwoods/redwoodTree'
 import type { RawMesh } from './coniferTree'
@@ -126,6 +131,7 @@ export interface PlantedConifer { x: number; y: number; z: number; yaw: number; 
 interface Built {
   /** Untrimmed redwood cards transferred by the worker for the first bake only. */
   picture?: RawMesh
+  flatShadow?: THREE.BufferGeometry
   base: THREE.BufferGeometry; detail: THREE.BufferGeometry | null; radius: number; centerY: number
   /** Tight horizontal bounding radius and vertical span at unit scale, for exact shadow-reach culling (#1193). */
   horizRadius: number; minY: number; maxY: number; top: number
@@ -153,6 +159,28 @@ function trunkAtSoil(base: THREE.BufferGeometry, stem: number): number {
   for (let i = 0; i < at.count; i++) if (at.getY(i) < 0.75 && leaf.getX(i) < 0.5) widest = Math.max(widest, Math.hypot(at.getX(i), at.getZ(i)))
   return widest + 0.1
 }
+
+/** Phones need only the outside corners of each folded spray in the shadow map.
+ * Share the crown's vertices. Keep the wood and any other card layout intact. */
+function flatSprays(base: THREE.BufferGeometry): THREE.BufferGeometry {
+  const index = base.index!.array, leaf = base.getAttribute('leaf'), out: number[] = []
+  // sprayCard in coniferTree lays down two adjacent quads across three columns.
+  const folded = [0, 3, 4, 0, 4, 1, 1, 4, 5, 1, 5, 2]
+  for (let i = 0; i < index.length;) {
+    const a = index[i]
+    if (leaf.getX(a) > 0.5 && folded.every((offset, j) => index[i + j] === a + offset)) {
+      out.push(a, a + 3, a + 5, a, a + 5, a + 2)
+      i += folded.length
+    } else {
+      out.push(a, index[i + 1], index[i + 2])
+      i += 3
+    }
+  }
+  const flat = new THREE.BufferGeometry()
+  for (const [name, attribute] of Object.entries(base.attributes)) flat.setAttribute(name, attribute)
+  return flat.setIndex(out)
+}
+
 const built = new Map<boolean, Built[]>()
 /** Grow every variant once per session (about 0.1 s). */
 export function coniferVariants(deep = true): Built[] {
@@ -271,6 +299,8 @@ export class ConiferForest {
   private readonly keep = new Set<number>()
   private readonly warm: THREE.InstancedMesh[] = []
   private readonly order: number[] = []
+  private readonly inView: Uint8Array
+  private readonly slide = new THREE.Vector3()
   private readonly dist: Float32Array
   /** Trees entering a mesh this update: the only ones whose relative order matters (#865). */
   private readonly fresh: number[] = []
@@ -311,6 +341,7 @@ export class ConiferForest {
     this.group.name = 'Alpine conifers'
     this.count = trees.length
     this.data = new Float32Array(trees.length * STRIDE)
+    this.inView = new Uint8Array(trees.length)
     this.dist = new Float32Array(trees.length)
     this.wrapX = new Int16Array(trees.length)
     this.wrapZ = new Int16Array(trees.length)
@@ -327,6 +358,7 @@ export class ConiferForest {
     // Mid meshes dissolve out over the band where impostors dissolve in (coniferImpostor.ts).
     const counts = new Array(this.variants.length).fill(0)
     for (const t of trees) counts[t.variant]++
+    const mobile = resolvedQualityProfile() === 'mobile'
     this.variants.forEach((v, i) => {
       const make = (geometry: THREE.BufferGeometry, mat: THREE.Material, capacity: number, name: string, shadow: boolean) => {
         const mesh = new THREE.InstancedMesh(geometry, mat, Math.max(1, capacity))
@@ -334,6 +366,7 @@ export class ConiferForest {
         mesh.count = 0
         mesh.frustumCulled = false
         mesh.castShadow = shadow
+        if (shadow) mesh.layers.set(PLANT_SHADOW_LAYER)
         mesh.receiveShadow = true
         mesh.instanceMatrix.setUsage(THREE.StreamDrawUsage)
         mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
@@ -349,7 +382,9 @@ export class ConiferForest {
       detail.userData.coniferDetail = true
       this.hero.push(detail)
       this.mid.push(make(v.base, material, n, `Conifer ${i} base`, false))
-      this.midShadow.push(make(v.base, material, n, `Conifer ${i} base shadow`, true))
+      const fir = ['fir', 'old', 'young', 'hemlock'].includes(CONIFER_VARIANTS[i].form)
+      const caster = mobile && fir && n ? v.flatShadow ??= flatSprays(v.base) : v.base
+      this.midShadow.push(make(caster, material, n, `Conifer ${i} base shadow`, true))
       if (v.far) {
         // The material fades this mesh in past the mesh reach and out at its own (coniferMaterial.ts).
         const far = make(v.far, material, n, `Conifer ${i} far`, false)
@@ -446,6 +481,7 @@ export class ConiferForest {
         mesh.visible = false
         mesh.frustumCulled = false
         mesh.castShadow = shadow
+        if (shadow) mesh.layers.set(PLANT_SHADOW_LAYER)
         mesh.receiveShadow = true
         mesh.setColorAt(0, this.c.setRGB(1, 1, 1))
         this.group.add(mesh)
@@ -481,7 +517,7 @@ export class ConiferForest {
     // Shadows dissolve by fragment distance over the last stretch of the shadow reach; a
     // tree casts while any of it can reach inside it (see the caster test below).
     // Past the mesh reach there is nothing to cast, so shadows end there at the latest.
-    const shadowReach = Math.min(view.shadowReach, reach)
+    const shadowReach = view.shadows ? Math.min(view.shadowReach, reach) : 0
     CONIFER_FADE.eye.value.copy(cam)
     CONIFER_FADE.shadowFar.value = view.shadows ? shadowReach : 1e9
     CONIFER_FADE.shadowBand.value = Math.max(4, Math.min(SHADOW_BAND, shadowReach * SHADOW_BAND_SHARE))
@@ -500,10 +536,10 @@ export class ConiferForest {
     order.length = 0
     const d = this.data
     const seen = span * 2 + 1 >= this.cellsPerSide
-    if (seen) for (const list of this.cells.values()) this.visit(list, cam, frustum, view.shadows)
+    if (seen) for (const list of this.cells.values()) this.visit(list, cam, frustum, shadowReach)
     else for (let z = -span; z <= span; z++) for (let x = -span; x <= span; x++) {
       const list = this.cells.get(this.cellKey(cx + x, cz + z))
-      if (list) this.visit(list, cam, frustum, view.shadows)
+      if (list) this.visit(list, cam, frustum, shadowReach)
     }
     const work = this.work
     work.sorts = work.sorted = work.written = work.uploads = 0
@@ -544,7 +580,7 @@ export class ConiferForest {
       // Past the mesh reach a giant draws its far mesh, which fades in over the band the full
       // mesh fades out over; nothing else is gathered out there.
       const far = this.farOf[variant]
-      if (far && dist > midReach && this.limits[variant] > meshGather) {
+      if (this.inView[i] && far && dist > midReach && this.limits[variant] > meshGather) {
         let list = this.wanted.get(far)
         if (!list) this.wanted.set(far, list = [])
         list.push(i)
@@ -557,14 +593,21 @@ export class ConiferForest {
       // conservative 3D distance to the tree's bounding cylinder so trees whose every fragment
       // lies beyond shadowReach are not submitted to both shadow cascades (#1193).
       let shadow = false
-      if (view.shadows) {
+      if (shadowReach > 0) {
         const dy = cam.y - d[o + 1]
         const horiz = Math.sqrt(Math.max(0, dist * dist - dy * dy))
         const minHoriz = Math.max(0, horiz - v.horizRadius * d[o + 4])
         const minVert = Math.max(0, d[o + 1] + v.minY * d[o + 5] - cam.y, cam.y - (d[o + 1] + v.maxY * d[o + 5]))
         shadow = Math.hypot(minHoriz, minVert) < shadowReach
       }
-      const mesh = shadow ? this.midShadow[variant] : this.mid[variant]
+      if (shadow) {
+        const caster = this.midShadow[variant]
+        let casting = this.wanted.get(caster)
+        if (!casting) this.wanted.set(caster, casting = [])
+        casting.push(i)
+      }
+      if (!this.inView[i]) continue
+      const mesh = this.mid[variant]
       if (shadow) stats.midShadow++; else stats.mid++
       let list = this.wanted.get(mesh)
       if (!list) this.wanted.set(mesh, list = [])
@@ -628,7 +671,7 @@ export class ConiferForest {
       }
       // Give back trailing empty slots so the draw does not grow without end.
       while (mesh.count > 0 && slots.free.has(mesh.count - 1)) slots.free.delete(--mesh.count)
-      stats.triangles += want.length * mesh.geometry.index!.count / 3
+      if (!mesh.castShadow) stats.triangles += want.length * mesh.geometry.index!.count / 3
       // An empty level is not drawn at all (no zero-count draw, one draw call fewer).
       mesh.visible = mesh.count > 0
       if (!dirty || !mesh.count) continue
@@ -643,7 +686,7 @@ export class ConiferForest {
   }
 
   /** Gather the trees of one cell that are in reach and in view, with their distances. */
-  private visit(list: number[], cam: THREE.Vector3, frustum: THREE.Frustum | null, shadows: boolean): void {
+  private visit(list: number[], cam: THREE.Vector3, frustum: THREE.Frustum | null, shadowReach: number): void {
     const d = this.data, size = this.worldSize
     for (const i of list) {
       const o = i * STRIDE
@@ -656,10 +699,20 @@ export class ConiferForest {
       const dist = Math.hypot(dx, d[o + 1] - cam.y, dz)
       if (dist > this.limits[d[o + 7]]) continue
       const radius = v.radius * Math.max(d[o + 4], d[o + 5])
-      if (frustum && !(shadows && dist < radius + 12)) {
-        this.sphere.center.set(cam.x + dx, d[o + 1] + v.centerY * d[o + 5], cam.z + dz)
+      this.inView[i] = 1
+      if (frustum) {
+        const height = v.centerY * d[o + 5]
+        this.sphere.center.set(cam.x + dx, d[o + 1] + height, cam.z + dz)
         this.sphere.radius = radius
-        if (!frustum.intersectsSphere(this.sphere)) continue
+        if (!frustum.intersectsSphere(this.sphere)) {
+          // Keep the same cell walk and stable slots for the two cameras. A fir
+          // behind the driver can still shade the road in front of them.
+          if (!shadowReach) continue
+          this.sphere.radius += 1 // wind and world curvature, as in PlantShadows
+          if (this.sphere.center.distanceTo(cam) >= shadowReach + this.sphere.radius) continue
+          if (!slidSphereInView(frustum, this.sphere, shadowSlide(shadowLight, height, shadowReach, this.slide))) continue
+          this.inView[i] = 0
+        }
       }
       // The same rounding `place` uses. A tree gathered on the last update too (every tree
       // that kept a slot was) compares against the copy it was drawn in then.
@@ -682,7 +735,7 @@ export class ConiferForest {
     const near = this.nearest, d = this.data
     let filled = 0
     for (const i of this.order) {
-      if (!this.variants[d[i * STRIDE + 7]].detail) continue
+      if (!this.inView[i] || !this.variants[d[i * STRIDE + 7]].detail) continue
       const dist = this.dist[i]
       if (filled === n && !(dist < near[n - 1])) continue
       let at = filled < n ? filled++ : n - 1

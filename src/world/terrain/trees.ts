@@ -35,8 +35,9 @@ import { LOG_HEADINGS, REDWOOD_LOG, REDWOOD_STUMP, logHeading } from './forestKi
 import { redwoodStumpSize } from './redwoods/redwoodStump'
 import { GroveFerns, groveFernMaterial } from './groveFerns'
 import { groveFernSiteSteps } from './groveFernSites'
+import { shadowLight } from '../lowSunShadow'
 import { shadowQuality } from '../sky/skyParams'
-import { PlantShadowReach, PlantShadows, plantShadowMask } from './plantShadows'
+import { PlantShadowReach, PlantShadows, plantShadowMask, plantShadowReach } from './plantShadows'
 import { alpineAscentActive, alpineLandscapeEnabled } from './alpineValley'
 import { ALPINE_CROWN_RADIUS } from './alpineCanopy'
 import type { TerrainData } from './generate'
@@ -657,6 +658,8 @@ export class Trees implements System {
     nearby: CanopyPatch[]
     patches: WeakMap<THREE.InstancedMesh, CanopyPatch>
   }
+  private lastForestReach = -1
+  private readonly lastForestLight = new THREE.Vector3()
   private lastCanopyDetail = -1
   private lastCanopyMobile = false
   private lastImpostorShadows = true
@@ -1379,7 +1382,7 @@ export class Trees implements System {
     const mobile = profile === 'mobile'
     const canopyDetail = profile ? qualityBudget(profile).detail : 0
     const forestMobile = resolvedQualityProfile() === 'mobile'
-    const forestShadowReach = coniferShadowReach(forestMobile, shadowQuality.value, coniferMidReach.value)
+    const forestShadowReach = plantShadowReach.value > 0 ? coniferShadowReach(forestMobile, shadowQuality.value, coniferMidReach.value) : 0
     const impostorShadows = coniferImpostorsReceiveShadow(
       forestMobile, forestShadowReach, coniferMidReach.value,
       Number(params.get('light.landShadow')?.value ?? 0) > 0,
@@ -1388,6 +1391,8 @@ export class Trees implements System {
     let changed = this.cullDirty || poseMoved || canopyDetail !== this.lastCanopyDetail
       || mobile !== this.lastCanopyMobile
       || impostorShadows !== this.lastImpostorShadows
+      || (!!this.conifers && (forestShadowReach !== this.lastForestReach
+        || (forestShadowReach > 0 && this.lastForestLight.distanceToSquared(shadowLight) >= 1e-5)))
       || proj0 !== this.lastProj0
       || hx !== this.lastUpdHx || hz !== this.lastUpdHz || hR !== this.lastUpdHR
       || eyeDist !== this.lastUpdEyeDist || drawDist !== this.lastUpdDrawDist
@@ -1402,14 +1407,15 @@ export class Trees implements System {
     }
     if (this.conifers) {
       // Per-tree levels: quality rows set the reaches (src/core/quality.ts PRESET_TABLE).
-      const shadowLevel = shadowQuality.value
+      this.lastForestReach = forestShadowReach
+      this.lastForestLight.copy(shadowLight)
       this.conifers.update(this.camera, hasFrustum ? this.frustumFor() : null, {
         // The hand-over band: 20 m on a desktop, a share of the short mesh reach on a phone
         // (coniferForest.ts, coniferHandoverBand), so the screen-door cross-fade reads as a dissolve
         // without standing a grove in both forms over the whole screen.
         heroReach: coniferHeroReach.value, heroCount: coniferHeroCount.value, midReach: coniferMidReach.value,
         band: coniferHandoverBand(forestMobile, coniferMidReach.value),
-        shadowReach: forestShadowReach, shadows: shadowLevel > 0,
+        shadowReach: forestShadowReach, shadows: forestShadowReach > 0,
         far: coniferImpostorFar(forestMobile, drawDist),
         impostorShadows,
       })
