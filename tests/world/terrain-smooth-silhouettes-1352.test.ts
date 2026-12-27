@@ -25,7 +25,8 @@ import {
   bicubicSteepBlend,
 } from '../../src/world/terrain/bicubic'
 import { createClipmap } from '../../src/world/terrain/clipmap'
-import { ClipmapField } from '../../src/world/terrain/clipmapField'
+import { ClipmapField, SMOOTH_FLAG, packClipmap } from '../../src/world/terrain/clipmapField'
+import { MICRO_FLAG } from '../../src/world/terrain/clipmapMicro'
 import {
   SEA_LEVEL,
   SPAWN_FLAT_RADIUS,
@@ -265,5 +266,102 @@ describe('Phase 3: tighter phone near-ring clipmap density (#1352)', () => {
     expect(mobileMed['terrain.microDisplacementScale']).toBe(0)
     expect(mobileHigh['terrain.microDisplacementScale']).toBe(0)
     expect(mobileCine['terrain.microDisplacementScale']).toBe(0)
+  })
+})
+
+describe('Waterway clipmap welding (#1352, #816)', () => {
+  const hasSmoothFlag = (rgba: Float32Array, n: number, ix: number, iz: number) => {
+    const x = ((ix % n) + n) % n
+    const z = ((iz % n) + n) % n
+    const w = rgba[(z * n + x) * 4 + 3]
+    const m = Math.floor(w / MICRO_FLAG)
+    return Math.floor((w - m * MICRO_FLAG) / SMOOTH_FLAG) > 0
+  }
+
+  it('welds river channels, inland lakes, and lava/water pools while keeping steep Alpine ridges smooth', () => {
+    // Public Alpine seed 373048 (alpineRevision=2): exact steep riverbank site (-150, -560).
+    applyPlanet('alpine', 373048, { nameSeed: 1, fresh: true })
+    const alpine = generateTerrain(373048, { ...currentTerrainSettings(), alpineRevision: 2 })
+    sealSeam(alpine)
+    const rgba = packClipmap(alpine, false)
+    const n = alpine.resolution - 1
+    const half = alpine.size * 0.5
+    const invCell = 1 / alpine.cell
+
+    // Every river centerline, source, pool, and steep bank trench cell near (-150, -560) clears SMOOTH_FLAG.
+    expect(alpine.lava.rivers.length).toBeGreaterThan(0)
+    for (const rv of alpine.lava.rivers) {
+      for (const pt of rv.points) {
+        const ix = Math.round((pt.x + half) * invCell)
+        const iz = Math.round((pt.z + half) * invCell)
+        expect(hasSmoothFlag(rgba, n, ix, iz), `river point (${pt.x.toFixed(1)}, ${pt.z.toFixed(1)})`).toBe(false)
+      }
+      if (rv.pool && rv.pool.radius > 0) {
+        expect(hasSmoothFlag(rgba, n, Math.round((rv.pool.x + half) * invCell), Math.round((rv.pool.z + half) * invCell))).toBe(false)
+      }
+      if (rv.source && rv.source.radius > 0) {
+        expect(hasSmoothFlag(rgba, n, Math.round((rv.source.x + half) * invCell), Math.round((rv.source.z + half) * invCell))).toBe(false)
+      }
+    }
+    for (const [wx, wz] of [[-156, -560], [-152, -564], [-160, -556], [-150, -560]]) {
+      const ix = Math.round((wx + half) * invCell)
+      const iz = Math.round((wz + half) * invCell)
+      expect(hasSmoothFlag(rgba, n, ix, iz), `steep bank cell (${wx}, ${wz})`).toBe(false)
+    }
+    for (const l of alpine.inlandLakes ?? []) {
+      const ix = Math.round((l.x + half) * invCell)
+      const iz = Math.round((l.z + half) * invCell)
+      expect(hasSmoothFlag(rgba, n, ix, iz), `inland lake (${l.x.toFixed(1)}, ${l.z.toFixed(1)})`).toBe(false)
+    }
+
+    // Clipmap height along the welded steep riverbank matches the linear Rapier heightfield at 1 m spacing.
+    const sampler = new HeightSampler(alpine)
+    const field = new ClipmapField()
+    const material = new MeshBasicMaterial()
+    const meshes = createClipmap(alpine, material, field)
+    const prevSpacing = clipmapSpacing.value
+    try {
+      params.set(clipmapSpacing.def.id, 1)
+      meshes.updateLod(new Vector3(-150, 115, -550))
+      for (const [wx, wz] of [[-155, -561], [-153, -563], [-157, -559], [-154, -560]]) {
+        expect(Math.abs(meshes.heightAt(wx, wz) - sampler.heightAt(wx, wz))).toBeLessThan(1e-4)
+      }
+    } finally {
+      params.set(clipmapSpacing.def.id, prevSpacing)
+      meshes.dispose()
+      material.dispose()
+    }
+
+    // Distant steep Alpine mountain ridges remain smooth (SMOOTH_FLAG = 1).
+    let smoothSteepRidges = 0
+    const row = alpine.resolution
+    const inv2Cell = 1 / (2 * alpine.cell)
+    for (let iz = 1; iz < n - 1; iz++) {
+      for (let ix = 1; ix < n - 1; ix++) {
+        const hC = alpine.heights[iz * row + ix]
+        if (hC <= SEA_LEVEL + 40) continue
+        const grad = Math.hypot(
+          (alpine.heights[iz * row + ix + 1] - alpine.heights[iz * row + ix - 1]) * inv2Cell,
+          (alpine.heights[(iz + 1) * row + ix] - alpine.heights[(iz - 1) * row + ix]) * inv2Cell,
+        )
+        if (grad > 0.9 && hasSmoothFlag(rgba, n, ix, iz)) smoothSteepRidges++
+      }
+    }
+    expect(smoothSteepRidges).toBeGreaterThan(1000)
+
+    // Volcanic world: caldera lake and lava pools also clear SMOOTH_FLAG in the packed clipmap.
+    const volc = buildWorld('volcanic', 4, 1)
+    const vRgba = packClipmap(volc, false)
+    const vn = volc.resolution - 1
+    const vHalf = volc.size * 0.5
+    const vInvCell = 1 / volc.cell
+    if (volc.lava.lake && volc.lava.lake.radius > 0) {
+      expect(hasSmoothFlag(vRgba, vn, Math.round((volc.lava.lake.x + vHalf) * vInvCell), Math.round((volc.lava.lake.z + vHalf) * vInvCell))).toBe(false)
+    }
+    for (const p of volc.lava.pools) {
+      if (p.radius > 0) {
+        expect(hasSmoothFlag(vRgba, vn, Math.round((p.x + vHalf) * vInvCell), Math.round((p.z + vHalf) * vInvCell))).toBe(false)
+      }
+    }
   })
 })
