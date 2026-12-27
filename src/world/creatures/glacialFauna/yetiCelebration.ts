@@ -16,6 +16,7 @@
  *     when no celebration is active (`off` or quiet non-holiday calendar days).
  */
 import * as THREE from 'three/webgpu'
+import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { placeOf } from '../chain'
@@ -746,6 +747,7 @@ export function createYetiCelebrationWardrobe(
   function clear(items: THREE.SkinnedMesh[]) {
     if (items === meshes && warm) {
       warm.removeFromParent()
+      retire(warm)
       warm.geometry.dispose()
       warm = undefined
     }
@@ -754,6 +756,7 @@ export function createYetiCelebrationWardrobe(
       m.geometry.dispose()
       m.skeleton.dispose()
     }
+    retire(...items)
     items.length = 0
   }
 

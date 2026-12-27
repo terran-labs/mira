@@ -34,7 +34,7 @@ function plumePaint() {
 
   const clock = uniform(0)
   const nightU = uniform(0)
-  const shaftH = uniform(10)
+  const shaftH = uniform(10), shafts = uniform(11)
   const data = attribute('plume', 'vec4')
   const kind = data.x, phase = data.y, size = data.z, speed = data.w
   const age = clock.mul(speed).add(phase).fract().toVarying()
@@ -52,7 +52,7 @@ function plumePaint() {
       at.addAssign(vec3(sin(swirl).mul(wobble), lift, cos(swirl.mul(0.85)).mul(wobble)))
       // Stretch along the flue in world space. Looking straight up
       // foreshortens the column instead of enlarging it over the sky.
-      const stretch = shaftH.div(shaftCount).mul(1.26).min(lift.add(.8))
+      const stretch = shaftH.div(shafts).mul(1.26).min(lift.add(.8))
       at.y.addAssign(v.mul(2).sub(1).mul(stretch))
       radius.assign(size.mul(age.mul(1.35).add(.78)))
     }).ElseIf(kind.lessThan(1.5), () => {
@@ -112,7 +112,7 @@ function plumePaint() {
 
   material.colorNode = out.xyz
   material.opacityNode = out.w
-  return { material, clock, nightU, shaftH, dispose() { material.dispose() } }
+  return { material, clock, nightU, shaftH, shafts, dispose() { material.dispose() } }
 }
 
 export function createChimneyPlume(
@@ -184,8 +184,9 @@ export function createChimneyPlume(
   const totalTop = shaftHeight + 42
   geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, totalTop * 0.5, 0), totalTop * 0.65 + 10)
 
-  const paint = keepsake('chimney smoke', plumePaint), { material, clock, nightU, shaftH } = paint
+  const paint = keepsake('chimney smoke', plumePaint), { material, clock, nightU, shaftH, shafts } = paint
   shaftH.value = Math.max(10, shaftHeight)
+  shafts.value = shaftCount
 
   const mesh = new THREE.Mesh(geo, material)
   mesh.name = 'Yeti chimney convection plume'
