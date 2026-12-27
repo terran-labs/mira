@@ -468,16 +468,15 @@ it('waits for a parked car on the file to water or the calves’ lap', () => {
       const car = { id: 9, x, y: ground(x, z) + .65, z, vx: 0, vz: 0, hull }
       const frames = group.members.map(() => newFrame())
       const pass = makeRoom(group, clock, ground, ctx.data.size)
-      const route = meadowPassage(group, ground, ctx.data.size)
       const vehicles = [car]
       for (let k = 0; k < group.cycle * hz; k++) {
-        const t = k / hz, phase = clock(t), path = route.advance(t, phase, vehicles)
+        const t = k / hz, phase = clock(t), path = pass.advance(t, phase, vehicles)
         const compare = k % hz === 0
         const late = compare ? meadowPassage(group, ground, ctx.data.size).advance(t, phase, vehicles) : undefined
         frames.forEach((frame, i) => {
           const a = frame.body, beforeX = a.x, beforeZ = a.z
           elkPose(v, i, t, phase, ground, frame, undefined, path)
-          pass(i, t, frame, vehicles, path)
+          pass.apply(i, t, frame, vehicles, path)
           if (compare) {
             const other = newFrame()
             elkPose(v, i, t, phase, ground, other, undefined, late)
@@ -501,7 +500,7 @@ it('waits for a parked car on the file to water or the calves’ lap', () => {
           }
         })
       }
-      expect(route.advance(group.cycle, 0, [])).toBeUndefined()
+      expect(pass.advance(group.cycle, 0, [])).toBeUndefined()
     }
   }
   console.info('Elk parked hull contacts', hits, 'of', samples)
@@ -577,43 +576,54 @@ it('walks off a driver’s line on the agreed room clock', () => {
     elkPose(v, i, start, start, ground, a)
     const { x, y, z, hx, hz } = a.body
     const driver = { id: 9, x: x + 38*hx, z: z + 38*hz, y, vx: -5*hx, vz: -5*hz, hull: 1.2 }
-    lead(i, start, a, [driver])
+    lead.apply(i, start, a, [driver], lead.advance(start, clock(start), [driver]))
     expect(sent).toHaveLength(1)
     const e = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
     expect(e.plan).toBe(CREATURE_PLANS.alpineElk)
     const when = e.start + (e.end - e.start) / 2
     receiveCreatureEvent(e)
-    lead(i, start + .1, a, [])
+    lead.apply(i, start + .1, a, [], lead.advance(start + .1, clock(start + .1), []))
     elkPose(v, i, when, clock(when), ground, a)
-    lead(i, when, a, [])
+    lead.apply(i, when, a, [], lead.advance(when, clock(when), []))
     resetCreatureEvents([e])
     elkPose(v, i, when, clock(when), ground, b)
-    late(i, when, b, [])
+    late.apply(i, when, b, [], late.advance(when, clock(when), []))
     expect(b.body).toEqual(a.body)
     expect(Math.abs((a.body.x-x)*hz - (a.body.z-z)*hx)).toBeGreaterThan(driver.hull)
 
     // The second car arrives after the room agreed to the detour, and
     // stays longer than the record. Check the swept step through rejoin.
-    const parked = { id: 10, x: (x+a.body.x)/2, z: (z+a.body.z)/2, y, hull: .6 }
+    const parked = { id: 10, x: x + .3*(a.body.x-x), z: z + .3*(a.body.z-z), y, hull: .6 }
+    const bull = group.members[i].spec
+    const reach = Math.hypot(1, .32) * .85 * bull.species.radius * bull.scale
     const until = e.end + 1
-    const route = meadowPassage(group, ground, ctx.data.size)
+    const companions = group.members.map(() => newFrame())
     let gap = Infinity, samples = 0
     for (let k = 1; k <= Math.ceil((until + e.end - e.start - when)*30); k++) {
       const t = when + k/30, vehicles = t < until ? [parked] : []
       const before = { x: a.body.x, z: a.body.z }
-      const path = route.advance(t, clock(t), vehicles)
+      const path = lead.advance(t, clock(t), vehicles)
       elkPose(v, i, t, clock(t), ground, a, undefined, path)
-      lead(i, t, a, vehicles, path)
+      lead.apply(i, t, a, vehicles, path)
+      for (let j = 1; j < companions.length; j++) {
+        const frame = companions[j]
+        elkPose(v, j, t, clock(t), ground, frame, undefined, path)
+        lead.apply(j, t, frame, vehicles, path)
+        elkPose(v, j, t, clock(t), ground, b)
+        if (Math.hypot(frame.body.x-b.body.x, frame.body.z-b.body.z) > 1e-6) {
+          throw Error('Moved a companion to the bank during a detour ' + [j, t])
+        }
+      }
       const dx = a.body.x-before.x, dz = a.body.z-before.z
       const u = parked.x-before.x, w = parked.z-before.z
       const d = dx*dx + dz*dz, f = d ? Math.max(0, Math.min(1, (u*dx+w*dz)/d)) : 0
       if (t < until) {
-        gap = Math.min(gap, Math.hypot(u-f*dx, w-f*dz) - parked.hull)
+        gap = Math.min(gap, Math.hypot(u-f*dx, w-f*dz) - parked.hull - reach)
         samples++
       }
       if (Math.sqrt(d)*30 > group.aside!.pace * 1.5 + 1e-5) throw Error('Skipped a return step at ' + t)
     }
-    console.info('Elk detour minimum hull gap', gap, 'over', samples, 'steps')
+    console.info('Elk detour minimum body clearance', gap, 'over', samples, 'steps')
     expect(gap).toBeGreaterThan(0)
     expect(Math.hypot(a.body.x-x, a.body.z-z)).toBeLessThan(1e-5)
   } finally {
@@ -631,8 +641,8 @@ it('holds a moving contact pulse on pause without pushing or pulsing at a parked
   const guards = guardResidents(game as unknown as Game, [{ root, bounds }], 2048, false)
   try {
     guards.ready()
-    const pulse = game.scene.getObjectByName('creature-zorb-shield')!
     guards.update(1/60, 1, tile)
+    const pulse = game.scene.getObjectByName('creature-zorb-shield')!
     expect(pulse.visible).toBe(true)
     const intensity = pulse.userData.zorbShield.alpha
     car.vx = 0

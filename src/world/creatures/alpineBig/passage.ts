@@ -102,13 +102,15 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
   const cars: WorldPerson[] = []
   let signature = '', shown = NaN, last = NaN
   let route: { groups: CreatureGroup[] } | undefined
-  function choose() {
+  function choose(away: number) {
     if (!cars.length) return
     const occupied = (m: CreatureMember, k: number) => {
       const p = m.legs[m.legs.length-1].path
       return cars.some(v => crosses(v, size, radius(m)+.2, p.x[k], p.z[k]))
     }
-    if (members.some(m => occupied(m, m.legs[m.legs.length-1].path.n-1))) {
+    // A driver across an agreed return has parked on an empty print.
+    // Only the returning animal waits there. Its neighbours stay put.
+    if (members.some((m, i) => !(away & (1 << i)) && occupied(m, m.legs[m.legs.length-1].path.n-1))) {
       const clearBank = members.every(m => !occupied(m, 0))
       const seats = clearBank ? members.map(m => ({ ...m,
         ...pathSeat(m.legs[m.legs.length-2].path, true, { x: 0, z: 0, hx: 1, hz: 0 }), legs: [] })) : refuge(group, cars, size)
@@ -125,7 +127,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     const stops = cutoff === Infinity ? group.stops : group.stops.map(s => ({ ...s, activity: 'graze' as const }))
     return { ...group, stops, members: members.map(m => shorten(m, cutoff, skipLap)) }
   }
-  function advance(t: number, phase: number, vehicles: readonly WorldPerson[]) {
+  function advance(t: number, phase: number, vehicles: readonly WorldPerson[], away = 0) {
     cars.length = 0
     for (const v of vehicles) {
       if (!parked(v)) continue
@@ -133,11 +135,12 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       if (dx*dx+dz*dz <= 32**2 && Math.abs(v.y-ground(centre.x+dx, centre.z+dz)) <= 4) cars.push(v)
     }
     // A stopped chassis can rock by millimetres. Keep the same prints.
-    const key = !cars.length ? '' : cars.map(v => [Math.round(v.x*32), Math.round(v.z*32), v.hull ?? v.radius].join(',')).sort().join('/')
+    const key = !cars.length ? '' : away + '/' + cars.map(v =>
+      [Math.round(v.x*32), Math.round(v.z*32), v.hull ?? v.radius].join(',')).sort().join('/')
     const cold = !(t-last >= 0 && t-last <= 1)
     const together = phase <= 3 || (phase >= 28 && phase <= 38) || phase >= 136
     if (cold || (key !== signature && (cars.length || together || !route))) {
-      const changed = choose()
+      const changed = choose(away)
       route = changed ? { groups: [changed] } : undefined
       signature = key
     }
