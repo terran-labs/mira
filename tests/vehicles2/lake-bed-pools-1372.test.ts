@@ -13,7 +13,8 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
 import { applyPlanet } from '../../src/world/planets'
-import { snapSeaLevel } from '../../src/world/seaLevel'
+import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
+import { waterBodyAt } from '../../src/world/water/waterBody'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { LAMP_POSES } from '../../src/vehicles/effects/lamps'
@@ -70,17 +71,18 @@ describe('Alpine lake-bed underwater GroundPools (#1372)', () => {
     snapSeaLevel()
     const data = sharedTerrain(373048, currentTerrainSettings())
     const sampler = new HeightSampler(data)
-    const lake = data.inlandLakes?.find(l => Math.hypot(l.x - 864, l.z + 727) <= l.radius)
-    expect(lake, 'Alpine 373048 deepest inland lake containing (864, -727)').toBeDefined()
-    const lakeLevel = lake!.surface
     const bedAt = (x: number, z: number) => sampler.heightAt(x, z)
+    const hBuggy = bedAt(864, -727)
+    const body = waterBodyAt(data, 864, -727, hBuggy, seaLevel(), 0)
+    expect(body, 'Alpine 373048 deepest lake water body at (864, -727)').not.toBeNull()
+    const lakeLevel = body!.elevation
+    expect(lakeLevel).toBeGreaterThan(hBuggy + 10)
     const waterTopAt = (x: number, z: number) => Math.max(bedAt(x, z), lakeLevel)
 
     const pose = LAMP_POSES.buggy
     const pools = new GroundPools(2)
     try {
       const obj = new T.Object3D()
-      const hBuggy = bedAt(864, -727)
       obj.position.set(864, Math.max(hBuggy + 0.8, 17), -727)
       obj.updateMatrixWorld(true)
       const src: PoolSource = {
