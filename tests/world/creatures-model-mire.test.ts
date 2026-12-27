@@ -2,7 +2,9 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { ripplePadBend } from '../../shared/previewParams'
-import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { createVehicle } from '../../src/vehicles'
+import { harness } from '../vehicles2/harness'
 import { BUGGY_HULL } from '../../src/vehicles/buggyHull'
 import { chassisGap } from '../../src/world/terrain/sceneryContact'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -407,9 +409,13 @@ it('rides the spring at both ends of a hop and keeps its own time', () => {
 // The control must actually enter the solid hull, not just its bounding circle.
 it('clears a parked Buggy without moving either lip or delaying a hop', async () => {
   await initPhysics()
-  const world = createWorld(9.81)
-  const chassis = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
-  world.createCollider(RAPIER.ColliderDesc.convexHull(Float32Array.from(BUGGY_HULL))!,chassis)
+  const {game,terrain,world} = harness(0,false)
+  const buggy = createVehicle(game,terrain,'buggy',new THREE.Vector3())
+  const chassis = buggy.body
+  const remote = createVehicle(game,terrain,'buggy',new THREE.Vector3())
+  remote.isLocal = false
+  const replica = remote.body
+  replica.setBodyType(RAPIER.RigidBodyType.KinematicPositionBased,true)
   const site = {kind:'ripple' as const,x:0,y:0,z:0,scale:1,yaw:.55,radius:5}
   const material = new THREE.MeshBasicMaterial()
   const grove = lobeGrove(new THREE.Scene(),[site],2048,material,{field:new LodField(MIRE_LOD,1),masked:false})
@@ -417,10 +423,12 @@ it('clears a parked Buggy without moving either lip or delaying a hop', async ()
   const frame: Moment = {t:3.285,now:1_800_000_003.285,night:0,ground:()=>0,visitors:[],size:2048}
   try {
     pose(frame,item)
-    const car = new THREE.Vector3().copy(root.position).sub(new THREE.Vector3(1.25,.395,1.835))
-    const cars = [{id:1,x:car.x+frame.size,y:car.y,z:car.z,beam:1.37,long:2.17,chassis}]
+    const car = root.position.clone().sub(new THREE.Vector3(1.28,.4,1.87))
+    const cars = [{id:1,x:car.x+frame.size,y:car.y,z:car.z,...buggy.standingPlan(),chassis}]
+    expect(remote.standingPlan()).toEqual(buggy.standingPlan())
     chassis.setTranslation(car,true)
-    world.step()
+    replica.setTranslation(car,true)
+    world.propagateModifiedBodyPositionsToColliders()
     const roof = car.y+Math.max(...BUGGY_HULL.filter((_,j)=>j%3===1))
     expect(chassisGap(chassis,root.position)).toBeLessThan(0)
     const apex = root.position.clone()
@@ -432,7 +440,8 @@ it('clears a parked Buggy without moving either lip or delaying a hop', async ()
     frame.vehicles = [{id:2,x:car.x,y:car.y,z:car.z,radius:4}]
     pose(frame,item)
     expect(root.position).toEqual(apex)
-    const free = new THREE.Vector3()
+    console.log('Mire above lift limit, change from ordinary hop in metres',root.position.distanceTo(apex))
+    const free = new THREE.Vector3(), lifted = new THREE.Vector3()
     for (const fps of [20,30,60]) {
       let before = 0, through = 0, slip = 0
       for (let j=0;j<ROUND*fps;j++) {
@@ -451,6 +460,42 @@ it('clears a parked Buggy without moving either lip or delaying a hop', async ()
       expect(before).toBeGreaterThan(0)
       expect(through).toBe(0)
       expect(slip).toBe(0)
+    }
+    for (const fps of [30,60]) {
+      const last = [free.clone(),free.clone(),free.clone()]
+      const step = [0,0,0]
+      let difference = 0, rise = 0, airborne = 0
+      for (let j=0;j<=fps;j++) {
+        frame.t = 2.8+j/fps
+        frame.now = 1_800_000_000+frame.t
+        const at = {x:apex.x+20*(frame.t-3.285),y:car.y,z:apex.z}
+        for (const mode of [0,1,2]) {
+          // Same vehicle and velocity in the two views, one dynamic,
+          // the other kinematic as for a distant player's replica.
+          if (mode===2) at.y += 1
+          chassis.setTranslation(at,true)
+          replica.setTranslation(at,true)
+          world.propagateModifiedBodyPositionsToColliders()
+          const vehicle = {...cars[0],...at,vx:20}
+          frame.vehicles = mode ? [vehicle] : []
+          pose(frame,item)
+          if (j) step[mode] = Math.max(step[mode],last[mode].distanceTo(root.position))
+          last[mode].copy(root.position)
+          if (!mode) { free.copy(root.position); continue }
+          if (mode===2) airborne = Math.max(airborne,free.distanceTo(root.position))
+          else rise = Math.max(rise,root.position.y-free.y)
+          lifted.copy(root.position)
+          frame.vehicles = [{...vehicle,...remote.standingPlan(),chassis:replica}]
+          pose(frame,item)
+          difference = Math.max(difference,lifted.distanceTo(root.position))
+        }
+      }
+      console.log('Mire metres per frame',fps,'fps ordinary',step[0],'20 m/s',step[1],'overhead',step[2],'replica gap',difference)
+      expect(rise).toBeGreaterThan(0)
+      expect(difference).toBe(0)
+      expect(airborne).toBe(0)
+      // The steepest possible added slope is at either end of a 2 m parabola.
+      expect(step[1]).toBeLessThanOrEqual(step[0]+4*2/(.57*fps))
     }
   } finally {
     grove.dispose()

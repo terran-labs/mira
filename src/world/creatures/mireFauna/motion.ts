@@ -1,6 +1,7 @@
 import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
+import { RAPIER } from '../../../core/physics'
 import type { WorldPerson } from '../../people'
 import { localBox } from '../../water/vehicleWaterFx'
 import type { Site } from '../../terrain/mireFlora/grove'
@@ -356,42 +357,60 @@ function bankHop(plant: FrogPlant, i: number, world: Vector3) {
   return { start,end,faceStart,faceEnd,axis,turn,across,climb }
 }
 
+const FLIGHT = .57
 const vertical = new Vector3(), inverse = new Quaternion()
-// Measure the top of every solid box along world up, including a tilted
-// chassis. A Zorb has no exposed chassis and carries its own radius.
-function roof(v: WorldPerson) {
-  if (!v.chassis) return v.y+(v.beam ? Math.max(1.1,v.beam) : v.radius ?? v.hull ?? 0)
-  let top = -Infinity
-  for (let i=0;i<v.chassis.numColliders();i++) {
-    const part = v.chassis.collider(i)
-    const box = !part.isSensor() && localBox(part)
-    if (!box) continue
-    vertical.set(0,1,0).applyQuaternion(inverse.copy(part.rotation()).conjugate())
-    const {x,y,z} = box.h
-    top = Math.max(top,part.translation().y+vertical.dot(box.c)
-      +Math.abs(vertical.x*x)+Math.abs(vertical.y*y)+Math.abs(vertical.z*z))
-  }
-  return top
-}
+const arc = new Vector3(), face = new Vector3()
+const down = new RAPIER.Ray({x:0,y:0,z:0},{x:0,y:-1,z:0})
 
-// Reconstruct the launch from room motion, so even a late viewer needs
-// no previous frame. Ease in cars entering the arc since the push.
-function overCar(frame: Moment, a: Vector3, b: Vector3, age: number, u: number, steep: boolean) {
-  const span = .5*Math.hypot(a.x-b.x,a.z-b.z)+.12
-  const peak = .5*(a.y+b.y)+HOP_HEIGHT*FROG_SCALE*(steep ? .06 : .96)
+// Probe the same flight from launch to landing at every frame. A steady
+// car has the same swept path even for a viewer arriving halfway through.
+function overCar(frame: Moment, a: Vector3, b: Vector3, from: Vector3, to: Vector3, age: number, back: boolean) {
   let lift = 0
   for (const v of frame.vehicles ?? []) {
-    const x = wrapDelta((a.x+b.x)/2,v.x,frame.size), z = wrapDelta((a.z+b.z)/2,v.z,frame.size)
-    const c = Math.cos(v.heading ?? 0), s = Math.sin(v.heading ?? 0)
-    const distance = (dx:number,dz:number) => v.beam && v.long
-      ? Math.max(Math.abs(dx*c-dz*s)-v.beam,Math.abs(dx*s+dz*c)-v.long)
-      : Math.hypot(dx,dz)-(v.radius ?? v.hull ?? 0)
-    const gap = Math.min(distance(x,z),distance(x-age*(v.vx??0),z-age*(v.vz??0)))-span
-    if (gap>=.6) continue
-    const extra = roof(v)+.25-peak
-    if (extra<=2.5) lift = Math.max(lift,extra*(1-rise(gap,0,.6)))
+    const vx = v.vx ?? 0, vy = v.vy ?? 0, vz = v.vz ?? 0
+    const x = wrapDelta(v.x,a.x,frame.size)+age*vx, z = wrapDelta(v.z,a.z,frame.size)+age*vz
+    const r = Math.max(v.radius ?? v.hull ?? 0,Math.hypot(v.beam ?? 0,v.long ?? 0))
+    if (Math.hypot(x,z)>r+2+FLIGHT*Math.hypot(vx,vz)) continue
+    const body = v.chassis, centre = body?.translation()
+    const high = v.beam ? Math.max(1.1,v.beam) : r
+    let top = body ? -Infinity : high, bottom = body ? Infinity : -high
+    for (let i=0;body && i<body.numColliders();i++) {
+      const part = body.collider(i), box = !part.isSensor() && localBox(part)
+      if (!box) continue
+      vertical.set(0,1,0).applyQuaternion(inverse.copy(part.rotation()).conjugate())
+      const y = part.translation().y-centre!.y+vertical.dot(box.c)
+      const h = Math.abs(vertical.x*box.h.x)+Math.abs(vertical.y*box.h.y)+Math.abs(vertical.z*box.h.z)
+      top = Math.max(top,y+h)
+      bottom = Math.min(bottom,y-h)
+    }
+    const y = v.y-age*vy
+    if (y+bottom+Math.min(0,vy*FLIGHT)>Math.max(a.y,b.y)+HOP_HEIGHT*FROG_SCALE) continue
+    if (y+top+Math.max(0,vy*FLIGHT)+.25<=Math.min(a.y,b.y)) continue
+    // A rear corner can cross between two free lips. Test the solid
+    // footprint, not a circle that would cover both ends of the jump.
+    for (let k=1;k<32;k++) {
+      const s = k/32, u = ease(back ? 1-s : s)
+      face.lerpVectors(from,to,u).normalize()
+      arc.lerpVectors(a,b,u).addScaledVector(face,HOP_HEIGHT*FROG_SCALE*4*u*(1-u))
+      const dx = x+(arc.x-a.x)-s*FLIGHT*vx, dz = z+(arc.z-a.z)-s*FLIGHT*vz
+      if (body && centre) {
+        down.origin.x = centre.x+dx
+        down.origin.z = centre.z+dz
+        down.origin.y = centre.y+top+.1
+        let hit = false
+        for (let j=0;j<body.numColliders() && !hit;j++) {
+          const part = body.collider(j)
+          hit = !part.isSensor() && part.castRay(down,top-bottom+.2,true)>=0
+        }
+        if (!hit) continue
+      } else if (dx*dx+dz*dz>r*r) continue
+      lift = Math.max(lift,(y+s*FLIGHT*vy+top+.25-arc.y)/(4*s*(1-s)))
+    }
   }
-  return lift*rise(Math.min(u,1-u),0,.2)
+  // Keep both contact points. An impossible climb fades back to the
+  // ordinary jump, leaving a covered landing to the soft shield.
+  const s = age/FLIGHT
+  return lift*(1-rise(lift,1.8,2))*4*s*(1-s)
 }
 
 export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
@@ -412,6 +431,7 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
   if (pivot) pivot.userData.rigidCurveRoot = true
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
   const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
+  const from = new Vector3(), to = new Vector3()
   function ride({ p, leaves }: MireCup, u: number) {
     for (let j=0; j<2; j++) {
       const {centre,height,tilt} = frogSeats.ripple[j]
@@ -436,7 +456,7 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
   function pose(frame: Moment, pad?: MireCup) {
     const round = mod(frame.t+3*i+(plant?.kind==='crown' ? 1 : 0),20)
     const t = pad && hop ? hop.clock(frame.now,round) : round
-    const out = rise(t,3,3.57), back = rise(t,13,13.57)
+    const out = rise(t,3,3+FLIGHT), back = rise(t,13,13+FLIGHT)
     const u = out-back
     const steep = plant?.kind==='lantern'
     // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
@@ -480,7 +500,12 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     if (height>0 && frame.vehicles?.length && (bank || pad)) {
       const a = bank?.start ?? rippleRest(pad!,0,touch)
       const b = bank?.end ?? rippleRest(pad!,1,normal)
-      root.position.y += overCar(frame,a,b,t-(back>0 ? 13 : 3),u,steep)
+      if (bank) { from.copy(bank.faceStart); to.copy(bank.faceEnd) }
+      else if (pad) {
+        from.copy(frogSeats.ripple[0].tilt).applyQuaternion(pad.leaves[2].rest)
+        to.copy(frogSeats.ripple[1].tilt).applyQuaternion(pad.leaves[3].rest)
+      }
+      root.position.y += overCar(frame,a,b,from,to,t-(back>0 ? 13 : 3),back>0)
     }
     root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
