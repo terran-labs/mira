@@ -2955,8 +2955,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       out.assign(cling)
       if (bed) {
         const below = float(1).sub(bed.x.fract()).mul(geologyRock.x).mul(thick)
-        const depth = smoothstep(-0.6, 0.7, grain).mul(0.26).add(0.12).add(shelf.mul(0.09)).max(worldFoot.mul(1.1)).toVar()
-        const cap = float(1).sub(smoothstep(depth.mul(0.72), depth.mul(1.06).add(worldFoot.mul(0.6)), below))
+        const depth = smoothstep(-0.6, 0.7, grain).mul(0.26).add(0.12).add(shelf.mul(0.09)).toVar()
+        // Too thin for a pixel, a cap is drawn wider and fainter, not as a hard line.
+        const wide = max(depth, worldFoot.mul(1.6)).toVar()
+        const cap = float(1).sub(smoothstep(wide.mul(0.72), wide.mul(1.06).add(worldFoot.mul(0.6)), below)).mul(depth.div(wide))
           .mul(bed.y).mul(bed.z)
           .mul(smoothstep(-0.30, -0.06, grain.add(shelf.mul(0.35)))).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
         out.assign(max(out, cap))
@@ -4172,19 +4174,25 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             false, curGraniteGrain).toVar()
           : null
       }
-      const naturalLand = biomeGlacial
-        ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
-        : null
-      // Between level ground and a wall, read the land's own slope: the drawn triangle's would cut the snow's edge into teeth.
-      glacialSlope = naturalLand && clipmap ? Fn(() => {
+      const glacialPaved = biomeGlacial ? max(curRoadPad.paved, curRoadPad.padShoulder).clamp(0, 1).toVar() : null
+      const naturalLand = glacialPaved ? smoothstep(0, 1, aboveSea).mul(float(1).sub(glacialPaved)) : null
+      // How steep the snow finds the land. Near the camera the land's own slope is read from the atlas. Far off, one
+      // drawn triangle can climb from level land to well up a cliff, and snow kept on its lower half stands up the wall as a
+      // row of teeth: there a steep triangle is a cliff over all of itself (#1441). A phone up to High has only that part.
+      glacialSlope = naturalLand ? Fn(() => {
         const s = float(terrainSlope).toVar()
-        If(naturalLand.greaterThan(0.001).and(s.greaterThan(0.01)).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
+        const face = vec3(p.dFdx()).cross(vec3(p.dFdy())).toVar()
+        const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
+        If(naturalLand.greaterThan(0.001), () => {
+          if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
+          s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
+        })
         return s
       })().toVar() : terrainSlope
       curGlacial = naturalLand
         ? glacialSurface(
           p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
-          sunDir, naturalLand, vec3(big, mid, fine), bakedCavity, pN, worldFoot, leanMobile, glacialSlope,
+          sunDir, naturalLand, vec3(big, mid, fine), bakedCavity, pN, worldFoot, leanMobile, glacialSlope, glacialPaved,
         )
         : null
       const curSnowNode = biomeSnow ? base.snow : null

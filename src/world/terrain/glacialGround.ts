@@ -41,10 +41,12 @@ export const GLACIAL_GROUND = {
   hollow: [0.12, 0.07, 0.02],
   /**
    * What a low sun leaves in the shade: the sky's blue. The rig's fill light keeps only part of the sky's
-   * colour (sky.fillSaturation), so at dusk white snow in shade came out a pinkish grey. The snow takes all
-   * of this, bare slate half. It is a share of the sky's light alone, so sunlit snow still turns gold.
+   * colour (sky.fillSaturation), so at dusk white snow in shade came out a pinkish grey. Snow takes all of
+   * this, a road or pad in it a little over half, so that it does not look brown beside the snow, and bare
+   * slate half. It brightens them too, as snow lit by the snow around it is. Only the sky's light takes it,
+   * so sunlit snow still turns gold.
    */
-  duskFill: [0.96, 1.15, 1.40],
+  duskFill: [1.07, 1.23, 1.44],
   /** The sun's height (its y) where that comes in at nightfall and has gone by midday. */
   duskFrom: [-0.10, 0.04], duskGone: [0.30, 0.62],
 } as const

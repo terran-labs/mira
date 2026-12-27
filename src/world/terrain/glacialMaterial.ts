@@ -166,11 +166,11 @@ const windDrifts = (at: GroundNode, cover: GroundNode, foot: GroundNode, lean: b
  * Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps.
  * `noises` is the shared broad, mid and fine noise, `hollow` the baked cavity, `at` the ground's place
  * for its noise in metres, height and all, and `foot` the metres a pixel spans. `slope` is the land's
- * own, not the drawn triangle's (clipmapField.ts `nativeSlope`).
+ * own, not the drawn triangle's (clipmapField.ts `nativeSlope`), and `paved` the share of road and pad.
  */
 export function glacialSurface(
   uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode, sun: GroundNode, land: GroundNode,
-  noises: GroundNode, hollow: GroundNode, at: GroundNode, foot: GroundNode, lean: boolean, slope: GroundNode,
+  noises: GroundNode, hollow: GroundNode, at: GroundNode, foot: GroundNode, lean: boolean, slope: GroundNode, paved: GroundNode,
 ) {
   const field = GLACIAL_FIELD
   const signals = glacialSignals(uv, phases, land).toVar()
@@ -321,7 +321,7 @@ export function glacialSurface(
   const drifts = windDrifts(vec3(at).xz, snow, foot, lean)
   const low = smoothstep(GLACIAL_GROUND.duskFrom[0], GLACIAL_GROUND.duskFrom[1], float(sun.y))
     .mul(float(1).sub(smoothstep(GLACIAL_GROUND.duskGone[0], GLACIAL_GROUND.duskGone[1], float(sun.y))))
-  const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.5)))).toVar()
+  const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.5)).add(float(paved).mul(0.6)).min(1))).toVar()
   // The Moon's craters stay under the snow as soft bowls, their rims a shade paler and their floors a shade bluer.
   const snowColour = glacialSnowColour(normal, sun, noises.x, noises.y, noises.z, hollow)
     .mul(float(1).add(rock.y.mul(0.35)).add(drifts.y.mul(0.03)).sub(0.015)).min(1).toVar()
