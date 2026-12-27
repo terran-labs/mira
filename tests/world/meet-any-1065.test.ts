@@ -329,7 +329,8 @@ describe('a link to an animal', () => {
     for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga', 'frigatebird', 'manta', 'otter'] as const) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
-        let looks = 0, lost = 0, least = Infinity, hidden = 0, smallest = Infinity
+        let looks = 0, lost = 0, least = Infinity, hidden = 0, smallest = Infinity, nearest = Infinity
+        const clipped: string[] = []
         for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 4; i++) {
           const now = T + i * 211, say = `${name}, ${i}, ${aspect.toFixed(1)}`, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
           const early = meetReply(name, ask, now - MEET_LATER, ground, aspect, [], 0), start = early?.position && meetReply(name, ask, now, ground, aspect, [], 0, early.position)
@@ -356,6 +357,12 @@ describe('a link to an animal', () => {
             }
             const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = (at.tall ?? 0) / (2 * MEET_LENS * shown.ahead)
             looks++; least = Math.min(least, high)
+            // Both wing tips stay in the picture, and neither comes within a metre of the lens.
+            if (at.span) for (const tip of [-at.span / 2, at.span / 2]) {
+              const x = at.x + at.hz * tip, z = at.z - at.hx * tip, end = meetThrough(lens, x, middle, z, aspect, size), room = Math.hypot(wrapDelta(lens.x, x, size), middle - lens.y, wrapDelta(lens.z, z, size))
+              nearest = Math.min(nearest, room)
+              if (!(room > 1 && end.ahead > 0 && end.at > 0 && end.at < 1 && end.up > 0 && end.up < 1)) clipped.push(`${say}, ${f / 20} s: a wing tip at ${end.at.toFixed(2)}, ${end.up.toFixed(2)}, ${room.toFixed(1)} m from the lens`)
+            }
             const out = !(shown.ahead > 1.5 && shown.at > .12 && shown.at < .88 && shown.up > .25 && shown.up < .75) || high < MEET_LEAST * .8
             if (out) lost++
             if (pose.under && lens.y > ground.liquidHeightAt(lens.x, lens.z)) { wrong.push(`${say}: the lens came out of the water after ${f / 20} s`); break }
@@ -367,7 +374,8 @@ describe('a link to an animal', () => {
           hold.step(.05, 1, car.x + 4, car.z, true, ask(now + 90, follow))
           if (hold.held || !freed) wrong.push(`${say}: a touch does not give the vehicle back`)
         }
-        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points high, ${smallest.toFixed(0)} the widest way at first`
+        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points high, ${smallest.toFixed(0)} the widest way at first${nearest < Infinity ? `, a wing tip ${nearest.toFixed(1)} m from the lens at the nearest` : ''}`
+        if (clipped.length) wrong.push(`${clipped.length} looks: ${clipped[0]}`)
         if (lost > looks * .03 || hidden > looks * .03) wrong.push(`${name}: ${seen[name]}`)
       } finally { fauna?.dispose() }
     }
@@ -378,14 +386,23 @@ describe('a link to an animal', () => {
   // The bug: slow frames under the cover left the eagle eight seconds and 200 m behind the room's clock, which the lens went by.
   it.each([['golden-eagle', 'alpine', 'alpine-golden-eagle'], ['otter', 'alpine', 'alpine-river-otter'], ['dolphin', 'archipelago', 'spinner-dolphins'], ['turtle', 'archipelago', 'green-turtles']] as const)(
     'says where the %s is drawn when slow frames have left it behind the clock', async (name, planet, id) => {
-      const { fauna, size, warm } = worldOf(planet)
+      const { fauna, ground, size, warm } = worldOf(planet)
       let clock = T
       setDayClock(() => clock)
+      // The seat, the lens as planned and the animal's own place: all that a room's visitors have to agree on.
+      const agreed = () => {
+        const { drawnAt: _, film: __, about: ___, ...place } = fauna!.whereabouts(name, T + 8)!
+        return { place, starts: [0, 1].map(slot => meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T + 8, ground, 1.6, [], slot)) }
+      }
       try {
         await warm()
+        const before = agreed()
         fauna!.update(10)
         clock += 8
         fauna!.update(10.1)
+        // Two friends on machines of different speed: each lens goes with the bird on its own screen, and nothing else differs.
+        expect(before.starts.every(start => start?.position)).toBe(true)
+        expect(agreed()).toEqual(before)
         const { drawnAt } = fauna!.whereabouts(name, clock)!, at = fauna!.whereabouts(name, drawnAt!)!, drawn: number[] = []
         expect(clock - drawnAt!).toBeGreaterThan(6)
         forEachWildlife((x, _y, z, _radius, _buffer, who) => { if (who === id) drawn.push(wrapDistance(x, z, at.x, at.z, size)) })
