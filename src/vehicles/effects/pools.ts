@@ -320,10 +320,12 @@ export class GroundPools {
         // curved terrain (#1352 bicubic > 32 deg) whose 2 m midpoint bows past LIFT, keeping the
         // pool flush with the 2 m phone clipmap with zero extra vertices on flat roads (#912).
         let needHalfPitch = cave !== null && !cave.sealed
+        let steepTerrain = false
         if (!needHalfPitch && s.local === true && submerged === 0 && cell >= 4) {
           const probeReach = Math.min(reach, 72)
           const halfCell = cell * 0.5
           const halfRad = cachedTanSpread * 0.55
+          const steepDelta = cell * 0.6
           for (let k = 1; k <= 6 && !needHalfPitch; k++) {
             const dist = probeReach * (k / 6)
             const cx = lx + alongX * dist, cz = lz + alongZ * dist
@@ -332,18 +334,29 @@ export class GroundPools {
               const px = cx - alongZ * (side * sgn), pz = cz + alongX * (side * sgn)
               const x0 = origin + cell * Math.floor((px - origin) / cell)
               const z0 = origin + cell * Math.floor((pz - origin) / cell)
+              const h00 = surfaceAt(x0, z0)
+              const h10 = surfaceAt(x0 + cell, z0)
+              const h01 = surfaceAt(x0, z0 + cell)
               const mid = surfaceAt(x0 + halfCell, z0 + halfCell)
-              const lin = 0.5 * (surfaceAt(x0 + cell, z0) + surfaceAt(x0, z0 + cell))
               const edgeMid = surfaceAt(x0 + halfCell, z0)
-              const edgeLin = 0.5 * (surfaceAt(x0, z0) + surfaceAt(x0 + cell, z0))
-              if (Math.abs(mid - lin) > 0.03 || Math.abs(edgeMid - edgeLin) > 0.03) {
+              if (
+                Math.abs(mid - 0.5 * (h10 + h01)) > 0.03
+                || Math.abs(edgeMid - 0.5 * (h00 + h10)) > 0.03
+                || Math.abs(h10 - h00) > steepDelta
+                || Math.abs(h01 - h00) > steepDelta
+              ) {
                 needHalfPitch = true
+                steepTerrain = true
                 break
               }
             }
           }
         }
         const basePitch = needHalfPitch ? cell * 0.5 : cell
+        // Steep terrain at 2 m pitch aligns directly with the phone clipmap ring; keep vertical
+        // lift minimal (polygonOffset provides depth clearance) so steep silhouette edges never
+        // overhang and double-draw with AdditiveBlending onto ground behind them (#912).
+        const patchLift = steepTerrain && !onFloor ? 0.004 : LIFT
         const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
         const pitch = minPitch <= basePitch ? basePitch : basePitch * (1 << Math.ceil(Math.log(minPitch / basePitch) * INV_LN2))
         const invPitch = 1 / pitch
@@ -364,7 +377,7 @@ export class GroundPools {
             const o = vertexCount++ * STRIDE
             const y = surfaceAt(x, z)
             const there = shareAt === null ? strength : strength * shareAt(x, z)
-            d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
+            d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
             // far-beam power down the road (#912). Per vertex, so the shader is unchanged.
             d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, farRatio) : there
@@ -428,7 +441,7 @@ export class GroundPools {
             // angles past the near foreground in exact parity with HeadlightSpot, with zero shader
             // changes and strictly zero effect on backfaces, Orbit, or remote vehicles.
             if (graze > 0 && d[o + STRENGTH] > 0) {
-              const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - LIFT), dz = lz - d[o + POS + 2]
+              const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
               const dist = Math.hypot(dx, dy, dz)
               if (dist > 1e-4) {
                 const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
@@ -446,16 +459,6 @@ export class GroundPools {
             if (!hasE || !hasS) continue
             indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
-          }
-        }
-        // Keep steep-cliff perpendicular clearance near LIFT (vertical y + 0.06 m collapses to ~1.2 cm
-        // perpendicular on a 78 deg cliff); flat/gentle slopes (sec <= 1.05) stay bit-exact at LIFT.
-        if (needHalfPitch && !onFloor) {
-          for (let k = first, end = first + rows * cols; k < end; k++) {
-            const o = k * STRIDE
-            const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
-            const sec = Math.hypot(sxV, 1, szV)
-            if (sec > 1.05) d[o + POS + 1] += LIFT * (Math.min(3, sec) - 1)
           }
         }
         // Carry the lowest adjacent solid vertex's slope onto cut-opening vertices so triangles

@@ -468,29 +468,38 @@ describe('Ride camera night road reach (#912)', () => {
       const idxAttr = pools.mesh.geometry.getIndex()!
       const drawCount = pools.mesh.geometry.drawRange.count
       let minStep = Infinity
+      let maxLift = 0
       for (let k = 0; k < drawCount; k += 3) {
         const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
         const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
         const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
         if (dx > 1e-3 && dx < minStep) minStep = dx
         if (dz > 1e-3 && dz < minStep) minStep = dz
+        const lift0 = posAttr.getY(i0) - curvedSteepAt(posAttr.getX(i0), posAttr.getZ(i0))
+        if (lift0 > maxLift) maxLift = lift0
       }
       expect(minStep).toBeCloseTo(2, 4)
+      // Minimal vertical lift on steep 2 m patches prevents silhouette overhang double-draw (#912).
+      expect(maxLift).toBeLessThanOrEqual(0.01)
 
-      // On flat ground with zero sub-cell sag, pitch stays at lean 4 m.
+      // On flat ground with zero sub-cell sag, pitch stays at lean 4 m with standard 0.06 m lift.
       obj.position.set(0, pose.restHeight - pose.y, 0)
       obj.updateMatrixWorld(true)
       pools.update([src], new T.Vector3(0, 2, 4), () => 0, (_x, _z, out) => { out.r = 0.08; out.g = 0.12; out.b = 0.06 }, 4, 0, () => 0)
       const drawFlat = pools.mesh.geometry.drawRange.count
       let flatStep = Infinity
+      let flatLift = 0
       for (let k = 0; k < drawFlat; k += 3) {
         const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
         const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
         const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
         if (dx > 1e-3 && dx < flatStep) flatStep = dx
         if (dz > 1e-3 && dz < flatStep) flatStep = dz
+        const lift0 = posAttr.getY(i0)
+        if (lift0 > flatLift) flatLift = lift0
       }
       expect(flatStep).toBeCloseTo(4, 4)
+      expect(flatLift).toBeCloseTo(0.06, 4)
     } finally {
       pools.dispose()
     }
