@@ -4185,7 +4185,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         const tilt = float(1).sub(face.y.abs().div(face.length().max(1e-9))).toVar()
         If(naturalLand.greaterThan(0.001), () => {
           if (clipmap && !leanMobile) If(s.greaterThan(0.01).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
-          s.assign(max(s, tilt.mul(smoothstep(0.34, 0.50, tilt)).mul(smoothstep(60, 140, camDist))))
+          s.assign(max(s, tilt.mul(smoothstep(0.18, 0.34, tilt)).mul(smoothstep(60, 140, camDist))))
         })
         return s
       })().toVar() : terrainSlope

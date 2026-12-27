@@ -321,7 +321,7 @@ export function glacialSurface(
   const drifts = windDrifts(vec3(at).xz, snow, foot, lean)
   const low = smoothstep(GLACIAL_GROUND.duskFrom[0], GLACIAL_GROUND.duskFrom[1], float(sun.y))
     .mul(float(1).sub(smoothstep(GLACIAL_GROUND.duskGone[0], GLACIAL_GROUND.duskGone[1], float(sun.y))))
-  const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.5)).add(float(paved).mul(0.6)).min(1))).toVar()
+  const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.85)).add(float(paved).mul(0.6)).min(1))).toVar()
   // The Moon's craters stay under the snow as soft bowls, their rims a shade paler and their floors a shade bluer.
   const snowColour = glacialSnowColour(normal, sun, noises.x, noises.y, noises.z, hollow)
     .mul(float(1).add(rock.y.mul(0.35)).add(drifts.y.mul(0.03)).sub(0.015)).min(1).toVar()
