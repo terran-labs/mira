@@ -137,7 +137,7 @@ export class WhaleSharks {
   private readonly glowU = uniform(1)
   private readonly spotsU = uniform(1)
   private readonly hueU = uniform(new THREE.Vector3(...GLOW_HUES[0]))
-  private build = whaleSharkBuild.value
+  private build = -1
   /** Physics time: the draw clock advanced in fixed steps, so a body's next place is always ahead of its last. */
   private bodyT = Number.NaN
   /** Hooked adults and when the hook took, for the single glow ripple that acknowledges it. */
@@ -415,7 +415,7 @@ export class WhaleSharks {
     if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const plan = this.hooks.plan()
     if (!this.shapeJob.done) void this.shapeJob.sliced()
-    if (this.shapeJob.done && whaleSharkBuild.value !== this.build) this.selectShape(whaleSharkBuild.value)
+    if (this.shapeJob.done) this.selectShape()
     if (plan !== this.lastPlan) {
       this.lastPlan = plan
       this.curiousAt.clear()
@@ -568,10 +568,15 @@ export class WhaleSharks {
       }
       this.shapes.push(levels)
     }
-    this.selectShape(this.build, true)
+    this.selectShape()
   }
 
-  private selectShape(build: number, first = false): void {
+  private selectShape(): void {
+    // The slider steps by one, but a saved setting can fall between two builds.
+    const value = whaleSharkBuild.value
+    const build = Number.isFinite(value) ? Math.max(0, Math.min(2, Math.round(value))) : whaleSharkBuild.def.default
+    if (build === this.build) return
+    const first = this.build < 0
     this.build = build
     for (let l = 0; l < this.lods.length; l++) {
       const g = this.lods[l].geometry

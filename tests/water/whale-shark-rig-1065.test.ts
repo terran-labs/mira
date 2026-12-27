@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import { whaleSharkBuild } from '../../shared/whaleSharkParams'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
 import { emptyPlan } from '../../src/world/water/whaleSharks/plan'
@@ -103,6 +105,45 @@ describe('whale shark skeleton', () => {
     g.dispose()
     ;(mesh.material as T.Material).dispose()
     skin.dispose()
+  })
+
+  it('loads a fractional saved build and changes proportions only when a different shape is selected', () => {
+    const saved = whaleSharkBuild.value
+    const choose = (value: number) => params.set(whaleSharkBuild.def.id, value)
+    let sharks: WhaleSharks | undefined
+    try {
+      choose(1.7)
+      sharks = new WhaleSharks(new T.Scene(), {
+        plan: () => emptyPlan({ seed: 1, size: 2048, sea: 0 }),
+        roomTime: () => 0, eye: out => out.set(0, 0, 0), people: () => [], towed: () => false, game: {},
+      }, null, true)
+      sharks.shapeJob.now()
+      const skin = sharks.meshes[0].geometry.getAttribute('position') as T.BufferAttribute
+      // The pectoral span stays the same. Measure only the head.
+      const width = () => {
+        let half = 0
+        for (let i = 0; i < skin.count; i++) {
+          if (skin.getZ(i) > .3) half = Math.max(half, Math.abs(skin.getX(i)))
+        }
+        return half * 2
+      }
+      const broad = width(), version = skin.version
+      choose(1.9)
+      sharks.update(1 / 60)
+      expect(skin.version).toBe(version)
+      choose(.8)
+      sharks.update(1 / 60)
+      expect(width()).toBeLessThan(broad)
+      const slim = skin.version
+      sharks.update(1 / 60)
+      expect(skin.version).toBe(slim)
+      choose(2)
+      sharks.update(1 / 60)
+      expect(width()).toBe(broad)
+    } finally {
+      sharks?.dispose()
+      choose(saved)
+    }
   })
 
   it('draws on WebGPU and WebGL 2 with the same inputs before and after covered entry', () => {
