@@ -161,12 +161,14 @@ describe('Surfing a fallen paddle leaf',()=>{
           for(const side of ['left','right']) foot=Math.max(foot,Math.abs(gap(side+' hind paw')))
           // Follow the underside from the thick root of the tail to its
           // tip. Beyond the leaf the only possible contact is the slope.
-          for (const [i,radius] of [3.6,3.1,2.4,1.9,1.45,1,.68,.1].entries()) {
-            const node=root.getObjectByName('whip '+Math.min(i,6))!
-            const local=new T.Vector3(i===7 ? -8.4 : 0,0,0)
-            const v=node.localToWorld(local),thick=radius*root.scale.x*.01
-            tail=Math.min(tail,v.y-h(v.x,v.z)-thick)
-            tail=Math.min(tail,bladeGap(v)-thick)
+          // A curled stalk can rise between two joints.
+          for (const [i,radius] of [3.6,3.1,2.4,1.9,1.45,1,.68].entries()) {
+            const node=root.getObjectByName('whip '+i)!
+            for(let j=0;j<=8;j++) {
+              const local=new T.Vector3(-(i===6 ? 8.4 : 7.6)*j/8,0,0)
+              const v=node.localToWorld(local),thick=radius*root.scale.x*.01
+              tail=Math.min(tail,v.y-h(v.x,v.z)-thick,bladeGap(v)-thick)
+            }
           }
         }
       }
@@ -237,6 +239,7 @@ describe('Surfing a fallen paddle leaf',()=>{
     const center=world(site,at.u,at.v)
     const vx=-Math.sin(angle)*2.6,vz=Math.cos(angle)*2.6
     let previous:Move|undefined,braked=false,stopped=false,walking=false,minimum=Infinity,jump=0
+    let brakingMetres=0
     for(let i=0;i<=30*(o.release-o.lay+2);i++) {
       const t=o.lay-2+i/30,until=o.launch+at.time-t
       const x=center.x-until*vx,z=center.z-until*vz
@@ -247,14 +250,19 @@ describe('Surfing a fallen paddle leaf',()=>{
       const m=trip.move
       const [car]=footprints(site,cars,ctx.data.size,'sweep')
       minimum=Math.min(minimum,clearance(car,m.u,m.v)-o.fan.length*.5)
-      if (previous) jump=Math.max(jump,Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-height(previous)))
+      if (previous) {
+        const step=Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-height(previous))
+        jump=Math.max(jump,step)
+        if (braked && !stopped) brakingMetres+=step
+      }
       previous=m
       braked ||= t>o.launch && stop>o.launch && stop<o.stop && m.speed>0 && trip.handling.ride>0
       stopped ||= braked && trip.handling.ride===1 && m.speed<.01
       if (walking) expect(trip.handling.ride).toBe(0)
       walking ||= stopped && trip.handling.hold===1 && m.speed>0
     }
-    console.info('Crossing Buggy',{minimum,jump,braked,stopped,walking})
+    console.info('Crossing Buggy',{minimum,jump,braked,stopped,walking,brakingMetres})
+    expect(brakingMetres).toBeGreaterThan(0)
     expect(minimum).toBeGreaterThan(0)
     expect(jump).toBeLessThanOrEqual(topSpeed/30+.001)
     expect(walking).toBe(true)
