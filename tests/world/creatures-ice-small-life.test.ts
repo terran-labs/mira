@@ -91,6 +91,9 @@ it('waits for the room before visiting the lights and gives a late visitor the s
   const distance = (s: SmallSwim) => s.angels.reduce((d,a)=>d+Math.hypot(a.x-home.x,a.z-home.z),0)
   expect(distance(first)).toBeLessThan(distance(plain))
   for (const a of first.angels) expect(wrapDistance(a.x,a.z,vehicle.x,vehicle.z,home.size)).toBeGreaterThan(3)
+  resetCreatureEvents([])
+  first.place(now+15,[vehicle],null)
+  expect(first.angels).toEqual(plain.angels)
 })
 
 it('keeps the same lamp visit as a late joiner when the beluga lane replans', () => {
@@ -109,13 +112,17 @@ it('keeps the same lamp visit as a late joiner when the beluga lane replans', ()
   setCreatureRoom({active:()=>true,speaksFor:()=>false,send:()=>{}})
   try {
     resetCreatureEvents([record])
-    positions(first,now+4) // This client has consumed the record.
+    positions(first,now+4)
     family = {x:h.x+100,z:h.z}
     const midway = positions(first,now+15)
     resetCreatureEvents([record]) // A late visitor receives the same record on arrival.
     expect(positions(late,now+15)).toEqual(midway)
     const [x,,z] = midway[0]
     expect(wrapDistance(x,z,h.x,h.z,h.size)).toBeLessThan(1)
+    resetCreatureEvents([]) // A new welcome can use the same adapter and clock.
+    const empty = positions(first,now+15)
+    expect(empty).not.toEqual(midway)
+    expect(positions(late,now+15)).toEqual(empty)
   } finally { first.dispose(); late.dispose() }
 })
 
@@ -144,6 +151,30 @@ it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m 
 })
 
 const hull = { id:3,radius:1.4671,long:2.0375,nose:2.0375 }
+
+it('agrees at the stern after a late arrival, a quarter second stall or a seek', () => {
+  setCreatureRoom({active:()=>true,speaksFor:()=>false,send:()=>{}})
+  const {x,z} = home
+  const visitor = (frame: number) => ({...hull,x:x+.04*frame/60,y:-1.95,z:z-1.7,vx:.04,heading:0})
+  const records = Array.from({length:CLUSTERS},(_,group)=>({
+    plan:CREATURE_PLANS.seaAngels,kind:CREATURE_VISIT,member:0,group,who:hull.id,
+    start:now-10,end:now+22,x:toQuarters(x),z:toQuarters(z-1.7-hull.nose-2.3),
+  }))
+  for (const list of [[],records]) {
+    resetCreatureEvents(list)
+    const positions = (start: number, step: number) => {
+      const swim = new SmallSwim(home)
+      for (let i=start; i<=8; i+=step) swim.place(now+i/60,[visitor(i)],null)
+      return [...swim.angels,...swim.school]
+    }
+    const direct = positions(8,1)
+    expect(positions(-60,1)).toEqual(direct)
+    expect(positions(-60,2)).toEqual(direct)
+    expect(positions(-7,15)).toEqual(direct)
+    expect(positions(-292,300)).toEqual(direct)
+  }
+})
+
 type Path = (s: number) => {x:number; y:number; z:number; heading:number; vx?:number; vz?:number}
 
 function replayHull(h: Nursery, seconds: number, path: Path) {

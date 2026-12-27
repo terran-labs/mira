@@ -1,5 +1,5 @@
 import {
-  CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT, toQuarters, type CreatureEvent,
+  CREATURE_EVENT_LEAD, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_VISIT, creatureKey, toQuarters, type CreatureEvent,
 } from '../../../../../shared/creatureEvents'
 import { isBotId } from '../../../../../shared/protocol'
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
@@ -7,12 +7,18 @@ import type { WorldPerson } from '../../../people'
 import type { FloeView } from '../../../terrain/floes/Floes'
 import { floeWaterDepth } from '../../../terrain/floes/plan'
 import { rng, smoothstep, subSeed } from '../../../terrain/noise'
-import { creatureRoom, takeCreatureEvent } from '../../events'
+import { creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../../events'
 import { ANGELS, CLUSTERS, COD, MARGIN, ROOM, type Nursery } from './nursery'
 
 const { sin, cos, min, max, hypot, atan2 } = Math
 const tau = Math.PI*2
 const INVITATION = CREATURE_PLANS.seaAngels
+const lampKeys = Array.from({length:CLUSTERS}, (_,group)=>creatureKey({plan:INVITATION,group,member:0}))
+// Scatter the lanes round the centre, with room on either side for a hull.
+const lanes = Array.from({length:max(COD,CLUSTERS*ANGELS)}, (_,i)=>{
+  const angle = (i+.5)*Math.PI*(3-Math.sqrt(5))
+  return {x:.45*cos(angle),z:.45*sin(angle)}
+})
 const VISIT = 32
 export const NOTICE = 12
 export const PART = 8
@@ -31,20 +37,23 @@ class Visit {
   private x = 0
   private z = 0
   private next = 0
-  private event?: CreatureEvent
+  private local?: CreatureEvent
+  private epoch = creatureRoomEpoch
 
   step(home: Nursery, group: number, t: number, vehicles: readonly WorldPerson[]) {
     const room = creatureRoom()
-    const e = room && takeCreatureEvent(INVITATION,group,0,t)
-    if (e?.kind === CREATURE_VISIT && !isBotId(e.who) && Math.abs(e.end-e.start-VISIT) < .01) {
-      this.event = e
-      this.next = e.end + CREATURE_REVISIT_COOLDOWN
+    if (this.epoch !== creatureRoomEpoch) {
+      this.epoch = creatureRoomEpoch
+      this.local = undefined
+      this.guest = -1
+      this.next = 0
     }
-    // A whale lane can move our home after the room record was consumed.
-    // Keep the record, but only follow the lamp from a home that can reach it.
-    if (this.event && t < this.event.end) {
-      const {x,z} = this.event
-      return wrapDistance(home.x,home.z,x/4,z/4,home.size) <= home.radius + .2 ? this.event : undefined
+    // A welcome is authoritative even when empty. A beluga replan may
+    // change which lamps we can reach, but cannot consume a room visit.
+    const e = room ? currentCreatureEvent(lampKeys[group],t) : this.local
+    if (e?.kind === CREATURE_VISIT && t < e.end && !isBotId(e.who) && Math.abs(e.end-e.start-VISIT) < .01) {
+      this.next = e.end + CREATURE_REVISIT_COOLDOWN
+      return wrapDistance(home.x,home.z,e.x/4,e.z/4,home.size) <= home.radius + .2 ? e : undefined
     }
     if (t < this.next) return
     let best = NOTICE, v: WorldPerson | undefined
@@ -73,7 +82,7 @@ class Visit {
     this.next = t+5
     if (room) room.send(request)
     else {
-      this.event = request
+      this.local = request
       this.next = request.end + CREATURE_REVISIT_COOLDOWN
       return request
     }
@@ -151,43 +160,43 @@ function clear(a: Swimmer, h: Nursery, boats: readonly WorldPerson[]) {
   return true
 }
 
-// At the stern either side can be the shorter way to the new target. If
-// they swap in one frame, take the arc round the hull, never its chord.
-// Only limit a continuous approach. A seek or a first view uses the room
-// target directly, and the correction ends as soon as the path is caught.
-function roundHull(a: Swimmer, px: number, pz: number, x0: number, z0: number, radius: number, stride: number) {
-  const u = x0-px, v = z0-pz, x = a.x-px, z = a.z-pz
-  const before = hypot(u,v), after = hypot(x,z)
-  if (!before || !after) return
-  const turn = atan2(u*z-v*x,u*x+v*z)
-  const arc = max(before,after)*Math.abs(turn)
-  const mix = min(1,stride/hypot(arc,after-before))
-  const scale = max(radius+.02,before+(after-before)*mix)/before
-  const c = cos(turn*mix), s = sin(turn*mix)
-  a.x = px + (c*u-s*v)*scale
-  a.z = pz + (s*u+c*v)*scale
-}
-
-function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], slabs: FloeView | null,
-  x0: number, z0: number, dt: number) {
+// The room clock and the current hull determine the whole route. Integrating
+// from a previous frame gives a newcomer a different side of the vehicle.
+function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], slabs: FloeView | null) {
   for (const p of boats) {
     const px = wrapDelta(h.x,p.x,h.size), pz = wrapDelta(h.z,p.z,h.size)
     const dx = a.x-px, dz = a.z-pz, dy = h.sea-p.y-a.y
     const r = keep(p), d = hypot(dx,dy,dz)
     if (d > r+PART) continue
     const vx = p.vx ?? 0, vz = p.vz ?? 0, speed = hypot(vx,vz)
-    const moving = smoothstep(.05,1.4,speed)
     const level = 1-smoothstep(r,r+1,Math.abs(dy))
+    const moving = smoothstep(.95,1.65,speed)
+    // Each member has a fixed lane in the nursery. Split around the
+    // vehicle's track through these lanes, never its changing bow angle.
+    const sx = speed ? -vz/speed : 0, sz = speed ? vx/speed : 0
+    const track = px*sx+pz*sz
+    const room = max(0,h.radius-r-.45)
+    const ax = room*lanes[i].x, az = room*lanes[i].z
+    const lane = ax*sx+az*sz
+    const side = lane > track || (lane === track && i%2) ? 1 : -1
     if (moving < 1 && level > 0) {
-      // At the centre there is no inward bearing. Turn from the bow to
-      // open water over a hull radius. Blend the angle so even opposing
-      // bearings give a unit direction all the way through a stop.
-      const yaw = p.heading ?? 0, s = sin(yaw), c = cos(yaw)
-      const turn = atan2(px*c-pz*s,px*s+pz*c)
-      const bearing = yaw + turn*smoothstep(0,r,hypot(px,pz))
-      const nx = -sin(bearing), nz = -cos(bearing)
-      // At lateral offset s the parabola R - s²/(2R) stays outside the
-      // circle of radius R, with a smooth approach and no choice of side.
+      // As the visitor stops, bend towards the lane itself. Give the
+      // path a lateral lead in proportion to speed so a slow drift
+      // across the lane still has time to come round the stern.
+      let nx = ax-px, nz = az-pz
+      if (speed > 0) {
+        const along = (nx*sz-nz*sx)*(1-smoothstep(0,.95,speed))
+        // At a crawl, only steer ahead when the hull will actually reach
+        // the lane in the next few seconds. Braking then settles in place.
+        const lead = 2*speed*max(smoothstep(.05,.35,speed),1-smoothstep(2*speed,6*speed,hypot(nx,nz)))
+        const lateral = side*hypot(lane-track,lead)
+        nx = sz*along+sx*lateral
+        nz = -sx*along+sz*lateral
+      }
+      const length = hypot(nx,nz)
+      if (length > 0) { nx /= length; nz /= length }
+      else { nx = -sin(p.heading ?? 0); nz = -cos(p.heading ?? 0) }
+      // At lateral offset s the parabola R - s²/(2R) stays outside the circle.
       const across = dx*nz-dz*nx
       const gap = r - across*across/(2*r) - (dx*nx+dz*nz)
       const bend = .5*(gap+Math.sqrt(gap*gap+1.44))*smoothstep(-1.5,0,gap)
@@ -196,16 +205,9 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
       a.z += nz*shift
     }
     if (moving > 0) {
-      const sx = -vz/speed, sz = vx/speed
       const along = (vx*dx+vz*dz)/speed, across = sx*dx+sz*dz
       const open = moving*level*(1-smoothstep(r+1,r+PART,d))*smoothstep(-r-PART,-r,along)*
         (1-smoothstep(r,r+min(PART,speed*1.6+2),along))
-      // Split the ranks by the track through the nursery. Using the sign of
-      // the swimming fish's offset here lets it switch sides in one frame.
-      const track = px*sx+pz*sz
-      const room = max(0,h.radius-r-.45)
-      const lane = ((i*7)%11-5)*.18*room
-      const side = lane > track || (lane === track && i%2) ? 1 : -1
       const gap = min(h.radius-side*track,r+.12+.6*Math.abs(lane))
       const shift = side*max(0,gap-side*across)*open
       const cross = a.x*sx+a.z*sz+shift
@@ -222,10 +224,6 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
       const step = max(radius+.02-distance, .24*smoothstep(0,.9,radius+.9-distance))
       a.x += distance > .001 ? x*step/distance : step
       a.z += distance > .001 ? z*step/distance : 0
-    }
-    const stride = (4+3*speed)*dt
-    if (dt > 0 && dt < .25 && (a.x-x0)**2+(a.z-z0)**2 > stride*stride) {
-      roundHull(a,px,pz,x0,z0,radius,stride)
     }
   }
   if (constrain(a,h,slabs) && clear(a,h,boats)) return true
@@ -246,7 +244,6 @@ export class SmallSwim {
   readonly school: Swimmer[]
   private readonly visits = Array.from({length:CLUSTERS}, () => new Visit())
   private readonly nearby: WorldPerson[] = []
-  private last = -Infinity
 
   readonly home: Nursery
 
@@ -261,16 +258,11 @@ export class SmallSwim {
   }
 
   replan(home: Nursery) {
-    if (home.x !== this.home.x || home.z !== this.home.z ||
-      home.radius !== this.home.radius || home.depth !== this.home.depth) this.last = -Infinity
     Object.assign(this.home,home)
   }
 
   place(t: number, vehicles: readonly WorldPerson[], slabs: FloeView | null) {
     const h = this.home, boats = this.nearby
-    const dt = t-this.last
-    if (dt === 0) return
-    this.last = t
     boats.length = 0
     for (const v of vehicles) {
       if (Math.abs(v.y-h.sea) < h.depth + keep(v) + 2 &&
@@ -282,7 +274,6 @@ export class SmallSwim {
       let visit: CreatureEvent | undefined
       for (let i = 0; i < swimmers.length; i++) {
         const a = swimmers[i]
-        const x0 = a.x-h.x, z0 = a.z-h.z
         if (swimmers === this.angels) {
           if (i%ANGELS === 0) {
             const group = Math.floor(i/ANGELS)
@@ -290,7 +281,7 @@ export class SmallSwim {
           }
           angel(a,i,t,h,visit)
         } else cod(a,i,t,h)
-        a.visible = part(a,h,i,boats,slabs,x0,z0,a.visible ? dt : 0)
+        a.visible = part(a,h,i,boats,slabs)
         a.x += h.x
         a.z += h.z
         a.y = h.sea-a.y

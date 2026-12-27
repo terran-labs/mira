@@ -2,6 +2,7 @@ import type { Group, Vector3 } from 'three/webgpu'
 import { LateJob, type SliceStep } from '../../../../core/sliced'
 import { markStaticCurveTree } from '../../../curve'
 import { worldVehicles } from '../../../people'
+import { creatureRoomEpoch } from '../../events'
 import { seaLevel } from '../../../seaLevel'
 import { activeFloeView } from '../../../terrain/floes/mount'
 import type { LeadPlan } from '../../../terrain/seaLeads'
@@ -19,7 +20,7 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null, whiteWhales: () => Point | null) {
   const { game, data } = ctx
   let prior: LeadPlan | null | undefined, white: Point | null | undefined
-  let kind = NaN, at = NaN, swim: SmallSwim | undefined
+  let kind = NaN, at = NaN, epoch = -1, swim: SmallSwim | undefined
   let habitable = false
   const angels = new PolarDraw('angel',ANGELS*CLUSTERS,group)
   const cod = new PolarDraw('cod',COD,group)
@@ -54,7 +55,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
       at = NaN
     }
     if (!habitable) return
-    if (swim && t !== at) {
+    if (swim && (t !== at || epoch !== creatureRoomEpoch)) {
+      epoch = creatureRoomEpoch
       at = t
       swim.home.sea = seaLevel()
       swim.place(t,worldVehicles(),activeFloeView())
