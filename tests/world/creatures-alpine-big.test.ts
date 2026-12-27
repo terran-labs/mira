@@ -5,7 +5,7 @@ import { wrapCoord, wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import * as quality from '../../src/core/quality'
 import { ALPINE_BIG_CAST } from '../../src/world/creatures/alpineBig'
-import { blackBear, bearLegs } from '../../src/world/creatures/alpineBig/models'
+import { blackBear, bearLegs, bearScale } from '../../src/world/creatures/alpineBig/models'
 import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
@@ -455,6 +455,37 @@ function enclosed(top: THREE.Object3D, root: THREE.Object3D) {
   expect(vertices).toBeGreaterThan(0)
 }
 
+// A paw can agree exactly with its target and still hover if the drawn back
+// is lower. Find the distance from each pad's skin to the mother's triangles.
+function padGaps(scene: THREE.Scene, level: string, i: number) {
+  const coat = (name: string) => scene.getObjectByName('Black bear ' + name + ', ' + level + ' coat') as THREE.SkinnedMesh
+  const mother = coat('adult 1'), cub = coat('cub ' + (i + 1)), world = new THREE.Matrix4()
+  const back = skinPlacer(mother, world), paw = skinPlacer(cub, world)
+  const vertices = Array.from({ length: mother.geometry.attributes.position.count }, (_, k) => back(k, new THREE.Vector3()))
+  const indices = mother.geometry.index!.array, triangle = new THREE.Triangle(), hit = new THREE.Vector3()
+  const pads = new Map<number, THREE.Vector3[]>()
+  cub.skeleton.bones.forEach((b, slot) => { if (b.name === 'Paw') pads.set(slot, []) })
+  expect(pads.size).toBe(4)
+  for (let j = 0; j < cub.geometry.attributes.position.count; j++) {
+    const slots = slotsOf(cub, j, true)
+    if (slots.length === 1) pads.get(slots[0])?.push(paw(j, new THREE.Vector3()))
+  }
+  return [...pads].map(([slot, points]) => {
+    const centre = cub.skeleton.bones[slot].getWorldPosition(new THREE.Vector3())
+    const reach = Math.max(...points.map(p => centre.distanceTo(p)))
+    let best = Infinity
+    for (let k = 0; k < indices.length; k += 3) {
+      triangle.set(vertices[indices[k]], vertices[indices[k+1]], vertices[indices[k+2]])
+      if (triangle.closestPointToPoint(centre, hit).distanceTo(centre) > reach + best) continue
+      for (const p of points) {
+        const d = triangle.closestPointToPoint(p, hit).distanceTo(p)
+        if (d < best) best = d
+      }
+    }
+    return best
+  })
+}
+
 it('keeps identical plans and positions across profiles, warms, pauses and releases every registration', () => {
   let t = 0
   const ctx = habitat(373048), a = gameAt(0), b = gameAt(700)
@@ -495,6 +526,38 @@ it('keeps identical plans and positions across profiles, warms, pauses and relea
         for (const root of roots) {
           expect(root.visible).toBe(true)
           enclosed(top, root)
+        }
+      }
+    }
+    // The cub is airborne in the side view at 1.035 s. He must be
+    // moving onto her back and land there, forepaws first, on both screens.
+    const { bears, plan } = desktop.valley, family = plan.groups[bears]
+    for (const i of [1, 2]) {
+      const leg = family.members[i].legs[2]
+      const start = leg.start + leg.pre + leg.move + leg.post + RIDE.waits - family.phase
+      let behind = Infinity
+      for (const ride of [.96, 1.035, 1.155, 1.26, 1.36, 2.1]) {
+        t = start + ride
+        const p = family.stops[1]
+        a.camera.position.set(p.x, ctx.sampler.heightAt(p.x,p.z) + 2, p.z)
+        b.camera.position.copy(a.camera.position)
+        desktop.update(++step)
+        phone.update(step)
+        const frames = desktop.frames[bears], mother = frames[0].body, cub = frames[i].body
+        if (ride < 1.24) {
+          const gap = (mother.x-cub.x)*mother.hx + (mother.z-cub.z)*mother.hz
+          expect(gap).toBeLessThan(behind)
+          behind = gap
+          if (ride !== 1.035) continue
+        }
+        const planted = ride < 1.24 ? 0 : ride < 1.31 ? 2 : 4
+        for (const game of [a, b]) for (const level of ['near', 'middle']) {
+          const gaps = padGaps(game.scene, level, i)
+          const label = [game === a ? 'desktop' : 'phone', level, i, ride].join(' ')
+          console.info('Landing gaps mm', label, gaps.map(d => +(d * 1000).toFixed(2)))
+          if (!planted) continue
+          // At most half a pad deep, including the coarser middle rings.
+          expect.soft(Math.max(...gaps.slice(0, planted)), label).toBeLessThan(bearLegs[0].ankle * bearScale.cub / 2)
         }
       }
     }
