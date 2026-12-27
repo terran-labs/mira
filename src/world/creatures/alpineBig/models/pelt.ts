@@ -248,7 +248,8 @@ export function finishCoat(ctx: Coat, body: Sculpt, style: Groom) {
   drain(coatSteps(ctx, body, style))
 }
 
-export function* coatSteps(ctx: Coat, body: Sculpt, style: Groom) {
+export function* coatSteps(ctx: Coat, body: Sculpt, style: Groom,
+  pattern?: (surface: THREE.BufferGeometry, level: number) => Generator<void>) {
   const brush = groom(ctx, {
     under(p, uv, n, shade) {
       const wave = Math.sin(21*p.x + 17*p.y + 9*Math.abs(p.z))
@@ -259,7 +260,7 @@ export function* coatSteps(ctx: Coat, body: Sculpt, style: Groom) {
     },
     ...style,
   })
-  yield* body.finishSteps(true, (surface, level) => {
+  yield* body.finishSteps(true, function* (surface, level) {
     const index = surface.index!, remap = new Int32Array(surface.attributes.position.count)
     for (let i = 0; i < index.count; i++) remap[index.getX(i)] = 1
     let used = 0
@@ -273,6 +274,7 @@ export function* coatSteps(ctx: Coat, body: Sculpt, style: Groom) {
       }
       for (let i = 0; i < index.count; i++) index.setX(i, remap[index.getX(i)])
     }
+    if (pattern) yield* pattern(surface, level)
     brush(surface, level)
   })
 }

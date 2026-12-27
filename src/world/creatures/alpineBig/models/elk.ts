@@ -5,6 +5,7 @@ import type { CreatureFoot } from '../../pose'
 import { mouthToGround, placeOf } from '../../chain'
 import { fixed, strand, type Hold } from '../../worldFauna/skin'
 import { legs } from './shared'
+import { calfSpots } from './calfSpots'
 import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, coatSteps, type ValleyBones } from './pelt'
 
 export type ElkKind = 'bull' | 'cow' | 'calf'
@@ -81,11 +82,7 @@ function* robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE
     const size = 1 - (1 - collar)*share
     return [x,y,0,h*size,w*size]
   }
-  const spots = calf ? Array.from({length:18},(_,i) => ({
-    x: -.55+.147*(i%6)+.056*(Math.floor(i/6)%2)+.043*ctx.random(),
-    y: 1.055+.109*Math.floor(i/6)+.045*ctx.random(),
-    width: .038+.02*ctx.random(),
-  })) : []
+  const spots = calf ? calfSpots(ctx.random, ivory) : undefined
   body.loft([
     [-.803,1.173,0,.124,.121],[-.75,1.164,0,.234,.2],[-.635,1.157,0,.316,.26],
     [-.439,1.161,0,.331,.271],[-.259,1.135,0,.303,.239],[-.078,1.128,0,.315,.24],
@@ -103,14 +100,6 @@ function* robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE
     const shoulders = smooth(p.x+.13*h,.24,.59)
     const saddle = mix(mix(fur,chocolate,.27*smooth(h,.59,.98)),cream,belly*.53)
     const robe = mix(mix(saddle,ivory,rump),bull ? chocolate : velvet,shoulders)
-    if (calf && p.x > -.62 && p.x < .36 && h > -.33 && h < .84) {
-      let dot = 0
-      for (const mark of spots) {
-        const d = ((p.x-mark.x)/mark.width)**2 + ((p.y-mark.y)/.057)**2
-        dot = Math.max(dot,1-smooth(d,.05,1.45))
-      }
-      return mix(robe,ivory,.56*dot)
-    }
     const cheek = mix(robe,muzzle,.61*smooth(-h,.46,.97)*smooth(x,-.15,.092))
     const mask = ((x-.08)/.083)**2 + (y/.056)**2
     const face = mix(mix(cheek,black,.64*(1-smooth(mask,.17,1.47))),muzzle,.61*smooth(x,.155,end))
@@ -161,7 +150,7 @@ function* robe(ctx: Coat, b: ValleyBones, kind: ElkKind, end: number, fur: THREE
       hair.lift = .68 + .24*fringe
       return (.036 + (bull ? .105 : .033)*fringe + .019*mane)*(1+.25*wave+.16*(random()-.5))
     },
-  })
+  }, spots)
   return { blink, skin: hide.back }
 }
 

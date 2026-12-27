@@ -242,11 +242,44 @@ function earSweep(model: ReturnType<typeof elk>, mesh: THREE.SkinnedMesh, level:
   }
 }
 
+// A bright corner without a rim used to drag a pale streak across the ribs.
+// Check the actual skin, leaving out the loose triangles of the guard hairs.
+function calfMarkings(skin: THREE.BufferGeometry) {
+  const { position, color } = skin.attributes, faces = skin.index!.array
+  const around = Array.from({ length: position.count }, () => new Set<number>())
+  for (let k = 0; k < faces.length; k++) around[faces[k]].add(faces[k%3 === 2 ? k-2 : k+1])
+  const centres: THREE.Vector3[] = []
+  for (let i = 0; i < position.count; i++) {
+    const p = new THREE.Vector3().fromBufferAttribute(position,i)
+    if (around[i].size < 3 || p.x < -.44 || p.x > .22 || p.y < 1.04 || p.y > 1.43) continue
+    if (color.getY(i) < .5 || [...around[i]].some(j => color.getY(j) > color.getY(i))) continue
+    for (const j of around[i]) {
+      const q = new THREE.Vector3().fromBufferAttribute(position,j)
+      // A spoke must stop well before the next row of spots.
+      expect(p.distanceTo(q), 'stretched spot on calf').toBeLessThan(.075)
+    }
+    centres.push(p)
+  }
+  for (const sign of [-1,1]) {
+    const side = centres.filter(p => p.z * sign > 0)
+    expect(side.some(p => p.y > 1.3), 'missing spots on the back').toBe(true)
+    expect(side.some(p => p.y < 1.2), 'missing flank spots').toBe(true)
+  }
+  return centres
+}
+
 for (const kind of ['bull','cow','calf'] as const) {
   it.each(seeds)('Elk '+kind+' can graze, listen, call and bed down, seed %i', seed => {
     const { model, meshes, parts, bounds, soles, matrices, dispose } = fixture(kind,seed,(ctx,root) => elk(ctx,root,kind))
     const scale = elkScale[kind]
     expect(model.rig.root.scale.x).toBe(scale)
+    if (kind === 'calf') {
+      const coat = parts.find(([anchor]) => anchor === model.rig.root)![2]
+      const near = calfMarkings(coat[0]!), middle = calfMarkings(coat[1]!)
+      for (const [a,b] of [[near,middle],[middle,near]]) for (const p of a) {
+        expect(b.some(q => q.z*p.z > 0 && Math.hypot(q.x-p.x,q.y-p.y) < .01), 'moving calf spot').toBe(true)
+      }
+    }
     const rest = { graze:0, listen:0, bugle:0, lie:0, chew:0, yaw:0, blink:0 }
     const carry = () => { model.pose(rest); bounds() }
     stride(model.rig,elkLegs,seed,soles,carry)
