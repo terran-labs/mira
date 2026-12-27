@@ -45,7 +45,11 @@ export function fireLightAt(land: HeightSampler, banks: BankSources, x: number, 
       const t = i/d
       if (land.heightAt(x+t*dx,z+t*dz) > y+t*dy+.18) return
     }
-    out.set(dx/d,dy/d,dz/d,weight)
+    // The light crosses the lip from below, even on rising ground.
+    // Use the same minimum downward slope as bankGround.
+    const down = Math.min(dy, -.35 * Math.hypot(dx,dz))
+    const length = Math.hypot(dx,down,dz)
+    out.set(dx/length,down/length,dz/length,weight)
   }
   const hit = { distance:0, dirX:0, dirZ:0, surface:0 }
   if (bankAt(banks,x,z,reach,hit)) {
