@@ -62,5 +62,14 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
     }
     return riders
   }
-  return {prepare,clock,get riders(){return riders}}
+  // Look ahead without moving a real leaf, advancing the preparation
+  // generator, or claiming another driver's view of the lane.
+  let forecast:typeof ready
+  function at(round:number) {
+    if (cycle===round) return riders
+    if (ready?.round===round) return ready.chosen
+    if (forecast?.round!==round) forecast=drain(choose(round))
+    return forecast.chosen
+  }
+  return {prepare,clock,at,get riders(){return riders}}
 }

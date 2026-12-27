@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
 import type { CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { rideTraffic } from '../../src/world/creatures/drylandFauna/lizards/rideTraffic'
@@ -357,6 +358,50 @@ describe('Surfing a fallen paddle leaf',()=>{
     } finally {
       resetCreatureEvents()
       setCreatureRoom(undefined)
+    }
+  })
+
+  it('frames a rider on the public slope and cannot mistake the court link for the ride',()=>{
+    const {ctx,site,h,games,slide}=slope()
+    const round=(3-site.seed%3)%3
+    const rust=surfParty(games,round,slide).find(a=>a.id===2)!
+    const run=leafOuting(site,slide,games,h,rust)!
+    const clock=period*round+(run.launch+run.stop)/2
+    setDayClock(()=>clock)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    camera.position.set(site.x,site.y+1,site.z)
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      const normal={x:0,y:1,z:0}
+      const ground={heightAt:h,size:ctx.data.size,liquidHeightAt:ctx.stillWater,lavaAt:()=>false,
+        upAt:(x:number,z:number)=>ctx.sampler.normalAt(x,z,normal).y}
+      const ask=(t:number,who='lizard-surf'):Whereabouts|undefined=>system.whereabouts?.(who,t)
+      const crew=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups.find((g:{crew:unknown})=>g.crew)
+      const here=ask(clock)!
+      expect(here.herd).toHaveLength(3)
+      expect(ask(clock,'lizard-surf:4')).toBeUndefined()
+      expect(memberOf('desert-lizard:1','lizard-surf')).toBeUndefined()
+      const root=crew.animals[run.id].root
+      expect(Math.hypot(here.x-root.position.x,here.z-root.position.z)).toBeLessThan(.01)
+      const boards=()=>crew.crew.riders.map((r:{run:typeof run})=>({...r.run.harvest.board}))
+      const before=boards()
+      for (const aspect of [1.6,390/844]) {
+        const start=meetReply('lizard-surf',ask,clock-MEET_LATER,ground,aspect)
+        if (!start?.position || !start.pose) throw Error('No lens beside the public run')
+        const eye=start.pose
+        const target=ask(clock,start.follow)!
+        expect(Math.hypot(eye.x-target.x,eye.z-target.z)).toBeGreaterThanOrEqual(MEET_NEAREST-.01)
+        const feet=meetThrough(eye,target.x,target.y,target.z,aspect,ctx.data.size)
+        const head=meetThrough(eye,target.x,target.y+target.tall!,target.z,aspect,ctx.data.size)
+        expect(feet.ahead).toBeGreaterThan(0)
+        expect(feet.at).toBeGreaterThan(0)
+        expect(feet.at).toBeLessThan(1)
+        expect((head.up-feet.up)*844).toBeGreaterThanOrEqual(40)
+      }
+      expect(boards()).toEqual(before)
+    } finally {
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
     }
   })
 

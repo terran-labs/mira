@@ -11,6 +11,7 @@ import { dayNow } from '../../../sky/dayCycle'
 import { waterStep } from '../../../water/splash'
 import { registerWildlifeSource } from '../../../wildlifeRegistry'
 import { guardBodies } from '../../volcanicFauna/guards'
+import { memberOf, type Whereabouts } from '../../meet'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
@@ -26,7 +27,9 @@ import { baskHeight, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
 
-function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{update:(seconds:number)=>void;dispose:()=>void}> {
+function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,{
+  update:(seconds:number)=>void;dispose:()=>void;whereabouts?:(name:string,t:number)=>Whereabouts|undefined
+}> {
   const {game,sampler,data:{size}}=ctx
   const sites=yield* territories(ctx)
   const {fans,slides}=yield* paddleStands(ctx,sites)
@@ -228,7 +231,36 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       arena.foam(t)
       last=t
     }
-    return {site,animals,batch,bodies,games,crew,get arena(){return arena},update}
+    // A visitor follows a real rider even between trips, when the slope
+    // is empty. Parking must leave room on the run and by the fans.
+    function surfing(which:number,t:number):Whereabouts|undefined {
+      if (!crew || !slide) return
+      const round=Math.floor(t/period), local=t-round*period
+      const party=crew.at(round)
+      if (!party.length) return
+      const order=party.map(r=>r.run.id).sort((a,b)=>animals[b].self.coat.size-animals[a].self.coat.size)
+      for (const a of animals) if (!order.includes(a.self.id)) order.push(a.self.id)
+      const moves=play(games,t).moves
+      const herd=order.map(id=>{
+        const a=animals[id], rider=party.find(r=>r.run.id===id)
+        const trip=rider?.run.sample(local,round,rider.decision,true)
+        const move=trip?.move??moves[id]
+        const tall=(.28+.18*(trip?.handling.hold??0)+.055*(trip?.handling.ride??0))*a.self.coat.size
+        const p=a.p
+        if (a.root.visible && Math.abs(t-last)<.06) {
+          return {x:p.x,y:p.y,z:p.z,hx:Math.cos(p.yaw),hz:-Math.sin(p.yaw),tall}
+        }
+        const {x,z}=world(site,move.u,move.v),yaw=Math.atan2(site.dz,site.dx)+move.heading
+        return {x,y:height(move),z,hx:Math.cos(yaw),hz:Math.sin(yaw),tall}
+      })
+      const [one]=herd.splice(which,1)
+      return {...one,herd,keep:7,long:1.5,roaming:true,about:()=>({
+        home:site.x,hour:16.5,
+        way:[site,...slide.plants,...party.flatMap(({run})=>run.sweep.filter((_,i)=>i%8===0)
+          .map(p=>world(site,p.u,p.v)))],
+      })}
+    }
+    return {site,animals,batch,bodies,games,crew,get arena(){return arena},update,surfing}
   }
   const groups:ReturnType<typeof group>[]=[]
   // Only the shader inputs need to exist for the covered GPU draw.
@@ -295,7 +327,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   // Headless simulations have no cover or render loop.
   if (!game.add) for (const g of groups) g.bodies.now()
   update(0)
-  return {update,dispose}
+  function whereabouts(name:string,t:number) {
+    const which=memberOf(name,'lizard-surf')
+    if (which===undefined || which>3) return
+    return groups.find(g=>g.crew)?.surfing(which,t)
+  }
+  return {update,dispose,whereabouts}
 }
 
 export const LIZARDS={

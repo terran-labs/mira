@@ -161,8 +161,8 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   }
   // The decision is a time in this outing. Replaying it needs no history
   // of the leaf, the vehicle or how far the last frame happened to get.
-  function sample(time:number,cycle:number,decision=Infinity) {
-    ripen(time)
+  function sample(time:number,cycle:number,decision=Infinity,preview=false) {
+    if (!preview) ripen(time)
     if (time>=end) return
     // An interrupted first descent ends this rider's turn. Wait beside
     // the foot with the board until the others are ready to go home.
@@ -212,7 +212,8 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     move.tilt+=ride*self.creativity*.17*glide.turn
     const turn=glide.turn*(.8+.2*self.creativity)
     const handling:Handling={hold,ride,turn,grip,length:fan.length}
-    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=walk,planting:ease((time-release-.48)/1.52)}
+    return {move,handling,bearing:yaw+glide.heading,carried:time>=pick && time<=release+2,
+      onSlope:t>=lay && t<=walk,planting:ease((time-release-.48)/1.52)}
   }
 
   function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
