@@ -134,3 +134,31 @@ it('keeps the same side of a parked car across profiles, a late join and a camer
     setDayClock(()=>Date.now()/1000)
   }
 })
+
+it('keeps the swimmer visible when a parked hull bars the lodge entrance',async()=>{
+  const {animals,game,scene,warm}=valley()
+  let room=1800000112
+  setDayClock(()=>room)
+  try {
+    await warm.warmCpuDuringBatch!(async()=>{})
+    game.worldInView=true
+    const swimmer=scene.getObjectByName('Swimming beaver')!
+    const body=swimmer.getObjectByName('Swimming pose')!
+    const lodge=animals.freshwater!.lodgeInterior!
+    const car={...lodge,id:7,beam:1.37,nose:2.05,tail:2.17}
+    setWorldVehicles(()=>[car])
+    for(let i=0;i<=120;i++){
+      room+=.05
+      game.camera.position.copy(swimmer.position)
+      game.camera.position.y+=1
+      animals.update(1+i/20)
+      expect(swimmer.visible && body.visible).toBe(true)
+      const p=swimmer.position
+      expect(Math.abs(p.x-car.x)>=car.beam || p.z<=car.z-car.nose || p.z>=car.z+car.tail).toBe(true)
+    }
+  } finally {
+    animals.dispose()
+    setDayClock(()=>Date.now()/1000)
+    setWorldVehicles(()=>[])
+  }
+})

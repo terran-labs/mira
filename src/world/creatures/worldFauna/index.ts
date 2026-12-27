@@ -239,8 +239,12 @@ function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = anim
 interface Actor extends Traveller {
   root: THREE.Group
   animate: Pose
-  patrol?: CreatureMember
-  tunnelStep?: () => number
+  patrol?: {
+    member: CreatureMember
+    tunnelStep: number
+    finish(depth:number): number
+    inside(): boolean
+  }
   perch?: Vec2XZ
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
@@ -529,8 +533,26 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
     const lodgePose = newAquaticPose(), prior = newAquaticPose()
-    let previousDepth=0, tunnelStep=0
+    let previousDepth=0
     const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
+    const patrol = {
+      member, tunnelStep:0,
+      inside: () => !swimmer.visible,
+      finish(depth:number) {
+        // A car can hold the swimmer outside long after the dive animation
+        // reaches the lodge. Keep the animal, its wake and shield together.
+        const {x,y,z}=root.position
+        const below=surface(x,z)-y
+        const submerged=THREE.MathUtils.smoothstep(below,.02,.27)
+        const inside=lodge && interior
+          ? !lodgePose.visible && Math.hypot(dxW(x,interior.x),y-interior.y,dxW(z,interior.z))<member.spec.species.radius
+          : depth>=1 && below>.24
+        swimmer.visible=!inside
+        trail.position.y=below
+        trail.material.opacity=(1-submerged)*(.3+.7*Math.min(1,pose.speed/cruise))
+        return submerged
+      },
+    }
     const animate: Pose = (t,curiosity,turn,_seconds,depth) => {
       creaturePose(swimPlan,0,0,shown,surface,pose)
       if (surface(pose.x,pose.z) <= land(pose.x,pose.z)) {
@@ -538,47 +560,40 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         return 0
       }
       const pace = Math.min(1,pose.speed/cruise)
-      tunnelStep=0
+      patrol.tunnelStep=0
       if (lodge && interior) {
         evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
         // Sample the two phases at the same patrol point. A changing route
         // or a suddenly clear way home cannot add to the timed dive.
         if (previousDepth!==depth) {
           evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior)
-          tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
+          patrol.tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
         }
         previousDepth=depth
         root.position.set(lodgePose.x, lodgePose.y, lodgePose.z)
         root.rotation.y = lodgePose.yaw
         const glance = curiosity * (1 - pace) * (1 - lodgePose.submerged)
-        const lift = .007 * Math.sin(3.17 * t) + glance * .018
-        root.position.y += lift
-        trail.position.y = -lift
+        // A glance belongs to the neck. Only the shared clock lifts the body.
+        root.position.y += .007 * Math.sin(3.17 * t)
         swimmer.rotation.z = .19 + lodgePose.pitch
-        swimmer.visible = lodgePose.visible && depth < 1
         swimmer.rotation.x = .05 * Math.sin(t * 3.68) * (.4 + .6 * lodgePose.pace)
         trail.scale.z = .97 + .075 * Math.sin(t * 3.17)
-        trail.material.opacity = (1 - lodgePose.submerged) * (1 - depth) * (.3 + .7 * pace)
         swim(t, glance, turn, pace)
         return lodgePose.submerged
       }
       root.position.set(pose.x,pose.y,pose.z)
       root.rotation.y = pose.yaw
       const glance = curiosity*(1-pace)
-      const lift = .007*Math.sin(3.17*t) + glance*.018 - .27*depth
-      root.position.y += lift
-      trail.position.y = -lift
+      root.position.y += .007*Math.sin(3.17*t) - .27*depth
       swimmer.rotation.z = .19 - .14*Math.sin(depth*Math.PI)
-      swimmer.visible = depth < 1
       swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
       trail.scale.z = .97 + .075*Math.sin(t*3.17)
-      trail.material.opacity = (1-depth)*(.3+.7*pace)
       swim(t,glance,turn,pace)
       return depth
     }
     actors.push({
       passage:new ValleyPassage(dxW,cruise), clearance:1.2,
-      root,animate,patrol:member,tunnelStep:()=>tunnelStep,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
+      root,animate,patrol,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       wildlifeId: 'sierra-beaver-swim', wildlifeLabel: 'a swimming beaver', wildlifeBuffer: 3.8,
       shieldState: createCreatureShieldState(),
       shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetX: 0, shieldOffsetY: .10,
@@ -1369,15 +1384,16 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       }
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
-      const submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
+      let submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
       const wet = actor.patrol ? patrolWater : actor.perch ? byLog : actor.swimmer ? shallow : otterWater
       if (!actor.passage.swim(shown,parked,actor.clearance,root.position,
-          lakeWaterY,wet,root.rotation,depth>0 ? undefined : actor.patrol,dt,actor.tunnelStep?.())) {
+          lakeWaterY,wet,root.rotation,depth>0 ? undefined : actor.patrol?.member,dt,actor.patrol?.tunnelStep)) {
         root.visible=false
         actor.posed=false
         hideShield(actor)
         continue
       }
+      if (actor.patrol) submerged=actor.patrol.finish(depth)
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
@@ -1470,7 +1486,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     for (let i = 0; i < actors.length; i++) {
       const actor = actors[i]
-      if (actor.dive != null) continue
+      if (actor.patrol ? actor.patrol.inside() : actor.dive != null) continue
       let px: number, py: number, pz: number
       if (live && actor.root.visible) {
         px = actor.root.position.x; py = actor.root.position.y; pz = actor.root.position.z
