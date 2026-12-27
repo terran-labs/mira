@@ -111,7 +111,7 @@ function pack(forms: T.BufferGeometry[], count: number, stride: number) {
   const capacities = [CLOSE,count,count]
   const total = forms.reduce((n,g,i) => n+g.attributes.position.count*capacities[i],0)
   const indices = forms.reduce((n,g,i) => n+g.index!.count*capacities[i],0)
-  const index = new T.BufferAttribute(new Uint16Array(indices),1).setUsage(T.DynamicDrawUsage)
+  const index = new T.BufferAttribute(new Uint16Array(indices),1).setUsage(T.StreamDrawUsage)
   geo.setIndex(index)
   for (const [key, attr] of Object.entries(forms[0].attributes)) {
     const ArrayType = key === 'skinIndex' ? Uint16Array : Float32Array
@@ -127,8 +127,8 @@ function pack(forms: T.BufferGeometry[], count: number, stride: number) {
     geo.setAttribute(key,new T.BufferAttribute(array,attr.itemSize))
   }
   const skin = geo.getAttribute('skinIndex') as T.BufferAttribute
-  skin.setUsage(T.DynamicDrawUsage)
-  const fade = new T.BufferAttribute(new Float32Array(total).fill(1),1).setUsage(T.DynamicDrawUsage)
+  skin.setUsage(T.StreamDrawUsage)
+  const fade = new T.BufferAttribute(new Float32Array(total).fill(1),1).setUsage(T.StreamDrawUsage)
   geo.setAttribute('lodFade',fade)
   let start = 0
   const slots = forms.map((form,tier) => Array.from({length:capacities[tier]},(): Slot => {
