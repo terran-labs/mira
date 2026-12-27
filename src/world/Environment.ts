@@ -48,7 +48,7 @@ import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, f
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
-import { dimAmount, dimLight, lightDimContrast } from './sky/dimLight'
+import { dimAmount, dimLight, duskGroundFloor, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -1616,6 +1616,7 @@ export function createEnvironment(
     // How far the light has gone: the open ground's night minimum (#715) and the dim-light rule (#1156)
     // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
     skyAccessLight.night = dimAmount(sun[1])
+    skyAccessLight.duskFloor = duskGroundFloor(sun[1], airVis)
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
@@ -2308,6 +2309,7 @@ export function createEnvironment(
       sunOpticsLive.on = 0
       horizonSky.valid = false
       localSolarHour.value = Number.NaN
+      skyAccessLight.duskFloor = 0
       skyAccessLight.nightLevel = 1
       delete scene.userData.headlightLevel
       scene.remove(sky, light, light.target, hemi)
