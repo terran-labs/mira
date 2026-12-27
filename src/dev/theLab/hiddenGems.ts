@@ -12,6 +12,8 @@ interface Gem {
 
 const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
+  'dust-skimmer': ['Dust Skimmers', 'Watch three skimmers bank over the red sand of Mars.'],
+  'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
