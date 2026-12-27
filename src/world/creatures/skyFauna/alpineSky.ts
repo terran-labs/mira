@@ -374,7 +374,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     // Her wings, 2.7 m across, take a fifth of a wide screen at 4.6 m and over a third of a phone's at 8.6 m; sitting, she is a third of
     // that and the phone's lens is nearer. From well over her, so that the mountains are behind her: level with her there is only cloud,
     // since she flies over every summit and the land bends away under her.
-    const from = (aspect: number) => aspect > 1 ? 4.6 : perched ? 5.2 : 8.6, { span, length } = EAGLE_SIZE
+    const from = (aspect: number) => aspect > 1 ? perched ? 4 : 4.6 : perched ? 5.2 : 8.6, { span, length } = EAGLE_SIZE
     return {
       ...at, tall: EAGLE_TALL, long: length, ...(perched ? {} : { span }), herd: [mate],
       film: { back: aspect => from(aspect) * Math.cos(EAGLE_OVER), sides: [.45, .7, .25, 1.15, -.45, -.7, -1.15].map(a => a * side), up: aspect => from(aspect) * Math.sin(EAGLE_OVER), shore: { x: crag.x, z: crag.z } },

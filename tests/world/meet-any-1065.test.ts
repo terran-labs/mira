@@ -221,7 +221,7 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
         const start = meetReply(name, (t, who = name) => fauna!.whereabouts(who, t), T - MEET_LATER, ground)
         expect(start?.position, `a link to ${name}`).toBeDefined()
         // One the lens goes with leaves its visitor on dry ground, where Daydream waits for their first touch (main.ts).
-        if (!start?.position || (name === 'yeti' && !start.pose) || start.pose?.turn) continue
+        if (!start?.position || (name === 'yeti' && !start.pose) || start.pose?.turn && !start.pose.turn.car) continue
         expect(wildlifeCompanyAt(start.position.x, start.position.z, size), `a link to ${name}`).toBe(true)
       }
     } finally { fauna?.dispose() }
@@ -275,6 +275,9 @@ describe('a link to an animal', () => {
           if (!start.pose) continue
           // The one the lens goes with, as the cover lifts; a family at its fire is pictured by its fire.
           const at = start.follow ? ask(now + MEET_LATER, start.follow)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
+          // Only one that asks for it has a lens that turns with it.
+          const asked = ask(now + MEET_LATER)!
+          expect(!!start.pose.turn, `${say}: whether its lens turns`).toBe(!!(asked.film || asked.abreast))
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
           expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
           expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)

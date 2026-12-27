@@ -117,7 +117,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
    * Where a lens that turns with its animal stands this frame: at its place beside it as it is turned now, with whatever it is off that
    * place made up slowly. It looks at the animal the way it was planned to, from wherever it stands. Undefined where it is lost.
    */
-  const alongside = (held: NonNullable<typeof hold>, pose: MeetPose, from: { x: number; y: number; z: number }, dt: number, at: LinkSubject): MeetPose | undefined => {
+  const alongside = (held: NonNullable<typeof hold>, pose: MeetPose, from: { x: number; y: number; z: number }, dt: number, at: LinkSubject, car?: { x: number; z: number }): MeetPose | undefined => {
     const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
     const planned = Math.atan2(pose.turn!.hx, pose.turn!.hz), faces = Math.atan2(at.hx ?? pose.turn!.hx, at.hz ?? pose.turn!.hz)
     const by = held.still || pose.turn!.level ? 0 : Math.atan2(Math.sin(faces - planned), Math.cos(faces - planned)), was = held.round ?? by
@@ -134,7 +134,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
     const kept = Math.exp(-dt * LINK_TURN_CATCH)
     gap.x *= kept; gap.y *= kept; gap.z *= kept
     let x = at.x + ox * c + oz * s + gap.x, y = at.y + oy + gap.y, z = at.z + oz * c - ox * s + gap.z
-    if (lens && world.clear?.(x, z, LINK_POSE_GIRTH) === false) {
+    if (lens && (world.clear?.(x, z, LINK_POSE_GIRTH) === false || car && Math.hypot(near(x - car.x), near(z - car.z)) < LINK_POSE_HULL)) {
       // Something solid in the way: it waits where it is, and what it falls behind is made up afterwards.
       gap.x += near(lens.x - x); gap.y += lens.y - y; gap.z += near(lens.z - z)
       x = lens.x; y = lens.y; z = lens.z
@@ -166,7 +166,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
         if (touched && hold.x !== undefined) { hold = undefined; camera.releaseArm(); return }
         const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
         if (pose.turn && hold.from) {
-          const lens = subject ? alongside(hold, pose, hold.from, Math.max(0, dt), subject) : hold.lens ?? pose
+          const lens = subject ? alongside(hold, pose, hold.from, Math.max(0, dt), subject, pose.turn.car && hold.x !== undefined ? { x, z } : undefined) : hold.lens ?? pose
           if (!lens) { hold = undefined; camera.releaseArm(); return }
           hold.lens = lens
           camera.holdPose?.(lens, true)

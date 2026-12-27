@@ -85,7 +85,7 @@ describe('the fall into a world by a link to an animal', () => {
   it.each([2.4, 1.7])('is at the animal when a fall of %s s ends', seconds => {
     const { fall, end } = visit(true)
     const landed = fall(seconds).at(-1)!
-    expect(away(landed)).toBeLessThan(1)
+    expect(away(landed)).toBeLessThan(.3)
     expect(aside(landed)).toBeLessThan(.1)
     end()
   })
@@ -95,7 +95,7 @@ describe('the fall into a world by a link to an animal', () => {
     const { chase, fall, frame, off, end } = visit(true, 0, sea, 14)
     fall(1.7)
     const landed = off()
-    expect(landed).toBeLessThan(sea === undefined ? 1 : .01)
+    expect(landed).toBeLessThan(sea === undefined ? .3 : .01)
     chase.clearCinematicPose(HANDOVER)
     for (let i = 0; i < (HANDOVER + 1) / DT; i++) { frame(); expect(off(), `frame ${i} after the landing`).toBeLessThanOrEqual(landed + .01) }
     expect(off()).toBeLessThan(1e-6)

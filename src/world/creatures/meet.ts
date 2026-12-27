@@ -94,6 +94,11 @@ interface Found extends Place {
   roaming?: boolean
   /** Lives on the seabed under liquid water: parking, lens and line of sight stay beneath the water surface and within water visibility (#1259). */
   underwater?: boolean
+  /**
+   * Its lens turns with it as well as going along, although the vehicle waits beside it: for a long one whose way bends. A whale shark's
+   * lens only slid along, and once she had turned it looked at her tail (27 December 2026).
+   */
+  abreast?: true
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly Relative[]
   /** Others about it that are none of its family, with how wide each is, metres: no lens is wanted with one of them before the animal or larger in the picture. */
@@ -107,7 +112,7 @@ interface Found extends Place {
    */
   drawnAt?: number
   /** Where the game draws it at this moment, for one whose drawn course can leave its timetable: for a lens that goes with it, never for a start. */
-  drawn?(): Place | undefined
+  drawn?(): (Place & { hx?: number; hz?: number }) | undefined
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
   looks?: readonly { x: number; z: number; hx: number; hz: number; y?: number; herd?: readonly Relative[]; among?: Found['among'] }[]
   /**
@@ -366,6 +371,18 @@ function bars(pose: { x: number; z: number; yaw: number }, car: { x: number; z: 
   if (Math.abs(Math.atan2(across, along)) > Math.atan(MEET_LENS * aspect) + Math.asin(HULL / off)) return 0
   return !by && off < back + HULL ? 2 : 1
 }
+/** How far round an animal has turned from the way it faced, radians. */
+const turnedBy = (from: { hx: number; hz: number }, to: { hx: number; hz: number }): number => {
+  const d = Math.atan2(to.hx, to.hz) - Math.atan2(from.hx, from.hz)
+  return Math.atan2(Math.sin(d), Math.cos(d))
+}
+/** A lens as it stands once its animal has come from `from` to `to`: gone along with it, and round with it where it turns (linkCamera.ts). */
+function carried<P extends Pick<MeetPose, 'x' | 'z' | 'yaw' | 'turn'>>(pose: P, from: { x: number; z: number }, to: { x: number; z: number; hx: number; hz: number }, size?: number): P {
+  const near = (d: number) => size ? wrapCoord(d, size) : d, dx = near(to.x - from.x), dz = near(to.z - from.z)
+  if (!pose.turn || pose.turn.level) return { ...pose, x: pose.x + dx, z: pose.z + dz }
+  const by = turnedBy(pose.turn, to), c = Math.cos(by), s = Math.sin(by), ox = near(pose.x - from.x), oz = near(pose.z - from.z)
+  return { ...pose, x: from.x + dx + ox * c + oz * s, z: from.z + dz + oz * c - ox * s, yaw: pose.yaw + by }
+}
 /** What it costs to put a vehicle there: Infinity at another's, or in the way of the picture its driver opened with. */
 function crowdCost(crowd: MeetCrowd, at: Place, animal: { x: number; z: number }, size?: number): number {
   const off = (a: { x: number; z: number }, b: { x: number; z: number }) => Math.hypot(size ? wrapCoord(a.x - b.x, size) : a.x - b.x, size ? wrapCoord(a.z - b.z, size) : a.z - b.z)
@@ -562,7 +579,7 @@ const angleTo = (way: number, { hx, hz }: { hx: number; hz: number }): number =>
   Math.acos(Math.max(-1, Math.min(1, (Math.sin(way) * hx + Math.cos(way) * hz) / (Math.hypot(hx, hz) || 1))))
 /** How far off the way its face looks that side of it is, radians, at the worst while it may be looked at. */
 function worstOff(way: number, animal: Whereabouts): number {
-  const faces = animal.looks?.length ? animal.looks : [animal]
+  const faces = animal.looks?.length && !animal.abreast ? animal.looks : [animal]
   let off = 0
   for (const face of faces) off = Math.max(off, angleTo(way, face))
   return off
@@ -683,7 +700,8 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
   const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect), small = tall < MEET_SMALL, sun = ground.sunAt?.(animal.x, animal.z)
   const underwater = animal.underwater === true, maxWater = underwater ? waterSightLimit(ground) : Infinity
   // How far from there it stands whenever it may be looked at, and the lens with it: before it has come there, and as it walks on.
-  const moves = [{ x: 0, z: 0 }, ...(animal.looks ?? []).map(one => ({ x: near(one.x - animal.x), z: near(one.z - animal.z) }))]
+  const moves = [animal, ...(animal.looks ?? [])].map(at => ({ at, x: near(at.x - animal.x), z: near(at.z - animal.z) }))
+  const turn = animal.abreast ? { turn: { hx: animal.hx, hz: animal.hz, car: true as const } } : {}
   // A row of writing disappears behind its maker in a head-on view.
   // Try the written side first, subject to the same ground and hull checks.
   const preferred = animal.aside?.map(angle => Math.atan2(animal.hx, animal.hz) - angle)
@@ -701,9 +719,9 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const ox = Math.sin(way) * back, oz = Math.cos(way) * back, x = near(animal.x + ox), z = near(animal.z + oz)
         let price = 0
         if (crowd) {
-          const flat = { x, z, yaw: way - turned }
+          const flat = { x, z, yaw: way - turned, ...turn }
           let worst = Math.hypot(ox - cx, oz - cz) < CROWD_LENS ? OWN_NEAR / IN_MINE : 0
-          for (const car of crowd.cars) for (const by of worst < 2 ? passes : []) worst = Math.max(worst, bars(flat, car, aspect, back, size, by))
+          for (const car of crowd.cars) for (const by of worst < 2 ? passes : []) worst = Math.max(worst, bars(by && animal.abreast ? carried(flat, animal, { ...by.at, x: animal.x, z: animal.z }, size) : flat, car, aspect, back, size, by))
           price = worst > 1 ? Infinity : worst * IN_MINE
           if (price >= (least?.price ?? limit)) continue
         }
@@ -729,14 +747,17 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
           const hx = near(one.x - animal.x), hz = near(one.z - animal.z), k = Math.min(1, Math.max(0, (hx * ox + hz * oz) / (back * back)))
           if (k > .3 && Math.hypot(hx - ox * k, hz - oz * k) < (small ? .5 : 1.5)) blocked = true
         }
-        if (moves.some(by => Math.hypot(ox + by.x - cx, oz + by.z - cz) < HULL + HULL_ROOM / 2)) blocked = true
+        if (moves.some(by => {
+          const round = animal.abreast ? turnedBy(animal, by.at) : 0, c = Math.cos(round), s = Math.sin(round)
+          return Math.hypot(ox * c + oz * s + by.x - cx, oz * c - ox * s + by.z - cz) < HULL + HULL_ROOM / 2
+        })) blocked = true
         if (blocked) continue
         const pitch = Math.atan2(animal.y - eye.y, back * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * MEET_LENS)
         // The ground at the bottom of a low lens's picture may be nearer than the near plane: it stops short of it, so the ground is
         // never cut, nor when the lens goes with the animal and comes as near the ground as it may.
         const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
-        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))), ...(animal.fixedLens ? { fixed: true } : {}) }
-        if (moves.some(by => showsHull({ ...pose, x: pose.x + by.x, z: pose.z + by.z }, spot, aspect, size))) continue
+        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))), ...(animal.fixedLens ? { fixed: true } : {}), ...turn }
+        if (moves.some(by => showsHull(carried(pose, animal, by.at, size), spot, aspect, size))) continue
         // Then the family: what is missing of it is one more part of the price, and is reckoned no further than the best so far.
         if (animal.company) {
           const room = (least?.price ?? limit) - price
@@ -1139,7 +1160,7 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     for (const at of groundPlaces(from, SEAT_REACH, size)) if (at.number === number) { const place = settle(at); if (place) seat({ ...place, of: number }) }
   }
   /** Its own lens wherever that goes with the animal, and where it stands for somebody who asked for less motion. */
-  const eyes = pose ? [pose, ...(met.looks ?? []).filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) })),
+  const eyes = pose ? [pose, ...(met.looks ?? []).filter((_, i) => i % JUDGED === 0).map(at => carried(pose, met, at, size)),
     { ...pose, x: met.x + near(pose.x - met.x) * (pose.still ?? 1), z: met.z + near(pose.z - met.z) * (pose.still ?? 1) }] : []
   const hidden = (car: Place) => eyes.every(eye => off(eye, car) >= CROWD_LENS && !showsHull(eye, car, aspect, size))
   const put = (car: Place, lens: MeetPose | undefined): MeetSpot => {
@@ -1597,7 +1618,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     // room calls a place free (terrain/spawn.ts), and only a picture that shows no vehicle, theirs or their own, while the lens goes
     // with the animal too. Nor is the newcomer parked in the picture of somebody there, whose screen may be the wider one.
     if (spot && pose && crowd && !apart && names.length > 1) {
-      const eyes = seen.looks!.filter((_, i) => i % JUDGED === 0).map(at => ({ ...pose, x: pose.x + near(at.x - met.x), z: pose.z + near(at.z - met.z) }))
+      const eyes = seen.looks!.filter((_, i) => i % JUDGED === 0).map(at => carried(pose, met, at, ground.size))
       const hidden = (car: Place) => eyes.every(eye => off(car, eye) > HULL + HULL_ROOM / 2 && !showsHull(eye, car, aspect ?? MEET_ASPECT, ground.size))
       const free = (car: Place) => crowd.cars.every(one => off(one, car) >= APART - .5) && hidden(car) && !crowd.lenses.some(one => showsHull(one.pose, car, one.aspect, ground.size))
       row = crowd.cars.every(hidden) ? besideStart(spot, met, here.keep ?? MEET_BIG, ground, its, underwater).filter(p => free({ ...p, y: ground.heightAt(p.x, p.z) })) : []
