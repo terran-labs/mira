@@ -1,4 +1,4 @@
-import { buildArrivalCourtPlan } from './arrivalCourt'
+import { buildArrivalCourtPlan, type CourtPart } from './arrivalCourt'
 import { fitHarbourSite } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
@@ -205,6 +205,13 @@ function broadPoses(
 const DISTRICT_SHELVES = 16
 /** Shelves tried past the first that takes the base, for a landing with an open side. */
 const OPEN_SHELVES = 24
+/**
+ * What the Arrival Court leaves out where all of it finds no room, fullest first (#542). Each shape holds one of the
+ * last two, the eastern half with one way up, which found ground on every one of 16 Alpine worlds that had no base in reach.
+ */
+const COURT_SHAPES: readonly (readonly CourtPart[])[] = [[], ['north ramp'], ['south ramp'], ['west', 'north ramp'], ['west', 'south ramp']]
+/** How many of the most level shelves are asked for a fuller court or an open landing once something stands. */
+const FULLER_SHELVES = 100
 
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
 export function fitFeaturedSite(
@@ -300,10 +307,10 @@ export function fitFeaturedSite(
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
   /** The base as it would stand here. The Arrival Court takes the shape of its ground, every other design its own. */
-  const coreAt = (x: number, z: number, y: number, yaw: number, grade: boolean): { core: SpaceBasePlan; plinth: number } => {
+  const coreAt = (x: number, z: number, y: number, yaw: number, grade: boolean, without: readonly CourtPart[] = []): { core: SpaceBasePlan; plinth: number } => {
     const cos = Math.cos(yaw), sin = Math.sin(yaw)
     const original = regularCore ?? buildArrivalCourtPlan(look, seed, (lx, lz) =>
-      sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y)
+      sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y, without)
     const core = grade ? gradedCourt(original) : original
     return { core, plinth: arrival ? 0 : Math.min(36, Math.max(24, core.footprintRadius * 0.56)) }
   }
@@ -317,14 +324,15 @@ export function fitFeaturedSite(
   let best: { rank: number; args: Parameters<typeof seat> } | undefined, last = Infinity
   const offer = (open: boolean | undefined, whole: boolean, ...args: Parameters<typeof seat>) => {
     const rank = (whole ? 2 : 0) + (open ? 1 : 0)
-    if (best && rank <= best.rank) return
+    // Any base wheels can reach is better than every one they cannot.
+    if (best && rank <= best.rank && (best.args[3] || !args[3])) return
     // Only a better seat moves the end of the search. A core with an open landing waits for a whole base no longer than any core does.
     last = Math.max(DISTRICT_SHELVES, open ? shelves : shelves + OPEN_SHELVES)
     best = { rank, args }
   }
   const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
-  for (const { x, z, grade, reachable, joined = false } of positions()) {
+  search: for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (shelves >= last) break
     shelves++
     working?.()
@@ -339,8 +347,10 @@ export function fitFeaturedSite(
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable, opens)
       // With a whole base in hand only an open landing is better, and `joins` copies the ground to ask.
       if (placed && (placed.open || !best || best.rank < 2) && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
-        if (!available || !joined || placed.open) return seat(core, placed, yaw, joined)
-        offer(false, true, core, placed, yaw, joined)
+        if (!available || (joined && placed.open)) return seat(core, placed, yaw, joined)
+        offer(placed.open, true, core, placed, yaw, joined)
+        // The first whole base out of reach will do as well as the next, should the searches below find none within it.
+        if (!joined) break search
       }
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
@@ -353,7 +363,7 @@ export function fitFeaturedSite(
   // The shelves above are level under the base and say nothing of the ground its roads would cross. Before settling for
   // the base alone, or for none (#542), take the poses with the gentlest ground under the whole district. A line design
   // seeks a long view, not level ground.
-  if ((!best || best.rank < 2) && !line) {
+  if ((!best || best.rank < 2 || !best.args[3]) && !line) {
     const reach = reachHere(), flat = regularCore ?? gradedCourt(buildArrivalCourtPlan(look, seed, () => 0))
     let past = -1
     for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach, working)) {
@@ -367,6 +377,39 @@ export function fitFeaturedSite(
       past = Math.max(past, 0)
       // A district is not worth an open landing the base alone already has, unless nobody can drive to that one.
       if (!best?.rank || !best.args[3]) offer(false, true, core, placed, yaw, true)
+    }
+    // Nothing that wheels can reach. A steep planet's own roads and water fill its level valley floors, and three ways up
+    // at once found no room there: of 55 Alpine worlds 9 had no base and 7 one that nobody could drive to (27 December
+    // 2026). So ask every heading of every level shelf for the base alone, and a court for as much of it as will stand.
+    if (standsAlone && !best?.args[3]) {
+      const shapes = arrival ? COURT_SHAPES : [[]]
+      let found: Parameters<typeof seat> | undefined, worth = 0, seen = 0
+      for (const { x, z } of shelvesHere()) {
+        if (!reach(x, z)) continue
+        if (++seen > FULLER_SHELVES && found) break
+        working?.()
+        const y = sampler.heightAt(x, z)
+        for (const yaw of BROAD_YAWS) {
+          const stands = (without: readonly CourtPart[]) => {
+            const at = coreAt(x, z, y, yaw, arrival, without)
+            return planSiteGrade(sampler, at.core, x, z, y, yaw, at.plinth, clear) && at
+          }
+          if (!shapes.slice(-2).some(stands)) continue
+          for (const [left, without] of shapes.entries()) {
+            // An open landing first, then the fuller court.
+            const full = shapes.length - left
+            if (worth >= full + shapes.length) break
+            const at = stands(without)
+            const placed = at && planDistrictSite(sampler, at.core, base => base, x, z, y, yaw, at.plinth, clear, reach, opens)
+            const gain = full + (placed?.open ? shapes.length : 0)
+            if (!at || !placed?.grade.lanes.length || gain <= worth || !clearOf(at.core, x, z, yaw) || !joins(placed)) continue
+            found = [at.core, placed, yaw, true]
+            worth = gain
+            if (placed.open && !without.includes('west')) return seat(...found)
+          }
+        }
+      }
+      if (found) return seat(...found)
     }
   }
   return best ? seat(...best.args) : null
