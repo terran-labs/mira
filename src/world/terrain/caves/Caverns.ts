@@ -6,14 +6,14 @@
  *  - the hill's surface over the carved pit, drawn with the terrain's own material, so it is
  *    the ground: same colour, same grain, same response to every ground setting, and no
  *    pipeline of its own;
- *  - the rock of the tunnel, chamber and portal collar, in the world's cave rock material
+ *  - the rock of the tunnel, chamber and mouth, in the world's cave rock material
  *    (rockMaterial.ts): the ground's colour at the lip, the reef's stone inside.
  *
  * Two discrete levels of detail, switched per cavern by distance (docs/PERFORMANCE-STANDARDS.md,
  * section 4): the field meshed at 1 m, and at 2 m with a quarter of the triangles. Both use the
  * same two materials, so the switch builds nothing.
  *
- * The collider is one triangle mesh of roof, walls and collar at full detail. The floor is the
+ * The collider is one triangle mesh of roof, walls and mouth at full detail. The floor is the
  * terrain's heightfield (cavernLayout.ts carved it), so wheels, the camera and the nets for
  * broken states all stand on the ground they already know.
  */

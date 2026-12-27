@@ -1086,23 +1086,11 @@ function besideLane(bare: number, cavity: number, across: number, up: number): n
   return cavity > lane && cavity > bare ? (bare > lane ? bare : lane) : cavity
 }
 
-/** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
-function portalCollarBand(c: CavernPlacement, s: number, dt: number, asym: number, lipStep: number): number {
-  if (isSpringOutlet(c) || c.realHole) return -4
-  const skew = asym * 0.42 * Math.max(-c.tunnelHalf, Math.min(c.tunnelHalf, dt))
-  const browBias = (lipStep - 1.2) * 0.35
-  const bandEntry = 2.2 - Math.abs(s - (c.portal - 1.5 + skew + browBias)) * 0.75
-  const bandExit = c.through && c.exitPortal !== undefined
-    ? 2.2 - Math.abs(s - (c.exitPortal + 1.5 - skew - browBias)) * 0.75
-    : -4
-  return bandEntry > bandExit ? bandEntry : bandExit
-}
-
 /**
  * The rock field at a world position. `ground` is the hill's surface height there (already
- * lowered wherever the caller wants the skin to dive under the terrain). The hill, thickened
- * by a collar of rock round the portal, with the tunnel, chamber and their relief cut out and
- * a pillar left standing: every join is rounded, so the surface has no crease anywhere.
+ * lowered wherever the caller wants the skin to dive under the terrain). The hill with the
+ * tunnel, chamber and their relief cut out and a pillar left standing: every join is rounded,
+ * so the surface has no crease anywhere.
  */
 export function rockField(c: CavernPlacement, s: number, t: number, y: number, ground: number, out: RockSample): RockSample {
   const hill = ground - y
@@ -1294,24 +1282,12 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     }
   }
 
-  // The collar: a band of rock round the tunnel where it leaves the hill, the portal's brow (at both mouths for through-tunnels).
-  // Real-hole caverns (#705) keep the uncarved HoleSkin cliff right up to the 12-step bisected
-  // cavity lip, so smoothMin(hill, cavity, 1.4) carves a clean inward bevel into the hillside
-  // without bulging a proud voxel skirt in front of the cliff face.
-  let body = hill
-  if (!c.realHole) {
-    const band = portalCollarBand(c, s, dt, asym, lipStep)
-    const shell = 2.1 - Math.abs(tube)
-    const rawCollar = shell < band ? shell : band
-    const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
-    const collar = -4 + (rawCollar + 4) * floorFade
-    body = smoothMax(hill, collar, 3)
-  }
-
-  out.value = smoothMin(body, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
-  // Skin where neither the cavity nor the collar is near the surface.
-  // (measured, for the collar, by how far the join still holds the rock off the hill).
-  out.skin = smoothstep(0.4, c.yetiSanctuary ? 5 : 2.2, cavity - hill) * (1 - smoothstep(0.03, 0.5, body - hill))
+  // The hill is cut where the tunnel leaves it and nothing is added round the mouth: the uncarved cliff runs right
+  // up to the lip, and smoothMin carves an inward bevel into it. Until #1383 the caves under water, the tide grottos
+  // and the magma chambers still wore a band of rock here, a shell standing clear of its own hillside.
+  out.value = smoothMin(hill, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
+  // Skin where the cavity is not near the surface.
+  out.skin = smoothstep(0.4, c.yetiSanctuary ? 5 : 2.2, cavity - hill)
   return out
 }
 
@@ -1367,8 +1343,8 @@ const colSkSpan = new Float64Array(COL_MAX_SK)
 
 /**
  * Sample an entire vertical voxel column of `rockField` at fixed `(s, t)`, hoisting all
- * column-invariant geometry (centreline, floor, tunnel/chamber plan terms, pillar distance,
- * portal collar band) out of the `y` loop and skipping unused `skin` smoothsteps.
+ * column-invariant geometry (centreline, floor, tunnel/chamber plan terms, pillar distance)
+ * out of the `y` loop and skipping unused `skin` smoothsteps.
  */
 export function rockFieldColumn(
   c: CavernPlacement, s: number, t: number, y0: number, voxel: number, ny: number,
@@ -1525,7 +1501,6 @@ export function rockFieldColumn(
   const nearPillar2 = hasSecondPillar && pr2b < 81
   const prB = nearPillar2 ? Math.sqrt(pr2b) : 0
 
-  const band = portalCollarBand(c, s, dt, asym, lipStep)
   const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
   const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
   const portalProx = entryProx > exitProx ? entryProx : exitProx
@@ -1650,14 +1625,6 @@ export function rockFieldColumn(
       const pillar = colChPilR[ci] + 1.8 * flare * flare + 0.45 * noise3(s20, y * 0.16, t20, colChPilSeed[ci]) - colChPilPr[ci]
       cavity = smoothMax(cavity, pillar, 2)
     }
-    let body = hill
-    if (!c.realHole) {
-      const shell = 2.1 - Math.abs(tube)
-      const rawCollar = shell < band ? shell : band
-      const floorFade = smoothstep(floor - 0.9, floor + 1.1, y)
-      const collar = -4 + (rawCollar + 4) * floorFade
-      body = smoothMax(hill, collar, 3)
-    }
-    out[fi] = smoothMin(body, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
+    out[fi] = smoothMin(hill, cavity, c.yetiSanctuary ? 1.4 + 2.6 * smoothstep(.5, 3, y - floor) : 1.4)
   }
 }
