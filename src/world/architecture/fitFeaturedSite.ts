@@ -354,7 +354,7 @@ export function fitFeaturedSite(
   // the base alone, or for none (#542), take the poses with the gentlest ground under the whole district. A line design
   // seeks a long view, not level ground.
   if ((!best || best.rank < 2) && !line) {
-    const reach = reachHere(), flat = regularCore ?? buildArrivalCourtPlan(look, seed, () => 0)
+    const reach = reachHere(), flat = regularCore ?? gradedCourt(buildArrivalCourtPlan(look, seed, () => 0))
     let past = -1
     for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach, working)) {
       if (past >= 0 && ++past > OPEN_SHELVES) break
@@ -365,8 +365,8 @@ export function fitFeaturedSite(
       if (!placed?.grade.lanes.length || !clearOf(core, x, z, yaw) || !joins(placed)) continue
       if (placed.open) return seat(core, placed, yaw, true)
       past = Math.max(past, 0)
-      // A district is not worth an open landing the base alone already has.
-      if (!best?.rank) offer(false, true, core, placed, yaw, true)
+      // A district is not worth an open landing the base alone already has, unless nobody can drive to that one.
+      if (!best?.rank || !best.args[3]) offer(false, true, core, placed, yaw, true)
     }
   }
   return best ? seat(...best.args) : null
