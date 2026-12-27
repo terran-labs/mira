@@ -30,6 +30,7 @@ import { wildlifeClearanceRay, wildlifeSourceCount, forEachWildlife } from '../.
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { ARES, planAres, SKIMMERS, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
 import { newSkimmerState, newTumblerState, skimmerPose, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
+import { overfly } from '../../src/world/creatures/aresFauna/traffic'
 import { sharedTerrain } from './sharedTerrain'
 
 const SEEDS = [canonicalSeed('ares'), 1, 4242, 90210]
@@ -329,6 +330,26 @@ it.each(['brakes', 'leaves', 'lands', 'lifts'] as const)('keeps moving continuou
       }
     }
   } finally { setWorldVehicles(() => []); fauna.dispose() }
+})
+
+it('clears a rising roof and stays below a descending Buggy with room underneath', () => {
+  for (const vy of [4, -2.25]) {
+    const dt = 1 / 60
+    const car = { id: 1, x: 0, y: 0, z: 0, vy, beam: 1.37, long: 2.17 }
+    let last = { x: -18, y: .25, z: 0 }
+    for (let frame = 1; frame <= 90; frame++) {
+      const t = frame * dt
+      car.y = (vy > 0 ? .7 : 6.3) + t * vy
+      const wing = { x: -18 + 24 * t, y: .25, z: 0, settle: 0, amplitude: 0 }
+      overfly(wing, [car], 2048, dt, () => 0, last)
+      expect(Math.hypot(wing.x - last.x, wing.y - last.y)).toBeLessThanOrEqual(ARES.flightLimit * dt + 1e-8)
+      if (Math.abs(wing.x) < car.beam + 1) {
+        if (vy > 0) expect(wing.y).toBeGreaterThan(car.y + 1.5)
+        else expect(wing.y).toBeLessThan(car.y - 1)
+      }
+      last = wing
+    }
+  }
 })
 
 it('lands on clear sand with a visitor beside the night ring', () => {
