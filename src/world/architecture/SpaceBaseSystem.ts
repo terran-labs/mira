@@ -60,6 +60,8 @@ import {
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
+import { buildSpaceBaseDdgiProxy } from './ddgiProxies'
+import type { DdgiSpaceBaseProxy } from '../../fx/gi/ToroidalDDGI'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -150,6 +152,8 @@ export class SpaceBaseSystem implements System {
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  /** Compact DDGI ray-tracing proxy volumes for every placed base (#1339). */
+  private proxies: DdgiSpaceBaseProxy[] = []
   /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
   private humSites: BaseHumSite[] = []
   /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
@@ -323,11 +327,17 @@ export class SpaceBaseSystem implements System {
     return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
   }
 
+  /** Compact DDGI ray-tracing proxies for all placed Space Bases (#1339). */
+  ddgiProxies(): readonly DdgiSpaceBaseProxy[] {
+    return this.proxies
+  }
+
   private clear(): void {
     this.humSites = []
     this.releaseCover?.()
     this.releaseCover = null
     this.built.length = 0
+    this.proxies = []
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -625,6 +635,7 @@ export class SpaceBaseSystem implements System {
 
       const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
+      this.proxies.push(buildSpaceBaseDdgiProxy(p, plan))
 
       this.entries.push({
         placement: p,

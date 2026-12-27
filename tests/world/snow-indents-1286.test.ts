@@ -70,7 +70,13 @@ function buildTerrainWithLights(
   mesh.receiveShadow = true
   scene.add(mesh)
   try {
-    type Binding = { isSampler?: boolean; isSampledTexture?: boolean; isStorageBuffer?: boolean; visibility?: number }
+    type Binding = {
+      isSampler?: boolean
+      isSampledTexture?: boolean
+      isStorageBuffer?: boolean
+      attribute?: T.StorageBufferAttribute
+      visibility?: number
+    }
     const lights = [
       ...(scene.children.filter((o) => (o as T.Light).isLight) as T.Light[]),
       ...extraLights,
@@ -94,6 +100,9 @@ function buildTerrainWithLights(
     const wgslTextures = [...b.fragmentShader.matchAll(/\bvar\s+\w+\s*:\s*texture_[\w<>, ]+/g)].length
     const wgslSamplers = [...b.fragmentShader.matchAll(/\bvar\s+\w+\s*:\s*sampler(?:_comparison)?\b/g)].length
     const wgslStorage = [...b.fragmentShader.matchAll(/\bvar<storage\b/g)].length
+    // Fire also binds DDGI on desktop. Only the shared snow buffer identifies an indent binding.
+    const snowBuffer = snowIndentDebugState().buffer
+    const snowStorage = all.filter((x) => x.isStorageBuffer && inFragment(x) && x.attribute === snowBuffer).length
     return {
       vs: b.vertexShader,
       fs: b.fragmentShader,
@@ -102,6 +111,7 @@ function buildTerrainWithLights(
       wgslTextures,
       wgslSamplers,
       wgslStorage,
+      snowStorage,
       wgslLoops: [...b.fragmentShader.matchAll(/\b(?:for|while|loop)\s*(?:\(|\{)/g)].length,
       fsLines: b.fragmentShader.split('\n').length,
     }
@@ -240,17 +250,9 @@ describe('snow-indentation normal mapping (#1286)', () => {
             if (lang === 'wgsl') {
               expect(r.wgslTextures, `${profLabel} ${biomeLabel} ${variant} wgsl textures`).toBeLessThanOrEqual(16)
               expect(r.wgslSamplers, `${profLabel} ${biomeLabel} ${variant} wgsl samplers`).toBeLessThanOrEqual(16)
-              if (biomeLabel === 'glacial' || biomeLabel === 'alpine') {
-                if (prof === 1 && level <= 3) {
-                  // Lean mobile tiers (Minimal..High) skip snow-indent WGSL to keep cold compile fast (#1286).
-                  expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} skips snow-indent storage on lean mobile`).toBe(0)
-                } else {
-                  expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} binds snow-indent storage`).toBeGreaterThanOrEqual(1)
-                }
-              } else {
-                // Volcanic / Fire Ultra must remain completely untouched.
-                expect(r.wgslStorage, `${profLabel} ${biomeLabel} ${variant} zero snow-indent storage`).toBe(0)
-              }
+              const leanMobile = prof === 1 && level <= 3
+              const snowy = biomeLabel === 'glacial' || biomeLabel === 'alpine'
+              expect(r.snowStorage, `${profLabel} ${biomeLabel} ${variant} snow-indent storage`).toBe(snowy && !leanMobile ? 1 : 0)
             } else {
               // WebGL 2 must never emit storage buffers.
               expect(r.fs, `${profLabel} ${biomeLabel} glsl`).not.toMatch(/var<storage|buffer\s+\w+/)
@@ -261,6 +263,7 @@ describe('snow-indentation normal mapping (#1286)', () => {
               wgslTex: r.wgslTextures,
               wgslSamp: r.wgslSamplers,
               wgslStorage: r.wgslStorage,
+              snowStorage: r.snowStorage,
               wgslLoops: r.wgslLoops,
               fsLines: r.fsLines,
             }
