@@ -199,6 +199,14 @@ it('chooses the same open lane for overlapping vehicles in either local order', 
 
 type Point = {x:number;y:number;z:number}
 
+function positions(f:ReturnType<typeof birdFrames>):Point[] {
+  return [...f.walkers.map(w=>w.body), ...f.wings, ...f.walkers.flatMap(w=>w.body.feet)]
+}
+
+function difference(a:Point,b:Point) {
+  return Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+}
+
 // Closest approach over the entire relative segment. For a flyer, clip the
 // interval to the part below roof clearance before checking the plan view.
 function swept(a: Point,b: Point,from: WorldPerson,to: WorldPerson,r:number,roof=Infinity) {
@@ -240,10 +248,10 @@ it('keeps the full path clear through drift, braking and departure under a perch
       // trajectory samples, including through all four seconds of the stop.
       const fresh = birdFrames(plan,bank)
       sampleBirds(bank,plan,2048,17+elapsed,flat,fresh,undefined,undefined,cars)
-      const arrivals = [...fresh.walkers.map(w=>w.body),...fresh.wings,...fresh.walkers.flatMap(w=>w.body.feet)]
+      const arrivals = positions(fresh)
       for (let i=0;i<arrivals.length;i++) {
         const a = arrivals[i], b = i<points.length ? points[i] : feet[i-points.length]
-        const gap = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+        const gap = difference(a,b)
         if (gap>0 && !mismatch) console.info('First lag',scenario,k,i,car.x,car.z,a.x,a.z,b.x,b.z)
         mismatch = Math.max(mismatch,gap)
         comparisons++
@@ -307,9 +315,14 @@ it.each([-1,1])('walks out of an unexpected parked overlap on side %i', side => 
     })
     if (!inside && !clearedAt) clearedAt=k/hz
   }
-  console.info('Overlap',side,{inward,reentered,inside,clearedAt,leader:Math.hypot(leader.x-car.x,leader.z-car.z)})
+  const joined = birdFrames(plan,bank)
+  sampleBirds(bank,plan,2048,25,flat,joined,undefined,undefined,parked)
+  const final = positions(frames)
+  const mismatch = Math.max(...positions(joined).map((p,i)=>difference(p,final[i])))
+  console.info('Overlap',side,{inward,reentered,inside,clearedAt,leader:Math.hypot(leader.x-car.x,leader.z-car.z),mismatch})
   meter.report('escape '+side)
   expect(car).toEqual(before)
+  expect(mismatch).toBe(0)
   expect({inward,reentered,inside}).toEqual({inward:0,reentered:0,inside:0})
 })
 
@@ -326,7 +339,7 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
   const other = {...car,id:2,x:2,z:.85,radius:1.6}
   const cars = scenario==='widest' ? [car,other] : [car]
   const from = cars.map(c=>({...c}))
-  const all = [...frames.walkers.map(w=>w.body), ...frames.wings, ...frames.walkers.flatMap(w=>w.body.feet)]
+  const all = positions(frames)
   const last = all.map(()=>({x:0,y:0,z:0}))
   let hot = 0, crossings = 0, samples = 0, naps = 0
   const along = scenario==='along'
@@ -351,22 +364,17 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
     const phase = scenario==='night' || scenario==='public' ? 30 : 17
     sampleBirds(site,plan,size,phase-site.phase+t,ground,frames,undefined,undefined,cars,cool)
     meter.measure(frames,k===0)
-    if (along) {
-      const joined = birdFrames(plan,site)
-      sampleBirds(site,plan,size,phase-site.phase+t,ground,joined,undefined,undefined,cars,cool)
-      const seen = [...joined.walkers.map(w=>w.body), ...joined.wings, ...joined.walkers.flatMap(w=>w.body.feet)]
-      for (let i=0;i<all.length;i++) {
-        const a = all[i], b = seen[i]
-        const gap = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
-        if (t>=8 && t<=12) atStop = Math.max(atStop,gap)
-        if (t>12) onReturn = Math.max(onReturn,gap)
-        mismatch = Math.max(mismatch,gap)
-        comparisons++
-      }
-    }
+    const joined = birdFrames(plan,site)
+    sampleBirds(site,plan,size,phase-site.phase+t,ground,joined,undefined,undefined,cars,cool)
+    const seen = positions(joined)
     for (const w of frames.walkers) if (w.frame.nap>.99) naps++
     for (let i=0;i<all.length;i++) {
       const p = all[i], wing = i>=5 && i<8, a=last[i]
+      const gap = difference(p,seen[i])
+      if (t>=8 && t<=12) atStop = Math.max(atStop,gap)
+      if (t>12) onReturn = Math.max(onReturn,gap)
+      mismatch = Math.max(mismatch,gap)
+      comparisons++
       if (!wing && !cool(p.x,p.z)) hot++
       if (k) for (let j=0;j<cars.length;j++) {
         const c = cars[j], r = Math.max(from[j].radius,c.radius)
@@ -383,10 +391,8 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
   }
   console.info('Vehicle sweep',scenario,{crossings,samples,hot,naps})
   meter.report(scenario)
-  if (along) {
-    console.info('Late arrivals along',JSON.stringify({comparisons,mismatch,atStop,onReturn}))
-    expect(mismatch).toBe(0)
-  }
+  console.info('Late arrivals',scenario,JSON.stringify({comparisons,mismatch,atStop,onReturn}))
+  expect(mismatch).toBe(0)
   if (scenario==='night') expect(naps).toBeGreaterThan(0)
   expect(hot).toBe(0)
   expect(crossings).toBe(0)
