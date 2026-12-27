@@ -9,7 +9,6 @@
  */
 import { BASALT, CLIFF, GRANITE_FACE, INLAND_WATER_FEATHER, ROCK_NOISE, cliffSpan, cliffStart } from './rockCover'
 import { RUT_HALF_TRACK } from './ruts'
-import { duneRelief } from './duneRelief'
 import { bankGround } from './lavaBanks'
 import { shadeRiverBed } from '../water/riverBed'
 import { longFrames } from '../../core/longFrames'
@@ -2665,8 +2664,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curZoneSnow: GroundNode | null = null
   let biomeRouteLook = false
   let biomeSparkle = false
-  let biomeDesert = false
-  let duneWave: GroundNode | null = null
   let biomeMars = false
   let biomeKalraith = false
   let biomeBadlands = false
@@ -3454,7 +3451,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // the same faint cool minimum as the cave rock, scaled by neither the night level, the depth nor the
     // ground's colour, and nothing in open air.
     em = em.add(caveGroundMinimum)
-    if (biomeDesert && duneWave) em = em.add(vec3(.16, .14, .1).mul(duneWave.z))
     return em
   }
 
@@ -3680,7 +3676,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const snowIndent = curSnowIndent
     const ascentStone = curAscentGranite
     const pbrAlpine = curPbrAlpine
-    const song = duneWave = biomeDesert ? duneRelief(p.xz, camDist, paved, padMask) : null
     return Fn(() => {
     const dist = camDist.toVar()
     const height = float(0).toVar()
@@ -3691,7 +3686,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const lumpScale = withRouteLook ? float(1).sub(smoothRoadMask.mul(0.72).mul(uLookSmooth)) : float(1).sub(smoothRoadMask.mul(0.72))
       height.assign(mid.mul(0.5).mul(lumpScale).add(fine.mul(0.1).mul(resolved(0.7))).mul(fade))
     })
-    if (song) height.addAssign(song.x)
     if (richSurface && !pbrAlpine) {
       const mid10 = mid.toVar()
       const pavedLocal = paved.toVar()
@@ -3709,7 +3703,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             const r2 = resolved(2).toVar()
             If(r2.greaterThan(0.001), () => {
               ripple.assign(sin(pN.x.mul(9.2).add(pN.z.mul(7.6)).add(mid10.mul(14)).add(mx_noise_float(pN.mul(0.35)).mul(5))).mul(0.007).mul(sandy).mul(r2))
-              if (song) ripple.mulAssign(song.y.oneMinus())
             })
           })
         }
@@ -3972,7 +3965,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const switches = () => [
     rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
     biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
-    biomeRouteLook, biomeSparkle, biomeDesert, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
+    biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
     biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
   ]
   const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
@@ -3983,7 +3976,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   const snapshot = () => ({
     base,
-    duneWave,
     curCloseGrain,
     curAscentGranite,
     curPbrAlpine,
@@ -4035,7 +4027,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const saved = surfaces.get(key)
     if (saved) {
       base = saved.base
-      duneWave = saved.duneWave
       curCloseGrain = saved.curCloseGrain
       curAscentGranite = saved.curAscentGranite
       curPbrAlpine = saved.curPbrAlpine
@@ -4464,7 +4455,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       biomeGranitic = nextGranitic
       biomeRouteLook = nextRouteLook
       biomeSparkle = nextSparkle
-      biomeDesert = Math.round(look) === 1
       biomeMars = nextMars
       biomeKalraith = nextKalraith
       biomeBadlands = nextBadlands

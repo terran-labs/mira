@@ -45,7 +45,6 @@ export const CREATURE_PLANS = {
   aresFauna: 15, aresTumblers: 16,
   seaAngels: 17,
   mireManatees: 18,
-  singingDunes: 20,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -81,15 +80,12 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.aresTumblers]: [5],
   // One invitation moves a whole group towards a parked vehicle's lamps.
   [CREATURE_PLANS.seaAngels]: [1, 1],
-  // One track excites the sand for the whole room.
-  [CREATURE_PLANS.singingDunes]: [1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */
 export const CREATURE_EVENT_LEAD = 0.5
 /** Seconds the Mars flock may accompany a driver on one pass. */
 export const ESCORT_SECONDS = 9
-export const DUNE_SECONDS = 24
 /** The room refuses a start further than this from its own clock, seconds. */
 export const CREATURE_EVENT_WINDOW = 2
 /**
@@ -225,8 +221,6 @@ export interface CreatureEvent {
   chimeVehicle?: WireVehicleKind
   /** Course of a Mars vehicle at the start of a pass, in centimetres per second. */
   course?: readonly [number, number]
-  /** Track displacement in centimetres, paired mode and strength in 255ths. */
-  dune?: readonly [number, number, number, number]
   /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
@@ -252,8 +246,7 @@ export const toQuarters = (metres: number) => Math.round(metres * 4)
 
 export function encodeCreatureEvent(e: CreatureEvent): CreatureEventWire {
   const wire: CreatureEventWire = [e.plan, e.group, e.member, e.kind, e.start, e.end, e.x, e.z, e.who]
-  if (e.dune) wire.push(e.dune[0], e.dune[1], e.dune[2] * 256 + e.dune[3])
-  else if (e.course) wire.push(e.course[0], e.course[1])
+  if (e.course) wire.push(e.course[0], e.course[1])
   else if (e.from) wire.push(e.from[0], e.from[1], e.after ?? 0)
   return wire
 }
@@ -273,14 +266,6 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }
-  if (plan === CREATURE_PLANS.singingDunes) {
-    if (kind !== CREATURE_ASIDE || raw.length !== 12 || Math.abs(end - start - DUNE_SECONDS) > .001 ||
-        !Number.isInteger(fromX) || !Number.isInteger(fromZ) || !Number.isInteger(after)) return null
-    const dx = fromX as number, dz = fromZ as number, packed = after as number
-    const distance = Math.hypot(dx, dz)
-    if (distance < 40 || distance > 800 || packed < 1 || packed >= 768 || !(packed & 255)) return null
-    return { ...e, dune: [dx, dz, packed >> 8, packed & 255] }
-  }
   if (plan === CREATURE_PLANS.aresFauna) {
     if (kind !== CREATURE_ASIDE || raw.length !== 11 || Math.abs(end - start - ESCORT_SECONDS) > .001
       || !Number.isInteger(fromX) || !Number.isInteger(fromZ)) return null
