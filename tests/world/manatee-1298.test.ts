@@ -4,7 +4,7 @@ import { linkCameraHold, LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/l
 import { camFov } from '../../src/core/ChaseCamera'
 import { readLinkStart } from '../../src/world/linkStart'
 import { meetReply } from '../../src/world/creatures/meet'
-import type { MeetPose } from '../../src/world/Terrain'
+import type { MeetPose, Terrain } from '../../src/world/Terrain'
 import { roomSeconds } from '../../src/core/clock'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setSeaClock, snapSeaLevel, GLIDE_SECONDS } from '../../src/world/seaLevel'
@@ -194,6 +194,7 @@ it('warms the skin before play, builds after entry, and releases the whole famil
   params.set(worldSeaKind.def.id, 1)
   const start = performance.now()
   const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  const released = new Set<T.BufferGeometry>()
   try {
     const opening = performance.now() - start
     expect(family.bodies.done).toBe(false)
@@ -219,25 +220,45 @@ it('warms the skin before play, builds after entry, and releases the whole famil
     })
     expect(marks).toHaveLength(1)
     expect(marks[0]).toBeLessThan(.001)
+    // The leaves share the mother's draw but must stay on the surveyed
+    // bed as she swims. Look for them at her lips in both draws.
+    const site = family.home!, grazing = manateeSkeleton(0)
+    const meal = swim(swimmer(), site, 0, CIRCUIT + 79 - site.phase, [])
+    animateManatee(grazing, meal, site, (x, z) => ctx.sampler.heightAt(x, z), ctx.liquidHeightAt)
+    const mouth = grazing.ids.lip1.localToWorld(new T.Vector3(0, -.07, 0)).add(new T.Vector3(x, 0, z))
     for (const distance of [0, 50]) {
       camera.position.set(x + distance, -1, z)
       family.update(1)
-      let draws = 0
+      scene.updateMatrixWorld(true)
+      let draws = 0, closest = Infinity
       scene.traverseVisible(m => {
         if (m instanceof T.SkinnedMesh) {
           expect(ready.has(m.material)).toBe(true)
+          const leaf = m.skeleton.bones.map(b => b instanceof T.Bone && b.parent === family.roots[0].parent)
+          if (leaf.some(Boolean)) {
+            const geometry = m.geometry, p = new T.Vector3(), vertex = skinPlacer(m, new T.Matrix4())
+            released.add(geometry)
+            geometry.addEventListener('dispose', () => released.delete(geometry))
+            const slots = geometry.getAttribute('skinIndex')
+            for (let i = 0; i < slots.count; i++) {
+              if (leaf[slots.getX(i)]) closest = Math.min(closest, mouth.distanceTo(vertex(i, p)))
+            }
+          }
           draws++
         }
       })
+      console.info('Water plants at the muzzle', { distance, closest })
+      expect(closest).toBeLessThan(.3)
       expect(draws).toBe(distance ? 1 : 4)
     }
-    console.info('Mire mounting on test host', { opening, longest, steps })
+    console.info('Mire mounting on test host', { opening, longest, steps, triangles: family.triangles })
   } finally {
     family.dispose()
     params.set(worldSeaKind.def.id, sea)
   }
   expect(wildlifeSourceCount()).toBe(before)
   expect(warm.size).toBe(0)
+  expect(released.size).toBe(0)
   expect(scene.children).toHaveLength(0)
 })
 
@@ -484,11 +505,16 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       upAt: (x: number, z: number) => ctx.sampler.normalAt(x, z, new T.Vector3()).y }
     const ask = (t: number) => family.whereabouts('manatee', t)
     const url = new URLSearchParams('planet=swamp&seed=562949&meet=manatee')
-    const terrain = { size, meetStart: (name: string, aspect?: number) => meetReply(name, ask, time, land, aspect) }
+    const terrain: Pick<Terrain, 'size' | 'meetStart'> = { size, meetStart: (name, aspect, others, slot, mine) =>
+      meetReply(name, ask, time, land, aspect, others, slot, mine) }
     for (const [still, aspect] of [[false, 1.6], [false, 390 / 844], [true, 390 / 844]] as const) {
       const world = { terrain, aspect, opens: false, setHour() {} }
-      const start = readLinkStart(url, () => {}).take(world)
+      const link = readLinkStart(url, () => {})
+      const placed = link.take(world)
+      if (!placed) throw Error('No shore parking')
+      const start = link.again({ ...world, lifting: true, mine: placed.position })
       if (!start?.pose || start.follow !== 'manatee') throw Error('No underwater view')
+      expect(start.position.distanceTo(placed.position)).toBeLessThan(.001)
       const { position, pose } = start
       const back = wrapDistance(position.x, position.z, pose.x, pose.z, size)
       console.info('Mire shore', { still, back, height: position.y, lens: pose.y })
@@ -506,10 +532,12 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       lens.position.set(eye!.x, eye!.y, eye!.z)
       lens.rotation.set(eye!.pitch, eye!.yaw, 0, 'YXZ')
       lens.updateMatrixWorld()
-      const here = ask(time)!
-      for (const animal of [here, here.herd![2]]) {
-        const centre = new T.Vector3(animal.x, animal.y! + animal.tall! / 2, animal.z).project(lens)
-        expect(Math.max(Math.abs(centre.x), Math.abs(centre.y), Math.abs(centre.z))).toBeLessThan(1)
+      for (const elapsed of still ? [0, 2, 4] : [0]) {
+        const here = ask(time + elapsed)!
+        for (const animal of [here, here.herd![2]]) {
+          const centre = new T.Vector3(animal.x, animal.y! + animal.tall! / 2, animal.z).project(lens)
+          expect(Math.max(Math.abs(centre.x), Math.abs(centre.y), Math.abs(centre.z))).toBeLessThan(1)
+        }
       }
       frame(time + 1)
       expect(hold.posed).toBe(true)
