@@ -1201,7 +1201,7 @@ export class AlienSkyMesh extends Mesh {
     material.name = 'sky-dome'
     // The dome emits sky radiance. Surface AO would sample the beauty pass's
     // screen texture even though the unlit output never reads ambient occlusion.
-    material.contextNode = context({ getAO: () => null })
+    material.contextNode = context({ ao: null, indirectDiffuse: null })
     super(new BoxGeometry(1, 1, 1), material)
 
     this.orbitMap.colorSpace = SRGBColorSpace
@@ -2488,6 +2488,9 @@ export class AlienSkyMesh extends Mesh {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
+        // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
+        // appends the LUT raymarch to the very fragment shader it replaces.
+        if (f.useViewLut) ensureViewLut()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
