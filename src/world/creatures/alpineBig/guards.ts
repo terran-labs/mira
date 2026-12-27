@@ -1,8 +1,9 @@
 import * as THREE from 'three/webgpu'
 import { faunaShield } from '../../../../shared/faunaParams'
 import type { Game } from '../../../core/Game'
+import { worldVehicles } from '../../people'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
-import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState,
+import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
@@ -19,6 +20,8 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
       visual: undefined as CreatureShieldVisual | undefined }
   }
   const shields: ReturnType<typeof shield>[] = []
+  const contact = createShieldBounce()
+  const cooldowns = new Map<number, number>()
   const pool = [new CreatureShieldVisual(game.scene)]
   pool[0].resetForPool()
   let now = 0, step = 0, warmed: CreatureShieldVisual | undefined
@@ -44,10 +47,13 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
       actor.y = root.position.y + bounds.offsetY
     }
     if (faunaShield.value && dt > 0) forEachActiveShot(shot)
+    const vehicles = worldVehicles()
     for (const field of shields) {
       const { root, actor, bounds, state } = field
       if (root.visible && faunaShield.value && dt > 0) {
-        // The herd walks out of the way. Its shield catches shots only.
+        // Show the same soft contact as other ground animals. The herd
+        // gives way, so the shield never applies an impulse to a car.
+        if (vehicles.length) stepCreatureShield(state, actor, vehicles, seconds, 1, contact, undefined, cooldowns, size)
         if (state.pulseSeq > field.pulse && !field.visual) {
           field.visual = pool.pop() ?? new CreatureShieldVisual(game.scene)
           field.visual.activateFromPool()

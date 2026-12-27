@@ -34,6 +34,8 @@ import { newCreaturePose, creaturePose } from '../../src/world/creatures/pose'
 import { creatureRoom, receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { makeRoom } from '../../src/world/creatures/alpineBig/passing'
+import { meadowPassage } from '../../src/world/creatures/alpineBig/passage'
+import { at } from '../../src/world/creatures/alpineBig/habitat'
 import { slotsOf } from './skinSlots'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 
@@ -448,6 +450,83 @@ it('keeps the herd clear of the whole valley at every step', async () => {
     }
   }
 }, 20000)
+
+// A parked car can outlast both the walk out and the return. Count the
+// whole turned body against the hull, even when its centre misses.
+it('waits for a parked car on the file to water or the calves’ lap', () => {
+  const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.elk]
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const clock = (t: number) => t % group.cycle
+  const radii = group.members.map(({ spec }) => .85 * spec.species.radius * spec.scale)
+  const fastest = Math.max(...group.members.flatMap(m => m.legs.filter(l => !l.still).map(l => l.speed)))
+  let samples = 0, hits = 0
+  for (const hz of [20, 30, 60]) {
+    for (const [along, side, hull] of [[8, 0, 2.1], [19, 2.25, 1.2], [8, 0, 1.2], [6, 0, 2.4]]) {
+      const { x, z } = at(v.sites.elk!, along, side)
+      const car = { id: 9, x, y: ground(x, z) + .65, z, vx: 0, vz: 0, hull }
+      const frames = group.members.map(() => newFrame())
+      const pass = makeRoom(group, clock, ground, ctx.data.size)
+      const route = meadowPassage(group, ground, ctx.data.size)
+      const vehicles = [car]
+      for (let k = 0; k < group.cycle * hz; k++) {
+        const t = k / hz, phase = route.advance(t, clock(t), vehicles)
+        if (k % hz === 0) {
+          const late = meadowPassage(group, ground, ctx.data.size)
+          expect(late.advance(t, clock(t), vehicles)).toBeCloseTo(phase)
+        }
+        frames.forEach((frame, i) => {
+          const a = frame.body, beforeX = a.x, beforeZ = a.z
+          elkPose(v, i, t, phase, ground, frame)
+          route.settle(i, a)
+          pass(i, t, frame, vehicles)
+          if (k && Math.hypot(a.x - beforeX, a.z - beforeZ) * hz > fastest + 1e-5) {
+            throw Error('Jump near parked car ' + [i, t, hz])
+          }
+          const ux = a.x - x, uz = a.z - z
+          const long = Math.max(0, Math.abs(ux*a.hx + uz*a.hz) - radii[i])
+          const wide = Math.max(0, Math.abs(ux*a.hz - uz*a.hx) - .32*radii[i])
+          samples++
+          if (long*long + wide*wide < hull*hull) hits++
+          for (let j = 0; j < i; j++) {
+            const b = frames[j].body
+            if (bodiesOverlap(a.x, a.z, a.hx, a.hz, radii[i], b.x, b.z, b.hx, b.hz, radii[j])) {
+              throw Error('Elk overlapping at parked car ' + [i, j, t])
+            }
+          }
+        })
+      }
+      expect(route.advance(group.cycle, 0, [])).toBe(0)
+    }
+  }
+  console.info('Elk parked hull contacts', hits, 'of', samples)
+  expect(hits).toBe(0)
+})
+
+// Braking after departure must let moving hooves settle. On release
+// the herd walks on from those prints instead of jumping to the water.
+it('pulls up in mid walk and steps on when the car leaves', () => {
+  const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.elk]
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const { x, z } = at(v.sites.elk!, 6)
+  const car = { id: 9, x, z, y: ground(x, z) + .65, hull: 2.1 }
+  const route = meadowPassage(group, ground, ctx.data.size)
+  const frames = group.members.map(() => newFrame())
+  let last = 44
+  for (let k = 44 * 30; k <= 84 * 30; k++) {
+    const t = k / 30, parked = t >= 47 && t < 56
+    const phase = route.advance(t, t, parked ? [car] : [])
+    frames.forEach((frame, i) => {
+      elkPose(v, i, t, phase, ground, frame)
+      const p = frame.body
+      route.settle(i, p)
+      if (parked && Math.hypot(p.x - x, p.z - z) < car.hull) throw Error('Walked through a braked car')
+      if (t === 55) expect(p.feet.every(f => f.stance)).toBe(true)
+    })
+    if (t < 70 && (phase < last || phase - last > 1/30 + 1e-6)) throw Error('Skipped a step ' + [t, phase, last])
+    last = phase
+  }
+  expect(last).toBe(84)
+})
 
 // A detour proposed by one driver must look identical to someone joining
 // midway. It is the elk that moves, and the room decides when.

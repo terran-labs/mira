@@ -10,6 +10,7 @@ import { bodiesOverlap, type CreatureGroup } from '../plan'
 import { creaturePose, newCreaturePose, roundStep, type CreatureGround } from '../pose'
 import { visitPose, type CreatureVisit } from '../visit'
 import type { Frame } from './pose'
+import { parked } from './passage'
 
 const key = CREATURE_PLANS.alpineElk
 
@@ -23,13 +24,18 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
   const a = newCreaturePose(4), b = newCreaturePose(4)
   const at = (t: number) => ({ ...group, phase: clock(t) - t % group.cycle })
 
-  function fits(trip: CreatureVisit) {
+  function fits(trip: CreatureVisit, vehicles: readonly WorldPerson[]) {
     const i = trip.member, home = trip.rejoin ?? trip.home
     // A shortened repeat may end on another leg. Never cut back to it mid-stride.
     if (roundStep(group, i, clock(trip.end), b) ||
         Math.hypot(b.x - home.x, b.z - home.z, b.hx - home.hx, b.hz - home.hz) > 1e-5) return false
     for (let t = trip.start; t < trip.end; t += .2) {
       visitPose(group, trip, t, ground, a)
+      for (const v of vehicles) {
+        if (!parked(v) || Math.abs(v.y - a.y) > 4) continue
+        const keep = (v.hull ?? v.radius ?? 2) + radius[i] + .4
+        if (wrapDelta(a.x, v.x, size)**2 + wrapDelta(a.z, v.z, size)**2 < keep ** 2) return false
+      }
       for (let j = 0; j < group.members.length; j++) {
         if (j === i) continue
         const other = trips[j]
@@ -43,6 +49,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
   function pass(i: number, t: number, { body }: Frame, vehicles: readonly WorldPerson[]) {
     const room = creatureRoom()
     for (const v of vehicles) {
+      if (parked(v)) continue
       const dx = wrapDelta(body.x, v.x, size), dz = wrapDelta(body.z, v.z, size)
       if (dx*dx + dz*dz > GOAT_ASIDE_FAR ** 2 || Math.abs(v.y - body.y) > 4) continue
       const vx = v.vx ?? 0, vz = v.vz ?? 0
@@ -65,7 +72,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
           who: v.id, start, end: trip.end, x, z, from: [toQuarters(seat.x), toQuarters(seat.z)] }
         if (!creatureTripFits(record)) continue
         const agreed = planAside(herd, i, origin, start, x/4, z/4, { end: trip.end })
-        if (!agreed || !fits(agreed)) continue
+        if (!agreed || !fits(agreed, vehicles)) continue
         if (room) room.send(record)
         else trips[i] = agreed
         return
