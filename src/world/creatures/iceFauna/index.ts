@@ -773,7 +773,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       scene.remove(group)
     },
   }
-  const small = smallLife(ctx, group, handle, () => leadsNow, () => pod)
+  const small = smallLife(ctx, group, () => leadsNow, () => pod, () => family)
   active = handle
   return handle
 }

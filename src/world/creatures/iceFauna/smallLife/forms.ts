@@ -42,7 +42,8 @@ function geometry(g: Surface) {
   return geo
 }
 
-// The first channel carries the tiny emitting organ, the second the sheen or transparency.
+// The first channel marks the angel's organ or the cod's pigmented back.
+// The second sets the sheen or transparency.
 // The eye ring is a row of its own even when the whole eye is eight points round.
 function pigment(g: Surface, part: number, u: number, q: number, x: number, y: number) {
   const paint = (r: number, green: number, b: number, amount: number, light = 0) => {
@@ -65,14 +66,16 @@ function pigment(g: Surface, part: number, u: number, q: number, x: number, y: n
   if (part === 18) return paint(.4,.52,.54,.55)
   if (part === 10 || part === 14) {
     const up = part === 10 ? cos(q*tau) : mix(-.82,.74,u)
-    const silver = 1-smooth(.14,.88,up)
-    const dapple = .026*sin(3.2*x + y)*cos(4.1*y - x)
-    const gill = part === 14 ? .10*(1-smooth(0,.2,q)) : 0
-    const value = .058 + .32*silver + dapple - gill
-    return paint(value, value+.05, value+.078,.31)
+    const back = smooth(.04,.67,up), belly = smooth(-.28,-.87,up)
+    const olive = .5+.5*cos(x*.74+y*.62)
+    const gill = part === 14 ? .035*(1-smooth(0,.24,q)) : 0
+    const red = mix(.14,.059,back) + .127*belly
+    const green = mix(.17,.042+.023*olive,back) + .075*belly
+    const blue = mix(.184,.065-.036*olive,back) + .013*belly
+    return paint(red-gill, green-gill, blue-gill, .26+.24*back+.16*belly, back)
   }
-  const ray = .16 + .11*q + .1*sq(cos(u*PI*7))
-  paint(ray-.044,ray,ray+.03,.42)
+  const ray = .066 + .038*q + .048*sq(cos(u*PI*7))
+  paint(ray*.87,ray,ray*.96,.48)
 }
 
 /** One rig per animal. Only the three moulds of each species need vertices. */

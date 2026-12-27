@@ -1,5 +1,8 @@
 import * as T from 'three/webgpu'
-import { attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uv, vec3 } from 'three/tsl'
+import {
+  attribute, diffuseColor, dot, float, normalView, normalWorld, positionGeometry, positionView,
+  positionViewDirection, sin, smoothstep, uv, vec3,
+} from 'three/tsl'
 import { nearestImage } from '../../../../../shared/wrap'
 import { faunaRange } from '../../../../../shared/faunaParams'
 import { retire } from '../../../../core/retire'
@@ -20,30 +23,76 @@ const levels = registerLodKind({
   reaches: () => [3, Math.max(3.5, Math.min(7, 5.2*faunaRange.value))],
 })
 
+/** A wet scale reflects a narrow image of the lamps. Keep that highlight
+ * directional and limit the diffuse return, even at the centre of the beam. */
+class ScaleLighting extends T.PhysicalLightingModel {
+  override direct(input: Parameters<T.PhysicalLightingModel['direct']>[0], builder: T.NodeBuilder) {
+    const source = input as typeof input & { lightNode?: { light?: { isSpotLight?: boolean } } }
+    if (!source.lightNode?.light?.isSpotLight) return super.direct(input,builder)
+    const incident = input.lightColor
+    const peak = incident.r.max(incident.g).max(incident.b)
+    const half = positionViewDirection.add(input.lightDirection).normalize()
+    const flash = normalView.dot(half).clamp().pow(32)
+    const returnScale = flash.mul(2.35).add(1).div(peak.mul(.72).add(1))
+    super.direct({...input, lightColor:incident.mul(returnScale)},builder)
+  }
+
+  override indirect(builder: T.NodeBuilder) {
+    super.indirect(builder)
+    // Dim light scattered down from the lead still catches the upper flank
+    // on the mobile profile, where the headlight is a pool on the ground.
+    const { indirectDiffuse } = (builder as unknown as {
+      context: { reflectedLight: { indirectDiffuse: T.Node<'vec3'> } }
+    }).context.reflectedLight
+    const sky = smoothstep(-.48,.56,normalWorld.y).mul(nightVisNode)
+    indirectDiffuse.addAssign(diffuseColor.rgb.mul(vec3(.055,.088,.118)).mul(sky))
+  }
+}
+
 function finish(species: Species, glass: boolean) {
   const m = new T.MeshStandardNodeMaterial({ vertexColors:true, transparent:glass, depthWrite:!glass,
     side:glass ? T.FrontSide : T.DoubleSide })
+  m.name = glass ? 'Sea angel mantle' : species === 'angel' ? 'Sea angel core' : 'Silver cod scales'
+  lampsAsPainted(m)
   m.maskNode = lodDitherKeep(attribute<'float'>('lodFade','float'))
+  const p = positionGeometry
+  const facing = dot(normalView,positionViewDirection).abs()
   if (glass) {
-    lampsAsPainted(m)
     m.userData.ownNightLook = true
-    const rim = float(1).sub(dot(normalView,positionViewDirection).abs()).pow(1.3)
-    const p = positionGeometry
+    const rim = float(1).sub(facing).pow(1.3)
     const rib = p.y.add(p.x.abs().mul(.14)).mul(38)
     const clear = smoothstep(.45,2.8,rib.fwidth()).oneMinus()
     const fibre = smoothstep(.52,1,sin(rib)).mul(clear)
     m.opacityNode = uv().y.add(rim.mul(.53)).add(fibre.mul(.084)).min(.85)
     m.roughnessNode = fibre.mul(.16).add(.27)
+    // Light scattered by the clear tissue around the core. The wing tips
+    // and the tail are outside its reach, leaving just the sky on the rim.
+    const tissue = p.sub(vec3(0,1.55,.17)).mul(vec3(.156,.142,.25))
+    const warmth = smoothstep(.035,1,dot(tissue,tissue)).oneMinus()
+    const sky = smoothstep(-.55,.65,normalWorld.y).mul(rim)
+    m.emissiveNode = vec3(.32,.096,.025).mul(warmth)
+      .add(vec3(.014,.047,.071).mul(sky)).mul(nightVisNode)
   } else {
     m.outputNode = animalOutput
     m.roughnessNode = uv().y
     if (species === 'angel') {
-      lampsAsPainted(m)
-      // Only the visceral mass carries this weight. Neither head nor mantle emits.
-      m.emissiveNode = vec3(1,.235,.038).mul(uv().x).mul(nightVisNode.mul(2.45).add(.22))
+      // The mass rolls into shade at its edges. Once it occupies only
+      // a few pixels, preserve the amber point seen from the chase camera.
+      const distant = smoothstep(5,11,positionView.length())
+      const centre = smoothstep(.04,.92,facing).mul(.88).add(.12)
+      const core = centre.mul(1.18).mul(distant.oneMinus()).add(distant.mul(2.45))
+      const throat = smoothstep(2.1,6.8,p.y).oneMinus().mul(.105)
+      const light = uv().x.mul(core).add(uv().x.oneMinus().mul(throat))
+      m.emissiveNode = vec3(1,.236,.043).mul(light.mul(nightVisNode).add(uv().x.mul(.22)))
     } else {
-      // The silvery sides pick up the vehicle's own beam. No light in the fish.
-      m.metalness = .22
+      // Tiny broken rows on the back, filtered out when a speckle is
+      // narrower than a pixel. These coordinates follow the bending skin.
+      const x = p.x.mul(9.9).add(p.z.mul(2.3)), y = p.z.mul(12.7).add(p.y.mul(10.5))
+      const dots = sin(x.add(sin(y))).mul(sin(y.add(sin(x.mul(.61)))))
+      const ink = smoothstep(.51,.9,dots).mul(smoothstep(1,4,x.fwidth().max(y.fwidth())).oneMinus())
+      m.colorNode = vec3(1).mul(ink.mul(uv().x).mul(.63).oneMinus())
+      m.metalness = .32
+      m.setupLightingModel = () => new ScaleLighting()
     }
   }
   applyCurve(m)

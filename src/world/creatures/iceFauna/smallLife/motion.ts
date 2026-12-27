@@ -101,20 +101,26 @@ function angel(a: Swimmer, i: number, t: number, h: Nursery, visit?: CreatureEve
 }
 
 function cod(a: Swimmer, i: number, t: number, h: Nursery) {
-  // Six ranks follow one ellipse. A short delay carries the turn from
-  // the leading fish to the last, without a hinge at the tail.
-  const rank = Math.floor(i/5), lane = i%5-2, k = h.radius/ROOM
-  const u = t*.22 + (h.seed%97)*.071 - .255*rank + .042*lane
-  const r = 3.9 + .48*lane + .13*sin(t*.31 + a.offset)
-  const dx = -r*sin(u), dz = (r-1.55)*cos(u)
-  a.x = k*r*cos(u)
-  a.z = k*(r-1.55)*sin(u)
-  a.y = 2.25 + .42*sin(t*.37+a.offset) + .17*sin(2*u)
-  a.yaw = atan2(-dz,dx)
-  a.pitch = -.09*cos(t*.37+a.offset)
-  a.turn = -.44 + .25*sin(u)**2
-  a.roll = .28*a.turn + .07*sin(u)
-  a.phase = t*(4.7+.06*lane)+a.offset
+  // Five ranks of three pairs. Carry the school round the ellipse in
+  // tangent space so it keeps its spacing even at the tight end of a turn.
+  const rank = 2-Math.floor(i/6), file = i%3-1, layer = Math.floor(i/3)%2-.5
+  const u = t*.22 + (h.seed%97)*.071 - .54
+  const x = cos(u), z = sin(u), k = h.radius/ROOM
+  const heading = atan2(-2.42*x,-3.65*z)
+  const fx = cos(heading), fz = -sin(heading)
+  const beat = t*.39 + a.offset
+  const along = .69*rank + .24*layer + .065*sin(beat) + .09*file
+  const across = .67*file + .23*layer + .055*cos(beat) + .036*rank*rank
+  a.x = k*(3.65*x + along*fx - across*fz)
+  a.z = k*(2.42*z + along*fz + across*fx)
+  a.y = 2.04 + .57*layer + .075*sin(beat) + .11*sin(2*u+rank*.16) + .048*file
+  // Each rank starts turning a little before the one behind it.
+  const next = u + .062*rank + .018*file
+  a.yaw = atan2(-2.42*cos(next),-3.65*sin(next)) + .055*sin(beat)
+  a.pitch = -.055*cos(beat)
+  a.turn = -.34 + .22*sin(next)**2
+  a.roll = .32*a.turn + .12*sin(2*next+.68*rank+.23*file) + .06*sin(beat)
+  a.phase = t*(4.7+.06*file)+a.offset
 }
 
 const keep = (p: WorldPerson) => max(p.radius ?? 0, p.hull ?? 0, p.long ?? 0, p.nose ?? 0, p.tail ?? 0, 1) + 1 + MARGIN

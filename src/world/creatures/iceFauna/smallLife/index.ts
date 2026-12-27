@@ -7,7 +7,7 @@ import { activeFloeView } from '../../../terrain/floes/mount'
 import type { LeadPlan } from '../../../terrain/seaLeads'
 import { worldSeaKind } from '../../../terrain/settings'
 import type { WildlifeVisitor } from '../../../wildlifeRegistry'
-import type { IceFaunaContext, IceFaunaHandle } from '..'
+import type { IceFaunaContext } from '..'
 import type { NarwhalPod } from '../narwhals'
 import { PolarDraw } from './draw'
 import { NOTICE, PART, SmallSwim } from './motion'
@@ -16,8 +16,7 @@ import { ANGELS, CLUSTERS, COD, planNursery, type Point } from './nursery'
 /** The ice family owns the clock, the wildlife source and the lanes. The
  * white whales supply their home on worlds which carry them too. */
 export function smallLife(ctx: IceFaunaContext, group: Group,
-  family: IceFaunaHandle & { belugaHome?(): Point | null },
-  leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null) {
+  leads: () => LeadPlan | null, narwhals: () => NarwhalPod | null, whiteWhales: () => Point | null) {
   const { game, data } = ctx
   let prior: LeadPlan | null | undefined, white: Point | null | undefined
   let kind = NaN, at = NaN, swim: SmallSwim | undefined
@@ -39,7 +38,7 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
   else skins.now()
 
   function place(t: number) {
-    const plan = leads(), beluga = family.belugaHome?.()
+    const plan = leads(), beluga = whiteWhales()
     if (plan !== prior || white !== beluga || worldSeaKind.value !== kind) {
       prior = plan
       white = beluga
