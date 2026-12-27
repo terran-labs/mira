@@ -74,9 +74,12 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(yeti).toBeTruthy()
     expect(yeti.kind).toBe('through-tunnel')
     expect(yeti.archetype).toBe('tight-tunnel')
+    expect(yeti.x).toBeCloseTo(-534.0, 2)
+    expect(yeti.z).toBeCloseTo(-198.0, 2)
     expect(yeti.length).toBe(82)
+    expect(yeti.clearRadius).toBeCloseTo(69.0, 2)
     const hash = createHash('sha256').update(JSON.stringify(caverns)).digest('hex').slice(0, 16)
-    expect(hash).toBe('4b8571782ae26f05')
+    expect(hash).toBe('2b4dcc536caa676f')
   })
 
   it('defers distant Yeti sanctuary 1 m near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {
