@@ -19,6 +19,7 @@ import { jetScale } from './jetgen/size'
 import { stepTailFold, tailFoldWanted, type TailFoldQuery } from './jetgen/tailFoldState'
 import { BodyWriter } from './bodyWrite'
 import { RayCaster } from './rayCast'
+import { addWheelSurface, reactAt, supportingVehicle, vehicleLoad } from './chassis/VehicleContact'
 import { castWheelGround } from './chassis/WheelContact'
 import { progressiveSuspensionLoad } from './chassis/WheelSuspension'
 import { frictionCircle } from './chassis/BrushDrivetrain'
@@ -271,6 +272,7 @@ const JET_OMNI_CTX = {} as OmniTireContext
 const JET_OMNI_OUT = createOmniTireResult()
 
 interface GearStrutSample {
+  target: RAPIER.RigidBody | null
   hit: boolean
   toi: number
   px: number; py: number; pz: number
@@ -345,7 +347,7 @@ export class Jet extends Vehicle {
   private gearHasContact():boolean { return this.colliderHasGroundContact(this.gearCollider) }
   private readonly rays = new RayCaster(GEAR_STRUTS.length + 1)
   private readonly gearStruts: readonly GearStrutSample[] = GEAR_STRUTS.map(() => ({
-    hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
+    target: null, hit: false, toi: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0,
   }))
   private rayDeckY = -Infinity
   /** Cast one landing-gear ground ray through shared WheelContact filters (`EXCLUDE_SENSORS`). */
@@ -374,6 +376,7 @@ export class Jet extends Vehicle {
       const oz = p.z + r20 * lx + r21 * ly + r22 * lz
       const hit = this.castGearRay(ox, oy, oz, dx, dy, dz, reach, k)
       const out = this.gearStruts[k]
+      out.target = hit ? supportingVehicle(hit.collider) : null
       if (hit && hit.normal.y > 0.35) {
         out.hit = true
         out.toi = hit.timeOfImpact
@@ -402,6 +405,7 @@ export class Jet extends Vehicle {
    * slide the Jet sideways while static rest height stays pinned to `REST_HEIGHT.jet`.
    */
   private applyGearRollout(
+    dt: number,
     velNow: RAPIER.Vector, rawW: RAPIER.Vector,
     r00: number, r10: number, r20: number,
     r01: number, r11: number, r21: number,
@@ -437,9 +441,13 @@ export class Jet extends Vehicle {
       const ny = useOmni ? owc.ny : st.ny
       const nz = useOmni ? owc.nz : st.nz
       const rx = px - com.x, ry = py - com.y, rz = pz - com.z
-      const pvx = velNow.x + rawW.y * rz - rawW.z * ry
-      const pvy = velNow.y + rawW.z * rx - rawW.x * rz
-      const pvz = velNow.z + rawW.x * ry - rawW.y * rx
+      const target = useOmni ? owc.target : st.target
+      const point = { x: px, y: py, z: pz }
+      const surface = target?.velocityAtPoint(point)
+      const vx = velNow.x - (surface?.x ?? 0), vy = velNow.y - (surface?.y ?? 0), vz = velNow.z - (surface?.z ?? 0)
+      const pvx = vx + rawW.y * rz - rawW.z * ry
+      const pvy = vy + rawW.z * rx - rawW.x * rz
+      const pvz = vz + rawW.x * ry - rawW.y * rx
       const vN = pvx * nx + pvy * ny + pvz * nz
       const comp = st.hit ? restLen - st.toi : 0
       // Pure one-way progressive touchdown compression damper when omni-tire contact is inactive;
@@ -450,6 +458,7 @@ export class Jet extends Vehicle {
         const bumpComp = Math.max(0, (comp - travel * 0.5) / (travel * 0.5))
         oleo = Math.min(share * g * 4, progressiveSuspensionLoad(0, damper, 0, bumpComp, 0, 1.5))
       }
+      oleo = vehicleLoad(target, oleo, vN, mass, GEAR_STRUTS.length, dt, g)
       // Project hull forward (-Z) into the true surface tangent plane to separate rollout from sideways slip.
       const fDotN = -r02 * nx - r12 * ny - r22 * nz
       let tfx = -r02 - fDotN * nx, tfy = -r12 - fDotN * ny, tfz = -r22 - fDotN * nz
@@ -460,8 +469,8 @@ export class Jet extends Vehicle {
       if (trLen > 1e-4) { trx /= trLen; try_ /= trLen; trz /= trLen } else { trx = r00; try_ = r10; trz = r20 }
 
       // Use translational velNow for tangent slip so on-pad hover yaw turning is never fought by strut yaw damping.
-      const vFwd = velNow.x * tfx + velNow.y * tfy + velNow.z * tfz
-      const vSide = velNow.x * trx + velNow.y * try_ + velNow.z * trz
+      const vFwd = vx * tfx + vy * tfy + vz * tfz
+      const vSide = vx * trx + vy * try_ + vz * trz
       const normalSupport = useOmni ? owc.normalForce : oleo
       const strutLoad = Math.max(normalSupport, share * g * ny * liftUnload)
       let side = 0, along = 0
@@ -482,6 +491,7 @@ export class Jet extends Vehicle {
       const tFx = trx * side + tfx * along
       const tFy = try_ * side + tfy * along
       const tFz = trz * side + tfz * along
+      reactAt(target, point, nFx + tFx, nFy + tFy, nFz + tFz, dt)
       gfx += nFx + tFx; gfy += nFy + tFy; gfz += nFz + tFz
       gtx += ry * nFz - rz * nFy; gty += rz * nFx - rx * nFz; gtz += rx * nFy - ry * nFx
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, GEAR_ROLL_RELIEF, GEAR_ARM_SCRATCH)
@@ -615,6 +625,11 @@ export class Jet extends Vehicle {
     // shared frictionCircle provides directional tyre/skid traction and slope holding.
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
+    // Mk2's raised cockpit, separate from the hull that slides under ice.
+    addWheelSurface(game.world, this.body, new Float32Array([
+      0, .25, -2.75, -.28, .42, -1.6, .28, .42, -1.6,
+      -.16, .71, -1.6, .16, .71, -1.6, 0, .48, -.7,
+    ]).map(v => v * size))
     this.model = new GameJet(this)
     this.object.add(this.model.object)
     this.ridePosition.position.copy(this.model.eye)
@@ -1008,7 +1023,7 @@ export class Jet extends Vehicle {
       }
     }
     if ((rayGearHit || this.omniTireContacts > 0) && weight > 0) {
-      this.applyGearRollout(velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
+      this.applyGearRollout(dt, velNow, rawW, r00, r10, r20, r01, r11, r21, r02, r12, r22, mass, weight, liftUnload, isThrusting)
     }
     if(drag>0){const s=Math.max(0,1-drag*dt);this.writer.setLinvel(this.vBuf5.set(velNow.x*s,velNow.y*s,velNow.z*s))}
     if(angularDrag>0){const s=Math.max(0,1-angularDrag*dt);this.writer.setAngvel(this.vBuf5.set(rawW.x*s,rawW.y*s,rawW.z*s))}
