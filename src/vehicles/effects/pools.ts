@@ -53,10 +53,10 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
-import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
+import { groundHit, lampAxis, lampRangeScale, lampWetness, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
-import { rideNearFade } from './rideLamp'
+import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
   POOL_BEAM_COLOUR, POOL_CORE, POOL_CORE_POWER, POOL_INV_DIST_MAX, POOL_MAX_SHAPE, POOL_PEAK, POOL_REFERENCE,
   clearActivePoolLight, setActivePoolLight,
@@ -76,9 +76,9 @@ export const groundPools = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-// A 60 m lamp with a 30 degree spread fits within 36 cells even at 2 m cave-mouth refinement.
-// Open-ground pools stay on the usual 4 m lattice; finer worlds use a power-of-two multiple of pitch.
-const MAX_CELLS = 36
+// 56 cells holds 110 m at 2 m pitch (every vehicle's dry Ride beam on steep #1352 curved hills)
+// and 220 m at 4 m pitch (every vehicle's underwater beam), preventing coarse 8 m cutouts (#912).
+const MAX_CELLS = 56
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
 const LIFT = 0.06
@@ -101,6 +101,9 @@ export interface PoolSource {
   /** The local driver's Ride view only (rideLamp.ts): metres from the lamp where its light starts and is full. */
   readonly near0?: number
   readonly near1?: number
+  /** Far-beam strength multiplier beyond `near1` and rough-ground grazing lift (#912). */
+  readonly farRatio?: number
+  readonly graze?: number
   /** True for the player's own fallback pool when real SpotLights are off (#1179). */
   readonly local?: boolean
   /** True for the local vehicle when `cave-rock` evaluates the analytical headlight beam directly (#1254). */
@@ -146,7 +149,7 @@ let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSprea
  * strength, beneath, tint, lamp (place and cosine of its spread), axis (and reach) and the ice's edge. A frame's
  * pools are then one upload, not eight.
  */
-const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, STRIDE = 20
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, STRIDE = 21
 
 export class GroundPools {
   readonly mesh: T.Mesh
@@ -180,6 +183,9 @@ export class GroundPools {
     at('poolAxis', 4, AXIS)
     // Metres to the edge of the ice it lies on; ICE_EDGE_FAR where there is none near.
     at('poolEdge', 1, EDGE)
+    // Signed depth below the local water surface (waterY - groundY, metres; -100 well inland)
+    // so the fragment shader splits above/below water at the exact sub-pixel waterline (#912).
+    at('poolWaterDelta', 1, WATER_DELTA)
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
@@ -224,6 +230,7 @@ export class GroundPools {
       if (distSq > POOL_RANGE_SQ) continue
       const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
       const strength = s.strength * fade, near0 = s.near0 ?? 0, near1 = s.near1 ?? 0
+      const rawFarRatio = s.farRatio ?? 1, rawGraze = s.graze ?? 0
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
       // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
@@ -237,10 +244,20 @@ export class GroundPools {
       const lz = o.position.z + uyZ * py + uzZ * pz
       lamp.set(lx, ly, lz)
       let scale = 1
-      if (underwaterReachScale.value > 1 && groundAt) {
+      let submerged = 0
+      if (groundAt) {
         const level = heightAt(lx, lz)
-        if (level > ly && level > groundAt(lx, lz) + .01) scale = lampRangeScale(level - ly)
+        if (level > ly && level > groundAt(lx, lz) + .01) {
+          const depth = level - ly
+          submerged = lampWetness(depth)
+          if (underwaterReachScale.value > 1) scale = lampRangeScale(depth)
+        }
       }
+      // Underwater pools already receive `rangeGain = scale^2` in the shader; taper #912's dry-road
+      // `farRatio` and `graze` off smoothly on submergence so they never double-stack (#912).
+      const dryShare = 1 - submerged
+      const farRatio = 1 + (rawFarRatio - 1) * dryShare
+      const graze = rawGraze * dryShare
       const reach = pose.reach * scale
       lampAxis(pose, lower, scale)
       const lay = lower.y, laz = lower.z
@@ -260,7 +277,7 @@ export class GroundPools {
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
       if (s.local === true) {
-        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1)
+        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze)
         localUpdated = true
       }
       // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
@@ -302,7 +319,47 @@ export class GroundPools {
         // Near a cave mouth (unsealed), refine both hill and floor sheets to half-cell pitch (2 m
         // on a 4 m world) on the exact same lattice so a steep 3 m mouth opening never falls
         // between 4 m vertices and both sheets cross-fade cleanly with zero dark band (#1254).
-        const basePitch = cave !== null && !cave.sealed ? cell * 0.5 : cell
+        // For the local dry pool, also refine to half-cell pitch whenever the beam crosses steep
+        // curved terrain (#1352 bicubic > 32 deg) whose 2 m midpoint bows past LIFT, keeping the
+        // pool flush with the 2 m phone clipmap with zero extra vertices on flat roads (#912).
+        let needHalfPitch = cave !== null && !cave.sealed
+        let steepTerrain = false
+        if (!needHalfPitch && s.local === true && submerged === 0 && cell >= 4) {
+          const probeReach = Math.min(reach, 72)
+          const halfCell = cell * 0.5
+          const halfRad = cachedTanSpread * 0.55
+          const steepDelta = cell * 0.6
+          for (let k = 1; k <= 6 && !needHalfPitch; k++) {
+            const dist = probeReach * (k / 6)
+            const cx = lx + alongX * dist, cz = lz + alongZ * dist
+            const side = dist * halfRad
+            for (let sgn = -1; sgn <= 1; sgn++) {
+              const px = cx - alongZ * (side * sgn), pz = cz + alongX * (side * sgn)
+              const x0 = origin + cell * Math.floor((px - origin) / cell)
+              const z0 = origin + cell * Math.floor((pz - origin) / cell)
+              const h00 = surfaceAt(x0, z0)
+              const h10 = surfaceAt(x0 + cell, z0)
+              const h01 = surfaceAt(x0, z0 + cell)
+              const mid = surfaceAt(x0 + halfCell, z0 + halfCell)
+              const edgeMid = surfaceAt(x0 + halfCell, z0)
+              if (
+                Math.abs(mid - 0.5 * (h10 + h01)) > 0.03
+                || Math.abs(edgeMid - 0.5 * (h00 + h10)) > 0.03
+                || Math.abs(h10 - h00) > steepDelta
+                || Math.abs(h01 - h00) > steepDelta
+              ) {
+                needHalfPitch = true
+                steepTerrain = true
+                break
+              }
+            }
+          }
+        }
+        const basePitch = needHalfPitch ? cell * 0.5 : cell
+        // Steep terrain at 2 m pitch aligns directly with the phone clipmap ring; keep vertical
+        // lift minimal (polygonOffset provides depth clearance) so steep silhouette edges never
+        // overhang and double-draw with AdditiveBlending onto ground behind them (#912).
+        const patchLift = steepTerrain && !onFloor ? 0.004 : LIFT
         const minPitch = Math.max(maxX - minX, maxZ - minZ) * INV_MAX_CELLS_M1
         const pitch = minPitch <= basePitch ? basePitch : basePitch * (1 << Math.ceil(Math.log(minPitch / basePitch) * INV_LN2))
         const invPitch = 1 / pitch
@@ -323,12 +380,17 @@ export class GroundPools {
             const o = vertexCount++ * STRIDE
             const y = surfaceAt(x, z)
             const there = shareAt === null ? strength : strength * shareAt(x, z)
-            d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
-            // The driver's own pool from the seat eases in over its first metres (#858). Per vertex, so
-            // the shader is unchanged; the fade is several cells long.
-            d[o + STRENGTH] = near1 > 0 ? there * rideNearFade(Math.hypot(x - lx, y - ly, z - lz), near0, near1) : there
+            const waterSurface = !onFloor && hasGroundAt ? heightAt(x, z) : y
+            const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
+            d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
+            // The driver's own pool from the seat eases in over its first metres (#858) and recovers
+            // far-beam power down dry roads (#912); submerged bed vertices lit from dry air keep
+            // 1x farRatio so far-shore underwater beds do not glow under grazing reflections (#912).
+            const vFarRatio = isUnder && submerged === 0 ? 1 : farRatio
+            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, vFarRatio) : there
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
-            d[o + BENEATH] = !onFloor && hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
+            d[o + BENEATH] = isUnder ? 1 : 0
+            d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
@@ -383,6 +445,57 @@ export class GroundPools {
               d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
             }
             d[o + SLOPE + 2] = scale
+            // Dry vertices touching a submerged vertex carry signed depth below that neighbor's
+            // water surface (<= 0) so shoreline triangles split cleanly at waterY per fragment (#912).
+            if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
+              let bestWater = -Infinity
+              if (hasW && d[o - STRIDE + BENEATH] > 0.5) {
+                const w = (d[o - STRIDE + POS + 1] - patchLift) + d[o - STRIDE + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasE && d[o + STRIDE + BENEATH] > 0.5) {
+                const w = (d[o + STRIDE + POS + 1] - patchLift) + d[o + STRIDE + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasN && d[o + north + BENEATH] > 0.5) {
+                const w = (d[o + north + POS + 1] - patchLift) + d[o + north + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasS && d[o + south + BENEATH] > 0.5) {
+                const w = (d[o + south + POS + 1] - patchLift) + d[o + south + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasE && hasN && d[o + STRIDE + north + BENEATH] > 0.5) {
+                const w = (d[o + STRIDE + north + POS + 1] - patchLift) + d[o + STRIDE + north + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasW && hasS && d[o - STRIDE + south + BENEATH] > 0.5) {
+                const w = (d[o - STRIDE + south + POS + 1] - patchLift) + d[o - STRIDE + south + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (bestWater > -Infinity) {
+                d[o + WATER_DELTA] = Math.min(-0.001, bestWater - (d[o + POS + 1] - patchLift))
+              }
+            }
+            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing dry ground
+            // angles past the near foreground in exact parity with HeadlightSpot, with strictly zero
+            // effect on backfaces, submerged beds, Orbit, or remote vehicles.
+            if (graze > 0 && d[o + BENEATH] < 0.5 && d[o + STRENGTH] > 0) {
+              const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
+              const dist = Math.hypot(dx, dy, dz)
+              if (dist > 1e-4) {
+                const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
+                const geomNL = (dy - dx * sxV - dz * szV) / (dist * Math.hypot(sxV, 1, szV))
+                if (geomNL > 1e-4) {
+                  const lifted = rideGrazingIncidence(geomNL, dist, near1, graze)
+                  // Fade vertex grazing gain softly near backface crests (geomNL < 0.015) so rough
+                  // hill crests never bleed an 8x vertex multiplier onto adjacent steep faces (#912).
+                  const crestFade = geomNL < 0.015 ? geomNL * (1 / 0.015) : 1
+                  const gain = 1 + (Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL) - 1) * crestFade
+                  d[o + STRENGTH] *= gain
+                }
+              }
+            }
             if (!hasE || !hasS) continue
             indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
@@ -432,6 +545,7 @@ export class GroundPools {
       this.indices.fill(0, 0, 3)
       this.data[STRENGTH] = 0
       this.data[BENEATH] = 0
+      this.data[WATER_DELTA] = -100
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
@@ -465,16 +579,13 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
   material.name = 'headlamp-pools'
   const tint = attribute('poolTint', 'vec3') as N
-  // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
-  const under = attribute('poolBeneath', 'float') as N
-  const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
   const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
-  const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
+  const vWaterDelta = varying(attribute('poolWaterDelta', 'float') as N, 'vWaterDelta') as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
-  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight), 1/reach^2, 1/(1 - cosSpread) and the
+  // Hoist per-pool strength (scaled by POOL_PEAK), 1/reach^2, 1/(1 - cosSpread) and the
   // ice's edge to one vertex varying.
   const vPoolParams = varying(vec4(
-    (attribute('poolStrength', 'float') as N).mul(halfWeight).mul(POOL_PEAK),
+    (attribute('poolStrength', 'float') as N).mul(POOL_PEAK),
     float(1).div(max(axisA.w.mul(axisA.w), float(1e-6))),
     float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
     attribute('poolEdge', 'float') as N,
@@ -485,8 +596,13 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
+    // Sub-pixel shoreline split (#912): interpolate signed water depth (waterY - groundY) per
+    // fragment so above-water pools stop cleanly at the waterline with zero sawtooth triangles.
+    const under = clamp(vWaterDelta.mul(25).add(0.5), 0, 1).toVar() as N
+    const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
+    const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
     // Nothing past the edge of the ice (#1233): 1 wherever there is no edge near.
-    const st = vPoolParams.x.mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
+    const st = vPoolParams.x.mul(halfWeight).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.
