@@ -34,7 +34,7 @@ import { registerNormalsOnlyPrePassSkip } from '../core/prePassSkip'
 import { SKY_PRESET_NAMES, applySkyPreset } from './sky/presets'
 import {
   diffuseSkyLevel, TWILIGHT_LEVEL, autoExposure, luminance, twilightAmount, twilightTint, betaM, betaR, skyRadiance, wrapHour, solarCoordinates, daylightWindow, smoothstep, horizonColors, moonAmount, lightHandover, nightAmount, nightTint, sanitizeRGB, sunDirection as sunDirectionAt,
-  sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
+  desertLightRadiance, sunE, sunlightColor, lowSunGrade, glowTint, type RGB, type Vec3,
 } from './sky/skyMath'
 import * as P from './sky/skyParams'
 import { nightAmbient, starRadiance } from './sky/airlessLighting'
@@ -1082,6 +1082,7 @@ export function createEnvironment(
   // skip ~10 full skyRadiance / Preetham evaluations + exp/pow calls while staying bit-identical.
   let spRC0 = NaN, spRC1 = NaN, spRC2 = NaN, spR = NaN, spT = NaN, spMC = NaN, spMG = NaN, spNB = NaN, spAt = NaN, spBlue = NaN
   let sunC0 = NaN, sunC1 = NaN, sunC2 = NaN
+  let cachedLightRadiance = skyRadiance
   let midFlatValid = false
   let sunlightValid = false
   let cachedNightSky = 0
@@ -1736,8 +1737,10 @@ export function createEnvironment(
     // The sun's light, the sky's light and the exposure keep the flat-world sky's numbers with
     // the planetary atmosphere on: it changes what the sky and the far air look like, not how
     // the ground is lit.
-    if (!sunSpSame) {
-      horizonColors(sun, sp, hcCached)
+    const lightRadiance = lookIdx === 1 ? desertLightRadiance : skyRadiance
+    if (!sunSpSame || lightRadiance !== cachedLightRadiance) {
+      cachedLightRadiance = lightRadiance
+      horizonColors(sun, sp, hcCached, lightRadiance)
       for (let i = 0; i < 3; i++) {
         hcZenithSan[i] = hcCached.zenith[i]
         hcMeanSan[i] = hcCached.mean[i]
@@ -1776,7 +1779,7 @@ export function createEnvironment(
       if (meter - sun[1] > 1e-3) {
         const c = Math.sqrt(Math.max(0, 1 - meter * meter))
         keySun[0] = termBx * c; keySun[1] = meter; keySun[2] = termBz * c
-        horizonColors(keySun, sp, hcKey)
+        horizonColors(keySun, sp, hcKey, lightRadiance)
         const share = lowSunGrade(meter) * SUNWARD_ADAPT, kt = sanitizeRGB(hcKey.toward, 50), kz = sanitizeRGB(hcKey.zenith, 50)
         for (let i = 0; i < 3; i++) avgSky[i] = (1 - share) * (0.5 * kz[i] + 0.5 * hcKey.side[i]) + share * kt[i]
       }
