@@ -39,7 +39,7 @@ function maps(frozen: boolean) {
   const ctx = { createImageData: vi.fn(() => ({ data: new Uint8ClampedArray(pixels * pixels * 4) })), putImageData() {} }
   const mini = Object.assign(Object.create(Minimap.prototype), {
     terrain, pixels, element: { dataset: {} }, base: { getContext: () => ctx }, cutaways: { prepare() {} },
-    draw() {}, placeNorth() {}, keyChecked: 0, baked: 0,
+    draw() {}, placeNorth() {}, keyChecked: 0, baked: 0, bakes: 0,
   }) as Minimap
   // Give every call a chance to pass the minimap's redraw throttle.
   let drawTime = performance.now()
