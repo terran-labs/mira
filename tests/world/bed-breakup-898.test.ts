@@ -425,4 +425,21 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
       } finally { geo.dispose(); ground.dispose() }
     })
   }
+
+  // The bug this catches: glass mirrors its relief, and lumps read in half precision step wider than a pixel up close, so
+  // Fire's slopes shone with rows of white dots. Other worlds keep the cheaper noise for the same lumps.
+  it('reads the lumps of the glass worlds in full precision where the device draws in half', () => {
+    const ground = createTerrainMaterial(), geo = new T.PlaneGeometry(4, 4, 2, 2)
+    try {
+      const n = geo.getAttribute('position').count
+      geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
+      geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
+      for (const [look, glass] of [[0, true], [5, true], [3, false]] as const) {
+        ground.setLook(look, look === 0, false, 1e6)
+        const { vertex, fragment } = buildStages(new T.Mesh(geo, ground.material), T.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(fragment.includes('fn simplex3F32'), `look ${look}`).toBe(glass)
+        expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `look ${look}`).toEqual([])
+      }
+    } finally { geo.dispose(); ground.dispose() }
+  })
 })

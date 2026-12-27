@@ -1119,7 +1119,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     bedWave(pN),
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
-  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid)).toVar()
+  // The glass worlds mirror their relief, and in half precision its steps are wider than a pixel: rows of white dots (#898).
+  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid), undefined, () => biomeKalraith || biomeSeam).toVar()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
