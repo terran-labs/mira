@@ -124,17 +124,20 @@ export function valley(ctx: Habitat, includeBears: boolean) {
   // Prefer open ground on several sides. A track can be clear yet leave
   // visitors nowhere dry and level to stop between the lake and the forest.
   function openness(s: Site, water: number) {
-    const home = at(s, 13)
+    // Keep both sides of the walk in view. The bull is the one whose
+    // whereabouts a visitor asks for, and he stands on the left.
+    const home = at(s, 13, -2)
     let open = 0
     for (let k = 0; k < 20; k++) {
       const direction = circle(k / 20)
-      for (const r of [12, 21, 31]) {
+      for (const r of [12, 18, 27, 36]) {
         const p = { x: home.x + r * direction.x, z: home.z + r * direction.z }
         const y = ground(p)
         if (y < water || !clear(p.x, p.z, 3.1)) continue
-        const along = { ...p, dx: direction.x, dz: direction.z }
-        if ([at(along, 3), at(along, -3), at(along, 0, 3), at(along, 0, -3)]
-          .every(q => ground(q) >= water && Math.abs(ground(q) - y) < 1)) open++
+        // Room to park level across the length and breadth of a vehicle.
+        if (Math.abs(sampler.heightAt(p.x - 3, p.z) - y) > 1 || Math.abs(sampler.heightAt(p.x + 3, p.z) - y) > 1 ||
+            Math.abs(sampler.heightAt(p.x, p.z - 3) - y) > 1 || Math.abs(sampler.heightAt(p.x, p.z + 3) - y) > 1) continue
+        open += r <= 18 ? 2 : 1
       }
     }
     return open
@@ -181,7 +184,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
               space = score
             }
             // Visit more than the first lake, which can lie in a ravine.
-            if (++choices === 8) break shore
+            if (++choices === 12) break shore
           }
         }
       }
@@ -200,8 +203,14 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     trunks.sort((a, b) => dist2(home, trunk(a)) - dist2(home, trunk(b)))
     // Fir boughs droop almost to the grass, so a family under a neighbour's crown is never seen.
     // Ask for open sky where they dig and play, and only the rubbing tree over the walk there.
-    const covered = (p: Point, own: number) => trunks.some(i => i !== own &&
-      dist2(p, trunk(i)) < (trees[i + 3] * ALPINE_CROWN_RADIUS) ** 2)
+    // The rubbing tree has to be a conifer. A crown over the den can
+    // belong to any tree, including the new stands of redwoods.
+    const covered = (p: Point, own: number) => {
+      for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+        if (i !== own && dist2(p, trunk(i)) < (trees[i + 3] * ALPINE_CROWN_RADIUS) ** 2) return true
+      }
+      return false
+    }
     const open = (s: Site, own: number) => {
       for (const d of [0, 4]) if (covered(at(s, d), own)) return false
       for (const d of [8, 10, 12]) for (const side of [-2, 2]) if (covered(at(s, d, side), -1)) return false
@@ -218,6 +227,7 @@ export function valley(ctx: Habitat, includeBears: boolean) {
         const axis = { ...tree, dx: dir.x, dz: dir.z }
         const s = { ...axis, ...at(axis, .71 + trees[i + 3] * .44) }
         if (bank && dist2(at(s, 10), home) < 15 * 15) continue
+        if (covered(at(s, 10), i)) continue
         if (walkable(s, 0, 12, 2, water, slope) && (!clearing || open(s, i))) return { ...s, tree }
       }
     }
