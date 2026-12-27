@@ -20,9 +20,10 @@
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { shapedGround } from '../architecture/baseFootprint'
+import { type SliceStep, drain } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { hash2, pperlin, smoothstep, subSeed } from './noise'
-import { zoneTop } from './elevationZones'
+import { zoneTopSteps } from './elevationZones'
 import { freshwaterLakesOf } from './forestLayout'
 import { nearCavern } from './caves/cavernLayout'
 import { distanceToPolylineCapped } from './raster'
@@ -254,19 +255,22 @@ const unit10 = (bits: number) => (bits & 1023) / 1023
 const surveys = new WeakMap<object, ForestKinds>()
 
 /** The world's survey, made once and kept with its height field. */
-export function forestKindsOf(data: TerrainData): ForestKinds {
+export function forestKindsOf(data: TerrainData): ForestKinds { return drain(forestKindsSteps(data)) }
+
+/** The same in pieces. */
+export function* forestKindsSteps(data: TerrainData): Generator<SliceStep, ForestKinds> {
   let kinds = surveys.get(data.heights)
-  if (!kinds) { kinds = surveyForestKinds(data); surveys.set(data.heights, kinds) }
+  if (!kinds) { kinds = yield* surveyForestKinds(data); surveys.set(data.heights, kinds) }
   return kinds
 }
 
-function surveyForestKinds(data: TerrainData): ForestKinds {
+function* surveyForestKinds(data: TerrainData): Generator<SliceStep, ForestKinds> {
   const size = data.size, half = size * 0.5
   const n = Math.max(8, Math.round(size / KIND_CELL)), g = size / n
   const res = data.resolution, period = res - 1, invCell = 1 / data.cell
   const heights = data.heights
   const seed = subSeed(data.seed, 1044)
-  const top = zoneTop(data)
+  const top = yield* zoneTopSteps(data)
   const heightAt = (x: number, z: number): number => {
     let ix = Math.round((x + half) * invCell) % period; if (ix < 0) ix += period
     let iz = Math.round((z + half) * invCell) % period; if (iz < 0) iz += period
@@ -285,6 +289,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
     let iz = Math.floor((wrapCoord(z, size) + half) / g) % n; if (iz < 0) iz += n
     return iz * n + ix
   }
+  yield
   const smallTarns: { x: number; z: number; elevation: number; radius: number }[] = []
   for (const lake of freshwaterLakesOf(data)) {
     const span = Math.ceil(lake.radius / g) + 1
@@ -325,6 +330,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
   const wrapN = (i: number) => i < 0 ? i + n : i >= n ? i - n : i
   // Two rounds, so distances carry across the world's wrap.
   for (let round = 0; round < 2; round++) {
+    yield
     for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
       const c = iz * n + ix, up = wrapN(iz - 1) * n, l = wrapN(ix - 1), r = wrapN(ix + 1)
       relax(c, iz * n + l, g); relax(c, up + ix, g); relax(c, up + l, diag); relax(c, up + r, diag)
@@ -343,6 +349,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
   const driftPeriod = Math.max(2, Math.round(size / 420)), driftK = driftPeriod / size
   const patchPeriod = Math.max(4, Math.round(size / 150)), patchK = patchPeriod / size
   for (let iz = 0; iz < n; iz++) for (let ix = 0; ix < n; ix++) {
+    if (ix === 0 && iz % 8 === 0) yield
     const c = iz * n + ix, y = h[c]
     const x = -half + (ix + 0.5) * g, z = -half + (iz + 0.5) * g
     // Broad slope over 32 m, and the hollow or rib over a 48 m ring.
@@ -414,7 +421,7 @@ function surveyForestKinds(data: TerrainData): ForestKinds {
 
   const kinds: ForestKinds = { size, n, top, seed, redwood, pine, aspen, wet: wetOut, lowFlat, even, fir, wood: boxMean(woodRaw, n, 4),
     prospects: { groves: [], clones: [], parks: [] }, groves: [], clones: [], parks: [], woods: [], firErode: 0, stumps: [], tally: { clonesAtEdge: 0, aspenStems: 0 } }
-  chooseSites(data, kinds)
+  yield* chooseSites(data, kinds)
   return kinds
 }
 
@@ -440,7 +447,7 @@ function boxMean(field: Float32Array, n: number, r: number): Float32Array {
   return out
 }
 
-function chooseSites(data: TerrainData, kinds: ForestKinds): void {
+function* chooseSites(data: TerrainData, kinds: ForestKinds): Generator<SliceStep, void> {
   const { size, n, seed } = kinds
   const half = size * 0.5, g = size / n
   const cx = (i: number) => -half + ((i % n) + 0.5) * g
@@ -459,9 +466,10 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   const blocked = (x: number, z: number) => keepOut.some(k => apart(x, z, k.x, k.z) < k.r) || nearCavern(data, x, z, 40)
 
   /** Greedy best sites of a smoothed field, each `gap` from those before it. Ties go to the lower cell. */
-  const pick = (field: Float32Array, count: number, least: number, gap: number, taken: KindPatch[], weight?: (x: number, z: number) => number): { cell: number; score: number }[] => {
+  const pick = function* (field: Float32Array, count: number, least: number, gap: number, taken: KindPatch[], weight?: (x: number, z: number) => number): Generator<SliceStep, { cell: number; score: number }[]> {
     const out: { cell: number; score: number }[] = []
     for (let k = 0; k < count; k++) {
+      yield
       let best = -1, bestScore = 0
       for (let c = 0; c < field.length; c++) {
         let s = field[c]
@@ -486,16 +494,16 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
   const { groves, clones, parks } = kinds.prospects
   const groveRadius = (cell: number, score: number) => 66 + 58 * clamp01(score / 0.6) * (0.75 + 0.25 * unit10(hash2(cell, 3, seed)))
   if (pad) {
-    for (const near of pick(grove, 3, 0.05, 70, [], (x, z) => {
+    for (const near of yield* pick(grove, 3, 0.05, 70, [], (x, z) => {
       const d = apart(x, z, pad.x, pad.z)
       return d < PAD_GROVE_NEAR || d > PAD_GROVE_FAR ? 0 : 1 - 0.25 * (d - PAD_GROVE_NEAR) / (PAD_GROVE_FAR - PAD_GROVE_NEAR)
     })) groves.push({ x: cx(near.cell), z: cz(near.cell), radius: groveRadius(near.cell, near.score), score: near.score, pad: true })
   }
-  for (const s of pick(grove, 6, 0.06, 230, groves)) {
+  for (const s of yield* pick(grove, 6, 0.06, 230, groves)) {
     groves.push({ x: cx(s.cell), z: cz(s.cell), radius: groveRadius(s.cell, s.score), score: s.score })
   }
   // Prospects for pine parks: loose parks with clear grass between them.
-  for (const s of pick(boxMean(kinds.pine, n, 2), 14, 0.22, 150, groves)) {
+  for (const s of yield* pick(boxMean(kinds.pine, n, 2), 14, 0.22, 150, groves)) {
     parks.push({ x: cx(s.cell), z: cz(s.cell), radius: 38 + 24 * unit10(hash2(s.cell, 7, seed)), score: s.score })
   }
   // Prospects for aspen clones: clustered on dry banks around water, clear of roads, road ends,
@@ -541,7 +549,7 @@ function chooseSites(data: TerrainData, kinds: ForestKinds): void {
     return 1
   }
   const bench = boxMean(kinds.aspen, n, 1)
-  for (const s of pick(bench, 36, 0.04, 80, [...groves, ...parks], cloneClear)) {
+  for (const s of yield* pick(bench, 36, 0.04, 80, [...groves, ...parks], cloneClear)) {
     clones.push({ x: cx(s.cell), z: cz(s.cell), radius: 26 + 18 * unit10(hash2(s.cell, 5, seed)), score: s.score })
   }
   kinds.groves = groves.slice(); kinds.clones = clones.slice(); kinds.parks = parks.slice()

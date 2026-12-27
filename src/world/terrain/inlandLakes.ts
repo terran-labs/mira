@@ -14,7 +14,9 @@
  * Lakes keep clear of roads (the roads pass has run), the arrival pad, the world's other water
  * and each other, so no road, pad or other lake is drowned.
  */
-import type { TerrainData, TerrainPass } from './generate'
+import type { SliceStep } from '../../core/sliced'
+import type { TerrainData } from './generate'
+import { slicedPass } from './slicedPass'
 import { HeightSampler } from './sampler'
 import { hash2, subSeed } from './noise'
 import { wrapDelta } from '../../../shared/wrap'
@@ -101,7 +103,7 @@ function carvedHeight(lake: { radius: number; surface: number; depth: number; ke
 }
 
 /** Choose the lakes for `data` (pure: reads the ground, roads, pad and water; writes nothing). */
-export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1a4e)): InlandLake[] {
+export function* planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1a4e)): Generator<SliceStep, InlandLake[]> {
   const s = new HeightSampler(data)
   const size = data.size, half = size / 2
   const n = data.resolution, period = n - 1, cell = data.cell, invCell = 1 / cell
@@ -146,6 +148,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   const gridAligned = Math.abs(SCAN_STEP * invCell - Math.round(SCAN_STEP * invCell)) < 1e-6
   const candidates: Candidate[] = []
   for (let z = -half; z < half; z += SCAN_STEP) {
+    yield
     const iz0 = gridAligned ? (Math.round((z + half) * invCell) % period + period) % period : 0
     for (let x = -half; x < half; x += SCAN_STEP) {
       const ground = gridAligned
@@ -222,7 +225,7 @@ export function planInlandLakes(data: TerrainData, seed = subSeed(data.seed, 0x1
   // The primary lake, beside the pad (#762): a lake on the pad's own valley floor, the nearest that
   // fits, which the arrival's descent faces and a player reaches by driving off the pad; failing one,
   // the best basin at a middle distance.
-  const primary = (pad && valleyLake(data, s, pad, nearRoad, water, seed))
+  const primary = (pad && (yield* valleyLake(data, s, pad, nearRoad, water, seed)))
     ?? candidates.find(c => c.padDistance >= PRIMARY_NEAR + c.radius && c.padDistance <= PRIMARY_FAR + c.radius)
   if (primary) chosen.push(primary)
   for (const c of candidates) {
@@ -313,18 +316,19 @@ function valleyLakeHasWater(s: HeightSampler, c: Candidate, seed: number): boole
  * 0.8 m under it. It is seen through the arrival's descent, which faces it from 520 m, and from the
  * shore a few seconds' drive off the pad.
  */
-function valleyLake(
+function* valleyLake(
   data: TerrainData, s: HeightSampler, pad: { x: number; z: number },
   nearRoad: (x: number, z: number, r: number, roadClear?: number) => boolean,
   water: { x: number; z: number; r: number }[],
   seed: number,
-): Candidate | undefined {
+): Generator<SliceStep, Candidate | undefined> {
   const size = data.size
   const padY = s.heightAt(pad.x, pad.z)
   const minWet1 = Math.ceil(VALLEY_WET * WET_TOTAL)
   let best: Candidate | undefined, bestCost = Infinity
   for (const radius of [85, 65, 48]) {
     for (let d = VALLEY_NEAR + radius; d <= VALLEY_FAR + radius; d += 16) {
+      yield
       // Lower bound on cost at this (radius, d) even if 100% of samples were wet; d only grows.
       if (d - radius - 60 - radius * 0.2 >= bestCost) break
       let needWet = minWet1
@@ -388,6 +392,7 @@ function valleyLake(
   for (const radius of TIER2_RADII) {
     const depth = lakeDepth(radius)
     for (let d = VALLEY_NEAR + radius; d <= TIER2_SHORE_MAX + radius; d += 16) {
+      yield
       if (d - radius - 60 - radius * 0.2 >= best2Cost) break
       let needWet = minWet2
       if (best2Cost < Infinity) {
@@ -475,17 +480,15 @@ export function carveLake(data: TerrainData, lake: InlandLake, seed: number): vo
 }
 
 /** The inland lakes pass: wet landlocked worlds permitted by Biome Canon (#1296 P1). */
-export const inlandLakesPass: TerrainPass = {
-  name: 'inlandLakes',
-  run(data: TerrainData): void {
+export const inlandLakesPass = slicedPass('inlandLakes', function* (data) {
     if (data.settings.dry > 0 || !isLandlocked(data.settings)) return
     if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:inland-lakes')) return
     const seed = subSeed(data.seed, 0x1a4e)
-    const lakes = planInlandLakes(data, seed)
+    const lakes = yield* planInlandLakes(data, seed)
     for (const lake of lakes) {
+      yield
       carveLake(data, lake, seed)
       data.lava.pools.push({ x: lake.x, z: lake.z, radius: lake.radius, surface: lake.surface })
     }
     data.inlandLakes = lakes
-  },
-}
+})

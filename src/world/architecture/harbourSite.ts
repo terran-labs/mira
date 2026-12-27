@@ -1,9 +1,9 @@
 import { MAX_DRIVABLE_RAMP_TAN, type SpaceBasePlan } from './grammar'
-import { districtFootprintClear, planDistrictSite, type Opens } from './siteFootprint'
+import { districtFootprintClear, type planDistrictSite, planDistrictSiteSteps, type Opens } from './siteFootprint'
 import { gradeRefusals, sampleSiteGrade } from './siteGrading'
 import { buildTropicHarbour, HARBOUR_PAD_RADIUS } from './tropicHarbour'
 import type { HeightSampler } from '../terrain/sampler'
-import { drain } from '../../core/sliced'
+import type { SliceStep } from '../../core/sliced'
 
 /** Largest crescent first: a beach that cannot take the full sweep gets a tighter one. */
 export const HARBOUR_SCALES = [1, 0.85, 0.72] as const
@@ -125,15 +125,12 @@ const STRIDE = 61
  * the crescent. A world without one still gets its harbour, on the best open ground: the second
  * pass drops the demand for water and keeps every other rule. `free` is ground no road, liquid, arrival pad or structure
  * has claimed, wet or dry. Only sites that `reachable` accepts, and whose landing still `joins` the rest of the world
- * once the ground is graded, are taken.
+ * once the ground is graded, are taken. A row of beach or a pose at a time (TerrainPass.steps).
  */
-export function fitHarbourSite(...asked: Parameters<typeof fitHarbourSiteSteps>) { return drain(fitHarbourSiteSteps(...asked)) }
-
-/** The same a row of beach or a pose at a time (TerrainPass.steps). */
 export function* fitHarbourSiteSteps(
   sampler: HeightSampler, seed: number, sea: number, free: (x: number, z: number) => boolean,
   reachable: (x: number, z: number) => boolean = () => true,
-  joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
+  joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => Generator<SliceStep, boolean> = function* () { return true },
   opens?: Opens,
   /** Told at every row of beach and every pose checked in full, for the same reason as in `fitFeaturedSite` (#1119). */
   working?: () => void,
@@ -211,12 +208,13 @@ export function* fitHarbourSiteSteps(
       })
       if (!standing) { refuse('a deck, bridge or lane over deep, low or claimed ground'); continue }
       const before = audit && { ...gradeRefusals }
-      const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable, opens)
+      const placed = yield* planDistrictSiteSteps(sampler, core, base => base, x, z, y, yaw, HARBOUR_PAD_RADIUS, dry, reachable, opens)
       if (!placed?.grade.lanes.length) {
         const why = before && Object.keys(gradeRefusals).find(k => gradeRefusals[k] !== before[k])
         refuse(`grading: ${why ?? 'shoulder, landing or road meets the ground'}`)
         continue
       }
+      yield
       const graded = sampleSiteGrade(sampler, placed.grade)
       const traps = harbourTraps(core, (u, v) => graded(...world(u, v)), sea, undefined, !!audit)
       if (audit && minWet) {
@@ -228,7 +226,7 @@ export function* fitHarbourSiteSteps(
         continue
       }
       // Asked last: it copies the whole ground and floods it, where every check above looks only near the crescent.
-      if (!joins(placed)) { refuse('its own banks close the only way to it'); continue }
+      if (!(yield* joins(placed))) { refuse('its own banks close the only way to it'); continue }
       refuse('fits')
       chosen ??= { core, placed, yaw }
       if (!audit) return chosen

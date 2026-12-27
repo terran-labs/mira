@@ -1007,12 +1007,14 @@ function profileConnector(pts: RoadPoint[], startY: number, endY: number): void 
   for (let i = 0; i < n; i++) pts[i].y = y[i]
 }
 
+/** Points of the roads asked of in one piece. */
+const ASKED = 256
 /**
  * Trace a graded terrain-following continuation from the outer end of a ramp runway
  * smoothly into the existing road network (or a specified target point for island loops),
  * so ramp runways never terminate in bare terrain or box canyons (#1325, #1324).
  */
-function planRampConnector(
+function* planRampConnector(
   data: TerrainData,
   sampler: HeightSampler,
   fromPt: RoadPoint,
@@ -1024,7 +1026,7 @@ function planRampConnector(
   piers: readonly ArchPier[],
   targetRoads: readonly { points: readonly RoadPoint[]; closed: boolean }[],
   explicitGoal?: RoadPoint,
-): RoadPoint[] | null {
+): Generator<SliceStep, RoadPoint[] | null> {
   const half = data.size * 0.5
   const dry = data.settings.dry > 0
   const reach = ROAD_FLAT_HALF + ROAD_SHOULDER
@@ -1101,12 +1103,14 @@ function planRampConnector(
     return true
   }
 
+  let asked = 0
   // Check if fromPt already lands within road width of a target road (clear of arrival sightline).
   if (!explicitGoal && clearOfSpawns(fromPt.x, fromPt.z) && clearOfWorldLandmarks(fromPt.x, fromPt.z)) {
     let nearD = Infinity
     let nearPt: RoadPoint | null = null
     for (const tr of targetRoads) {
       for (let i = 0; i < tr.points.length; i++) {
+        if (++asked % ASKED === 0) yield
         const p = tr.points[i]
         if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
         const d = Math.hypot(p.x - fromPt.x, p.z - fromPt.z)
@@ -1127,6 +1131,7 @@ function planRampConnector(
     for (const tr of targetRoads) {
       const step = tr.points.length > 60 ? 4 : 2
       for (let i = 0; i < tr.points.length; i += step) {
+        if (++asked % ASKED === 0) yield
         const p = tr.points[i]
         if (Math.abs(p.x) > half - 24 || Math.abs(p.z) > half - 24) continue
         if (!clearOfSpawns(p.x, p.z) || !clearOfWorldLandmarks(p.x, p.z)) continue
@@ -1249,6 +1254,7 @@ function planRampConnector(
     let divSteps = 0
 
     for (let step = 0; step < 220; step++) {
+      if (step % 8 === 0) yield
       const toX = goal.x - px, toZ = goal.z - pz
       const distGoal = Math.hypot(toX, toZ)
       if (distGoal < 18) {
@@ -1319,6 +1325,7 @@ function planRampConnector(
     }
 
     if (!reached || pts.length < 3) continue
+    yield
     // Smooth horizontal plan while keeping both endpoints pinned.
     const n = pts.length
     const nxArr = new Float64Array(n)
@@ -2165,7 +2172,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
 
     // 2. Trim unused dead-end approach tails and close spillway/summit loops on still-free ground.
     yield
-    finalizeRoads(data)
+    yield* finalizeRoads(data)
     yield
     if (!bundles || bundles.length === 0) {
       tagAddedRoads()
@@ -2210,7 +2217,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
       if (!entry) continue
       const entryPlan = entry.plan
       const entryEnd = endPointOf(entryPlan)
-      const entryConn = planRampConnector(
+      const entryConn = yield* planRampConnector(
         data, s, entryEnd, entryPlan.dx, entryPlan.dz, site, others, poolGrid, archPiers, targetRoads,
       )
 
@@ -2223,7 +2230,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
         if (reverse) {
           const revPlan = reverse.plan
           const revEnd = endPointOf(revPlan)
-          const revConn = planRampConnector(
+          const revConn = yield* planRampConnector(
             data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, localTargets,
           )
           if (revConn !== null) {
@@ -2231,7 +2238,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
             if (tryCommit([entryPlan, revPlan], conns)) continue
           }
           // If reverse cannot join the network directly, try looping reverse back to entryEnd.
-          const loopConn = planRampConnector(
+          const loopConn = yield* planRampConnector(
             data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], entryEnd,
           )
           if (loopConn && loopConn.length >= 2) {
@@ -2242,7 +2249,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
         } else if (landing) {
           const landPlan = landing.plan
           const landEnd = endPointOf(landPlan)
-          const landConn = planRampConnector(
+          const landConn = yield* planRampConnector(
             data, s, landEnd, landPlan.dx, landPlan.dz, site, others, poolGrid, archPiers, localTargets,
           )
           if (landConn !== null) {
@@ -2259,14 +2266,14 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
       if (reverse) {
         const revPlan = reverse.plan
         const revEnd = endPointOf(revPlan)
-        const revConn = planRampConnector(
+        const revConn = yield* planRampConnector(
           data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, targetRoads,
         )
         if (revConn !== null) {
           const conns = revConn.length >= 2 ? [revConn] : []
           if (tryCommit([revPlan], conns)) continue
         }
-        const loopConn = planRampConnector(
+        const loopConn = yield* planRampConnector(
           data, s, revEnd, revPlan.dx, revPlan.dz, site, others, poolGrid, archPiers, [], entryEnd,
         )
         if (loopConn && loopConn.length >= 2) {
@@ -2280,7 +2287,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
         const sx = entryPlan.ox + entryPlan.dx * shortEnd
         const sz = entryPlan.oz + entryPlan.dz * shortEnd
         const shortPlan: RampRoadPlan = { ...entryPlan, end: shortEnd, y1: s.heightAt(sx, sz) }
-        const shortConn = planRampConnector(
+        const shortConn = yield* planRampConnector(
           data, s, endPointOf(shortPlan), shortPlan.dx, shortPlan.dz, site, others, poolGrid, archPiers, targetRoads,
         )
         if (shortConn !== null) {
@@ -2399,7 +2406,7 @@ export const connectRampRoadsPass = slicedPass('connectRampRoads', function* (da
                 }
                 const entry = planRampRoad(data, s, cand, placed, -1, 0, false, poolGrid, archPiers)
                 if (!entry || entry.end - entry.start < 32) continue
-                const entryConn = planRampConnector(
+                const entryConn = yield* planRampConnector(
                   data, s, endPointOf(entry), entry.dx, entry.dz, cand, placed, poolGrid, archPiers, targetRoads,
                 )
                 if (entryConn === null) continue

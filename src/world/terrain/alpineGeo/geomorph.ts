@@ -734,8 +734,9 @@ function dilateGradientMask(src: Uint8Array, n: number): Uint8Array {
   return out
 }
 
-/** Rows of the erosion filter, and cells of the pit flood, done in one piece. */
+/** Rows of the erosion filter and of the last blend, and cells of the pit flood, done in one piece. */
 const EROSION_ROWS = 64
+const COMPOSE_ROWS = 96
 const FLOOD_CELLS = 16384
 
 /** Single-octave 3 x 3 erosion kernel pass, kept small so JIT register allocation stays spill-free. */
@@ -1344,6 +1345,7 @@ export function* alpineGeomorphSteps(grid: GeomorphGrid, options: GeomorphOption
 
   const composeNeed = new Uint8Array(span * span)
   for (let j = 0; j < span; j++) {
+    if (j % COMPOSE_ROWS === COMPOSE_ROWS - 1) yield
     const z = j * cell - half
     let rowNearClear = false
     for (let m = 0; m < padCount; m++) {
@@ -1411,6 +1413,7 @@ export function* alpineGeomorphSteps(grid: GeomorphGrid, options: GeomorphOption
   pitSeedMask.fill(1)
 
   for (let j = 0; j < span; j++) {
+    if (j % COMPOSE_ROWS === COMPOSE_ROWS - 1) yield
     const z = j * cell - half
     for (let m = 0; m < padCount; m++) {
       let dz = z - pads[m].z

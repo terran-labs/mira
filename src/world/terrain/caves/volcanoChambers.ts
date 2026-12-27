@@ -8,6 +8,7 @@
  *
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
+import type { SliceStep } from '../../../core/sliced'
 import { type TerrainData, rimRadius } from '../generate'
 import { subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -277,13 +278,13 @@ function verifyCarveSafety(
   return true
 }
 
-function findSingleVolcanoChamber(
+function* findSingleVolcanoChamber(
   data: TerrainData,
   s: HeightSampler,
   spec: VolcanoChamberSpec,
   existing: readonly CavernPlacement[],
   avoidAngles: readonly number[],
-): CavernPlacement | null {
+): Generator<SliceStep, CavernPlacement | null> {
   const v = data.layout.volcano
   const lake = data.lava.lake
   const lakeX = lake ? lake.x : v.x
@@ -357,6 +358,7 @@ function findSingleVolcanoChamber(
     const rEnd = data.layout.massif ? coneR * 1.02 : coneR * 0.92
     if (rStart >= rEnd) continue
 
+    yield
     for (let r = rStart; r <= rEnd; r += 14) {
       const ex = v.x + ux * r
       const ez = v.z + uz * r
@@ -472,6 +474,7 @@ function findSingleVolcanoChamber(
           }
           // The costly grid audit only for a site that would win: the same site is chosen either way.
           if (score >= bestScore) continue
+          yield
           if (!verifyCarveSafety(data, cand, lakeX, lakeZ, minLakeClearR)) continue
           if (score < bestScore) {
             bestScore = score
@@ -510,10 +513,10 @@ function findSingleVolcanoChamber(
  * central volcano/peak cone, cleanly clear of the caldera lava lake wall, spiral road, and all
  * existing caverns and landmarks (#705 Phase 3).
  */
-export function findVolcanoChambers(
+export function* findVolcanoChambers(
   data: TerrainData,
   existing: readonly CavernPlacement[],
-): CavernPlacement[] {
+): Generator<SliceStep, CavernPlacement[]> {
   const v = data.layout.volcano
   // Skip flat/small central cones that cannot house a deep vaulted flank chamber safely.
   if (v.height < 140 || v.radius < 180) return []
@@ -527,19 +530,19 @@ export function findVolcanoChambers(
     && data.settings.look === LOOK_ALPINE
     && (data.settings.alpineAscent ?? 0) === 1
     && (data.settings.alpineRelief ?? 0) < 4
-  const primary = (!preSierra ? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles)
+  const primary = (!preSierra ? (yield* findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_DEEP, all, usedAngles)) : null)
+    ?? (yield* findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_PRIMARY, all, usedAngles))
+    ?? (yield* findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_COMPACT, all, usedAngles))
+    ?? (yield* findSingleVolcanoChamber(data, s, VOLCANO_CHAMBER_ISLAND, all, usedAngles))
   if (primary) {
     placed.push(primary)
     all.push(primary)
     usedAngles.push(Math.atan2(primary.z - v.z, primary.x - v.x))
   }
 
-  const secondary = (!preSierra ? findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles) : null)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles)
-    ?? findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles)
+  const secondary = (!preSierra ? (yield* findSingleVolcanoChamber(data, s, LAVA_TUBE_DEEP, all, usedAngles)) : null)
+    ?? (yield* findSingleVolcanoChamber(data, s, LAVA_TUBE_PRIMARY, all, usedAngles))
+    ?? (yield* findSingleVolcanoChamber(data, s, LAVA_TUBE_COMPACT, all, usedAngles))
   if (secondary) {
     placed.push(secondary)
     all.push(secondary)

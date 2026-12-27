@@ -19,7 +19,7 @@
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
-import { type SliceStep, drain } from '../../../core/sliced'
+import type { SliceStep } from '../../../core/sliced'
 import { SEA_LEVEL, type TerrainData, rimRadius } from '../generate'
 import { slicedPass } from '../slicedPass'
 import { lavaSurfaceAt } from '../lava'
@@ -30,7 +30,7 @@ import { isLandlocked, worldSeaCaves } from '../settings'
 import { isFreshwaterWorld } from '../worldTraits'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
-import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
+import { type RefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
 import { carveCavern } from './cavernLayout'
 import {
@@ -409,17 +409,18 @@ const COASTAL_GROTTO_FALLBACK: CoastalGrottoSpec = {
  * Scan submarine seamounts and submerged coastal spurs for a swim-through underwater tunnel with
  * both portals open in deep water and `groundBefore < sea - 2` across the entire footprint.
  */
-function findSubmarineThroughTunnel(
+function* findSubmarineThroughTunnel(
   data: TerrainData,
   s: HeightSampler,
   spec: SubmarineThroughSpec,
   existing: readonly CavernPlacement[],
   sea: number,
   slotIndex: number,
+  refusedAt: RefusedAt,
   /** Search grid (m); searched again finer round refused sites where the usual one finds none (#720). */
   STEP = 24,
   around?: readonly [number, number][],
-): SeaCavernPlacement | null {
+): Generator<SliceStep, SeaCavernPlacement | null> {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
@@ -453,7 +454,10 @@ function findSubmarineThroughTunnel(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  yield
+  let looked = 0
   for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    if (++looked % 128 === 0) yield
     const gA = s.heightAt(x, z)
     if (gA < minFloorY || gA > maxFloorY) continue
     const gx = (s.heightAt(x + 8, z) - s.heightAt(x - 8, z)) / 16
@@ -482,7 +486,8 @@ function findSubmarineThroughTunnel(
     if (!sawRidge) continue
 
     const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
-    if (entryFloor === null) { approachRefusedAt.push([x, z]); continue }
+    if (entryFloor === null) { refusedAt.push([x, z]); continue }
+    yield
     cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
     for (let L = spec.minLen; L <= spec.maxLen; L += 12) {
@@ -504,7 +509,7 @@ function findSubmarineThroughTunnel(
 
       cand.length = L
       const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
-      if (exitFloor === null) { approachRefusedAt.push([x, z]); continue }
+      if (exitFloor === null) { refusedAt.push([x, z]); continue }
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
@@ -604,7 +609,7 @@ function findSubmarineThroughTunnel(
  * Scan submarine slopes and submerged cliffs for a single-entry vaulted underwater sea cave
  * (`groundBefore <= sea - 2` everywhere across the footprint, overburden `> 3 m`).
  */
-function findSubmarineChamber(
+function* findSubmarineChamber(
   data: TerrainData,
   s: HeightSampler,
   spec: SubmarineChamberSpec,
@@ -612,10 +617,11 @@ function findSubmarineChamber(
   sea: number,
   slotIndex: number,
   spacingPad: number,
+  refusedAt: RefusedAt,
   /** Search grid (m); searched again finer round refused sites where the usual one finds none (#720). */
   STEP = 22,
   around?: readonly [number, number][],
-): SeaCavernPlacement | null {
+): Generator<SliceStep, SeaCavernPlacement | null> {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
@@ -649,7 +655,10 @@ function findSubmarineChamber(
     ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
   }
 
+  yield
+  let looked = 0
   for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    if (++looked % 128 === 0) yield
     const g = s.heightAt(x, z)
     if (g < minFloorY || g > maxFloorY) continue
     const gx = (s.heightAt(x + 6, z) - s.heightAt(x - 6, z)) / 12
@@ -658,7 +667,8 @@ function findSubmarineChamber(
     if (slopeSq < minSlopeSq || slopeSq > maxSlopeSq) continue
     const slope = Math.sqrt(slopeSq)
     const floor = reachableMouthFloor(s, x, z, gx / slope, gz / slope, g - 0.35, true)
-    if (floor === null) { approachRefusedAt.push([x, z]); continue }
+    if (floor === null) { refusedAt.push([x, z]); continue }
+    yield
     cand.x = x; cand.z = z; cand.y = floor; cand.dirX = gx / slope; cand.dirZ = gz / slope
 
     // Open descending seabed approach in front of mouth, not a knife edge.
@@ -755,11 +765,11 @@ function findSubmarineChamber(
  * Mixes a swim-through seamount tunnel (when a qualifying submarine ridge exists) with wide
  * vaulted single-entry submarine chambers.
  */
-export function findSeaCaves(
+export function* findSeaCaves(
   data: TerrainData,
   existing: readonly CavernPlacement[] = data.caverns ?? [],
   sea: number = SEA_LEVEL,
-): SeaCavernPlacement[] {
+): Generator<SliceStep, SeaCavernPlacement[]> {
   if (!worldHasOceanSeaCaves(data)) return []
   const s = new HeightSampler(data)
   const placed: SeaCavernPlacement[] = []
@@ -767,13 +777,13 @@ export function findSeaCaves(
 
   // 1. Premier swim-through submarine seamount tunnel (chambered seamount first, then wide bore).
   // Finer, round the usual grid's refused sites only, where that grid found none (#720).
-  approachRefusedAt.length = 0
-  let throughCave = findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0)
-    ?? findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0)
-  if (!throughCave && approachRefusedAt.length > 0) {
-    const around = approachRefusedAt.slice()
-    throughCave = findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0, 12, around)
-      ?? findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0, 12, around)
+  const refusedAt: RefusedAt = []
+  let throughCave = (yield* findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0, refusedAt))
+    ?? (yield* findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0, refusedAt))
+  if (!throughCave && refusedAt.length > 0) {
+    const around = refusedAt.slice()
+    throughCave = (yield* findSubmarineThroughTunnel(data, s, SEAMOUNT_CHAMBER_TUNNEL_SPEC, all, sea, 0, refusedAt, 12, around))
+      ?? (yield* findSubmarineThroughTunnel(data, s, SEAMOUNT_BORE_TUNNEL_SPEC, all, sea, 0, refusedAt, 12, around))
   }
   if (throughCave) {
     placed.push(throughCave)
@@ -787,12 +797,12 @@ export function findSeaCaves(
     SUBMARINE_VAULT_TERTIARY,
   ]
   for (let i = 0; i < vaultSpecs.length && placed.length < 3; i++) {
-    approachRefusedAt.length = 0
-    let cave = findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80)
-    const around = approachRefusedAt.slice()
+    const refusedAt: RefusedAt = []
+    let cave = yield* findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80, refusedAt)
+    const around = refusedAt.slice()
     for (const step of [11, 7]) {
       if (cave || around.length === 0) break
-      cave = findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80, step, around)
+      cave = yield* findSubmarineChamber(data, s, vaultSpecs[i], all, sea, placed.length + 1, 80, refusedAt, step, around)
     }
     if (cave) {
       placed.push(cave)
@@ -806,7 +816,7 @@ export function findSeaCaves(
       ...SUBMARINE_VAULT_GENTLE_FALLBACK,
       seedSalt: SUBMARINE_VAULT_GENTLE_FALLBACK.seedSalt + attempt * 17,
     }
-    const cave = findSubmarineChamber(data, s, fbSpec, all, sea, placed.length + 1, 55)
+    const cave = yield* findSubmarineChamber(data, s, fbSpec, all, sea, placed.length + 1, 55, [])
     if (!cave) break
     placed.push(cave)
     all.push(cave)
@@ -1106,10 +1116,6 @@ function attachSubmarineBranches(
  * (Alpine rev >= 2), carves only submerged
  * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
-export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {
-  return drain(excavatedSeaCaveSteps(data, sea))
-}
-
 function* excavatedSeaCaveSteps(data: TerrainData, sea: number): Generator<SliceStep, SeaCavernPlacement[]> {
   if (
     isLandlocked(data.settings)
@@ -1158,12 +1164,13 @@ function* excavatedSeaCaveSteps(data: TerrainData, sea: number): Generator<Slice
   const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
   const added: SeaCavernPlacement[] = []
 
-  const seaCaves = findSeaCaves(data, placed, sea)
+  const seaCaves = yield* findSeaCaves(data, placed, sea)
   const sOcean = new HeightSampler(data)
   const preSierra = isPreSierraSavedAlpine(data.settings)
   for (const sc of seaCaves) {
     yield
     if (!preSierra) attachSubmarineBranches(data, sOcean, sc, placed, sea)
+    yield
     carveCavern(data, sc)
     placed.push(sc)
     added.push(sc)

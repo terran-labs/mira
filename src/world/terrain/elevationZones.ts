@@ -13,6 +13,8 @@
  * elevationZonesShader.ts, kept apart so the terrain worker that places trees never loads the shader library.
  */
 
+import { type SliceStep, drain } from '../../core/sliced'
+
 /** Band floors as shares of the summit height. */
 export interface ZoneBands {
   /** Montane forest begins (below: valley floor and old growth). */
@@ -104,18 +106,35 @@ export const ZONE_TOP_PERCENTILE = 0.995
  * The Sierra layout's summit only scans its own basin (302 m on seeds 373048 and 1, where real peaks reach about
  * 630 m), so bands against it would sit far too low. Cached per height array.
  */
-export function zoneTop(data: { heights: ArrayLike<number> & object; layout: { summitHeight: number } }): number {
+export function zoneTop(data: ZoneGround): number { return drain(zoneTopSteps(data)) }
+
+type ZoneGround = { heights: ArrayLike<number> & object; layout: { summitHeight: number } }
+/** Heights sorted in one piece. */
+const SORT_PIECE = 32768
+/** The same in pieces. */
+export function* zoneTopSteps(data: ZoneGround): Generator<SliceStep, number> {
   let top = TOPS.get(data.heights)
   if (top === undefined) {
     const h = data.heights
-    // A typed array's numeric sort, not a comparator on a boxed array: the same percentile,
+    // Typed arrays' numeric sort, not a comparator on a boxed array: the same percentile,
     // several times faster on a 263k-sample world (#762 startup).
     let count = 0
     for (let i = 0; i < h.length; i++) if (h[i] > 0 && Number.isFinite(h[i])) count++
     const land = new Float64Array(count)
     for (let i = 0, k = 0; i < h.length; i++) if (h[i] > 0 && Number.isFinite(h[i])) land[k++] = h[i]
-    land.sort()
-    const high = land.length ? land[Math.min(land.length - 1, Math.floor(land.length * ZONE_TOP_PERCENTILE))] : 0
+    const parts: Float64Array[] = []
+    for (let from = 0; from < count; from += SORT_PIECE) {
+      yield
+      parts.push(land.subarray(from, from + SORT_PIECE).sort())
+    }
+    // Down from the highest, taking the higher of the parts' ends, to the height at that place in the whole order.
+    let high = 0
+    const ends = parts.map(p => p.length - 1)
+    for (let above = count ? count - Math.min(count - 1, Math.floor(count * ZONE_TOP_PERCENTILE)) : 0; above > 0; above--) {
+      let from = -1
+      for (let p = 0; p < parts.length; p++) if (ends[p] >= 0 && (from < 0 || parts[p][ends[p]] > parts[from][ends[from]])) from = p
+      high = parts[from][ends[from]--]
+    }
     const summit = Number.isFinite(data.layout.summitHeight) ? data.layout.summitHeight : 0
     top = Math.max(summit, high)
     TOPS.set(data.heights, top)

@@ -10,6 +10,7 @@
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
+import type { SliceStep } from '../../../core/sliced'
 import { SEA_LEVEL, type TerrainData } from '../generate'
 import { drivableReach, reachable, publicYetiMeadow, type Reach, evaluateMeadowVista, scoreCampVista, yetiStructureClearance } from '../../creatures/glacialFauna/yetiVista'
 import { YETI_MAX_SLOPE } from '../../creatures/glacialFauna/yetiSpecies'
@@ -407,12 +408,12 @@ function gradeSnowApproach(data: TerrainData, c: CavernPlacement, home: YetiCave
  * Runs at the end of `cavernPass` (before `applyRealHoleOpenings` and `planResidents`) and
  * re-carves only the chosen cavern via `carve`.
  */
-export function upgradeGlacialYetiHomeCave(
+export function* upgradeGlacialYetiHomeCave(
   data: TerrainData,
   placed: readonly CavernPlacement[],
   carve: (data: TerrainData, c: CavernPlacement) => void,
-  onChoose?: (c: CavernPlacement) => void,
-): CavernPlacement | null {
+  onChoose?: (c: CavernPlacement) => Generator<SliceStep, void>,
+): Generator<SliceStep, CavernPlacement | null> {
   if (data.settings.look !== LOOK_GLACIAL || !data.settings.caves || placed.length === 0) return null
 
   const sampler = new HeightSampler(data)
@@ -456,10 +457,11 @@ export function upgradeGlacialYetiHomeCave(
     // 1. Scan for the grand interior Yeti Village Hall & Natural Rock Convection Chimney location
     //    close inside the mouth so the warm firelight, huts, and chimney read from outside and
     //    players drive straight in from the welcome camp.
+    yield
     const bestHall = planVillageHall(data, cleanSampler, c)
     if (!bestHall) continue
     restoreGroundPatch(data, c)
-    onChoose?.(c)
+    if (onChoose) yield* onChoose(c)
     roundSnowRim(data, bestHall.hearthX, bestHall.hearthZ, bestHall.chimneyRimY, bestHall.chimneyRadius)
     const terrace = candidate.terrace
 

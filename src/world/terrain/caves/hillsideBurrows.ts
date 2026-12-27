@@ -11,6 +11,7 @@
  *
  * Pure TypeScript with zero Three.js, DOM, or Rapier imports; deterministic across hosts/workers.
  */
+import { type SliceStep, drain } from '../../../core/sliced'
 import { type TerrainData, rimRadius } from '../generate'
 import { rng, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -260,13 +261,13 @@ export function isPreSierraSavedAlpine(s: TerrainData['settings']): boolean {
  * tubes BEFORE `carveCavern()` runs (#705 Phase 4, #805). Every branch is validated against rock
  * overburden, road, caldera, liquid, pillar, magma-pool, and existing-cavern clearances.
  */
-export function attachCavernBranches(
+export function* attachCavernBranches(
   data: TerrainData,
   s: HeightSampler,
   c: CavernPlacement,
   existing: readonly CavernPlacement[],
   survey = false,
-): void {
+): Generator<SliceStep, void> {
   const preSierra = isPreSierraSavedAlpine(data.settings)
   const kind = c.kind
   if (preSierra && kind !== 'cavern' && kind !== 'volcano-chamber') return
@@ -529,6 +530,7 @@ export function attachCavernBranches(
             if (da <= c.clearRadius + a.radius * a.scale + 8) { safe = false; break }
           }
         }
+        yield
         if (safe) safe = verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts, undefined, survey)
 
         if (safe) {
@@ -558,6 +560,16 @@ export function extendCavernDescent(
   original: CavernPlacement,
   existing: readonly CavernPlacement[],
 ): CavernPlacement {
+  return drain(extendCavernDescentSteps(data, sampler, original, existing))
+}
+
+/** The same in pieces: one descent looked at per step. */
+export function* extendCavernDescentSteps(
+  data: TerrainData,
+  sampler: HeightSampler,
+  original: CavernPlacement,
+  existing: readonly CavernPlacement[],
+): Generator<SliceStep, CavernPlacement> {
   // Preserve bit-identical terrain heightfields on saved pre-Sierra Alpine Ascent worlds (relief < 4).
   if (isPreSierraSavedAlpine(data.settings)) return original
   if (original.kind !== 'cavern' || original.through || original.descent
@@ -621,6 +633,7 @@ export function extendCavernDescent(
             if (c.clearRadius > 180) continue
             if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
 
+            yield
             // Audit the new void densely in its own frame. Use the full pocket crown
             // within its outline and extra cover for smoothing, relief and mesher skin sinks.
             const reachT = Math.abs(bend) + original.tunnelHalf + pocket.length + pocket.pocketRadius + 4
@@ -679,13 +692,13 @@ export function extendCavernDescent(
  * Every mutation is strictly transactional and rolled back if any rock-cover, grade, road, caldera,
  * pillar, magma-pool, or landmark clearance check fails.
  */
-export function attachCavernNetworkEnhancements(
+export function* attachCavernNetworkEnhancements(
   data: TerrainData,
   s: HeightSampler,
   c: CavernPlacement,
   existing: readonly CavernPlacement[],
   survey = false,
-): void {
+): Generator<SliceStep, void> {
   if (isPreSierraSavedAlpine(data.settings)) return
   if (c.realHole || c.shelter || c.kind === 'burrow' || c.kind === 'spring-outlet') return
   const isVolcano = isVolcanoChamber(c)
@@ -759,6 +772,7 @@ export function attachCavernNetworkEnhancements(
           if (branchPlanDistance(br, p2s, p2t) < PILLAR_CLEAR) { pilSafe = false; break }
         }
       }
+      yield
       if (pilSafe && checkPlacementValid(checkPts)) break
       c.chamberLong = origLong; c.chamberWide = origWide; c.chamberHeight = origH
       c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
@@ -828,6 +842,7 @@ export function attachCavernNetworkEnhancements(
             const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
             // Insert immediately before the terminal descent pocket so branches.at(-1) stays the deep pocket.
             c.branches = [...prevBranches.slice(0, -1), br, prevBranches[prevBranches.length - 1]]
+            yield
             if (checkPlacementValid(checkPts)) { placedDeep = true; break }
             c.branches = prevBranches
             c.centreX = prevCX; c.centreZ = prevCZ; c.clearRadius = prevR
@@ -919,6 +934,7 @@ export function attachCavernNetworkEnhancements(
           const prevSubs = c.subBranches
           const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
           c.subBranches = [...subBranches, sub]
+          yield
           if (checkPlacementValid(checkPts)) {
             subBranches.push(sub)
             placedSub = true
@@ -992,6 +1008,7 @@ export function attachCavernNetworkEnhancements(
       const side = Math.sign(a.dirT || 1)
       const midS = (aEndS + bEndS) * 0.5
       const midT = (aEndT + bEndT) * 0.5 + side * 6
+      yield
       tryAddLoop(
         [
           { s: aEndS, t: aEndT },
@@ -1014,6 +1031,7 @@ export function attachCavernNetworkEnhancements(
       const bEndS = endSOf(b), bEndT = endTOf(b)
       const cs = chamberCentreS(c), ct = centreline(c, cs)
       const apexS = cs + c.chamberLong + 16
+      yield
       tryAddLoop(
         [
           { s: aEndS, t: aEndT },
@@ -1043,6 +1061,7 @@ export function attachCavernNetworkEnhancements(
       const side = Math.sign(br.dirT || 1)
       const bowS = (fEndS + targetS) * 0.5 + 4
       const bowT = (fEndT + targetT) * 0.5 + side * 7
+      yield
       if (tryAddLoop(
         [
           { s: fEndS, t: fEndT },
@@ -1063,6 +1082,7 @@ export function attachCavernNetworkEnhancements(
       if (target < c.portal + 14) continue
       const endS = endSOf(br), endT = endTOf(br)
       const t = centreline(c, target)
+      yield
       if (tryAddLoop([
         { s: endS, t: endT },
         { s: target + (endS - target) * 0.4, t: endT },
@@ -1113,6 +1133,7 @@ export function attachCavernNetworkEnhancements(
     const prevCh = c.chambers
     const prevCX = c.centreX, prevCZ = c.centreZ, prevR = c.clearRadius
     c.chambers = [ch]
+    yield
     if (checkPlacementValid(checkPts)) {
       extraChambers.push(ch)
     } else {
@@ -1212,8 +1233,8 @@ export function attachCavernNetworkEnhancements(
 /** Where a ridge ends close to the original portal, turn two crosscuts
  * into the thicker flank and join their vaults behind a central rib.
  * Check the roof over the whole extension, not just the two end points. */
-export function flankCircuit(data: TerrainData, sampler: HeightSampler, site: CavernPlacement,
-  existing: readonly CavernPlacement[]): CavernPlacement | null {
+export function* flankCircuit(data: TerrainData, sampler: HeightSampler, site: CavernPlacement,
+  existing: readonly CavernPlacement[]): Generator<SliceStep, CavernPlacement | null> {
   const first = site.portal + 8, last = site.length
   if (site.through || last - first < 16) return null
   for (const side of [1, -1]) {
@@ -1228,6 +1249,7 @@ export function flankCircuit(data: TerrainData, sampler: HeightSampler, site: Ca
         loops: [{ points: [a, mid, b], halfWidth: 5.2, height: 7.2 }] }
       Object.assign(c, recomputeCavernBounds(c))
       if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+      yield
       const points = [a, mid, b].map(p => toWorld(c, p.s, p.t, { x: 0, z: 0 }))
       if (!verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, points)) continue
       const w = { x: 0, z: 0 }
@@ -1349,14 +1371,14 @@ function clearOfOtherBurrows(
   return true
 }
 
-function findSingleHillsideBurrow(
+function* findSingleHillsideBurrow(
   data: TerrainData,
   s: HeightSampler,
   spec: BurrowSpec,
   saltOffset: number,
   existing: readonly CavernPlacement[],
   placedBurrows: readonly CavernPlacement[],
-): CavernPlacement | null {
+): Generator<SliceStep, CavernPlacement | null> {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt + saltOffset * 17)
   const pad = data.layout.spawns[0]
@@ -1400,6 +1422,7 @@ function findSingleHillsideBurrow(
   const shiftZ = ((seed >>> 12) % STEP)
 
   for (let z = -half + edge + shiftZ; z <= half - edge; z += STEP) {
+    yield
     for (let x = -half + edge + shiftX; x <= half - edge; x += STEP) {
       const g = s.heightAt(x, z)
       if (g < minMouthH || g > maxMouthH) continue
@@ -1483,6 +1506,7 @@ function findSingleHillsideBurrow(
         cand.portal = portal
         cand.centreX = candCX
         cand.centreZ = candCZ
+        yield
         if (!verifyCarveCellsSafe(data, cand, BURROW_ROAD_CLEARANCE, checkPts)) continue
 
         const entryGrade = Math.max(Math.abs(cand.y - ap8) / 8, Math.abs(cand.y - ap16) / 16)
@@ -1509,13 +1533,13 @@ function findSingleHillsideBurrow(
   return best
 }
 
-function findThroughHillBurrow(
+function* findThroughHillBurrow(
   data: TerrainData,
   s: HeightSampler,
   spec: ThroughBurrowSpec,
   existing: readonly CavernPlacement[],
   placedBurrows: readonly CavernPlacement[],
-): CavernPlacement | null {
+): Generator<SliceStep, CavernPlacement | null> {
   const half = data.size / 2
   const seed = subSeed(data.seed, spec.seedSalt)
   const pad = data.layout.spawns[0]
@@ -1553,6 +1577,7 @@ function findThroughHillBurrow(
   let bestScore = Infinity
 
   for (let z = -half + edge; z <= half - edge; z += STEP) {
+    yield
     for (let x = -half + edge; x <= half - edge; x += STEP) {
       const gA = s.heightAt(x, z)
       if (gA < minMouthH || gA > maxMouthH) continue
@@ -1657,6 +1682,7 @@ function findThroughHillBurrow(
           cand.centreX = candCX
           cand.centreZ = candCZ
           cand.clearRadius = clearRadius
+          yield
           if (!verifyCarveCellsSafe(data, cand, BURROW_ROAD_CLEARANCE, checkPts)) continue
 
           let score = 45 * Math.abs(slope - 0.6) + 140 * (dH / L) - Math.min(24, peakCover) * 0.8
@@ -1685,17 +1711,17 @@ function findThroughHillBurrow(
  * across Alpine hills (2 to 3 per world) and all other 8 active worlds + legacy Obsidian (1 to 2 per world),
  * cleanly clear of roads, caldera walls, spawns, rivers, spring caves, structures, and existing caverns (#705 Phase 4).
  */
-export function findHillsideBurrows(
+export function* findHillsideBurrows(
   data: TerrainData,
   existing: readonly CavernPlacement[],
-): CavernPlacement[] {
+): Generator<SliceStep, CavernPlacement[]> {
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all: CavernPlacement[] = [...existing]
   const targetCount = data.settings.look === 2 ? 3 : 2
 
   // 1. Try one short winding through-hill burrow tunnel first (especially fun across Alpine hills & ridge spurs).
-  const throughBurrow = findThroughHillBurrow(data, s, THROUGH_BURROW_SPEC, all, placed)
+  const throughBurrow = yield* findThroughHillBurrow(data, s, THROUGH_BURROW_SPEC, all, placed)
   if (throughBurrow) {
     placed.push(throughBurrow)
     all.push(throughBurrow)
@@ -1703,9 +1729,9 @@ export function findHillsideBurrows(
 
   // 2. Fill remaining slots with cozy single-mouth hillside burrows (falling back to compact/micro specs on gentle/lunar hills).
   for (let slot = placed.length; slot < targetCount; slot++) {
-    const b = findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_PRIMARY, slot, all, placed)
-      ?? findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_COMPACT, slot, all, placed)
-      ?? (placed.length === 0 ? findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_MICRO, slot, all, placed) : null)
+    const b = (yield* findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_PRIMARY, slot, all, placed))
+      ?? (yield* findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_COMPACT, slot, all, placed))
+      ?? (placed.length === 0 ? yield* findSingleHillsideBurrow(data, s, HILLSIDE_BURROW_MICRO, slot, all, placed) : null)
     if (!b) break
     placed.push(b)
     all.push(b)

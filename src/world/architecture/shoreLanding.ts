@@ -16,7 +16,7 @@
  */
 import type { HeightSampler } from '../terrain/sampler'
 import { CHASE_STAND } from '../../core/chaseStand'
-import { type SliceStep, drain } from '../../core/sliced'
+import type { SliceStep } from '../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { curveParam } from '../curveParam'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
@@ -321,14 +321,11 @@ function spotNormalOk(ground: Ground, x: number, z: number): boolean {
 /**
  * `world` is the ground with its base already graded; `standing` is every solid part of it. `free` refuses roads, liquids,
  * structures and the old pad, `joins` asks whether wheels can get from here to the rest of the world. Null when no
- * place shows enough sea: the landing on the base's own lane stays.
+ * place shows enough sea: the landing on the base's own lane stays. In pieces (TerrainPass.steps).
  */
-export function planShoreLanding(...asked: Parameters<typeof planShoreLandingSteps>) { return drain(planShoreLandingSteps(...asked)) }
-
-/** The same a ring of country or a close look at a time (TerrainPass.steps). */
 export function* planShoreLandingSteps(
   world: HeightSampler, court: { x: number; z: number }, standing: readonly Standing[], sea: number,
-  free: (x: number, z: number) => boolean, joins: (landing: ShoreLanding) => boolean, working?: () => void,
+  free: (x: number, z: number) => boolean, joins: (landing: ShoreLanding) => Generator<SliceStep, boolean>, working?: () => void,
 ): Generator<SliceStep, ShoreLanding | null> {
   const bend = curveParam.def.default * Math.sqrt(Math.PI) / world.data.size
   const cell = world.data.cell
@@ -401,6 +398,7 @@ export function* planShoreLandingSteps(
         for (const cut of CUTS) {
           const y = h + cut
           if (y < sea + LOWEST || Math.abs(h - y) > MOST_CUT) continue
+          yield
           const ground = fastPad(world, cx, cz, y)
           const padStats = gradeEarthworkStats(natural, ground, cx, cz, PAD_LEVEL + PAD_TAPER, cell)
           if (padStats.maxCut > MAX_GRADE_CUT || padStats.maxSlope > MAX_BANK_SLOPE) continue
@@ -427,6 +425,7 @@ export function* planShoreLandingSteps(
           }
           let bestWay = -1, bestShown = 0
           for (const way of seaWays) {
+            if (way % 8 === 0) yield
             const avg = tryWay(way)
             if (avg > bestShown) { bestWay = way; bestShown = avg }
           }
@@ -455,7 +454,8 @@ export function* planShoreLandingSteps(
       for (const layout of WING_LAYOUTS) {
         if (!wingsFitRoughly(cx, cz, y, dx, dz, layout)) continue
         const grade = balconyGrade(cx, cz, y, dx, dz, layout, cell)
-        if (!gradeSpares(world.data, grade, free)) continue
+        if (!(yield* gradeSpares(world.data, grade, free))) continue
+        yield
         checked++
         // Verify on the exact heightfield triangles the grade will leave.
         const ground = sampleSiteGrade(world, grade)
@@ -487,7 +487,7 @@ export function* planShoreLandingSteps(
         if (spots.length < MAX_WORLD_VEHICLES || spots[0].x !== cx || spots[0].z !== cz) continue
         const landing: ShoreLanding = { grade, x: cx, y, z: cz, dx: -dx, dz: -dz, spots, sea: shown }
         floods++
-        if (joins(landing)) return landing
+        if (yield* joins(landing)) return landing
         break
       }
     }

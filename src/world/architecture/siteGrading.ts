@@ -19,6 +19,7 @@
  * Pure: no Three.js, DOM or Rapier, so it runs identically in workers, tests, hosts and guests.
  */
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
+import { type SliceStep, drain } from '../../core/sliced'
 import type { TerrainData } from '../terrain/generate'
 import { smoothstep } from '../terrain/noise'
 import type { HeightSampler } from '../terrain/sampler'
@@ -327,9 +328,12 @@ export function sampleSiteGrade(s: HeightSampler, g: SiteGrade): (x: number, z: 
 }
 
 /** Writes a planned grading into the heightfield: pad, terraces and lanes, then the ramp cuts. */
-export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
+export function applySiteGrade(data: TerrainData, g: SiteGrade): void { drain(applySiteGradeSteps(data, g)) }
+
+/** The same some rows at a time. */
+export function* applySiteGradeSteps(data: TerrainData, g: SiteGrade): Generator<SliceStep, void> {
   const n = data.resolution, period = n - 1, heights = data.heights
-  visitGrade(data, g, (i, _x, _z, height) => { heights[i] = height })
+  yield* visitGrade(data, g, (i, _x, _z, height) => { heights[i] = height })
   for (let i = 0; i < n; i++) {
     heights[i * n + period] = heights[i * n]
     heights[period * n + i] = heights[i]
@@ -340,22 +344,25 @@ export function applySiteGrade(data: TerrainData, g: SiteGrade): void {
  * Whether the grade moves no ground that this refuses, out to the end of its tapers. The level ground round a base
  * reached past everything that was checked, and tilted a road that ran beside it.
  */
-export function gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z: number) => boolean): boolean {
+export function* gradeSpares(data: TerrainData, g: SiteGrade, free: (x: number, z: number) => boolean): Generator<SliceStep, boolean> {
   let spared = true
-  visitGrade(data, g, (i, x, z, height) => {
+  yield* visitGrade(data, g, (i, x, z, height) => {
     if (spared && Math.abs(height - data.heights[i]) > 0.05 && !free(x, z)) spared = false
   })
   return spared
 }
 
+/** Rows of a grade visited in one piece. */
+const VISIT_ROWS = 16
 /** Every height sample a grade reaches, with the height it gives. */
-function visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => void): void {
+function* visitGrade(data: TerrainData, g: SiteGrade, visit: (i: number, x: number, z: number, height: number) => void): Generator<SliceStep, void> {
   const n = data.resolution, size = data.size, half = size * 0.5, cell = data.cell
   const heights = data.heights, period = n - 1
   const steps = Math.ceil(g.radius / cell) + 1
   const ix0 = Math.round((wrapCoord(g.cx, size) + half) / cell)
   const iz0 = Math.round((wrapCoord(g.cz, size) + half) / cell)
   for (let dzi = -steps; dzi <= steps; dzi++) {
+    if ((dzi + steps) % VISIT_ROWS === VISIT_ROWS - 1) yield
     const iz = ((iz0 + dzi) % period + period) % period
     const wz = -half + iz * cell
     const ddz = wrapDelta(g.cz, wz, size) // wz - cz

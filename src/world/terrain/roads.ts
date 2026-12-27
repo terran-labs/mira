@@ -1911,7 +1911,7 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
  *  2. Close spillway-cut `foot` / `rim` arcs with smooth loops strictly clear of space bases,
  *     caverns, and spillways.
  */
-export function finalizeRoads(data: TerrainData): void {
+export function* finalizeRoads(data: TerrainData): Generator<SliceStep, void> {
   const pending = pendingRoadFinalizer.get(data)
   if (!pending) return
   pendingRoadFinalizer.delete(data)
@@ -1948,6 +1948,7 @@ export function finalizeRoads(data: TerrainData): void {
     }
   }
 
+  yield
   // Restore untouched terrain cells belonging only to removed dead-end tails.
   if (removedSegments.length > 0) {
     const dirtyCells = new Set<number>()
@@ -1976,7 +1977,9 @@ export function finalizeRoads(data: TerrainData): void {
     const survivingBoxes = surviving.map(makeRoadBox)
     const heights = data.heights
     const roadDist = data.roadDist
+    let restored = 0
     for (const idx of dirtyCells) {
+      if (++restored % 1024 === 0) yield
       // Never undo cells modified by later passes (lava, monument, spaceBases, caverns, seaCaves).
       if (Math.abs(heights[idx] - postHeights[idx]) >= 1e-4) continue
       const ix = idx % n, iz = (idx - ix) / n
@@ -2014,6 +2017,7 @@ export function finalizeRoads(data: TerrainData): void {
     }
   }
 
+  yield
   // 2. Close massif summit rim into a continuous loop (when alpineAscentPass does not own it).
   const v = data.layout.volcano
   if (massifRim && !alpineAscentActive(data)) {
@@ -2148,7 +2152,7 @@ export function finalizeRoads(data: TerrainData): void {
 /** Cut daylight above the switchback and spread fill below it. The road paint
  * retains its normal width. The rounded earthworks only reach into the hillside
  * where the natural slope would otherwise leave a near-vertical wall. */
-function gradeMassifBanks(data: TerrainData): void {
+function* gradeMassifBanks(data: TerrainData): Generator<SliceStep, void> {
   const reach = Math.min(60, data.layout.volcano.radius * 0.2)
   const r2 = reach * reach
   const best = data.roadDist
@@ -2163,6 +2167,7 @@ function gradeMassifBanks(data: TerrainData): void {
   for (let ri = 0; ri < data.roads.length; ri++) {
     const road = data.roads[ri]
     if (road.kind !== 'volcano' && road.kind !== 'rim') continue
+    yield
     const pts = road.points
     const segs = pts.length - 1
     for (let s = 0; s < segs; s++) {
@@ -2233,7 +2238,7 @@ export const roadsPass = slicedPass('roads', function* (data) {
       const { roads, meta } = yield* massifRoads(data, s, style)
       data.roads = roads
       yield
-      gradeMassifBanks(data)
+      yield* gradeMassifBanks(data)
       yield
       const preHeights = legacySave ? null : data.heights.slice()
       flattenRoads(data, data.roads)

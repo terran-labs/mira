@@ -243,7 +243,7 @@ export interface HoleSkin {
 }
 
 /** Build a HoleSkin from precomputed global changed/owned masks and a cavern's owner ID within a tight bbox. */
-function assembleSkinForCells(
+function* assembleSkinForCells(
   data: TerrainData,
   cutCaverns: readonly CavernPlacement[],
   globalChanged: Uint8Array,
@@ -254,7 +254,7 @@ function assembleSkinForCells(
   scanIz0: number,
   scanIx1: number,
   scanIz1: number,
-): HoleSkin {
+): Generator<SliceStep, HoleSkin> {
   const n = data.resolution, cells = n - 1, cell = data.cell, half = data.size / 2
   const sample: RockSample = { value: 0, skin: 0 }
   let ix0 = cells, iz0 = cells, ix1 = -1, iz1 = -1
@@ -360,6 +360,7 @@ function assembleSkinForCells(
 
   const lattice = latticeFor(cell)
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
+    if (ix === ix0 && iz % 2 === 0) yield
     const ci = iz * cells + ix
     if (!isMine(ci)) continue
     const x0 = -half + ix * cell, z0 = -half + iz * cell
@@ -443,11 +444,11 @@ export function buildHoleSkin(data: TerrainData, c: CavernPlacement, owned: Uint
       if (Math.abs(dx) <= 1 && Math.abs(dz) <= 1 && !changed[idx]) ring1[idx] = 1
     }
   }
-  return assembleSkinForCells(
+  return drain(assembleSkinForCells(
     data, [c], changed, ring1, owned, idx => mine[idx] === 1,
     Math.max(0, ix0 - HOLE_RING_WIDTH), Math.max(0, iz0 - HOLE_RING_WIDTH),
     Math.min(cells - 1, ix1 + HOLE_RING_WIDTH), Math.min(cells - 1, iz1 + HOLE_RING_WIDTH),
-  )
+  ))
 }
 
 /**
@@ -584,7 +585,7 @@ export function* realHoleOpeningSteps(data: TerrainData): Generator<SliceStep, R
     const ix1 = Math.min(cells - 1, g.ix0 + g.nx - 2), iz1 = Math.min(cells - 1, g.iz0 + g.nz - 2)
     let minX = cells, minZ = cells, maxX = -1, maxZ = -1
     for (let iz = iz0; iz <= iz1; iz++) {
-      if ((iz - iz0) % 8 === 0) yield
+      if ((iz - iz0) % 2 === 0) yield
       for (let ix = ix0; ix <= ix1; ix++) {
         if (!cellChanged(data, c, ix, iz, sample, yLo, yHi)) continue
         const idx = iz * cells + ix
@@ -648,7 +649,7 @@ export function* realHoleOpeningSteps(data: TerrainData): Generator<SliceStep, R
       const dx = wrapDelta(c.centreX, o.centreX, data.size), dz = wrapDelta(c.centreZ, o.centreZ, data.size)
       if (dx * dx + dz * dz <= r * r) localCaverns.push(o)
     }
-    const skin = assembleSkinForCells(data, localCaverns, globalChanged, globalRing1, owned, idx => owner[idx] === ci, bx0, bz0, bx1, bz1)
+    const skin = yield* assembleSkinForCells(data, localCaverns, globalChanged, globalRing1, owned, idx => owner[idx] === ci, bx0, bz0, bx1, bz1)
     if (skin.insetCells.cellsX === 0) {
       data.caverns[ci].realHole = undefined
       continue

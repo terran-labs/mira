@@ -1,3 +1,4 @@
+import { type SliceStep, drain } from '../../core/sliced'
 import { MAX_WORLD_VEHICLES } from '../../../shared/params'
 import { ARRIVAL_SLOT_RADIUS, slotsWithin } from '../terrain/arrivalSlots'
 import type { HeightSampler } from '../terrain/sampler'
@@ -240,23 +241,29 @@ export function standsLevel(height: (x: number, z: number) => number, { x, z }: 
 }
 
 /** Fit one candidate on its actual terrain. The caller may try another pose without mutating the heightfield. */
-export function planDistrictSite(
+export function planDistrictSite(...asked: Parameters<typeof planDistrictSiteSteps>) { return drain(planDistrictSiteSteps(...asked)) }
+
+/** The same in pieces. */
+export function* planDistrictSiteSteps(
   sampler: HeightSampler, core: SpaceBasePlan, expand: ExpandSpaceBase,
   cx: number, cz: number, targetY: number, yaw: number, plinthRadius: number,
   groundFree: (x: number, z: number) => boolean = () => true,
   /** Fit an arrival too, on a lane that ends on ground this accepts. */
   reachable?: (x: number, z: number) => boolean, opens: Opens = () => true,
-): { plan: SpaceBasePlan; grade: SiteGrade; spots?: Landed['spots']; open?: boolean } | null {
+): Generator<SliceStep, { plan: SpaceBasePlan; grade: SiteGrade; spots?: Landed['spots']; open?: boolean } | null> {
   const c = Math.cos(yaw), sn = Math.sin(yaw)
   const toWorld = (x: number, z: number): [number, number] => [cx + x * c + z * sn, cz - x * sn + z * c]
   const plan = expand(core, (x, z) => sampler.heightAt(...toWorld(x, z)) - targetY)
   if (!plan) return null
+  yield
   if (!districtFootprintClear(plan, core.primitives.length, (x, z) => groundFree(...toWorld(x, z)))) return null
   const site = planSiteGrade(sampler, plan, cx, cz, targetY, yaw, plinthRadius, groundFree)
   if (!site || !gradeFitsFeatures(site, groundFree)) return null
+  yield
   const landed: Landed | { grade: SiteGrade; spots?: undefined; open?: undefined } | null = reachable
     ? planLanding(sampler, plan, site, toWorld, groundFree, reachable, opens) : { grade: site }
-  if (!landed || (reachable && !gradeSpares(sampler.data, site, groundFree))) return null
+  if (!landed || (reachable && !(yield* gradeSpares(sampler.data, site, groundFree)))) return null
+  yield
   const { grade, spots, open } = landed
   const gradeHeight = sampleSiteGrade(sampler, grade)
   const localGrade = (x: number, z: number): number => gradeHeight(...toWorld(x, z)) - targetY

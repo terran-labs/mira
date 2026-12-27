@@ -22,9 +22,9 @@ import { HeightSampler } from '../terrain/sampler'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
 import { generateWorldSpaceBase, selectSpaceBaseArchetype } from './archetypes'
 import type { SpaceBaseArchetypeId, SpaceBasePlan } from './grammar'
-import { applySiteGrade, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
+import { applySiteGradeSteps, maxGradeReach, planSiteGrade, type SiteGrade } from './siteGrading'
 
-import { districtFootprintClear, planDistrictSite, type ExpandSpaceBase } from './siteFootprint'
+import { districtFootprintClear, planDistrictSiteSteps, type ExpandSpaceBase } from './siteFootprint'
 
 export interface SpaceBasePlacement {
   readonly x: number
@@ -427,7 +427,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
               }
               const safe = (x: number, z: number): boolean =>
                 beyondSpawns(x, z, 12) && beatsOccupied(x, z) && groundFree(wrapCoord(x, size), wrapCoord(z, size))
-              const fitted = planDistrictSite(s, plan, expand, cx, cz, targetY, yaw, plinthRadius, safe)
+              const fitted = yield* planDistrictSiteSteps(s, plan, expand, cx, cz, targetY, yaw, plinthRadius, safe)
               if (!fitted) continue
               grade = fitted.grade
               expanded = fitted.plan
@@ -442,7 +442,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
 
       if (!bestSite) continue
 
-      applySiteGrade(data, bestSite.grade)
+      yield* applySiteGradeSteps(data, bestSite.grade)
       const yaw = bestSite.yaw
       const fitted = bestSite.expanded
       if (fitted) {

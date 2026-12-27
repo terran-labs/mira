@@ -40,7 +40,7 @@ import { permitsRoot } from './surface'
 import { alpineRevision, KIND_ALPINE, KIND_DESERT } from './settings'
 import { forestFamilyFor, resolveBiomeContext } from '../biomeCanon'
 
-import { ZONE_ASPECT, ZONE_BANDS, zoneTop } from './elevationZones'
+import { ZONE_ASPECT, ZONE_BANDS, zoneTopSteps } from './elevationZones'
 import {
   SIERRA_BANK_WILLOW_CHANCE, SIERRA_PLANT_HEIGHT, SIERRA_ROOT_DRY_HEIGHT, SIERRA_STAND_MAX,
   SIERRA_TREE_LINE, SIERRA_WILLOW_RADIUS, freshwaterBankCover, freshwaterLakesOf, isMultiLakeWorld,
@@ -58,7 +58,7 @@ import {
   FIR_PULL_MOST, FIR_WOODS, FIR_WOOD_RADIUS, FIR_WOOD_STAND, FOREST_LEAST_TREES, LOG_HEADINGS, REDWOOD_LOG, REDWOOD_LOG_SITE, logHeading, PAD_GROVE_LEAST_TREES,
   PARKS_MOST, PARK_LEAST_PINES, PARK_MERGED_LEAST, PARK_MOST_PINES, PARK_RADIUS_MOST, PARK_SMALL_UNDER, PINE_CROWN_RADIUS, PINE_GAP, REDWOOD_CROWN_RADIUS,
   REDWOOD_FLARE_RADIUS, REDWOOD_TRUNK_GAP, REDWOOD_YOUNG_CROWN_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS, STUMP_GAP, STUMP_RADIUS,
-  aspenCandidates, firStand, forestKindWeights, forestKindsOf, newKindWeights, pineCandidates, redwoodCandidates,
+  aspenCandidates, firStand, forestKindWeights, forestKindsSteps, newKindWeights, pineCandidates, redwoodCandidates,
   type KindPatch, type PlannedTree,
 } from './forestKinds'
 import { plantedBankKind } from './conifers/riparianPlanting'
@@ -539,7 +539,7 @@ export const forestPass = {
     // houseplant" the owner rejected. New worlds plant none until the conifer worker's generated
     // shrub redraws SPECIES.bush; then set SIERRA_BANK_WILLOW_HIDDEN to false. Revision 0 is unchanged.
     const hideWillow = zoned && SIERRA_BANK_WILLOW_HIDDEN
-    const top = zoned ? zoneTop(data) : L.summitHeight
+    const top = zoned ? yield* zoneTopSteps(data) : L.summitHeight
     const zoneFloor = top * ZONE_BANDS.montane * 0.7
     // Highest ground that stays below the subalpine band whatever its aspect and noise (treeElevation's lifts).
     const lowBandTop = top * (ZONE_BANDS.subalpine - ZONE_ASPECT * 0.6 - 0.05)
@@ -621,7 +621,7 @@ export const forestPass = {
     const willowMax = SIERRA_BANK_WILLOW_CHANCE * SIERRA_STAND_MAX * cover
     const endRow = cells + (headlandFirs?.length ? 1 : 0)
     // Kinds of forest (#1044): new multi-lake Alpine worlds only. At 0 nothing below this line differs.
-    const kinds = forestKindsPlanted(data) ? forestKindsOf(data) : undefined
+    const kinds = forestKindsPlanted(data) ? yield* forestKindsSteps(data) : undefined
     const kw = newKindWeights()
     /**
      * The pass's clearances for a tree planted outside the lattice: dry ground gentle enough to hold
@@ -686,7 +686,7 @@ export const forestPass = {
         : data
       const rwS = rwData === data ? s : new HeightSampler(rwData)
       const rwOccupancy = rwData === data ? occupancy : structuralOccupancy(spawns === L.spawns ? rwData : { ...rwData, layout: { ...L, spawns } })
-      const rwKinds = rwData === data ? kinds : forestKindsOf(rwData)
+      const rwKinds = rwData === data ? kinds : yield* forestKindsSteps(rwData)
       // Start from every surveyed prospect, try real trees in each, and keep the sites that hold them.
       rwKinds.groves = rwKinds.prospects.groves.slice()
       kinds.clones = kinds.prospects.clones.slice()

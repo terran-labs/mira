@@ -16,7 +16,7 @@
  *
  * Pure TypeScript with zero Three.js, DOM or Rapier imports, deterministic (see ../noise.ts).
  */
-import { type SliceStep, drain } from '../../../core/sliced'
+import type { SliceStep } from '../../../core/sliced'
 import { type TerrainData, rimRadius } from '../generate'
 import { slicedPass } from '../slicedPass'
 import { smoothstep, subSeed } from '../noise'
@@ -30,8 +30,8 @@ import {
   centreline, chamberCentreS, deriveOpeningParams, floorAt, groundBefore, hasChamber, isSpringOutlet, magmaBasinDrop, springBed, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
 } from './cavernShape'
 import { findVolcanoChambers } from './volcanoChambers'
-import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
-import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescent, flankCircuit, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
+import { type RefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
+import { attachCavernBranches, attachCavernNetworkEnhancements, extendCavernDescentSteps, flankCircuit, findHillsideBurrows, isPreSierraSavedAlpine } from './hillsideBurrows'
 import { drivableReach, publicYetiMeadow } from '../../creatures/glacialFauna/yetiVista'
 import { plantMarsRocks } from '../marsRockLayout'
 import { LOOK_MARS } from '../marsRegolith'
@@ -164,12 +164,12 @@ function clearOfEverything(data: TerrainData, x: number, z: number): boolean {
 }
 
 /** The best hillside for a cavern on this world, or null where none qualifies. */
-export function findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): CavernPlacement | null {
+export function* findCavernSite(data: TerrainData, existing: readonly CavernPlacement[] = []): Generator<SliceStep, CavernPlacement | null> {
   const village = data.settings.look === LOOK_GLACIAL && !publicYetiMeadow(data.seed)
-  return surveyHillsides(data, existing, village ? 8 : 20)
+  return yield* surveyHillsides(data, existing, village ? 8 : 20)
 }
 
-function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[], step: number): CavernPlacement | null {
+function* surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[], step: number): Generator<SliceStep, CavernPlacement | null> {
   const s = new HeightSampler(data)
   const half = data.size / 2
   const seed = subSeed(data.seed, 288)
@@ -196,6 +196,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
   const n = data.resolution, invCell = 1 / data.cell
   const roadDist = data.roadDist
   for (let z = -half + edge; z <= half - edge; z += step) {
+    yield
     const iz = Math.min(n - 1, Math.max(0, Math.round((z + half) * invCell)))
     const rdRow = iz * n
     for (let x = -half + edge; x <= half - edge; x += step) {
@@ -267,6 +268,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
       }
       // The usual pad-facing choice can discard the only hillside facing a base.
       if (reach) {
+        yield
         const meadow = bestWelcomeMeadow(data, s, cand, reach)
         if (meadow && planVillageHall(data, s, cand)) {
           score = -10000 - meadow.score
@@ -279,7 +281,7 @@ function surveyHillsides(data: TerrainData, existing: readonly CavernPlacement[]
     }
   }
   // Refine a sparse search only if every yard is blocked or cut off from the pad.
-  if (step === 8 && bestScore > -9900) return surveyHillsides(data, existing, 2)
+  if (step === 8 && bestScore > -9900) return yield* surveyHillsides(data, existing, 2)
   if (!best) return null
 
   // Where the hill first covers the crown: the portal.
@@ -432,17 +434,18 @@ function clearOfExistingCaverns(
  * `spec`, verifying drivable grade, rock overburden across the ridge (and over any mid-mountain
  * cathedral chamber), and open drivable valley aprons on both sides (#662).
  */
-function findThroughTunnel(
+function* findThroughTunnel(
   data: TerrainData,
   s: HeightSampler,
   spec: TunnelArchetypeSpec,
   existing: readonly CavernPlacement[],
+  refusedAt: RefusedAt,
   /** Search grid (m). A world with no reachable site at the usual 24 m is searched again finer (#720). */
   STEP = 24,
   /** Search only round these points (where the usual grid's sites failed the approach rule). */
   around?: readonly [number, number][],
   survey = false,
-): CavernPlacement | null {
+): Generator<SliceStep, CavernPlacement | null> {
   const half = data.size / 2
   const legacy = isPreSierraSavedAlpine(data.settings)
   if (!legacy && !survey && spec.archetype === 'tight-tunnel') {
@@ -479,7 +482,10 @@ function findThroughTunnel(
 
   const n = data.resolution, invCell = 1 / data.cell
   const roadDist = data.roadDist
+  yield
+  let looked = 0
   for (const [x, z] of searchPoints(half, edge, STEP, around)) {
+    if (++looked % 128 === 0) yield
     // O(1) road-corridor pre-check: clearOfEverything checks roadDist < 34 at ls = -6 and +8, li = 0;
     // roadDist < 26 at the entry mouth guarantees clearOfEverything will reject.
     const ix = Math.min(n - 1, Math.max(0, Math.round((x + half) * invCell)))
@@ -514,7 +520,8 @@ function findThroughTunnel(
     if (!sawRidge) continue
 
     const entryFloor = reachableMouthFloor(s, x, z, dirX, dirZ, gA - 0.35)
-    if (entryFloor === null) { approachRefusedAt.push([x, z]); continue }
+    if (entryFloor === null) { refusedAt.push([x, z]); continue }
+    yield
     cand.x = x; cand.z = z; cand.y = entryFloor; cand.dirX = dirX; cand.dirZ = dirZ
 
     // Search candidate exit mouth lengths where the mountain drops back down to a Valley B floor.
@@ -539,7 +546,7 @@ function findThroughTunnel(
       cand.length = L
       // The exit mouth faces the other way: its approach lane lies beyond it, along +dir.
       const exitFloor = reachableMouthFloor(s, exX, exZ, -dirX, -dirZ, gB - 0.35)
-      if (exitFloor === null) { approachRefusedAt.push([x, z]); continue }
+      if (exitFloor === null) { refusedAt.push([x, z]); continue }
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
@@ -641,9 +648,9 @@ function findThroughTunnel(
           // Test the complete network before committing the cut. A rejected
           // isolated bore must not displace the next viable ridge.
           if (!legacy && !survey) {
-            attachCavernBranches(data, s, candidate, existing)
+            yield* attachCavernBranches(data, s, candidate, existing)
             if ((candidate.branches?.length ?? 0) < 2) continue
-            attachCavernNetworkEnhancements(data, s, candidate, existing)
+            yield* attachCavernNetworkEnhancements(data, s, candidate, existing)
             if (!candidate.loops?.length) continue
           }
           best = candidate
@@ -657,7 +664,7 @@ function findThroughTunnel(
 }
 
 /** Find valley-to-valley through-mountain tunnels (grand cathedral + tight bore) alongside existing caverns (#662). */
-export function findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], survey = false): CavernPlacement[] {
+export function* findMountainTunnels(data: TerrainData, existing: readonly CavernPlacement[], survey = false): Generator<SliceStep, CavernPlacement[]> {
   const s = new HeightSampler(data)
   const placed: CavernPlacement[] = []
   const all = [...existing]
@@ -667,35 +674,35 @@ export function findMountainTunnels(data: TerrainData, existing: readonly Cavern
   // Every spec on the usual grid first. Where that finds no site but refused some for their
   // approach (#720), search finer round those refusals only: the ridges are there, their mouths
   // just need a better spot.
-  const first = <T>(steps: readonly number[], tries: ((step: number, around?: readonly [number, number][]) => T | null)[]): T | null => {
-    approachRefusedAt.length = 0
-    for (const t of tries) { const r = t(steps[0]); if (r) return r }
-    const around = approachRefusedAt.slice()
+  const first = function* (steps: readonly number[], specs: readonly TunnelArchetypeSpec[]): Generator<SliceStep, CavernPlacement | null> {
+    const refusedAt: RefusedAt = []
+    for (const spec of specs) { const r = yield* findThroughTunnel(data, s, spec, all, refusedAt, steps[0], undefined, survey); if (r) return r }
+    const around = refusedAt.slice()
     if (around.length === 0) return null // Nothing refused for its approach: no site to find.
-    for (const step of steps.slice(1)) for (const t of tries) { const r = t(step, around); if (r) return r }
+    for (const step of steps.slice(1)) for (const spec of specs) { const r = yield* findThroughTunnel(data, s, spec, all, refusedAt, step, around, survey); if (r) return r }
     return null
   }
   const preSierra = isPreSierraSavedAlpine(data.settings)
-  const grandSpecs: ((step: number, around?: readonly [number, number][]) => CavernPlacement | null)[] = preSierra
+  const grandSpecs = preSierra
     ? [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
+      GRAND_CATHEDRAL_SPEC,
+      GRAND_CATHEDRAL_FALLBACK_SPEC,
+      ISLAND_CATHEDRAL_SPEC,
     ]
     : [
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_EPIC_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, GRAND_CATHEDRAL_FALLBACK_SPEC, all, st, ar, survey),
-      (st, ar) => findThroughTunnel(data, s, ISLAND_CATHEDRAL_SPEC, all, st, ar, survey),
+      GRAND_CATHEDRAL_EPIC_SPEC,
+      GRAND_CATHEDRAL_SPEC,
+      GRAND_CATHEDRAL_FALLBACK_SPEC,
+      ISLAND_CATHEDRAL_SPEC,
     ]
-  const grand = first([24, 12, 8], grandSpecs)
+  const grand = yield* first([24, 12, 8], grandSpecs)
   if (grand) {
     placed.push(grand)
     all.push(grand)
   }
-  const tight = first([24, 12, 8], [
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_SPEC, all, st, ar, survey),
-    (st, ar) => findThroughTunnel(data, s, TIGHT_BORE_FALLBACK_SPEC, all, st, ar, survey),
+  const tight = yield* first([24, 12, 8], [
+    TIGHT_BORE_SPEC,
+    TIGHT_BORE_FALLBACK_SPEC,
   ])
   if (tight) {
     placed.push(tight)
@@ -917,31 +924,30 @@ function placeSpring(c: CavernPlacement): void {
 /** The original surface exclusions also seed the forest and the solid
  * boulders. Survey on scratch ground so a wider gallery cannot renumber
  * their slots or feed an excavated floor into the next site's search. */
-export function surveyCavernSites(data: TerrainData): TerrainData { return drain(surveyCavernSitesSteps(data)) }
-
-export function* surveyCavernSitesSteps(data: TerrainData): Generator<SliceStep, TerrainData> {
+function* surveyCavernSitesSteps(data: TerrainData): Generator<SliceStep, TerrainData> {
   const ground = { ...data, heights: data.heights.slice(), volcanic: data.volcanic.slice(), caverns: data.caverns?.slice() ?? [] }
   const options = ground.caverns
   const sampler = new HeightSampler(ground)
-  const site = findCavernSite(ground, options)
-  const survey = (c: CavernPlacement) => {
+  const site = yield* findCavernSite(ground, options)
+  const survey = function* (c: CavernPlacement): Generator<SliceStep, void> {
     if (c.kind !== 'burrow') {
-      attachCavernBranches(ground, sampler, c, options, true)
-      if (c === site) c = extendCavernDescent(ground, sampler, c, options)
-      attachCavernNetworkEnhancements(ground, sampler, c, options, true)
+      yield* attachCavernBranches(ground, sampler, c, options, true)
+      if (c === site) c = yield* extendCavernDescentSteps(ground, sampler, c, options)
+      yield* attachCavernNetworkEnhancements(ground, sampler, c, options, true)
     }
+    yield
     easeLips(ground, sampler, c)
     carveCavern(ground, c, true)
     options.push(c)
   }
   yield
-  if (site) survey(site)
+  if (site) yield* survey(site)
   yield
-  for (const t of findMountainTunnels(ground, options, true)) { yield; survey(t) }
+  for (const t of yield* findMountainTunnels(ground, options, true)) { yield* survey(t) }
   yield
-  for (const v of findVolcanoChambers(ground, options)) { yield; survey(v) }
+  for (const v of yield* findVolcanoChambers(ground, options)) { yield* survey(v) }
   yield
-  for (const b of findHillsideBurrows(ground, options)) { yield; survey(b) }
+  for (const b of yield* findHillsideBurrows(ground, options)) { yield* survey(b) }
   yield
   return ground
 }
@@ -970,12 +976,12 @@ function* carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: C
     let c = site
     if (site.kind === 'burrow' || !site.loops?.length || (site.branches?.length ?? 0) < 2) {
       c = { ...site, kind: site.through ? 'through-tunnel' : 'cavern' }
-      attachCavernBranches(data, sampler, c, placed)
-      if (!c.through) c = extendCavernDescent(data, sampler, c, placed)
-      attachCavernNetworkEnhancements(data, sampler, c, placed)
+      yield* attachCavernBranches(data, sampler, c, placed)
+      if (!c.through) c = yield* extendCavernDescentSteps(data, sampler, c, placed)
+      yield* attachCavernNetworkEnhancements(data, sampler, c, placed)
     }
     if (!c.loops?.length || (c.branches?.length ?? 0) < 2) {
-      const flank = flankCircuit(data, sampler, site, placed)
+      const flank = yield* flankCircuit(data, sampler, site, placed)
       if (!flank) continue
       c = flank
     }
@@ -1010,7 +1016,7 @@ export const cavernPass = slicedPass('caverns', function* (data) {
           ...c, ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
         }))
       }
-      const site = findCavernSite(data, placed)
+      const site = yield* findCavernSite(data, placed)
       yield
       // The village survey scores access across carved terrain. Preserve
       // that survey, then undo the uninhabited sites in reverse cut order.
@@ -1020,24 +1026,24 @@ export const cavernPass = slicedPass('caverns', function* (data) {
         const options = placed.slice()
         // Disposable candidate survey: skip branch/loop generation on the ~10 candidates and
         // attach branches/enhancements only to the single winning Yeti home cavern (#1424).
-        const survey = (c: CavernPlacement) => {
-          const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
+        const survey = function* (c: CavernPlacement): Generator<SliceStep, void> {
+          const extended = c === site ? yield* extendCavernDescentSteps(data, sampler, c, options) : c
           carveCavern(data, extended)
           options.push(extended)
         }
-        if (site) survey(site)
+        if (site) yield* survey(site)
         yield
-        for (const t of findMountainTunnels(data, options, true)) { yield; survey(t) }
+        for (const t of yield* findMountainTunnels(data, options, true)) { yield* survey(t) }
         yield
-        for (const v of findVolcanoChambers(data, options)) { yield; survey(v) }
+        for (const v of yield* findVolcanoChambers(data, options)) { yield* survey(v) }
         yield
-        for (const b of findHillsideBurrows(data, options)) { yield; survey(b) }
+        for (const b of yield* findHillsideBurrows(data, options)) { yield* survey(b) }
         yield
-        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern, chosen => {
+        const home = yield* upgradeGlacialYetiHomeCave(data, options, carveCavern, function* (chosen) {
           const idx = options.indexOf(chosen)
           const prior = idx >= 0 ? options.slice(0, idx) : placed
-          attachCavernBranches(data, sampler, chosen, prior)
-          attachCavernNetworkEnhancements(data, sampler, chosen, prior)
+          yield* attachCavernBranches(data, sampler, chosen, prior)
+          yield* attachCavernNetworkEnhancements(data, sampler, chosen, prior)
         })
         for (let i = options.length - 1; i >= placed.length; i--) {
           if (options[i] !== home) restoreGroundPatch(data, options[i])
@@ -1048,10 +1054,10 @@ export const cavernPass = slicedPass('caverns', function* (data) {
         }
       }
       if (site && !glacial) {
-        attachCavernBranches(data, sampler, site, placed)
+        yield* attachCavernBranches(data, sampler, site, placed)
         yield
-        const cavern = extendCavernDescent(data, sampler, site, placed)
-        attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        const cavern = yield* extendCavernDescentSteps(data, sampler, site, placed)
+        yield* attachCavernNetworkEnhancements(data, sampler, cavern, placed)
         if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
           if (wet) placeSpring(cavern)
           easeLips(data, sampler, cavern)
@@ -1060,7 +1066,7 @@ export const cavernPass = slicedPass('caverns', function* (data) {
         }
       }
       yield
-      const tunnels = findMountainTunnels(data, placed)
+      const tunnels = yield* findMountainTunnels(data, placed)
       for (const t of tunnels) {
         yield
         if (wet) placeSpring(t)
@@ -1069,11 +1075,11 @@ export const cavernPass = slicedPass('caverns', function* (data) {
         placed.push(t)
       }
       yield
-      const volcanoChambers = findVolcanoChambers(data, placed)
+      const volcanoChambers = yield* findVolcanoChambers(data, placed)
       for (const vc of volcanoChambers) {
         yield
-        attachCavernBranches(data, sampler, vc, placed)
-        attachCavernNetworkEnhancements(data, sampler, vc, placed)
+        yield* attachCavernBranches(data, sampler, vc, placed)
+        yield* attachCavernNetworkEnhancements(data, sampler, vc, placed)
         if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
         if (wet) placeSpring(vc)
         easeLips(data, sampler, vc)
@@ -1082,7 +1088,7 @@ export const cavernPass = slicedPass('caverns', function* (data) {
       }
     }
     if (legacy && isFeaturePermitted(canonCtx, 'geology:burrows')) {
-      const burrows = findHillsideBurrows(data, placed)
+      const burrows = yield* findHillsideBurrows(data, placed)
       for (const b of burrows) {
         yield
         easeLips(data, sampler, b)

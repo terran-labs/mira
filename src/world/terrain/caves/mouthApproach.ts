@@ -112,8 +112,8 @@ export function approachDrivable(s: HeightSampler, x: number, z: number, dirX: n
   return reachableFloor(s, x, z, dirX, dirZ, floor, floor - 1e-6) >= floor - 1e-6
 }
 
-/** Grid points (x, z) refused for their approach since the last reset: where a finer search looks. */
-export const approachRefusedAt: [number, number][] = []
+/** Grid points (x, z) a finder refused for their approach: where a finer search looks. The caller owns the list, since another world may be searched between two pieces of this one (#1435). */
+export type RefusedAt = [number, number][]
 
 /**
  * The points a finder scans: the whole world at `step`, or, given `around`, only a window of
