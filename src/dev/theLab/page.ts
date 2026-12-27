@@ -104,11 +104,13 @@ export function mountCollection(category: Category, signal: AbortSignal) {
       for (const { value, label } of options) select.add(new Option(label, value))
       lists.set(id, select)
       select.addEventListener('change', async () => {
+        let fault = ''
         try { await now(id)!.set(select.value) } catch (error) {
-          state.textContent = String(error)
+          fault = String(error)
           console.error(error)
         }
         if (version !== request) return
+        state.textContent = fault
         read()
         const url = new URL(location.href)
         for (const [each, list] of lists) {

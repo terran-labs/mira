@@ -30,7 +30,7 @@ import { currentTerrainSettings } from '../../world/terrain/settings'
 import { forEachWildlife } from '../../world/wildlifeRegistry'
 import { studioFloor } from './studio'
 import type { Choice, Model } from './types'
-import { BIOME_CHOICE_NAMES, RECIPE_IDS, WORLD_IDS, type RecipeId } from '../../../shared/recipes'
+import { BIOME_CHOICE_NAMES, RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 
 /** What an animal is doing at a moment of the room's clock, and where. An empty `does` is on the way between two things. */
 export interface Doing {
@@ -119,9 +119,12 @@ export function groundOf(world: string) {
   return ground
 }
 
-/** The worlds a family lives in, as the game itself decides it. */
+/**
+ * The worlds a family lives in, as the game itself decides it. A land that joined another world is still asked for:
+ * the prairie dogs live in the badlands of Mars, which only the badlands' own id opens.
+ */
 export function homesOf(family: CastFamily): string[] {
-  return WORLD_IDS.filter(world => {
+  return RECIPE_IDS.filter(world => {
     applyPlanet(world, SEED, { nameSeed: 1, fresh: true })
     return hasCast({ settings: currentTerrainSettings() }, [family])
   })
