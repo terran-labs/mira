@@ -704,14 +704,14 @@ export class Floes {
         slot = loser
       }
       const solid = floeSolid(plan.shape[i], plan.radius[i])
-      const slab = RAPIER.ColliderDesc.convexHull(solid.slab), keel = RAPIER.ColliderDesc.convexHull(solid.keel)
-      if (!slab || !keel) continue
+      const slabs = solid.slab.flatMap(points => RAPIER.ColliderDesc.convexHull(points) ?? []), keel = RAPIER.ColliderDesc.convexHull(solid.keel)
+      if (slabs.length < solid.slab.length || !keel) continue
       const ice = groups(GROUP_TERRAIN, GROUP_ALL)
       // The top's triangles act as one face: without the flag their seams stop whatever slides over them.
       const top = RAPIER.ColliderDesc.trimesh(solid.top, solid.topIndices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
       slot.colliders.push(
         world.createCollider(top.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
-        world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body),
+        ...slabs.map(slab => world.createCollider(slab.setCollisionGroups(ice).setFriction(surfaceIceSlabFriction.value).setRestitution(0), slot.body)),
         // The underside grips nothing, and takes the lesser friction of any pair: see floeSolid.
         world.createCollider(keel.setCollisionGroups(ice).setFriction(0).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setRestitution(0), slot.body),
       )
@@ -736,15 +736,12 @@ export class Floes {
       if (dx || dz) { p.x += dx; p.z += dz; s.body.setTranslation(p, false) }
       s.body.setNextKinematicTranslation(pNext)
       s.body.setNextKinematicRotation(qNext)
-      // Apply the same tilt curve to both solid faces. The keel stays frictionless.
+      // Apply the same tilt curve to the top and the body. The keel, the last of them, stays frictionless.
       const lean = Math.acos(Math.max(-1, 1 - 2 * (qNext.x * qNext.x + qNext.z * qNext.z))) * 180 / Math.PI
-      const hold = floeHold(lean), [top, slab] = s.colliders
+      const hold = floeHold(lean)
       // Skip small changes while tipping, but always return to full grip at Rapier's float precision.
       const friction = Math.fround(surfaceIceSlabFriction.value * hold)
-      if (Math.abs(top.friction() - friction) > (hold === 1 ? 0 : 0.002)) {
-        top.setFriction(friction)
-        slab.setFriction(friction)
-      }
+      if (Math.abs(s.colliders[0].friction() - friction) > (hold === 1 ? 0 : 0.002)) for (let c = 0; c < s.colliders.length - 1; c++) s.colliders[c].setFriction(friction)
     }
   }
 

@@ -72,6 +72,17 @@ describe('ice under the water on a phone', () => {
     expect(slabDepthCpu(data, 0, 200, 0, ...eye(0.5, 1), BED)).toBe(BED)
   })
 
+  it('is not looked for behind the white shelf of the firm ice, where only a tongue stands', () => {
+    // The bug: a hard-edged white wedge in the water beside the tongue's root, the shelf seen through water cleared for the wall behind it.
+    const data = vecs(), down = 0.5
+    for (let s = 0; s < SLABS; s++) clearSlab(data, 0, s)
+    setSlab(data, 0, 0, TONGUE_SHAPE, 0, 0, TONGUE_RADIUS, 0, 0.5, 0, 0)
+    let rim = TONGUE_RADIUS; while (inside(TONGUE_SHAPE, TONGUE_RADIUS, 0, 0, rim) < 0) rim -= 0.005
+    const found = (edge: number) => slabDepthCpu(data, 0, 0, rim * 0.986 + 0.5 / Math.tan(down), 0, Math.sin(down), Math.cos(down), BED, edge)
+    expect(found(-2)).toBe(BED)
+    expect(found(-30)).toBeCloseTo(0.5, 0)
+  })
+
   it('is the slab\'s own top where a lean has put its rim under water', () => {
     const data = vecs(), r = 10, lean = 0.12
     for (let s = 0; s < SLABS; s++) clearSlab(data, 0, s)

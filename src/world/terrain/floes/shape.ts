@@ -76,7 +76,7 @@ function buildOutline(shape: number): Float32Array {
  * Past the joint it goes on under the slab's top as a lip, so nothing can drop between the two. It is drawn a little
  * short of the slab (`end`), which leaves the crack a player sees.
  */
-export const TONGUE = { hinge: -14.25, joint: 13.75, end: 13.4, lip: 0.35, half: 6.9 } as const
+export const TONGUE = { hinge: -14.25, joint: 13.75, end: 13.6, lip: 0.35, half: 6.9 } as const
 /** Its corners, counter-clockwise: broad where it broke off the shelf, narrower and askew at the slab. */
 const TONGUE_CORNERS: readonly (readonly [number, number])[] = [
   [14.75, -3.4], [14.75, 3.7], [12.6, 5], [6, 6.2], [-2.5, 6.9], [-9, 6.8], [-13.4, 5.9],

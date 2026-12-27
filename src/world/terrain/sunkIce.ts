@@ -18,7 +18,7 @@
  * the two it runs into the wall, or it does not and the sea is as deep as it was.
  */
 import * as THREE from 'three/webgpu'
-import { Fn, If, dot, float, ivec2, min, mix, select, smoothstep, step, vec2, vec4 } from 'three/tsl'
+import { Fn, If, dot, float, ivec2, max, min, mix, select, smoothstep, step, vec2, vec4 } from 'three/tsl'
 import { floeOutline } from './floes/shape'
 
 export const SLABS = 4
@@ -34,6 +34,12 @@ const LOOK = 5
  * stands, as a share of the outline. Its blocks end at different depths, so the sight of it goes over the last FADE.
  */
 const FOOT = 2.1, WALL = 0.986, FADE = 0.55
+/**
+ * A lead's shelf is snow white, drops SHELF_FALL metres per metre and starts SHELF_FROM metres inside the edge
+ * (seaLeads.ts shelfDrop). Only a tongue stands on it. Where the shelf is the first thing met the water closes over it,
+ * as it does along the rest of the edge: cleared for the tongue's wall behind, it showed a hard white wedge.
+ */
+const SHELF_FROM = 4, SHELF_FALL = 0.26
 /** Slowest a line of sight nears the slab's plane, metres down per metre of it: level with the ice it would never arrive. */
 const LEVEL = 0.02
 
@@ -116,13 +122,14 @@ export const sunkIceDepth = (at: (index: number | THREE.Node<'int'>) => THREE.No
     const out = gauge.x.sub(select(top.lessThan(0), float(1), float(WALL))).max(0)
     const met = mix(run.x, run.y, out.div(gauge.x.sub(gauge.y).max(1e-4)).min(1)).mul(down).toVar()
     const foot = run.y.mul(down).toVar()
-    seen.assign(min(seen, mix(met, bed, smoothstep(foot.sub(FADE), foot, met))))
+    const shelf = edge.negate().sub(SHELF_FROM).max(0).mul(SHELF_FALL)
+    seen.assign(min(seen, mix(met, bed, max(smoothstep(foot.sub(FADE), foot, met), smoothstep(-FADE, 0, met.sub(shelf))))))
   })
   return seen
 })()
 
-/** CPU twin of the slabs' part of `sunkIceDepth`, for tests: what is seen at (x, z) along (ex, ey, ez), the unit vector to the camera, over a sea bed `bed` metres down. */
-export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: number, z: number, ex: number, ey: number, ez: number, bed: number): number {
+/** CPU twin of the slabs' part of `sunkIceDepth`, for tests: what is seen at (x, z) along (ex, ey, ez), the unit vector to the camera, over a sea bed `bed` metres down, `edge` from the lead's edge (below 0 in the water). */
+export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: number, z: number, ex: number, ey: number, ez: number, bed: number, edge = -Infinity): number {
   let s = -1, least = 0
   for (let i = 0; i < SLABS; i++) {
     const past = (x - data[base + X].getComponent(i)) ** 2 + (z - data[base + Z].getComponent(i)) ** 2 - data[base + REACH].getComponent(i)
@@ -139,6 +146,6 @@ export function slabDepthCpu(data: readonly THREE.Vector4[], base: number, x: nu
   }
   const a = gauge(first), b = gauge(last)
   const met = (first + (last - first) * Math.min(1, Math.max(0, a - (top < 0 ? 1 : WALL)) / Math.max(1e-4, a - b))) * down
-  const f = Math.min(1, Math.max(0, (met - last * down) / FADE + 1)), fade = f * f * (3 - 2 * f)
+  const f = Math.min(1, Math.max(0, (met - Math.min(last * down, Math.max(0, -edge - SHELF_FROM) * SHELF_FALL)) / FADE + 1)), fade = f * f * (3 - 2 * f)
   return Math.min(bed, met * (1 - fade) + bed * fade)
 }
