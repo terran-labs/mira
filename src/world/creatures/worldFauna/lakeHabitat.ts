@@ -490,6 +490,9 @@ export function evaluateBeaverLodgePose(
   return out
 }
 
+/** The young otter rolls onto its back first, then dives while the adult still floats. */
+export const OTTERS = [{ scale: 1, phase: 0 }, { scale: .84, phase: 10 }] as const
+
 /** The log and its two ends give every client the same axis for a shorter
  * swimming loop when a parked vehicle occupies part of the water. */
 export function otterLoop(home: { x:number; z:number; radius:number }, log: SunkenLogAnchor | undefined, scale:number) {
@@ -539,19 +542,26 @@ export function evaluateRiverOtterPose(
   const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1
   const cycleLen = 44
   const localT = (((safeT + safePhase) % cycleLen) + cycleLen) % cycleLen
-  // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
-  const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
+  // Float after the second barrel roll. For part of this spell both are belly up.
+  const backFloat = smooth01((localT - 22) / 2.4) * (1 - smooth01((localT - 41.6) / 2.2))
 
   const {cx,cz,ax,az,rx,rz,fraction} = loop ?? otterLoop(home,log,safeScale)
   const px = -az, pz = ax
-  const aSpeed = 0.24 * (1 - 0.82 * backFloat)
-  const theta = (safeT + safePhase * 1.37) * 0.24
+  // One lap per round. Ease both through the same stretch of quiet water
+  // so the first to roll over never gets overtaken. Integrate the speed
+  // on the room clock so a new visitor sees the same pair immediately.
+  const rate = TAU / cycleLen
+  const lap = (safeT % cycleLen - 6) * rate // slowest at 28 s, halfway through the shared float
+  const swing = .24 - rate
+  const speed = rate + swing * Math.cos(lap)
+  // Rest on a bend. Leave two seconds of full swimming between the two bodies.
+  const theta = lap + swing / rate * Math.sin(lap) + TAU / 6 - safePhase * .2 * .24
   const u = Math.sin(theta) * rx * fraction
   const v = Math.sin(2 * theta) * 0.5 * rz * fraction
   // A newly parked vehicle can shorten the track in one frame. Keep the
   // same swimming pitch and heading while the animal steers into it.
-  const du = Math.cos(theta) * rx * 0.24
-  const dv = Math.cos(2 * theta) * rz * 0.24
+  const du = Math.cos(theta) * rx * speed
+  const dv = Math.cos(2 * theta) * rz * speed
 
   let x = cx + ax * u + px * v
   let z = cz + az * u + pz * v
@@ -568,7 +578,7 @@ export function evaluateRiverOtterPose(
   const safeSwimY = Math.max(fY + 0.38, Math.min(sY - 0.42, sY - swimDepth))
   const floatY = sY - 0.06
   let y = lerp(safeSwimY, floatY, backFloat)
-  const dy = -Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
+  const dy = -Math.cos(theta * 2.0 + 0.8) * 1.1 * speed * (1 - backFloat)
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0
@@ -610,7 +620,7 @@ export function evaluateRiverOtterPose(
   out.pitch = lerp(swimPitch, -0.18, backFloat)
   out.roll = lerp(rollAngle, Math.PI, backFloat)
   out.submerged = 1 - backFloat
-  out.pace = clamp(aSpeed / 0.24 * (0.75 + 0.25 * (1 - backFloat)), 0.12, 1)
+  out.pace = clamp((1 - .82 * backFloat) * (1 - .25 * backFloat), .12, 1)
   out.rest = backFloat
   out.play = Math.max(corkscrew, backFloat * 0.85, curiousBlend)
   out.visible = true

@@ -2,8 +2,35 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { riverOtter } from '../../src/world/creatures/worldFauna/freshwater'
-import { evaluateRiverOtterPose, newAquaticPose } from '../../src/world/creatures/worldFauna/lakeHabitat'
+import { evaluateRiverOtterPose, newAquaticPose, OTTERS } from '../../src/world/creatures/worldFauna/lakeHabitat'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+
+it('lets the pair drift together, take separate dives and pass the crossing without touching', () => {
+  const home = { x: 0, z: 0, radius: 7.5 }
+  const water = () => 0, bed = () => -4
+  const poses = OTTERS.map(() => newAquaticPose())
+  let together = false, youngDives = false, adultDives = false, closest = Infinity
+  let drift = 0, swim = 0
+  for (let tick = 0; tick <= 44 * 20; tick++) {
+    const { x, z } = poses[0]
+    OTTERS.forEach(({ phase, scale }, i) =>
+      evaluateRiverOtterPose(home, undefined, bed, water, 1800000000 + tick / 20, phase, scale, undefined, poses[i]))
+    const [a, b] = poses
+    const gap = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
+    closest = Math.min(closest, gap)
+    const step = tick ? Math.hypot(a.x - x, a.z - z) : 0
+    if (a.rest === 1 && b.rest === 1) {
+      together ||= gap < 3 && a.roll === Math.PI && b.roll === Math.PI
+      drift = Math.max(drift, step)
+    }
+    if (!a.rest && !b.rest) swim = Math.max(swim, step)
+    adultDives ||= !a.rest && b.rest === 1
+    youngDives ||= !b.rest && a.rest === 1
+  }
+  expect(together && adultDives && youngDives).toBe(true)
+  expect(closest).toBeGreaterThan(1.2) // about one adult from nose to tail
+  expect(drift).toBeLessThan(swim)
+})
 
 it('keeps the stroke continuous as an otter rolls over to float on a long running room clock', () => {
   const water = () => 0, bed = () => -4
@@ -15,9 +42,9 @@ it('keeps the stroke continuous as an otter rolls over to float on a long runnin
   const joints: THREE.Object3D[] = []
   root.traverse(bone => joints.push(bone))
   const previous = joints.map(bone => bone.quaternion.clone())
-  const start = Math.floor(1798154000 / 132) * 132 + 24
+  const start = Math.floor(1798154000 / 132) * 132 + 21
   let largest = 0
-  for (let tick = 0; tick <= 14 * 60; tick++) {
+  for (let tick = 0; tick <= 24 * 60; tick++) {
     const time = start + tick / 60
     const pose = evaluateRiverOtterPose(home, undefined, bed, water, time, 0, 1, undefined, newAquaticPose())
     drive(time, { ...pose, curiosity: 0, turn: 0 })
