@@ -31,6 +31,8 @@ export function smallLife(ctx: IceFaunaContext, group: Group,
     markStaticCurveTree(group)
   })())
   const warm = {
+    // Start the slow mantle pipeline with the ground, before the fleet and hidden scenery.
+    precompileLongestMeshes: () => angels.meshes.filter(mesh => mesh.material.transparent),
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
     warmCpuDuringBatch: (next: (label: string) => Promise<void>) => skins.covered(next,'Small life under the ice'),
