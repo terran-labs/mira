@@ -8,7 +8,7 @@ import { meetReply, meetThrough, type MeetGround } from '../../src/world/creatur
 import { planetHourFor } from '../../src/world/linkStart'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel, seaLevel } from '../../src/world/seaLevel'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { bindDayClock, setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import type { MeetPose } from '../../src/world/Terrain'
@@ -22,7 +22,7 @@ import { sharedTerrain } from './sharedTerrain'
 
 it('keeps Bigfoot in view on the walk between redwoods, alone and joining a friend', () => {
   const seed = 373048
-  applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
+  applyPlanet('alpine', seed, { fresh: true })
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   applyRealHoleOpenings(data)
@@ -44,12 +44,14 @@ it('keeps Bigfoot in view on the walk between redwoods, alone and joining a frie
   const ask = (t: number) => walker.whereabouts('bigfoot', t)!
   let now = 0
   setDayClock(() => now)
+  // As in Environment, resolve the automatic day to the planet's day before asking for the walk.
+  const unbind = bindDayClock()
   try {
     const home = ask(0).about!()
     sunTimeOfDay.value = planetHourFor(home.home, data.size, home.hour!, 0)
     sunDayEpoch.value = 0
     // Representative crossings from the five-second sweep, including all four starts that got only the chase view.
-    for (const t of [65, 70, 75, 165, 245, 500, 750, 840, 920, 1095, 1270, 1445, 1595, 1965]) {
+    for (const t of [55, 60, 155, 165, 245, 345, 525, 725, 985, 1085, 1170, 1355, 1970, 2555]) {
       now = t
       for (const aspect of [390 / 844, 1.6]) {
         const others: { x: number; y: number; z: number }[] = []
@@ -84,6 +86,7 @@ it('keeps Bigfoot in view on the walk between redwoods, alone and joining a frie
       }
     }
   } finally {
+    unbind()
     setDayClock(roomSeconds)
     walker.dispose()
   }
