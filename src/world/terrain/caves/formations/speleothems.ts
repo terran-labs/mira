@@ -158,21 +158,20 @@ export function planSpeleothems(
  * through the shoulder so grazing light continues across the join. */
 function emitDrip(
   bd: WonderBuilder, s: SpeleothemSite, pal: BiomeWonderPalette, lod: WonderLod,
-  sample: RockSampler, small = false,
+  sample: RockSampler, c: CavernPlacement,
 ): boolean {
   const up = s.kind === 'stalagmite'
   const dir = up ? 1 : -1
   const centre = sample(s.x, s.z, s.y, up, up ? 1.5 : 1.2)
   if (!centre) return false
-  const sides = (small ? [9, 6, 5] : [18, 9, 7])[lod]
-  const rings = (small ? [8, 5, 4] : [12, 8, 6])[lod]
-  const base = bd.pos.length / 3
+  const sheet = s.kind === 'curtain'
+  const sides = [18, 9, 7][lod]
   const phase = (s.seed % 251) * (2 * Math.PI / 251)
   const r = s.radius
   const rim: RockHit[] = []
   const rx: number[] = [], rz: number[] = []
   const ribs: number[] = []
-  const flutes = lod === 0 && !small ? 5 : 3
+  const flutes = lod === 0 ? 5 : 3
   for (let i = 0; i < sides; i++) {
     const a = i * Math.PI * 2 / sides + phase
     const rib = Math.sin(flutes * a + phase + 0.57 * Math.sin(a * 2))
@@ -189,45 +188,112 @@ function emitDrip(
     rx.push(dx); rz.push(dz); ribs.push(rib)
   }
   const length = Math.max(0.55, s.length + dir * (s.y - centre.y))
-  for (let j = 0; j < rings; j++) {
-    const t = j < 2 ? 0 : (j - 2) / (rings - 2)
-    const u = j < 2 ? 0 : 0.064 + t * 0.936
-    const taper = up ? Math.pow(1 - t, 0.46) : Math.pow(1 - t, 1.55)
-    const width = j === 0 ? 1 : j === 1 ? 0.68 : (0.35 * taper + 0.024) * (1 + 0.052 * Math.sin(phase + 14 * t))
+  const triangle = (a: number, b: number, d: number) => {
+    if (up) bd.idx.push(a, d, b)
+    else bd.idx.push(a, b, d)
+  }
+  const join = (from: number[], to: number[]) => {
+    for (let i = 0; i < from.length; i++) {
+      const k = (i + 1) % from.length
+      triangle(from[i], from[k], to[i])
+      triangle(from[k], to[k], to[i])
+    }
+  }
+  const point = (x: number, y: number, z: number, host: RockHit, u: number, rib: number) => {
     const f = Math.min(1, 2 * u)
     const wet = f * f * (3 - 2 * f)
     const tone = lerpRGB(pal.stone, pal.wetStone, wet)
+    const light = host.light * (1 + wet * (0.39 + 0.16 * rib))
+    bd.rockData.push(wet ? -wet : host.skin, light, host.glow, host.volcanic)
+    bd.fill.push(host.fill)
+    bd.mouth.push(host.mouth)
+    return bd.vertex(x, y, z, scaleRGB(tone, light), WONDER_MODE_STONE, 0, wet, phase)
+  }
+  let ring: number[] = []
+  for (let j = 0; j < 2; j++) {
+    const row: number[] = []
     for (let i = 0; i < sides; i++) {
-      const rib = ribs[i]
-      const w = width * (1 + (j < 2 ? 0 : 0.095 * rib))
+      const w = j === 0 ? 1 : 0.68
       const x = s.x + rx[i] * w, z = s.z + rz[i] * w
-      const host = j === 0 ? rim[i] : j === 1 ? sample(x, z, centre.y, up, 4 * r) : centre
+      const host = j === 0 ? rim[i] : sample(x, z, centre.y, up, 4 * r)
       if (!host) return false
-      const slope = (rim[i].y - centre.y) * w * (1 - t)
-      const y = j === 0 ? host.y - dir * host.embed : j === 1 ? host.y + dir * 0.042
-        : centre.y + slope + dir * u * length
-      if (j < 2) bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, j === 0 ? 1 : 0.88)
-      const light = host.light * (1 + wet * (0.49 + 0.12 * rib))
-      bd.rockData.push(j < 2 ? host.skin : -wet, light, host.glow, host.volcanic)
-      bd.fill.push(host.fill)
-      bd.mouth.push(host.mouth)
-      bd.vertex(x, y, z, scaleRGB(tone, light), WONDER_MODE_STONE, 0, wet, phase)
-      if (j === 0) continue
-      const a = base + (j - 1) * sides + i
-      const b = i + 1 < sides ? a + 1 : a + 1 - sides
-      if (up) bd.idx.push(a, a + sides, b, b, a + sides, b + sides)
-      else bd.idx.push(a, b, a + sides, b, b + sides, a + sides)
+      bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, j === 0 ? 1 : 0.88)
+      row.push(point(x, host.y + dir * (j === 0 ? -host.embed : 0.042), z, host, 0, 0))
+    }
+    join(ring, row)
+    ring = row
+  }
+
+  // Cut across a ceiling joint. The two halves close on the same edge,
+  // so the saddle between the drops is continuous even when seen from below.
+  const tau = Math.PI * 2
+  const half = Math.floor(sides / 2)
+  const joint = Math.atan2(c.dirZ, c.dirX) + 0.48 * Math.sin(phase)
+  const start = sheet ? (sides + Math.round((joint - phase) * sides / tau) % sides) % sides : 0
+  const angle = phase + start * tau / sides
+  const cs = Math.cos(angle), sn = Math.sin(angle)
+  const shoulder = sheet ? 0.24 : 0.085
+  ring = ring.slice(start).concat(ring.slice(0, start))
+  if (sheet) {
+    for (const u of lod === 0 ? [0.08, shoulder] : [shoulder]) {
+      const row: number[] = []
+      for (let i = 0; i < sides; i++) {
+        const a = Math.PI * (i < half ? i / half : 1 + (i - half) / (sides - half))
+        const across = Math.sin(a)
+        const fold = Math.sin(5 * across + phase) - Math.sin(phase)
+        const x = r * (Math.cos(a) * (0.88 - 2.1 * u + 0.3 * across * across) + 0.24 * fold)
+        const z = r * across * (1.96 - 1.8 * u)
+        const slope = (rim[(i + start) % sides].y - centre.y) * (0.47 - u * 1.8)
+        const y = centre.y + slope - u * length * (0.88 + 0.19 * Math.abs(across))
+        row.push(point(s.x + cs * x - sn * z, y, s.z + sn * x + cs * z, centre, u, fold))
+      }
+      join(ring, row)
+      ring = row
     }
   }
-  const tip = bd.vertex(s.x, centre.y + dir * length, s.z, pal.wetStone, WONDER_MODE_STONE, 0, 1, phase)
-  bd.rockData.push(-1, centre.light * 1.5, centre.glow, centre.volcanic)
-  bd.fill.push(centre.fill)
-  bd.mouth.push(centre.mouth)
-  for (let i = 0; i < sides; i++) {
-    const a = tip - sides + i, b = i + 1 < sides ? a + 1 : tip - sides
-    if (up) bd.idx.push(a, tip, b)
-    else bd.idx.push(a, b, tip)
+
+  // Narrow each lobe around its own bent axis, ending on a rounded cap.
+  const drop = (first: number[], side: number) => {
+    const n = first.length
+    const rows = (sheet ? [14, 5, 3] : [9, 5, 3])[lod]
+    const spin = phase + side * 1.8
+    const short = side < 0
+    const height = length * (short ? 0.68 + 0.06 * Math.sin(phase) : 1)
+    const radius = r * (short ? 0.64 : sheet ? 0.79 : 1.14)
+    const cap = Math.min(radius * 0.38, up ? 0.14 : 0.077)
+    const baseY = length * (sheet ? 0.32 : shoulder)
+    let row = first
+    let cx = s.x, cz = s.z
+    for (let j = 0; j < rows; j++) {
+      const t = Math.min(1, j / (rows - 2))
+      const round = j === rows - 1
+      const h = baseY + t * (height - cap - baseY) + (round ? 0.72 * cap : 0)
+      const bend = 0.14 * Math.sin(3.5 * t + spin) + 0.11 * t
+      const spread = side * (0.89 + 0.14 * t)
+      cx = s.x + r * (cs * bend - sn * spread)
+      cz = s.z + r * (sn * bend + cs * spread)
+      const taper = Math.pow(1 - t, up ? 0.56 : 1.12)
+      const width = round ? 0.69 * cap : cap + (radius - cap) * taper
+      const rings = 1 + 0.066 * Math.sin(21 * t + spin + 1.4 * Math.sin(5 * t))
+      const next: number[] = []
+      for (let i = 0; i < n; i++) {
+        const a = angle + (sheet ? (side < 0 ? Math.PI : 0) - Math.PI / 2 + Math.PI / n : 0) + tau * i / n
+        const rib = Math.sin((n > 12 ? 5 : 3) * a + spin + 0.64 * t + 0.25 * Math.sin(2 * a))
+        const w = width * (1 + (rings - 1 + 0.14 * rib) * (1 - t))
+        const slope = sheet ? 0 : (rim[i].y - centre.y) * 0.33 * (1 - t) ** 2
+        next.push(point(cx + w * Math.cos(a), centre.y + slope + dir * h, cz + w * Math.sin(a),
+          centre, h / height, rib))
+      }
+      join(row, next)
+      row = next
+    }
+    const tip = point(cx, centre.y + dir * height, cz, centre, 1, 0)
+    for (let i = 0; i < n; i++) triangle(row[i], row[(i + 1) % n], tip)
   }
+  if (sheet) {
+    drop(ring.slice(0, half + 1), 1)
+    drop([...ring.slice(half), ring[0]], -1)
+  } else drop(ring, 0)
   return true
 }
 
@@ -238,24 +304,13 @@ export function buildSpeleothems(
   if (!rock || !sites.length) return 0
   const sample = rockSampler(rock)
   let built = 0
-  function place(s: SpeleothemSite, small = false) {
+  for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
     const cp = bd.checkpoint()
-    if (!emitDrip(bd, s, pal, lod, sample, small) || verticesReachClearLane(c, bd.pos, cp.pos)) {
+    if (!emitDrip(bd, sites[i], pal, lod, sample, c) || verticesReachClearLane(c, bd.pos, cp.pos)) {
       bd.rollback(cp)
-      return false
+      continue
     }
     built++
-    return true
-  }
-  for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
-    const s = sites[i]
-    if (!place(s) || s.kind !== 'curtain') continue
-    const angle = s.seed % 67
-    for (const offset of [-1.55, 1.9]) {
-      const distance = offset * s.radius
-      place({ ...s, x: s.x + distance * Math.cos(angle), z: s.z + distance * Math.sin(angle),
-        length: s.length * (offset < 0 ? 0.67 : 0.43), radius: s.radius * 0.46, seed: s.seed + 31 }, true)
-    }
   }
   return built
 }

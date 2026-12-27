@@ -33,7 +33,7 @@ it('follows a creased vault as its daylight changes and releases only its own ge
   const finds = new THREE.MeshBasicMaterial()
   const plan = {
     placement, rock, palette: paletteForCavern(6, placement),
-    speleothems: [{ kind: 'stalactite' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
+    speleothems: [{ kind: 'curtain' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
   }
   for (const lod of [0, 1, 2] as const) {
     const group = new CavernWondersObject(plan, finds, 0, 0, true, lod, [], undefined, host)
@@ -46,7 +46,7 @@ it('follows a creased vault as its daylight changes and releases only its own ge
     const pos = geo.getAttribute('position')
     const skin = geo.getAttribute('cavernData')
     expect(skin.getX(pos.count - 1)).toBe(-1)
-    // Every open edge is at the buried rim. The tip has no open edges.
+    // Every open edge is at the buried rim, including when the hem forks into two tips.
     const edges = new Set<number>()
     const index = geo.index!
     for (let k = 0; k < index.count; k++) {
