@@ -1,5 +1,6 @@
 import { Vector4 } from 'three/webgpu'
-import { If, cos, exp, max, sin, smoothstep, uniform, vec2, vec4 } from 'three/tsl'
+import { Fn, If, cos, exp, float, max, sin, smoothstep, uniform, vec2, vec3, vec4 } from 'three/tsl'
+import { nightVisNode } from './bioGlow'
 import { nearestImage } from '../../../shared/wrap'
 import type { Face } from '../dunes/face'
 import { ridgeRise, ridgeWidth, sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
@@ -30,11 +31,14 @@ export function showSand(face:Face,song:Song|undefined,t:number,eye:{x:number;z:
   mode.value.set(Math.PI*m,Math.PI*n,4*Math.PI*frequency/waveSpeed,travel-length)
 }
 
-/** Height in the existing relief band, and the share of wind wrinkles laid
- * flat by the wave. All trig is inside the patch. The normal derivatives
- * stay outside this branch in the common terrain graph. */
+/** Build one value for both the normal and the glints. Derivatives stay
+ * outside the footprint branch, in the common terrain graph. */
 export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:GroundNode) {
-  const result=vec2(0).toVar()
+  return Fn(()=>relief(at,dist,paved,pad))().toVar()
+}
+
+function relief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:GroundNode) {
+  const result=vec3(0).toVar()
   If(patch.w.greaterThan(0).and(dist.lessThan(36)),()=>{
     const p=at.sub(patch.xy).toVar()
     const q=p.sub(strike.xy).toVar()
@@ -55,6 +59,7 @@ export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:Gr
       const crest=cos(phase).mul(.5).add(.5).toVar()
       const h=crest.mul(crest).mul(crest).mul(wake).mul(.032).toVar()
       const calm=max(mask,wake.mul(.65)).toVar()
+      const glint=float(0).toVar()
       If(mask.greaterThan(0),()=>{
         // The two square modes have the same frequency. Normalise pressure
         // by the length of its gradient so each seam has a fine even width.
@@ -68,11 +73,24 @@ export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:Gr
         // in the thinnest ridges for the old wind ripples to show through.
         const fill=smoothstep(-.85,.69,c.x.add(c.z.mul(.61)).add(c.y.mul(c.w).mul(.47))).toVar()
         const width=fill.mul(-.64).add(1.38)
-        const ridge=exp(d2.mul(-1/(ridgeWidth**2)).mul(width))
+        const ridge=exp(d2.mul(-1/(ridgeWidth**2)).mul(width)).toVar()
         h.addAssign(ridge.mul(ridgeRise/.2).mul(fill.mul(.54).add(.46)).mul(mask))
         calm.mulAssign(fill.mul(.78).add(.22))
+        If(nightVisNode.greaterThan(.001).and(ridge.greaterThan(.24)),()=>{
+          // The Song Rings' jittered cells, in metres from the patch centre.
+          // Only a few grains along each crest catch the moon at once.
+          const grid=p.mul(6).add(p.yx.mul(vec2(2.1,-2.1))).toVar()
+          const cell=grid.floor().toVar()
+          const seed=vec3(cell,cell.x).mul(vec3(.1031,.103,.0973)).fract().toVar()
+          const h=seed.add(seed.dot(seed.yzx.add(3.33))).toVar()
+          const dice=h.xxy.add(h.yzz).mul(h.zyx).fract().toVar()
+          const delta=grid.fract().sub(.5).sub(dice.xy.sub(.5).mul(.75)).toVar()
+          const spot=smoothstep(0,.038,delta.dot(delta)).oneMinus()
+          const shine=smoothstep(.13,.96,sin(mode.w.mul(.39).add(dice.z.mul(6.28))))
+          glint.assign(spot.mul(shine).mul(smoothstep(.24,.91,ridge)).mul(mask).mul(nightVisNode))
+        })
       })
-      result.assign(vec2(h.mul(weight),calm.mul(weight).min(1)))
+      result.assign(vec3(h.mul(weight),calm.mul(weight).min(1),glint.mul(weight)))
     })
   })
   return result
