@@ -56,6 +56,8 @@ interface Found extends Place {
   keep?: number
   /** Horizontal distance to the lens in metres, independent of the space the vehicle needs. */
   lensDistance?: number | ((aspect: number) => number)
+  /** Height of the lens above the subject/bed in metres, e.g. for an elevated view of a ground pattern (#1259). */
+  lensUp?: number
   /** Extra cost for an otherwise safe view, such as low branches along the subject's way. */
   lensCost?(angle: number, back: number, looks: NonNullable<Whereabouts['looks']>): number
   /** Signed angles from its face towards its work, in order of preference, in radians. */
@@ -649,7 +651,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         const under = ground.heightAt(x, z), surface = ground.liquidHeightAt(x, z)
         if (!Number.isFinite(under) || ground.lavaAt(x, z) || ground.clear?.(x, z, small ? SMALL_CLEAR : LENS_CLEAR) === false) continue
         if (underwater ? !(Number.isFinite(surface) && surface > under + .5) : surface > under) continue
-        const up = small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85), eye = { x, y: Math.max(animal.y, under) + up, z }
+        const up = animal.lensUp ?? (small ? Math.max(tall * SMALL_UP, SMALL_LOW) : Math.max(1.1, tall * .85)), eye = { x, y: Math.max(animal.y, under) + up, z }
         if (underwater && (eye.y > surface - WATER_LENS_HEADROOM || Math.hypot(ox, eye.y - animal.y, oz) > maxWater)) continue
         if (!(small ? lowSight(ground, eye, animal, up, tall, underwater) : sight(ground, eye, animal, .25, .45, underwater))) continue
         // Nor another of its family at the lens or before it, nor the vehicle, wherever the lens goes with the animal.
