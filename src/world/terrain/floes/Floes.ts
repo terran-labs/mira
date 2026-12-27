@@ -319,7 +319,7 @@ export class Floes {
   /** How floe `i` lies at time `t`, swell and all, under the lean it has or one given. */
   private rideAt(i: number, t: number, glide = true, lean = this.state): Float64Array {
     const tongue = this.tongues[i], on = this.leadOf(i)
-    floeRide(lean, on, this.swellAt(on, t, _swell, glide), this.ride)
+    floeRide(lean, on, this.swellAt(on, t, _swell, glide), this.ride, this.springs)
     if (tongue) tongueRide(this.plan, this.ride, tongue)
     return this.ride
   }

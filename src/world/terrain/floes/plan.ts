@@ -20,7 +20,7 @@
  */
 import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../noise'
-import { DIRS, FLOE_DRIFT_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline, floeReach } from './shape'
+import { DIRS, FLOE_DRIFT_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
 
 /** Ice thickness, metres, and how much of it stands out of the water. */
 export const FLOE_THICKNESS = 2.2
@@ -231,9 +231,12 @@ interface Moor { x: number; z: number; yaw: number; tx: number; tz: number; wx: 
 function* moorSteps(site: FloeSite, shape: number, r: number, deep: (x: number, z: number, depth: number) => number,
   shore: FloeShore): Generator<SliceStep, Moor | undefined> {
   const caps = site.caps, o = floeOutline(shape)
-  // Its long side to the shore: the rim is flattest there, and the way across it shortest.
-  let near = DIRS[0], reach = Infinity
-  for (const d of DIRS) { const far = floeReach(shape, d[0], d[1]); if (far < reach) { reach = far; near = d } }
+  // The nearest of its sides to the shore, square to the tongue: the way across is shortest, and no wheel drops between the two.
+  let near: readonly [number, number] = DIRS[0], reach = Infinity
+  for (let i = 0; i < o.length; i += 2) {
+    const j = (i + 2) % o.length, ex = o[j] - o[i], ez = o[j + 1] - o[i + 1], side = Math.sqrt(ex * ex + ez * ez), far = (ez * o[i] - ex * o[i + 1]) / side
+    if (far < reach) { reach = far; near = [ez / side, -ex / side] }
+  }
   const rim = reach * r, long = TONGUE.joint - TONGUE.hinge
   let best: Moor | undefined, least = EDGE_ASKEW
   for (let c = 0; c + 4 < caps.length; c += 5) for (let end = 0; end < 4; end += 2) for (const [ux, uz] of DIRS) {

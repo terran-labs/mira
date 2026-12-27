@@ -3,7 +3,8 @@
  *
  * The plan is rebuilt when the lead planner's open water is (a new world, a new sea level, a
  * `sea.leads.*` setting; watched through `seaLeadRevision()`), or a `sea.floes.*` setting changes.
- * Every input is the room's, so every client plans the same floes.
+ * Every input is the room's, so every client plans the same floes. With the world in view it takes a few
+ * milliseconds a frame, and the old slabs stand until the new ones are planned.
  */
 import * as THREE from 'three/webgpu'
 import { worldGravity } from '../../../../shared/params'
@@ -11,7 +12,7 @@ import {
   seaFloeDamping, seaFloeDrift, seaFloeGiant, seaFloeMassShare, seaFloeMoored, seaFloePeriod, seaFloeRefMass, seaFloesPerBasin, seaFloesPerLead, seaFloeTipAtRim, seaFloeTipMoored, seaFloeTipSmall,
 } from '../../../../shared/seaFloeParams'
 import type { Game, System } from '../../../core/Game'
-import { drain, type SliceStep } from '../../../core/sliced'
+import { LateJob, drain, type SliceStep } from '../../../core/sliced'
 import { waterTime } from '../../water/seaWaves'
 import { seaLevel } from '../../seaLevel'
 import { seaLeadRevision } from '../seaIce'
@@ -44,6 +45,10 @@ export interface FloeGameHooks extends FloeWorld {
 }
 
 let active: Floes | null = null
+/** The plan being made anew, or the last that was. */
+let late: LateJob | undefined
+/** Whether the slabs of changed water or settings are still being planned. Who plans by the slabs waits for them, or would plan them all in one frame. */
+export function floesUnderWay(): boolean { active?.view(); return !!late && !late.done }
 /** The floes in play, for the terrain's `seaFloes()` and the room's sync; null with none mounted. */
 export function activeFloes(): Floes | null { return active }
 /** A start on the widest floe in play, or null with none (Floes.arrival): for a link that starts a visit there. */
@@ -233,6 +238,8 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
   let revision = 0
   // Whether the last covered preparation built the slabs' shader, and whether one has been asked for.
   let prepared = false, asked = false
+  // The terrain the slabs were last planned on.
+  let ground = hooks.data()
   const planned: number[] = start?.planned ?? [], tuned: number[] = []
   // Asked many times a step (every wheel's grip, every slab's top), so it compares numbers and makes nothing.
   const refresh = (): number => {
@@ -242,9 +249,15 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     if (changed(planned, 2, hooks.seed())) anew = true
     for (let k = 0; k < PLANNED_BY.length; k++) if (changed(planned, k + 3, PLANNED_BY[k].value)) anew = true
     if (anew) {
-      const data = hooks.data()
-      plan = leads ? { ...drain(floeHomesSteps(leads, hooks.seed(), data)).plan } : emptyFloePlan()
-      revision++
+      const data = hooks.data(), seed = hooks.seed(), here = data === ground
+      ground = data
+      late?.drop()
+      late = new LateJob((function* () {
+        plan = leads ? { ...(yield* floeHomesSteps(leads, seed, data)).plan } : emptyFloePlan()
+        revision++
+      })())
+      // A world just made is planned at once: somebody is about to be set down in it.
+      if (leads?.count && here && game.worldInView) void late.sliced(); else late.now()
     }
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water
     // (it is planned again once the sea settles), so the height is taken live, never from the plan's making.
@@ -298,7 +311,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     fixedUpdate: (dt: number) => { if (!game.isPaused) floes.fixedUpdate(dt) },
     renderUpdate: () => { floes.update() },
     dispose: () => {
-      if (active === floes) active = null
+      if (active === floes) { active = null; late?.drop() }
       floes.dispose()
     },
   }

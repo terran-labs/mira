@@ -55,7 +55,7 @@ import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } f
 import { leadDepthAt, narwhalAt, narwhalBreath, narwhalShoreward, narwhalVisit, NARWHAL_SPEED, nextNarwhalBlow, nextNarwhalMeeting, planNarwhalsSteps, type NarwhalPod } from './narwhals'
 import { currentSeaLeads, seaFrozen, seaLeadRevision } from '../../terrain/seaIce'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
-import { currentFloeHomes, floeHomesSteps, type FloeHomes } from '../../terrain/floes/mount'
+import { currentFloeHomes, floeHomesSteps, floesUnderWay, type FloeHomes } from '../../terrain/floes/mount'
 import { BELUGA_BLOW, BELUGA_CALF, BELUGA_NOTICE, BELUGA_SURFACE, belugaAt, belugaTime, planBelugaSteps, type BelugaHome } from './belugas'
 import { BelugaRings } from './belugaRings'
 import { rippleField } from '../../water/ripples'
@@ -221,8 +221,9 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     yield* findBank()
   }
   const current = (): IcePlan => {
-    if (settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey) drain(replan())
-    else if (slabs && !currentFloeHomes(slabs)) drain(findBank())
+    const moved = settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey
+    // In play new slabs are planned a little a frame. The animals choose their water by them, and stay where they are till then.
+    if ((moved || (slabs && !currentFloeHomes(slabs))) && !floesUnderWay()) drain(moved ? replan() : findBank())
     return plan
   }
   yield* replan()

@@ -12,7 +12,7 @@
  * else's screen, by the slab they are parked on. (Coming back from that pause: no-reset.test.ts.)
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
-import type RAPIER from '@dimforge/rapier3d-compat'
+import RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
@@ -21,8 +21,9 @@ import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../src/vehicl
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { FLOE_BODIES } from '../../src/world/terrain/floes/Floes'
 import { floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { FLOE_DRIFT_SHAPES } from '../../src/world/terrain/floes/shape'
 import { FLOE_STATE, MAX_SLOPE } from '../../src/world/terrain/floes/tilt'
-import { BASIN, RADIUS, SEA, TOP, driftingFloe, leanDeg, mooredScene, oneFloe, reach, scene, shelfAt, tie, watchWrites } from './floe-scene'
+import { BASIN, RADIUS, SEA, TOP, driftingFloe, leanDeg, mooredPlan, mooredScene, oneFloe, reach, scene, shelfAt, tie, watchWrites } from './floe-scene'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { GLIDE_SECONDS } from '../../src/world/seaLevel'
 
@@ -430,6 +431,53 @@ describe('a slab moored to the shore', () => {
     }
     expect(high, 'its far end goes up with the slab').toBeGreaterThan(2)
   })
+
+  it.each([['a buggy', 0.1, false], ['a buggy and an omega', 0.15, true]] as const)('with %s parked at one side rim, whoever drives on meets a step of at most %s m anywhere across the joint or the hinge', (_, most, both) => {
+    // The bug: a slab leaning sideways under one player while its tongue lay level, which stood a wall of ice 36 cm high in the next one's way.
+    for (const way of [-1, 1]) {
+      const s = mooredScene('buggy'), other = both ? createVehicle(s.h.game, s.h.terrain, 'omega', new THREE.Vector3(0, 90, 0)) : null
+      const top = (out: number, side: number): number => { const p = s.spot(out, side); return s.floes.topAt(p.x, p.z) }
+      let rim = 0
+      while (top(middle(s), way * (rim + 2.5)) > -Infinity) rim += 0.25
+      s.put(s.v, middle(s) - 2.5, way * rim)
+      if (other) { s.riders.push({ vehicle: other, simulated: true }); s.put(other, middle(s) + 2.5, way * rim) }
+      Object.assign(s.input.state, { brakes: true, x: 0, y: 0 })
+      let joint = 0, hinge = 0
+      for (let i = 0; i < 24 / FIXED_DT; i++) {
+        other?.fixedUpdate(FIXED_DT); s.step(); other?.postPhysics(FIXED_DT)
+        // Once it has settled, through a whole swell. Each top is carried on to where the two meet, the slab's from past the end of the tongue.
+        if (i > 12 / FIXED_DT && i % 15 === 0) for (let side = -4; side <= 4; side++) {
+          joint = Math.max(joint, Math.abs(2 * top(29.5, side) - top(31, side) - (2 * top(26, side) - top(24, side))))
+          hinge = Math.max(hinge, Math.abs(2 * top(1, side) - top(2, side) - SEA))
+        }
+      }
+      expect(Math.abs(s.along().side), 'still parked there').toBeGreaterThan(rim - 1)
+      expect(joint, 'metres at the slab').toBeLessThan(most)
+      expect(hinge, 'metres at the firm ice').toBeLessThan(most)
+    }
+  }, 60_000)
+
+  it('a wheel rolls from its tongue onto every shape of slab without dropping between the two', () => {
+    // The bug: a slab whose rim lay askew to its tongue, so on one side a wheel went down the lip and met the slab's edge.
+    const seen = new Set<number>()
+    for (let seed = 1; seen.size < FLOE_DRIFT_SHAPES && seed < 60; seed++) {
+      const plan = mooredPlan(seed), shape = plan.shape[plan.moorings![0].slab]
+      if (seen.has(shape)) continue
+      seen.add(shape)
+      const s = mooredScene('buggy', 4, plan)
+      s.step(30)
+      const down = (out: number, side: number): number => {
+        const p = s.spot(out, side), hit = s.h.world.castRay(new RAPIER.Ray({ x: p.x, y: SEA + 4, z: p.z }, { x: 0, y: -1, z: 0 }), 12, true)
+        return hit ? SEA + 4 - hit.timeOfImpact : -Infinity
+      }
+      for (let side = -3; side <= 3; side += 0.5) {
+        let least = Infinity
+        for (let out = 27; out < 29.5; out += 0.02) least = Math.min(least, down(out, side))
+        expect(Math.min(down(27, side), down(29.5, side)) - least, `shape ${shape}, ${side} m aside`).toBeLessThan(0.05)
+      }
+    }
+    expect(seen.size).toBe(FLOE_DRIFT_SHAPES)
+  }, 60_000)
 
   it('a buggy and an omega stand on it together, lean it toward wherever they stand, and neither is shed', () => {
     const s = mooredScene('buggy'), other = createVehicle(s.h.game, s.h.terrain, 'omega', new THREE.Vector3(0, 90, 0))

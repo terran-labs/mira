@@ -34,6 +34,8 @@ Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while
 One large slab in each basin is moored (`sea.floes.moored`, `plan.ts` `moor`): it neither drifts nor turns, and a tongue of shelf ice reaches it from the firm ice, so a vehicle that cannot swim drives on.
 
 - A tongue has no lean of its own. `tongueRide` lays it between the firm ice and its slab's rim, and `passToSlab` hands on what stands on it. Nothing about it is sent: whoever has the slab has the tongue. Its plates, cracks and rubble are for the eye (`tongue.ts`): what carries a tyre is one whole face. Ask `leadOf` whose six numbers count before reading `state` for a floe.
+- It is held on its shore side: it leans across the way out only a fifth as far as along it (`ACROSS` in `tilt.ts`), because its tongue lies level from side to side and that lean is the step a wheel meets where the two join. Its nearest side lies square to the tongue (`moorSteps`).
+- With the world in view a changed sea or setting plans the slabs a few milliseconds a frame (`mount.ts`). The old ones stand till then, and whoever plans by the slabs waits for them (`floesUnderWay`).
 - It stays where it is, so nothing may live under it. The slabs give way where they would take the belugas' last home (`sharedFloesSteps`), and the sea angels and cod plan round it (`smallLife/nursery.ts`). A new animal of the open water asks `FloePlan.held` too.
 
 ## Art style, creatures, and performance

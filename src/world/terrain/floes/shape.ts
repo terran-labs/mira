@@ -114,17 +114,6 @@ export function floeInside(shape: number, lx: number, lz: number): number {
   return least
 }
 
-/** How far the outline reaches from its middle along the unit direction (lx, lz), in units of its radius. */
-export function floeReach(shape: number, lx: number, lz: number): number {
-  const o = floeOutline(shape), n = o.length / 2
-  let most = 0
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n, ax = o[i * 2], az = o[i * 2 + 1], ex = o[j * 2] - ax, ez = o[j * 2 + 1] - az
-    most = Math.max(most, (ez * lx - ex * lz) / (ez * ax - ex * az))
-  }
-  return 1 / most
-}
-
 /** The outline's area, in units of radius squared. */
 export function floeArea(shape: number): number {
   const o = floeOutline(shape), n = o.length / 2

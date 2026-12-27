@@ -22,7 +22,7 @@ import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLe
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
-import { seaFloeMoored, seaFloesPerLead } from '../../shared/seaFloeParams'
+import { seaFloeMoored, seaFloesPerBasin, seaFloesPerLead } from '../../shared/seaFloeParams'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
@@ -37,7 +37,7 @@ import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFoot
 import { Waypoint } from '../../src/world/guide/waypoint'
 import { SLAB_KEY, eachLargeSlab, placeFinds, searchFinds, slabFinds, type FindTerrain } from '../../src/world/guide/worldIndex'
 import { Floes } from '../../src/world/terrain/floes/Floes'
-import { floeHomesSteps, floeSites, floeStartSteps, mountFloes, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { floeHomesSteps, floeSites, floeStartSteps, floesUnderWay, mountFloes, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
 import { HELD, emptyFloePlan, floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { TONGUE } from '../../src/world/terrain/floes/shape'
 import { insideFloe } from '../../src/world/terrain/floes/tilt'
@@ -249,6 +249,24 @@ describe('floes on the Glacial worlds', () => {
       floes.view()
       expect(homes(floes.currentPlan())).toEqual(homes(planWorldFloes(other.leads, 4242, narwhalWater(other.data, other.leads))))
     } finally { dispose?.() }
+  })
+
+  it('keeps the old slabs under everybody in play until those of a changed setting are planned', async () => {
+    // The bugs: a world that stops for a quarter of a second when a host changes the slabs, and ice that goes from under a player meanwhile.
+    const { data, leads } = glacial(1), world = { leads: () => leads, seed: () => 1, data: () => data }, was = seaFloesPerBasin.value
+    applyPlanet('ice', 1)
+    const start = drain(floeStartSteps(world))
+    const game = { scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(), world: null, isPaused: false, worldInView: true } as unknown as Game
+    const { floes, dispose } = mountFloes(game, { ...world, riders: () => [] }, start)
+    try {
+      seaFloesPerBasin.value = 3
+      expect(floesUnderWay()).toBe(true)
+      expect(floes.currentPlan(), 'the old ones stand').toBe(start.plan)
+      while (floesUnderWay()) await new Promise(done => setTimeout(done, 1))
+      floes.view()
+      expect([...floes.currentPlan().homeX], 'the new ones').toEqual([...planWorldFloes(leads, 1, narwhalWater(data, leads)).homeX])
+      expect(floes.currentPlan().count).toBeLessThan(start.plan.count)
+    } finally { seaFloesPerBasin.value = was; dispose?.() }
   })
 
   it('floats no slab in a pool that penguins may swim across, whatever the shape of its edge', () => {
