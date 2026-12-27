@@ -29,6 +29,11 @@ const visits = {
   octopus: ['Day Octopus', 'Watch a day octopus beside its cobble den on the reef floor of Tropic.'],
   pufferfish: ['Pufferfish Sand Circle', 'Watch a white-spotted pufferfish rake its geometric sand mandala on Tropic.'],
   'whale-shark': ['Whale Sharks', 'Glide alongside a 14-metre spotted whale shark cruising the deep turquoise ocean of Tropic.'],
+  'great-whale': ['Great Whales', 'Rest on the dark water of Tropic as a great whale rises to watch the stars.'],
+  dolphin: ['Spinner Dolphins', 'Keep pace with a pod of spinner dolphins off Tropic.'],
+  turtle: ['Green Sea Turtles', 'Swim beside a green sea turtle in Tropic’s lagoon.'],
+  'golden-eagle': ['Golden Eagles', 'Soar beside a golden eagle over the crags of Alpine.'],
+  beluga: ['Belugas', 'Swim with a beluga mother and her calf under Glacial’s ice.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 
 export const encounters: Gem[] = MEET_LINKS.map(name => {
