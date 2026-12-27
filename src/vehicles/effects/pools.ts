@@ -376,8 +376,8 @@ export class GroundPools {
         const baseTr = this.tint.r * baseLift, baseTg = this.tint.g * baseLift, baseTb = this.tint.b * baseLift
         // Evaluate ground tint per vertex inside a conservative margin around the cone (#912) so
         // rock, grass, sand, and snow each keep their own tone instead of snapping the whole patch
-        // when the single 8 m probe crosses a surface boundary. Extra +4 m margin covers steep cliffs.
-        const pad = pitch * 1.5 + 4
+        // when the single 8 m probe crosses a surface boundary. Extra +2 m margin covers steep cliffs.
+        const pad = pitch * 1.5 + 2
         const reachPad = reach + pad
         const reachPadSq = reachPad * reachPad
         const conePad = pad * (1 + Math.max(0, cosSpread))
@@ -398,7 +398,8 @@ export class GroundPools {
             // fragment without glowing under far-shore water (#912).
             const dvx = x - lx, dvy = y - ly, dvz = z - lz
             const dvSq = dvx * dvx + dvy * dvy + dvz * dvz
-            const inReach = !onFloor && dvSq <= reachPadSq
+            const alongV = dvx * ax + dvy * ay + dvz * az
+            const inReach = !onFloor && dvSq <= reachPadSq && alongV >= -pad
             const distV = near1 > 0 || inReach ? Math.sqrt(dvSq) : 0
             const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
             const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
@@ -409,7 +410,7 @@ export class GroundPools {
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
             const iceEdge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
             let tr = baseTr, tg = baseTg, tb = baseTb
-            if (inReach && (dvx * ax + dvy * ay + dvz * az) + conePad >= distV * cosSpread) {
+            if (inReach && alongV + conePad >= distV * cosSpread) {
               tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
               const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
               tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
