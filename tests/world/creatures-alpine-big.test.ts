@@ -192,7 +192,8 @@ it('keeps both cubs folded continuously through their whole round', () => {
     const tracks = coat!.skeleton.bones.map(bone => ({
       bone, past: [0, 1, 2, 3].map(() => new THREE.Quaternion()), last: new THREE.Vector3(),
     }))
-    expect(tracks.some(t => t.bone.name === 'Paw')).toBe(true)
+    const pads = tracks.filter(t => t.bone.name === 'Paw')
+    expect(pads).toHaveLength(4)
     for (const i of [1, 2]) {
       const member = group.members[i], leg = member.legs[2]
       const start = leg.start + leg.pre + leg.move + leg.post + RIDE.waits
@@ -209,22 +210,36 @@ it('keeps both cubs folded continuously through their whole round', () => {
         model.pose(frame.bear, t - start)
         root.updateMatrixWorld(true)
       }
+      model.prepareRelease(r => sample(start + r))
       // One pass. Use the same frames for the two slower display intervals.
       const peak = () => ({ angle: 0, bone: tracks[0].bone, k: 0 })
-      const peaks = [1, 2, 3].map(span => ({ span, round: peak(), roll: peak(), climb: peak() }))
+      const peaks = [1, 2, 3].map(span => ({ span, round: peak(), roll: peak(), climb: peak(), release: peak() }))
       let lastRoll = -Infinity
+      let contact = 0, planted = 0, print = -1, when = 0
       let step = 0, at = 0, paw = tracks[0].bone
       for (let k = 0; k <= 60 * group.cycle; k++) {
         sample(k / 60)
         if (frame.bear.roll) lastRoll = k
+        const ride = k / 60 - start
+        if (ride > 0 && ride < RIDE.takes) {
+          for (const [j, { bone }] of pads.entries()) {
+            const foot = frame.body.feet[j]
+            if (!foot.stance) continue
+            planted++
+            pos.setFromMatrixPosition(bone.matrixWorld)
+            const gap = Math.hypot(pos.x - foot.x, pos.y - foot.y, pos.z - foot.z)
+            if (gap > contact) { contact = gap; print = j; when = ride }
+          }
+        }
         for (const { bone, past, last } of tracks) {
           bone.matrixWorld.decompose(pos, turn, scale)
-          for (const { span, round, roll, climb } of peaks) if (k >= span) {
+          for (const { span, round, roll, climb, release } of peaks) if (k >= span) {
             const angle = past[(k - span) % 4].angleTo(turn)
             if (!Number.isFinite(angle)) throw Error('Invalid turn of ' + bone.name)
             if (angle > round.angle) Object.assign(round, { angle, bone, k })
             if (lastRoll >= k - span && angle > roll.angle) Object.assign(roll, { angle, bone, k })
             if (frame.climb && angle > climb.angle) Object.assign(climb, { angle, bone, k })
+            if (ride >= 8.93 && ride - span / 60 <= 9.29 && angle > release.angle) Object.assign(release, { angle, bone, k })
           }
           past[k % 4].copy(turn)
           if (bone.name === 'Paw') {
@@ -233,9 +248,13 @@ it('keeps both cubs folded continuously through their whole round', () => {
           }
         }
       }
+      console.info('Cub plants', i, planted, 'largest gap in mm', 1000 * contact, 'paw', print, 'at', when)
+      expect.soft(planted).toBeGreaterThan(0)
+      expect.soft(contact).toBeLessThanOrEqual(.0001)
       // A snap stays as large in one sixteenth of the time.
       const lastTurn = new THREE.Quaternion(), lastPos = new THREE.Vector3()
-      for (const { span, round: { k, angle, bone }, roll, climb } of peaks) {
+      for (const { span, round: { k, angle, bone }, roll, climb, release } of peaks) {
+        console.info('Cub release', i, 60 / span, release.bone.name, release.k / 60 - start, THREE.MathUtils.radToDeg(release.angle))
         console.info('Cub roll', i, 60 / span, roll.bone.name, roll.k / 60, THREE.MathUtils.radToDeg(roll.angle))
         console.info('Cub climb', i, 60 / span, climb.bone.name, climb.k / 60 - start, THREE.MathUtils.radToDeg(climb.angle))
         let small = 0

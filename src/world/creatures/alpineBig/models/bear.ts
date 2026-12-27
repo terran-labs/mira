@@ -35,6 +35,10 @@ const { lerp } = THREE.MathUtils
 const carry = V(), slope = new THREE.Euler()
 type Prints = Frame['body']['feet']
 
+// The last two forepaw prints leave the rump together. The wrist is free
+// until the paw has folded under the chest and starts reaching for land.
+const letGo = 8.93, carried = 9.13
+
 /** Seconds from the start of a cub's climb. Keep both sets of prints fixed.
  * The rear pads have to leave before the rising trunk pulls the pelvis down
  * against a straight leg. Gather in the cub's frame, then open onto the coat. */
@@ -239,8 +243,19 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
   const support = [1,1,1,1]
   const load = (i: number) => smooth(support[i],.82,1)
   const sway = (t: number, angle: THREE.Euler) => angle.set(0,.17*Math.sin(t*2.7),.08*Math.sin(t*3.4))
+  const wrists = cub ? b.limbs.slice(0,2).map(({ cannon }) => ({
+    cannon, planted: new THREE.Quaternion(), folded: new THREE.Quaternion(),
+  })) : []
   return {
     rig, nose, eyes, ears,
+    // Read the two angles once at the actual slope of this climb. A viewer
+    // joining mid-swing has never seen the planted pose.
+    prepareRelease(sample: (ride: number) => void) {
+      sample(letGo)
+      for (const w of wrists) placeOf(w.cannon, root, chin, w.planted)
+      sample(carried)
+      for (const w of wrists) placeOf(w.cannon, root, chin, w.folded)
+    },
     pose(p: BearLook, ride = 0) {
       const time = p.time ?? 0, roll = cub ? 0 : Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
       const rest = cub ? smooth(ride,2.6,RIDE.lies) * (1-smooth(ride,RIDE.slides-.3,RIDE.slides+.3)) : 0
@@ -308,6 +323,24 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
           turn.set(.08*side,-.33*side,.69,'XYZ')
         }
         b.step(i,weight,target,turn,pole,p.brace ? side*1.3*p.brace : 0)
+        if (cub && fore && ride > letGo && ride < carried) {
+          // As the elbow folds, solving back from a free pad turns the wrist
+          // by 97 degrees in 50 ms. Unwind it on the ride clock,
+          // easing into and out of a steady turn. Keep the pad's own tilt.
+          const u = (ride - letGo) / (carried - letGo)
+          const f = u < .2 ? u*u/.32 : u > .8 ? 1-(1-u)*(1-u)/.32 : (u-.1)/.8
+          const { lower, cannon, foot, goal } = b.limbs[i]
+          const { planted, folded } = wrists[i]
+          placeOf(lower,root,chin,aim)
+          aim.invert()
+          // Meet this instant's shoulder sway exactly at both ends.
+          const blend = smooth(u,0,.1) * (1-smooth(u,.85,1))
+          const wrist = foot.quaternion.slerpQuaternions(planted,folded,f).premultiply(aim)
+          cannon.quaternion.slerp(wrist,blend)
+          foot.quaternion.copy(cannon.quaternion).invert().multiply(aim).multiply(goal.turn)
+          foot.position.set(0,-bearLegs[i].ankle,0).applyQuaternion(foot.quaternion)
+          foot.position.y -= bearLegs[i].cannon
+        }
       }
       // Fold against the belly first. Turning the paws through the ground
       // frame made the wrist and hock change sides as the cub rolled.
