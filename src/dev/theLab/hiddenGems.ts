@@ -27,7 +27,6 @@ export const encounters: Gem[] = MEET_LINKS.map(name => {
 })
 
 export const discoveries: Gem[] = [
-  { title: 'Dimensional Portal', description: 'In the lobby, tap the Settings heading five times quickly.', path: '/' },
   { title: 'Moon Buggy', description: 'Take a buggy across the Moon’s crater fields.', path: '/?planet=moon&vehicle=buggy&autoplay=1', planet: 'moon' },
   { title: 'Tropic by Sea', description: 'Skim the islands of Tropic in a hovercraft.', path: '/?planet=archipelago&vehicle=hovercraft&autoplay=1', planet: 'archipelago' },
   { title: 'Christmas at Camp', description: 'See the Yeti camp dressed for Christmas at dusk.', path: '/?meet=yeti&celebration=christmas', planet: 'ice' },
