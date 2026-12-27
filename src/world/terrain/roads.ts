@@ -1903,6 +1903,8 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
 const STREAM_CANYON_SLOPE = 0.58
 /** How far from the water that is looked at, metres: a canyon 35 m deep. */
 const STREAM_CANYON_REACH = 60
+/** Width of the crest beside the water where the ground falls away behind it, metres. */
+const STREAM_BANK = 5
 
 /**
  * Ground about to be put back where a road is taken out, with the streams that were laid while the road
@@ -1917,8 +1919,8 @@ function besideStreams(data: TerrainData, x: number, z: number, was: number, bac
     // Under the water nothing moves. Beside it a hill rises no steeper than the stream's own canyon,
     const open = d <= 0 ? was : surface + 0.25 + d * STREAM_CANYON_SLOPE
     if (next > was) next = Math.min(next, Math.max(was, open))
-    // and the bank that holds the water keeps its crest.
-    else if (d < 10) next = Math.max(next, Math.min(was, surface + 1.2))
+    // and where a road's fill was the bank, that bank stays: a crest STREAM_BANK wide, then down at the same slope.
+    else next = Math.max(next, Math.min(was, surface + 1.2 - Math.max(0, d - STREAM_BANK) * STREAM_CANYON_SLOPE))
   }
   for (const r of data.lava.rivers) {
     const wet = r.width * 0.5, b = r.bounds, pad = wet + STREAM_CANYON_REACH
