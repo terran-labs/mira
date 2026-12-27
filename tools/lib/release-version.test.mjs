@@ -178,8 +178,8 @@ test('render checks the shape for the channel', () => {
   const body = renderNotes(notesFor(MILESTONE), MILESTONE)
   assert.doesNotMatch(body, /a comment|\n\n\n|Screenshots/)
   assert.ok(renderNotes(notesFor(PRODUCTION), PRODUCTION).includes('### Play'))
-  assert.throws(() => renderNotes(notesFor(MILESTONE, { play: true }), MILESTONE), /Play" belongs only in production/)
-  assert.throws(() => renderNotes(notesFor(PRODUCTION, { play: false }), PRODUCTION), /production notes need/)
+  assert.throws(() => renderNotes(notesFor(MILESTONE, { play: true }), MILESTONE), /Play" belongs only in production or beta/)
+  assert.throws(() => renderNotes(notesFor(PRODUCTION, { play: false }), PRODUCTION), /missing "### Play"/)
   assert.throws(() => renderNotes(notesFor(MILESTONE), HISTORY[3]), /must be the heading "## Mira v26.11.1403"/)
   assert.throws(() => renderNotes(notesFor(MILESTONE).replace(kindLine(MILESTONE), kindLine(PRODUCTION)), MILESTONE), /line under the deck/)
   assert.match(body, /^## Mira /)
@@ -224,6 +224,11 @@ test('a bad manifest is rejected', () => {
   assert.throws(() => parseManifest('{"images":[{"file":"x.png","caption":""}]}'), /no caption/)
   assert.throws(() => parseManifest('{"images":[{"file":"x.png","caption":"a [b]"}]}'), /brackets/)
   assert.throws(() => parseManifest('{"images":[],"gif":"manifest.json"}'), /gif must be/)
+})
+
+test('draftNotes includes Play for betas just like production', () => {
+  const beta = { version: 'v26.12.2601', milestone: 'm-beta', commit: 'abc1234', time: '2026-12-26 07:00 PST', channel: 'beta' }
+  assert.match(draftNotes(beta, 'a', 'b', []), /### Play/)
 })
 
 test('every checked-in notes file renders', () => {

@@ -21,7 +21,7 @@ import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { hourWhere } from '../../src/world/sky/hourWhere'
-import { forestOccupancy } from '../../src/world/terrain/forest'
+import { forestOccupancy, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
 import { creatureFinds, searchFinds } from '../../src/world/guide/worldIndex'
@@ -33,14 +33,19 @@ import { sharedTerrain } from './sharedTerrain'
 function edge(seed = 373048) {
   const alpine = planetById('alpine')!
   const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
-  const data = sharedTerrain(seed, { ...settings, spaceBases: 2 })
+  // Preserve the original crossing contract on worlds without redwood stands.
+  const alpineData = sharedTerrain(seed, { ...settings, spaceBases: 2 })
+  const data = { ...alpineData, trees: alpineData.trees.filter((_, i, trees) => {
+    const kind = trees[i-i%TREE_STRIDE+4]
+    return kind !== SPECIES.redwood && kind !== SPECIES.redwoodYoung && kind !== SPECIES.redwoodStump && kind !== SPECIES.redwoodLog
+  }) }
   const ctx = { data, sampler: new HeightSampler(data) }
   const trail = planBigfoot(ctx)
-  if (!trail) throw Error('No walkable forest edge in the Alpine study')
+  if (!trail || trail.redwoods) throw Error('No walkable forest edge in the Alpine study')
   return { ctx, trail, data }
 }
 
-describe('Alpine tree line', () => {
+describe('Alpine tree line without redwoods', () => {
   it('keeps the walk and detours clear of occupied ground even across the world edge', () => {
     const { data, ctx, trail } = edge()
     const { group, from } = trail
@@ -508,7 +513,7 @@ describe('Alpine tree line', () => {
       actor.update(5)
       expect(actor.root.visible).toBe(true)
       expect(wildlifeCompanyAt(first.x + 45, first.z, ctx.data.size)).toBe(true)
-      expect(actor.trail?.parking).toEqual(trail.parking)
+      expect(actor.trail && !actor.trail.redwoods && actor.trail.parking).toEqual(trail.parking)
       expect(actor.walker?.pose.moving).toBe(true)
     } finally {
       actor?.dispose()

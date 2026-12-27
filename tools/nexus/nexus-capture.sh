@@ -38,7 +38,7 @@ esac; done
 case "$NAME" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9._~-]*) die "the name is one folder name" ;; esac
 [ ! -L "$HOME/mira-out/$NAME" ] || die "~/mira-out/$NAME is a link"
 SERVER_PID=""
-finish() { [ -z "$SERVER_PID" ] || { killtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; say "server $SERVER_PID stopped"; }; drop_tree; }
+finish() { [ -z "$SERVER_PID" ] || { endtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; say "server $SERVER_PID stopped"; }; drop_tree; }
 trap finish EXIT; trap 'exit 143' TERM INT
 START=$SECONDS
 make_tree "$COMMIT"
@@ -62,21 +62,64 @@ export NEXUS_PORT MIRA_ROOM_PORT NEXUS_URL="http://127.0.0.1:$NEXUS_PORT/"
 # The browser checks keep logs and pictures in /tmp by default, outside our home folder.
 export MIRA_BROWSER_CHECKS_LOGS="$NEXUS_OUT/checks"
 [ "$SETTINGS" = 1 ] || [ ! -d "$WT/tests/ui" ] || grep -l "'/tmp/" "$WT"/tests/ui/*.mjs | while read -r f; do sed -i '' "s#'/tmp/#'$NEXUS_OUT/#g" "$f"; done
-if [ "$SERVER" != none ]; then
-  bash -c "$SERVER" >"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
-  end=$((SECONDS + 300))
+# serve: starts the server and returns when it answers.
+serve() {
+  bash -c "$SERVER" >>"$NEXUS_OUT/server.log" 2>&1 & SERVER_PID=$!
+  local end=$((SECONDS + 300))
   until curl -sf --max-time 5 -o /dev/null "$NEXUS_URL$READY"; do
     kill -0 "$SERVER_PID" 2>/dev/null || { tail -20 "$NEXUS_OUT/server.log"; SERVER_PID=""; die "the server ended before it answered"; }
     [ "$SECONDS" -lt "$end" ] || { tail -20 "$NEXUS_OUT/server.log"; die "no answer at $NEXUS_URL within 300 s"; }
     sleep 1
   done
   say "server $SERVER_PID answers at $NEXUS_URL"
+}
+# room: whether the room server answers that our dev server starts beside itself (vite.config.ts). Three times on 24 December
+# 2026 it never did and printed nothing, twice in a fresh checkout and once in a reused one: the page then waits for nothing.
+# It takes a second: 60 of 60 starts that evening. The first wait costs a restart and no more, so it is short; the second ends
+# the job, so it is as long as tools/browser-checks.mjs waits for the same room server.
+ROOM_WAIT_S="${NEXUS_ROOM_WAIT_S:-20}"; ROOM_LAST_S="${NEXUS_ROOM_LAST_S:-60}"
+room() {
+  local end=$((SECONDS + $1))
+  until (exec 3<>"/dev/tcp/127.0.0.1/$MIRA_ROOM_PORT") 2>/dev/null; do [ "$SECONDS" -lt "$end" ] || return 1; sleep 0.5; done
+}
+kin() { local c; ps -ww -o pid=,etime=,time=,stat=,command= -p "$1"; for c in $(pgrep -P "$1" 2>/dev/null); do kin "$c"; done; }
+if [ "$SERVER" != none ]; then
+  : > "$NEXUS_OUT/server.log"; serve
+  # Not waited for: a server of the job's own (--server), and a commit whose dev server starts no room server on this port. One
+  # from before 22 November 2026 takes its port from another name, and is captured as it always was.
+  if [ -n "$READY" ] && [ -z "${MIRA_NO_ROOM_SERVER:-}" ] && grep -q 'server/dev.ts' "$WT/vite.config.ts" 2>/dev/null && grep -q MIRA_ROOM_PORT "$WT/vite.config.ts" && ! room "$ROOM_WAIT_S"; then
+    say "the room server on port $MIRA_ROOM_PORT is silent after $ROOM_WAIT_S s, so the server starts once more. What ran:"; kin "$SERVER_PID" | cut -c1-200
+    # Ours, started above, and ended for certain: left running it would lose its checkout under its feet and stay for good.
+    endtree "$SERVER_PID"; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
+    serve
+    room "$ROOM_LAST_S" || {
+      RAN="$(kin "$SERVER_PID")"; cut -c1-200 <<< "$RAN"; tail -20 "$NEXUS_OUT/server.log"
+      # One that hangs is still there and has said nothing. One that a commit broke has ended, and its error is in the lines above.
+      ! grep -q 'server/dev.ts' <<< "$RAN" || die "NO ROOM SERVER on port $MIRA_ROOM_PORT, twice, though it still runs. The capture did not start. Most likely the machine: a commit would show as processor time in the third column above"
+      die "THE ROOM SERVER ENDED BY ITSELF, twice, and the capture did not start. Its last lines are above: the commit is the likely cause"
+    }
+    say "the room server answers at the second try"
+  fi
+fi
+# Chrome is asked to draw on the graphics chip, also for a script that does not ask (nexus-chrome-exec). NEXUS_METAL=0 in the
+# command turns it off. Not in a run, which opens no browser, and not in a job added with --alone, whose numbers are compared
+# with older ones. A record that cannot be read counts as such a job. A job lent to another Mac has its record on Nexus, and one
+# added with --alone is never lent (nexus-away.py).
+lone() {
+  [ -z "${NEXUS_LENT:-}" ] || return 1
+  ! python3 -I -c 'import json, sys; sys.exit(bool(json.load(open(sys.argv[1])).get("alone")))' "$HOME/mira-queue/running/${NEXUS_QUEUE_JOB:-none}.json" 2>/dev/null
+}
+unset NEXUS_METAL; rm -f "$NEXUS_OUT/chrome-starts.log"
+if [ "${NEXUS_LANE:-browser}" != run ]; then
+  if lone; then say "Chrome is left as each script starts it, because this job runs alone or its record cannot be read"; else export NEXUS_METAL=1; fi
 fi
 deadline "$LIMIT"
 limit "$LIMIT" bash -c "$1" 2>&1 | tee "$NEXUS_OUT/capture.log"; RC=${PIPESTATUS[0]}
 [ "$RC" -ge 124 ] || ENDED=1  # one that was stopped, at its limit (124) or by a signal (128 and up), may have left anything
 # A run that includes the tool tests leaves the same loop behind as a suite does (nexus-strays.py).
 echo "strays from this job: $(python3 -I "$RUNNER/nexus-strays.py" "$WT" | tail -1 | cut -d" " -f2)"
+if [ -s "$NEXUS_OUT/chrome-starts.log" ]; then sort "$NEXUS_OUT/chrome-starts.log" | uniq -c | sed 's/^ *\([0-9]*\) /Chrome started \1 times, /'
+elif [ -n "${NEXUS_METAL:-}" ]; then echo "Chrome started 0 times through nexus-chrome-exec"; fi
 ls -la "$NEXUS_OUT"
 echo "NEXUS CAPTURE $([ "$RC" = 0 ] && echo DONE || echo FAILED) $SHA rc=$RC wall=$((SECONDS - START))s checkout=$NEXUS_CHECKOUT out=$NEXUS_OUT"
 exit "$RC"

@@ -50,7 +50,7 @@ export const guideTurn = (below: boolean, dx: number, dz: number, heading: numbe
 /** Seconds between the rows' distance updates. */
 const REFRESH = 0.25
 
-interface Row { find: WorldFind; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number; below: boolean }
+interface Row { find: WorldFind; activity?: HTMLElement; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number; below: boolean }
 
 export class WorldFinder {
   readonly element = document.createElement('section')
@@ -167,9 +167,11 @@ export class WorldFinder {
       if (find.group === 'driver') { const mark = botMark(); mark.classList.add('finder-icon'); button.prepend(mark) }
       const name = button.querySelector<HTMLElement>('.finder-name')!
       name.textContent = find.name
-      if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
+      const activity = find.activity ? document.createElement('small') : undefined
+      if (activity) name.append(activity)
+      else if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
       button.addEventListener('click', () => this.pick(find))
-      return { find, button, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN, below: false }
+      return { find, button, activity, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN, below: false }
     })
     this.list.replaceChildren(...this.rows.map(row => row.button))
     this.list.hidden = !this.rows.length
@@ -184,6 +186,7 @@ export class WorldFinder {
     for (const row of this.rows) {
       const { find } = row
       this.source.follow(find)
+      if (row.activity && find.activity) setLiveText(row.activity, find.activity())
       const to = offsetTo(from, find, size), rise = find.y - from.y
       row.below = isBelow(find, to.distance, rise, row.below)
       setLiveText(row.where, `${distanceText(toGo(find, to.distance, rise))} ${whereWord(row.below, to.x, to.z)}`)

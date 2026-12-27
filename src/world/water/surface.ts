@@ -46,11 +46,11 @@ import { NO_BED, type WaterBed } from './bed'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { airFogOf, waterFogComposerOf, waterSurfaceMaterials } from './underwater'
-import { mediumHere, seaUnderAtLensVar, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { mediumHere, seaUnderAtLensVar, undersideVisibility, undersideVisibilityCpu, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { REFRACT_DEPTH, refractThrough, refractionOn, sceneCopyNodes, waterSceneCopy } from './refraction'
 import { traceReflection, waterSsr } from './ssr'
 import { capillarySlope, waterCapillary } from './capillary'
-import { bedLight, riverCaustics, riverCausticScale, waterCaustics } from './caustics'
+import { CONTACT_DEPTH, CONTACT_FLOOR } from './caustics'
 import { directWaterDistance } from './directOptics'
 import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
@@ -65,7 +65,8 @@ import { airTo, applyAir } from '../weather/atmosphere'
 import { LAND_SHADE_SEA, landShadow, landShadowNow, landSunlight } from '../weather/terrainShade'
 import { cloudShade } from '../weather/cloudShadow'
 import { compact, enableF16, fastSimplex3, useShaderF16 } from '../../core/shaderF16'
-import { resolvedQualityProfile } from '../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../core/quality'
+import { createShoreFoam } from './shorelineFoam'
 import { RIVER_DRAPE_DEPTH } from '../terrain/lava'
 import { aerationLight, riverFlow } from './riverFlow'
 import { createMobileSeaSurface, type SunkIce } from './mobileSea'
@@ -454,14 +455,16 @@ export function configureWaterFog(material: THREE.NodeMaterial): void {
 }
 
 /**
- * Symmetric visibility weight for a double-sided, depthWrite-off water sheet (#702).
+ * Visibility weight for a double-sided, depthWrite-off water sheet (#702, #1348).
  * By the Intermediate Value Theorem on a single-valued wave heightfield, air rays only meet
  * front-facing (`faceSign > 0`) wave tops first and water rays only meet back-facing (`faceSign < 0`)
  * undersides first; `inWater` is the per-pixel near-plane medium in `[0, 1]`.
+ * The underside stays hidden across the air side of the waterline feather (`inWater <= 0.5`) so
+ * grazing back faces never paint a pale strip or bright dashes over the air-side waves.
  */
 export function waterFaceVisibility(faceSign: 1 | -1, inWater: number): number {
   const w = Math.max(0, Math.min(1, inWater))
-  return faceSign > 0 ? 1 - w : w
+  return faceSign > 0 ? 1 - w : undersideVisibilityCpu(w)
 }
 
 export function configureWaterBlending(material: THREE.MeshStandardNodeMaterial | THREE.MeshBasicNodeMaterial): void {
@@ -808,6 +811,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     glacialGravel.value = Number(glacial)
   }) : null
   if (canopyBed) material.addEventListener('dispose', canopyBed.dispose)
+  // Keep the apron and river on one shader. Only the sea supplies a level to simulate.
+  const localFoam = mode !== 'still' && !still ? createShoreFoam(mode === 'sea' ? level : null) : null
+  let foamInGraph = !!localFoam && qualityLevel.value >= 3
+  if (localFoam) material.addEventListener('dispose', localFoam.dispose)
   /** (1 / tile size, half a texel, height the texture is relative to, texture width in texels). */
   const bedFrame = uniform(new THREE.Vector4(1 / 2048, 0, 0, 5e6))
   // A river's confluence weights, per vertex (falls.ts confluenceLine; 0 and 1 along a free
@@ -833,13 +840,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const churn = vWaterRiverB.x
   const edge = vWaterRiverB.y
   const riverUv = vWaterRiverB.zw
-  // Thinning an end away only works where sheets blend. Where the water composites what is
-  // behind it itself (refraction.ts: WebGPU from Medium up) a sheet replaces the one under it,
-  // and a thinned ribbon would show the bare bed through the lake. There the ribbon is drawn
-  // whole instead: it is drawn after the lake (volcanics.ts) and settled it is shaded exactly
-  // as the lake is, so the same pixels come out and its end still cannot be seen.
+  // Refraction reconstructs the receiver, but still blends the result over the lake
+  // with coverage alpha. Let the confluence thin that second draw on every backend.
   const whole = uniform(0).setGroup(renderGroup).onRenderUpdate(({ renderer }) => (refractionOn(renderer as never) ? 1 : 0))
-  const thin: THREE.Node<'float'> = select(uIsRiver, max(thinAttr, whole), float(1))
+  const thin: THREE.Node<'float'> = select(uIsRiver, thinAttr, float(1))
 
   const shoreFade = uniform(waterShoreFade.value).setGroup(renderGroup).onRenderUpdate(() => waterShoreFade.value)
   const invShoreFade = uniform(1 / Math.max(1e-3, waterShoreFade.value)).setGroup(renderGroup).onRenderUpdate(() => 1 / Math.max(1e-3, waterShoreFade.value))
@@ -1676,6 +1680,12 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const foamKeep = select(uIsRiver, mix(float(1), float(calmLakeOptics.foamKeep), settle), float(calmLakeOptics.foamKeep))
       If(glacialGravel.greaterThan(0.5), () => { outFoam.assign(outFoam.clamp(0, 1).mul(foamKeep)) })
     }
+    // Collisions with the shore have their own source. The calm lake's offshore
+    // whitecap reduction would apply a second attenuation to even a hull wake.
+    if (foamInGraph && localFoam) {
+      const lace = () => waterNoise3DFn(vec3(p.x.mul(4.2), p.z.mul(4.2), time.mul(.62)))
+      outFoam.assign(max(outFoam, localFoam.foam(p.xz, lace).mul(shoreFoam.min(1).sqrt())))
+    }
     return vec4(outClear, outFoam, outRiverFade, outMargin)
   })().toVar()
   const shoreClear = shoreFoamState.x
@@ -1760,7 +1770,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // The builder cache retains the mode and wave bindings from the first material it builds.
   // The apron and inland meshes can have identical layouts, so include the surface mode in
   // their builder keys. Otherwise the river can render with the apron’s sea mode and waves.
-  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:${cloudsInGraph ? 1 : 0}:${landInGraph ? 1 : 0}:${refractInGraph ? 1 : 0}${clearLook ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}${foamInGraph ? ':shore' : ''}`
   const landLit = Fn((_: unknown[], _builder: unknown) => {
     if (!landInGraph) return float(1)
     const out = float(1).toVar()
@@ -1985,13 +1995,20 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   // frames keep each face visible on its own side (#702).
   const inWaterSurface = mediumHere(cameraInWaterNode, 1)
   const inAirSurface = float(1).sub(inWaterSurface)
+  const inUndersideSurface = undersideVisibility(inWaterSurface)
   material.opacityNode = Fn(() => {
     const out = float(0).toVar()
     If(faceDirection.greaterThan(0), () => {
       If(waterSceneCopy.lessThan(0.5), () => { out.assign(surfaceOpacity.mul(inAirSurface)) })
         .Else(() => { out.assign(inAirSurface) })
     }).Else(() => {
-      out.assign(mix(float(1), underWindowOpacity, window).mul(inWaterSurface))
+      const underOp = mix(float(1), underWindowOpacity, window)
+      if (refractInGraph) {
+        If(waterSceneCopy.lessThan(0.5), () => { out.assign(underOp.mul(inUndersideSurface)) })
+          .Else(() => { out.assign(underOp) })
+      } else {
+        out.assign(underOp.mul(inUndersideSurface))
+      }
     })
     return out
   })()
@@ -2046,9 +2063,6 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
     If(opticalOn.greaterThan(0.5), () => { out.assign(exp(absorbRatesU.mul(opticalDistance))) })
     return out
   })
-  const causticGain = uniform(waterCaustics.value).setGroup(renderGroup).onRenderUpdate(() => Number(waterCaustics.value))
-  const streamGain = uniform(riverCaustics.value).setGroup(renderGroup).onRenderUpdate(() => riverCaustics.value)
-  const streamFrequency = uniform(riverCausticScale.value).setGroup(renderGroup).onRenderUpdate(() => riverCausticScale.value)
   // A fall is a thin sheet, however long the sight line down it: its lip is not deep water.
   const sheet = (distance: N): N => calm ? distance : distance.min(mix(float(1e4), float(0.5), current))
   // What a receiver marked in part is hidden by: a share of the cover, not of the metres, because water darkens so fast
@@ -2080,9 +2094,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       // Off Alpine the mirror is rough, which would spread the sun's glint into pale petals: keep it under the sky's.
       return mirrored.add(glint).min(calm ? 1.5 : 0.16).mul(opacity.oneMinus()).add(vec3(0.06, 0.07, 0.075).mul(curl).mul(liquidDaylightNode)).mul(running)
     },
-    // Caustics on the shallow bed and the bank's contact shade (caustics.ts, #762).
+    // The copied receiver already carries the projected light. Only contact shade and
+    // absorption belong here, otherwise the same stone is lit twice.
     bedLight: (point, bedDepth, receiver) => {
-      const ripple = smoothstep(0.005, 0.06, slopeSq.sqrt())
       // A sloping bank seen through the ribbon can be above the water at
       // the refracted pixel. Measure the receiver, not the spline centre.
       const stream = running.toVar()
@@ -2094,20 +2108,10 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const luma = receiver.dot(vec3(0.2126, 0.7152, 0.0722)).toVar()
       const turf = receiver.g.sub(receiver.r.max(receiver.b)).div(receiver.g.max(0.001)).mul(3.5).clamp(0, 1)
       receiver.assign(mix(receiver, silt.mul(luma), turf.mul(stream).mul(smoothstep(0.02, 0.3, submerged))))
-      const fade = smoothstep(0.01, 0.42, submerged).mul(smoothstep(0.12, 0.78, foam.max(churn)).oneMinus())
-      // The opaque receiver already carries local shadows from trees and
-      // overhangs. Reuse that light alongside the cave, terrain and cloud terms.
-      const shade = smoothstep(0.012, 0.095, luma)
-      // Keep the sea and river on one pipeline, skipping the inland tests at sea.
-      const sun = float(1).toVar()
-      If(uIsRiver, () => {
-        sun.assign(smoothstep(0.18, 0.86, caveSkyAccess(p)).mul(landLit).mul(waterCloudLit).mul(shade))
-      })
       // The middle of the channel cools a little with depth, as river water does.
       receiver.mulAssign(mix(vec3(1), vec3(0.7, 0.84, 0.84), smoothstep(0.05, 1.3, submerged).mul(stream)))
-      const gain = causticGain.mul(sun).mul(mix(float(1), streamGain.mul(fade), stream))
-      return bedLight(point, mix(bedDepth, submerged, stream), seaNoiseTime, sunDir.y, liquidDaylightNode,
-        ripple, gain, stream, mix(float(1), streamFrequency, stream))
+      const contact = mix(float(CONTACT_FLOOR), float(1), smoothstep(0.02, CONTACT_DEPTH, submerged))
+      return mix(contact, float(1), stream)
     },
   }, () => refractInGraph)
   // The waterline check (drawnSurface.ts waterlineProbe): mode 2 marks the sea's fragments at
@@ -2135,12 +2139,16 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
 
   return {
     material,
-    ...(canopyBed ? { setCanopy: canopyBed.setCanopy } : {}),
+    ...(canopyBed || localFoam ? { setCanopy(data: CanopyWorld) {
+      canopyBed?.setCanopy(data)
+      localFoam?.setWorld(data)
+    } } : {}),
     setColours(shallow: number, deep: number) {
       shallowColour.value.setHex(shallow)
       deepColour.value.setHex(deep)
     },
     setBed(bed: WaterBed) {
+      localFoam?.setBed(bed)
       if (canopyBed) canopyBed.setBed(bed)
       else bedMap.value = bed.texture
       const w = bed.texture.image.width
@@ -2171,7 +2179,9 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
       const wantLand = !landInGraph && Number(landShadow.value) > 0
       const wantClouds = !cloudsInGraph && Number(weatherCloudShadows.value) > 0
       const wantRefract = !refractInGraph && midPassCopyAllowed()
-      if (wantLand || wantClouds || wantRefract) {
+      const wantFoam = !!localFoam && qualityLevel.value >= 3
+      if (wantLand || wantClouds || wantRefract || foamInGraph !== wantFoam) {
+        foamInGraph = wantFoam
         if (wantLand) landInGraph = true
         if (wantClouds) cloudsInGraph = true
         if (wantRefract) refractInGraph = true

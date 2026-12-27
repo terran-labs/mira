@@ -7,6 +7,8 @@
       "generated": [
         "levels",
         "presets",
+        "mobileLevels",
+        "mobilePresets",
         "axis",
         "phoneScene",
         "terrainRings",

@@ -3,7 +3,7 @@
  *
  * Strictly scoped to Mire (`terrain.look === 8`). On every other planet, or when
  * `weather.mireSporeVeil` is toggled to 0, `mireSporeVeilActive()` returns false and
- * every cloud, mist, and air-mote path leaves other biomes untouched.
+ * every cloud and mist path leaves other biomes untouched.
  *
  * 100% procedural, zero bitmaps, +0 extra texture samplers.
  */
@@ -24,7 +24,7 @@ export const mireSporeVeil = defineParam({
   step: 1,
 })
 
-/** Procedural morphology, rolling marsh mist, and buoyant spore-mote parameters for Mire (#1321). */
+/** Procedural cloud morphology and rolling marsh mist for Mire (#1321). */
 export const MIRE_SPORE_VEIL = Object.freeze({
   cloudMorph: Object.freeze({
     /** Vertical noise compression flattening puffy cumulus into wispy layered vapour veils. */
@@ -60,10 +60,6 @@ export const MIRE_SPORE_VEIL = Object.freeze({
     nightGlow: 0.038,
     bankTint: [0.42, 0.88, 0.76] as readonly [number, number, number],
   }),
-  spores: Object.freeze({
-    countDesktop: 220,
-    countPhone: 120,
-  }),
 })
 
 let cachedLookParam = params.get('terrain.look')
@@ -72,6 +68,11 @@ function resolveLook(look?: unknown): number {
   if (look !== undefined && look !== null) return Math.round(Number(look))
   if (!cachedLookParam) cachedLookParam = params.get('terrain.look')
   return Math.round(Number(cachedLookParam?.value ?? -1))
+}
+
+/** Select the graph by biome. The live veil switch can change without a rebuild. */
+export function isMireWorld(): boolean {
+  return resolveLook() === MIRE_LOOK
 }
 
 /** True strictly on Mire (`terrain.look === 8`) when `weather.mireSporeVeil` is enabled. */

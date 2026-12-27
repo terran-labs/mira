@@ -8,6 +8,7 @@
  * rims, canyon/mesa talus aprons, and clustered rocky plains, leaving open aeolian megaripple
  * corridors and strictly clearing roads, pads, monuments, arches, caves, and caverns.
  */
+import { clearsWater } from './rockWater'
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
@@ -130,7 +131,7 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
   ): boolean => {
     if (out.length >= MARS_ROCK_MAX_COUNT) return false
     const radius = Math.max(sx, sz) * 0.88
-    if (!isClear(x, z, radius)) return false
+    if (!isClear(x, z, radius) || !clearsWater(data, x, z, 1.4 * Math.max(sx, sy, sz))) return false
 
     const hC = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(hC) || hC < 1.5) return false

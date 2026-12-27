@@ -841,6 +841,22 @@ export function mediumHere(wholeLens: N, floor?: number, includeWater = true): N
 }
 
 /**
+ * Visibility weight for the water surface's back-facing underside from `inWater` (`mediumHere(_, 1)`).
+ * `inWater` crosses 0.5 at the waterline (`heightAbove == 0`) and feathers across `FEATHER_PX` on
+ * both sides; keeping the underside at 0 for `inWater <= 0.5` prevents grazing back faces from
+ * drawing over the air-side waves while easing smoothly to 1 on the water side (#1348).
+ */
+export function undersideVisibility(inWater: N): N {
+  return smoothstep(0.5, 1, inWater)
+}
+
+/** CPU twin of `undersideVisibility`, for tests and `waterFaceVisibility`. */
+export function undersideVisibilityCpu(inWater: number): number {
+  const t = Math.max(0, Math.min(1, (inWater - 0.5) * 2))
+  return t * t * (3 - 2 * t)
+}
+
+/**
  * The same medium in a post pass at screen position `at` (the post quad's uv, top-left origin),
  * from the scene camera's inverse projection and world matrix (three's camera nodes describe the
  * quad's camera there): `wholeLens` (the lens-wide blend), or per pixel while the lens is at a

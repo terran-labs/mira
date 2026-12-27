@@ -11,8 +11,11 @@ import { worldGravity } from '../../shared/params'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { MERGED_WORLDS, WORLD_NAMES } from '../../shared/recipes'
 import { PLANETS, type PlanetRecipe } from './planetRecipes'
-import { effectiveDayLength, formatDayLength, rotationHours } from './sky/dayCycle'
-import { sunDayLength } from './sky/dayParams'
+import {
+  currentDeclination, cyclePhaseFromSolarHour, formatDayLength, planetDayLength, rotationHours,
+} from './sky/dayCycle'
+import { sunDayLength, sunNightShare } from './sky/dayParams'
+import { sunTilt } from './sky/skyParams'
 
 /** Standard gravity, m/s^2: what "1 g" means on a card. */
 export const EARTH_GRAVITY = 9.80665
@@ -118,9 +121,57 @@ export function planetGravity(recipe: PlanetRecipe): number {
   return num(recipe, 'world.gravity', worldGravity.def.default)
 }
 
-/** Seconds one day and night take in play on this planet, as its recipe sets the day clock. 0 when stopped. */
+/**
+ * Real seconds one full day and night take in a new room on this planet (0 when stopped).
+ * Follows `planetDayLength(recipe.id)` when `sun.dayLength` is automatic (`< 0`), matching
+ * `src/net/index.ts` and `bindDayClock()` (#1195).
+ */
 export function planetDaySeconds(recipe: PlanetRecipe): number {
-  return effectiveDayLength(num(recipe, 'sun.dayLength', sunDayLength.def.default), recipe.id)
+  const setting = num(recipe, 'sun.dayLength', sunDayLength.def.default)
+  if (setting < 0) return planetDayLength(recipe.id)
+  return setting > 0 ? setting : 0
+}
+
+/**
+ * Real seconds of daylight (`sunY >= 0`) and night (`sunY < 0`) in one full cycle of a new
+ * room on `recipe` (#1195). Combines spherical sunrise/sunset from `sun.tilt` and
+ * `currentDeclination()` with `cyclePhaseFromSolarHour`, so the card stays in lockstep with
+ * both the room's clock (`sun.nightShare`) and mild summer axial tilt (`#1335`).
+ */
+export function planetDayNightSeconds(recipe: PlanetRecipe): { total: number; day: number; night: number } {
+  const total = planetDaySeconds(recipe)
+  if (!(total > 0)) return { total: 0, day: 0, night: 0 }
+  const tiltDeg = num(recipe, 'sun.tilt', sunTilt.def.default)
+  const dec = currentDeclination()
+  const latRad = Math.min(89.9, Math.max(-89.9, tiltDeg)) * (Math.PI / 180)
+  const decRad = Math.min(Math.PI * 0.499, Math.max(-Math.PI * 0.499, dec))
+  const cosH0 = -Math.tan(latRad) * Math.tan(decRad)
+  let dayShare: number
+  if (cosH0 <= -1) {
+    dayShare = 1
+  } else if (cosH0 >= 1) {
+    dayShare = 0
+  } else {
+    const halfDay = Math.acos(cosH0) * (12 / Math.PI)
+    const sunrise = 12 - halfDay
+    const sunset = 12 + halfDay
+    const nightShare = num(recipe, 'sun.nightShare', sunNightShare.def.default)
+    const pRise = cyclePhaseFromSolarHour(sunrise, nightShare)
+    const pSet = cyclePhaseFromSolarHour(sunset, nightShare)
+    dayShare = ((pSet - pRise) % 1 + 1) % 1
+  }
+  const day = total * dayShare
+  return { total, day, night: total - day }
+}
+
+/** Format the Day / Night card value: two lengths when they differ, "X each" when equal, "Sun stands still" when stopped. */
+export function formatDayNight(day: number, night: number, total: number = day + night): string {
+  if (!(total > 0)) return 'Sun stands still'
+  const dayS = Math.round(day), nightS = Math.round(night)
+  if (dayS <= 0) return 'Always night'
+  if (nightS <= 0) return 'Always day'
+  if (dayS === nightS) return `${formatDayLength(dayS)} each`
+  return `${formatDayLength(dayS)} / ${formatDayLength(nightS)}`
 }
 
 function airFact(recipe: PlanetRecipe): PlanetFact {
@@ -144,13 +195,12 @@ function surfaceFact(recipe: PlanetRecipe): PlanetFact {
 export function planetCard(recipe: PlanetRecipe | undefined): PlanetCard | undefined {
   const lore = recipe && PLANET_LORE[recipe.id]
   if (!recipe || !lore) return undefined
-  const seconds = planetDaySeconds(recipe), hours = rotationHours(recipe.id)
+  const { total, day, night } = planetDayNightSeconds(recipe), hours = rotationHours(recipe.id)
   // The lobby describes a new world. Old Alpine codes keep their original recipe.
   const coverage = recipe.id === 'alpine' ? ALPINE_SIERRA_SETTINGS['weather.cloudCoverage'] : num(recipe, 'weather.cloudCoverage', 0)
   const cloud = Math.round(coverage * 100)
   const facts: PlanetFact[] = [
-    // Day and night share the turn: each lasts half of it in play.
-    { key: 'day', label: 'Day / Night', value: seconds > 0 ? `${formatDayLength(seconds / 2)} each` : 'Sun stands still', detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },
+    { key: 'day', label: 'Day / Night', value: formatDayNight(day, night, total), detail: `${hours >= 100 ? Math.round(hours) : hours.toFixed(1)} h local day` },
     { key: 'gravity', label: 'Gravity', value: formatGravity(planetGravity(recipe)), detail: planetGravity(recipe) < 4 ? 'Jump. Really.' : 'Feels like home' },
     { key: 'temperature', label: 'Temperature', value: formatTemperature(lore.temperature), detail: lore.temperature[1] > 100 ? 'Mind the paintwork' : lore.temperature[1] < 0 ? 'Bring a heater' : 'Shirtsleeves, mostly' },
     { key: 'weather', label: 'Weather', value: lore.weather[0], detail: cloud > 0 ? `${lore.weather[1]} · ${cloud}% cloud` : lore.weather[1] },

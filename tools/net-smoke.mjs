@@ -220,6 +220,14 @@ const spyAudio = (page) => page.evaluate((factorySource) => {
     vehicleContact: (_other, speed) => calls.push(`impact:contact${speed === undefined ? '' : `:${speed.toFixed(1)}`}`),
     vehicleRub: () => {},
   }
+  // A newcomer whose vehicle waits unseen for its body is shown, and heard, by Materialize's own cue (#1408):
+  // the network code plays the sound itself only for one it shows at once. People only: a bot is not B.
+  const heard = window.mira.audio, own = heard.materialize
+  heard.materialize = function (cue, position, vehicle, seconds) {
+    const n = window.miraNet, who = cue === 'materializeStart' && [...n.remotes].find(([, r]) => r.vehicle === vehicle)?.[0]
+    if (who && who < 65280 && !n.players.get(who)?.bot) calls.push('materialize')
+    return own.call(this, cue, position, vehicle, seconds)
+  }
   // Test-owned factory is identical to the one imported by the fake-clock tests.
   if (!factorySource) return
   const evidence = window.__shotEvidence = (0,eval)(`(${factorySource})`)()

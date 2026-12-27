@@ -278,7 +278,7 @@ export class Tank extends Vehicle {
       // held, never scrolls forward while reverse is held, and locks when braking.
       const groundSpeed=-lvz
       let beltSpeed=groundSpeed
-      if(parked||this.input.brakes)beltSpeed=0
+      if(parked||this.standHold||this.input.brakes)beltSpeed=0
       else if(this.input.y>0.05)beltSpeed=Math.max(groundSpeed,this.input.y*3)
       else if(this.input.y<-0.05)beltSpeed=Math.min(groundSpeed,this.input.y*3)
       this.podRun[i]+=beltSpeed*dt
@@ -300,7 +300,15 @@ export class Tank extends Vehicle {
       const fLenSq=fx*fx+fy*fy+fz*fz
       if(fLenSq>0){const invF=1/Math.sqrt(fLenSq);fx*=invF;fy*=invF;fz*=invF}
       const sx=fy*nz-fz*ny,sy=fz*nx-fx*nz,sz=fx*ny-fy*nx
-      const lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      let lat=-lvx*150,fwd=Math.abs(motor)>.1?motor:lvz*50
+      if(this.standHold){
+        const trackMass=this.bodyMass()/6,trackG=Math.max(0,-this.game.world.gravity.y)
+        const vAlongF=pvX*fx+pvY*fy+pvZ*fz,vAlongS=pvX*sx+pvY*sy+pvZ*sz
+        lat=-vAlongS*trackMass*12+trackMass*trackG*sy
+        fwd=-vAlongF*trackMass*12+trackMass*trackG*fy
+        const cap=1.5*trackMass*trackG,mag=Math.hypot(lat,fwd)
+        if(mag>cap){const s=cap/mag;lat*=s;fwd*=s}
+      }
       const forceX=sx*lat+nx*10+fx*fwd
       const forceY=sy*lat+ny*10+fy*fwd
       const forceZ=sz*lat+nz*10+fz*fwd

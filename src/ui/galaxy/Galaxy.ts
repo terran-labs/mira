@@ -51,7 +51,8 @@ let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
-import { defineParam, params, sunPortal, type ParamValue } from '../../../shared/params'
+import { hasCreatorAccess } from '../../vehicles/available'
+import { defineParam, params, type ParamValue } from '../../../shared/params'
 import { lobbyResonantOrbits } from '../../../shared/previewParams'
 import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
@@ -5895,7 +5896,7 @@ export class Galaxy {
   private pointerTarget(event: PointerEvent, margin: number, caption?: string): string | undefined {
     const box = this.canvas.getBoundingClientRect()
     const skipped = this.skipped?.pointer === event.pointerId ? this.skipped : null
-    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
+    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, this.controllable && hasCreatorAccess())
   }
   refreshCaptions(): void { this.wake = 2 }
   /** Draw and publish hit geometry in the same turn as a synchronous lobby layout change. */

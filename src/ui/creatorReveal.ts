@@ -1,5 +1,27 @@
+import { foldPublicSearch } from '../../shared/publicSearch'
 import { CARD_CLOSE } from './cardClose'
 import { creatorKeyRow, PORTAL_TITLE } from './creatorKeyRow'
+
+export const PORTAL_SEARCH_ID = 'creator-portal'
+export const PORTAL_SEARCH_DETAIL = 'Open'
+export const PORTAL_SEARCH_KEYWORDS = 'portal creator admin inter-dimensional interdimensional creator portal'
+
+const PORTAL_SEARCH_TOKENS = foldPublicSearch(`${PORTAL_TITLE} ${PORTAL_SEARCH_KEYWORDS}`)
+  .match(/[\p{L}\p{N}]+/gu) ?? []
+
+/**
+ * Matches queries aimed at the Dimensional portal (`portal`, `creator`, `admin`,
+ * `inter-dimensional`, and case-insensitive prefixes or substrings) without triggering on
+ * unrelated short setting fragments like `me` or `min`.
+ */
+export function matchesPortalSearch(query: string): boolean {
+  const phrase = foldPublicSearch(query)
+  const words = phrase.match(/[\p{L}\p{N}]+/gu)
+  if (!words || !words.some(word => word.length >= 3)) return false
+  return words.every(word => PORTAL_SEARCH_TOKENS.some(token =>
+    token.startsWith(word) || (word.length >= 4 && token.includes(word)),
+  ))
+}
 
 export interface OpenPortalOptions {
   readonly onBeforeOpen?: () => void

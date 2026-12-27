@@ -17,7 +17,6 @@ export class SavedMoons {
   private readonly occupiedY: number[] = []
   constructor(host: HTMLElement, private readonly enter: (entry: SavedWorld) => void) {
     this.element.className = 'saved-moons'; this.element.setAttribute('aria-label', 'Saved worlds')
-    this.element.style.cssText = 'position:absolute;inset:0;pointer-events:none'
     host.append(this.element)
   }
   set(entries: SavedWorld[]): void {
@@ -30,10 +29,9 @@ export class SavedMoons {
       const title = `${savedName(entry)} · ${recipe.label} · Saved on this device`
       button.type = 'button'; button.className = 'saved-world-moon'; button.dataset.savedWorld = entry.id
       button.title = title; button.setAttribute('aria-label', `Enter ${title}`)
-      button.style.cssText = 'position:absolute;width:44px;height:44px;padding:10px;box-sizing:border-box;border:0;border-radius:50%;background:transparent;pointer-events:auto;cursor:pointer'
       const orb = document.createElement('span')
       const color = `#${recipe.swatch[0].toString(16).padStart(6, '0')}`
-      orb.style.cssText = `display:block;margin:auto;width:20px;height:20px;border-radius:50%;border:1px solid #dddddd88;background:radial-gradient(circle at 30% 25%,#d5f5ff 0%,${color} 35%,#07121d 85%);box-shadow:0 0 10px #ffffff33;pointer-events:none`
+      orb.style.setProperty('--moon-color', color)
       button.append(orb); button.hidden = true
       button.addEventListener('click', () => this.enter(entry)); this.element.append(button)
       return button

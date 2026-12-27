@@ -72,8 +72,6 @@ export interface PartSpec {
   aliases?: string
   /** One list of rows, with no fold per group (a short section, or one made of single rows). */
   flat?: boolean
-  /** Static internal section: renders a flat non-collapsible heading instead of a <details> fold. */
-  static?: boolean
   /** Shown names for groups inside this section; groups given the same name share one fold. */
   titles?: Readonly<Record<string, string>>
 }
@@ -103,16 +101,16 @@ export const RETIRED_CARDS: Readonly<Record<string, string>> = { you: 'game', ve
 /** Logical sections (cards) built from the registry, in the order shown. */
 export const SECTIONS: readonly SectionSpec[] = [
   card({ id: 'game', title: 'Game', blurb: '', scope: 'world', aliases: 'me', parts: [
-    // The vehicle, colours and name are drawn at the top of Me by the inspector itself.
-    { title: 'Me', groups: ['Me', 'Privacy'], ids: ['bots.playWithMe', 'audio.muted', 'audio.musicMuted'], open: true, flat: true, static: true },
-    { title: 'Game', ids: ['game.mode', 'race.auto'], open: true, flat: true, static: true },
+    { title: 'Vehicle', open: true, flat: true },
+    { title: 'Mode', ids: ['game.mode', 'race.auto'], open: true, flat: true },
+    { title: 'Player & Audio', groups: ['Me', 'Privacy'], leadIds: ['audio.muted', 'audio.musicMuted', 'bots.playWithMe', 'net.shareLocation'], open: true, flat: true },
   ] }),
   card({ id: 'world', title: 'World', blurb: 'The world and everything in it. Most of it is shared with the room.', scope: 'world', aliases: 'vehicles game', parts: [
     { title: 'This world', leadIds: ['sun.timeOfDay', 'world.gravity'], groups: ['World'], open: true, flat: true },
     { title: 'Time and weather', groups: ['Sun', 'Sky', 'Weather'] },
     { title: 'Water', groups: ['Water', 'Liquid'], titles: { Water: 'Water and floating', Liquid: 'Wings in water' } },
     { title: 'Terrain', groups: ['Terrain', 'Lava'] },
-    { title: 'Vehicles', groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Cyber', 'Omega', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'], aliases: 'vehicles handling paint looks', titles: { 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' } },
+    { title: 'Vehicles', groups: ['Buggy', 'Jet', 'Hovercraft', 'Tank', 'Cyber', 'Omega', 'Launch mode', 'Zorb', 'Wheels', 'Canopy', 'Surfaces', 'Vehicle looks', 'Vehicle paint'], aliases: 'vehicles handling paint looks', titles: { 'Vehicle looks': 'Paint and looks', 'Vehicle paint': 'Paint and looks' } },
     { title: 'Gear', groups: ['Tag beams', 'Plasma Tag', 'Gear: Yoink', 'Gear: Chaser', 'Gear: Grapple', 'Gear: Plasma Thunder', 'Gear: Impact push', 'Gear effects'], aliases: 'game', titles: { 'Gear: Yoink': 'Yoink', 'Gear: Chaser': 'Chaser', 'Gear: Grapple': 'Grapple', 'Gear: Plasma Thunder': 'Plasma Thunder', 'Gear: Impact push': 'Impact push', 'Gear effects': 'Effects' } },
     { title: 'Bots', groups: ['Bots'], aliases: 'game' },
     { title: 'Minimap', groups: ['Map'], aliases: 'map radar landmarks bases', flat: true },
@@ -180,7 +178,7 @@ export function migrateOpenCards(saved: unknown): string[] {
 }
 
 export interface GroupNode { name: string; properties: PropertyDef[] }
-export interface PartNode { title: string; open: boolean; aliases: string; flat: boolean; static: boolean; titles: Readonly<Record<string, string>>; groups: GroupNode[]; count: number }
+export interface PartNode { title: string; open: boolean; aliases: string; flat: boolean; titles: Readonly<Record<string, string>>; groups: GroupNode[]; count: number }
 export interface SectionNode extends Omit<SectionSpec, 'parts'> { groups: readonly string[]; tree: GroupNode[]; parts: PartNode[]; count: number }
 
 /**
@@ -190,7 +188,7 @@ export interface SectionNode extends Omit<SectionSpec, 'parts'> { groups: readon
  * Lobby-only settings are left out: this tree is the in-play sidebar's.
  */
 export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
-  const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, static: !!part.static, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
+  const sections = SECTIONS.map(spec => ({ ...spec, tree: [] as GroupNode[], parts: spec.parts.map(part => ({ title: part.title, open: !!part.open, aliases: part.aliases ?? '', flat: !!part.flat, titles: part.titles ?? {}, groups: [] as GroupNode[], count: 0 })), count: 0 }))
   const tankAvailable = isVehicleAvailable('tank')
   for (let di = 0; di < defs.length; di++) {
     const def = defs[di]
@@ -206,7 +204,7 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
       const parts = sections[sIdx].parts
       pIdx = -1
       for (let i = 0; i < parts.length; i++) if (parts[i].title === def.group) { pIdx = i; break }
-      if (pIdx < 0) pIdx = parts.push({ title: def.group, open: false, aliases: '', flat: false, static: false, titles: {}, groups: [], count: 0 }) - 1
+      if (pIdx < 0) pIdx = parts.push({ title: def.group, open: false, aliases: '', flat: false, titles: {}, groups: [], count: 0 }) - 1
     }
     const section = sections[sIdx], part = section.parts[pIdx]
     let group: GroupNode | undefined
@@ -243,8 +241,8 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
         return (rankMap.get(a.name) ?? fallbackRank) - (rankMap.get(b.name) ?? fallbackRank)
       })
     }
-    // Game's Me section holds the vehicle and name even with no registry rows in it.
-    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && part.title === 'Me')
+    // Vehicle and name controls are built outside the registry.
+    section.parts = section.parts.filter(part => part.count > 0 || section.id === 'game' && (part.title === 'Vehicle' || part.title === 'Player & Audio'))
     const tree: GroupNode[] = []
     for (let pi = 0; pi < section.parts.length; pi++) {
       const groups = section.parts[pi].groups
@@ -253,6 +251,18 @@ export function buildTree(defs: readonly PropertyDef[]): SectionNode[] {
     section.tree = tree
   }
   return sections.filter(section => section.count > 0 || section.id === 'game')
+}
+
+/** Boolean params whose UI switch is inverted: `false` (audible) displays as checked/`on`, `true` (silenced) as unchecked/`muted` (#1353). */
+export const INVERTED_SWITCH_IDS: ReadonlySet<string> = new Set(['audio.muted', 'audio.musicMuted'])
+
+/** Map a stored boolean value to its rendered switch checked state and status word. */
+export function switchDisplayState(id: string, stored: boolean): { checked: boolean; word: 'on' | 'off' | 'muted' } {
+  if (INVERTED_SWITCH_IDS.has(id)) {
+    const on = !stored
+    return { checked: on, word: on ? 'on' : 'muted' }
+  }
+  return { checked: stored, word: stored ? 'on' : 'off' }
 }
 
 /** A number as a person would read it: no trailing noise, small values kept precise. */
@@ -269,10 +279,11 @@ export function describe(def: PropertyDef): string { return def.description ?? D
 export function limits(def: PropertyDef): string {
   if (def.display) def = shownDef(def)
   const parts: string[] = []
+  const inverted = INVERTED_SWITCH_IDS.has(def.id)
   if (def.limitsText) parts.push(def.limitsText)
   else if (typeof def.default === 'number' && def.min !== undefined && def.max !== undefined) parts.push(`${show(Math.min(def.min, def.max), def)} to ${show(Math.max(def.min, def.max), def)}`)
-  else if (typeof def.default === 'boolean') parts.push('on or off')
-  if (!def.limitsText) parts.push(`default ${show(def.default, def)}`)
+  else if (typeof def.default === 'boolean') parts.push(inverted ? 'on or muted' : 'on or off')
+  if (!def.limitsText) parts.push(`default ${typeof def.default === 'boolean' && inverted ? switchDisplayState(def.id, def.default).word : show(def.default, def)}`)
   parts.push(def.scope === 'world' ? 'shared with everyone in the room' : 'yours only')
   if (def.deferred) parts.push('applies when you let go')
   return parts.join(' · ')

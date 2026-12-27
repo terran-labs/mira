@@ -27,6 +27,7 @@ import {
   addPartingPlants,
   clearLandHulls,
   landPartActiveCount,
+  landPartGap,
   landPartKey,
   landPartPatch,
   landPartSlotAt,
@@ -42,7 +43,7 @@ afterEach(() => {
 })
 
 const BUGGY_HULL = { halfHeight: 0.5, halfLength: 1.9, halfWidth: 0.95 }
-const GAP = 0.6
+const GAP = landPartGap.value
 const REACH = GROVE_FERN.reach
 
 function wrapDeltaAngle(a: number, b: number): number {

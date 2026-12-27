@@ -5,7 +5,7 @@ import { longFrames } from '../core/longFrames'
 import type { CoveredWarm, Game } from '../core/Game'
 import { KEEP_SPECIAL_ON_EXIT } from '../core/Input'
 import { coverPose } from '../core/coveredFleet'
-import { prefetchAlternateTreadModules, warmAlternateTreads } from './treadWarm'
+import { warmAlternateTreads } from './treadWarm'
 import type { Terrain } from '../world/Terrain'
 import { attachVehicleEffects } from './effects'
 import { HeadlightSpot } from './effects/headlightSpot'
@@ -142,6 +142,22 @@ function alignWheelSwap(rey: Rey, pose: PlayerSwapPose, terrain: Terrain, positi
 }
 
 const hasMotion = ({ x, y, z }: SwapPose['linvel']): boolean => x !== 0 || y !== 0 || z !== 0
+/** Outgoing speed (m/s) below which a grounded, quiet vehicle counts as standing on a bank (#1345). */
+const STANDING_SWAP_SPEED = 0.75
+
+function quietDriveControls({ x, y, z, w, zorb }: Vehicle['input']): boolean {
+  return Math.max(Math.abs(x), Math.abs(y), Math.abs(z), Math.abs(w)) < 0.05 && !zorb
+}
+
+function shouldHoldStandingSwap(previous: Vehicle, pose: PlayerSwapPose, wasHeld: boolean, enteringTransfer: boolean): boolean {
+  if (enteringTransfer) return true
+  if (previous.zorbed) return false
+  if (previous instanceof Rey && (previous.isHoverboarding || previous.isGliding)) return false
+  const supported = wasHeld || pose.atRest || previous.wheelsGrounded > 0 || previous.standHold || previous.body.isSleeping()
+  if (!supported || !quietDriveControls(previous.input)) return false
+  const v = pose.linvel
+  return v.x * v.x + v.y * v.y + v.z * v.z < STANDING_SWAP_SPEED * STANDING_SWAP_SPEED
+}
 
 /** Sample before cancelling a scan, releasing a Zorb, or parking the outgoing rig. */
 export function capturePlayerSwap(vehicle: Vehicle, world: Game['world'], held = false): PlayerSwapPose {
@@ -187,10 +203,9 @@ export interface VehicleSwapper {
   cached(kind: VehicleKind, config?: number): Vehicle | undefined
   /**
    * Build the vehicle parked and start its body on its way. Null when a switch to it can show the
-   * finished vehicle now; otherwise a promise that settles when it can (or when waiting longer
-   * would not help). The caller switches after it, so the player never drives a stand-in (#1025).
+   * finished vehicle now. A false result keeps the current vehicle and allows a fresh attempt.
    */
-  prepare(kind: VehicleKind, config?: number): Promise<void> | null
+  prepare(kind: VehicleKind, config?: number): Promise<boolean> | null
   swap(kind: VehicleKind, config?: number, pose?: PlayerSwapPose, presentation?: SwapPresentation): Vehicle
   /** Release cached vehicles and effects. The active vehicle stays with the game. */
   dispose(): void
@@ -325,20 +340,24 @@ export function createVehicleSwapper(
       warmStats.pending = false
     }
   }
-  /** Vehicles whose body wait has ended, mounted or not, so a failed body never defers a switch twice. */
-  const bodyWaited = new WeakSet<Vehicle>()
-
   const swapper: VehicleSwapper = {
     cached: (kind, config = 0) => cache.get(cacheKey(kind, config)),
     prepare(kind, config = 0) {
-      if (disposed) return null
+      if (disposed) return Promise.resolve(false)
       const cfg = resolveVehicleConfig(canonicalVehicleKind(kind), config)
       const vehicle = ensureParkedVehicle(kind, cfg)
-      if (!vehicle || vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady || bodyWaited.has(vehicle)) return null
-      // No time limit here, unlike an arrival: the player keeps the truck they have until the new
-      // one is whole. A failed load settles at once and the switch goes ahead with the stand-in.
-      const done = () => { bodyWaited.add(vehicle) }
-      return vehicle.waitForCoveredBody().then(done, done)
+      if (!vehicle) return Promise.resolve(false)
+      if (vehicle === slot.current || !vehicle.mountsUnseen || vehicle.bodyReady) return null
+      const key = cacheKey(kind, cfg)
+      return vehicle.waitForCoveredBody().then(ok => {
+        if (disposed || cache.get(key) !== vehicle) return false
+        if (ok && vehicle.bodyReady) return true
+        if (vehicle !== slot.current) {
+          cache.delete(key)
+          vehicle.dispose()
+        }
+        return false
+      })
     },
     swap(kind, config = 0, pose, presentation) {
       if (disposed) throw new Error('Vehicle swapper disposed')
@@ -354,13 +373,16 @@ export function createVehicleSwapper(
       try {
         longFrames.event('vehicle.swap')
         pose ??= capturePlayerSwap(previous, game.world)
+        const wasStanding = shouldHoldStandingSwap(previous, pose, Boolean(presentation?.wasHeld), false)
         const transferPair = (previous instanceof Rey && baseKind === 'omega') || (previous instanceof Omega && baseKind === 'rey')
         let animateTransfer = transferPair && presentation?.permitted()
           && canTransfer(pose, previous, terrain, presentation.wasHeld)
         // The regular placement rule still supplies the floor and heading for the resting scan.
         const place = swapPlacement(pose, baseKind, terrain, cfg)
         const position = place.position
-        if (!pose.atRest && Number.isFinite(pose.position.y)) position.y = pose.position.y
+        if (!pose.atRest && Number.isFinite(pose.position.y)) {
+          position.y = wasStanding ? Math.max(pose.position.y, place.position.y - SWAP_CLEARANCE) : pose.position.y
+        }
         const { x, y, z, w } = pose.rotation
         const rotation = new THREE.Quaternion(finite(x), finite(y), finite(z), Number.isFinite(w) ? w : 1).normalize()
         const next = cache.get(key) ?? createVehicle(game, terrain, kind, position, place.heading, cfg)
@@ -438,6 +460,7 @@ export function createVehicleSwapper(
               : null
           if (look) transfer = { look, presentation }
         }
+        next.standHold = wasStanding || Boolean(transfer?.look.entering)
         // A dismount already has a visible rider. Only the truck gets a beam.
         if (effect && (!transfer || transfer.look.entering)) {
           void effect.begin(next, { swap: transfer || pose.atRest ? 'resting' : 'moving' })
@@ -497,11 +520,10 @@ export function createVehicleSwapper(
     prefetchEntryFleet() {
       if (disposed) return
       const kinds = entryWarmKinds()
-      // Start GLB downloads for selectable preview trucks (config 0) and alternate tread modules in parallel with entry prep.
+      // Prepare both selectable trucks while entry warms the rest of the fleet.
       for (const kind of ['cyber', 'omega'] as const) {
         if (kinds.includes(kind) && !cache.has(cacheKey(kind, 0))) ensureParkedVehicle(kind, 0)
       }
-      prefetchAlternateTreadModules(kinds)
     },
     async warmCpuDuringBatch(yieldFrame) {
       if (disposed || treadsWarmed) return

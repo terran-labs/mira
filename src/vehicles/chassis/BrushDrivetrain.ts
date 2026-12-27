@@ -12,11 +12,10 @@
  *             pull at low speed, power over speed above it, fading over the last TOP_FADE of
  *             the top speed. Throttle against the way the truck is rolling is regenerative
  *             braking, BRAKE times its share of the weight.
- *   Gyro      In the air (no wheel on the ground) the motors still spin the wheels, and the body
- *             turns the other way: throttle pitches the nose up, the brake (or reverse) pitches
- *             it down, and steering spinning front wheels rolls the body a little, so a driver
- *             can square up for a landing (#513). An angular acceleration, rad/s^2, which the
- *             caller turns into torque with its own inertia; nothing on the ground.
+ *   Gyro      With all wheels clear, the drive computer maps the pedals to flight controls
+ *             (#1361). Forward pitches the nose down and reverse lifts it. Braking still
+ *             drops the nose. Steering spinning front wheels rolls the body a little (#513).
+ *             The caller converts angular acceleration to torque using its own inertia.
  *   Arming    The traction computer never spins the motors up for attitude unless the driver
  *             asks in the air (#712). Throttle, reverse or brake held unchanged since takeoff
  *             gives no pitch; the first step the wheels are off the ground with the input changed
@@ -295,7 +294,7 @@ export function airThrottleArmed(state: AirGyroState, throttle: number): boolean
 /**
  * Smooth 0..1 engagement envelope for airborne wheel gyro from continuous `airTime` (seconds with
  * zero wheels grounded). Stays strictly 0 across transient bump and crest unloading so full-throttle
- * bumps never pop nose-up wheelies, then ramps smoothly over `AIR_GYRO_SPOOL` on real jumps (#570).
+ * bumps never tip the nose, then ramps smoothly over `AIR_GYRO_SPOOL` on real jumps (#570).
  */
 export function airGyroWeight(airTime: number, grace = AIR_GYRO_GRACE, ramp = AIR_GYRO_SPOOL): number {
   if (!Number.isFinite(airTime) || airTime <= grace) return 0
@@ -349,7 +348,7 @@ export const AIR_ROLL_CLEARANCE_LO = 0.85
 export const AIR_ROLL_CLEARANCE_HI = 1.55
 
 export interface AirGyroInput {
-  /** Throttle, -1 to 1 (reverse counts as the brake). */
+  /** Throttle, -1 back (nose up) to 1 forward (nose down). */
   throttle: number
   /** True while the brake is held. */
   brakes: boolean
@@ -435,11 +434,11 @@ export function airborneGyro(
   const pitchWeight = armedPitch ? 1 : hasSpool ? Math.max(spoolSmooth, airWeight) : airWeight
   const cap = maxRate !== undefined && Number.isFinite(maxRate) && maxRate > 0 ? maxRate : Infinity
   const spin = Number.isFinite(input.wheelSpin) ? input.wheelSpin : 0
-  // Spinning the wheels up turns the body the other way: forward throttle lifts the nose. The
-  // brake stops wheels that were spinning forward, which drops the nose; reverse does the same.
+  // Map the pedal and its spin kick together, after arming. The wheels and roll still
+  // use the actual direction of drive. The brake keeps its own nose-down impulse.
   if (pitchGain > 0 && pitchWeight > 0) {
     const activePitch = input.brakes || Math.abs(t) > 1e-3
-    const baseCmd = input.brakes ? -pitchGain : t * pitchGain
+    const baseCmd = input.brakes ? -pitchGain : -t * pitchGain
     // Wheel angular acceleration reaction impulse (I_wheel * dOmega/dt), strictly gated on active
     // pitch demand: full bite when braking/reversing spinning wheels or accelerating from low spin,
     // tapering cleanly to zero once forward free-spin exceeds driving speed (so steady full-throttle
@@ -449,7 +448,7 @@ export function airborneGyro(
       const kickLim = pitchGain * 0.65
       const opposingSpin = input.wheelAccel * spin < 0
       const spinHeadroom = opposingSpin ? 1 : Math.max(0, 1 - Math.abs(spin) / 55)
-      const rawKick = input.wheelAccel * 0.015 * (pitchGain / 4.8) * spinHeadroom
+      const rawKick = (input.brakes ? input.wheelAccel : -input.wheelAccel) * 0.015 * (pitchGain / 4.8) * spinHeadroom
       if (rawKick * baseCmd > 0) {
         spinKick = Math.max(-kickLim, Math.min(kickLim, rawKick))
       }

@@ -61,6 +61,7 @@ const service = createNodeRoomService({
   resolveChannel: () => channel,
   roomOptions: {
     creatorKeySha256: process.env.CREATOR_KEY_SHA256,
+    devOpenPortalCreator: process.env.CREATOR_KEY_SHA256 === undefined,
     reservedNames: process.env.CREATOR_RESERVED_NAMES,
     voice: devVoice,
   },

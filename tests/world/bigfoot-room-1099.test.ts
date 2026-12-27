@@ -16,8 +16,10 @@ it('shows the same walk to a driver circling at walking speed and a friend after
   const settings = settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } })
   const data = sharedTerrain(373048, { ...settings, spaceBases: 2 })
   const trail = planBigfoot({ data, sampler: new HeightSampler(data) })!
-  const { line, group, world, member } = trail
-  const middle = trail.crossing - group.phase + trail.half / member.spec.species.walk.speed
+  const { group, world, member } = trail
+  const leg = member.legs[0], path = leg.path, i = Math.floor(path.n/2)
+  const line = { x:path.x[i], z:path.z[i], dx:path.hx[i], dz:path.hz[i] }
+  const middle = leg.start + leg.pre + leg.move/2 - group.phase
   const from = middle + Math.ceil((1_800_000_000 - middle) / group.cycle) * group.cycle - 3
   let now = from
   const room = new Room('meadow', { now: () => now * 1000 })
