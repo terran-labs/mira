@@ -5,7 +5,7 @@ export const roles = ['low', 'middle', 'snareClick', 'hihat', 'chirpLead', 'danc
 export type Role = typeof roles[number]
 type Mouth = Exclude<Role, 'dancer'>
 export type Hit = { at: number; role: Mouth; hz: number; level: number; kick: boolean; fill: boolean; duration: number; echo: number }
-export type Score = { name: string; bpm: number; bars: number; step: number; loop: number; notes: Hit[]; gain: number }
+type Score = { name: string; bpm: number; bars: number; step: number; loop: number; notes: Hit[]; gain: number }
 const tau = 2 * Math.PI
 const hz = (key: number) => 440 * 2 ** ((key - 69) / 12)
 export function isBelly(role: Role): role is Belly {
@@ -30,7 +30,7 @@ function compose(p: Pattern): Score {
     }
     for (const [s,key,length] of p.bass[bar % p.bass.length]) {
       const singer = key < 38 ? 'low' : key < 44 ? 'middle' : 'high'
-      add(s, singer, hz(key), singer === 'low' ? .86 : .72, length, s === 0 || s === 8)
+      add(s, singer, hz(key), singer === 'low' ? .86 : .72, length, s === 0)
     }
     for (const s of p.snaps[answer]) {
       add(s, 'snareClick', 367, .87, .142)
@@ -50,7 +50,7 @@ function compose(p: Pattern): Score {
   return { name:p.name, bpm:p.bpm, bars:p.bars, step, loop:16*step*p.bars, notes, gain:p.gain }
 }
 
-export const strut = () => compose({
+export const scores = [compose({
   name:'Swamp strut', bpm:84, bars:8, gain:0.643618, swing:.24, echo:.085,
   bass:[
     [[0,33,.68],[6,40,.42],[10,45,.54]], [[0,33,.68],[7,36,.42],[11,40,.54]],
@@ -64,54 +64,11 @@ export const strut = () => compose({
   ],
   snaps:[[4.12,12.12],[4.12,12.12]], ghosts:[[1,8.12,15],[6,9,14]],
   hats:[[0,2,6,8,10,14],[2,3,6,10,11,14]], whisper:.32, turn:[11,14.38,15.14],
-})
-export const dub = () => compose({
-  name:'Pond dub', bpm:72, bars:8, gain:0.720153, swing:.04, echo:.313,
-  bass:[
-    [[2,41,.77],[8,34,.89]], [[8,34,.89],[13,46,.53]],
-    [[2,39,.77],[8,32,.89]], [[8,29,.89],[12,36,.62]],
-  ],
-  hook:[[[4,70,.53],[6,65,.28]],[[1,68,.4],[4,65,.62]],[[11,63,.39],[13,65,.28]],[[2,68,.38],[5,70,.58]]],
-  snaps:[[8],[8]], ghosts:[[2,11],[3,6,14]], hats:[[6,14],[2,10]], whisper:.23, turn:[10,10.45,15],
-})
-export const glide = () => compose({
-  name:'Half-time glide', bpm:80, bars:8, gain:0.663682, swing:.035, echo:.14,
-  bass:[
-    [[0,30,.88],[10,37,.6]], [[0,33,.82],[4,40,.41],[11,45,.72]],
-    [[0,35,.88],[10,42,.6]], [[0,37,.82],[10,40,.41],[13,45,.45]],
-  ],
-  hook:[
-    [[0,66,.48],[3,73,.41],[10,76,.37],[13,73,.35]],
-    [[1,69,.61],[12,64,.45]], [[0,66,.48],[3,73,.41],[10,78,.56]],
-    [[0,76,.46],[3,73,.32],[11,68,.31],[14,69,.28]],
-  ],
-  snaps:[[8.05],[8.05]], ghosts:[[3,9,14],[2,10,13]],
-  hats:[[0,1,2,3,4,9,10,11,12,14,15],[0,2,3,4,8,9,10,12,13,14,15]], whisper:.135, turn:[12.4,14.3,15.4],
-})
-export const bounce = () => compose({
-  name:'Lily bounce', bpm:98, bars:10, gain:0.669121, swing:.16, echo:.075,
-  bass:[
-    [[0,36,.47],[3,48,.39],[7,43,.52]], [[1,36,.47],[5,45,.39],[8,48,.39]],
-    [[0,31,.47],[3,43,.39],[7,47,.52]], [[1,33,.47],[5,40,.39],[8,45,.39]],
-  ],
-  hook:[
-    [[9,72,.18],[11,76,.22],[13,79,.27]], [[10,81,.24],[12,79,.19],[14,76,.24]],
-    [[9,71,.18],[11,74,.22],[13,79,.27]], [[10,76,.24],[12,74,.19],[14,72,.24]],
-  ],
-  snaps:[[5,11],[3,12]], ghosts:[[2,6,10,15],[0,7,13]], hats:[[1,4,7,12],[3,6,9,15]], whisper:.29, turn:[4,6.25,15],
-})
-// Only compose the selected pieces. Standby arrangements cost no voices.
-export const scores = [strut, dub].map(make => make())
-
-/** Sites are generated in stable order, caves first. Rotate the set by seed so
- * even a two-band world gets both tunes, regardless of who arrives first. */
-export function scoreForSite(seed: number, index: number) {
-  return scores[((seed >>> 0) + index) % scores.length]
-}
+})] as const
 
 const ease = (u: number) => u*u*(3-2*u)
-export function pulse(seconds: number, cheering: boolean, score: Score = scores[0]) {
-  const { loop, step } = score
+export function pulse(seconds: number, cheering: boolean) {
+  const { loop, step, notes } = scores[0]
   const phase = ((seconds % loop)+loop)%loop
   const beatAngle = tau*phase/(4*step)
   const bounce = .5+.5*Math.cos(beatAngle)
@@ -121,7 +78,7 @@ export function pulse(seconds: number, cheering: boolean, score: Score = scores[
   // Evaluate the previous tail and the coming breath across the loop seam.
   // Close notes share pressure without summing their peaks.
   let newest = Infinity
-  for (const h of score.notes) {
+  for (const h of notes) {
     if (h.fill && !cheering) continue
     let age = phase-h.at
     if (age < -1e-6) age += loop
@@ -191,7 +148,7 @@ export function mouth(h: Hit) {
     right[i] = v*(1+pan)
   }
   const a = Math.round(rate*(bass ? .053 : h.echo))
-  const b = Math.round(a*1.17), wet = bass ? .095 : h.echo>.2 ? .42 : .19
+  const b = Math.round(a*1.17), wet = bass ? .095 : .19
   for (let i=a;i<left.length;i++) {
     const fade = Math.min(1,(left.length-i)/340)
     left[i] += right[i-a]*wet*fade

@@ -9,7 +9,7 @@ import { geckoPalette, sculptGecko } from './geckoModel'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { GeckoConcert } from '../../../audio/GeckoBand'
-import { isBelly, pulse, roles, scoreForSite, type Pulse, type Role } from '../../../audio/geckoJam'
+import { isBelly, pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
@@ -70,8 +70,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   prepared: { circles: Circle[]; searchMs: number }, water: Water,
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
-  const { circles, searchMs } = prepared
-  const sites = circles.map((site,i) => ({ ...site, score: scoreForSite(seed,i) }))
+  const { circles: sites, searchMs } = prepared
   const concert = new GeckoConcert(sites, size, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock, water))] : [])
@@ -332,7 +331,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         stage = item
         pads.position.set(x,site.y,z)
       }
-      const beat = pulse(seconds, cheering, stage?.site.score)
+      const beat = pulse(seconds, cheering)
       if (stage) {
         if (!game?.isPaused) stage.followGround(nearest)
         mossWave(beat, moss.wave.value)

@@ -1,10 +1,12 @@
 import { kRate } from './kRate'
-import { mouth, rate, voiceKey, type Score } from './geckoJam'
+import { mouth, rate, scores, voiceKey } from './geckoJam'
 import { LateJob } from '../core/sliced'
 import { nearestImage } from '../../shared/wrap'
 
+const [score] = scores
+
 /** AudioBuffers can be made before the user unlocks the context. */
-function* prepareVoices(score: Score, bank: Map<string, AudioBuffer>) {
+function* prepareVoices(bank: Map<string, AudioBuffer>) {
   if (typeof AudioBuffer !== 'undefined') for (const h of score.notes) {
     const key = voiceKey(h)
     if (bank.has(key)) continue
@@ -20,7 +22,7 @@ type Point = { x: number; y: number; z: number }
 
 /** One source per hit, scheduled ahead on the audio clock. No oscillator,
  * timer or streaming work outside earshot. */
-export class GeckoBand {
+class GeckoBand {
   private scheduledRoom = -Infinity
   private readonly gain: GainNode
   private readonly filter: BiquadFilterNode
@@ -30,7 +32,7 @@ export class GeckoBand {
   private through = 0
   private cheerUntil = -1
   private cheeringFrom = Infinity
-  constructor(readonly context: BaseAudioContext, output: AudioNode, private samples: ReadonlyMap<string, AudioBuffer>, readonly score: Score) {
+  constructor(readonly context: BaseAudioContext, output: AudioNode, private samples: ReadonlyMap<string, AudioBuffer>) {
     this.gain = context.createGain()
     this.gain.gain.value = 0
     this.filter = context.createBiquadFilter()
@@ -39,7 +41,7 @@ export class GeckoBand {
     this.filter.connect(this.pan).connect(this.gain).connect(output)
   }
   cheering(t: number) { return t >= this.cheeringFrom && t < this.cheerUntil }
-  cheer(seconds = this.score.loop / 2) {
+  cheer(seconds = score.loop / 2) {
     const start = Math.max(this.through, this.context.currentTime)
     if (start > this.cheerUntil) this.cheeringFrom = start
     this.cheerUntil = Math.max(this.cheerUntil, start + seconds)
@@ -59,7 +61,7 @@ export class GeckoBand {
     }
     // Skip the missed notes after a stall. Never replay a backlog of clicks.
     // Carry the horizon in room seconds so small clock corrections cannot double a note.
-    const { loop, notes, gain } = this.score
+    const { loop, notes, gain } = score
     const end = room + (until - now)
     const from = this.scheduledRoom > end ? room : Math.max(room, this.scheduledRoom)
     for (let start = Math.floor(from / loop) * loop; start < end; start += loop) {
@@ -89,13 +91,10 @@ export class GeckoBand {
 /** Owned by one Mire grove. Keep dancing even without an unlocked audio context. */
 export class GeckoConcert {
   private band?: GeckoBand
-  private fading?: GeckoBand
-  private fadeEnd = 0
   private distance = Infinity
-  private preparing?: LateJob
-  private preparedScore?: Score
   private readonly bank = new Map<string, AudioBuffer>()
-  constructor(private sites: readonly (Point & { score: Score })[], private size: number,
+  private readonly preparing = new LateJob(prepareVoices(this.bank))
+  constructor(private sites: readonly Point[], private size: number,
     private roomTime: () => number) {}
   clock() {
     // Only the parked or honking listener gets the extra fills.
@@ -115,44 +114,21 @@ export class GeckoConcert {
     return site
   }
 
-  // A new score replaces the pending job. Already scheduled notes hold their
-  // own AudioBuffers and can fade out after we release the old bank.
-  private prepare(score: Score) {
-    if (score !== this.preparedScore) {
-      this.preparing?.drop()
-      this.bank.clear()
-      this.preparedScore = score
-      this.preparing = new LateJob(prepareVoices(score, this.bank))
-    }
-    return this.preparing!
-  }
-
   async cover(eye: Point, yieldFrame: (label: string) => Promise<void>) {
     const site = this.nearest(eye)
-    if (site && this.distance < 100) await this.prepare(site.score).covered(yieldFrame,'Gecko voices',3)
+    if (site && this.distance < 100) await this.preparing.covered(yieldFrame,'Gecko voices',3)
   }
 
   listen(ctx: BaseAudioContext, music: GainNode, eye: Point, rightX: number, rightZ: number, parked = false) {
     const site = this.nearest(eye), d = this.distance, now = ctx.currentTime
-    if (this.band && this.band.context !== ctx) this.dispose()
-    if (this.fading && (this.fading.context !== ctx || now >= this.fadeEnd)) {
-      this.fading.dispose()
-      this.fading = undefined
-    }
-    if (this.band && this.band.score !== site?.score) {
-      this.fading?.dispose()
-      this.fading = this.band
-      this.fading.mix(0,0,now)
-      this.fadeEnd = now + .56
+    if (this.band && this.band.context !== ctx) {
+      this.band.dispose()
       this.band = undefined
     }
-    // Begin before earshot. A teleport into a gig joins at room time when
-    // all voices are ready, never halfway through a partially built chord.
-    if (site && d < 140) {
-      const job = this.prepare(site.score)
-      if (!job.done) void job.sliced(1.5)
-    }
-    if (!site || d >= 76 || !this.preparing?.done) {
+    // Every site plays the same room beat. Moving between them only changes
+    // distance and pan, so the same prepared voices carry across the shore.
+    if (site && d < 140 && !this.preparing.done) void this.preparing.sliced(1.5)
+    if (!site || d >= 76 || !this.preparing.done) {
       this.band?.mix(0,0,now)
       return 0
     }
@@ -160,17 +136,15 @@ export class GeckoConcert {
     const dz = nearestImage(site.z, eye.z, this.size) - eye.z
     const pan = .79 * (dx * rightX + dz * rightZ) / Math.max(8, d)
     const near = Math.min(1, (76 - d) / 65) ** 2
-    this.band ??= new GeckoBand(ctx, music, this.bank, site.score)
+    this.band ??= new GeckoBand(ctx, music, this.bank)
     if (parked && d < 18) this.band.cheer(.4)
     this.band.mix(near, pan, now + .17, this.roomTime())
     return near
   }
   dispose() {
-    this.preparing?.drop()
-    this.preparing = this.preparedScore = undefined
+    this.preparing.drop()
     this.bank.clear()
-    this.fading?.dispose()
     this.band?.dispose()
-    this.fading = this.band = undefined
+    this.band = undefined
   }
 }

@@ -6,8 +6,8 @@ import { scores, mouth, isBelly, voiceKey, rate } from '../src/audio/geckoJam.ts
 
 const out = process.argv[2] ?? process.env.NEXUS_OUT ?? '.'
 await mkdir(out,{recursive:true})
-const results = [], onsets = []
-const svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="672" viewBox="0 0 1290 672"><rect width="100%" height="100%" fill="#071d1b"/>']
+const results = []
+const svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1290" height="172" viewBox="0 0 1290 172"><rect width="100%" height="100%" fill="#071d1b"/>']
 // BS.1770 K weighting at the synthesis rate, then absolute and relative
 // loudness gates on overlapping 400 ms windows.
 function weighted(samples) {
@@ -34,7 +34,6 @@ function loudness(stereo) {
 for(const [index,s] of scores.entries()){
   const n=Math.round(rate*s.loop), stereo=[new Float32Array(n),new Float32Array(n)], cache=new Map()
   const notes=s.notes.filter(h=>!h.fill), bass=notes.filter(h=>isBelly(h.role))
-  onsets.push(new Set(notes.map(h=>Math.round(h.at/s.step)).filter(k=>k<128)))
   for(const h of notes){
     const key=voiceKey(h)
     if(!cache.has(key))cache.set(key,mouth(h))
@@ -68,8 +67,6 @@ for(const [index,s] of scores.entries()){
   for(const h of bass)svg.push('<path stroke="#ffc675" stroke-width="3" d="M'+(45+1200*h.at/s.loop)+' '+(y+52)+'h'+(1200*h.duration/s.loop)+'"/>')
   results.push({file,bpm:s.bpm,bars:s.bars,seconds:n/rate,bassPerBar:bass.length/s.bars,meanDuration:mean(bass.map(h=>h.duration)),peak,rawLUFS:lufs,gain,LUFS:lufs+20*Math.log10(gain)})
 }
-for(const [i,s] of results.entries())s.overlap=onsets.map(b=>[...onsets[i]].filter(x=>b.has(x)).length/new Set([...onsets[i],...b]).size)
 await writeFile(join(out,'waves.svg'),svg.join('')+'</svg>')
 await writeFile(join(out,'measurements.json'),JSON.stringify(results,null,2))
 console.table(results)
-console.log(results.map(s=>s.overlap))

@@ -171,7 +171,7 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
           }
         }
         results.push({
-          floors: sites.map(s => [s.kind,...at(s),s.score.name]),
+          floors: sites.map(s => [s.kind,...at(s)]),
           climbers: climbs.map(({host,perch,phase}) => [host?.p.kind,...at(host?.p ?? perch.start),phase]),
         })
       }
