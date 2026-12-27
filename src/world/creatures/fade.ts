@@ -4,7 +4,8 @@
  * The new pose plays from its first frame. How far the last drawn pose was from it is kept, laid on top and let go
  * of over `seconds`. Nothing lags, nothing is played twice, and with no change going on it costs two comparisons.
  *
- *   fade.begin(t, act, manner)   before the pose is written: the joints still hold what was drawn last
+ *   fade.begin(t, act, manner)   before the pose is written: the joints still hold what was drawn last. An act that
+ *                                takes the whole body somewhere else may ask for longer, as a fourth argument
  *   ... write the pose, and where each foot has to go ...
  *   fade.carry()                 once each time the pose was written, before the legs are solved
  *
@@ -34,6 +35,7 @@ export class PoseFade {
   private now = NaN
   private from = NaN
   private changed = false
+  private lasts = 0
 
   /**
    * `turns`: joints whose turn fades. `places`: anything whose place does, such as the position of a joint that the
@@ -46,8 +48,11 @@ export class PoseFade {
     this.placesBy = [...places, ...feet].map(() => new THREE.Vector3())
   }
 
-  /** Name what the animal does at `t`, in the clock it is posed by, and how, if one act has several manners. */
-  begin(t: number, act: unknown, manner = 0): void {
+  /**
+   * Name what the animal does at `t`, in the clock it is posed by, and how, if one act has several manners. Coming
+   * into this act takes `seconds`; a change of manner within it always takes the usual time.
+   */
+  begin(t: number, act: unknown, manner = 0, seconds = this.seconds): void {
     const since = t - this.last
     this.now = t; this.nextAct = act; this.nextManner = manner
     this.changed = false
@@ -55,6 +60,7 @@ export class PoseFade {
     if (act === this.act && manner === this.manner) return
     this.changed = true
     this.from = this.last
+    this.lasts = act === this.act ? this.seconds : seconds
     const { turns, places, feet, turnsBy, placesBy } = this
     for (let i = 0; i < turns.length; i++) (turnsBy[i] ??= new THREE.Quaternion()).copy(turns[i].quaternion)
     for (let i = 0; i < places.length; i++) placesBy[i].copy(places[i])
@@ -65,7 +71,7 @@ export class PoseFade {
   carry(): void {
     this.act = this.nextAct; this.manner = this.nextManner; this.last = this.now
     const { turns, places, feet, turnsBy, placesBy, changed } = this
-    const u = Math.max(0, (this.now - this.from) / this.seconds)
+    const u = Math.max(0, (this.now - this.from) / this.lasts)
     if (!(u < 1)) return
     this.changed = false
     const left = 1 - u * u * (3 - 2 * u)

@@ -336,6 +336,8 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
 
 /** How far a fox stands on its own nose above the snow it has dived into, metres. */
 const DUG = .05
+/** How long it takes to push itself out again and onto its feet, seconds. */
+export const FOX_OUT = .55
 
 /**
  * A fox of the pair at time t. The pair's cycle is its penguin file's: while the file waddles home
@@ -505,7 +507,7 @@ export function foxAt(round: FoxRound, file: PenguinFile, which: 0 | 1, world: I
     pose.tailSway = 0.9 * Math.sin(k * 26) * (1 - calm) + 0.3 * Math.sin(t) * calm
     pose.gait = home > 0 && home < 1 ? 0.3 : 0
     pose.stride = back / 0.4
-    body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / .35))
+    body.y = world.ground(body.x, body.z) + DUG * (1 - ease(k / FOX_OUT))
     body.act = 'shake'
     return
   }

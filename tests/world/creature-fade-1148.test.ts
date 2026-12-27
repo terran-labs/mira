@@ -7,8 +7,8 @@ const DOWN = -1.2
 /** An animal with a head, one foot that stands and one that has to go elsewhere, `down` or up. */
 function animal() {
   const head = new THREE.Object3D(), still = new THREE.Vector3(), other = new THREE.Vector3(), fade = new PoseFade([head], [], [still, other])
-  const draw = (t: number, down: boolean, act = down) => {
-    fade.begin(t, act)
+  const draw = (t: number, down: boolean, act = down, seconds?: number) => {
+    fade.begin(t, act, 0, seconds)
     head.rotation.set(0, 0, down ? DOWN : 0)
     still.set(.1, 0, .1)
     other.set(down ? .2 : 0, 0, -.1)
@@ -43,6 +43,17 @@ describe('the fade between two poses', () => {
     expect(there).toBeLessThan(-.1)
     expect(many.draw(.15, false)).toBeCloseTo(there, 9)
     for (let k = 0; k < 5; k++) expect(few.draw(.15, false)).toBe(there)
+  })
+
+  it('takes longer into an act that asks for it, and the usual time into the next', () => {
+    const { draw } = animal()
+    draw(0, true)
+    for (let k = 1; k <= 24; k++) draw(k / 60, false, false, .6)
+    expect(draw(.4, false, false, .6)).toBeLessThan(-.1)
+    for (let k = 25; k <= 40; k++) draw(k / 60, false, false, .6)
+    expect(draw(40 / 60, false, false, .6)).toBe(0)
+    for (let k = 41; k <= 59; k++) draw(k / 60, true)
+    expect(draw(59 / 60, true)).toBeCloseTo(DOWN, 9)
   })
 
   it('keeps fading when the clock is put back a little', () => {
