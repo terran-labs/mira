@@ -48,7 +48,7 @@ import { createNocturnalEffects, createNocturnalStage, evaluateNocturnalStage, f
 import { skyAtmoSunPath, skyAuroraActivity, skyAuroraConfluence, lobbyCelestial, skyIonosphereAurora, skyIonosphereBase, skyIonosphereTop, skyOrbitalTerminator, skyPlanetaryAtmo, skyStarlightBrightness, skyStarlightNight, skySunAureole, skySunGlow, skySunHalo, skySunLook, skySunRays, skySunSize, skyDuskSkyLift, skyTerminatorNight, skyTerminatorScale, skyTerminatorScaleFrom, skyTerminatorSoftness, skyTerminatorWarmth } from '../../shared/previewParams'
 import { skyAccessHere, skyAccessLight } from './terrain/caves/skyAccessNodes'
 import { cavernDepthCue } from './terrain/caves/skyAccessParams'
-import { dimAmount, dimLight, duskGroundFloor, lightDimContrast } from './sky/dimLight'
+import { daySunCounted, dimAmount, dimLight, duskGroundFloor, lightDayShade, lightDimContrast } from './sky/dimLight'
 import { NIGHT_SKY_DIR_X, NIGHT_SKY_DIR_Y, NIGHT_SKY_DIR_Z, STARLIGHT_GROUND_SHARE, starlightAmbientFill, starlightGroundTint, starlightKeyColor, starlightKeyDirection } from './sky/starlightNight'
 // The owner's glow settings (#607), on their own line so the sky lane's import above stays its own.
 import { skyNightGlow, skyNightGlowHue, skyNightGlowPlanetshine, skyOrbitGlow } from '../../shared/previewParams'
@@ -573,6 +573,9 @@ export function createEnvironment(
   // the Sun CSM + HemisphereLight or recompiles ~65 scene pipelines behind the veil (#762).
   let landEverOn = Number(landShadow.def.default) > 0
   const landInGraph = () => (landEverOn ||= Number(landShadow.value) > 0)
+  // The same for the sun's part in the ground's least light by day (#1080): out of the shaders until the setting is first above 0.
+  let dayShadeEverOn = Number(lightDayShade.def.default) > 0
+  const dayShadeInGraph = () => (dayShadeEverOn ||= Number(lightDayShade.value) > 0)
   let cloudsEverOn = false
   const cloudsInGraph = () => (cloudsEverOn ||= Number(weatherCloudShadows.value) > 0)
 
@@ -670,6 +673,7 @@ export function createEnvironment(
     const made = new TerminatorSkyLight(0xffffff, 0xffffff, 1)
     made.layers.enable(RIDE_HULL_LAYER)
     made.land = landInGraph()
+    made.dayShade = dayShadeInGraph()
     if (made.land) (made as unknown as { colorNode: unknown }).colorNode = (hemiSky as N).mul(landSkylightHere)
     return made
   }
@@ -678,7 +682,7 @@ export function createEnvironment(
   scene.add(hemi)
   const rebuildHemi = () => {
     const land = landInGraph()
-    if (land === hemiLand) return
+    if (land === hemiLand && dayShadeInGraph() === hemi.dayShade) return
     hemiLand = land
     const made = makeHemi()
     made.color.copy(hemi.color); made.groundColor.copy(hemi.groundColor); made.intensity = hemi.intensity
@@ -1071,6 +1075,7 @@ export function createEnvironment(
       }
     }
     else if (id === landShadow.def.id) { if (csm?.land !== landInGraph()) buildLight(P.shadowQuality.value); rebuildHemi() }
+    else if (id === lightDayShade.def.id) rebuildHemi()
     else if (id === weatherCloudShadows.def.id) { if (csm?.clouds !== cloudsInGraph()) buildLight(P.shadowQuality.value) }
     else if (id === P.skyPresetPicker.def.id) {
       const name = SKY_PRESET_NAMES[(value as number) - 1]
@@ -1617,7 +1622,7 @@ export function createEnvironment(
     // How far the light has gone: the open ground's night minimum (#715) and the dim-light rule (#1156)
     // come in with it, before sunset. Tied to the night they came after it, and dusk was the darkest hour.
     skyAccessLight.night = dimAmount(sun[1])
-    skyAccessLight.duskFloor = duskGroundFloor(sun[1], airVis)
+    skyAccessLight.duskFloor = duskGroundFloor(sun[1], airVis, lightDayShade.value)
     dimLight.exponent = skyAccessLight.night * Math.max(0, lightDimContrast.value)
     if (lookIdx !== dimLook) {
       dimLook = lookIdx
@@ -1981,9 +1986,11 @@ export function createEnvironment(
     // minimum fills only the shortfall from this, so ground the night already lights is left as it is.
     skyAccessLight.sky = (0.2126 * hemi.color.r + 0.7152 * hemi.color.g + 0.0722 * hemi.color.b) / Math.PI
     skyAccessLight.bounce = (0.2126 * hemi.groundColor.r + 0.7152 * hemi.groundColor.g + 0.0722 * hemi.groundColor.b) / Math.PI
-    skyAccessLight.key = skyAccessLight.keyIsSky * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
+    // By day the sun is the key for light.dayShade's part of that minimum (#1080), so sunlit ground takes none of it.
+    const keyCounted = skyAccessLight.keyIsSky || daySunCounted(sun[1], lightDayShade.value)
+    skyAccessLight.key = keyCounted * (0.2126 * sunColor.r + 0.7152 * sunColor.g + 0.0722 * sunColor.b) / Math.PI
     skyAccessLight.keyDir.copy(lightDirection)
-    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * NIGHT_SKY_DIR_Y
+    skyAccessLight.groundLight = skyAccessLight.sky + skyAccessLight.key * (skyAccessLight.keyIsSky ? NIGHT_SKY_DIR_Y : Math.max(0, lightDirection.y))
     const bounceTint = starlightGroundTint(lookIdx)
     const bounceLum = Math.max(0.2126 * bounceTint[0] + 0.7152 * bounceTint[1] + 0.0722 * bounceTint[2], 1e-4)
     skyAccessLight.groundTint.set(bounceTint[0] / bounceLum, bounceTint[1] / bounceLum, bounceTint[2] / bounceLum)

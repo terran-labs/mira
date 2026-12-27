@@ -554,6 +554,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
 export class TerminatorSkyLight extends HemisphereLight {
   /** Whether hills shade this light (Environment.ts multiplies its colour by landSkylightHere). */
   land = false
+  /** Whether the ground's least light counts the sun by day (light.dayShade, #1080). Fixed for the light: a change makes a new one. */
+  dayShade = false
 }
 class TerminatorSkyLightNode extends HemisphereLightNode {
   static get type() { return 'TerminatorSkyLightNode' }
@@ -583,8 +585,9 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     occlusion.mulAssign(isSelfLit(builder.material) ? share : share.mul(caveAccessHere(builder, litWorld(builder))))
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
-      const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+      const light = (this as unknown as { light: TerminatorSkyLight | null }).light, land = light?.land
+      const outside = land && light?.dayShade ? float(1).sub(landShadeHere) : null
+      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null, outside) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

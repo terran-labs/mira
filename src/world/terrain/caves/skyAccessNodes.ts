@@ -458,10 +458,12 @@ const nightSkyU: N = uniform(nightSkyValue).setGroup(renderGroup).onRenderUpdate
  * mixes them, and the starlight key only where the face looks at it. On level ground it is `nightGroundLightU`.
  * A wall turned from the key was credited with level ground's light, so its minimum came out as nothing and
  * the rock went black (#1156). `skyShare` is the part of the sky's light a hill's shadow leaves here.
+ * By day the key is the sun, and only while light.dayShade is on (#1080): `sunShare` is then the part of it outside
+ * the hill's shadow. The starlight key casts none, and the share is 1 at night.
  */
-export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
-  const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0)
-  return (skyShare ? sky.mul(skyShare) : sky).add(dot(n, nightKeyU).max(0))
+export const nightFaceLight = (n: N, skyShare: N | null = null, sunShare: N | null = null): N => {
+  const sky = dot(n, nightSkyU.xyz).add(nightSkyU.w).max(0), key = dot(n, nightKeyU).max(0)
+  return (skyShare ? sky.mul(skyShare) : sky).add(sunShare ? key.mul(sunShare) : key)
 }
 const nightUpValue = new Vector3()
 /** Straight up in view space. */

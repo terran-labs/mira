@@ -25,14 +25,23 @@ export const lightDimContrast = defineParam({
   id: 'light.dimContrast', label: 'Dusk and night: how far paint contrast is evened out', group: 'Light', scope: 'client',
   default: 0.5, min: 0, max: 0.8, step: 0.05,
 })
+/**
+ * How much of the outdoor ground minimum stays on by day (#1080): dark grass in a hill's shade was nearly black under
+ * a bright morning sky, and darker than the same grass at dusk. It is a least brightness and the sun counts toward it,
+ * so sunlit ground does not move. 0 is the light before this, by the same shaders.
+ */
+export const lightDayShade = defineParam({
+  id: 'light.dayShade', label: 'Day: least brightness of ground in a hill\'s shade', group: 'Light', scope: 'client',
+  default: 0, min: 0, max: 1, step: 0.05,
+})
 
 /** Sun heights (sine) between which the rule fades in: none above about 11.5 degrees, all of it at sunset. */
 export const DIM_FROM = 0.2
 export const DIM_FULL = 0
 /**
  * Sun heights (sine) over which the outdoor ground minimum arrives where there is air (#1151):
- * 0 above ~20 degrees (noon and afternoon stay untouched and daytime shaders skip the floor branch),
- * full strength by ~9.2 degrees so hill shadows never drop a dark meadow below its 21:00 night level.
+ * light.dayShade above ~20 degrees (at 0 noon and afternoon stay untouched and daytime shaders skip the floor
+ * branch), full strength by ~9.2 degrees so hill shadows never drop a dark meadow below its 21:00 night level.
  */
 export const DUSK_FLOOR_FROM = 0.34
 export const DUSK_FLOOR_FULL = 0.16
@@ -62,15 +71,25 @@ export function dimAmount(sunY: number): number {
  * `standingMinimumRadiance`, #1151). On airless worlds (`airVis = 0`), follows `dimAmount(sunY)` so
  * daytime crater shadows stay crisp. Where air scatters sky light, arrives before hill shadows
  * can crush dark turf below night and eases monotonically to 1.0 before the -2.6 deg handover.
+ * `day` is light.dayShade, the part of it that a high sun leaves on: the minimum only grows from there to dusk.
  */
-export function duskGroundFloor(sunY: number, airVis = 1): number {
+export function duskGroundFloor(sunY: number, airVis = 1, day = 0): number {
   const night = dimAmount(sunY)
   if (!Number.isFinite(sunY) || !Number.isFinite(airVis)) return night
   const air = smoothstep(0.05, 0.25, airVis)
   if (!(air > 0)) return night
   const arrive = smoothstep(DUSK_FLOOR_FROM, DUSK_FLOOR_FULL, sunY)
   const carry = 1 + DUSK_FLOOR_SKY_CARRY * smoothstep(DUSK_FLOOR_CARRY_END, 0.12, sunY)
-  return Math.max(night, air * arrive * carry)
+  const byDay = day > 0 ? Math.min(1, day) : 0
+  return Math.max(night, air * (byDay + (carry - byDay) * arrive))
+}
+
+/**
+ * How much of the sun counts toward the ground minimum: all of it while the minimum is light.dayShade's, none once
+ * dusk has brought its own (#1151), which sunlit ground takes too. 0 with the setting off.
+ */
+export function daySunCounted(sunY: number, day: number): number {
+  return day > 0 && Number.isFinite(sunY) ? 1 - smoothstep(DUSK_FLOOR_FROM, DUSK_FLOOR_FULL, sunY) : 0
 }
 
 /** What the light on a surface of this reflectance is multiplied by. */
