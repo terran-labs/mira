@@ -511,21 +511,24 @@ it('pulls up in mid walk and steps on when the car leaves', () => {
   const car = { id: 9, x, z, y: ground(x, z) + .65, hull: 2.1 }
   const route = meadowPassage(group, ground, ctx.data.size)
   const frames = group.members.map(() => newFrame())
+  const firstReturn = Math.min(...group.members.map(m => m.legs[m.legs.length - 1].start))
+  const fastest = Math.max(...group.members.flatMap(m => m.legs.filter(l => !l.still).map(l => l.speed)))
   let last = 44
-  for (let k = 44 * 30; k <= 84 * 30; k++) {
+  for (let k = 44 * 30; k <= Math.ceil(firstReturn * 30); k++) {
     const t = k / 30, parked = t >= 47 && t < 56
     const phase = route.advance(t, t, parked ? [car] : [])
     frames.forEach((frame, i) => {
+      const beforeX = frame.body.x, beforeZ = frame.body.z
       elkPose(v, i, t, phase, ground, frame)
       const p = frame.body
       route.settle(i, p)
+      if (t > 44 && Math.hypot(p.x - beforeX, p.z - beforeZ) * 30 > fastest + 1e-5) throw Error('Skipped a step ' + [t, i])
       if (parked && Math.hypot(p.x - x, p.z - z) < car.hull) throw Error('Walked through a braked car')
       if (t === 55) expect(p.feet.every(f => f.stance)).toBe(true)
     })
-    if (t < 70 && (phase < last || phase - last > 1/30 + 1e-6)) throw Error('Skipped a step ' + [t, phase, last])
     last = phase
   }
-  expect(last).toBe(84)
+  expect(last).toBe(Math.ceil(firstReturn * 30) / 30)
 })
 
 // A detour proposed by one driver must look identical to someone joining

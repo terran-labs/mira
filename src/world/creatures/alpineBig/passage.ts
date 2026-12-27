@@ -118,5 +118,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     }
     settlePose(members[i], ground, p)
   }
-  return { advance, settle, at: (t: number, phase: number) => last === t ? shown : phase }
+  // A link can choose a new hour without advancing the room clock. Never
+  // answer that query with the herd's position in the previous light.
+  return { advance, settle, at: (t: number, phase: number) => last === t && phase === previous ? shown : phase }
 }
