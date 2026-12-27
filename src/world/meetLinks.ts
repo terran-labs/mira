@@ -16,7 +16,7 @@ export interface MeetEntry {
  * A family that looks for its place while the world is made ready finishes that when it is asked, since the start is chosen once
  * and the world is made ready round it. meet-any-1065.test.ts then asks every name here of its planet's public world, and fails
  * for one that nobody there answers to, or that is a speck on a phone. A link to an animal of another world names that world
- * itself (`?planet=&seed=&meet=`), and needs the same two things. Swimmers have no start yet: a start is on land.
+ * itself (`?planet=&seed=&meet=`), and needs the same two things. For a swimmer the vehicle stays on shore.
  *
  * A family that is met as one says how many of it are to be in the picture (`company`), and one that may not have room for a vehicle
  * beside it says who else is met (`instead`).
@@ -27,6 +27,7 @@ export const MEET = {
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  manatee: { planet: 'swamp', lives: 'Manatees live' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
 } as const satisfies Record<string, MeetEntry>

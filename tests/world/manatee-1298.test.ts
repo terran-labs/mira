@@ -1,5 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import * as curve from '../../src/world/curve'
+import { linkCameraHold, LINK_POSE_CLEAR, LINK_POSE_FAR } from '../../src/core/linkCamera'
+import { readLinkStart } from '../../src/world/linkStart'
+import { meetReply } from '../../src/world/creatures/meet'
+import type { MeetPose } from '../../src/world/Terrain'
 import { roomSeconds } from '../../src/core/clock'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setSeaClock, snapSeaLevel, GLIDE_SECONDS } from '../../src/world/seaLevel'
@@ -454,6 +458,52 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
     params.set(worldLavaAltitude.def.id, altitude, 'local')
     snapSeaLevel()
     setSeaClock()
+    params.set(worldSeaKind.def.id, kind)
+  }
+})
+
+it('leaves the Buggy on dry ground while the manatee lens dives, then releases it on the first input', () => {
+  const { ctx, waft, ground } = marsh(562949)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  ctx.game = { scene, camera } as Game
+  const kind = worldSeaKind.value
+  params.set(worldSeaKind.def.id, 1)
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  try {
+    const size = ctx.data.size, time = 960 + 15 - family.home!.phase
+    const land = { size, heightAt: ground, liquidHeightAt: ctx.liquidHeightAt, lavaAt: () => false,
+      upAt: (x: number, z: number) => ctx.sampler.normalAt(x, z, new T.Vector3()).y }
+    const ask = (t: number) => family.whereabouts('manatee', t)
+    const url = new URLSearchParams('planet=swamp&seed=562949&meet=manatee')
+    const terrain = { size, meetStart: (name: string, aspect?: number) => meetReply(name, ask, time - 10, land, aspect) }
+    for (const still of [false, true]) {
+      const world = { terrain, aspect: still ? 390 / 844 : 1.6, opens: false, setHour() {} }
+      const start = readLinkStart(url, () => {}).take(world)
+      if (!start?.pose || start.follow !== 'manatee') throw Error('No underwater view')
+      const { position, pose } = start
+      const back = wrapDistance(position.x, position.z, pose.x, pose.z, size)
+      console.info('Mire shore', { still, back, height: position.y, lens: pose.y })
+      expect(position.y).toBeGreaterThan(family.home!.water)
+      expect(back).toBeLessThanOrEqual(LINK_POSE_FAR)
+      let eye: MeetPose | undefined, released = false
+      const hold = linkCameraHold({ armHeld: true, holdArm() {}, holdLine() {}, holdPose: p => { eye = p },
+        releaseArm: () => { released = true } }, () => size, { ground, still: () => still })
+      hold.take(start, 0)
+      const frame = (t: number, drive = false) => hold.step(1/60, 1, position.x, position.z, drive, ask(t))
+      frame(time)
+      frame(time + 1)
+      expect(hold.posed).toBe(true)
+      expect(eye!.y).toBeLessThan(family.home!.water)
+      expect(eye!.y).toBeGreaterThanOrEqual(ground(eye!.x, eye!.z) + LINK_POSE_CLEAR)
+      expect(Math.abs(eye!.x - pose.x) < 1e-6).toBe(still)
+      frame(time + 1, true)
+      expect(released && !hold.held).toBe(true)
+      const reload = readLinkStart(url, () => {}, true)
+      expect(reload.orSaved(() => true)).toBe(true)
+      expect(reload.take(world)).toBeUndefined()
+    }
+  } finally {
+    family.dispose()
     params.set(worldSeaKind.def.id, kind)
   }
 })
