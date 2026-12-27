@@ -62,10 +62,12 @@ async function mount(id: string, world: string, somebody: string) {
   }
   camera.position.set(0, 90, 0)
   draw(0, 1)
-  // The birds of Fire get their bodies once the world is in view and their glass has been drawn.
+  // The birds of Fire get their bodies once the world is in view and their glass has been drawn. The Alpine valley is drawn only from near by.
   const drawn = () => { const of = scene.getObjectByName(somebody)?.parent; return !!of && shown(of) }
   for (const until = performance.now() + 5000; !drawn() && performance.now() < until;) {
     game.worldInView = true
+    const body = scene.getObjectByName(somebody)
+    if (body) body.getWorldPosition(camera.position).y += 4
     scene.traverse(node => { if (/glass warm-up$/.test(node.name)) (node as unknown as { onAfterRender(): void }).onAfterRender() })
     draw(0)
     await new Promise(resolve => setTimeout(resolve, 1))
