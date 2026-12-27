@@ -400,6 +400,36 @@ it.each([
   expect(rey.rig.object.parent === car.object).toBe(false)
 })
 
+it('uses the ordinary switch when releasing full lock closes the gap at the sill', async () => {
+  const old = buggyTyreSize.value
+  onTestFinished(() => { params.set(buggyTyreSize.def.id, old) })
+  params.set(buggyTyreSize.def.id, 1.85)
+  const { car, game, step, slot, sample, frame, swap, presentation } = await park()
+  const tick = (alpha = 1) => {
+    step(slot.current)
+    sample()
+    slot.current.update(FIXED_DT, alpha)
+    frame(FIXED_DT)
+  }
+  const input = game.input.state
+  input.x = -1
+  input.brakes = true
+  for (let i = 0; i < 140; i++) tick()
+  input.x = 0
+  input.brakes = false
+  tick(0) // The first frame after release still shows the held turn.
+  expect(car.drawnSteer(0)).not.toBe(0)
+  expect(swap()).toBe(true)
+  const rey = slot.current as Rey
+  for (let t = 0; t < BUGGY_EXIT_SECONDS + .2; t += FIXED_DT) tick()
+  expect(rey.parkedSupport).toBeDefined()
+  expect(game.scene.userData.playerVehicleCache.boardingStill).toBe(true)
+  expect(swap()).toBe(false)
+  expect(slot.current).toBe(car)
+  expect(presentation.materialize.begin).toHaveBeenCalledOnce()
+  expect(rey.rig.object.parent === car.object).toBe(false)
+})
+
 it.each(['water', 'missing ground', 'tilted ground', 'flooded axle'])('retires the parked car and its surfaces after a completed exit on %s', async hazard => {
   const { car, rey, world, frame, sample, terrain, slot } = await besideBuggy(hazard === 'flooded axle' ? Math.PI / 12 : 0)
   const before = snapshot(rey), count = world.colliders.len()

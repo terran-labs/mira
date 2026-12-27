@@ -113,11 +113,17 @@ export class ParkedBuggy {
       const travel = b.clone().sub(a)
       const axle = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2)
       const centre = new T.Vector3(), turn = new T.Quaternion(), still = new T.Vector3()
-      for (const w of this.wheels) {
+      const hits = (tyre: RAPIER.Cylinder, steer: number) => {
+        turn.setFromAxisAngle(T.Object3D.DEFAULT_UP, steer).multiply(axle)
+        return capsule.castShape(a, upright, travel, tyre, centre, turn, still, 0, 1, true)
+      }
+      for (const [i, w] of this.wheels.entries()) {
         centre.set(w.x, w.y + w.radius, w.z)
-        turn.setFromAxisAngle(T.Object3D.DEFAULT_UP, w.steer).multiply(axle)
         const tyre = new RAPIER.Cylinder(w.width / 2, w.radius)
-        if (capsule.castShape(a, upright, travel, tyre, centre, turn, still, 0, 1, true)) return false
+        // Parking resets the rack but leaves the mesh turned until the car
+        // wakes. By the last step the wheels are drawn from the reset rack.
+        const returning = this.car.drawnSteer(i)
+        if (hits(tyre, returning) || (returning !== w.steer && hits(tyre, w.steer))) return false
       }
     }
     const from = this.car.object.localToWorld(a.clone())
