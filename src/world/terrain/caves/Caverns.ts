@@ -974,9 +974,10 @@ export class Caverns implements System {
       return
     }
     const held = this.takeHeld(entry)
-    const ceil = entry.placement.yetiSanctuary ? 1.5 : undefined
-    const volume = held?.volume ?? this.fromWorker?.takeFull(this.sampler.data, entry.placement) ?? buildCavernVolume(this.sampler.data, entry.placement, nearVoxel(entry.placement), ceil)
-    const wondersPlan = planCavernWonders(this.sampler.data, entry.placement, volume)
+    const c = entry.placement
+    const volume = held?.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
+    const wondersPlan = planCavernWonders(this.sampler.data, c, volume)
     this.attachNear(entry, volume, wondersPlan, wx, wz, markCurve, movers, null, held?.surface)
   }
 
@@ -995,9 +996,10 @@ export class Caverns implements System {
       pending.entry.lastUsedTick = ++this.nearTouchSeq
       return
     }
-    const ceil = pending.entry.placement.yetiSanctuary ? 1.5 : undefined
-    const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, pending.entry.placement)
-      ?? pending.stepper?.finish() ?? buildCavernVolume(this.sampler.data, pending.entry.placement, nearVoxel(pending.entry.placement), ceil)
+    const c = pending.entry.placement
+    const volume = pending.volume ?? this.fromWorker?.takeFull(this.sampler.data, c)
+      ?? pending.stepper?.finish()
+      ?? (c.yetiSanctuary ? drain(cavernVolumeSteps(this.sampler.data, c, nearVoxel(c), 1.5)) : buildCavernVolume(this.sampler.data, c, nearVoxel(c)))
     const wondersPlan = pending.wondersPlan ?? planCavernWonders(this.sampler.data, pending.entry.placement, volume)
     const prepared = pending.preparing ? drain(pending.preparing) : pending.prepared
     this.attachNear(pending.entry, volume, wondersPlan, wx, wz, markCurve, movers, prepared, pending.surface)

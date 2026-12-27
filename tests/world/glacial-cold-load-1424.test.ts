@@ -9,7 +9,7 @@ import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
 import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
-import { TerrainLook } from '../../src/world/terrain/material'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials } from '../../src/world/creatures/worldFauna/sculpt'
 import { planLeads } from '../../src/world/terrain/seaLeads'
@@ -89,7 +89,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     const world = createWorld(9.81)
-    const look = new TerrainLook(sampler)
+    const look = createTerrainMaterial()
     const rock = createCaveRock(look)
     const caverns = new Caverns(scene, world, sampler, camera, look, rock, true, true, () => null, true)
     try {
@@ -130,8 +130,8 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const leadsClone = { ...leads }
     const viaFresh = drain(floeHomesSteps(leadsClone, data.seed, data))
     expect(viaShared.plan.count).toBe(viaFresh.plan.count)
-    expect(Array.from(viaShared.plan.x)).toEqual(Array.from(viaFresh.plan.x))
-    expect(Array.from(viaShared.plan.z)).toEqual(Array.from(viaFresh.plan.z))
+    expect(Array.from(viaShared.plan.homeX)).toEqual(Array.from(viaFresh.plan.homeX))
+    expect(Array.from(viaShared.plan.homeZ)).toEqual(Array.from(viaFresh.plan.homeZ))
     expect(narwhalWater(data, leads)?.length ?? 0).toBe(narwhalWater(data, leadsClone)?.length ?? 0)
   })
 
@@ -143,7 +143,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const scene = new THREE.Scene()
     const camera = new THREE.PerspectiveCamera()
     const pad = data.layout.spawns[0]
-    camera.position.set(pad.x, pad.y + 5, pad.z)
+    camera.position.set(pad.x, sampler.heightAt(pad.x, pad.z) + 5, pad.z)
     const systems: unknown[] = []
     const fakeGame = {
       scene,
