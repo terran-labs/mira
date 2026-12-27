@@ -18,7 +18,8 @@ import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { applyPlanet } from '../../src/world/planets'
 import { planDistance, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { type TerrainData, defaultPasses, generateTerrain } from '../../src/world/terrain/generate'
-import { HeightSampler } from '../../src/world/terrain/sampler'
+import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 
 const WORLDS: Record<string, readonly number[]> = {
@@ -27,6 +28,17 @@ const WORLDS: Record<string, readonly number[]> = {
 }
 
 afterAll(() => { applyPlanet('volcanic', 1) })
+
+/**
+ * The ground a player drives on. generateTerrain leaves a pit where a land cave runs under a hill, and the terrain worker
+ * then puts the hill back over it. Without that step a stream that crosses above a cave seems to have lost its bank.
+ */
+const played = (d: TerrainData): HeightSampler => {
+  const copy: TerrainData = { ...d, heights: d.heights.slice(), volcanic: d.volcanic.slice(), roadDist: d.roadDist.slice(), caverns: d.caverns?.map(c => ({ ...c })) }
+  sealSeam(copy)
+  applyRealHoleOpenings(copy)
+  return new HeightSampler(copy)
+}
 
 /** Does the ground come up to the water on this side (-1 or 1), at most `reach` metres past the stream's own half width? */
 const banked = (ground: HeightSampler, q: Place, side: number, reach: number) => {
@@ -42,7 +54,7 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
       const open: { x: number; z: number; y: number; river: number }[] = []
       const held: (Place & { side: number })[] = []
       const passes = defaultPasses().map(p => p.name !== 'connectRampRoads' ? p : { ...p, run(d: TerrainData) {
-        const before = new HeightSampler(d)
+        const before = played(d)
         for (const [river, r] of d.lava.rivers.entries()) for (const q of [...r.points, ...(r.source ? [{ ...r.source, y: r.source.surface }] : [])]) {
           if (before.heightAt(q.x, q.z) < q.y) open.push({ x: q.x, z: q.z, y: q.y, river })
         }
@@ -53,7 +65,7 @@ describe('streams start in open rock or in a real cave (#1383)', () => {
         }
         p.run(d)
       } })
-      const data = generateTerrain(seed, currentTerrainSettings(), { passes }), ground = new HeightSampler(data), at = { s: 0, t: 0 }
+      const data = generateTerrain(seed, currentTerrainSettings(), { passes }), ground = played(data), at = { s: 0, t: 0 }
       for (const q of open) {
         expect(ground.heightAt(q.x, q.z), `river ${q.river} is filled in at ${q.x.toFixed(0)}, ${q.z.toFixed(0)}`).toBeLessThanOrEqual(q.y)
       }
