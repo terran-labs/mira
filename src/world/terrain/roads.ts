@@ -1323,6 +1323,10 @@ function closeArcEndsWithLoops(
   const avoidDist = ROAD_FLAT_HALF + ROAD_SHOULDER + 2
   const spaceBases = data.spaceBases ?? []
   const caverns = data.caverns ?? []
+  const isVolcanic = data.settings.kind === KIND_VOLCANIC
+  const lavaRivers = isVolcanic ? data.lava.rivers : []
+  const lavaPools = isVolcanic ? data.lava.pools : []
+  const riverClear = ROAD_FLAT_HALF + ROAD_SHOULDER + 14.5 // > lava.ts ROAD_CLEARANCE (35.1 m)
   const clearOfPostLandmarks = (x: number, z: number): boolean => {
     for (let i = 0; i < spaceBases.length; i++) {
       const sb = spaceBases[i]
@@ -1334,6 +1338,22 @@ function closeArcEndsWithLoops(
       const lim = c.clearRadius + ROAD_FLAT_HALF + 8
       if (sq(x - c.centreX) + sq(z - c.centreZ) < lim * lim) return false
     }
+    for (let i = 0; i < lavaRivers.length; i++) {
+      const r = lavaRivers[i]
+      const b = r.bounds
+      if (x >= b.minX - riverClear && x <= b.maxX + riverClear && z >= b.minZ - riverClear && z <= b.maxZ + riverClear) {
+        if (withinPolyline(r.points, false, x, z, riverClear)) return false
+      }
+      if (r.source) {
+        const srcLim = ROAD_FLAT_HALF + ROAD_SHOULDER + r.source.radius + 1.5
+        if (sq(x - r.source.x) + sq(z - r.source.z) < srcLim * srcLim) return false
+      }
+    }
+    for (let i = 0; i < lavaPools.length; i++) {
+      const p = lavaPools[i]
+      const lim = p.radius + ROAD_FLAT_HALF + ROAD_SHOULDER + 2
+      if (sq(x - p.x) + sq(z - p.z) < lim * lim) return false
+    }
     return true
   }
 
@@ -1342,8 +1362,8 @@ function closeArcEndsWithLoops(
     const stepDir = isStart ? 1 : -1
     const p0 = pts[endIdx]
     const signs = arc.kind === 'rim' ? [1] : [1, -1]
-    const scales = arc.kind === 'rim' ? [1.0, 0.82] : [1.25, 1.0, 0.85, 0.68]
-    const spans = arc.kind === 'rim' ? [loopRadius * 2.5] : [loopRadius * 2.5, loopRadius * 1.8]
+    const scales = arc.kind === 'rim' ? [1.0, 0.82] : [1.25, 1.0, 0.85, 0.68, 0.55]
+    const spans = arc.kind === 'rim' ? [loopRadius * 2.5] : [loopRadius * 2.5, loopRadius * 1.8, loopRadius * 1.4]
     // First pass avoids other roads cleanly; fallback relaxes road keepout near junctions
     // so an open spillway end is never left unconnected (#1325).
     for (const checkAvoid of [true, false]) {

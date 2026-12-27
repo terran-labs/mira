@@ -103,12 +103,12 @@ describe('solid Mars rocks', () => {
   })
 
   // Saved worlds: a rock may change its shape, never where it stands, how it is turned or its size.
-  // Pre-filter matches v26.12.2600 (b06ce215f) bit-for-bit; 0 of 6,159 surviving rocks moved
-  // under #1325 road finalization, and only 14 / 28 / 36 / 17 newly roaded rocks were cleared.
+  // Pre-filter matches v26.12.2600 (b06ce215f) bit-for-bit; 0 of 6,141 surviving rocks moved
+  // under #1325 road finalization, and only 22 / 31 / 43 / 17 newly roaded or cut-shoulder floating rocks were cleared.
   it.each([
-    [1, '67d0900fee13688d', 'fcbaa3215054e612'],
-    [4, '8560013bab848cc5', '8b2c00d3330bfff1'],
-    [42, '1860c5be220f7537', 'f03487b65da6d4e6'],
+    [1, '67d0900fee13688d', '4c9c5e64b423f3c5'],
+    [4, '8560013bab848cc5', 'cd0790af90e5796c'],
+    [42, '1860c5be220f7537', 'ca7dee887c28b98c'],
     [4242, 'f21ca62575a95d3d', 'caa0196ec2f4d393'],
   ])('stand exactly where they stood in world %i', (seed, preHash, finalHash) => {
     applyPlanet('ares', seed)

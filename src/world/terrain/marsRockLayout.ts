@@ -299,6 +299,14 @@ export function plantMarsRocks(
       if (data.roadDist[gridIndex(data, r.x, r.z)] < MARS_ROCK_ROAD_CLEAR + r.radius) return false
       const hNow = sampler.heightAt(r.x, r.z)
       if (r.y + r.sy * 0.92 < hNow + 0.06) return false
+      const minFootNow = Math.min(
+        hNow,
+        sampler.heightAt(r.x + r.radius, r.z),
+        sampler.heightAt(r.x - r.radius, r.z),
+        sampler.heightAt(r.x, r.z + r.radius),
+        sampler.heightAt(r.x, r.z - r.radius),
+      )
+      if (r.y - MARS_ROCK_SKIRT_DEPTH * r.sy >= minFootNow) return false
       return true
     })
   }

@@ -143,7 +143,8 @@ export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptio
   yield
   const plants = yield* standSteps(survey, options, groves, ground)
   // Layout follows the original survey, but every root sits on today's ground.
-  if (survey !== ground) {
+  // Filtered plans re-seat onto ground before seatSteps so PlantSpace checks final heights.
+  if (survey !== ground && options.unfiltered) {
     for (const p of plants) p.y += ground.heightAt(p.x, p.z) - survey.heightAt(p.x, p.z)
   }
   return plants
@@ -564,6 +565,9 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     finalRoads === roads || !onRoad(finalRoads, p.x, p.z)
   const planted = (groves ? plants.filter(p => holds(p, p.x, p.z)) : plants).filter(clearOfFinalRoads)
   if (options.unfiltered) return planted
+  if (sampler !== ground) {
+    for (const p of planted) p.y += ground.heightAt(p.x, p.z) - sampler.heightAt(p.x, p.z)
+  }
 
   // Keep the original rolls and the slope test above. The ground, groves and animal
   // planners all use this final list, whether the plan was drained or made in pieces.
@@ -592,7 +596,8 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
       if (y < seaDatum + GLACIAL_SEA_CLEAR_HEIGHT + (tree ? .6 : 0) || y > (tree ? bristleCeiling : flowerCeiling)) return null
       if (sampler.normalAt(x, z, n).y < (tree ? .72 : bell ? .82 : .78) || isExcluded(x, z, y) || (finalRoads !== roads && onRoad(finalRoads, x, z))) return null
       if (groves && !holds(p, x, z)) return null
-      return { ...p, x, z, y: y - (tree ? .35 : bell ? .13 : .1) * p.height }
+      const gy = sampler === ground ? y : ground.heightAt(x, z)
+      return { ...p, x, z, y: gy - (tree ? .35 : bell ? .13 : .1) * p.height }
     },
   }
   const final = yield* seatSteps(planted, landKinds.glacial, p => p.kind, glacialPlantStack, space, slide)
@@ -601,7 +606,6 @@ function* standSteps(sampler: HeightSampler, options: PlanOptions, groves: boole
     move(i, x, z) {
       const p = slide.moved(final[i], x, z)
       if (!p || !space.mayStand(glacialPlantStack(p))) return null
-      if (ground !== sampler) p.y += ground.heightAt(x, z) - sampler.heightAt(x, z)
       return p
     },
   })
