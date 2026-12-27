@@ -918,7 +918,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     this.rtin = game.add(new RtinTerrain(game.scene, this.sampler, game.camera as THREE.PerspectiveCamera | undefined,
       () => this.clip?.look.material ?? null, () => this.clip?.field.farReach.value ?? 0,
-      () => game.renderer?.domElement?.height ?? 900, () => this.terrainWorker()), 'Far terrain')
+      game, () => this.terrainWorker()), 'Far terrain')
     // Sky access in every cavern (#715): built with the world, under the entry cover.
     yield
     this.buildSkyAccess()
