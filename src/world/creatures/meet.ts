@@ -1189,8 +1189,15 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     if (price < AMONG_BEFORE) open ??= car
     if (price < AMONG_LARGER) { open = car; break }
   }
+  // Everywhere of their own somebody is before it, seen from their own side: they share the picture of whoever comes first, while no vehicle shows in it.
+  let shared: Seated | undefined
+  if (met.among && !open) for (const car of places) {
+    const lens = round.firsts.find(one => one.pose && one.shape < 1 === aspect < 1 && amongCost(met, Math.atan2(near(one.pose.x - met.x), near(one.pose.z - met.z)), off(one.pose, met), aspect, size) < AMONG_BEFORE
+      && off(one.pose, car) <= SEAT_REACH && [car, ...cars].every(at => off(one.pose!, at) >= CROWD_LENS && !showsHull(one.pose!, at, aspect, size)))?.pose
+    if (lens) { shared = { ...seated(car, ', at their own place, with the first one\'s picture', places), spot: put(car, lens) }; break }
+  }
   const best = open ?? places[0]
-  const first = best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
+  const first = shared ?? (best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places))
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])

@@ -1665,7 +1665,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     return {
       ...at[which], long: 1.28 * scale, herd: [at[1 - which]],
       film: { back: () => 4.1, sides: [1.2, -1.2, .7, -.7, 1.8, -1.8, 2.5, -2.5], up: .2, level: true, shore: home },
-      about: () => ({ home: home.x, hour: 12, way: [] }), ...(Number.isFinite(shown) ? { drawnAt: shown } : {}),
+      about: () => ({ home: home.x, hour: 12, way: [] }), ...(group.visible && Number.isFinite(shown) ? { drawnAt: shown } : {}),
     }
   }
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater, whereabouts }

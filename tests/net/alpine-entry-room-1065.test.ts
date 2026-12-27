@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { Room, type Peer } from '../../server/room'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params, worldSeed } from '../../shared/params'
+import { alpineRevisionParam } from '../../shared/previewParams'
 import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdentity'
 import { PROTOCOL_VERSION, type ServerMessage } from '../../shared/protocol'
 import { applyRoomWorld } from '../../src/net/params'
@@ -34,12 +35,12 @@ async function press(): Promise<void> {
   expect(shell.play).toHaveBeenCalledOnce()
   expect(currentPlanet().id).toBe('alpine')
 }
-/** What a visitor who brings these settings is told by the room. */
-function told(room: Room, brings: Record<string, unknown>): Record<string, unknown> {
+/** What a visitor who brings these settings is told by the room. `newest` is the ground their page can build, which it says with every hello (net/index.ts). */
+function told(room: Room, brings: Record<string, unknown>, newest = alpineRevisionParam.def.max): Record<string, unknown> {
   const heard: ServerMessage[] = []
   const peer: Peer = { send: data => { if (typeof data === 'string') heard.push(JSON.parse(data)) }, close() {} }
   room.connect(peer)
-  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, sparseWorld: true, alpineRelief4: true, name: 'Driver', params: brings }))
+  room.receive(peer, JSON.stringify({ type: 'hello', v: PROTOCOL_VERSION, modes: 2, largeWelcome: true, sparseWorld: true, alpineRelief4: true, terrainRevision: newest, name: 'Driver', params: brings }))
   expect(heard.some(message => message.type === 'welcome')).toBe(true)
   return knownParams(heard)
 }
@@ -60,7 +61,7 @@ it('keeps the very ground it stands on when a new room answers late', async () =
 it('takes the settings of a room that has its own', async () => {
   const room = new Room('public-alpine', { now: () => 100_000 })
   // Somebody is in the old Alpine there, as a room that began before the mountains has it.
-  told(room, { 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': canonicalSeed('alpine'), 'world.nameSeed': canonicalNameSeed('alpine'), [RELIEF]: 0, 'terrain.alpineAscent': 0, 'world.gravity': 3 })
+  told(room, { 'terrain.kind': 2, 'terrain.look': 2, 'world.seed': canonicalSeed('alpine'), 'world.nameSeed': canonicalNameSeed('alpine'), [RELIEF]: 0, 'terrain.alpineAscent': 0, 'world.gravity': 3 }, 0)
   const its = room.snapshot().params
   expect(its[RELIEF] ?? 0).not.toBe(MOUNTAINS)
   await press()

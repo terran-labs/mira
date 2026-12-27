@@ -36,7 +36,13 @@ export function beside(shore: Shore, animal: string, size: number, t = 0): (Wher
       about: () => ({ home: sky.x, hour: 11, way: [] }),
     }
   }
-  if (animal === 'booby') {
+  const booby = memberOf(animal, 'booby')
+  if (booby) {
+    // One of the other pairs, by its place in the first pair's `herd`. The tern who sits by them is none of them, and answers to its own name.
+    const others = shore.pairs.slice(1).flat(), one = others[booby - 2]
+    return one && { x: one.x, y: one.y, z: one.z, hx: Math.cos(one.heading), hz: Math.sin(one.heading), tall: .56, keep: 5, herd: [shore.perch, ...shore.pair, ...others.filter(at => at !== one)] }
+  }
+  if (booby === 0) {
     const [a, b] = shore.pair
     const middle = (u: number, v: number) => wrapCoord(u + wrapDelta(u, v, size) / 2, size)
     // Both headings are offsets from the same approach. The space for a

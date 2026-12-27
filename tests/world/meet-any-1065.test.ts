@@ -62,6 +62,11 @@ import { firePlants, firePlantSites } from './firePlants'
 import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 
 const T = 1_800_000_000
+/** How large an animal is in a picture, in points of a phone's 844, by the widest it shows: its height, its length or its wings. */
+function widest(lens: { x: number; y: number; z: number }, at: { x: number; y: number; z: number; hx: number; hz: number; tall?: number; long?: number; span?: number }, size: number): number {
+  const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size), away = Math.hypot(dx, dz), across = Math.abs(at.hx * dz - at.hz * dx) / away
+  return Math.max(at.tall ?? 0, (at.long ?? 0) * across, (at.span ?? 0) * Math.sqrt(Math.max(0, 1 - across * across))) * 844 / (2 * MEET_LENS * Math.hypot(away, at.y - lens.y))
+}
 afterAll(() => setDayClock(roomSeconds))
 
 /** The physics a car meets the plants of the last world by, made as the game's planters make them. The world of bodies stays empty: nobody drives here. */
@@ -185,7 +190,7 @@ function worldOf(planet: RecipeId) {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
-  return { fauna, ground, size: data.size, plates, solids, camp, open, warm }
+  return { fauna, ground, size: data.size, camera: game.camera, plates, solids, camp, open, warm }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
@@ -245,7 +250,7 @@ describe('a link to an animal', () => {
 
   // On an upright phone the speed line ends 70% up the picture, and the drag ring and the buttons reach 33% up it.
   it('stands between the speed line and the buttons of an upright phone, whoever it is', () => {
-    const shown: Record<string, number> = {}
+    const shown: Record<string, number> = {}, least: Record<string, number> = {}
     for (const name of MEET_ANIMALS) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
@@ -273,7 +278,11 @@ describe('a link to an animal', () => {
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
           expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
           expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)
-          if (start.follow) expect(head.up - feet.up, `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+          if (start.follow) {
+            const points = widest(start.pose, ask(now + MEET_LATER, start.follow)!, size)
+            least[name] = Math.min(least[name] ?? Infinity, Math.round(points))
+            expect(points / 844, `${say}: a speck`).toBeGreaterThan(MEET_LEAST * .9)
+          }
           expect(feet.at, `${say}: over at the left edge`).toBeGreaterThan(.2)
           expect(feet.at, `${say}: over the buttons' side`).toBeLessThan(.6)
           shown[name] = (shown[name] ?? 0) + 1
@@ -282,6 +291,7 @@ describe('a link to an animal', () => {
       expect(shown[name], `${name}: never shown by a lens of its own`).toBeGreaterThan(0)
     }
     console.info('[meet any] phone', shown)
+    console.info('[meet any] least points', least)
   }, 120_000)
 
   it('shows a small animal in the open and no speck, from no nearer than it is at ease with, with the vehicle out of the picture', () => {
@@ -350,12 +360,11 @@ describe('a link to an animal', () => {
             if (f % 10) continue
             // How large it is as the cover lifts, by the widest it shows: its height, its length or its wings. A speck of 12 points passed as whole.
             if (!f) {
-              const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size), away = Math.hypot(dx, dz), across = Math.abs(at.hx * dz - at.hz * dx) / away
-              const wide = Math.max(at.tall ?? 0, (at.long ?? 0) * across, (at.span ?? 0) * Math.sqrt(1 - across * across)) * 844 / (2 * MEET_LENS * Math.hypot(away, at.y - lens.y))
+              const wide = widest(lens, at, size)
               smallest = Math.min(smallest, wide)
               if (wide < 100) wrong.push(`${say}: only ${wide.toFixed(0)} points in the first picture`)
             }
-            const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = (at.tall ?? 0) / (2 * MEET_LENS * shown.ahead)
+            const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = widest(lens, at, size) / 844
             looks++; least = Math.min(least, high)
             // Both wing tips stay in the picture, and neither comes within a metre of the lens.
             if (at.span) for (const tip of [-at.span / 2, at.span / 2]) {
@@ -374,7 +383,7 @@ describe('a link to an animal', () => {
           hold.step(.05, 1, car.x + 4, car.z, true, ask(now + 90, follow))
           if (hold.held || !freed) wrong.push(`${say}: a touch does not give the vehicle back`)
         }
-        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points high, ${smallest.toFixed(0)} the widest way at first${nearest < Infinity ? `, a wing tip ${nearest.toFixed(1)} m from the lens at the nearest` : ''}`
+        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points at the least, ${smallest.toFixed(0)} at first${nearest < Infinity ? `, a wing tip ${nearest.toFixed(1)} m from the lens at the nearest` : ''}`
         if (clipped.length) wrong.push(`${clipped.length} looks: ${clipped[0]}`)
         if (lost > looks * .03 || hidden > looks * .03) wrong.push(`${name}: ${seen[name]}`)
       } finally { fauna?.dispose() }
@@ -386,7 +395,7 @@ describe('a link to an animal', () => {
   // The bug: slow frames under the cover left the eagle eight seconds and 200 m behind the room's clock, which the lens went by.
   it.each([['golden-eagle', 'alpine', 'alpine-golden-eagle'], ['otter', 'alpine', 'alpine-river-otter'], ['dolphin', 'archipelago', 'spinner-dolphins'], ['turtle', 'archipelago', 'green-turtles']] as const)(
     'says where the %s is drawn when slow frames have left it behind the clock', async (name, planet, id) => {
-      const { fauna, ground, size, warm } = worldOf(planet)
+      const { fauna, ground, size, camera, warm } = worldOf(planet)
       let clock = T
       setDayClock(() => clock)
       // The seat, the lens as planned and the animal's own place: all that a room's visitors have to agree on.
@@ -396,7 +405,10 @@ describe('a link to an animal', () => {
       }
       try {
         await warm()
-        const before = agreed()
+        const before = agreed(), { x, y, z } = before.place
+        // Whoever looks is there: a valley nobody sees is not kept up.
+        camera.position.set(x, y + 3, z)
+        camera.updateMatrixWorld(true)
         fauna!.update(10)
         clock += 8
         fauna!.update(10.1)
@@ -722,6 +734,8 @@ describe('a link to an animal', () => {
       try {
         const first = fauna!.whereabouts(name, T)!
         for (const [i, place] of (first.herd ?? []).entries()) {
+          // The tern who sits by the boobies: visitors keep clear of it, and never meet it in their place.
+          if (name === 'booby' && !i) continue
           const at = fauna!.whereabouts(`${name}:${i + 1}`, T)
           expect(at && Math.hypot(at.x - place.x, at.z - place.z), `${name}, neighbour ${i + 1}`).toBeLessThan(.01)
         }
