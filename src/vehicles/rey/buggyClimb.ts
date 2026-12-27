@@ -93,7 +93,9 @@ export class BuggyClimb {
     const leg = left ? rig.leftLeg : rig.rightLeg
     const plant = left ? smoothstep(t, .114, .278) : 0
     const swing = left ? smoothstep(t, .495, .80) : smoothstep(t, .25, .613)
-    const land = left ? smoothstep(t, .733, .915) : smoothstep(t, .535, .787)
+    // Keep the trailing heel clear while the pelvis rolls back. Lay it
+    // down gradually once the knee has room between hip and dashboard.
+    const land = left ? smoothstep(t, .703, .985) : smoothstep(t, .535, .787)
     target.set(left ? -1.11 : -1.12, ground[left ? 0 : 1], left ? -.155 : .16)
     rotation.setFromEuler(turn.set(0, left ? -1.56 : -1.38, 0))
     target.lerp(entry.foot.position, plant)
@@ -131,7 +133,7 @@ export class BuggyClimb {
     const arm = left ? rig.leftArm : rig.rightArm
     const grip = left ? entry.leftHand : entry.rightHand
     const reach = smoothstep(t, 0, left ? .14 : .148)
-    const release = smoothstep(t, left ? .478 : .595, left ? .68 : .764)
+    const release = smoothstep(t, left ? .478 : .55, left ? .68 : .764)
     const drive = smoothstep(t, left ? .705 : .726, left ? .927 : .947)
     const front = this.palms[left ? 0 : 1]
     // Solve the wrist, then curl the distal pads onto the far side of the lip.

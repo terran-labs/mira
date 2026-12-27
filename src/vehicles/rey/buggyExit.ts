@@ -102,7 +102,7 @@ export class BuggyExit {
         .multiply(rig.object.parent!.getWorldQuaternion(to)).multiply(q)
 
       const arm = left ? rig.leftArm : rig.rightArm
-      const leave = smoothstep(t, left ? .303 : .216, left ? .494 : .421)
+      const leave = smoothstep(t, left ? .26 : .216, left ? .468 : .421)
       const sweep = Math.sin(Math.PI * hop)
       a.set(side * .293, buggyRimY, -.304)
         .lerp(b.copy(this.press[index]).add(bias[index]), press)
@@ -112,8 +112,10 @@ export class BuggyExit {
         .applyQuaternion(rig.object.quaternion).add(root)
       a.lerp(b, leave)
       rig.object.parent!.localToWorld(a)
+      // Lead outward with the elbow as the palm moves from the front lip
+      // to the side rail. A rearward pole crosses the upper arm during the turn.
       pole.set(-side * .24, -1, .05).applyAxisAngle(xAxis, -lean)
-        .lerp(b.set(side * .76, -.29, .72), press).lerp(b.set(side * .24, -.15, 1), leave)
+        .lerp(b.set(side * 1.2, -.65, .05), press).lerp(b.set(side * .24, -.15, 1), leave)
       this.ik.solve(arm.shoulder, arm.elbow, a, pole, arm.wrist.position.length())
       q.setFromEuler(angles.set(1.93, -side * .805, 0, 'YXZ'))
         .slerp(to.setFromEuler(angles.set(1.74, -side * 1.46, 0)), press)

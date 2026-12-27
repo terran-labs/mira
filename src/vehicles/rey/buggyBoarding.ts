@@ -12,7 +12,8 @@ import { REY_REST_HEIGHT } from './params'
 type Ground = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>
 export type Boarding = NonNullable<ReturnType<typeof planBoarding>>
 
-const STILL_STEPS = Math.ceil(.25 / FIXED_DT)
+const STILL_SECONDS = .25
+const STILL_STEPS = Math.ceil(STILL_SECONDS / FIXED_DT)
 const RIM_TRAVEL = .001
 
 function supported(vehicle: Vehicle) {
@@ -58,9 +59,9 @@ export class BuggyRest {
     // At a metre from the origin, twice the quaternion chord bounds the
     // displacement due to rotation alone. Treat q and -q as the same pose.
     const a = this.q
-    const s = a.x*q.x + a.y*q.y + a.z*q.z + a.w*q.w < 0 ? -1 : 1
+    const s = a.x * q.x + a.y * q.y + a.z * q.z + a.w * q.w < 0 ? -1 : 1
     return Math.hypot(p.x - this.p.x, p.y - this.p.y, p.z - this.p.z)
-      + 2 * Math.hypot(q.x*s - a.x, q.y*s - a.y, q.z*s - a.z, q.w*s - a.w)
+      + 2 * Math.hypot(q.x * s - a.x, q.y * s - a.y, q.z * s - a.z, q.w * s - a.w)
   }
 
   ready(vehicle: Vehicle, pose: PlayerSwapPose) {
@@ -68,9 +69,12 @@ export class BuggyRest {
     if (pose.atRest) return true
     // Recheck velocity at the press itself. A push may have arrived since the last tick.
     const v = pose.linvel, w = pose.angvel
+    // Two planted boots under the bank hold can receive a small uphill
+    // contact correction even with less than a millimetre of motion by speed.
+    const allowance = vehicle.kind === 'rey' && vehicle.standHold ? .002 : RIM_TRAVEL
     return this.owner === vehicle && this.count === STILL_STEPS
-      && this.total + this.travel(pose.position, pose.rotation) < RIM_TRAVEL
-      && (Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z)) * .25 < RIM_TRAVEL
+      && this.total + this.travel(pose.position, pose.rotation) < allowance
+      && (Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z)) * STILL_SECONDS < RIM_TRAVEL
   }
 }
 
