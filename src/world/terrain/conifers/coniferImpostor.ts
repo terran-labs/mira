@@ -15,7 +15,7 @@ import * as THREE from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import {
   Fn, If, abs, attribute, cameraPosition, cameraViewMatrix, clamp, cos, float, floor, fract, max,
-  normalize, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
+  normalize, normalLocal, positionGeometry, positionLocal, screenCoordinate, sin, texture, uniform, uv, vec2, vec3, vec4, vertexColor, cross,
   length, log2, mix, smoothstep, screenSize, cameraProjectionMatrix, varyingProperty, round, positionPrevious, ivec2, textureLoad, output,
 } from 'three/tsl'
 import { CONIFER_ALPHA_CUTOFF, sprayMiddle, sprayUV, type SprayTile } from './coniferAtlas'
@@ -221,14 +221,26 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     }
     colour.colorNode = albedo.mul(vertexColor())
     colour.opacityNode = tex.a
-    colour.alphaTest = CONIFER_ALPHA_CUTOFF
+    // Leave room for the fine wood below without merging neighbouring sprays.
+    colour.alphaTest = CONIFER_ALPHA_CUTOFF + (pine ? 0.035 : 0)
     const normals = new THREE.MeshBasicNodeMaterial({ side: THREE.DoubleSide })
     // Crown normal in two channels and the foliage weight in the third, so impostors light
     // their bark and sprays as the meshes do.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     normals.colorNode = vec3(octEncode(attribute('normal', 'vec3')).mul(0.5).add(0.5) as any, attribute('leaf', 'float'))
     normals.opacityNode = tex.a
-    normals.alphaTest = CONIFER_ALPHA_CUTOFF
+    normals.alphaTest = colour.alphaTest
+    if (pine) {
+      // The instance transform has already put positionLocal in atlas pixels.
+      // A lower bough tapers to 36 mm across, far below a phone texel.
+      // Give wood in the crown half a pixel per side in both bake passes.
+      // The bare trunk, foot, and sprays keep their original dimensions.
+      // Keep the stem apex inside the top row of its own view.
+      const crown = smoothstep(6, 7.4, positionGeometry.y).mul(smoothstep(18.9, 19.4, positionGeometry.y).oneMinus())
+      const wood = attribute('leaf', 'float').oneMinus()
+      const offset = normalize(normalLocal).mul(wood.mul(crown).mul(0.55))
+      colour.positionNode = normals.positionNode = positionLocal.add(offset)
+    }
     if (lights) normals.outputNode = vec4(output.rgb, lights)
     return { colour, normals }
   }
