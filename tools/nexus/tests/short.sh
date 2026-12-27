@@ -124,6 +124,18 @@ stays = ['', ' ', '&&', 'npx tsc &&', "npx tsc '&&' npx tsc", "npx vitest run te
          'npx vitest run tests/../../x', 'bash tools/a.sh', 'python3 -c 1', 'npx playwright test', 'rm -rf tests/a', 'cd tools && npx tsc', '(npx tsc)', 'npx tsc # x; y', None, 5]
 wrong = [c for c in goes if not nexus_short.commands(c)] + [c for c in stays if nexus_short.commands(c)]
 order = [m[1] for m in re.finditer(r'(900-[abc] (?:started|ended))', away)]
+# Node's folder: which of these the line takes, and that it stops before the sandbox for the rest.
+import os, subprocess
+def takes(node):
+    e = {**os.environ, 'PATH': f'{node}:/usr/bin:/bin', 'NEXUS_OUT': str(m)}
+    ends = subprocess.run(['/bin/bash', '-c', nexus_short.held([['/usr/bin/true']], str(m.resolve()), str(m.resolve()))], capture_output=True, text=True, env=e, cwd=m)
+    says = subprocess.run(['/bin/bash', '-c', nexus_short.NODE + '; echo "$NODE"'], capture_output=True, text=True, env=e, cwd=m).stdout.strip()
+    return None if ends.returncode == 1 and "no folder of Node's own" in ends.stdout else says
+box = (m / 'boxes').resolve()
+for d in ('node', 'node-v24.1.0-x', 'nvm/node/v24.1.0', 'wide'):
+    (box / d / 'bin').mkdir(parents=True); (box / d / 'bin/node').write_text('#!/bin/bash\n'); (box / d / 'bin/node').chmod(0o755)
+(box / 'link').symlink_to(box / 'node'); (box / 'node-v9').symlink_to(box / 'wide'); (box / 'empty').mkdir()
+folders = [takes(box / d / 'bin') == str(box / to) for d, to in (('node', 'node'), ('node-v24.1.0-x', 'node-v24.1.0-x'), ('nvm/node/v24.1.0', 'nvm/node/v24.1.0'), ('link', 'node'))] + [takes(box / d) is None for d in ('wide/bin', 'node-v9/bin', 'empty', 'node')]
 marks = [p.name for f in ('mira-lent', 'mira-out') for p in (m / f).glob('*') if p.name != 'lock']
 checks = {
     f'the {len(goes)} commands that may go do, and the {len(stays)} that may not do not ({wrong})': not wrong,
@@ -138,6 +150,7 @@ checks = {
     'no capture goes, no tool, no shell, nothing that measures, asks for long, brings a file or belongs here': not (m / 'captures').exists() and all('host' not in name[k] for k in ('900-look', '900-tool', '900-shell', '900-timing', '900-long', '900-sent', '900-here')),
     'it ends after the seven runs it was given': read(n / 'eighth.txt').strip() == '1' and 'host' not in done[eighth] and away.count(' started, pid') == 7,
     'nothing of them is left there': marks == [],
+    f"Node's folder goes in by its real path, and a broader one or none stops the run ({folders})": all(folders),
 }
 for k, ok in checks.items():
     print('ok  ' if ok else 'FAIL', k)

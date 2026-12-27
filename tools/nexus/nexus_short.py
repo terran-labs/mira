@@ -83,12 +83,18 @@ RULES = """(version 1)
 """
 
 
+# Node's own folder, by its real path because the sandbox compares those. The run may read and start everything in it, so it has to be one that holds
+# Node and nothing else, by its name: node, node-v24.18.0-darwin-arm64 or node/v24.18.0. A link can lead anywhere, so the name is asked of the real
+# path. Anything else, or no Node at all, and the run stops here and is done on Nexus.
+NODE = ('{ NODE="$(command -v node)" && [ "${NODE%/bin/node}" != "$NODE" ] && NODE="$(cd "${NODE%/bin/node}/" && pwd -P)" && [ -x "$NODE/bin/node" ]'
+        ' && case "$NODE" in */node|*/node-v[0-9]*|*/node/v[0-9]*) ;; *) false ;; esac; } || { echo "no folder of Node\'s own: ${NODE:-none}"; exit 1; }')
+
+
 def held(parts, home, own):
     """One shell line that runs these commands inside RULES. `own` is a folder the worker made for this job alone.
-    The checkout is the folder the line is run in, $NEXUS_OUT is set by nexus-capture.sh, and Node is found on PATH.
-    Every folder is given by its real path: the sandbox compares those, and one named through a link would allow nothing. Without Node nothing runs."""
+    The checkout is the folder the line is run in, $NEXUS_OUT is set by nexus-capture.sh, and Node is found on PATH."""
     line = ' && '.join(shlex.join(part) for part in parts)
     settings = {'HOME': own, 'TMPDIR': own, 'npm_config_cache': f'{own}/npm', 'npm_config_update_notifier': 'false'}
-    return ('NODE="$(command -v node)" && NODE="$(cd "$(dirname "$NODE")/.." && pwd -P)" && exec env ' + ' '.join(f'{k}={shlex.quote(v)}' for k, v in settings.items())
+    return (NODE + '; exec env ' + ' '.join(f'{k}={shlex.quote(v)}' for k, v in settings.items())
             + f' /usr/bin/sandbox-exec -D TREE="$(pwd -P)" -D OUT="$(cd "$NEXUS_OUT" && pwd -P)" -D NODE="$NODE" -D HOME={shlex.quote(home)} -D TMP={shlex.quote(own)}'
             + f' -p {shlex.quote(RULES)} /bin/bash -c {shlex.quote(line)}')
