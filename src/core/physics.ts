@@ -39,6 +39,8 @@ export const GROUP_LIQUID = 0x0004
 export const GROUP_PROJECTILE = 0x0008
 /** A wheel, track, skirt or landing gear feeling for ground to stand on. Only ever a probe: no collider is one. */
 export const GROUP_WHEEL = 0x0040
+/** Extra membership on curved decks so a vehicle can probe for one without hitting the ground below. */
+export const GROUP_RAMP = 0x0080
 /** Someone on foot, beside being a vehicle like any other: what only they are stopped by filters for this. */
 export const GROUP_WALKER = 0x0020
 export const GROUP_ALL = 0xffff
@@ -47,6 +49,9 @@ export const GROUP_ALL = 0xffff
 export function groups(membership: number, filter: number): number {
   return ((membership & 0xffff) << 16) | (filter & 0xffff)
 }
+
+export const RAMP_DECK_GROUPS = groups(GROUP_TERRAIN | GROUP_RAMP, GROUP_ALL)
+export const RAMP_PROBE_GROUPS = groups(GROUP_WHEEL, GROUP_RAMP)
 
 /**
  * Standing timber: a tree's trunk and its roots (issue 1011). Solid to every body and to every
