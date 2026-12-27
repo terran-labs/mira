@@ -986,109 +986,109 @@ function* carveMarsNetworks(data: TerrainData, sampler: HeightSampler, placed: C
 }
 
 export const cavernPass = slicedPass('caverns', function* (data) {
-  // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
-  // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
-  const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
-  if (!data.settings.caves) {
-    data.caverns = placed
-    return
-  }
-  const sampler = new HeightSampler(data)
-  const legacy = isPreSierraSavedAlpine(data.settings)
-  const canonCtx = resolveBiomeContext({ settings: data.settings })
-  const wet = !legacy && !canonCtx.dry && !canonCtx.hasMoltenInland
-  if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
-    if (data.settings.look === LOOK_MARS) {
-      yield* carveMarsNetworks(data, sampler, placed)
+    // Preserve any cliff-carved spring outlets placed upstream by springCavesPass (#572, #705)
+    // and still place mountain caverns, volcano chambers, branches, and legacy burrows clear of them.
+    const placed: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
+    if (!data.settings.caves) {
       data.caverns = placed
       return
     }
-    if (isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
-      // Only the footprint is used after generation. Drop the survey's
-      // height patches before sending the plan to the main thread.
-      data.firePlantingSites = (yield* surveyCavernSitesSteps(data)).caverns?.map(c => ({
-        ...c, ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
-      }))
-    }
-    const site = findCavernSite(data, placed)
-    yield
-    // The village survey scores access across carved terrain. Preserve
-    // that survey, then undo the uninhabited sites in reverse cut order.
-    // saveGrade keeps overlapping patches in sync with the new terrace.
-    const glacial = data.settings.look === LOOK_GLACIAL
-    if (glacial) {
-      const options = placed.slice()
-      // Disposable candidate survey: skip branch/loop generation on the ~10 candidates and
-      // attach branches/enhancements only to the single winning Yeti home cavern (#1424).
-      const survey = (c: CavernPlacement) => {
-        const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
-        carveCavern(data, extended)
-        options.push(extended)
+    const sampler = new HeightSampler(data)
+    const legacy = isPreSierraSavedAlpine(data.settings)
+    const canonCtx = resolveBiomeContext({ settings: data.settings })
+    const wet = !legacy && !canonCtx.dry && !canonCtx.hasMoltenInland
+    if (isFeaturePermitted(canonCtx, 'geology:caverns')) {
+      if (data.settings.look === LOOK_MARS) {
+        yield* carveMarsNetworks(data, sampler, placed)
+        data.caverns = placed
+        return
       }
-      if (site) survey(site)
-      yield
-      for (const t of findMountainTunnels(data, options, true)) { yield; survey(t) }
-      yield
-      for (const v of findVolcanoChambers(data, options)) { yield; survey(v) }
-      yield
-      for (const b of findHillsideBurrows(data, options)) { yield; survey(b) }
-      yield
-      const home = upgradeGlacialYetiHomeCave(data, options, carveCavern, chosen => {
-        const idx = options.indexOf(chosen)
-        const prior = idx >= 0 ? options.slice(0, idx) : placed
-        attachCavernBranches(data, sampler, chosen, prior)
-        attachCavernNetworkEnhancements(data, sampler, chosen, prior)
-      })
-      for (let i = options.length - 1; i >= placed.length; i--) {
-        if (options[i] !== home) restoreGroundPatch(data, options[i])
+      if (isFeaturePermitted(canonCtx, 'flora:fire-flora')) {
+        // Only the footprint is used after generation. Drop the survey's
+        // height patches before sending the plan to the main thread.
+        data.firePlantingSites = (yield* surveyCavernSitesSteps(data)).caverns?.map(c => ({
+          ...c, ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
+        }))
       }
-      if (home) {
-        if (home.kind === 'burrow') home.kind = 'cavern'
-        placed.push(home)
+      const site = findCavernSite(data, placed)
+      yield
+      // The village survey scores access across carved terrain. Preserve
+      // that survey, then undo the uninhabited sites in reverse cut order.
+      // saveGrade keeps overlapping patches in sync with the new terrace.
+      const glacial = data.settings.look === LOOK_GLACIAL
+      if (glacial) {
+        const options = placed.slice()
+        // Disposable candidate survey: skip branch/loop generation on the ~10 candidates and
+        // attach branches/enhancements only to the single winning Yeti home cavern (#1424).
+        const survey = (c: CavernPlacement) => {
+          const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
+          carveCavern(data, extended)
+          options.push(extended)
+        }
+        if (site) survey(site)
+        yield
+        for (const t of findMountainTunnels(data, options, true)) { yield; survey(t) }
+        yield
+        for (const v of findVolcanoChambers(data, options)) { yield; survey(v) }
+        yield
+        for (const b of findHillsideBurrows(data, options)) { yield; survey(b) }
+        yield
+        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern, chosen => {
+          const idx = options.indexOf(chosen)
+          const prior = idx >= 0 ? options.slice(0, idx) : placed
+          attachCavernBranches(data, sampler, chosen, prior)
+          attachCavernNetworkEnhancements(data, sampler, chosen, prior)
+        })
+        for (let i = options.length - 1; i >= placed.length; i--) {
+          if (options[i] !== home) restoreGroundPatch(data, options[i])
+        }
+        if (home) {
+          if (home.kind === 'burrow') home.kind = 'cavern'
+          placed.push(home)
+        }
+      }
+      if (site && !glacial) {
+        attachCavernBranches(data, sampler, site, placed)
+        yield
+        const cavern = extendCavernDescent(data, sampler, site, placed)
+        attachCavernNetworkEnhancements(data, sampler, cavern, placed)
+        if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
+          if (wet) placeSpring(cavern)
+          easeLips(data, sampler, cavern)
+          carveCavern(data, cavern)
+          placed.push(cavern)
+        }
+      }
+      yield
+      const tunnels = findMountainTunnels(data, placed)
+      for (const t of tunnels) {
+        yield
+        if (wet) placeSpring(t)
+        easeLips(data, sampler, t)
+        carveCavern(data, t)
+        placed.push(t)
+      }
+      yield
+      const volcanoChambers = findVolcanoChambers(data, placed)
+      for (const vc of volcanoChambers) {
+        yield
+        attachCavernBranches(data, sampler, vc, placed)
+        attachCavernNetworkEnhancements(data, sampler, vc, placed)
+        if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
+        if (wet) placeSpring(vc)
+        easeLips(data, sampler, vc)
+        carveCavern(data, vc)
+        placed.push(vc)
       }
     }
-    if (site && !glacial) {
-      attachCavernBranches(data, sampler, site, placed)
-      yield
-      const cavern = extendCavernDescent(data, sampler, site, placed)
-      attachCavernNetworkEnhancements(data, sampler, cavern, placed)
-      if (legacy || (cavern.loops?.length && (cavern.branches?.length ?? 0) >= 2)) {
-        if (wet) placeSpring(cavern)
-        easeLips(data, sampler, cavern)
-        carveCavern(data, cavern)
-        placed.push(cavern)
+    if (legacy && isFeaturePermitted(canonCtx, 'geology:burrows')) {
+      const burrows = findHillsideBurrows(data, placed)
+      for (const b of burrows) {
+        yield
+        easeLips(data, sampler, b)
+        carveCavern(data, b)
+        placed.push(b)
       }
     }
-    yield
-    const tunnels = findMountainTunnels(data, placed)
-    for (const t of tunnels) {
-      yield
-      if (wet) placeSpring(t)
-      easeLips(data, sampler, t)
-      carveCavern(data, t)
-      placed.push(t)
-    }
-    yield
-    const volcanoChambers = findVolcanoChambers(data, placed)
-    for (const vc of volcanoChambers) {
-      yield
-      attachCavernBranches(data, sampler, vc, placed)
-      attachCavernNetworkEnhancements(data, sampler, vc, placed)
-      if (!legacy && (!vc.loops?.length || (vc.branches?.length ?? 0) < 2)) continue
-      if (wet) placeSpring(vc)
-      easeLips(data, sampler, vc)
-      carveCavern(data, vc)
-      placed.push(vc)
-    }
-  }
-  if (legacy && isFeaturePermitted(canonCtx, 'geology:burrows')) {
-    const burrows = findHillsideBurrows(data, placed)
-    for (const b of burrows) {
-      yield
-      easeLips(data, sampler, b)
-      carveCavern(data, b)
-      placed.push(b)
-    }
-  }
-  data.caverns = placed
+    data.caverns = placed
 })

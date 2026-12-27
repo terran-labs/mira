@@ -482,7 +482,7 @@ export const forestPass = {
   run(data: TerrainData) {
     forestPass.plant(data)
   },
-  steps: (data: TerrainData) => forestPass.plantSteps(data),
+  steps: (data: TerrainData): Generator<SliceStep, void> => forestPass.plantSteps(data),
   plant(data: TerrainData, target = data) {
     drain(forestPass.plantSteps(data, target))
   },
