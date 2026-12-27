@@ -1466,14 +1466,6 @@ function tryApplySiteRoads(
   }
 
   const caverns = data.caverns ?? []
-  const inCavernGround = (ix: number, iz: number): boolean => {
-    for (let ci = 0; ci < caverns.length; ci++) {
-      const g = caverns[ci].ground
-      if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
-    }
-    return false
-  }
-
   const maxGrade = 0.262 // ~14.7 deg, safely below 15 deg cap
   const maxCross = 0.067 // ~3.83 deg, safely below 4 deg cap
   let valid = true
@@ -1485,13 +1477,7 @@ function tryApplySiteRoads(
     const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, dist)
     const oldBlendEnd = reach - (ROAD_SHOULDER - shoulderBlend) * stripWeight
     const oldWeight = oldD > ROAD_FLAT_HALF && dist <= ROAD_FLAT_HALF ? 1 : smoothstep(ROAD_FLAT_HALF, oldBlendEnd, oldD)
-    const gradedY = heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
-    if (inCavernGround(col, row)) {
-      if (Math.abs(gradedY - heights[i]) > 0.05) { valid = false; break }
-      saveAndWrite(i, heights[i], Math.min(oldD, dist))
-      continue
-    }
-    const nextY = gradedY
+    const nextY = heights[i] + (targetY - heights[i]) * stripWeight * oldWeight * ends
     const nextD = Math.min(oldD, dist)
     saveAndWrite(i, nextY, nextD)
     if (row === 0 || col === 0) {
@@ -1528,6 +1514,22 @@ function tryApplySiteRoads(
       roadDist[idx] = savedD[k]
     }
     return false
+  }
+
+  // Keep uncarved cavern pre-carve patches in sync with committed road grading.
+  if (caverns.length > 0) {
+    for (let k = 0; k < savedIdx.length; k++) {
+      const idx = savedIdx[k]
+      const prevH = savedH[k], nextH = heights[idx]
+      if (Math.abs(nextH - prevH) < 1e-6) continue
+      const ix = idx % resolution, iz = (idx - ix) / resolution
+      for (let ci = 0; ci < caverns.length; ci++) {
+        const g = caverns[ci].ground
+        if (ix < g.ix0 || ix >= g.ix0 + g.nx || iz < g.iz0 || iz >= g.iz0 + g.nz) continue
+        const gi = (iz - g.iz0) * g.nx + (ix - g.ix0)
+        if (Math.abs(g.heights[gi] - prevH) < 1e-4) g.heights[gi] = nextH
+      }
+    }
   }
 
   // Commit: emit each straight runway and each curved connector onto data.roads.
@@ -2134,15 +2136,6 @@ export const connectRampRoadsPass: TerrainPass = {
     if (bundles && bundles.length > 0) {
       const caverns = data.caverns ?? []
       const res = data.resolution
-      const inCavernGround = (cellIdx: number): boolean => {
-        if (caverns.length === 0) return false
-        const ix = cellIdx % res, iz = (cellIdx - ix) / res
-        for (let ci = 0; ci < caverns.length; ci++) {
-          const g = caverns[ci].ground
-          if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
-        }
-        return false
-      }
       for (let bi = bundles.length - 1; bi >= 0; bi--) {
         const { roads, snapshot } = bundles[bi]
         for (const r of roads) {
@@ -2151,8 +2144,18 @@ export const connectRampRoadsPass: TerrainPass = {
         }
         for (const [cellIdx, rec] of snapshot) {
           if (Math.abs(heights[cellIdx] - rec.writtenH) < 1e-4) {
-            if (!inCavernGround(cellIdx)) heights[cellIdx] = rec.prevH
+            const prevH = heights[cellIdx]
+            heights[cellIdx] = rec.prevH
             roadDist[cellIdx] = rec.prevD
+            if (caverns.length > 0) {
+              const ix = cellIdx % res, iz = (cellIdx - ix) / res
+              for (let ci = 0; ci < caverns.length; ci++) {
+                const g = caverns[ci].ground
+                if (ix < g.ix0 || ix >= g.ix0 + g.nx || iz < g.iz0 || iz >= g.iz0 + g.nz) continue
+                const gi = (iz - g.iz0) * g.nx + (ix - g.ix0)
+                if (Math.abs(g.heights[gi] - prevH) < 1e-4) g.heights[gi] = rec.prevH
+              }
+            }
           }
         }
       }

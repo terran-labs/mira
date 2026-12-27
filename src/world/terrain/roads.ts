@@ -1947,12 +1947,13 @@ export function finalizeRoads(data: TerrainData): void {
     const heights = data.heights
     const roadDist = data.roadDist
     const caverns = data.caverns ?? []
-    const inCavernGround = (ix: number, iz: number): boolean => {
+    const syncCavernGround = (ix: number, iz: number, prevH: number, nextH: number) => {
       for (let ci = 0; ci < caverns.length; ci++) {
         const g = caverns[ci].ground
-        if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) return true
+        if (ix < g.ix0 || ix >= g.ix0 + g.nx || iz < g.iz0 || iz >= g.iz0 + g.nz) continue
+        const gi = (iz - g.iz0) * g.nx + (ix - g.ix0)
+        if (Math.abs(g.heights[gi] - prevH) < 1e-4) g.heights[gi] = nextH
       }
-      return false
     }
     for (const idx of dirtyCells) {
       // Never undo cells modified by later passes (lava, monument, spaceBases, caverns, seaCaves).
@@ -1978,16 +1979,19 @@ export function finalizeRoads(data: TerrainData): void {
           }
         }
       }
-      const freezeH = inCavernGround(ix, iz)
+      const prevH = heights[idx]
+      let nextH: number
       if (bestD2 < r2) {
         const d = Math.sqrt(bestD2)
         const w = d <= ROAD_FLAT_HALF ? 1 : smoothstep(reach, ROAD_FLAT_HALF, d)
         roadDist[idx] = d
-        if (!freezeH) heights[idx] = preHeights[idx] + (bestY - preHeights[idx]) * w
+        nextH = preHeights[idx] + (bestY - preHeights[idx]) * w
       } else {
         roadDist[idx] = ROAD_DIST_CAP
-        if (!freezeH) heights[idx] = preHeights[idx]
+        nextH = preHeights[idx]
       }
+      heights[idx] = nextH
+      if (caverns.length > 0) syncCavernGround(ix, iz, prevH, nextH)
     }
   }
 
