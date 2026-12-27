@@ -1,6 +1,7 @@
 /** Exterior volcanic glass. Built only for Fire and old Obsidian saves. */
 import { Fn, If, cameraPosition, color, float, max, min, mix, sin, smoothstep, time, vec3, vec4 } from 'three/tsl'
-import { GLASS_DULLED, RIFT, soilClassifier } from './regionalGeology'
+import * as THREE from 'three/webgpu'
+import { GLASS_FLASH, GLASS_OPEN, RIFT, soilClassifier } from './regionalGeology'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Signal = any
@@ -11,8 +12,27 @@ export function exposedGlass(height: Signal, up: Signal, rock: Signal, flow: Sig
   return float(1).sub(soil(height, up, rock, flow)).toVar()
 }
 
-/** How far ash has dulled glass that stands `up` (its normal's height): 0 on a sheared face, 1 on an open slope. */
-export const dulledGlass = (up: Signal): Signal => smoothstep(GLASS_DULLED[0], GLASS_DULLED[1], up)
+/** How open to the sky glass lies that stands `up` (its normal's height): 0 on a sheared face, 1 on an open slope. */
+const openGlass = (up: Signal): Signal => smoothstep(GLASS_OPEN[0], GLASS_OPEN[1], up)
+
+/** Holds down the sun's own highlight on open glass, and nothing else: the sky, the lamps and the daylight stay as they are. */
+class OpenGlassLighting extends THREE.PhysicalLightingModel {
+  constructor(private readonly kept: Signal) { super() }
+
+  override direct(input: Signal, builder: THREE.NodeBuilder): void {
+    if (!input.lightNode?.light?.isDirectionalLight) { super.direct(input, builder); return }
+    const flash = vec3(0).toVar()
+    super.direct({ ...input, reflectedLight: { ...input.reflectedLight, directSpecular: flash } }, builder)
+    input.reflectedLight.directSpecular.addAssign(flash.mul(this.kept))
+  }
+}
+
+/** The lighting of ground that carries `glass`; a road is swept, and `paved` keeps its shine. */
+export const openGlassLighting = (up: Signal, glass: Signal, paved: Signal): THREE.NodeMaterial['setupLightingModel'] => Object.assign(
+  () => new OpenGlassLighting(float(1).sub(openGlass(up).mul(glass).mul(float(1).sub(paved)).mul(1 - GLASS_FLASH))),
+  // Lets the sun's node skip ground turned away from it, as it does for the standard material (terminatorNodes.ts).
+  { frontFacesOnly: true },
+)
 
 /** Distance in metres to two joint families. Fractures change direction at
  * brittle corners, then branch into thinner transverse joints. The folding
@@ -49,7 +69,8 @@ export function volcanicRifts(
       const patch = smoothstep(-0.3, 0.25, slow.mul(0.22).add(grit.mul(0.6)).add(mid.mul(1.5)))
       const near = float(1).sub(smoothstep(0.012, 0.045, pixel))
       const stria = single.sub(0.08).mul(near).add(0.1).mul(patch)
-      out.w.addAssign(stria.mul(float(1).sub(dulledGlass(normal.y))).mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
+      // An open slope has none: under a low sun they drew it as a contour map (#898).
+      out.w.addAssign(stria.mul(float(1).sub(openGlass(normal.y))).mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
 
       const heat = smoothstep(-0.15, 0.42, mid.add(big.mul(0.58)).add(grit.mul(0.19))).toVar()
       const width = heat.mul(0.16).add(0.035).toVar()
