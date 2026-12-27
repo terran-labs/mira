@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { drain } from '../../src/core/sliced'
+import { faunaRange } from '../../shared/faunaParams'
+import { params } from '../../shared/params'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -15,6 +17,26 @@ import { sharedTerrain } from './sharedTerrain'
 const f:Fan={x:0,z:0,direction:0,length:1.35,seed:5,age:.8,landing:{x:1.83,z:0}}
 const slope=(x:number,z:number)=>.14*x-.07*z
 describe('Desert paddle fans',()=>{
+  it('keeps a distant stand on a phone with wildlife hidden, and holds its wind while paused',()=>{
+    const root=new T.Group(), bed=paddleBed(root,[f],1000,slope,true)
+    const camera=new T.PerspectiveCamera(60,1), saved=faunaRange.value
+    try {
+      params.set(faunaRange.def.id,0)
+      camera.position.z=160
+      bed.draw(70,camera)
+      const mesh=bed.meshes[2]
+      expect(mesh.visible).toBe(true)
+      const held=mesh.instanceMatrix.array.slice()
+      bed.draw(70,camera)
+      expect(mesh.instanceMatrix.array).toEqual(held)
+      bed.draw(70,camera,100)
+      expect(mesh.visible).toBe(false)
+    } finally {
+      params.set(faunaRange.def.id,saved)
+      bed.dispose()
+    }
+  })
+
   it('loses exactly one blade, sets it down on the slope and grows it back at every viewing distance',()=>{
     const root=new T.Group(), bed=paddleBed(root,[f],1000,slope,false)
     const camera=new T.PerspectiveCamera(60,1)
@@ -22,11 +44,12 @@ describe('Desert paddle fans',()=>{
       for (const [level,d] of [4,16,65].entries()) {
         camera.position.z=d
         const mesh=bed.meshes[level]
-        for (const [t,count] of [[-4,6],[0,6],[140,7],[295,6]]) {
+        for (const [t,count] of [[-4,6],[0,6],[140,7],[320,6]]) {
           bed.harvest.set(f,{elapsed:t,period:330})
-          bed.draw(t,camera,1)
+          bed.draw(t,camera)
           expect(mesh.count).toBe(count)
-          expect(bed.meshes.filter(m=>m.visible)).toEqual([mesh])
+          expect(mesh.visible).toBe(true)
+          expect(bed.meshes.filter(m=>m.visible)).toHaveLength(1)
           for (let i=0;i<count;i++) {
             const m=new T.Matrix4()
             mesh.getMatrixAt(i,m)

@@ -224,7 +224,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       g.update(last)
       g.batch.sync()
     }
-    paddles.draw(last,game.camera,faunaRange.value)
+    paddles.draw(last,game.camera,ctx.desertPlantReach?.())
     guards.update(dt,seconds,[],top.position)
   }
   top.userData.fauna={groups,fans,slides}

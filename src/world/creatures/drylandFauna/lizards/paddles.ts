@@ -1,6 +1,8 @@
 import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../../shared/wrap'
 import { lodViewFactor } from '../../../lod/lodTransitions'
+import { prevailingWindHeading, prevailingWindStrength } from '../../../weather/wind'
+import { desertPlantReach } from '../../../terrain/biomeFlora/biomeFloraForest'
 import { scenery, type Ground } from '../../worldFauna/sculpt'
 import type { Fan } from './grove'
 import { angleDiff, ease } from './motion'
@@ -88,7 +90,7 @@ export function shedding(f:Fan,h:Ground,{elapsed:t,period,board}:Harvest) {
   }
   // The planted or fallen leaf weathers into the sand before the next fall.
   const sink=ease((t-period+60)/43)
-  return {p,grow,dry,sink}
+  return {p,grow,dry,sink,fall}
 }
 
 export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boolean) {
@@ -105,17 +107,35 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
     return m
   })
   const harvest=new Map<Fan,Harvest>()
-  function draw(t:number,camera:T.PerspectiveCamera,range:number) {
+  let held=NaN, heading=0, strength=0
+  const axis=new T.Vector3(), offset=new T.Vector3(), bend=new T.Quaternion()
+  function draw(t:number,camera:T.PerspectiveCamera,range=desertPlantReach(Infinity,mobile)) {
+    if (held!==t) {
+      held=t
+      heading=prevailingWindHeading()
+      strength=prevailingWindStrength()
+      axis.set(Math.sin(heading),0,-Math.cos(heading))
+    }
     const eye=camera.position, zoom=lodViewFactor(camera.fov)
     for (const m of meshes) m.count=0
-    function put(p:Blade,length:number,dry:number,color:T.Color) {
+    function put(f:Fan,p:Blade,length:number,dry:number,color:T.Color,rooted:number,index:number) {
       if (length<.003) return
       const x=nearestImage(p.x,eye.x,size),z=nearestImage(p.z,eye.z,size)
       const d=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
-      if (d>110*range) return
+      if (d>range) return
       const m=meshes[d*zoom<9 ? 0 : d*zoom<27 ? 1 : 2]
       dummy.position.set(x,p.y,z)
       dummy.rotation.set(p.roll,-p.bearing,p.pitch,'YZX')
+      if (rooted>0) {
+        // Turn about the heel. A blade loses the movement of its parent
+        // gradually as it falls and always lands at the shared spot.
+        const phase=(f.seed%221)+.34*index
+        const wind=strength*(.058+.033*Math.sin(1.67*t+phase)+.011*Math.sin(3.1*t+phase))
+        bend.setFromAxisAngle(axis,rooted*wind)
+        offset.set(p.x-f.x,p.y-h(f.x,f.z),p.z-f.z)
+        dummy.position.sub(offset).add(offset.applyQuaternion(bend))
+        dummy.quaternion.premultiply(bend)
+      }
       dummy.scale.set(length,length*(.36+dry*.64),length)
       dummy.updateMatrix()
       m.setMatrixAt(m.count,dummy.matrix)
@@ -124,22 +144,22 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
     for (const f of fans) {
       const d=Math.hypot(nearestImage(f.x,eye.x,size)-eye.x,nearestImage(f.z,eye.z,size)-eye.z)
       const trip=harvest.get(f)
-      if (d>112*range && !trip) continue
+      if (d>range+2 && !trip) continue
       const period=265+f.seed%82
       const age=trip??{elapsed:((t+f.seed%period+4)%period+period)%period-4,period}
-      const {p,grow,dry,sink}=shedding(f,h,age)
-      if (d<=112*range) {
+      const {p,grow,dry,sink,fall}=shedding(f,h,age)
+      if (d<=range+2) {
         for (let i=0;i<6;i++) {
           const base=attached(f,i,h)
           const length=base.length*(i ? 1 : grow)
           const old=i===0 ? ease((age.elapsed-age.period+8)/11) : 0
           const live=tint.copy(young).lerp(fresh,.25+.65*f.age-.085*i).lerp(ripe,old)
-          put(extend(base,.5*length),length,old,live)
+          put(f,extend(base,.5*length),length,old,live,1,i)
         }
       }
       if (sink<1) {
         const loose=sink ? {...p,y:p.y-sink*1.75} : p
-        put(loose,f.length,dry,tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry).lerp(straw,sink))
+        put(f,loose,f.length,dry,tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry).lerp(straw,sink),1-fall,0)
       }
     }
     for (const m of meshes) {

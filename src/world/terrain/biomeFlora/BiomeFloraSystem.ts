@@ -16,7 +16,7 @@ import {
 } from '../astraFloraPhysics'
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
-import { BiomeFloraForest, buildDesertVariant, emptyStats, type DesertVariant } from './biomeFloraForest'
+import { BiomeFloraForest, buildDesertVariant, desertPlantReach, emptyStats, type DesertVariant } from './biomeFloraForest'
 import { desertSurface } from './biomeFloraMaterial'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { seaLevel } from '../../seaLevel'
@@ -95,6 +95,7 @@ export class BiomeFloraSystem implements System {
   }
 
   get active() { return !!this.resources }
+  get reach() { return desertPlantReach(this.drawDistance,this.wantMobile()) }
   get plantCount() { return this.currentLayout.sites.length }
   get floraSprings() { return this.physics.floraSprings }
   get atlasInfo() {
