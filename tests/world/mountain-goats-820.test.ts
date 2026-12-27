@@ -10,6 +10,7 @@ import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
+import { buildCanopy } from '../../src/vehicles/buggygen/parts/canopy'
 import { vehicleConfigs } from '../../src/vehicles/configs'
 import { Tank } from '../../src/vehicles/Tank'
 import { harness } from '../vehicles2/harness'
@@ -816,7 +817,32 @@ it.each([30, 45, 60, 75, 90, 120, 144])('judge how a vehicle falls and turns the
   expect(Math.abs(comer!.turn - 1), 'radians a second it is off in the turn').toBeLessThan(.1)
 })
 
-it('float over a Buggy that has parked where they stand for as long as they would have stood there, and go on with their day', () => {
+it('stand with all four hooves on the curved Buggy roof when the driver stops underneath', () => {
+  const { game, terrain, world } = harness(), buggy = createVehicle(game, terrain, 'buggy', new THREE.Vector3(0, .69, 0), 0)
+  const glass = new THREE.Mesh(buildCanopy(0)[0].geometry, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }))
+  try {
+    const { member, pose } = one(1), ride = newFieldLift(), { x, y, z } = buggy.body.translation()
+    Object.assign(member, { x, z, hx: 0, hz: -1 })
+    const plan = { groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }
+    const car = comerOf({ id: 7, x, y, z, heading: 0, vehicle: 'buggy', chassis: buggy.body, ...buggy.standingPlan(), under: buggy.restHeight() }, undefined, 0)
+    for (let k = 0; k < 5 / FRAME; k++) {
+      creaturePose(plan, 0, 0, k * FRAME, level, pose)
+      stepFieldLift(ride, pose, 1, goatAhead.def.default, [car], FRAME, straight, level, () => pose)
+      applyFieldLift(ride, member, level, pose)
+    }
+    const gaps = pose.feet.map(foot => {
+      const ray = new THREE.Raycaster(new THREE.Vector3(foot.x - x, 2, foot.z - z), new THREE.Vector3(0, -1, 0))
+      const hit = ray.intersectObject(glass)[0]
+      expect(hit, 'each hoof is over glass').toBeDefined()
+      expect(foot.stance).toBe(1)
+      return foot.y - y - hit.point.y
+    })
+    console.info('Billy hoof gaps above Buggy glass, mm', gaps.map(gap => Math.round(gap * 1000)))
+    for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(.02)
+  } finally { glass.geometry.dispose(); glass.material.dispose(); buggy.dispose(); world.free() }
+})
+
+it('stand on a Buggy that has parked where they stand, and go on with their day', () => {
   const { fauna, buggy, seat, names, goat, drive, settle } = buggyAmongGoats(), { ground } = worlds.get(SEEDS[0])!
   let flashes = 0
   const off = onZorbPulse(() => { flashes++ })
@@ -828,7 +854,9 @@ it('float over a Buggy that has parked where they stand for as long as they woul
       flashes = 0
       for (; gone < 0; gone += .15) drive(x + gone, z, 3, 0)
       for (let i = 0; i < 60; i++) { drive(x, z, 0, 0); over = Math.min(over, body.y - buggy.y - BUGGY.top) }
-      expect(over, `${name}, metres over the roof`).toBeGreaterThan(0)
+      expect(over, `${name}, metres above the roof`).toBeGreaterThan(-.002)
+      const pose: CreaturePose = goat(name).userData.stance
+      for (const foot of pose.feet) expect(Math.abs(foot.y - buggy.y - BUGGY.top), `${name}, hoof gap`).toBeLessThan(.002)
       // Its field shows once as it takes it up, and not again while the Buggy stays.
       expect(flashes, `${name}, flashes`).toBeGreaterThan(0)
       expect(flashes, `${name}, flashes`).toBeLessThanOrEqual(names.length)
@@ -871,36 +899,63 @@ it('all four stand still for a player whose graphics draw only one of them', () 
   } finally { fauna.dispose() }
 }, 60_000)
 
-it('are heard to step off only where they are drawn', () => {
+// On a narrow shelf the way straight ahead can be a cliff. Choose a real visit the kid can make.
+function kidVisit({ fauna, camera, drive, goOn }: ReturnType<typeof buggyAmongGoats>) {
   const { ground } = worlds.get(SEEDS[0])!
+  const { plan } = fauna.bands(), group = plan.groups[0], seat = { x: 0, z: 0, hx: 0, hz: 0 }
+  setWorldVehicles(() => [])
+  for (let second = 0; second < group.cycle; second++) {
+    const start = 1_800_000_000 + second + 3.5
+    if (creatureStanding(plan, 0, 1, start - 3.5, seat) < 17) continue
+    const spare = creatureStanding(plan, 0, 1, start, seat) - 3
+    for (let a = 0; a < 2 * Math.PI; a += Math.PI / 6) {
+      const x = seat.x + 5.5 * Math.cos(a), z = seat.z + 5.5 * Math.sin(a)
+      const trip = planVisit(group, 1, seat, start, x, z, spare)
+      if (!trip || trip.out.path.length <= .5) continue
+      goOn(second)
+      camera.position.set(x, ground(x, z) + 1, z)
+      return { seat, trip, step: () => drive(x, z, 0, 0) }
+    }
+  }
+  throw Error('No reachable visit for the kid')
+}
+
+it.each(['walking out', 'waiting'])('walks the kid home when the welcome omits a local visit (%s)', phase => {
+  const band = buggyAmongGoats()
+  let online = false
+  setCreatureRoom({ active: () => online, speaksFor: () => false, send() {} })
+  try {
+    const { seat, trip, step } = kidVisit(band), kid = band.goat(band.names[1])
+    const away = () => Math.hypot(kid.position.x - seat.x, kid.position.z - seat.z)
+    const { out, back } = trip
+    const outTime = out.pre + out.move + out.post
+    const welcome = phase === 'waiting' ? 4 + outTime : 3.5 + out.pre + out.move / 2
+    for (let i = 0; i < welcome * 20; i++) step()
+    expect(away(), 'the kid came to visit offline').toBeGreaterThan(.3)
+    online = true
+    resetCreatureEvents([])
+    let longest = 0
+    const before = new THREE.Vector3()
+    const home = 4.5 + outTime + back.pre + back.move + back.post
+    for (let i = 0; i < (home - welcome) * 20; i++) {
+      before.copy(kid.position); step()
+      longest = Math.max(longest, before.distanceTo(kid.position))
+    }
+    expect(longest, 'metres in one frame at 20 fps').toBeLessThan(.15)
+    expect(away(), 'back at the band without waiting out the visit').toBeLessThan(.02)
+  } finally { band.fauna.dispose() }
+})
+
+it('are heard to step off only where they are drawn', () => {
   const heard = [GOATS_PER_BAND, 1].map(drawn => {
     goatsDrawn.value = drawn
-    const { fauna, camera, drive, goOn } = buggyAmongGoats()
-    setWorldVehicles(() => [])
+    const band = buggyAmongGoats()
     let hooves = 0
     const deaf = onCreatureSound(kind => { if (kind === CREATURE_SOUND_HOOVES) hooves++ })
     try {
-      // On a narrow shelf the way straight ahead can be a cliff. Choose a real visit the kid can make.
-      const { plan } = fauna.bands(), group = plan.groups[0], seat = { x: 0, z: 0, hx: 0, hz: 0 }
-      const epoch = 1_800_000_000
-      let found = false
-      for (let second = 0; second < group.cycle && !found; second++) {
-        const start = epoch + second + 3.5
-        if (creatureStanding(plan, 0, 1, start - 3.5, seat) < 17) continue
-        const spare = creatureStanding(plan, 0, 1, start, seat) - 3
-        for (let a = 0; a < 2 * Math.PI; a += Math.PI / 6) {
-          const x = seat.x + 5.5 * Math.cos(a), z = seat.z + 5.5 * Math.sin(a)
-          const trip = planVisit(group, 1, seat, start, x, z, spare)
-          if (!trip || trip.out.path.length <= .5) continue
-          goOn(second)
-          camera.position.set(x, ground(x, z) + 1, z)
-          for (let i = 0; i < 120; i++) drive(x, z, 0, 0)
-          found = true
-          break
-        }
-      }
-      expect(found, 'a reachable visit').toBe(true)
-    } finally { deaf(); fauna.dispose() }
+      const { step } = kidVisit(band)
+      for (let i = 0; i < 120; i++) step()
+    } finally { deaf(); band.fauna.dispose() }
     return hooves
   })
   expect(heard[0], 'times a kid that is drawn was heard').toBeGreaterThan(0)

@@ -37,7 +37,10 @@ async function screen() {
   return {
     fauna, camera, events, people, ground: (x: number, z: number) => sampler.heightAt(x, z), goats: GOATS.map(name => scene.getObjectByName(name)!.position),
     /** Where a goat of the first band stands `at` a time by its round, and for how long. */
-    stands(member: number, at: number) { const seat = { x: 0, z: 0, hx: 1, hz: 0 }; return { ...seat, left: creatureStanding(fauna.bands().plan, 0, member, at, seat), x: seat.x, z: seat.z } },
+    stands(member: number, at: number) {
+      const seat = { x: 0, z: 0, hx: 1, hz: 0 }, left = creatureStanding(fauna.bands().plan, 0, member, at, seat)
+      return { ...seat, left }
+    },
   }
 }
 type Screen = Awaited<ReturnType<typeof screen>>
@@ -94,7 +97,7 @@ function together(travels: number, lasts: number, drive: (car: WorldPerson, bill
     ann.fauna.update(seconds); ben.fauna.update(seconds)
     for (const [m, goat] of ann.goats.entries()) {
       if (goat.y - ann.ground(goat.x, goat.z) > 1.5) lifted++
-      const off = Math.hypot(goat.x - ben.goats[m].x, goat.z - ben.goats[m].z)
+      const off = goat.distanceTo(ben.goats[m])
       long[m] = off > 1 ? long[m] + FRAME : 0
       apart[m] = Math.max(apart[m], long[m])
       for (const [n, at] of [goat, ben.goats[m]].entries()) {
@@ -106,6 +109,37 @@ function together(travels: number, lasts: number, drive: (car: WorldPerson, bill
   }
   return { offered, agreed, late, apart, leap, lifted }
 }
+
+it('land beside a stopped Buggy at the same height for the driver and a friend who arrived after braking', () => {
+  // The driver saw the field lift the billy. Ben first sees the Buggy parallel to him, 2 m away.
+  const m = 3
+  while (ann.stands(m, clock).left < 12) clock++
+  const { x, z, hx, hz } = ann.stands(m, clock)
+  const car: WorldPerson = { id: 7, x, z, y: 0, heading: Math.atan2(-hx, -hz), beam: 1.345, long: 2.1, under: .69, top: 1.1 }
+  for (const screen of [ann, ben]) {
+    screen.camera.position.set(x, screen.ground(x, z) + 4, z + 8)
+    screen.events.setCreatureRoom({ active: () => true, speaksFor: () => false, send: () => {} })
+    screen.fauna.update(seconds)
+  }
+  ann.people.setWorldVehicles(() => [car])
+  const billy = ann.goats[m], other = ben.goats[m]
+  let high = 0, worst = 0
+  for (let k = 0; k <= 8 / FRAME; k++) {
+    const t = k * FRAME, side = Math.min(t, 2)
+    car.x = x - side * hz; car.z = z + side * hx; car.y = ann.ground(car.x, car.z) + .69
+    car.vx = t < 2 ? -hz : 0; car.vz = t < 2 ? hx : 0
+    if (t === 2) ben.people.setWorldVehicles(() => [car])
+    clock += FRAME; seconds += FRAME
+    const y = billy.y
+    ann.fauna.update(seconds); ben.fauna.update(seconds)
+    if (t < 2) high = Math.max(high, billy.y - other.y)
+    else worst = Math.max(worst, y - billy.y)
+  }
+  expect(high, 'the driver saw the billy lifted').toBeGreaterThan(1)
+  expect(worst, 'metres down in one frame').toBeLessThan(1.8 * FRAME)
+  expect(Math.abs(billy.y - ann.ground(x, z)), 'metres above the rock').toBeLessThan(.3)
+  expect(billy.distanceTo(other), 'distance on both screens, including height').toBeLessThan(.01)
+})
 
 it.each(LINES)('stand in the same places for the driver who creeps among them and for the friend who watches, %s s apart', travels => {
   // At walking pace past the billy and back, never far from any of them, for longer than the room keeps a goat for anybody.

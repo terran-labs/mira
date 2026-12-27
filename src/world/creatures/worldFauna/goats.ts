@@ -29,7 +29,7 @@ import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatu
 import { applyFieldLift, comerOf, hangs, newFieldLift, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
-import { heedVehicle } from '../makeWay'
+import { asideUntil, heedVehicle } from '../makeWay'
 import { MEET_HERD, memberOf, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreatureMember, CreaturePlan } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreaturePose } from '../pose'
@@ -74,6 +74,7 @@ interface Goat extends CreatureTripState {
   phase: number
   /** A walk over to a patient person and back, or a wait for a vehicle, and the time before which it will not try another visit. */
   trip?: CreatureVisit
+  localVisit?: CreatureVisit
   visitor?: number
   settled?: number
   /** The trip whose first steps have been heard (creatureSounds.ts). */
@@ -315,7 +316,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
   /** Forget every trip it was on or was waiting out, all of them kept in the room's time. One the room still has it on is taken up again. */
   const forgetTrips = (goat: Goat) => {
     retellCreatureEvents(CREATURE_PLANS.alpineGoats, band, flock.indexOf(goat))
-    goat.trip = goat.pending = undefined
+    goat.trip = goat.pending = goat.localVisit = undefined
     goat.visitor = goat.settled = goat.aside = goat.tripEnd = undefined
   }
   /** Forget what a goat was doing: its body is about to be another band's. */
@@ -411,9 +412,21 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     for (const [index, goat] of flock.entries()) {
       const { member, root, pose, phase, ride, trip: was } = goat, unseen = index >= goatsDrawn.value
       creaturePose(plan, band, index, shown, land, pose)
+      // A visit begun offline cannot outrank the welcome, even if its start is later.
+      const recalled = !frozen && agreeing && was && was === goat.localVisit
+      if (recalled) { goat.trip = goat.pending = goat.localVisit = undefined; goat.visitor = undefined }
       if (!frozen) followCreatureTrip(plan, key, band, index, shown, goat)
+      if (recalled && !goat.trip && shown >= was.start && shown < was.end) {
+        // Finish the step under way and walk back without waiting. Keep the existing return
+        // when already there, or if the shelf is too narrow to turn around sooner.
+        const remaining = asideUntil(was) - shown
+        const back = remaining > was.hold ? planHold(plan, key, band, index, shown, shown, 0, was) : undefined
+        const trip = back ?? was, skip = back ? back.hold : Math.max(0, Math.min(remaining, was.hold))
+        trip.hold -= skip; trip.end -= skip; trip.gaze = false
+        goat.trip = trip
+      }
       // Word of one that has begun already: with somebody's line stalled it comes seconds late, and the goat has gone on meanwhile.
-      if (goat.trip && goat.trip !== was && shown > goat.trip.start && !Number.isNaN(ride.px)) {
+      if (goat.trip && goat.trip !== was && (recalled || shown > goat.trip.start) && !Number.isNaN(ride.px)) {
         if (!was || visitPose(group, was, shown, land, soon) < 0) creaturePose(plan, band, index, shown, land, soon)
         visitPose(group, goat.trip, shown, land, pose)
         if (apart(soon.x, soon.z, pose.x, pose.z) > .02) stayPut(ride, soon, pose, dx)
@@ -427,7 +440,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
           goat.stepped = goat.trip
           if (shown < goat.trip.start + 1.5 && goat.trip.out.path.length > .5 && !unseen) emitCreatureSound(CREATURE_SOUND_HOOVES, pose.x, pose.y, pose.z)
         }
-        if (!frozen && shown >= goat.trip.end) { goat.tripEnd = goat.trip.end; goat.trip = undefined }
+        if (!frozen && shown >= goat.trip.end) { goat.tripEnd = goat.trip.end; goat.trip = goat.localVisit = undefined }
       } else if (!frozen && !goat.pending && index === CURIOUS && !pose.moving && pose.since > 2 && shown > (goat.settled ?? 0)) {
         // It walks over, looks, and is back at its place before the band moves on.
         const spare = creatureStanding(plan, band, index, shown, standing) - 3
@@ -444,7 +457,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
           let planned: boolean
           if (agreeing) planned = Boolean(proposeCreatureTrip(plan, key, band, index, CREATURE_VISIT, shown, gx, gz, guest.id))
           else {
-            goat.trip = planVisit(group, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare)
+            goat.localVisit = goat.trip = planVisit(group, index, standing, Math.ceil(shown * 2) / 2, gx, gz, spare)
             goat.visitor = guest.id
             planned = Boolean(goat.trip)
           }
@@ -499,6 +512,8 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
         continue
       }
       if (!paused) syncShield(goat, dt, now, mobile || distance > 55 * 55)
+      // The tread below a parked roof belongs to the hillside, not to the soles on the roof.
+      goat.rig.tread = ride.planted > 0 ? FLAT : grass
       applyCreaturePose(goat.rig, member, pose)
       root.position.x += offX; root.position.z += offZ
       // Thin legs drop out of the shadow map, so a planted hoof gets its own contact shade.
