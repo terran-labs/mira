@@ -73,7 +73,9 @@ export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
   function balance(hip:T.Group,tail:T.Group[],ride:number,lean:number) {
     // The torso faces across the slope. Unwind that rotation in the
     // tail so it follows the board uphill and swings out of each carve.
-    face.setFromEuler(turns.set(0,-.87+.22*lean,-.27,'YZX')).premultiply(toBody)
+    // The clasp at the stalk curls up at its outer corners. Even the
+    // last few centimetres between joints must swing over that lip.
+    face.setFromEuler(turns.set(0,-.87+.22*lean,-.4,'YZX')).premultiply(toBody)
     face.premultiply(hips.copy(hip.quaternion).invert())
     tail[0].quaternion.slerp(face,ride)
     for (let i=1;i<tail.length;i++) {

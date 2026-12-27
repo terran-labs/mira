@@ -181,7 +181,11 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     const q=brake ? clamp(dt/brake) : 0
     const glide=glideAt((q ? interrupt+brake*q*(1-.5*q) : clock)-launch)
     glide.speed*=1-q
-    glide.turn=(1-q)*glide.turn+(glide.turn<0 ? -1 : 1)*.82*Math.sin(pi*q)
+    // Keep the same edge down if braking spans an inflection in the S.
+    if (q) {
+      const side=glideAt(interrupt-launch).turn<0 ? -1 : 1
+      glide.turn=(1-q)*glide.turn+side*.82*Math.sin(pi*q)
+    }
     const scale=handle/4
     const ride=within(clock,launch-1.8*scale,halt+1.8*scale,1.24*scale)
     const lowering=1-ease((clock-lay)/(2*scale)),touch=1-ease((clock-lay-2*scale)/(.6*scale))

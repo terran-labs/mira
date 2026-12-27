@@ -174,57 +174,61 @@ describe('Surfing a fallen paddle leaf',()=>{
     const centre=a.clone(),inverse=new T.Quaternion()
     try {
       const g=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups.find((v:{crew:unknown})=>v.crew)
-      const chosen=surfParty(games,cycle,slide).find(a=>a.id===2)!
-      const o=leafOuting(site,slide,games,h,chosen)!
-      const live=g.crew.riders.find((r:{run:{id:number}})=>r.run.id===o.id).run
-      const root=g.animals[o.id].root as T.Group
-      const length=o.fan.length
-      // Intersect the actual triangles independently of the rig's analytic surface.
-      function bladeGap(at:T.Vector3) {
-        const p=at.sub(centre).applyQuaternion(inverse).divideScalar(length)
-        ray.origin.set(p.x,1,p.z)
-        ray.direction.set(0,-1,0)
-        for (let j=0;j<tri.count;j+=3) {
-          a.fromBufferAttribute(pos,tri.getX(j))
-          b.fromBufferAttribute(pos,tri.getX(j+1))
-          c.fromBufferAttribute(pos,tri.getX(j+2))
-          if (ray.intersectTriangle(a,b,c,false,hit)) return (p.y-hit.y)*length
+      const all=surfParty(games,cycle,slide)
+      for (const chosen of all) {
+        const o=leafOuting(site,slide,games,h,chosen)!
+        const live=g.crew.riders.find((r:{run:{id:number}})=>r.run.id===o.id).run
+        const root=g.animals[o.id].root as T.Group
+        const length=o.fan.length
+        // Intersect the actual triangles independently of the rig's analytic surface.
+        function bladeGap(at:T.Vector3) {
+          const p=at.sub(centre).applyQuaternion(inverse).divideScalar(length)
+          ray.origin.set(p.x,1,p.z)
+          ray.direction.set(0,-1,0)
+          for (let j=0;j<tri.count;j+=3) {
+            a.fromBufferAttribute(pos,tri.getX(j))
+            b.fromBufferAttribute(pos,tri.getX(j+1))
+            c.fromBufferAttribute(pos,tri.getX(j+2))
+            if (ray.intersectTriangle(a,b,c,false,hit)) return (p.y-hit.y)*length
+          }
+          return Infinity
         }
-        return Infinity
-      }
-      function gap(joint:string,x=0,y=0) {
-        const d=bladeGap(root.getObjectByName(joint)!.localToWorld(new T.Vector3(x,y,0)))
-        if (!Number.isFinite(d)) throw new Error(joint+' missed the leaf at '+clock)
-        return d
-      }
-      let hand=0,foot=0,crest=-Infinity,tail=Infinity
-      for (const t of [o.pick+.5,o.pick+1.1,o.pick+1.6,14,o.climb,o.lay-1, ...Array.from({length:41},(_,i)=>o.launch+(o.stop-o.launch)*i/40)]) {
-        clock=start+t
-        system.update(t)
-        const leaf=live.harvest.board
-        centre.set(leaf.x,leaf.y,leaf.z)
-        inverse.setFromEuler(new T.Euler(leaf.roll,-leaf.bearing,leaf.pitch,'YZX')).invert()
-        if (t<o.launch) {
-          for(const side of ['left','right']) hand=Math.max(hand,Math.abs(gap(side+' fore paw',5,.12)))
-          if (t>=o.pick+1.6) crest=Math.max(crest,gap('head',-6.7,9),gap('head',-4,8.5),gap('head',2,5.5))
-        } else {
-          for(const side of ['left','right']) foot=Math.max(foot,Math.abs(gap(side+' hind paw')))
-          // Follow the underside from the thick root of the tail to its
-          // tip. Beyond the leaf the only possible contact is the slope.
-          for (const [i,radius] of [3.6,3.1,2.4,1.9,1.45,1,.68,.1].entries()) {
-            const node=root.getObjectByName('whip '+Math.min(i,6))!
-            const local=new T.Vector3(i===7 ? -8.4 : 0,0,0)
-            const v=node.localToWorld(local),thick=radius*root.scale.x*.01
-            tail=Math.min(tail,v.y-h(v.x,v.z)-thick)
-            tail=Math.min(tail,bladeGap(v)-thick)
+        function gap(joint:string,x=0,y=0) {
+          const d=bladeGap(root.getObjectByName(joint)!.localToWorld(new T.Vector3(x,y,0)))
+          if (!Number.isFinite(d)) throw new Error(joint+' missed the leaf at '+clock)
+          return d
+        }
+        let hand=0,foot=0,crest=-Infinity,tail=Infinity
+        for (const t of [o.pick+.5,o.pick+1.1,o.pick+1.6,14,o.climb,o.lay-1, ...Array.from({length:41},(_,i)=>o.launch+(o.stop-o.launch)*i/40)]) {
+          clock=start+t
+          system.update(clock)
+          const leaf=live.harvest.board
+          centre.set(leaf.x,leaf.y,leaf.z)
+          inverse.setFromEuler(new T.Euler(leaf.roll,-leaf.bearing,leaf.pitch,'YZX')).invert()
+          if (t<o.launch) {
+            for(const side of ['left','right']) hand=Math.max(hand,Math.abs(gap(side+' fore paw',5,.12)))
+            if (t>=o.pick+1.6) crest=Math.max(crest,gap('head',-6.7,9),gap('head',-4,8.5),gap('head',2,5.5))
+          } else {
+            for(const side of ['left','right']) foot=Math.max(foot,Math.abs(gap(side+' hind paw')))
+            // Follow the underside from the thick root of the tail to its
+            // tip. Beyond the leaf the only possible contact is the slope.
+            // A curled stalk can rise between two joints.
+            for (const [i,radius] of [3.6,3.1,2.4,1.9,1.45,1,.68].entries()) {
+              const node=root.getObjectByName('whip '+i)!
+              for(let j=0;j<=8;j++) {
+                const local=new T.Vector3(-(i===6 ? 8.4 : 7.6)*j/8,0,0)
+                const v=node.localToWorld(local),thick=radius*root.scale.x*.01
+                tail=Math.min(tail,v.y-h(v.x,v.z)-thick,bladeGap(v)-thick)
+              }
+            }
           }
         }
+        console.info('Leaf contact in metres',{id:o.id,hand,foot,crest,tail})
+        expect(hand).toBeLessThan(.01)
+        expect(crest).toBeLessThanOrEqual(0)
+        expect(foot).toBeLessThan(.01)
+        expect(tail).toBeGreaterThan(0)
       }
-      console.info('Rust contact in metres',{hand,foot,crest,tail})
-      expect(hand).toBeLessThan(.01)
-      expect(crest).toBeLessThanOrEqual(0)
-      expect(foot).toBeLessThan(.01)
-      expect(tail).toBeGreaterThan(0)
     } finally {
       geometry.dispose()
       system.dispose()
