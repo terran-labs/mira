@@ -726,13 +726,15 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
       else if (family && memberOf(animal, 'beluga') === 1) {
         // The mother, who swims round the lead with her calf inside her, for the lens that goes with her.
-        const home = family, place = (m: number) => {
-          belugaAt(home, m, t, body, newWhalePose(), worldPeople(), worldVehicles())
+        const home = family, place = (m: number, when = t) => {
+          belugaAt(home, m, when, body, newWhalePose(), worldPeople(), worldVehicles())
           return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
         }
         const at = place(1), herd = [place(2), place(0)]
         if (!Number.isFinite(at.x + at.y + at.z)) return undefined
-        return { ...at, y: at.y - BELUGA_TALL / 2, tall: BELUGA_TALL, long: 4, herd }
+        // Drawn a little behind the room's clock where frames are slow: the lens goes with her as she is drawn, or she leaves its picture.
+        const drawn = () => { const now = Number.isFinite(shown) ? place(1, shown) : undefined; return now && { ...now, y: now.y - BELUGA_TALL / 2 } }
+        return { ...at, y: at.y - BELUGA_TALL / 2, tall: BELUGA_TALL, long: 4, herd, drawn }
       }
       else if (animal === 'beluga' && family) {
         belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())

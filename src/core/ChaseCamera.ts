@@ -1081,7 +1081,7 @@ export class ChaseCamera implements System {
    * (creatures/meet.ts, held by core/linkCamera.ts): ordinary play never meets this pose. `own` is the chase
    * camera's own last pose, kept apart so that its smoothing runs on its own values while the lens stands elsewhere.
    */
-  private linkPose: { x: number; y: number; z: number; yaw: number; pitch: number; near: number; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
+  private linkPose: { x: number; y: number; z: number; yaw: number; pitch: number; near: number; under?: true; own: { position: THREE.Vector3; turn: THREE.Quaternion; fov: number } | null } | null = null
   private readonly linkPoseTurn = new THREE.Euler(0, 0, 0, 'YXZ')
   private readonly linkPoseAt = new THREE.Vector3()
   private readonly linkPoseQuat = new THREE.Quaternion()
@@ -1308,6 +1308,7 @@ export class ChaseCamera implements System {
     const held = this.linkPose
     if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near }
     else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, own: null }
+    this.linkPose!.under = pose.under
   }
 
   /** Let the lens's own pose go: eased back to the chase camera from where it stands, or cut where motion is reduced or it was never shown. */
@@ -1332,7 +1333,7 @@ export class ChaseCamera implements System {
   }
 
   /** The lens a link's picture is held at, for the fall into a world to end there (Shell `descentPose`); null on every other visit. */
-  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number } | null { return this.linkPose }
+  get linkLens(): { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null { return this.linkPose }
 
   /** Let a link's picture go: the view follows the vehicle again, and the camera eases back to the player's distance. */
   releaseArm(): void {

@@ -334,7 +334,7 @@ describe('a link to an animal', () => {
           const now = T + i * 211, say = `${name}, ${i}, ${aspect.toFixed(1)}`, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
           const early = meetReply(name, ask, now - MEET_LATER, ground, aspect, [], 0), start = early?.position && meetReply(name, ask, now, ground, aspect, [], 0, early.position)
           if (!start?.position || !start.pose?.turn) { wrong.push(`${say}: no lens that goes with it`); continue }
-          const { position: car, pose } = start, follow = start.follow!, wet = ground.liquidHeightAt(pose.x, pose.z) > pose.y
+          const { position: car, pose } = start, follow = start.follow!, wet = pose.under || ground.liquidHeightAt(pose.x, pose.z) > pose.y
           let lens: MeetPose = pose, freed = 0
           const hold = linkCameraHold({ armHeld: true, holdArm() {}, holdLine() {}, releaseArm() { freed++ }, holdPose(p) { if (p) lens = { ...p } } }, () => size, {
             ground: (x, z) => wet ? ground.heightAt(x, z) : Math.max(ground.heightAt(x, z), ground.liquidHeightAt(x, z)),
@@ -351,6 +351,7 @@ describe('a link to an animal', () => {
             looks++; least = Math.min(least, high)
             const out = !(shown.ahead > 1.5 && shown.at > .12 && shown.at < .88 && shown.up > .25 && shown.up < .75) || high < MEET_LEAST * .8
             if (out) lost++
+            if (pose.under && lens.y > ground.liquidHeightAt(lens.x, lens.z)) { wrong.push(`${say}: the lens came out of the water after ${f / 20} s`); break }
             // The ground or the bed between the lens and the animal.
             const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size)
             if ([.25, .5, .75].some(k => ground.heightAt(lens.x + dx * k, lens.z + dz * k) > lens.y + (middle - lens.y) * k)) hidden++

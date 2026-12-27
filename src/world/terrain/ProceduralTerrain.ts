@@ -2754,12 +2754,15 @@ export class ProceduralTerrain implements Terrain {
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
   meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
+    this.fireRefresh?.now()
     return meetReply(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
   }
 
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
   *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
     for (;;) {
+      // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
+      if (this.fireRefresh) yield* this.fireRefresh.steps()
       const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
       if (data === this.data) return reply
     }

@@ -386,7 +386,7 @@ export interface CinematicCamera {
   setCinematicPose(position: Vector3, target: Vector3): void
   clearCinematicPose(): void
   /** The lens a link's first picture is held at (`?meet=`), null on every other visit. */
-  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
+  readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number; under?: true } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
   readonly isScopeHeld?: boolean
@@ -2739,7 +2739,7 @@ export class Shell implements System {
     if (!self || !camera) { this.descentTop = undefined; this.descentStill = false; return () => {} }
     // A link's first picture is where the fall ends, in the copy of a repeating world that the vehicle stands in.
     const lens = camera.linkLens, size = ground?.wrapSize ?? 0
-    const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity)
+    const under = !!lens && ground?.liquidKindAt?.(lens.x, lens.z) !== 'lava' && (lens.under || lens.y < (ground?.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity))
     this.descentStill = under
     // The path itself is src/core/arrival.ts, built from where the vehicle is now.
     const path = arrivalPath({ x: self.x, z: self.z, heading: self.heading, floor: ground?.heightAt(self.x, self.z) ?? 0, altitude: live?.altitude ?? this.telemetry.altitude,

@@ -1386,8 +1386,8 @@ function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly n
     }
     if (poor >= fewest) continue
     fewest = poor
-    const { eye, way } = alongEye(first, side, back, up, ground)
-    best = { ...eye, yaw: way - turned, pitch: Math.atan2(first.y + (first.tall ?? 0) / 2 - eye.y, back * Math.cos(turned)), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz } }
+    const { eye, way, sunk } = alongEye(first, side, back, up, ground)
+    best = { ...eye, yaw: way - turned, pitch: Math.atan2(first.y + (first.tall ?? 0) / 2 - eye.y, back * Math.cos(turned)), near: NEAR, still: 1, turn: { hx: first.hx, hz: first.hz }, ...(sunk ? { under: true } : {}) }
     if (!poor) break
   }
   return best
