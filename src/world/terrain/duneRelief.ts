@@ -3,7 +3,7 @@ import { Fn, If, cos, exp, float, max, sin, smoothstep, uniform, vec2, vec3, vec
 import { nightVisNode } from './bioGlow'
 import { nearestImage } from '../../../shared/wrap'
 import type { Face } from '../dunes/face'
-import { ridgeRise, ridgeWidth, sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
+import { crossGain, ridgeRise, ridgeWidth, sandEnvelope, waveSpeed, type Song } from '../dunes/mode'
 import { duneHeight } from '../dunes/params'
 import type { GroundNode } from './material'
 
@@ -48,23 +48,30 @@ function relief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:GroundNode) {
       const a=p.dot(axis.xy), b=p.dot(axis.zw)
       const uv=vec2(a.add(b),a.sub(b)).mul(patch.z).toVar()
       const edge=max(uv.x.abs(),uv.y.abs())
-      const front=q.dot(axis.xy), lateral=q.dot(axis.zw)
-      const r=vec2(front,lateral.abs().sub(1.1)).length().toVar()
-      // Expanding rings from the two tyre lines give way to the standing mode.
-      const reach=smoothstep(-.6,.6,strike.z.sub(r))
       const settle=smoothstep(0,2.2,mode.w.sub(d.mul(.45)))
       const mask=smoothstep(.4,.56,edge).oneMinus().mul(settle).toVar()
-      const wake=smoothstep(2,5.6,r).oneMinus().mul(reach).mul(settle.oneMinus()).toVar()
-      const phase=r.mul(mode.z).sub(strike.w)
-      const crest=cos(phase).mul(.5).add(.5).toVar()
-      const h=crest.mul(crest).mul(crest).mul(wake).mul(.032).toVar()
-      const calm=max(mask,wake.mul(.65)).toVar()
+      const h=float(0).toVar(), calm=float(0).toVar()
+      calm.assign(mask)
+      // Let each wake cross the other track. Mirroring the closer tyre
+      // alone makes a hard crease along the whole centre of the track.
+      If(settle.lessThan(1),()=>{
+        const front=q.dot(axis.xy), lateral=q.dot(axis.zw)
+        for (const offset of [-1.1,1.1]) {
+          const r=vec2(front,lateral.add(offset)).length().toVar()
+          const reach=smoothstep(-.6,.6,strike.z.sub(r))
+          const wake=smoothstep(2,5.6,r).oneMinus().mul(reach).mul(settle.oneMinus()).toVar()
+          const crest=cos(r.mul(mode.z).sub(strike.w)).mul(.5).add(.5).toVar()
+          h.addAssign(crest.mul(crest).mul(crest).mul(wake).mul(.021))
+          calm.assign(max(calm,wake.mul(.65)))
+        }
+      })
       const glint=float(0).toVar()
       If(mask.greaterThan(0),()=>{
         // The two square modes have the same frequency. Normalise pressure
         // by the length of its gradient so each seam has a fine even width.
         const angle=vec4(uv.x,uv.x,uv.y,uv.y).add(.5).mul(mode.xyxy).toVar()
-        const c=cos(angle).toVar(), s=sin(angle).mul(mode.xyxy).toVar()
+        const gain=vec4(1,crossGain,1,1)
+        const c=cos(angle).mul(gain).toVar(), s=sin(angle).mul(mode.xyxy).mul(gain).toVar()
         const pressure=c.xy.dot(c.wz).toVar()
         const du=s.xy.dot(c.wz), dv=c.xy.dot(s.wz)
         const slope=vec2(du,dv).toVar()

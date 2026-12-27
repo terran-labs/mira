@@ -2,9 +2,11 @@ import { DUNE_SECONDS, type CreatureEvent } from '../../../shared/creatureEvents
 import { wrapDelta } from '../../../shared/wrap'
 import type { Face } from './face'
 
-// A square of loose sand with free edges. The symmetric tyre impulses excite
-// the two interchanged modes equally. Their nodal curves are the grain ridges.
-const pairs = [[4,8],[2,10],[2,12]] as const
+// A square of loose sand with free edges. Each pair has the same frequency
+// when interchanged. A track excites one direction more than the other.
+// Equal amplitudes in (4,8) would run straight nodes through the flowers.
+const pairs = [[2,8],[4,8],[2,12]] as const
+export const crossGain=.72
 export const waveSpeed=57
 export const ridgeWidth=.0189
 export const ridgeRise=.042
@@ -16,17 +18,17 @@ export function modeOf(span:number,index:number) {
 
 export function pressure(mode:ReturnType<typeof modeOf>,u:number,v:number) {
   const {m,n}=mode,a=Math.PI*u,b=Math.PI*v
-  return Math.cos(m*a)*Math.cos(n*b)+Math.cos(n*a)*Math.cos(m*b)
+  return Math.cos(m*a)*Math.cos(n*b)+crossGain*Math.cos(n*a)*Math.cos(m*b)
 }
 
 // Derivatives turn pressure into distance from a node. Do not blow up
 // where two curves cross and both derivatives vanish.
 export function ridgeHeight(mode:ReturnType<typeof modeOf>,u:number,v:number) {
   const {m,n}=mode,a=Math.PI*u,b=Math.PI*v
-  const du=Math.PI*(m*Math.sin(m*a)*Math.cos(n*b)+n*Math.sin(n*a)*Math.cos(m*b))
-  const dv=Math.PI*(n*Math.cos(m*a)*Math.sin(n*b)+m*Math.cos(n*a)*Math.sin(m*b))
+  const du=Math.PI*(m*Math.sin(m*a)*Math.cos(n*b)+crossGain*n*Math.sin(n*a)*Math.cos(m*b))
+  const dv=Math.PI*(n*Math.cos(m*a)*Math.sin(n*b)+crossGain*m*Math.cos(n*a)*Math.sin(m*b))
   const d=pressure(mode,u,v)/Math.sqrt(du*du+dv*dv+5)
-  const fill=ease((Math.cos(m*a)+.61*Math.cos(m*b)+.47*Math.cos(n*a)*Math.cos(n*b)+.85)/1.54)
+  const fill=ease((Math.cos(m*a)+.61*Math.cos(m*b)+.47*crossGain*Math.cos(n*a)*Math.cos(n*b)+.85)/1.54)
   return ridgeRise*(.46+.54*fill)*Math.exp(-((d/ridgeWidth)**2)*(1.38-.64*fill))
 }
 

@@ -78,7 +78,7 @@ export function duneTrack(face:Face,size:number,ground:(x:number,z:number)=>numb
       const grade=(ground(wx-dx,wz-dz)-ground(wx,wz))/d
       if (grade<-.12) continue
       const power=Math.min(1,.32+(speed-slipSpeed.value)/17+.22*Math.max(0,grade))
-      const mode=power<.54 ? 0 : power<.8 ? 1 : 2
+      const mode=power<.54 ? 0 : power<.94 ? 1 : 2
       const start=Math.ceil((t+(room ? CREATURE_EVENT_LEAD : 0))*60)/60
       const e:CreatureEvent={
         plan,group:0,member:0,kind:CREATURE_ASIDE,who:v.id,start,end:start+DUNE_SECONDS,
