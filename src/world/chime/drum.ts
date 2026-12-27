@@ -9,7 +9,7 @@ const orders = [0, 3, 4, 7]
 const roots = [11.791534439, 6.380161896, 7.588342435, 11.086370019]
 const SECOND_J7_ZERO = 14.821268727
 
-/** J_m(x) by its power series. The largest argument here is under 12. */
+/** J_m(x) by its power series. The largest argument here is about 14.8. */
 function bessel(m: number, x: number): number {
   let term = 1
   for (let i = 1; i <= m; i++) term *= x / (2 * i)
