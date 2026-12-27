@@ -199,6 +199,8 @@ export interface WheelVolumeQuery {
   filterGroups?: number
   /** Minimum `dot(normal, up)` accepted as drivable ground (default `DEFAULT_GROUND_MIN`). */
   groundMin?: number
+  /** Also require support against gravity, even when the strut points into a wall. */
+  minNormalY?: number
   /** True for AI bots: bypasses shape-cast and uses cheap steered multi-ray probe. */
   botDriven?: boolean
   /** Optional per-wheel normal smoother and index/dt. */
@@ -226,6 +228,7 @@ export function castWheelVolume(q: WheelVolumeQuery, out: WheelVolumeHit): boole
   const flags = RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
   const filterGroups = q.filterGroups ?? GROUND_GROUPS
   const groundMin = q.groundMin ?? DEFAULT_GROUND_MIN
+  const minNormalY = q.minNormalY ?? -Infinity
   const upX = -q.downX, upY = -q.downY, upZ = -q.downZ
   DOWN_SCRATCH.x = q.downX; DOWN_SCRATCH.y = q.downY; DOWN_SCRATCH.z = q.downZ
 
@@ -258,7 +261,7 @@ export function castWheelVolume(q: WheelVolumeQuery, out: WheelVolumeHit): boole
       // decks) while preserving 100% 3D cylinder lift over ridges, kerbs, rocks, and mushroom caps.
       POS_SCRATCH.x = q.bx; POS_SCRATCH.y = q.by; POS_SCRATCH.z = q.bz
       const centerHit = q.rays.cast(q.world, POS_SCRATCH, DOWN_SCRATCH, q.reach + q.radius, true, flags, filterGroups, q.body, 0)
-      const centerValid = centerHit !== null &&
+      const centerValid = centerHit !== null && centerHit.normal.y >= minNormalY &&
         (centerHit.normal.x * upX + centerHit.normal.y * upY + centerHit.normal.z * upZ >= groundMin)
       const centerDrop = centerValid ? centerHit.timeOfImpact - q.radius : Infinity
 
@@ -278,7 +281,7 @@ export function castWheelVolume(q: WheelVolumeQuery, out: WheelVolumeHit): boole
         if (nLenSq > 1e-10) {
           const inv = 1 / Math.sqrt(nLenSq)
           nx *= inv; ny *= inv; nz *= inv
-          if (nx * upX + ny * upY + nz * upZ >= groundMin) {
+          if (ny >= minNormalY && nx * upX + ny * upY + nz * upZ >= groundMin) {
             shapeValid = true
             shapeDrop = hit.time_of_impact - startLift
             sNx = nx; sNy = ny; sNz = nz
@@ -376,7 +379,7 @@ export function castWheelVolume(q: WheelVolumeQuery, out: WheelVolumeHit): boole
     const oz = q.bz + q.wsz * sdx - q.wfz * sdz
     POS_SCRATCH.x = ox; POS_SCRATCH.y = oy; POS_SCRATCH.z = oz
     const found = q.rays.cast(q.world, POS_SCRATCH, DOWN_SCRATCH, q.reach + sdepth, true, flags, filterGroups, q.body, s)
-    if (!found) continue
+    if (!found || found.normal.y < minNormalY) continue
     if (found.normal.x * upX + found.normal.y * upY + found.normal.z * upZ < groundMin) continue
     const drop = found.timeOfImpact - sdepth
     if (drop < bestDrop) {

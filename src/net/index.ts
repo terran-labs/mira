@@ -1008,10 +1008,7 @@ export class NetClient implements System {
       else if (code === CLOSE_BUSY) {
         this.busyRetries++
         const maxFastBusy = this.ctx.meet ? MEET_BUSY_RETRIES : 2
-        if (this.busyRetries > 2 && createdPublicRoom(this.ctx.room)) {
-          this.stopExactJoin('This public planet could not be reached. Try again from the galaxy.')
-          return
-        }
+        // Busy is never a reason to leave (#1443): past the fast tries, the connection keeps its own pace.
         this.onDisconnect(true)
         if (this.busyRetries <= maxFastBusy) {
           const delay = this.ctx.meet ? 180 + Math.round(Math.random() * 160) : 250
@@ -3654,6 +3651,14 @@ export class NetClient implements System {
       case 'welcome': {
         this.micsRevision++
         this.mics.clear() // the room says again, after this, if anyone is in voice
+        const room = this.ctx.room
+        if (createdPublicRoom(room) && msg.room !== room) {
+          // Some other room's world: never taken, and no proof that ours is gone. A room server on
+          // another build can answer so for a while. Drive on here and ask again (#1443).
+          this.onDisconnect(true)
+          this.conn.reconnectSoon(Math.min(5000, 250 * 2 ** Math.min(this.busyRetries++, 5)))
+          break
+        }
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -3661,15 +3666,7 @@ export class NetClient implements System {
           reloadForNewProtocol()
           break
         }
-        const room = this.ctx.room
-        if (createdPublicRoom(room)) {
-          if (msg.room !== room) {
-            // A mismatched welcome is not proof that the requested room retired.
-            this.stopExactJoin('The server sent a different room. Please rejoin from the galaxy.')
-            break
-          }
-          clearPublicWorldClaim(room)
-        }
+        if (createdPublicRoom(room)) clearPublicWorldClaim(room)
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()

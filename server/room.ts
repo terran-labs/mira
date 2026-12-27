@@ -1729,7 +1729,6 @@ export class Room {
     const requestedRelief = supplied(reliefId)
     const freshSierra = alpinePublic && !this.establishedWorld
       && (requestedRelief === undefined || requestedRelief === sierraRelief)
-      && (!this.createdWorld || typeof msg.claim === 'string')
     const peerChannel = this.peerChannels.get(peer) ?? this.worldChannel
     const freshChannel = bringsWorld && peerChannel !== this.worldChannel
     const sparse = freshChannel || msg.sparseWorld === true
@@ -1859,11 +1858,11 @@ export class Room {
       const prevValues = this.players.size > 0 ? new Map(this.values) : null
       this.worldChannel = peerChannel
       if (sparse) {
-        // A created address retains the room's gravity when a first socket joins after restore.
-        const gravity = this.createdWorld ? this.values.get(worldGravity.def.id) : undefined
+        // A created address retains the room's gravity and name when a first socket joins after restore.
+        const own = this.createdWorld ? [worldGravity.def.id, 'world.nameSeed'].map(id => [id, this.values.get(id)] as const) : []
         this.resetParamValues()
         this.applyPublicPlanet()
-        if (gravity !== undefined) this.storeParam(worldGravity.def.id, gravity)
+        for (const [id, value] of own) if (value !== undefined) this.storeParam(id, value)
       }
       for (const id in incoming ?? {}) {
         if (!incoming || !Object.hasOwn(incoming, id) || !acceptsIncoming(id)) continue
