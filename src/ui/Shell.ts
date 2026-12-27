@@ -66,7 +66,7 @@ import { lookupPublicWorld, PublicWorldError } from '../net/publicWorlds'
 import { parallelRoomName } from '../net/parallel'
 import { linkedPublicSlot } from './galaxy/publicDirectory'
 import { proposeNewWorld, type ClaimedPublicWorld, type createNewWorldForMe, type NewWorldProposal } from './galaxy/newWorldForMe'
-import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
+import { extraPlanetName, publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
@@ -1212,7 +1212,7 @@ export class Shell implements System {
       onDolly: (deltaY, deltaMode, source) => { this.cinematic?.livePhotoDolly?.(deltaY, deltaMode, source) },
     })
     // Report a bug (src/ui/report): the same picture and diagnostics, ready to post. Diagnostics' own button pauses first.
-    this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(currentWorldName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
+    this.reportSheet = new ReportSheet(this.element, { capture: () => this.captureShot(), report: () => this.performanceSource?.diagnosticReport?.(), secrets: () => { const chat = chatOnPage(this.element); return { room: this.room, chat: chat.chat, names: [this.nameInput.value, ...(chat.names ?? [])] } }, fileName: () => shotFileName(this.placeName(), currentPlanet().label, new Date()), touch: () => this.touch.available, closed: () => {} }, signal)
     this.element.querySelector('.pause-report')!.addEventListener('click', () => { void this.reportSheet.open() }, { signal })
     document.addEventListener('mira:report-bug', () => { this.requestPause(); if (this.userPaused) void this.reportSheet.open() }, { signal })
     const guide = this.element.querySelector<HTMLDialogElement>('.in-play-about')!
@@ -1469,6 +1469,24 @@ export class Shell implements System {
     const room = this.inviteRoom(), world = encodeWorld()
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
     this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
+  }
+  private place = { asked: '', seat: '', room: '', recipe: '', nameSeed: -1, name: null as string | null }
+  /**
+   * What the planet the player is on is called: an extra public planet by its own name, every other
+   * world by its name setting. Read every frame, so it is worked out only when the room or the world
+   * changes. The seat is remembered through a dropped connection: the name must not change with it.
+   */
+  placeName(): string {
+    const p = this.place, net = this.sessionNet(), asked = net?.room ?? this.room, recipe = currentPlanet().id
+    if (asked !== p.asked) { p.asked = asked; p.seat = '' }
+    if (net?.actualRoomName) p.seat = net.actualRoomName
+    const room = p.seat || asked
+    if (room !== p.room || recipe !== p.recipe || worldNameSeed.value !== p.nameSeed) {
+      p.room = room; p.recipe = recipe; p.nameSeed = worldNameSeed.value
+      const name = extraPlanetName(room, recipe, p.nameSeed)
+      if (name !== p.name) { p.name = name; this.worldDirty = true }
+    }
+    return p.name ?? currentWorldName()
   }
   private inviteRoom(): string {
     const net = this.sessionNet(), actual = net?.actualRoomName
@@ -2000,7 +2018,7 @@ export class Shell implements System {
     if (id === 'world') {
       const planetHour = currentHour()
       const minKey = solarClockMinute(localHourOr(planetHour))
-      const wn = currentWorldName(), pl = currentPlanet().label
+      const wn = this.placeName(), pl = currentPlanet().label
       if (minKey !== this.lastWorldSumMin || wn !== this.lastWorldSumName || pl !== this.lastWorldSumPlanet) {
         this.lastWorldSumMin = minKey; this.lastWorldSumName = wn; this.lastWorldSumPlanet = pl
         this.lastWorldSumText = formatWorldRowSummary(wn, pl, planetHour)
@@ -3435,7 +3453,7 @@ export class Shell implements System {
               if (!this.game.isPaused) { this.game.pause(); pausedForUltra = true }
             }
             return this.captureShot(ultra)
-          })(), shotFileName(currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+          })(), shotFileName(this.placeName(), currentPlanet().label, new Date()), this.touch.available)
       if (!this._livePhotoOpen) return
       if (!result) {
         this.setLivePhotoStatus('The view could not be captured', true)
@@ -3498,7 +3516,7 @@ export class Shell implements System {
           if (!this.userPaused) return null
         }
         return kind === "bugshot" ? this.captureBugshot() : this.captureShot(kind === "ultrashot")
-      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : currentWorldName(), currentPlanet().label, new Date()), this.touch.available)
+      })(), shotFileName(kind === "bugshot" ? "bugshot-" + (build ?? "dev") : this.placeName(), currentPlanet().label, new Date()), this.touch.available)
       if (!result) { say('The view could not be captured', false); return }
       if (result.outcome === 'blocked' && result.file) {
         this.shotReadyKind = kind
@@ -3563,7 +3581,7 @@ export class Shell implements System {
     const environment = this.skyEnvironment?.()
     const profiler = this.game.profiler
     const sections = bugshotSections(this.performanceSource?.getPerformanceSnapshot() ?? null, [
-      currentWorldName() + " · " + currentPlanet().label,
+      this.placeName() + " · " + currentPlanet().label,
       "Seed " + worldSeed.value + " · local solar hour " + (environment?.hour.toFixed(2) ?? "unavailable") +
         " · room hour " + currentHour().toFixed(2) + " · sunY " + (environment?.sunDirection.y.toFixed(3) ?? "unavailable"),
       "Camera " + cameraModeName(camMode.value).toLowerCase() + " · XYZ " + camera.toArray().map(n => n.toFixed(1)).join(", "),
@@ -6641,7 +6659,7 @@ export class Shell implements System {
     if (this.inspector.open) this.updateGI()
     if (this.started && !this.menuVisible) {
       if (!focus && this.inspector.open) this.inspector.update()
-      const wn = currentWorldName(), pl = currentPlanet().label
+      const wn = this.placeName(), pl = currentPlanet().label
       if (wn !== this.lastWorldName || pl !== this.lastPlanetLabel) {
         this.lastWorldName = wn; this.lastPlanetLabel = pl; this.lastWorldTitle = `${wn} · ${pl}`
       }
@@ -6729,7 +6747,7 @@ export class Shell implements System {
     const invitedOnly = this.invited && !this.started
     if (this.worldDirty) {
       this.worldDirty = false
-      dom.planetCurrent.textContent = `${currentWorldName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
+      dom.planetCurrent.textContent = `${this.placeName()}, ${/^[aeiou]/i.test(planet.label) ? 'an' : 'a'} ${planet.label.toLowerCase()} world. ${planet.centre}.${invitedOnly ? ' You were invited to this world.' : ''}`
       this.updateInvite()
     }
     this.refreshGalaxyLabels(editable && !invitedOnly)
