@@ -4,7 +4,7 @@ import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
-import { SEA_LEVEL } from '../generate'
+import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import { rng, subSeed } from '../noise'
@@ -46,7 +46,8 @@ interface FireBaseGround {
   banks: BankSources
 }
 
-const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
+/** By the world and not by the sampler: the game keeps one sampler and hands it the new world's ground (`ProceduralTerrain`). */
+const baseGroundCache = new WeakMap<TerrainData, FireBaseGround>()
 
 /**
  * Fire's own base-sea liquid surface and lava banks (at `SEA_LEVEL = 0`), matching
@@ -57,7 +58,7 @@ const baseGroundCache = new WeakMap<HeightSampler, FireBaseGround>()
  */
 export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBaseGround {
   if (sea === SEA_LEVEL) {
-    const cached = baseGroundCache.get(sampler)
+    const cached = baseGroundCache.get(sampler.data)
     if (cached) return cached
   }
   const { data } = sampler, { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
@@ -76,7 +77,7 @@ export function fireBaseGround(sampler: HeightSampler, sea = SEA_LEVEL): FireBas
       springCavePoolSurfaceAt(data.caves, x, z, lavaSurfaceAt(lava, x, z, sea, lines, seated ? sampler.heightAt(x, z) : undefined)))
   }
   const ground = { liquid, banks }
-  if (sea === SEA_LEVEL) baseGroundCache.set(sampler, ground)
+  if (sea === SEA_LEVEL) baseGroundCache.set(data, ground)
   return ground
 }
 
