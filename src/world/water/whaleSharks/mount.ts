@@ -33,6 +33,8 @@ export interface WhaleSharkGameHooks {
   others(): Iterable<{ id: number; x: number; y: number; z: number }>
   /** True while this player's own cord is tied to a shark. */
   towed(): boolean
+  /** True while a `?meet=` link's first-look camera hold is active so sharks stay on their planned route until control is taken (#1259). */
+  quiet?(): boolean
 }
 
 export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System & { sharks: WhaleSharks } {
@@ -62,12 +64,15 @@ export function mountWhaleSharks(game: Game, hooks: WhaleSharkGameHooks): System
     view: out => out.copy(game.camera.position),
     people: () => {
       people.length = 0
-      const me = hooks.vehicle(at)
-      people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
+      if (!hooks.quiet?.()) {
+        const me = hooks.vehicle(at)
+        people.push({ id: hooks.selfId(), x: me.x, y: me.y, z: me.z })
+      }
       for (const p of hooks.others()) if (!isBotId(p.id)) people.push(p)
       return people
     },
     towed: () => hooks.towed(),
+    quiet: () => hooks.quiet?.() === true,
     look: () => Math.round(hooks.data()?.settings.look ?? 3),
     game,
   }, game.world, true)

@@ -16,7 +16,7 @@
  * joining a room that already runs changes nothing: the hour is the room's.
  */
 import { cleanRecipeId, type RecipeId } from '../../shared/recipes'
-import { directMeet, MEET, MEET_LINKS, meetAnimal } from './meetLinks'
+import { directMeet, MEET, MEET_LINKS, meetAnimal, type MeetEntry } from './meetLinks'
 import { drain, runSliced, type SliceStep } from '../core/sliced'
 import { currentHour, dayNow } from './sky/dayCycle'
 import { hourWhere } from './sky/hourWhere'
@@ -69,6 +69,8 @@ export interface LinkStart {
   readonly direct?: ReturnType<typeof directMeet>
   /** The planet whose card the lobby opens by itself. Undefined for a link that names a room or a world of its own, or no animal of its planet. */
   readonly card?: RecipeId
+  /** True when the link begins on the seabed, where buoyant saved craft would float away (#1259). */
+  readonly underwater?: boolean
   /**
    * One line for a planet's card: who lives there. Only the link's planet, and only until its start is used. The card's button to them
    * leads to the planet's own public world, where they do live; a new world has a seed of its own, and may be without them.
@@ -105,9 +107,11 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
-  const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
-  const planet = direct?.planet ?? (own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet)
+  const own = ['room', 'seed', 'world'].some(key => query.has(key)), its: MeetEntry | undefined = animal ? MEET[animal] : undefined
+  const queriedPlanet = cleanRecipeId(query.get('planet')?.trim().toLowerCase())
+  const planet = direct?.planet ?? (own || !its ? undefined : queriedPlanet ?? its.planet)
   const card = direct?.planet ?? (its && planet === its.planet ? planet : undefined)
+  const underwater = its?.underwater && (!queriedPlanet || queriedPlanet === its.planet) ? true : undefined
   /** Null: no room for one more. Undefined: the pad, or the start as it is. */
   type Found = { start: MeetStart | null | undefined }
   /** One question to the world, a view at a time where it can. */
@@ -169,7 +173,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   }
   return {
     asks: destination !== undefined,
-    direct, card,
+    direct, card, underwater,
     says: on => its && on === card && !taken ? `${its.lives} here.` : undefined,
     orSaved: saved => {
       // Restored already, the later of the two arrival paths asks again and is told the same.
