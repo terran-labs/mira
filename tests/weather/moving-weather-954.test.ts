@@ -113,6 +113,14 @@ describe('travelling systems', () => {
       const systems = { cover: some(), clear: some(), tower: some() }, plume = some(), storm = some()
       expect(mixNumbers(land, systems, plume, storm, out)).toEqual(mixWeather(NUMBERS, land, systems, plume, storm))
     }
+    // Every input at one end of its range or the other, in every combination: where the formula's own limits meet.
+    const ends = (bits: number, i: number) => bits >> i & 1
+    for (let b = 0; b < 1 << 15; b++) {
+      const land = { between: ends(b, 0), field: ends(b, 1), up: ends(b, 2), windward: ends(b, 3), shadow: ends(b, 4), kind: ends(b, 5), moisture: ends(b, 6), feed: ends(b, 7), plumeCover: ends(b, 8), plumeTower: ends(b, 9) }
+      const systems = { cover: ends(b, 10), clear: ends(b, 11), tower: ends(b, 12) }, plume = ends(b, 13), storm = ends(b, 14)
+      const is = mixNumbers(land, systems, plume, storm, out), was = mixWeather(NUMBERS, land, systems, plume, storm)
+      for (const k of ['coverage', 'kind', 'moisture', 'lift'] as const) if (!Object.is(is[k], was[k])) throw new Error(`${k} at ends ${b.toString(2)}: ${is[k]} for ${was[k]}`)
+    }
   })
 
   it('are the same systems written for a shader as for a map', () => {
