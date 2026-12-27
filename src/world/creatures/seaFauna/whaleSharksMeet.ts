@@ -18,8 +18,8 @@ import type { TropicSeaPlan } from './world'
 /** Distance from which a parked visitor counts as keeping a cruising whale shark company (< 60 m alone check). */
 const WHALE_SHARK_NOTICE = 36
 
-/** Front-3/4 angles off the nose so both desktop and upright phone frame the wide head, fins, and spotted body clearly. */
-const SHARK_ASIDE = [0.65, -0.65, 1.05, -1.05] as const
+/** Front-3/4 flank angles (~57 to 69 deg off nose) so both desktop and upright phone frame the whole 14 m whale shark head-to-tail. */
+const SHARK_ASIDE = [1.0, -1.0, 1.2, -1.2] as const
 
 /** Translate a `dayNow()` timestamp onto `WhaleSharks`'s `waterTime()` clock. */
 const sharkTime = (t: number): number => waterTime() + (t - dayNow())
@@ -92,7 +92,8 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       if (!Number.isFinite(p.x + p.y + p.z)) return undefined
       const sea = ws.sea, size = ws.size
       const member = fam.members[pick.mi]
-      const y = Math.min(p.y - (member.adult ? 0.9 : 0.7), sea - 2.2)
+      const y = Math.min(p.y - (member.adult ? 0.6 : 0.5), sea - 2.2)
+      const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw)
       const herd: Relative[] = []
       for (let mi = 0; mi < fam.members.length; mi++) {
         if (mi === pick.mi) continue
@@ -100,7 +101,7 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         if (!Number.isFinite(hp.x + hp.y + hp.z)) continue
         herd.push({
           x: wrapCoord(hp.x, size),
-          y: Math.min(hp.y - (fam.members[mi].adult ? 0.9 : 0.7), sea - 2.2),
+          y: Math.min(hp.y - (fam.members[mi].adult ? 0.6 : 0.5), sea - 2.2),
           z: wrapCoord(hp.z, size),
           hx: Math.sin(hp.yaw),
           hz: Math.cos(hp.yaw),
@@ -111,14 +112,20 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         x: wrapCoord(p.x, size),
         y,
         z: wrapCoord(p.z, size),
-        hx: Math.sin(p.yaw),
-        hz: Math.cos(p.yaw),
+        hx,
+        hz,
         tall: member.adult ? 2.4 : 1.4,
         long: member.adult ? 8.5 : 5.5,
-        keep: 16,
-        lensDistance: (aspect: number) => aspect < 1 ? 14.5 : 13.5,
-        lensUp: 1.0,
+        keep: 18,
+        lensDistance: (aspect: number) => aspect < 1 ? 16.5 : 13.5,
+        lensUp: 0.4,
         aside: SHARK_ASIDE,
+        lensCost: (way: number) => {
+          const dot = Math.max(-1, Math.min(1, Math.sin(way) * hx + Math.cos(way) * hz))
+          const off = Math.acos(dot)
+          // Prefer a ~57 deg front-3/4 flank view so the 6.5 m nose never rushes behind phone touch buttons.
+          return Math.abs(off - 1.0) * 6 + (off < 0.65 ? 20 : 0)
+        },
         roaming: true,
         underwater: true,
         herd,
