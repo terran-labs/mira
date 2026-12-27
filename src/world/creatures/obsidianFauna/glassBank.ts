@@ -1,7 +1,7 @@
 import { wrapDistance } from '../../../../shared/wrap'
 import type { SliceStep } from '../../../core/sliced'
 import { plateClearings, singerClearings, singerPlace } from '../../chime/sites'
-import { lavaSurfaceAt } from '../../terrain/lava'
+import { fireBaseGround } from '../../terrain/fireFlora/layout'
 import { obsidianCountry } from '../../terrain/regionalGeology'
 import { classifySurface, sampleGrid } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
@@ -32,6 +32,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   const { data, sampler, arrival } = ctx
   const { size, seed, lava, settings } = data
   const singer = singerPlace(data)
+  const {liquid} = fireBaseGround(sampler)
   const keep = [...plateClearings(data), ...singerClearings(data)]
   if (herd) {
     const [a,b] = herd.groups[0].stops
@@ -57,7 +58,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     const obsidianZone = obsidianCountry(settings.look,x,z,size)
     if (obsidianZone <= .55) return false
     const height = sampler.heightAndNormalAt(x,z,normal)
-    if (normal.y < .965 || !(height > lavaSurfaceAt(lava,x,z,0)+.4)) return false
+    if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
     const roadDist = sampleGrid(data,data.roadDist,x,z)
     return roadDist > 6 && classifySurface({ look:settings.look, slope:1-normal.y, height, sea:0,
       lavaSea:true, snowHeight:1e6, volcanic:sampleGrid(data,data.volcanic,x,z), roadDist,
@@ -80,29 +81,39 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     }
     return true
   }
-  // The sea has no entry in lava.pools. Walk spokes out from the singer, find where
-  // each first meets molten ground, then walk uphill to the first dry strip of glass.
-  // This also catches a river between two widely separated samples of its centreline.
+  // Start on glass and look out to sea. A spoke coming inland from the first
+  // cove can miss an open shelf beside it, especially on a concave coast.
   if (singer) {
-    const shores: { x:number; z:number; hx:number; hz:number }[] = []
-    for (let i=0; i<96; i++) {
-      if (i%8===0) yield
-      const a = ((seed+37*i)%96)*Math.PI/48, hx = Math.cos(a), hz = Math.sin(a)
-      for (let r=8; r<=176; r+=6) {
-        const x=singer.x+r*hx, z=singer.z+r*hz
-        if (sampler.heightAt(x,z) <= lavaSurfaceAt(lava,x,z,0)) {
-          shores.push({x,z,hx,hz})
-          break
+    let best: GlassBank | undefined, nearest = Infinity
+    const directions = Array.from({length:12},(_,i) => {
+      const a = i*Math.PI/6
+      const x=Math.round(Math.cos(a)*1024), z=Math.round(Math.sin(a)*1024)
+      const length=Math.sqrt(x*x+z*z)
+      return {hx:x/length,hz:z/length}
+    })
+    for (let row=-18; row<=18; row++) {
+      yield
+      for (let col=-18; col<=18; col++) {
+        if (row*row+col*col>18*18) continue
+        const x = singer.x+col*8, z = singer.z+row*8
+        const bank = { x,z,hx:1,hz:0,warmth:.1,phase:(seed>>>0)%43 }
+        if (!acceptable(bank)) continue
+        for (const {hx,hz} of directions) {
+          for (let d=8; d<Math.min(nearest,116); d+=4) {
+            const px=x+hx*d, pz=z+hz*d
+            if (sampler.heightAt(px,pz)>liquid(px,pz)) continue
+            const facing = {...bank,hx,hz,warmth:Math.min(1,14/d)}
+            if (acceptable(facing)) {
+              best = facing
+              nearest = d
+              if (d<=16) return best
+            }
+            break
+          }
         }
       }
     }
-    for (const gap of [10,14,18,23,29,36,44,54]) {
-      yield
-      for (const {x,z,hx,hz} of shores) {
-        const bank = { x:x-gap*hx, z:z-gap*hz,hx,hz,warmth:Math.min(1,12/gap),phase:(seed>>>0)%43 }
-        if (acceptable(bank)) return bank
-      }
-    }
+    if (best) return best
   }
   for (const source of sources) {
     for (const gap of [8, 12, 18, 26, 36]) {

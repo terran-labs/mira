@@ -43,7 +43,14 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   expect(at).toBeDefined()
   if (!at) return
   const singer = singerPlace(data)!
-  console.info('Fire bank',at,'survey ms',performance.now()-start,'singer',singer)
+  const elapsed = performance.now()-start
+  const gap = wrapDistance(at.x,at.z,singer.x,singer.z,data.size)
+  const shore = Array.from({length:120},(_,n)=>n+1).find(r=>{
+    const x=at.x+at.hx*r,z=at.z+at.hz*r
+    return sampler.heightAt(x,z)<=liquidHeightAt(x,z)
+  })
+  console.info('Fire bank',at,'survey ms',elapsed,'singer metres',gap,'lava metres',shore)
+  expect(shore).toBeDefined()
   // Outside the published earshot the scene cannot play. Leave room for the moving caller too.
   expect(wrapDistance(at.x,at.z,singer.x,singer.z,data.size)).toBeLessThan(190)
   for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {
