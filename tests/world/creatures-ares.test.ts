@@ -7,7 +7,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { CREATURE_PLANS, ESCORT_SECONDS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { WildlifeAvoidBuffer } from '../../src/bots/mind/wildlifeSteer'
@@ -359,7 +359,7 @@ it('replays the same detour and one escort from a room record, including a late 
 })
 
 it('bots give every resident room except the skimmer currently escorting the car', () => {
-  const { camera, clock, data, fauna, roots, scene } = build(canonicalSeed('ares'))
+  const { camera, clock, data, fauna, ground, roots, scene } = build(canonicalSeed('ares'))
   try {
     const { site } = fauna.plan!
     clock.now += (12 - hourWhere(site.x, data.size, clock.now)) * effectiveDayLength() / 24
@@ -373,38 +373,37 @@ it('bots give every resident room except the skimmer currently escorting the car
         expect(guard.hasWithin(.001), animal.name).toBe(animal !== escort)
       }
     }
-    // Give the animal a real vehicle to follow. A free camera casts no dust.
-    setWorldVehicles(() => [{ id: 1, ...camera.position }])
-    camera.position.set(site.x, 0, site.z)
-    fauna.update(1)
+    // Drive in from open sand. An escort cannot start beside a wing that
+    // is already inside the clearance it has to keep.
+    const car = { id: 1, x: site.x - 60, z: site.z + 12, y: 0, vx: 10, vz: 0 }
+    setWorldVehicles(() => [car])
+    const noon = clock.now
+    const drive = (elapsed: number) => {
+      car.x = site.x - 60 + car.vx * elapsed
+      car.y = ground(car.x, car.z) + .7
+      camera.position.set(car.x - 6, car.y + 3, car.z)
+      clock.now = noon + elapsed
+      fauna.update(1 + elapsed)
+    }
+    drive(0)
     check()
-    camera.position.copy(animals[TUMBLERS].position)
-    camera.position.x -= 8
-    clock.now += 1
-    fauna.update(2)
-    camera.position.x += 1
-    clock.now += .1
-    fauna.update(2.1)
+    let start = 0
+    while (!group.userData.escort && start < 12) drive(start += .125)
     expect(group.userData.escort).toBeDefined()
     const escort = animals[TUMBLERS + group.userData.escort.by]
     check(escort)
-    expect(escort.position.distanceTo(camera.position)).toBeGreaterThanOrEqual(8 - 1e-6)
+    expect(Math.hypot(escort.position.x - car.x, escort.position.z - car.z)).toBeGreaterThanOrEqual(8)
     const { x, y, z } = escort.position
     expect(wildlifeClearanceRay(x - 5, y, z, 1, 0, 0, 5)).toBe(false)
-    const origin = clock.now, start = camera.position.x
     const last = escort.position.clone()
-    for (let k = 1; k <= 9 * 60; k++) {
-      const elapsed = k / 60
-      camera.position.x = start + 10 * elapsed
-      clock.now = origin + elapsed
-      fauna.update(2.1 + elapsed)
+    for (let k = 1; k <= ESCORT_SECONDS * 60; k++) {
+      drive(start + k / 60)
       const p = escort.position
       if (Math.hypot(p.x - last.x, p.z - last.z) > 1) throw Error('The skimmer jumped around the nose of a car')
-      if (Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 8) throw Error('The escort cut into the car’s path')
+      if (Math.hypot(p.x - car.x, p.z - car.z) < 8) throw Error('The escort cut into the car’s path')
       last.copy(p)
     }
-    clock.now = origin + 10
-    fauna.update(12.1)
+    drive(start + ESCORT_SECONDS + 1)
     expect(group.userData.escort).toBeUndefined()
     check()
   } finally { setWorldVehicles(() => []); fauna.dispose() }
