@@ -80,8 +80,27 @@ class HeavyTests(HeavyCase):
         logged = (self.root / 'slots' / 'heavy.log').read_text()
         self.assertIn(f'time.sleep({LONG})', logged)
         self.assertIn(f' in {os.getcwd()}:', logged, 'the log names the worktree the job ran in')
-        after = subprocess.run(['sh', str(SCRIPT), 'true'], env=env, timeout=LIMIT)
+        # The next job has all the time it needs: on a busy machine even `true` can take longer than a second.
+        after = subprocess.run(['sh', str(SCRIPT), 'true'], env={**env, 'MIRA_HEAVY_TIMEOUT_S': str(LIMIT)}, timeout=LIMIT)
         self.assertEqual(after.returncode, 0, 'the slot is free again')
+
+    def test_a_job_that_ends_as_its_limit_strikes_is_done_and_not_stopped(self):
+        # 27 December 2026, at a load above 40: a job ended while its runner looked at the processes for the last
+        # time. macOS refuses a signal to a group that has just ended, and the runner ended with 1 in its place.
+        # Here `ps` lets the job go at that very look, and answers once it has ended.
+        stub = self.root / 'bin'; stub.mkdir()
+        (stub / 'ps').write_text(f'''#!/bin/sh
+case "$*" in *time=*) mkdir "{self.root}/first" 2>/dev/null || {{ touch "{self.root}/look"
+  until [ -e "{self.root}/ending" ]; do sleep .05; done; sleep 1; }};; esac
+exec /bin/ps "$@"
+''')
+        (stub / 'ps').chmod(0o755)
+        job = f'until [ -e "{self.root}/look" ]; do sleep .05; done; touch "{self.root}/ending"; exit 7'
+        env = {**self.env, 'MIRA_HEAVY_TIMEOUT_S': '5', 'PATH': f'{stub}:{os.environ["PATH"]}'}
+        done = subprocess.run(['sh', str(SCRIPT), 'sh', '-c', job], env=env, capture_output=True, text=True, timeout=LIMIT)
+        self.assertTrue((self.root / 'ending').exists(), 'the job ended by itself')
+        self.assertEqual(done.returncode, 7, done.stderr)
+        self.assertNotIn('stopped pid', done.stderr)
 
     def test_a_job_is_told_when_it_will_be_stopped(self):
         # The fault: on 24 December 2026 a production tier believed it had 7,200 s while its runner

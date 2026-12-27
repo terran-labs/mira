@@ -1092,7 +1092,7 @@ while True:
             if child is not None:
                 try:
                     os.killpg(child.pid, sig)
-                except ProcessLookupError:
+                except (ProcessLookupError, PermissionError):  # it has ended; see below
                     pass
 
         signal.signal(signal.SIGTERM, forward)
@@ -1126,6 +1126,8 @@ while True:
                     if watch:
                         watch.look()
             if code is None:
+                code = child.poll()  # it may have ended during the last look: then it is done, not stopped
+            if code is None:
                 # Over its limit: stop this job's own process group (never anything else),
                 # give it 15 s to end, then kill what is left; the slot frees when we exit.
                 line = (f'{time.strftime("%Y-%m-%d %H:%M:%S")} heavy: stopped pid {child.pid} after '
@@ -1137,6 +1139,11 @@ while True:
                     try:
                         os.killpg(child.pid, sig)
                     except ProcessLookupError:
+                        break
+                    except PermissionError:
+                        # macOS answers so when the job has ended and nobody has collected it yet.
+                        if child.poll() is None:
+                            raise
                         break
                     try:
                         child.wait(timeout=grace)
