@@ -54,7 +54,8 @@ import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
 import {Fn,If,float,mix,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import type {CoveredWarm,Game,System} from '../../core/Game'
-import {GROUP_VEHICLE,RAPIER} from '../../core/physics'
+import {GROUP_VEHICLE,GROUP_WHEEL,RAPIER} from '../../core/physics'
+import {holdWheelContacts,spillWheelContacts} from '../chassis/VehicleContact'
 import type {Terrain} from '../../world/Terrain'
 import {activeVehicles,REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
 import {STACK_SPILL_SPEED,stackSpill} from '../../world/terrain/spawn'
@@ -262,7 +263,7 @@ export function worldEntryMaterializeOptions(heading?:number):MaterializeOptions
 
 export class Materialize implements System {
   private readonly holds:Hold[]=[]
-  private readonly spills=new Map<Vehicle,{hold:Hold;below:Vehicle;left:number}>()
+  private readonly spills=new Map<Vehicle,{hold:Hold;below:Vehicle;elapsed:number}>()
   onCue:MaterializeCueHandler|undefined
   /** The cloud's particles. Rebuilt only when the graphics level changes. */
   cloud!:ParticleBatch
@@ -547,8 +548,17 @@ export class Materialize implements System {
 
   fixedUpdate(dt:number):void {
     if(this.spills.size)for(const [vehicle,spill] of this.spills){
-      spill.left-=dt
-      if(spill.left<=0||!this.overlapsRoof(spill.hold,spill.below))this.endSpill(vehicle)
+      spill.elapsed+=dt
+      const {hold,below}=spill
+      if(spill.elapsed>=1||!this.alive(hold)||below.detached||!below.body.isValid()){
+        this.endSpill(vehicle)
+        continue
+      }
+      // The hulls separate before the trailing tyres clear the roof. Restore solid
+      // contact promptly, but keep just this pair off each other's suspension.
+      if(hold.colliderGroups.length&&(spill.elapsed>=.5||!this.overlapsRoof(hold,below)))this.restoreHoldColliders(hold)
+      const a=vehicle.body.translation(),b=below.body.translation()
+      if(Math.hypot(a.x-b.x,a.z-b.z)>vehicle.standingPlan().radius+below.standingPlan().radius)this.endSpill(vehicle)
     }
     if(this.holds.length===0)return
     for(let i=this.holds.length-1;i>=0;i--){
@@ -770,16 +780,20 @@ export class Materialize implements System {
   private maskHoldColliders(hold:Hold):void {
     if(hold.colliderGroups.length>0||!this.alive(hold))return
     const b=hold.vehicle.body
+    // Ignore roofs under our wheels and hide our hull and canopy from other wheels.
+    holdWheelContacts(b,true)
+    const mask=GROUP_VEHICLE|GROUP_WHEEL
     for(let i=0;i<b.numColliders();i++){
       const collider=b.collider(i)
       const original=collider.collisionGroups()
       hold.colliderGroups.push({collider,groups:original})
-      if((original&GROUP_VEHICLE)!==0)collider.setCollisionGroups(original&~GROUP_VEHICLE)
+      if(original&mask)collider.setCollisionGroups(original&~mask)
     }
   }
 
   /** Restore every collider's exact collision groups after the hold and any roof overlap. */
   private restoreHoldColliders(hold:Hold):void {
+    holdWheelContacts(hold.vehicle.body,false)
     if(hold.colliderGroups.length===0)return
     const saved=hold.colliderGroups.splice(0)
     if(!this.alive(hold))return
@@ -845,6 +859,7 @@ export class Materialize implements System {
     const spill=this.spills.get(vehicle)
     if(!spill)return
     this.spills.delete(vehicle)
+    spillWheelContacts(vehicle.body,spill.below.body,false)
     this.restoreHoldColliders(spill.hold)
   }
 
@@ -865,7 +880,8 @@ export class Materialize implements System {
       // truck (#1369). Let the existing spill move the hull clear first. The ground
       // stays solid. Bound the mask even if a wall stops the sideways motion.
       if(cue&&below&&this.overlapsRoof(hold,below)){
-        this.spills.set(hold.vehicle,{hold,below,left:.5})
+        spillWheelContacts(b,below.body,true)
+        this.spills.set(hold.vehicle,{hold,below,elapsed:0})
       }else this.restoreHoldColliders(hold)
       if(b.bodyType()!==hold.type)b.setBodyType(hold.type,true)
       b.setLinvel(hold.linvel,true);b.setAngvel(hold.angvel,true)
