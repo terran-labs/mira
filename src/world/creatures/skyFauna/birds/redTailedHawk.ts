@@ -10,8 +10,8 @@ export const redTailedHawk = raptor({
   bill: .072, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
   breast: (p, top, side) => {
     // The streaks stop above the pale feather trousers.
-    const band = (1 - smooth(Math.abs(p.x - .042), .026, .082)) * smooth(p.y, -.139, -.094)
-    const streak = .74 + .26 * Math.cos(side * 14 + 12 * p.x)
+    const band = (1 - smooth(Math.abs(p.x - .049), .04, .079)) * smooth(p.y, -.145, -.119)
+    const streak = .8 + .2 * Math.cos(side * 14 + 8 * p.x)
     const back = smooth(top, -.08, .19) * smooth(p.y, -.104, -.072)
     return mix(mix(buff, dark, band * streak), cinnamon, back)
   },
