@@ -77,6 +77,38 @@ describe('Surfing a fallen paddle leaf',()=>{
     console.info('Leaf ride',{travel,peak,seconds:stop-launch,jump})
   })
 
+  it('keeps the drawn sand below the whole blade and its belly within 2 cm on every turn',()=>{
+    const {h,outing:o}=slope()
+    const geometry=paddleGeometry(0)
+    const pos=geometry.getAttribute('position'), tri=geometry.getIndex()!
+    const rotation=new T.Quaternion(),angles=new T.Euler(),p=new T.Vector3(),v=p.clone()
+    let low=Infinity,highest=0
+    try {
+      for(let i=0;i<=300;i++) {
+        const trip=o.sample(o.launch+(o.stop-o.launch)*i/300,0)!
+        const leaf=o.place(trip,h)!
+        rotation.setFromEuler(angles.set(leaf.roll,-leaf.bearing,leaf.pitch,'YZX'))
+        let belly=Infinity
+        function probe(q:T.Vector3) {
+          const middle=q.x>-.34 && q.x<.31
+          q.multiplyScalar(o.fan.length).applyQuaternion(rotation)
+          const gap=leaf.y+q.y-h(leaf.x+q.x,leaf.z+q.z)
+          low=Math.min(low,gap)
+          if(middle) belly=Math.min(belly,gap)
+        }
+        for(let j=0;j<pos.count;j++) probe(p.fromBufferAttribute(pos,j))
+        for(let j=0;j<tri.count;j+=3) {
+          p.fromBufferAttribute(pos,tri.getX(j)).add(v.fromBufferAttribute(pos,tri.getX(j+1)))
+          probe(p.add(v.fromBufferAttribute(pos,tri.getX(j+2))).multiplyScalar(1/3))
+        }
+        highest=Math.max(highest,belly)
+      }
+      console.info('Lowest face and highest belly over the ride in metres',{low,highest})
+      expect(low).toBeGreaterThan(0)
+      expect(highest).toBeLessThanOrEqual(.02)
+    } finally {geometry.dispose()}
+  })
+
   it('lifts with both hands, clears the casque and plants both hind paws on the moving blade',()=>{
     const {ctx,site,h,outing:o}=slope()
     let clock=0
@@ -93,9 +125,8 @@ describe('Surfing a fallen paddle leaf',()=>{
       const root=g.animals[o.id].root as T.Group
       const length=o.fan.length
       // Intersect the actual triangles independently of the rig's analytic surface.
-      function gap(joint:string,x=0,y=0) {
-        const p=root.getObjectByName(joint)!.localToWorld(new T.Vector3(x,y,0))
-          .sub(centre).applyQuaternion(inverse).divideScalar(length)
+      function bladeGap(at:T.Vector3) {
+        const p=at.sub(centre).applyQuaternion(inverse).divideScalar(length)
         ray.origin.set(p.x,1,p.z)
         ray.direction.set(0,-1,0)
         for (let j=0;j<tri.count;j+=3) {
@@ -104,9 +135,14 @@ describe('Surfing a fallen paddle leaf',()=>{
           c.fromBufferAttribute(pos,tri.getX(j+2))
           if (ray.intersectTriangle(a,b,c,false,hit)) return (p.y-hit.y)*length
         }
-        throw new Error(joint+' missed the leaf at '+clock)
+        return Infinity
       }
-      let hand=0,foot=0,crest=-Infinity
+      function gap(joint:string,x=0,y=0) {
+        const d=bladeGap(root.getObjectByName(joint)!.localToWorld(new T.Vector3(x,y,0)))
+        if (!Number.isFinite(d)) throw new Error(joint+' missed the leaf at '+clock)
+        return d
+      }
+      let hand=0,foot=0,crest=-Infinity,tail=Infinity
       for (const t of [11.5,12.1,12.6,14,o.climb,37,41, ...Array.from({length:41},(_,i)=>o.launch+(o.stop-o.launch)*i/40)]) {
         clock=t
         system.update(t)
@@ -117,14 +153,23 @@ describe('Surfing a fallen paddle leaf',()=>{
           for(const side of ['left','right']) hand=Math.max(hand,Math.abs(gap(side+' fore paw',5,.12)))
           if (t>=12.6) crest=Math.max(crest,gap('head',-6.7,9),gap('head',-4,8.5),gap('head',2,5.5))
         } else {
-          expect(leaf.y).toBeLessThanOrEqual(h(leaf.x,leaf.z))
           for(const side of ['left','right']) foot=Math.max(foot,Math.abs(gap(side+' hind paw')))
+          // Follow the underside from the thick root of the tail to its
+          // tip. Beyond the leaf the only possible contact is the slope.
+          for (const [i,radius] of [3.6,3.1,2.4,1.9,1.45,1,.68,.1].entries()) {
+            const node=root.getObjectByName('whip '+Math.min(i,6))!
+            const local=new T.Vector3(i===7 ? -8.4 : 0,0,0)
+            const v=node.localToWorld(local),thick=radius*root.scale.x*.01
+            tail=Math.min(tail,v.y-h(v.x,v.z)-thick)
+            tail=Math.min(tail,bladeGap(v)-thick)
+          }
         }
       }
-      console.info('Rust contact in metres',{hand,foot,crest})
+      console.info('Rust contact in metres',{hand,foot,crest,tail})
       expect(hand).toBeLessThan(.01)
       expect(crest).toBeLessThanOrEqual(0)
       expect(foot).toBeLessThan(.01)
+      expect(tail).toBeGreaterThan(0)
     } finally {
       geometry.dispose()
       system.dispose()

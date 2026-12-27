@@ -21,6 +21,39 @@ function cup(t:number,z:number,blade:number,nose:number) {
     +rim**3*.007*Math.sin(18*t+z)*blade
 }
 
+// Build the contact points once from the same cross sections as the
+// close blade. The two hollows alongside the rib sit below the rib.
+function runningSurface() {
+  const samples:T.Vector3[]=[]
+  const ends=[-.25,.25], sides=[-1,-.5,-.25,0,.25,.5,1]
+  for (let i=0;i<=20;i++) {
+    const t=.5-.5*Math.cos(Math.PI*i/20)
+    const blade=ease((t-.11)/.24), nose=ease((t-.71)/.29)
+    const half=sideWidth(t,blade)
+    const curled=t<.11 || t>.83
+    if (curled && i%2) continue
+    for (const side of curled ? ends : sides) {
+      samples.push(new T.Vector3(t-.5-.018*nose*side*side,cup(t,side,blade,nose),
+        half*side+.023*Math.sin(t*3.8)))
+    }
+  }
+  return samples
+}
+const belly=runningSurface()
+const point=new T.Vector3(), rotation=new T.Quaternion(), angles=new T.Euler()
+
+/** Lift the rigid blade as a whole, including the bank into the next
+ * turn. The physics surface determines speed, the drawn one contact. */
+export function seatBlade(p:Blade,length:number,h:Ground) {
+  rotation.setFromEuler(angles.set(p.roll,-p.bearing,p.pitch,'YZX'))
+  let floor=-Infinity
+  for (const sample of belly) {
+    point.copy(sample).multiplyScalar(length).applyQuaternion(rotation)
+    floor=Math.max(floor,h(p.x+point.x,p.z+point.z)-point.y)
+  }
+  p.y=floor+.013
+}
+
 /** Coordinates in the dry blade's own plane. Hands and feet stay on
  * the broad part, before the turned up nose. Units follow length. */
 export function bladeSurface(x:number,z:number,length:number) {

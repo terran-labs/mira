@@ -3,7 +3,7 @@ import { outings, period, tagRound, within, type schedule } from './games'
 import { along, lane, type Point, type Slide } from './grove'
 import { world, type Site } from './habitat'
 import { angleDiff, clamp, ease, sit, type Move } from './motion'
-import { blendBlade, grounded, type Blade, type Harvest } from './paddles'
+import { blendBlade, grounded, seatBlade, type Blade, type Harvest } from './paddles'
 
 const pi=Math.PI
 const span=(a:Point,b:Point)=>Math.hypot(b.u-a.u,b.v-a.v)
@@ -129,7 +129,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     } else if(t<release+2) move=cross(finish,plant,t-back,release-back)
     else move=cross(plant,games.choice(cycle*7+outings).seats[id],t-release-2,end-release-2)
     const handling:Handling={hold,ride,turn:glide.turn,grip,length:fan.length}
-    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden}
+    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=back}
   }
 
   function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
@@ -145,10 +145,8 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
       return
     }
     harvest.hidden=false
-    // Press the keel into the drawn surface as weight comes onto the
-    // leaf. The curvature that lifts the stalk and tip is in the mesh.
-    board.y+=ride*(drawn(board.x,board.z)-.01-board.y)
     board.roll+=turn*.066
+    if (trip.onSlope && hold<.54) seatBlade(board,fan.length,drawn)
     if (hold) {
       const step=grounded(x,z,a,.6,drawn)
       // The rig seats this on the crown once the shoulders are posed.

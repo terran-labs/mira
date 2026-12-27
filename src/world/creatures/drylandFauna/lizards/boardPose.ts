@@ -9,6 +9,7 @@ import type { Handling } from './surf'
  * points in the skeleton frame, including when the world wraps. */
 export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
   const face=new T.Quaternion(), toBody=new T.Quaternion(), toBlade=new T.Quaternion()
+  const hips=new T.Quaternion()
   const turns=new T.Euler(), centre=V(), crown=V(), point=V(), aim=V()
   // High points of the swept casque, then the brow, in the head joint.
   const ridge=[V(-6.7,9),V(-4,8.5),V(-1,6.5),V(2,5.5),V(5,4.2)]
@@ -69,5 +70,17 @@ export function boardPose(root:T.Group,frame:T.Group,head:T.Group) {
     point.applyQuaternion(toBody).add(centre)
     l.plant(x+(point.x-x)*f,point.y*f,z+(point.z-z)*f,-.02*f,-s*.18*f,.92)
   }
-  return {fit,grasp,stand}
+  function balance(hip:T.Group,tail:T.Group[],ride:number,lean:number) {
+    // The torso faces across the slope. Unwind that rotation in the
+    // tail so it follows the board uphill and swings out of each carve.
+    face.setFromEuler(turns.set(0,-.87+.22*lean,-.27,'YZX')).premultiply(toBody)
+    face.premultiply(hips.copy(hip.quaternion).invert())
+    tail[0].quaternion.slerp(face,ride)
+    for (let i=1;i<tail.length;i++) {
+      const yaw=i<4 ? .27+.09*lean : .075+.08*lean
+      face.setFromEuler(turns.set(0,yaw,i<4 ? .055 : .02,'YZX'))
+      tail[i].quaternion.slerp(face,ride)
+    }
+  }
+  return {fit,grasp,stand,balance}
 }

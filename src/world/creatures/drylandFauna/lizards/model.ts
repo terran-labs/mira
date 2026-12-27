@@ -124,12 +124,13 @@ export function basilisk(root: T.Group, rider=false) {
     const { phase, bob, tilt, joy } = p
     const up=ease(hold/.54), lean=Math.max(-1,Math.min(1,turn))
     const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*up
-    const pitch=p.pitch+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride
+    const crouch=grip*(1-up)*(1-ride)
+    const pitch=p.pitch+(1.2-p.pitch)*up+(.89-p.pitch-.12*Math.abs(lean))*ride+.55*crouch
     const glance=p.glance+ride*(1.2-.19*lean)
     const swing = Math.sin(phase)*run
     hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(9.3-2.9*Math.abs(lean))
     const scoop=up*(1-ease((hold-.47)/.25))
-    hip.rotation.set(p.lean+.37*lean+.32*scoop,.19*swing*(1-up)-.17*lean,pitch,ride||up ? 'YXZ' : 'YZX')
+    hip.rotation.set(p.lean+.37*lean+.32*scoop+.2*crouch,.19*swing*(1-up)-.17*lean,pitch,handling ? 'YXZ' : 'YZX')
     ribs.rotation.y = -.32*swing*(1-up)+.15*glance
     neck.rotation.set(tilt*.32-.42*scoop,.27*glance,-pitch*.48-.71*up-.44*scoop,'YZX')
     head.rotation.set(tilt-.21*lean,.58*glance+.12*swing*(1-up),.08-pitch*.48+.04*bob+.9*up+.44*scoop,'YZX')
@@ -137,12 +138,10 @@ export function basilisk(root: T.Group, rider=false) {
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.y = (.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
-      // Lift the tail clear of the uphill edge and sweep against the lean.
-      b.rotation.z+=ride*(i===0 ? .12+.185*lean+.07*Math.abs(lean) : i===2 ? .055 : 0)
-      b.rotation.y+=ride*(i<3 ? -.17 : .05)+(i<3 ? -.18 : .07)*lean
     }
     fade?.carry()
     if (contact && handling?.board) contact.fit(p,handling,handling.board)
+    if (contact && ride) contact.balance(hip,tail,ride,lean)
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
