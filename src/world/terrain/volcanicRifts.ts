@@ -34,15 +34,19 @@ export function volcanicRifts(
     const pixel = float(footprint).toVar()
     If(rock.greaterThan(0.001).and(pixel.lessThan(0.85)), () => {
       const warp = mid.mul(2.7).add(big.mul(4)).add(grit.mul(0.27)).toVar()
-      // Flow banding: the glass folded over itself while it still ran. The run leans, and the ground's own noise turns
-      // it as fast as the lean carries it, so no band keeps to a level or beside its neighbour for long. They come unevenly
-      // spaced and thick, in patches between plain glass, and leave before a band is finer than a few pixels.
+      // Flow banding: glass that folded over itself while it still ran. The run leans, and the ground's own noise turns
+      // it as fast as the lean carries it, so nothing keeps to a level. `slow` gathers thin layers into a family round one
+      // fold and spaces them unevenly; `turn` gives each family a brighter one. They swell and pinch along their length,
+      // and lie in patches with soft ends. A layer leaves before it is finer than a few pixels, and its patch keeps a sheen.
       const run = at.dot(vec3(3.8, 4.2, -3.1)).add(big.mul(50)).add(mid.mul(44)).add(grit.mul(4.4)).toVar()
-      const ribbon = sin(run.add(sin(run.mul(0.43).add(mid.mul(6))).mul(1.7))).mul(0.5).add(0.5)
-      const edges = float(0.8).sub(grit.mul(0.55)).clamp(0.6, 0.94)
-      const patch = smoothstep(-0.12, 0.3, sin(at.dot(vec3(0.23, 0.17, -0.29)).add(mid.mul(5))).mul(0.3).add(grit.mul(0.7)))
-      const stria = smoothstep(edges, 1, ribbon).mul(0.46).sub(0.09).mul(patch)
-      out.w.addAssign(stria.mul(rock).mul(float(1).sub(smoothstep(0.03, 0.12, pixel))))
+      const slow = sin(run.mul(0.43).add(mid.mul(6))).toVar(), turn = sin(run.mul(1.7)).toVar()
+      const layer = sin(run.mul(6).add(slow.mul(4)).add(grit.mul(1.5))).mul(0.5).add(0.5)
+      const edge = float(0.45).sub(grit.mul(0.9)).sub(turn.mul(0.25)).clamp(0.1, 0.85)
+      const single = smoothstep(edge, 1, layer).mul(smoothstep(0, 1, turn).mul(0.22).add(0.13))
+      const patch = smoothstep(-0.05, 0.5, slow.mul(0.22).add(grit.mul(0.6)).add(mid.mul(1.5)))
+      const near = float(1).sub(smoothstep(0.009, 0.03, pixel))
+      const stria = single.sub(0.04).mul(near).add(0.05).mul(patch)
+      out.w.addAssign(stria.mul(rock).mul(float(1).sub(smoothstep(0.12, 0.3, pixel))))
 
       const heat = smoothstep(-0.15, 0.42, mid.add(big.mul(0.58)).add(grit.mul(0.19))).toVar()
       const width = heat.mul(0.16).add(0.035).toVar()
