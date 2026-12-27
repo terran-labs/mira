@@ -48,6 +48,7 @@ import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
+import { ValleyPassage, parkedHulls, type Parked } from './valleyTraffic'
 import { beaverBody, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
@@ -147,6 +148,7 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
 
 interface Small extends Watcher, Shielded, SmallAnimal {
+  passage: ValleyPassage
   member: CreatureMember
   group: number
   index: number
@@ -228,6 +230,7 @@ const angle = (a: number) => Math.atan2(Math.sin(a), Math.cos(a))
 function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = animal.meal = animal.ease = animal.way = undefined }
 
 interface Actor extends Watcher, Shielded {
+  passage: ValleyPassage
   root: THREE.Group
   animate: Pose
   /** Poses the shield survey can miss on an ordinary swimming round. */
@@ -467,7 +470,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           ? [.20, .22, .18, .16, .11]
           : [.27 * s, .30 * s, .25 * s, .22 * s, .16 * s]
       small.push({
-        ...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
+        passage:new ValleyPassage(dxW),...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
         shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
@@ -541,6 +544,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       return depth
     }
     actors.push({
+      passage:new ValleyPassage(dxW),
       root,animate,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       wildlifeId: 'sierra-beaver-swim', wildlifeLabel: 'a swimming beaver', wildlifeBuffer: 3.8,
       shieldState: createCreatureShieldState(),
@@ -640,6 +644,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         drive(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64, bend: k % 2 ? 1 : -1 })
       })
       actors.push({
+        passage:new ValleyPassage(dxW),
         root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
@@ -684,6 +689,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         return aPose.submerged
       }
       actors.push({
+        passage:new ValleyPassage(dxW),
         root, animate, phase: phaseOffset, range: mobile ? 36 : 68, swimmer: true, radius: 8,
         wildlifeId: 'alpine-pond-turtle', wildlifeLabel: 'pond turtles', wildlifeBuffer: 3.4,
         fallbackPos: { x: glide.x, y: lakeWaterY, z: glide.z },
@@ -721,6 +727,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       return aPose.submerged
     }
     actors.push({
+      passage:new ValleyPassage(dxW),
       root, animate, phase: 7.5, range: mobile ? 55 : 95, swimmer: true, radius: 12,
       wildlifeId: 'alpine-common-loon', wildlifeLabel: 'a common loon', wildlifeBuffer: 3.8,
       fallbackPos: { x: loonHome.x, y: lakeWaterY, z: loonHome.z },
@@ -789,6 +796,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // Shared per-vehicle bounce cooldown across every animal so two adjacent creatures (such as
   // a doe and fawn walking side by side) can never ping-pong a vehicle on consecutive frames.
   const shieldVehicleCooldowns = new Map<number, number>()
+  const parked: Parked[] = []
+  const dry = (x:number,z:number) => land(x,z) > lakeWaterY && smallWorld.clear(x,z,.24)
+  const wet = (x:number,z:number) => land(x,z) < surface(x,z)-.1
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
   const hideShield = (s: Shielded) => {
     if (!s.shieldVisual) return
@@ -1122,6 +1132,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       })
       applyCreatureLegs(deer.rig, member, pose)
     }
+    if (!frozen) parkedHulls(parked,vehicles,fallbackSpeed)
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
       // A whole group stays inside its home range: skip the pose for one far out of sight.
@@ -1139,7 +1150,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       if (animal.trip) {
         smallVisiting = visitPose(smallPlan.groups[animal.group], animal.trip, shown, land, pose)
         if (!frozen && shown >= animal.trip.end) animal.trip = undefined
-      } else if (!frozen && (animal.group === 0 || animal.group === 1) && !pose.moving && pose.since > (animal.group === 1 ? .5 : 1.8) && shown > (animal.settled ?? 0)) {
+      } else if (!frozen && !animal.passage.waiting && (animal.group === 0 || animal.group === 1) && !pose.moving && pose.since > (animal.group === 1 ? .5 : 1.8) && shown > (animal.settled ?? 0)) {
         const groupBusy = small.some(other => other.group === animal.group && other.trip)
         const minSpare = animal.group === 0 ? 7.5 : 3.2
         const margin = animal.group === 0 ? 2.2 : .5
@@ -1162,12 +1173,16 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
               animal.group === 0
                 ? { near: 2.6, far, keeps: 2.2, maxWalk: 2.6, rest: 6.5, least: 2.2 }
                 : { near: 1.8, far, keeps: 1.4, maxWalk: .9, rest: 2.2, least: .8 },
+              guest.heading === undefined ? undefined : {heading:guest.heading,hull:guest.hull},
             )
             animal.settled = animal.trip ? shown + spare : shown + 3
             animal.visitor = guest.id
           }
         }
       }
+      animal.passage.walk(shown,parked,animal.shieldRx+Math.abs(animal.shieldOffsetX),pose,
+        smallPlan.groups[animal.group],animal.index,land,dry)
+      if (animal.passage.waiting) { animal.trip = undefined; smallVisiting = -1 }
       const distance = dist2W(eye.x, eye.z, pose.x, pose.z) + (eye.y - pose.y) ** 2
       root.visible = distance < (range*reach)**2
       root.userData.level = distance > (smallMid*reach)**2 ? 2 : distance > (smallNear*reach)**2 ? 1 : 0
@@ -1271,6 +1286,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
+      const {x,z} = root.position
+      actor.passage.swim(shown,parked,actor.shieldRx+Math.abs(actor.shieldOffsetX),root.position,lakeWaterY,wet)
+      if (x!==root.position.x || z!==root.position.z) {
+        const bed = land(root.position.x,root.position.z)
+        root.position.y = Math.max(bed+.06,Math.min(surface(root.position.x,root.position.z),root.position.y))
+      }
       actor.posed = true
       // Aquatic animals use diving/underwater agility as their natural defensive state; once
       // submerged (>= 0.65) they stay clear without a force field, while a fast vehicle
