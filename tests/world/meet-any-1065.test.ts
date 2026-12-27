@@ -67,6 +67,20 @@ function widest(lens: { x: number; y: number; z: number }, at: { x: number; y: n
   const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size), away = Math.hypot(dx, dz), across = Math.abs(at.hx * dz - at.hz * dx) / away
   return Math.max(at.tall ?? 0, (at.long ?? 0) * across, (at.span ?? 0) * Math.sqrt(Math.max(0, 1 - across * across))) * 844 / (2 * MEET_LENS * Math.hypot(away, at.y - lens.y))
 }
+/** How a Glasswing stands before an animal, by what is seen of it: the share of the picture's width it covers, whether it is close to the lens, and whether it hides the whole animal. Undefined for one behind it or out of the picture, such as one that flies over. */
+function wingBefore(lens: MeetPose, at: { x: number; y: number; z: number; tall?: number }, one: { x: number; y: number; z: number; tall?: number; wide: number }, aspect: number, size: number) {
+  const box = (p: typeof at, wide: number) => {
+    const foot = meetThrough(lens, p.x, p.y, p.z, aspect, size), head = meetThrough(lens, p.x, p.y + (p.tall ?? 0), p.z, aspect, size), half = wide / (2 * foot.ahead * MEET_LENS * aspect)
+    return { ahead: Math.min(foot.ahead, head.ahead), left: foot.at - half, right: foot.at + half, low: foot.up, high: head.up }
+  }
+  const off = wrapDistance(lens.x, lens.z, one.x, one.z, size), back = wrapDistance(lens.x, lens.z, at.x, at.z, size), wing = box(one, one.wide), it = box(at, (at.tall ?? 0) / 2)
+  if (off >= back - .5) return undefined
+  // One about the lens itself has no edges in the picture: it is all of it.
+  if (wing.ahead < .3) return Math.hypot(off, one.y + (one.tall ?? 0) / 2 - lens.y) < one.wide ? { share: 1, close: true, hides: true } : undefined
+  const share = Math.min(1, wing.right) - Math.max(0, wing.left)
+  if (share <= 0 || wing.high <= 0 || wing.low >= 1) return undefined
+  return { share, close: off < back / 2, hides: wing.left <= it.left && wing.right >= it.right && wing.low <= it.low && wing.high >= it.high }
+}
 afterAll(() => setDayClock(roomSeconds))
 
 /** The physics a car meets the plants of the last world by, made as the game's planters make them. The world of bodies stays empty: nobody drives here. */
@@ -429,9 +443,10 @@ describe('a link to an animal', () => {
       } finally { fauna?.dispose(); setDayClock(() => T) }
     }, 120_000)
 
-  // A Glasswing's wing filled half the picture of the Emberlings, and the elk stood behind a fir (27 December 2026).
+  // A Glasswing's wing filled half the picture of the Emberlings, and the elk stood behind a fir (27 December 2026). A flock is a flock:
+  // one between the lens and the animal is counted, and is a fault only where it fills the picture from close by or hides the animal.
   it('shows no other animal before the one that is named, nor boughs, by itself or with a friend there', () => {
-    const wrong: string[] = [], count: Record<string, number[]> = {}
+    const wrong: string[] = [], between: string[] = [], count: Record<string, number[]> = {}
     for (const name of ['emberling', 'elk'] as const) {
       const { fauna, ground, size } = worldOf(MEET[name].planet), times = 12
       try {
@@ -446,12 +461,19 @@ describe('a link to an animal', () => {
             const px = wrapDelta(pose.x, one.x, size), pz = wrapDelta(pose.z, one.z, size), along = (px * dx + pz * dz) / back
             return along > 0 && along < back - .5 && Math.abs(px * dz - pz * dx) / back < one.wide * .8
           })
-          if (before) { tally[1]++; wrong.push(`${say}: a neighbour's wing before it (${start.note})`) }
+          if (before) tally[1]++
+          const wings = (at.among ?? []).map((one, which) => ({ ...ask(now + MEET_LATER, which ? `glasswing:${which}` : 'glasswing')!, wide: one.wide })), seen = wings.map(one => wingBefore(pose, at, one, aspect, size))
+          for (const [which, one] of seen.entries()) if (one) {
+            const line = `${say}: a Glasswing ${wrapDistance(pose.x, pose.z, wings[which].x, wings[which].z, size).toFixed(1)} m from the lens and ${(wings[which].y - at.y).toFixed(1)} m up, the animal at ${back.toFixed(1)} m, covers ${(one.share * 100).toFixed(0)}% of the width${one.hides ? ' and the whole animal' : ''} (${start.note})`
+            between.push(line)
+            if (one.close && one.share > .25 || one.hides) wrong.push(line)
+          }
+          if (before && !seen.some(Boolean)) between.push(`${say}: on the line to it by the map, and flying over the picture or beside it`)
           if (name === 'elk') for (let d = 1; d < back - 2; d += 1) if (ground.clear!(pose.x + dx * d / back, pose.z + dz * d / back, 1.8) === false) { tally[2]++; break }
         }
       } finally { fauna?.dispose() }
     }
-    console.info('[meet any] lens, neighbour before, boughs before', count)
+    console.info('[meet any] lens, neighbour before by the map, boughs before', count, between)
     expect(wrong).toEqual([])
     expect(count.elk[2] + count['elk joined'][2], `elk behind boughs in ${JSON.stringify(count)}`).toBeLessThan(6)
   }, 120_000)

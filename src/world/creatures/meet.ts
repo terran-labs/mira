@@ -658,21 +658,20 @@ function lowSight(ground: MeetGround, eye: Place, to: Place, up: number, tall: n
 export function meetWatch(ground: MeetGround, spot: Place & { look: number }, animal: Whereabouts, aspect: number = MEET_ASPECT): MeetPose | undefined {
   return watch(ground, spot, animal, aspect)?.pose
 }
-/** What a lens costs with one of another kind before the animal, at least, and with one that is nearer and so larger in the picture. */
+/** What a lens costs with one of another kind before the animal, and with one that is nearer and so larger in the picture. */
 const AMONG_BEFORE = 60, AMONG_LARGER = 14
 /** What those `among` it cost a lens on that side of it, over the time a visitor may be looking. */
 function amongCost(animal: Whereabouts, way: number, back: number, aspect: number, size?: number): number {
   if (!animal.among) return 0
   const near = (d: number) => size ? wrapCoord(d, size) : d, sin = Math.sin(way), cos = Math.cos(way), half = Math.atan(MEET_LENS * aspect)
-  let worst = 0, before = 0
+  let worst = 0
   for (const at of animal.looks ?? [animal]) for (const one of at.among ?? []) {
     // From the lens: how far along its line to the animal the other is, and how far off that line.
     const dx = near(one.x - at.x), dz = near(one.z - at.z), along = back - (dx * sin + dz * cos), across = Math.abs(dx * cos - dz * sin), off = Math.hypot(along, across)
-    if (off < one.wide + 1 || along > 0 && along < back - .5 && across < one.wide) before++
+    if (off < one.wide + 1 || along > 0 && along < back - .5 && across < one.wide) return AMONG_BEFORE
     if (off < back && Math.atan2(across, along) - Math.asin(Math.min(1, one.wide / off)) < half) worst = AMONG_LARGER
   }
-  // The longer one is before it, the more it costs, so that of two such lenses the clearer one is taken.
-  return before ? AMONG_BEFORE + before : worst
+  return worst
 }
 
 /** The same, and what it gives up of the animal's `company`, and with `crowd` for one more visitor: the first lens that gives up nothing, or else the one that costs least, under `limit`. */
