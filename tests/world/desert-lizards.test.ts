@@ -6,7 +6,7 @@ import { Omega } from '../../src/vehicles/omega/Omega'
 import { harness } from '../vehicles2/harness'
 import { period, gridStart, courtStart, tossStart, tagRound, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
-import { footprints, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
+import { footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
 import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
@@ -19,7 +19,7 @@ import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
 import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
 import { play, schedule, toss } from '../../src/world/creatures/drylandFauna/lizards/games'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
-import { lap, track, newPose, stand } from '../../src/world/creatures/drylandFauna/lizards/motion'
+import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
@@ -413,6 +413,52 @@ describe('Desert lizards',()=>{
     expect(guest()).toBe(1)
     people.reverse()
     expect(guest()).toBe(1)
+  })
+
+  it('keeps the scout on the same path after a reconnect as a second driver pulls closer',()=>{
+    const dryCourt={...site,shore:false}
+    const dt=.05, shape={beam:1,long:2,y:1,z:0}
+    let peak=0, error=0, turn=0
+    function observer(reverse:boolean) {
+      const plan=schedule(dryCourt.seed,dryCourt)
+      let previous:Move|undefined
+      return (frame:number)=>{
+        // At ten seconds the second driver draws level, then stops just closer.
+        const people=[{...shape,id:2,x:-10},
+          {...shape,id:1,x:10-.5*Math.min(.6,frame*dt),vx:frame<12 ? -.5 : 0}]
+        if (reverse) people.reverse()
+        const hulls=footprints(dryCourt,people,1024),guest=visitor(hulls,people)!
+        const match=play(plan,10+frame*dt), scout=match.curious[0]
+        const visiting=inspect(plan,match,guest,scout,()=>true)
+        if (frame===-20 || frame===40) expect(visiting).toBe(true)
+        const move=match.moves[scout]
+        makeRoom(move,hulls)
+        if (previous) {
+          // Check the destination itself before stride can hide a jump.
+          peak=Math.max(peak,Math.hypot(move.u-previous.u,move.v-previous.v))
+          stride(move,previous,dt,hulls,()=>0)
+          peak=Math.max(peak,Math.hypot(move.u-previous.u,move.v-previous.v))
+        }
+        previous=move
+        return {id:guest.id,move}
+      }
+    }
+    const local=observer(false), fresh=observer(true)
+    for (let frame=-20;frame<=40;frame++) {
+      const a=local(frame)
+      expect(a.id).toBe(frame<0 ? 2 : 1)
+      if (frame<0) continue
+      const b=fresh(frame)
+      expect(b.id).toBe(a.id)
+      if (frame*dt>=1) {
+        error=Math.max(error,Math.hypot(a.move.u-b.move.u,a.move.v-b.move.v))
+        turn=Math.max(turn,Math.abs(angleDiff(a.move.heading-b.move.heading)))
+      }
+    }
+    console.info('Contested visit',JSON.stringify({dt,peak,error,turn}))
+    expect(peak).toBeLessThanOrEqual(topSpeed*dt+1e-8)
+    expect(error).toBeLessThan(1e-5)
+    expect(turn).toBeLessThan(1e-5)
   })
 
   it('keeps its identity after a seek and changes company beyond the court',()=>{

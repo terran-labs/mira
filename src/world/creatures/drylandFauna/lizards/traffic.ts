@@ -37,22 +37,33 @@ export const topSpeed=6.5 // m/s, including the outside foot on the water turn
 const margin=.68 // Includes the largest whip tail.
 
 export function visitor(hulls:readonly Hull[],people:readonly WorldPerson[]) {
-  let nearest=attention, guest:Hull|undefined
+  let best=0, second=0, interest=0, guest:Hull|undefined
   for (const h of hulls) {
-    if (!people.some(p=>p.id===h.id) || Math.hypot(h.du,h.dv)>5) continue
+    if (!people.some(p=>p.id===h.id)) continue
     const d=Math.hypot(h.u,h.v)-Math.hypot(h.beam,h.length)
+    if (d>=attention) continue
+    // A passing car enters and leaves the contest gradually as it slows
+    // and picks up speed. Use only the footprints both observers know.
+    const pull=ease((5-Math.hypot(h.du,h.dv))/1.8)*ease((attention-clearance(h,0,0))/4)
+    const score=(attention-d)*pull
     // Sorted by stable peer id, so a tied pair sees the same invitation.
-    if (d<nearest) { nearest=d; guest=h }
+    if (score>best) { second=best; best=score; interest=pull; guest=h }
+    else second=Math.max(second,score)
   }
-  return guest
+  if (!guest) return
+  // At a tie neither destination pulls on the scout. Both sides of
+  // the handoff meet on the same walk between her sunning spots.
+  const shared=ease(second/best)
+  return {...guest, visit:interest*(1-shared), settle:shared*ease(second/4)}
 }
 
 type Plan=ReturnType<typeof schedule>
+type Guest=NonNullable<ReturnType<typeof visitor>>
 
 /** A curious scout advances first. Friends trail her by a few strides,
  * fan out to inspect the driver, then lose interest at different times.
  * No "first seen" timestamp: a reconnect can sample the same visit. */
-export function inspect(plan:Plan,match:Match,h:Hull,i:number,dry:(u:number,v:number)=>boolean) {
+export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:number)=>boolean) {
   const m=match.moves[i], self=plan.pack[i]
   const grid=match.game==='grid', free=match.t<outings*tagRound
   const turn=grid ? match.t-gridStart-8 : match.leg
@@ -72,7 +83,8 @@ export function inspect(plan:Plan,match:Match,h:Hull,i:number,dry:(u:number,v:nu
   const back=Math.atan2(-h.dv,-h.du)
   const angle=away+angleDiff(back-away)*follow+side*.56
   const u=h.u+radius*Math.cos(angle), v=h.v+radius*Math.sin(angle)
-  if (!dry(u,v)) return false
+  const visit=dry(u,v) ? h.visit : 0
+  if (!visit && !h.settle) return false
   const seat=sit(u,v,angle+Math.PI)
   seat.tilt=.27*Math.sin(3*clock+i)
   seat.nod=.43*Math.cos(5*clock+i)
@@ -81,13 +93,14 @@ export function inspect(plan:Plan,match:Match,h:Hull,i:number,dry:(u:number,v:nu
   const first=plan.choice(match.slot+Number(grid)).seats[i]
   const last=plan.choice(match.slot+1).seats[i]
   const approach=clock<end/2 ? walk(first,seat,clock,5.6) : walk(seat,last,clock-end+5.6,5.6)
-  // A car pulling away releases the party instead of towing them.
-  const interest=ease((5-running)/1.8)*ease((attention-clearance(h,0,0))/4)
-  if (!interest) return false
-  for (const key of ['u','v','speed','tilt','nod','look'] as const) m[key]+=(approach[key]-m[key])*interest
-  m.heading+=angleDiff(approach.heading-m.heading)*interest
+  // The ordinary outing can be on the far side of the pool. Stay near
+  // the rocks while deciding, even if this lizard was due to race.
+  const rest=h.settle ? walk(first,last,clock,end) : m
+  for (const key of ['u','v','speed','tilt','nod','look'] as const)
+    m[key]+=(approach[key]-m[key])*visit+(rest[key]-m[key])*h.settle
+  m.heading+=angleDiff(approach.heading-m.heading)*visit+angleDiff(rest.heading-m.heading)*h.settle
   m.joy=0
-  return true
+  return visit>0
 }
 
 export function makeRoom(m:Move,hulls:readonly Hull[]) {
