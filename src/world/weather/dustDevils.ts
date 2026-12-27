@@ -34,8 +34,8 @@ import { retire } from '../../core/retire'
 import { fastNoise3 } from '../../core/shaderF16'
 import { applyCurve } from '../curve'
 import { seaLevel } from '../seaLevel'
-import { LOOK_MARS } from '../terrain/marsRegolith'
 import { terrainLook } from '../terrain/settings'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { devilsNear, type Devil, type DevilTerrain } from './dustDevilsField'
 import { currentWindFrame, weatherTime, windHeading, type WindFrame } from './wind'
@@ -95,7 +95,7 @@ export function currentLook(): DevilLook {
 
 /** True where devils may be drawn: Mars with the preview on. Every other world draws nothing. */
 export function dustDevilsActive(look: number, setting: number): boolean {
-  return Math.round(look) === LOOK_MARS && Number(setting) > 0.5
+  return Number(setting) > 0.5 && isFeaturePermitted(resolveBiomeContext({ settings: { look } }), 'weather:dust-devils')
 }
 
 /** The open tube: radius 1, height 0 to 1, rings crowded toward the foot. No caps, no seam. */

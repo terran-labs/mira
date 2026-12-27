@@ -35,11 +35,14 @@ import { RAY_DARK, burstSwing, createBurstUniforms } from '../../fx/post/sunburs
 import { FLAT_CLOUD_MOON, SIERRA_CLOUD_FILL } from '../../fx/post/cloudLook'
 import { CLOUD_SUN_TRIGGER_LO, cloudCompositeHdr, cloudSolarExcessTrans, sierraCloudEdgeRadiance } from '../../fx/post/sunGlare'
 import { createPaintedDeck, domePaintedDeck, paintedDeckBuilt, paintedDeckLook, paintedDeckShared, setDomePaintedDeck } from './paintedDeck'
+import { MIRE_SPORE_VEIL, mireSporeVeilActive } from '../weather/mireSporeVeil'
 import { SKY_HAZE_TOP, hazeDirectionalColour, hazeTinted, skyHazeAmount, skyHazeDepth } from '../weather/haze'
 import { skyAuroraActivity, skyAuroraConfluence, skyBodyNightLift, skyBodyTerminatorSoftness, skyIonosphereAurora, skyLimbShafts, skyOrbitalStars, skyPlanetaryAtmo, skySunLook } from '../../../shared/previewParams'
 import { cloudSpeed, skyIonoLayers, skyPaintedDeck, skyUnderwaterSun, skyViewLut } from './skyParams'
 import { seaNoiseTime } from '../water/seaDetail'
-import { params } from '../../../shared/params'
+import { params, volcanicSkyRegime, worldSeed } from '../../../shared/params'
+import { volcanicSky, type VolcanicSky } from '../weather/volcanicSky'
+import { volcanicDeck } from './volcanicNodes'
 import { seaLeadsWanted } from '../../../shared/seaLeadParams'
 import { autoQuality, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
 import { enableF16, fastNoise2, useShaderF16 } from '../../core/shaderF16'
@@ -383,6 +386,8 @@ export interface SkyCloudInputs {
   glacialSheets?: N
   /** Optional CPU-precomputed per-frame uniforms: 1 / (0.03 + 0.06 * elevation) and scale / (1 - 0.9 * elevation). */
   invFadeTop?: N; scaleOverElev?: N
+  /** Optional Mire Bioluminescent Spore-Veil cloud stretch (0 off, > 0 layered horizontal vapour veils, #1321). */
+  mireStretch?: N
 }
 /**
  * The sky's cloud layer toward a unit world direction: its noise, the coverage threshold,
@@ -438,6 +443,12 @@ export function skyCloudField(direction: N, c: SkyCloudInputs, shell: { dir: N; 
     if (sheet) {
       If(sheet.greaterThan(0.001), () => {
         cloudUV.mulAssign(mix(vec2(1), vec2(0.57, 1.27), sheet))
+      })
+    }
+    if (c.mireStretch) {
+      If(c.mireStretch.greaterThan(0.001), () => {
+        const invS = float(1).div(c.mireStretch.max(0.5))
+        cloudUV.mulAssign(vec2(invS, c.mireStretch.mul(0.92)))
       })
     }
     const region = noise(cloudUV.mul(300.0)).mul(0.37).add(0.5)
@@ -1037,8 +1048,25 @@ export class AlienSkyMesh extends Mesh {
   /** Biome-accented sunlit and shadowed flat-cloud palette tints (cloudLook.ts cloudPalette, #677). */
   readonly cloudLitTint = uniform(new Vector3(1, 1, 1))
   readonly cloudShadeTint = uniform(new Vector3(1, 1, 1))
+  readonly volcanicObsidian = uniform(0)
+  readonly volcanicVent = uniform(new Vector4(0, 0, 0, 0))
+  readonly volcanicSpire = uniform(new Vector3())
+  readonly volcanicStorm = uniform(new Vector4(0, 0, 4, 0))
   readonly cloudGlacialDaylight = uniform(0)
   readonly cloudGlacialSheets = uniform(0)
+  /** Mire Bioluminescent Spore-Veil dome cloud uniforms (#1321): (stretch, bellyContrast, riftStrength, 0), strictly 0 outside Mire. */
+  private readonly mireDomeMorphVec = new Vector4(0, 0, 0, 0)
+  private readonly mireDomeRiftVec = new Vector3(0, 0, 0)
+  readonly mireDomeMorph = uniform(this.mireDomeMorphVec).setGroup(renderGroup).onRenderUpdate(() => {
+    if (!mireSporeVeilActive()) return this.mireDomeMorphVec.set(0, 0, 0, 0)
+    const cm = MIRE_SPORE_VEIL.cloudMorph
+    return this.mireDomeMorphVec.set(cm.stretch, cm.bellyContrast, cm.riftStrength, 0)
+  })
+  readonly mireDomeRift = uniform(this.mireDomeRiftVec).setGroup(renderGroup).onRenderUpdate(() => {
+    if (!mireSporeVeilActive()) return this.mireDomeRiftVec.set(0, 0, 0)
+    const r = MIRE_SPORE_VEIL.cloudMorph.riftTint
+    return this.mireDomeRiftVec.set(r[0], r[1], r[2])
+  })
   /** Night sky radiance (already scaled by night amount). */
   readonly nightColor = uniform(new Vector3(0, 0, 0))
   /** Twilight glow colour (already scaled by twilight amount), see skyMath.twilightShape. */
@@ -1179,7 +1207,7 @@ export class AlienSkyMesh extends Mesh {
     material.name = 'sky-dome'
     // The dome emits sky radiance. Surface AO would sample the beauty pass's
     // screen texture even though the unlit output never reads ambient occlusion.
-    material.contextNode = context({ getAO: () => null })
+    material.contextNode = context({ ao: null, indirectDiffuse: null })
     super(new BoxGeometry(1, 1, 1), material)
 
     this.orbitMap.colorSpace = SRGBColorSpace
@@ -1453,6 +1481,7 @@ export class AlienSkyMesh extends Mesh {
       includeLegacyIceHalo: boolean,
       leanMilkyWay: boolean,
       paintedLook: 0 | 1 | 2 | 3,
+      volcanic: VolcanicSky,
     ) => Fn(() => {
       const includePaintedDeck = paintedLook > 0
       const hasLavaMedia = (skyLiquidMode & 1) !== 0
@@ -1704,6 +1733,21 @@ export class AlienSkyMesh extends Mesh {
           const diffuse = graded.add(night).toVar()
           night.addAssign(twilightSkyNode(diffuse, direction, sunDir, opticalAir, optics.y, skyY).sub(diffuse))
         })
+        if (volcanic) {
+          // The broad solar corona lives in sundiscColor, outside the daylight
+          // and twilight terms. Clear it above the rim but preserve the core.
+          const upper = smoothstep(-0.12, 0.27, direction.y)
+          const keep = smoothstep(0.994, 1, cosTheta)
+          const tint = mix(vec3(0.68, 0.34, 0.23), vec3(0.018, 0.065, 0.25), upper)
+          const bounce = vec3(0.105, 0.026, 0.012).mul(exp(abs(direction.y).mul(-11)))
+          const strength = volcanic === 1 ? float(1) : (this.volcanicObsidian as N).mul(volcanic === 4 ? 0.76 : 1)
+          const vault = graded.mul(tint).add(bounce).add(vec3(0.002, 0.005, 0.016).mul(upper))
+          const amount = (this.volcanicVent as N).w.mul(open).mul(float(1).sub(keep)).mul(strength).toVar()
+          graded.assign(mix(graded, vault, amount))
+          const clear = mix(vec3(1), vec3(0.016, 0.071, 0.29), amount.mul(upper))
+          night.mulAssign(clear)
+          sundiscColor.mulAssign(clear)
+        }
         texColor.assign(graded.add(sundiscColor.mul(airOnly)).add(night))
         if (includeLegacyIceHalo) {
           If(optics.z.greaterThan(0).and(openSky).and(airOnly.greaterThan(0)), () => {
@@ -1954,7 +1998,11 @@ export class AlienSkyMesh extends Mesh {
         // The painted deck (sky.paintedDeck above 0, issue 954): the march's own deck in place of the dome's
         // noise clouds, composited as the post chain composites the volume, so both levels show one sky.
         // A build flag, not a shader test: at 0 this block is not in the graph and the one below is as shipped.
-        if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
+        if (volcanic) {
+          If((this.volcanicVent as N).w.greaterThan(0).and(openSky), () => {
+            volcanicDeck(volcanic, texColor, direction, sunDir, this.volcanicVent, this.volcanicSpire, this.volcanicStorm, this.starExposure, noise)
+          })
+        } else if (includePaintedDeck) If((this.paintedDeck.mode as N).greaterThan(0.5).and(coverage.greaterThan(0.0)).and(this.cloudVisibility.greaterThan(0)), () => {
           // The deck at its own opacity. Every look term below reads this, never the faded share: a solid cloud
           // at a tenth of its share during a level's cross-fade is still a solid cloud, not a thin edge.
           const deck = (this.paintedDeck.node(direction, cameraPosition, this.haze as never) as N).toVar()
@@ -1981,6 +2029,7 @@ export class AlienSkyMesh extends Mesh {
               speed: this.cloudSpeed, offset: this.cloudOffset,
               glacialSheets: this.cloudGlacialSheets,
               invFadeTop: this.cloudInvFadeTop, scaleOverElev: this.cloudScaleOverElev,
+              mireStretch: (this.mireDomeMorph as N).x,
             }, shell)
             // The cloud's own opacity shapes its look; the share it is drawn at only scales how much of it
             // lands (#954). Shaped from the faded alpha, a cloud fading in was all thin edge, without its
@@ -2074,6 +2123,15 @@ export class AlienSkyMesh extends Mesh {
                 })
                 return cOut
               })() as N).toVar()
+
+              If((this.mireDomeMorph as N).y.greaterThan(0.001), () => {
+                const core = smoothstep(0.16, 0.72, own).toVar()
+                const edgeRim = smoothstep(0.03, 0.24, own).mul(float(1).sub(smoothstep(0.24, 0.65, own)))
+                const bellyDark = core.mul((this.mireDomeMorph as N).y).mul(0.76).mul(dayFactor.mul(0.75).add(0.25))
+                cloudColor.mulAssign(float(1).sub(bellyDark))
+                const rimLuma = max(dot(skyAmbient, vec3(0.2126, 0.7152, 0.0722)), float(0.045))
+                cloudColor.addAssign((this.mireDomeRift as N).mul((this.mireDomeMorph as N).z).mul(edgeRim).mul(rimLuma).mul(0.72))
+              })
 
               const cloudAirShade = float(1).toVar()
               If(this.cloudGlacialDaylight.greaterThan(0.001), () => {
@@ -2184,6 +2242,10 @@ export class AlienSkyMesh extends Mesh {
             If(glowClear.x.greaterThan(0.001), () => {
               clearHere.assign(float(1.0).sub(glowClear.x.mul(smoothstep(glowClear.y, glowClear.z, cosTheta))))
             })
+            if (volcanic && volcanic !== 4) {
+              const thin = volcanic === 1 ? float(1) : this.volcanicObsidian as N
+              clearHere.mulAssign(float(1).sub(thin.mul(smoothstep(-0.08, 0.25, direction.y))))
+            }
             texColor.addAssign(colour.sub(texColor).mul(skyHazeAmount(tau, haze.strength).mul(fade).mul(hazeAir).mul(clearHere)))
           })
         })
@@ -2257,14 +2319,20 @@ export class AlienSkyMesh extends Mesh {
             sunPatch.assign(min(select(atmoOn, atmoU.extra.z, vSunE).mul(Fex), 80.0).mul(colour).mul(lobe).mul(shimmer).mul(keep).mul(peak).mul(fade))
           })
           const mediumCol = vec3(0).toVar()
+          // Downwelling daylight brightens water viewed upward toward Snell's window instead of
+          // forming a flat dark ceiling (#1328); zero at night and under lava.
+          const upWaterGlow = smoothstep(float(-0.15), float(SNELL_EDGE_HI), viewDir.y)
+            .mul(0.55)
+            .mul(smoothstep(0.0, 0.25, sunDir.y))
+          const litWaterTint = this.underwaterTint.mul(float(1).add(upWaterGlow))
           if (inLava) {
             If(inLava, () => {
               mediumCol.assign(callLavaMediumGlow(cameraPosition, viewDir, this.underwaterTint, time))
             }).Else(() => {
-              mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+              mediumCol.assign(scatteredWater(litWaterTint, shafts))
             })
           } else {
-            mediumCol.assign(scatteredWater(this.underwaterTint, shafts))
+            mediumCol.assign(scatteredWater(litWaterTint, shafts))
           }
           outColor.assign(mix(baseOut, mediumCol, medium.mul(float(1).sub(transmission))).add(sunPatch.mul(medium)))
         }
@@ -2406,6 +2474,7 @@ export class AlienSkyMesh extends Mesh {
       const rawLegacyIceHalo = this.optics.value.z > 0 || (sunLookMode !== SUN_LOOK_PHYSICAL && (!leanMobile || canIceHalo))
       if (autoDrop && rawLegacyIceHalo) latchedLegacyIceHalo = true
       const includeLegacyIceHalo = rawLegacyIceHalo || (autoDrop && latchedLegacyIceHalo)
+      const volcanic = volcanicSky(terrainLook)
       return {
         sunLookMode,
         includeIono,
@@ -2422,11 +2491,13 @@ export class AlienSkyMesh extends Mesh {
         includeLegacyIceHalo,
         leanMilkyWay: leanMobile,
         // Not a latch: the selector is changed only behind the settings veil, where a rebuild is covered.
-        paintedLook: paintedDeckLook(),
+        volcanic,
+        // Volcanic skies replace the painted deck. Its settings cannot change this graph.
+        paintedLook: volcanic ? 0 as const : paintedDeckLook(),
         // The painted deck's churn on the room's clock or the page's (sharedTurn, weatherStateNodes.ts): another
         // shader, so another key. It follows sharedWeather(), which moves only behind the settings veil, and these
         // flags are read again every frame. It changes nothing the builder is handed: the deck reads it as it builds.
-        paintedShared: paintedDeckShared(),
+        paintedShared: !volcanic && paintedDeckShared(),
       }
     }
     const skyFlagKey = (f: ReturnType<typeof wantSkyFlags>) =>
@@ -2446,15 +2517,19 @@ export class AlienSkyMesh extends Mesh {
       | (f.leanMilkyWay ? (1 << 19) : 0)
       | (f.paintedLook << 20)
       | (f.paintedShared ? (1 << 22) : 0)
+      | (f.volcanic << 23)
     const getSkyColorNode = (f: ReturnType<typeof wantSkyFlags>) => {
       const key = skyFlagKey(f)
       let cached = skyColorCache.get(key)
       if (!cached) {
+        // Construct the LUT shader before entering the dome's TSL stack. Otherwise r188
+        // appends the LUT raymarch to the very fragment shader it replaces.
+        if (f.useViewLut) ensureViewLut()
         cached = buildSkyColorNode(
           f.sunLookMode, f.includeIono, f.domeAuroraMask, f.includeLimbShafts, f.includeMarsCirrus, f.useViewLut,
           f.includePreethamFallback, f.includeLegacyStars, f.includeTexturedPlanets,
           f.milkyWayLookMode, f.skyLiquidMode,
-          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook,
+          f.includeIceHalo, f.includeLegacyIceHalo, f.leanMilkyWay, f.paintedLook, f.volcanic,
         )
         skyColorCache.set(key, cached)
       }
@@ -2505,6 +2580,8 @@ export class AlienSkyMesh extends Mesh {
         || id === skyAuroraActivity.def.id
         || id === skyAuroraConfluence.def.id
         || id === 'terrain.look'
+        || id === volcanicSkyRegime.def.id
+        || id === worldSeed.def.id
         || id === 'terrain.dry'
         || id === 'terrain.kind'
         || id === 'world.seaKind'

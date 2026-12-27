@@ -92,7 +92,7 @@ describe('In This Build', () => {
     for (const section of sections) expect(sectionFromQuery(new URLSearchParams(sectionLink(section, new URLSearchParams())))).toBe(section)
     expect(sectionFromQuery(forgeRoute(new URLSearchParams('forge=in+this+build')))).toBe('In This Build')
     expect(sectionFromQuery(new URLSearchParams('tab=in%20this%20build'))).toBe('In This Build')
-    for (const category of ['Vegetation', 'Creatures', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
+    for (const category of ['Vegetation', 'NPCs', 'Structures', 'FX']) expect(exhibits.some(e => e.category === category), category).toBe(true)
   })
 
   const playtests = buildManifest.flatMap(f => f.actions.filter((a): a is PlaytestAction => a.kind === 'playtest').map(a => [f.title, a] as const))

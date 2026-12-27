@@ -2,6 +2,7 @@
 # mark.sh <nexus-queue.py>: a mark goes ahead of age, and its record says who set it, when and on whose word. And a newer
 # suite withdraws the older one of its branch also when that branch came only in a bundle, but then only its own thread's.
 # In a throwaway home folder; nothing is started.
+. "$(dirname "$0")/own-folder.sh"
 NEW="$1"; H="$(mktemp -d)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; W="$H/mira-queue/waiting"; mkdir -p "$W"
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 N=$(date +%s)
@@ -36,5 +37,5 @@ ok 'a release branch in a bundle makes no release' '[ "$fake" = None ] && grep -
 ok 'nor does its name on the list `urgent`' '[ "$(branch "$loud")" = fix/13-work ] && grep -q "$loud  [0-9]*. in turn" "$H/fake.txt"'
 ok 'an older commit is not called stale by the name of a branch in a bundle' '[ "$(branch "$before")" = feat/8 ] && grep -q "^base? *$before" "$H/stale.txt"'
 [ "$F" -eq 0 ] && echo "MARK TEST PASS $K/$K" || echo "MARK TEST FAIL $((K - F))/$K"
-export HOME="$REAL_HOME"; [ "$F" -eq 0 ] && rm -rf "$H" || echo "kept: $H"
+export HOME="$REAL_HOME"
 exit "$F"

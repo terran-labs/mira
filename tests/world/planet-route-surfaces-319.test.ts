@@ -18,7 +18,8 @@ import { PLANETS } from '../../src/world/planets'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
-import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor } from '../../src/world/terrain/routeSurface'
+import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from '../../src/world/terrain/routeSurface'
+import { RECIPE_IDS } from '../../shared/recipes'
 import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { buildStages, validateShaderMesh } from '../lib/shaderScope'
 
@@ -29,6 +30,13 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
   afterEach(() => {
     params.set(qualityProfile.def.id, savedProfile)
     params.set(qualityLevel.def.id, savedLevel)
+  })
+
+  it('lays basalt only on automatic routes in Fire and saved Obsidian worlds', () => {
+    for (const [look, recipe] of RECIPE_IDS.entries()) {
+      expect(volcanicMasonry(look, 1), recipe).toBe(recipe === 'volcanic' || recipe === 'obsidian')
+      for (const override of [0, 2, 3, 4]) expect(volcanicMasonry(look, override), recipe).toBe(false)
+    }
   })
 
   it('registers a distinct, finite procedural road surface configuration for every planet biome', () => {
@@ -115,14 +123,14 @@ describe('Multi-biome procedural planet road surfaces (#319)', () => {
       for (const [profile, level] of [[1, 2], [2, 4]] as const) {
         params.set(qualityProfile.def.id, profile)
         params.set(qualityLevel.def.id, level)
-        for (const look of [0, 1, 3, 4, 7, 8]) {
+        for (const look of [0, 1, 3, 4, 5, 7, 8]) {
           const tm = createTerrainMaterial()
           try {
             tm.setLook(look, look === 0, look === 0, look === 4 ? 1e6 : 120)
             const mesh = new THREE.Mesh(geo, tm.material)
             expect(validateShaderMesh(mesh), `look=${look} prof=${profile} lvl=${level}`).toEqual([])
             if (profile === 1 && level <= 3) {
-              const { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder)
+              const { fragment } = buildStages(mesh, THREE.WGSLNodeBuilder, [], ['shader-f16'])
               // Mobile <= High must stay free of Voronoi cells() loops in the road-look branch
               expect((fragment.match(/\bfor\s*\(|\bloop\b/g) ?? []).length, `look=${look} mobile loops`).toBe(0)
             }

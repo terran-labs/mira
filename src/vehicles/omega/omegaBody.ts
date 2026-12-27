@@ -15,6 +15,7 @@
  * are drawn by omegaWheels.ts and sprung, steered and driven by Omega.ts. The spare on the gate is the body's.
  */
 import * as T from 'three/webgpu'
+import { DEFAULT_SKIN } from '../../../shared/protocol'
 import { retire } from '../../core/retire'
 import { ReyDriver } from '../drivers/ReyDriver'
 import { GeckoDriver, addGeckoSilhouette } from '../drivers/GeckoDriver'
@@ -121,6 +122,8 @@ export interface OmegaSculptedParts {
 export class OmegaBody {
   readonly object = new T.Group()
   driver: GeckoDriver | ReyDriver
+  private driverSkin = DEFAULT_SKIN
+  private distantSkin?: T.Color
   private transferDriverHidden = false
   readonly roof: OmegaRoof
   readonly is6x6: boolean
@@ -380,7 +383,7 @@ export class OmegaBody {
     b.box(m.trim, [OMEGA.width - 0.42, 0.26, 0.34], [0, belt - 0.08, screenZ + 0.22])
     for (const x of [-0.45, 0.45]) b.box(m.seat, [0.48, 0.7, 0.16], [x, OMEGA_SEAT[1] + 0.2, OMEGA_SEAT[2] + 0.24])
     b.add(m.tyre, new T.CylinderGeometry(OMEGA.wheelRadius, OMEGA.wheelRadius, OMEGA.wheelWidth, 12), [0, 0.12, rear + OMEGA.wheelWidth / 2 + 0.02], [Math.PI / 2, 0, 0])
-    addGeckoSilhouette(b, OMEGA_SEAT)
+    this.distantSkin = addGeckoSilhouette(b, OMEGA_SEAT)
     // The glass: the screen, the rear window and one pane a side.
     b.box(m.glass, [OMEGA.width - 0.5, roofY - belt - 0.1, 0.02], [0, (roofY + belt) / 2, screenZ + 0.03], [-0.1, 0, 0])
     b.box(m.glass, [OMEGA.width - 0.5, roofY - belt - 0.14, 0.02], [0, (roofY + belt) / 2, cabinRear - 0.03])
@@ -416,6 +419,7 @@ export class OmegaBody {
     if (this.driver instanceof ReyDriver) return
     const proxy = this.driver
     this.driver = new ReyDriver(OMEGA_SEAT)
+    this.syncDriverColors()
     this.driver.object.userData.rideSuppressed = proxy.object.userData.rideSuppressed
     this.near = this.near.map(part => part === proxy.object ? this.driver.object : part)
     proxy.object.removeFromParent()
@@ -781,14 +785,20 @@ export class OmegaBody {
    * top of the doors, the trim, and the spare's black outer rim. Inside, the trim's hue tints the
    * cabin, seats and the lighter trim, much more faintly (trimTint.ts).
    */
-  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation): void {
-    if (this.driver instanceof ReyDriver) {
-      const hex = (value: T.ColorRepresentation) => '#' + new T.Color(value).getHexString()
-      this.driver.rig.setColors(hex(body), hex(accent), trim === undefined ? undefined : hex(trim))
-    }
+  setColors(body: T.ColorRepresentation, accent: T.ColorRepresentation, trim?: T.ColorRepresentation, skin = this.driverSkin): void {
+    this.driverSkin = skin
     this.paint.color.set(body)
     this.hook.color.set(accent)
     if (trim !== undefined) { this.trimColour.set(trim); this.applyTrim() }
+    this.syncDriverColors()
+  }
+
+  private syncDriverColors(): void {
+    this.distantSkin?.set(this.driverSkin)
+    if (this.driver instanceof ReyDriver) {
+      this.driver.rig.setColors('#' + this.paint.color.getHexString(), '#' + this.hook.color.getHexString(),
+        '#' + this.trimColour.getHexString(), this.driverSkin)
+    } else this.driver.skinColor.set(this.driverSkin)
   }
 
   /** The trim colour last given (gloss black until then), and the interior's own colours it tints. */

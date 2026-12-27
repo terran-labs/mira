@@ -15,7 +15,7 @@ import { roadWaypoint, type RoadTerrain, type RoadPoint } from './navigation'
 import type { Mind } from './mind/Mind'
 import { SolidAvoidBuffer, solidAvoidMargin } from './mind/obstacleSteer'
 import {
-  WildlifeAvoidBuffer, WILDLIFE_GENTLE_SPEED, wildlifeBrakePad, wildlifeVehiclePad,
+  WildlifeAvoidBuffer, WILDLIFE_GENTLE_SPEED, WILDLIFE_PASS_RING, wildlifeBrakePad, wildlifeVehiclePad,
   WILDLIFE_SWERVES, WILDLIFE_SWERVE_COS, WILDLIFE_SWERVE_SIN,
 } from './mind/wildlifeSteer'
 import { wildlifeClearanceRay } from '../world/wildlifeRegistry'
@@ -253,6 +253,23 @@ export class BotBrain implements System {
     this.trunkMargin = solidAvoidMargin(vehicle.kind)
     this.wildlifePad = wildlifeVehiclePad(vehicle.kind)
     this.wildlifeBrake = wildlifeBrakePad(vehicle.kind)
+  }
+
+  /** A tag ends at the first bumper touch. Following the speed we just gave the
+   * other vehicle would keep adding throttle as we pushed it along. */
+  private touchingTagTarget(target: Vehicle): boolean {
+    const body = this.vehicle.body, world = this.game.world
+    let touching = false
+    for (let i = 0; i < body.numColliders() && !touching; i++) {
+      const collider = body.collider(i)
+      world.contactPairsWith(collider, other => {
+        if (other.parent() !== target.body) return
+        world.contactPair(collider, other, manifold => {
+          if (manifold.numContacts() > 0) touching = true
+        })
+      })
+    }
+    return touching
   }
 
   /** May a bot stand here: dry, inside the world, not a cliff. */
@@ -918,6 +935,12 @@ export class BotBrain implements System {
     }
   }
   private isGone(v: Vehicle): boolean { return !v.body.isValid() || v === this.vehicle }
+  /** Drive to a place the ordinary way, round whatever stands between, and stay there. Needs a mind. `fresh`: a new trip. */
+  driveTo(dt: number, input: InputState, to: { x: number; y: number; z: number }, radius: number, seconds: number, fresh: boolean): void {
+    if (fresh || this.mind!.activity.kind !== 'hold') this.mind!.hold({ x: to.x, y: to.y, z: to.z }, radius, seconds)
+    this.mood = 'roam'; this.roam(dt, input, this.vehicle.body.translation())
+  }
+
   /** Act on the directive. True when it has driven this step; false to carry on as usual. */
   private steerByDirective(dt: number, input: InputState): boolean {
     const d = this.directive!, mind = this.mind!
@@ -938,8 +961,7 @@ export class BotBrain implements System {
         input.brakes = true
         return true
       case 'goto':
-        if (fresh || mind.activity.kind !== 'hold') mind.hold({ x: d.x, y: d.y, z: d.z }, d.radius, left)
-        this.mood = 'roam'; this.roam(dt, input, here)
+        this.driveTo(dt, input, d, d.radius, left, fresh)
         return true
       case 'avoid':
         if (fresh || mind.activity.kind !== 'flee') mind.flee(d.threat, left)
@@ -1314,7 +1336,8 @@ export class BotBrain implements System {
       const tagging = this.match?.mode === 'tag' && this.match.it === this.vehicle
       const away = (targetVelocity.x * dx + targetVelocity.z * dz) / distance
       const allowed = tagging ? away + Math.max(TAP_SPEED, (distance - KEEP_GAP) * 0.8) : away + (distance - KEEP_GAP) * 0.8
-      trafficLimit = Math.min(trafficLimit, Math.max(0, allowed))
+      trafficLimit = tagging && distance < KEEP_GAP && this.touchingTagTarget(this.target)
+        ? 0 : Math.min(trafficLimit, Math.max(0, allowed))
     }
     if (step) trafficLimit = Math.min(trafficLimit, step.limit)
     // Steer smoothly around solid tree trunks, boulders, and #710 Astra flora trunks while chasing or duckling-following (#762, #798).
@@ -1387,13 +1410,16 @@ export class BotBrain implements System {
           const ux = wdx / wDist, uz = wdz / wDist
           const checkLen = Math.min(wildlifeReach, Math.max(14, wDist))
           const aimInsideBubble = wDist <= wildlifeReach && this.wildlifeObs.pointInsideProtected(wdx, wdz, 1.0)
-          const pathBlocked = this.wildlifeObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen) < Infinity
+          const wantWide = distance > WILDLIFE_PASS_RING + 2
+          const tightBlocked = this.wildlifeObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen, false) < Infinity
+          const wideBlocked = wantWide && this.wildlifeObs.arcHit(this.forward.x, this.forward.z, ux, uz, checkLen, true) < Infinity
           if (aimInsideBubble && wildlifeGuard.nearestMargin < 3.5) {
             // The player or target itself sits right beside wildlife: hold calmly outside the bubble.
             wildlifeYieldOnly = true
             trafficLimit = 0
-          } else if (pathBlocked || aimInsideBubble) {
+          } else if (tightBlocked || wideBlocked || aimInsideBubble) {
             let foundClear = false
+            let tightIdx = -1, tightCx = 0, tightCz = 0
             for (let wi = 1; wi < WILDLIFE_SWERVES.length; wi++) {
               const swerve = WILDLIFE_SWERVES[wi]
               const cs = WILDLIFE_SWERVE_COS[wi], sn = WILDLIFE_SWERVE_SIN[wi] * this.wildlifeSwerveSide
@@ -1404,7 +1430,12 @@ export class BotBrain implements System {
               if (!afloat && !isSafeGround(this.terrain, px, pz)) continue
               if (!afloat && this.navigator && !this.navigator.passable(px, pz, GROUND_PROFILE)) continue
               if (this.solidObs.count > 0 && this.solidObs.arcHit(this.forward.x, this.forward.z, cx, cz, Math.min(12, checkLen)) < Infinity) continue
-              if (this.wildlifeObs.arcHit(this.forward.x, this.forward.z, cx, cz, checkLen) < Infinity) continue
+              if (this.wildlifeObs.arcHit(this.forward.x, this.forward.z, cx, cz, checkLen, false) < Infinity) continue
+              if (wantWide && Math.abs(swerve) <= 1.05 && this.wildlifeObs.arcHit(this.forward.x, this.forward.z, cx, cz, checkLen, true) < Infinity) {
+                if (tightIdx < 0) { tightIdx = wi; tightCx = cx; tightCz = cz }
+                continue
+              }
+              if (wantWide && Math.abs(swerve) > 1.05 && tightIdx >= 0) break
               if (swerve < 0) this.wildlifeSwerveSide = -this.wildlifeSwerveSide
               const stepDist = Math.max(11, Math.min(wDist, 18))
               aimX = here.x + cx * stepDist
@@ -1414,7 +1445,16 @@ export class BotBrain implements System {
               foundClear = true
               break
             }
-            if (!foundClear && wildlifeGuard.near) {
+            if (!foundClear && tightIdx >= 0 && (tightBlocked || aimInsideBubble)) {
+              if (WILDLIFE_SWERVES[tightIdx] < 0) this.wildlifeSwerveSide = -this.wildlifeSwerveSide
+              const stepDist = Math.max(11, Math.min(wDist, 18))
+              aimX = here.x + tightCx * stepDist
+              aimZ = here.z + tightCz * stepDist
+              wildlifeSwerved = true
+              trafficLimit = Math.min(trafficLimit, 8.5, wildlifeGuard.speedLimit)
+              foundClear = true
+            }
+            if (!foundClear && (tightBlocked || aimInsideBubble) && wildlifeGuard.near) {
               wildlifeYieldOnly = true
               trafficLimit = 0
             }

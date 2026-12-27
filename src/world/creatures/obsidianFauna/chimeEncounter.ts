@@ -6,7 +6,7 @@ import {
 } from '../../../../shared/creatureEvents'
 import { isBotId, type WireVehicleKind } from '../../../../shared/protocol'
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
-import { CHIME_STRIDES } from '../../chime/singer'
+import { CHIME_INTAKE as intake, CHIME_STRIDES } from '../../chime/singer'
 import { creatureRoom, takeCreatureEvent } from '../events'
 
 /** The first turn of the head precedes the closer, sung reply. */
@@ -55,7 +55,6 @@ const ease = (t: number) => {
 // The ash plates speak at 0, 4, 8 and 12 seconds on a thirty second loop.
 // Begin the intake before each plate moves. Finish the release before the
 // following intake, including at the seam of the room clock.
-const intake = 1.42
 export function chimeCue(breathAt: number, now: number, plate: number, visitorId?: number, vehicle?: WireVehicleKind): ChimeCue {
   const noteAt = breathAt + intake, endAt = noteAt + 2.1
   const gain = ease((now-noteAt)/.55) * ease((endAt-now)/1.04)

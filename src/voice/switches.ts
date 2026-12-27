@@ -8,6 +8,8 @@ export interface VoiceSwitches {
   echoCancellation: boolean
   /** ?voicerelay=1 */
   relayOnly: boolean
+  /** ?voicedtx=0 keeps sending through silence, to compare (#857). Left out means on. */
+  dtx?: boolean
 }
 
 export function voiceSwitches(query: URLSearchParams): VoiceSwitches {
@@ -16,6 +18,7 @@ export function voiceSwitches(query: URLSearchParams): VoiceSwitches {
     listenOnly: query.get('voicelisten') === '1',
     echoCancellation: query.get('voiceec') !== '0',
     relayOnly: query.get('voicerelay') === '1',
+    dtx: query.get('voicedtx') !== '0',
   }
 }
 

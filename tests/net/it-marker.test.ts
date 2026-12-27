@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
-import { ItMarker, buildItMarkerGeometry, PART_BEAM, PART_GEM, PART_HALO } from '../../src/net/ItMarker'
+import { ItMarker, buildItMarkerGeometry } from '../../src/net/ItMarker'
 import type { Game } from '../../src/core/Game'
 import {
   itMarkerTarget, itMarkerVisible, localMarkerLift,
@@ -65,29 +65,22 @@ describe('local marker placement', () => {
 
 describe('it marker geometry', () => {
   const g = buildItMarkerGeometry()
-  const part = g.getAttribute('itPart'), pos = g.getAttribute('position'), nor = g.getAttribute('normal'), mark = g.getAttribute('itMark')
-
-  it('is one non-indexed buffer holding gem, halo and beam, gem first', () => {
-    expect(g.index).toBeNull()
-    expect(pos.count % 3).toBe(0)
-    const ids = new Set<number>()
-    for (let i = 0; i < part.count; i++) ids.add(part.getX(i))
-    expect([...ids]).toEqual([PART_GEM, PART_HALO, PART_BEAM])
-    expect(g.groups.length).toBe(0) // one material, one draw
-  })
-  it('winds every triangle so its front face points along its normal', () => {
-    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), n = new THREE.Vector3()
-    for (let i = 0; i < pos.count; i += 3) {
-      a.fromBufferAttribute(pos, i); b.fromBufferAttribute(pos, i + 1); c.fromBufferAttribute(pos, i + 2)
-      n.fromBufferAttribute(nor, i).add(c.clone().fromBufferAttribute(nor, i + 1)).add(c.clone().fromBufferAttribute(nor, i + 2))
-      const face = b.clone().sub(a).cross(c.clone().sub(a))
-      expect(face.dot(n)).toBeGreaterThan(0)
+  it('leaves daylight between the emblem and the fading ends of the filament', () => {
+    const profile = g.getAttribute('optics'), p = g.getAttribute('position')
+    let top = -Infinity, foot = Infinity, end = -Infinity, peak = 0
+    for (let i = 0; i < p.count; i++) {
+      if (profile.getZ(i) === 0) top = Math.max(top, p.getY(i))
+      else {
+        foot = Math.min(foot, p.getY(i))
+        end = Math.max(end, p.getY(i))
+        peak = Math.max(peak, profile.getY(i))
+      }
     }
-  })
-  it('runs the beam from 0 at its foot to 1 at the top', () => {
-    let lo = Infinity, hi = -Infinity
-    for (let i = 0; i < part.count; i++) if (part.getX(i) === PART_BEAM) { lo = Math.min(lo, mark.getY(i)); hi = Math.max(hi, mark.getY(i)) }
-    expect([lo, hi]).toEqual([0, 1])
+    expect(foot).toBeGreaterThan(top)
+    expect(peak).toBeGreaterThan(0)
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) === foot || p.getY(i) === end) expect(profile.getY(i)).toBe(0)
+    }
   })
 })
 

@@ -79,27 +79,16 @@ export interface FireGround {
   animals?: { clear: (x: number, z: number, radius: number) => boolean; sea: number }
 }
 
-type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly GrottoSite[], ground?: FireGround]
+export type WarmGrove = { precompileMeshes(camera: T.Camera): Iterable<T.Mesh> }
+type GroveWorld = [scene: T.Scene, sampler: HeightSampler, grottos: readonly GrottoSite[], ground?: FireGround, stage?: (grove: WarmGrove) => void]
 
 export const createObsidianGrove = (...world: GroveWorld) => drain(obsidianGroveSteps(...world))
 
 /** `createObsidianGrove`, a clump of plants, a shape or a few matrices at a time (#866). Closed early, it leaves nothing behind. */
 export const obsidianGroveSteps = (...world: GroveWorld) => orTakenBack(made => build(made, ...world))
 
-function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]: GroveWorld) {
-  // Fire's own trees, ferns and cycads were there first. The old glass world has none.
-  // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
-  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN, { grottos }) : []
+function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground, stage]: GroveWorld) {
   const onFire = Math.round(sampler.data.settings.look) !== LOOK_OBSIDIAN
-  const animals = onFire ? ground?.animals : undefined
-  const herd = animals ? yield* plantsLeaveBareSteps(sampler.data, sampler, animals.sea, animals.clear, forest.map(fireFootprint)) : []
-  const planned = yield* obsidianPlantSiteSteps(sampler.data, sampler, grottos,
-    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
-    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined, herd)
-  const bare = bankMarginNow()
-  const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
-  if (!sites.length) return null
-  yield
   const size = sampler.data.size, half = size / 2
   const skin = obsidianSurface(size)
   const group = new T.Group()
@@ -128,13 +117,48 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]
     meshes.push(mesh)
     return { mesh, cost: geometry.index!.count / 3, held: [] as (Near | undefined)[], count: 0, dirty: false }
   }
+  // The distant moss supplies the actual vertex layout for both warm meshes.
+  // Submit these before planning sites, then reuse the geometry in the grove.
+  const moss = growPlant('moss', 2, onFire)
+  shapes.push(moss)
+  const forward = new T.Vector3(), matrix = new T.Matrix4(), scale = new T.Matrix4()
+  // One of the two casts a shadow, so the shadow's own pipeline is ready before play as well.
+  const warm = [true, false].map(casts => {
+    const { mesh } = batch(moss, 'Obsidian flora warm-up')
+    mesh.castShadow = casts
+    return mesh
+  })
+  function* precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
+    camera.getWorldDirection(forward).multiplyScalar(4).add(camera.position)
+    for (const mesh of warm) {
+      mesh.setMatrixAt(0, matrix.makeScale(0.001, 0.001, 0.001).setPosition(forward))
+      mesh.instanceMatrix.needsUpdate = true
+      mesh.count = 1
+      yield mesh
+    }
+  }
+  stage?.({ precompileMeshes })
+  yield
+
+  // Fire's own trees, ferns and cycads were there first. The old glass world has none.
+  // They are planned as every client plans them: the bank a player keeps bare on their own screen moves nothing (#1093).
+  const forest = ground ? yield* fireSiteSteps(sampler, ground.liquid, ground.banks, FIRE_BANK_MARGIN, { grottos }) : []
+  const animals = onFire ? ground?.animals : undefined
+  const herd = animals ? yield* plantsLeaveBareSteps(sampler.data, sampler, animals.sea, animals.clear, forest.map(fireFootprint)) : []
+  const planned = yield* obsidianPlantSiteSteps(sampler.data, sampler, grottos,
+    forest.map(p => ({ x: p.x, z: p.z, radius: fireRadius(p.kind, p.scale) })),
+    ground && onFire ? emberSprouts(sampler, ground.banks) : undefined, herd)
+  const bare = bankMarginNow()
+  const sites = ground && bare > LAVA_CLEAR ? clearOfBanks(planned, p => p.radius, bare, ground.banks) : planned
+  if (!sites.length) { dispose(); return null }
+  yield
   const batches: ReturnType<typeof batch>[][] = []
   for (const kind of OBSIDIAN_KINDS) {
     const tiers: ReturnType<typeof batch>[] = []
     for (const tier of [0, 1, 2] as Tier[]) {
       yield
-      const shape = growPlant(kind, tier, onFire)
-      shapes.push(shape)
+      const shape = kind === 'moss' && tier === 2 ? moss : growPlant(kind, tier, onFire)
+      if (shape !== moss) shapes.push(shape)
       tiers.push(batch(shape, `Obsidian ${kind} ${['near', 'middle', 'far'][tier]}`))
     }
     batches.push(tiers)
@@ -170,14 +194,6 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]
     near.sort((a, b) => a.d - b.d)
   }
 
-  const forward = new T.Vector3(), matrix = new T.Matrix4(), scale = new T.Matrix4()
-  // One of the two casts a shadow, so the shadow's own pipeline is ready before play as well.
-  const warm = [true, false].map(casts => {
-    const { mesh } = batch(batches[4][2].mesh.geometry, 'Obsidian flora warm-up')
-    mesh.castShadow = casts
-    return mesh
-  })
-
   return {
     sites, skin, group,
     /** Triangles and draws of the last update, and how many of those draws each shadow cascade repeats. */
@@ -186,15 +202,7 @@ function* build(made: { drop: () => void }, ...[scene, sampler, grottos, ground]
       for (const b of all) if (b.count) { triangles += b.count * b.cost; draws++; if (b.mesh.castShadow) shadows++ }
       return { triangles, draws, shadows }
     },
-    *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
-      camera.getWorldDirection(forward).multiplyScalar(4).add(camera.position)
-      for (const mesh of warm) {
-        mesh.setMatrixAt(0, matrix.makeScale(0.001, 0.001, 0.001).setPosition(forward))
-        mesh.instanceMatrix.needsUpdate = true
-        mesh.count = 1
-        yield mesh
-      }
-    },
+    precompileMeshes,
     update(dt: number, camera: T.PerspectiveCamera) {
       // A paused game passes no time: the wind and the light hold exactly where they were.
       if (dt > 0) {

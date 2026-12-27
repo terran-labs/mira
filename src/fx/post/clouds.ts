@@ -20,7 +20,7 @@ import type { SunSource } from './PostChain'
 import { postCloudBase, postCloudDepth, postClouds, postCloudUpsample } from './params'
 import { marchSetting } from './cloudHandover'
 import { cloudDepthUV, cloudVolumeStrata, type CloudSharedView } from './cloudStrata'
-import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend } from './cloudOrbit'
+import { cloudDeckRayLimit, cloudLimbVisibility, cloudOrbitBlend, cloudPlanetRayLimitNode } from './cloudOrbit'
 import { cloudCompositeHdr } from './sunGlare'
 import { fastPeriodicNoise3 } from '../../core/shaderF16'
 
@@ -396,8 +396,7 @@ export function cloudVolume(
         })
         // Clouds on the far side must not shine through the opaque planet body (only downward rays can hit it).
         If(direction.y.lessThan(0), () => {
-          const planet = sphereHitsFrom(b, relSq, radius).toVar()
-          If(planet.y.greaterThanEqual(planet.x).and(planet.x.greaterThan(0)), () => { end.assign(min(e0, planet.x)) })
+          end.assign(cloudPlanetRayLimitNode(e0, origin.y, b, radius))
           If(orbitBlend.greaterThan(0), () => {
             deckVisibility.assign(cloudLimbVisibility(orbitBlend, relY.mul(invR), length(direction.xz)))
           })

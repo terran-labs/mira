@@ -48,6 +48,8 @@ import { eitherSideNormal, eitherSideOpaque, oneProgramBothSides, oneProgramEith
 import { PALETTE_SLOTS, paletteSum, paletteWeights } from './palette'
 import { showroomLights } from './showroomLights'
 import { DynamicMeshBatch } from './dynamicBatch'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled } from '../../fx/gi/ddgiParams'
 
 /**
  * Player-facing paint controls. Each drives a shader uniform, so a change shows on the next
@@ -205,7 +207,8 @@ params.onChange(id => { if (id.startsWith('gfx.') || id.startsWith('post.')) cov
 /** Record the real close-up draws while preserving the renderer objects that performed them. */
 export function drawCoveredShowroom(root: T.Object3D, scene: T.Scene, camera: T.Camera, draw: () => void): void {
   const quality = effectiveQuality(), revision = coveredRevision, level = graphicsLevel.value, environment = scene.environment
-  const context = { quality, revision, level, environment }
+  const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+  const context = { quality, revision, level, environment, fogNode }
   const restore: (() => void)[] = [], submitted = new Map<T.Mesh, { geometry: T.BufferGeometry; material: T.Material; shadowDrawn: boolean }>()
   root.traverseVisible(object => {
     if (!(object instanceof T.Mesh) || Array.isArray(object.material) || !paintOf.has(object)) return
@@ -1575,10 +1578,14 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
         if (!envLighting) return null
         const baseSetup = envLighting.setup.bind(envLighting)
         envLighting.setup = (b: N) => {
-          baseSetup(b)
+          // r188 shares irradiance with ambient lights. Scale only this environment's contribution.
+          const ambient = b.context.irradiance
+          const sky = vec3(0).toVar()
+          b.context.irradiance = sky
+          try { baseSetup(b) } finally { b.context.irradiance = ambient }
           const envGain = float(1).add(slotMetalMask.mul(+(METALLIC_ENV_GAIN - 1).toFixed(4)))
           b.context.radiance.mulAssign(envGain)
-          b.context.iblIrradiance.mulAssign(envGain)
+          ambient.addAssign(sky.mul(envGain))
           const cc = b.context.lightingModel?.clearcoatRadiance
           if (cc) cc.mulAssign(envGain)
         }
@@ -1766,7 +1773,15 @@ function build(sources: readonly Standard[], merged: boolean, tier: 1 | 2 | 3, m
   }
   material.colorNode = color
   const baseEmissive = stator ? emission.add(stator.glow) : authoredEmission ?? emission
-  material.emissiveNode = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  let finalEmissive = metallicSparkle ? baseEmissive.add(metallicSparkle) : baseEmissive
+  // 2-cascade toroidal DDGI diffuse bounce & undercarriage occlusion (#1339).
+  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
+  if (ddgiCompiledEnabled() && !material.transparent && !roles.every(r => r === 'glow' || r === 'canopy' || r === 'glass')) {
+    const ddgi = sampleDdgiNode(positionWorld, normalWorld, true).toVar()
+    material.aoNode = material.aoNode ? (material.aoNode as N).mul(ddgi.w) : ddgi.w
+    finalEmissive = finalEmissive.add((color as N).mul(float(1).sub(metalness)).mul(ddgi.xyz))
+  }
+  material.emissiveNode = finalEmissive
   material.roughnessNode = clamp(roughness, .04, 1)
   material.metalnessNode = metalness
   if (heights.size || flaky) material.normalNode = normal
@@ -2190,6 +2205,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgiCompiledEnabled() ? 'ddgi' : '',
     ].join('|') + (interpolatePackedColor ? '|interpolatedBase' : '')
   }
   if (merged && tier > 0 && canUseTyrePalette(sources, roles, accent)) {
@@ -2200,6 +2216,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       instanced ? 'instanced' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '',
       decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '',
       m?.side ?? 0, m?.transparent ? 't' : '', m?.opacity ?? 1, m?.flatShading ? 'flat' : '',
+      ddgiCompiledEnabled() ? 'ddgi' : '',
     ].join('|')
   }
   const surfaces = sources.map((m, i) => {
@@ -2227,7 +2244,7 @@ function signature(sources: readonly Standard[], merged: boolean, tier: number, 
       m.userData.accentMask === true ? 'mask' : '', m.side, m.transparent ? 't' : '', m.opacity, m.flatShading ? 'flat' : '', m.forceSinglePass ? '1p' : '',
     ].join(':')
   })
-  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ...surfaces].join('|')
+  return [tier, merged ? 'merged' : '', instanced ? 'instanced' : '', accent ? 'accent' : '', paintCanopy.value ? 'field' : 'glass', heated ? 'heat' : '', decorationIdOf(decorate), stator ? `stator:${stator.tip}` : '', ddgiCompiledEnabled() ? 'ddgi' : '', ...surfaces].join('|')
 }
 
 /** Runs the shared night and lava passes over whatever materials the meshes currently hold. */
@@ -2488,7 +2505,8 @@ export function applyShowroom(root: T.Object3D, decorate: Decorate, sharePlainPa
         }
         const set = tiers[tier]!, group = new T.Group(), seen = new Set<string>()
         group.name = 'Showroom warm'; group.scale.setScalar(WARM_SCALE)
-        const context = { quality, revision: coveredRevision, level, environment: scene.environment }
+        const fogNode = (scene as T.Scene & { fogNode?: unknown }).fogNode ?? null
+        const context = { quality, revision: coveredRevision, level, environment: scene.environment, fogNode }
         const shadowsOn = params.get('gfx.shadowQuality')?.value !== 0
         for (const e of entries) {
           if (reducedDetail.has(e.mesh)) continue

@@ -227,14 +227,15 @@ describe.each(SEEDS)('Tropic, seed %i', seed => {
   })
 })
 
-it('leaves the public Fire mushrooms clear of the plants the herd plans around', () => {
+it('keeps Fire free of woodland mushroom grottos (#1296) and keeps Fire plants clear of each other', () => {
   const seed = canonicalSeed('volcanic')
   applyPlanet('volcanic', seed)
   snapSeaLevel()
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   const sampler = new HeightSampler(data), space = new PlantSpace(data.size)
   const sites = plantGrottos(sampler, plantGround(sampler, seaLevel()).liquid)
-  expect(sites.length).toBeGreaterThan(0)
+  // Biome Canon P1 #3 (#1296): woodland mushroom stands are excluded from Fire (volcanic).
+  expect(sites).toEqual([])
   reserveMushrooms(space, sites, data.seed)
   for (const plant of firePlantSites(sampler, seaLevel())) {
     const room = firePlantStack(plant)

@@ -8,14 +8,15 @@
  * rims, canyon/mesa talus aprons, and clustered rocky plains, leaving open aeolian megaripple
  * corridors and strictly clearing roads, pads, monuments, arches, caves, and caverns.
  */
+import { clearsWater } from './rockWater'
 import { wrapCoord } from '../../../shared/wrap'
 import { nearCavern } from './caves/cavernLayout'
 import type { TerrainData } from './generate'
-import { LOOK_MARS } from './marsRegolith'
 import { fbm, hash2, subSeed } from './noise'
 import { PAD_SURFACE_RADIUS, ROAD_FLAT_HALF } from './roadConstants'
 import type { HeightSampler } from './sampler'
 import { SceneryOccupancy, structuralOccupancy } from './sceneryOccupancy'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 export interface MarsRock {
   x: number
@@ -74,7 +75,8 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
  * Returns an empty array for any non-Mars planet (`look !== 9`).
  */
 export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
-  if (Math.round(data.settings.look) !== LOOK_MARS) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
+  if (data.marsRocks) return data.marsRocks
 
   const worldSize = data.size
   const half = worldSize * 0.5
@@ -130,7 +132,7 @@ export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsR
   ): boolean => {
     if (out.length >= MARS_ROCK_MAX_COUNT) return false
     const radius = Math.max(sx, sz) * 0.88
-    if (!isClear(x, z, radius)) return false
+    if (!isClear(x, z, radius) || !clearsWater(data, x, z, 1.4 * Math.max(sx, sy, sz))) return false
 
     const hC = sampler.heightAndNormalAt(x, z, normal)
     if (!Number.isFinite(hC) || hC < 1.5) return false

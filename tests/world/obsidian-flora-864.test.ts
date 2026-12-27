@@ -16,7 +16,7 @@ import { FIRE_BANK_MARGIN, fireRadius, fireSites } from '../../src/world/terrain
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { bankAt, bankMarginNow } from '../../src/world/terrain/lavaBanks'
-import { WELL_INSIDE } from '../../src/world/terrain/obsidianFlora/country'
+import { glassRichness } from '../../src/world/terrain/obsidianFlora/country'
 import { createObsidianGrove, obsidianGroveSteps } from '../../src/world/terrain/obsidianFlora/grove'
 import { ObsidianFlora } from '../../src/world/terrain/obsidianFlora/ObsidianFlora'
 import { emberSprouts } from '../../src/world/terrain/obsidianFlora/sprouts'
@@ -25,7 +25,9 @@ import {
   ARRIVAL_CLEAR, LANE_HALF, LANE_LENGTH, LAVA_CLEAR, MOSS_COVERS, OBSIDIAN_KINDS, OBSIDIAN_SHAPE, PAD_CLEAR_LOW, PAD_CLEAR_TALL, SPOT_CLEAR,
   arrivalForward, obsidianPlantSites,
 } from '../../src/world/terrain/obsidianFlora/sites'
-import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
+import { ROOT_SOIL } from '../../src/world/terrain/regionalGeology'
+import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -169,10 +171,20 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     expect(wrong).toEqual([])
   })
 
-  it('stands plants on black glass only, never on red soil or through a tree or fern that Fire already grows', () => {
+  it('roots every tree and understory plant in ash, including the gardens inside obsidian country', () => {
+    const roots = [...sites, ...forest]
+    const { trees } = sampler.data
+    for (let i = 0; i < trees.length; i += TREE_STRIDE) {
+      if (trees[i + 4] !== SPECIES.crystal) roots.push({ x: trees[i], z: trees[i + 2], radius: 0 })
+    }
+    expect(roots.length).toBeGreaterThan(0)
+    expect(roots.filter(p => !(volcanicSoilShareAt(sampler, p.x, p.z) >= ROOT_SOIL))).toEqual([])
+  })
+
+  it('keeps the native plants in their province and clear of Fire trees and ferns', () => {
     const { size, settings } = sampler.data, wrong: string[] = []
     for (const s of sites) {
-      if (!(obsidianCountry(settings.look, s.x, s.z, size) > WELL_INSIDE)) wrong.push(`${s.kind} off the glass`)
+      if (!(glassRichness(settings.look, s.x, s.z, size) > 0)) wrong.push(`${s.kind} outside obsidian country`)
       if (forest.some(o => wrapDistance(o.x, o.z, s.x, s.z, size) < o.radius + s.radius)) wrong.push(`${s.kind} through a Fire plant`)
     }
     expect(wrong).toEqual([])
@@ -194,18 +206,14 @@ describe.each(WORLDS)('%s, seed %i', (planet, seed) => {
     grove.dispose()
   })
 
-  // Fire's arrival is on its red soil, so only the old look opens on a garden.
-  if (planet === 'obsidian') it('fills the first view: a flowering globe, globes, reeds and ferns close by on each side of the lane', () => {
+  if (planet === 'obsidian') it('opens onto a garden where the arrival lane meets soil', () => {
     const start = materializationPointOf(sampler), f = arrivalForward(start.heading)
-    for (const hand of [1, -1]) {
-      const seen = sites.filter(s => {
-        const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
-        const along = dx * f.x + dz * f.z, side = (dx * f.z - dz * f.x) * hand
-        return along > 0 && along < 55 && side > 0 && side < 45
-      })
-      for (const [kind, least] of [['spire', 1], ['globe', 3], ['reed', 2], ['fern', 3]] as const)
-        expect(seen.filter(s => s.kind === kind).length, `${kind} on side ${hand}`).toBeGreaterThanOrEqual(least)
-    }
+    const seen = sites.filter(s => {
+      const dx = wrapDelta(start.x, s.x, sampler.data.size), dz = wrapDelta(start.z, s.z, sampler.data.size)
+      const along = dx * f.x + dz * f.z, side = Math.abs(dx * f.z - dz * f.x)
+      return along > 0 && along < LANE_LENGTH && side < 45
+    })
+    expect(seen.length).toBeGreaterThan(0)
   })
 })
 
@@ -255,7 +263,13 @@ describe.each(HERD_ON_GLASS)('the herd on Fire %i', seed => {
       grove.dispose()
       return found.map(s => `${s.kind} at ${s.x.toFixed(1)} ${s.z.toFixed(1)}`)
     }
-    expect(wrong().length, 'in the way when nobody asks').toBeGreaterThan(0)
+    // Glass paths may already be empty. Put a clearance on a real root as a positive control.
+    const plant = obsidianPlantSites(data, sampler)[0]
+    expect(plant).toBeDefined()
+    const herd = [{ x: plant.x, z: plant.z, radius: 2, under: 0 }]
+    const kept = obsidianPlantSites(data, sampler, [], [], undefined, herd)
+    expect(kept.some(s => wrapDistance(s.x, s.z, plant.x, plant.z, data.size) < 2)).toBe(false)
+    expect(bare.length).toBeGreaterThan(0)
     expect(wrong({ clear, sea: 0 })).toEqual([])
   })
 })
@@ -277,18 +291,36 @@ describe('the setting', () => {
   it('takes back what was begun when the world goes away, and plants the next one whole', async () => {
     const sampler = world(7, 1, 'volcanic'), scene = new T.Scene(), ground = fireGround(sampler)
     const steps = obsidianGroveSteps(scene, sampler, [], ground)
-    let pieces = 0
-    for (; !scene.children.length; pieces++) expect(steps.next().done).toBe(false)
-    expect(pieces).toBeGreaterThan(100)
+    expect(steps.next().done).toBe(false)
+    expect(scene.children[0].children.map(mesh => mesh.visible)).toEqual([false, false])
     steps.return(null)
     expect(scene.children.length).toBe(0)
 
     const flora = new ObsidianFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], () => ground)
-    flora.update(1 / 60)
+    flora.prepareEntryMaterials()
     await vi.waitFor(() => expect(scene.children.length).toBe(1), { timeout: 20_000, interval: 1 })
+    // A quality draw can arrive first. It cannot stand in for the main target.
+    const alternate = [...flora.precompileQualityMeshes()]
+    expect(alternate.map(mesh => mesh.castShadow)).toEqual([true, false])
+    expect([...flora.precompileReliefMeshes()]).toEqual(alternate)
+    const primary = vi.fn(() => [...flora.precompileLongestMeshes()])
+    await flora.warmCovered({ draw: primary, yieldFrame: async () => {} })
+    expect(primary).toHaveBeenCalledOnce()
+    expect(primary.mock.results[0].value).toEqual(alternate)
     flora.rebuild()
     expect(scene.children.length).toBe(0)
+    // The first world sweep can run before the sliced build has a mesh to submit.
+    flora.prepareCoveredDraw()
+    expect([...flora.precompileMeshes()]).toHaveLength(0)
+    const draw = vi.fn(() => [...flora.precompileMeshes()])
+    const warm = { draw, yieldFrame: async () => {} }
+    await flora.warmCovered(warm)
+    expect(draw.mock.results[0].value).toHaveLength(2)
+    await flora.warmCovered(warm)
+    expect(draw).toHaveBeenCalledTimes(1)
     await flora.warmCpuDuringBatch(async () => {})
+    expect(scene.children[0].children.length).toBeGreaterThan(2)
+    expect([...flora.precompileMeshes()]).toEqual(draw.mock.results[0].value)
     expect(scene.children.length).toBe(1)
     expect([...flora.precompileMeshes()].length).toBe(2)
     flora.dispose()

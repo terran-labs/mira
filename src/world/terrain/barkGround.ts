@@ -23,11 +23,12 @@
  * to look up. The root's mix is laid over this one.
  */
 import * as T from 'three/webgpu'
-import { If, diffuseColor, diffuseContribution, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
+import { If, diffuseColor, float, mix, modelWorldMatrix, normalView, positionGeometry, positionLocal, property, renderGroup, smoothstep, uniform, varying, varyingProperty, vec2, vec3, vec4 } from 'three/tsl'
 import { defineParam } from '../../../shared/params'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { seaLevel } from '../seaLevel'
 import { paletteFor } from './palettes'
+import { lightLeaf } from './surfaceLook'
 
 /** How far bark takes the colour of its ground. */
 export const barkGroundBlend = defineParam<number>({
@@ -93,12 +94,12 @@ export function lightBarkAtNight(input: N, night: N, builder: T.NodeBuilder): vo
  * there is enough. What glows is added after this. By day it does nothing. `wood` is 1 on bark, and `form` its own
  * ribs and rings round 1 (`barkForm`), or a trunk held up by this would be one flat tone.
  */
-export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N): void {
+export function fillBarkToGround(builder: T.NodeBuilder, wood: N, form: N, groundBounce = 0): void {
   const { directDiffuse, indirectDiffuse } = (builder as N).context.reflectedLight
   const bark = aboveFoot(builder, wood).toVar()
   If(bark.greaterThan(0), () => {
     const shown = directDiffuse.add(indirectDiffuse).dot(vec3(0.2126, 0.7152, 0.0722))
-    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form)).floor.mul(form).mul(bark))
+    indirectDiffuse.addAssign(outdoorMinimum(normalView, diffuseColor.rgb, shown.div(form), groundBounce).floor.mul(form).mul(bark))
   })
 }
 
@@ -114,13 +115,13 @@ const leafFillU = uniform(leafNightFill.value).setGroup(renderGroup).onRenderUpd
  * 1 on leaves and 0 on wood. `form` is its light and dark places round 1; give 1 for a low plant painted in its ground's
  * colours, which is then held exactly as the ground is. Call it once the material has its lighting.
  */
-export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, form?: N): void {
+export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, form?: N, groundBounce = 0, leafFill: N = leafFillU): void {
   const make = material.setupLightingModel
   material.setupLightingModel = function (this: T.MeshStandardNodeMaterial, ...args) {
     const model = make.apply(this, args), indirect = model.indirect
     model.indirect = function (this: T.PhysicalLightingModel, builder: T.NodeBuilder) {
       indirect.call(this, builder)
-      fillBarkToGround(builder, mix(float(1), leafFillU, float(leaf).clamp(0, 1)), form ?? paintForm())
+      fillBarkToGround(builder, mix(float(1), leafFill, float(leaf).clamp(0, 1)), form ?? paintForm(), groundBounce)
     }
     return model
   }
@@ -131,24 +132,32 @@ export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, 
  * the two by metalness, which on a plant is 0: this is the same light without the half it throws away.
  */
 export function plantIndirectSpecular(model: T.PhysicalLightingModel, builder: T.NodeBuilder): void {
-  const { singleScatteringDielectric: single, multiScatteringDielectric: multi } = model as N
-  const { radiance, iblIrradiance, reflectedLight } = (builder as N).context
-  const sky = iblIrradiance.mul(1 / Math.PI)
-  reflectedLight.indirectSpecular.addAssign(radiance.mul(single).add(multi.mul(sky)))
-  reflectedLight.indirectDiffuse.addAssign(diffuseContribution.mul(single.add(multi).oneMinus()).mul(sky))
+  // r188 accounts for diffuse sky light in indirectDiffuse, including energy lost to reflection.
+  const { radiance, reflectedLight } = (builder as N).context
+  reflectedLight.indirectSpecular.addAssign(radiance.mul((model as N).totalScatteringDielectric))
 }
 
 /** The standard lighting for a plant, with bark lit at night as above. By day it adds nothing. */
 export class NightBarkLighting extends T.PhysicalLightingModel {
-  constructor(private readonly night: N, private readonly wood: N, private readonly form: N) { super() }
+  constructor(
+    private readonly night: N,
+    private readonly wood: N,
+    private readonly form: N,
+    private readonly groundBounce = 0,
+    private readonly leafHighlight?: N,
+  ) { super() }
   override direct(input: N, builder: T.NodeBuilder): void {
-    super.direct(input, builder)
+    if (this.leafHighlight) {
+      lightLeaf((leaf) => super.direct(leaf, builder), input, this.leafHighlight)
+    } else {
+      super.direct(input, builder)
+    }
     lightBarkAtNight(input, this.night, builder)
   }
   override indirectSpecular(builder: T.NodeBuilder): void { plantIndirectSpecular(this, builder) }
   override indirect(builder: T.NodeBuilder): void {
     super.indirect(builder)
-    if (this.wood) fillBarkToGround(builder, this.wood, this.form)
+    if (this.wood) fillBarkToGround(builder, this.wood, this.form, this.groundBounce)
   }
 }
 
@@ -233,14 +242,15 @@ export class BarkMaterial extends T.MeshStandardNodeMaterial {
   }
 
   /**
-   * Two numbers a pixel reads, in one input with the foot's share of the sky. The Desert's and the Archipelago's
-   * plants have no input left for that alone. Call it before `rootInGround`, and read the pair in a pixel only: it
-   * is written once the vertex is placed.
+   * Three numbers a pixel reads, in one input with the foot's share of the sky. The Desert's, the Archipelago's and
+   * the Mire's plants have no input left for that alone, nor for how far they are through a change of shape
+   * (`lodFade`, #1015). Call it before `rootInGround`, and read the three in a pixel only: they are written once the
+   * vertex is placed.
    */
-  sharedInput(pair: N): N {
-    const input = varying(vec3(pair, footSkyAt))
-    this.footSky = input.z
-    return input.xy
+  sharedInput(own: N): N {
+    const input = varying(vec4(own, footSkyAt))
+    this.footSky = input.w
+    return input.xyz
   }
 
   // Once three has placed and swayed the vertex. The foot, which wraps this, sets its own number after it.

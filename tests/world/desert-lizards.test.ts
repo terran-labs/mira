@@ -1,0 +1,631 @@
+import * as T from 'three/webgpu'
+import { initPhysics } from '../../src/core/physics'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
+import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import { harness } from '../vehicles2/harness'
+import { period, gridStart, courtStart, tossStart, tagRound, chaseSeconds, restStart, pace } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { court, courtMaterials } from '../../src/world/creatures/drylandFauna/lizards/court'
+import { footprints, inspect, makeRoom, stride, visitor, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
+import { world } from '../../src/world/creatures/drylandFauna/lizards/habitat'
+import { describe, expect, it } from 'vitest'
+import { params } from '../../shared/params'
+import { qualityProfile } from '../../src/core/quality'
+import { wildlifeHorn } from '../../src/world/creatureSounds'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { drain } from '../../src/core/sliced'
+import type { Game, System } from '../../src/core/Game'
+import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
+import { square, matchbook, winner, contact, turnSeconds } from '../../src/world/creatures/drylandFauna/lizards/board'
+import { play, schedule, toss } from '../../src/world/creatures/drylandFauna/lizards/games'
+import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
+import { angleDiff, lap, track, newPose, stand, type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planetRecipes'
+import { faunaGround } from '../../src/world/terrain/faunaGround'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { sharedTerrain } from './sharedTerrain'
+
+const games=schedule(5)
+const site={x:0,y:1,z:0,dx:1,dz:0,seed:5,shore:true}
+
+describe('Desert lizards',()=>{
+  it.each([558900,856324,540219])('finds both kinds of court on Desert seed %i',seed=>{
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const search=territories({data,sampler,stillWater,liquidHeightAt:stillWater})
+    let maxMs=0, slices=0
+    for (;;) {
+      const start=performance.now(), step=search.next()
+      maxMs=Math.max(maxMs,performance.now()-start)
+      slices++
+      if (!step.done) continue
+      const pad=data.layout.spawns[0]
+      const sites=step.value.map(home=>{
+        let wet=0
+        for (let j=0;j<1000;j++) {
+          const a=track(lap*j/1000), p=world(home,a.u,a.v)
+          if (sampler.heightAt(p.x,p.z)<=stillWater(p.x,p.z)) wet++
+        }
+        return {x:home.x,z:home.z,metres:Math.hypot(home.x-pad.x,home.z-pad.z),wet:wet/1000}
+      })
+      console.info('Court survey',JSON.stringify({seed,maxMs,slices,sites}))
+      expect(sites).toHaveLength(2)
+      expect(sites[0].wet).toBeGreaterThan(0)
+      expect(sites[1].wet).toBe(0)
+      break
+    }
+  })
+
+  it.each([0,1])('opens beside court %i with its players ready and distant work deferred',async index=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const site=drain(territories(ctx))[index]
+    const before=wildlifeSourceCount(), scene=new T.Scene(), camera=new T.PerspectiveCamera()
+    camera.position.set(site.x,site.y+1,site.z)
+    let cover!:System
+    const game={scene,camera,add:(system:System)=>{cover=system}} as unknown as Game
+    setWorldPeople(()=>[{id:1,...site}])
+    const system=drain(LIZARDS.create({...ctx,game}))
+    try {
+      const top=scene.getObjectByName('Desert Lizards')!
+      const {groups}=top.userData.fauna
+      expect(wildlifeSourceCount()).toBeGreaterThan(before)
+      expect(top.getObjectByName('hips')).toBeDefined()
+      expect(top.getObjectByName('Lizard Games')).toBeUndefined()
+      expect(top.getObjectByName('eyes')).toBeUndefined()
+      const warm=[...cover.precompileMeshes!()]
+      await cover.warmCpuDuringBatch!(async()=>{})
+      expect(groups[index].bodies.done).toBe(true)
+      expect(groups[1-index].bodies.done).toBe(false)
+      expect(groups[1-index].arena).toBeUndefined()
+      for (const mesh of groups[index].arena.warm())
+        expect(warm.some(m=>m.material===mesh.material)).toBe(true)
+      system.update(.1)
+      expect(groups[index].animals[0].root.visible).toBe(true)
+    } finally {
+      system.dispose()
+      setWorldPeople(()=>[])
+    }
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.getObjectByName('Desert Lizards')).toBeUndefined()
+  })
+
+  it.each([1,2])('plans both habitats and keeps the feet and tail above water on profile %i',profile=>{
+    const settings=settingsForRecipe(PLANETS.find(p=>p.id==='desert')!)
+    const data=sharedTerrain(856324,settings), sampler=new HeightSampler(data)
+    const {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const sites=drain(territories(ctx))
+    expect(sites.map(s=>s.shore)).toEqual([true,false])
+    expect(drain(territories(ctx))).toEqual(sites)
+    for (const look of [2,4,6]) {
+      const other={...data,settings:{...settings,look}}
+      expect(LIZARDS.matches(other)).toBe(false)
+      expect(drain(territories({...ctx,data:other}))).toEqual([])
+    }
+    const before=wildlifeSourceCount(), scene=new T.Scene(), camera=new T.PerspectiveCamera()
+    camera.position.set(sites[0].x,sites[0].y+1,sites[0].z)
+    const prior=qualityProfile.value
+    params.set(qualityProfile.def.id,profile)
+    let clock=60
+    setDayClock(()=>clock)
+    const h=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      expect(wildlifeSourceCount()).toBeGreaterThan(before)
+      scene.updateMatrixWorld(true)
+      const top=scene.getObjectByName('Desert Lizards')!
+      console.info('Triangles per lizard',top.userData.fauna.groups[0].batch.triangles.map((n:number)=>n/4))
+      const courts=top.userData.fauna.groups.map((g:{arena:{warm:()=>Generator<T.Mesh>}})=>[...g.arena.warm()])
+      for (const [index,mesh] of courts[0].entries()) {
+        expect(mesh.material).toBe(courts[1][index].material)
+        if (mesh instanceof T.InstancedMesh) expect(mesh.instanceColor).toBeTruthy()
+      }
+      const { animals }=top.userData.fauna.groups[0]
+      const {root,rig}=animals[0]
+      const sizes=animals.map((a:{root:T.Group})=>a.root.scale.x)
+      expect(new Set(sizes).size).toBe(4)
+      for (const {root,bounds,self} of animals) {
+        expect(root.scale.x).toBe(self.coat.size)
+        expect(bounds.rx/root.scale.x).toBeCloseTo(animals[0].bounds.rx/sizes[0])
+      }
+      const batch=top.userData.fauna.groups[0].batch
+      console.info('Lizard batch',JSON.stringify({profile,bones:batch.bones,triangles:batch.triangles}))
+      wildlifeHorn(sites[0])
+      clock+=.8
+      h.update(.8)
+      expect(animals[0].p.tilt).toBeGreaterThan(.16)
+      const height=(name:string)=>root.getObjectByName(name).getWorldPosition(new T.Vector3()).y-root.position.y
+      root.visible=true
+      for (const phase of [0,Math.PI]) {
+        rig.pose({...newPose(),wet:true,rise:1,pitch:1.04,run:1,phase})
+        scene.updateMatrixWorld(true)
+        const planted=phase ? 'left' : 'right'
+        expect(height(planted+' hind paw')).toBeCloseTo(0,3)
+        expect(height((phase ? 'right' : 'left')+' hind paw')).toBeGreaterThan(0)
+        expect(height('left fore paw')).toBeGreaterThan(height('hips'))
+        expect(height('whip 6')).toBeGreaterThan(0)
+      }
+      top.traverse(o=>{
+        expect(o.matrixWorld.elements.every(Number.isFinite)).toBe(true)
+        if (o instanceof T.SkinnedMesh) expect(o.geometry.attributes.position.array.every(Number.isFinite)).toBe(true)
+      })
+    } finally {
+      h.dispose()
+      setDayClock(()=>Date.now()/1000)
+      params.set(qualityProfile.def.id,prior)
+    }
+    expect(wildlifeSourceCount()).toBe(before)
+    expect(scene.children).toHaveLength(0)
+  })
+
+  it.each([['Buggy',MiraBuggy],['Omega',Omega]] as const)('never overlaps or pushes a parked %s over a whole game cycle',async (_,Vehicle)=>{
+    await initPhysics()
+    const bed=harness(), car=new Vehicle(bed.game,bed.terrain,new T.Vector3(0,1,0),0)
+    const plan=car.standingPlan()
+    const data=sharedTerrain(856324,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data)
+    const {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const scene=new T.Scene(), camera=new T.PerspectiveCamera()
+    let clock=0, bounces=0
+    setDayClock(()=>clock)
+    setVehicleDeflector(()=>{ bounces++; return true })
+    const system=drain(LIZARDS.create({...ctx,game:{scene,camera} as Game}))
+    try {
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[0]
+      const bank=group.site
+      let edge=0
+      while(edge<22) {
+        const q=world(bank,edge,0)
+        if(sampler.heightAt(q.x,q.z)<=ctx.stillWater(q.x,q.z)) break
+        edge+=.1
+      }
+      for(const [u,v,heading] of [[10,3.6,.4],[0,0,1.1],[edge,0,-.74]]) {
+        const q=world(bank,u,v)
+        const parked={id:1,...plan,...q,heading,y:Math.max(ctx.stillWater(q.x,q.z),sampler.heightAt(q.x,q.z))+.7}
+        setWorldVehicles(()=>[parked])
+        camera.position.set(q.x,parked.y+2,q.z+4)
+        const c=Math.cos(heading),s=Math.sin(heading)
+        for (const hz of [20,30,60]) {
+          let least=Infinity
+          for (let n=0;n<period*hz;n++) {
+            clock+=1/hz
+            system.update(clock)
+            for (const {p} of group.animals) {
+              const dx=p.x-q.x,dz=p.z-q.z, z=dx*s+dz*c
+              least=Math.min(least,Math.max(Math.abs(dx*c-dz*s)-plan.beam,z-plan.tail,-z-plan.nose))
+              if (p.speed>topSpeed) throw Error('parked guest caused a sprint')
+            }
+          }
+          expect(least).toBeGreaterThan(.55)
+          expect(bounces).toBe(0)
+        }
+      }
+    } finally {
+      system.dispose()
+      setWorldVehicles(()=>[])
+      setVehicleDeflector(()=>false)
+      setDayClock(()=>Date.now()/1000)
+      car.dispose()
+      bed.world.free()
+    }
+  })
+
+  // One ordinary visit on each world. Both observers see the same room
+  // time but have their own local-first vehicle order. A fresh family
+  // joins in the middle of the follow with no earlier samples.
+  it.each([558900,856324])('shares a five minute visit on Desert %i',async seed=>{
+    await initPhysics()
+    const bed=harness(), buggy=new MiraBuggy(bed.game,bed.terrain,new T.Vector3(0,1,0),0)
+    const shape=buggy.standingPlan()
+    const data=sharedTerrain(seed,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const ctx={data,sampler,stillWater,liquidHeightAt:stillWater}
+    const home=drain(territories(ctx))[0]
+    const hz=20, dt=1/hz
+    let clock=0
+    setDayClock(()=>clock)
+    function car(id:number,u:number,v:number,speed=0) {
+      const p=world(home,u,v)
+      return {id,...shape,...p,y:sampler.heightAt(p.x,p.z)+.65,heading:-Math.atan2(home.dz,home.dx),
+        vx:speed*home.dz,vz:-speed*home.dx,driving:speed>0}
+    }
+    const witness=car(2,-18,8)
+    let driver=car(1,-5.8,5), flipped=false
+    const list=()=>flipped ? [witness,driver] : [driver,witness]
+    setWorldPeople(list)
+    setWorldVehicles(list)
+    function observer() {
+      const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+      camera.position.set(home.x,home.y+2,home.z+5)
+      const game={scene,camera,isPaused:false}
+      const system=drain(LIZARDS.create({...ctx,game:game as Game}))
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[0]
+      const animals:{p:ReturnType<typeof newPose>,root:T.Group}[]=group.animals
+      return {system,animals,game}
+    }
+    const first=observer()
+    flipped=true
+    let second=observer()
+    const points=first.animals.map(a=>a.root.position.clone())
+    let intervals=0,cores=0,brush=0,fast=0,peak=0,disagree=0,group=0,following=0,rest=0
+    const together=new Set<string>()
+    try {
+      for (let k=1;k<=300*hz;k++) {
+        clock=k/hz
+        const old=driver
+        // Ease away from the marker, pass the court, park beside it and leave.
+        const depart=clock>50, travel=depart ? 23 : 8, seconds=depart ? 12 : 8
+        const f=Math.min(1,Math.max(0,(clock-(depart ? 50 : 8))/seconds))
+        const speed=travel*6*f*(1-f)/seconds
+        driver=car(1,-5.8,(depart ? -3 : 5)-travel*f*f*(3-2*f),speed)
+        flipped=false
+        first.system.update(clock)
+        flipped=true
+        if (k===11*hz) { second.system.dispose(); second=observer() }
+        second.system.update(clock)
+        const friends:number[]=[]
+        for (const [i,{root,p}] of first.animals.entries()) {
+          const point=root.position,prev=points[i]
+          const step=prev.distanceTo(point)
+          peak=Math.max(peak,step)
+          if (step>topSpeed*dt+.5) fast++
+          if (clock>=12 && (point.distanceTo(second.animals[i].root.position)>1e-5 ||
+            Math.abs(Math.sin((p.yaw-second.animals[i].p.yaw)/2))>1e-5)) disagree++
+          // Relative sweep through each moving rectangle, including
+          // both wheels. Ignore height, so even an overpass would count.
+          for (const current of [driver,witness]) {
+            const prior=current===driver ? old : witness
+            const x=prev.x-prior.x,z=prev.z-prior.z
+            const dx=point.x-current.x-x,dz=point.z-current.z-z
+            const u=x*home.dx+z*home.dz,v=z*home.dx-x*home.dz
+            const du=dx*home.dx+dz*home.dz,dv=dz*home.dx-dx*home.dz
+            // The maximum of the four signed face distances is
+            // piecewise linear. Its minimum is an end or a crossing.
+            const a=[u-shape.beam,-u-shape.beam,v-shape.tail,-v-shape.nose]
+            const b=[du,-du,dv,-dv]
+            const gap=(f:number)=>Math.max(a[0]+b[0]*f,a[1]+b[1]*f,a[2]+b[2]*f,a[3]+b[3]*f)
+            let min=Math.min(gap(0),gap(1))
+            for(let r=0;r<4;r++) for(let j=0;j<r;j++) {
+              const t=(a[j]-a[r])/(b[r]-b[j])
+              if(t>0 && t<1) min=Math.min(min,gap(t))
+            }
+            if(min<.18*root.scale.x) cores++
+            brush=Math.max(brush,.56*root.scale.x-min)
+            intervals++
+          }
+          if (root.userData.visiting===driver.id && Math.hypot(p.x-driver.x,p.z-driver.z)<5) {
+            friends.push(i)
+            if (speed>.6 && (point.x-prev.x)*home.dz-(point.z-prev.z)*home.dx>.3*dt) following++
+          }
+          prev.copy(point)
+        }
+        if (friends.length>1) { group++; together.add(friends.join('+')) }
+        if (clock>30 && clock<36 && !friends.length) rest++
+      }
+      console.info('Shared visit',JSON.stringify({seed,hz,intervals,cores,brush,peak,fast,disagree,
+        together:[...together],group,following,rest,beam:shape.beam,nose:shape.nose,tail:shape.tail}))
+      expect({cores,fast,disagree}).toEqual({cores:0,fast:0,disagree:0})
+      expect(brush).toBeLessThanOrEqual(.25)
+      expect(group).toBeGreaterThan(0)
+      expect(following).toBeGreaterThan(0)
+      expect(rest).toBeGreaterThan(0)
+      first.game.isPaused=true
+      clock+=1
+      first.system.update(clock)
+      first.animals.forEach(({root},i)=>expect(root.position).toEqual(points[i]))
+    } finally {
+      first.system.dispose()
+      second.system.dispose()
+      setWorldPeople(()=>[])
+      setWorldVehicles(()=>[])
+      setDayClock(()=>Date.now()/1000)
+      buggy.dispose()
+      bed.world.free()
+    }
+  })
+
+  it('runs between activities when visitors park, leave, honk or rush',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const sampler=new HeightSampler(data), {stillWater}=faunaGround(sampler,0)
+    const scene=new T.Scene(),camera=new T.PerspectiveCamera()
+    let clock=0
+    setDayClock(()=>clock)
+    const system=drain(LIZARDS.create({data,sampler,stillWater,liquidHeightAt:stillWater,game:{scene,camera} as Game}))
+    try {
+      const group=scene.getObjectByName('Desert Lizards')!.userData.fauna.groups[1]
+      const home=group.site
+      camera.position.set(home.x,home.y+4,home.z+5)
+      const car={id:1,...world(home,0,-7.8),y:home.y+.7,beam:1.1,long:2.25,radius:2.5,
+        heading:-Math.atan2(home.dz,home.dx)}
+      const fast={...car,...world(home,0,-8),vx:17}
+      const peaks:Record<string,number>={}
+      let cycle=0
+      for (const hz of [20,30,60]) for (const at of [courtStart+2,tossStart+2,gridStart+4,12]) {
+        for (const action of ['park','leave','horn','rush','interrupt']) {
+          const begin=period*++cycle+at
+          let vehicles=action==='leave' ? [car] : []
+          setWorldVehicles(()=>vehicles)
+          const previous=group.animals.map(()=>new T.Vector3())
+          const end=action==='horn'||action==='rush' ? chaseSeconds+3.6 : 1.2
+          let peak=0
+          for(let frame=-hz;frame<=end*hz;frame++){
+            clock=begin+frame/hz
+            if (!frame) {
+              vehicles=action==='park'||action==='interrupt' ? [car] : action==='rush' ? [fast] : []
+              if (action==='horn') wildlifeHorn(home)
+            }
+            if(action==='interrupt' && frame===Math.round(.2*hz)) vehicles=[]
+            system.update(clock)
+            for (const [i,{root}] of group.animals.entries()) {
+              if(frame>=0) peak=Math.max(peak,previous[i].distanceTo(root.position)*hz)
+              previous[i].copy(root.position)
+            }
+          }
+          peaks[action]=Math.max(peaks[action]??0,peak)
+        }
+      }
+      console.info('Peak visitor speeds',JSON.stringify(peaks))
+      for(const [action,peak] of Object.entries(peaks)) expect(peak,action).toBeLessThanOrEqual(30)
+    } finally {
+      setWorldVehicles(()=>[])
+      system.dispose()
+      setDayClock(()=>Date.now()/1000)
+    }
+  })
+
+  it('knocks a cairn and pins over, leaves them down and resets at the next round',()=>{
+    const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
+    const rocks=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
+    const car=footprints(site,[{id:1,x:1.8,y:1,z:-1,beam:1,long:1.5}],1024)
+    function height(u:number,v:number) {
+      const a=new T.Matrix4()
+      let high=0
+      for (let i=0;i<rocks.count;i++) {
+        rocks.getMatrixAt(i,a)
+        const [x,y,z]=a.elements.slice(12)
+        if (Math.hypot(u-x,v-z)<.3) high=Math.max(high,y)
+      }
+      return high
+    }
+    try {
+      const before=play(games,period-3)
+      arena.draw(before,[],true,[],0)
+      const standing=[height(2.42,0),height(.91,-2)]
+      arena.draw(before,[],true,car,.1)
+      arena.draw(before,[],true,[],.75)
+      expect(height(2.42,0)).toBeLessThan(standing[0])
+      expect(height(.91,-2)).toBeLessThan(standing[1])
+      arena.draw(play(games,period),[],true,[],3)
+      expect([height(2.42,0),height(.91,-2)]).toEqual(standing)
+    } finally {
+      arena.dispose()
+      materials.dispose()
+    }
+  })
+
+  it('chooses the same guest for a tied pair seen in opposite orders',()=>{
+    const people=[{id:2,x:7,y:1,z:0},{id:1,x:-7,y:1,z:0}]
+    const guest=()=>visitor(footprints(site,people,1024),people)?.id
+    expect(guest()).toBe(1)
+    people.reverse()
+    expect(guest()).toBe(1)
+  })
+
+  it('keeps the scout on the same path after a reconnect as a second driver pulls closer',()=>{
+    const dryCourt={...site,shore:false}
+    const dt=.05, shape={beam:1,long:2,y:1,z:0}
+    let peak=0, error=0, turn=0
+    function observer(reverse:boolean) {
+      const plan=schedule(dryCourt.seed,dryCourt)
+      let previous:Move|undefined
+      return (frame:number)=>{
+        // At ten seconds the second driver draws level, then stops just closer.
+        const people=[{...shape,id:2,x:-10},
+          {...shape,id:1,x:10-.5*Math.min(.6,frame*dt),vx:frame<12 ? -.5 : 0}]
+        if (reverse) people.reverse()
+        const hulls=footprints(dryCourt,people,1024),guest=visitor(hulls,people)!
+        const match=play(plan,10+frame*dt), scout=match.curious[0]
+        const visiting=inspect(plan,match,guest,scout,()=>true)
+        if (frame===-20 || frame===40) expect(visiting).toBe(true)
+        const move=match.moves[scout]
+        makeRoom(move,hulls)
+        if (previous) {
+          // Check the destination itself before stride can hide a jump.
+          peak=Math.max(peak,Math.hypot(move.u-previous.u,move.v-previous.v))
+          stride(move,previous,dt,hulls,()=>0)
+          peak=Math.max(peak,Math.hypot(move.u-previous.u,move.v-previous.v))
+        }
+        previous=move
+        return {id:guest.id,move}
+      }
+    }
+    const local=observer(false), fresh=observer(true)
+    for (let frame=-20;frame<=40;frame++) {
+      const a=local(frame)
+      expect(a.id).toBe(frame<0 ? 2 : 1)
+      if (frame<0) continue
+      const b=fresh(frame)
+      expect(b.id).toBe(a.id)
+      if (frame*dt>=1) {
+        error=Math.max(error,Math.hypot(a.move.u-b.move.u,a.move.v-b.move.v))
+        turn=Math.max(turn,Math.abs(angleDiff(a.move.heading-b.move.heading)))
+      }
+    }
+    console.info('Contested visit',JSON.stringify({dt,peak,error,turn}))
+    expect(peak).toBeLessThanOrEqual(topSpeed*dt+1e-8)
+    expect(error).toBeLessThan(1e-5)
+    expect(turn).toBeLessThan(1e-5)
+  })
+
+  it('keeps its identity after a seek and changes company beyond the court',()=>{
+    const roster=games.pack.map(a=>({coat:a.coat.name,size:a.coat.size,rock:a.rock,friend:a.friend,
+      curiosity:a.curiosity,water:a.water,creativity:a.creativity,boldness:a.boldness}))
+    console.info('Lizard roster',JSON.stringify(roster))
+    expect(schedule(5).pack).toEqual(games.pack)
+    expect(new Set(roster.map(r=>r.coat)).size).toBe(4)
+    const starts=Array.from({length:8},(_,i)=>play(games,period*Math.floor(i/4)+tagRound*(i%4)+8))
+    const companions=starts.map(m=>m.cast.map(i=>roster[i].coat))
+    console.info('Outings',JSON.stringify(companions))
+    expect(new Set(companions.map(c=>c.join())).size).toBeGreaterThan(1)
+    expect(starts.some(m=>m.moves.some(a=>!a.speed && Math.abs(a.v)>=3))).toBe(true)
+    expect(play(games,8)).toEqual(starts[0])
+    let stage=0
+    for (let t=0;t<period;t+=.5)
+      stage+=play(games,t).moves.filter(m=>Math.abs(m.u)<2.75 && Math.abs(m.v)<2.75).length*.5
+    console.info('Fraction on court',stage/(4*period))
+    expect(stage/(4*period)).toBeLessThan(.5)
+  })
+
+  it('rears up over a pool, working alternate feet at the waterline, then lands',()=>{
+    const p=newPose(), strikes:number[]=[]
+    let dry=false,wet=false
+    for (let i=0;i<=chaseSeconds*60;i++) {
+      const t=4.35+i/60, match=play(games,t), move=match.moves[match.runner]
+      stand(p,site,move,t,x=>x>7 ? -1 : 1,()=>.25,(_,y,__,side)=>{
+        expect(y).toBe(.25)
+        strikes.push(side)
+      })
+      expect(Object.values(p).every(n=>typeof n!=='number'||Number.isFinite(n))).toBe(true)
+      if (p.wet) {
+        expect(p.pitch).toBeGreaterThan(Math.PI/4)
+        expect(p.y).toBe(.25)
+        wet=true
+      } else if (wet) dry=true
+    }
+    expect(dry).toBe(true)
+    expect(strikes.length).toBeGreaterThan(2)
+    expect(strikes.every((s,i)=>!i || s!==strikes[i-1])).toBe(true)
+  })
+
+  it('scatters the rack on impact and resets it before the next bowl',()=>{
+    const rack=play(games,courtStart+1).pins.slice(1)
+    const scattered=Array.from({length:12},(_,i)=>play(games,period*i+courtStart+2.6).pins.slice(1))
+      .find(pins=>pins.some(p=>p.hit>=0))!
+    // A pin lying flat still occupies the full length of its body.
+    for(const [i,a] of scattered.entries()) for(const b of scattered.slice(i+1)) {
+      let nearest=Infinity
+      for(const x of [-.079,0,.079]) for(const z of [-.079,0,.079]) {
+        const du=a.u-b.u+x*a.fall*Math.cos(a.yaw)-z*b.fall*Math.cos(b.yaw)
+        const dv=a.v-b.v-x*a.fall*Math.sin(a.yaw)+z*b.fall*Math.sin(b.yaw)
+        nearest=Math.min(nearest,Math.hypot(du,dv))
+      }
+      expect(nearest).toBeGreaterThan(.15)
+    }
+    expect(scattered.some((p,i)=>p.hit>=0 && p.v!==rack[i].v)).toBe(true)
+    expect(play(games,period+courtStart+1).pins.slice(1)).toEqual(rack)
+  })
+
+  it('leans into slower turns and changes pitch continuously on a straight bank',()=>{
+    expect(pace(0).speed).toBeLessThan(pace(chaseSeconds/16).speed)
+    expect(play(games,4.35+chaseSeconds/4).moves.some(m=>Math.abs(m.lean??0)>.05)).toBe(true)
+    const p=newPose(), move=play(games,2).moves[0]
+    Object.assign(move,{heading:0,v:0,speed:20})
+    for (const hz of [20,30,60]) {
+      let pitch=0
+      for (let i=0;i<=hz;i++) {
+        move.u=i/hz*20-10
+        stand(p,site,move,i/hz,x=>Math.abs(x)-2,()=>0)
+        expect(Math.abs(p.pitch-pitch)).toBeLessThan(.55)
+        pitch=p.pitch
+      }
+    }
+  })
+
+  it('varies rolls by cycle, including a gutter, a strike and a spare',()=>{
+    const outcomes=new Set<string>()
+    for(let i=0;i<24;i++) {
+      const count=(t:number)=>play(games,i*period+courtStart+t).pins.slice(1).filter(p=>!p.removed && p.hit<0).length
+      const left=count(3.4)
+      if (!left) outcomes.add('strike')
+      else if (left===6) outcomes.add('gutter')
+      else if (!count(8.4)) outcomes.add('spare')
+    }
+    expect([...outcomes]).toEqual(expect.arrayContaining(['strike','spare','gutter']))
+    const throws=Array.from({length:4},(_,i)=>play(games,tossStart+i*3+2))
+    const wide=throws.find(m=>m.miss)!
+    expect(wide.joy).toBe(false)
+    expect(Math.abs(toss(1.6,wide.side,wide.miss).v-2)).toBeGreaterThan(.27)
+    expect(throws.some(m=>m.joy)).toBe(true)
+  })
+
+  it('lobs both directions, clearing the board before dropping through the hole',()=>{
+    for (const side of [-1,1]) {
+      const start=toss(0,side), top=toss(.525,side), end=toss(1.25,side)
+      expect(start.u*end.u).toBeLessThan(0)
+      expect(top.height).toBeGreaterThan(Math.max(start.height,end.height))
+      expect(end.height).toBeLessThan(toss(1.05,side).height)
+    }
+  })
+
+  it('keeps players clear of occupied squares while placing the next stone',()=>{
+    for (let cycle=0;cycle<8;cycle++) {
+      const book=games.books[cycle]
+      for (let turn=0;turn<book.turns.length;turn++) {
+        const time=period*cycle+gridStart+turn*turnSeconds+contact
+        const move=play(games,time)
+        const player=move.moves[move.cast[turn%2]]
+        const cell=square(book.turns[turn])
+        const reach=.338*games.pack[move.cast[turn%2]].coat.size
+        expect(player.u+Math.cos(player.heading)*reach).toBeCloseTo(cell.u,4)
+        expect(player.v+Math.sin(player.heading)*reach).toBeCloseTo(cell.v,4)
+        for (const token of book.turns.slice(0,turn)) {
+          const cell=square(token)
+          expect(Math.hypot(cell.u-player.u,cell.v-player.v)).toBeGreaterThan(.22)
+        }
+      }
+    }
+  })
+
+  it('places each visible cross and ring on contact and leaves the result to read',()=>{
+    const materials=courtMaterials(false), arena=court(new T.Group(),site,()=>0,false,materials)
+    const stones=arena.group.getObjectByName('Court pebbles') as T.InstancedMesh
+    const rings=arena.group.getObjectByName('Ivory noughts') as T.InstancedMesh
+    const players=games.pack.map(()=>({root:new T.Group(),rig:{jaw:new T.Group()}}))
+    const matrix=new T.Matrix4()
+    function view(t:number) {
+      const m=play(games,t)
+      arena.draw(m,players,false,[],t)
+      const seen:number[]=[]
+      for (const mesh of [stones,rings]) for (let i=0;i<mesh.count;i++) {
+        mesh.getMatrixAt(i,matrix)
+        const x=matrix.elements[12],z=matrix.elements[14]
+        if (Math.abs(x)>.55 || Math.abs(z)>.55) continue
+        const cell=4+Math.round(x/.4)+3*Math.round(z/.4)
+        if (mesh===rings) seen[cell]=2
+        else if (matrix.elements[5]<.03) seen[cell]=1
+      }
+      return Array.from({length:9},(_,i)=>seen[i]??0)
+    }
+    try {
+      const book=games.books[0],board=Array(9).fill(0)
+      for (const [i,cell] of book.turns.entries()) {
+        const t=gridStart+i*turnSeconds+contact
+        expect(view(t-.04)).toEqual(board)
+        board[cell]=1+i%2
+        expect(view(t+.35)).toEqual(board)
+      }
+      expect(view(restStart-1)).toEqual(board)
+      console.info('Game on sand',JSON.stringify({book,board,players:play(games,gridStart).cast}))
+    } finally { arena.dispose(); materials.dispose() }
+  })
+
+  it('alternates legal moves until the first winning line or a filled board',()=>{
+    expect(winner([1,0,0,0,1,0,0,0,1])).toBe(1)
+    expect(winner([0,2,0,0,2,0,0,2,0])).toBe(2)
+    for (let seed=0;seed<32;seed++) {
+      const {turns,result}=matchbook(seed*173)
+      const board=Array(9).fill(0)
+      turns.forEach((cell,i)=>{
+        expect(winner(board)).toBe(0)
+        expect(board[cell]).toBe(0)
+        board[cell]=1+i%2
+      })
+      expect(winner(board)).toBe(result)
+      if (!result) expect(turns).toHaveLength(9)
+    }
+  })
+})

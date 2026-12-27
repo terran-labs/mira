@@ -5,7 +5,7 @@
  * his rule of 18 November 2026 stands: nothing but physics moves a player for where they drove.
  *
  * Bugs these catch: a floe that some vehicle does not tip (load taken from a kind name or a fixed
- * wheel count instead of the wheel contract); a slab a parked buggy does not slide off; a floe, or
+ * wheel count instead of the wheel contract); a slab that sheds a braked buggy; a floe, or
  * anything about it, writing a vehicle's position; a vehicle that slid into the water and cannot
  * leave from beside the slab, or from under it, under its own power; a vehicle left parked that
  * creeps off a slab rocking in the swell; a paused player left behind in the water, on everybody
@@ -146,12 +146,16 @@ describe('a slab across the edge of the world', () => {
   }, 60_000)
 })
 
-describe('players can slide off', () => {
-  it('a braked buggy parked near the rim of a giant slides off into the water by itself', () => {
+describe('players can hold or drive off', () => {
+  it('a braked buggy holds near the rim of a giant until the driver accelerates off', () => {
     const s = scene('buggy', new THREE.Vector3(0, TOP + 1.6, 0), seaFloeGiant.value / 2)
     s.v.body.setTranslation({ x: reach(s.plan) * 0.8, y: TOP + 1.2, z: 0 }, true)
     const writes = watchWrites(s.v)
     Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(30 / FIXED_DT))
+    expect(s.onFloe()).toBe(true)
+    expect(leanDeg(s.floes)).toBeGreaterThan(3)
+    Object.assign(s.input.state, { brakes: false, y: 1 })
     let off = Infinity
     for (let i = 0; i < 60 / FIXED_DT && off === Infinity; i++) { s.step(); if (!s.onFloe()) off = i * FIXED_DT }
     expect(off).toBeLessThan(60)

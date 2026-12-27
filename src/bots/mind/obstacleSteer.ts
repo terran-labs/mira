@@ -206,9 +206,15 @@ export class SolidAvoidBuffer {
       const perp = px * uz - pz * ux
       const absPerp = perp < 0 ? -perp : perp
       if (absPerp >= r) continue
-      // Keep steering clear until the rear bumper passes the trunk, without rejecting headings
-      // that angle cleanly away from a trunk already beside/behind center.
-      if (along < 0 && px * px + pz * pz >= r * r) continue
+      // Keep steering clear until the rear bumper passes a small trunk, without rejecting
+      // headings that move away from an obstacle whose inflated margin we already graze (#1200).
+      if (along <= 0) {
+        const d2 = px * px + pz * pz
+        if (d2 >= r * r) continue
+        // Moving outward from a large structure's margin (e.g. a space base deck or plinth)
+        // opens clearance rather than closing into the wall.
+        if (r > 4.5) continue
+      }
       // Exact entry distance along the ray into the inflated obstacle disc.
       const chord = Math.sqrt(r * r - perp * perp)
       const hit = along - chord

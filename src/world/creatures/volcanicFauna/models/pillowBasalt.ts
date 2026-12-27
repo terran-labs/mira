@@ -90,10 +90,11 @@ function carve(variant: number, level: number) {
         middle.n.set(0,1,0)
       }
       for (const shoulder of near || seat ? [false,true] : [false]) {
-        // Fewer samples spread a hot junction across a longer edge.
-        // Narrow its recessed strip to keep the lit area steady.
-        const scale = near ? 1 : far ? .45 : .59
-        const f = shoulder ? .42 : (width===3 ? .086 : .046)*scale
+        // Fewer samples spread a hot junction across a longer edge. Keep the recessed
+        // strip wide enough at middle and far LODs to span multiple pixels instead of
+        // collapsing into sub-pixel sparks (#1318), while preserving LOD area parity.
+        const scale = near ? 1 : far ? .56 : .72
+        const f = shoulder ? .42 : (width===3 ? .115 : .068)*scale
         const inside = corners.map(([t,y])=>{
           // A worn oval under both moths. The same plane at every level
           // keeps their six feet at the height used by volcanicPose.

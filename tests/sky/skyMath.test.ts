@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  EARTH_RAYLEIGH, horizonColors, moonAmount, nightAmount, sanitizeRGB, skyRadiance,
+  EARTH_RAYLEIGH, desertLightRadiance, horizonColors, moonAmount, nightAmount, sanitizeRGB, skyRadiance,
   solarCoordinates, sunDirection, sunlightColor, wrapHour, type RGB, type SkyParams, type Vec3,
 } from '../../src/world/sky/skyMath'
 import { SKY_PRESETS } from '../../src/world/sky/presets'
@@ -17,6 +17,20 @@ const expectFiniteInRange = (c: RGB, max: number) => {
     expect(v).toBeLessThanOrEqual(max)
   }
 }
+
+it('keeps the overhead sun halo out of Desert fill without changing the horizon or low sun', () => {
+  const desert = { ...earth, turbidity: 5 }
+  const overhead: Vec3 = [0, 1, 0]
+  const sky = horizonColors(overhead, desert)
+  const fill = horizonColors(overhead, desert, undefined, desertLightRadiance)
+  expect(fill.mean).toEqual(sky.mean)
+  for (let i = 0; i < 3; i++) {
+    expect(fill.zenith[i]).toBeGreaterThan(0)
+    expect(fill.zenith[i]).toBeLessThan(sky.zenith[i])
+  }
+  const dusk = sunDirection(18, 50)
+  expect(horizonColors(dusk, desert, undefined, desertLightRadiance)).toEqual(horizonColors(dusk, desert))
+})
 
 describe('sunDirection', () => {
   it('shows the same sun on both images of every terrain seam', () => {

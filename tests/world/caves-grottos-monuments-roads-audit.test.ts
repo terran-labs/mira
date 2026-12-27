@@ -11,7 +11,6 @@ import { type BankSources } from '../../src/world/terrain/lavaBanks'
 import { MaterializationPad } from '../../src/world/terrain/MaterializationPad'
 import { SunkenStructures } from '../../src/world/terrain/SunkenStructureSystem'
 import { sunkenGateForceAt } from '../../src/world/terrain/sunkenStructures'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Monument } from '../../src/world/terrain/MonumentSystem'
 import { monumentForceAt } from '../../src/world/terrain/monumentLayout'
 import { Grottos } from '../../src/world/terrain/Grottos'
@@ -33,7 +32,7 @@ afterEach(() => {
 })
 
 describe('caves, grottos, monuments, lava banks, and roads audit', () => {
-  it('retires LavaBankRocks block InstancedMeshes on rebuild/dispose and guards non-finite camera coordinates', () => {
+  it('retires LavaBankRocks InstancedMeshes on rebuild/dispose and guards non-finite camera coordinates', () => {
     clearRetired()
     const scene = new THREE.Scene()
     const rocks = new LavaBankRocks(scene)
@@ -56,11 +55,17 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     }
     rocks.rebuild(sources, ground, 42)
     expect(rocks.planted).toBeGreaterThan(0)
-    const drawn = rocks.update(10, 10)
+    const camera = new THREE.PerspectiveCamera(80, 1.6, 0.2, 2000)
+    const at = (x: number, z: number) => {
+      camera.position.set(x, 13, z)
+      camera.updateMatrixWorld()
+      return rocks.update(1 / 60, camera)
+    }
+    const drawn = at(10, 30)
     expect(drawn).toBeGreaterThan(0)
     // Non-finite camera coordinates must not overwrite cached draw state or drop all rocks.
-    expect(rocks.update(NaN, 10)).toBe(drawn)
-    expect(rocks.update(10, Infinity)).toBe(drawn)
+    expect(at(NaN, 30)).toBe(drawn)
+    expect(at(10, Infinity)).toBe(drawn)
 
     const before = retiredCounts().pending
     rocks.dispose()
@@ -137,7 +142,7 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     expect(out).toEqual({ x: 0, y: 0, z: 0 })
   })
 
-  it('guards non-finite dt and syncColliders inputs on Monument, SpringCaves, SunkenStructures, Grottos, and SpringFlora', () => {
+  it('guards non-finite dt and syncColliders inputs on Monument, SunkenStructures, Grottos, and SpringFlora', () => {
     world = createWorld(9.81)
     const data = generateTerrain(1, { ...defaultTerrainSettings(), look: 2 })
     const sampler = new HeightSampler(data)
@@ -152,15 +157,6 @@ describe('caves, grottos, monuments, lava banks, and roads audit', () => {
     monuments.update(-2)
     expect(Number.isFinite((monuments as unknown as { clock: { value: number } }).clock.value)).toBe(true)
     monuments.dispose()
-
-    const caves = new SpringCaves(scene, world, sampler, cam)
-    caves.syncColliders(0, 0)
-    caves.syncColliders(NaN, 0)
-    caves.update(0.1)
-    caves.update(NaN)
-    caves.update(-1)
-    expect(Number.isFinite((caves as unknown as { clock: { value: number } }).clock.value)).toBe(true)
-    caves.dispose()
 
     const archData = generateTerrain(1, { ...defaultTerrainSettings(), look: 3, dry: 0 })
     const archSampler = new HeightSampler(archData)

@@ -34,6 +34,7 @@ import { DEFAULT_PLAN_OPTIONS, emptyPlan, planWhaleSharkSteps, type WhaleSharkPl
 import { vetPlanSteps } from './pose'
 import { chartPassages } from '../seaPassages'
 import { hasMildOcean, inlandBodyClaims, waterBodiesForData } from '../waterProperties'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /** Rough standing height of a reef formation per unit of its vertical scale, metres. Generous: it only keeps routes above. */
 const REEF_TOP = 7
@@ -99,7 +100,11 @@ export function whaleSharkWorldOf(data: TerrainData, s: WhaleSharkSea): WhaleSha
 export function* whaleSharkWorldSteps(data: TerrainData, s: WhaleSharkSea): Generator<SliceStep, WhaleSharkWorld> {
   const size = data.size
   const sea = s.sea
-  const liquid = data.settings.dry <= 0 && hasMarineEcosystem(data) && !hasMarsOceans(data.settings)
+  const canonAllowed = isFeaturePermitted(
+    resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaKind: s.seaKind, seaFrozen: s.frozen }),
+    'fauna:whale-sharks',
+  )
+  const liquid = canonAllowed && data.settings.dry <= 0 && hasMarineEcosystem(data) && !hasMarsOceans(data.settings)
     && s.seaKind === 1 && !s.frozen && Number.isFinite(sea) && hasMildOcean(data, sea)
   if (!liquid) return { seed: data.seed, size, sea, oceanDepthAt: () => 0, sites: [] }
   const sampler = new HeightSampler(data)

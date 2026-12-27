@@ -81,6 +81,13 @@ export class ReyMotion {
   get footfalls(): number { return this.gait.footfalls }
   /** Where the newest of them landed, for the print it leaves (#887). */
   get footfall(): ReyFootGait['footfall'] { return this.gait.footfall }
+  /** The boarding pose drives both soles directly, outside the stride cycle. */
+  recordLanding(side: -1 | 1, point: Vector3, facing: Vector3): void {
+    this.gait.footfalls++
+    this.gait.footfall.side = side
+    this.gait.footfall.point.copy(point)
+    this.gait.footfall.facing.copy(facing)
+  }
   private readonly pose: ReyMotionPose = { gaitPhase: 0, boardBlend: 0, bankRad: 0, crouch: 0, grounded: false }
   private readonly leftFoot = new FootPose()
   private readonly rightFoot = new FootPose()

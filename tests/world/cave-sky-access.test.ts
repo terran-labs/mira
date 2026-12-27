@@ -33,7 +33,7 @@ import { buildCavernVolume, cavernRoofAt } from '../../src/world/terrain/caves/c
 import { buildAccessGrid, buildAccessGrids, skyAccess, skyAccessAt } from '../../src/world/terrain/caves/skyAccess'
 import { caveSkyAccess, setSkyAccessGrids, skyAccessHere } from '../../src/world/terrain/caves/skyAccessNodes'
 import { postToneMap } from '../../src/fx/post/params'
-import { ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
+import { ROOF_SKIN, caveFalloff, caveFloor, caveFogAccess, caveMinimum, caveMinimumShown, exposedForShown, gridDistanceAt, shownFor, type AccessGrid } from '../../src/world/terrain/caves/skyAccessParams'
 import { BIOME_LOOKS, LOOKS, gradeFor, type Look } from '../../src/fx/post/looks'
 import { caveToHeadlights } from '../../src/world/headlightDaylight'
 import { TerminatorSkyLight } from '../../src/world/sky/terminatorNodes'
@@ -51,6 +51,38 @@ function world(planet: string, seed: number) {
   const data = generateTerrain(seed, currentTerrainSettings()); sealSeam(data)
   return data
 }
+
+describe('air in front of a cave (#1360)', () => {
+  const access = (d: number) => skyAccess(d, caveFalloff.def.default, caveFloor.def.default)
+  const wall = access(75)
+
+  it('keeps the same column of sunlit haze across the distant opening and hillside', () => {
+    // The Desert portal on 645987 is about 187 m from the reported camera.
+    for (const metres of [187, 290]) {
+      const hillside = caveFogAccess(1, 1, metres, 0)
+      expect(caveFogAccess(1, access(10), metres + 10, 10)).toBeCloseTo(hillside)
+      expect(caveFogAccess(1, wall, metres + 75, 75)).toBeCloseTo(hillside)
+      expect(hillside).toBe(1)
+    }
+  })
+
+  it('retains the shadow close to the entrance', () => {
+    for (const d of [5, 10, 15]) expect(caveFogAccess(1, access(d), d, d)).toBe(access(d))
+  })
+
+  it('keeps a long tunnel dark when looking down it from just outside', () => {
+    // At the Desert entrance the right passage is visible far past the lip.
+    for (const outside of [5, 10, 15]) expect(caveFogAccess(1, wall, outside + 75, 75)).toBe(wall)
+  })
+
+  it('does not add outdoor sky to a deep view between two cave walls', () => {
+    for (const d of [30, 80, 300]) {
+      expect(caveFogAccess(access(55), wall, d, 75)).toBe(wall)
+      expect(caveFogAccess(0, 0, d, 75)).toBe(0)
+      expect(caveFogAccess(0, 1, d, 0)).toBe(1)
+    }
+  })
+})
 
 describe('the sky access curve', () => {
   it('does not darken a coarse exterior terrain triangle below the vault crown (#740)', () => {
@@ -96,10 +128,9 @@ describe('sky access in real caves', () => {
     it(`on ${planet} ${seed}: 1 in open air, never brighter deeper in, dark at the back`, () => {
       const data = world(planet, seed)
       const caverns = data.caverns ?? []
-      if (caverns.length === 0 && (data.caves?.length ?? 0) === 0) return
+      if (!caverns.length) return
       const grids = buildAccessGrids(data)
-      // Every enclosed space has a grid: each cavern placement, then each welded spring hood.
-      expect(grids.length).toBe(caverns.length + (data.caves?.length ?? 0))
+      expect(grids.length).toBe(caverns.length)
       const w = { x: 0, z: 0 }
       let deepest = 1
       caverns.forEach((c, k) => {
@@ -144,23 +175,6 @@ describe('sky access in real caves', () => {
         } else {
           walk(-c.apron, mid)
         }
-      })
-      // Spring hoods: 1 well out in front of the mouth and above the hill, never brighter walking in.
-      ;(data.caves ?? []).forEach((c, k) => {
-        const g = grids[caverns.length + k]
-        const at = (lz: number) => ({ x: c.x + lz * c.dirX, z: c.z + lz * c.dirZ })
-        const out = at(c.depthFront + 12)
-        expect(skyAccessAt([g], out.x, c.y + 1, out.z, L, FLOOR)).toBe(1)
-        let last = 1
-        for (let lz = c.depthFront + 6; lz >= -c.poolCenterBack; lz -= 0.5) {
-          const p = at(lz)
-          const a = skyAccessAt([g], p.x, c.y + 1.5, p.z, L, FLOOR)
-          expect(a).toBeLessThanOrEqual(last + 0.02)
-          last = Math.min(last, a)
-          deepest = Math.min(deepest, a)
-        }
-        const over = at(-c.poolCenterBack)
-        expect(skyAccessAt([g], over.x, c.y + c.chamberHeight + 30, over.z, L, FLOOR)).toBe(1)
       })
       // At least one cave on the world is genuinely dark inside.
       expect(deepest).toBeLessThan(0.5)
@@ -331,7 +345,7 @@ describe('cave walls never go fully black (#715, the owner 15 December 2026)', (
       const grids = buildAccessGrids(data)
       const caverns = data.caverns ?? []
       grids.forEach((g, k) => {
-        kinds.add(k < caverns.length ? (caverns[k].kind ?? 'cavern') : 'spring hood')
+        kinds.add(caverns[k].kind ?? 'cavern')
         let deepest = 0
         for (let i = 0; i < g.d.length; i++) deepest = Math.max(deepest, g.d[i])
         const access = skyAccess(deepest, caveFalloff.def.default, caveFloor.def.default)
