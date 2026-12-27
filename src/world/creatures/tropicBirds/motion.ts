@@ -9,7 +9,7 @@ import type { Whereabouts } from '../meet'
 import { smooth, type Coat } from '../worldFauna/sculpt'
 import { blueFootedBooby } from './blueFootedBooby'
 import { answerDelay, displayLength } from './boobyFeet'
-import { flight, glide } from './flight'
+import { descent, flight, glide } from './flight'
 import { frigatebird } from './frigatebird'
 import type { SandSeat, Shore } from './shore'
 import { whiteTern, type TernPose } from './whiteTern'
@@ -67,6 +67,8 @@ function glance(root: Group, a: number, people: readonly WorldPerson[], size: nu
 export interface Resident {
   place(shore: Shore, t: number, size: number): boolean
   pose(shore: Shore, t: number, size: number, people: readonly WorldPerson[]): void
+  /** Metres it still stands over its place while it comes in from above. Only on the page it comes in on. */
+  entry?: { over: number }
 }
 
 /** One pair dances at a time, the next begins when it has finished. */
@@ -130,14 +132,17 @@ export function tern(coat: Coat) {
 export function glider(coat: Coat, bird: number) {
   const root = new Group()
   root.name = 'Frigatebird'
-  const model = frigatebird(coat, root, bird), f = flight()
+  const model = frigatebird(coat, root, bird), f = flight(), entry = { over: 0 }
+  let last = NaN
   return {
-    root, model, kind: 'frigatebird', label: root.name, fit: model.fit,
+    root, model, kind: 'frigatebird', label: root.name, fit: model.fit, entry,
     place(shore: Shore, t: number, size: number) {
       const { sky } = shore
       glide(bird, t, sky.facing, f)
-      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y, wrapCoord(sky.z + f.z, size))
-      root.rotation.set(f.bank, -f.heading, Math.atan(f.vy / Math.hypot(f.vx, f.vz)), 'YZX')
+      if (t > last) entry.over = Math.max(0, entry.over - descent(entry.over, f.vy) * (t - last))
+      last = t
+      root.position.set(wrapCoord(sky.x + f.x, size), sky.y + f.y + entry.over, wrapCoord(sky.z + f.z, size))
+      root.rotation.set(f.bank, -f.heading, Math.atan((f.vy - descent(entry.over, f.vy)) / Math.hypot(f.vx, f.vz)), 'YZX')
       return true
     },
     pose(_shore: Shore, t: number) { model.pose(t) },

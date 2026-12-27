@@ -6,7 +6,7 @@ import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { drain, LateJob, runSliced, type SliceStep } from '../../../core/sliced'
-import { markStaticCurveTree } from '../../curve'
+import { curveDrop, markStaticCurveTree } from '../../curve'
 import { worldPeople, worldVehicles } from '../../people'
 import { onSeaSettled, seaLevel } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
@@ -19,7 +19,7 @@ import { isTropicSea } from '../seaFauna/world'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, type ShieldEllipsoid } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { gliders } from './flight'
+import { entryHeight, gliders, lean } from './flight'
 import { beside, dancer, glider, notices, tern, type Resident } from './motion'
 import { couples, findShore, type Shore } from './shore'
 
@@ -32,7 +32,7 @@ function create(ctx: WorldFaunaContext) {
   const { scene, camera } = game, { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   let disposed = false
-  let sea = NaN, shore: Shore | undefined, introduced = false
+  let sea = NaN, shore: Shore | undefined
   let pending: Promise<void> | undefined
   let settled = worldLavaAltitude.value
   let search: ReturnType<typeof findShore> | undefined
@@ -60,7 +60,7 @@ function create(ctx: WorldFaunaContext) {
       if (step.done) {
         search = undefined
         shore = step.value
-        introduced = !game.worldInView
+        introduce(!game.worldInView)
         return
       }
       yield
@@ -99,17 +99,26 @@ function create(ctx: WorldFaunaContext) {
   const fields = new SeaFields(scene, size, mobile)
   function resident(b: Bird, bounds: ShieldEllipsoid, sails: number) {
     b.root.userData.shieldBounds = bounds
-    const { place, pose }: Resident = b
+    const { place, pose, entry }: Resident = b
     return {
-      ...b, place, pose, bounds, centre: new Vector3(), field: newShielded(), standingY: 0,
+      ...b, place, pose, entry, bounds, centre: new Vector3(), field: newShielded(), standingY: 0,
       /** This beach has room for it. */
       here: false,
+      /** It has come in on this page (`introduce`, `enter`). */
+      shown: false,
       /** The room time its joints are at. */
       posed: NaN,
       sails,
     }
   }
   let residents: ReturnType<typeof resident>[] = [], roots: Group[] = []
+  /** Behind a cover all of them come in at once. In view each waits until it can do so unseen (`enter`). */
+  function introduce(all: boolean) {
+    for (const b of residents) {
+      b.shown = all
+      if (b.entry) b.entry.over = 0
+    }
+  }
   // Sculpted while the entry's shaders compile (#1113), a bird at a time.
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
     const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 1171) }
@@ -143,6 +152,7 @@ function create(ctx: WorldFaunaContext) {
     residents = family
     roots = birds.map(b => b.root)
     placed = undefined
+    introduce(!game.worldInView)
   })())
   function* warm(): Iterable<Mesh> {
     if (disposed) return
@@ -166,26 +176,26 @@ function create(ctx: WorldFaunaContext) {
 
   const view = { x: 0, y: 0, z: 0, size, reach: 1 }
   const frame: SeaFrame = { t: dayNow(), dt: 0, now: NaN, view, people: [], vehicles: [], bodies: [] }
+  function put(b: typeof residents[number], p: Shore) {
+    b.here = b.place(p, frame.t, size)
+    b.posed = NaN
+    if (!b.here) return
+    b.standingY = b.root.position.y
+    const { offsetX, offsetY } = b.bounds
+    b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
+  }
   function move(p: Shore | undefined) {
     placed = p
-    if (!p) return
-    for (const b of residents) {
-      b.here = b.place(p, frame.t, size)
-      b.posed = NaN
-      if (!b.here) continue
-      b.standingY = b.root.position.y
-      const { offsetX, offsetY } = b.bounds
-      b.centre.set(offsetX, offsetY, 0).applyQuaternion(b.root.quaternion).add(b.root.position)
-    }
+    if (p) for (const b of residents) put(b, p)
   }
   // A visitor can ask before the first draw, or from across the world.
   const unregister = registerWildlifeSource(visit => {
-    if (!introduced || !(faunaRange.value > 0)) return
+    if (!(faunaRange.value > 0)) return
     const p = plan()
     if (p !== placed) move(p)
     if (!p) return
-    for (const { centre, bounds, kind, label, here } of residents) {
-      if (here) visit(centre.x, centre.y, centre.z, bounds.radius, 3.4, kind, label, true, notices)
+    for (const { centre, bounds, kind, label, here, shown } of residents) {
+      if (here && shown) visit(centre.x, centre.y, centre.z, bounds.radius, 3.4, kind, label, true, notices)
     }
   })
 
@@ -198,17 +208,43 @@ function create(ctx: WorldFaunaContext) {
     const { renderer } = game, high = renderer?.domElement?.height / renderer?.getPixelRatio?.() || (mobile ? 844 : 1080)
     return sails * high / 2 * camera.projectionMatrix.elements[5]
   }
-  // On a new waterline, wait until the whole family can enter unseen.
-  function inPicture() {
+  /** Would it be seen where it is, or `over` metres higher? The round planet draws it lower than it stands. */
+  function inPicture({ centre, bounds, sails }: typeof residents[number], over = 0) {
+    const x = nearestImage(centre.x, eye.x, size), z = nearestImage(centre.z, eye.z, size)
+    body.center.set(x, centre.y + over - curveDrop(x, z), z)
+    body.radius = bounds.radius + 1
+    return body.center.distanceTo(eye) < drawnTo(sails) + body.radius && frustum.intersectsSphere(body)
+  }
+  /**
+   * The world is in view, and nothing may appear inside the picture. A bird that stands comes in when nobody looks at it,
+   * and a pair together, so that neither lands beside a gap. The frigatebirds circle before the arrival and never leave
+   * the picture of a driver who looks ahead (`airspace`), who would have an empty sky. Each of them comes in above the top
+   * edge and sinks onto its round, over the same spot and with the same heading as on every other page.
+   */
+  function enter(p: Shore) {
     clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(clip, camera.coordinateSystem)
-    for (const { centre, bounds, here, sails } of residents) {
-      if (!here) continue
-      body.center.set(nearestImage(centre.x, eye.x, size), centre.y, nearestImage(centre.z, eye.z, size))
-      body.radius = bounds.radius + 1
-      if (body.center.distanceTo(eye) < drawnTo(sails) + body.radius && frustum.intersectsSphere(body)) return true
+    for (let i = 0; i < residents.length; i++) {
+      const b = residents[i], { entry } = b
+      if (!b.here) continue
+      if (b.shown) {
+        // Nobody looks where it is or where it belongs: it may join its round at once.
+        if (!entry?.over || inPicture(b) || inPicture(b, -entry.over)) continue
+        entry.over = 0
+        put(b, p)
+        continue
+      }
+      const mate = i < 2 * couples ? residents[i ^ 1] : undefined
+      b.shown = !inPicture(b) && !(mate && inPicture(mate))
+      // On the near third of its round, leaning all the way, it needs the least height to clear the picture.
+      if (b.shown || !entry || b.root.rotation.x < .9 * lean) continue
+      let over = 1
+      while (over <= entryHeight && inPicture(b, over)) over++
+      if (over > entryHeight) continue
+      entry.over = over
+      b.shown = true
+      put(b, p)
     }
-    return false
   }
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -216,6 +252,7 @@ function create(ctx: WorldFaunaContext) {
     if (game.worldInView && sea !== settled) prepare()
     if (!bodies.done && game.worldInView) void bodies.sliced()
     const p = bodies.done ? plan() : undefined
+    if (!p || !game.worldInView) introduce(!!p)
     const first = !Number.isFinite(frame.now)
     frame.dt = !first && !game.isPaused && seconds > frame.now ? seconds - frame.now : 0
     if (first || frame.dt > 0) {
@@ -227,9 +264,8 @@ function create(ctx: WorldFaunaContext) {
     } else if (p !== placed) move(p)
     view.reach = faunaRange.value
     camera.getWorldPosition(eye)
-    if (!p) introduced = false
-    else if (!introduced && (!game.worldInView || !inPicture())) introduced = true
-    group.visible = !!p && introduced && view.reach > 0
+    if (p && game.worldInView) enter(p)
+    group.visible = !!p && view.reach > 0 && residents.some(b => b.shown)
     if (!group.visible) {
       // A shield hangs in the scene, outside the hidden group.
       for (const b of residents) {
@@ -249,7 +285,7 @@ function create(ctx: WorldFaunaContext) {
     const scale = pixels / height * camera.projectionMatrix.elements[5] * Math.tan(35 * Math.PI / 180)
     for (const b of residents) {
       const { root, model, centre } = b
-      if (!b.here) {
+      if (!b.here || !b.shown) {
         root.visible = false
         fields.release(b.field)
         continue
@@ -302,7 +338,8 @@ function create(ctx: WorldFaunaContext) {
       return shore && beside(shore, animal, size)
     }
     const p = plan()
-    return introduced && p ? beside(p, animal, size) : undefined
+    // Behind a cover it is known where they will be before they are sculpted.
+    return p && (!game.worldInView || residents.find(b => b.kind === animal)?.shown) ? beside(p, animal, size) : undefined
   }
   return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }
