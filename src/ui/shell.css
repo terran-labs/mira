@@ -105,7 +105,8 @@ html[data-focus-by="pointer"] .mira-shell .lobby-gear-dock {
 .input-action input { min-width: 0; }
 .input-action button { flex-shrink: 0; font-size: 16px; }
 
-.saved-moons { position: absolute; inset: 0; pointer-events: none; }
+/* Outrank .galaxy-ui > * so only the moon buttons take input over the galaxy. */
+.galaxy-ui > .saved-moons { position: absolute; inset: 0; pointer-events: none; }
 .mira-shell.exploration-ui .saved-moons button.saved-world-moon:not([hidden]) {
   position: absolute; display: grid; place-items: center; box-sizing: border-box;
   width: 44px; height: 44px; min-height: 44px; padding: 0;
