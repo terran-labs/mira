@@ -196,8 +196,12 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let family: BelugaHome | null = null
   let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
-  function* findBank(): Generator<SliceStep, void> {
+  /** Everybody whose place depends on the slabs. The penguins take theirs beside the start before the belugas do. */
+  function* findHomes(): Generator<SliceStep, void> {
     slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
+    yield
+    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants, slabs?.plan)
+    yield
     family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
   }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
@@ -212,18 +216,16 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     // Penguins that cross the open leads (leadPenguins.ts), planned from the leads by query.
     crossings = frozen ? planLeadCrossings(world, leads) : []
     yield
-    plan = yield* planIceSteps(world, crossings, ctx.arrival, ctx.plants)
-    yield
-    // The narwhal pod: its home found in the plan by query; none when no water is wide and deep enough.
+    // The narwhal pod: its home found in the lead plan by query; none when no water is wide and deep enough.
     pod = frozen ? (yield* planNarwhalsSteps(world, leads, data.cell)) : null
     leadsNow = leads
     yield
-    yield* findBank()
+    yield* findHomes()
   }
   const current = (): IcePlan => {
     const moved = settled() !== key || seaLeadRevision() !== leadKey || seaFrozen() !== frozenKey
     // In play new slabs are planned a little a frame. The animals choose their water by them, and stay where they are till then.
-    if ((moved || (slabs && !currentFloeHomes(slabs))) && !floesUnderWay()) drain(moved ? replan() : findBank())
+    if ((moved || (slabs && !currentFloeHomes(slabs))) && !floesUnderWay()) drain(moved ? replan() : findHomes())
     return plan
   }
   yield* replan()

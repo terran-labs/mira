@@ -18,6 +18,7 @@
  * the same candidates. Where a floe is at a given moment (floePoseAt) uses sine and cosine of the
  * room clock; engines may differ there in the last bit, which moves nothing a player could see.
  */
+import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { hash2, subSeed } from '../noise'
 import { DIRS, FLOE_DRIFT_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
@@ -271,6 +272,19 @@ function* moorSteps(site: FloeSite, shape: number, r: number, deep: (x: number, 
     best = { x, z, yaw: Math.atan2(sin, cos), tx: sx - ux * mid, tz: sz - uz * mid, wx: -ux, wz: -uz, rim }
   }
   return best
+}
+
+/**
+ * Whether (x, z) is within `room` metres of a tongue, or of the firm ice kept behind it for whoever drives up to it.
+ * The seals rest clear of it (creatures/iceFauna/plan.ts).
+ */
+export function onTongueWay(plan: FloePlan, x: number, z: number, room: number): boolean {
+  for (const m of plan.moorings ?? []) {
+    const dx = wrapDelta(plan.homeX[m.tongue], x, plan.size), dz = wrapDelta(plan.homeZ[m.tongue], z, plan.size)
+    const out = dx * m.x + dz * m.z
+    if (out > TONGUE.hinge - APPROACH - room && out < TONGUE.joint + room && Math.abs(dz * m.x - dx * m.z) < TONGUE.half + room) return true
+  }
+  return false
 }
 
 export interface FloePose { x: number; z: number; yaw: number }

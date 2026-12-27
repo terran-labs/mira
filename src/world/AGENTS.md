@@ -37,6 +37,7 @@ One large slab in each basin is moored (`sea.floes.moored`, `plan.ts` `moor`): i
 - It is held on its shore side: it leans across the way out only a fifth as far as along it (`ACROSS` in `tilt.ts`), because its tongue lies level from side to side and that lean is the step a wheel meets where the two join. Its nearest side lies square to the tongue (`moorSteps`).
 - With the world in view a changed sea or setting plans the slabs a few milliseconds a frame (`mount.ts`). The old ones stand till then, and whoever plans by the slabs waits for them (`floesUnderWay`).
 - It stays where it is, so nothing may live under it. The slabs give way where they would take the belugas' last home (`sharedFloesSteps`), and the sea angels and cod plan round it (`smallLife/nursery.ts`). A new animal of the open water asks `FloePlan.held` too.
+- Nobody rests in the way up to it: the seals ask `onTongueWay`, so the animals on the ice are planned after the slabs (`creatures/iceFauna/index.ts`). A new animal that lies still on the ice asks it too.
 
 ## Art style, creatures, and performance
 
