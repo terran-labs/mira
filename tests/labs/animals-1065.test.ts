@@ -87,7 +87,8 @@ describe('on the stand', () => {
     }
   })
 
-  // The manatees and the glass birds are sculpted only once the world is in view, and their stands stood empty.
+  // The manatees and the glass birds are sculpted only once the world is in view, and show themselves only where its
+  // sea is at its own height. The stand gave them neither, and stood empty.
   it.each(CAST.filter(({ id }) => id !== 'waft' && !ANIMALS.some(({ family }) => family === id)))('shows somebody of $id, who have no entry of their own', async family => {
     const model = await standAnimal(anyOf(family))
     stood.push(model)
