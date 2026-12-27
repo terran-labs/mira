@@ -748,8 +748,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       context.hour = hourWhere(plans.yeti.x, data.size, shown)
       context.sunset = daylightWhere(plans.yeti.z, data.size, shown).sunset
       context.speech = yetiSpeechAt(gathering.seed, voiceTime + gathering.phase, exchange)
-      // Nobody talks over the harp.
-      if (harp?.hush(shown)) context.speech = undefined
     } else {
       context.speech = undefined
     }
@@ -758,6 +756,8 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       b.pose = b.one.pose
       residents.advance(b.one, shown, now, people, vehicles, frozen)
     }
+    // Nobody talks over the harp. Asked once its player has been placed, or a paused redraw would shut a mouth that was open.
+    if (harp?.hush(shown)) context.speech = undefined
     if (offset[0].near) singing?.sample(voiceTime, residents.yeti, gatheringWeight(context.hour, context.sunset) > 0 && !harp?.hush(shown))
     if (mallet) mallet.held = false
     const selected = offset[0].near ? fullCoats(camera, offset[0], near2, coatSlots(profile, qualityBudget(profile))) : undefined
@@ -1006,9 +1006,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
   // The harp is met at any hour. By day it answers whoever drives past, so the visit starts beside that line (#1437).
-  const atHarp = (t: number): Whereabouts | undefined => {
-    const { harp: site, yetiPlan } = plans, home = plans.yeti
-    if (!site || !home) return undefined
+  // Its two ends answer as its neighbours do, so that a lens holds the whole of it.
+  const atHarp = (t: number, which: number): Whereabouts | undefined => {
+    const { harp: site, yetiPlan } = plans, home = plans.yeti, across = [0, -1.1, 1.1][which]
+    if (!site || !home || across === undefined) return undefined
     const { ground } = residents.yeti[site.player.index]
     const about = (): MeetAbout => {
       const { visit } = site, eye = harpPoint(site, 1.6 * (visit?.side ?? 1), -5.4)
@@ -1018,12 +1019,13 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       }
     }
     // Its show side counts as its face, and both of its ends are to be in the picture.
-    const { x, y, z, hx, hz } = site, herd = [-1.1, 1.1].map(end => harpPoint(site, end, 0))
-    return { x, y, z, hx, hz, tall: 2.2, herd, keep: MEET_BIG, about }
+    const { y, hx, hz } = site, at = harpPoint(site, across, 0)
+    return { ...at, y, hx, hz, tall: 2.2, ...(which ? {} : { herd: [-1.1, 1.1].map(end => harpPoint(site, end, 0)) }), keep: MEET_BIG, about }
   }
   const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()
-    if (animal === 'yeti-harp') return atHarp(t)
+    const end = memberOf(animal, 'yeti-harp')
+    if (end !== undefined) return atHarp(t, end)
     const yeti = memberOf(animal, 'yeti'), which = yeti ?? memberOf(animal, 'polar-bear')
     const all = which === undefined ? [] : yeti !== undefined ? residents.yeti : residents.bears
     const one = which ? all.find(other => other.group === all[0].group && other.index === which) : all[0]

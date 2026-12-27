@@ -22,7 +22,10 @@ describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index)
   const camera = new THREE.PerspectiveCamera()
   const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
   let now = 1_800_000_000, frame = 0
-  setDayClock(() => now)
+  const clock = () => now
+  setDayClock(clock)
+  // Both worlds are built before either is tested, and each has a clock of its own.
+  beforeAll(() => setDayClock(clock))
   const family = createGlacialResidents({ game, data, sampler, plants, liquidHeightAt: () => 0 })
   const site = family.plans.harp!, group = family.plans.yetiPlan.groups[0]
   camera.position.set(site.x, site.y + 2, site.z)
