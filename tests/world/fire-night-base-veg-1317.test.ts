@@ -91,7 +91,8 @@ describe('Fire night lighting harmony for space bases and Fire vegetation (#1317
       const known: Known = new Map<unknown, number[]>([['DiffuseColor', [...colour, 1]], ['leaf', [0]], [tree.leaf, [0]], ['BarkForm', [1]],
         [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, [Math.cos(turn), 0, Math.sin(turn)]], [positionViewDirection, [Math.cos(turn), 0, Math.sin(turn)]]])
       const rgb = runShader(() => {
-        const directDiffuse = vec3(0).toVar(), indirectDiffuse = vec3(0).toVar(), reflectedLight = { directDiffuse, indirectDiffuse }
+        const directDiffuse = vec3(0).toVar(), indirectDiffuse = vec3(0).toVar(), directSpecular = vec3(0).toVar()
+        const reflectedLight = { directDiffuse, indirectDiffuse, directSpecular }
         const builder = { context: { reflectedLight } } as unknown as THREE.NodeBuilder
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const model = (material as any).setupLightingModel(builder)
