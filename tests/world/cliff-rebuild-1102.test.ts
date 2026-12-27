@@ -60,8 +60,9 @@ it('keeps a Buggy on a rising Alpine shelf and preserves cave floor and lake sur
     cliff.isLocal = true
     const c = tunnel(t)
     const cave = park(c.x, c.y, c.z)
-    const lake = t.data.inlandLakes!.find(l => t.liquidHeightAt(l.x, l.z) > t.heightAt(l.x, l.z) + 1)!
-    const surface = () => Math.max(t.heightAt(lake.x, lake.z), t.liquidHeightAt(lake.x, lake.z))
+    // The rebuild must preserve the floating pose. Waves move the body on subsequent physics steps.
+    const lake = t.data.inlandLakes!.find(l => t.liquidLevelAt(l.x, l.z) > t.heightAt(l.x, l.z) + 1)!
+    const surface = () => Math.max(t.heightAt(lake.x, lake.z), t.liquidLevelAt(lake.x, lake.z))
     const floating = park(lake.x, surface(), lake.z)
     const version = t.version
     params.set('terrain.treeCover', 0.69)
