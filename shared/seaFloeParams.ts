@@ -42,8 +42,11 @@ export const seaFloeRefMass = defineParam({ ...P, id: 'sea.floes.refMass', label
  * its limit; at 0 every vehicle leans it alike. The default keeps heavier meaning further, gently.
  */
 export const seaFloeMassShare = defineParam({ ...P, id: 'sea.floes.massShare', label: 'Floe lean by vehicle mass (0 alike, 1 true weight)', default: 0.35, min: 0, max: 1, step: 0.05 })
-/** Tyres and hulls keep full traction through wave and driving tilts. Only steep slabs soften. */
-export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Grip retained on a steep slab', default: 0.8, min: 0.02, max: 1, step: 0.01 })
+/**
+ * Tyres and hulls keep full traction through wave and driving tilts. Only steep slabs let go, which is to say small
+ * ones: whoever stops near the rim of one slides off, and a giant never leans far enough.
+ */
+export const seaFloeSlick = defineParam({ ...P, id: 'sea.floes.slick', label: 'Grip retained on a steep slab', default: 0.3, min: 0.02, max: 1, step: 0.01 })
 export const seaFloeSlickFrom = defineParam({ ...P, id: 'sea.floes.slickFrom', label: 'Slab lean where grip starts to ease (deg)', default: 10, min: 0, max: 15, step: 0.5 })
 export const seaFloeSlickAt = defineParam({ ...P, id: 'sea.floes.slickAt', label: 'Slab lean at minimum grip (deg)', default: 14, min: 0.5, max: 20, step: 0.5 })
 

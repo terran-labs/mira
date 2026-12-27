@@ -5,7 +5,8 @@
  * his rule of 18 November 2026 stands: nothing but physics moves a player for where they drove.
  *
  * Bugs these catch: a floe that some vehicle does not tip (load taken from a kind name or a fixed
- * wheel count instead of the wheel contract); a slab that sheds a braked buggy; a floe, or
+ * wheel count instead of the wheel contract); a giant that sheds a braked buggy, or a
+ * small slab that never does; a floe, or
  * anything about it, writing a vehicle's position; a vehicle that slid into the water and cannot
  * leave from beside the slab, or from under it, under its own power; a vehicle left parked that
  * creeps off a slab rocking in the swell; a paused player left behind in the water, on everybody
@@ -16,13 +17,13 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
-import { seaFloeGiant } from '../../shared/seaFloeParams'
+import { seaFloeGiant, seaFloeSlick } from '../../shared/seaFloeParams'
 import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { FLOE_BODIES } from '../../src/world/terrain/floes/Floes'
 import { floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { FLOE_STATE, MAX_SLOPE } from '../../src/world/terrain/floes/tilt'
-import { BASIN, RADIUS, SEA, TOP, driftingFloe, leanDeg, mooredScene, oneFloe, reach, scene, shelfAt, tie, watchWrites } from './floe-scene'
+import { BASIN, RADIUS, SEA, TOP, driftingFloe, inBasin, leanDeg, mooredScene, oneFloe, reach, scene, shelfAt, tie, watchWrites } from './floe-scene'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { GLIDE_SECONDS } from '../../src/world/seaLevel'
 
@@ -30,6 +31,8 @@ beforeAll(initPhysics)
 afterEach(() => { for (const p of params.all()) params.set(p.def.id, p.def.default) })
 
 const KINDS: VehicleKind[] = VEHICLE_KINDS.map(vehicle => vehicle.kind)
+/** Near a slab's rim, as a share of the way out to it. */
+const NEAR_RIM = 0.9
 
 describe('every vehicle stands on a floe and tips it', () => {
   it.each(KINDS)('%s set down off centre leans the floe toward itself, and nothing writes its pose', kind => {
@@ -176,6 +179,31 @@ describe('players can hold or drive off', () => {
     expect(leanDeg(s.floes), 'it leans all the same').toBeGreaterThan(3)
     expect(Math.abs(s.v.body.translation().x - x)).toBeLessThan(1)
   }, 60_000)
+
+  it.each([6, 8])('a small slab, %s m in radius, lets go of a buggy that stops near its rim, which then drives out onto the firm ice', radius => {
+    // The owner asked for slabs that "tilt and players can slide off of". The bugs: ice that tips and still holds whoever stopped on the brink; and a slide that ends in water nobody can leave.
+    const stopped = (share: number) => {
+      const s = scene('buggy', new THREE.Vector3(0, TOP + 5, 0), radius)
+      inBasin(s)
+      s.v.teleport(new THREE.Vector3(reach(s.plan) * share, TOP + s.v.restHeight() + 0.05, 0), -Math.PI / 2)
+      Object.assign(s.input.state, { brakes: true })
+      const writes = watchWrites(s.v)
+      for (let t = 0; t < 20 && s.onFloe(); t += FIXED_DT) s.step()
+      return { s, writes }
+    }
+    expect(stopped(0.5).s.onFloe(), 'half way out it stays').toBe(true)
+    const { s, writes } = stopped(NEAR_RIM)
+    expect(s.onFloe(), 'near the rim it slides off').toBe(false)
+    // Straight on, no slower than a person walks.
+    Object.assign(s.input.state, { brakes: false, y: 1 })
+    const out = (): number => { const p = s.v.body.translation(); return Math.hypot(p.x, p.z) }
+    for (let t = 0; t < BASIN && !(out() > BASIN + 3 && s.v.body.translation().y > SEA - 0.2); t += FIXED_DT) s.step()
+    expect(out(), 'metres from the middle of the basin').toBeGreaterThan(BASIN + 3)
+    expect(writes).toEqual([])
+    // It is the setting that lets go, not the way the buggy was put down.
+    params.set(seaFloeSlick.def.id, 1)
+    expect(stopped(NEAR_RIM).s.onFloe(), 'with its grip kept it stays').toBe(true)
+  }, 120_000)
 
   it.each(KINDS)('%s started where the link starts it stands on the widest slab, facing its nearest rim', kind => {
     // The bug: a start with no floor under it, or one that throws the vehicle off before anyone has touched the controls.

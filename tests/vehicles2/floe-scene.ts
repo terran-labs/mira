@@ -118,10 +118,8 @@ export function mooredPlan(seed = 1): FloePlan {
     { giant: seaFloeGiant.value, drift: 0, moored: seaFloeMoored.value, shore: { edge, free: () => Infinity } })
 }
 
-/** That basin with one vehicle on the firm ice, `back` metres from the tongue's hinge and facing out along it. Along the way out, x is 0 at the hinge. */
-export function mooredScene(kind: VehicleKind, back = 20, plan = mooredPlan()) {
-  const m = plan.moorings![0], hinge = { x: plan.homeX[m.tongue] + TONGUE.hinge * m.x, z: plan.homeZ[m.tongue] + TONGUE.hinge * m.z }
-  const s = scene(kind, new THREE.Vector3(0, 60, 0), RADIUS, plan)
+/** Puts a scene's sea in that basin: the frozen sea round it, and the shelf up to it. */
+export function inBasin(s: ReturnType<typeof scene>): void {
   const { h } = s
   h.terrain.heightAt = shelfAt
   h.terrain.groundAt = (x, y, z) => s.floes.under(x, y, z) || shelfAt(x, z) > 0 ? 'ice' : 'rock'
@@ -134,6 +132,13 @@ export function mooredScene(kind: VehicleKind, back = 20, plan = mooredPlan()) {
   }
   h.world.createCollider(RAPIER.ColliderDesc.trimesh(p, t, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES).setFriction(surfaceSeaIceFriction.value).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
   h.world.step()
+}
+
+/** That basin with one vehicle on the firm ice, `back` metres from the tongue's hinge and facing out along it. Along the way out, x is 0 at the hinge. */
+export function mooredScene(kind: VehicleKind, back = 20, plan = mooredPlan()) {
+  const m = plan.moorings![0], hinge = { x: plan.homeX[m.tongue] + TONGUE.hinge * m.x, z: plan.homeZ[m.tongue] + TONGUE.hinge * m.z }
+  const s = scene(kind, new THREE.Vector3(0, 60, 0), RADIUS, plan)
+  inBasin(s)
   /** Metres out from the hinge, and to the side of the way out. */
   const along = (at: { x: number; z: number } = s.v.body.translation()) => ({ out: (at.x - hinge.x) * m.x + (at.z - hinge.z) * m.z, side: (at.x - hinge.x) * -m.z + (at.z - hinge.z) * m.x })
   /** The point `out` metres from the hinge and `side` metres off the middle. */
