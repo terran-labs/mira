@@ -18,18 +18,20 @@ import { type WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, materials, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, movingShield } from './guards'
-import { elkSteps, type elk } from './models/elk'
+import { bearSteps } from './models/bear'
+import { elkSteps } from './models/elk'
+import { grovePassage } from './grovePassage'
 import { makeRoom } from './passing'
-import { elkKinds, planValley } from './plan'
-import { elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
+import { bearKinds, elkKinds, planValley } from './plan'
+import { bearPose, elkPose, herdClock, newFrame, prepareBear, type Frame, type Gaze } from './pose'
 import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 
 export { ALPINE_BIG_SOUNDS } from './pose'
 
 const options = { scope: 'client' as const, group: 'World: Animals' }
-const curiosity = defineParam({ ...options, id: 'fauna.valleyCuriosity', label: 'Elk attention range (m)',
+const curiosity = defineParam({ ...options, id: 'fauna.valleyCuriosity', label: 'Elk and black bear attention range (m)',
   min: 0, max: 40, default: 18, step: 1 })
-const detail = defineParam({ ...options, id: 'fauna.valleyDetail', label: 'Elk detail distance (scale)',
+const detail = defineParam({ ...options, id: 'fauna.valleyDetail', label: 'Elk and black bear detail distance (scale)',
   min: .5, max: 2, default: 1, step: .1 })
 
 /** How far a link's lens stands from an elk, and how wide the boughs of a fir are at its height, metres. */
@@ -54,36 +56,38 @@ function watch(p: Frame['body'], gaze: Gaze, vehicles: readonly WorldPerson[], s
 export function createAlpineBig(ctx: WorldFaunaContext) {
   const { game, sampler, data } = ctx
   const { scene, camera } = game
-  const valley = planValley(ctx)
-  const { plan, elk: index } = valley
+  const valley = planValley(ctx, isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:alpine-black-bears'))
+  const { plan, elk: index, bears } = valley
   const frames = plan.groups.map(group => group.members.map(() => newFrame()))
   const group = plan.groups[index]
-  if (!group) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined }
+  if (!plan.groups.length) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined }
 
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
-  const passing = makeRoom(group, clockAt, ground, data.size)
+  const passing = group && makeRoom(group, clockAt, ground, data.size)
+  const grove = bears >= 0 ? grovePassage(plan.groups[bears], ground, data.size) : undefined
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Sierra elk')
   freezeMatrix(top)
   const palette = materials(mobile), batch = new FaunaBatch()
-  const actors = group.members.map((member, i) => {
-    const frame = frames[index][i], gaze = { side: 0, weight: 0 }
-    const root = joint(top, 'Elk ' + elkKinds[i] + ' ' + (i + 1))
+  const actors = plan.groups.flatMap((band, g) => band.members.map((member, i) => {
+    const frame = frames[g][i], gaze = { side: 0, weight: 0 }, bear = g === bears
+    const name = bear ? 'Black bear ' + bearKinds[i] : 'Elk ' + elkKinds[i]
+    const root = joint(top, name + ' ' + (i + 1))
     root.userData.stance = frame.body
     root.visible = false
-    const mark: WildlifeMark = { x: 0, z: 0, kind: 'elk', groupId: group.id }
-    return { i, root, frame, member, gaze, mark }
-  })
-  type Body = typeof actors[number] & { model: ReturnType<typeof elk> } & ReturnType<typeof movingShield>
+    const mark: WildlifeMark = { x: 0, z: 0, kind: bear ? 'bear' : 'elk', groupId: band.id }
+    return { i, root, frame, member, gaze, mark, bear }
+  }))
+  type Body = typeof actors[number] & { show: () => void } & ReturnType<typeof movingShield>
   const residents: Body[] = []
   let disposed = false, last = NaN
   // Keep Search and the map on the same clock as a visitor, even while the coats are being made.
   const unregister = registerWildlifeSource(visit => {
     if (!faunaRange.value) return
-    for (const { frame: { body }, member: { spec } } of actors) {
+    for (const { frame: { body }, member: { spec }, bear } of actors) {
       visit(body.x, body.y + spec.scale * spec.species.legs[0].hipY, body.z,
-        spec.scale * spec.species.radius, 4, 'elk', 'Elk', true, curiosity.value)
+        spec.scale * spec.species.radius, 4, bear ? 'black-bear' : 'elk', bear ? 'Black bear' : 'Elk', true, curiosity.value)
     }
   })
   const unmark = registerWildlifeMarkSource(emit => {
@@ -94,18 +98,27 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   batch.standIn(top, palette.fur, palette.polished, !mobile, 32, ground)
   markStaticCurveTree(top)
   const bodies = new LateJob((function* (): Generator<SliceStep, void> {
-    const models: ReturnType<typeof elk>[] = []
-    for (const { i, root, member } of actors) {
+    const poses: (() => void)[] = []
+    for (const { i, root, member, bear, frame } of actors) {
       yield
       const coat = { mobile, palette, batch, random: randomStream(member.seed ^ 0x863a) }
-      const model = yield* elkSteps(coat, root, elkKinds[i])
-      model.rig.tread = ground
-      models.push(model)
+      if (bear) {
+        const model = yield* bearSteps(coat, root, bearKinds[i])
+        const show = prepareBear(valley, i, ground, model)
+        poses.push(() => show(frame))
+      } else {
+        const model = yield* elkSteps(coat, root, elkKinds[i])
+        model.rig.tread = ground
+        poses.push(() => {
+          applyCreaturePose(model.rig, member, frame.body)
+          model.pose(frame.elk, frame.body.feet)
+        })
+      }
     }
     yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, ground)
-    for (const actor of actors) {
+    for (const [slot, actor] of actors.entries()) {
       yield
-      residents.push({ ...actor, model: models[actor.i], ...movingShield(top, actor.root) })
+      residents.push({ ...actor, show: poses[slot], ...movingShield(top, actor.root) })
     }
     guards.ready()
     markStaticCurveTree(top)
@@ -118,7 +131,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
   const warmUp = {
     precompileMeshes: warm, precompileQualityMeshes: warm,
     async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
-      await bodies.covered(yieldFrame, 'Building the elk herd')
+      await bodies.covered(yieldFrame, 'Building the elk and black bears')
       update(last)
     },
     dispose() {},
@@ -136,12 +149,16 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     if (advancing) {
       last = seconds
       const t = dayNow(), vehicles = worldVehicles()
-      const clock = clockAt(t), route = passing.advance(t, clock, vehicles)
-      for (const { i, frame, gaze, mark } of actors) {
+      const clock = group ? clockAt(t) : 0, route = passing?.advance(t, clock, vehicles)
+      const family = grove?.advance(t, vehicles) ?? t
+      for (const { i, frame, gaze, mark, bear } of actors) {
         const p = frame.body
         watch(p, gaze, vehicles, data.size, dt)
-        elkPose(valley, i, t, clock, ground, frame, gaze, route)
-        passing.apply(i, t, frame, vehicles, route)
+        if (bear) bearPose(valley, i, family, ground, frame, gaze, t)
+        else {
+          elkPose(valley, i, t, clock, ground, frame, gaze, route)
+          passing.apply(i, t, frame, vehicles, route)
+        }
         mark.x = p.x
         mark.z = p.z
         mark.heading = p.yaw
@@ -155,7 +172,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     const middle = near * (faunaDetail.value ? 3.4 : 2)
     top.visible = range > 0
     for (const a of residents) {
-      const { frame, root, member, model } = a
+      const { frame, root } = a
       const p = frame.body
       const x = nearestImage(p.x, eye.x, data.size), z = nearestImage(p.z, eye.z, data.size)
       const d = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
@@ -163,8 +180,7 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
       root.visible = d < ((mobile ? 84 : 148) * range) ** 2
       root.userData.level = d < near * near ? 0 : d < middle * middle ? 1 : 2
       if (root.visible && (advancing || hidden)) {
-        applyCreaturePose(model.rig, member, p)
-        model.pose(frame.elk, p.feet)
+        a.show()
         root.position.set(x, p.y, z)
         a.fit()
       } else root.position.set(x, p.y, z)
@@ -208,8 +224,28 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
     return 14 * own / all + (others ? 4 * theirs / others : 0)
   }
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    if (disposed) return
+    const bear = memberOf(animal, 'black-bear')
+    if (bear !== undefined && grove) {
+      const time = grove.at(t)
+      const family = plan.groups[bears].members.map((_, i) => {
+        const frame = newFrame()
+        bearPose(valley, i, time, ground, frame, undefined, t)
+        const { x, y, z, hx, hz } = frame.body
+        return { x, y, z, hx, hz, tall: (i ? .56 : 1.14) * (1 + .64 * frame.bear.stand) }
+      })
+      if (!family[bear]) return
+      // The family walks and a cub can be the one in front. Leave visitor
+      // numbers on the ground grid. A ring of hearing places would turn
+      // with the chosen animal and give two arrivals the same parking spot.
+      return {
+        ...family[bear], herd: family.filter((_, i) => i !== bear),
+        keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2,
+        about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
+      }
+    }
     const which = memberOf(animal, 'elk')
-    if (disposed || which === undefined) return
+    if (!group || which === undefined) return
     const clock = clockAt(t), route = passing.at(t, clock)
     const at = planWhereabouts(route ?? plan, route ? 0 : index, which, clock, ground)
     if (!at) return

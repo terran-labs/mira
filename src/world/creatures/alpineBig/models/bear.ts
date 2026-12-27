@@ -1,9 +1,11 @@
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../../core/sliced'
 import { color, joint, mix, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
 import { carryHead, placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { legs } from './shared'
-import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
+import { RIDE } from '../ride'
+import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, coatSteps, type ValleyBones } from './pelt'
 
 export type BearKind = 'adult' | 'cub'
 export interface BearLook {
@@ -30,7 +32,11 @@ const dark = color(0x271c1b), sable = color(0x51382d), umber = color(0x744f36)
 const cinnamon = color(0xbf9163), pad = color(0x21191a)
 const { lerp } = THREE.MathUtils
 
-function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
+// The last two forepaw prints leave the rump together. The wrist is free
+// until the paw has folded under the chest and starts reaching for land.
+const letGo = 8.93, carried = 9.13
+
+function* mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
   const root = b.rig.root, hide = pelt(b, bearLegs, true), eyes = sockets(b, true, cub)
   const body = new Sculpt(ctx, root, 'Sierra black bear', false, hide.back)
   const poll = at(b.head, root), size = b.head.scale.x
@@ -56,6 +62,20 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
     return mix(mix(mask, cinnamon, .43 * throat), mix(umber,cinnamon,.67 - .31 * h), bridge)
   }, {rings:14, nearRings:20, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
   const blink = lids(ctx, body, b, eyes, fur)
+  if (cub) {
+    // A dark rim surrounds the glossy pupil up close. At middle distance
+    // the pupil drops out, so close the rim over the iris on the same bone.
+    body.over(fixed(root, b.gaze))
+    for (const eye of eyes) {
+      const { at, way, up, unit } = eye
+      const rim = (depth: number, radius: number) =>
+        [...at.clone().addScaledVector(way, depth * unit).toArray(), .9 * radius * unit, 1.13 * radius * unit]
+      body.loft([rim(.08, .91), rim(.25, .76)], 0x090707, {
+        middlePoints: [rim(.18, .77), rim(.44, .66), rim(.54, .005)],
+        near: true, nearRings: 10, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
+      })
+    }
+  }
   hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
     const { footX:x, footZ:z, fore } = bearLegs[i]
     const row = (shift: number, y: number, h: number, w: number, outside = 1) =>
@@ -118,7 +138,7 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
         pad, {rings:5,steps:1,near:'only'})
     }
   })
-  finishCoat(ctx, body, {
+  yield* coatSteps(ctx, body, {
     hairs:[1580,384,0,0], length:.055, root:1.115, tip:1.25,
     thick(p,n) {
       if (p.x > poll.x + .065 && p.y > poll.y - .038) return 0
@@ -177,12 +197,18 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
 }
 
 export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult') {
+  return drain(bearSteps(ctx, root, kind))
+}
+
+export function* bearSteps(ctx: Coat, root: THREE.Group, kind: BearKind) {
   const cub = kind === 'cub', end = cub ? .247 : .313
   root.scale.setScalar(bearScale[kind])
   const b = valleySkeleton(root,bearLegs,true,cub ? 1.15 : 1)
   const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
   const fur = cub ? color(0x49332a) : sable
-  const blink = mantle(ctx,b,cub,fur,end)
+  yield
+  const blink = yield* mantle(ctx,b,cub,fur,end)
+  yield
   const nose = features(ctx,b,end,fur)
   tailFur(ctx,b,fur,dark)
 
@@ -191,25 +217,42 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
   const support = [1,1,1,1]
   const load = (i: number) => smooth(support[i],.82,1)
   const sway = (t: number, angle: THREE.Euler) => angle.set(0,.17*Math.sin(t*2.7),.08*Math.sin(t*3.4))
+  const wrists = cub ? b.limbs.slice(0,2).map(({ cannon }) => ({
+    cannon, planted: new THREE.Quaternion(), folded: new THREE.Quaternion(),
+  })) : []
   return {
     rig, nose, eyes, ears,
-    pose(p: BearLook) {
-      const time = p.time ?? 0, roll = Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
+    // Read the two angles once at the actual slope of this climb. A viewer
+    // joining mid-swing has never seen the planted pose.
+    prepareRelease(sample: (ride: number) => void) {
+      sample(letGo)
+      for (const w of wrists) placeOf(w.cannon, root, chin, w.planted)
+      sample(carried)
+      for (const w of wrists) placeOf(w.cannon, root, chin, w.folded)
+    },
+    pose(p: BearLook, ride = 0) {
+      const time = p.time ?? 0, roll = cub ? 0 : Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
+      const rest = cub ? smooth(ride,2.6,RIDE.lies) * (1-smooth(ride,RIDE.slides-.3,RIDE.slides+.3)) : 0
       const stand = p.stand*(1-p.roll), sit = p.sit*(1-p.stand)*(1-p.roll)
       const draw = sit*(p.gather ?? 0), chew = p.chew ?? 0, rub = p.scratch*stand
       const yaw = lerp(p.yaw,.29,draw), pitch = 1.31*stand + .59*sit
       const lean = Math.sin(time*2.4)
-      pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*tuck, 0)
+      // Gather the paws before the hips settle. On the way out the hips
+      // rise first, leaving the hocks below them as the knees open.
+      pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*(cub ? tuck*tuck : tuck), 0)
       pelvis.rotation.set(roll+.092*rub,0,pitch,'ZXY')
-      loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit)
+      loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit-.11*rest)
       chest.rotation.set(.066*rub-.065*draw,-.046*yaw,.007*lean-.124*draw)
-      b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit, draw)
+      // Let the chest lie on the coat. The shoulder blades slide back
+      // while the forepaws keep their prints on either side of her.
+      b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit - .115*rest, draw)
+      if (rest) for (const limb of b.limbs) if (limb.blade) limb.blade.position.x -= .095*rest
       support[1] = (1 - stand)*(1 - tuck)
       support[0] = support[1]*(1 - draw)
       support[2] = support[3] = (1 - sit)*(1 - tuck)
       b.balance(load)
-      neck.spread(-.55*yaw,.22*p.sniff-.81*stand-.48*sit-.46*draw,.13*draw)
-      aim.setFromEuler(turn.set(.19*draw,-yaw,.245*p.sniff-pitch-.37*draw+.14*tuck,'YZX'))
+      neck.spread(-.55*yaw,.22*p.sniff-.81*stand-.48*sit-.46*draw-.28*rest,.13*draw)
+      aim.setFromEuler(turn.set(.19*draw,-yaw,.245*p.sniff-pitch-.37*draw+.14*tuck-.18*rest,'YZX'))
       carryHead(neck,head,nose.position,aim,1.18)
       jaw.rotation.z = -.068*chew
       jaw.position.z = .009*chew
@@ -229,8 +272,15 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
-          target.y = Math.max(.116,target.y + .358)
+          if (cub) {
+            // Measure from the tilted trunk so the low hip on a slope
+            // has the same clearance above its folded pad as the high hip.
+            target.set(hipX + (fore ? .125 : -.086),(fore ? .108 : .042) - b.high,z*1.08)
+              .applyQuaternion(rig.trunk.quaternion).add(rig.trunk.position)
+          } else {
+            target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
+            target.y = Math.max(.116,target.y + .358)
+          }
           turn.set(roll,0,fore ? -.53 : .43,'XYZ')
           pole.z = side*.42
         } else if (fore) {
@@ -247,7 +297,28 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
           turn.set(.08*side,-.33*side,.69,'XYZ')
         }
         b.step(i,weight,target,turn,pole,p.brace ? side*1.3*p.brace : 0)
+        if (cub && fore && ride > letGo && ride < carried) {
+          // As the elbow folds, solving back from a free pad turns the wrist
+          // by 97 degrees in 50 ms. Unwind it on the ride clock,
+          // easing into and out of a steady turn. Keep the pad's own tilt.
+          const u = (ride - letGo) / (carried - letGo)
+          const f = u < .2 ? u*u/.32 : u > .8 ? 1-(1-u)*(1-u)/.32 : (u-.1)/.8
+          const { lower, cannon, foot, goal } = b.limbs[i]
+          const { planted, folded } = wrists[i]
+          placeOf(lower,root,chin,aim)
+          aim.invert()
+          // Meet this instant's shoulder sway exactly at both ends.
+          const blend = smooth(u,0,.1) * (1-smooth(u,.85,1))
+          const wrist = foot.quaternion.slerpQuaternions(planted,folded,f).premultiply(aim)
+          cannon.quaternion.slerp(wrist,blend)
+          foot.quaternion.copy(cannon.quaternion).invert().multiply(aim).multiply(goal.turn)
+          foot.position.set(0,-bearLegs[i].ankle,0).applyQuaternion(foot.quaternion)
+          foot.position.y -= bearLegs[i].cannon
+        }
       }
+      // Fold against the belly first. Turning the paws through the ground
+      // frame made the wrist and hock change sides as the cub rolled.
+      if (cub && p.roll) pelvis.rotation.x += Math.PI * smooth(p.roll,.34,1)
     },
   }
 }
