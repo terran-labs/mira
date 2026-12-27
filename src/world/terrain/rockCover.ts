@@ -85,6 +85,8 @@ interface RockOptions {
   basalt?: boolean
   /** Talus strength as the surface draws it: zones.talus times (0.5 + 0.5 zones.tint). Texture pack only. */
   talus?: number
+  /** Solid rock alone: not the grus and talus the texture pack lays round it. */
+  solid?: boolean
 }
 
 /** Share of the ground drawn as stone (rock, and with the texture pack grus and talus), 0 to 1, at a world point `y` metres high. */
@@ -220,7 +222,7 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     if (zoned && granitic && slope > GRANITE_FACE.lo) rock += (1 - rock) * smoothstep(GRANITE_FACE.lo, GRANITE_FACE.hi, slope) * land
     return rock
   }
-  if (sierra && !pbr) return sierraRock
+  if (sierra && (!pbr || opts.solid)) return sierraRock
   // The texture pack lays grus and talus over its turf (pbrAlpineSurface); they count as stone.
   if (pbr) return (x, y, z, sea) => {
     const rock = sierraRock(x, y, z, sea)

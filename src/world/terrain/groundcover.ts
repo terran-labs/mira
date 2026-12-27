@@ -53,6 +53,7 @@ import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type Plan
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
+import type { TrailMap } from './goatTrails/lines'
 import { KIND_VOLCANIC, LOOK_ALPINE, worldSeaKind } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import { inlandWaterFor, terrainBlendWidth, type GroundNode, type TerrainMaterial } from './material'
@@ -100,6 +101,8 @@ import { MIRE_LOOK } from '../weather/mireSporeVeil'
 import { aboveLiquid, flyReeds, mireFlyMaterial } from './mireFireflies'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { type BenchGround, bakeBenchGround, benchEdgeAt } from './alpineGeo/benchGround'
+import { terrainBenchGround } from '../../../shared/previewParams'
 import { onCaptureClock } from '../../core/clock'
 export const groundCover = terrainGroundCover
 
@@ -1219,6 +1222,8 @@ class Layer {
   private hasNearLava = false
   private hasNearCavern = false
   private readonly forestOcc: SceneryOccupancy
+  /** Shelf and ledge ground (#820), when the world has benches and their sparse cover is enabled. */
+  private bench: BenchGround | null = null
   private readonly cells: number
   private readonly pc: number
   private readonly rc: number
@@ -1267,6 +1272,7 @@ class Layer {
     private readonly rockAt?: RockField,
     /** Where the large plants' trunks stand, read at each cell: they can arrive after the cover is planted. */
     private readonly feet?: () => SceneryOccupancy | undefined,
+    private readonly trails?: TrailMap,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -1336,6 +1342,7 @@ class Layer {
     this.maxRoll22 = spec.maxRoll22 ?? 1
     this.maxHeight = spec.maxHeight ?? Infinity
     this.forestOcc = forestOccupancy(data)
+    this.bench = terrainBenchGround.value > 0 ? bakeBenchGround(data) : null
     if (data.arches && data.arches.length) {
       for (const a of data.arches) {
         const pr = a.pierRadius + 4, pr2 = pr * pr
@@ -1545,6 +1552,12 @@ class Layer {
       this.writeCover(s, 0)
       this.dirty = true
     }
+  }
+
+  /** Take up terrain.benchGround going on or off: plant again on the new rule, with the meshes and material there are. */
+  followBench(): void {
+    this.bench = terrainBenchGround.value > 0 ? bakeBenchGround(this.sampler.data) : null
+    this.replant()
   }
 
   /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
@@ -2236,9 +2249,29 @@ class Layer {
       if (unit(phash2(cx, cz, this.seed + 5, cells), 7) > t * t * (3 - 2 * t)) return false
       roadScale = 0.55 + 0.45 * t
     }
+    if (this.bench && !this.spec.motes) {
+      // Benches (#820): leave room for stone along the edge. Cover grows in clumps, thicker
+      // toward the tread's middle, and none over the lip or the talus. A goat ledge is bare rock and
+      // gravel: a few tufts, only where soil gathers against its wall.
+      const { edge, across } = benchEdgeAt(this.bench, worldSize, wx, wz)
+      if (edge < 3.5) {
+        if (edge > -0.8) return false
+        const depth = Math.min(1, -edge / 4)
+        const clump = unit(hash2(Math.floor(wx * 0.7), Math.floor(wz * 0.7), this.seed + 820), 3)
+        if (clump > (across < 0 ? 0.12 + depth * 0.4 : Math.max(0, across - 0.6) * 0.9)) return false
+      }
+    }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.feet?.()?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
+    // Goat trails (#820): bare on the worn tread, thinning back to full growth over its edge.
+    if (this.trails && !this.spec.motes) {
+      const worn = this.trails.wearAt(wx, wz)
+      // Bare where worn hard; elsewhere some plants go and the rest are cropped short, so the edge
+      // frays into shortened grass instead of cutting from soil to full height (coordinator, 23 Dec).
+      if (worn > 0 && (worn > 0.7 || unit(h, 29) < worn * 0.9)) return false
+      if (worn > 0) roadScale = Math.min(roadScale, 1 - worn * 0.65)
+    }
     const archs = this.nearArchs
     if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -3016,6 +3049,7 @@ export class GroundCover implements System {
   private plantedRoad = Number.NaN
   private plantedFlowers = Number.NaN
   private plantedNight = Number.NaN
+  private plantedBench = false
   private plantedSeed = Number.NaN
   private plantedGlades = Number.NaN
   private plantedWildflowers = Number.NaN
@@ -3077,6 +3111,7 @@ export class GroundCover implements System {
     return mips
   })()
   private plantedMushrooms?: SceneryOccupancy
+  private plantedTrails?: TrailMap
   private readonly coverTex = new THREE.DataTexture(this.cover, SHADE_N, SHADE_N, THREE.RedFormat, THREE.UnsignedByteType)
   private readonly coverDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
   private readonly coverGpuDirtyTiles = new Uint8Array(COVER_TILES * COVER_TILES)
@@ -3108,6 +3143,7 @@ export class GroundCover implements System {
     /** Draw every plant layer in one call (MergedCover): on WebGPU where the vertex stage may read storage buffers (coverMergeSupported). */
     private readonly mergeDraws = false,
     private readonly liquidAt: (x: number, z: number) => number = () => seaLevel(),
+    private readonly trailMap?: () => TrailMap | undefined,
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -3661,6 +3697,7 @@ export class GroundCover implements System {
     })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
+    this.plantedTrails = this.trailMap?.()
     this.clearedFeet = this.feet()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
@@ -4189,7 +4226,7 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.feet())
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.feet(), this.plantedTrails)
       if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
@@ -4215,6 +4252,7 @@ export class GroundCover implements System {
     this.plantedRoad = terrainRoadStyle.value
     this.plantedFlowers = terrainFlowers.value
     this.plantedNight = terrainNightLife.value
+    this.plantedBench = terrainBenchGround.value > 0
     this.plantedSeed = terrainFloraSeed.value
     this.plantedGlades = fireflyGlades.value
     this.plantedWildflowers = wildflowers.value
@@ -4344,7 +4382,13 @@ export class GroundCover implements System {
     const blended = syncVegBlend()
     if (!(this.budget.density > 0)) { this.hidePuddles(); return }
     // These are looks only, so the terrain does not regenerate: replant here.
-    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild()
+    if (this.slidersChanged() || this.plantedMushrooms !== this.mushroomFootprints?.() || this.plantedTrails !== this.trailMap?.()) this.rebuild()
+    // Shelf ground on or off moves plants but needs no new mesh or material, so nothing is built in view (#943).
+    if (terrainBenchGround.value > 0 !== this.plantedBench) {
+      this.plantedBench = !this.plantedBench
+      for (const l of this.layers) l.followBench()
+      this.puddlesStale = true
+    }
     const feet = this.feet()
     if (feet !== this.clearedFeet) {
       this.clearedFeet = feet

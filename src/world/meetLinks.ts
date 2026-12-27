@@ -27,6 +27,7 @@ export const MEET = {
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   chime: { planet: 'volcanic', lives: 'A Chime sings' },
   capybara: { planet: 'swamp', lives: 'Capybaras live' },
+  goat: { planet: 'alpine', lives: 'Mountain goats live' },
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
 } as const satisfies Record<string, MeetEntry>

@@ -127,6 +127,8 @@ import { GlacialFlora } from './glacialFlora/GlacialFlora'
 import { glacialFootprint } from './glacialFlora/plantFootprints'
 import { fireFootprint } from './fireFlora/plantFootprints'
 import { FIRE_BANK_MARGIN, fireBaseGround, fireSiteSteps } from './fireFlora/layout'
+import { GoatTrails } from './goatTrails/GoatTrails'
+import { openGround } from './openGround'
 import { MarsPebbles } from './MarsPebbles'
 import { timberImpact } from './timber'
 import { Trees, forEachTreeSolidNear, type TreeSolid } from './trees'
@@ -142,8 +144,6 @@ import { castSteps, hasCast, type CastHandle } from '../creatures/cast'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
-import { forestOccupancy } from './forest'
-import { SceneryOccupancy } from './sceneryOccupancy'
 import { Volcanics } from './volcanics'
 import { activeVehicles, type Vehicle } from '../../vehicles/Vehicle'
 import { groundColour } from '../../vehicles/effects/groundTone'
@@ -348,6 +348,7 @@ export class ProceduralTerrain implements Terrain {
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
     this.fauna?.update(this.animalsAt)
+    this.goatTrails?.update(this.fauna?.goats?.bands(), this.game.camera)
   }
   private fauna?: CastHandle
   /**
@@ -404,23 +405,14 @@ export class ProceduralTerrain implements Terrain {
     this.fauna?.dispose()
     // Gone at once: until the last piece nothing may take the old animals for this world's (`replanBears`).
     this.fauna = undefined
+    this.goatTrails?.dispose()
+    this.goatTrails = undefined
     this.faunaData = this.data
     this.faunaLeads = this.leads.plan
     this.faunaGround = undefined
     if (!hasCast(this.data)) return
     const started = performance.now()
-    const forest = forestOccupancy(this.data)
-    const rocks = new SceneryOccupancy(this.data.size)
-    for (const o of this.marsRocks.obstacles()) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.outcroppings?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    for (const o of this.lakeFloor?.obstacles() ?? []) {
-      rocks.register({ x: o.x, z: o.z, radius: o.radius, clearance: 0, category: 'rock' })
-    }
-    const clear = (x: number, z: number, r: number) => !forest.overlaps(x, z, r) && !rocks.overlaps(x, z, r)
+    const { clear, open } = openGround(this.data, [this.marsRocks, this.outcroppings, this.lakeFloor])
     this.faunaClear = clear
     // Reserve both paths and the glass for herd planning even if the
     // host hides the plates. The visitor camera sees through empty paths
@@ -439,6 +431,7 @@ export class ProceduralTerrain implements Terrain {
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       clear: this.faunaGround,
+      open,
       bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
       ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
@@ -457,7 +450,15 @@ export class ProceduralTerrain implements Terrain {
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
     const shores = this.fauna?.glacial?.plans.shores
     if (shores && leadsMoveBears(shores, this.faunaLeads, this.leads.plan)) yield* this.faunaSteps()
+    // Before the cover replants, so the grass leaves the new trails bare in one pass.
+    const bands = this.fauna?.goats?.bands()
+    if (bands) {
+      this.goatTrails = new GoatTrails(this.game.scene, this.sampler, { at: (x, z) => this.snowAt(x, z), sun: this.sunDirScratch })
+      this.goatTrails.update(bands, this.game.camera)
+    }
   }
+  /** Worn paths where the mountain goats walk (#820): a look, and bare ground for the cover. */
+  private goatTrails?: GoatTrails
   /** The sea, lava lake, rivers and vents drawn from the generated data. */
   private volcanics!: Volcanics
   private trees!: Trees
@@ -968,6 +969,7 @@ export class ProceduralTerrain implements Terrain {
       () => this.grottos.footprints,
       coverMergeSupported(game.renderer),
       (x, z) => this.liquidHeightAt(x, z),
+      () => this.goatTrails?.map,
     ), 'Ground cover')
     // The cover thins under drawn snow (#807), read with the noise backend surfaceAt uses.
     this.cover.snowF16 = snowF16
@@ -1044,6 +1046,7 @@ export class ProceduralTerrain implements Terrain {
         this.ensureWaterLevelMap()
         this.tropicFlora.rebuild()
       }
+      if (id.startsWith('zones.')) this.goatTrails?.snowMoved()
       if (!TERRAIN_PARAM_IDS.has(id)) return
       if (id === worldSeed.def.id) this.seed = worldSeed.value
       this.queueRebuild()
@@ -1520,6 +1523,13 @@ export class ProceduralTerrain implements Terrain {
       q.snowCover = evalTerrainSnowCover(sq)
     }
     return classifySurface(q)
+  }
+
+  /** The share of snow drawn at (x, z), 0 to 1, by the rules surfaceAt reads. */
+  private snowAt(x: number, z: number): number {
+    this.surfaceQuery.snowCover = 0
+    this.surfaceAt(x, z)
+    return this.surfaceQuery.snowCover ?? 0
   }
 
   /**
@@ -3280,6 +3290,7 @@ export class ProceduralTerrain implements Terrain {
     this.fireFlora?.dispose()
     this.fauna?.dispose()
     this.fauna = undefined
+    this.goatTrails?.dispose()
     this.unsubscribe?.()
     this.unsubscribeSeaLevel?.()
     releaseFireHistory(this)

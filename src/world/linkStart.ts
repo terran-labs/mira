@@ -83,7 +83,7 @@ export interface LinkStart {
   take(world: LinkWorld): MeetStart | undefined
   /**
    * The same start once more, before the player has seen it: somebody was heard from only after it was taken, and stands there, or the
-   * cover is about to lift, and plants that were set out only after it was taken stand there. The hour is left alone. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
+   * cover is about to lift, and plants that were set out only after it was taken stand there. A goat visit may finish setting its hour if the chosen band changed. Undefined unless the link's start was the one used, and when it is to stay as it is. Null when there is no room for
    * one more beside the animal: then theirs is the start everybody has. As the cover lifts it is asked for once, and with nowhere
    * better the first answer stays.
    */
@@ -104,6 +104,14 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
   const destination = direct?.vehicle ?? animal
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false
+  // A different ledge may be half a world away. Keep the requested local hour with the
+  // final band, only for the visitor who opened the room, before anyone sees the world.
+  let goatHour: number | undefined
+  const lightAtBand = (world: LinkWorld, start?: MeetStart | null) => {
+    if (goatHour !== undefined && world.opens && start) {
+      world.setHour(planetHourFor(start.home, world.terrain.wrapSize ?? world.terrain.size, goatHour))
+    }
+  }
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.
   const own = ['room', 'seed', 'world'].some(key => query.has(key)), its = animal && MEET[animal]
   const planet = direct?.planet ?? (own || !its ? undefined : cleanRecipeId(query.get('planet')?.trim().toLowerCase()) ?? its.planet)
@@ -125,6 +133,7 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
     let light = 'the hour is left alone, this room was already running'
     if (opens) {
       const hour = asked ?? start.hour ?? LINK_HOUR
+      if (animal === 'goat') goatHour = hour
       // They keep the hours of the sun over their home, so the one asked for may be elsewhere at the new hour: it is asked
       // again, and a second round settles what the first left.
       for (let round = 0; round < 2; round++) {
@@ -184,9 +193,17 @@ export function readLinkStart(query: URLSearchParams, log: (line: string) => voi
       if (!found) return undefined
       taken = true
       used = found.start !== undefined
+      lightAtBand(world, found.start)
       return found.start ?? undefined
     },
-    again: world => finish(world.lifting ? 'lifting' : 'again', world)?.start,
+    again(world) {
+      const start = finish(world.lifting ? 'lifting' : 'again', world)?.start
+      if (world.lifting) {
+        lightAtBand(world, start)
+        goatHour = undefined
+      }
+      return start
+    },
     look(world, again) {
       drop(going)
       going = begin(again ? world.lifting ? 'lifting' : 'again' : 'take', world)
