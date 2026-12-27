@@ -1340,7 +1340,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       }
       // A car stops it in the middle of a hop, or drives off while it is on its way back: it lands before it stands.
       const fade = animal.fade ??= new PoseFade(model.turns ?? [model.rig.trunk],[],pose.feet)
-      fade.begin(shown,animal.passage.stopped)
+      fade.begin(shown,animal.passage.course)
       model.posture(pose,member,look)
       if (following) animal.passage.limitStep(root.position,pose,member.spec.species.fast.speed*member.spec.scale*dt)
       if (!paused) syncShield(animal,pose.x,pose.y,pose.z,pose.yaw,false,dt,simTime,vehicles,mobile || distance > 40*40)

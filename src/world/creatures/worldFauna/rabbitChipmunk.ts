@@ -144,7 +144,7 @@ function brush(body: Sculpt, root: THREE.Group, hips: THREE.Group) {
     [-.15,.175,0,.007],[-.143,.181,0,.001]],
     (_p,h,f,t)=>mix(mix(chestnut,fawn,Math.abs(f)*.85),cream,smooth(t,.75,1)),
     {rings:12,steps:2,grain:3})
-  return (t:number, pace:number, stride:number, alert:number, play:number, rise:number) => {
+  const move = (t:number, pace:number, stride:number, alert:number, play:number, rise:number) => {
     const wave = 2*Math.PI*stride
     const flick = Math.max(0,Math.sin(t*2.1))**15*(1-pace)
     // Counter the haunch rotation so the brush clears the floor as the animal sits.
@@ -155,6 +155,7 @@ function brush(body: Sculpt, root: THREE.Group, hips: THREE.Group) {
     curve.rotation.x = .16*Math.sin(.82*t)*(1-pace)+.32*flick-.46*alert*(1-pace)
     tip.rotation.x = .32*flick+.08*Math.sin(1.5*t)
   }
+  return { joints:[tail,curve,tip],move }
 }
 
 // Bright pinpricks sit on the forward upper quadrant. Keep the lower edge
@@ -289,7 +290,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   let earTime = NaN, earPace = 0, lastPace = 0
   return {
     rig:{root,trunk,legs:joints,fold:chip ? [.7,.35] : [.6,.3]},
-    turns:[trunk,hips,chest,head],
+    turns:[trunk,hips,chest,head,...tail?.joints ?? []],
     lookout:!chip,
     posture(pose,member,look) {
       const up = Math.max(look.alert,look.play ?? 0)
@@ -333,7 +334,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
         lastPace = pace
         for (const move of ears) move(t,earPace,Math.max(alert,play))
       }
-      tail?.(t,pace,stride,alert,play,rise)
+      tail?.move(t,pace,stride,alert,play,rise)
     },
   }
 }

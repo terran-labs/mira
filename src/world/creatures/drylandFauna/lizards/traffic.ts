@@ -187,8 +187,10 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
     }
   }
   const moving=Math.hypot(m.u-previous.u,m.v-previous.v)
-  // It arrives in one frame after a sprint. The legs run down over the next strides.
-  m.speed=Math.min(topSpeed,Math.max(moving/dt,previous.speed-16*dt))
+  m.speed=Math.min(topSpeed,moving/dt)
+  // A car can shove it off in one frame, and it arrives in one after a sprint. The legs take a few strides to follow.
+  const pace=previous.pace ?? previous.speed
+  m.pace=Math.min(pace+16*dt,Math.max(pace-16*dt,m.speed))
   const direction=gap>limit ? Math.atan2(m.v-previous.v,m.u-previous.u) : m.heading
   m.heading=previous.heading+Math.max(-5*dt,Math.min(5*dt,angleDiff(direction-previous.heading)))
 }
