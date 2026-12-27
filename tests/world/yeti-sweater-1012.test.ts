@@ -12,6 +12,33 @@ import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { joint, materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 
 const V = THREE.Vector3
+// The last two panels of a hat are the crown and tuft. Seen from above,
+// every stitch in the open top of the hat must be inside the wool.
+function checkTuft(mesh: THREE.SkinnedMesh) {
+  const { position } = mesh.geometry.attributes, indices = mesh.geometry.index!.array
+  const starts: number[] = []
+  let last = -1
+  for (let i = 0; i < indices.length; i += 3) {
+    if (indices[i] > last) starts.push(i)
+    last = Math.max(last, indices[i], indices[i + 1], indices[i + 2])
+  }
+  const crown = indices[starts.at(-2)!], tuft = indices[starts.at(-1)!]
+  let top = -Infinity
+  for (let i = crown; i < tuft; i++) top = Math.max(top, position.getY(i))
+  const wool: THREE.Triangle[] = []
+  for (let i = starts.at(-1)!; i < indices.length; i += 3)
+    wool.push(new THREE.Triangle().setFromAttributeAndIndices(position, indices[i], indices[i + 1], indices[i + 2]))
+  const stitch = new THREE.Ray(), hit = new V()
+  for (let i = crown; i < tuft; i++) {
+    if (position.getY(i) !== top) continue
+    stitch.origin.fromBufferAttribute(position, i)
+    for (const y of [-1, 1]) {
+      stitch.direction.set(0, y, 0)
+      expect(wool.some(t => stitch.intersectTriangle(t.a, t.b, t.c, false, hit)), mesh.name).toBe(true)
+    }
+  }
+}
+
 // The sweater is sewn as three disjoint panels, followed by accessories.
 // Read the actual knit triangles, including the dip in the collar.
 function sweater(mesh: THREE.SkinnedMesh, posed = false) {
@@ -169,13 +196,30 @@ it.each([true, false])('keeps skin and guard hairs inside the sweater and restor
   const wearing = (i: number) => [0, 1, 3, 5, 6, 8].includes(i % 11)
   const original = coats.map(pair => pair.map(m => m.geometry))
   const cycle = celebrationById('winter-solstice')!
-  const wardrobe = createYetiCelebrationWardrobe(group, targets, null, mobile)
+  const wardrobe = createYetiCelebrationWardrobe(group, targets, null, mobile, true)
   const restored = () => coats.forEach((pair, i) => pair.forEach((mesh, j) => expect(mesh.geometry === original[i][j]).toBe(true)))
   try {
+    wardrobe.preparation.now()
     wardrobe.sync(cycle)
+    const sewing = wardrobe.preparation
+    expect(sewing.done).toBe(false)
+    for (const _ of sewing.steps()) {
+      if (wardrobe.meshes.length || group.children.some(m => m.userData.yetiRoot))
+        throw new Error('An unfinished outfit appeared in the village')
+    }
+    expect(wardrobe.meshes).toHaveLength(targets.length)
+    const winter = wardrobe.meshes[0]
+    wardrobe.sync(celebrationById('lunar-new-year')!)
+    const change = wardrobe.preparation
+    change.steps().next()
+    expect(wardrobe.meshes[0]).toBe(winter)
+    wardrobe.sync(cycle)
+    expect(change.done).toBe(true)
+    expect(wardrobe.meshes[0]).toBe(winter)
     const failures: string[] = []
     targets.forEach((t, i) => {
       expect(coats[i]).toHaveLength(2)
+      if (![1, 6].includes(i % 11)) checkTuft(wardrobe.meshes[i])
       const panels = wearing(i) && sweater(wardrobe.meshes[i])
       for (const [j, m] of coats[i].entries()) {
         if (!panels) { expect(m.geometry === original[i][j]).toBe(true); continue }
@@ -218,6 +262,7 @@ it.each([true, false])('keeps skin and guard hairs inside the sweater and restor
     wardrobe.sync(null)
     restored()
     wardrobe.sync(cycle)
+    wardrobe.preparation.now()
     for (const t of targets) t.root.userData.dist2 = (YETI_OUTFIT_RANGE + 1) ** 2
     wardrobe.sync(cycle)
     restored()
