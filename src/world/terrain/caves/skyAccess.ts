@@ -12,7 +12,7 @@
  * touched, so crystals, magma, glowing life and headlights become the light inside.
  *
  * How `d` is known everywhere: at world build every enclosed space (each cavern placement in
- * `data.caverns`: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos,
+ * `data.caverns`: hillside caverns, through tunnels, sea caves and tide grottos,
  * volcano chambers, lava tubes) gets a small plan grid
  * in its own frame, through one `Enclosure` interface. Cells under open sky are the openings
  * (d = 0); `d` floods from them through the passage's covered cells by shortest path, so it is
@@ -229,7 +229,7 @@ export function hasSkylightAt(c: CavernPlacement, s: number, t: number, wx: numb
 /** How far past a cavern's plan outline its walls' relief can leave the carved floor showing (m). */
 const FLOOR_PAST_PLAN = 2
 
-/** A cavern placement (data.caverns: hillside caverns, through tunnels, spring outlets, sea caves and tide grottos, volcano chambers, lava tubes). */
+/** A cavern placement (data.caverns: hillside caverns, through tunnels, sea caves and tide grottos, volcano chambers, lava tubes). */
 export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosure {
   const endS = Math.max(tunnelEndS(c), hasChamber(c) ? chamberCentreS(c) + c.chamberLong : 0)
   // A chamberless wide shelter's rounded back cap extends tunnelHalf past c.length (matching cavernVolume.ts).
@@ -302,8 +302,8 @@ export function cavernEnclosure(data: TerrainData, c: CavernPlacement): Enclosur
       const skylight = covered && plan < 1.5 && hasSkylightAt(c, s, t, wx, wz, data.size)
       out.kind = !covered || skylight ? ColumnKind.Open : inPlan ? ColumnKind.Passage : ColumnKind.Rock
       out.roof = top
-      // The carved floor runs a little way under the walls, and a spring outlet's tight cut climbs them.
-      // Halfway up to the hill is well clear of both: the ground inside stays under it, the hill over it.
+      // The carved floor runs a little way under the walls. Halfway up
+      // to the hill is well clear of that: the ground inside stays under it, the hill over it.
       if (out.kind !== ColumnKind.Open && plan < FLOOR_PAST_PLAN) out.crown = (floor + top) / 2
     },
   }

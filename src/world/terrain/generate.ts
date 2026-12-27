@@ -1823,7 +1823,7 @@ export const ridgeSmoothPass: TerrainPass = {
         for (let along = -24; along <= 56; along += 8) {
           protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
         }
-      } else if (c.shelter || c.outletPilot !== undefined) {
+      } else if (c.shelter) {
         protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
       }
     }
@@ -1883,7 +1883,7 @@ export const ridgeSmoothPass: TerrainPass = {
     // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
     // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
     for (const c of caverns) {
-      if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
+      if (c.yetiSanctuary || c.shelter) continue
       const g = c.ground
       if (!g) continue
       for (let dz = 0; dz < g.nz; dz++) {

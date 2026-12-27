@@ -1,6 +1,6 @@
 /**
- * River sources (#1386). Open springs cut the same heightfield that drives terrain, water and
- * collisions. Only a covered cliff that passes the cavern survey gets an underground route.
+ * River sources (#1386, #1383). Every spring is open: a cleft or a mountain pool cut into the same
+ * heightfield that drives terrain, water and collisions. None gets a cave of its own.
  * Keep the historical pass and placement names for callers that use spring clearances.
  */
 import { defineParam } from '../../../shared/params'
@@ -13,9 +13,6 @@ import { distanceToPolyline, normalize2, visitNearPolyline } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC } from './settings'
-import { planCarvedSpringOutlet, routeCarvedSpringOutlet } from './caves/alpineOutletPilot'
-import { carveCavern } from './caves/cavernLayout'
-import type { CavernPlacement } from './caves/cavernShape'
 
 /** Showed or hid the rock shell removed for #819. Kept, unread, so worlds and rooms that carry it still load. */
 export const worldSpringCaves = defineParam({
@@ -235,25 +232,16 @@ export const springCavesPass: TerrainPass = {
     const spawnClear = SPAWN_BLEND_RADIUS + 18
     const caves: SpringCavePlacement[] = []
     const cavesByRiver = new Map<LavaRiver, SpringCavePlacement>()
-    const carvedOutlets: CavernPlacement[] = data.caverns ? data.caverns.slice() : []
-    const MAX_CARVED_SPRING_OUTLETS = 2
-    let remainingEligible = 0
-    for (let i = 0; i < data.lava.rivers.length; i++) {
-      const r = data.lava.rivers[i]
-      if (!r.overflow && r.points.length >= 4) remainingEligible++
-    }
-
     for (let ri = 0; ri < data.lava.rivers.length && caves.length < MAX_SPRING_CAVES; ri++) {
       const r = data.lava.rivers[ri]
       if (r.overflow || r.points.length < 4) continue
-      remainingEligible--
       const p0 = r.points[0]
       const p2 = r.points[2]
       const [dirX, dirZ] = normalize2(p2.x - p0.x, p2.z - p0.z)
       const caveSeed = subSeed(data.seed, 55 + ri * 7)
       const next = rng(caveSeed)
 
-      // Survey the same candidate footprint for a covered outlet or an open spring.
+      // Survey the footprint of an open spring.
       const halfWidth = v2 ? 6.4 + next() * 1.4 : 5.6 + next() * 0.8
       const archHeight = v2 ? 6.4 + next() * 1.4 : 6.0 + next() * 1.0
       let poolCenterBack = v2 ? 20.0 + next() * 5.0 : 13.5 + next() * 3.5
@@ -270,47 +258,6 @@ export const springCavesPass: TerrainPass = {
       const mouthGround = s.heightAt(p0.x, p0.z)
       const frontLipGround = s.heightAt(p0.x + dirX * depthFront, p0.z + dirZ * depthFront)
       if (floorY - mouthGround > MAX_SPRING_CAVE_MOUTH_HANG || floorY - frontLipGround > MAX_SPRING_CAVE_FRONT_HANG) continue
-
-      // Cliff-carved spring outlets (#572, #705): carve directly into steep host cliffs with zero dome hood.
-      // Alpine 373048's surveyed pilot is always attempted first; generalized cliff outlets on other worlds
-      // are capped so gentle-slope hillside springs still populate `data.caves`.
-      const canCarveGeneral = carvedOutlets.length < MAX_CARVED_SPRING_OUTLETS && (caves.length > 0 || remainingEligible > 0)
-      if (carvedOutlets.length === 0 || canCarveGeneral) {
-        const outletCandidate: SpringCavePlacement = {
-          x: p0.x,
-          y: floorY,
-          z: p0.z,
-          surfaceY: p0.y,
-          frontSurfaceY: sampleSurfaceAlongRiver(r.points, depthFront),
-          dirX,
-          dirZ,
-          halfWidth,
-          archHeight,
-          depthBack: poolCenterBack + chamberRadius,
-          depthFront,
-          poolCenterBack,
-          poolX: p0.x - dirX * poolCenterBack,
-          poolZ: p0.z - dirZ * poolCenterBack,
-          chamberRadius,
-          chamberHeight,
-          poolRadius: Math.max(MIN_SPRING_CAVE_POOL_RADIUS, Math.min(chamberRadius * 0.52, 8.5)),
-          outletHalfWidth,
-          wallThick,
-          clearRadius: Math.max(chamberRadius + wallThick + 4, poolCenterBack + chamberRadius + 4),
-          hot,
-          seed: caveSeed,
-        }
-        const carved = planCarvedSpringOutlet(data, outletCandidate, carvedOutlets, caves)
-        if (carved && (carved.outletPilot || canCarveGeneral)) {
-          carveCavern(data, carved)
-          routeCarvedSpringOutlet(r, carved, outletCandidate.poolRadius)
-          r.headwater = { kind: 'portal', mouth: p0, dirX, dirZ }
-          if (carved.outletPilot) carvedOutlets.unshift(carved)
-          else carvedOutlets.push(carved)
-          data.caverns = carvedOutlets
-          continue
-        }
-      }
 
       if (v2) {
         if (!hasSpringHeadwaterSupport(s, p0.x, p0.z, dirX, dirZ, p0.y, chamberRadius, chamberHeight, poolCenterBack, halfWidth)) {

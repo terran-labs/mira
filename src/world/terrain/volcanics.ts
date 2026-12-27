@@ -535,7 +535,7 @@ export class Volcanics implements System {
         const iz = Math.min(res - 1, Math.max(0, Math.round((wrapCoord(z, data.size) + half) * inv)))
         return data.roadDist[iz * res + ix]
       },
-      // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
+      // No clinker lobe in a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
     }, data.seed)
   }
@@ -1282,9 +1282,9 @@ export class Volcanics implements System {
         const rawLine = confluence && r.cascade ? blendCascadeShelves(confluence, lava) : confluence ?? pieces.points
         const riverLine = clipRiverAboveLevel(rawLine, seaLevel)
         if (riverLine.length < 2) continue
-        // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
-        // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = r.headwater?.kind === 'portal' || r.headwater?.kind === 'cleft'
+        // A cleft's sides are real cliff banks. Raising the water vertices to their height
+        // makes spikes above the waterline at its throat (#572, #705).
+        const carvedHead = r.headwater?.kind === 'cleft'
         const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
           halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
@@ -1307,7 +1307,7 @@ export class Volcanics implements System {
         drawn.push({ ...pieces, width: r.width })
         // The ribbon fades out in still water, which also ends its gravel field. Carry
         // the stones through the submerged first reach so turf cannot show in the pool.
-        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+        if (r.source && r.headwater && aboveSea(r.source.surface)) {
           const { x, z, surface: y, radius } = r.source
           const { mouth, dirX, dirZ } = r.headwater
           const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
