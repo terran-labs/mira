@@ -3,12 +3,13 @@
  * pushes one: its protective field takes it straight up, holds it over the roof while the vehicle passes under it, and sets it down
  * where it stood. In the air it hangs at its ease and looks at whoever goes by.
  *
- * Its place comes from the room's plan. Only if a parked vehicle leaves nowhere to put two hooves and would swallow its trunk
+ * Its place comes from the room's plan. Only if a parked vehicle leaves nowhere to put all four hooves and would swallow its trunk
  * does the field ease it to one side. Measure that step from the planned stand so a late arrival sees the same landing.
  */
 import { Quaternion, Vector3 } from 'three/webgpu'
 import { RAPIER } from '../../core/physics'
-import { buildCanopy } from '../../vehicles/buggygen/parts/canopy'
+import { drain } from '../../core/sliced'
+import { buggyTemplateSteps } from '../../vehicles/skins/MiraBuggySkin'
 import { Surface } from '../../vehicles/buggygen/parts/surface'
 import type { WorldPerson } from '../people'
 import type { CreatureMember } from './plan'
@@ -124,15 +125,15 @@ function overlaps(v: Comer, at: CreaturePose, scale: number, x: number, z: numbe
   return !clear(at.hx, at.hz) && !clear(-at.hz, at.hx) && !clear(-f.z, f.x) && !clear(-r.z, r.x) && !clear(-u.z, u.x)
 }
 
-let canopy: Surface | undefined
-/** Copy the glass triangles during body construction, before the first encounter. */
-export function prepareBuggyCanopy(): Surface {
-  if (!canopy) {
-    const parts = buildCanopy(0).map(p => p.geometry)
-    canopy = Surface.from(parts)
-    for (const part of parts) part.dispose()
+let deck: Surface | undefined
+/** The collision hull extends past the bonnet. Use the same shell and fitted glass
+ * as the visible Buggy. The shared template owns these meshes. */
+export function* buggyDeckSteps() {
+  if (!deck) {
+    const shape = yield* buggyTemplateSteps()
+    deck = Surface.from([...shape.staticBodyMeshes, ...shape.canopyMeshes].map(part => part.geometry))
   }
-  return canopy
+  return deck
 }
 
 interface RoofContact {
@@ -143,9 +144,11 @@ interface RoofContact {
   aside?: { x: number; z: number }
 }
 
+type Neighbours = () => { x: number; z: number; radius: number }[]
+
 // The barrel between rump and shoulders, without the coat, horns or head.
 // A brush at the edge is harmless. Only a deeper overlap needs a step.
-function landingStep(body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, land: CreatureGround, x: number, z: number) {
+function landingStep(body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, land: CreatureGround, x: number, z: number, neighbours?: Neighbours) {
   const trunk = new RAPIER.Capsule(.29 * scale, .2 * scale)
   const axis = new Vector3(at.hx, Math.tan(at.pitch), at.hz).normalize()
   const angle = new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), axis)
@@ -161,17 +164,23 @@ function landingStep(body: NonNullable<Comer['chassis']>, at: CreaturePose, scal
     return false
   }
   if (!blocked(0, 0, .25)) return
-  // Search from the near side out, keeping a little slack for the change
-  // of pitch underfoot. Only done when the parked contact changes.
+  // Search outwards on the near side. Check the entire step against each
+  // neighbour, including its chosen landing if it too is making room.
+  const others = neighbours?.() ?? []
   const away = Math.atan2(z, x)
-  for (let i = 1; i <= 20; i++) for (let j = 0; j < 8; j++) {
-    const a = away + j * Math.PI / 4, dx = .05 * i * Math.cos(a), dz = .05 * i * Math.sin(a)
+  for (let i = 1; i <= 40; i++) for (let j = 0; j <= 8; j++) {
+    const a = away + (j % 2 ? 1 : -1) * Math.ceil(j / 2) * Math.PI / 8
+    const distance = .05 * i, ux = Math.cos(a), uz = Math.sin(a)
+    if (others.some(p => {
+      const along = Math.max(0, Math.min(distance, p.x * ux + p.z * uz))
+      return Math.hypot(p.x - along * ux, p.z - along * uz) < p.radius + MOUNTAIN_GOAT.radius * scale
+    })) continue
+    const dx = distance * ux, dz = distance * uz
     if (!blocked(dx, dz, .20)) return { x: dx, z: dz }
   }
 }
 
-/** The Buggy's glass arches outside the solid ridge. Measure the higher surface at each hoof. */
-function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, delta: (from: number, to: number) => number, land: CreatureGround): RoofContact {
+function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, delta: (from: number, to: number) => number, land: CreatureGround, neighbours?: Neighbours): RoofContact {
   const rotation = new Quaternion().copy(body.rotation()).normalize()
   // Measure from the last sample so slow drift adds up. A small turn can
   // move the end of the roof even when the chassis centre stays still.
@@ -187,6 +196,11 @@ function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Co
   const height = v.long + v.beam + v.top + v.under, down = new RAPIER.Ray({ x: 0, y: v.y + height, z: 0 }, { x: 0, y: -1, z: 0 })
   const inverse = rotation.clone().invert(), dir = new Vector3(0, -1, 0).applyQuaternion(inverse)
   const surface = (x: number, z: number) => {
+    if (v.vehicle === 'buggy') {
+      const origin = new Vector3(x, height, z).applyQuaternion(inverse)
+      const hit = (deck ?? drain(buggyDeckSteps())).ray([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z], height * 2)
+      return hit ? down.origin.y - origin.distanceTo(new Vector3(...hit.point)) : -Infinity
+    }
     down.origin.x = v.x + x; down.origin.z = v.z + z
     let y = -Infinity
     for (let j = 0; j < body.numColliders(); j++) {
@@ -194,11 +208,6 @@ function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Co
       if (part.isSensor()) continue
       const hit = part.castRay(down, height * 2, false)
       if (hit >= 0) y = Math.max(y, down.origin.y - hit)
-    }
-    if (v.vehicle === 'buggy') {
-      const origin = new Vector3(x, height, z).applyQuaternion(inverse)
-      const hit = prepareBuggyCanopy().ray([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z], height * 2)
-      if (hit) y = Math.max(y, down.origin.y - origin.distanceTo(new Vector3(...hit.point)))
     }
     return y
   }
@@ -212,9 +221,8 @@ function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Co
   // Decide before filling in missing soles. A bonnet far below the glass
   // cannot support an outstretched leg. Cache a miss just like a hit.
   const reach = .5 * scale
-  const supports = soles.filter(y => Number.isFinite(y) && highest - y <= reach).length
-  if (v.vehicle !== undefined && supports < 2) {
-    sample.aside = landingStep(body, at, scale, land, delta(v.x, at.x), delta(v.z, at.z))
+  if (v.vehicle !== undefined && !soles.every(y => Number.isFinite(y) && y > at.y && highest - y <= reach)) {
+    sample.aside = landingStep(body, at, scale, land, delta(v.x, at.x), delta(v.z, at.z), neighbours)
     return sample
   }
   // Keep the conservative height for a stand-in hull without a vehicle type.
@@ -293,7 +301,7 @@ export function stayPut(ride: FieldLift, was: CreaturePose, at: CreaturePose, de
  * whether the goat is anywhere but on the ground of its own place.
  */
 export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, ahead: number, vehicles: readonly Comer[], dt: number,
-  delta: (from: number, to: number) => number, land: CreatureGround, later: (t: number) => Pick<CreaturePose, 'x' | 'z' | 'hx' | 'hz'>): boolean {
+  delta: (from: number, to: number) => number, land: CreatureGround, later: (t: number) => Pick<CreaturePose, 'x' | 'z' | 'hx' | 'hz'>, neighbours?: Neighbours): boolean {
   // The clock has jumped and it is somewhere else altogether: whatever held it up is not here.
   if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined, roof: undefined, stepping: false })
   ride.px = at.x; ride.pz = at.z
@@ -319,7 +327,7 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
       // from the original prints, or each step would undo the last.
       if (ride.stepping && it.parked && it !== here) continue
       const rest = !!it.parked && (!seen || !!ride.stepping)
-      const roof = rest && v.chassis ? roofUnder(ride.roof, v, v.chassis, at, scale, delta, land) : undefined
+      const roof = rest && v.chassis ? roofUnder(ride.roof, v, v.chassis, at, scale, delta, land, neighbours) : undefined
       if (roof && roof.top === undefined) {
         if (!edge || roof.aside) edge = roof
         continue
@@ -346,7 +354,10 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
     const part = ride.pace * dt >= left || (left < NIL && left <= speed * dt) ? 0 : 1 - ride.pace * dt / left
     ride.x = x + (ride.x - x) * part; ride.z = z + (ride.z - z) * part; ride.turn *= part
     if (!part && !aside) ride.stepping = false
-    ride.to = Math.max(ride.to, part ? Math.min(SKIP, .04 + .6 * left) : 0)
+    // If the vehicle stopped under a raised goat, clear the hull before
+    // descending. A late joiner already at ground level takes the short step.
+    const over = aside && ride.lift > SKIP ? ride.lift : Math.min(SKIP, .04 + .6 * left)
+    ride.to = Math.max(ride.to, part ? over : 0)
   } else ride.pace = 0
   const left = ride.to - ride.lift
   if (left > 0) {

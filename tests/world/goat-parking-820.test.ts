@@ -1,9 +1,11 @@
 import { beforeAll, expect, it } from 'vitest'
-import { Matrix4, Quaternion, Vector3 } from 'three/webgpu'
+import { DoubleSide, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3 } from 'three/webgpu'
+import { drain } from '../../src/core/sliced'
+import { buggyTemplateSteps } from '../../src/vehicles/skins/MiraBuggySkin'
 import { initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle } from '../../src/vehicles'
 import { goatAhead } from '../../shared/faunaParams'
-import { applyFieldLift, comerOf, newFieldLift, prepareBuggyCanopy, stepFieldLift } from '../../src/world/creatures/fieldLift'
+import { applyFieldLift, comerOf, newFieldLift, stepFieldLift } from '../../src/world/creatures/fieldLift'
 import { creaturePose, newCreaturePose, type CreaturePose } from '../../src/world/creatures/pose'
 import { GOAT_MEMBERS } from '../../src/world/creatures/worldFauna/goatHabitat'
 import { harness } from '../vehicles2/harness'
@@ -26,21 +28,13 @@ const straight = (a: number, b: number) => b - a
 
 // Read the final pose against the vehicle, independently of the field's
 // cached soles. A ray through the bonnet does not count a hoof at roof height.
-function supports(body: RAPIER.RigidBody, pose: CreaturePose) {
+function supports(body: RAPIER.RigidBody, pose: CreaturePose, meshes: Mesh[]) {
   const centre = body.translation(), inverse = new Quaternion().copy(body.rotation()).normalize().invert()
   const down = new Vector3(0, -1, 0).applyQuaternion(inverse)
   return pose.feet.filter(foot => {
-    const ray = new RAPIER.Ray({ x: foot.x, y: centre.y + 5, z: foot.z }, { x: 0, y: -1, z: 0 })
     const local = new Vector3(foot.x - centre.x, 5, foot.z - centre.z).applyQuaternion(inverse)
-    const glass = prepareBuggyCanopy().ray([local.x, local.y, local.z], [down.x, down.y, down.z], 10)
-    let first = glass ? local.distanceTo(new Vector3(...glass.point)) : Infinity
-    for (let j = 0; j < body.numColliders(); j++) {
-      const part = body.collider(j)
-      if (part.isSensor()) continue
-      const hit = part.castRay(ray, 10, false)
-      if (hit >= 0) first = Math.min(first, hit)
-    }
-    return Math.abs(foot.y - ray.origin.y + first) <= .05
+    const hit = new Raycaster(local, down, 0, 10).intersectObjects(meshes, false)[0]
+    return hit && Math.abs(foot.y - centre.y - 5 + hit.distance) <= .02
   }).length
 }
 
@@ -57,13 +51,16 @@ function trunkDepth(body: RAPIER.RigidBody, pose: CreaturePose, scale: number) {
   return depth
 }
 
-it('lands beside a parked Buggy unless at least two hooves can stand on it', ({ onTestFinished }) => {
+it('plants all four hooves on the visible Buggy or all four on the ground', ({ onTestFinished }) => {
   const { game, terrain, world } = harness()
   const buggy = createVehicle(game, terrain, 'buggy', new Vector3(0, .69, 0), 0)
-  onTestFinished(() => { buggy.dispose(); world.free() })
+  const shape = drain(buggyTemplateSteps()), material = new MeshBasicMaterial({ side: DoubleSide })
+  const meshes = [...shape.staticBodyMeshes, ...shape.canopyMeshes].map(p => new Mesh(p.geometry, material))
+  onTestFinished(() => { material.dispose(); buggy.dispose(); world.free() })
   const chassis = buggy.body, under = buggy.restHeight(), dims = { ...buggy.standingPlan(), under }
   const bins = [0, 0, 0, 0, 0], dt = 1 / 30
   let stops = 0, affected = 0, inside = 0, jumps = 0, steps = 0, farthest = 0, deepest = 0, fastest = 0
+  let grounded = 0, cameDown = 0, crossings = 0
   for (const { seed, seats } of families) for (const degrees of [0, 10]) {
     const members = seats.map(([x, z, hx, hz], i) => ({ spec: GOAT_MEMBERS[i], x, z, hx, hz, seed, legs: [] }))
     const plan = { groups: [{ id: 0, stops: [], phase: 0, cycle: 60, members }] }
@@ -81,37 +78,53 @@ it('lands beside a parked Buggy unless at least two hooves can stand on it', ({ 
       world.propagateModifiedBodyPositionsToColliders()
       const car = comerOf({ id: 7, x, y, z, heading, vehicle: 'buggy', chassis, ...dims }, undefined, 0)
       let bad = false
+      const places = members.map(m => ({ x: m.x, z: m.z, radius: m.spec.species.radius * m.spec.scale }))
       for (const [i, member] of members.entries()) {
         const ride = newFieldLift(), pose = newCreaturePose(4), scale = member.spec.scale
         const prior = new Vector3(member.x, land(member.x), member.z)
-        for (let frame = 0; frame < 120; frame++) {
+        const others = places.filter((_, j) => j !== i)
+        const neighbours = () => others.map(p => ({ x: p.x - member.x, z: p.z - member.z, radius: p.radius }))
+        for (let frame = 0; frame < 180; frame++) {
           creaturePose(plan, 0, i, frame * dt, land, pose)
-          const lifted = stepFieldLift(ride, pose, scale, goatAhead.def.default, [car], dt, straight, land, () => pose)
+          const lifted = stepFieldLift(ride, pose, scale, goatAhead.def.default, [car], dt, straight, land, () => pose, neighbours)
           if (lifted) applyFieldLift(ride, member, land, pose, frame * dt)
           const step = Math.hypot(pose.x - prior.x, pose.y - prior.y, pose.z - prior.z)
           const walk = member.spec.species.walk.speed * scale
           fastest = Math.max(fastest, Math.hypot(pose.x - prior.x, pose.z - prior.z) / (walk * dt))
           farthest = Math.max(farthest, step)
           if (step > .5) jumps++
+          if (others.some(p => Math.hypot(p.x - pose.x, p.z - pose.z) < p.radius + places[i].radius - 1e-6)) crossings++
           if (!lifted) break
           prior.set(pose.x, pose.y, pose.z)
         }
         const depth = trunkDepth(chassis, pose, scale)
         deepest = Math.max(deepest, depth)
         if (depth > .25) inside++
-        if (Math.hypot(pose.x - member.x, pose.z - member.z) > .001) steps++
-        if (pose.y - land(pose.x) < .02) continue
-        const count = supports(chassis, pose)
+        const distance = Math.hypot(pose.x - member.x, pose.z - member.z)
+        if (distance > .001) {
+          steps++
+          places[i].x += (pose.x - member.x) / 2
+          places[i].z += (pose.z - member.z) / 2
+          places[i].radius += distance / 2
+          expect(distance).toBeLessThanOrEqual(2 + 1e-6)
+        }
+        if (pose.feet.every(f => Math.abs(f.y - land(f.x)) <= .02)) {
+          grounded++
+          if (ride.roof) cameDown++
+          continue
+        }
+        const count = supports(chassis, pose, meshes)
         bins[count]++
-        if (count < 2) bad = true
+        if (count !== 4) bad = true
       }
       if (bad) affected++
       stops++
     }
   }
-  const hanging = bins[0] + bins[1]
-  console.info('GOAT PARKING', JSON.stringify({ stops, bins, affected, hanging, inside, jumps, steps, farthest, deepest, fastest }))
-  expect({ hanging, inside, jumps }).toEqual({ hanging: 0, inside: 0, jumps: 0 })
+  const hanging = bins[0] + bins[1] + bins[2] + bins[3]
+  console.info('GOAT PARKING', JSON.stringify({ stops, bins, onCar: bins[4], grounded, cameDown, affected, hanging, inside, jumps, crossings, steps, farthest, deepest, fastest }))
+  expect(grounded + bins[4]).toBe(stops * 4)
+  expect({ hanging, inside, jumps, crossings }).toEqual({ hanging: 0, inside: 0, jumps: 0, crossings: 0 })
   expect(fastest, 'sidestep relative to a walk').toBeLessThanOrEqual(1 + 1e-6)
   expect(bins[4], 'goats that can still stand on the roof').toBeGreaterThan(0)
 })

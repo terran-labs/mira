@@ -26,7 +26,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
-import { applyFieldLift, comerOf, hangs, newFieldLift, prepareBuggyCanopy, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
+import { applyFieldLift, buggyDeckSteps, comerOf, hangs, newFieldLift, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
 import { asideUntil, heedVehicle } from '../makeWay'
@@ -208,7 +208,7 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     markStaticCurveTree(top)
     yield
 
-    prepareBuggyCanopy()
+    yield* buggyDeckSteps()
     yield
 
     // Fit each one's field to its whole posed outline, standing square at the origin: where its band is does not matter here.
@@ -502,7 +502,17 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
         if (!goat.trip || visitPose(group, goat.trip, shown + t, FLAT, soon) < 0) creaturePose(plan, band, index, shown + t, FLAT, soon)
         return soon
       }
-      const up = stepFieldLift(ride, pose, scale, goatAhead.value, comers, dt, dx, land, later)
+      // Only asked when a parked vehicle would cover the trunk. Reserve
+      // earlier landings in band order, so a late joiner makes the same choice.
+      const neighbours = () => flock.flatMap((other, j) => {
+        if (j === index) return []
+        if (!other.trip || visitPose(group, other.trip, shown, FLAT, soon) < 0) creaturePose(plan, band, j, shown, FLAT, soon)
+        const x = dx(pose.x, soon.x), z = dx(pose.z, soon.z)
+        const radius = other.member.spec.species.radius * other.member.spec.scale
+        const step = j < index ? other.ride.roof?.aside : undefined
+        return step ? [{ x: x + step.x / 2, z: z + step.z / 2, radius: radius + Math.hypot(step.x, step.z) / 2 }] : [{ x, z, radius }]
+      })
+      const up = stepFieldLift(ride, pose, scale, goatAhead.value, comers, dt, dx, land, later, neighbours)
       if (up) applyFieldLift(ride, member, land, pose, shown % 3600 + phase)
 
       const distance = apart(eye.x, eye.z, pose.x, pose.z) ** 2 + (eye.y - pose.y) ** 2
