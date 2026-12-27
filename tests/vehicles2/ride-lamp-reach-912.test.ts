@@ -565,10 +565,10 @@ describe('Ride camera night road reach (#912)', () => {
           expect(wetScale).toBeGreaterThan(0)
           expect(wetScale).toBeLessThanOrEqual(1 + 1e-5)
           expect(strAttr.getX(i) * Math.min(wetScale, 1)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
-          if (Math.abs(z - -36) < 0.1) {
+          if (Math.abs(z - -40) < 0.1) {
             farShoreWetCount++
-            // 1-ring horizontal shoreline vertex (touching dry z = -40) keeps full boosted dry
-            // farRatio (>= 2x plain) so the dry half of straddling shoreline triangles never dips.
+            // 1-ring horizontal shoreline vertex (z = -40 is submerged at -1.5 m, directly touching
+            // dry far-shore z < -40) keeps full boosted dry farRatio (>= 2x plain) so dry sand never dips.
             expect(strAttr.getX(i)).toBeGreaterThanOrEqual(0.125 * view.gain * 2.0)
           } else if (Math.abs(z - -28) < 0.1) {
             // Deep water vertex not touching dry land bakes directly to 1x plain strength (poolSlope.z = 1).
