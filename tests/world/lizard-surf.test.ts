@@ -305,6 +305,11 @@ describe('Surfing a fallen paddle leaf',()=>{
         const late=active().signal(time,cycle,[driver])
         expect(o.sample(time,cycle,late)).toEqual(o.sample(time,cycle,decision))
       }
+      for (const time of [o.back,o.back+.25,o.release+.5]) {
+        const home=o.sample(time,cycle)
+        expect(o.sample(time,cycle,decision)).toEqual(home)
+        expect(o.sample(time,cycle,o.lay)).toEqual(home)
+      }
       expect(o.sample(t+3,cycle,decision)!.handling.ride).toBe(0)
       expect(o.sample(t+3,cycle,decision)!.handling.hold).toBe(1)
     } finally {

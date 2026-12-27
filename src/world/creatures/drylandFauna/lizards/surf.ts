@@ -118,6 +118,9 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   function sample(t:number,cycle:number,interrupt=Infinity) {
     ripen(t)
     if (t>=end) return
+    // Everyone starts home from the foot. A late arrival no longer
+    // has the brake record, so the walk must not inherit its turn.
+    if (t>=back) interrupt=Infinity
     const blocked=interrupt<launch
     const braking=interrupt>=launch && interrupt<stop
     const brake=braking ? Math.min(.78,(stop-interrupt)*.44) : 0
