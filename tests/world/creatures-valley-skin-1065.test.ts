@@ -27,7 +27,7 @@ function animal<T>(mobile: boolean, build: (ctx: Coat, root: THREE.Group) => T, 
       const weights = new THREE.Vector4(), point = new THREE.Vector3()
       let blended = false, error = 0
       for (let i=0; i<position.count; i++) {
-        weights.fromBufferAttribute(skinWeight,i)
+        weights.fromArray(skinWeight.array,4*i)
         error = Math.max(error, Math.abs(weights.manhattanLength()-1))
         if (weights.y > 0) blended = true
         mesh.applyBoneTransform(i,point.fromBufferAttribute(position,i))

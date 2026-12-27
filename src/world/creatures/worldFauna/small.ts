@@ -276,14 +276,15 @@ export function* beaverBody(ctx: Coat, root: THREE.Group, swimming: boolean):
           [x+.162-.004*Math.abs(k),.002,z+k*.022,.001]],hand,{rings:5,near:'only'})
     }
   }
-  yield* body.finishSteps(false, groom(ctx,{
+  const comb = groom(ctx,{
     hairs: swimming ? [340,80,0,0] : [740,160,0,0], length: swimming ? .005 : .013, root:.94, tip:1.08,
     thick: p => smooth(p.x,-.42,-.36)*(1-smooth(p.x,.27,.4))*smooth(p.y,.03,.11),
     lie(p,n,random,along) {
       along.set(-1,-.22-.5*random(),.15*n.z).normalize()
       return (swimming ? .005 : .013)*(.65+.6*random())*smooth(p.y,.012,.14)
     },
-  }))
+  })
+  yield* body.finishSteps(false, (surface,level)=>{ comb(surface,level) })
   const skull = fixed(root,head)
   const face = new Sculpt(ctx,head,'Beaver muzzle',false,skull)
   const wet = new Sculpt(ctx,head,'Beaver eyes and rhinarium',true,skull)
