@@ -11,12 +11,16 @@
  */
 import { hash2 } from '../noise'
 
+/** How many different outlines floes adrift have. */
+export const FLOE_DRIFT_SHAPES = 4
+/** The outline of the tongues (TONGUE), after those. */
+export const TONGUE_SHAPE = FLOE_DRIFT_SHAPES
 /** How many different outlines there are. A floe names its own by `shape` (0 to FLOE_SHAPES - 1). */
-export const FLOE_SHAPES = 4
+export const FLOE_SHAPES = FLOE_DRIFT_SHAPES + 1
 /** Directions sampled before the hull is taken. */
 const SPOKES = 24
 /** cos and sin of every 15 degrees, as literals: the same numbers in every engine. */
-const DIRS: readonly (readonly [number, number])[] = [
+export const DIRS: readonly (readonly [number, number])[] = [
   [1, 0], [0.9659258, 0.2588190], [0.8660254, 0.5], [0.7071068, 0.7071068], [0.5, 0.8660254], [0.2588190, 0.9659258],
   [0, 1], [-0.2588190, 0.9659258], [-0.5, 0.8660254], [-0.7071068, 0.7071068], [-0.8660254, 0.5], [-0.9659258, 0.2588190],
   [-1, 0], [-0.9659258, -0.2588190], [-0.8660254, -0.5], [-0.7071068, -0.7071068], [-0.5, -0.8660254], [-0.2588190, -0.9659258],
@@ -66,6 +70,21 @@ function buildOutline(shape: number): Float32Array {
   return out
 }
 
+/**
+ * A tongue: the piece of shelf ice a moored slab is reached over (plan.ts, moor). Metres in its own frame, +x out to
+ * sea, its middle at the origin. Its top turns on `hinge`, at the firm ice, and rests on the slab's rim at `joint`.
+ * Past the joint it goes on under the slab's top as a lip, so nothing can drop between the two. It is drawn a little
+ * short of the slab (`end`), which leaves the crack a player sees.
+ */
+export const TONGUE = { hinge: -14.25, joint: 13.75, end: 13.4, lip: 0.35, half: 6.9 } as const
+/** Its corners, counter-clockwise: broad where it broke off the shelf, narrower and askew at the slab. */
+const TONGUE_CORNERS: readonly (readonly [number, number])[] = [
+  [14.75, -3.4], [14.75, 3.7], [12.6, 5], [6, 6.2], [-2.5, 6.9], [-9, 6.8], [-13.4, 5.9],
+  [-14.75, 4.6], [-14.75, -4.9], [-13.6, -6.1], [-8, -6.6], [0.5, -6.3], [8.5, -5.3], [12.8, -4.4],
+]
+/** The circle round it, metres: every tongue is this size. */
+export const TONGUE_RADIUS = Math.sqrt(Math.max(...TONGUE_CORNERS.map(([x, z]) => x * x + z * z)))
+
 const outlines: Float32Array[] = []
 /**
  * A shape's outline as a unit polygon: x, z pairs, counter-clockwise, convex, the farthest corner at
@@ -74,7 +93,7 @@ const outlines: Float32Array[] = []
  */
 export function floeOutline(shape: number): Float32Array {
   const s = ((shape | 0) % FLOE_SHAPES + FLOE_SHAPES) % FLOE_SHAPES
-  return outlines[s] ??= buildOutline(s)
+  return outlines[s] ??= s === TONGUE_SHAPE ? Float32Array.from(TONGUE_CORNERS.flat(), v => v / TONGUE_RADIUS) : buildOutline(s)
 }
 
 /**
@@ -93,6 +112,17 @@ export function floeInside(shape: number, lx: number, lz: number): number {
     if (d < least) least = d
   }
   return least
+}
+
+/** How far the outline reaches from its middle along the unit direction (lx, lz), in units of its radius. */
+export function floeReach(shape: number, lx: number, lz: number): number {
+  const o = floeOutline(shape), n = o.length / 2
+  let most = 0
+  for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, ax = o[i * 2], az = o[i * 2 + 1], ex = o[j * 2] - ax, ez = o[j * 2 + 1] - az
+    most = Math.max(most, (ez * lx - ex * lz) / (ez * ax - ex * az))
+  }
+  return 1 / most
 }
 
 /** The outline's area, in units of radius squared. */

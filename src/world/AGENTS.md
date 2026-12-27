@@ -31,6 +31,11 @@ Ice slabs (#1019, `src/world/terrain/floes/`) drift on by the room's clock while
 - One step, once, never a rescue (`AGENTS.md`, section 3): nothing in the water, on the shore or in the air is moved, and if that slab is gone the vehicle stays put and physics takes over. A reload whose slab is gone resumes on top of ground that has risen over the spot, else in the pose as saved. Held by `tests/vehicles2/no-reset.test.ts`.
 - The Factory coordinator accepted this as within the rule that only physics moves a player; the owner may overrule it.
 
+One large slab in each basin is moored (`sea.floes.moored`, `plan.ts` `moor`): it neither drifts nor turns, and a tongue of shelf ice reaches it from the firm ice, so a vehicle that cannot swim drives on.
+
+- A tongue has no lean of its own. `tongueRide` lays it between the firm ice and its slab's rim, and `passToSlab` hands on what stands on it. Nothing about it is sent: whoever has the slab has the tongue. Ask `leadOf` whose six numbers count before reading `state` for a floe.
+- It stays where it is, so nothing may live under it. The slabs give way where they would take the belugas' last home (`sharedFloesSteps`), and the sea angels and cod plan round it (`smallLife/nursery.ts`). A new animal of the open water asks `FloePlan.held` too.
+
 ## Art style, creatures, and performance
 
 - **Samplers run out before textures do (#1262):** a fragment shader may bind 16 samplers on any device, and three.js gives every filtered texture its own. Above 16 the ground is not drawn at all. A new ground texture that repeats and filters like the hill shade reads through its sampler: `sampleThrough` in `src/core/sharedSampler.ts`. Held by `tests/core/texture-budget-772.test.ts`, which counts both textures and samplers across `f32` and `f16`.

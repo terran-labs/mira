@@ -7,7 +7,9 @@
  * animals use, which would put slabs over the real pod; a slab adrift across the line penguins swim
  * over a pool, so the birds pass through ice; a slab drifting through the trunk of a tree on the shore;
  * the slabs of the world behind the lobby left afloat in another one, and so over its land; Search
- * calling the firm ice beside a basin a floating sheet and sending the player there, as it did.
+ * calling the firm ice beside a basin a floating sheet and sending the player there, as it did; a
+ * basin with no slab that can be driven onto, or one whose tongue starts in the water; a slab moored
+ * for good over the only water the belugas can live in, or over the sea angels.
  */
 import * as THREE from 'three/webgpu'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -18,12 +20,15 @@ import { HeightSampler } from '../../src/world/terrain/sampler'
 import { LEAD_KIND, emptyLeadPlan, leadEdgeAt, planLeads, type LeadPlan } from '../../src/world/terrain/seaLeads'
 import { seaFloeBasinSize, seaFloeBasins, seaLeadCount, seaLeadGreatCount, seaLeadGreatLength, seaLeadGreatWidth, seaLeadLength, seaLeadPools, seaLeadRagged, seaLeadShelf, seaLeadWidth } from '../../shared/seaLeadParams'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { params } from '../../shared/params'
 import { wrapDistance } from '../../shared/wrap'
-import { seaFloesPerLead } from '../../shared/seaFloeParams'
+import { seaFloeMoored, seaFloesPerLead } from '../../shared/seaFloeParams'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { narwhalAt, planNarwhals, type NarwhalPod } from '../../src/world/creatures/iceFauna/narwhals'
+import { planBelugas } from '../../src/world/creatures/iceFauna/belugas'
+import { planNursery } from '../../src/world/creatures/iceFauna/smallLife/nursery'
 import { CROSS_MAX_OPEN, planLeadCrossings } from '../../src/world/creatures/iceFauna/leadPenguins'
 import type { IceWorld } from '../../src/world/creatures/iceFauna/plan'
 import { newBody, newWhalePose } from '../../src/world/creatures/iceFauna/pose'
@@ -32,8 +37,9 @@ import { glacialFootprint } from '../../src/world/terrain/glacialFlora/plantFoot
 import { Waypoint } from '../../src/world/guide/waypoint'
 import { SLAB_KEY, eachLargeSlab, placeFinds, searchFinds, slabFinds, type FindTerrain } from '../../src/world/guide/worldIndex'
 import { Floes } from '../../src/world/terrain/floes/Floes'
-import { floeSites, floeStartSteps, mountFloes, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
-import { emptyFloePlan, floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { floeHomesSteps, floeSites, floeStartSteps, mountFloes, narwhalWater, planWorldFloes } from '../../src/world/terrain/floes/mount'
+import { HELD, emptyFloePlan, floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
+import { TONGUE } from '../../src/world/terrain/floes/shape'
 import { insideFloe } from '../../src/world/terrain/floes/tilt'
 import { sharedTerrain } from './sharedTerrain'
 
@@ -48,7 +54,7 @@ const toCrossing = (cr: { mx: number; mz: number; nx: number; nz: number; r: num
   return Math.hypot(dx - cr.nx * t, dz - cr.nz * t)
 }
 
-afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel() })
+afterEach(() => { applyPlanet('volcanic', 1); snapSeaLevel(); params.set(seaFloeMoored.def.id, seaFloeMoored.def.default) })
 
 function glacial(seed: number, tune?: () => void) {
   applyPlanet('ice', seed)
@@ -98,8 +104,48 @@ describe('floes on the Glacial worlds', () => {
     expect(Math.min(...plants.map(p => toSlab(plan, p.x, p.z) - p.trunkRadius)), 'metres from a trunk to the nearest slab').toBeGreaterThan(0)
   })
 
-  for (const seed of [canonicalSeed('ice'), 1, 4242]) it(`seed ${seed}: Search leads to a real slab by every word for floating ice, and its marker drifts with that slab`, () => {
+  for (const seed of SEEDS) it(`seed ${seed}: every basin has a slab to drive onto from firm ice, Search leads to it, and no animal lives under it`, () => {
     const { data, sea, leads } = glacial(seed), sampler = new HeightSampler(data)
+    const { plan } = drain(floeHomesSteps(leads, seed, data)), moorings = plan.moorings!
+    expect(moorings.length).toBe(Array.from(leads.kinds).filter(k => k === LEAD_KIND.basin).length)
+    expect(moorings.length).toBeGreaterThan(0)
+    for (const m of moorings) {
+      const at = (out: number, side: number) => ({ x: plan.homeX[m.tongue] + (TONGUE.hinge + out) * m.x - side * m.z, z: plan.homeZ[m.tongue] + (TONGUE.hinge + out) * m.z + side * m.x })
+      for (let back = 5; back <= 35; back += 5) for (const side of [-6, 0, 6]) { const p = at(-back, side); expect(leadEdgeAt(leads, p.x, p.z), `firm ice ${back} m behind the tongue`).toBeGreaterThan(0) }
+      for (const side of [-4, 0, 4]) { const p = at(-1, side); expect(leadEdgeAt(leads, p.x, p.z), 'metres of water before the tongue').toBeGreaterThan(-3) }
+      expect(leadEdgeAt(leads, plan.homeX[m.slab], plan.homeZ[m.slab]), 'the slab afloat').toBeLessThan(-plan.radius[m.slab])
+    }
+    const world = iceWorldOf(data, new HeightSampler(data), sea, undefined, leads), pod = planNarwhals(world, leads, data.cell)
+    const held = (x: number, z: number): number => Math.min(...moorings.flatMap(m => [m.slab, m.tongue]).map(i => wrapDistance(x, z, plan.homeX[i], plan.homeZ[i], plan.size) - plan.radius[i]))
+    const belugas = planBelugas(data, world, leads, pod, plan), nursery = planNursery(data, leads, undefined, pod, belugas, plan)
+    if (belugas) expect(held(belugas.x, belugas.z), 'the belugas').toBeGreaterThan(17)
+    if (nursery) expect(held(nursery.x, nursery.z), 'the sea angels').toBeGreaterThan(nursery.radius)
+
+    const slabs = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => 1, roomTime: () => 0, riders: () => [], view: out => out.set(0, 9, 0),
+      tuning: () => ({ tipGiant: 8, tipSmall: 13, refMass: 30, period: 3.5, damping: 0.5, giantRadius: 40, gravity: 9.81 }) }, null)
+    const terrain: FindTerrain = { size: data.size, heightAt: (x, z) => Math.max(sampler.heightAt(x, z), sea), seaLeads: () => leads, isSeaIceAt: (x, z) => leadEdgeAt(leads, x, z) > 0,
+      seaFloes: () => slabs.view(), floeTopAt: (x, z) => slabs.topAt(x, z) }
+    try {
+      const from = data.layout.spawns[0], hits = searchFinds([...placeFinds(terrain), ...slabFinds(terrain, from)], 'ice slab', from, data.size)
+      expect(hits.length).toBe(Math.min(3, moorings.length))
+      for (const hit of hits) {
+        const m = moorings.find(k => wrapDistance(hit.x, hit.z, plan.homeX[k.tongue], plan.homeZ[k.tongue], plan.size) < 1)!
+        expect(plan.held![m.tongue]).toBe(HELD.tongue)
+        // On the tongue, or on past it, is there; in the water beside it is not.
+        for (const [out, side, there] of [[4, 0, true], [24, 3, true], [14, 10, false]] as const) {
+          const x = plan.homeX[m.tongue] + (TONGUE.hinge + out) * m.x - side * m.z, z = plan.homeZ[m.tongue] + (TONGUE.hinge + out) * m.z + side * m.x
+          const visit = new Waypoint((_key, look) => eachLargeSlab(terrain, look))
+          visit.toggle(hit, data.size)
+          for (let k = 0; k < 8; k++) visit.update(0.25, { x, y: there ? slabs.topAt(x, z) + 0.6 : sea - 1, z }, data.size)
+          expect(visit.arrived, `${out} m out, ${side} m aside`).toBe(there)
+        }
+      }
+    } finally { slabs.dispose() }
+  })
+
+  for (const seed of [canonicalSeed('ice'), 1, 4242]) it(`seed ${seed}: Search leads to a real slab by every word for floating ice, and its marker drifts with that slab`, () => {
+    // The slabs adrift, which it leads to where none is moored.
+    const { data, sea, leads } = glacial(seed, () => params.set(seaFloeMoored.def.id, 0)), sampler = new HeightSampler(data)
     let plan = planWorldFloes(leads, seed, narwhalWater(data, leads)), t = 0
     const slabs = new Floes(new THREE.Scene(), { plan: () => plan, revision: () => plan.count, roomTime: () => t, riders: () => [], view: out => out.set(0, 9, 0),
       tuning: () => ({ tipGiant: 8, tipSmall: 13, refMass: 30, period: 3.5, damping: 0.5, giantRadius: 40, gravity: 9.81 }) }, null)

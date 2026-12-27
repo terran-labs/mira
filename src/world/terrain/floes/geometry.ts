@@ -6,7 +6,7 @@
 import { drain, type SliceStep } from '../../../core/sliced'
 import { rng } from '../noise'
 import { FLOE_FREEBOARD, FLOE_THICKNESS, floeKeelDepth } from './plan'
-import { FLOE_SHAPES, floeOutline } from './shape'
+import { FLOE_SHAPES, TONGUE, TONGUE_RADIUS, TONGUE_SHAPE, floeOutline } from './shape'
 
 export const FLOE_LODS = 3
 const W = FLOE_FREEBOARD, T = FLOE_THICKNESS
@@ -21,6 +21,18 @@ const PROFILES = [
 
 /** The farthest any block of the wall stands back from the outline, as a share of the radius. */
 const WALL_BACK = 0.028
+
+/**
+ * How far a tongue's ice goes down `x` metres along it, metres under its top. It stands on the shelf, however far its
+ * slab lifts its outer end: with water under it a vehicle on the shelf could be there when it came down.
+ */
+const tongueFoot = (x: number): number => 3 + 10 * (x / TONGUE_RADIUS + 1) / 2
+
+/** The outline as drawn: a tongue's stops short of what it meets at either end, which leaves the two cracks. */
+function drawnOutline(shape: number): Float32Array {
+  const o = floeOutline(shape)
+  return shape === TONGUE_SHAPE ? o.map((v, i) => i % 2 ? v : Math.min(TONGUE.end / TONGUE_RADIUS, Math.max(TONGUE.hinge / TONGUE_RADIUS, v))) : o
+}
 
 export interface FloeMeshData {
   positions: Float32Array
@@ -116,7 +128,9 @@ export const floeBuilds = (): FloeMeshData[] => drain(floeBuildSteps())
 export function buildFloeGeometry(shape: number, lod: number, radius: number | readonly number[] = 40): FloeMeshData {
   const level = Math.min(FLOE_LODS - 1, Math.max(0, lod | 0))
   const { stride, rings } = PROFILES[level]
-  const poly = floeOutline(shape), corners = poly.length / 2
+  const poly = drawnOutline(shape), corners = poly.length / 2
+  // Metres the wall goes on down below an ordinary slab's foot, `x` along the outline.
+  const deeper = (x: number): number => shape === TONGUE_SHAPE ? tongueFoot(x * TONGUE_RADIUS) - T : 0
   const n = corners * 4 / stride, m = rings.length
   const count = 2 + n * m
   const pos = Array<number>(count * 3).fill(0), band = Array<number>(count * 2).fill(0)
@@ -189,7 +203,7 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
         const z = poly[2 * k + 1] * (1 - u) + poly[2 * next + 1] * u - (poly[2 * next] - poly[2 * k]) * out
         const v = 1 + r * n + i
         pos[v * 3] = x * s
-        pos[v * 3 + 1] = -down
+        pos[v * 3 + 1] = -down - (rings[r] > 7 ? deeper(x) : 0)
         pos[v * 3 + 2] = z * s
         band[v * 2] = shape
         band[v * 2 + 1] = s
@@ -197,7 +211,7 @@ export function buildFloeGeometry(shape: number, lod: number, radius: number | r
     }
   }
   const last = count - 1
-  pos[last * 3 + 1] = -T
+  pos[last * 3 + 1] = -T - deeper(0)
   band[last * 2] = shape
   const sides: number[] = []
   for (let r = 1; r + 1 < m; r++) for (let i = 0; i < n; i++) {
@@ -275,6 +289,7 @@ const UNDER_TOP = 0.03, TOP_INSET = 0.05
  * cannot grip and slides out to the rim by its own buoyancy, so nothing can be held under a slab.
  */
 export function floeSolid(shape: number, radius: number): { top: Float32Array; topIndices: Uint32Array; slab: Float32Array; keel: Float32Array } {
+  if (shape === TONGUE_SHAPE) return tongueSolid()
   const o = floeOutline(shape), n = o.length / 2, inner = 1 - TOP_INSET / radius
   const top = new Float32Array(n * 3), slab = new Float32Array(n * 6), keel = new Float32Array(n * 6 + 3)
   for (let i = 0; i < n; i++) {
@@ -284,11 +299,33 @@ export function floeSolid(shape: number, radius: number): { top: Float32Array; t
     keel.set([x * 0.99, -(W + 0.4), z * 0.99, x * 0.8, -T, z * 0.8], i * 6)
   }
   keel.set([0, -floeKeelDepth(radius), 0], n * 6)
-  // Cut into strips from one side to the other, facing up, wound as the drawn top is.
+  return { top, topIndices: Uint32Array.from(faceUp(n)), slab, keel }
+}
+
+/** A convex face of `n` corners cut into strips from one side to the other, facing up, wound as the drawn top is. */
+function faceUp(n: number): number[] {
   const idx: number[] = []
   for (let a = 0, b = n - 1; b - a >= 2; a++, b--) {
     idx.push(a, b, a + 1)
     if (b - a > 2) idx.push(a + 1, b, b - 1)
   }
-  return { top, topIndices: Uint32Array.from(idx), slab, keel }
+  return idx
+}
+
+/**
+ * A tongue as a solid: flat to where it meets its slab, then a lip that goes down under the slab's top, so a wheel
+ * goes from the one to the other with nothing between. Its keel stands on the shelf (tongueFoot).
+ */
+function tongueSolid(): ReturnType<typeof floeSolid> {
+  const o = floeOutline(TONGUE_SHAPE), n = o.length / 2, { joint, lip } = TONGUE, sink = (x: number): number => x > joint ? lip : 0
+  const top: number[] = [], over: number[] = [], slab: number[] = [], keel: number[] = []
+  for (let i = 0; i < n; i++) {
+    const x = o[i * 2] * TONGUE_RADIUS, z = o[i * 2 + 1] * TONGUE_RADIUS, inner = z * (1 - TOP_INSET / TONGUE_RADIUS)
+    top.push(Math.min(joint, x), 0, inner)
+    if (x > joint) { over.push(x, -lip, inner); slab.push(joint, -UNDER_TOP, z) }
+    slab.push(x, -UNDER_TOP - sink(x), z, x, -(W + 0.45), z)
+    keel.push(x, -(W + 0.4), z * 0.99, x, -tongueFoot(x), z * 0.99)
+  }
+  // The outline begins with its two corners at the slab: 0 and 1 are the joint, n and n + 1 the end of the lip.
+  return { top: Float32Array.from([...top, ...over]), topIndices: Uint32Array.from([...faceUp(n), 0, n + 1, n, 0, 1, n + 1]), slab: Float32Array.from(slab), keel: Float32Array.from(keel) }
 }

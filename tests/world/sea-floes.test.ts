@@ -11,7 +11,7 @@ import { describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FLOE_CLEAR, FLOE_FREEBOARD, FLOE_MAX_SPEED, MAX_FLOES, floePoseAt, floeSwellAt, planFloes, type FloePlan, type FloePose, type FloeSite } from '../../src/world/terrain/floes/plan'
 import { fromIce, isIcePlace, newIceFrame, toIce, type IcePose } from '../../src/world/terrain/floes/place'
-import { FLOE_SHAPES, floeArea, floeInside, floeOutline } from '../../src/world/terrain/floes/shape'
+import { FLOE_SHAPES, TONGUE_SHAPE, floeArea, floeInside, floeOutline } from '../../src/world/terrain/floes/shape'
 import {
   FLOE_STATE, MAX_SLOPE, addFloeLoad, floeAtRest, floeMiddleY, floeRide, floeRotation, floeSprings, floeTopAt, newFloeLoad, clearFloeLoad, overFloe, stepFloe, type FloeTuning,
 } from '../../src/world/terrain/floes/tilt'
@@ -57,9 +57,9 @@ describe('the outline', () => {
         expect(floeInside(s, o[i * 2] * 1.02, o[i * 2 + 1] * 1.02)).toBeLessThan(0)
       }
       expect(far).toBeCloseTo(1, 5)
-      expect(floeInside(s, 0, 0)).toBeGreaterThan(0.4)
-      // Not a sliver: at least half the circle round it.
-      expect(floeArea(s)).toBeGreaterThan(Math.PI * 0.5)
+      expect(floeInside(s, 0, 0)).toBeGreaterThan(s === TONGUE_SHAPE ? 0.35 : 0.4)
+      // Not a sliver: at least half the circle round it. A tongue is long, and carries a car at its middle.
+      if (s !== TONGUE_SHAPE) expect(floeArea(s)).toBeGreaterThan(Math.PI * 0.5)
     }
   })
 })

@@ -99,9 +99,10 @@ function climb(top: (x: number, z: number) => number, sea: number, x: number, z:
 
 /** A whole circle in one capsule, with the shelf, the most ragged ice and
  * the collider grid offset allowed for. At its seaward end the bed must really be deep
- * ocean. The other end is close enough to see a visitor on the ice. */
+ * ocean. The other end is close enough to see a visitor on the ice.
+ * `any`: the first that will do, to know whether these slabs leave them a home at all. */
 export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: LeadPlan | null, pod: NarwhalPod | null,
-  floes?: FloePlan, arrival?: { x: number; z: number }): Generator<SliceStep, BelugaHome | null> {
+  floes?: FloePlan, arrival?: { x: number; z: number }, any = false): Generator<SliceStep, BelugaHome | null> {
   if (!leads?.count || Math.round(data.settings.look) !== LOOK_GLACIAL) return null
   const { size, sea, caps, cell } = leads
   const water = waterBodiesForData(data, sea)
@@ -154,6 +155,7 @@ export function* planBelugaSteps(data: TerrainData, world: IceWorld, leads: Lead
         nearest = gap
         best = d
         home = { x, z, nx, nz, bankX, bankZ, advance, size, sea, offset: (subSeed(world.seed, 1298) >>> 0) % BELUGA_PERIOD }
+        if (any) return home
         break
       }
     }

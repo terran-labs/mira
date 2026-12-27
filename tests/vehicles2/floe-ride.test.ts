@@ -21,8 +21,8 @@ import { VEHICLE_KINDS, createVehicle, type VehicleKind } from '../../src/vehicl
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { FLOE_BODIES } from '../../src/world/terrain/floes/Floes'
 import { floePoseAt, type FloePlan } from '../../src/world/terrain/floes/plan'
-import { FLOE_STATE } from '../../src/world/terrain/floes/tilt'
-import { RADIUS, SEA, TOP, driftingFloe, leanDeg, oneFloe, reach, scene, tie, watchWrites } from './floe-scene'
+import { FLOE_STATE, MAX_SLOPE } from '../../src/world/terrain/floes/tilt'
+import { BASIN, RADIUS, SEA, TOP, driftingFloe, leanDeg, mooredScene, oneFloe, reach, scene, shelfAt, tie, watchWrites } from './floe-scene'
 import { reseatPosition } from '../../src/core/worldEntry'
 import { GLIDE_SECONDS } from '../../src/world/seaLevel'
 
@@ -165,6 +165,17 @@ describe('players can hold or drive off', () => {
     s.step(Math.round(40 / FIXED_DT))
     expect(leanDeg(s.floes)).toBeLessThan(0.1)
   }, 120_000)
+
+  it.each([0.05, 1.5])('a small slab does not throw a buggy that stops half way out on it, set down from %s m', drop => {
+    // The bug: on beta v26.12.2600 a 16 m slab leaned 12 degrees under a parked buggy and had it in the water in three seconds.
+    const s = scene('buggy', new THREE.Vector3(0, TOP + 1.6, 0), 8), x = reach(s.plan) * 0.5
+    s.v.teleport(new THREE.Vector3(x, TOP + s.v.restHeight() + drop, 0), 0)
+    Object.assign(s.input.state, { brakes: true })
+    s.step(Math.round(20 / FIXED_DT))
+    expect(s.onFloe()).toBe(true)
+    expect(leanDeg(s.floes), 'it leans all the same').toBeGreaterThan(3)
+    expect(Math.abs(s.v.body.translation().x - x)).toBeLessThan(1)
+  }, 60_000)
 
   it.each(KINDS)('%s started where the link starts it stands on the widest slab, facing its nearest rim', kind => {
     // The bug: a start with no floor under it, or one that throws the vehicle off before anyone has touched the controls.
@@ -365,6 +376,90 @@ describe('a parked vehicle keeps its place on the ice', () => {
     s.wait(60)
     expect(drawn()).toEqual(still)
   })
+})
+
+describe('a slab moored to the shore', () => {
+  // The owner played for minutes and never found a slab, and nothing on wheels could have got onto one from the water.
+  const half = (s: ReturnType<typeof mooredScene>): number => Math.hypot(s.m.jointX, s.m.jointZ)
+  /** Metres from the hinge to the slab's middle. */
+  const middle = (s: ReturnType<typeof mooredScene>): number => 28 + half(s)
+
+  it.each(KINDS)('%s drives from the firm ice to its middle at walking pace, off its far side, and out of the water again', kind => {
+    // The bugs: a step at either end of the tongue that stops a small wheel; a tongue that goes under with a heavy vehicle on it; a vehicle caught between tongue and slab, or under them.
+    const s = mooredScene(kind), writes = watchWrites(s.v), start = s.along().out
+    let t = 0
+    const go = (pace: number, done: () => boolean, most: number): void => { for (const from = t; !done() && t - from < most; t += FIXED_DT) { s.drive(pace); s.step() } }
+    // Two metres a second, and ten seconds to set off in: a person at a brisk walk is there first if this fails.
+    go(3, () => s.along().out > middle(s) - 2, 10 + (middle(s) - start) / 2)
+    expect(s.along().out, 'metres out from the hinge').toBeGreaterThan(middle(s) - 2.1)
+    const p = s.v.body.translation()
+    expect(p.y, 'on the ice and not in the water').toBeGreaterThan(s.floes.topAt(p.x, p.z) - 0.2)
+    go(6, () => { const at = s.v.body.translation(); return s.floes.topAt(at.x, at.z) === -Infinity }, 60)
+    expect(s.along().out, 'off the far side').toBeGreaterThan(middle(s) + 15)
+    const ashore = (): boolean => { const at = s.v.body.translation(); return Math.hypot(at.x, at.z) > BASIN + 3 && at.y > SEA - 0.2 }
+    // The jet's engines are dead under water: it floats up, turns nose first and flies off, as in the tests below.
+    if (kind === 'jet') for (let i = 0; i < 60 / FIXED_DT && !ashore(); i++) { Object.assign(s.input.state, { special: true, w: 0, brakes: false, y: i < 150 ? 0 : 0.4, z: 1 }); s.step() }
+    else go(8, ashore, 60)
+    const out = s.v.body.translation()
+    expect(Math.hypot(out.x, out.z), 'metres from the middle of the basin').toBeGreaterThan(BASIN + 2)
+    expect(writes).toEqual([])
+  }, 120_000)
+
+  it('its tongue meets the firm ice and the slab without a step however the slab leans, and stays out of the water', () => {
+    const s = mooredScene('buggy'), { state } = s.floes, top = (out: number, side = 0): number => { const p = s.spot(out, side); return s.floes.topAt(p.x, p.z) }
+    let high = -Infinity
+    for (const lean of [0, 0.05, 0.09, 0.2, MAX_SLOPE]) for (let a = 0; a < 6.2; a += 0.5) {
+      state[1] = Math.cos(a) * lean; state[2] = Math.sin(a) * lean
+      expect(Math.abs(top(0.1) - SEA), 'at the firm ice').toBeLessThan(0.15)
+      expect(Math.abs(top(27.99) - top(28.01)), 'at the slab').toBeLessThan(0.05)
+      for (let out = 0.1; out < 28; out += 3) expect(top(out), `${out} m along it`).toBeGreaterThan(SEA - 0.05)
+      high = Math.max(high, top(27.9) - SEA)
+    }
+    expect(high, 'its far end goes up with the slab').toBeGreaterThan(2)
+  })
+
+  it('a buggy and an omega stand on it together, lean it toward wherever they stand, and neither is shed', () => {
+    const s = mooredScene('buggy'), other = createVehicle(s.h.game, s.h.terrain, 'omega', new THREE.Vector3(0, 90, 0))
+    s.riders.push({ vehicle: other, simulated: true })
+    for (const at of [half(s) * 0.6, -half(s) * 0.6]) {
+      s.put(s.v, middle(s) + at, -4); s.put(other, middle(s) + at, 4)
+      Object.assign(s.input.state, { brakes: true, x: 0, y: 0 })
+      for (let i = 0; i < 20 / FIXED_DT; i++) { other.fixedUpdate(FIXED_DT); s.step(); other.postPhysics(FIXED_DT) }
+      const down = s.floes.state[1] * s.m.x + s.floes.state[2] * s.m.z
+      expect(down * at, 'down on their side').toBeLessThan(0)
+      expect(leanDeg(s.floes)).toBeGreaterThan(3)
+      for (const v of [s.v, other]) expect(Math.abs(s.along(v.body.translation()).out - middle(s) - at)).toBeLessThan(1)
+    }
+  }, 60_000)
+
+  it('two players see the slab and its tongue lie alike while one of them drives out', () => {
+    const a = mooredScene('buggy'), b = mooredScene('buggy')
+    tie(a, b)
+    b.put(b.v, -30, 12)
+    Object.assign(b.input.state, { brakes: true })
+    let apart = 0, lean = 0
+    for (let i = 0; i < 25 / FIXED_DT; i++) {
+      // Out to near the far rim, and there it stays.
+      if (a.along().out < middle(a) + half(a) * 0.6) a.drive(4); else Object.assign(a.input.state, { y: 0, x: 0, brakes: true })
+      a.step(); b.step()
+      lean = Math.max(lean, leanDeg(a.floes))
+      for (const out of [5, 20, 27.9, middle(a) + 15]) { const p = a.spot(out); apart = Math.max(apart, Math.abs(a.floes.topAt(p.x, p.z) - b.floes.topAt(p.x, p.z))) }
+    }
+    expect(lean).toBeGreaterThan(1)
+    expect(apart, 'metres between the two').toBeLessThan(0.25)
+  }, 60_000)
+
+  it('nothing on the shelf beside the tongue gets under it', () => {
+    // The bug: a tongue that comes down on whoever waits in the water beneath it.
+    const s = mooredScene('buggy')
+    for (const out of [6, 12, 18, 24]) {
+      const p = s.spot(out, 14)
+      s.v.teleport(new THREE.Vector3(p.x, Math.max(shelfAt(p.x, p.z), SEA - 4) + 1, p.z), s.heading + Math.PI / 2)
+      for (let i = 0; i < 6 / FIXED_DT; i++) { Object.assign(s.input.state, { y: 1, brakes: false }); s.step() }
+      const at = s.v.body.translation(), lid = s.floes.topAt(at.x, at.z)
+      expect(at.y, `from ${out} m out`).toBeGreaterThan(lid - 0.2)
+    }
+  }, 60_000)
 })
 
 describe('a vehicle in the water by a floe is moved by nothing but physics and leaves under its own power', () => {

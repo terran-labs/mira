@@ -1,6 +1,7 @@
 /** A sheltered patch in the first usable opening from the materialization point. */
 import { wrapCoord, wrapDelta, wrapDistance } from '../../../../../shared/wrap'
 import { localHabitatSuitability, resolveBiomeContext } from '../../../biomeCanon'
+import type { FloePlan } from '../../../terrain/floes/plan'
 import type { TerrainData } from '../../../terrain/generate'
 import { leadEdgeAt, shelfDrop, type LeadPlan } from '../../../terrain/seaLeads'
 import { worldSeaKind } from '../../../terrain/settings'
@@ -22,6 +23,14 @@ export const CLUSTERS = 2
 export const COD = 30
 export const ROOM = 7
 export const MARGIN = .36
+
+/** Whether a slab that stays where it is lies over any of this water, its swell and its rim included. */
+function underHeld(x: number, z: number, radius: number, floes?: FloePlan) {
+  if (floes?.held) for (let i = 0; i < floes.count; i++) {
+    if (floes.held[i] && wrapDistance(x,z,floes.homeX[i],floes.homeZ[i],floes.size) < radius+floes.radius[i]+4) return true
+  }
+  return false
+}
 
 /** Check both possible banks of the narwhals' run and the outer track of the beluga family. */
 function outsideLanes(x: number, z: number, size: number, radius: number, pod: NarwhalPod | null, beluga?: Point | null) {
@@ -58,8 +67,9 @@ function waterRoom(data: TerrainData, leads: LeadPlan, x: number, z: number, rad
   return depth
 }
 
+/** `floes`: the slabs. Those adrift pass over; one that is held would stay (terrain/floes/plan.ts HELD). */
 export function planNursery(data: TerrainData, leads: LeadPlan | null, arrival: Point | undefined,
-  pod: NarwhalPod | null, beluga?: Point | null): Nursery | null {
+  pod: NarwhalPod | null, beluga?: Point | null, floes?: FloePlan): Nursery | null {
   if (!leads?.count) return null
   const { size, seed } = data, { caps, sea } = leads
   const ctx = resolveBiomeContext({ settings:data.settings, layout:data.layout, sea,
@@ -94,7 +104,7 @@ export function planNursery(data: TerrainData, leads: LeadPlan | null, arrival: 
   // A narrow lead gets a shorter circuit and a shallower shoal.
   for (const [radius, least] of [[ROOM,2.8],[5,2],[3,1.4],[1.8,1.15]]) {
     for (const {x,z} of sites) {
-      if (!outsideLanes(x,z,size,radius+MARGIN,pod,beluga)) continue
+      if (!outsideLanes(x,z,size,radius+MARGIN,pod,beluga) || underHeld(x,z,radius+MARGIN,floes)) continue
       const depth = waterRoom(data,leads,x,z,radius+MARGIN)
       if (depth < least || inlandBodyClaims(water,x,z,sea,radius+MARGIN)) continue
       const body = waterPropertiesAt(water,x,z,{body:SEA_BODY,level:sea,depth})
