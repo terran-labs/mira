@@ -12,7 +12,8 @@ export const peregrine = raptor({
   breast: (p, top, side) => {
     const bar = bars(p.x * 50 - .25 + side * side * 2.6) * (1 - smooth(p.x, .074, .145))
     const breast = mix(throat, smoke, bar * .86)
-    return mix(breast, mix(navy, slate, .73 - .26 * bar), smooth(top, -.1, .21))
+    const back = smooth(top, -.1, .21) * smooth(p.y, -.104, -.072)
+    return mix(breast, mix(navy, slate, .73 - .26 * bar), back)
   },
   nape: (_, top) => mix(throat, navy, smooth(top, -.32, .14)),
   face: (p, top) => {

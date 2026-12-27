@@ -14,13 +14,15 @@ export const raven = raptor({
   tip: .161, eye: [.021, .017, .052], billDepth: 1.18, cant: .13,
   bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .028,
   breast: (p, top, side, t) => {
-    // The shorter wings start closer to the spine. Taper the mantle
-    // inside their roots so the rear edge of the socket stays concave.
-    p.z *= 1 - .1 * smooth(p.y, -.082, -.012) * (1 - smooth(p.x, .077, .18))
+    // Short wings put the roots close to the spine. Taper the back
+    // behind the elbow and carry the breast forward under the wrist.
+    const shoulder = smooth(p.x, -.058, .071) * (1 - smooth(p.x, .071, .126))
+    p.z *= 1 - .1 * smooth(p.y, 0, .026) * (1 - smooth(p.x, -.058, .005))
+    p.x += .018 * shoulder * smooth(p.y, -.094, -.01)
     // Draw the lower throat into pointed tufts on the neck skin itself.
     const bib = smooth(p.x, .15, .21) * (1 - smooth(p.x, .21, .26)) * smooth(-top, .28, .87)
     const tuft = bib * (.55 + .45 * Math.cos(side * 12))
-    p.y -= .039 * tuft
+    p.y -= .03 * tuft
     return mantle(p, top, side, t).multiplyScalar(1 - .29 * tuft)
   },
   nape: mantle, face: mantle,
