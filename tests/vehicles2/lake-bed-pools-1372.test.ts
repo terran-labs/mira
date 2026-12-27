@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { params } from '../../shared/params'
-import { applyPlanet } from '../../src/world/planets'
+import { applyPlanet, applyWorldLink } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { waterBodyAt } from '../../src/world/water/waterBody'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -66,8 +66,7 @@ function poolHeightAt(posAttr: T.BufferAttribute | T.InterleavedBufferAttribute,
 
 describe('Alpine lake-bed underwater GroundPools (#1372)', () => {
   it('stays at 4 m pitch and clears every lake-bed bulge on Alpine seed 373048 (alpineRevision=2) at (864, 17, -727)', () => {
-    applyPlanet('alpine', 373048)
-    params.set('terrain.alpineRevision', 2)
+    expect(applyWorldLink('alpine.373048~terrain.alpineRevision=2')).not.toBeNull()
     snapSeaLevel()
     const data = sharedTerrain(373048, currentTerrainSettings())
     const sampler = new HeightSampler(data)
