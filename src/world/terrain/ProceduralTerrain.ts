@@ -439,6 +439,7 @@ export class ProceduralTerrain implements Terrain {
       game: this.game,
       sampler: this.sampler,
       liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
+      lavaBanks: this.volcanics.banks,
       clear: this.faunaGround,
       bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
       ...faunaGround(this.sampler, worldLavaAltitude.value),

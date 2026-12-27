@@ -19,6 +19,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily } from '../cast'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { fireLightFor } from '../fireLight'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -31,6 +32,7 @@ export interface SingerHooks {
   seed?: number
   now?: () => number | undefined
   liquidHeightAt?: WorldFaunaContext['liquidHeightAt']
+  lavaBanks?: WorldFaunaContext['lavaBanks']
   voice?: (site: number, cue: ChimeCue | undefined) => void
 }
 
@@ -48,7 +50,7 @@ export const CHIME_CAST: CastFamily = {
     const site = chimeSites(ctx.data)[place.site]
     const choir = site.sanctuary ? new Choir(site, ctx.data.size, ctx.data.seed, place.site) : undefined
     return mountChime(ctx.game, ctx.sampler, ctx.data.size, place, {
-      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, choir,
+      seed: ctx.data.seed, now: dayNow, liquidHeightAt: ctx.liquidHeightAt, lavaBanks: ctx.lavaBanks, choir,
     })
   },
 }
@@ -62,11 +64,12 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
-  const ensemble: { actor: Chime; field: Group; ground: typeof ground }[] = []
+  const ensemble: { actor: Chime; field: Group; ground: typeof ground; light: ReturnType<typeof fireLightFor> }[] = []
   const field = new Group(), tile = new Vector3()
   field.rotation.y = yaw
   field.visible = false
   let singer: Chime | undefined
+  let light: ReturnType<typeof fireLightFor>
   let guard: ReturnType<typeof guardBodies> | undefined
   let respond: ReturnType<typeof chimeEncounter>
   let cancelWarm: (() => void) | undefined
@@ -83,6 +86,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     object.name = 'Chime by the ash word'
     object.rotation.y = yaw
     object.position.set(x,y,z)
+    light = fireLightFor(object, sampler, 1.5, game.renderer, hooks.lavaBanks, tile)
     object.visible = false
     respond = chimeEncounter(bones.f.beat,{x,z,yaw,size})
     attach(singer)
@@ -100,7 +104,8 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
       field.rotation.y = actor.object.rotation.y = seat.yaw
       actor.object.name = 'Chime ' + seat.age
       actor.object.visible = false
-      ensemble.push({ actor, field, ground: (u,v) =>
+      const light = fireLightFor(actor.object, sampler, 1.5*actor.bones.f.scale, game.renderer, hooks.lavaBanks, tile)
+      ensemble.push({ actor, field, light, ground: (u,v) =>
         sampler.heightAt(seat.x+cos*u+sin*v,seat.z-sin*u+cos*v)-seat.y })
       yield
       residents.push({ root: field, bounds: actor.shieldBounds() })
@@ -207,12 +212,14 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
     const level = distance < ((mobile ? 4 : 6)*range)**2 ? 0
       : faunaDetail.value >= 1 && distance < ((mobile ? 12 : 20)*range)**2 ? 1 : 2
     bones.root.visible = true
+    light(dt,field.position)
     const active = (i: number) => !choir || !cue || cue.plate === 3 || i === choir.seatFor(cue.plate,cue.noteAt)
     singer.pose('listen',level,room,ground,choir ? { ...motion, cue: active(0) ? cue : undefined } : motion,distance)
     for (const [i, member] of ensemble.entries()) {
       const actor = member.actor, at = member.field.position
       actor.object.position.copy(at).add(tile)
       actor.object.visible = member.field.visible
+      member.light(dt,at)
       const d = actor.object.position.distanceToSquared(eye)
       const detail = d < ((mobile ? 4 : 6)*range)**2 ? 0
         : faunaDetail.value >= 1 && d < ((mobile ? 12 : 20)*range)**2 ? 1 : 2

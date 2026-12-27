@@ -7,6 +7,7 @@ import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { dimLight } from '../../sky/dimLight'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
+import { fireLight } from '../fireLight'
 import { scenery, smooth } from '../worldFauna/sculpt'
 import { useAnimalLight } from '../worldFauna/coatLight'
 
@@ -170,7 +171,7 @@ export function chimeSurface(mobile: boolean) {
   const light = new THREE.Vector2()
   const night = uniform(light).setGroup(renderGroup).onRenderUpdate(() => light.set(skyAccessLight.night, dimLight.reference))
   const glint = smoothstep(.981,.995,uv().y).mul(night.x)
-  const emission = skipInNormalsPrePass(trace.mul(power).add(vec3(.32,.29,.25).mul(glint)), vec3(0))
+  const emission = skipInNormalsPrePass(trace.mul(power).add(vec3(.32,.29,.25).mul(glint)).add(fireLight().coat), vec3(0))
   const limbs = smoothstep(.75, .763, uv().y).mul(smoothstep(.863, .875, uv().y).oneMinus())
   // Use the brightest point of the scale strip (.84 + .095) for
   // the whole pattern. Dark grooves keep their contrast on phones.
