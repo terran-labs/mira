@@ -56,7 +56,7 @@ import { mountSidebarResize } from './sidebarWidth'
 import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
-import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
+import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
@@ -130,7 +130,7 @@ import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
-import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
+import { KEEP_WIDTH, mountKeep, starField, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
@@ -408,7 +408,6 @@ export class Shell implements System {
   private twinChooserWorld?: string
   private twinChooserOpener?: HTMLElement
   private twinPadButtons: readonly boolean[] = []
-  private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private creationOpen = false
   onForgeCover: ((covered: boolean) => void) | undefined
@@ -471,7 +470,7 @@ export class Shell implements System {
   onRaceLeave?: () => void
   onRaceCancel?: () => void
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
-  /** The 3D galaxy: the lobby. Absent only where WebGL 2 is, and then the game cannot draw either. */
+  /** Owns the lobby renderer, including recovery when graphics are unavailable. */
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
   private readonly invited = new URLSearchParams(location.search).has('world')
@@ -608,7 +607,6 @@ export class Shell implements System {
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
       <div class="lobby-stage">
       <header class="lobby-brand">${wordmarkSvg('shell-logo')}</header>
-      <p class="lobby-unsupported" hidden>Mira needs WebGL 2. A current Safari, Chrome, Firefox or Edge will run it.</p>
       <div class="lobby-panels" hidden>
         <section data-panel="explore">${heading('Prepare to Explore')}
           <form class="shell-form"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-name">Name</label><input class="wi-pill-input" id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer"></div>
@@ -2668,7 +2666,7 @@ export class Shell implements System {
     this.biomeBanner?.close(false)
     this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
-    if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
+    if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
@@ -4394,27 +4392,41 @@ export class Shell implements System {
     if (restoreFocus && opener?.tabIndex === 0 && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
   }
 
-  private syncTwinLobby(): void {
-    const flat = !this.galaxy?.live
-    if (flat !== this.element.classList.contains('galaxy-flat')) {
-      this.element.classList.toggle('galaxy-flat', flat)
-      if (flat) {
-        for (const chip of this.galaxyChips.values()) {
-          chip.hidden = false
-          chip.disabled = false
-          chip.classList.remove('is-suppressed')
-          chip.tabIndex = 0
-        }
-        for (const key of this.galaxyWorldKeys.values()) {
-          key.disabled = true
-          key.tabIndex = -1
-        }
-      }
+  /** The existing caption buttons keep their world actions and keyboard access during an outage. */
+  private showLobbyRecovery(reason?: Parameters<NonNullable<GalaxyOptions['onRecovery']>>[0]): void {
+    const labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
+    if (!reason && !this.element.classList.contains('galaxy-flat')) return
+    this.element.classList.toggle('galaxy-flat', !!reason)
+    labels.classList.toggle('modal-card', !!reason)
+    if (!reason) {
+      this.overlay.querySelector('.recovery-sky')?.remove()
+      labels.querySelector('.lobby-recovery')?.remove()
+      labels.setAttribute('aria-label', 'Worlds. Drag to look around.')
+      return
     }
-    const labels = this.element.querySelector('.galaxy-labels')!
-    const description = flat ? 'Worlds' : 'Worlds. Drag to look around.'
-    if (labels.getAttribute('aria-label') !== description) labels.setAttribute('aria-label', description)
-    this.flatTwinPresence?.setActive(flat && this.lobbyPresenceVisible() && !document.hidden)
+    if (!labels.querySelector('.lobby-recovery')) {
+      // Use the same seeded stars as Keep Mira. No GPU context or network request.
+      this.overlay.insertAdjacentHTML('afterbegin', `<svg class="recovery-sky" aria-hidden="true" viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice">${starField(37, 1250, 0, 0, 1200, 900)}</svg>`)
+      labels.insertAdjacentHTML('afterbegin', `<div class="lobby-recovery">
+        <p role="status"></p>
+        <button type="button" class="panel-action is-primary">Retry 3D Lobby</button>
+        <span>Or choose a world</span>
+      </div>`)
+      labels.querySelector('.lobby-recovery button')!.addEventListener('click', () => this.galaxy?.retryLobby())
+    }
+    labels.querySelector('.lobby-recovery p')!.textContent = reason === 'shader'
+      ? 'Your browser couldn’t draw the solar system.'
+      : 'Your browser couldn’t start WebGL 2 for the lobby.'
+    labels.setAttribute('aria-label', 'Worlds')
+    for (const chip of this.galaxyChips.values()) {
+      chip.hidden = chip.disabled = false
+      chip.classList.remove('is-suppressed', 'is-reflowing', 'is-reanchoring', 'is-card-open')
+      chip.tabIndex = 0
+    }
+    for (const key of this.galaxyWorldKeys.values()) {
+      key.disabled = true
+      key.tabIndex = -1
+    }
   }
 
   private twinControls(): HTMLButtonElement[] {
@@ -4462,9 +4474,6 @@ export class Shell implements System {
   }
 
   private startGalaxy(): void {
-    // No WebGL 2: the game cannot draw here either, unless the twin lobby offers the flat list.
-    const supported = Galaxy.supported()
-    if (!supported && !this.twins) { this.element.querySelector<HTMLElement>('.lobby-unsupported')!.hidden = false; return }
     const current = currentPlanet().id, labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
     // Every planet recipe, up to the galaxy's limit with room for Custom. In development,
     // ?worlds=N repeats the recipes to rehearse a crowded system before new ones land.
@@ -4544,11 +4553,6 @@ export class Shell implements System {
     if (this.twins) {
       this.element.classList.add('lobby-twins')
       this.installTwinChooser()
-      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), (values, total) => {
-        this.lobbyTotals.setPopulation(total)
-        this.updateTwinPresence(values)
-      })
-      document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
     const installCaption = (world: GalaxyWorld) => {
       // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
@@ -4713,11 +4717,6 @@ export class Shell implements System {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) banner.close(false)
     }, { signal: this.abort.signal })
-    if (!supported) {
-      this.galaxyFor(this.panels.active || 'index')
-      this.syncTwinLobby()
-      return
-    }
     // Safe areas in a home-screen app, measured once per resize.
     let safeEdges: { top: number; right: number } | undefined
     const safeArea = () => {
@@ -5224,7 +5223,8 @@ export class Shell implements System {
         this.overlay.style.setProperty('--lobby-wordmark-center', `${next}px`)
       },
       liftTop: () => safeTop() + 12,
-      presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
+      presenceVisible: () => this.lobbyPresenceVisible(),
+      onRecovery: reason => this.showLobbyRecovery(reason),
       onPresence: updatePublicPresence,
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
@@ -5302,12 +5302,7 @@ export class Shell implements System {
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
-    // WebGL 2 exists but the galaxy would not start (a shader the driver refuses): the world
-    // names stay, as a row of buttons, so a visitor can still choose one and play.
-    if (!this.galaxy.live) for (const chip of chips.values()) chip.disabled = false
-    if (!this.twins) this.element.classList.toggle('galaxy-flat', !this.galaxy.live)
     this.galaxyFor(this.panels.active || 'index')
-    if (this.twins) this.syncTwinLobby()
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -6403,7 +6398,7 @@ export class Shell implements System {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
     if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
-    if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
+    if (this.twins) this.updateTwinController()
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
       this.vehicleSwitcherTintSync?.()
@@ -6597,7 +6592,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
