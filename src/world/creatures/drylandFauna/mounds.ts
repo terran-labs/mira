@@ -7,7 +7,7 @@
  * and more of the sand between them. Those gaps are cut out, not see-through, so the banks stay one solid draw.
  */
 import * as T from 'three/webgpu'
-import { attribute, cameraViewMatrix, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
+import { attribute, cameraViewMatrix, color, float, mix, normalView, positionGeometry, positionView, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastNoise3 } from '../../../core/shaderF16'
 import { terrainCavityAO } from '../../../../shared/previewParams'
 import { applyCurve } from '../../curve'
@@ -95,7 +95,7 @@ function earth(look: TerrainMaterial | undefined, sand: T.Color, badlands: boole
   const dug: N = kind.x.add(kind.x.mul(float(1).sub(kind.x)).mul(clods).mul(.9)).clamp(0,1).toVar()
   const fresh: N = vec3(.72,.6,.53).mul(clods.mul(.1).add(crumbs.mul(.13)).add(1))
   const weathered = float(1).sub(shade.y.max(0).mul(CREVICE_TINT)).add(shade.y.min(0).negate().mul(CREST_WEAR))
-  const bare: N = vec3(ground?.col ?? sand).mul(weathered).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
+  const bare: N = vec3(ground?.col ?? color(sand)).mul(weathered).toVar(), tint: N = mix(vec3(1),fresh,dug).toVar()
   material.colorNode = bare.mul(tint).mul(float(1).sub(deep.mul(.8)))
   material.roughnessNode = mix(ground?.roughness ?? float(.9),float(.96),dug)
   if (ground) material.normalNode = ground.normal(normalView)

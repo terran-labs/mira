@@ -180,7 +180,7 @@ export function momentsOf(life: Life): Moment[] {
   // A round that is partly on the wing is watched as a flight is: the picture goes up with the animal.
   return life.whole ? [...shown, { name: 'Its whole round', at: 0, lasts: life.whole, afoot: shown.some(each => each.afoot === false) ? false : undefined }] : shown
 }
-const ORDER = ['Flying', 'Swimming', 'Looking about', 'Keeping watch', 'Sitting', 'Resting', 'Walking']
+const ORDER = ['Flying', 'Gliding', 'Swimming', 'Looking about', 'Keeping watch', 'Sitting', 'Resting', 'Walking']
 /** A thing it does, as an address spells it. */
 const slug = (name: string) => name.toLowerCase().replace(/ /g, '-')
 const rank = (name: string) => { const i = ORDER.indexOf(name); return i < 0 ? ORDER.length : i }
