@@ -33,7 +33,7 @@ import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
-import { LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
+import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
 import { GroundTiles, NotingSampler, changedGround, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
 import { LampCaves, type LampCave } from './caves/lampCave'
@@ -58,6 +58,7 @@ import { SpaceBaseSystem, type BaseArrivalCue } from '../architecture/SpaceBaseS
 import { builtSolidAt } from '../../build/builtSolid'
 import { builtPassage, type Passage } from '../../build/builtPassage'
 import type { SpaceBasePlacement } from '../architecture/spaceBaseLayout'
+import { baseMap, builtPlaces } from '../architecture/baseMap'
 import { worldArchitecture } from './architectureLayout'
 import { archDraftIntensityAt, archPierPositions, archSlipstreamForceAt, worldArches } from './archLayout'
 import { NaturalArches } from './NaturalArches'
@@ -611,6 +612,7 @@ export class ProceduralTerrain implements Terrain {
   private landmarksArches = false
   private landmarksArchs = false
   private landmarksGrottosRef: readonly unknown[] | null = null
+  private landmarksBuiltRef: readonly unknown[] | null = null
   private landmarksSunkenRef: readonly unknown[] | null = null
   private landmarksSkyFloorRef: TerrainLandmark | null = null
   private landmarksSea = Number.NaN
@@ -3137,6 +3139,7 @@ export class ProceduralTerrain implements Terrain {
     const archsOn = Boolean(worldArchitecture.value)
     const sunkenSites = this.sunken.sites()
     const grottoSites = this.grottos.grottoSites()
+    const built = this.spaceBases.built
     const sea = this.data.settings.dry <= 0 ? this.seaHere() : -Infinity
     const seaKey = Number.isFinite(sea) ? Math.round(sea * 10) : -Infinity
     const iceLine = Math.fround(alpineIceLine(this.data))
@@ -3149,6 +3152,7 @@ export class ProceduralTerrain implements Terrain {
       && this.skyFloorMark === this.landmarksSkyFloorRef
       && seaKey === this.landmarksSea
       && iceLine === this.landmarksIceLine
+      && built === this.landmarksBuiltRef
     ) return this.landmarksCache
     const out: TerrainLandmark[] = []
     if (this.alienBase) out.push(this.alienBase.mark)
@@ -3157,9 +3161,10 @@ export class ProceduralTerrain implements Terrain {
       for (const sb of this.data.spaceBases) {
         const isSanctuary = (DESERT_SANCTUARY_IDS as readonly string[]).includes(sb.archetype)
         const kind = isSanctuary ? 'sanctuary' : 'base'
-        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind] })
+        out.push({ x: sb.x, z: sb.z, kind, color: LANDMARK_DEFAULT_COLORS[kind], ...(sb.plan && { base: baseMap(sb.plan, sb.yaw) }) })
       }
     }
+    for (const { x, z, base } of builtPlaces(built, this.size)) out.push({ x, z, kind: 'base', built: true, base, color: BUILT_BASE_COLOR })
     // Tier 2: Major exploration landmarks (monument, arches, sunken wrecks, elder groves, caverns and sea caves).
     const m = this.data.monument
     if (m) out.push({ x: m.x, z: m.z, kind: 'monument', color: LANDMARK_DEFAULT_COLORS.monument })
@@ -3210,6 +3215,7 @@ export class ProceduralTerrain implements Terrain {
     this.landmarksSkyFloorRef = this.skyFloorMark
     this.landmarksSea = seaKey
     this.landmarksIceLine = iceLine
+    this.landmarksBuiltRef = built
     return out
   }
 

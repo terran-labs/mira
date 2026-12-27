@@ -218,6 +218,8 @@ const LANDMARKS: Record<Exclude<NonNullable<TerrainLandmark['kind']>, 'cavern'>,
   ramp: ['Launch ramp', 'landmark', 'jump kicker stunt launchpad takeoff ski jump', 18],
   minor: ['Overlook', 'landmark', 'monolith arcade viewpoint lookout ruin', 18],
 }
+/** A base players built (#542). */
+const BUILT: (typeof LANDMARKS)['base'] = ['Homemade base', 'base', 'home my own mine house built build player spacebase dome tower', 45]
 const GEOGRAPHY: Record<GeographyKind, readonly [string, FindGroup, string]> = {
   range: ['Mountain range', 'peak', 'mountains peaks ridge hills'], summit: ['Mountain', 'peak', 'peak summit top hill'],
   volcano: ['Volcano', 'peak', 'mountain peak summit lava magma'], peak: ['Mountain', 'peak', 'summit top hill horn spire'],
@@ -252,7 +254,7 @@ export function placeFinds(terrain: FindTerrain): WorldFind[] {
     } else if (l.kind === 'cavern') {
       const cave = CAVES[cavernSearchFeature(l)] ?? CAVES.inland
       name = cave[0]; words = `${cave[1]} underground entrance`; group = 'cave'; radius = 14
-    } else [name, group, words, radius] = LANDMARKS[l.kind ?? 'monument']
+    } else [name, group, words, radius] = l.built ? BUILT : LANDMARKS[l.kind ?? 'monument']
     out.push({ id: `mark:${l.kind}:${Math.round(l.x)}:${Math.round(l.z)}`, name, kind: name, group, words, x: l.x, y, z: l.z, radius })
   }
   // The frozen sea's firm ice beside its open water (#1277, #1019): each target stands on it

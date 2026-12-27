@@ -11,6 +11,7 @@ import type { SpaceBasePlacement } from './architecture/spaceBaseLayout'
 import type { BaseArrivalCue } from './architecture/SpaceBaseSystem'
 import type { Passage } from '../build/builtPassage'
 import * as THREE from 'three/webgpu'
+import type { BaseMap } from './architecture/baseMap'
 import type { Game } from '../core/Game'
 import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
@@ -45,6 +46,10 @@ export interface TerrainLandmark {
   baseKind?: 'alien'
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
+  /** A space base's roads and ways in, so the map can show how to drive into it. */
+  base?: BaseMap
+  /** Players built it. */
+  built?: boolean
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
   heading?: number
 }
