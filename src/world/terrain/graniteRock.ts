@@ -1,4 +1,4 @@
-import { bedZones } from '../water/sediment'
+import { bedLies, bedZones } from '../water/sediment'
 import { Fn, If, cameraPosition, color, dot, float, floor, fract, hash, max, min, mix, mx_noise_float, select, sin, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { HIGH_ROCK, SIERRA_ROCK } from './rockCover'
 import { LAKE_DEEP_FROM, LAKE_DEEP_SHADE, LAKE_DEEP_TO, LAKE_SILT } from './lakeShade'
@@ -662,7 +662,7 @@ function sierraLakeBed(p: GroundNode, ground: GroundNode, mid: GroundNode, fine:
         const mottled = bed.mul(float(1).add(mottle.mul(mix(float(0.16), float(0.3), smoothstep(0.1, 1.2, y.negate())))))
         // Darker and greener with depth, sooner than before: shelves 1 m down are already dim,
         // and the water's absorption deepens it further.
-        out.assign(mix(out, mottled.mul(lakeDeepShadeNode(y.negate())), submerged))
+        out.assign(mix(out, mix(out, mottled, bedLies(slope)).mul(lakeDeepShadeNode(y.negate())), submerged))
       })
     })
     return out
