@@ -19,6 +19,7 @@ import { court, courtMaterials, courtStandIns } from './court'
 import { play, schedule } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
+import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import { baskHeight, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
 import { newPose, stand, type Move, type Strike } from './motion'
@@ -49,6 +50,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   made.drop=dispose
   const paddles=paddleBed(top,fans,size,drawn,mobile)
   drop.push(paddles.dispose)
+  if (fans.length) drop.push(recordPaddleContacts(ctx.data,fans))
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
@@ -191,7 +193,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   function* warm() {
     if (disposed) return
     stage.now()
-    yield* paddles.meshes
+    yield* paddles.warm(game.camera)
     for (const g of groups) yield* g.batch.warmMeshes(game.camera)
     yield* standIns.meshes
     yield* guards.warm()

@@ -2,8 +2,11 @@ import * as T from 'three/webgpu'
 import { nearestImage } from '../../../../../shared/wrap'
 import { lodViewFactor } from '../../../lod/lodTransitions'
 import { prevailingWindHeading, prevailingWindStrength } from '../../../weather/wind'
+import { PLANT_SHADOW_LAYER } from '../../../terrain/plantShadows'
+import { DESERT_SHADOWS } from '../../../terrain/biomeFlora/biomeFloraMaterial'
 import { desertPlantReach } from '../../../terrain/biomeFlora/biomeFloraForest'
-import { scenery, type Ground } from '../../worldFauna/sculpt'
+import type { Ground } from '../../worldFauna/sculpt'
+import { paddleSkin, sheathGrid } from './paddleSkin'
 import type { Fan } from './grove'
 import { angleDiff, ease } from './motion'
 
@@ -33,7 +36,8 @@ export function paddleGeometry(level:number) {
   }
   const g=new T.BufferGeometry()
   g.setAttribute('position',new T.Float32BufferAttribute(positions,3))
-  g.setAttribute('color',new T.Float32BufferAttribute(colors,3))
+  g.setAttribute('bladeTone',new T.Float32BufferAttribute(colors,3))
+  sheathGrid(g,rings,across)
   g.setIndex(indices)
   g.computeVertexNormals()
   return g
@@ -41,7 +45,7 @@ export function paddleGeometry(level:number) {
 
 export type Blade={ x:number; y:number; z:number; bearing:number; pitch:number; roll:number }
 export type Harvest={ elapsed:number; period:number; board?:Blade }
-const fresh=new T.Color(0x93c494), young=new T.Color(0x57a89f)
+const fresh=new T.Color(0x8a955b), young=new T.Color(0x607651), stock=new T.Color(0x996035)
 const ripe=new T.Color(0xe6bc56), straw=new T.Color(0xcf8635)
 
 export function grounded(x:number,z:number,a:number,length:number,h:Ground):Blade {
@@ -53,14 +57,14 @@ export function grounded(x:number,z:number,a:number,length:number,h:Ground):Blad
 }
 
 // Every age uses the same six leaves, with the lower pair facing out.
-export function attached(f:Fan,i:number,h:Ground) {
+export function attached(f:Fan,i:number,h:Ground,ground=h(f.x,f.z)) {
   const level=i>>1
   const length=i===0 ? f.length : .9+.49*f.age+.09*Math.sin(i*8+f.seed)*f.age
   const bearing=f.direction+Math.PI*(i%2)+.17*Math.sin(f.seed+i*3.7)+level*.24
   const pitch=.46+.4*level+.13*(1-f.age)+.078*Math.sin(f.seed*.7+i*3)
   const roll=.23*Math.sin(f.seed+i*4)
   const x=f.x+.016*Math.cos(bearing),z=f.z+.016*Math.sin(bearing)
-  return {x,y:h(f.x,f.z)-.045,z,bearing,pitch,roll,length}
+  return {x,y:ground-.045,z,bearing,pitch,roll,length}
 }
 
 function extend(p:Blade,reach:number):Blade {
@@ -94,18 +98,29 @@ export function shedding(f:Fan,h:Ground,{elapsed:t,period,board}:Harvest) {
 }
 
 export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boolean) {
-  const mat=scenery(new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide,roughness:.61}),mobile)
+  const skins=[paddleSkin(true,mobile),paddleSkin(false,mobile)]
+  const capacity=Math.max(1,fans.length*8) // six blades, one loose and one stock
   const dummy=new T.Object3D(), tint=new T.Color()
-  const meshes=[0,1,2].map(level=>{
-    const m=new T.InstancedMesh(paddleGeometry(level),mat,Math.max(1,fans.length*7))
-    m.name='Desert paddle fan '+level
+  function batch(level:number,shadow=false) {
+    const g=paddleGeometry(level)
+    const state=new T.InstancedBufferAttribute(new Float32Array(capacity*4),4)
+    g.setAttribute('paddle',state.setUsage(T.DynamicDrawUsage))
+    const m=new T.InstancedMesh(g,skins[level===0 ? 0 : 1],capacity)
+    m.instanceMatrix.setUsage(T.DynamicDrawUsage)
+    m.name=shadow ? 'Paddle fan shadows' : 'Desert paddle fan '+level
     m.setColorAt(0,fresh)
     m.visible=m.frustumCulled=false
-    m.receiveShadow=true
+    m.castShadow=shadow
+    m.receiveShadow=!shadow
+    if (shadow) m.layers.set(PLANT_SHADOW_LAYER)
     m.count=0
     top.add(m)
     return m
-  })
+  }
+  const meshes=[batch(0),batch(1),batch(2)]
+  // One fixed shape for the sun, including a falling leaf. All instances
+  // follow their drawn poses even when the camera is looking past them.
+  const caster=batch(1,true), batches=[...meshes,caster]
   const harvest=new Map<Fan,Harvest>()
   let held=NaN, heading=0, strength=0
   const axis=new T.Vector3(), offset=new T.Vector3(), bend=new T.Quaternion()
@@ -117,13 +132,24 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
       axis.set(Math.sin(heading),0,-Math.cos(heading))
     }
     const eye=camera.position, zoom=lodViewFactor(camera.fov)
-    for (const m of meshes) m.count=0
-    function put(f:Fan,p:Blade,length:number,dry:number,color:T.Color,rooted:number,index:number) {
+    for (const m of batches) m.count=0
+    const shadowReach=DESERT_SHADOWS.value
+    const reach=Math.max(range,shadowReach)
+    function place(d:number,color:T.Color,rooted:number,age:number,dx=0,dz=0) {
+      const mesh=meshes[d*zoom<9 ? 0 : d*zoom<27 ? 1 : 2]
+      if (d<=range) write(mesh,color,rooted,age,dx,dz)
+      if (d<=shadowReach) write(caster,color,rooted,age,dx,dz)
+    }
+    function write(m:typeof caster,color:T.Color,rooted:number,age:number,dx:number,dz:number) {
+      m.geometry.getAttribute('paddle').setXYZW(m.count,rooted,age,dx,dz)
+      m.setMatrixAt(m.count,dummy.matrix)
+      m.setColorAt(m.count++,color)
+    }
+    function put(f:Fan,ground:number,p:Blade,length:number,dry:number,color:T.Color,rooted:number,index:number) {
       if (length<.003) return
       const x=nearestImage(p.x,eye.x,size),z=nearestImage(p.z,eye.z,size)
       const d=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
-      if (d>range) return
-      const m=meshes[d*zoom<9 ? 0 : d*zoom<27 ? 1 : 2]
+      if (d>reach) return
       dummy.position.set(x,p.y,z)
       dummy.rotation.set(p.roll,-p.bearing,p.pitch,'YZX')
       if (rooted>0) {
@@ -132,45 +158,72 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
         const phase=(f.seed%221)+.34*index
         const wind=strength*(.058+.033*Math.sin(1.67*t+phase)+.011*Math.sin(3.1*t+phase))
         bend.setFromAxisAngle(axis,rooted*wind)
-        offset.set(p.x-f.x,p.y-h(f.x,f.z),p.z-f.z)
+        offset.set(p.x-f.x,p.y-ground,p.z-f.z)
         dummy.position.sub(offset).add(offset.applyQuaternion(bend))
         dummy.quaternion.premultiply(bend)
       }
       dummy.scale.set(length,length*(.36+dry*.64),length)
       dummy.updateMatrix()
-      m.setMatrixAt(m.count,dummy.matrix)
-      m.setColorAt(m.count++,color)
+      const wear=index===0 ? 1 : index===1 ? .86 : index===2 ? .4 : 0
+      place(d,color,rooted,wear*(1-dry))
     }
     for (const f of fans) {
-      const d=Math.hypot(nearestImage(f.x,eye.x,size)-eye.x,nearestImage(f.z,eye.z,size)-eye.z)
+      const x=nearestImage(f.x,eye.x,size),z=nearestImage(f.z,eye.z,size)
+      const d=Math.hypot(x-eye.x,z-eye.z)
       const trip=harvest.get(f)
-      if (d>range+2 && !trip) continue
+      if (d>reach+2 && !trip) continue
+      const ground=h(f.x,f.z)
       const period=265+f.seed%82
       const age=trip??{elapsed:((t+f.seed%period+4)%period+period)%period-4,period}
       const {p,grow,dry,sink,fall}=shedding(f,h,age)
-      if (d<=range+2) {
+      if (d<=reach+2) {
         for (let i=0;i<6;i++) {
-          const base=attached(f,i,h)
+          const base=attached(f,i,h,ground)
           const length=base.length*(i ? 1 : grow)
           const old=i===0 ? ease((age.elapsed-age.period+8)/11) : 0
           const live=tint.copy(young).lerp(fresh,.25+.65*f.age-.085*i).lerp(ripe,old)
-          put(f,extend(base,.5*length),length,old,live,1,i)
+          put(f,ground,extend(base,.5*length),length,old,live,1,i)
         }
       }
       if (sink<1) {
         const loose=sink ? {...p,y:p.y-sink*1.75} : p
-        put(f,loose,f.length,dry,tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry).lerp(straw,sink),1-fall,0)
+        put(f,ground,loose,f.length,dry,tint.copy(young).lerp(fresh,.25+.65*f.age).lerp(ripe,dry).lerp(straw,sink),1-fall,0)
+      }
+      const rangeToFoot=Math.hypot(d,ground-eye.y)
+      if (rangeToFoot<=reach) {
+        // Follow the rendered sand on both axes. The buried lip hides
+        // local changes of curvature at the outside of the drift.
+        const scale=.86+.14*f.age
+        const dx=(h(f.x+.29,f.z)-h(f.x-.29,f.z))/.58
+        const dz=(h(f.x,f.z+.29)-h(f.x,f.z-.29))/.58
+        dummy.matrix.makeScale(scale,scale,scale).setPosition(x,ground,z)
+        place(rangeToFoot,stock,-1,scale,dx,dz)
       }
     }
-    for (const m of meshes) {
+    for (const m of batches) {
       m.visible=m.count>0
-      if (m.visible) {m.instanceMatrix.needsUpdate=true;m.instanceColor!.needsUpdate=true}
+      if (m.visible) {
+        m.instanceMatrix.needsUpdate=true
+        m.instanceColor!.needsUpdate=true
+        m.geometry.getAttribute('paddle').needsUpdate=true
+      }
     }
   }
   function dispose() {
-    for (const m of meshes) { m.removeFromParent(); m.geometry.dispose(); m.dispose() }
-    mat.dispose()
+    for (const m of batches) { m.removeFromParent(); m.geometry.dispose(); m.dispose() }
+    for (const skin of skins) skin.dispose()
     harvest.clear()
   }
-  return {meshes,harvest,draw,dispose}
+  function* warm(camera:T.Camera) {
+    for (const m of batches) {
+      if (!m.count) {
+        const at=camera.getWorldDirection(offset).multiplyScalar(4).add(camera.position)
+        m.setMatrixAt(0,dummy.matrix.makeScale(.001,.001,.001).setPosition(at))
+        m.instanceMatrix.needsUpdate=true
+        m.count=1
+      }
+      yield m
+    }
+  }
+  return {meshes,caster,harvest,draw,warm,dispose}
 }

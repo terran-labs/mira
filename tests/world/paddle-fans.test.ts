@@ -8,6 +8,9 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { PlantSpace } from '../../src/world/terrain/plantSpace'
+import { PuddleField } from '../../src/world/terrain/vegBlend'
+import { recordPaddleContacts, shadeSceneryContacts } from '../../src/world/terrain/sceneryFootprints'
+import { PLANT_SHADOW_LAYER } from '../../src/world/terrain/plantShadows'
 import { desertLayoutSteps } from '../../src/world/terrain/biomeFlora/desertLayout'
 import { paddleStands, type Fan } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
@@ -47,7 +50,8 @@ describe('Desert paddle fans',()=>{
         for (const [t,count] of [[-4,6],[0,6],[140,7],[320,6]]) {
           bed.harvest.set(f,{elapsed:t,period:330})
           bed.draw(t,camera)
-          expect(mesh.count).toBe(count)
+          expect(mesh.count).toBe(count+1)
+          expect(mesh.geometry.getAttribute('paddle').getX(count)).toBeLessThan(0)
           expect(mesh.visible).toBe(true)
           expect(bed.meshes.filter(m=>m.visible)).toHaveLength(1)
           for (let i=0;i<count;i++) {
@@ -70,6 +74,62 @@ describe('Desert paddle fans',()=>{
       expect(pose(0).pitch).toBeCloseTo(Math.atan(.14))
     } finally {bed.dispose()}
     expect(root.children).toHaveLength(0)
+  })
+
+  it('buries the foot across a slope and keeps a single shadow while the eye changes detail',()=>{
+    const bed=paddleBed(new T.Group(),[f],1000,slope,false)
+    const camera=new T.PerspectiveCamera(60,1)
+    try {
+      const {caster}=bed
+      expect(caster.castShadow && caster.layers.isEnabled(PLANT_SHADOW_LAYER)).toBe(true)
+      expect(camera.layers.test(caster.layers)).toBe(false)
+      const shadow=new T.Matrix4(), stock=new T.Matrix4()
+      bed.harvest.set(f,{elapsed:-2,period:330})
+      for (const [level,d] of [4,16,65].entries()) {
+        camera.position.z=d
+        bed.draw(4,camera)
+        const mesh=bed.meshes[level], g=mesh.geometry
+        expect(mesh.castShadow).toBe(false)
+        expect(caster.count).toBe(mesh.count)
+        caster.getMatrixAt(5,shadow)
+        const falling=new T.Matrix4()
+        mesh.getMatrixAt(5,falling)
+        expect(falling).toEqual(shadow)
+        const i=mesh.count-1, state=g.getAttribute('paddle')
+        mesh.getMatrixAt(i,stock)
+        const blade=g.getAttribute('position'), delta=g.getAttribute('stockDelta')
+        const rim:number[]=[], heights:number[]=[]
+        const coords=g.getAttribute('uv')
+        for (let j=0;j<blade.count;j++) {
+          const p=new T.Vector3().fromBufferAttribute(blade,j).applyMatrix4(stock)
+          p.addScaledVector(new T.Vector3().fromBufferAttribute(delta,j),state.getY(i))
+          p.y+=p.x*state.getZ(i)+p.z*state.getW(i)
+          heights.push(p.y-slope(p.x,p.z))
+          if (coords.getY(j)===-1) rim.push(p.y-slope(p.x,p.z))
+        }
+        expect(rim.length).toBeGreaterThan(0)
+        expect(Math.max(...rim)).toBeLessThan(0)
+        expect(Math.max(...heights)).toBeGreaterThan(0)
+      }
+    } finally {bed.dispose()}
+  })
+
+  it('leaves ground shade at the fan through a replant and removes it when the stand goes',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const field=new PuddleField()
+    const first=recordPaddleContacts(data,[f]), second=recordPaddleContacts(data,[f])
+    function shade() {
+      field.begin(f.x,f.z)
+      shadeSceneryContacts(data,field)
+      field.end()
+      return field.valueAt(f.x,f.z)
+    }
+    try {
+      first()
+      expect(shade()).toBeGreaterThan(0)
+      second()
+      expect(shade()).toBe(0)
+    } finally {second();field.dispose()}
   })
 
   it('plants away from the courts too and never consumes the existing canopy on a second visit',()=>{

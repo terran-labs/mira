@@ -32,6 +32,7 @@ export interface ShoreBoulderProximity {
 }
 
 const roots = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
+const fanRoots = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
 const stones = new WeakMap<TerrainData, SceneryOccupancy<ContactFootprint>>()
 const shoreStones = new WeakMap<TerrainData, SceneryOccupancy<ShoreStoneFootprint>>()
 
@@ -126,9 +127,20 @@ export function prepareSierraRootContacts(data: TerrainData): void {
   roots.set(data, index)
 }
 
+/** Paddle fans can be replanted over the same terrain when detail changes. */
+export function recordPaddleContacts(data: TerrainData, fans: readonly { x: number; z: number; age: number }[]) {
+  const index = new SceneryOccupancy<ContactFootprint>(data.size)
+  for (const { x, z, age } of fans) {
+    index.register({ x, z, radius: .49 + .13 * age, core: .15, weight: .85, clearance: PUDDLE_REACH, category: 'root' })
+  }
+  fanRoots.set(data, index)
+  return () => { if (fanRoots.get(data) === index) fanRoots.delete(data) }
+}
+
 /** Paint only candidates in the camera's bucket, with the same wrap as the scenery. */
-export function shadeSierraContacts(data: TerrainData, field: PuddleField): void {
-  if (!isFreshwaterWorld(data)) return
+export function shadeSceneryContacts(data: TerrainData, field: PuddleField): void {
+  const fans = fanRoots.get(data)
+  if (!fans && !isFreshwaterWorld(data)) return
   const { centreX, centreZ } = field
   const shade = (index?: SceneryOccupancy<ContactFootprint>) => {
     for (const foot of index?.candidates(centreX, centreZ) ?? []) {
@@ -136,6 +148,7 @@ export function shadeSierraContacts(data: TerrainData, field: PuddleField): void
         foot.radius, foot.weight, foot.core)
     }
   }
+  if (fans) shade(fans)
   shade(roots.get(data))
   shade(stones.get(data))
   shade(shoreStones.get(data))

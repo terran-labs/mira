@@ -74,7 +74,7 @@ import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
 import { isFreshwaterWorld, usesGlacialBasinPasses } from './worldTraits'
-import { prepareSierraRootContacts, shadeSierraContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
+import { prepareSierraRootContacts, shadeSceneryContacts, sierraShoreBoulderProximity, type ShoreBoulderProximity } from './sceneryFootprints'
 import { makeSierraShoreField, SIERRA_FLOOR_SUPPORT, SIERRA_SHINGLE_DRY, sierraDryFootprint, sierraFloorCover } from './glacialShore'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { distanceToPolylineCapped } from './raster'
@@ -4278,7 +4278,7 @@ export class GroundCover implements System {
       const l = this.layers[i]
       if (l.kind !== 'motes') l.shadeGround(puddles, this.cover)
     }
-    shadeSierraContacts(data, puddles)
+    shadeSceneryContacts(data, puddles)
     puddles.end()
   }
 
