@@ -707,7 +707,7 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] or 'release+' in gate['by'] else ', except jobs with release priority' if gate['by'] == 'release' else ', except in the fast lane'}; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{passes(gate['by'])}; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
@@ -1280,6 +1280,15 @@ def holds(box):
         by.append('load')
         why.append(f'the one-minute load is {load:.0f}, above {LOAD_LIMIT:.0f}')
     return '+'.join(by), ' and '.join(why)
+
+
+def passes(by):
+    """The end of `No new job starts until that clears` in `list`: what starts all the same while `by` holds the line."""
+    if 'space' in by or 'load' in by:  # the fast lane waits for both as well
+        return ''
+    if by == 'release':
+        return ', except jobs with release priority'
+    return ', except in the fast lane' + (', and there only jobs with release priority' if 'release' in by else '')
 
 
 def release_suite(job):
