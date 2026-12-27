@@ -461,11 +461,6 @@ function findThroughTunnel(
 
   let best: CavernPlacement | null = null
   let bestScore = Infinity
-  // Defer expensive branch/loop generation until after the grid scan so only the
-  // lowest-scoring candidate ridges pay for it, preserving exact score/order tie-breaking (#1424).
-  type ScoredRidge = { score: number; seq: number; c: CavernPlacement; alt?: { score: number; c: CavernPlacement } }
-  const deferred: ScoredRidge[] = []
-  let seq = 0
 
   const cand: CavernPlacement = {
     x: 0, z: 0, y: 0, dirX: 0, dirZ: 0,
@@ -546,7 +541,6 @@ function findThroughTunnel(
       cand.exitY = exitFloor
       cand.chamberS = spec.chamberLong > 0 ? L * 0.5 : L
 
-      let firstForLength: ScoredRidge | null = null
       for (let bi = 0; bi < bendSigns.length; bi++) {
         const bend = bendSigns[bi] * spec.bendMag
         cand.bend = bend
@@ -632,95 +626,28 @@ function findThroughTunnel(
           const dx = wrapDelta(pad.x, candCX, data.size), dz = wrapDelta(pad.z, candCZ, data.size)
           score += Math.sqrt(dx * dx + dz * dz) * 0.55
         }
-        if (legacy || survey) {
-          if (score < bestScore) {
-            best = {
-              ...cand,
-              portal: entryPortal,
-              exitPortal,
-              centreX: candCX,
-              centreZ: candCZ,
-              clearRadius,
-              ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
-            }
-            bestScore = score
+        if (score < bestScore) {
+          const candidate = {
+            ...cand,
+            portal: entryPortal,
+            exitPortal,
+            centreX: candCX,
+            centreZ: candCZ,
+            clearRadius,
+            ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
           }
-          break // First valid bend sign at this (x, z, L) suffices
+          // Test the complete network before committing the cut. A rejected
+          // isolated bore must not displace the next viable ridge.
+          if (!legacy && !survey) {
+            attachCavernBranches(data, s, candidate, existing)
+            if ((candidate.branches?.length ?? 0) < 2) continue
+            attachCavernNetworkEnhancements(data, s, candidate, existing)
+            if (!candidate.loops?.length) continue
+          }
+          best = candidate
+          bestScore = score
         }
-        const candidate: CavernPlacement = {
-          ...cand,
-          portal: entryPortal,
-          exitPortal,
-          centreX: candCX,
-          centreZ: candCZ,
-          clearRadius,
-          ground: { ix0: 0, iz0: 0, nx: 0, nz: 0, heights: EMPTY_F32, volcanic: EMPTY_F32 },
-        }
-        if (!firstForLength) {
-          firstForLength = { score, seq: seq++, c: candidate }
-          deferred.push(firstForLength)
-        } else {
-          firstForLength.alt = { score, c: candidate }
-        }
-      }
-    }
-  }
-  if (!legacy && !survey && deferred.length > 0) {
-    // Evaluate candidates in ascending score order while preserving exact equivalence with
-    // the grid-order scan (including bi=1 fallback whenever bi=0 beat the running bestScore
-    // at its grid position and failed network checks, #1424).
-    const primChecked = new Map<number, boolean>()
-    const checkPrimary = (item: ScoredRidge): boolean => {
-      let ok = primChecked.get(item.seq)
-      if (ok !== undefined) return ok
-      attachCavernBranches(data, s, item.c, existing)
-      ok = (item.c.branches?.length ?? 0) >= 2
-      if (ok) {
-        attachCavernNetworkEnhancements(data, s, item.c, existing)
-        ok = Boolean(item.c.loops?.length)
-      }
-      primChecked.set(item.seq, ok)
-      return ok
-    }
-    const checkAlt = (candidate: CavernPlacement): boolean => {
-      attachCavernBranches(data, s, candidate, existing)
-      if ((candidate.branches?.length ?? 0) < 2) return false
-      attachCavernNetworkEnhancements(data, s, candidate, existing)
-      return Boolean(candidate.loops?.length)
-    }
-    deferred.sort((a, b) => a.score - b.score || a.seq - b.seq)
-    let bestSeq = Infinity
-    for (let i = 0; i < deferred.length; i++) {
-      const item = deferred[i]
-      if (item.score >= bestScore) break
-      if (checkPrimary(item)) {
-        best = item.c
-        bestScore = item.score
-        bestSeq = item.seq
-        break
-      }
-    }
-    // Check any bi=1 alternative that could beat bestScore and was reachable before bestSeq.
-    const alts = deferred
-      .filter(it => it.alt && it.alt.score < bestScore && (it.score < bestScore || it.seq < bestSeq))
-      .sort((a, b) => a.alt!.score - b.alt!.score || a.seq - b.seq)
-    for (let i = 0; i < alts.length; i++) {
-      const item = alts[i]
-      if (item.alt!.score >= bestScore) break
-      // In grid order, bi=0 at item.seq is only attempted if no earlier passing candidate had score <= item.score.
-      let blocked = false
-      for (let j = 0; j < deferred.length; j++) {
-        const earlier = deferred[j]
-        if (earlier.score > item.score) break
-        if (earlier.seq >= item.seq) continue
-        if (checkPrimary(earlier)) { blocked = true; break }
-      }
-      if (blocked) continue
-      if (checkPrimary(item)) continue
-      if (checkAlt(item.alt!.c)) {
-        best = item.alt!.c
-        bestScore = item.alt!.score
-        bestSeq = item.seq
+        break // First valid bend sign at this (x, z, L) suffices
       }
     }
   }
