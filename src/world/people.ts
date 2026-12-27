@@ -22,6 +22,8 @@ export interface WorldPerson {
   radius?: number
   /** A driver, Daydream or a bot asking to steer or pull away, even from rest. */
   driving?: boolean
+  /** Borrowed skidmark samples. A contact point is current only while its tyre is grounded. */
+  wheelEffects?: readonly Readonly<import('../vehicles/Vehicle').WheelEffect>[]
   /** Solid chassis for close contact. A vehicle in a Zorb keeps its spherical shield instead. */
   chassis?: import('@dimforge/rapier3d-compat').RigidBody
   /** Radius of its solid hull seen from above (`Vehicle.hullPlanRadius`), or of an open Zorb round it (m). */

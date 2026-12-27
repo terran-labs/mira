@@ -24,8 +24,10 @@ export function showSand(face:Face,song:Song|undefined,t:number,eye:{x:number;z:
     duneHeight.value*sandEnvelope(age)*(.55+.45*song.strength))
   axis.value.set(dx,dz,-dz,dx)
   const sx=face.x+song.u*face.dx-song.v*face.dz-x, sz=face.z+song.u*face.dz+song.v*face.dx-z
-  strike.value.set(sx,sz,Math.min(24,age*4),Math.min(4,age)*4)
-  mode.value.set(Math.PI*m,Math.PI*n,4*Math.PI*frequency/waveSpeed,age)
+  const travel=age*4, length=Math.max(.01,Math.hypot(sx,sz))
+  const remaining=1-Math.min(1,Math.max(0,travel-1)/length)
+  strike.value.set(sx*remaining,sz*remaining,Math.min(8,travel),Math.min(age,8)*4)
+  mode.value.set(Math.PI*m,Math.PI*n,4*Math.PI*frequency/waveSpeed,travel-length)
 }
 
 /** Height in the existing relief band, and the share of wind wrinkles laid
@@ -46,12 +48,13 @@ export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:Gr
       const r=vec2(front,lateral.abs().sub(1.1)).length().toVar()
       // Expanding rings from the two tyre lines give way to the standing mode.
       const reach=smoothstep(-.6,.6,strike.z.sub(r))
-      const settle=smoothstep(0,2.2,strike.z.sub(strike.xy.length()).sub(d.mul(.45)))
+      const settle=smoothstep(0,2.2,mode.w.sub(d.mul(.45)))
       const mask=smoothstep(.4,.56,edge).oneMinus().mul(settle).toVar()
-      const wake=smoothstep(2,5.6,r).oneMinus().mul(reach).mul(mask.oneMinus())
+      const wake=smoothstep(2,5.6,r).oneMinus().mul(reach).mul(settle.oneMinus()).toVar()
       const phase=r.mul(mode.z).sub(strike.w)
       const crest=cos(phase).mul(.5).add(.5).toVar()
       const h=crest.mul(crest).mul(crest).mul(wake).mul(.032).toVar()
+      const calm=max(mask,wake.mul(.65)).toVar()
       If(mask.greaterThan(0),()=>{
         // The two square modes have the same frequency. Normalise pressure
         // by the length of its gradient so each seam has a fine even width.
@@ -61,9 +64,15 @@ export function duneRelief(at:GroundNode,dist:GroundNode,paved:GroundNode,pad:Gr
         const du=s.xy.dot(c.wz), dv=c.xy.dot(s.wz)
         const slope=vec2(du,dv).toVar()
         const d2=pressure.mul(pressure).div(slope.dot(slope).add(5))
-        h.addAssign(exp(d2.mul(-1/(.0063**2))).mul(.08).mul(mask))
+        // Loose grains travel farther on one side of a crest. Leave gaps
+        // in the thinnest ridges for the old wind ripples to show through.
+        const fill=smoothstep(-.85,.69,c.x.add(c.z.mul(.61)).add(c.y.mul(c.w).mul(.47))).toVar()
+        const width=fill.mul(-.88).add(1.54)
+        const ridge=exp(d2.mul(-1/(.0063**2)).mul(width))
+        h.addAssign(ridge.mul(.08).mul(fill.mul(.84).add(.16)).mul(mask))
+        calm.mulAssign(fill.mul(.78).add(.22))
       })
-      result.assign(vec2(h.mul(weight),max(mask,wake.mul(.65)).mul(weight).min(1)))
+      result.assign(vec2(h.mul(weight),calm.mul(weight).min(1)))
     })
   })
   return result

@@ -78,6 +78,21 @@ it('accepts downhill or traverse prints, and ignores climbing, stopped and airbo
   }
 })
 
+it('follows one grounded tyre on steep sand and ignores dangling or changing wheels',()=>{
+  const tyre=(x:number,grounded:boolean)=>({grounded,point:new T.Vector3(x,ground(x),0),normal:new T.Vector3(0,1,0),slip:0})
+  const high=(x:number)=>({...car(x),y:ground(x)+1.9,wheelEffects:[tyre(x,true)]})
+  const tick=duneTrack(face,2048,ground)
+  tick(1,[high(0)])
+  tick(1.1,[high(1)])
+  expect(tick(1.2,[])).toBeDefined()
+  for (const switchFeet of [false,true]) {
+    const jump=duneTrack(face,2048,ground)
+    jump(1,[{...car(0),wheelEffects:[tyre(0,true),tyre(1,false)]}])
+    jump(1.1,[{...car(1),wheelEffects:[tyre(1,false),tyre(1,switchFeet)]}])
+    expect(jump(1.2,[])).toBeUndefined()
+  }
+})
+
 it('holds one patch for the room and reconstructs the same mode from the welcome',()=>{
   const records:CreatureEvent[]=[]
   setCreatureRoom({active:()=>true,speaksFor:id=>id===8,send:e=>records.push(e)})

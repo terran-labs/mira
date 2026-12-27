@@ -24,7 +24,8 @@ export function ridgeHeight(mode:ReturnType<typeof modeOf>,u:number,v:number) {
   const du=Math.PI*(m*Math.sin(m*a)*Math.cos(n*b)+n*Math.sin(n*a)*Math.cos(m*b))
   const dv=Math.PI*(n*Math.cos(m*a)*Math.sin(n*b)+m*Math.cos(n*a)*Math.sin(m*b))
   const d=pressure(mode,u,v)/Math.sqrt(du*du+dv*dv+5)
-  return .016*Math.exp(-((d/.0063)**2))
+  const fill=ease((Math.cos(m*a)+.61*Math.cos(m*b)+.47*Math.cos(n*a)*Math.cos(n*b)+.85)/1.54)
+  return .016*(.16+.84*fill)*Math.exp(-((d/.0063)**2)*(1.54-.88*fill))
 }
 
 export function ease(x:number) {

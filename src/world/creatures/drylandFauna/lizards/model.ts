@@ -27,10 +27,14 @@ export function scales(mobile: boolean) {
   const cell = fract(vec2(grid.x.add(grid.y.floor().mul(.5)),grid.y)).sub(.5)
   const enamel = smoothstep(.21,.47,cell.length()).oneMinus()
     .mul(smoothstep(.18,.65,grid.fwidth().length()).oneMinus())
-  const edge = normalView.dot(positionViewDirection).abs().oneMinus().pow(3)
-  fur.colorNode = vec3(.88).add(enamel.mul(.24)).add(vec3(.02,.32,.45).mul(edge))
+  const angle = normalView.dot(positionViewDirection).abs()
+  const edge = angle.oneMinus().pow(3)
+  fur.colorNode = vec3(.88).add(enamel.mul(.24)).add(vec3(.02,.32,.45).mul(edge).mul(nightVisNode.oneMinus()))
   fur.roughnessNode = enamel.mul(-.23).add(.61)
-  fur.emissiveNode = vec3(.008,.085,.065).mul(edge).mul(nightVisNode)
+  // A thin self-lit edge breaks into dots below a pixel. Spread the faint
+  // night reflection over the flank and drop it on unresolved scales.
+  const resolved = smoothstep(.12,.45,angle.fwidth()).oneMinus()
+  fur.emissiveNode = vec3(.0025,.009,.007).mul(angle.oneMinus()).mul(resolved).mul(nightVisNode)
   return { fur,polished,dispose() { fur.dispose(); polished.dispose() } }
 }
 
