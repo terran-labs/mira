@@ -315,7 +315,8 @@ def refuse(group, sig):
     os.killpg = real
     if {ended}:
         Path({str(go)!r}).touch()
-        while not subprocess.run(['ps', '-o', 'state=', '-p', str(group)], capture_output=True, text=True).stdout.startswith('Z'):
+        end = time.monotonic() + {LIMIT / 2}
+        while time.monotonic() < end and not subprocess.run(['ps', '-o', 'state=', '-p', str(group)], capture_output=True, text=True).stdout.startswith('Z'):
             time.sleep(.05)
     raise PermissionError(1, 'Operation not permitted')
 os.killpg = refuse
