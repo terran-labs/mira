@@ -43,7 +43,6 @@ export class ObsidianFlora implements System {
     private ground?: () => FireGround,
   ) {
     this.laid = sampler.data
-    this.prefetchGrove()
   }
 
   /** Triangles, draw calls and shadow draws of the plants now drawn. */
@@ -52,13 +51,16 @@ export class ObsidianFlora implements System {
   rebuild() {
     this.clear()
     this.laid = this.sampler.data
-    this.prefetchGrove()
+    ObsidianFlora.prefetch(this.laid)
   }
 
   // The first world draw can outrun a dynamic import started at entry. Fetch
   // only the code with the terrain. Site planning still waits for entry.
-  private prefetchGrove() {
-    if (this.glassy(this.laid)) void import('./grove').catch(() => { /* startLoad retries and reports failures. */ })
+  private static prefetched?: Promise<typeof import('./grove')>
+  static prefetch(data: TerrainData) {
+    if (this.prefetched || !hasGlassCountry(data)) return
+    this.prefetched = import('./grove')
+    void this.prefetched.catch(() => { this.prefetched = undefined })
   }
 
   private clear() {
@@ -91,7 +93,7 @@ export class ObsidianFlora implements System {
     if (!this.entered() || performance.now() < this.retryAt) return undefined
     this.built = data
     const revision = this.revision
-    this.staging = import('./grove').then(({ obsidianGroveSteps }) => {
+    this.staging = (ObsidianFlora.prefetched ?? import('./grove')).then(({ obsidianGroveSteps }) => {
       if (revision !== this.revision) return
       this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.(),
         grove => { this.staged = grove }), data)
