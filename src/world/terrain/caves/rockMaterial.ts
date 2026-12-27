@@ -172,6 +172,7 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
   //   cave: (skin, light, glow, volcanic)
   //   arch: (iceLook, ao, 0, volcanic)
   const cavernData = attribute('cavernData', 'vec4')
+  // Negative cavernData.x means wet dripstone, always interior. Rock and collars use 0..1.
   const a0 = cavernData.x
   const light = cavernData.y
   const glow = cavernData.z
@@ -340,6 +341,8 @@ export function createCaveRock(look: TerrainMaterial, opts: CaveRockOptions = {}
       const frostGlint = biomeA.y.mul(0.42)
       const wetW = dayCover.mul(dampFloor).mul(0.55).add(seepage.mul(0.66)).add(waterBounce.mul(0.35)).add(frostGlint).clamp(0, 1).mul(biomeB.w).mul(inside)
       baseRough.assign(mix(baseRough, float(0.19), wetW))
+      // Negative cavernData.x means wet dripstone, always interior. Keep the vault finish at the root.
+      baseRough.assign(mix(baseRough, float(0.21), a0.negate().clamp(0, 1)))
     })
     if (hot()) {
       const ledge = smoothstep(.58, .96, normalGeometry.y)

@@ -247,11 +247,23 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       expect(physics.colliders.len()).toBe(0)
 
       // Visit every cavern sequentially: built near volumes & Rapier colliders stay capped at NEAR_LRU_CAP (4).
+      const checked = new WeakSet<THREE.BufferGeometry>()
       for (let i = 0; i < cavernsList.length; i++) {
         const c = cavernsList[i]
         cam.position.set(c.centreX, c.y + 4, c.centreZ)
         caverns.syncColliders(c.centreX, c.centreZ)
         caverns.update()
+        // Include the final collar blend at both distances, before the next visit evicts this cave.
+        scene.traverse(o => {
+          if (!(o instanceof THREE.Mesh) || o.material !== rock.material || o.name.startsWith('cavern-dripstone-')) return
+          const geo = o.geometry as THREE.BufferGeometry
+          if (checked.has(geo)) return
+          checked.add(geo)
+          const data = geo.getAttribute('cavernData')
+          let min = Infinity
+          for (let v = 0; v < data.count; v++) min = Math.min(min, data.getX(v))
+          expect(min, o.name).toBeGreaterThanOrEqual(0)
+        })
         expect(caverns.nearBuiltCount).toBeLessThanOrEqual(NEAR_LRU_CAP)
         expect(caverns.solidCaves).toBeLessThanOrEqual(NEAR_LRU_CAP)
       }

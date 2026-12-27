@@ -194,7 +194,8 @@ function emitDrip(
     const u = j < 2 ? 0 : 0.064 + t * 0.936
     const taper = up ? Math.pow(1 - t, 0.46) : Math.pow(1 - t, 1.55)
     const width = j === 0 ? 1 : j === 1 ? 0.68 : (0.35 * taper + 0.024) * (1 + 0.052 * Math.sin(phase + 14 * t))
-    const wet = Math.min(1, 2.7 * u)
+    const f = Math.min(1, 2 * u)
+    const wet = f * f * (3 - 2 * f)
     const tone = lerpRGB(pal.stone, pal.wetStone, wet)
     for (let i = 0; i < sides; i++) {
       const rib = ribs[i]
@@ -207,7 +208,7 @@ function emitDrip(
         : centre.y + slope + dir * u * length
       if (j < 2) bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, j === 0 ? 1 : 0.88)
       const light = host.light * (1 + wet * (0.49 + 0.12 * rib))
-      bd.rockData.push(host.skin, light, host.glow, host.volcanic)
+      bd.rockData.push(j < 2 ? host.skin : -wet, light, host.glow, host.volcanic)
       bd.fill.push(host.fill)
       bd.mouth.push(host.mouth)
       bd.vertex(x, y, z, scaleRGB(tone, light), WONDER_MODE_STONE, 0, wet, phase)
@@ -219,7 +220,7 @@ function emitDrip(
     }
   }
   const tip = bd.vertex(s.x, centre.y + dir * length, s.z, pal.wetStone, WONDER_MODE_STONE, 0, 1, phase)
-  bd.rockData.push(centre.skin, centre.light * 1.5, centre.glow, centre.volcanic)
+  bd.rockData.push(-1, centre.light * 1.5, centre.glow, centre.volcanic)
   bd.fill.push(centre.fill)
   bd.mouth.push(centre.mouth)
   for (let i = 0; i < sides; i++) {

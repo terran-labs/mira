@@ -44,6 +44,8 @@ it('follows a creased vault as its daylight changes and releases only its own ge
     const geo = mesh.geometry
     const drop = vi.spyOn(geo, 'dispose')
     const pos = geo.getAttribute('position')
+    const skin = geo.getAttribute('cavernData')
+    expect(skin.getX(pos.count - 1)).toBe(-1)
     // Every open edge is at the buried rim. The tip has no open edges.
     const edges = new Set<number>()
     const index = geo.index!
@@ -56,6 +58,7 @@ it('follows a creased vault as its daylight changes and releases only its own ge
       const i = edge % pos.count, x = pos.getX(i)
       const roof = 12 + Math.min(x, -2 * x / 3)
       expect(pos.getY(i)).toBeGreaterThan(roof)
+      expect(skin.getX(i)).toBe(0)
       expect(geo.getAttribute('caveFill').getX(i)).toBeCloseTo(0.5)
     }
     group.dispose()
