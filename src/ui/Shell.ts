@@ -5200,7 +5200,7 @@ export class Shell implements System {
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
         if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
           const box = this.drawnBox(id, chip)
-          if (box && oldSafe(box) && !this.captionOccupied(id, box, layout, 0, false, short)) {
+          if (box && oldSafe(box) && !this.captionOccupied(id, box, undefined, 0, false, short)) {
             const prev = this.captionReserve.get(id)
             this.captionReserve.set(id, { box, until: prev?.until ?? now + CAPTION_FADE_MS, blockUntil: prev?.blockUntil ?? now + CAPTION_BLOCK_MS })
           } else if (box) chip.classList.add('is-reanchoring')
@@ -5478,11 +5478,12 @@ export class Shell implements System {
     const fading = chip.classList.contains('is-reflowing')
     if (returning || jumped || fading || this.captionKeys.get(id) !== key) {
       const from = returning ? undefined : this.drawnBox(id, chip)
-      // Hidden captions already wait for the old name to vacate their target; only physical overlap
-      // with another shown caption while this fade is still >= 0.5 opacity cuts the fade short.
+      // Hidden captions already wait for the old name to vacate their target, and neighbours
+      // entering this box via soft-held fallback are deferred by hitsReservedFade until blockUntil.
+      // Only a currently-drawn caption already sitting on `from` while >= 0.5 opacity cuts the fade short.
       const reserve = this.captionReserve.get(id)
       const pastHalfFade = fading && reserve !== undefined && reserve.blockUntil <= now
-      const safe = !!from && oldSafe(from) && (pastHalfFade || !this.captionOccupied(id, from, layout, 0, false, short))
+      const safe = !!from && oldSafe(from) && (pastHalfFade || !this.captionOccupied(id, from, undefined, 0, false, short))
       const until = reserve?.until
       const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
       if (move === 'fade' && from) {

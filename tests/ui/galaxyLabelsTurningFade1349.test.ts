@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  captionBlocked, captionKey, captionLayout, captionOptions, preferPrevious,
+  captionBlocked, captionKey, captionLayout, captionOptions, compactCaptionReturn, preferPrevious,
   type CaptionCandidate, type CaptionOption, type LabelPlace, type ScreenBox,
 } from '../../src/ui/galaxy/labels'
 
@@ -99,6 +99,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
       let unnamedMoments = 0
       let maxUnnamedStreakMs = 0
       const streakMs = new Map<string, number>()
+      let worstStreakInfo = ''
       let sideFlips = 0
       let halfOpacityOverlaps = 0
 
@@ -185,7 +186,15 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           if (placement && suppressed.has(b.id)) {
             const since = freeSince.get(b.id) ?? now
             freeSince.set(b.id, since)
-            if (now - since < SHOW_HOLD_MS || hitsBlocking(b.id, placement.box)) placement = undefined
+            if (now - since < SHOW_HOLD_MS) {
+              const cand = candidates.find(c => c.id === b.id)
+              placement = cand
+                ? compactCaptionReturn(b.id, cand.options, layout, box => hitsBlocking(b.id, box) || hitsOtherShown(b.id, box))
+                : undefined
+              if (placement) layout.set(b.id, placement)
+            } else if (hitsBlocking(b.id, placement.box)) {
+              placement = undefined
+            }
           } else if (placement && !shownBox.has(b.id) && !fading.has(b.id) && hitsBlocking(b.id, placement.box)) {
             placement = undefined
           } else if (!placement) {
@@ -276,7 +285,10 @@ describe('lobby turning-view fading reservations (#1349)', () => {
             unnamedMoments++
             const st = (streakMs.get(b.id) ?? 0) + DT
             streakMs.set(b.id, st)
-            if (st > maxUnnamedStreakMs) maxUnnamedStreakMs = st
+            if (st > maxUnnamedStreakMs) {
+              maxUnnamedStreakMs = st
+              worstStreakInfo = `${b.id} ${st}ms at t=${t.toFixed(1)}s (sup=${suppressed.has(b.id)} fade=${!!f} layout=${layout.has(b.id)})`
+            }
           } else {
             streakMs.set(b.id, 0)
           }
@@ -289,19 +301,19 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           }
         }
       }
-      return { unnamedMoments, maxUnnamedStreakMs, sideFlips, halfOpacityOverlaps }
+      return { unnamedMoments, maxUnnamedStreakMs, worstStreakInfo, sideFlips, halfOpacityOverlaps }
     }
 
     const before = runSweep('hard-400')
     const after = runSweep('soft-220')
 
     // Zero overlaps at >= 0.5 opacity (fading names included).
-    expect(after.halfOpacityOverlaps).toBe(0)
+    expect(after.halfOpacityOverlaps, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBe(0)
     // No planet with an unheld slot left unnamed for more than one fade (400 ms).
-    expect(after.maxUnnamedStreakMs).toBeLessThanOrEqual(400)
+    expect(after.maxUnnamedStreakMs, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(400)
     // Strictly eliminates or drastically cuts unnamed moments vs baseline.
-    expect(after.unnamedMoments).toBeLessThanOrEqual(before.unnamedMoments)
+    expect(after.unnamedMoments, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(before.unnamedMoments)
     // Calm motion: no extra side flips introduced.
-    expect(after.sideFlips).toBeLessThanOrEqual(before.sideFlips + 2)
+    expect(after.sideFlips, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(before.sideFlips + 2)
   })
 })
