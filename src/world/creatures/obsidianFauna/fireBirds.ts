@@ -12,7 +12,7 @@ import type { CreaturePlan } from '../plan'
 import type { WorldFaunaContext } from '../worldFauna'
 import { birdBodies, birdFrames } from './birdBodies'
 import { birdEncounter, NOTICE, sampleBirds } from './birdEncounter'
-import { glassBankSteps, perchOf, ROOSTS, type GlassBank } from './glassBank'
+import { glassBankSteps, type GlassBank } from './glassBank'
 import { glassFlight, gliderFrame } from './glassFlight'
 import { planEmberlings } from './pack'
 
@@ -29,7 +29,7 @@ export const FIRE_GLASS_BIRDS = {
 export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
   const {game,sampler,data} = ctx
   const land = (x:number,z:number) => sampler.heightAt(x,z)
-  const plan = planEmberlings(bank,data.seed), frames = birdFrames(plan)
+  const plan = planEmberlings(bank,data.seed), frames = birdFrames(plan,bank)
   const encounter = birdEncounter(bank,land(bank.x,bank.z),data.size)
   const skins = birdBodies(ctx,bank,frames)
   let last = NaN, held = dayNow(), disposed = false
@@ -55,16 +55,17 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
     if (disposed || !Number.isFinite(seconds)) return
     const fresh = !Number.isFinite(last)
     const dt = fresh || game.isPaused ? 0 : Math.max(0,seconds-last)
+    const vehicles = worldVehicles()
+    last = seconds
+    present = dry()
     if (fresh || dt>0) {
       held = dayNow()
-      last = seconds
-      present = dry()
-      sampleBirds(bank,plan,data.size,held,land,frames,encounter(held,worldVehicles()),chimeStage.part)
+      sampleBirds(bank,plan,data.size,held,land,frames,encounter(held,vehicles),chimeStage.part,vehicles)
     }
-    if (present) skins.draw(held,dt,seconds)
-    else skins.top.visible = false
+    if (present) skins.draw(held,dt,seconds,vehicles)
+    else skins.hide()
   }
-  const roosts = ROOSTS.map((_,i)=>perchOf(bank,i))
+  const {roosts} = frames
   function whereabouts(animal:string,t:number):Whereabouts | undefined {
     if (disposed || !present || !faunaRange.value) return
     const runner = memberOf(animal,'emberling'), glider = memberOf(animal,'glasswing')
@@ -74,9 +75,9 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank) {
       return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,about }
     }
     if (glider===undefined || glider>=roosts.length) return
-    const flock = roosts.map((_,i) => {
+    const flock = roosts.map((at,i) => {
       const f = gliderFrame()
-      glassFlight(bank,i,t,land,f)
+      glassFlight(bank,i,t,land,f,at)
       return {x:f.x,y:f.y-.45,z:f.z,hx:f.hx,hz:f.hz,tall:.95}
     })
     return {...flock[glider],herd:flock.filter((_,i)=>i!==glider),keep:7,long:4,about}

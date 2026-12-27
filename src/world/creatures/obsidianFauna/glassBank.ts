@@ -5,7 +5,7 @@ import { fireBaseGround } from '../../terrain/fireFlora/layout'
 import { obsidianCountry } from '../../terrain/regionalGeology'
 import { sampleGrid, volcanicSoilShareAt } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
-import { plantClearance } from '../plantClearance'
+import { SceneryOccupancy } from '../../terrain/sceneryOccupancy'
 import type { WorldFaunaContext } from '../worldFauna'
 
 // The centre must be well inside the glass province, even where ash
@@ -45,7 +45,14 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     const [a,b] = herd.groups[0].stops
     keep.push({ x:(a.x+b.x)/2, z:(a.z+b.z)/2, radius:5+Math.hypot(a.x-b.x,a.z-b.z)/2 })
   }
-  const plants = plantClearance(size, ctx.plants ?? [], 'reach')
+  yield
+  const plants = new SceneryOccupancy(size)
+  if (ctx.plants) for (let i=0;i<ctx.plants.length;i++) {
+    const p = ctx.plants[i]
+    if (p.reach>0) plants.register({x:p.x,z:p.z,radius:p.reach,clearance:0,category:'plant'})
+    if (i%64===63) yield
+  }
+  yield
   const bare = ctx.bare ?? ctx.clear
   const normal = { x:0, y:1, z:0 }
   const distance = (a: Point, b: Point) => wrapDistance(a.x,a.z,b.x,b.z,size)
@@ -59,6 +66,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   const near = singer ?? arrival
   if (near) sources.sort((a,b) => distance(a,near)-distance(b,near))
   // A dry vent is a second choice only on a world with no suitable river or pool bank.
+  const firstVent = sources.length
   for (const {x,z} of data.vents) sources.push({x,z,r:0})
   yield
   const dryGlass = (x: number, z: number) => {
@@ -68,36 +76,39 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
     return sampleGrid(data,data.roadDist,x,z) > 6 && volcanicSoilShareAt(sampler,x,z,height) >= SHELF
   }
-  const acceptable = (bank: GlassBank) => {
+  function* acceptable(bank: GlassBank): Generator<SliceStep,boolean> {
     const {x,z} = bank
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z) ||
         obsidianCountry(settings.look,x,z,size)<=INSIDE) return false
     if (arrival && !arrival.open(x,z,7)) return false
     if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
-    if (bare?.(x,z,6) === false || !plants.circle(x,z,6)) return false
+    if (bare?.(x,z,6) === false || plants.overlaps(x,z,6)) return false
     for (const i of ROOSTS.keys()) {
       const at = perchOf(bank,i)
-      if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || !plants.circle(at.x,at.z,2.1)) return false
+      if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || plants.overlaps(at.x,at.z,2.1)) return false
     }
     // Walks, landings and the little sideways hops all end on dry glass.
-    for (let s=-3; s<=3; s++) for (let f=-1.5; f<=5.5; f++) {
-      const p = onBank(bank,f,s)
-      if (!dryGlass(p.x,p.z)) return false
+    for (let s=-3; s<=3; s++) {
+      yield
+      for (let f=-1.5; f<=5.5; f++) {
+        const p = onBank(bank,f,s)
+        if (!dryGlass(p.x,p.z)) return false
+      }
     }
     return true
   }
-  function withShore(bank: GlassBank, limit: number) {
-    // Refine the survey spoke once for the chosen site. A pool's radius
-    // alone does not say where the liquid actually meets a sloping bank.
+  function* withShore(bank: GlassBank, limit: number, vent=false): Generator<SliceStep,GlassBank | undefined> {
+    // A radius is only a hint. Keep looking when a spoke has no waterline.
     for (let d=5; d<=limit; d+=.5) {
+      if (d%4===1) yield
       const {x,z} = onBank(bank,d,0)
       if (sampler.heightAt(x,z)<=liquid(x,z)) {
         bank.shore = d
         bank.warmth = Math.min(1,14/d)
-        break
+        return bank
       }
     }
-    return bank
+    return vent ? bank : undefined
   }
   // Start on glass and look out to sea. A spoke coming inland from the first
   // cove can miss an open shelf beside it, especially on a concave coast.
@@ -112,36 +123,42 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     for (let row=-22; row<=22; row++) {
       yield
       for (let col=-22; col<=22; col++) {
+        if (col%4===0) yield
         if (row*row+col*col>22*22) continue
         const x = singer.x+col*8, z = singer.z+row*8
         const bank = { x,z,hx:1,hz:0,warmth:.1,phase:(seed>>>0)%43 }
-        if (!acceptable(bank)) continue
+        if (!(yield* acceptable(bank))) continue
         for (const {hx,hz} of directions) {
           for (let d=8; d<Math.min(nearest,116); d+=4) {
+            if (d%32===8) yield
             const px=x+hx*d, pz=z+hz*d
             if (sampler.heightAt(px,pz)>liquid(px,pz)) continue
             const facing = {...bank,hx,hz,warmth:Math.min(1,14/d)}
-            if (acceptable(facing)) {
+            if (yield* acceptable(facing)) {
               best = facing
               nearest = d
-              if (d<=16) return withShore(best,d)
+              if (d<=16) return yield* withShore(best,d)
             }
             break
           }
         }
       }
     }
-    if (best) return withShore(best,nearest)
+    if (best) return yield* withShore(best,nearest)
   }
-  for (const source of sources) {
+  for (let i=0;i<sources.length;i++) {
+    const source = sources[i]
     for (const gap of [8, 12, 18, 26, 36]) {
       yield
       if (obsidianCountry(settings.look,source.x,source.z,size) < .1 && gap+source.r < 10) continue
       for (let n=0; n<16; n++) {
+        if (n%4===0) yield
         const a = ((seed+n*7)&15)*Math.PI/8, hx = Math.cos(a), hz = Math.sin(a)
         const bank = { x:source.x-(source.r+gap)*hx, z:source.z-(source.r+gap)*hz, hx,hz,
           warmth:8/gap, phase:(seed>>>0)%43 }
-        if (acceptable(bank)) return withShore(bank,gap+10)
+        if (!(yield* acceptable(bank))) continue
+        const place = yield* withShore(bank,gap+10,i>=firstVent)
+        if (place) return place
       }
     }
   }

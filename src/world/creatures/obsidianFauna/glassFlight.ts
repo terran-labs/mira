@@ -1,7 +1,9 @@
 import { MathUtils } from 'three/webgpu'
+import type { WorldPerson } from '../../people'
+import { roofHeight } from './birdTraffic'
 import type { CreatureGround } from '../pose'
 import type { GlasswingPose } from './models/types'
-import { perchOf, type GlassBank } from './glassBank'
+import type { GlassBank } from './glassBank'
 
 export const GLIDER_SIZE = 1.25
 const tau = Math.PI*2
@@ -10,17 +12,16 @@ const ease = (t: number) => MathUtils.smoothstep(t,0,1)
 export function gliderFrame() {
   const pose: GlasswingPose = { spread:0, flex:0, flap:0, dihedral:0, billow:0, headYaw:0,
     headPitch:0, tilt:0, neck:1, legs:1, grip:1, hang:0, beak:0, sleep:0 }
-  return { x:0,y:0,z:0,hx:1,hz:0,roll:0,pitch:0,pose }
+  return { airborne:false,x:0,y:0,z:0,hx:1,hz:0,roll:0,pitch:0,pose }
 }
 
 /** The same loop for all three centres, stagger only the wrists and the last lowering of the feet.
  * A passing car can lift the formation without restarting the orbit or changing its phase. */
 export function glassFlight(bank: GlassBank, i: number, time: number, ground: CreatureGround,
-  frame: ReturnType<typeof gliderFrame>, lift = 0, open = 0) {
-  const at = perchOf(bank,i), p = frame.pose
+  frame: ReturnType<typeof gliderFrame>, at: {x:number; z:number}, lift = 0, open = 0, cars?: readonly WorldPerson[], size = 0) {
+  const p = frame.pose
   const t = MathUtils.euclideanModulo(time+bank.phase,43)
   const fly = ease((t-2)/2.3)*ease((16-t)/2.3)
-  const air = Math.max(fly,lift)
   // Climb first, curve out over the warm air, bank in one long turn, brake above the marks.
   const u = MathUtils.clamp((t-2.4)/13.2,0,1)
   const angle = tau*(u-Math.sin(tau*u)/tau)
@@ -30,9 +31,12 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   frame.z = at.z + bank.hz*along + bank.hx*across
   frame.hx = bank.hx*Math.cos(angle)-bank.hz*Math.sin(angle)
   frame.hz = bank.hz*Math.cos(angle)+bank.hx*Math.sin(angle)
-  const climb = 4.3*air + 2.6*fly*Math.sin(Math.PI*u)
+  const roof = cars && cars.length ? roofHeight(frame.x,home,frame.z,size,cars) : 0
+  const air = Math.max(fly,lift,Math.min(1,roof/4.3))
+  const climb = Math.max(4.3*air,roof) + 2.6*fly*Math.sin(Math.PI*u)
   const clear = Math.max(0,ground(frame.x,frame.z)-home)
   frame.y = home+.06+.31*GLIDER_SIZE+climb+clear*fly
+  frame.airborne = air>0
   frame.roll = -.49*fly*Math.sin(Math.PI*u)
   frame.pitch = .27*air*Math.cos(Math.PI*u)
   const stretch = ease((t-21-i*.18)/1.8)*ease((27+i*.13-t)/2)

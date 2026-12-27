@@ -4,7 +4,6 @@ import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '..
 import { wrapDistance } from '../../shared/wrap'
 import { ChimePart } from '../../src/audio/song/chimeStage'
 import { qualityProfile } from '../../src/core/quality'
-import { drain } from '../../src/core/sliced'
 import { plateClearings, singerClearings, singerPlace } from '../../src/world/chime/sites'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -15,6 +14,7 @@ import { glassBankSteps, perchOf, ROOSTS } from '../../src/world/creatures/obsid
 import { planEmberlings } from '../../src/world/creatures/obsidianFauna/pack'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { settingsForRecipe } from '../../src/world/planetMap'
+import { setVehicleDeflector } from '../../src/world/people'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
@@ -43,14 +43,24 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
   const herd = planVolcanic(data,ground,0,clear,arrival,plants)
   const start = performance.now()
-  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt},herd))
+  const survey = glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt},herd)
+  let longest = 0, steps = 0
+  const next = () => {
+    const then = performance.now(), step = survey.next()
+    longest = Math.max(longest,performance.now()-then)
+    steps++
+    return step
+  }
+  let result = next()
+  while (!result.done) result = next()
+  const at = result.value
   expect(at).toBeDefined()
   if (!at) return
   const singer = singerPlace(data)!
   const elapsed = performance.now()-start
   const gap = wrapDistance(at.x,at.z,singer.x,singer.z,data.size)
   const shore = at.shore
-  const pack = planEmberlings(at,seed), frames = birdFrames(pack)
+  const pack = planEmberlings(at,seed), frames = birdFrames(pack,at)
   let exposed = 0, nearest = Infinity
   const check = (x:number,z:number) => {
     exposed = Math.max(exposed,1-volcanicSoilShareAt(sampler,x,z))
@@ -67,7 +77,7 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
       for (const d of [-1.55,0,1.55]) check(foot.x+d*at.hx,foot.z+d*at.hz)
     }
   }
-  console.info('Fire bank',at,'survey ms',elapsed,'singer',singer.x,singer.z,'singer metres',gap,
+  console.info('Fire bank',at,'survey ms',elapsed,'steps',steps,'longest ms',longest,'singer',singer.x,singer.z,'singer metres',gap,
     'lava metres',shore,'max exposed glass',exposed,'lowest dry margin',nearest)
   expect(nearest).toBeGreaterThan(0)
   // The terrain shader draws fractures only above this exposed share.
@@ -86,8 +96,33 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   }
 })
 
+it('keeps feet clear and flies over a vehicle parked on the walk, the perch or the orbit', () => {
+  const plan = planEmberlings(bank,seed), frames = birdFrames(plan,bank)
+  let crossings = 0, samples = 0
+  for (const [x,z] of [[2,0],[3.5,1],[.5,-2],[-1.25,0],[-1.9,-4.25],[-1.25,11.2]]) {
+    const car = {id:8,x,y:land(x,z)+.8,z,radius:2.2,beam:1,long:1.95,vx:0,vz:0}
+    const parked = [car]
+    const pass = birdEncounter(bank,0,2048)(18,[{...car,x:5,z:0,vx:-5}])
+    for (let k=0;k<96*24;k++) {
+      const t = k/24
+      sampleBirds(bank,plan,2048,t,land,frames,pass,undefined,parked)
+      for (const {body} of frames.walkers) {
+        samples++
+        if (Math.hypot(body.x-x,body.z-z)<car.radius+.42 ||
+            body.feet.some(f=>Math.hypot(f.x-x,f.z-z)<car.radius)) crossings++
+      }
+      for (const wing of frames.wings) {
+        samples++
+        if (Math.hypot(wing.x-x,wing.z-z)<car.radius+1 && (!wing.airborne || wing.y<car.y+car.radius+1)) crossings++
+      }
+    }
+  }
+  console.info('Parked vehicle replay', {crossings,samples})
+  expect(crossings).toBe(0)
+})
+
 it('plays only a room-approved lift, including on late join, and rejoins the same round', () => {
-  const pack = planEmberlings(bank,seed), live = birdFrames(pack), joined = birdFrames(pack)
+  const pack = planEmberlings(bank,seed), live = birdFrames(pack,bank), joined = birdFrames(pack,bank)
   const car = {id:7,x:6,y:1,z:1,vx:-5,vz:0}
   let sent: CreatureEvent | undefined
   setCreatureRoom({active:()=>true,speaksFor:id=>id===car.id,send:e=>{sent=e}})
@@ -123,9 +158,44 @@ it('plays only a room-approved lift, including on late join, and rejoins the sam
   }
 })
 
+it('rebuilds a flock halfway through a lift without consuming the room record', () => {
+  const car = {id:7,x:6,y:1,z:1,vx:-5,vz:0}
+  const agreed = birdEncounter(bank,0,2048)(20,[car])!
+  setCreatureRoom({active:()=>true,speaksFor:()=>false,send:()=>{}})
+  try {
+    resetCreatureEvents([agreed])
+    const first = birdEncounter(bank,0,2048)
+    expect(first(21,[])).toBe(agreed)
+    const rebuilt = birdEncounter(bank,0,2048)
+    expect(rebuilt(23,[])).toBe(agreed)
+    expect(first(23,[])).toBe(agreed)
+    expect(rebuilt(agreed.end,[])).toBeUndefined()
+  } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
+
+it('drops the private lift when a reconnect brings a fresh welcome', () => {
+  let online = false
+  setCreatureRoom({active:()=>online,speaksFor:()=>true,send:()=>{}})
+  try {
+    const flight = birdEncounter(bank,0,2048)
+    const car = {id:7,x:6,y:1,z:1,vx:-5,vz:0}
+    expect(flight(20,[car])).toBeTruthy()
+    online = true
+    resetCreatureEvents()
+    expect(flight(21,[])).toBeUndefined()
+    online = false
+    expect(flight(22,[])).toBeUndefined()
+    expect(flight(22,[car])).toBeTruthy()
+    resetCreatureEvents()
+    expect(flight(23,[])).toBeUndefined()
+  } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
+
 it.each([1,2])('defers skins and keeps wings sorted across water through all three shapes on profile %i', profile => {
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
-  const game = {scene,camera,isPaused:false}
+  type Cover = { precompileMeshes(): Iterable<T.Mesh> }
+  let warm: Cover | undefined
+  const game = {scene,camera,isPaused:false,add(c:Cover){ warm=c },remove(c:Cover){ if (warm===c) warm=undefined }}
   const ctx = {game,sampler:{heightAt:land},liquidHeightAt:()=>-10,data:{seed,size:2048}} as unknown as WorldFaunaContext
   const original = qualityProfile.value, water = trackedAcrossWater().size, before = wildlifeSourceCount()
   qualityProfile.value = profile
@@ -134,7 +204,11 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
   try {
     const opening = performance.now()-start
     expect(family.skins.bodies.done).toBe(false)
-    expect(scene.children).toHaveLength(0)
+    expect(family.skins.top.visible).toBe(false)
+    const pane = [...warm!.precompileMeshes()].find((m):m is T.SkinnedMesh=>
+      m instanceof T.SkinnedMesh && !Array.isArray(m.material) && m.material.transparent)!
+    expect(pane.parent).toBe(family.skins.top)
+    expect(trackedAcrossWater().get(pane)).toBe('above')
     expect(family.whereabouts('emberling',0)).toBeTruthy()
     expect(family.whereabouts('glasswing',0)).toBeTruthy()
     const marks = new Set<string>()
@@ -147,7 +221,11 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
       built = !!steps.next().done
       costs.push(performance.now()-t)
     }
+    family.update(0)
+    expect(family.skins.top.visible).toBe(false)
+    Reflect.apply(pane.onAfterRender,pane,[])
     family.update(1)
+    expect(family.skins.top.visible).toBe(true)
     const meshes = family.skins.top.children.filter((m):m is T.SkinnedMesh=>
       m instanceof T.SkinnedMesh && /^(Emberling|Glasswing) /.test(m.name))
     const metrics = ['Emberling','Glasswing'].map(name => ['near','middle','far'].map(level => {
@@ -166,6 +244,8 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
       return {name,level,triangles,bones:used.size,slots:active[0].skeleton.bones.length,draws:active.length}
     }))
     const films = meshes.filter(m=>!Array.isArray(m.material) && m.material.transparent)
+    expect(films.every(m=>m.material===pane.material && m.skeleton.bones.length===pane.skeleton.bones.length &&
+      m.bindMode===pane.bindMode && m.castShadow===pane.castShadow)).toBe(true)
     expect(films).toHaveLength(ROOSTS.length*3)
     expect(films.every(m=>trackedAcrossWater().get(m)==='above')).toBe(true)
     game.isPaused = true
@@ -173,11 +253,36 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
     camera.position.set(0,2,22)
     family.update(2)
     expect(JSON.stringify(family.frames)).toBe(held)
+    const draw = (t:number,speed:number,fly:boolean) => {
+      sampleBirds(bank,planEmberlings(bank,seed),2048,t,land,family.frames)
+      const p = fly ? family.frames.wings[0] : family.frames.walkers[0].body
+      family.skins.draw(t,.02,t,[{id:7,x:p.x+.1,y:p.y,z:p.z,vx:-speed,vz:0,radius:.6}])
+    }
+    let bounces = 0
+    const flash = () => scene.children.some(c=>c.name==='creature-zorb-shield' && c.visible)
+    game.isPaused = false
+    setVehicleDeflector(()=>{ bounces++; return true })
+    try {
+      draw(8,6,true)
+      draw(17,0,false)
+      draw(18,.35,false)
+      expect(bounces).toBe(0)
+      draw(19,6,false)
+      expect(bounces).toBe(1)
+      expect(flash()).toBe(true)
+      game.isPaused = true
+      family.update(20)
+      expect(flash()).toBe(true)
+      ctx.liquidHeightAt = ()=>10
+      family.update(21)
+      expect(flash()).toBe(false)
+    } finally { setVehicleDeflector(()=>false) }
     console.info(JSON.stringify({profile,opening,later:costs.reduce((a,b)=>a+b,0),slices:costs.length,max:Math.max(...costs),metrics}))
   } finally {
     family.dispose()
     qualityProfile.value = original
   }
+  expect(warm).toBeUndefined()
   expect(wildlifeSourceCount()).toBe(before)
   expect(trackedAcrossWater().size).toBe(water)
   expect(scene.children).toHaveLength(0)

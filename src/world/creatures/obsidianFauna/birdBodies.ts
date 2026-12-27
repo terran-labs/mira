@@ -7,7 +7,7 @@ import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 import { markStaticCurveTree } from '../../curve'
-import { worldVehicles } from '../../people'
+import type { WorldPerson } from '../../people'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
@@ -20,17 +20,18 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween, type ShieldEllipsoid } from '../worldFauna/batch'
 import { useAnimalLight } from '../worldFauna/coatLight'
 import { joint, randomStream, scenery } from '../worldFauna/sculpt'
-import { ROOSTS, type GlassBank } from './glassBank'
+import { passing } from './birdTraffic'
+import { perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { GLIDER_SIZE, gliderFrame } from './glassFlight'
 import { emberling } from './models/emberling'
 import { glasswing, glasswingOrder } from './models/glasswing'
 import { newEmberlingFrame } from './pack'
 
-export function birdFrames(plan: CreaturePlan) {
+export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
   const walkers = plan.groups[0].members.map(member => ({
     member, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
   }))
-  return { walkers, wings:ROOSTS.map(gliderFrame) }
+  return { walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }
 
 /** The local stretch of lava acts as a broad source below the bank.
@@ -79,7 +80,7 @@ function glassFilm(mobile: boolean, light?: ReturnType<typeof bankLight>) {
   return film
 }
 
-/** The survey and moving marks exist before there is a mesh. Only the late job makes skins or shields. */
+/** Only three specks and a ground shade go into the covered entry. The full birds wait for play. */
 export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: ReturnType<typeof birdFrames>) {
   const { game,data,sampler } = ctx, { camera } = game
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -88,23 +89,42 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   top.name = 'Fire glass birds'
   top.visible = false
   const citizens: { root:T.Group; bounds:ShieldEllipsoid; flyer:boolean; animate(t:number):void }[] = []
-  const films = new Map<T.SkinnedMesh,{root:T.Group; order:(left:boolean)=>void}>()
+  const films: {mesh:T.SkinnedMesh; root:T.Group; order:(left:boolean)=>void}[] = []
   const lamps = new Map<T.Group,T.Object3D>()
-  let guards: ReturnType<typeof guardBodies> | undefined, palette: ReturnType<typeof volcanicMaterials> | undefined
-  let glass: ReturnType<typeof glassFilm> | undefined
+  let guards: ReturnType<typeof guardBodies> | undefined
   const distance = (bank.shore ?? 0)+2
   const lava = new T.Vector3(bank.x+distance*bank.hx,ground(bank.x,bank.z)-6,bank.z+distance*bank.hz)
   const source = lava.clone()
+  const palette = volcanicMaterials(mobile)
+  const light = bank.shore ? bankLight(source) : undefined
+  if (light) {
+    const tips = palette.fur.emissiveNode as T.Node<'vec3'>
+    palette.fur.emissiveNode = vec3(tips).add(light.coat)
+  }
+  const glass = glassFilm(mobile,light)
+  // The visible skins share the batch's padded skeleton length. A transparent
+  // material on an ordinary mesh or a shorter skeleton would warm the wrong shader.
+  batch.standIn(top,palette.fur,palette.polished,!mobile,22,ground)
+  const coats = [...batch.warmMeshes(camera)]
+  for (const mesh of coats) if (mesh instanceof T.SkinnedMesh) mesh.userData.articulatedFauna = true
+  const pane = (coats[0] as T.SkinnedMesh).clone()
+  pane.material = glass
+  pane.name = 'Wildlife glass warm-up'
+  top.add(pane)
+  registerAcrossWater(pane,'above')
+  game.scene.add(top)
+  let covered = false
+  pane.onAfterRender = () => { covered = true }
+  function* warm() {
+    yield* batch.warmMeshes(camera)
+    yield pane
+  }
+  const cover = { precompileMeshes:warm, precompileQualityMeshes:warm, dispose() {} }
+  game.add(cover,'Fire glass bird warm-up')
+  let requested = false
   const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
-    palette = volcanicMaterials(mobile)
-    const light = bank.shore ? bankLight(source) : undefined
-    if (light) {
-      const tips = palette.fur.emissiveNode as T.Node<'vec3'>
-      palette.fur.emissiveNode = vec3(tips).add(light.coat)
-    }
-    glass = glassFilm(mobile,light)
-    const coat = (i:number) => ({ mobile,palette:palette!,batch,random:randomStream(data.seed ^ (0x3e61+i*0x9e3)) })
+    const coat = (i:number) => ({ mobile,palette,batch,random:randomStream(data.seed ^ (0x3e61+i*0x9e3)) })
     yield
     const fits: (()=>void)[] = []
     for (const [i,{member,body,frame}] of frames.walkers.entries()) {
@@ -155,31 +175,48 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       if (!owner) continue // The batch also keeps a mesh for shader compilation.
       if (owner.flyer) {
         mesh.material = glass
-        films.set(mesh,{root:owner.root,order:glasswingOrder(mesh.geometry)})
+        films.push({mesh,root:owner.root,order:glasswingOrder(mesh.geometry)})
         // Detached skins keep a matrix at the origin. All roosts and flight paths are above the water.
         registerAcrossWater(mesh,'above')
       } else lamps.set(owner.root,mesh.skeleton.bones[0])
     }
     guards = guardBodies(game,citizens,data.size,mobile)
     markStaticCurveTree(top)
-    game.scene.add(top)
+  }
+  const moving: WorldPerson[] = []
+  function hide() {
+    if (!top.visible) return
+    top.visible = false
+    for (let i=0;i<citizens.length;i++) citizens[i].root.visible = false
+    moving.length = 0
+    guards?.update(0,0,moving,top.position)
   }
   const right = new T.Vector3(), view = new T.Vector3()
-  function draw(time:number,dt:number,seconds:number) {
+  function draw(time:number,dt:number,seconds:number,vehicles:readonly WorldPerson[]) {
+    // A layout change can finish after the entry sweep. Keep the group hidden
+    // until the new glass has been drawn by the quality pass as well.
+    if (!covered && game.worldInView && !game.isApplyingQuality && !requested) {
+      requested = true
+      game.quality.preparePostChange('Preparing glass wings',()=>{})
+    }
     if (!bodies.done) {
       if (game.worldInView) void bodies.sliced()
       return
     }
-    if (!guards || !glass) return
+    if (!guards || !covered) return
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
     source.copy(lava).add(top.position)
     const range = faunaRange.value
     view.copy(eye).sub(top.position)
     const visible = range > 0 && (view.x-bank.x)**2+(view.z-bank.z)**2 < (160*range+25)**2
-    if (!visible && !top.visible) return
-    top.visible = visible
-    for (const bird of citizens) {
+    if (!visible) return hide()
+    top.visible = true
+    for (let i=0;i<citizens.length;i++) {
+      const bird = citizens[i]
+      const walking = frames.walkers[i]
+      guards.actors[i].naturalEscape = bird.flyer ? frames.wings[i-frames.walkers.length].airborne
+        : !walking.body.feet[0].stance && !walking.body.feet[1].stance
       bird.animate(time)
       const {root,flyer} = bird
       const d = view.distanceToSquared(root.position)
@@ -187,25 +224,34 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       root.visible = visible && d < ((mobile ? 92 : 150)*range*(flyer ? 1 : .55))**2
       root.userData.level = d < near*near ? 0 : d < (near*(faunaDetail.value ? 4 : 2.8))**2 ? 1 : 2
     }
-    guards.update(dt,seconds,worldVehicles(),top.position)
+    if (dt>0) {
+      moving.length = 0
+      for (let i=0;i<vehicles.length;i++) if (passing(vehicles[i])) moving.push(vehicles[i])
+      guards.update(dt,seconds,moving,top.position)
+    }
     batch.sync()
-    if (!visible) return
-    for (const [mesh,{root,order}] of films) if (mesh.visible) {
+    for (let i=0;i<films.length;i++) {
+      const {mesh,root,order} = films[i]
+      if (!mesh.visible) continue
       right.set(0,0,1).applyQuaternion(root.quaternion)
       order(right.dot(view.copy(eye).sub(top.position).sub(root.position))<0)
     }
   }
   function dispose() {
     bodies.drop()
-    for (const mesh of films.keys()) unregisterAcrossWater(mesh)
+    game.remove(cover)
+    unregisterAcrossWater(pane)
+    pane.removeFromParent()
+    retire(pane)
+    for (const {mesh} of films) unregisterAcrossWater(mesh)
     guards?.dispose()
-    films.clear()
+    films.length = 0
     top.removeFromParent()
     batch.dispose()
-    glass?.dispose()
-    palette?.dispose()
+    glass.dispose()
+    palette.dispose()
     retire(top)
     top.clear()
   }
-  return { bodies,top,draw,dispose }
+  return { bodies,top,draw,hide,dispose }
 }
