@@ -75,7 +75,7 @@ function slowCard() {
     draw(_: object) { drew++ },
   }
   return {
-    backend, late,
+    backend, late, waiting: () => waiting.length,
     async finish() { for (const done of waiting.splice(0)) done(); await new Promise(next => setTimeout(next)) },
     /** As three does it: a new material's pipeline is made at its first draw, and one still being built is passed over. */
     render(scene: THREE.Object3D, painting: boolean): boolean {
@@ -174,6 +174,46 @@ describe('the forest of a world changed in play', () => {
       expect(card.late, 'shaders built in the middle of a frame, which stands still for them').toEqual([])
       // Every kind's colour and shape and the four passes along their edges: what is drawn before its shader stands is lost.
       expect(painted.filter(Boolean)).toHaveLength(CONIFER_VARIANTS.filter(kind => !kind.meshOnly).length * 2 + 4)
+    } finally { trees.dispose() }
+  }, 60_000)
+
+  it('leaves a forest that is gone alone when its shaders are finished after the world has changed again', async () => {
+    const card = slowCard(), { trees, painted, forest, pictures, change, frame, standIn } = stand(fire, true, card)
+    /** Frames until `there`, with a card that finishes what it was asked for every fourth. */
+    const play = async (there: () => boolean) => {
+      for (let i = 1; i < 200 && !there(); i++) {
+        frame()
+        if (i % 4 === 0 && !there()) await card.finish()
+      }
+      expect(there(), SLOW).toBe(true)
+    }
+    try {
+      // Once while the painter waits for its first shader.
+      change(alpine)
+      frame()
+      frame()
+      expect(card.waiting()).toBeGreaterThan(0)
+      const first = forest()!
+      change(elsewhere)
+      await card.finish()
+      frame()
+      expect(first.baked).toBe(false)
+      expect(painted.filter(Boolean), 'the last world was painted on').toEqual([])
+
+      // Once more while the distant trees wait for theirs, hidden.
+      await play(() => !!pictures())
+      const second = forest()!, waiting = pictures()!, done = painted.filter(Boolean).length
+      frame()
+      expect(card.waiting()).toBeGreaterThan(0)
+      change(alpine)
+      await card.finish()
+      expect([second.baked, waiting.visible, waiting.parent]).toEqual([false, false, null])
+
+      await play(() => forest()!.baked)
+      expect(standIn(alpine)).toBe(true)
+      expect(pictures()!.visible).toBe(true)
+      expect(painted.filter(Boolean), 'the same pictures were painted a second time').toHaveLength(done)
+      expect(card.late).toEqual([])
     } finally { trees.dispose() }
   }, 60_000)
 

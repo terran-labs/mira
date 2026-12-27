@@ -1106,13 +1106,17 @@ export class Game {
 
   // Late-built scenery warms one hidden surface per presented frame.
   // Each batch is owned by its system and can be withdrawn on a rebuild.
-  // `ready` is called once every pipeline of the batch stands (or has failed, and is then built at its first draw).
+  // `ready` is called once, when every pipeline of the batch stands (or has failed, and is then built at its first draw),
+  // and never for a batch that was withdrawn, not even when its last pipelines finish later.
   private readonly distantMeshes = new Map<THREE.Mesh, ((built: Promise<unknown>) => void) | undefined>()
   warmHiddenMeshes(meshes: THREE.Mesh[], ready?: () => void): () => void {
     let left = meshes.length
     const asked = ready && ((built: Promise<unknown>) => { void built.then(() => { if (--left === 0) ready() }) })
     for (const mesh of meshes) this.distantMeshes.set(mesh, asked)
-    return () => { for (const mesh of meshes) this.distantMeshes.delete(mesh) }
+    return () => {
+      left = 0
+      for (const mesh of meshes) this.distantMeshes.delete(mesh)
+    }
   }
 
   // Only a presented world frame selects the diagnostic source. Covered preparation
