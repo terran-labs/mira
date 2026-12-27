@@ -366,13 +366,21 @@ export class GroundPools {
         const left = origin + pitch * Math.floor((minX - origin) * invPitch)
         const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
         const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
+        const darkGround = headlightDarkGround.value
         const tx = lx + alongX * 8, tz = lz + alongZ * 8
         const onIce = ice !== null && !onFloor
         tintAt(tx, tz, this.tint, !onFloor && hasGroundAt && surfaceAt(tx, tz) < heightAt(tx, tz) - 0.01, onFloor, onIce && ice.edgeAt(tx, tz) < 0)
         const first = vertexCount
         // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
-        const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
-        const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
+        const baseLift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+        const baseTr = this.tint.r * baseLift, baseTg = this.tint.g * baseLift, baseTb = this.tint.b * baseLift
+        // Evaluate ground tint per vertex inside a conservative margin around the cone (#912) so
+        // rock, grass, sand, and snow each keep their own tone instead of snapping the whole patch
+        // when the single 8 m probe crosses a surface boundary. Extra +2 m margin covers steep cliffs.
+        const pad = pitch * 1.5 + 2
+        const reachPad = reach + pad
+        const reachPadSq = reachPad * reachPad
+        const conePad = pad * (1 + Math.max(0, cosSpread))
         for (let j = 0; j < rows; j++) {
           const z = back + j * pitch
           for (let i = 0; i < cols; i++) {
@@ -384,17 +392,33 @@ export class GroundPools {
             const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
-            // far-beam power down dry roads (#912); submerged bed vertices lit from dry air keep
-            // 1x farRatio so far-shore underwater beds do not glow under grazing reflections (#912).
-            const vFarRatio = isUnder && submerged === 0 ? 1 : farRatio
-            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, vFarRatio) : there
+            // far-beam power down dry roads (#912). Keep full dry strength across both sides of a
+            // shoreline triangle so dry land right above the waterline never dips, and pack the
+            // plain-to-dry ratio (<= 1) into SLOPE+2 so submerged fragments damp back to 1x per
+            // fragment without glowing under far-shore water (#912).
+            const dvx = x - lx, dvy = y - ly, dvz = z - lz
+            const dvSq = dvx * dvx + dvy * dvy + dvz * dvz
+            const alongV = dvx * ax + dvy * ay + dvz * az
+            const inReach = !onFloor && dvSq <= reachPadSq && alongV >= -pad
+            const distV = near1 > 0 || inReach ? Math.sqrt(dvSq) : 0
+            const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
+            const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
+            d[o + STRENGTH] = there * dryEnv
+            d[o + SLOPE + 2] = submerged === 0 && dryEnv > 1e-6 ? Math.min(1, plainEnv / dryEnv) : scale
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
             d[o + BENEATH] = isUnder ? 1 : 0
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
+            const iceEdge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            let tr = baseTr, tg = baseTg, tb = baseTb
+            if (inReach && alongV + conePad >= distV * cosSpread) {
+              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
+              const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+              tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
+            }
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
-            let edge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            let edge = iceEdge
             if (caveEdgeAt !== null) {
               const ce = caveEdgeAt(x, z)
               const mapped = ce < ICE_EDGE_FAR
@@ -444,43 +468,50 @@ export class GroundPools {
               d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
               d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
             }
-            d[o + SLOPE + 2] = scale
             // Dry vertices touching a submerged vertex carry signed depth below that neighbor's
             // water surface (<= 0) so shoreline triangles split cleanly at waterY per fragment (#912).
+            // Prefer submerged neighbors whose water surface is <= this vertex's elevation (true
+            // horizontal waterline); if every submerged neighbor is an elevated sloping river above
+            // a dry canyon bank, mirror the river depth so the split stays at the bank midpoint
+            // instead of pinning to -0.001 on dry rock (#912).
             if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
-              let bestWater = -Infinity
+              const vy = d[o + POS + 1] - patchLift
+              let bestDelta = -Infinity, fallbackDepth = 0
               if (hasW && d[o - STRIDE + BENEATH] > 0.5) {
-                const w = (d[o - STRIDE + POS + 1] - patchLift) + d[o - STRIDE + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o - STRIDE + WATER_DELTA], dl = (d[o - STRIDE + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasE && d[o + STRIDE + BENEATH] > 0.5) {
-                const w = (d[o + STRIDE + POS + 1] - patchLift) + d[o + STRIDE + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + STRIDE + WATER_DELTA], dl = (d[o + STRIDE + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasN && d[o + north + BENEATH] > 0.5) {
-                const w = (d[o + north + POS + 1] - patchLift) + d[o + north + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + north + WATER_DELTA], dl = (d[o + north + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasS && d[o + south + BENEATH] > 0.5) {
-                const w = (d[o + south + POS + 1] - patchLift) + d[o + south + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + south + WATER_DELTA], dl = (d[o + south + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasE && hasN && d[o + STRIDE + north + BENEATH] > 0.5) {
-                const w = (d[o + STRIDE + north + POS + 1] - patchLift) + d[o + STRIDE + north + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + STRIDE + north + WATER_DELTA], dl = (d[o + STRIDE + north + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasW && hasS && d[o - STRIDE + south + BENEATH] > 0.5) {
-                const w = (d[o - STRIDE + south + POS + 1] - patchLift) + d[o - STRIDE + south + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o - STRIDE + south + WATER_DELTA], dl = (d[o - STRIDE + south + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
-              if (bestWater > -Infinity) {
-                d[o + WATER_DELTA] = Math.min(-0.001, bestWater - (d[o + POS + 1] - patchLift))
+              if (bestDelta > -Infinity) {
+                d[o + WATER_DELTA] = Math.min(-0.001, bestDelta)
+              } else if (fallbackDepth > 0) {
+                d[o + WATER_DELTA] = -Math.max(0.5, fallbackDepth)
               }
             }
-            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing dry ground
-            // angles past the near foreground in exact parity with HeadlightSpot, with strictly zero
-            // effect on backfaces, submerged beds, Orbit, or remote vehicles.
-            if (graze > 0 && d[o + BENEATH] < 0.5 && d[o + STRENGTH] > 0) {
+            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing ground
+            // angles past the near foreground in exact parity with HeadlightSpot, while dividing
+            // SLOPE+2 by the same gain so submerged fragments still evaluate at 1x plain strength
+            // and dry shoreline triangles stay dip-free right down to the waterline (#912).
+            if (graze > 0 && d[o + STRENGTH] > 0) {
               const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
               const dist = Math.hypot(dx, dy, dz)
               if (dist > 1e-4) {
@@ -493,7 +524,39 @@ export class GroundPools {
                   const crestFade = geomNL < 0.015 ? geomNL * (1 / 0.015) : 1
                   const gain = 1 + (Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL) - 1) * crestFade
                   d[o + STRENGTH] *= gain
+                  if (submerged === 0) d[o + SLOPE + 2] /= gain
                 }
+              }
+            }
+            // Keep deferred dry-strength + per-fragment wetAtten ONLY on submerged vertices that
+            // border a horizontal shoreline (every adjacent dry vertex sits at or above this water
+            // surface). Deep submerged vertices and elevated sloping-river vertices bordering lower
+            // dry canyon rock bake directly to 1x plain strength so exposed rock faces beside alpine
+            // rivers never show a sharp wetAtten step (#912).
+            if (submerged === 0 && d[o + BENEATH] > 0.5 && d[o + SLOPE + 2] < 1) {
+              const bw = (d[o + POS + 1] - patchLift) + d[o + WATER_DELTA]
+              let hasDryShore = false, hasDryBelowWater = false
+              if (hasW && d[o - STRIDE + BENEATH] < 0.5) {
+                if (bw > (d[o - STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasE && d[o + STRIDE + BENEATH] < 0.5) {
+                if (bw > (d[o + STRIDE + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasN && d[o + north + BENEATH] < 0.5) {
+                if (bw > (d[o + north + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasS && d[o + south + BENEATH] < 0.5) {
+                if (bw > (d[o + south + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasE && hasN && d[o + STRIDE + north + BENEATH] < 0.5) {
+                if (bw > (d[o + STRIDE + north + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (hasW && hasS && d[o - STRIDE + south + BENEATH] < 0.5) {
+                if (bw > (d[o - STRIDE + south + POS + 1] - patchLift) + 0.05) hasDryBelowWater = true; else hasDryShore = true
+              }
+              if (!hasDryShore || hasDryBelowWater) {
+                d[o + STRENGTH] *= d[o + SLOPE + 2]
+                d[o + SLOPE + 2] = 1
               }
             }
             if (!hasE || !hasS) continue
@@ -598,11 +661,17 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     const out = vec3(0).toVar()
     // Sub-pixel shoreline split (#912): interpolate signed water depth (waterY - groundY) per
     // fragment so above-water pools stop cleanly at the waterline with zero sawtooth triangles.
-    const under = clamp(vWaterDelta.mul(25).add(0.5), 0, 1).toVar() as N
+    // Strictly 0 for all dry fragments (vWaterDelta <= 0) so dry vertices right beside water or an
+    // elevated sloping river never evaluate partial submersion.
+    const under = clamp(vWaterDelta.mul(50), 0, 1).toVar() as N
     const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
     const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
+    // For dry-air Ride pools, slope.z packs plain/dry attenuation (<= 1); ease it in smoothly
+    // over 0..40 cm below the waterline so dry land stays dip-free right to the waterline, steep
+    // canyon banks beside rivers never get a hard step, and far-shore underwater beds stay at 1x (#912).
+    const wetAtten = mix(float(1), min(slope.z, float(1)), clamp(vWaterDelta.mul(2.5), 0, 1))
     // Nothing past the edge of the ice (#1233): 1 wherever there is no edge near.
-    const st = vPoolParams.x.mul(halfWeight).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
+    const st = vPoolParams.x.mul(halfWeight).mul(wetAtten).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.
