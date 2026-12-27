@@ -1,5 +1,5 @@
 import * as T from 'three/webgpu'
-import { attribute, normalWorld, positionGeometry, positionWorld, uniform, vec3 } from 'three/tsl'
+import { attribute, normalWorld, positionGeometry, positionWorld, smoothstep, uniform, vec3 } from 'three/tsl'
 import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 import { skyAccessLight } from '../caves/skyAccessNodes'
 import type { Circle } from './geckoSites'
@@ -57,6 +57,10 @@ export function mossLight() {
   function ground(mesh: T.InstancedMesh) {
     const colour = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*4),4)
     mesh.geometry.setAttribute('mossPool',colour)
+    // Local centre and radius keep the fade precise on half-float phones.
+    // Reef pools and body shadows keep zeroes so they have no cave limit.
+    const footprint = new T.InstancedBufferAttribute(new Float32Array(mesh.instanceMatrix.count*3),3)
+    mesh.geometry.setAttribute('cavePool',footprint)
     const pool = attribute<'vec4'>('mossPool','vec4')
     const mat = mesh.material as T.MeshBasicNodeMaterial
     const spot = pool.w.greaterThan(0)
@@ -67,10 +71,15 @@ export function mossLight() {
     const edge = uv.dot(uv).oneMinus().max(0)
     const soft = edge.mul(edge)
     const falloff = soft.mul(soft).mul(edge)
-    mat.opacityNode = spot.select(falloff.mul(pool.w),mat.opacityNode as T.Node<'float'>)
+    // The meshed rock can cross the sampled plane beyond the dancers.
+    const patch = attribute<'vec3'>('cavePool','vec3')
+    const radius = uv.mul(patch.z).add(patch.xy).length()
+    const inside = smoothstep(1.45,2.25,radius).oneMinus()
+    mat.opacityNode = spot.select(falloff.mul(pool.w).mul(inside),mat.opacityNode as T.Node<'float'>)
     const matrix = new T.Matrix4(), point = new T.Vector3()
     const phase = new T.Vector3()
-    return (count: number, stage: {pads: T.InstancedMesh, pools: T.Matrix4[]} | undefined, centres: number[], wave: T.Vector3) => {
+    type Stage = {site: Circle, pads: T.InstancedMesh, pools: T.Matrix4[]}
+    return (count: number, stage: Stage | undefined, centres: number[], wave: T.Vector3) => {
       night.value = skyAccessLight.night
       mesh.count = count
       if (!stage || !night.value) {
@@ -86,12 +95,14 @@ export function mossLight() {
         sources[i].value.set(point.x,point.y+.47,point.z,level)
         if (!pools[i] || mesh.count >= mesh.instanceMatrix.count) continue
         matrix.copy(pools[i])
-        point.setFromMatrixPosition(matrix).add(pads.position)
+        point.setFromMatrixPosition(matrix)
         const slot = mesh.count++, c = colours[i]
-        mesh.setMatrixAt(slot,matrix.setPosition(point))
+        if (stage.site.kind === 'cave') footprint.setXYZ(slot,point.x,point.z,matrix.elements[0])
+        else footprint.setXYZ(slot,0,0,0)
+        mesh.setMatrixAt(slot,matrix.setPosition(point.add(pads.position)))
         colour.setXYZW(slot,c.x*.48,c.y*.48,c.z*.48,night.value*level*.26)
       }
-      mesh.instanceMatrix.needsUpdate = colour.needsUpdate = true
+      mesh.instanceMatrix.needsUpdate = colour.needsUpdate = footprint.needsUpdate = true
     }
   }
   return { night, light, ground }
