@@ -605,6 +605,10 @@ export class NetClient implements System {
    * room's. A host gets them back on the next welcome (resendUnsent).
    */
   private readonly unsentWorld = new Map<string, ParamValue>()
+  /** Display name changed while disconnected or awaiting welcome; sent once after welcome if the room still shows another. */
+  private unsentName: string | null = null
+  /** Location-sharing toggle changed while disconnected or awaiting welcome; sent once after welcome. */
+  private unsentShareLocation: boolean | null = null
   /** The room's welcome said it takes several world settings in one message (#967). */
   private roomBatchesParams = false
   /** World settings changed in one tick leave as one message (src/net/paramOutbox.ts). */
@@ -1085,6 +1089,7 @@ export class NetClient implements System {
   }
 
   leaveWorld(): void {
+    this.rememberRename(null)
     this.exitWorld(true, true)
   }
 
@@ -1114,6 +1119,7 @@ export class NetClient implements System {
     setCreatorSession(null)
     this.players.clear()
     this.unsentWorld.clear()
+    if (deliberate) this.unsentShareLocation = null
     // A closing page writes its saved spot after this (core/resume.ts), and what it saves is only
     // brought back for a host: who was host stays readable until then (lastKnownHost, #1071).
     const host = resetMode ? 0 : this.game.host
@@ -1214,6 +1220,8 @@ export class NetClient implements System {
     this.botPlay?.clear()
     this.roomBotPlay = false
     this.unsentWorld.clear()
+    this.rememberRename(null)
+    this.unsentShareLocation = null
     if (this.flares) this.flares.length = 0
     this.hitAt?.clear()
     this.struck?.clear()
@@ -1580,8 +1588,23 @@ export class NetClient implements System {
       if (p.colors.skin !== undefined) this.skin = cleanColor(p.colors.skin) ?? this.skin
       if (p.colors.trim !== undefined) this.trim = cleanColor(p.colors.trim) ?? this.trim
     }
-    // Always sent, 0 and the default trim included, so the room clears what was left from before.
-    if (this.connected) this.send({ type: 'profile', kind: this.kind, vcfg: this.vcfg, colors: this.colors, trim: this.trim, skin: this.skin })
+    if (this.connected) this.send({ type: 'profile', ...this.vehicleProfile() })
+  }
+
+  /** Include defaults on both live edits and replays to clear a custom build, trim or skin. */
+  private vehicleProfile() {
+    return { kind: this.kind, vcfg: this.vcfg, colors: this.colors, trim: this.trim, skin: this.skin }
+  }
+
+  private get pendingRenameKey(): string { return `mira.pendingRename.${this.ctx.room}` }
+
+  /** Only an explicit, unsent rename can override a held name after reloading this tab. */
+  private rememberRename(name: string | null): void {
+    this.unsentName = name
+    try {
+      if (name) sessionStorage.setItem(this.pendingRenameKey, name)
+      else sessionStorage.removeItem(this.pendingRenameKey)
+    } catch { /* In-memory replay still works without storage. */ }
   }
 
   /**
@@ -1591,7 +1614,13 @@ export class NetClient implements System {
    */
   setName(name: string): void {
     chosenName = name.trim().slice(0, MAX_NAME_LENGTH)
-    if (chosenName && this.connected) this.send({ type: 'profile', name: chosenName })
+    if (!chosenName) { this.rememberRename(null); return }
+    if (this.connected) {
+      this.rememberRename(null)
+      this.send({ type: 'profile', name: chosenName })
+    } else if (this.everWelcomed || this.helloSent) {
+      this.rememberRename(chosenName)
+    }
   }
 
   /** Remote colours ease to a newly announced tint (src/vehicles/tints.ts), by player id. */
@@ -3713,6 +3742,7 @@ export class NetClient implements System {
         this.everWelcomed = true
         this.roomBatchesParams = msg.paramBatch === true
         this.resendUnsent()
+        this.resendProfile()
         this.syncRescueAfterWelcome()
         if (!this.arrivalPlacementPending && !this.rebuildingLateArrival) this.announcePose()
         this.event(joinedText(msg.room, this.players.get(msg.id)?.name))
@@ -4055,7 +4085,12 @@ export class NetClient implements System {
   /** Show my region and country to others, or not: kept on this device and told to the room. */
   setShareLocation(on: boolean): void {
     try { localStore()?.setItem(SHARE_LOCATION_KEY, on ? '1' : '0') } catch { /* kept for this visit only */ }
-    this.send({ type: 'profile', shareLocation: on })
+    if (this.connected) {
+      this.unsentShareLocation = null
+      this.send({ type: 'profile', shareLocation: on })
+    } else if (this.everWelcomed || this.helloSent) {
+      this.unsentShareLocation = on
+    }
   }
   get shareLocation(): boolean { return shareLocationPreference() }
 
@@ -4284,6 +4319,41 @@ export class NetClient implements System {
     this.unsentWorld.clear()
     if (this.game.host !== this.id) return
     for (const [id, value] of pending) params.set(id, value)
+  }
+
+  /**
+   * After a welcome (held rejoin or a change made while hello was in flight): announce any local
+   * vehicle, colour, trim, skin, name, play-with-me or location-sharing state that differs from what
+   * the room holds for us (#949).
+   */
+  private resendProfile(): void {
+    const self = this.players.get(this.id)
+    let pendingName = this.unsentName
+    try {
+      // The lobby seeds setName before hello. A stale startup name is not a rename.
+      if (!pendingName && sessionStorage.getItem(this.pendingRenameKey) === chosenName) pendingName = chosenName
+    } catch { /* Session storage is optional. */ }
+    this.rememberRename(null)
+    const pendingShare = this.unsentShareLocation
+    this.unsentShareLocation = null
+    const vehicleDiffers = self !== undefined && (
+      self.kind !== this.kind
+      || (self.vcfg ?? 0) !== this.vcfg
+      || self.colors[0] !== this.colors[0]
+      || self.colors[1] !== this.colors[1]
+      || (self.trim ?? DEFAULT_TRIM) !== this.trim
+      || (self.skin ?? DEFAULT_SKIN) !== this.skin
+    )
+    const name = pendingName && pendingName !== self?.name ? pendingName : undefined
+    const playDiffers = self !== undefined && (self.play !== false) !== playWithMe.value
+    if (!vehicleDiffers && name === undefined && !playDiffers && pendingShare === null) return
+    this.send({
+      type: 'profile',
+      ...(vehicleDiffers ? this.vehicleProfile() : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...(playDiffers ? { play: playWithMe.value } : {}),
+      ...(pendingShare !== null ? { shareLocation: pendingShare } : {}),
+    })
   }
 
   /**
