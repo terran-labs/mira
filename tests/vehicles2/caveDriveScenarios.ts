@@ -181,8 +181,11 @@ function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => n
     // A driver heading into a cave at a careful pace: full throttle in low gravity launched the
     // Buggy off the Moon's open ground and tumbled it before it ever reached a mouth.
     const v2 = v.body.linvel()
-    input.state.y = Math.hypot(v2.x, v2.z) < DRIVE_PACE ? 1 : 0
-    input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
+    // Coast over the lip. In flight a throttle correction can pitch the nose down
+    // and steering can roll the vehicle into the wall (#1416).
+    const grounded = v.wheelsGrounded > 0
+    input.state.y = grounded && Math.hypot(v2.x, v2.z) < DRIVE_PACE ? 1 : 0
+    input.state.x = grounded ? Math.max(-1, Math.min(1, -err * 2.5)) : 0
     h.step(v)
     game.time += 0.02
   }
