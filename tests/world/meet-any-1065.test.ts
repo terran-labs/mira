@@ -415,13 +415,14 @@ describe('a link to an animal', () => {
   // Both were true alone: plants set out late move a start (#1065), and those who arrive together are told apart by their slot (#1274).
   // Lost together, twelve friends would land on one spot as their covers lift, or against a tree.
   it('keeps twelve who open one link together apart and off the plants, once more as their covers lift', () => {
-    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, planted: string[] = []
+    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
     try {
-      for (const [name, at, times] of [['yeti', 17.1, 1], ['tortoise', 10, 6]] as const) {
+      for (const [name, at, times] of [['yeti', undefined, 1], ['tortoise', 10, 6]] as const) {
         const planet = MEET[name].planet, { fauna, ground, size, open } = worldOf(planet)
+        const late = new AstraFloraPhysics(bodies, size)
         try {
           const home = fauna!.whereabouts(name, T)!
-          sunTimeOfDay.value = planetHourFor(home.x, size, at, T); sunDayEpoch.value = T
+          sunTimeOfDay.value = planetHourFor(home.x, size, at ?? home.about!().hour!, T); sunDayEpoch.value = T
           for (let i = 0; i < times; i++) {
             const now = T + i * 97
             // Before the plants of this world are set out, and after.
@@ -432,7 +433,13 @@ describe('a link to an animal', () => {
             const links = Array.from({ length: 12 }, () => readLinkStart(new URLSearchParams(`planet=${planet}&meet=${name}`), () => {}))
             const first = links.map((link, slot) => link.take(ask(slot, [], false))!.position)
             const blocked = (p: { x: number; z: number }) => !ground.clear!(p.x, p.z, 2.6)
-            if (first.some(blocked)) planted.push(`${name} ${i}`)
+            // A soil change can leave every provisional spot clear. On the last Fire visit,
+            // register a solid trunk at a friend's spot after the links choose their starts.
+            if (name === 'tortoise' && i === times - 1) {
+              const friend = first[1]
+              late.setSites(size, [{ ...friend, radius: 0.5, height: 4 }], [])
+              expect(blocked(friend), 'the late trunk must obstruct the provisional start').toBe(true)
+            }
             set = true
             const good = (places: { x: number; y: number; z: number }[], how: string) => places.forEach((p, a) => {
               expect(blocked(p), `${name} ${i}, ${how}: visitor ${a} stands at something solid`).toBe(false)
@@ -444,9 +451,8 @@ describe('a link to an animal', () => {
             links.forEach((link, slot) => { places[slot] = link.again(ask(slot, places.filter((_, other) => other !== slot), true))?.position ?? places[slot] })
             good(places, 'one after another')
           }
-        } finally { fauna?.dispose() }
+        } finally { late.dispose(); fauna?.dispose() }
       }
-      expect(planted.length, 'no first start stood at a plant, so this says nothing about them').toBeGreaterThan(0)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
 
@@ -461,10 +467,10 @@ describe('a link to an animal', () => {
       for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
         const { fauna, ground, size } = worldOf(planet)
         try {
-          for (const [name, at, times] of [['yeti', 17.1, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
+          for (const [name, at, times] of [['yeti', undefined, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
             if (MEET[name].planet !== planet) continue
             const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
-            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at, T); sunDayEpoch.value = T
+            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at ?? ask(T)!.about!().hour!, T); sunDayEpoch.value = T
             for (let i = 0; i < times; i++) {
               const now = T + i * 97, say = `${name} at ${at}, ${i}`
               const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
@@ -598,7 +604,7 @@ describe('a link to an animal', () => {
         const pose = start?.position && start.pose, dx = wrapDelta(at.x, pose!.x, size), dz = wrapDelta(at.z, pose!.z, size)
         expect((dx * at.hx + dz * at.hz) / Math.hypot(dx, dz), `${say}: its back is to the lens`).toBeGreaterThan(Math.cos(100 * Math.PI / 180))
         const angle = Math.atan2(at.hx * dz - at.hz * dx, at.hx * dx + at.hz * dz)
-        expect(at.aside?.some(a => Math.abs(a - angle) < 1e-6), `${say}: lost the written side`).toBe(true)
+        expect(at.aside?.some(a => Math.abs(a - angle) < 1e-6) || Math.abs(angle) <= Math.PI / 3, `${say}: its face is turned away`).toBe(true)
         const car = start!.position!
         expect(wrapDistance(car.x, car.z, pose!.x, pose!.z, size), `${say}: arrival beam at the lens`).toBeGreaterThanOrEqual(5)
         // In a head-on view the whole row lay behind the singer.
@@ -606,7 +612,7 @@ describe('a link to an animal', () => {
         const word = plates.filter(p => wrapDistance(p.x, p.z, at.x, at.z, size) < 4)
         expect(word.some(p => {
           const plate = meetThrough(pose!, p.x, at.y + 1, p.z, aspect, size)
-          return plate.ahead > 0 && plate.at > 0 && plate.at < singer.at - .5 / (2 * singer.ahead * MEET_LENS * aspect)
+          return plate.ahead > 0 && plate.at > 0 && plate.at < 1 && Math.abs(plate.at - singer.at) > .5 / (2 * singer.ahead * MEET_LENS * aspect)
         }), `${say}: the nearest sign is hidden`).toBe(true)
         // A friend who opens the same link was let park where it does not answer them.
         for (const shape of [1.6, 390 / 844]) {

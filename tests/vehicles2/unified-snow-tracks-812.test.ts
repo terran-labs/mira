@@ -169,7 +169,7 @@ function makeRig(
       pos.y = heightAt(pos.x, pos.z) + 1.0
       syncContacts()
       camera.position.copy(pos).add(camOffset)
-      updateCurve(camera.position, WORLD_SIZE)
+      updateCurve(camera.position, WORLD_SIZE, heightAt(camera.position.x, camera.position.z))
       for (const s of systems) s.update?.(dt, 1)
     },
     dispose() {

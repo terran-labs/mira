@@ -1,0 +1,246 @@
+import { describe, expect, it } from 'vitest'
+import { Mesh, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
+import type { Game } from '../../src/core/Game'
+import { initPhysics, createWorld } from '../../src/core/physics'
+import { ChimePlates } from '../../src/world/chime/ChimePlates'
+import { Choir } from '../../src/world/chime/choir'
+import { ASH_REACH, figureFor, plateTuning } from '../../src/world/chime/figure'
+import { chimeSites, chimeObstacles, singerPlace, TABLE_HEIGHT } from '../../src/world/chime/sites'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { PLANETS } from '../../src/world/planets'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { GameAudio } from '../../src/audio'
+import { chimeStage } from '../../src/audio/song/chimeStage'
+import { mountChime } from '../../src/world/creatures/obsidianFauna/chimeSite'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { wrapDistance } from '../../shared/wrap'
+import { setVehicleDeflector, setWorldPeople, setWorldVehicles } from '../../src/world/people'
+import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
+
+const settings = (id: string) => settingsForRecipe(PLANETS.find(p => p.id === id)!)
+
+describe('Chime sanctuary', () => {
+  it('never builds a sanctuary or a tribe on Alpine or Glacial', () => {
+    for (const id of ['alpine','ice']) {
+      const data = generateTerrain(1, settings(id))
+      expect(chimeSites(data)).toHaveLength(0)
+      expect(singerPlace(data)).toBeUndefined()
+    }
+  })
+
+  it('keeps the distant court solid and searchable, and covers a saved arrival before the camera catches up', async () => {
+    await initPhysics()
+    const data = generateTerrain(982014, settings('volcanic'))
+    const home = singerPlace(data)!, site = chimeSites(data)[home.site]
+    const choir = new Choir(site, data.size, data.seed, home.site)
+    const camera = new PerspectiveCamera(), scene = new Scene(), world = createWorld(9.81)
+    let prepare!: () => void, companions!: () => Promise<void>
+    const game = {
+      backend: 'webgpu', scene, world, camera, worldInView: false,
+      add(system: { prepareCoveredDraw(): void; warmCpuDuringBatch(frame: () => Promise<void>): Promise<void> }) {
+        prepare = system.prepareCoveredDraw
+        companions = () => system.warmCpuDuringBatch(async () => {})
+      },
+      remove() {},
+    } as unknown as Game
+    const cast = mountChime(game, new HeightSampler(data), data.size, home, { choir })
+    const drums = new ChimePlates(game, { data })
+    try {
+      const grid = [-.4,-.2,0,.2,.4].map(n => n * data.size)
+      const far = grid.flatMap(x => grid.map(z => ({x,z}))).find(p =>
+        drums.sites.every(s => wrapDistance(p.x,p.z,s.x,s.z,data.size) > 450))!
+      camera.position.set(far.x, 0, far.z)
+      prepare()
+      drums.prepareCoveredDraw()
+      await companions()
+      expect([...drums.precompileMeshes()]).toHaveLength(0)
+      expect(cast.singer).toBeUndefined()
+      expect(world.colliders.len()).toBeGreaterThan(drums.sites.length)
+      expect(cast.whereabouts('chime')).toMatchObject({x:home.x, z:home.z})
+      const names: string[] = []
+      forEachWildlife((_x,_y,_z,_r,_b,id,label) => { if (id === 'fire-chime' && label) names.push(label) })
+      expect(names).toContain('Chime Sanctuary')
+      const marks: string[] = []
+      forEachWildlifeMark(mark => marks.push(mark.kind))
+      expect(marks).toContain('chime')
+      setWorldPeople(() => [{ id: 1, x: home.x, y: home.y, z: home.z }])
+      prepare()
+      drums.prepareCoveredDraw()
+      expect(cast.singer).toBeDefined()
+      await companions()
+      expect(scene.children.filter(o => o.name.startsWith('Chime '))).toHaveLength(choir.seats.length)
+      expect(scene.getObjectByName('Chime Sanctuary')).toBeDefined()
+      expect([...drums.precompileMeshes()].length).toBeGreaterThan(0)
+    } finally {
+      setWorldPeople(() => [])
+      drums.dispose()
+      cast.dispose()
+      world.free()
+    }
+  })
+
+  it('withdraws hidden pipeline requests when a distant court is replaced', async () => {
+    const data = generateTerrain(28, settings('volcanic'))
+    const home = singerPlace(data)!, site = chimeSites(data)[home.site]
+    const scene = new Scene(), camera = new PerspectiveCamera(), queued = new Set<Mesh>()
+    const game = {
+      backend: 'webgpu', scene, camera, worldInView: true, add() {}, remove() {},
+      warmHiddenMeshes(meshes: Mesh[]) {
+        for (const mesh of meshes) queued.add(mesh)
+        return () => { for (const mesh of meshes) queued.delete(mesh) }
+      },
+    } as unknown as Game
+    const cast = mountChime(game, new HeightSampler(data), data.size, home,
+      { choir: new Choir(site, data.size, data.seed, home.site) })
+    const drums = new ChimePlates(game, { data })
+    try {
+      drums.update(.02)
+      cast.update(1)
+      await expect.poll(() => scene.children.some(o => o.name === 'Chime child') &&
+        !!scene.getObjectByName('Chime Sanctuary'), { timeout: 3000 }).toBe(true)
+      expect(queued.size).toBeGreaterThan(0)
+      for (const mesh of queued) expect(scene.getObjectById(mesh.id)).toBe(mesh)
+      drums.rebuild()
+      drums.update(.02)
+    } finally {
+      drums.dispose()
+      cast.dispose()
+    }
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(queued.size).toBe(0)
+    expect(scene.getObjectByName('Chime Sanctuary')).toBeUndefined()
+  })
+
+  it('leaves a parked driver alone for an entire song and answers a remote horn without audio', () => {
+    const data = generateTerrain(982014, settings('volcanic'))
+    const place = singerPlace(data)!
+    const site = chimeSites(data)[place.site]
+    const choir = new Choir(site, data.size, data.seed, place.site)
+    const ground = new HeightSampler(data)
+    const x = site.x + 5 * Math.sin(site.yaw), z = site.z + 5 * Math.cos(site.yaw)
+    const car = { id: 7, x, y: ground.heightAt(x,z) + 1, z, vx: 0, vz: 0, radius: 1.5 }
+    const camera = new PerspectiveCamera()
+    camera.position.set(x,car.y,z)
+    const game = { scene: new Scene(), camera, add() {}, remove() {} } as unknown as Game
+    const cast = mountChime(game, ground, data.size, place, { seed: data.seed, choir })
+    let now = 49
+    const drums = new ChimePlates(game, { data }, { roomTime: () => now })
+    const hits: number[] = []
+    setWorldVehicles(() => [car])
+    setVehicleDeflector(id => { hits.push(id); return true })
+    try {
+      for (let frame = 0; frame <= 30 * 30; frame++) cast.update(frame / 30)
+      expect(hits).toEqual([])
+      expect(chimeStage.part?.choir).toBe(choir)
+      // A honk just after the rest begins used to leave the table blank
+      // for the entire reply, even though the choir was singing.
+      drums.update(.02)
+      now = 52
+      drums.update(.02)
+      choir.horn(52.2, car, 392)
+      choir.horn(53.4, car, 440)
+      const answer = choir.perform(55.1,[car])
+      expect(answer?.gain).toBeGreaterThan(0)
+      now = 55.1
+      drums.update(.02)
+      const master = drums.sites.find(d => d.site === place.site && d.index === 3)!
+      const bed = game.scene.getObjectByName('chime-plates')!.children.find(g => g.position.x === master.x &&
+        g.position.z === master.z && g.getObjectByName('chime-plate'))!
+      const meta = bed.getObjectByName('chime-plate')!.userData.chime.meta
+      expect(meta.z).toBe(1)
+      expect(meta.x).toBeGreaterThan(.9)
+      choir.perform(57, [car])
+      const silent = Object.create(GameAudio.prototype) as GameAudio
+      silent.remoteHornDown(car.id, () => car, 392)
+      expect(choir.pitches).toEqual([196, 490, 588])
+    } finally {
+      setWorldVehicles(() => [])
+      setVehicleDeflector(() => false)
+      drums.dispose()
+      cast.dispose()
+    }
+  })
+
+  it.each([1,4,982014])('supports every level ash bed and leaves an open drive through the forks on Fire %i', async seed => {
+    await initPhysics()
+    const data = generateTerrain(seed, settings('volcanic'))
+    const sampler = new HeightSampler(data), scene = new Scene(), world = createWorld(9.81)
+    const plates = new ChimePlates({scene, world} as Game, {data})
+    try {
+      const sites = chimeSites(data), site = sites.find(s => s.sanctuary)!
+      expect(sites.filter(s => s.sanctuary)).toHaveLength(1)
+      const { choir, stones } = site.sanctuary!
+      expect(choir.length).toBeGreaterThanOrEqual(4)
+      expect(choir.length).toBeLessThanOrEqual(7)
+      expect(new Set(choir.map(s => s.age))).toEqual(new Set(['child','adult','elder']))
+      const obstacles = chimeObstacles(data,'steer')
+      expect(obstacles.length).toBe(sites.flatMap(s => s.plates).length + stones.length)
+      const collisions = [] as {x:number; y:number; z:number; radius:number}[]
+      world.forEachCollider(c => collisions.push({...c.translation(),radius:c.radius()}))
+      for (const p of obstacles) expect(collisions.some(c => Math.hypot(p.x-c.x,p.z-c.z) < .001 && Math.abs(p.radius-c.radius) < .001)).toBe(true)
+      for (let v = 5; v <= 17; v++) {
+        const x = site.x+Math.sin(site.yaw)*v, z = site.z+Math.cos(site.yaw)*v
+        for (const p of obstacles) expect(Math.hypot(x-p.x,z-p.z)-p.radius).toBeGreaterThan(2)
+      }
+      scene.updateMatrixWorld(true)
+      const groups = scene.getObjectByName('chime-plates')!.children.filter(g => g.getObjectByName('chime-plate'))
+      const drums = sites.flatMap(s => s.plates)
+      expect(groups).toHaveLength(drums.length)
+      for (const [i,group] of groups.entries()) {
+        const grain = group.getObjectByName('chime-ash-grains')!
+        expect(new Vector3(0,1,0).transformDirection(grain.matrixWorld).y).toBeGreaterThanOrEqual(.9999)
+        for (const name of ['chime-plate','chime-plate-far']) {
+          const mesh = group.getObjectByName(name) as Mesh
+          const {position,uv} = mesh.geometry.attributes
+          let face = 0, foot = 0
+          for (let j = 0; j < position.count; j++) {
+            const p = new Vector3().fromBufferAttribute(position,j).applyMatrix4(mesh.matrixWorld)
+            if (Math.hypot(uv.getX(j),uv.getY(j)) <= ASH_REACH + 1e-6) {
+              face++
+              if (Math.abs(p.y - drums[i].y - TABLE_HEIGHT) > .00001) throw Error('Tilted ash bed')
+            }
+            if (position.getY(j) < 0) {
+              foot++
+              if (p.y >= sampler.heightAt(p.x,p.z)) throw Error('Unsupported plinth')
+            }
+          }
+          expect(face).toBeGreaterThan(3)
+          expect(foot).toBeGreaterThan(3)
+        }
+      }
+
+      const song = new Choir(site,data.size,seed,singerPlace(data)!.site)
+      const writing = (time:number) => figureFor(plateTuning(seed),song.writing(time).notes.map(hz => ({ hz, gain: 1 })))
+      expect(writing(1).key).not.toBe(writing(5).key)
+      expect(writing(13).count).toBeGreaterThan(1)
+      expect(new Set(song.chord.map((_,i) => song.seatFor(i,12))).size).toBe(3)
+      const before = writing(13).key
+      song.horn(12,{...site,x:site.x+100},392)
+      expect(writing(14).key).toBe(before)
+      song.horn(12,site,392)
+      song.horn(13.2,site,440)
+      expect(song.writing(14).notes).toEqual([196,490,588])
+      const answer = song.perform(14,[],chimeCue(10.58,14,3))
+      expect(answer?.gain).toBeGreaterThan(0)
+      expect(writing(14).key).not.toBe(before)
+      expect(writing(14).data.every(Number.isFinite)).toBe(true)
+      song.horn(16,site,440)
+      expect(song.writing(18).notes).toEqual([220,550,660])
+      const car = {...site,id:7,vx:0,vz:0}
+      song.perform(23,[car])
+      expect(song.perform(25,[car])?.plate).toBe(3)
+      expect(writing(27).count).toBeGreaterThan(1)
+
+      const materials = () => scene.getObjectByName('Chime Sanctuary')!.children.map(m => (m as Mesh).material)
+      const original = materials()
+      plates.rebuild()
+      materials().forEach((material,i) => expect(material).toBe(original[i]))
+    } finally {
+      plates.dispose()
+      expect(world.colliders.len()).toBe(0)
+      world.free()
+    }
+  })
+})

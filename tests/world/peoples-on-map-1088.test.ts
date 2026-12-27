@@ -21,7 +21,7 @@ function family(kind: 'chime' | 'waft', game: WorldFaunaContext['game']) {
     const home = { x: 0, y: .2, z: 0, yaw: 0, site: 0 }
     const actor = mountChime(game, ground, size, home)
     setWorldVehicles(() => [{ id: 8, x: 0, y: 1, z: 10, vx: 0, vz: -2 }])
-    return { actor, root: actor.singer.bones.root, times: [0, 6] }
+    return { actor, root: actor.singer!.bones.root, times: [0, 6] }
   }
   const data = { seed: 42, size, settings: { look: LOOK_MIRE }, roads: [],
     layout: { spawns: [{ x: 0, z: 0 }], volcano: { x: 0, z: 400 } }, lava: { lake: null, pools: [], rivers: [] } }

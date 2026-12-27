@@ -16,6 +16,7 @@ it('selects optics from live sunlight, air, cloud layers and celestial phase in 
   expect(defaultForChannel(skyAtmoOptics.def, 'beta')).toBe(1)
   const saved = params.snapshot('all')
   params.set('sky.sunLook', 0)
+  applyPlanet('alpine', 4, { timeOfDay: 6.5 })
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
   const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
   const env = createEnvironment(game as unknown as Game, terrain)
@@ -27,7 +28,6 @@ it('selects optics from live sunlight, air, cloud layers and celestial phase in 
     return sky.optics.value
   }
   try {
-    applyPlanet('alpine', 4, { timeOfDay: 6.5 })
     params.applySnapshot({ 'sun.dayLength': 0, 'sun.spatialScale': 0, 'sky.lobbyCelestial': 0,
       'sky.planetaryAtmo': 1, 'sky.atmoOptics': 1, 'weather.sunDogFrequency': 1 })
     const { sunset } = daylightWindow(sunTilt.value, currentDeclination())

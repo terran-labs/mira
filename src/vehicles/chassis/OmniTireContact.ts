@@ -32,14 +32,14 @@ import {
   vehicleOmniTireStiffness,
   vehicleOmniTireTorque,
 } from '../../../shared/params'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { RAPIER, WHEEL_GROUND_GROUPS } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import type { RayCaster } from '../rayCast'
 import { gripAt } from '../surfaceGrip'
 import { DEFAULT_MOTOR } from './BrushDrivetrain'
 import { wheelCylinderDimensions } from './WheelContact'
+import { reactAt, supportingVehicle } from './VehicleContact'
 
-const TERRAIN_GROUPS = groups(GROUP_ALL, GROUP_TERRAIN)
 const MAX_CONTACTS = 64
 const INV_SQRT2 = Math.SQRT1_2
 /** Minimum `-(rayDir . normal)` required to treat a ray hit as entering the surface from outside. */
@@ -146,6 +146,43 @@ export interface OmniTireContext {
   wheelCount: number
   /** Per-wheel live geometry array (length >= wheelCount). */
   wheels: readonly OmniTireWheel[]
+  /**
+   * When true, run the full 3D rounded-cylinder contact fan even while upright (`r11 > 0.55`)
+   * whenever a wheel is not grounded by downward suspension, casting from a strut-top anchor
+   * above each hub so non-sprung landing gear catches angled dunes, ridges, and cross-slopes
+   * smoothly on the tire shoulder (#1365).
+   */
+  fullFanWhenUpright?: boolean
+  /**
+   * Local +Y offset (m) above `w.ly` for the upright strut-top anchor and centerline-wheel
+   * (`|lx| < 0.05`) anchor so probes always start safely inside the strut/fuselage.
+   */
+  strutAnchorLiftY?: number
+  /**
+   * When true, wheels are free-rolling (no hub-motor drive) and upright drivable ground hits
+   * (`r11 > 0.55 && ny > 0.35`) skip isotropic passive sliding drag so landing-gear rollout,
+   * braking, and hover yaw stay owned by the directional rollout controller, while oblique or
+   * side-lying contacts keep full passive sidewall Coulomb friction.
+   */
+  freeRolling?: boolean
+  /** Optional per-vehicle stiffness scale applied on top of `vehicle.omniTireStiffness` (default 1). */
+  stiffnessScale?: number
+}
+
+/** Per-wheel strongest omni-angle contact summary written in place when requested (zero allocations). */
+export interface OmniWheelContact {
+  target: RAPIER.RigidBody | null
+  hit: boolean
+  depth: number
+  px: number; py: number; pz: number
+  nx: number; ny: number; nz: number
+  normalForce: number
+}
+
+export function createOmniWheelContacts(count: number): OmniWheelContact[] {
+  return Array.from({ length: count }, () => ({
+    target: null, hit: false, depth: 0, px: 0, py: 0, pz: 0, nx: 0, ny: 1, nz: 0, normalForce: 0,
+  }))
 }
 
 /** Aggregated world-space force/torque output populated in place (zero allocations). */
@@ -160,6 +197,8 @@ export interface OmniTireResult {
   drivenBite: number
   /** Maximum penetration depth observed across active omni contacts (m). */
   maxDepth: number
+  /** Optional per-wheel contact summary array (length >= wheelCount), populated in place if set. */
+  wheelContacts?: readonly OmniWheelContact[]
 }
 
 export function createOmniTireResult(): OmniTireResult {
@@ -167,6 +206,7 @@ export function createOmniTireResult(): OmniTireResult {
 }
 
 /** Pre-allocated flat SOA contact buffer (zero per-step allocations). */
+const cTarget = new Array<RAPIER.RigidBody | null>(MAX_CONTACTS)
 const cWheel = new Int32Array(MAX_CONTACTS)
 const cPx = new Float64Array(MAX_CONTACTS)
 const cPy = new Float64Array(MAX_CONTACTS)
@@ -240,6 +280,13 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   out.fx = 0; out.fy = 0; out.fz = 0
   out.tx = 0; out.ty = 0; out.tz = 0
   out.contacts = 0; out.activeWheels = 0; out.drivenBite = 0; out.maxDepth = 0
+  const wheelSummary = out.wheelContacts
+  if (wheelSummary) {
+    for (let i = 0; i < wheelSummary.length; i++) {
+      const ws = wheelSummary[i]
+      ws.target = null; ws.hit = false; ws.depth = 0; ws.normalForce = 0
+    }
+  }
 
   if (vehicleOmniTireCollision.value < 0.5) return out
   const dt = ctx.dt
@@ -259,6 +306,8 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   } = ctx
 
   const uprightMode = r11 > 0.55
+  const fullUpright = ctx.fullFanWhenUpright === true
+  const freeRolling = ctx.freeRolling === true
   let count = 0
   for (let i = 0; i < wheelCount; i++) {
     wDriveNormalSum[i] = 0
@@ -279,7 +328,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
 
     // Steered wheel basis in world space:
     //   ws = steered +X (right), wf = steered -Z (forward), u = chassis +Y (up)
-    //   aOut = outward axle (`w.side * ws`), spinAxis = `-ws` (right-hand axis for forward spin)
+    //   aOut = outward axle (`sideSign * ws`), spinAxis = `-ws` (right-hand axis for forward spin)
     const cy = Math.cos(w.steer), sy = Math.sin(w.steer)
     const wsx = r00 * cy - r02 * sy
     const wsy = r10 * cy - r12 * sy
@@ -287,17 +336,21 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     const wfx = -(r02 * cy + r00 * sy)
     const wfy = -(r12 * cy + r10 * sy)
     const wfz = -(r22 * cy + r20 * sy)
-    const ax = w.side * wsx, ay = w.side * wsy, az = w.side * wsz
+    const centerWheel = Math.abs(w.lx) < 0.05
+    // A centerline nose wheel has symmetric left/right sidewalls: when side-lying, point its
+    // sidewall probes toward the downward side of its axle.
+    const sideSign = centerWheel && !uprightMode && wsy > 0 ? -1 : w.side
+    const ax = sideSign * wsx, ay = sideSign * wsy, az = sideSign * wsz
     const sax = -wsx, say = -wsy, saz = -wsz
 
     // Fast path during normal upright driving (whether grounded or mid-jump/drop landing):
     // floor contacts (`normal . up >= groundMin`) belong strictly to downward suspension so
     // high-speed landings, slides, and bumps stay bit-for-bit untouched. Cast only a single short
     // outward sidewall ray from hub H to catch vertical cliff/boulder scrapes (`normal . up < groundMin`).
-    if (uprightMode) {
+    if (uprightMode && (!fullUpright || w.groundedBySuspension)) {
       RAY_ORIGIN.x = hx; RAY_ORIGIN.y = hy; RAY_ORIGIN.z = hz
       RAY_DIR.x = ax; RAY_DIR.y = ay; RAY_DIR.z = az
-      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, TERRAIN_GROUPS, body, slot)
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, hw, true, flags, WHEEL_GROUND_GROUPS, body, slot)
       if (!hit) continue
       const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
       if (nx * r01 + ny * r11 + nz * r21 >= groundMin) continue
@@ -306,6 +359,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const depth = (hw - hit.timeOfImpact) * into
       if (depth <= 1e-5) continue
       const toi = hit.timeOfImpact
+      cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = hx + ax * toi; cPy[count] = hy + ay * toi; cPz[count] = hz + az * toi
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
@@ -319,11 +373,14 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       continue
     }
 
-    // Full omni-angle tire contact fan: cast straight inboard along the axle line `(inX, w.ly, w.lz)`
-    // from inside the chassis lateral envelope out to the steered RoundCylinder surface so every
-    // ray stays strictly within the tire radius `R` (zero roofward skew) and starts outside terrain.
-    const inX = w.side * Math.min(Math.abs(w.lx) * 0.45, chassisSafeX)
-    const inY = w.ly
+    const uprightStrutFan = uprightMode && fullUpright && !w.groundedBySuspension
+    const anchorLift = Math.max(radius * 1.15, ctx.strutAnchorLiftY ?? radius * 1.35)
+    // Upright landing-gear fan casts from the strut-top anchor `(w.lx, w.ly + anchorLift, w.lz)`
+    // straight above the hub so both upslope and downslope cross-slopes enter cleanly (`into > 0.7`).
+    // Side-lying/oblique poses cast straight inboard along the axle line `(inX, w.ly, w.lz)` (or
+    // above the hub for a centerline nose wheel) so rays stay inside the tire radius and out of terrain.
+    const inX = uprightStrutFan || centerWheel ? w.lx : w.side * Math.min(Math.abs(w.lx) * 0.45, chassisSafeX)
+    const inY = uprightStrutFan || centerWheel ? w.ly + anchorLift : w.ly
     const inZ = w.lz
     const ix = px + r00 * inX + r01 * inY + r02 * inZ
     const iy = py + r10 * inX + r11 * inY + r12 * inZ
@@ -338,37 +395,72 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     const shR = cR + bDiag
 
     let probeCount = 0
-    // Probe 0: Outer sidewall center (exact flat outer face at +hw along axle).
-    tX[probeCount] = hx + ax * hw
-    tY[probeCount] = hy + ay * hw
-    tZ[probeCount] = hz + az * hw
-    probeCount++
-
-    if (!ctx.botDriven) {
-      // Probe 1: Outer shoulder front (+F) — primary biting edge when steered into ground.
-      tX[probeCount] = hx + ax * shA + wfx * shR
-      tY[probeCount] = hy + ay * shA + wfy * shR
-      tZ[probeCount] = hz + az * shA + wfz * shR
+    if (uprightStrutFan) {
+      // Probe 0: Bottom tread center (-U) for level ground and shallow slopes.
+      tX[probeCount] = hx - r01 * radius
+      tY[probeCount] = hy - r11 * radius
+      tZ[probeCount] = hz - r21 * radius
       probeCount++
 
-      // Probe 2: Outer shoulder rear (-F) — primary biting edge when steered away or reversing.
-      tX[probeCount] = hx + ax * shA - wfx * shR
-      tY[probeCount] = hy + ay * shA - wfy * shR
-      tZ[probeCount] = hz + az * shA - wfz * shR
+      // Probe 1: Front-lower 45 deg tread shoulder (+F, -U) for angled upslope dunes and ridges.
+      const rDiag = radius * INV_SQRT2
+      tX[probeCount] = hx + (wfx - r01) * rDiag
+      tY[probeCount] = hy + (wfy - r11) * rDiag
+      tZ[probeCount] = hz + (wfz - r21) * rDiag
       probeCount++
 
-      // Probe 3: Outer shoulder top (+U) — catches rolling past 90 deg / inverted roof poses.
-      tX[probeCount] = hx + ax * shA + r01 * shR
-      tY[probeCount] = hy + ay * shA + r11 * shR
-      tZ[probeCount] = hz + az * shA + r21 * shR
-      probeCount++
+      if (!ctx.botDriven) {
+        // Probe 2: Rear-lower 45 deg tread shoulder (-F, -U) for tail-first or downslope touchdowns.
+        tX[probeCount] = hx + (-wfx - r01) * rDiag
+        tY[probeCount] = hy + (-wfy - r11) * rDiag
+        tZ[probeCount] = hz + (-wfz - r21) * rDiag
+        probeCount++
 
-      // Probe 4: Outer shoulder bottom (-U) — catches 60-90 deg transition once suspension releases.
-      if (!w.groundedBySuspension) {
+        // Probe 3: Outer-lower beveled shoulder (+A, -U) for cross-slope touchdowns.
         tX[probeCount] = hx + ax * shA - r01 * shR
         tY[probeCount] = hy + ay * shA - r11 * shR
         tZ[probeCount] = hz + az * shA - r21 * shR
         probeCount++
+
+        // Probe 4: Inner-lower beveled shoulder (-A, -U) for symmetric cross-slopes & nose wheel.
+        tX[probeCount] = hx - ax * shA - r01 * shR
+        tY[probeCount] = hy - ay * shA - r11 * shR
+        tZ[probeCount] = hz - az * shA - r21 * shR
+        probeCount++
+      }
+    } else {
+      // Probe 0: Outer sidewall center (exact flat outer face at +hw along axle).
+      tX[probeCount] = hx + ax * hw
+      tY[probeCount] = hy + ay * hw
+      tZ[probeCount] = hz + az * hw
+      probeCount++
+
+      if (!ctx.botDriven) {
+        // Probe 1: Outer shoulder front (+F) — primary biting edge when steered into ground.
+        tX[probeCount] = hx + ax * shA + wfx * shR
+        tY[probeCount] = hy + ay * shA + wfy * shR
+        tZ[probeCount] = hz + az * shA + wfz * shR
+        probeCount++
+
+        // Probe 2: Outer shoulder rear (-F) — primary biting edge when steered away or reversing.
+        tX[probeCount] = hx + ax * shA - wfx * shR
+        tY[probeCount] = hy + ay * shA - wfy * shR
+        tZ[probeCount] = hz + az * shA - wfz * shR
+        probeCount++
+
+        // Probe 3: Outer shoulder top (+U) — catches rolling past 90 deg / inverted roof poses.
+        tX[probeCount] = hx + ax * shA + r01 * shR
+        tY[probeCount] = hy + ay * shA + r11 * shR
+        tZ[probeCount] = hz + az * shA + r21 * shR
+        probeCount++
+
+        // Probe 4: Outer shoulder bottom (-U) — catches 60-90 deg transition once suspension releases.
+        if (!w.groundedBySuspension) {
+          tX[probeCount] = hx + ax * shA - r01 * shR
+          tY[probeCount] = hy + ay * shA - r11 * shR
+          tZ[probeCount] = hz + az * shA - r21 * shR
+          probeCount++
+        }
       }
     }
 
@@ -387,8 +479,9 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       if (!dup) probeCount++
     }
 
-    const maxRadSq = (radius + 0.12) * (radius + 0.12)
-    const minAx = -(hw + 0.55)
+    const maxRad = uprightStrutFan || centerWheel ? Math.max(radius + 0.12, anchorLift + 0.06) : radius + 0.12
+    const maxRadSq = maxRad * maxRad
+    const minAx = uprightStrutFan ? -(hw + 0.08) : -(hw + 0.55)
     const maxAx = hw + 0.08
     let addedSlopeSupport = false
     for (let k = 0; k < probeCount && count < MAX_CONTACTS; k++) {
@@ -399,7 +492,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const dirX = dx * invLen, dirY = dy * invLen, dirZ = dz * invLen
       RAY_ORIGIN.x = ix; RAY_ORIGIN.y = iy; RAY_ORIGIN.z = iz
       RAY_DIR.x = dirX; RAY_DIR.y = dirY; RAY_DIR.z = dirZ
-      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, len, true, flags, TERRAIN_GROUPS, body, slot)
+      const hit = rays.cast(world, RAY_ORIGIN, RAY_DIR, len, true, flags, WHEEL_GROUND_GROUPS, body, slot)
       if (!hit) continue
       const nx = hit.normal.x, ny = hit.normal.y, nz = hit.normal.z
       if (w.groundedBySuspension && (nx * r01 + ny * r11 + nz * r21 >= groundMin)) continue
@@ -417,6 +510,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
       const hitRadSq = relX * relX + relY * relY + relZ * relZ - hitAx * hitAx
       if (hitRadSq > maxRadSq) continue
 
+      cTarget[count] = supportingVehicle(hit.collider)
       cWheel[count] = i
       cPx[count] = qx; cPy[count] = qy; cPz[count] = qz
       cNx[count] = nx; cNy[count] = ny; cNz[count] = nz
@@ -468,7 +562,8 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     cILrx[c] = lrx * invIx; cILry[c] = lry * invIy; cILrz[c] = lrz * invIz
   }
 
-  const stiffMul = Math.max(0.4, Math.min(2.0, Number.isFinite(vehicleOmniTireStiffness.value) ? vehicleOmniTireStiffness.value : 1))
+  const stiffScale = ctx.stiffnessScale !== undefined && Number.isFinite(ctx.stiffnessScale) ? ctx.stiffnessScale : 1
+  const stiffMul = Math.max(0.4, Math.min(2.0, (Number.isFinite(vehicleOmniTireStiffness.value) ? vehicleOmniTireStiffness.value : 1) * stiffScale))
   const alpha = Math.min(MAX_ALPHA, BASE_ALPHA * stiffMul)
   const cScale = BASE_BETA / dt
   const baumgarteRate = alpha / (BASE_BETA * dt)
@@ -482,24 +577,28 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
   // Pass 3: Solve coupled normal support forces and precompute per-contact tread drive direction
   // so 100% of each wheel's motor pull allocates across contacts with real tread radius arm.
   const torqueGain = Math.max(0, Math.min(2.5, Number.isFinite(vehicleOmniTireTorque.value) ? vehicleOmniTireTorque.value : 1))
-  const throttleCmd = !ctx.brakes && !ctx.inLiquid && torqueGain > 0 && Math.abs(ctx.throttle) > 0.05 ? ctx.throttle : 0
+  const throttleCmd = !freeRolling && !ctx.brakes && !ctx.inLiquid && torqueGain > 0 && Math.abs(ctx.throttle) > 0.05 ? ctx.throttle : 0
   let maxDepth = 0
   for (let c = 0; c < count; c++) {
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
     const lrx = cLrx[c], lry = cLry[c], lrz = cLrz[c]
+    const target = cTarget[c]
+    const invTargetMass = target?.invMass() ?? 0
     let gSum = 0
     for (let k = 0; k < count; k++) {
       const nDot = nx * cNx[k] + ny * cNy[k] + nz * cNz[k]
-      const gck = nDot * invMass + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
+      const sharedMass = target && target === cTarget[k] ? invTargetMass : 0
+      const gck = nDot * (invMass + sharedMass) + lrx * cILrx[k] + lry * cILry[k] + lrz * cILrz[k]
       if (gck > 0) gSum += gck
     }
     const mEff = gSum > 1e-8 ? 1 / gSum : 0
     cMEff[c] = mEff
 
     const rx = cRx[c], ry = cRy[c], rz = cRz[c]
-    const pvx = vx + avy * rz - avz * ry
-    const pvy = vy + avz * rx - avx * rz
-    const pvz = vz + avx * ry - avy * rx
+    const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
+    const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+    const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+    const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
     const vN = pvx * nx + pvy * ny + pvz * nz
     const depth = cDepth[c]
     if (depth > maxDepth) maxDepth = depth
@@ -511,6 +610,21 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     const fNormal = rawN > 0 ? (rawN < maxN ? rawN : maxN) : 0
     cNormalForce[c] = fNormal
     cHasDrive[c] = 0
+
+    if (wheelSummary) {
+      const wi = cWheel[c]
+      if (wi >= 0 && wi < wheelSummary.length) {
+        const ws = wheelSummary[wi]
+        ws.normalForce += fNormal
+        if (!ws.hit || depth > ws.depth) {
+          ws.target = target
+          ws.hit = true
+          ws.depth = depth
+          ws.px = cPx[c]; ws.py = cPy[c]; ws.pz = cPz[c]
+          ws.nx = nx; ws.ny = ny; ws.nz = nz
+        }
+      }
+    }
 
     if (fNormal > 0 && throttleCmd !== 0) {
       // Spinning tread velocity at exact tire rim point T: `tSpin = spinAxis x (T - H)`,
@@ -547,6 +661,8 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
 
   for (let c = 0; c < count; c++) {
     const fN = cNormalForce[c]
+    const target = cTarget[c]
+    cTarget[c] = null
     if (!(fN > 0)) continue
 
     const nx = cNx[c], ny = cNy[c], nz = cNz[c]
@@ -555,10 +671,11 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     let cfy = ny * fN
     let cfz = nz * fN
 
-    if (!ctx.inLiquid) {
-      const pvx = vx + avy * rz - avz * ry
-      const pvy = vy + avz * rx - avx * rz
-      const pvz = vz + avx * ry - avy * rx
+    if (!ctx.inLiquid && !(freeRolling && uprightMode && ny > 0.35)) {
+      const surface = target?.velocityAtPoint({ x: cPx[c], y: cPy[c], z: cPz[c] })
+      const pvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+      const pvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+      const pvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
       const vN = pvx * nx + pvy * ny + pvz * nz
       const vtx = pvx - vN * nx
       const vty = pvy - vN * ny
@@ -618,6 +735,7 @@ export function solveOmniTireContacts(ctx: OmniTireContext, out: OmniTireResult)
     }
 
     if (Number.isFinite(cfx + cfy + cfz)) {
+      if (target) reactAt(target, { x: cPx[c], y: cPy[c], z: cPz[c] }, cfx, cfy, cfz, dt)
       fx += cfx; fy += cfy; fz += cfz
       tx += ry * cfz - rz * cfy
       ty += rz * cfx - rx * cfz

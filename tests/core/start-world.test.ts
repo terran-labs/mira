@@ -27,6 +27,17 @@ describe('ordinary Alpine world version', () => {
   const defaults = params.snapshot('world')
   afterEach(() => params.applySnapshot(defaults, 'preset'))
 
+  it('compares personal flight projections without changing shared roundness', () => {
+    const before = params.snapshot('client')
+    try {
+      applyStartWorld(new URLSearchParams('planet=alpine&p.terrain.flightRadius=2.6&p.terrain.flightFanout=1&p.terrain.limbEase=0&p.world.curve=0'), none)
+      expect(params.get('terrain.flightRadius')?.value).toBe(2.6)
+      expect(params.get('terrain.flightFanout')?.value).toBe(1)
+      expect(params.get('terrain.limbEase')?.value).toBe(0)
+      expect(params.get('world.curve')?.value).toBe(params.get('world.curve')?.def.default)
+    } finally { params.applySnapshot(before, 'preset') }
+  })
+
   it('opens bare Alpine on the canonical seed with standard planet curvature and a normal day', () => {
     applyPlanet('alpine', canonicalSeed('alpine'), { source: 'preset' })
     params.set('sun.dayLength', 0, 'preset')

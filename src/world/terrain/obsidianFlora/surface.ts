@@ -71,7 +71,7 @@ export function obsidianSurface(worldSize: number) {
   const ember = ring.mul(ring).mul(ring).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
   material.emissiveNode = vec3(...volcanicLight.emission).mul(ember.mul(volcanicLight.glass))
 
-  // Painted in the glass's own colours from the foot up, so the night holds them just as it holds the glass.
+  // Keep the rooted plants legible under the same night light as the ground.
   holdPlantAtNight(material, float(0), float(1))
   // The last few centimetres are the ground itself, its colour and its light (#1067). They climb as a leaf's do and not
   // as a trunk's, or a cushion of moss would be all ground. `Shape.build` in plants.ts paints the way there.

@@ -1,4 +1,5 @@
 /** Shared camp plan and requests to the Yeti rig (#1087). No renderer or local clock. */
+import { DEFAULT_DAYLIGHT } from '../../sky/skyMath'
 import { gestures } from '../../yetiCamp/life/gestures'
 export { gatheringAt, gatheringSites, nearbySites } from '../../yetiCamp/life/site'
 
@@ -41,6 +42,7 @@ export interface YetiContext {
   gathering?: YetiGathering
   /** Local hour at home. */
   hour: number
+  sunset?: number
   /** Ease 0 to 1 on arrival, back to 0 before walking. */
   settled: number
   carrying?: boolean
@@ -66,7 +68,7 @@ export function cueFor(index: number, seconds: number, out: YetiCue, context: Ye
   clearHand(out.right)
   out.nod = out.turn = out.tilt = out.lean = out.sway = out.sit = out.voiceOpen = 0
   if (!context.gathering?.seats[index] || context.steppingAside || context.carrying || context.visiting) return out
-  const weight = gatheringWeight(context.hour) * Math.min(1, context.settled)
+  const weight = gatheringWeight(context.hour, context.sunset) * Math.min(1, context.settled)
   if (weight > 0 && Number.isFinite(seconds)) gestures(index, seconds, out, context, weight)
   return out
 }
@@ -77,7 +79,8 @@ export function atFire(gathering: YetiGathering | undefined, index: number, x: n
 }
 
 /** Dusk through dawn, with two hours of twilight on each side. */
-export function gatheringWeight(hour: number): number {
-  const t = Math.max(0, Math.min(1, (Math.abs(hour - 12) - 5) / 2))
+export function gatheringWeight(hour: number, sunset = DEFAULT_DAYLIGHT.sunset): number {
+  const sinceSunset = Math.max(hour, 24 - hour) - sunset
+  const t = Math.max(0, Math.min(1, (sinceSunset + 1) / 2))
   return t * t * (3 - 2 * t)
 }

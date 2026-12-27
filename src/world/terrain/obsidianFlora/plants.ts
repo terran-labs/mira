@@ -15,7 +15,7 @@
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
 import { volcanicInk as paint } from '../volcanicPalette'
-import { glassTone } from './country'
+import { soilTone } from './country'
 import type { ObsidianKind } from './sites'
 
 export type Tier = 0 | 1 | 2
@@ -429,7 +429,7 @@ function moss(s: Shape, tier: Tier, random: () => number) {
 
 /** Only the glass at the foot differs between Fire and saved Obsidian worlds. */
 export function growPlant(kind: ObsidianKind, tier: Tier, onFire = true): T.BufferGeometry {
-  const s = new Shape(glassTone(onFire)), random = rng(86400 + kind.length * 31 + kind.charCodeAt(0))
+  const s = new Shape(soilTone(onFire)), random = rng(86400 + kind.length * 31 + kind.charCodeAt(0))
   if (kind === 'globe') globe(s, tier, 0.6, 0.22, random, 1)
   else if (kind === 'spire') spire(s, tier, random)
   else if (kind === 'reed') reed(s, tier, random)

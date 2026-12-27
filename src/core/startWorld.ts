@@ -10,7 +10,7 @@
  * first player into an empty room and sends it to everyone after (server/room.ts hello).
  * So the fresh seed only matters when this tab is first in.
  */
-import { params, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
+import { params, VOLCANIC_SKIES, volcanicSkyRegime, worldGravity, worldNameSeed, worldSeed, type ParamValue } from '../../shared/params'
 import { terrainGridStep } from '../../shared/previewParams'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { applyPlanet, applyWorldLink, currentPlanet, freshAlpineSettings, LOBBY_ORBIT_HIDDEN, randomSeed, worldLinkIsNewer } from '../world/planets'
@@ -211,6 +211,14 @@ export function applyStartWorld(
   const gridStepOverride = readFlashSwitches('?' + query.toString()).gridStep
   if (gridStepOverride !== null) {
     params.set(terrainGridStep.def.id, gridStepOverride, 'preset')
+  }
+  const sky = query.get(volcanicSkyRegime.def.id)
+  const choice = VOLCANIC_SKIES.findIndex(name => name === sky)
+  if (choice >= 0 && !shared && !saved) params.set(volcanicSkyRegime.def.id, choice, 'preset')
+  // Personal projection controls only. A comparison link cannot change the room.
+  for (const id of ['terrain.flightRadius', 'terrain.flightFanout', 'terrain.limbEase', 'terrain.limbEaseStart']) {
+    const raw = query.get('p.' + id)?.trim()
+    if (raw && Number.isFinite(Number(raw))) params.set(id, Number(raw), 'preset')
   }
   return { saved, source, freshAlpineSelection }
 }
