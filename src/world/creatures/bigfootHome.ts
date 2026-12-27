@@ -10,6 +10,7 @@ import { lodDitherKeep, lodFadeValue } from '../lod/lodFadeNode'
 import { LodField, lodViewFactor, registerLodKind } from '../lod/lodTransitions'
 import { BARK_RELIEF, coniferMaterial } from '../terrain/conifers/coniferMaterial'
 import { fernSurface } from '../terrain/redwoods/largeFern'
+import { usePlantIrradiance, useRoughEnvironment } from '../terrain/vegBlend'
 import { carveHome } from './bigfootHomeShapes'
 import type { BigfootHomeSite } from './bigfootHomeSite'
 import { homeSolids } from './bigfootHomeSolids'
@@ -40,7 +41,8 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
   root.visible = false
   const field = new LodField(levels,1)
   const atlas = groveAtlas?.()
-  const relief = resolvedQualityProfile()==='mobile' ? 0 : BARK_RELIEF
+  const phone = resolvedQualityProfile()==='mobile'
+  const relief = phone ? 0 : BARK_RELIEF
   const standIn = sample()
 
   function level(name:string, far=false) {
@@ -59,11 +61,16 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
     // The stand lends its paint to every part of the tree and to the
     // fallen limb. A headless placement study has no forest renderer.
     const plain = () => new T.MeshStandardNodeMaterial({vertexColors:true,side:T.DoubleSide,roughness:.87})
-    const wood = mesh(atlas ? coniferMaterial(atlas,{relief}) : plain(),name)
+    // Match the forest's diffuse sky lighting. The unfiltered grazing
+    // reflection otherwise picks out each furrow in silver at night.
+    const bark = atlas ? coniferMaterial(atlas,{relief,grainFromUV:true}) : plain()
+    usePlantIrradiance(bark)
+    const wood = mesh(bark,name)
     if (far) return { fade, wood, finds:undefined }
     // The fern blades and keepsakes share a draw. Evaluate derivatives
     // before selecting the coverage so that leaf edges stay continuous.
     const m = plain()
+    useRoughEnvironment(m)
     const leaf = attribute('leaf','float')
     const { color,coverage } = fernSurface(positionView.length())
     m.colorNode = mix(vec3(1),color,leaf)
@@ -81,7 +88,7 @@ export function redwoodHome({ game, data, sampler, groveAtlas }: WorldFaunaConte
   const ground = (x:number,z:number) => sampler.heightAt(x,z)
   function* make(place: BigfootHomeSite) {
     for (const [i,detail] of (['near','mid','far'] as const).entries()) {
-      const { body,finds } = yield* carveHome(place,ground,detail,data.settings.look)
+      const { body,finds } = yield* carveHome(place,ground,detail,data.settings.look,phone)
       views[i].wood.geometry = body
       if (finds) views[i].finds!.geometry = finds
       yield

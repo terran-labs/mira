@@ -16,7 +16,10 @@ import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
 import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { freshwaterLakesOf } from '../../src/world/terrain/forestLayout'
-import { groveShade } from '../../src/world/terrain/forest'
+import { groveShade, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { stemCircle, stems } from '../../src/world/terrain/forestWood'
+import { hash2 } from '../../src/world/terrain/noise'
+import { wrapDelta } from '../../shared/wrap'
 import { GroveFerns } from '../../src/world/terrain/groveFerns'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { sharedTerrain } from './sharedTerrain'
@@ -75,6 +78,21 @@ it('keeps the home off his feet on every outing, including the night walk', () =
   const site = drain(bigfootHomeSite(trail,data))
   if (!site?.hollow || !site.plants.length) throw Error('Missing Sierra home')
   expect(trail.redwoods).toContain(site.hollow.tree)
+  // A fir between the driver and the scar used to fill the entire frame.
+  // Project onto the finite approach, including both ends and the world seam.
+  const { approach,tree } = site.hollow, { trees,size } = data
+  const vx = approach.x-site.hollow.x, vz = approach.z-site.hollow.z
+  for (let i=0;i<trees.length;i+=TREE_STRIDE) {
+    const kind = trees[i+4]
+    if (!stems[kind]) continue
+    const x = wrapDelta(site.hollow.x,trees[i],size), z = wrapDelta(site.hollow.z,trees[i+2],size)
+    if (Math.hypot(x,z)>40 || Math.hypot(x+site.hollow.x-tree.x,z+site.hollow.z-tree.z)<.01) continue
+    const t = Math.min(1,Math.max(0,(vx*x+vz*z)/(vx*vx+vz*vz)))
+    const slot = data.treeOriginalSlots?.[i/TREE_STRIDE] ?? i/TREE_STRIDE
+    const stem = stemCircle(kind,trees[i+3],hash2(slot,7,data.seed),true)
+    const reach = kind===SPECIES.alpineFir || kind===SPECIES.alpineHemlock ? 5*stem.girth : stem.radius
+    expect(Math.hypot(x-t*vx,z-t*vz)).toBeGreaterThan(reach)
+  }
   const { world, member } = trail
   for (const p of site.solids) {
     // The root flare is the only part that encloses a living tree.

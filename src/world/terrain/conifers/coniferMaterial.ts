@@ -69,12 +69,14 @@ export interface ConiferMaterialOptions {
   relief?: number
   /** Dissolve into the impostors beyond CONIFER_FADE.near (the forest's mesh trees). */
   fade?: boolean
+  /** Several axes in one mesh. Follow each limb's own lengthwise UVs. */
+  grainFromUV?: boolean
 }
 
 // Desktop relief only. The inset is the repeating part of the bark tile,
 // excluding soil. Explicit mips are safe in the per-pixel distance branch.
 // `place` is the point in the tree's own frame, as the pixel stage has it.
-function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
+function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>, grainFromUV = false) {
   const [x, y] = barkUV('redwood', 0, 0)
   const [u, v] = barkUV('redwood', 1, 1)
   return Fn(() => {
@@ -89,7 +91,8 @@ function closeRedwoodBark(atlas: THREE.Texture, place: Node<'vec3'>) {
       // give roughly 9 cm ropes at the stem and 12 cm round the flare.
       const turn = atan(p.z, p.x).sub(p.y.mul(0.009)).mul(13 / (2 * Math.PI))
       const trunk = vec2(turn, p.y.mul(0.36))
-      const ropeUV = p.x.abs().greaterThan(3.2).select(tile.mul(vec2(2, 3)), trunk)
+      const along = tile.mul(vec2(2, 3))
+      const ropeUV = grainFromUV ? along : p.x.abs().greaterThan(3.2).select(along, trunk)
       const rope = texture(atlas, ropeUV.fract().mul(size).add(origin)).level(float(0))
       const threads = tile.mul(vec2(8, 13)).add(vec2(rope.g.mul(0.15), 0))
       const fibre = texture(atlas, threads.fract().mul(size).add(origin)).level(float(0))
@@ -143,7 +146,8 @@ export function coniferMaterial(atlas: THREE.Texture, options: ConiferMaterialOp
   // Foliage keeps the baked crown normal. Bark takes relief from its own painted plates:
   // dark fissures read as recessed, so a trunk catches light on its ridges up close.
   if (relief > 0) {
-    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>)
+    material.colorNode = closeRedwoodBark(atlas, (carried?.xyz ?? positionGeometry) as Node<'vec3'>,
+      typeof options !== 'number' && options.grainFromUV)
     const barkRelief = bumpMap(texture(atlas, uv()).g, float(relief), normalViewGeometry)
     material.normalNode = leaf.greaterThan(0.5).select(normalViewGeometry, barkRelief)
   } else {

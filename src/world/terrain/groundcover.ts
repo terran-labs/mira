@@ -36,7 +36,8 @@ import { nearCavern } from './caves/cavernLayout'
 import * as THREE from 'three/webgpu'
 import { alpineForestFloorSampler, forestOccupancy } from './forest'
 import type { TerrainData } from './generate'
-import type { SceneryOccupancy } from './sceneryOccupancy'
+import { SceneryOccupancy } from './sceneryOccupancy'
+import { groveFloor, type GroveFloor } from './groveFernSites'
 import { SceneryCatalog } from './sceneryCatalog'
 import {
   Fn, If, attribute, cameraPosition, cameraViewMatrix, cos, float, fract, inverseSqrt, mix, normalView, normalize, renderGroup, sin, storage, texture, time, uint,
@@ -1138,6 +1139,7 @@ export class MergedCover {
 type BurrowSites = readonly { x: number; z: number; radius: number }[]
 
 class Layer {
+  grove?: SceneryOccupancy
   /**
    * One pair per shape the layer grows: the full shape, and the cheaper one for distant plants
    * where it has one. Most layers have one shape; a meadow's flowers have several, and the
@@ -2238,6 +2240,7 @@ class Layer {
       roadScale = 0.55 + 0.45 * t
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.grove?.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius)
       || this.feet?.()?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
     const archs = this.nearArchs
@@ -3002,6 +3005,7 @@ export class GroundCover implements System {
    */
   feet: () => SceneryOccupancy | undefined = () => undefined
   private clearedFeet?: SceneryOccupancy
+  private clearing?: GroveFloor
   private readonly group = new THREE.Group()
   private layers: Layer[] = []
   private material: THREE.MeshStandardNodeMaterial[] = []
@@ -3664,6 +3668,7 @@ export class GroundCover implements System {
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
     this.clearedFeet = this.feet()
+    this.clearing = undefined
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = !sierra && (ascent || alpineValleyActive(data))
@@ -4351,6 +4356,19 @@ export class GroundCover implements System {
     if (feet !== this.clearedFeet) {
       this.clearedFeet = feet
       if (feet) for (const l of this.layers) l.clearUnder(feet)
+    }
+    // The grove is chosen after planting. Clear existing tufts once and
+    // keep the same ground free when players return from across the world.
+    const clearing = groveFloor(this.sampler.data)
+    if (clearing !== this.clearing) {
+      this.clearing = clearing
+      const grove = clearing && new SceneryOccupancy(this.sampler.data.size)
+      if (grove && clearing) for (const p of clearing)
+        grove.register({ ...p, clearance: .23, category: 'grove' })
+      for (const layer of this.layers) {
+        layer.grove = grove
+        if (grove) layer.clearUnder(grove)
+      }
     }
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0

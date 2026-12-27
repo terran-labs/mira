@@ -1,9 +1,12 @@
 /** A home belongs to the stand. Nothing here depends on the time, camera or graphics level. */
 import { wrapDelta } from '../../../shared/wrap'
+import { SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { freshwaterLakesOf } from '../terrain/forestLayout'
+import { stemCircle, stems } from '../terrain/forestWood'
 import type { TerrainData } from '../terrain/generate'
+import { hash2 } from '../terrain/noise'
 import type { Giant } from './bigfootGrove'
-import type { BigfootTrail } from './bigfootTrail'
+import { crownRadius, type BigfootTrail } from './bigfootTrail'
 import type { CreaturePath } from './plan'
 
 type Point = { x: number; z: number }
@@ -11,7 +14,7 @@ type Position = Point & { y: number }
 export type HomeDisc = Point & { radius: number; low?: boolean }
 export type Facing = Position & { dx: number; dz: number }
 export interface BigfootHomeSite {
-  hollow?: Facing & { tree: Giant; skirt: HomeDisc; cheeks: HomeDisc[] }
+  hollow?: Facing & { tree: Giant; skirt: HomeDisc; cheeks: HomeDisc[]; approach: Position }
   log: Facing
   stand: Position
   shore?: Position
@@ -86,6 +89,55 @@ function* shoreBy(tree: Point, data: TerrainData, ground: (x:number,z:number)=>n
   return best
 }
 
+// A trunk can miss the drive by metres and still put a bough across the
+// windscreen. Gather the whole low canopy once, including wrapped neighbours.
+function* nearCrowns({ trees, treeOriginalSlots, size, seed }: TerrainData, home: Point) {
+  const crowns: HomeDisc[] = []
+  for (let i=0;i<trees.length;i+=TREE_STRIDE) {
+    if (i%(512*TREE_STRIDE)===0) yield
+    const x = wrapDelta(home.x,trees[i],size), z = wrapDelta(home.z,trees[i+2],size)
+    if (x*x+z*z>72*72) continue
+    const kind = trees[i+4], scale = trees[i+3]
+    const slot = treeOriginalSlots?.[i/TREE_STRIDE] ?? i/TREE_STRIDE
+    const girth = stems[kind] ? stemCircle(kind,scale,hash2(slot,7,seed),true).girth : scale
+    // The grown redwoods carry their boughs above the six metre clearance.
+    const radius = kind===SPECIES.redwood ? 3.1*girth
+      : kind===SPECIES.redwoodLog ? 8.3*scale : kind===SPECIES.redwoodStump ? 3*scale
+      : kind===SPECIES.aspen ? 4.4*girth : crownRadius(kind,girth)
+    crowns.push(disc({ x:home.x+x,z:home.z+z },radius))
+  }
+  return crowns
+}
+
+function* sightline(tree: Giant, door: Position, angle: number, crowns: HomeDisc[], ground: (x:number,z:number)=>number) {
+  let best: Position | undefined, score = -Infinity
+  // Try head on, then alternate left and right. A wider detour has to
+  // earn its place by keeping more of the doorway in view.
+  for (let ray=0;ray<=52;ray++) {
+    if (ray%8===0) yield
+    const i = ray%2===0 ? ray/2 : -(ray+1)/2
+    const a = angle+i*Math.PI/72, dx = Math.cos(a), dz = Math.sin(a)
+    let margin = 3
+    for (const c of crowns) {
+      if (Math.abs(tree.x-c.x)<.01 && Math.abs(tree.z-c.z)<.01) continue
+      const x = c.x-door.x, z = c.z-door.z
+      const t = Math.max(0,Math.min(25,x*dx+z*dz))
+      margin = Math.min(margin,Math.hypot(x-t*dx,z-t*dz)-c.radius)
+      if (margin<=0) break
+    }
+    const rank = margin-.065*Math.abs(i)
+    if (margin<=0 || rank<=score) continue
+    const end = step(door,dx,dz,25), y = ground(end.x,end.z)
+    let clear = true
+    for (let d=1;d<25;d++) {
+      const p = step(door,dx,dz,d)
+      if (ground(p.x,p.z)>door.y+(y-door.y)*d/25+1.38) { clear = false; break }
+    }
+    if (clear) { best = { ...end,y }; score = rank }
+  }
+  return best
+}
+
 export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt?: (x:number,z:number)=>number): Generator<void, BigfootHomeSite | undefined> {
   const { world, group, member } = trail, { ground } = world
   const paths = trail.redwoods ? trail.paths : member.legs.map(l => l.path)
@@ -100,6 +152,7 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
   // belongs to the existing trunk, so test it against the paths separately.
   function* door() {
     let dry: BigfootHomeSite['hollow']
+    const crowns = trail.redwoods ? yield* nearCrowns(data,home) : []
     for (const tree of trail.redwoods ?? []) {
       if (gap(home,tree)>22) break
       const facing = Math.atan2(home.z-tree.z,home.x-tree.x)
@@ -113,7 +166,10 @@ export function* bigfootHomeSite(trail: BigfootTrail, data: TerrainData, waterAt
         if (!paths.every(path=>besidePath(path,skirt,room))) continue
         const floor = levels(foot,1.85,ground)
         if (floor.rise > 1.1) continue
-        const place = { ...foot, y:ground(foot.x,foot.z), dx, dz, tree, skirt, cheeks }
+        const threshold = seated(foot)
+        const approach = yield* sightline(tree,threshold,a,crowns,ground)
+        if (!approach) continue
+        const place = { ...threshold, dx, dz, tree, skirt, cheeks, approach }
         const shore = yield* shoreBy(tree,data,ground,waterAt)
         if (shore) return { hollow:place, shore }
         dry ??= place
