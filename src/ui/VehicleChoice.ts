@@ -148,7 +148,9 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     button.type = 'button'
     button.title = name
     button.setAttribute('aria-label', name)
-    button.setAttribute('style', '--tone: ' + color)
+    const chip = document.createElement('span')
+    chip.setAttribute('style', 'background-color: ' + color)
+    button.append(chip)
     button.addEventListener('click', () => options.onColor('skin', color), listenerOpts)
     tones.append(button)
     return button
