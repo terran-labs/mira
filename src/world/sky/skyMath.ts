@@ -150,6 +150,12 @@ export function daylightWindow(latitudeDeg: number, declination = 0): { sunrise:
   return { sunrise: 12 - halfDay, sunset: 12 + halfDay, dayShare: halfDay / 12 }
 }
 
+/** Fresh worlds and standalone studies share the sky's default latitude and season. */
+export const DEFAULT_LATITUDE = 50
+export const SUMMER_DECLINATION_DEG = 17
+export const SUMMER_DECLINATION = SUMMER_DECLINATION_DEG * DEG
+export const DEFAULT_DAYLIGHT = daylightWindow(DEFAULT_LATITUDE, SUMMER_DECLINATION)
+
 export function wrapHour(hour: number): number {
   if (!Number.isFinite(hour)) return 12
   const h = hour % 24

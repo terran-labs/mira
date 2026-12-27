@@ -408,12 +408,12 @@ describe('a link to an animal', () => {
   it('keeps twelve who open one link together apart and off the plants, once more as their covers lift', () => {
     const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
     try {
-      for (const [name, at, times] of [['yeti', 17.1, 1], ['tortoise', 10, 6]] as const) {
+      for (const [name, at, times] of [['yeti', undefined, 1], ['tortoise', 10, 6]] as const) {
         const planet = MEET[name].planet, { fauna, ground, size, open } = worldOf(planet)
         const late = new AstraFloraPhysics(bodies, size)
         try {
           const home = fauna!.whereabouts(name, T)!
-          sunTimeOfDay.value = planetHourFor(home.x, size, at, T); sunDayEpoch.value = T
+          sunTimeOfDay.value = planetHourFor(home.x, size, at ?? home.about!().hour!, T); sunDayEpoch.value = T
           for (let i = 0; i < times; i++) {
             const now = T + i * 97
             // Before the plants of this world are set out, and after.
@@ -458,10 +458,10 @@ describe('a link to an animal', () => {
       for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
         const { fauna, ground, size } = worldOf(planet)
         try {
-          for (const [name, at, times] of [['yeti', 17.1, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
+          for (const [name, at, times] of [['yeti', undefined, 1], ...MEET_ANIMALS.map(one => [one, 10, 6] as const)] as const) {
             if (MEET[name].planet !== planet) continue
             const ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
-            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at, T); sunDayEpoch.value = T
+            sunTimeOfDay.value = planetHourFor(ask(T)!.x, size, at ?? ask(T)!.about!().hour!, T); sunDayEpoch.value = T
             for (let i = 0; i < times; i++) {
               const now = T + i * 97, say = `${name} at ${at}, ${i}`
               const start = (slot: number, others: Car[], mine?: Car, later = slot * .08) => {
