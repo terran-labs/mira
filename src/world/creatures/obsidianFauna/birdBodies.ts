@@ -1,13 +1,15 @@
 import * as T from 'three/webgpu'
-import { smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, fract, normalView, normalWorld, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
+import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles } from '../../people'
-import { sunWhere } from '../../sky/sunWhere'
+import { nightVisNode } from '../../terrain/bioGlow'
+import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { CreaturePlan } from '../plan'
 import { newCreaturePose } from '../pose'
@@ -31,18 +33,50 @@ export function birdFrames(plan: CreaturePlan) {
   return { walkers, wings:ROOSTS.map(gliderFrame) }
 }
 
-/** V is zero on the solid parts, slightly negative on a vein and lowest on the thin panes.
- * Backlighting belongs only to the panes, and only with the sun behind them. */
-function glassFilm(mobile: boolean) {
+/** The local stretch of lava acts as a broad source below the bank.
+ * Distance and incidence are evaluated on the skin, including in flight. */
+function bankLight(source: T.Vector3) {
+  const ray = uniform(source).sub(positionWorld)
+  const range2 = ray.dot(ray)
+  const facing = normalWorld.dot(ray).div(range2.max(.01).sqrt())
+  const falloff = nightVisNode.mul(hotExposureNode()).div(range2.mul(.0045).add(1))
+  const bounce = vec3(1,.29,.09).mul(falloff)
+  const tint = attribute('color','vec3').max(0).sqrt()
+  const coat = tint.mul(bounce).mul(facing.mul(.78).add(.29).max(.09))
+  const transmitted = bounce.mul(tint.add(.12)).mul(facing.abs().mul(.38).add(.24))
+  return { coat,transmitted }
+}
+
+/** The two surfaces of the sail share their colours. At a grazing
+ * angle light travels through more glass and the panes darken. */
+function glassFilm(mobile: boolean, light?: ReturnType<typeof bankLight>) {
   const film = scenery(new T.MeshStandardNodeMaterial({
     name:'Glasswing silk', vertexColors:true, roughness:.45, transparent:true, depthWrite:true,
   }),mobile)
   useAnimalLight(film)
-  const sun = uniform(0)
-  const thin = smoothstep(.12,.66,uv().y.negate())
-  film.opacityNode = uv().y.add(1).min(1)
-  film.emissiveNode = vec3(1,.54,.24).mul(thin).mul(sun)
-  return { film,sun }
+  const glass = uv().y.negate()
+  const pane = smoothstep(.23,.92,glass)
+  const rim = smoothstep(.94,1,uv().x).mul(pane)
+  const grazing = normalView.dot(positionViewDirection).abs().oneMinus().clamp()
+  const view = cameraPosition.sub(positionWorld).normalize()
+  const through = view.negate().dot(uniform(skyAccessLight.keyDir)).max(0).pow(4)
+  const pigment = attribute('color','vec3')
+  const day = nightVisNode.oneMinus()
+  const window = pigment.mul(through.mul(1.65).add(.26)).mul(pane)
+  const glint = vec3(1,.74,.42).mul(rim).mul(through.add(.46))
+  // Stagger fine overlapping feather tips along the breast. The wear
+  // follows the skin and disappears before a mark is smaller than a pixel.
+  const grid = uv().mul(vec2(2.8,3))
+  const tile = fract(vec2(grid.x.add(grid.y.floor().mul(.5)),grid.y)).sub(.5)
+  const edge = tile.x.add(.23).sub(tile.y.mul(tile.y).mul(1.75)).abs()
+  const worn = smoothstep(.02,.12,edge).oneMinus().mul(smoothstep(.27,.5,tile.y.abs()).oneMinus())
+    .mul(smoothstep(.15,.68,grid.fwidth().length()).oneMinus()).mul(smoothstep(0,.09,glass).oneMinus())
+  film.colorNode = vec3(1).add(vec3(.71,.78,.9).mul(worn))
+  film.roughnessNode = worn.mul(.22).add(.44)
+  film.opacityNode = pane.mul(grazing.mul(-.19).add(.26)).oneMinus()
+  const daylight = window.add(glint).mul(day)
+  film.emissiveNode = light ? daylight.add(light.coat.mul(smoothstep(0,.09,glass).oneMinus())).add(light.transmitted.mul(pane)) : daylight
+  return film
 }
 
 /** The survey and moving marks exist before there is a mesh. Only the late job makes skins or shields. */
@@ -58,10 +92,18 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const lamps = new Map<T.Group,T.Object3D>()
   let guards: ReturnType<typeof guardBodies> | undefined, palette: ReturnType<typeof volcanicMaterials> | undefined
   let glass: ReturnType<typeof glassFilm> | undefined
+  const distance = (bank.shore ?? 0)+2
+  const lava = new T.Vector3(bank.x+distance*bank.hx,ground(bank.x,bank.z)-6,bank.z+distance*bank.hz)
+  const source = lava.clone()
   const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
     palette = volcanicMaterials(mobile)
-    glass = glassFilm(mobile)
+    const light = bank.shore ? bankLight(source) : undefined
+    if (light) {
+      const tips = palette.fur.emissiveNode as T.Node<'vec3'>
+      palette.fur.emissiveNode = vec3(tips).add(light.coat)
+    }
+    glass = glassFilm(mobile,light)
     const coat = (i:number) => ({ mobile,palette:palette!,batch,random:randomStream(data.seed ^ (0x3e61+i*0x9e3)) })
     yield
     const fits: (()=>void)[] = []
@@ -112,7 +154,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       const owner = citizens.find(c => mesh.name.startsWith(c.root.name+','))
       if (!owner) continue // The batch also keeps a mesh for shader compilation.
       if (owner.flyer) {
-        mesh.material = glass.film
+        mesh.material = glass
         films.set(mesh,{root:owner.root,order:glasswingOrder(mesh.geometry)})
         // Detached skins keep a matrix at the origin. All roosts and flight paths are above the water.
         registerAcrossWater(mesh,'above')
@@ -131,6 +173,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     if (!guards || !glass) return
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
+    source.copy(lava).add(top.position)
     const range = faunaRange.value
     view.copy(eye).sub(top.position)
     const visible = range > 0 && (view.x-bank.x)**2+(view.z-bank.z)**2 < (160*range+25)**2
@@ -147,9 +190,6 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     guards.update(dt,seconds,worldVehicles(),top.position)
     batch.sync()
     if (!visible) return
-    const sun = sunWhere(bank.x,bank.z,data.size,time)
-    const to = view.sub(citizens[frames.walkers.length].root.position).normalize()
-    glass.sun.value = sun ? .92*Math.max(0,-(sun.x*to.x+sun.z*to.z+sun.rise*to.y)/Math.hypot(1,sun.rise))**6 : 0
     for (const [mesh,{root,order}] of films) if (mesh.visible) {
       right.set(0,0,1).applyQuaternion(root.quaternion)
       order(right.dot(view.copy(eye).sub(top.position).sub(root.position))<0)
@@ -162,7 +202,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     films.clear()
     top.removeFromParent()
     batch.dispose()
-    glass?.film.dispose()
+    glass?.dispose()
     palette?.dispose()
     retire(top)
     top.clear()

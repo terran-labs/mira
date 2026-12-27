@@ -8,13 +8,16 @@ const { lerp } = THREE.MathUtils
 const V = THREE.Vector3
 const wine = color(0xe0409a), pink = color(0xff65b2)
 const shadow = color(0x342e3c), dusk = color(0x3a3440), pearl = color(0x5a5262)
-const down = color(0x68636a), ink = color(0x201d29), smoke = color(0x948da0)
+const down = color(0x68636a), ink = color(0x201d29), throat = color(0xd3bba6)
+const obsidian = color(0x242335), slate = color(0x655979), ash = color(0x9895ab)
 
 // The short upper arm, forearm and long fourth finger carry one sail.
 // The radius of each strut continues through the next joint.
 const span = [.052,.392,.755,1.6]
 const spar = [.139,.026,.174,-.168]
-const hem = [-.473,-.279,-.185,-.184]
+const hem = [-.46,-.457,-.357,-.193]
+const amber = color(0xff9a29), rose = color(0xd72e70), violet = color(0x6750a3)
+const gold = color(0xffda93)
 const radius = [.043,.028,.019,.003]
 function section(panel: number, t: number) {
   const at = (a: number[]) => lerp(a[panel],a[panel+1],t)
@@ -26,7 +29,7 @@ function section(panel: number, t: number) {
 // A single sheet with one front and one back. The spar, dark veins and
 // translucent windows all use the same rest frame as the shoulder.
 function membrane(hold: Hold, side: number, level: number, variant: number) {
-  const n = [5,2,1][level], width = [.012,.025,.047][level]
+  const n = [5,2,1][level], width = [.027,.046,.077][level]
   const strips = [5,2,1][level]
   const xyz: number[] = [], rgb: number[] = [], uv: number[] = [], indices: number[] = []
   const slots: number[] = [], weights: number[] = [], shares: Shares = new Map()
@@ -38,13 +41,16 @@ function membrane(hold: Hold, side: number, level: number, variant: number) {
     const panel = Math.min(2,Math.floor(k/strips))
     const t = (k/strips-panel)/(panel===2 ? 2 : 1)
     const { z,front,back } = section(panel,t)
-    const sweep = .075*Math.sin(Math.PI*z/1.6)
+    const sweep = .062*Math.sin(Math.PI*z/1.6)
+    const hue = mix(mix(amber,rose,THREE.MathUtils.smoothstep(z,.16,.81)),violet,
+      THREE.MathUtils.smoothstep(z,.78,1.46))
     for (const face of sides) for (let col=0;col<columns;col++) {
       const lane = (col-2)/3, offset = (col+1)%3-1
       const ray = (Math.floor(lane)+.5)/n
-      const u = col===0 ? 0 : col===1 ? .026 : col===columns-1 ? 1 : col===columns-2 ? .969 :
-        .055+.89*ray+sweep*(ray-.5)+width*offset
-      const vein = col===0 || col===columns-1 || (col>=2 && offset===0)
+      const u = col===0 ? 0 : col===1 ? .043 : col===columns-1 ? 1 : col===columns-2 ? .943 :
+        .063+.86*ray+sweep*(ray-.5)+width*offset
+      const rim = col===columns-1
+      const vein = !rim && offset===0
       const arch = Math.sin(Math.PI*u)
       const scallop = Math.min(.008,.1*(front-back))*Math.sin((z-.052)*41)*u**4
       p.set(lerp(front,back,u)+scallop,.015+.115*(front-back)*arch,side*z)
@@ -53,12 +59,12 @@ function membrane(hold: Hold, side: number, level: number, variant: number) {
       shares.clear()
       hold.weigh(p,1,shares)
       grip(shares,hold.bones,slots,weights)
-      const gleam = .48+.14*Math.cos(variant+z*4+u)
-      const c = vein ? mix(ink,dusk,.35) : mix(pearl,smoke,gleam)
-      rgb.push(c.r,c.g,c.b)
-      // The ordinary coat has nonnegative V. Negative V records how
-      // much light the membrane transmits, including between the veins.
-      uv.push(u,vein ? -.09 : -.78+.105*arch)
+      const c = rim ? gold : vein ? ink : mix(hue,violet,.19*u*u)
+      const light = .92+.08*Math.cos(variant+z*4+u*6)
+      rgb.push(c.r*light,c.g*light,c.b*light)
+      // Both faces have the same chord coordinate and lead lines. All
+      // membrane vertices keep negative V for the draw order.
+      uv.push(u,vein ? -.1 : -1)
       if (row && col) {
         const a = i-2*columns
         if (face>0) indices.push(a-1,a,i,a-1,i,i-1)
@@ -126,6 +132,10 @@ function wing(root: THREE.Group, trunk: THREE.Group, side: number, skin: Sculpt)
   const sweep = [0,-.078,-.188,-.032], foldedX = [0,.024,-.025,-.245]
   function pose(p: GlasswingPose) {
     const open = p.spread*(1-p.hang)
+    // At the bank the elbow rises and the trailing edge hangs down.
+    // Pitch each chord together so the three panels still meet.
+    const pitch = open*(.15+.69*p.grip)
+    const cos = Math.cos(pitch), sin = Math.sin(pitch)
     let x = 0, y = .015, z = span[0]
     for (let i = 0; i < 3; i++) {
       const j = i+1, length = span[j]-span[i]
@@ -136,8 +146,8 @@ function wing(root: THREE.Group, trunk: THREE.Group, side: number, skin: Sculpt)
       const inv = 1/Math.max(.001,Math.hypot(dy,dz))
       const rise = .66+.64*p.billow
       bones[i].matrix.set(
-        1, 0, side*dx/length, x,
-        0, dz*inv*rise, side*dy/length, y,
+        cos, -sin*dz*inv*rise, side*dx/length, x,
+        sin, cos*dz*inv*rise, side*dy/length, y,
         0, -side*dy*inv*rise, dz/length, side*z,
         0,0,0,1)
       bones[i].matrixWorldNeedsUpdate = true
@@ -180,8 +190,10 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
     [.494,.045,0,.033,.037],[.601,.04,0,.024,.026],[.74,.031,0,.012],[.786,.029,0,.003]],
   (p,h,f) => {
     if (p.x>.49) return mix(ink,pearl,.53+.42*h)
-    const throat = .41-.64*h+.09*Math.cos(26*p.x+6*f)
-    return mix(mix(shadow,dusk,.5+.5*h),down,throat)
+    const wear = .42+.22*Math.cos(36*p.x+5*f)+.28*h
+    const coat = mix(mix(obsidian,slate,wear),ash,.3*Math.max(0,h))
+    const bib = THREE.MathUtils.smoothstep(p.x,-.14,.13)*THREE.MathUtils.smoothstep(-h+.07*Math.cos(44*p.x),-.16,.79)
+    return mix(coat,throat,bib)
   },{ rings:10,nearRings:17,steps:2,grain:2.5,sockets })
 
   const crown = new Sculpt(ctx,head,'Swept crest',false,fixed(root,head))
@@ -204,7 +216,7 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   }
   face.finish()
   const bill = new Sculpt(ctx,jaw,'Lower beak',false,fixed(root,jaw))
-  bill.loft([[0,0,0,.022,.047],[.082,-.014,0,.018,.031],[.23,-.012,0,.011,.019],[.36,-.001,0,.005,.009]],
+  bill.loft([[0,0,0,.022,.047],[.082,-.014,0,.018,.031],[.23,-.009,0,.011,.019],[.36,.001,0,.004,.007]],
     (p,h) => mix(ink,pearl,-h),{ rings:6,nearRings:8,steps:2,near:true })
   bill.finish()
   skin.over(strand(root,body,[{ bone:tail,at:tail.position,way:new V(-1,0,0),soft:.044 }]))
@@ -235,10 +247,10 @@ export const glasswing: GlasswingBuilder = (ctx,root,variant) => {
   const wings = sides.map(side => wing(root,body,side,skin))
   skin.finish(false,g => {
     trimSockets(g)
-    // The socket seam unwraps through negative V. The glass shader
-    // reserves that range for the membrane and never samples a coat map.
+    // Reserve negative V for glass while retaining the loft coordinates
+    // for the rows of feathers around the neck and breast.
     const uv = g.attributes.uv
-    for (let i=0;i<uv.count;i++) uv.setY(i,0)
+    for (let i=0;i<uv.count;i++) uv.setY(i,Math.abs(uv.getY(i)))
   })
   // Film follows the solid body in the same draw, so the chest and
   // fingers already mask anything on the far side of the animal.

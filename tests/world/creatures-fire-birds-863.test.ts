@@ -17,7 +17,9 @@ import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { forestOccupancy } from '../../src/world/terrain/forest'
-import { lavaSurfaceAt } from '../../src/world/terrain/lava'
+import { fireBaseGround } from '../../src/world/terrain/fireFlora/layout'
+import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
+import { planVolcanic } from '../../src/world/creatures/volcanicFauna/plan'
 import { obsidianCountry } from '../../src/world/terrain/regionalGeology'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { trackedAcrossWater } from '../../src/world/water/acrossSurface'
@@ -27,7 +29,7 @@ import { firePlants } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
 const seed = 982014
-const bank = { x:0,z:0,hx:1,hz:0,phase:0,warmth:1 }
+const bank = { x:0,z:0,hx:1,hz:0,phase:0,warmth:1,shore:12 }
 const land = (x:number,z:number) => .03*x+.01*z
 
 it('lets only Fire mount the birds and leaves open glass around all three perches on public Fire', () => {
@@ -37,19 +39,39 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const forest = forestOccupancy(data)
   const clear = (x:number,z:number,r:number) => !forest.overlaps(x,z,r)
   const plants = firePlants(sampler,0), arrival = new Arrival(data,sampler,clear,plants)
-  const liquidHeightAt = (x:number,z:number) => lavaSurfaceAt(data.lava,x,z,0)
+  const {liquid:liquidHeightAt} = fireBaseGround(sampler)
+  const ground = (x:number,z:number) => sampler.heightAt(x,z)
+  const herd = planVolcanic(data,ground,0,clear,arrival,plants)
   const start = performance.now()
-  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt}))
+  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt},herd))
   expect(at).toBeDefined()
   if (!at) return
   const singer = singerPlace(data)!
   const elapsed = performance.now()-start
   const gap = wrapDistance(at.x,at.z,singer.x,singer.z,data.size)
-  const shore = Array.from({length:120},(_,n)=>n+1).find(r=>{
-    const x=at.x+at.hx*r,z=at.z+at.hz*r
-    return sampler.heightAt(x,z)<=liquidHeightAt(x,z)
-  })
-  console.info('Fire bank',at,'survey ms',elapsed,'singer metres',gap,'lava metres',shore)
+  const shore = at.shore
+  const pack = planEmberlings(at,seed), frames = birdFrames(pack)
+  let exposed = 0, nearest = Infinity
+  const check = (x:number,z:number) => {
+    exposed = Math.max(exposed,1-volcanicSoilShareAt(sampler,x,z))
+    nearest = Math.min(nearest,ground(x,z)-liquidHeightAt(x,z))
+  }
+  for (const i of ROOSTS.keys()) {
+    const p = perchOf(at,i)
+    for (const s of [-.13,0,.13]) check(p.x-s*at.hz,p.z+s*at.hx)
+  }
+  // Check each planted foot, including the turn and both ends of an aside.
+  for (let k=0;k<96*8;k++) {
+    sampleBirds(at,pack,data.size,k/8,ground,frames)
+    for (const {body} of frames.walkers) for (const foot of body.feet) if (foot.stance>0) {
+      for (const d of [-1.55,0,1.55]) check(foot.x+d*at.hx,foot.z+d*at.hz)
+    }
+  }
+  console.info('Fire bank',at,'survey ms',elapsed,'singer',singer.x,singer.z,'singer metres',gap,
+    'lava metres',shore,'max exposed glass',exposed,'lowest dry margin',nearest)
+  expect(nearest).toBeGreaterThan(0)
+  // The terrain shader draws fractures only above this exposed share.
+  expect(exposed).toBeLessThan(.48)
   expect(shore).toBeDefined()
   // At the warm end of the walk the birds face a bank close enough to share the picture.
   expect(shore!-3.55).toBeLessThan(20)

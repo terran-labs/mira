@@ -2,18 +2,24 @@ import { wrapDistance } from '../../../../shared/wrap'
 import type { SliceStep } from '../../../core/sliced'
 import { plateClearings, singerClearings, singerPlace } from '../../chime/sites'
 import { fireBaseGround } from '../../terrain/fireFlora/layout'
-import { WELL_INSIDE } from '../../terrain/obsidianFlora/country'
 import { obsidianCountry } from '../../terrain/regionalGeology'
-import { sampleGrid } from '../../terrain/surface'
+import { sampleGrid, volcanicSoilShareAt } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
+
+// The centre must be well inside the glass province, even where ash
+// fills the joints underfoot. Exposed glass above .48 can open a rift
+// (volcanicRifts.ts). Leave a margin for interpolation on the screen.
+const INSIDE = .8, SHELF = .58
 
 interface Point { x: number; z: number }
 export interface GlassBank extends Point {
   hx: number
   hz: number
   warmth: number
+  /** Distance along the bank normal to liquid, absent at a dry vent. */
+  shore?: number
   phase: number
 }
 
@@ -60,14 +66,12 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     if (obsidianZone <= .55) return false
     const height = sampler.heightAndNormalAt(x,z,normal)
     if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
-    // The tyre surface calls the whole shoreline rock below five metres of elevation.
-    // The drawn glass and its plants continue right down to the lava.
-    return sampleGrid(data,data.roadDist,x,z) > 6
+    return sampleGrid(data,data.roadDist,x,z) > 6 && volcanicSoilShareAt(sampler,x,z,height) >= SHELF
   }
   const acceptable = (bank: GlassBank) => {
     const {x,z} = bank
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z) ||
-        obsidianCountry(settings.look,x,z,size)<=WELL_INSIDE) return false
+        obsidianCountry(settings.look,x,z,size)<=INSIDE) return false
     if (arrival && !arrival.open(x,z,7)) return false
     if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
     if (bare?.(x,z,6) === false || !plants.circle(x,z,6)) return false
@@ -76,11 +80,24 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
       if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || !plants.circle(at.x,at.z,2.1)) return false
     }
     // Walks, landings and the little sideways hops all end on dry glass.
-    for (let s=-3; s<=3; s++) for (let f=-1; f<=5; f++) {
+    for (let s=-3; s<=3; s++) for (let f=-1.5; f<=5.5; f++) {
       const p = onBank(bank,f,s)
       if (!dryGlass(p.x,p.z)) return false
     }
     return true
+  }
+  function withShore(bank: GlassBank, limit: number) {
+    // Refine the survey spoke once for the chosen site. A pool's radius
+    // alone does not say where the liquid actually meets a sloping bank.
+    for (let d=5; d<=limit; d+=.5) {
+      const {x,z} = onBank(bank,d,0)
+      if (sampler.heightAt(x,z)<=liquid(x,z)) {
+        bank.shore = d
+        bank.warmth = Math.min(1,14/d)
+        break
+      }
+    }
+    return bank
   }
   // Start on glass and look out to sea. A spoke coming inland from the first
   // cove can miss an open shelf beside it, especially on a concave coast.
@@ -92,10 +109,10 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
       const length=Math.sqrt(x*x+z*z)
       return {hx:x/length,hz:z/length}
     })
-    for (let row=-18; row<=18; row++) {
+    for (let row=-22; row<=22; row++) {
       yield
-      for (let col=-18; col<=18; col++) {
-        if (row*row+col*col>18*18) continue
+      for (let col=-22; col<=22; col++) {
+        if (row*row+col*col>22*22) continue
         const x = singer.x+col*8, z = singer.z+row*8
         const bank = { x,z,hx:1,hz:0,warmth:.1,phase:(seed>>>0)%43 }
         if (!acceptable(bank)) continue
@@ -107,14 +124,14 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
             if (acceptable(facing)) {
               best = facing
               nearest = d
-              if (d<=16) return best
+              if (d<=16) return withShore(best,d)
             }
             break
           }
         }
       }
     }
-    if (best) return best
+    if (best) return withShore(best,nearest)
   }
   for (const source of sources) {
     for (const gap of [8, 12, 18, 26, 36]) {
@@ -124,7 +141,7 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
         const a = ((seed+n*7)&15)*Math.PI/8, hx = Math.cos(a), hz = Math.sin(a)
         const bank = { x:source.x-(source.r+gap)*hx, z:source.z-(source.r+gap)*hz, hx,hz,
           warmth:8/gap, phase:(seed>>>0)%43 }
-        if (acceptable(bank)) return bank
+        if (acceptable(bank)) return withShore(bank,gap+10)
       }
     }
   }

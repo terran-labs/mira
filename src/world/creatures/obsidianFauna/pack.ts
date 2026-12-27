@@ -26,12 +26,12 @@ export const EMBERLING: SpeciesSpec = {
 
 /** Who is who in the pack, leader first. The last is the smallest, and always a few steps late. */
 export const EMBERLING_PACK = [
-  { scale: 1, lag: 0, side: 0 },
-  { scale: .94, lag: .9, side: .5 },
-  { scale: .9, lag: 1.8, side: -.5 },
-  { scale: .97, lag: 2.7, side: .9 },
+  { scale: 1, lag: 0, side: 0, warm: 3.55, turn: .22 },
+  { scale: .94, lag: .9, side: .82, warm: 3.04, turn: -1.02 },
+  { scale: .9, lag: 1.8, side: -.62, warm: 3.49, turn: -.18 },
+  { scale: .97, lag: 2.7, side: 2.02, warm: 3.58, turn: -.25 },
   // Looks at something else, notices everyone has gone, and runs to catch up. Late, never worried.
-  { scale: .78, lag: 5.2, side: -.9, hurry: 1.5 },
+  { scale: .78, lag: 5.2, side: -2.09, warm: 2.98, turn: .42, hurry: 1.5 },
 ] as const
 export const EMBERLING_LATE = EMBERLING_PACK.length - 1
 
@@ -41,21 +41,33 @@ export function planEmberlings(bank: GlassBank, seed: number): CreaturePlan {
     ({ ...onBank(bank,i%2 ? 3.55 : .85,0), activity }))
   const members = EMBERLING_PACK.map((bird,i) => {
     const spec = { ...bird, species: EMBERLING }, gait = EMBERLING.walk
-    const from = onBank(bank,.85-.35*Math.abs(bird.side),2.6*bird.side)
-    const length = 2.7, n = 13, ds = length/(n-1)
+    // Work back from the five basking spots. A bend in the final two
+    // strides lets the second bird face the leader with both feet planted.
+    const length = 2.7, n = 19, ds = length/(n-1)
+    const arc = Array.from({length:n},(_,k) => {
+      const a = bird.turn*Math.max(0,1-(n-1-k)*ds/.78)**2
+      return { ...onBank(bank,bird.warm,bird.side), hx:bank.hx*Math.cos(a)-bank.hz*Math.sin(a),
+        hz:bank.hz*Math.cos(a)+bank.hx*Math.sin(a) }
+    })
+    for (let k=n-2;k>=0;k--) {
+      const p = arc[k], next = arc[k+1], dx = next.hx+p.hx, dz = next.hz+p.hz
+      const step = ds/Math.hypot(dx,dz)
+      p.x = next.x-dx*step
+      p.z = next.z-dz*step
+    }
     const legs = stops.map((_,j) => {
-      const sign = j%2 ? -1 : 1, hx = bank.hx*sign, hz = bank.hz*sign
-      const x = from.x + (j%2)*length*bank.hx, z = from.z + (j%2)*length*bank.hz
-      const samples = (a:number,h:number) => Float64Array.from({length:n},(_,k)=>a+ds*k*h)
-      const step = legOn({ n,ds,length, x:samples(x,hx),z:samples(z,hz), hx:new Float64Array(n).fill(hx),
-        hz:new Float64Array(n).fill(hz),u:new Float64Array(n) },gait,spec.scale,gait.speed,(j+1)%stops.length)
+      const sign = j%2 ? -1 : 1, line = j%2 ? arc.slice().reverse() : arc
+      const path = { n,ds,length,x:Float64Array.from(line,p=>p.x),z:Float64Array.from(line,p=>p.z),
+        hx:Float64Array.from(line,p=>sign*p.hx),hz:Float64Array.from(line,p=>sign*p.hz),u:new Float64Array(n) }
+      const step = legOn(path,gait,spec.scale,gait.speed,(j+1)%stops.length)
+      const { x,z } = line[0], hx = path.hx[0], hz = path.hz[0]
       const turn = turnOnSpot(spec,x,z,-hx,-hz,hx,hz,j)!
       turn.start = 24*j+bird.lag
       step.turn = turn
       step.start = turn.start+turn.pre+turn.move+turn.post
       return step
     })
-    return { ...from, spec, legs, hx:-bank.hx, hz:-bank.hz, seed:hash2(i,61,seed) }
+    return { x:arc[0].x, z:arc[0].z, spec, legs, hx:-bank.hx, hz:-bank.hz, seed:hash2(i,61,seed) }
   })
   return { groups:[{ id:0,members,stops,cycle:96,phase:bank.phase }] }
 }

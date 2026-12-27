@@ -50,6 +50,6 @@ export function glassFlight(bank: GlassBank, i: number, time: number, ground: Cr
   p.headYaw = .55*p.neck*Math.sin(time*.53+i) - .45*frame.roll
   p.headPitch = .09+.17*air
   p.tilt = .23*p.neck*Math.sin(time*.72+i)**3
-  p.beak = .24*stretch
+  p.beak = .07*air*(1-soar)
   p.sleep = 0
 }
