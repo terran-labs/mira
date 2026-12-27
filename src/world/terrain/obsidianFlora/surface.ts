@@ -7,7 +7,7 @@ import {
 } from 'three/tsl'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { applyCurve } from '../../curve'
-import { holdPlantAtNight } from '../barkGround'
+import { holdPlantAtNight, lightPlantAtNight } from '../barkGround'
 import { stationaryHistory } from '../chainSlots'
 import { rootInGround } from '../vegBlend'
 
@@ -71,8 +71,10 @@ export function obsidianSurface(worldSize: number) {
   const ember = ring.mul(ring).mul(ring).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
   material.emissiveNode = vec3(...volcanicLight.emission).mul(ember.mul(volcanicLight.glass))
 
-  // Keep the rooted plants legible under the same night light as the ground.
-  holdPlantAtNight(material, float(0), float(1))
+  // The same night as Fire's trees beside them have (#1317): the starlight reaches round the far side, and what is still
+  // missing comes up to what the ground would show there, in the warm light that ground throws back. No light of their own.
+  lightPlantAtNight(material, night)
+  holdPlantAtNight(material, float(0), float(1), volcanicLight.nightBounce)
   // The last few centimetres are the ground itself, its colour and its light (#1067). They climb as a leaf's do and not
   // as a trunk's, or a cushion of moss would be all ground. `Shape.build` in plants.ts paints the way there.
   rootInGround(material, { layers: { fire: true }, wood: float(0), takes: positionGeometry.y.lessThan(FOOT_ZONE) })

@@ -37,4 +37,6 @@ export const volcanicLight = {
   bloom: 0.42,
   glass: 0.3,
   canopy: 0.56,
+  /** How far a plant's side at night takes the warm light the ground throws back (#1317). One share for Fire's trees and its glass plants. */
+  nightBounce: 0.55,
 } as const
