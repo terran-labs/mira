@@ -51,6 +51,7 @@ export class ValleyPassage {
   private last = NaN
   private readonly at = {x:0,z:0,hx:1,hz:0}
   private held = false
+  private yaw = 0
   private next = 0
   private back?: ReturnWalk
   private obstacles: readonly Parked[] = []
@@ -153,7 +154,8 @@ export class ValleyPassage {
 
   /** Swimmers can glide along either edge, then return at stroke speed.
    * Keep the whole segment clear, including the first stroke after a turn. */
-  swim(t:number, cars:readonly Parked[], room:number, p:Point, level:number, usable:Patch) {
+  swim(t:number, cars:readonly Parked[], room:number, p:Point, level:number, usable:Patch,
+    heading?: {y:number}) {
     const dt = this.begin(t,cars,room,level), a = this.at
     const fresh = !Number.isFinite(this.last)
     if (fresh || this.blocked(a,a)) {
@@ -173,10 +175,26 @@ export class ValleyPassage {
         const q = {x:a.x+Math.cos(bearing+turn)*step,z:a.z+Math.sin(bearing+turn)*step}
         if (!this.blocked(a,q) && usable(q.x,q.z)) { x=q.x; z=q.z; break }
       }
-      this.held = Math.hypot(x-p.x,z-p.z) > 1e-6
+      // Tread water to turn before swimming away. In particular a diver
+      // leaving the lake can put the ordinary round behind an otter.
+      if (heading) {
+        const bearing = Math.atan2(a.z-z,x-a.x)
+        const angle = (a:number)=>Math.atan2(Math.sin(a),Math.cos(a))
+        const recover = Math.hypot(x-p.x,z-p.z)<1e-6 && Math.abs(angle(heading.y-bearing)) < 1.45
+        const target = recover || (x===a.x && z===a.z) ? heading.y : bearing
+        const steer = Math.max(-1.4*dt,Math.min(1.4*dt,angle(target-this.yaw)))
+        const next = this.yaw+steer
+        const thrust = Math.max(0,Math.min(1,1.25*Math.cos(next-bearing)))
+        x = a.x+(x-a.x)*thrust
+        z = a.z+(z-a.z)*thrust
+        this.held = Math.abs(angle(next-heading.y))>1e-6
+        heading.y = next
+      } else this.held = false
+      this.held ||= Math.hypot(x-p.x,z-p.z) > 1e-6
       p.x = x; p.z = z
     }
     this.last = t
+    this.yaw = heading?.y ?? 0
     a.x = p.x; a.z = p.z
   }
 }

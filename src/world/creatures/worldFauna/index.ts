@@ -1287,7 +1287,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       const submerged = animate(simTime+phase,curiosity,turn,simTime,depth,people) ?? depth
       const {x,z} = root.position
-      actor.passage.swim(shown,parked,actor.shieldRx+Math.abs(actor.shieldOffsetX),root.position,lakeWaterY,wet)
+      actor.passage.swim(shown,parked,actor.shieldRx+Math.abs(actor.shieldOffsetX),root.position,lakeWaterY,wet,root.rotation)
       if (x!==root.position.x || z!==root.position.z) {
         const bed = land(root.position.x,root.position.z)
         root.position.y = Math.max(bed+.06,Math.min(surface(root.position.x,root.position.z),root.position.y))
