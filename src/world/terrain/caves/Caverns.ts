@@ -415,7 +415,10 @@ function* buildSplitRockGeometries(
   const idx = rk.indices
   const baseCount = rk.skin.length
   const outerScore = new Float32Array(baseCount)
-  const wrap = placement.realHole && !placement.yetiSanctuary && !submerged
+  // Every mouth carries its hill round the lip, not only the land caves' (#1364). The tide grottos, the caves under
+  // water and the magma chambers went without while a band of rock hid their edge; with the band gone (#1383) their
+  // stone met the hill in a straight cut. The Yeti's home dresses its own mouth in snow.
+  const wrap = !placement.yetiSanctuary
   // Keep a stone interior even in short shelters. In a broad through
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
