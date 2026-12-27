@@ -2197,6 +2197,12 @@ export class ProceduralTerrain implements Terrain {
     for (const [body, check] of rockChecks) if (body.isValid()) check()
     this.refreshMarsGround()
     this.lakeFloor.rebuild(undefined, changed); if (watched) yield
+    if (watched && look === 0) {
+      // Which plants the lava leaves is found a few at a time while the old ones stand, and kept for the replanting below.
+      const { liquid, banks } = fireBaseGround(this.sampler)
+      yield* fireSiteSteps(this.sampler, liquid, banks, FIRE_BANK_MARGIN, { grottos: this.grottos.laid() })
+      yield
+    }
     this.fireFlora?.dispose()
     this.fireFlora = undefined
     if (watched && look === 0) { this.replantFire?.(); yield }
