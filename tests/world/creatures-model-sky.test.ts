@@ -109,10 +109,10 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         const vertices = meshes.map(m => m.geometry.attributes.position.count)
         console.log(name, 'triangles', counts, 'vertices by draw', vertices)
         expect(bird.perch.y).toBeLessThan(0)
-        const bends = make === goldenEagle
-        expect(meshes).toHaveLength(bends ? 3 : 4)
+        // One continuous skin per distance, including the bill and eyes.
+        expect(meshes).toHaveLength(3)
         const bones = meshes[0].skeleton.bones
-        expect(bones.length).toBeLessThanOrEqual(bends ? 24 : 17)
+        expect(bones.length).toBeLessThanOrEqual(24)
         const bound = new Set<number>()
         for (const mesh of meshes) {
           const { position, color, normal, uv } = mesh.geometry.attributes
@@ -121,7 +121,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
           const n = new T.Vector3()
           for (let i = 0; i < position.count; i++) {
             if (n.fromBufferAttribute(normal, i).lengthSq() < .98) throw Error('Missing smooth normal')
-            for (const k of slotsOf(mesh, i, bends)) bound.add(k)
+            for (const k of slotsOf(mesh, i, true)) bound.add(k)
           }
         }
         expect(bound.size).toBe(bones.length)
@@ -133,24 +133,29 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
         bird.pose({ ...held, strokeSpeed: 0 }, 2)
         top.updateMatrixWorld(true)
         expect(bones.every((b,i) => b.matrixWorld.equals(still[i]))).toBe(true)
-        if (bends) {
-          const folds = meshes.map(mesh => checkFold(mesh, bird.span))
-          // The shoulder rolls through most of its turn just as the feet
-          // settle. Sample that last turn with both flat and raised wings.
-          for (const dihedral of [0, .1]) for (let step = 0; step <= 80; step++) {
-            const f = step/80
-            bird.pose({ ...soar, dihedral, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
-            top.updateMatrixWorld(true)
-            for (const check of folds) check('fold ' + f)
-          }
-          // A clear fold can still pinch under the breast at the bottom
-          // of the power stroke. Exercise both directions at full effort.
-          for (let step = 0; step < 80; step++) {
-            const phase = 2 * Math.PI * step/80
-            bird.pose({ ...soar, flex: .15, flap: Math.sin(phase), strokeSpeed: Math.cos(phase) }, 2)
-            top.updateMatrixWorld(true)
-            for (const check of folds) check('stroke ' + step/80)
-          }
+        const folds = meshes.map(mesh => checkFold(mesh, bird.span))
+        // The shoulder rolls through most of its turn just as the feet
+        // settle. Sample that last turn with both flat and raised wings.
+        for (const dihedral of [0, .1]) for (let step = 0; step <= 80; step++) {
+          const f = step/80
+          bird.pose({ ...soar, dihedral, spread: 1-f, level: 1-f, legs: f, grip: f, tail: 1-f }, 2)
+          top.updateMatrixWorld(true)
+          for (const check of folds) check('fold ' + f)
+        }
+        // A clear fold can still pinch under the breast at the bottom
+        // of the power stroke. Exercise both directions at full effort.
+        for (let step = 0; step < 80; step++) {
+          const phase = 2 * Math.PI * step/80
+          bird.pose({ ...soar, flex: .15, flap: Math.sin(phase), strokeSpeed: Math.cos(phase) }, 2)
+          top.updateMatrixWorld(true)
+          for (const check of folds) check('stroke ' + step/80)
+        }
+        // In the last part of the landing, both joints used to open
+        // far enough to show the sky between the flight feathers.
+        for (const spread of [.35, .25, .15, .08]) {
+          bird.pose({ ...perch, spread, flap: .78 * spread, level: .32 * spread }, 2)
+          top.updateMatrixWorld(true)
+          for (const check of folds) check('landing ' + spread)
         }
         const v = new T.Vector3()
         for (const pose of poses) {
@@ -160,22 +165,21 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             const box = new T.Box3()
             const crown = new T.Box3(), hands = new T.Box3(), trunk = new T.Box3(), shins = new T.Box3(), tail = new T.Box3()
             const shut = pose.spread === 0 || pose.tuck === 1
-            for (const mesh of bends ? [meshes[tier]] : meshes.slice(tier ? tier + 1 : 0, tier + 2)) {
-              const pos = mesh.geometry.attributes.position
-              for (let i = 0; i < pos.count; i++) {
-                v.fromBufferAttribute(pos, i)
-                mesh.applyBoneTransform(i, v)
-                if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
-                box.expandByPoint(v)
-                const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
-                if (part === 'Crown and cheeks') crown.expandByPoint(v)
-                const hand = bends ? (part === 'Primaries' || part === 'Finger fan' ||
-                  (shut && (part === 'Scapulars' || part === 'Secondaries'))) : part === (shut ? 'Folded wings' : 'Primaries')
-                if (hand) hands.expandByPoint(v)
-                if (part === 'Mantle and breast') trunk.expandByPoint(v)
-                if (part === 'Feathered hock') shins.expandByPoint(v)
-                if (part === (bends ? 'Tail fan' : 'Tail feathers')) tail.expandByPoint(v)
-              }
+            const mesh = meshes[tier]
+            const pos = mesh.geometry.attributes.position
+            for (let i = 0; i < pos.count; i++) {
+              v.fromBufferAttribute(pos, i)
+              mesh.applyBoneTransform(i, v)
+              if (!Number.isFinite(v.x + v.y + v.z)) throw Error('Invalid posed vertex')
+              box.expandByPoint(v)
+              const part = bones[mesh.geometry.attributes.skinIndex.getX(i)].name
+              if (part === 'Crown and cheeks') crown.expandByPoint(v)
+              const hand = part === 'Primaries' || part === 'Finger fan' ||
+                (shut && (part === 'Scapulars' || part === 'Secondaries'))
+              if (hand) hands.expandByPoint(v)
+              if (part === 'Mantle and breast') trunk.expandByPoint(v)
+              if (part === 'Feathered hock') shins.expandByPoint(v)
+              if (part === 'Tail fan') tail.expandByPoint(v)
             }
             const size = box.getSize(v).divideScalar(bird.length)
             if (pose === soar) expect(Math.abs(size.z * bird.length / bird.span - 1)).toBeLessThan(.05)
@@ -199,31 +203,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             }
           }
         }
-        if (!bends) {
-          // A patch of sky used to open at the wrist as the wing folded.
-          // Check both joints on each side. The raven also split at the elbow.
-          const joints = bones.flatMap((b, i) => {
-            if (b.name !== 'Primaries' && b.name !== 'Secondaries') return []
-            return [[i, bones.findIndex(inner => inner.parent === b.parent!.parent)]]
-          })
-          expect(joints).toHaveLength(4)
-          for (const spread of [.35, .25, .15, .08]) {
-            bird.pose({ ...perch, spread, flap: .78 * spread, level: .32 * spread }, 2)
-            top.updateMatrixWorld(true)
-            for (const mesh of meshes) {
-              const { position, skinIndex } = mesh.geometry.attributes
-              const bounds = bones.map(() => new T.Box3())
-              for (let i = 0; i < position.count; i++) {
-                v.fromBufferAttribute(position, i)
-                bounds[skinIndex.getX(i)].expandByPoint(mesh.applyBoneTransform(i, v))
-              }
-              for (const [outer, inner] of joints) {
-                if (!bounds[outer].isEmpty()) expect(bounds[outer].intersectsBox(bounds[inner])).toBe(true)
-              }
-            }
-          }
-        }
-        for (const [tier, limit] of (bends ? [5958, 1582, 250] : [6000, 1600, 260]).entries()) {
+        for (const [tier, limit] of (make === goldenEagle ? [5958, 1582, 250] : [6000, 1600, 260]).entries()) {
           expect(counts[tier]).toBeGreaterThan(0)
           expect(counts[tier]).toBeLessThanOrEqual(limit)
         }
