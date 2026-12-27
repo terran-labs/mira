@@ -12,6 +12,8 @@
  *    turnaround room, verified vertex-by-vertex with rollback before committing.
  */
 import { rng } from '../../noise'
+import type { CavernRockMesh } from '../cavernVolume'
+import { type RockHit, type RockSampler, rockSampler } from './surface'
 import {
   CLEAR_LANE_HALF,
   CLEAR_LANE_TOP,
@@ -152,78 +154,107 @@ export function planSpeleothems(
   return sites
 }
 
-/**
- * Sweep a flared root into an asymmetric drip. The first ring closes behind
- * the sampled surface so even a sloping vault cuts into solid stone.
- * Curtains fold along a joint and drain into scallops at different heights.
- */
-function emitDrip(bd: WonderBuilder, s: SpeleothemSite, pal: BiomeWonderPalette, lod: WonderLod): void {
+/** The first two rings lie on the actual vault. Interpolate the roof normals
+ * through the shoulder so grazing light continues across the join. */
+function emitDrip(
+  bd: WonderBuilder, s: SpeleothemSite, pal: BiomeWonderPalette, lod: WonderLod,
+  sample: RockSampler, small = false,
+): boolean {
   const up = s.kind === 'stalagmite'
-  const sheet = s.kind === 'curtain'
-  const sides = sheet ? [36, 14, 10][lod] : [18, 10, 7][lod]
-  const rows = [11, 5, 4][lod]
-  const rand = rng(s.seed)
-  const spin = rand() * Math.PI * 2, phase = rand() * Math.PI * 2
-  const cs = Math.cos(spin), sn = Math.sin(spin)
+  const dir = up ? 1 : -1
+  const centre = sample(s.x, s.z, s.y, up, up ? 1.5 : 1.2)
+  if (!centre) return false
+  const sides = (small ? [9, 6, 5] : [18, 9, 7])[lod]
+  const rings = (small ? [8, 5, 4] : [12, 8, 6])[lod]
   const base = bd.pos.length / 3
-  const lean = rand() * 0.42 - 0.21
-  const embed = Math.min(0.52, s.radius * 1.3)
-  const height = s.length + embed
-  const root = s.y + (up ? -embed : embed)
-  const flutes = lod === 0 ? 5 : 4
-  const triangle = (a: number, b: number, c: number) => {
-    if (up) bd.idx.push(a, c, b)
-    else bd.idx.push(a, b, c)
+  const phase = (s.seed % 251) * (2 * Math.PI / 251)
+  const r = s.radius
+  const rim: RockHit[] = []
+  const rx: number[] = [], rz: number[] = []
+  const ribs: number[] = []
+  const flutes = lod === 0 && !small ? 5 : 3
+  for (let i = 0; i < sides; i++) {
+    const a = i * Math.PI * 2 / sides + phase
+    const rib = Math.sin(flutes * a + phase + 0.57 * Math.sin(a * 2))
+    const span = r * (3.25 + 0.25 * rib + 0.37 * Math.cos(a * 3 + phase))
+    let dx = span * Math.cos(a), dz = span * Math.sin(a)
+    let hit = sample(s.x + dx, s.z + dz, centre.y, up, 1.6 * span)
+    // Follow a narrowing ledge inwards instead of bridging empty space.
+    for (let j = 0; !hit && j < 3; j++) {
+      dx *= 0.75; dz *= 0.75
+      hit = sample(s.x + dx, s.z + dz, centre.y, up, span)
+    }
+    if (!hit) return false
+    rim.push(hit)
+    rx.push(dx); rz.push(dz); ribs.push(rib)
   }
-
-  for (let j = 0; j <= rows; j++) {
-    const u = j / rows
-    const flare = 1.3 * Math.exp(-u * 7)
-    const taper = up ? Math.pow(1 - u, 0.37) : Math.pow(1 - u, 1.53)
-    const wet = 0.1 + 0.86 * Math.min(1, u * 2.2)
+  const length = Math.max(0.55, s.length + dir * (s.y - centre.y))
+  for (let j = 0; j < rings; j++) {
+    const t = j < 2 ? 0 : (j - 2) / (rings - 2)
+    const u = j < 2 ? 0 : 0.064 + t * 0.936
+    const taper = up ? Math.pow(1 - t, 0.46) : Math.pow(1 - t, 1.55)
+    const width = j === 0 ? 1 : j === 1 ? 0.68 : (0.35 * taper + 0.024) * (1 + 0.052 * Math.sin(phase + 14 * t))
+    const wet = Math.min(1, 2.7 * u)
     const tone = lerpRGB(pal.stone, pal.wetStone, wet)
     for (let i = 0; i < sides; i++) {
-      const a = (i / sides) * Math.PI * 2
-      const x = Math.cos(a), z = Math.sin(a)
-      const vein = Math.sin(flutes * a + 0.45 * Math.sin(a * 2 + phase) + phase + 0.6 * u)
-      const rib = 1 + 0.21 * vein + 0.15 * Math.sin(a * 3 - phase + u) + 0.07 * Math.cos(9 * a - u * 2)
-      const fold = Math.sin(7 * x + phase + u * 0.36)
-      const drip = sheet ? 0.69 + 0.23 * fold + 0.08 * x : 1
-      const r = (taper + flare + 0.055) * rib * (1 + 0.12 * Math.sin(16 * u + phase + x * 2 + z))
-      const across = x * (sheet ? 1.94 - u * 0.55 : r) + lean * u + 0.055 * Math.sin(9 * u + phase)
-      const depth = sheet ? 0.41 * fold + z * (0.13 + 0.35 * r) : z * r
-      const y = root + (up ? 1 : -1) * u * height * drip
-      const color = scaleRGB(tone, s.light * (1.04 + 0.36 * vein + 0.12 * Math.sin(a * 7 + phase)))
-      bd.vertex(s.x + (cs * across - sn * depth) * s.radius, y,
-        s.z + (sn * across + cs * depth) * s.radius, color, WONDER_MODE_STONE, 0, wet, phase)
+      const rib = ribs[i]
+      const w = width * (1 + (j < 2 ? 0 : 0.095 * rib))
+      const x = s.x + rx[i] * w, z = s.z + rz[i] * w
+      const host = j === 0 ? rim[i] : j === 1 ? sample(x, z, centre.y, up, 4 * r) : centre
+      if (!host) return false
+      const slope = (rim[i].y - centre.y) * w * (1 - t)
+      const y = j === 0 ? host.y - dir * 0.055 : j === 1 ? host.y + dir * 0.042
+        : centre.y + slope + dir * u * length
+      if (j < 2) bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, j === 0 ? 1 : 0.88)
+      const light = host.light * (1 + wet * (0.49 + 0.12 * rib))
+      bd.rockData.push(host.skin, light, host.glow, host.volcanic)
+      bd.fill.push(host.fill)
+      bd.mouth.push(host.mouth)
+      bd.vertex(x, y, z, scaleRGB(tone, light), WONDER_MODE_STONE, 0, wet, phase)
       if (j === 0) continue
-      const start = base + (j - 1) * sides
-      const a0 = start + i, a1 = start + (i + 1) % sides
-      triangle(a0, a1, a0 + sides)
-      triangle(a1, a1 + sides, a0 + sides)
+      const a = base + (j - 1) * sides + i
+      const b = i + 1 < sides ? a + 1 : a + 1 - sides
+      if (up) bd.idx.push(a, a + sides, b, b, a + sides, b + sides)
+      else bd.idx.push(a, b, a + sides, b, b + sides, a + sides)
     }
   }
-
-  // Span the thin sheet across its thickness so the hem follows the folds.
-  const end = base + rows * sides
-  for (let i = 1; i < sides - 1; i++) {
-    const k = Math.ceil(i / 2)
-    const p = k, q = i % 2 ? sides - k : k + 1, r = i % 2 ? (sides - k + 1) % sides : sides - k
-    triangle(base + p, base + r, base + q)
-    triangle(end + p, end + q, end + r)
+  const tip = bd.vertex(s.x, centre.y + dir * length, s.z, pal.wetStone, WONDER_MODE_STONE, 0, 1, phase)
+  bd.rockData.push(centre.skin, centre.light * 1.5, centre.glow, centre.volcanic)
+  bd.fill.push(centre.fill)
+  bd.mouth.push(centre.mouth)
+  for (let i = 0; i < sides; i++) {
+    const a = tip - sides + i, b = i + 1 < sides ? a + 1 : tip - sides
+    if (up) bd.idx.push(a, tip, b)
+    else bd.idx.push(a, b, tip)
   }
+  return true
 }
 
 export function buildSpeleothems(
   bd: WonderBuilder, c: CavernPlacement, sites: readonly SpeleothemSite[],
-  pal: BiomeWonderPalette, lod: WonderLod,
+  pal: BiomeWonderPalette, lod: WonderLod, rock?: CavernRockMesh,
 ): number {
+  if (!rock || !sites.length) return 0
+  const sample = rockSampler(rock)
   let built = 0
-  for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
+  function place(s: SpeleothemSite, small = false) {
     const cp = bd.checkpoint()
-    emitDrip(bd, sites[i], pal, lod)
-    if (verticesReachClearLane(c, bd.pos, cp.pos)) bd.rollback(cp)
-    else built++
+    if (!emitDrip(bd, s, pal, lod, sample, small) || verticesReachClearLane(c, bd.pos, cp.pos)) {
+      bd.rollback(cp)
+      return false
+    }
+    built++
+    return true
+  }
+  for (let i = 0; i < sites.length; i += lod === 2 ? 2 : 1) {
+    const s = sites[i]
+    if (!place(s) || s.kind !== 'curtain') continue
+    const angle = s.seed % 67
+    for (const offset of [-1.55, 1.9]) {
+      const distance = offset * s.radius
+      place({ ...s, x: s.x + distance * Math.cos(angle), z: s.z + distance * Math.sin(angle),
+        length: s.length * (offset < 0 ? 0.67 : 0.43), radius: s.radius * 0.46, seed: s.seed + 31 }, true)
+    }
   }
   return built
 }

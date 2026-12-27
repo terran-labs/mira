@@ -1,0 +1,53 @@
+import { expect, it, vi } from 'vitest'
+import * as THREE from 'three/webgpu'
+import type { CavernPlacement } from '../cavernShape'
+import { CavernWondersObject, paletteForCavern } from './index'
+
+it('follows a creased vault as its daylight changes and releases only its own geometry', () => {
+  const placement = { centreX: 0, centreZ: 0, dirX: 1, dirZ: 0, x: 0, z: 0, y: 0, length: 42, apron: 5 } as CavernPlacement
+  const rock = {
+    positions: new Float32Array([-3, 9, -3, 0, 12, -3, 3, 10, -3, -3, 9, 3, 0, 12, 3, 3, 10, 3]),
+    normals: new Float32Array([1,-1,0, 0,-1,0, -0.67,-1,0, 1,-1,0, 0,-1,0, -0.67,-1,0]),
+    indices: new Uint32Array([0, 1, 3, 3, 1, 4, 1, 2, 4, 4, 2, 5]),
+    skin: new Float32Array(6), volcanic: new Float32Array(6), glow: new Float32Array(6),
+    fill: new Float32Array(6).fill(0.5), mouth: new Float32Array(6).fill(0.4),
+    ao: new Float32Array(6).fill(1), occlusion: new Float32Array(6).fill(0.7),
+  }
+  const host = new THREE.Mesh()
+  const release = vi.spyOn(host.material, 'dispose')
+  const finds = new THREE.MeshBasicMaterial()
+  const plan = {
+    placement, rock, palette: paletteForCavern(6, placement),
+    speleothems: [{ kind: 'stalactite' as const, x: 0, y: 12, z: 0, length: 3, radius: 0.4, light: 1, seed: 5 }],
+  }
+  for (const lod of [0, 1, 2] as const) {
+    const group = new CavernWondersObject(plan, finds, 0, 0, true, lod, [], undefined, host)
+    const mesh = group.levelMeshes[0]
+    expect(mesh.material).toBe(host.material)
+    host.userData.caveSunShare = 0.22 + lod * 0.1
+    expect(mesh.userData.caveSunShare).toBe(host.userData.caveSunShare)
+    const geo = mesh.geometry
+    const drop = vi.spyOn(geo, 'dispose')
+    const pos = geo.getAttribute('position')
+    // Every open edge is at the buried rim. The tip has no open edges.
+    const edges = new Set<number>()
+    const index = geo.index!
+    for (let k = 0; k < index.count; k++) {
+      const i = index.getX(k), j = index.getX(k % 3 === 2 ? k - 2 : k + 1)
+      if (!edges.delete(j * pos.count + i)) edges.add(i * pos.count + j)
+    }
+    expect(edges.size).toBeGreaterThan(0)
+    for (const edge of edges) {
+      const i = edge % pos.count, x = pos.getX(i)
+      const roof = 12 + Math.min(x, -2 * x / 3)
+      expect(pos.getY(i)).toBeGreaterThan(roof)
+      expect(geo.getAttribute('caveFill').getX(i)).toBeCloseTo(0.5)
+    }
+    group.dispose()
+    expect(drop).toHaveBeenCalledOnce()
+    expect(release).not.toHaveBeenCalled()
+  }
+  finds.dispose()
+  host.geometry.dispose()
+  host.material.dispose()
+})
