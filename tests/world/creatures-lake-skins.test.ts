@@ -9,6 +9,33 @@ const perch = { x: 0, y: .06, z: 0, yaw: 0, waterDirX: 1, waterDirZ: 0 }
 const water = () => 0, bed = () => -4
 const home = { x: 4.5, z: 0, radius: 3.4 }
 
+it('paddles through an opposing heading without reversing the turn or snapping the shell level', () => {
+  const pose = newAquaticPose()
+  const start = 1_800_000_120, phase = 4 // start of the painted turtle's round
+  const at = (t: number, yaw: number) => {
+    evaluatePondTurtlePose({ ...perch, yaw }, home, bed, water, start + t, phase, 0, pose)
+    return new THREE.Quaternion().setFromEuler(new THREE.Euler(pose.roll, pose.yaw, pose.pitch, 'YXZ'))
+  }
+  // Place the log opposite the tangent midway through boarding, then leaving.
+  for (const t of [1.9, 23.6]) {
+    const yaw = evaluatePondTurtlePose(undefined, home, bed, water, start + t, phase, 0, pose).yaw + Math.PI
+    let previous = at(0, yaw), largest = 0, frame = 0
+    for (let i = 1; i <= 26 * 60; i++) {
+      const now = at(i / 60, yaw)
+      const turn = previous.angleTo(now)
+      if (turn > largest) { largest = turn; frame = i }
+      previous = now
+    }
+    // Replay the fastest frame. A real stroke divides into smaller movements.
+    previous = at((frame - 1) / 60, yaw)
+    for (let i = 1; i <= 16; i++) {
+      const now = at((frame - 1 + i / 16) / 60, yaw)
+      expect(previous.angleTo(now)).toBeLessThan(largest / 4)
+      previous = now
+    }
+  }
+})
+
 for (const mobile of [false, true]) for (const bird of [true, false]) {
   const name = (bird ? 'Loon' : 'Pond turtle') + (mobile ? ' on phone' : ' on desktop')
   it(name + ' keeps a bending skin through the stroke and the change of distance', () => {
