@@ -153,14 +153,15 @@ export class ObsidianFlora implements System {
     await yieldFrame('Obsidian flora')
   }
 
-  *precompileMeshes(alternate = false): Iterable<Mesh> {
+  *precompileMeshes(): Iterable<Mesh> {
     if (!this.staged) return
     yield* this.staged.precompileMeshes(this.camera)
-    if (!alternate) this.primaryExposed = true
+    this.primaryExposed = true
   }
 
   precompileLongestMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
-  precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes(true) }
+  precompileQualityMeshes(): Iterable<Mesh> { return this.staged?.precompileMeshes(this.camera) ?? [] }
+  precompileReliefMeshes(): Iterable<Mesh> { return this.precompileQualityMeshes() }
 
   update(dt: number) {
     this.startLoad()

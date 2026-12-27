@@ -36,6 +36,7 @@ import { validateShaderMesh } from '../lib/shaderScope'
 import { animalGround } from './firePlants'
 import { sharedTerrain } from './sharedTerrain'
 
+    expect([...flora.precompileReliefMeshes()]).toEqual(alternate)
 const SEEDS = [373048, 1]
 /** Obsidian is a region of the Fire world (#1093); `obsidian` is a world saved with the old look. */
 type Planet = 'obsidian' | 'volcanic' | 'alpine'

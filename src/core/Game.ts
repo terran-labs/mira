@@ -267,7 +267,9 @@ export interface System {
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
-  precompileMeshes?(alternate?: boolean): Iterable<THREE.Mesh>
+  precompileMeshes?(): Iterable<THREE.Mesh>
+  /** Use the same full sweep on a relief target without marking the main view ready. */
+  precompileReliefMeshes?(): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /**
@@ -1974,7 +1976,9 @@ export class Game {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.(view === 'relief'))
+            : view === 'quality' ? system.precompileQualityMeshes?.()
+            : view === 'relief' && system.precompileReliefMeshes ? system.precompileReliefMeshes()
+            : system.precompileMeshes?.())
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
         if (view === 'settled' && discover && !vehicleRoot) for (const system of this.systems) {
