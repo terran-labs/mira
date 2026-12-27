@@ -23,6 +23,8 @@ import { perlin } from '../../terrain/noise'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import { GroundShade } from '../groundShade'
 import type { SeaStage } from './family'
+import { VISIT_STILL_SPEED } from '../../../../shared/creatureEvents'
+import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { TropicSeaPlan } from './world'
 import type { WorldPerson } from '../../people'
@@ -58,6 +60,7 @@ const CROWD_NEAR = 2.5, CROWD_FAR = 6.5
 const OCTOPUS_NOTICE = 13
 /** Seconds an octopus takes to make up its mind either way. */
 const CROWD_EASE = 2.2
+const BLUSH_SECONDS = 2
 
 /** An eel is fully down when something is this close, and fully up beyond the second distance. */
 const EEL_DOWN = 1, EEL_UP = 3.2, EEL_NOTICE = 7
@@ -209,6 +212,23 @@ export interface DwellerView { x: number; y: number; z: number; size: number; re
 
 export type DwellerPlans = Pick<TropicSeaPlan, 'bed' | 'octopuses' | 'corals' | 'eels'>
 
+// The room's planned position is independent of the eye and the local
+// return to the den. Take the strongest invitation, even off camera.
+function blush(o: Octopus, pose: SwimPose, size: number, drivers: readonly WorldPerson[], dt: number) {
+  let target = 0
+  for (const v of drivers) {
+    if (isBotId(v.id)) continue
+    const gap = Math.hypot(wrapCoord(v.x - pose.x, size), v.y - pose.y, wrapCoord(v.z - pose.z, size)) - (v.radius ?? 0)
+    if (gap >= OCTOPUS_NOTICE) continue
+    const near = smooth((OCTOPUS_NOTICE - gap) / (OCTOPUS_NOTICE - CROWD_FAR))
+    const quiet = 1 - smooth(Math.hypot(v.vx ?? 0, v.vy ?? 0, v.vz ?? 0) / VISIT_STILL_SPEED)
+    target = Math.max(target, near * quiet)
+  }
+  const head = o.joints.head.userData
+  const was = head.octopusBlush ?? 0, step = Math.min(dt, .25) / BLUSH_SECONDS
+  head.octopusBlush = Math.max(was - step, Math.min(was + step, target))
+}
+
 /** Octopuses and eel colonies are sculpted before the batch is built, posed each frame. */
 export class ReefDwellers {
   /** The eels and the shade on the bed, for the covered warm-up draw. */
@@ -318,7 +338,8 @@ export class ReefDwellers {
    * `bodies` are hulls and large animals (the eels dip for them), `crowd` the people and hulls
    * an octopus counts as company.
    */
-  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[], crowd: readonly WorldPerson[]): void {
+  update(t: number, dt: number, plans: DwellerPlans, view: DwellerView, bodies: readonly SwimBody[],
+    crowd: readonly WorldPerson[], drivers: readonly WorldPerson[] = crowd): void {
     this.settle(plans)
     const sea = plans.bed, size = view.size, reach = view.reach
     const wrapX = (x: number): number => x + Math.round((view.x - x) / size) * size
@@ -335,14 +356,22 @@ export class ReefDwellers {
       }
       const denX = wrapX(d.x), denZ = wrapZ(d.z)
       const d2 = far2(denX, d.y, denZ)
-      if (!(d2 < (OCTOPUS_FAR * reach) ** 2)) o.root.position.set(denX, d.y, denZ)
       o.root.visible = o.den.visible = d2 < (OCTOPUS_FAR * reach) ** 2
-      if (!o.root.visible) { o.shy = 0; o.slot = -1; this.layShade(i, o); continue }
+      if (!o.root.visible) {
+        o.root.position.set(denX, d.y, denZ)
+        o.shy = 0; o.slot = -1
+        this.layShade(i, o)
+        // Spare the bed samples while the whole room is away from this den.
+        if (!o.joints.head.userData.octopusBlush && !drivers.some(v =>
+          Math.hypot(wrapCoord(v.x - d.x, size), wrapCoord(v.z - d.z, size)) < OCTOPUS_FAR + (v.radius ?? 0))) continue
+      }
+      const pose = dwellerPose(d, sea, OCTOPUS_HOVER, t, o.pose)
+      if (dt > 0) blush(o, pose, size, drivers, dt)
+      if (!o.root.visible) continue
       const level = d2 > (OCTOPUS_MID * reach) ** 2 ? 2 : d2 > (OCTOPUS_NEAR * reach) ** 2 ? 1 : 0
       o.root.userData.level = o.den.userData.level = level
       o.den.position.set(denX, d.y, denZ)
       o.den.rotation.set(0, TAU * draw(d.seed, 0, 75), 0)
-      const pose = dwellerPose(d, sea, OCTOPUS_HOVER, t, o.pose)
       if (dt > 0) {
         const want = crowding(pose.x, pose.z, size, crowd, CROWD_NEAR, CROWD_FAR)
         o.shy += (want - o.shy) * (1 - Math.exp(-dt / CROWD_EASE))

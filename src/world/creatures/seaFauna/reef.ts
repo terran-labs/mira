@@ -40,7 +40,9 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       company.length = 0
       for (const p of frame.people) company.push(p)
       for (const v of frame.vehicles) company.push(v)
-      dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company)
+      // The people list repeats each driver without their velocity. Judge a
+      // quiet approach from the shared hulls, once per driver.
+      dwellers.update(shown, frame.dt, plan, frame.view, frame.bodies, company, frame.vehicles)
       puffers.update(frame, plan, company)
       sand.sync()
     },

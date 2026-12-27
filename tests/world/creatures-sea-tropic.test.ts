@@ -321,8 +321,8 @@ describe('the family in a game', () => {
     const { scene, systems, family } = mount(8526, parts)
     try {
       for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
-      // The octopus has a modelled pupil until the far level. Its skin
-      // dapples come from the vertices at every distance.
+      // The octopus has a modelled pupil until the far level. The pupil
+      // keeps its own patch even while the surrounding skin blushes.
       const coat = (name: string) => {
         const level = name === 'Day octopus' ? 'far' : 'middle'
         return scene.getObjectByName(name + ' 0, ' + level + ' coat') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardNodeMaterial>
