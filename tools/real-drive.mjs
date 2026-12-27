@@ -52,10 +52,21 @@ function watch(JUMP) {
   /** How deep the water or lava is here. `heightAt` counts sea ice as ground, as a car does. */
   const depth = (x, z) => (t.liquidHeightAt?.(x, z) ?? -Infinity) - t.heightAt(x, z)
   const begun = performance.now(), told = new Map()
-  /** One fault of a kind and an animal is told once, with how many frames it lasted and the worst of them. */
-  const fault = (what, who, much) => {
-    const key = what + who, seen = told.get(key), now = +((performance.now() - begun) / 1000).toFixed(2)
-    if (seen) { seen.frames++; seen.until = now; seen.worst = Math.max(seen.worst, much) } else { const one = { what, who, at: now, until: now, frames: 1, worst: much }; told.set(key, one); drive.faults.push(one) }
+  /**
+   * One fault of a kind and an animal is told once, with how many frames it lasted and the worst of them. A body in the car
+   * also brings `where`: each time it went in stands in `times`, with the frame on which its deepest joint was deepest.
+   */
+  const fault = (what, who, much, where) => {
+    const key = what + who, now = +((performance.now() - begun) / 1000).toFixed(2)
+    let one = told.get(key)
+    if (!one) { told.set(key, one = { what, who, at: now, until: now, frames: 0, worst: much }); drive.faults.push(one) }
+    if (where) {
+      let time = one.times?.at(-1)
+      if (!time || now - time.until > .25) (one.times ??= []).push(time = { at: now, until: now, frames: 0, bones: 0, enters: where.speed, frame: where.frame, deep: -1 })
+      time.until = now; time.frames++; time.bones = Math.max(time.bones, much)
+      if (where.deep > time.deep) Object.assign(time, { deep: where.deep, joint: where.joint, aside: where.aside, up: where.up, ahead: where.ahead, speed: where.speed, second: now })
+    }
+    one.frames++; one.until = now; one.worst = Math.max(one.worst, much)
   }
   const css = document.createElement('style')
   css.textContent = 'body *{visibility:hidden!important}canvas[data-drive]{visibility:visible!important}'
@@ -164,13 +175,23 @@ function watch(JUMP) {
         if (off < aim.near) { aim.near = off; aim.speed = Math.abs(c.speed) }
       }
       if (off > 9) continue
-      let inside = 0
+      // The solid shapes of the car are what counts, by the joints of the animal: no skin round them, and no edge of a tyre.
+      // They are convex, so on a car with open wheels they also fill the gap between a front wheel and a rear one.
+      let inside = 0, where = null
       for (const bone of body.bones) {
         nearTo.setFromMatrixPosition(bone.matrixWorld)
         p.set(c.x + short(nearTo.x - c.x), nearTo.y, c.z + short(nearTo.z - c.z))
-        if (solids.some(one => one.containsPoint(p))) inside++
+        let deep = -1
+        for (const one of solids) if (one.containsPoint(p)) { const rim = one.projectPoint(p, false)?.point; deep = Math.max(deep, rim ? Math.hypot(rim.x - p.x, rim.y - p.y, rim.z - p.z) : 0) }
+        if (deep < 0) continue
+        inside++
+        if (where && deep <= where.deep) continue
+        const dx = p.x - c.x, dz = p.z - c.z, cm = v => +v.toFixed(2)
+        // The animals' joints have no names. Where one sits on the animal, whose nose points along its own x, says as much.
+        const on = nearTo.clone().applyMatrix4(root.matrixWorld.clone().invert()).multiplyScalar(root.scale.x)
+        where = { deep: cm(deep), joint: `${bone.name || 'joint'} ${cm(on.x)} m along and ${cm(on.y)} m up its body`, aside: cm(dz * c.fx - dx * c.fz), up: cm(p.y - c.y), ahead: cm(dx * c.fx + dz * c.fz), speed: +Math.hypot(v.x, v.y, v.z).toFixed(1), frame: Math.round(dt * 1000) }
       }
-      if (inside) { if (!told.has('is inside the car, bones' + body.who)) drive.news ??= { who: body.who }; if (aim) aim.inside++; fault('is inside the car, bones', body.who, inside) }
+      if (inside) { if (!told.has('is inside the car, bones' + body.who)) drive.news ??= { who: body.who }; if (aim) aim.inside++; fault('is inside the car, bones', body.who, inside, where) }
     }
     requestAnimationFrame(frame)
   }
@@ -277,11 +298,14 @@ try { await keys(); if (start) seen = await page.evaluate(() => { const { faults
 await browser.close().catch(() => {})
 
 if (!visited.length) faults.push('no animal to drive up to')
-for (const { what, who, at, until, frames, worst } of seen.faults) faults.push(`${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames`)
+for (const { what, who, at, until, frames, worst, times } of seen.faults) {
+  faults.push(`${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames`)
+  for (const t of times ?? []) faults.push(`  ${who} second ${t.at} to ${t.until}, ${t.frames} frames, ${t.bones} bones: deepest ${t.joint}, ${t.deep} m in the car at second ${t.second}, ${Math.abs(t.aside)} m ${t.aside < 0 ? 'left' : 'right'} of the middle, ${Math.abs(t.ahead)} m ${t.ahead < 0 ? 'behind' : 'ahead of'} it, ${t.up} m up; car ${t.enters} m/s as it went in after a frame of ${t.frame} ms, ${t.speed} m/s then`)
+}
 if (errors.length) faults.push(`${errors.length} errors: ${JSON.stringify(errors.slice(0, 4))}`)
 writeFileSync(join(out, 'drive.json'), JSON.stringify({ link: link.href, start, visited, faults, errors, pictures, notes, seen }, null, 1))
 console.log(`DRIVE ${link.search}: met ${visited.join(', ') || 'nobody'} in ${at()} s; slowest frame ${(1000 * seen.slowest).toFixed(0)} ms`)
 for (const [who, off] of Object.entries(seen.nearest)) if (off < 12) console.log(`NEAREST ${who} ${off} m`)
 for (const fault of faults) console.log(`FAULT ${fault}`)
-console.log(faults.length ? `DRIVE FAULTS ${faults.length}` : 'DRIVE CLEAN')
+console.log(faults.length ? `DRIVE FAULTS ${faults.filter(one => !one.startsWith(' ')).length}` : 'DRIVE CLEAN')
 process.exit(faults.length ? 1 : 0)
