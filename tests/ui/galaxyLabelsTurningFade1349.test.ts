@@ -112,15 +112,15 @@ describe('lobby turning-view fading reservations (#1349)', () => {
       ],
     }
     const sun = { x: W * 0.5, y: H * 0.48, radius: 10, depth: 12 }
-    // Realistic 390x844 phone named-room orbits and scaled captions where all 6 planets fit
-    // apart from fading held boxes throughout the turning sweep.
+    // Realistic 390x844 phone named-room orbits and scaled captions matching the tight central
+    // cluster on portrait phone (Corecyne Deep, Moririon Prime, Pyrdune IX, etc.).
     const bodies = [
-      { id: 'volcanic', orbitR: 62, speed: 0.16, phase: 0.2, radius: 8, nameW: 86, biomeW: 36 },
-      { id: 'desert', orbitR: 92, speed: 0.13, phase: 1.5, radius: 9, nameW: 112, biomeW: 44 },
-      { id: 'alpine', orbitR: 122, speed: 0.10, phase: 2.8, radius: 11, nameW: 116, biomeW: 42 },
-      { id: 'swamp', orbitR: 146, speed: 0.085, phase: 4.1, radius: 10, nameW: 84, biomeW: 38 },
-      { id: 'archipelago', orbitR: 166, speed: 0.072, phase: 5.2, radius: 9, nameW: 94, biomeW: 44 },
-      { id: 'ice', orbitR: 184, speed: 0.06, phase: 0.9, radius: 10, nameW: 98, biomeW: 44 },
+      { id: 'volcanic', orbitR: 46, speed: 0.16, phase: 0.2, radius: 9, nameW: 106, biomeW: 40 },
+      { id: 'desert', orbitR: 70, speed: 0.13, phase: 1.5, radius: 10, nameW: 132, biomeW: 48 },
+      { id: 'alpine', orbitR: 94, speed: 0.10, phase: 2.8, radius: 12, nameW: 136, biomeW: 46 },
+      { id: 'swamp', orbitR: 114, speed: 0.085, phase: 4.1, radius: 11, nameW: 102, biomeW: 42 },
+      { id: 'archipelago', orbitR: 132, speed: 0.072, phase: 5.2, radius: 10, nameW: 114, biomeW: 48 },
+      { id: 'ice', orbitR: 148, speed: 0.06, phase: 0.9, radius: 11, nameW: 118, biomeW: 48 },
     ]
 
     type SimMode = 'hard-400' | 'soft-220'
@@ -161,7 +161,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           return {
             id: b.id,
             x: W * 0.5 + Math.cos(ang) * b.orbitR * 0.92,
-            y: H * 0.48 + Math.sin(ang) * b.orbitR * 0.43,
+            y: H * 0.48 + Math.sin(ang) * b.orbitR * 0.36,
             radius: b.radius,
             depth: 12 - Math.sin(ang) * 4,
             visible: true,
