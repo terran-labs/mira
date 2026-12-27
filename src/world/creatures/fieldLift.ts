@@ -100,29 +100,35 @@ const ease = (v: number) => { const t = v < 0 ? 0 : v > 1 ? 1 : v; return t * t 
 /** How far a goat at that height has let its legs go, 0 to 1. */
 export const hangs = (lift: number) => ease((lift - .04) / .7)
 
-// With both at rest, test the two footprints on each pair of axes. The room kept for steering
-// and the extra room for a goat already up must not leave it in the air beside a parked car.
+// At rest the steering margin no longer counts. Project the whole hull onto the
+// ground, including the part of a tilted roof hanging out beyond the wheels.
 function overlaps(v: Comer, at: CreaturePose, scale: number, x: number, z: number): boolean {
   const half = (BODY.ahead + BODY.behind) * scale / 2, side = BODY.side * scale
   const centre = (BODY.ahead - BODY.behind) * scale / 2
-  x += centre * at.hx; z += centre * at.hz
-  const c = Math.abs(at.hx * v.hx + at.hz * v.hz), s = Math.abs(at.hx * v.hz - at.hz * v.hx)
-  return Math.abs(x * v.hx + z * v.hz) < v.long + half * c + side * s &&
-    Math.abs(z * v.hx - x * v.hz) < v.beam + half * s + side * c &&
-    Math.abs(x * at.hx + z * at.hz) < half + v.long * c + v.beam * s &&
-    Math.abs(z * at.hx - x * at.hz) < side + v.long * s + v.beam * c
+  const q = v.chassis ? new Quaternion().copy(v.chassis.rotation()) : undefined
+  const f = q ? new Vector3(0, 0, -1).applyQuaternion(q) : { x: v.hx, z: v.hz }
+  const r = q ? new Vector3(1, 0, 0).applyQuaternion(q) : { x: -v.hz, z: v.hx }
+  const u = q ? new Vector3(0, 1, 0).applyQuaternion(q) : { x: 0, z: 0 }
+  const mid = (v.top - v.under) / 2, height = (v.top + v.under) / 2
+  x += centre * at.hx - mid * u.x; z += centre * at.hz - mid * u.z
+  // A projected box can have six sides. Test both goat axes and the normal of
+  // each projected vehicle edge. The vertical edge vanishes on level ground.
+  const clear = (a: number, b: number) => {
+    const goat = half * Math.abs(a * at.hx + b * at.hz) + side * Math.abs(b * at.hx - a * at.hz)
+    const car = v.long * Math.abs(a * f.x + b * f.z) + v.beam * Math.abs(a * r.x + b * r.z) + height * Math.abs(a * u.x + b * u.z)
+    return a * a + b * b > 1e-12 && Math.abs(a * x + b * z) >= goat + car
+  }
+  return !clear(at.hx, at.hz) && !clear(-at.hz, at.hx) && !clear(-f.z, f.x) && !clear(-r.z, r.x) && !clear(-u.z, u.x)
 }
 
 let canopy: Surface | undefined
 const roofSoles: number[] = []
 /** Use the surface under each hoof, not the top of the box around the entire vehicle.
  * The Buggy's glass arches outside the solid ridge. Sample the same generated dome there. */
-function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, delta: (from: number, to: number) => number, soles: number[]): number {
+function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, delta: (from: number, to: number) => number, soles: number[]): number {
   const height = v.long + v.beam + v.top + v.under, down = new RAPIER.Ray({ x: 0, y: v.y + height, z: 0 }, { x: 0, y: -1, z: 0 })
   const inverse = new Quaternion().copy(body.rotation()).invert(), dir = new Vector3(0, -1, 0).applyQuaternion(inverse)
-  let highest = -Infinity
-  for (const [i, foot] of at.feet.entries()) {
-    const x = delta(v.x, foot.x), z = delta(v.z, foot.z)
+  const surface = (x: number, z: number) => {
     down.origin.x = v.x + x; down.origin.z = v.z + z
     let y = -Infinity
     for (let j = 0; j < body.numColliders(); j++) {
@@ -137,11 +143,22 @@ function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePo
       const hit = canopy.ray([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z], height * 2)
       if (hit) y = Math.max(y, down.origin.y - origin.distanceTo(new Vector3(...hit.point)))
     }
-    soles[i] = y
-    highest = Math.max(highest, y)
+    return y
   }
-  // A hoof beyond an edge cannot reach down to the road.
-  for (let i = 0; i < soles.length; i++) soles[i] = Number.isFinite(soles[i]) ? Math.max(-.12, soles[i] - highest) : 0
+  let highest = -Infinity
+  for (const [i, foot] of at.feet.entries()) {
+    soles[i] = surface(delta(v.x, foot.x), delta(v.z, foot.z))
+    highest = Math.max(highest, soles[i])
+  }
+  // At an overhang the nose or rump can be over the edge while all four
+  // feet miss. Use that edge's elevation instead of the centre of the box.
+  if (!Number.isFinite(highest)) {
+    const x = delta(v.x, at.x), z = delta(v.z, at.z)
+    for (const on of [BODY.ahead, 0, -BODY.behind]) for (const out of [-BODY.side, 0, BODY.side])
+      highest = Math.max(highest, surface(x + scale * (on * at.hx - out * at.hz), z + scale * (on * at.hz + out * at.hx)))
+  }
+  // A hoof beyond the roof cannot reach down to a bumper or the road.
+  for (let i = 0; i < soles.length; i++) soles[i] = highest - soles[i] <= .5 * scale ? soles[i] - highest : 0
   return Number.isFinite(highest) ? highest : v.y + v.top
 }
 
@@ -185,15 +202,7 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
       if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
       soon = Math.min(soon, t)
-      if (reaches) {
-        // On a continuous incline a tilted box is taller on a vertical line than
-        // along its own up axis. Only use the grade shared by both sides of the
-        // vehicle. A drop on one side alone says nothing about its tilt.
-        const grade = lean * (ground - there) > 0 ? Math.min(Math.abs(lean), Math.abs(ground - there)) / off : 0
-        const height = v.under + v.top
-        roof = Math.max(roof, foot + height, height * Math.hypot(1, grade))
-        meets = true
-      }
+      if (reaches) { roof = Math.max(roof, foot + v.under + v.top); meets = true }
       break
     }
   }
@@ -238,7 +247,7 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
       if (!it) continue
       if (it.soon < soon) { soon = it.soon; ride.id = v.id }
       const rest = !!it.parked && !seen
-      const need = rest && v.chassis ? roofUnder(v, v.chassis, at, delta, roofSoles) - at.y : it.roof + (rest ? 0 : OVER)
+      const need = rest && v.chassis ? roofUnder(v, v.chassis, at, scale, delta, roofSoles) - at.y : it.roof + (rest ? 0 : OVER)
       if (need <= to) continue
       to = need; parked = rest
       if (rest) for (let i = 0; i < at.feet.length; i++) ride.soles[i] = v.chassis ? roofSoles[i] : 0
@@ -300,5 +309,15 @@ export function applyFieldLift(ride: FieldLift, member: CreatureMember, land: Cr
     foot.y += (pose.y + up - foot.y) * hang + (pose.y + (ride.soles[i] ?? 0) - foot.y) * plant
     foot.swing += (.22 - foot.swing) * hang
     if (ride.lift > .02) foot.stance = ride.planted === 1 ? 1 : 0
+  }
+  // Lean with a tilted roof as the feet unfold. The fore and hind pairs
+  // give the pitch, the two sides the roll. Leave a level stand unchanged.
+  if (plant && ride.soles.length === 4) {
+    const [a, b, c, d] = ride.soles
+    const span = (legs[0].footX - legs[2].footX) * scale, width = (legs[0].footZ - legs[1].footZ) * scale
+    pose.y += plant * (a + b + c + d) / 4
+    const { pitch, roll } = member.spec.species.tilt ?? { pitch: .42, roll: .2 }
+    pose.pitch += plant * Math.max(-pitch, Math.min(pitch, Math.atan2(a + b - c - d, 2 * span)))
+    pose.roll += plant * Math.max(-roll, Math.min(roll, Math.atan2(b + d - a - c, 2 * width)))
   }
 }

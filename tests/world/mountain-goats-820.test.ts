@@ -82,13 +82,38 @@ function stoppedHull(world: RAPIER.World, { at, f, up, r, size }: ReturnType<typ
   world.createCollider(RAPIER.ColliderDesc.cuboid(beam, (top + under) / 2, long).setTranslation(0, (top - under) / 2, 0), body)
   return body
 }
+// On a tilted roof the lowest hoof is downhill. Extending its height across
+// the full width of the coat puts imaginary legs inside the uphill edge.
+// Sample the four joint chains and the middle of every bone instead.
+function legSamples(member: CreatureMember) {
+  const root = new THREE.Group()
+  root.scale.setScalar(member.spec.scale)
+  const { trunk, limbs } = goatSkeleton(root, member.spec.species.legs, trunkHeight(member), { hump: .1, head: 1 })
+  const rig = { root, trunk, legs: limbs, fold: limits.fold, tread: level }
+  const p = new THREE.Vector3(), previous = new THREE.Vector3()
+  return (pose: CreaturePose, points: number[][]) => {
+    applyCreaturePose(rig, member, pose)
+    applyCreatureLegs(rig, member, pose)
+    root.updateMatrixWorld(true)
+    for (const leg of limbs) for (const joint of [leg.upper, leg.lower, leg.cannon, leg.foot]) {
+      p.setFromMatrixPosition(joint.matrixWorld)
+      points.push(p.toArray())
+      if (joint !== leg.upper) points.push(previous.lerp(p, .5).toArray())
+      previous.copy(p)
+    }
+  }
+}
 /** How far a goat is inside a vehicle, metres: any of it from its hooves up to its back, by the shortest way out. Less than nothing when it is clear. */
-function inside(goat: CreaturePose, scale: number, { at, f, up, r, size }: ReturnType<typeof parkedOn>): number {
+function inside(goat: CreaturePose, scale: number, { at, f, up, r, size }: ReturnType<typeof parkedOn>, legs?: ReturnType<typeof legSamples>): number {
   const { ahead, behind, side } = BODY, p = new THREE.Vector3()
   let deepest = -Infinity
   const low = Math.min(...goat.feet.map(foot => foot.y)), points = goat.feet.map(({ x, y, z }) => [x, y, z])
-  for (const on of [ahead, .4, 0, -.4, -behind]) for (const out of [-side, side]) for (const high of [0, .4, .8])
-    points.push([goat.x + scale * (on * goat.hx - out * goat.hz), (Math.abs(on) > .5 ? goat.y + .5 * scale : low) + high * scale * (Math.abs(on) > .5 ? .5 : 1), goat.z + scale * (on * goat.hz + out * goat.hx)])
+  legs?.(goat, points)
+  for (const on of [ahead, .4, 0, -.4, -behind]) for (const out of [-side, side]) for (const high of [0, .4, .8]) {
+    const end = Math.abs(on) > .5
+    if (legs && !end && !high) continue
+    points.push([goat.x + scale * (on * goat.hx - out * goat.hz), (end ? goat.y + .5 * scale : low) + high * scale * (end ? .5 : 1), goat.z + scale * (on * goat.hz + out * goat.hx)])
+  }
   for (const [x, y, z] of points) {
     p.set(x, y, z).sub(at)
     deepest = Math.max(deepest, Math.min(size.long - Math.abs(p.dot(f)), size.beam - Math.abs(p.dot(r)), size.top - p.dot(up), p.dot(up) + size.under))
@@ -300,7 +325,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         while (creatureStanding(plan, g, m, began, seat) < 16) began += 1
         const { scale } = member.spec, { x: homeX, z: homeZ } = seat, offset = (m - 1.5) * .5, far = 9 + 2 * speed, ride = newFieldLift(), pose = newCreaturePose(4)
         const label = `band ${g} goat ${m}, ${size.long} m long, ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
-        let chassis: RAPIER.RigidBody | undefined, worst = ''
+        let chassis: RAPIER.RigidBody | undefined, legs: ReturnType<typeof legSamples> | undefined, worst = ''
         let heading = g + m * 2 + speed, was: Comer | undefined, deepest = -Infinity, high = 0, slid = 0, wall = 0, stopped = Infinity
         let x = homeX - Math.cos(heading) * far - Math.sin(heading) * offset, z = homeZ - Math.sin(heading) * far + Math.cos(heading) * offset, y = NaN
         for (let k = 0; k < (2 * far / speed + 8) / FRAME; k++) {
@@ -319,7 +344,10 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           x += hx * moves * FRAME; z += hz * moves * FRAME
           const car = parkedOn(ground, x, z, hx, hz, size), vy = Number.isNaN(y) ? 0 : (car.at.y - y) / FRAME
           y = car.at.y
-          if (k === stopped) chassis = stoppedHull(world, car)
+          if (k === stopped) {
+            chassis = stoppedHull(world, car)
+            if (car.steep > 0) legs = legSamples(member)
+          }
           was = comerOf({ id: 7, x: car.at.x, y, z: car.at.z, vx: hx * moves, vy, vz: hz * moves, heading: Math.atan2(-hx, -hz), chassis, ...size }, was, FRAME)
           const gone = k > stopped + 3 / FRAME
           if (stepFieldLift(ride, pose, scale, goatAhead.def.default, gone ? [] : [was], FRAME, across, ground, s => dueAt(plan, g, m, began + Math.min(15, k * FRAME + s)))) applyFieldLift(ride, member, ground, pose, k * FRAME)
@@ -327,7 +355,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           // No vehicle drives up a wall, nor is anybody's height over one that does to be believed until it is down again.
           if (gone) continue
           if (car.steep < .8) {
-            const depth = inside(pose, scale, car)
+            const depth = inside(pose, scale, car, ride.lift > 0 ? legs : undefined)
             if (depth > deepest) {
               deepest = depth
               worst = `frame ${k}, stop ${stopped}, slope ${car.steep.toFixed(2)}, lift ${ride.lift.toFixed(2)} m to ${ride.to.toFixed(2)} m`
@@ -836,22 +864,39 @@ it.each([30, 45, 60, 75, 90, 120, 144])('judge how a vehicle falls and turns the
   expect(Math.abs(comer!.turn - 1), 'radians a second it is off in the turn').toBeLessThan(.1)
 })
 
-it('plant the four hooves at different heights on a roof parked across an incline', ({ onTestFinished }) => {
-  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
-  onTestFinished(() => world.free())
-  const land = (x: number) => .08 * x
-  const box = parkedOn(land, 0, 0, 1, 0, LEVIATHAN), { x, y, z } = box.at
+function standOnIncline(world: RAPIER.World, grade: number, centre: number) {
+  const land = (x: number) => grade * x
+  const box = parkedOn(land, centre, 0, 1, 0, LEVIATHAN), { x, y, z } = box.at
   const car = comerOf({ id: 7, x, y, z, heading: -Math.PI / 2, chassis: stoppedHull(world, box), ...LEVIATHAN }, undefined, 0)
   const { member, pose } = one(1), ride = newFieldLift()
+  if (centre) Object.assign(member, { hx: 0, hz: 1 })
   const plan = { groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }
   for (let k = 0; k < 5 / FRAME; k++) {
     creaturePose(plan, 0, 0, k * FRAME, land, pose)
     stepFieldLift(ride, pose, 1, goatAhead.def.default, [car], FRAME, straight, land, () => pose)
     applyFieldLift(ride, member, land, pose)
   }
-  for (const foot of pose.feet) {
-    const height = new THREE.Vector3(foot.x, foot.y, foot.z).sub(box.at).dot(box.up)
-    expect(Math.abs(height - LEVIATHAN.top), 'distance to the tilted roof').toBeLessThan(.002)
+  return { pose, box }
+}
+
+it('plant all four hooves on a tilted roof and stay clear of its overhanging edge', ({ onTestFinished }) => {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  onTestFinished(() => world.free())
+  for (const grade of [.08, .39]) {
+    const { pose, box } = standOnIncline(world, grade, 0)
+    for (const foot of pose.feet) {
+      const height = new THREE.Vector3(foot.x, foot.y, foot.z).sub(box.at).dot(box.up)
+      expect(Math.abs(height - LEVIATHAN.top), 'distance to the tilted roof').toBeLessThan(.002)
+    }
+  }
+  const { pose, box } = standOnIncline(world, .39, 4.13)
+  expect(box.at.x - LEVIATHAN.long).toBeGreaterThan(BODY.side)
+  const uphill = pose.feet.filter(foot => foot.x > 0)
+  expect(uphill).toHaveLength(2)
+  for (const foot of uphill) {
+    const local = new THREE.Vector3(foot.x, foot.y, foot.z).sub(box.at)
+    expect(Math.abs(local.dot(box.f))).toBeLessThan(LEVIATHAN.long)
+    expect(Math.abs(local.dot(box.up) - LEVIATHAN.top)).toBeLessThan(.002)
   }
 })
 
