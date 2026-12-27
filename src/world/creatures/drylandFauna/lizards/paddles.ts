@@ -4,6 +4,8 @@ import { lodViewFactor } from '../../../lod/lodTransitions'
 import { prevailingWindHeading, prevailingWindStrength } from '../../../weather/wind'
 import { PLANT_SHADOW_LAYER } from '../../../terrain/plantShadows'
 import { DESERT_SHADOWS } from '../../../terrain/biomeFlora/biomeFloraMaterial'
+import { chainShape } from '../../../terrain/plantChain'
+import type { SpringPlantSite } from '../../../terrain/astraFloraPhysics'
 import { desertPlantReach } from '../../../terrain/biomeFlora/biomeFloraForest'
 import type { Ground } from '../../worldFauna/sculpt'
 import { paddleSkin, sheathGrid } from './paddleSkin'
@@ -45,7 +47,7 @@ export function paddleGeometry(level:number) {
 
 export type Blade={ x:number; y:number; z:number; bearing:number; pitch:number; roll:number }
 export type Harvest={ elapsed:number; period:number; board?:Blade }
-const fresh=new T.Color(0x8a955b), young=new T.Color(0x607651), stock=new T.Color(0x996035)
+const fresh=new T.Color(0x949c76), young=new T.Color(0x737f69), stock=new T.Color(0x996035)
 const ripe=new T.Color(0xe6bc56), straw=new T.Color(0xcf8635)
 
 export function grounded(x:number,z:number,a:number,length:number,h:Ground):Blade {
@@ -97,6 +99,28 @@ export function shedding(f:Fan,h:Ground,{elapsed:t,period,board}:Harvest) {
   return {p,grow,dry,sink,fall}
 }
 
+/** Fit one soft chain to the five permanent blades, two sides at each
+ * of two heights. A harvested leaf never leaves a sensor behind. */
+function fanShape(g:T.BufferGeometry) {
+  const model:Fan={x:0,z:0,age:1,seed:0,length:1.39,direction:Math.PI/2,landing:{x:0,z:0}}
+  const source=g.getAttribute('position'), points:number[]=[]
+  const v=new T.Vector3(), q=new T.Quaternion(), angles=new T.Euler()
+  let top=0
+  for (let i=1;i<6;i++) {
+    const leaf=attached(model,i,()=>0)
+    q.setFromEuler(angles.set(leaf.roll,-leaf.bearing,leaf.pitch,'YZX'))
+    for (let j=0;j<source.count;j++) {
+      v.fromBufferAttribute(source,j)
+      v.x+=.5
+      v.y*=.36
+      v.multiplyScalar(leaf.length).applyQuaternion(q)
+      points.push(v.x+leaf.x,v.y+leaf.y,v.z+leaf.z)
+      top=Math.max(top,v.y+leaf.y)
+    }
+  }
+  return chainShape(points,top,2,2)
+}
+
 export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boolean) {
   const skins=[paddleSkin(true,mobile),paddleSkin(false,mobile)]
   const capacity=Math.max(1,fans.length*8) // six blades, one loose and one stock
@@ -122,8 +146,19 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
   // follow their drawn poses even when the camera is looking past them.
   const caster=batch(1,true), batches=[...meshes,caster]
   const harvest=new Map<Fan,Harvest>()
+  const tilts=new Map<Fan,T.Quaternion>()
+  function springSites(ground:Ground):SpringPlantSite[] {
+    const shape=fanShape(meshes[2].geometry)
+    return fans.map(f=>{
+      const tilt=new T.Quaternion(), scale=(.9+.49*f.age)/1.39
+      tilts.set(f,tilt)
+      return {x:f.x,y:ground(f.x,f.z),z:f.z,yaw:Math.PI/2-f.direction,
+        girth:scale,scale,radius:1.55*scale,shape,tilt,soft:true,softBend:.72,wake:18}
+    })
+  }
   let held=NaN, heading=0, strength=0
   const axis=new T.Vector3(), offset=new T.Vector3(), bend=new T.Quaternion()
+  const part=new T.Quaternion(), side=new T.Vector3()
   function draw(t:number,camera:T.PerspectiveCamera,range=desertPlantReach(Infinity,mobile)) {
     if (held!==t) {
       held=t
@@ -158,6 +193,16 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
         const phase=(f.seed%221)+.34*index
         const wind=strength*(.058+.033*Math.sin(1.67*t+phase)+.011*Math.sin(3.1*t+phase))
         bend.setFromAxisAngle(axis,rooted*wind)
+        const tilt=tilts.get(f)
+        if (tilt && tilt.w<1) {
+          // The taller inner pair goes furthest. Let each leaf open out
+          // to its own side as well as leaning away from the bumper.
+          const give=rooted*(index<2 ? .29 : index<4 ? .63 : .93)
+          const spread=Math.hypot(tilt.x,tilt.z)*give*.85
+          side.set(Math.sin(p.bearing),0,-Math.cos(p.bearing))
+          bend.premultiply(part.setFromAxisAngle(side,spread))
+          bend.premultiply(part.identity().slerp(tilt,give))
+        }
         offset.set(p.x-f.x,p.y-ground,p.z-f.z)
         dummy.position.sub(offset).add(offset.applyQuaternion(bend))
         dummy.quaternion.premultiply(bend)
@@ -165,7 +210,7 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
       dummy.scale.set(length,length*(.36+dry*.64),length)
       dummy.updateMatrix()
       const wear=index===0 ? 1 : index===1 ? .86 : index===2 ? .4 : 0
-      place(d,color,rooted,wear*(1-dry))
+      place(d,color,rooted,wear*(1-dry),f.seed%17+index*2.4)
     }
     for (const f of fans) {
       const x=nearestImage(f.x,eye.x,size),z=nearestImage(f.z,eye.z,size)
@@ -212,6 +257,7 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
   function dispose() {
     for (const m of batches) { m.removeFromParent(); m.geometry.dispose(); m.dispose() }
     for (const skin of skins) skin.dispose()
+    tilts.clear()
     harvest.clear()
   }
   function* warm(camera:T.Camera) {
@@ -225,5 +271,5 @@ export function paddleBed(top:T.Group,fans:Fan[],size:number,h:Ground,mobile:boo
       yield m
     }
   }
-  return {meshes,caster,harvest,draw,warm,dispose}
+  return {meshes,caster,harvest,draw,warm,springSites,dispose}
 }

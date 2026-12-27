@@ -1,17 +1,18 @@
 import * as T from 'three/webgpu'
 import {
   attribute, float, Fn, If, mix, normalLocal, normalView, positionGeometry, positionLocal, positionView,
-  smoothstep, uv, varying, vec3,
+  renderGroup, smoothstep, uniform, uv, varying, vec3,
 } from 'three/tsl'
 import { applyCurve } from '../../../curve'
-import { DESERT_SHADOWS } from '../../../terrain/biomeFlora/biomeFloraMaterial'
+import { DESERT_SHADOWS, desertDaylight } from '../../../terrain/biomeFlora/biomeFloraMaterial'
+import { holdPlantAtNight } from '../../../terrain/barkGround'
 import { plantShadowMask } from '../../../terrain/plantShadows'
-import { rootInGround, usePlantIrradiance } from '../../../terrain/vegBlend'
+import { rootInGround, useMattePlantLighting, useRoughPlantLighting } from '../../../terrain/vegBlend'
 
 // The blade's grid can also wrap once around a stock. One more instance
 // per fan, in the same draw. From buried sand lip to old overlapping bases.
 const profile=[
-  [.44,-.085],[.34,.002],[.235,.04],[.173,.058],[.138,.076],
+  [.40,-.10],[.286,-.051],[.207,.008],[.157,.048],[.138,.076],
   [.145,.123],[.129,.182],[.067,.169],[.001,.128],
 ]
 function sheathVertex(turn:number,up:number) {
@@ -20,8 +21,10 @@ function sheathVertex(turn:number,up:number) {
   const radius=profile[i][0]*(1-k)+profile[i+1][0]*k
   const y=profile[i][1]*(1-k)+profile[i+1][1]*k
   const fold=Math.cos(6*a+2.7*up+.43*Math.sin(3*a))
+  // Only the small tongues of sand between old leaf bases break the surface.
+  const drift=Math.max(0,1-4*Math.abs(up-.25))*(.013*Math.cos(5*a+.31)+.011*Math.sin(3*a))
   const r=radius*(1+.07*Math.sin(3*a)+.054*fold+.13*(1-up)*Math.cos(a))
-  return new T.Vector3(r*Math.cos(a),y+.021*fold*Math.pow(Math.sin(Math.PI*up),2)*up,r*Math.sin(a))
+  return new T.Vector3(r*Math.cos(a),y+drift+.021*fold*Math.pow(Math.sin(Math.PI*up),2)*up,r*Math.sin(a))
 }
 
 export function sheathGrid(g:T.BufferGeometry,rings:number,across:number) {
@@ -43,13 +46,15 @@ export function sheathGrid(g:T.BufferGeometry,rings:number,across:number) {
   g.setAttribute('uv',new T.InterleavedBufferAttribute(data,2,6))
 }
 
+const daylight=uniform(1).setGroup(renderGroup).onRenderUpdate(desertDaylight)
+
 export function paddleSkin(near:boolean,mobile:boolean) {
   const mat=new T.MeshStandardNodeMaterial({side:T.DoubleSide,roughness:.79})
   mat.name=near?'Paddle fan veins':'Paddle fan'
   mat.userData.foliage=true
   if (mobile) mat.userData.leanFog='fx'
-  // x is the fraction still attached, or -1 for the stock. Its matrix
-  // carries only uniform size and translation. zw are the local sand grade.
+  // The blades carry attachment, wear and vein offset. The stock has
+  // x = -1, then uniform size and the local sand grade along both axes.
   const state=attribute('paddle','vec4')
   mat.positionNode=Fn(()=>{
     const p=positionLocal.toVar()
@@ -63,7 +68,7 @@ export function paddleSkin(near:boolean,mobile:boolean) {
     })
     return p
   })()
-  const season=varying(state.xy)
+  const season=varying(state.xyz)
   const t=uv().x, side=uv().y.abs()
   const blade=smoothstep(.13,.39,t).mul(smoothstep(0,.01,season.x.add(1)))
   const rim=smoothstep(.76,1,side).mul(blade)
@@ -92,10 +97,26 @@ export function paddleSkin(near:boolean,mobile:boolean) {
   }
   mat.colorNode=mix(vec3(.95,.84,.71),colour,smoothstep(-1,0,season.x))
   mat.maskShadowNode=plantShadowMask(DESERT_SHADOWS)
-  usePlantIrradiance(mat)
+  // Ground cover's backlight and pool of headlight, plus the same outdoor
+  // minimum on the unlit side. The rooted foot supplies its own share.
+  const back=blade.mul(t)
+  if (mobile) useMattePlantLighting(mat,back)
+  else useRoughPlantLighting(mat,back)
+  holdPlantAtNight(mat,float(0),float(1))
   // Exclude the fallen board. Otherwise it takes the sand's colour over
   // its entire length at the very moment a lizard should notice it.
-  rootInGround(mat,{layers:{shore:true},wood:float(1),takes:state.x.abs().greaterThan(.01)})
+  rootInGround(mat,{layers:{shore:true},wood:float(1),takes:state.x.abs().greaterThan(.01),skirt:true,reach:.84})
+  // The heart belongs to the plant. Only flecks along the midrib survive
+  // the fall. A fixed offset per blade keeps neighbouring breaks apart.
+  const attached=season.x.clamp(0,1)
+  const heart=smoothstep(.13,.24,t).mul(smoothstep(.24,.43,t).oneMinus())
+    .mul(smoothstep(.02,.62,side).oneMinus()).mul(attached)
+  const broken=smoothstep(.27,.93,t.mul(31).add(season.z).add(t.mul(13).sin()).sin())
+  const trace=smoothstep(.008,.097,side).oneMinus().mul(broken)
+    .mul(smoothstep(.31,.47,t)).mul(smoothstep(.79,.94,t).oneMinus())
+    .mul(attached.mul(.6).add(.4))
+  const light=heart.add(trace.mul(.72)).mul(daylight.oneMinus()).mul(smoothstep(-1,0,season.x))
+  mat.emissiveNode=vec3(.088,.036,.005).mul(light)
   applyCurve(mat,'instance')
   return mat
 }

@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
-import { describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createWorld, FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { drain } from '../../src/core/sliced'
 import { faunaRange } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
@@ -12,6 +13,7 @@ import { PuddleField } from '../../src/world/terrain/vegBlend'
 import { recordPaddleContacts, shadeSceneryContacts } from '../../src/world/terrain/sceneryFootprints'
 import { PLANT_SHADOW_LAYER } from '../../src/world/terrain/plantShadows'
 import { desertLayoutSteps } from '../../src/world/terrain/biomeFlora/desertLayout'
+import { BiomeFloraSystem } from '../../src/world/terrain/biomeFlora/BiomeFloraSystem'
 import { paddleStands, type Fan } from '../../src/world/creatures/drylandFauna/lizards/grove'
 import { territories } from '../../src/world/creatures/drylandFauna/lizards/habitat'
 import { paddleBed, shedding } from '../../src/world/creatures/drylandFauna/lizards/paddles'
@@ -20,6 +22,71 @@ import { sharedTerrain } from './sharedTerrain'
 const f:Fan={x:0,z:0,direction:0,length:1.35,seed:5,age:.8,landing:{x:1.83,z:0}}
 const slope=(x:number,z:number)=>.14*x-.07*z
 describe('Desert paddle fans',()=>{
+  beforeAll(initPhysics)
+
+  it('brushes a passing vehicle without a hard stop or lift, then releases it and the fan',()=>{
+    const data=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
+    const camera=new T.PerspectiveCamera(60,1), world=createWorld(0)
+    const forest=new BiomeFloraSystem(new T.Scene(),world,new HeightSampler(data),camera)
+    const bed=paddleBed(new T.Group(),[f],data.size,()=>0,false)
+    const sites=bed.springSites(()=>0), unplant=forest.registerFans(sites)
+    try {
+      const observer=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(48,1,0))
+      const car=world.createRigidBody(RAPIER.RigidBodyDesc.dynamic().setTranslation(0,.7,5))
+      world.createCollider(RAPIER.ColliderDesc.cuboid(.85,.48,1.4),car)
+      car.setLinvel({x:0,y:0,z:-5},true)
+      camera.position.z=4
+      bed.draw(0,camera)
+      forest.stepSprings(observer,FIXED_DT)
+      expect(world.colliders.len()).toBe(1)
+      const others=[car]
+      let bent=false, slowed=false
+      for (let i=0;i<Math.ceil(4/FIXED_DT);i++) {
+        const before=car.linvel().z
+        forest.stepSprings(observer,FIXED_DT,others)
+        world.step()
+        const v=car.linvel()
+        expect(Math.abs(v.x)+Math.abs(v.y)).toBeLessThan(1e-5)
+        expect(v.z).toBeGreaterThanOrEqual(before-1e-5)
+        expect(v.z).toBeLessThan(0)
+        slowed ||= v.z>before+1e-5
+        bent ||= sites[0].tilt.w<.9999
+      }
+      expect(bent).toBe(true)
+      expect(slowed).toBe(true)
+      expect(car.translation().z).toBeLessThan(-3)
+      expect(sites[0].tilt.w).toBeCloseTo(1,2)
+      unplant()
+      expect(world.colliders.len()).toBe(1)
+    } finally {unplant();bed.dispose();forest.dispose();world.free()}
+  })
+
+  it('parts the blades but leaves the falling leaf on its clock and the board where it lands',()=>{
+    const bed=paddleBed(new T.Group(),[f],1000,slope,false)
+    const [{tilt}]=bed.springSites(slope), camera=new T.PerspectiveCamera(60,1)
+    camera.position.z=4
+    function pose(elapsed:number,bend:number,board?:ReturnType<typeof shedding>['p']) {
+      tilt.setFromAxisAngle(new T.Vector3(1,0,0),bend)
+      bed.harvest.set(f,{elapsed,period:330,board})
+      bed.draw(40,camera)
+      const inner=new T.Matrix4(), loose=new T.Matrix4()
+      bed.meshes[0].getMatrixAt(4,inner)
+      bed.meshes[0].getMatrixAt(5,loose)
+      return {inner,loose}
+    }
+    try {
+      const before=pose(-2,0), pressed=pose(-2,.5)
+      expect(pressed.inner).not.toEqual(before.inner)
+      expect(pressed.loose).not.toEqual(before.loose)
+      expect(pose(-2,.5)).toEqual(pressed)
+      const resting=pose(0,0).loose, almost=pose(-.001,.5).loose
+      expect(pose(0,.5).loose).toEqual(resting)
+      for (const [i,v] of almost.elements.entries()) expect(v).toBeCloseTo(resting.elements[i],3)
+      const carried={x:2,y:1,z:.3,bearing:1,pitch:.1,roll:0}
+      expect(pose(12,.5,carried).loose).toEqual(pose(12,0,carried).loose)
+    } finally {bed.dispose()}
+  })
+
   it('keeps a distant stand on a phone with wildlife hidden, and holds its wind while paused',()=>{
     const root=new T.Group(), bed=paddleBed(root,[f],1000,slope,true)
     const camera=new T.PerspectiveCamera(60,1), saved=faunaRange.value

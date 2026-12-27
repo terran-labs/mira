@@ -7,7 +7,6 @@ import type { RAPIER } from '../../../core/physics'
 import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { viewState } from '../../../core/renderOptions'
 import { LOD_FADE_SHOWN } from '../../lod/lodFadeNode'
-import { terminatorLive } from '../../sky/terminator'
 import {
   AstraFloraPhysics,
   cachedAstraChainShape,
@@ -17,7 +16,7 @@ import {
 import type { HeightSampler } from '../sampler'
 import { desertAtlas, SIZE } from './biomeFloraAtlas'
 import { BiomeFloraForest, buildDesertVariant, desertPlantReach, emptyStats, type DesertVariant } from './biomeFloraForest'
-import { desertSurface } from './biomeFloraMaterial'
+import { desertDaylight, desertSurface } from './biomeFloraMaterial'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { seaLevel } from '../../seaLevel'
 import { PlantSpace } from '../plantSpace'
@@ -45,6 +44,7 @@ export class BiomeFloraSystem implements System {
   readonly group = new T.Group()
   private readonly warmGroup = new T.Group()
   private readonly physics: AstraFloraPhysics
+  private fans?: AstraFloraPhysics
   private resources?: {
     atlas: ReturnType<typeof desertAtlas>
     surface: ReturnType<typeof desertSurface>
@@ -79,7 +79,7 @@ export class BiomeFloraSystem implements System {
 
   constructor(
     scene: T.Scene,
-    world: RAPIER.World | undefined,
+    private readonly world: RAPIER.World | undefined,
     private readonly sampler: HeightSampler,
     private readonly camera: T.Camera,
     private readonly liquidTop?: (x: number, z: number) => number,
@@ -112,6 +112,22 @@ export class BiomeFloraSystem implements System {
   syncColliders(px: number, pz: number): void { this.physics.syncColliders(px, pz) }
   stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]): void {
     this.physics.stepSprings(body, dt, extraBodies)
+    this.fans?.stepSprings(body, dt, extraBodies)
+  }
+
+  /** Planned after the canopy. A change of forest detail must not remove
+   * the fans or reset their springs under a passing vehicle. */
+  registerFans(sites: readonly SpringPlantSite[]): () => void {
+    const size = this.sampler.data.size
+    this.fans?.dispose()
+    const stand = new AstraFloraPhysics(this.world, size)
+    this.fans = stand
+    stand.setSites(size, [], sites)
+    return () => {
+      if (this.fans !== stand) return
+      stand.dispose()
+      this.fans = undefined
+    }
   }
 
   setDrawDistance(metres: number): void {
@@ -382,7 +398,7 @@ export class BiomeFloraSystem implements System {
     if (this.pending) this.plant(mobile)
     if (!this.resources) return
     const { surface, forest } = this.resources
-    if (dt > 0) surface.daylight.value = T.MathUtils.smoothstep(terminatorLive.sun[1], -.055, .24)
+    if (dt > 0) surface.daylight.value = desertDaylight()
 
     forest.shadows.update(this.camera, true, this.dirty)
     this.camera.updateMatrixWorld()
@@ -418,6 +434,8 @@ export class BiomeFloraSystem implements System {
 
   dispose(): void {
     this.disposed = true
+    this.fans?.dispose()
+    this.fans = undefined
     this.revision++
     this.pending = false
     this.warmedForEntry = false

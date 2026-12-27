@@ -474,6 +474,7 @@ export class ProceduralTerrain implements Terrain {
       this.singingDune = yield* duneSteps(context)
       context.desertPlants = this.biomeFlora.canopySpace()
       context.desertPlantReach = () => this.biomeFlora.reach
+      context.desertSprings = sites => this.biomeFlora.registerFans(sites)
       context.desertStrip = dunePath(this.data)
     }
     this.fauna = yield* castSteps(context)
