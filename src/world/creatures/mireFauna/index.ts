@@ -1,4 +1,4 @@
-import { Group, type Mesh } from 'three/webgpu'
+import { Group, SkinnedMesh, type Mesh } from 'three/webgpu'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -22,8 +22,9 @@ import { memberOf, type MeetAbout, type Whereabouts } from '../meet'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
-import { frogSkin } from './skin'
-import { CAPYBARA_SIZE, frogPads, planMireSteps, type MirePlan } from './bank'
+import { treeFrogSkin } from './skin'
+import { CAPYBARA_SIZE, FROG_SCALE, frogPads, planMireSteps, type MirePlan } from './bank'
+import { frogLight } from './frogLight'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
@@ -54,10 +55,13 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   const top = new Group()
   top.name = 'Mire wildlife'
   scene.add(top)
-  const skin = frogSkin(mobile)
+  const skin = treeFrogSkin(mobile)
+  const light = frogLight(mobile)
+  top.add(light.mesh)
   const frogBatch = new FaunaBatch()
   // Until `dispose` can take it all back.
   made.drop = () => {
+    light.dispose()
     frogBatch.dispose()
     batch.dispose()
     top.removeFromParent()
@@ -83,7 +87,11 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   top.add(...roots)
   for (const { root } of family) root.userData.onLegs = true
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
-  yield* frogBatch.buildSteps(top,skin.fur,palette.polished,!mobile)
+  yield* frogBatch.buildSteps(top,skin.fur,skin.polished,!mobile)
+  // The detached coats at each distance use the same frog's call and daylight.
+  for (const mesh of top.children) if (mesh instanceof SkinnedMesh && mesh.material===skin.fur) {
+    mesh.userData.frog = mesh.skeleton.bones.find(bone=>bone.name==='throat')?.userData
+  }
   for (const {root,pivot} of frogs) if (pivot) {
     top.add(pivot)
     frogBatch.setCurveOwner(root,pivot)
@@ -130,6 +138,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     if (disposed) return
     yield* batch.warmMeshes(camera)
     yield* frogBatch.warmMeshes(camera)
+    yield light.mesh
     const field = pool[0]
     if (field) {
       field.prepareForWarm(camera)
@@ -239,12 +248,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         p.z = nearestImage(p.z,eye.z,data.size)-top.position.z
       }
       a.distance = ((p.x+top.position.x-eye.x)**2+(p.y-eye.y)**2+(p.z+top.position.z-eye.z)**2) /
-        (a.small ? .035 : 1)
-      a.root.visible = top.visible && a.distance < Math.max(far,a.firstSight)**2
+        (a.small ? .035*FROG_SCALE**2 : 1)
+      // Keep the calling pouch visible across a dark pond on phones too.
+      const range = a.small ? Math.max(far,34*reach/(Math.sqrt(.035)*FROG_SCALE)) : Math.max(far,a.firstSight)
+      a.root.visible = top.visible && a.distance < range**2
       if (a.root.visible) visible++
     }
-    // Each close coat adds one glossy draw. Give that draw to the closest
-    // animals first and leave room for every distant silhouette.
+    // The frog paints its glossy eye in the coat. Reserve a single draw
+    // across the whole pond for the contact shade and lanterns.
     if (visible) drawOrder.sort(nearest)
     // Even if the two banks meet, draw at most the original two trios.
     let frogsInView = 0
@@ -252,15 +263,16 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       a.root.visible = false
       visible--
     }
-    let close = mobile ? 12-visible : residents.length
+    let close = mobile ? 12-visible-Number(frogsInView>0) : residents.length
     for (const a of drawOrder) {
       if (!a.root.visible) continue
-      const near = a.distance < ((faunaDetail.value ? 7 : 4)*reach)**2
-      a.root.userData.level = near && close-- > 0 ? 0 : a.distance < (24*reach)**2 ? 1 : 2
+      const near = a.distance < ((a.small || faunaDetail.value ? 7 : 4)*reach)**2
+      a.root.userData.level = near && (a.small || close-- > 0) ? 0 : a.distance < (24*reach)**2 ? 1 : 2
     }
     if (!frozen && dt>0) contact()
     batch.sync()
     frogBatch.sync()
+    light.update(frogs,camera)
   }
   const unregister = registerWildlifeSource(visit => {
     if (top.visible) for (const {actor,kind,label,active} of residents)
@@ -284,6 +296,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     for (const a of residents) a.visual?.dispose()
     for (const field of pool) field.dispose()
     cooldowns.clear()
+    light.dispose()
     frogBatch.dispose()
     batch.dispose()
     top.removeFromParent()

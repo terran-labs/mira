@@ -53,10 +53,12 @@ export function bankPoint(bank: Bank, u: number, v: number, out: Site) {
 /** Eight ways round a stem. */
 const AROUND = [[1,0],[.707,.707],[0,1],[-.707,.707],[-1,0],[-.707,-.707],[0,-1],[.707,-.707]] as const
 
+export const FROG_SCALE = 1.6
+
 // The centre and height are in plant coordinates. Tilt is the outward normal.
 // The contact test checks this circle for the toes, in metres regardless of plant scale.
 function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
-  return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
+  return { centre: { x, z }, height, radius: .05*FROG_SCALE, tilt: new Vector3(nx,ny,nz) }
 }
 
 // The two ends of each hop are surface vertices shared by the near and middle leaves.

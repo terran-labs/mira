@@ -17,6 +17,7 @@ import { disturbanceListeners, DISTURBANCE_LASER, emitDisturbance } from '../../
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { setDayClock } from '../../src/world/sky/dayCycle'
+import { sunDayLength, sunSpatialScale, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
 import { createGrove, MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
@@ -34,7 +35,8 @@ import { sharedTerrain } from './sharedTerrain'
 
 const mire = PLANETS.find(p => p.id === 'swamp')!
 const settings = settingsForRecipe(mire)
-const saved = [qualityProfile,qualityLevel,worldSeaKind,faunaRange,faunaShield].map(p => [p.def.id,p.value] as const)
+const saved = [qualityProfile,qualityLevel,worldSeaKind,faunaRange,faunaShield,sunDayLength,sunSpatialScale,sunTimeOfDay]
+  .map(p => [p.def.id,p.value] as const)
 afterEach(() => {
   setDayClock(() => Date.now()/1000)
   for (const [id,value] of saved) params.set(id,value)
@@ -108,7 +110,8 @@ it.each([373048,1,4242,90210])('keeps the Mire family in step on safe ground thr
         expect(link.hx*Math.cos(yaw)-link.hz*Math.sin(yaw),'the link has her facing elsewhere at '+t).toBeGreaterThan(.999)
       }
       scene.updateMatrixWorld(true)
-      maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length)
+      const light = scene.getObjectByName('Mire frog shade and glow')!
+      maxDraws = Math.max(maxDraws,draws.filter(m => m.visible && m.name!=='Wildlife warm-up').length+Number(light.visible))
       for (let i=0; i<roots.length; i++) {
         const root = roots[i], {x,y,z} = root.position
         const ground = sampler.heightAt(x,z)
@@ -274,9 +277,41 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
     expect(flash.visible).toBe(true)
     expect(flash.position.distanceTo(at)).toBeLessThan(rider.userData.shieldBounds.radius)
     expect(sound).toEqual(flash.position)
+    // A distant caller used to be culled before its neighbours' leaves
+    // were in sight. Watch the actual far coats and the shared halo draw.
+    for (const p of [sunDayLength,sunSpatialScale,sunTimeOfDay]) params.set(p.def.id,0)
+    const light = scene.getObjectByName('Mire frog shade and glow') as T.InstancedMesh
+    const powers = light.geometry.attributes.frogLight
+    const callers = new Set<string>()
+    const start = 1800000000-family.plan!.offset
+    let clock = start
+    setDayClock(()=>clock)
+    camera.position.copy(at).y += 30
+    for (let j=0;j<120;j++) {
+      clock = start+j/8
+      family.update(3+j/8)
+      const speaking = drawn().filter(r=>r.getObjectByName('throat')!.userData.voice>0)
+      expect(speaking.length).toBeLessThanOrEqual(1)
+      if (!speaking.length) continue
+      const singer = speaking[0]
+      const coat = scene.getObjectByName(singer.name+', far coat')!
+      expect(coat.visible).toBe(true)
+      expect(coat.userData.frog).toBe(singer.getObjectByName('throat')!.userData)
+      expect(light.visible).toBe(true)
+      expect(light.count).toBe(1)
+      expect(powers.getX(0)).toBeGreaterThan(0)
+      if (singer.name.includes('ripple')) callers.add(singer.name)
+    }
+    expect(callers.size).toBeGreaterThan(1)
+    params.set(sunTimeOfDay.def.id,12)
+    for (let j=0;j<120;j++) {
+      clock = start+j/8
+      family.update(18+j/8)
+      expect(light.visible).toBe(false)
+    }
     pads.dispose()
     pads = undefined
-    family.update(3)
+    family.update(34)
     expect(count()).toBe(6)
     expect(rider.visible).toBe(false)
     expect(flash.visible).toBe(false)

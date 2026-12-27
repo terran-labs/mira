@@ -1,6 +1,9 @@
-import { materialColor, mix, positionWorld, smoothstep, uniform } from 'three/tsl'
+import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three/webgpu'
+import { materialColor, mix, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { materials, type Coat } from '../worldFauna/sculpt'
+import { frogIris } from './iris'
 
 /** The waders and swimmers share a coat, but the water can be at a
  * different height under each of them. Dry ground gives a positive offset.
@@ -23,4 +26,31 @@ export function frogSkin(mobile: boolean) {
   palette.fur.bumpMap = null
   palette.fur.roughness = .38
   return palette
+}
+
+// Manatees use the plain skin above. Only frogs need the eye tile.
+export function treeFrogSkin(mobile: boolean) {
+  const palette = frogSkin(mobile)
+  const lens = new DataTexture(frogIris(96),96,96)
+  lens.colorSpace = SRGBColorSpace
+  lens.magFilter = LinearFilter
+  lens.minFilter = LinearMipmapLinearFilter
+  lens.generateMipmaps = true
+  lens.needsUpdate = true
+  const eye = uv().x.lessThan(-4)
+  const night = uniform(0).onObjectUpdate(({object}) => object?.userData.frog?.night ?? 0)
+  const voice = uniform(0).onObjectUpdate(({object}) => object?.userData.frog?.voice ?? 0)
+  const coord = uv().add(vec2(8,0))
+  const tile = texture(lens,coord)
+  const radius = coord.sub(.5).mul(2.4).div(vec2(.69,mix(.395,.642,night))).length()
+  const soft = radius.fwidth().mul(.5).clamp(.08,.55)
+  const gold = smoothstep(soft.oneMinus(),soft.add(1),radius)
+  const iris = mix(mix(vec3(.004,.009,.01),tile.rgb,gold),vec3(1,1,.87),tile.a)
+  const {fur} = palette
+  fur.colorNode = eye.select(iris,materialColor.rgb)
+  // Even at full pressure this stays below the bud's 1.55 red peak.
+  const amber = vec3(1,.35,.06).mul(voice).mul(uv().y)
+  const pouch = uv().x.greaterThan(15).select(amber,vec3(0))
+  fur.emissiveNode = eye.select(iris.mul(.14).add(vec3(tile.a).mul(.44)),pouch)
+  return {...palette,dispose() { deferTextureDispose(lens); palette.dispose() }}
 }

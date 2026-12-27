@@ -9,7 +9,7 @@ import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
 import { sunTilt } from '../../sky/skyParams'
-import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, frogSeats, lane, LAWN_WALK, lawnPoint, rippleRest, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
+import { bankPoint, CALF_ASIDE, CALF_BEHIND, edge, FROG_SCALE, frogSeats, lane, LAWN_WALK, lawnPoint, rippleRest, type Bank, type FrogPlant, type Lawn, type MirePlan } from './bank'
 import {
   buildCapybara, buildTreeFrog, greatBlueHeron,
   type CapybaraPose, type HeronPose, type TreeFrogPose,
@@ -350,12 +350,16 @@ function bankHop(plant: FrogPlant, i: number, world: Vector3) {
 }
 
 export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
-  const {root,model} = buildTreeFrog(ctx)
+  const {root,model} = buildTreeFrog(ctx,FROG_SCALE)
+  const throat = root.getObjectByName('throat')!
   root.name = 'Tree frog '+(plant?.kind ?? 'ripple')+' '+(i+1)
   // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
   root.rotation.order = 'YXZ'
   const world = new Vector3(0,1,0)
   const bank = plant && bankHop(plant,i,world)
+  // Give each neighbour a turn in the room's round, even if the banks
+  // meet. An empty pad or a frog mid-hop leaves a pause in the chorus.
+  const slot = i+(plant ? plant.kind==='crown' ? 3 : 6 : 0)
   // The planet bends each blade about its instance origin. Bending the
   // frog vertex by vertex instead can bury its feet a centimetre deep.
   const hop = plant ? undefined : padHop(i)
@@ -416,18 +420,20 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     }
     ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-(bank?.climb ?? 1)*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
-    root.position.addScaledVector(up,model.stand+HOP_HEIGHT*4*u*(1-u))
+    // The two contact faces and spring trigger stay fixed on the plant.
+    const height = HOP_HEIGHT*4*u*(1-u)
+    root.position.addScaledVector(up,(model.stand+height)*FROG_SCALE)
+    root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
     p.cling = steep ? 1 : 0
-    // One caller and two answers, a third of a period apart. At dusk
-    // the throat inflates quickly, then takes longer to soften again.
-    const beat = mod(frame.t-.8*i,2.4)
+    const beat = mod(frame.t-slot*4/3,12)
     const night = pad ? chorus(frame.now,pad.p.x,frame.size) : frame.night
-    p.call = night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
+    throat.userData.night = night
+    p.call = night*rise(beat,0,.34)*(1-rise(beat,.42,1.19))*(1-p.crouch)
     p.headYaw = .2*Math.sin(frame.now*.94+3*i)+glance(root,frame,i)
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)
   }
-  return {root,pose,pivot}
+  return {root,pose,pivot,throat}
 }
