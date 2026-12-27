@@ -152,15 +152,16 @@ describe('underwater meet links (#1259)', () => {
       for (const [label, aspect] of [['desktop', 1280 / 720], ['phone', 390 / 844]] as const) {
         const start = meetReply('garden-eel', ask, T, ground, aspect)
         expect(start?.position, `${label}: no seabed start`).toBeDefined()
-        expect(start?.pose, `${label}: no underwater lens`).toBeDefined()
-        const pos = start!.position!, pose = start!.pose!
+        if (!start?.position) continue
+        expect(start.pose, `${label}: no underwater lens`).toBeDefined()
+        const pos = start.position, pose = start.pose!
         // Parked safely underwater on the sand bed, lens comfortably below the surface.
         expect(sea - pos.y, `${label}: vehicle not submerged on seabed`).toBeGreaterThanOrEqual(1.5)
         expect(sea - pose.y, `${label}: lens too close to water surface`).toBeGreaterThanOrEqual(0.3)
         expect(pose.y - ground.heightAt(pose.x, pose.z), `${label}: lens clips bed`).toBeGreaterThan(LINK_POSE_CLEAR)
 
         // Focal eel framed at >= 40 pt on upright phone and clearly visible on desktop.
-        const at = ask(T + MEET_LATER, start!.follow ?? 'garden-eel')!
+        const at = ask(T + MEET_LATER, start.follow ?? 'garden-eel')!
         const feet = meetThrough(pose, at.x, at.y, at.z, aspect, data.size)
         const head = meetThrough(pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, data.size)
         expect(feet.ahead, `${label}: behind lens`).toBeGreaterThan(2)
@@ -171,7 +172,7 @@ describe('underwater meet links (#1259)', () => {
         }
 
         // Vehicle stands far enough from the colony that the eels do not sink into the sand.
-        const colIdx = start!.follow?.includes(':') ? Number(start!.follow.split(':')[1]) : 0
+        const colIdx = start.follow?.includes(':') ? Number(start.follow.split(':')[1]) : 0
         const col = seaPlan.eels.dwellers[colIdx]
         const eels = colonyEels(col.seed)
         const omegaBody = [{ x: pos.x, y: pos.y + 1, z: pos.z, radius: 2.4 }]

@@ -395,6 +395,8 @@ async function main(): Promise<void> {
   })
 
   let worldAttached = false
+  let initialChoiceKind: string | undefined
+  const linkVehicle = !saved && !query.has('vehicle') ? linkStart.vehicle : undefined
   let setPlayer!: (player: Vehicle) => void
   let terrain!: ReturnType<typeof createTerrain>
   let environment!: ReturnType<typeof createEnvironment>
@@ -445,8 +447,7 @@ async function main(): Promise<void> {
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
     // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259), then a matching resume or saved preference.
     const choice = readVehicleChoice()
-    const initialChoiceKind = choice.vehicleKind
-    const linkVehicle = !saved && !query.has('vehicle') ? linkStart.vehicle : undefined
+    initialChoiceKind = choice.vehicleKind
     const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
