@@ -168,7 +168,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
         })
         const candidates: CaptionCandidate[] = places.flatMap((place, idx) => {
           const b = bodies[idx]
-          const s = captionScale(place.radius)
+          const s = captionScale(place.radius, 0)
           const options = captionOptions(place, {
             scale: s,
             name: { width: b.nameW * s, height: 14 * s },
