@@ -10,7 +10,7 @@
  * its shield or its own steps have to keep it out of the car. A link with `meet=` decides who comes first.
  *
  * It reports what a player would call a fault, and nothing else:
- *   an animal's body inside the car, an animal or the car that jumps over half a metre in one frame, the car moved
+ *   an animal's body inside the car by more than a brush, an animal or the car that jumps over half a metre in one frame, the car moved
  *   while it is parked, an error of the page, and a drive that met nobody.
  * Writes drive.json and four pictures of each animal into OUT, the last as the car meets it, and one more as the first of
  * its bones enters the car.
@@ -27,6 +27,8 @@ const KINDS = 5, REACH = 140, ENOUGH = 240
 const RUN = 26, ORDINARY = 12
 /** A jump, metres in one frame, and how far a parked car may settle on its springs. */
 const JUMP = .5, SETTLES = .15
+/** How far a leg or a nose may reach into the car, metres, and still pass for a brush: the limit of #1065 for every animal. */
+const BRUSH = .25
 
 const [address, out] = process.argv.slice(2)
 if (!address || !out) { console.error('Usage: node tools/real-drive.mjs LINK OUT'); process.exit(1) }
@@ -136,6 +138,16 @@ function watch(JUMP) {
   }
 
   const p = new V(), nearTo = new V()
+  /** The shortest way out of the car to one of its sides, metres, or -1 outside. Up and down do not count: the solid shapes are flat, and a joint on the cabin floor would pass for a brush. */
+  const inTheCar = (p, solids, q) => {
+    const round = solids.filter(one => one.containsPoint(p))
+    let least = round.length ? Infinity : -1
+    if (round.length) for (let k = 0; k < 16; k++) {
+      const dir = new V(Math.cos(k * Math.PI / 8), 0, Math.sin(k * Math.PI / 8)).applyQuaternion(q)
+      least = Math.min(least, Math.max(...round.map(one => one.castRay({ origin: p, dir }, 20, false))))
+    }
+    return least
+  }
   let last = begun, was = null, before = 0
   const frame = () => {
     // What is drawn now was moved by this frame or by the one before it, whichever way round the two are called.
@@ -181,8 +193,7 @@ function watch(JUMP) {
       for (const bone of body.bones) {
         nearTo.setFromMatrixPosition(bone.matrixWorld)
         p.set(c.x + short(nearTo.x - c.x), nearTo.y, c.z + short(nearTo.z - c.z))
-        let deep = -1
-        for (const one of solids) if (one.containsPoint(p)) { const rim = one.projectPoint(p, false)?.point; deep = Math.max(deep, rim ? Math.hypot(rim.x - p.x, rim.y - p.y, rim.z - p.z) : 0) }
+        const deep = inTheCar(p, solids, m.player.body.rotation())
         if (deep < 0) continue
         inside++
         if (where && deep <= where.deep) continue
@@ -298,14 +309,23 @@ try { await keys(); if (start) seen = await page.evaluate(() => { const { faults
 await browser.close().catch(() => {})
 
 if (!visited.length) faults.push('no animal to drive up to')
+const contacts = [], brushes = []
 for (const { what, who, at, until, frames, worst, times } of seen.faults) {
-  faults.push(`${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames`)
-  for (const t of times ?? []) faults.push(`  ${who} second ${t.at} to ${t.until}, ${t.frames} frames, ${t.bones} bones: deepest ${t.joint}, ${t.deep} m in the car at second ${t.second}, ${Math.abs(t.aside)} m ${t.aside < 0 ? 'left' : 'right'} of the middle, ${Math.abs(t.ahead)} m ${t.ahead < 0 ? 'behind' : 'ahead of'} it, ${t.up} m up; car ${t.enters} m/s as it went in after a frame of ${t.frame} ms, ${t.speed} m/s then`)
+  const line = `${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames`
+  ;(times && !times.some(one => one.deep > BRUSH) ? brushes : faults).push(line)
+  for (const t of times ?? []) contacts.push(`${who} second ${t.at} to ${t.until}, ${t.frames} frames, ${t.bones} bones: deepest ${t.joint}, ${t.deep} m in the car at second ${t.second}, ${Math.abs(t.aside)} m ${t.aside < 0 ? 'left' : 'right'} of the middle, ${Math.abs(t.ahead)} m ${t.ahead < 0 ? 'behind' : 'ahead of'} it, ${t.up} m up; car ${t.enters} m/s as it went in after a frame of ${t.frame} ms, ${t.speed} m/s then`)
 }
 if (errors.length) faults.push(`${errors.length} errors: ${JSON.stringify(errors.slice(0, 4))}`)
-writeFileSync(join(out, 'drive.json'), JSON.stringify({ link: link.href, start, visited, faults, errors, pictures, notes, seen }, null, 1))
+writeFileSync(join(out, 'drive.json'), JSON.stringify({ link: link.href, start, visited, faults, brushes, contacts, errors, pictures, notes, seen }, null, 1))
 console.log(`DRIVE ${link.search}: met ${visited.join(', ') || 'nobody'} in ${at()} s; slowest frame ${(1000 * seen.slowest).toFixed(0)} ms`)
 for (const [who, off] of Object.entries(seen.nearest)) if (off < 12) console.log(`NEAREST ${who} ${off} m`)
+// The pass line of an animal: none deeper. Each time its body goes in counts once, by its deepest joint.
+for (const [who, off] of Object.entries(seen.nearest)) if (off < 12) {
+  const times = seen.faults.filter(one => one.who === who).flatMap(one => one.times ?? []), deeper = times.filter(one => one.deep > BRUSH).length
+  console.log(`CONTACTS ${who}: ${deeper} deeper than ${100 * BRUSH} cm, ${times.length - deeper} shallower`)
+}
+for (const contact of contacts) console.log(`CONTACT ${contact}`)
+for (const brush of brushes) console.log(`BRUSH ${brush}`)
 for (const fault of faults) console.log(`FAULT ${fault}`)
-console.log(faults.length ? `DRIVE FAULTS ${faults.filter(one => !one.startsWith(' ')).length}` : 'DRIVE CLEAN')
+console.log(faults.length ? `DRIVE FAULTS ${faults.length}` : 'DRIVE CLEAN')
 process.exit(faults.length ? 1 : 0)
