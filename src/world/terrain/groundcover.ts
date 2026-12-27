@@ -80,6 +80,7 @@ import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
+import { permitsRoot } from './surface'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
@@ -2348,6 +2349,7 @@ class Layer {
     if (this.rootCover) rootCover = this.rootCover(g, h, p)
     else this.spec.grow(g, h, p)
     if (!(p.scale > 0)) return Math.round(rootCover)
+    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]

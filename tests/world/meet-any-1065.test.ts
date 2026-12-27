@@ -406,10 +406,11 @@ describe('a link to an animal', () => {
   // Both were true alone: plants set out late move a start (#1065), and those who arrive together are told apart by their slot (#1274).
   // Lost together, twelve friends would land on one spot as their covers lift, or against a tree.
   it('keeps twelve who open one link together apart and off the plants, once more as their covers lift', () => {
-    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value, planted: string[] = []
+    const hour = sunTimeOfDay.value, epoch = sunDayEpoch.value
     try {
       for (const [name, at, times] of [['yeti', 17.1, 1], ['tortoise', 10, 6]] as const) {
         const planet = MEET[name].planet, { fauna, ground, size, open } = worldOf(planet)
+        const late = new AstraFloraPhysics(bodies, size)
         try {
           const home = fauna!.whereabouts(name, T)!
           sunTimeOfDay.value = planetHourFor(home.x, size, at, T); sunDayEpoch.value = T
@@ -423,7 +424,13 @@ describe('a link to an animal', () => {
             const links = Array.from({ length: 12 }, () => readLinkStart(new URLSearchParams(`planet=${planet}&meet=${name}`), () => {}))
             const first = links.map((link, slot) => link.take(ask(slot, [], false))!.position)
             const blocked = (p: { x: number; z: number }) => !ground.clear!(p.x, p.z, 2.6)
-            if (first.some(blocked)) planted.push(`${name} ${i}`)
+            // A soil change can leave every provisional spot clear. On the last Fire visit,
+            // register a solid trunk at a friend's spot after the links choose their starts.
+            if (name === 'tortoise' && i === times - 1) {
+              const friend = first[1]
+              late.setSites(size, [{ ...friend, radius: 0.5, height: 4 }], [])
+              expect(blocked(friend), 'the late trunk must obstruct the provisional start').toBe(true)
+            }
             set = true
             const good = (places: { x: number; y: number; z: number }[], how: string) => places.forEach((p, a) => {
               expect(blocked(p), `${name} ${i}, ${how}: visitor ${a} stands at something solid`).toBe(false)
@@ -435,9 +442,8 @@ describe('a link to an animal', () => {
             links.forEach((link, slot) => { places[slot] = link.again(ask(slot, places.filter((_, other) => other !== slot), true))?.position ?? places[slot] })
             good(places, 'one after another')
           }
-        } finally { fauna?.dispose() }
+        } finally { late.dispose(); fauna?.dispose() }
       }
-      expect(planted.length, 'no first start stood at a plant, so this says nothing about them').toBeGreaterThan(0)
     } finally { sunTimeOfDay.value = hour; sunDayEpoch.value = epoch }
   }, 120_000)
 

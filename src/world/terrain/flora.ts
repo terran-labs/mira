@@ -1786,7 +1786,7 @@ function volcanicLayers(): LayerSpec[] {
       // Anemones, in groves that share a colour, densest along the lava.
       n: 48, spacing: 3.2, geometry: anemone(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.03 + 0.6 * c.flow
@@ -1800,7 +1800,7 @@ function volcanicLayers(): LayerSpec[] {
       // Tube clumps, where the anemones are not, and in rings round the pools.
       n: 64, spacing: 3.2, geometry: tubes(), ownRockRule: true, clumps: false,
       grow(c, h, out) {
-        // Bare rock grows nothing, unless lava runs close by and feeds it.
+        // Thin the growth on cooling banks. GroundCover checks the final root against the soil.
         if (c.rock > 0.9 && c.flow < 0.3) return
         const roll = unit(h, 22)
         const base = 0.025 + 0.4 * c.flow
