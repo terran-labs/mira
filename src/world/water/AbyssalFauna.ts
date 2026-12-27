@@ -24,12 +24,13 @@
  *
  * Cost: two instanced draws, allocated once and kept in the scene with no live instances, so
  * their pipelines compile with everything else at load. Per frame the CPU moves only the few
- * dozen creatures within sight of the camera and uploads three small instance buffers per family.
+ * dozen creatures within sight of the camera and uploads three small instance buffers per family and one palette of manta poses.
  */
+import { MantaRig } from './mantaRig'
 import { registerAcrossWater, unregisterAcrossWater } from './acrossSurface'
 import { registerMantaFocusDepth } from './mantaFocusDepth'
 import * as T from 'three/webgpu'
-import { Fn, If, attribute, cameraPosition, cos, float, inverseSqrt, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
+import { Fn, If, attribute, cameraPosition, cos, float, fwidth, instanceIndex, inverseSqrt, mix, positionLocal, positionWorld, renderGroup, sin, smoothstep, time, uniform, vec2, vec3, vec4, wgslFn } from 'three/tsl'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -1110,59 +1111,67 @@ export function jellyShape(): Shape {
   return s
 }
 
-/** Where a manta's wing meets the water ahead of and behind it, at `a` of the way out to the tip. */
-const leading = (a: number) => -0.6 + 0.75 * a ** 1.5 - 0.11 * Math.exp(-(((a - 0.14) / 0.05) ** 2))
-const trailing = (a: number) => 0.5 - 0.3 * a - 0.05 * Math.sin(a * Math.PI)
-
-/**
- * One manta of half span 1, nose toward -z: a single sheet with a low hump along the spine,
- * two small lobes ahead of the mouth and a whip of a tail. Part: (0 spine to 1 wingtip, 0
- * leading to 1 trailing edge or tail root to tip, 0 wing or 1 tail, 0 at the outline to 1
- * well inside it).
- */
-export function mantaShape(): Shape {
-  const s = newShape(), SPANS = [0, 0.08, 0.14, 0.2, 0.35, 0.5, 0.65, 0.8, 0.92, 1], ROWS = 5
-  const columns = [...SPANS.slice(1).reverse().map(a => -a), ...SPANS]
-  const invRows = 1 / ROWS
-  for (let ci = 0; ci < columns.length; ci++) {
-    const xn = columns[ci], a = Math.abs(xn)
-    const lead = leading(a), spanZ = trailing(a) - lead
-    const hBase = 0.13 * (1 - a) ** 1.5, edgeA = (1 - a) * 3
-    for (let r = 0; r <= ROWS; r++) {
-      const c = r * invRows, z = lead + spanZ * c
-      s.position.push(xn, hBase * Math.sin(Math.PI * c) ** 0.8, z)
-      s.normal.push(0, 1, 0)
-      s.part.push(a, c, 0, Math.min(1, Math.min(c, 1 - c) * 2, edgeA))
-    }
-  }
-  for (let i = 0; i < columns.length - 1; i++) for (let r = 0; r < ROWS; r++) {
-    const a = i * (ROWS + 1) + r, b = a + ROWS + 1
-    s.index.push(a, a + 1, b, b, a + 1, b + 1)
-  }
-  const base = s.position.length / 3, STEPS = 6
-  for (let i = 0; i <= STEPS; i++) for (const side of [-1, 1]) {
-    const t = i / STEPS
-    s.position.push(side * (0.02 * (1 - t) + 0.003), 0.02 * (1 - t), 0.48 + t * 1.05)
-    s.normal.push(0, 1, 0)
-    s.part.push(0, t, 1, 0)
-  }
-  for (let i = 0; i < STEPS; i++) { const a = base + i * 2; s.index.push(a, a + 1, a + 2, a + 2, a + 1, a + 3) }
-  return s
+/** The back and belly belong to the skin. A rolling fin shows both at once.
+ * Only the centre of the disc pays for the eye, gill slits and belly spots. */
+function mantaCoat(uv: T.Node<'vec4'>) {
+  const span = uv.x.abs(), chord = uv.y, face = uv.w
+  return Fn(() => {
+    const out = vec3(.043, .072, .12).toVar()
+    const pixel = fwidth(uv.xy).length().toVar()
+    If(uv.z.lessThan(.5), () => {
+      const pale = smoothstep(-.03, .55, face.negate()).mul(float(1).sub(smoothstep(.44, .995, span).mul(.8))).toVar()
+      const shoulder = smoothstep(.102, .19, span).mul(float(1).sub(smoothstep(.22, .465, span)))
+        .mul(float(1).sub(smoothstep(.026, float(.134).sub(span.mul(.06)), chord.sub(.232).add(span.mul(.17)).abs())))
+      out.assign(vec3(.015, .044, .091).add(vec3(.57, .59, .51).mul(pale))
+        .add(vec3(.132, .207, .249).mul(shoulder).mul(float(1).sub(pale))))
+      If(span.lessThan(.205), () => {
+        const detail = float(1).sub(smoothstep(.012, .05, pixel))
+        If(chord.lessThan(.065), () => {
+          const mouth = float(1).sub(smoothstep(.004, .022, chord)).mul(float(1).sub(smoothstep(.113, .137, span)))
+          const eye = vec2(span.sub(.175), chord.sub(.031)).div(vec2(.018, .021)).length()
+          const iris = float(1).sub(smoothstep(.78, 1.04, eye)).mul(smoothstep(.02, .126, face))
+          const glint = vec2(span.sub(.18), chord.sub(.032)).div(vec2(.005, .003)).length()
+          const wet = float(1).sub(smoothstep(.4, 1, glint)).mul(detail).mul(.91).add(.0015)
+          out.assign(mix(mix(out, vec3(.005), mouth.mul(.96)), vec3(wet), iris))
+        }).ElseIf(face.lessThan(0), () => {
+          const g = chord.sub(.105).add(span.sub(.104).mul(span.sub(.104)).mul(7)).toVar()
+          const gill = float(1).sub(smoothstep(.06, .18, g.div(.058).fract().sub(.5).abs()))
+            .mul(smoothstep(.037, .074, span)).mul(float(1).sub(smoothstep(.114, .16, span)))
+            .mul(smoothstep(.005, .02, g)).mul(float(1).sub(smoothstep(.273, .293, g)))
+          // Offset the marks on one flank so the two halves do not mirror each other.
+          const side = uv.x.lessThan(0).select(1, 0)
+          const spot = (x: number, y: number, r: number) => {
+            const delta = vec2(span.sub(x).sub(side.mul(.016)), chord.sub(y).sub(side.mul(x * .81 - .049)))
+            return float(1).sub(smoothstep(.66 * r, r, delta.length()))
+          }
+          const spots = spot(.039, .485, .017).add(spot(.062, .521, .008)).add(spot(.018, .517, .01))
+            .add(spot(.105, .584, .021)).add(spot(.025, .665, .014)).add(spot(.127, .64, .009))
+          out.mulAssign(float(1).sub(gill.mul(.78).add(spots.mul(.86)).mul(pale).mul(detail).clamp()))
+        })
+      })
+    }).ElseIf(uv.z.greaterThan(1.5), () => {
+      const tone = smoothstep(-.39, .67, face.negate()).mul(.53).add(.11).add(smoothstep(.75, 1, chord).mul(.079))
+      out.assign(vec3(.45, .69, .8).mul(tone))
+    })
+    return out
+  })()
 }
 
 type Batch = T.Mesh<T.InstancedBufferGeometry, T.MeshBasicNodeMaterial>
 
 function batch(
-  shape: Shape,
+  shape: Shape | T.InstancedBufferGeometry,
   buffers: readonly [Float32Array, Float32Array, Float32Array],
   material: T.MeshBasicNodeMaterial,
   name: string,
 ): Batch {
-  const g = new T.InstancedBufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
-  g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
-  g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
-  g.setIndex(shape.index)
+  const g = shape instanceof T.InstancedBufferGeometry ? shape : new T.InstancedBufferGeometry()
+  if (!(shape instanceof T.InstancedBufferGeometry)) {
+    g.setAttribute('position', new T.Float32BufferAttribute(shape.position, 3))
+    g.setAttribute('normal', new T.Float32BufferAttribute(shape.normal, 3))
+    g.setAttribute('faunaPart', new T.Float32BufferAttribute(shape.part, 4))
+    g.setIndex(shape.index)
+  }
   g.setAttribute('faunaAt', new T.InstancedBufferAttribute(buffers[0], 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('faunaPose', new T.InstancedBufferAttribute(buffers[1], 4).setUsage(T.StreamDrawUsage))
   g.setAttribute('faunaTint', new T.InstancedBufferAttribute(buffers[2], 4).setUsage(T.StreamDrawUsage))
@@ -1182,6 +1191,7 @@ export class AbyssalFauna {
   readonly field: AbyssalField
   readonly jellies: Batch
   readonly mantas: Batch
+  readonly mantaRig = new MantaRig(MANTA_CAPACITY)
   private readonly unsubscribe: (() => void) | undefined
   private readonly unregisterFocusDepth: () => void
   /** The still water's height near the camera, kept from the last place it stood over water. */
@@ -1190,7 +1200,8 @@ export class AbyssalFauna {
   private readonly lens: FaunaStimulus = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, fx: 0, fy: 0, fz: -1, beam: 0, radius: LENS_CLEAR, presence: 0 }
   private sinceKey = 0
 
-  constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera) {
+  constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera, covered = false) {
+    if (!covered) this.mantaRig.shapeJob.now()
     this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.())
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
@@ -1400,40 +1411,19 @@ export class AbyssalFauna {
       this.jellies = batch(jellyShape(), [this.field.jellyAt, this.field.jellyPose, this.field.jellyTint], m, 'abyssal-jellies')
     }
 
-    // Mantas. A wave runs out each wing from the spine, later and larger toward the tip, each
-    // manta at its own tempo.
+    // The manta's skeleton carries its bank. Turn the entire pose to the heading.
     {
-      const m = material(), span = part.x, chord = part.y, isTail = part.z, inside = part.w, beat = time.mul(own1.mul(0.5).add(1.45)).add(phase).toVar()
-      // Branch wing vs tail vertex deformation so wing vertices (~90%) skip tail whip sin()
-      // and tail vertices skip wing flap sin().
-      const mantaLocal = Fn(() => {
-        const lx = positionLocal.x.toVar()
-        const ly = positionLocal.y.add(sin(beat.add(1.2)).mul(0.04)).toVar()
-        If(isTail.lessThan(0.5), () => {
-          const flap = sin(beat.sub(span.mul(1.9)).add(chord.mul(0.6))).mul(span.mul(span)).mul(0.42).add(span.mul(0.05))
-          ly.addAssign(flap)
-        }).Else(() => {
-          const whip = sin(beat.mul(0.6).sub(chord.mul(2.5))).mul(chord).mul(0.12)
-          lx.addAssign(whip)
-        })
-        return vec3(lx.mul(at.w), ly.mul(at.w), positionLocal.z.mul(at.w))
-      })().toVar()
-      const lx = mantaLocal.x, ly = mantaLocal.y, lz = mantaLocal.z
-      // Bank about the spine, then turn to the heading.
-      const cb = cos(pose.y).toVar(), sb = sin(pose.y).toVar(), ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
-      const bx = lx.mul(cb).sub(ly.mul(sb)).toVar(), by = lx.mul(sb).add(ly.mul(cb))
-      m.positionNode = vec3(at.x.add(bx.mul(ch)).add(lz.mul(sh)), at.y.add(by), at.z.sub(bx.mul(sh)).add(lz.mul(ch)))
-      // Seen from below it shows its pale belly, from above its dark back; hoist smooth vertex skin + close.
-      const belly = Fn(() => {
-        const dy = positionWorld.y.sub(cameraPosition.y).toVar()
-        const b = float(0).toVar()
-        If(dy.greaterThan(-0.3), () => {
-          If(dy.lessThan(0.3), () => { b.assign(hermite(dy, -0.3, 1 / 0.6)) }).Else(() => { b.assign(1) })
-        })
-        return b
-      })().toVar()
-      const skin = vec3(0.03, 0.055, 0.1).mul(float(1).sub(belly)).add(vec3(0.12, 0.17, 0.2).mul(belly)).mul(float(1).sub(span.mul(0.35))).mul(lit)
-      const vMantaSkinClose = vec4(skin.mul(wet), close).toVarying('vMantaSkinClose')
+      const m = material()
+      m.side = T.FrontSide
+      const skin = this.mantaRig.skin.nodes(float(instanceIndex))
+      const p = skin.position.mul(at.w).toVar()
+      const ch = cos(pose.x).toVar(), sh = sin(pose.x).toVar()
+      m.positionNode = at.xyz.add(vec3(p.x.mul(ch).add(p.z.mul(sh)), p.y, p.z.mul(ch).sub(p.x.mul(sh))))
+      const uv = part.toVarying('vMantaPart')
+      const span = uv.x.abs(), chord = uv.y, isTail = uv.z.min(1)
+      const inside = chord.min(float(1).sub(chord)).mul(2).min(float(1).sub(span).mul(3)).mul(float(1).sub(isTail))
+      const relief = skin.normal.y.mul(.36).add(.72).toVarying('vMantaRelief')
+      const shade = lit.mul(wet).mul(relief).mul(float(1).sub(span.mul(.35)))
       // Light along the outline and down five fin rays, pulsing from the spine to the tips.
       const edge = Fn(() => {
         const e = float(0).toVar()
@@ -1489,10 +1479,10 @@ export class AbyssalFauna {
         })
         return out
       })().toVar()
-      m.colorNode = vMantaSkinClose.xyz.add(shine.min(1.1)).mul(vMantaSkinClose.w)
+      m.colorNode = mantaCoat(uv).mul(shade).add(shine.min(1.1)).mul(close)
       m.opacityNode = float(0.78).mul(wet).add(shine.dot(vec3(0.3, 0.45, 0.25))).clamp(0, 1).mul(vMantaHueSeen.w)
       applyCurve(m)
-      this.mantas = batch(mantaShape(), [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
+      this.mantas = batch(this.mantaRig.geometry, [this.field.mantaAt, this.field.mantaPose, this.field.mantaTint], m, 'abyssal-mantas')
     }
     // Preserve the relative order of the two submerged batches on either side of the lens.
     this.mantas.renderOrder = 2
@@ -1610,7 +1600,18 @@ export class AbyssalFauna {
     all.push(lens)
     this.field.step(dt, eye, all, Math.min(1, share), tileSize, waterTime())
     this.upload(this.jellies, this.jellyAttrs, this.field.jellyCount, this.jelliesWarmed)
-    this.upload(this.mantas, this.mantaAttrs, this.field.mantaCount, this.mantasWarmed)
+    const job = this.mantaRig.shapeJob
+    if (!job.done) void job.sliced()
+    this.upload(this.mantas, this.mantaAttrs, job.done ? this.field.mantaCount : 0, this.mantasWarmed)
+    this.poseMantas(this.field.time)
+  }
+
+  /** Also used by the laboratory, where the population stays in place. */
+  poseMantas(seconds: number): void {
+    const count = this.mantas.geometry.instanceCount, pose = this.field.mantaPose
+    if (count === 0) return
+    for (let row = 0; row < count; row++) this.mantaRig.pose(row, seconds, pose[row * 4 + 2], pose[row * 4 + 1])
+    this.mantaRig.skin.upload()
   }
 
   private upload(
@@ -1642,6 +1643,7 @@ export class AbyssalFauna {
   dispose(): void {
     this.unsubscribe?.()
     this.unregisterFocusDepth()
+    this.mantaRig.dispose()
     this.field.clear()
     for (const mesh of this.meshes) { unregisterAcrossWater(mesh); this.scene.remove(mesh); mesh.geometry.dispose(); mesh.material.dispose() }
   }
