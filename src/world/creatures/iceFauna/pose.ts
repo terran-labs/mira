@@ -196,11 +196,11 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
   body.yaw = yaw
   pose.gait = Math.sin(Math.PI * aside) * .5
   pose.stride = Math.abs(member.across) * aside / step
-  const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * (1 - back)
+  const preen = Math.max(0, Math.sin(t * 0.21 + member.phase)) * aside
   pose.headPitch = 0.6 * preen * preen
   pose.headYaw = 0.9 * Math.sin(t * 0.33 + member.phase) * preen
   const call = wrap(t + member.phase * 3, 47)
-  pose.display = call < 3 ? Math.sin(call / 3 * Math.PI) * (1 - back) : 0
+  pose.display = call < 3 ? Math.sin(call / 3 * Math.PI) * aside : 0
   pose.bill = pose.display * (0.5 + 0.5 * Math.sin(t * 9))
   // Neighbours bow to each other on the existing call. Only the caller opens its bill.
   const mate = m ^ 1
@@ -218,7 +218,7 @@ function filePose(file: PenguinFile, m: number, world: IceWorld, t: number, body
       body.yaw = turnTo(yaw, towards, face)
       pose.gait *= 1-face
       pose.headYaw *= 1-face
-      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))
+      const nod = (u: number) => Math.sin(Math.PI*clamp01((u-1.9)/1.1))**2
       const bow = Math.max(nod(call), nod(reply))
       pose.headPitch += (1.06*bow - pose.headPitch)*face
       pose.flipperSpread += .28*face
@@ -316,7 +316,7 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     const on = ease(k / 0.2) * ease((1 - k) / 0.2)
     pose.foreR = 0.9 * on
     pose.scratch = t * 11
-    pose.bend = 0.3 * on
+    pose.bend += (0.3 - pose.bend) * on
     pose.headYaw = 0.5 * on
     body.act = 'scratch'
   } else if (f < 0.78) {
@@ -324,7 +324,7 @@ export function sealAt(seal: SealMember, index: number, world: IceWorld, t: numb
     const stretch = (f - 0.6) * span
     // The pause at full stretch lasts two and a half seconds even on a long lounging round.
     const rise = (0.18 * span - 2.5) / 2
-    pose.arch = 0.9 * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
+    pose.arch += (0.9 - pose.arch) * ease(stretch / rise) * ease((0.18 * span - stretch) / rise)
     body.act = 'arch'
   } else if (f < 0.88) {
     const k = (f - 0.78) / 0.1

@@ -528,7 +528,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       context.settled = b.campWeight
       const cue = cueFor(one.index, shown, look.cue, context)
       // Turning to greet a driver lowers the hands, but the singer still has a part.
-      singing?.apply(one.index, cue)
+      singing?.apply(one.index, cue, dt)
       if (cue.sit > 0) {
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
