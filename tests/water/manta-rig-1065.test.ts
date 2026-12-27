@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { MantaRig } from '../../src/world/water/mantaRig'
-import { AbyssalFauna } from '../../src/world/water/AbyssalFauna'
+import { AbyssalFauna, AbyssalField } from '../../src/world/water/AbyssalFauna'
 import { mantaFocusPass } from '../../src/world/water/mantaFocusDepth'
 
 describe('the manta in open water', () => {
@@ -67,6 +67,37 @@ describe('the manta in open water', () => {
       rig.geometry.dispose()
       rig.dispose()
     }
+  })
+
+  it.each([0, .05])('swims round a hull drifting at %s m/s and returns to its circuit', speed => {
+    const field = new AbyssalField({
+      heightAt: () => -35, liquidKindAt: () => 'water', liquidLevelAt: () => 0, liquidHeightAt: () => 0,
+    }, 880)
+    // A known course crosses the hull centre at t = 0, travelling along Z.
+    const ray = { cx: 0, cz: 0, y: -14, a: 16, b: 14, ct: 1, st: 0, turn: 0, rate: .15,
+      scale: 2.5, phase: 0, rank: 0, heave: 0, hue: 0, ox: 0, oy: 0, oz: 0, flare: 0 }
+    field.cellAt(10, 10).mantas.unshift(ray)
+    const hull = { x: ray.a, y: ray.y, z: 0, radius: 2.2, vx: speed, vy: 0, vz: 0, beam: 0, fx: 0, fy: 0, fz: -1 }
+    let last: T.Vector3 | undefined
+    const sweep = new T.Line3(), centre = new T.Vector3(), closest = new T.Vector3()
+    let nearest = Infinity, largestStep = 0
+    for (let j = -360; j <= 360; j++) {
+      hull.x = ray.a + speed * j / 60
+      field.step(1 / 60, hull, [hull], 1, 880, j / 60)
+      const row = field.mantaPose.findIndex((v, k) => k % 4 === 2 && k < field.mantaCount * 4 && v === 0)
+      if (row < 0) throw Error('Manta disappeared during the pass')
+      const point = new T.Vector3().fromArray(field.mantaAt, row - 2).sub(new T.Vector3(hull.x, hull.y, hull.z))
+      if (last) {
+        sweep.set(last, point).closestPointToPoint(centre, true, closest)
+        nearest = Math.min(nearest, closest.length())
+        largestStep = Math.max(largestStep, point.distanceTo(last))
+      }
+      last = point
+    }
+    expect(nearest).toBeGreaterThan(hull.radius)
+    expect(largestStep).toBeLessThan(hull.radius / 4)
+    for (let j = 1; j <= 240; j++) field.step(.1, hull, [], 1, 880, 6 + j * .1)
+    expect(Math.hypot(ray.ox, ray.oy, ray.oz)).toBeLessThan(.001)
   })
 
   it('keeps every triangle facing out as the wings roll and the head fins open', () => {

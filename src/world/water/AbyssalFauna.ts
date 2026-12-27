@@ -928,7 +928,7 @@ export class AbyssalField {
           let ax = x, ay = y, az = z
           const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
           if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-            const at = this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown)
+            const at = this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown, 0, vx, vz)
             ax = at.x; ay = at.y; az = at.z
           }
           // Lean into the circuit's turn, and away from whatever it is drifting round.
@@ -975,7 +975,7 @@ export class AbyssalField {
    */
   private react(
     it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[], inStimBox: boolean,
-    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0,
+    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0, courseX = 0, courseZ = 0,
   ) {
     const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
@@ -1022,8 +1022,23 @@ export class AbyssalField {
           const r2 = hx * hx + hy * hy + hz * hz
           if (r2 < keep * keep) {
             const r = Math.sqrt(r2)
-            const kPush = (keep - r) / Math.max(r, 1e-3)
-            if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+            if ((courseX || courseZ) && (s.presence ?? 1) > 0) {
+              // A ray keeps swimming past a hull. Pushing radially reverses the
+              // whole offset when its unperturbed course goes through the centre.
+              // Lean out to one side of the course and stay there through the pass.
+              const invSpeed = 1 / Math.hypot(courseX, courseZ)
+              const nx = -courseZ * invSpeed, nz = courseX * invSpeed
+              const across = hx * nx + hz * nz
+              const lean = it.ox * nx + it.oz * nz
+              const side = (Math.abs(lean) > .2 ? lean : across) < 0 ? -1 : 1
+              const u = Math.min(1, (keep - r) / (AVOID_MARGIN + 1))
+              const drift = side * Math.max(0, s.radius + radius + 1 - side * across) * u * u * (3 - 2 * u)
+              tx += nx * drift
+              tz += nz * drift
+            } else {
+              const kPush = (keep - r) / Math.max(r, 1e-3)
+              if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
+            }
           }
         }
       }
