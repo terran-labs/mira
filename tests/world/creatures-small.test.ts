@@ -39,6 +39,12 @@ it.each([false,true])('keeps the hind soles on the ground as the small animals s
           const mesh = top.getObjectByName(kind + ', ' + level + ' coat') as THREE.SkinnedMesh
           const at = skinPlacer(mesh,new THREE.Matrix4())
           const { skinIndex, skinWeight } = mesh.geometry.attributes
+          // A brush that turns with the seated pelvis would pass through the ground.
+          if (kind === 'chipmunk') {
+            let bottom = Infinity
+            for (let i=0; i<skinIndex.count; i++) bottom = Math.min(bottom,at(i,point).y)
+            expect(bottom,level+' seated coat').toBeGreaterThan(-legs[0].ankle*spec.scale)
+          }
           legs.forEach((leg,j) => {
             if (leg.fore) return
             const foot = body.rig.legs[j].foot

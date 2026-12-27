@@ -10,7 +10,7 @@ import { sitUp } from './speciesSmall'
 const V = THREE.Vector3
 const cream = color(0xf3e6cd), ink = color(0x39241b), fawn = color(0xc69c72)
 const agouti = color(0x90715a), silver = color(0xa08a74), russet = color(0xa85f30)
-const chestnut = color(0x6b3920), rose = color(0xc47e72)
+const chestnut = color(0x6b3920), rose = color(0xc47e72), umber = color(0x1b1410)
 
 type Kind = 'cottontail' | 'kit' | 'chipmunk'
 type Leg = ReturnType<typeof smallLegs>['legs'][number]
@@ -33,7 +33,8 @@ function pelt(kind: Kind, eye: THREE.Vector3): Paint {
       const d = y - (.083 - .23*(x-eye.x))
       const mask = smooth(x,.031,.061)*(1-smooth(x,.096,.12))*smooth(Math.abs(z),.009,.019)
       const cheeks = mix(back,cream,mask*(1-smooth(Math.abs(Math.abs(d)-.011),.002,.007)))
-      return mix(cheeks, ink, mask*(1-smooth(Math.abs(d),.004,.009)))
+      const orbit = 1-smooth(Math.hypot(x-eye.x,y-eye.y),.004,.011)
+      return mix(mix(cheeks,ink,mask*(1-smooth(Math.abs(d),.004,.009))),umber,orbit)
     }
     const orbit = Math.hypot((x-eye.x)/.025,(y-eye.y)/.018)
     const rim = smooth(Math.abs(z),.03,.048)*(1-smooth(orbit,.86,1.57))
@@ -50,18 +51,20 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
   const { fore, hipX, hipY:h, footX:x, footZ:z, ankle } = spec
   const length = chip ? (fore ? .016 : .034) : (fore ? .033 : .088)
   const breadth = chip ? (fore ? .006 : .008) : (fore ? .012 : .017)
-  const w = h * (fore ? .162 : .32)
-  const knee = .66*elbow.x + .34*x
-  const y = Math.max(wrist.y + .1*h, Math.min(.54*h, elbow.y))
+  const w = h * (fore ? .175 : .37)
+  const knee = .6*elbow.x + .4*x
+  const y = Math.max(wrist.y + .12*h, Math.min(.56*h, elbow.y))
+  // The folded knee sits directly above the toes. A diagonal division here
+  // makes the front of the knee follow the foot through the whole bound.
   const grip = strand(hold.root, hold, [
-    {bone:limb.foot, at:new V(x, ankle*1.42, z), way:new V(.78,-1,0), soft:ankle*.76},
+    {bone:limb.foot, at:new V(x, ankle*2.05, z), way:new V(0,-1,0), soft:ankle*.81},
   ])
   body.over(grip)
-  body.limb(socket, [
-    [hipX*.75+knee*.25,.66*h,z*1.09,Math.max(.012,w*1.34),w*1.09],
-    [knee,y,z*1.05,w*1.14,w*.9],
-    [knee*.66+wrist.x*.34,y*.63+wrist.y*.37,z,w*.88,w*.77],
-    [knee*.28+wrist.x*.72,y*.26+wrist.y*.74,z,w*.63,w*.56],
+  const sections = [
+    [hipX*.75+knee*.25,.74*h,z*1.09,Math.max(.012,w*1.39),w*1.06],
+    [knee,y,z*1.12,w*1.15,w*.95],
+    [knee*.66+wrist.x*.34,y*.63+wrist.y*.37,z,w*.93,w*.8],
+    [knee*.28+wrist.x*.72,y*.26+wrist.y*.74,z,w*.68,w*.58],
     [wrist.x,wrist.y,wrist.z,w*.51,w*.5],
     [(wrist.x+x)/2,(wrist.y+2*ankle)/2,z,breadth*.78,breadth*.76],
     [x,ankle*2,z,breadth*.74,breadth*.72],
@@ -70,20 +73,22 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
     [x+length*.53,ankle*.76,z,ankle*.75,breadth],
     [x+length*.84,ankle*.62,z,ankle*.61,breadth*.84],
     [x+length,ankle*.46,z,ankle*.26,breadth*.35],
-  ], (p,top,side,t) => {
+  ]
+  const profile = body.mobile ? sections.filter((_,i)=>i!==3 && i!==5 && i!==9) : sections
+  body.limb(socket, profile, (p,top,side,t) => {
     const turn = smooth(2-p.y/ankle,0,1) * Math.PI/2
     const radius = p.y > ankle ? ankle*1.12 : p.y < ankle*.5 ? ankle*.26 : p.y*.985
     if (turn > 0) {
       p.x += top * radius * (Math.cos(turn)-1)
       p.y += top * radius * Math.sin(turn)
     }
-    p.y += .13*h*side*Math.sign(z)*(1-smooth(t,0,.27))
+    p.y += .1*h*side*Math.sign(z)*(1-smooth(t,0,.27))
     return mix(tint, chip ? fawn : cream, .12+.58*smooth(t,.15,1))
-  }, {rings:8,nearRings:10,steps:1,fixedUp:[1,0,0]})
+  }, {rings:8,nearRings:body.mobile ? 7 : 10,steps:1,fixedUp:[1,0,0]})
 }
 
 function rabbitEar(body: Sculpt, root: THREE.Group, head: THREE.Group, side: number, kit: boolean) {
-  const ear = joint(head,side>0 ? 'Right ear' : 'Left ear',-.023,.055,.023*side)
+  const ear = joint(head,side>0 ? 'Right ear' : 'Left ear',-.058,.055,.023*side)
   const tip = joint(ear,'Ear tip',-.013,.069,side*.008)
   const length = kit ? .116 : .139
   const up = new V(0,1,0)
@@ -107,7 +112,7 @@ function rabbitEar(body: Sculpt, root: THREE.Group, head: THREE.Group, side: num
   }, {rings:12,steps:2,grain:3})
   return (t:number, pace:number, alert:number) => {
     const flick = Math.max(0,Math.cos(t*1.85+side))**36*(1-pace)
-    const sweep = kit && side<0 ? .65-.28*alert : .04-.13*alert
+    const sweep = kit && side<0 ? .81-.27*alert : .04-.13*alert
     ear.rotation.x = side*(.19+.072*Math.sin(t*.85+side)+flick*.28-.09*pace)
     ear.rotation.z = sweep*(1-pace)+.76*pace+.038*Math.sin(t*1.6)+.14*flick
     tip.rotation.z = .08+.16*pace+.08*flick+.052*Math.sin(t*2.4+side)
@@ -128,11 +133,12 @@ function brush(body: Sculpt, root: THREE.Group, hips: THREE.Group) {
     [-.15,.175,0,.007],[-.143,.181,0,.001]],
     (_p,h,f,t)=>mix(mix(chestnut,fawn,Math.abs(f)*.85),cream,smooth(t,.75,1)),
     {rings:12,steps:2,grain:3})
-  return (t:number, pace:number, stride:number, alert:number, play:number) => {
+  return (t:number, pace:number, stride:number, alert:number, play:number, rise:number) => {
     const wave = 2*Math.PI*stride
     const flick = Math.max(0,Math.sin(t*2.1))**15*(1-pace)
-    tail.rotation.z = .26*pace+.06*pace*Math.sin(wave)
-    curve.rotation.z = .35*pace+.11*pace*Math.sin(wave-.75)
+    // Counter the haunch rotation so the brush clears the floor as the animal sits.
+    tail.rotation.z = .26*pace+.06*pace*Math.sin(wave)-.96*rise
+    curve.rotation.z = .35*pace+.11*pace*Math.sin(wave-.75)-.09*rise
     tip.rotation.z = .27*pace+.17*pace*Math.sin(wave-1.6)
     tail.rotation.y = .32*play*Math.sin(t*9.2)
     curve.rotation.x = .16*Math.sin(.82*t)*(1-pace)+.32*flick-.46*alert*(1-pace)
@@ -148,11 +154,11 @@ function features(ctx: Coat, root: THREE.Group, head: THREE.Group, eye: THREE.Ve
   const [x,y,z] = eye.toArray()
   const face = new Sculpt(ctx,root,'Eyes and nose',true,fixed(root,head))
   for (const side of sides) {
-    face.oval([x,y,z*side],[r*1.09,r*.98,r*.69],0x291910,.05,10)
-    face.oval([x+r*.22,y+r*.02,(z+.36*r)*side],[r*.77,r*.81,r*.43],0x110f10,.04,8)
+    face.oval([x,y,z*side],[r*1.09,r*.98,r*.69],ctx.mobile ? 0x1a1412 : 0x291910,.05,ctx.mobile ? 8 : 10)
+    if (!ctx.mobile) face.oval([x+r*.22,y+r*.02,(z+.36*r)*side],[r*.77,r*.81,r*.43],0x110f10,.04,8)
     face.oval([x+.46*r,y+.36*r,(z+.69*r)*side],[r*.155,r*.14,r*.092],0xfff8e6,0,5,'only')
   }
-  const nose = joint(head,'Twitching nose',chip ? .06 : .097,chip ? -.014 : -.009)
+  const nose = joint(head,'Twitching nose',chip ? .042 : .061,chip ? -.014 : -.009)
   face.over(fixed(root,nose))
   if (chip) face.oval([.121,.06,0],[.004,.0036,.005],0x39221c,-.2,8)
   else face.oval([.182,.167,0],[.006,.006,.01],0x714740,-.27,9)
@@ -161,14 +167,14 @@ function features(ctx: Coat, root: THREE.Group, head: THREE.Group, eye: THREE.Ve
   const hairs = new Sculpt(ctx,root,'Whiskers',false,fixed(root,head))
   for (const side of sides) {
     const length = chip ? .032 : .063
-    const count = ctx.mobile ? 3 : 5
+    const count = ctx.mobile ? 2 : 5
     for (let j=0; j<count; j++) {
       const x = (chip ? .104 : .165) - .05*length*ctx.random()
-      const y = (chip ? .057 : .158) + length*.025*(j-2)
+      const y = (chip ? .057 : .158) + length*.025*(j-(count-1)/2)
       const z = (chip ? .014 : .022)*side
       const dy = length*(.68*j/(count-1)-.34)
       const dx = length*(.2-.41*ctx.random())
-      hairs.loft([[x,y,z,length*.006],[x+dx*.3,y+.58*dy,z+length*.52*side,length*.004],
+      hairs.loft([[x,y,z,length*.006],...(ctx.mobile ? [] : [[x+dx*.3,y+.58*dy,z+length*.52*side,length*.004]]),
         [x+dx,y+dy-.07*length,z+length*side,.00005]],j%2 ? ink : cream,{rings:4,steps:1,near:'only'})
     }
   }
@@ -184,7 +190,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   const hips = joint(trunk,'Haunches',rear.hipX,rear.hipY-height)
   const chest = joint(trunk,'Shoulders',fore.hipX,fore.hipY-height)
   const head = joint(chest,chip ? 'Chipmunk head' : 'Rabbit head',
-    (chip ? .061 : .085)-fore.hipX,(chip ? .074 : .176)-fore.hipY)
+    (chip ? .079 : .121)-fore.hipX,(chip ? .074 : .176)-fore.hipY)
   const back = strand(root,hips,[
     cut(chest,chip ? -.007 : -.018,chip ? .044 : .094),
     {bone:head, at:chip ? new V(.047,.074,0) : new V(.075,.164,0),
@@ -195,10 +201,10 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
   const eye = chip ? new V(.081,.079,.028) : new V(.122,.201,kit ? .061 : .056)
   const shape = chip ? [
     [-.078,.048,0,.007,.009],[-.068,.052,0,.026,.029],[-.05,.054,0,.034,.034],
-    [-.032,.055,0,.034,.032],[-.003,.055,0,.03,.029],[.02,.056,0,.029,.026],
-    [.033,.061,0,.028,.024],[.043,.066,0,.027,.024],[.054,.073,0,.029,.028],
+    [-.003,.055,0,.03,.029],[.02,.056,0,.029,.026],
+    [.033,.061,0,.028,.024],[.054,.073,0,.029,.028],
     [.067,.077,0,.033,.032],[.081,.076,0,.031,.03],[.093,.071,0,.025,.026],
-    [.107,.064,0,.016,.019],[.116,.06,0,.009,.012],[.121,.06,0,.004,.005],
+    [.107,.065,0,.018,.02],[.121,.06,0,.006,.007],
   ] : [
     [-.167,.107,0,.024,.029],[-.15,.111,0,.067,.064],[-.119,.118,0,.091,.086],
     [-.087,.121,0,.1,.096],[-.046,.118,0,.095,.089],[-.005,.111,0,.081,.075],
@@ -210,9 +216,10 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
     [.177,.165,0,.021,.03],[.183,.167,0,.009,.017],
   ]
   // Twenty samples around the far chipmunk keep one vertex on the centre of
-  // each stripe and each pale gap. A half turn between samples loses the bands.
+  // each stripe and each pale gap. An offset of half a sample loses the bands.
   body.loft(shape,pelt(kind,eye),{sockets,fixedUp:[0,1,0],steps:2,
-    rings:chip ? 59 : 21,nearRings:chip ? 35 : 22,farRings:chip ? undefined : 8,grain:chip ? 3 : 2})
+    rings:chip ? 59 : 21,nearRings:chip ? (ctx.mobile ? 28 : 30) : (ctx.mobile ? 18 : 22),
+    farRings:chip ? undefined : 8,grain:chip ? 3 : 2})
   for (const leg of legs) paw(body,leg,chip,chip ? russet : kit ? silver : agouti)
 
   const ears: ReturnType<typeof rabbitEar>[] = []
@@ -236,7 +243,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
     }
   }
   const comb = groom(ctx,{
-    hairs:chip ? [690,95,0,0] : [1030,164,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
+    hairs:chip ? [640,64,0,0] : [1030,104,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
     thick(p) {
       if (chip) return p.x<-.078 ? 3 : p.x>.061 || p.y<.018 ? 0 : 1
       return p.x>.123 || p.y>.254 || p.y<.024 ? 0 : 1
@@ -276,7 +283,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       head.rotation.x = .16*play*Math.sin(t*2.6)
       nose.position.y = (chip ? -.014 : -.009)+.0012*Math.sin(t*21)*(1-.6*pace)
       for (const move of ears) move(t,pace,Math.max(alert,play))
-      tail?.(t,pace,stride,alert,play)
+      tail?.(t,pace,stride,alert,play,rise)
     },
   }
 }
