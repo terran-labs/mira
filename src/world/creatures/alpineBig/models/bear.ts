@@ -3,6 +3,7 @@ import { color, joint, mix, sides, smooth, Sculpt, type Coat } from '../../world
 import { carryHead, placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { legs } from './shared'
+import type { Frame } from '../pose'
 import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
 
 export type BearKind = 'adult' | 'cub'
@@ -29,6 +30,38 @@ export const bearLegs = legs(
 const dark = color(0x271c1b), sable = color(0x51382d), umber = color(0x744f36)
 const cinnamon = color(0xbf9163), pad = color(0x21191a)
 const { lerp } = THREE.MathUtils
+
+const carry = V(), slope = new THREE.Euler()
+type Prints = Frame['body']['feet']
+
+/** Seconds from the start of a cub's climb. Keep both sets of prints fixed.
+ * The rear pads have to leave before the rising trunk pulls the pelvis down
+ * against a straight leg. Gather in the cub's frame, then open onto the coat. */
+export function cubHop(body: Frame['body'], seconds: number, ground: Prints, back: Prints): void {
+  if (seconds <= .58 || seconds >= 1.31) return
+  slope.set(body.roll, 0, body.pitch)
+  for (const [i, foot] of body.feet.entries()) {
+    const fore = bearLegs[i].fore, side = Math.sign(bearLegs[i].footZ)
+    const lift = fore ? .58 : .64, land = fore ? 1.24 : 1.31
+    if (seconds <= lift || seconds >= land) continue
+    const w = (seconds - lift) / (land - lift)
+    const fold = smooth(w, 0, .31), reach = smooth(w, .61, 1)
+    if (fore) carry.set(.15, -.18, side * .093)
+    else carry.set(-.155, -.213, side * .09)
+    carry.applyEuler(slope)
+    const x = body.x + carry.x * body.hx - carry.z * body.hz
+    const y = body.y + bearLegs[i].hipY * bearScale.cub + carry.y
+    const z = body.z + carry.x * body.hz + carry.z * body.hx
+    const from = ground[i], to = back[i]
+    foot.x = lerp(lerp(from.x, x, fold), to.x, reach)
+    foot.y = lerp(lerp(from.y, y, fold), to.y, reach)
+    foot.z = lerp(lerp(from.z, z, fold), to.z, reach)
+    foot.stance = 0
+    foot.swing = w
+    foot.lift = .045 * Math.sin(Math.PI * w)
+    foot.face = w < .5 ? from.face : to.face
+  }
+}
 
 function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
   const root = b.rig.root, hide = pelt(b, bearLegs, true), eyes = sockets(b, true, cub)
@@ -194,13 +227,13 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
   return {
     rig, nose, eyes, ears,
     pose(p: BearLook) {
-      const time = p.time ?? 0, tuck = smooth(p.roll,0,.34)
+      const time = p.time ?? 0, roll = cub ? 0 : Math.PI*p.roll, tuck = smooth(p.roll,0,.34)
       const stand = p.stand*(1-p.roll), sit = p.sit*(1-p.stand)*(1-p.roll)
       const draw = sit*(p.gather ?? 0), chew = p.chew ?? 0, rub = p.scratch*stand
       const yaw = lerp(p.yaw,.29,draw), pitch = 1.31*stand + .59*sit
       const lean = Math.sin(time*2.4)
       pelvis.position.set(bearLegs[2].hipX, -.368*sit - .332*tuck, 0)
-      pelvis.rotation.set(.092*rub,0,pitch,'ZXY')
+      pelvis.rotation.set(roll+.092*rub,0,pitch,'ZXY')
       loin.rotation.set(.094*rub,-.048*yaw,.073*stand-.082*sit)
       chest.rotation.set(.066*rub-.065*draw,-.046*yaw,.007*lean-.124*draw)
       b.shoulders(1-stand-sit-tuck, .009*lean - .023*sit, draw)
@@ -229,8 +262,12 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
         let weight = 1-support[i]
         if (tuck) {
           weight = tuck
-          target.set(hipX + (fore ? .125 : -.086),.155,z*1.08)
-          turn.set(0,0,fore ? -.53 : .43,'XYZ')
+          if (cub) target.set(hipX + (fore ? .125 : -.086),.155,z*1.08)
+          else {
+            target.set(hipX + (fore ? .125 : -.086),-.416,z*1.33).applyAxisAngle(axis,roll)
+            target.y = Math.max(.116,target.y + .358)
+          }
+          turn.set(roll,0,fore ? -.53 : .43,'XYZ')
           pole.z = side*.42
         } else if (fore) {
           target.set(.177,.898,z*1.23)
@@ -249,7 +286,9 @@ export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult'
       }
       // Fold against the belly first. Turning the paws through the ground
       // frame made the wrist and hock change sides as the cub rolled.
-      if (p.roll) pelvis.rotation.x += Math.PI * smooth(p.roll,.34,1)
+      if (cub && p.roll) pelvis.rotation.x += Math.PI * smooth(p.roll,.34,1)
     },
   }
 }
+
+const axis = V(1)
