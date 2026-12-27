@@ -177,12 +177,7 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     const beside = Math.max(there + (flies ? 0 : gap), falls) + lean - ground
     // Out of its reach only if it is so level as well as leaning: on the lip of a slope it is on its way from one to the other.
     const reaches = beside - Math.min(0, lean) + v.under + v.top + ROOM >= 0 && beside - Math.max(0, lean) <= BODY.high * scale + ROOM
-    if (parked) {
-      // With only a rectangular footprint, the uphill end rises with the road.
-      // A solid body gives us the actual slope. A spherical shield cannot lean.
-      const rise = v.chassis || v.long === v.beam ? 0 : Math.max(0, lean)
-      return reaches ? { soon: 0, roof: v.y + v.top + rise - at.y, parked: true } : undefined
-    }
+    if (parked) return reaches ? { soon: 0, roof: v.y + v.top - at.y, parked: true } : undefined
     const room = BODY.side * scale + ROOM + (mine && !stopped ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + (at.hx * gc - at.hz * gs) * end, ez = gz + (at.hx * gs + at.hz * gc) * end
@@ -190,7 +185,15 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
       // On the ground it follows that, and as its middle goes over the goat it may stand higher there than the goat does, in a dip.
       if (!flies && off < Math.max(.4 * v.long, both * step / 2)) foot += Math.max(0, there - ground)
       soon = Math.min(soon, t)
-      if (reaches) { roof = Math.max(roof, foot + v.under + v.top); meets = true }
+      if (reaches) {
+        // On a continuous incline a tilted box is taller on a vertical line than
+        // along its own up axis. Only use the grade shared by both sides of the
+        // vehicle. A drop on one side alone says nothing about its tilt.
+        const grade = lean * (ground - there) > 0 ? Math.min(Math.abs(lean), Math.abs(ground - there)) / off : 0
+        const height = v.under + v.top
+        roof = Math.max(roof, foot + height, height * Math.hypot(1, grade))
+        meets = true
+      }
       break
     }
   }

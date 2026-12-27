@@ -8,7 +8,7 @@
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
-import { FIXED_DT, initPhysics } from '../../src/core/physics'
+import { FIXED_DT, initPhysics, RAPIER } from '../../src/core/physics'
 import { createVehicle, VEHICLE_KINDS } from '../../src/vehicles'
 import { buildCanopy } from '../../src/vehicles/buggygen/parts/canopy'
 import { vehicleConfigs } from '../../src/vehicles/configs'
@@ -72,6 +72,15 @@ function parkedOn(ground: CreatureGround, x: number, z: number, hx: number, hz: 
   const [a, c, d, e] = [at(l, b), at(l, -b), at(-l, b), at(-l, -b)], climbs = (a + c - d - e) / (4 * l), leans = (a + d - c - e) / (4 * b)
   const f = new THREE.Vector3(hx, climbs, hz).normalize(), side = new THREE.Vector3(-hz, leans, hx), up = new THREE.Vector3().crossVectors(side, f).normalize(), r = new THREE.Vector3().crossVectors(f, up)
   return { at: new THREE.Vector3(x, (a + c + d + e) / 4, z).addScaledVector(up, size.under), f, up, r, steep: Math.max(Math.abs(climbs), Math.abs(leans)), size }
+}
+/** Once stopped, the field can read the hull in play. Give it the same tilted box
+ * the crossing check uses, including the offset from the axle to the roof. */
+function stoppedHull(world: RAPIER.World, { at, f, up, r, size }: ReturnType<typeof parkedOn>) {
+  const rotation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(r, up, f.clone().negate()))
+  const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(at.x, at.y, at.z).setRotation(rotation))
+  const { beam, long, top, under } = size
+  world.createCollider(RAPIER.ColliderDesc.cuboid(beam, (top + under) / 2, long).setTranslation(0, (top - under) / 2, 0), body)
+  return body
 }
 /** How far a goat is inside a vehicle, metres: any of it from its hooves up to its back, by the shortest way out. Less than nothing when it is clear. */
 function inside(goat: CreaturePose, scale: number, { at, f, up, r, size }: ReturnType<typeof parkedOn>): number {
@@ -279,7 +288,9 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
     expect(Math.min(...Object.values(doing)), JSON.stringify(doing)).toBeGreaterThan(0)
   }, 60_000)
 
-  it('are lifted over whatever drives past or after them, never driven through, and set down where they stood', () => {
+  it('are lifted over whatever drives past or after them, never driven through, and set down where they stood', ({ onTestFinished }) => {
+    const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+    onTestFinished(() => world.free())
     const { data, sampler, ground, clear } = worlds.get(seed)!
     const { plan } = planGoats(data, sampler, TUNING, clear), seat = { x: 0, z: 0, hx: 1, hz: 0 }, across = (a: number, b: number) => b - a
     let over = 0
@@ -289,6 +300,7 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
         while (creatureStanding(plan, g, m, began, seat) < 16) began += 1
         const { scale } = member.spec, { x: homeX, z: homeZ } = seat, offset = (m - 1.5) * .5, far = 9 + 2 * speed, ride = newFieldLift(), pose = newCreaturePose(4)
         const label = `band ${g} goat ${m}, ${size.long} m long, ${chasing ? 'steered at it' : 'going past'} at ${speed} m/s`
+        let chassis: RAPIER.RigidBody | undefined, worst = ''
         let heading = g + m * 2 + speed, was: Comer | undefined, deepest = -Infinity, high = 0, slid = 0, wall = 0, stopped = Infinity
         let x = homeX - Math.cos(heading) * far - Math.sin(heading) * offset, z = homeZ - Math.sin(heading) * far + Math.cos(heading) * offset, y = NaN
         for (let k = 0; k < (2 * far / speed + 8) / FRAME; k++) {
@@ -307,17 +319,24 @@ describe.each(SEEDS)('mountain goats on Alpine seed %i', seed => {
           x += hx * moves * FRAME; z += hz * moves * FRAME
           const car = parkedOn(ground, x, z, hx, hz, size), vy = Number.isNaN(y) ? 0 : (car.at.y - y) / FRAME
           y = car.at.y
-          was = comerOf({ id: 7, x: car.at.x, y, z: car.at.z, vx: hx * moves, vy, vz: hz * moves, ...size }, was, FRAME)
+          if (k === stopped) chassis = stoppedHull(world, car)
+          was = comerOf({ id: 7, x: car.at.x, y, z: car.at.z, vx: hx * moves, vy, vz: hz * moves, heading: Math.atan2(-hx, -hz), chassis, ...size }, was, FRAME)
           const gone = k > stopped + 3 / FRAME
           if (stepFieldLift(ride, pose, scale, goatAhead.def.default, gone ? [] : [was], FRAME, across, ground, s => dueAt(plan, g, m, began + Math.min(15, k * FRAME + s)))) applyFieldLift(ride, member, ground, pose, k * FRAME)
           slid = Math.max(slid, Math.hypot(pose.x - homeX, pose.z - homeZ))
           // No vehicle drives up a wall, nor is anybody's height over one that does to be believed until it is down again.
           if (gone) continue
-          if (car.steep < .8) deepest = Math.max(deepest, inside(pose, scale, car)); else wall = k + 3 / FRAME
+          if (car.steep < .8) {
+            const depth = inside(pose, scale, car)
+            if (depth > deepest) {
+              deepest = depth
+              worst = `frame ${k}, stop ${stopped}, slope ${car.steep.toFixed(2)}, lift ${ride.lift.toFixed(2)} m to ${ride.to.toFixed(2)} m`
+            }
+          } else wall = k + 3 / FRAME
           if (k > wall) high = Math.max(high, ride.lift)
         }
         if (high > 1) over++
-        expect.soft(deepest, `${label}, metres inside it`).toBeLessThan(BRUSH)
+        expect.soft(deepest, `${label}, ${worst}, metres inside it`).toBeLessThan(BRUSH)
         expect.soft(slid, `${label}, metres from where it stood`).toBeLessThan(.02)
         expect.soft(ride.lift, `${label}, metres up in the air when it has long gone`).toBe(0)
         // On ground that leans, the upper end of its roof is that much higher.
@@ -815,6 +834,25 @@ it.each([30, 45, 60, 75, 90, 120, 144])('judge how a vehicle falls and turns the
   }
   expect(Math.abs(comer!.falls + 9.81), 'metres a second squared it is off in the fall').toBeLessThan(.5)
   expect(Math.abs(comer!.turn - 1), 'radians a second it is off in the turn').toBeLessThan(.1)
+})
+
+it('plant the four hooves at different heights on a roof parked across an incline', ({ onTestFinished }) => {
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 })
+  onTestFinished(() => world.free())
+  const land = (x: number) => .08 * x
+  const box = parkedOn(land, 0, 0, 1, 0, LEVIATHAN), { x, y, z } = box.at
+  const car = comerOf({ id: 7, x, y, z, heading: -Math.PI / 2, chassis: stoppedHull(world, box), ...LEVIATHAN }, undefined, 0)
+  const { member, pose } = one(1), ride = newFieldLift()
+  const plan = { groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }
+  for (let k = 0; k < 5 / FRAME; k++) {
+    creaturePose(plan, 0, 0, k * FRAME, land, pose)
+    stepFieldLift(ride, pose, 1, goatAhead.def.default, [car], FRAME, straight, land, () => pose)
+    applyFieldLift(ride, member, land, pose)
+  }
+  for (const foot of pose.feet) {
+    const height = new THREE.Vector3(foot.x, foot.y, foot.z).sub(box.at).dot(box.up)
+    expect(Math.abs(height - LEVIATHAN.top), 'distance to the tilted roof').toBeLessThan(.002)
+  }
 })
 
 it('stand with all four hooves on the curved Buggy roof when the driver stops underneath', () => {
