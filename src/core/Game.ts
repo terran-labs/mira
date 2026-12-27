@@ -59,6 +59,7 @@ function restorePrecompileDrawRanges(saved: SavedDrawRange[]): void {
 import * as THREE from 'three/webgpu'
 import { canCreateWebGL2, NoGraphicsError, webgpuUsable } from './graphicsSupport'
 import { type EntryStep, installRenderDiagnostics, recordCoveredVehicleDraw, recordEntryStep, recordEntryWarmIssue, recordStartupGameDraw, recordStartupPhase, recordStartupPrecompile, showRendererLost, startupTiming, timeStartup } from './diagnostics'
+import { reportEntry } from '../net/analytics'
 import { shaderWorkCount } from './diagnosticShaders'
 import { guardDevice, runGuarded, type GuardedRenderer } from './deviceLoss'
 import { snapshotPixelRatio } from './snapshotScale'
@@ -1824,6 +1825,7 @@ export class Game {
       if (label !== undefined) progress?.(label)
     }
     this.preparingWorld = true
+    let finished = false
     try {
       const work = this.warmEntry(stop.signal, () => deadline, phase, () => {
         hardDeadline = performance.now() + sceneryBudget
@@ -1838,7 +1840,10 @@ export class Game {
       } else if (!result.ok) {
         recordEntryWarmIssue(result.reason === 'timeout' || performance.now() >= deadline ? 'Entry warm-up timed out' : 'Entry warm-up failed')
         if (result.reason === 'rejected') console.warn('Covered entry warm-up failed', result.error)
-      } else this.incompleteEntryLevel = undefined
+      } else {
+        this.incompleteEntryLevel = undefined
+        finished = result.value
+      }
     } finally {
       this.preparingWorld = false
       // A skin load or frame callback may settle after the overlay has gone.
@@ -1847,6 +1852,7 @@ export class Game {
       const end = performance.now()
       recordEntryStep('precompile exit', end)
       recordStartupPrecompile(end - start)
+      reportEntry(finished ? 'done' : 'giveup', end - start, this.backend)
       try { performance.measure('mira:precompile', { start, end }) } catch { /* Older engines. */ }
     }
   }
@@ -1878,7 +1884,7 @@ export class Game {
     for (const system of this.systems) system.prefetchEntryFleet?.()
   }
 
-  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<void> {
+  private async warmEntry(signal: AbortSignal, deadline: () => number, progress?: (label?: string) => void, beginScenery?: () => void): Promise<boolean> {
     // Traverse the game passes with the cover opaque. The first sweep issues pipelines
     // with the live light set, geometry, material side and render target. After they
     // settle the second sweep exercises the real draws for those same configurations.
@@ -2463,18 +2469,22 @@ export class Game {
     // world queue while the cover is still opaque, independently of the galaxy renderer.
     await yieldFrame('Finishing graphics')
     markPhase('final', phaseAt)
-    await this.finishWorldFrame(signal, check, true)
+    // This final wait can give up before the outer warm-up deadline. Keep the
+    // prepared levels either way, but report whether the GPU actually finished.
+    const finished = await this.finishWorldFrame(signal, check, true)
     this.quality?.markVehicleShadingWarmed?.(vehicleShading.value)
     recordEntryStep('queue drain')
     for (const level of preparedLevels) this.rememberVehicleLevel(level)
     for (const shade of preparedShades) this.quality?.markVehicleShadingWarmed?.(shade)
+    return finished
   }
 
-  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<void> {
+  private async finishWorldFrame(signal: AbortSignal, check: () => void, entry: boolean): Promise<boolean> {
     const backend = this.renderer.backend as { device?: GPUDevice; gl?: WebGL2RenderingContext }
     if (backend.device) {
       const result = await withDeadline(backend.device.queue.onSubmittedWorkDone(), 2_000)
       if (entry && !signal.aborted && !result.ok) recordEntryWarmIssue(result.reason === 'timeout' ? 'GPU completion timed out' : 'GPU completion failed')
+      return result.ok
     } else if (backend.gl) {
       const gl = backend.gl
       const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0)
@@ -2482,17 +2492,23 @@ export class Game {
         try {
           gl.flush()
           const deadline = performance.now() + 2_000
-          while (!gl.isContextLost() && gl.clientWaitSync(fence, 0, 0) === gl.TIMEOUT_EXPIRED) {
+          while (!gl.isContextLost()) {
+            const status = gl.clientWaitSync(fence, 0, 0)
+            if (status === gl.WAIT_FAILED) break
+            if (status !== gl.TIMEOUT_EXPIRED) return true
             if (performance.now() >= deadline) {
               if (entry) recordEntryWarmIssue('GPU completion timed out')
-              break
+              return false
             }
             check()
             await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
           }
         } finally { gl.deleteSync(fence) }
       }
+      if (entry) recordEntryWarmIssue('GPU completion failed')
+      return false
     }
+    return true
   }
 
   private postChain: (PostChain<THREE.WebGPURenderer, THREE.Scene, THREE.PerspectiveCamera> & {
