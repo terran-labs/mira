@@ -96,8 +96,6 @@ export function firePlantStack(p: FireSite) {
   return plantStack(kindProfile(id), id, {
     x: p.x, y: p.y - .08 * p.scale, z: p.z, yaw: p.yaw, girth: p.scale, height: p.scale,
   })
-  stood.set(banks, { data: now.data, key, sites })
-  return sites
 }
 
 const growsFire = ({ settings }: TerrainData): boolean => isFeaturePermitted(resolveBiomeContext({ settings }), 'flora:fire-flora')
