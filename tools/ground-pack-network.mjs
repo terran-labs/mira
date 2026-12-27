@@ -4,6 +4,7 @@
  *
  *   node tools/ground-pack-network.mjs <snapshot> [--out=report.json]
  *     [--worlds=archipelago,badlands] [--other=alpine] [--entries=volcanic,volcanic@8,volcanic@0.5]
+ *     [--phone]   a phone's page, which takes the small files
  *
  * <snapshot> is a frozen build (dist, server, shared, src, node_modules), served with the Worker's
  * cache headers by tools/serve-stable.mjs. One browser profile, no request interception (that would
@@ -18,7 +19,7 @@
  * The session is a player's own: the public lobby, not a named room, which may refuse to change
  * worlds. A world the lobby still refuses is opened on a fresh page instead, and the log says so.
  *
- * Expected: the lobby asks for no pack, a world asks for its own pack and no other (none when it
+ * Expected: the lobby asks for no pack and not for the decoder that unpacks them, a world asks for its own pack and no other (none when it
  * has none), no return visit asks the server for one, and the ground a player sees when the cover
  * lifts does not change afterwards. A line slower than 2 Mbit/s is let in without the photographs, at
  * most a second after its world is ready (ENTRY_WAIT_MS, pbrTerrainPacks.ts). Exits 1 when any of those is not so.
@@ -30,6 +31,7 @@ import { serveStable } from './serve-stable.mjs'
 const [dir, ...flags] = process.argv.slice(2)
 const flag = (name, fallback) => flags.find(f => f.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback
 if (!dir) { console.error('Usage: node tools/ground-pack-network.mjs <snapshot> [--out=report.json] [--worlds=a,b] [--other=c]'); process.exit(2) }
+const phone = flags.includes('--phone')
 const worlds = flag('worlds', 'archipelago,badlands').split(','), other = flag('other', 'alpine')
 const entries = flag('entries', '').split(',').filter(Boolean).map(e => { const [world, mbit] = e.split('@'); return { world, mbit: mbit ? Number(mbit) : null } })
 /** A fresh page's world code. A bare Alpine code is the landform from before the granite one, which has no pack. */
@@ -42,9 +44,12 @@ const app = await serveStable({ dir, port: 0 })
 const base = `http://127.0.0.1:${app.server.address().port}/`
 /** Every pack request that reached the server, with the step it arrived in. On a slow line one may still be on its way when its step ends. */
 const served = []
+/** The steps in which the decoder was asked for. */
+const decoder = []
 let step = 'lobby'
 app.server.on('request', (req, res) => {
   const { pathname } = new URL(req.url, base)
+  if (pathname.includes('basis_transcoder')) decoder.push(step)
   if (!pathname.endsWith('.ktx2')) return
   const row = { step, pathname, status: null, bytes: 0, cacheControl: null, sent: false }, head = res.writeHead
   served.push(row)
@@ -57,9 +62,12 @@ app.server.on('request', (req, res) => {
 })
 
 const steps = []
+const VIEW = phone
+  ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36' }
+  : { viewport: { width: 1280, height: 720 } }
 const browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--enable-unsafe-webgpu', '--use-angle=metal', '--ignore-gpu-blocklist'] })
 try {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+  const context = await browser.newContext(VIEW)
   const page = await context.newPage()
   const errors = []
   page.on('pageerror', e => { errors.push(e.message) })
@@ -149,7 +157,7 @@ try {
   const problems = [], dives = []
   for (const { world, mbit } of entries) {
     step = `${world}, one entry ${mbit ? `at ${mbit} Mbit/s` : 'at full speed'}`
-    const name = step, fresh = await browser.newContext({ viewport: { width: 1280, height: 720 } })
+    const name = step, fresh = await browser.newContext(VIEW)
     try {
       const p = await fresh.newPage()
       p.on('pageerror', e => { errors.push(e.message) })
@@ -203,6 +211,7 @@ try {
     if (first && s.expected && own.length !== 1) problems.push(`${s.name}: ${own.length} requests for its own pack, expected 1`)
     if (!first && s.served.length) problems.push(`${s.name}: ${s.served.length} pack requests reached the server, expected 0`)
     if (s.expected && !s.pack?.ready) problems.push(`${s.name}: the pack did not load`)
+    if (!s.world && decoder.includes(s.name)) problems.push(`${s.name}: asked for the decoder`)
     const total = s.served.reduce((n, r) => n + r.bytes, 0)
     console.log(`PACK NETWORK ${s.name}: ${s.served.length} requests reached the server, ${total} bytes${s.served.map(r => `, ${r.pathname} (${r.cacheControl})`).join('')}${s.browser.length ? `; browser saw ${s.browser.map(r => `${r.path.split('/').pop()} ${r.fromDiskCache || r.fromMemoryCache ? 'from its cache' : 'from the network'}`).join(', ')}` : ''}`)
   }
