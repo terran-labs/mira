@@ -368,6 +368,12 @@ export const postFogSunGreen = defineParam<number>({ id: 'post.fogSunGreen', lab
  * hold 0 (core/quality.ts). Part of the post graph's key by being above 0; its value is live.
  */
 export const postBeamSum = defineParam<number>({ id: 'post.beamSum', label: 'Froxel volume: headlight beams summed exactly (0 off)', group: g, scope: c, default: 0.33, min: 0, max: 1, step: 0.01, deferred: true })
+/**
+ * How much of the bounce light's probes (#1339) the volume's mist catches (#1442): mist over lava glows orange.
+ * 1 is all of it, 0 builds none of it, which is what ships. Part of the post graph's key by being above 0, on
+ * WebGPU and only where `gfx.ddgi` runs; its value is live.
+ */
+export const postMistBounce = defineParam<number>({ id: 'post.mistBounce', label: 'Froxel volume: bounce light on mist (0 off, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05, deferred: true })
 export const postVolumetricFogScale = defineParam({ id: 'post.volumetricFogScale', label: 'Volumetric fog resolution scale', group: g, scope: c, default: 0.3, min: 0.25, max: 0.35, step: 0.05, deferred: true })
 /** The pass's own mist, on top of the scene's haze: extinction per metre at sea level. It glows where the sun is on it. */
 export const postVolumetricFogDensity = defineParam({ id: 'post.volumetricFogDensity', label: 'Volumetric fog added mist at sea level (per m)', group: g, scope: c, default: 0.00035, min: 0, max: 0.004, step: 0.00005 })

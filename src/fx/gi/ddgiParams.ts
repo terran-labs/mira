@@ -41,9 +41,10 @@ export const ddgiIntensity = defineParam<number>({
  * Whether DDGI shader code should be compiled into world/vehicle materials right now.
  * Returns `false` when `?ddgi=0` is active or `gfx.ddgi < 0.5` (including Mobile Medium / Low /
  * Minimal), guaranteeing zero compiled DDGI instructions and zero storage buffer bindings.
+ * `value` is another level's `gfx.ddgi`, for a graph prepared before that level is entered.
  */
-export function ddgiCompiledEnabled(): boolean {
+export function ddgiCompiledEnabled(value = gfxDdgi.value): boolean {
   if (flashSwitches.ddgi0) return false
   if (flashSwitches.ddgi1) return true
-  return gfxDdgi.value >= 0.5
+  return value >= 0.5
 }

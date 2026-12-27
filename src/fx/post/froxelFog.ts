@@ -53,12 +53,13 @@ import {
   FROXEL_LAMP_EYE_FADE_FAR, FROXEL_LAMP_EYE_FADE_NEAR, FROXEL_NEAR, FROXEL_NO_WATER_CEIL, LAMP_ROOT, LAMP_SPREAD_KEEP,
   type FroxelGrid,
 } from './froxelGrid'
+import { sampleDdgiMistNode } from '../gi/ddgiNodes'
 import { BeamSum } from './beamSum'
 import { froxelLampsNow } from './froxelLamps'
 import { FroxelSun, froxelTurnCut, type FroxelSunInputs } from './froxelSun'
 import type { MistMatch } from '../../world/weather/mistLayer'
 export type { FroxelSunInputs } from './froxelSun'
-import { postBeamSum, postFroxelLampGain, postFroxelLampForward } from './params'
+import { postBeamSum, postFroxelLampGain, postFroxelLampForward, postMistBounce } from './params'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -130,7 +131,7 @@ export class FroxelFogNode extends Node {
     haze: uniform(new Vector4(0, 1 / 70, 0, 0)), // density, 1 / height, sea, valley slope
     curve: uniform(new Vector4(0, 1e6, 0, 0)), // 1 / R, R, maxLampDist, 0
     weatherCam: uniform(new Vector4(0, 1, 0, 0)), // startHeight, exp(-startHeight), 0, 0
-    gain: uniform(1), forward: uniform(0.25),
+    gain: uniform(1), forward: uniform(0.25), bounce: uniform(0),
     lampCount: uniform(0),
   }
   private readonly lampPlace = Array.from({ length: FROXEL_LAMPS }, () => new Vector4())
@@ -153,7 +154,9 @@ export class FroxelFogNode extends Node {
   /** Who draws the added mist (world/weather/mistLayer.ts). Fixed for the life of the node: it shapes the shaders. */
   private get mistMatch(): MistMatch { return this.sun?.inputs.mistMatch ?? 0 }
 
-  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false) {
+  constructor(readonly grid: FroxelGrid, private readonly camera: Camera, private readonly banks: FogBanksInput | undefined, sunlight?: FroxelSunInputs, beamSum = false,
+    /** The bounce light's probes on the mist (post.mistBounce, #1442). Fixed for the life of the node: without it no code is made. */
+    private readonly mistBounce = false) {
     super('float')
     if (sunlight) this.sun = new FroxelSun(sunlight)
     if (beamSum) this.beams = new BeamSum()
@@ -336,6 +339,7 @@ export class FroxelFogNode extends Node {
         })
         if (this.sun) {
           emission.addAssign(this.sun.scattering(world, direction, sigma.mul(this.reachWeight(centre)), extra, centre.mul(LOG_SPAN / g.slices)))
+          if (this.mistBounce) If(lampDensity.greaterThan(1e-7), () => { emission.addAssign(sampleDdgiMistNode(world).mul(lampDensity).mul(u.bounce)) })
         }
         const fresh: N = vec4(emission, sigma).toVar()
         out.assign(fresh)
@@ -527,6 +531,7 @@ export class FroxelFogNode extends Node {
     }
     u.lampCount.value = lit && !this.beams ? activeLampCount : 0
     u.gain.value = gain
+    u.bounce.value = postMistBounce.value
     u.forward.value = Math.min(0.95, Math.max(0, postFroxelLampForward.value))
     ;(u.projInv.value as Matrix4).copy(camera.projectionMatrixInverse)
     ;(u.camWorld.value as Matrix4).copy(camera.matrixWorld)

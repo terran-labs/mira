@@ -508,3 +508,99 @@ export function sampleDdgiNode(worldPos: N = positionWorld, nWorld: N = vec3(0, 
     return evaluateTwoCascadeDdgi(worldPos, nWorld)
   })()
 }
+
+// ---------------------------------------------------------------------------------------
+// The same probes as light on mist (#1442)
+// ---------------------------------------------------------------------------------------
+
+/**
+ * Straight up and straight down each fall between two texels of the octahedron's first and last rows, so
+ * a full bilinear read there is the mean of these two.
+ */
+const MIST_UP = [DDGI_IRR_TEXELS - DDGI_IRR_RES / 2 - 1, DDGI_IRR_TEXELS - DDGI_IRR_RES / 2]
+const MIST_DOWN = [DDGI_IRR_RES / 2 - 1, DDGI_IRR_RES / 2]
+
+/** How much of a cascade counts at a point in the air: `cascadeFadeWeight` without a surface to step off. */
+const mistCascadeWeight = (anchorSp: N, worldPos: N): N => {
+  const gridF = worldPos.sub(anchorSp.xyz).div(max(anchorSp.w, 0.1))
+  const edgeDist = min(gridF, vec3(DDGI_GRID_X - 1, DDGI_GRID_Y - 1, DDGI_GRID_Z - 1).sub(gridF)).toVar()
+  return smoothstep(0.0, max(float(DDGI_GRID_Y).mul(uSkyTop.w), 0.75), min(edgeDist.x, min(edgeDist.y, edgeDist.z)))
+}
+
+/**
+ * One cascade's light at a point in the air: the mean of what arrives from above and from below, weighted
+ * over the eight probes around it by the surfaces' own visibility test. `.w` is 0 where every one of them
+ * is inside something solid.
+ */
+const sampleMistCascade = Fn(([anchorSp, scroll, cascadeOffset, worldPos]: [N, N, N, N]) => {
+  const spacing = max(anchorSp.w, 0.1)
+  const gridF = worldPos.sub(anchorSp.xyz).div(spacing).toVar()
+  const baseF = clamp(floor(gridF), vec3(0.0), vec3(DDGI_GRID_X - 2, DDGI_GRID_Y - 2, DDGI_GRID_Z - 2)).toVar()
+  const alpha = clamp(gridF.sub(baseF), vec3(0.0), vec3(1.0)).toVar()
+  const sumUp = vec3(0.0).toVar(), sumDown = vec3(0.0).toVar(), sumW = float(0.0).toVar()
+
+  Loop({ start: uint(0), end: uint(8), type: 'uint', condition: '<' }, ({ i }: { i: N }) => {
+    const corner = vec3(float(i.bitAnd(uint(1))), float(i.shiftRight(uint(1)).bitAnd(uint(1))), float(i.shiftRight(uint(2)))).toVar()
+    const near = mix(vec3(1.0).sub(alpha), alpha, corner)
+    const w = near.x.mul(near.y).mul(near.z).toVar()
+    If(w.greaterThan(0.008), () => {
+      const grid = baseF.add(corner).toVar()
+      const wrap = (at: N, count: number): N => uint(select(at.greaterThanEqual(count - 0.5), at.sub(count), at))
+      const slot = grid.add(scroll.xyz).toVar()
+      const physIdx = wrap(slot.z, DDGI_GRID_Z).mul(uint(DDGI_GRID_Y)).add(wrap(slot.y, DDGI_GRID_Y)).mul(uint(DDGI_GRID_X)).add(wrap(slot.x, DDGI_GRID_X))
+      const probeBase = uint(cascadeOffset).add(physIdx.mul(uint(DDGI_PROBE_STRIDE_VEC4))).toVar()
+      const header = ddgiStorage.element(probeBase).toVar()
+      If(header.w.lessThan(1.5), () => {
+        const fromProbe = worldPos.sub(anchorSp.xyz.add(grid.mul(spacing)).add(header.xyz)).toVar()
+        const distToProbe = max(length(fromProbe), float(1e-4)).toVar()
+        const moments: N = (sampleDistMoments(probeBase, fromProbe.div(distToProbe)) as N).toVar()
+        If(distToProbe.greaterThan(moments.x), () => {
+          const variance = max(abs(moments.y.sub(moments.x.mul(moments.x))), float(0.22)).toVar()
+          const diff = distToProbe.sub(moments.x)
+          const cheb = variance.div(variance.add(diff.mul(diff))).toVar()
+          w.mulAssign(max(cheb.mul(cheb), float(0.02)))
+        })
+        const irrBase = probeBase.add(uint(DDGI_IRR_OFFSET))
+        const read = (texels: number[]): N => texels
+          .map(texel => max(ddgiStorage.element(irrBase.add(uint(texel))).xyz, vec3(0.0)))
+          .reduce((a, b) => a.add(b)).mul(1 / texels.length)
+        sumUp.addAssign(read(MIST_UP).mul(w))
+        sumDown.addAssign(read(MIST_DOWN).mul(w))
+        sumW.addAssign(w)
+      })
+    })
+  })
+
+  const result = vec4(0.0).toVar()
+  If(sumW.greaterThan(1e-5), () => {
+    // Stored as square roots: averaged first and squared after, as on surfaces.
+    const up = sumUp.div(sumW).toVar(), down = sumDown.div(sumW).toVar()
+    result.assign(vec4(up.mul(up).add(down.mul(down)).mul(0.5), 1.0))
+  })
+  return result
+})
+
+/**
+ * Light bounced off the ground and glowing from lava, as mist at `worldPos` catches it (#1442): the mean of
+ * straight up and straight down, with no direction kept. Nothing outside the probe grids or while they are off.
+ * Only for a graph that has already asked for WebGPU and `ddgiCompiledEnabled()` (PostChain.ts `mistBounce`).
+ */
+export const sampleDdgiMistNode = Fn(([worldPos]: [N]) => {
+  const out = vec3(0.0).toVar()
+  If(uGlobal.x.greaterThan(0.5), () => {
+    const far: N = mistCascadeWeight(uC1Anchor, worldPos).toVar()
+    If(far.greaterThan(0.001), () => {
+      const near: N = mistCascadeWeight(uC0Anchor, worldPos).toVar()
+      If(near.lessThan(0.999), () => {
+        const s: N = (sampleMistCascade(uC1Anchor, uC1Scroll, uint(DDGI_CASCADE_STRIDE_VEC4), worldPos) as N).toVar()
+        out.assign(s.xyz.mul(far))
+      })
+      If(near.greaterThan(0.001), () => {
+        const s: N = (sampleMistCascade(uC0Anchor, uC0Scroll, uint(0), worldPos) as N).toVar()
+        out.assign(mix(out, s.xyz, near.mul(s.w)))
+      })
+      out.assign(min(out.mul(uGlobal.y), vec3(3.5)))
+    })
+  })
+  return out
+})

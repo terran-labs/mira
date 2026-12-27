@@ -2371,8 +2371,8 @@ export class QualityController implements QualitySource {
       }
       if (id === qualityLevel.def.id) this.setLevel(Number(value))
       else if (id === autoQuality.def.id) this.applyAutoChange(Boolean(value))
-      // No level writes this, but it picks which fog volume (#954) is built.
-      else if (source === 'local' && id === 'post.mistMatch') {
+      // No level writes these, but they pick which fog volume (#954, #1442) is built.
+      else if (source === 'local' && (id === 'post.mistMatch' || id === 'post.mistBounce')) {
         if (this.needsPostWarm()) this.preparePostChange('Updating post effects', () => {})
       }
       else if (source === 'local' && PRESET_TABLE[id]) {
@@ -2389,6 +2389,8 @@ export class QualityController implements QualitySource {
           }
           this.apply()
         } else if (id.startsWith('post.')) this.handleManualPostChange(id, value)
+        // With bounce light on the mist, turning the probes on or off builds another fog volume (#1442).
+        else if (id === 'gfx.ddgi' && this.needsPostWarm()) this.preparePostChange('Updating graphics settings', () => this.publishQuality())
         else this.publishQuality()
       }
     })
