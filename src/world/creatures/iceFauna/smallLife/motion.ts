@@ -160,63 +160,107 @@ function clear(a: Swimmer, h: Nursery, boats: readonly WorldPerson[]) {
   return true
 }
 
+// Give the shoal time to clear the channel even if the vehicle is much
+// faster than a cod. The horizontal lead grows in seconds of travel.
+// The vertical fade starts before a descending vehicle touches the water.
+const APPROACH = 14
+const DESCENT = 17
+const CRUISE_DEPTH = 2
+
+function bend(gap: number) {
+  return .5*(gap+Math.sqrt(gap*gap+1.44))*smoothstep(-1.5,0,gap)
+}
+
 // The room clock and the current hull determine the whole route. Integrating
 // from a previous frame gives a newcomer a different side of the vehicle.
-function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], slabs: FloeView | null) {
-  for (const p of boats) {
-    const px = wrapDelta(h.x,p.x,h.size), pz = wrapDelta(h.z,p.z,h.size)
-    const dx = a.x-px, dz = a.z-pz, dy = h.sea-p.y-a.y
-    const r = keep(p), d = hypot(dx,dy,dz)
-    if (d > r+PART) continue
+// Work out the four bearings once per nearby hull, shared by both groups.
+class Passage {
+  private readonly banks = new Float64Array(8)
+  private x = 0
+  private z = 0
+  private depth = 0
+  private radius = 0
+  private open = 0
+  private moored = 0
+  private moving = 0
+
+  plan(h: Nursery, p: WorldPerson) {
+    const px = this.x = wrapDelta(h.x,p.x,h.size)
+    const pz = this.z = wrapDelta(h.z,p.z,h.size)
+    this.depth = h.sea-p.y
+    const r = this.radius = keep(p)
     const vx = p.vx ?? 0, vz = p.vz ?? 0, speed = hypot(vx,vz)
-    const level = 1-smoothstep(r,r+1,Math.abs(dy))
-    const moving = smoothstep(.95,1.65,speed)
-    // Each member has a fixed lane in the nursery. Split around the
-    // vehicle's track through these lanes, never its changing bow angle.
-    const sx = speed ? -vz/speed : 0, sz = speed ? vx/speed : 0
-    const track = px*sx+pz*sz
-    const room = max(0,h.radius-r-.45)
-    const ax = room*lanes[i].x, az = room*lanes[i].z
-    const lane = ax*sx+az*sz
-    const side = lane > track || (lane === track && i%2) ? 1 : -1
-    if (moving < 1 && level > 0) {
-      // As the visitor stops, bend towards the lane itself. Give the
-      // path a lateral lead in proportion to speed so a slow drift
-      // across the lane still has time to come round the stern.
-      let nx = ax-px, nz = az-pz
-      if (speed > 0) {
-        const along = (nx*sz-nz*sx)*(1-smoothstep(0,.95,speed))
-        // At a crawl, only steer ahead when the hull will actually reach
-        // the lane in the next few seconds. Braking then settles in place.
-        const lead = 2*speed*max(smoothstep(.05,.35,speed),1-smoothstep(2*speed,6*speed,hypot(nx,nz)))
-        const lateral = side*hypot(lane-track,lead)
-        nx = sz*along+sx*lateral
-        nz = -sx*along+sz*lateral
-      }
-      const length = hypot(nx,nz)
-      if (length > 0) { nx /= length; nz /= length }
+    const distance = hypot(px,pz), reach = PART + APPROACH*speed
+    const level = 1-smoothstep(r,r+DESCENT,Math.abs(this.depth-CRUISE_DEPTH))
+    this.open = level*(1-smoothstep(h.radius+r,h.radius+r+reach,distance))
+
+    // Give a stationary visitor at the edge the original lamp visit. Ignore
+    // the direction of a very slow drift, which is noisy even at a standstill.
+    const cruise = smoothstep(.05,.4,speed)
+    this.moored = (1-cruise)*smoothstep(3,6.75,distance)
+    const moving = this.moving = 1-max(0,1-max(0,speed-.05)/4.6)**2
+    const tx = speed ? vx/speed : 0, tz = speed ? vz/speed : 0
+    const track = pz*tx-px*tz
+    const shore = h.radius*Math.SQRT1_2
+    const aim = min(h.radius,max(h.radius*smoothstep(2,4.5,speed),distance-1.65))
+
+    for (let i = 0; i < 4; i++) {
+      // Aim a little way round each bank. A course straight at a bank
+      // then leads round it instead of reversing at its centre.
+      const bx = i&1 ? shore : -shore, bz = i&2 ? shore : -shore
+      let nx = bx-.18*bz-px, nz = bz+.18*bx-pz
+      const along = (nx*tx+nz*tz)*moving - (px*tx+pz*tz)*moving*(1-moving)
+      const cross = bz*tx-bx*tz
+      const tilt = (bx*tx+bz*tz)/h.radius
+      const bias = tilt*max(0,1-Math.abs(cross)/shore)*aim*cruise
+      nx -= along*tx+bias*tz
+      nz += bias*tx-along*tz
+      const len = hypot(nx,nz)
+      if (len > .001) { nx /= len; nz /= len }
       else { nx = -sin(p.heading ?? 0); nz = -cos(p.heading ?? 0) }
-      // At lateral offset s the parabola R - s²/(2R) stays outside the circle.
-      const across = dx*nz-dz*nx
-      const gap = r - across*across/(2*r) - (dx*nx+dz*nz)
-      const bend = .5*(gap+Math.sqrt(gap*gap+1.44))*smoothstep(-1.5,0,gap)
-      const shift = bend*(1-moving)*level
-      a.x += nx*shift
-      a.z += nz*shift
+
+      // Where the outer bank narrows, turn round towards open water.
+      // Rotate the bearing instead of reversing it at the last half metre.
+      const room = h.radius-r-Math.abs(track)
+      const turn = smoothstep(2,4.5,speed)*(1-smoothstep(.45,1.5,room))
+      if (turn && track) {
+        const side = Math.sign(track)
+        const angle = Math.acos(max(-1,min(1,side*(nx*tz-nz*tx))))*(1-turn)
+        const forward = (nx*tx+nz*tz < -1e-6 ? -1 : 1)*sin(angle)
+        nx = side*tz*cos(angle)+tx*forward
+        nz = -side*tx*cos(angle)+tz*forward
+      }
+      this.banks[2*i] = nx
+      this.banks[2*i+1] = nz
     }
-    if (moving > 0) {
-      const along = (vx*dx+vz*dz)/speed, across = sx*dx+sz*dz
-      const open = moving*level*(1-smoothstep(r+1,r+PART,d))*smoothstep(-r-PART,-r,along)*
-        (1-smoothstep(r,r+min(PART,speed*1.6+2),along))
-      const gap = min(h.radius-side*track,r+.12+.6*Math.abs(lane))
-      const shift = side*max(0,gap-side*across)*open
-      const cross = a.x*sx+a.z*sz+shift
-      // Shorten the arc at the outer edge instead of clipping it back into the hull.
-      const limit = Math.sqrt(max(0,h.radius*h.radius-cross*cross))
-      const forward = sz*a.x-sx*a.z
-      const trim = max(-limit,min(limit,forward))-forward
-      a.x += sx*shift+sz*trim
-      a.z += sz*shift-sx*trim
+  }
+
+  guide(a: Swimmer, h: Nursery, i: number) {
+    const nx = this.banks[2*(i&3)], nz = this.banks[2*(i&3)+1]
+    const px = this.x, pz = this.z, r = this.radius
+    const dx = a.x-px, dz = a.z-pz, dy = this.depth-a.y
+    const offset = px*nx+pz*nz
+    const gap = r + .25 - (dx*nx+dz*nz) + .8*max(0,1.7-offset)*(1-this.moving)
+    const spread = this.open*(1-this.moored)
+    const shift = bend(gap)*spread
+    a.x += nx*shift
+    a.z += nz*shift
+    // Shorten the chord as it nears the rim. Radial clipping alone would
+    // put the outer file back under the hull.
+    const cross = a.x*nx+a.z*nz
+    const limit = Math.sqrt(max(0,h.radius*h.radius-cross*cross))
+    const forward = nz*a.x-nx*a.z
+    const trim = max(-limit,min(limit,forward*(1-.56*spread)))-forward
+    a.x += nz*trim
+    a.z -= nx*trim
+    if (this.moored) {
+      const sx = h.radius*lanes[i].x*.45-px, sz = h.radius*lanes[i].z*.45-pz
+      const len = hypot(sx,sz)
+      const across = (dx*sz-dz*sx)/len
+      const dist = r - across*across/(2*r) - (dx*sx+dz*sz)/len
+      const amount = bend(dist)*this.moored*this.open/len
+      a.x += sx*amount
+      a.z += sz*amount
     }
     const x = a.x-px, z = a.z-pz, distance = hypot(x,z)
     const radius = Math.sqrt(max(0,r*r-dy*dy))
@@ -226,6 +270,9 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
       a.z += distance > .001 ? z*step/distance : 0
     }
   }
+}
+
+function fit(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], slabs: FloeView | null) {
   if (constrain(a,h,slabs) && clear(a,h,boats)) return true
   // A second hull or a keel can close one side. Try the other side,
   // and never draw an animal in solid matter if the opening is blocked.
@@ -244,6 +291,7 @@ export class SmallSwim {
   readonly school: Swimmer[]
   private readonly visits = Array.from({length:CLUSTERS}, () => new Visit())
   private readonly nearby: WorldPerson[] = []
+  private readonly passages: Passage[] = []
 
   readonly home: Nursery
 
@@ -265,11 +313,15 @@ export class SmallSwim {
     const h = this.home, boats = this.nearby
     boats.length = 0
     for (const v of vehicles) {
-      if (Math.abs(v.y-h.sea) < h.depth + keep(v) + 2 &&
-        wrapDistance(h.x,h.z,v.x,v.z,h.size) < h.radius + keep(v) + PART) boats.push(v)
+      if (Math.abs(v.y-h.sea+CRUISE_DEPTH) < keep(v) + DESCENT &&
+        wrapDistance(h.x,h.z,v.x,v.z,h.size) < h.radius + keep(v) + PART + APPROACH*hypot(v.vx ?? 0,v.vz ?? 0)) boats.push(v)
     }
     // Host and guest enumerate the vehicles in different orders.
     if (boats.length > 1) boats.sort((a,b) => a.id-b.id)
+    for (let j=0; j<boats.length; j++) {
+      const passage = this.passages[j] ??= new Passage()
+      passage.plan(h,boats[j])
+    }
     for (const swimmers of [this.angels,this.school]) {
       let visit: CreatureEvent | undefined
       for (let i = 0; i < swimmers.length; i++) {
@@ -281,7 +333,8 @@ export class SmallSwim {
           }
           angel(a,i,t,h,visit)
         } else cod(a,i,t,h)
-        a.visible = part(a,h,i,boats,slabs)
+        for (let j=0; j<boats.length; j++) this.passages[j].guide(a,h,i)
+        a.visible = fit(a,h,i,boats,slabs)
         a.x += h.x
         a.z += h.z
         a.y = h.sea-a.y

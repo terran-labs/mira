@@ -130,23 +130,25 @@ it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m 
   const a = new SmallSwim(home), b = new SmallSwim(home)
   const visitor = {id:9,x:-1025,y:-2,z:20+offset,radius:2,vx:5}
   let gap = Infinity, open = false, jump = 0
-  for (let n=-180; n<=180; n++) {
+  // Include the entire approach and return, even from beyond sight.
+  const frames = 20*60
+  for (let n=-frames; n<=frames; n++) {
     visitor.x = -1025+n/12
     const t = now+n/60
     const previous = a.school.map(f => [f.x,f.y,f.z])
     a.place(t,[visitor],null)
     for (const [i,f] of a.school.entries()) {
       const [x,y,z] = previous[i]
-      if (n > -180) jump = Math.max(jump, Math.hypot(f.x-x,f.y-y,f.z-z)/f.length)
+      if (n > -frames) jump = Math.max(jump, Math.hypot(f.x-x,f.y-y,f.z-z))
       if (!f.visible) throw new Error('A fish disappeared beside one vehicle')
       gap = Math.min(gap,Math.hypot(wrapDistance(f.x,f.z,visitor.x,visitor.z,home.size),f.y-visitor.y))
       if (Math.abs(f.z-20)>3) open = true
     }
   }
   expect(gap).toBeGreaterThan(3)
-  expect(jump).toBeLessThan(1) // No fish travels its own length in one frame.
+  expect(jump).toBeLessThanOrEqual(codSpeed/60)
   expect(open).toBe(true)
-  b.place(now+3,[],null)
+  b.place(now+frames/60,[],null)
   expect(a.school).toEqual(b.school)
 })
 
@@ -175,18 +177,30 @@ it('agrees at the stern after a late arrival, a quarter second stall or a seek',
   }
 })
 
-type Path = (s: number) => {x:number; y:number; z:number; heading:number; vx?:number; vz?:number}
+type Path = (s: number) => {x:number; y:number; z:number; heading:number; vx?:number; vy?:number; vz?:number}
 
-function replayHull(h: Nursery, seconds: number, path: Path) {
+// Differentiate the original undisturbed paths. A detour may not make a
+// swimmer faster. For angels include the steepest part of the eight second
+// lamp visit and the shorter stroke, both cubic fades with peak slope 1.5.
+const angelSpeed = Math.hypot(
+  .083*(.65+.145*(ANGELS-1)) + .44*.36 + 1.5/8*(7.2+Math.hypot(2.65,.68)+.44),
+  .55*.36 + .16*2*Math.PI*(.17/.61)*1.5,
+)
+// Centre of the ellipse, rotation of the outer rank and the tail beat.
+const rankRadius = Math.hypot(.74*2+.24*.5+.065+.09,.72+.23*.5+.055+.036*4)
+const codSpeed = Math.hypot(3.65*.22 + 3.65/2.42*.22*rankRadius + .39*.065, .075*.39+.11*.44)
+
+function replayHull(h: Nursery, seconds: number, path: Path, start = now) {
   const life = new SmallSwim(h)
   const swimmers = [...life.angels,...life.school]
   const last = swimmers.map(()=>new Vector3())
   const p = new Vector3(), step = new Vector3(), travel = new Vector3()
-  let least = Infinity, jump = 0, previous = path(0)
+  let least = Infinity, fastest = 0, previous = path(0), lastTime = start
   for (let frame=0; frame<seconds*60; frame++) {
     const boat = { ...hull,...path(frame/60) }
     travel.set(wrapDelta(previous.x,boat.x,h.size),boat.y-previous.y,wrapDelta(previous.z,boat.z,h.size))
-    life.place(now+frame/60,[boat],null)
+    const t = start+frame/60
+    life.place(t,[boat],null)
     for (const [i,a] of swimmers.entries()) {
       if (!a.visible) throw new Error('A swimmer disappeared beside the hull')
       p.set(wrapDelta(boat.x,a.x,h.size),a.y-boat.y,wrapDelta(boat.z,a.z,h.size))
@@ -195,14 +209,17 @@ function replayHull(h: Nursery, seconds: number, path: Path) {
         step.subVectors(p,last[i])
         const u = Math.max(0,Math.min(1,-last[i].dot(step)/(step.lengthSq() || 1)))
         least = Math.min(least,step.multiplyScalar(u).add(last[i]).length())
-        jump = Math.max(jump,step.subVectors(p,last[i]).add(travel).length()/a.length)
+        const cap = i < life.angels.length ? angelSpeed : codSpeed
+        const distance = step.subVectors(p,last[i]).add(travel).length()
+        fastest = Math.max(fastest,distance/(cap*(t-lastTime)))
       }
       last[i].copy(p)
     }
     previous = boat
+    lastTime = t
   }
   expect(least).toBeGreaterThan(Math.hypot(hull.long,hull.radius)+MARGIN)
-  expect(jump).toBeLessThan(1)
+  expect(fastest).toBeLessThanOrEqual(1)
 }
 
 it.each([526290,1,373048])('swims around a parked hull even between frames on Glacial %i', seed => {
@@ -227,6 +244,38 @@ it('stays on a continuous route as the bow drifts past the centre and brakes', (
   for (const heading of [0,Math.PI/2,-Math.PI/2]) {
     replayHull(home,12,t=>({x:x-.125*Math.max(0,8-t)**2,y,z,vx:.25*Math.max(0,8-t),heading}))
   }
+})
+
+it('stays within swimming speed when a small course correction cuts across a cod', () => {
+  // Reproduce the former lane crossing near the tight end of the ellipse.
+  const tau = 2*Math.PI, u = Math.round(now*.22/tau)*tau + Math.PI/2
+  const start = (u - (home.seed%97)*.071 + .54)/.22
+  const angle = 13.5*Math.PI*(3-Math.sqrt(5))
+  const radius = .45*(home.radius-hull.long-1-MARGIN-.45)
+  const x = home.x+radius*Math.cos(angle), z = home.z+radius*Math.sin(angle)
+  for (const [vx,short] of [[.04,.02],[.6,.10]]) {
+    const path = (t: number) => ({ x:x-short+t*vx,z,y:-1.95,heading:-Math.PI/2,vx,vz:t ? .001 : -.001 })
+    replayHull(home,2/60,path,start)
+    const first = new SmallSwim(home), late = new SmallSwim(home)
+    first.place(start,[{ ...hull,...path(0) }],null)
+    const boat = { ...hull,...path(1/60) }
+    first.place(start+1/60,[boat],null)
+    late.place(start+1/60,[boat],null)
+    expect(first.school).toEqual(late.school)
+    expect(first.angels).toEqual(late.angels)
+  }
+})
+
+it('keeps pace as a craft arrives diagonally, comes down beside the fish and leaves', () => {
+  const {x,z} = home, y = -1.95
+  const v = .5*Math.SQRT1_2
+  replayHull(home,48,t=>({x:x+v*(t-24),y,z:z+v*(t-24),vx:v,vz:v,heading:0}))
+  replayHull(home,18,t=>({x:x+.125*Math.max(0,t-4)**2,y,z,vx:.25*Math.max(0,t-4),heading:-Math.PI/2}))
+  for (const up of [false,true]) replayHull(home,14,t=>{
+    const u = Math.max(0,Math.min(1,(t-3)/8))
+    const lift = u*u*(3-2*u)
+    return {x:x+1,y:y+10*(up ? lift : 1-lift),z:z+.5,vy:(up ? 1 : -1)*7.5*u*(1-u),heading:0}
+  })
 })
 
 it('keeps both skins attached while the nearest members exchange places and detail', () => {
