@@ -23,7 +23,7 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
   const beakTip = joint(head, 'Bill tip', bill, point)
   const bone = fixed(root,head)
   part(ctx, head, 'Upper bill', bone, (s,tier) => {
-    const rows = [[base-.006,-.002,0,.026,.032],[base+.012,.001,0,.028,.034],
+    const rows = [[base-.006,-.002,0,.025,.032],[base+.012,.001,0,.026,.034],
       [base+plum.bill*.45,.004,0,.024,.025],[bill-.017,.001,0,.019,.018],
       [bill-.005,point*.38,0,.013,.011],[bill,point,0,.001,.001]]
     for (const row of rows) {
@@ -60,6 +60,8 @@ function face(ctx: Coat, head: Group, root: Group, plum: Plumage) {
       }
       // The short upper margin ends above a round, inset iris. Both
       // corners stay level, with a small warm reflection under the rim.
+      s.loft([[-.015,.016,z*.91,.002,.002],[.002,.018,z,.003,.005],[.015,.015,z*.89,.001,.002]],
+        plum.face(V(.026,.02,z),.6,side,.8), { rings: 5, steps: 1 })
       s.oval([0,0,z],[.014,.013,.008],plum.iris,0,8)
       s.oval([.002,0,side*(eyeZ+.005)],[.009,.009,.005],black,0,6)
       s.oval([.005,.004,side*(eyeZ+.009)],[.0021,.0021,.0015],0xfffaf0,0,4)
@@ -82,7 +84,7 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       // outside that, and the hocks start below the back of the keel.
       // All copies of a sewn rim must get the same weights.
       if (Math.abs(p.z) > .104) {
-        const arm = .92 + .08 * smooth(Math.abs(p.z), .111, .15)
+        const arm = .76 + .24 * smooth(Math.abs(p.z), .115, .195)
         if (arm < 1) back.weigh(p, amount * (1-arm), shares)
         wings[i].hold.weigh(p, amount * arm, shares)
       } else if (p.y < -.115 && (p.x < 0 || p.y < -.14)) legs[i].hold.weigh(p, amount, shares)
@@ -99,26 +101,31 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       [x-.034,.041,0,.061,.061],[x-.008,.047,0,.059,.059],[x+.022,.049,0,.057,.056],
       [x+.049,.045,0,.051,.049],[x+.069,.039,0,.031,.026],[x+.08,.033,0,.012,.013],
     ]
-    const selected = tier === 2 ? [0,3,5,7,10,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
+    const selected = tier === 2 ? [0,2,3,5,7,9,11,12,13] : tier ? [0,1,2,3,4,5,6,7,8,10,11,12,13] : rows.map((_,i) => i)
     const profile = selected.map(i => rows[i])
     if (tier === 2) {
       // Keep the full reach of the bill in the last head section. At
       // distance a separate bill costs as much as an inner wing feather.
       profile[profile.length-1] = [x+(plum.tip ?? .158),.031-plum.hook,0,.004,.004]
     } else {
-      // The far mantle has one section from rump to shoulder. Keep its
-      // lower taper so the rim still turns outward when the wings close.
+      // A gradual taper keeps the mantle round over the closing wing.
       profile[0] = [-.251,.03,0,.013,.025]
       profile.splice(1, 0, [-.233,.014,0,.027,.04],[-.218,.011,0,.041,.053])
       profile.splice(4, 0, [-.164,.003,0,.071,.077])
+      if (!tier) {
+        profile.splice(9,0,[.10,.002,0,.103,.096])
+        profile.splice(11,0,[.141,.011,0,.089,.086])
+        profile.splice(13,0,[.172,.021,0,.071,.067])
+        profile.splice(17,0,[x+.007,.048,0,.059,.058])
+      }
     }
     s.loft(profile, (v,h,f,t) => {
       if (tier === 2 && t === 1) return color(0x23232b)
       const throat = smooth(v.x,.105,.181), crown = smooth(v.x,x-.073,x-.016)
-      const down = (1-smooth(h,-.87,-.12))*throat*(1-crown)
-      v.y -= plum.throat*down
+      const down = (1-smooth(h,-.87,-.12))*smooth(v.x,.127,.19)*(1-smooth(v.x,.192,.24))
+      v.y -= .65*plum.throat*down
       // Round the keel without moving the sockets or their seams.
-      v.y -= .017*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.08)*(1-smooth(v.x,.084,.168))
+      v.y -= .013*(1-smooth(h,-.82,-.16))*smooth(v.x,-.09,.067)*(1-smooth(v.x,.067,.155))
       // The scapular feathers overlap the folded secondaries. Give the
       // back a round continuation over their sockets, tapering to the tail.
       const mantle = smooth(-v.x,.06,.14) * (1-smooth(-v.x,.21,.246)) * smooth(h,-.04,.6)
@@ -134,8 +141,8 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       // lower on the folded secondaries, following the curve of the back.
       for (const side of sides) for (const i of [0,2]) {
         const z = side*(.052+.014*i)
-        s.loft([[-.235+.021*i,.065-.013*i,.83*z,.002,.004],
-          [-.181+.016*i,.095-.014*i,z,.01,.019],
+        s.loft([[-.235+.021*i,.06-.011*i,.83*z,.002,.004],
+          [-.181+.016*i,.096-.013*i,z,.01,.019],
           [-.107,.098-.014*i,z,.015,.021],
           [-.038,.078-.013*i,z,.016,.022],[.071,.06-.012*i,.8*z,.008,.013]],
         (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.89+.1*h+.1*t),
@@ -146,8 +153,8 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       // The pointed gold hackles end at staggered heights over the mantle.
       for (let i = -4; i <= 4; i++) {
         const a = i*.33, h = Math.cos(a), f = Math.sin(a)
-        const start = .095 + .022*Math.cos(i*4) + .024*Math.abs(f)
-        s.loft([[start,.008+.102*h,.096*f,.001,.002],
+        const start = .106 + .013*Math.cos(i*4) + .026*Math.abs(f)
+        s.loft([[start,.004+.097*h,.094*f,.001,.002],
           [.159,.021+.076*h,.074*f,.004,.014],
           [x-.025,.042+.061*h,.059*f,.002,.009]],
         (p,top,edge,u) => plum.nape(p,h,f,.28+.64*u).multiplyScalar(1-.27*Math.abs(edge)),

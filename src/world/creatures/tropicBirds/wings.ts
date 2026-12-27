@@ -7,6 +7,17 @@ import type { BirdPose } from './types'
 const V = (x: number, y: number, z = 0) => new Vector3(x, y, z)
 const shoulder = .076, height = .032
 const rootAt = .035, elbowAt = .235, wristAt = .52
+// Width retained at the shoulder and along a closing wing depends on
+// how much feather stacks over the next section. The broad, fingered
+// hand needs more clearance from the body as the elbow comes home.
+const broad = {
+  clearance: .07, shoulderTurn: .12, forearmSlide: .4, handSlide: .27,
+  shoulderStack: .84, forearmStack: .63, handStack: .78, flatten: .47,
+}
+const slender = {
+  clearance: .039, shoulderTurn: 0, forearmSlide: .35, handSlide: .21,
+  shoulderStack: .77, forearmStack: .575, handStack: .948, flatten: .85,
+}
 const quill = color(0x190f18)
 
 /** The bones carry the leading edge. The secondaries lie across the fold,
@@ -15,6 +26,7 @@ const quill = color(0x190f18)
 export function wing(body: Group, side: number, plum: Plumage, articulatedFan = false) {
   const reach = plum.span / (2 * plum.length) - shoulder
   const span = side * reach
+  const fold = articulatedFan ? broad : slender
   // A broad hand needs more overlap at the wrist. Align its shafts
   // with the forearm before their trailing edges meet in the fold.
   const slide = .08 * smooth(edge(wristAt,0) - edge(wristAt,1),.38,.45)
@@ -27,7 +39,11 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
   const inner = joint(elbow, 'Secondaries')
   const hand = joint(wrist, 'Primaries')
   const fan = articulatedFan ? joint(hand, 'Finger fan', 0, 0, span * (Math.min(.785,plum.split) - wristAt)) : undefined
-  const socket: Socket = { at: V(.038, .036, side * .085), way: V(0, .28, side), along: .066, across: .031 }
+  // A broad wing grows along most of the keel. Sew the trailing edge
+  // to the flank at the tail root, so it can follow the fold in one piece.
+  const socket: Socket = articulatedFan
+    ? { at: V(.005,.026,side*.092), way: V(0,0,side), along: .108, across: .031 }
+    : { at: V(.038,.036,side*.085), way: V(0,.28,side), along: .066, across: .031 }
   const hold: Hold = {
     root: body.parent!, bones: fan ? [coverts, inner, hand, fan] : [coverts, inner, hand],
     weigh(p, amount, shares) {
@@ -64,17 +80,21 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     // The elbow goes behind the shoulder and the wrist comes forward.
     // Once the forearm is home, lay the hand along the tail.
     const crook = plum.wristLead * (4 * pack * (1 - pack))**2
-    const back = 1.46 * pack + close - .09 * bend + .12 * brake - .115 * crook
-    const forward = 1.85 * pack - .12 * bend - .21 * brake - crook
-    const sweep = 1.78 * pack + .76 * bend - .09 * brake + .28 * recovery + .08 * crook + .55 * press
+    const back = 1.46 * pack + close - .034 * perch - .09 * bend + .12 * brake - .115 * crook
+    const forward = 1.85 * pack - .085 * perch - .12 * bend - .21 * brake - crook
+    const sweep = 1.78 * pack + .1 * perch + .76 * bend - .09 * brake + .28 * recovery + .08 * crook + .55 * press
     const length = 1 + pack * (.562 / reach - 1)
-    arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
+    // The shoulder slides around the breast as the arm descends. A
+    // fixed pivot lets the upper rim turn into the flank on a power stroke.
+    const reachDown = articulatedFan ? Math.max(0,-stroke) : 0
+    arm.position.set(.03 * pack, height - .014 * pack + .015 * reachDown,
+      side * (shoulder + fold.clearance * pack + .033 * reachDown))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
-    elbow.rotation.set(side * (.14 * stroke - .17 * settle - .15 * perch + .115 * speed), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .17 * settle - .19 * perch + .115 * speed), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
     const lag = plum.wristLag ?? .29
-    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle - .095 * perch + lag * speed - .24 * press
+    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle - .079 * perch + lag * speed - .24 * press
     wrist.rotation.set(side * wristTurn, side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
@@ -84,21 +104,22 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     const overlap = pack * (1 - pack * pack)
     // The feathers slide across the returning forearm. Keep their shafts
     // closer to parallel than the bones so neither edge pinches shut.
-    coverts.rotation.set(0, side * (close - .39 * overlap + .09 * crook), -.74 * pack - .4 * overlap)
-    inner.rotation.y = -side * (.35 + slide) * crook
-    hand.rotation.y = side * (.21 + slide) * crook
+    coverts.rotation.set(0, side * (close + fold.shoulderTurn * pack - .39 * overlap + .09 * crook), -.74 * pack - .4 * overlap)
+    inner.rotation.y = -side * (fold.forearmSlide + slide) * crook
+    hand.rotation.y = side * (fold.handSlide + slide) * crook
     inner.rotation.z = twist + .16 * settle + .08 * stroke
     hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
-    coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
-    inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
+    coverts.scale.set(1 - fold.shoulderStack * pack, .9 + .1 * open - .31 * pack, length)
+    inner.scale.set(1 - fold.forearmStack * pack, 1 - .37 * pack, length)
     // Primaries stack edgewise on recovery and part on the power stroke.
     // Let the ends of the long feathers trail the wrist. They part as
     // the wing pushes down and close behind it on the return stroke.
     if (fan) {
-      fan.scale.x = 1 + .14 * press - .21 * recovery + .09 * brake
-      fan.rotation.x = side * (.13 * speed - .10 * press - .075 * brake)
+      fan.scale.x = 1 - .5 * pack*pack + .14 * press - .21 * recovery + .09 * brake
+      fan.rotation.x = side * (.065 * perch + .13 * speed - .10 * press - .075 * brake)
     }
-    hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .2 * press), 1 - .85 * pack, length)
+    hand.scale.set((1 - fold.handStack * pack - .2 * bend) * (1 - .32 * recovery + .2 * press),
+      1 - fold.flatten * pack, length)
   }
 
   // A single curve crosses both joints. The three detail levels
@@ -174,26 +195,26 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     // The pointed wing has no separated fingers. Spend those distant
     // triangles on the long curve from the wrist to its single tip.
     // For the smallest distant birds keep just the joints and the tip.
-    const far = tips.length || jointsOnly ? [1,1,1] : [1,2,3]
-    const cuts = tier === 2 ? far : tier ? [3,4,4] : [8,12,14]
+    const far = articulatedFan ? [2,1,1] : tips.length || jointsOnly ? [1,1,1] : [1,2,3]
+    const cuts = tier === 2 ? far : tier ? [3,articulatedFan ? 6 : 4,4] : [8,12,14]
     // A thin edge vanishes on a phone. Keep the broad hand a pixel
     // deep at a projected wingspan of 50 px, as on the original fan.
     const depth = tier && tips.length ? plum.span / (2 * plum.length * 50) : 0
     const lastSecondary = tips.length ? split : .7
-    const rootBack = tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
+    const rootFront = articulatedFan ? .133 : .08
+    const rootBack = articulatedFan ? -.11 : tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
     const rows: number[][] = [], centers: number[] = []
     for (let i = 0; i < 3; i++) {
       for (let j = i ? 1 : 0; j <= cuts[i]; j++) {
         const u = j / cuts[i], t = stations[i] + (stations[i+1] - stations[i]) * u
-        // Fit a small round shoulder to the opening first. Starting
-        // with a full chord lets the rear edge pass through the breast.
+        // Ease the first section from the width of the opening.
         const root = i ? 0 : (1-u)**4
-        const front = edge(t,0)*(1-root) + .08*root
+        const front = edge(t,0)*(1-root) + rootFront*root
         // The aft point of the first ring needs clearance from the
         // breast as the elbow comes in on the last part of the fold.
         const back = edge(t,1)*(1-root) + rootBack*root
         centers.push((front + back) / 2)
-        const thickness = Math.max(.043 - .039*t - .017*root, i === 2 ? depth : 0)
+        const thickness = Math.max(.043 - .039*t - (articulatedFan ? .021 : .017)*root, i === 2 ? depth : 0)
         rows.push([0, height, side*shoulder + span*t, thickness, (front - back) / 2])
       }
     }
@@ -258,7 +279,7 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
       const start = split - .128
       const width = (front-back) * .79 / tips.length
       s.loft(profile.map(u => [0, height, side*shoulder + span*(start + u*(z-start)),
-        u === 1 ? .001 : Math.max(.013*(1-.92*u),depth), width*(u === 1 ? .12 : 1-.57*u*u)]),
+        u === 1 ? .001 : Math.max(.014-.009*u*u,depth), width*(u === 1 ? .12 : 1-.57*u*u)]),
       (v, top, flank, along) => {
         const u = profile[Math.round(along*(profile.length-1))]
         // Hide the root inside the curved trailing edge. The last

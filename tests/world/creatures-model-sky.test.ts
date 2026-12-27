@@ -143,6 +143,14 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             top.updateMatrixWorld(true)
             for (const check of folds) check(f)
           }
+          // A clear fold can still pinch under the breast at the bottom
+          // of the power stroke. Exercise both directions at full effort.
+          for (let step = 0; step < 80; step++) {
+            const phase = 2 * Math.PI * step/80
+            bird.pose({ ...soar, flex: .15, flap: Math.sin(phase), strokeSpeed: Math.cos(phase) }, 2)
+            top.updateMatrixWorld(true)
+            for (const check of folds) check(step/80)
+          }
         }
         const v = new T.Vector3()
         for (const pose of poses) {
@@ -215,7 +223,7 @@ for (const [name, make] of Object.entries({ raven, goldenEagle, peregrine, redTa
             }
           }
         }
-        for (const [tier, limit] of [bends ? 5958 : 6000, 1600, 260].entries()) {
+        for (const [tier, limit] of (bends ? [5958, 1582, 250] : [6000, 1600, 260]).entries()) {
           expect(counts[tier]).toBeGreaterThan(0)
           expect(counts[tier]).toBeLessThanOrEqual(limit)
         }

@@ -49,18 +49,19 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     { bone: talons, at: new Vector3(.034,-.25,z), way: new Vector3(1,0,0), soft: .024 },
   ])
   part(ctx, foot, 'Toes', toes, (s,tier) => {
-    if (tier) {
-      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,{ rings: 5, steps: 1 })
+    if (tier === 2) {
+      s.loft([[-.066,-.019,0,.002],[0,0,0,.012,.029],[.088,-.02,0,.002]],plum.leg,{ rings: 3, steps: 1 })
       return
     }
     for (const i of [-1,0,1,2]) {
       const x = i === 2 ? -.068 : i === 0 ? .093 : .068
       const w = i === 2 ? 0 : i*.039
-      s.loft([[0,.004,0,.012],[x*.52,.001,w*.67,.009],[x,-.009,w,.0065],
-        [x*1.07,-.02,w,.0038],[x*.92,-.027,w,.0009]],
-      (_,top,_side,t) => mix(color(plum.leg),color(0x30222a), t > .6 ? 1 : .18-.16*top), { rings: 5, steps: 1 })
+      const rows = [[0,.004,0,.012],[x*.52,.001,w*.67,.009],[x,-.009,w,.0065],
+        [x*1.07,-.02,w,.0038],[x*.92,-.027,w,.0009]]
+      s.loft(tier ? [rows[0],rows[2],rows[4]] : rows,
+      (_,top,_side,t) => mix(color(plum.leg),color(0x30222a), t > .6 ? 1 : .18-.16*top), { rings: tier ? 3 : 5, steps: 1 })
     }
-  }, false, 2)
+  })
 
   function move(p: BirdPose) {
     const step = side * Math.sin(p.stride) * p.legs
@@ -74,9 +75,9 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     goal.turn.setFromAxisAngle(across, -3.17*tucked - .12*reach)
     goal.pole.set(-down, 1-down, 0)
     solveLimb(limb, root, spec, goal)
-    talons.rotation.z = .2*reach - .36*p.grip
+    talons.rotation.z = .2*reach - .23*p.grip
     talons.scale.z = .74 + .44*reach
-    foot.scale.set(.51 + .49*down - .26*p.grip, .58 + .42*p.grip, .69 + .31*down)
+    foot.scale.set(.51 + .49*down - .26*p.grip, .58 + .42*down, .69 + .31*down)
   }
   return { hold, socket, draw, move }
 }
