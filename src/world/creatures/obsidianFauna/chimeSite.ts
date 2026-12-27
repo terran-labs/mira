@@ -35,8 +35,9 @@ export interface SingerHooks {
   voice?: (site: number, cue: ChimeCue | undefined) => void
 }
 
-/** How far to the written side of its face a visitor by a link looks from, radians. */
-const ASIDE = [35, 28, 40].map(degrees => degrees * Math.PI / 180)
+/** How far to a side of its face a visitor by a link looks from, radians. The drums lie flat, so one shows
+ * beside the singer from either side. Where the ground lets nobody park on the first side, the other is taken. */
+const ASIDE = [35, 28, 40, -35, -28, -40].map(degrees => degrees * Math.PI / 180)
 const along = Math.cos(ASIDE[0]), towards = Math.sin(ASIDE[0])
 
 export const CHIME_CAST: CastFamily = {
