@@ -240,7 +240,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   update(0)
   /** `desert-lizard`, and `desert-lizard:1` to `:3`, of the family at the water where there is one (#1065). */
   function whereabouts(animal:string,t:number):Whereabouts|undefined {
-    const which=memberOf(animal,'desert-lizard'), home=groups[0]
+    const which=memberOf(animal,'desert-lizard'), home=sites.length ? groups[0] : undefined
     if (which===undefined || which>3 || !home) return undefined
     const herd=home.where(t), [one]=herd.splice(which,1), {site}=home
     return {
