@@ -1,7 +1,5 @@
-import { wrapDelta } from '../../../../../shared/wrap'
-import type { WorldPerson } from '../../../people'
 import type { Ground } from '../../worldFauna/sculpt'
-import { circuit, world, type Site } from './habitat'
+import { baskHeight, circuit, world, type Site } from './habitat'
 
 export const TAU = 2*Math.PI
 export const clamp = (x: number) => Math.min(1,Math.max(0,x))
@@ -28,7 +26,7 @@ export function track(metres: number) {
 }
 
 export function newPose() {
-  return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,run:0,
+  return { x:0,y:0,z:0, yaw:0,slopeX:0,slopeZ:0, wet:false,phase:0,restPhase:0,run:0,
     rise:0,lean:0,pitch:0,bob:0,blink:1,tilt:0,glance:0,joy:0,speed:0,beat:-1 }
 }
 export type Pose = ReturnType<typeof newPose>
@@ -43,7 +41,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   const heading = Math.atan2(site.dz,site.dx)+move.heading
   const dx=Math.cos(heading), dz=Math.sin(heading)
   const h=ground(x,z), w=water(x,z)
-  p.x=x; p.z=z; p.y=Math.max(h,w)+move.hop
+  p.x=x; p.z=z; p.y=Math.max(h+baskHeight(site,move.u,move.v),w)+move.hop
   p.yaw=-heading
   p.speed=move.speed
   p.wet=h<=w && move.speed>0
@@ -51,14 +49,15 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.slopeZ=p.wet ? 0 : (ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   p.run=clamp(move.speed/4)
   p.joy=move.joy
-  const beat=t*18
-  p.phase=p.run ? beat*Math.PI : t*(1.6+9*p.joy)
+  const beat=t*12
+  p.phase=beat*Math.PI
+  p.restPhase=t*1.6
   p.lean=move.lean??0
   // Sample both sides of the current stride so a late join sees the
   // same rise as a continuous run. A foot only splashes on actual water.
   let rise=p.wet ? 1 : 0
-  if (!p.wet && move.speed>4) for (const direction of [-1,1]) {
-    const reach=direction*.15*move.speed
+  if (!p.wet && move.speed>0) for (const direction of [-1,1]) {
+    const reach=direction*Math.min(3,.24*move.speed)
     const wetAt=(f:number)=>water(x+dx*f*reach,z+dz*f*reach)>=ground(x+dx*f*reach,z+dz*f*reach)
     if (!wetAt(1)) continue
     let lo=0,hi=1
@@ -80,7 +79,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   // actual contact, so frames that span two slaps leave two rings.
   const now = Math.floor(beat)
   if (p.wet && slap && p.beat>=0 && now-p.beat<=3) for (let n=p.beat+1;n<=now;n++) {
-    const side=n%2===0 ? 1 : -1, behind=(beat-n)*p.speed/18
+    const side=n%2===0 ? 1 : -1, behind=(beat-n)*p.speed/12
     const fx=x-behind*dx-side*.09*dz, fz=z-behind*dz+side*.09*dx
     const fy=water(fx,fz)
     if (fy>=ground(fx,fz)) slap(fx,fy,fz,side,p.yaw)
@@ -88,34 +87,25 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.beat=p.wet ? now : -1
 }
 
-export const attention = 14
-export function visit(site:Site, people:readonly WorldPerson[], size:number) {
-  let nearest=Infinity, u=0,v=0, rush=false, parked=false
-  for (const p of people) {
-    const x=wrapDelta(site.x,p.x,size), z=wrapDelta(site.z,p.z,size)
-    const speed=Math.hypot(p.vx??0,p.vz??0)
-    const d=Math.hypot(x,z,p.y-site.y)-(p.hull??p.radius??1)
-    if (Math.abs(p.y-site.y)>7 || d>attention) continue
-    const fast=(d<1.65 && speed>.6) || (d<10 && speed>5) || (d<6 && !!p.driving && speed>2)
-    if ((!fast && rush) || (fast===rush && d>=nearest)) continue
-    nearest=d; rush=!!fast
-    u=x*site.dx+z*site.dz; v=z*site.dx-x*site.dz
-    parked=speed<.14 && !p.driving
-  }
-  return { u,v,near:nearest<Infinity,rush,parked }
+
+/** An easy turn towards the path before the first stride, then towards
+ * the next companion before settling on the prints. */
+export function sit(u:number,v:number,heading:number):Move {
+  return { u,v,heading,speed:0,hop:0,joy:0,tilt:0,nod:0,look:0 }
 }
 
-export function watch(m:Move, visitor:ReturnType<typeof visit>, age:number, t:number) {
-  if (!visitor.near || age>2.2) return
-  const dx=visitor.u-m.u, dz=visitor.v-m.v
-  const distance=Math.hypot(dx,dz)
-  const lean=ease(age*5)*ease((2.2-age)*4)
-  m.look=Math.max(-1.04,Math.min(1.04,-angleDiff(Math.atan2(dz,dx)-m.heading)))*lean
-  m.tilt=.32*lean*Math.tanh(Math.sin(age*7)*3)
-  m.nod=lean*(.55+.45*Math.sin(14*t))
-  if (visitor.parked && distance>3.5) {
-    const by=.55*(ease((age-.54)*5)-ease((age-1.65)*4))
-    m.u+=by*dx/distance; m.v+=by*dz/distance
-    m.speed=age>.54 && age<.74 || age>1.65 && age<1.9 ? 3 : 0
-  }
+export function walk(a:Move,b:Move,time:number,seconds:number):Move {
+  if (time<=0) return a
+  if (time>=seconds) return b
+  const du=b.u-a.u,dv=b.v-a.v, length=Math.hypot(du,dv)
+  const clock=time/seconds
+  const f=clamp((clock-.1)/.8), k=ease(f)
+  const trail=length<.01 ? a.heading : Math.atan2(dv,du)
+  const heading=a.heading+angleDiff(trail-a.heading)*ease(clock*4)+angleDiff(b.heading-trail)*ease(clock*4-3)
+  const m=sit(a.u+du*k,a.v+dv*k,heading)
+  m.speed=length*6*f*(1-f)/(.8*seconds)
+  m.tilt=a.tilt+(b.tilt-a.tilt)*k
+  m.look=a.look+(b.look-a.look)*k
+  m.nod=a.nod+(b.nod-a.nod)*k
+  return m
 }
