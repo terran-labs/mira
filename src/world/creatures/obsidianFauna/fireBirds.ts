@@ -22,6 +22,8 @@ import { planEmberlings } from './pack'
 export const GLASSWING_REACH = 2.3
 /** A bird higher than this over the Emberling flies above the picture of it, metres. */
 const OVERHEAD = 3
+/** One that will be lower than that so soon counts as low already, seconds. */
+const LANDING = 3
 
 export const FIRE_GLASS_BIRDS = {
   id:'fire-glass-birds',
@@ -84,16 +86,19 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) 
     const runner = memberOf(animal,'emberling'), glider = memberOf(animal,'glasswing')
     const about = () => ({home:bank.x,way:[...roosts,...planWay(plan,0,t,land)],hour:17})
     if (runner === undefined && (glider===undefined || glider>=roosts.length)) return
-    const flock = roosts.map((at,i) => {
+    const bird = (i:number,t:number) => {
       const f = gliderFrame()
-      glassFlight(bank,i,t,land,f,at)
+      glassFlight(bank,i,t,land,f,roosts[i])
       return {x:f.x,y:f.y-.45,z:f.z,hx:f.hx,hz:f.hz,tall:.95}
-    })
+    }
+    const flock = roosts.map((_,i) => bird(i,t))
     if (runner !== undefined) {
       // A Glasswing's open wing once stood between the lens and these small ones, and filled half the picture (27 December 2026).
-      // Only the low ones: counting those overhead gave the good places away, and a friend was left behind the one bird on the ground.
+      // Only the low ones: counting those overhead gave the good places away, and a friend was left behind the one bird on the ground (27 December 2026).
       const at = planWhereabouts(plan,0,runner,t,land)
-      return at && { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:flock.filter(({y}) => y < at.y+OVERHEAD).map(({x,z}) => ({x,z,wide:GLASSWING_REACH})),about }
+      if (!at) return
+      const low = flock.filter(({y},i) => y < at.y+OVERHEAD || bird(i,t+LANDING).y < at.y+OVERHEAD)
+      return { ...at,tall:.62*plan.groups[0].members[runner].spec.scale,keep:6,among:low.map(({x,z}) => ({x,z,wide:GLASSWING_REACH})),about }
     }
     if (glider===undefined) return
     return {...flock[glider],herd:flock.filter((_,i)=>i!==glider),keep:7,long:4,about}
