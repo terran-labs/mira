@@ -247,28 +247,29 @@ function drawFlatSpray(c: Canvas, tile: Rect, seed: number, opts: {
   for (let x = x0; x < x1; x += 4) c.stroke(tile, x, axisY(x), x + 4, axisY(x + 4), 3.2 * (1 - 0.6 * (x - x0) / length), 3 * (1 - 0.6 * (x + 4 - x0) / length), opts.wood, opts.wood, 0.85)
 }
 
-/** Six tufts sharing a dark twig. The coordinates are in the 16 by 16 mip
- * seen from the road. Keep the gaps between tufts open down to the twig. */
+/** Needle groups in the 16 by 16 mip seen from the road. Each starts
+ * wide on the twig and runs out to a few long, uneven tips. */
 function drawSierraBrush(c: Canvas, tile: Rect): void {
   const random = rng(7622)
   const dark = srgb(0x1b3316), green = srgb(0x416831), light = srgb(0x72934b)
-  const x = tile.x, y = tile.y, unit = tile.w / 16
-  const ox = x + 5.8 * unit, oy = y + 8 * unit
-  c.stroke(tile, x + GUTTER, oy, ox, oy, 5, 8, srgb(0x6b5440), dark)
-  for (const [baseX, tx, ty, width] of [[4, 1.2, 2.3, 1.5], [5, 8.3, 0.4, 1.7], [6.5, 15.6, 2.6, 1.85],
-    [6.5, 15.5, 9, 1.5], [5.7, 11.4, 15.6, 1.65], [4, 2.1, 14.7, 1.55]]) {
-    const start = x + baseX * unit
-    const dx = tx - baseX, dy = ty - 8, len = Math.hypot(dx, dy)
+  const unit = tile.w / 16, y = tile.y + 8 * unit
+  c.stroke(tile, tile.x + GUTTER, y, tile.x + 8 * unit, y, 7, 4, srgb(0x6b5440), dark)
+  for (const [root, tx, ty] of [[4, 0.7, 3.4], [5, 4.8, 0.6], [6, 10.4, 1.4], [7, 15.5, 4.5],
+    [7, 14.7, 8.9], [6, 13.5, 14.3], [5, 7.1, 15.5], [4, 1.2, 13.6]]) {
+    const x = tile.x + root * unit
+    const dx = tx - root, dy = ty - 8, len = Math.hypot(dx, dy)
     const shade = 0.84 + 0.36 * random()
-    for (let i = 0; i < 43; i++) {
-      const fan = random() * 2 - 1
-      const reach = 1 - 0.25 * Math.abs(fan) - 0.17 * random()
-      const offset = fan * width / len
-      const tipX = start + unit * (dx * reach - dy * offset)
-      const tipY = oy + unit * (dy * reach + dx * offset)
+    for (let i = 0; i < 26; i++) {
+      // Outer needles peel away early. Only the centre needles reach
+      // the end, so a filtered group keeps a point instead of a paddle.
+      const side = random() * 2 - 1
+      const reach = 1 - 0.47 * Math.abs(side) - 0.19 * random()
+      const offset = side / len
       const base = scale(mix(dark, green, random() * 0.42), shade)
       const sun = scale(mix(green, light, random() * 0.78), shade)
-      c.stroke(tile, start - dy * offset * 4, oy + dx * offset * 4, tipX, tipY, 3.2, 0.6, base, sun)
+      c.stroke(tile, x - dy * offset * 9, y + dx * offset * 9,
+        x + unit * (dx * reach - dy * offset), y + unit * (dy * reach + dx * offset),
+        3.6, 0.55, base, sun)
     }
   }
 }

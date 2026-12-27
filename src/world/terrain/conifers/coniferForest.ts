@@ -227,14 +227,13 @@ export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Bui
     return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
   })
   try {
-    // Use the near pine's existing second faces to keep thin limbs in the
-    // 64 px picture (#1136), alongside fitted variant widths (#1256).
+    // Bake the pine from the same boughs that meet the picture. Adding
+    // the near mesh's crossed sprays closed the gaps between them.
     const pine = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
-    const shoots = pictured[pine]?.detail
     return bakeImpostors(
       renderer, meshes, sprays, frame, upright, undefined,
       pictured.map((_, i) => !!CONIFER_VARIANTS[i].fitted),
-      shoots ? { index: pine, shoots } : undefined,
+      pictured[pine] ? pine : undefined,
     )
   } finally {
     meshes.forEach((mesh, i) => { if (mesh !== pictured[i].base) mesh.dispose() })

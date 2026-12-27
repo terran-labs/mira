@@ -173,13 +173,12 @@ function bakeSample(map: THREE.Texture) {
  * `lights`, 0 to 1 per fragment, goes into the normal atlas's alpha for a plant with small lights of its
  * own; without it that alpha repeats the coverage.
  * `fitted[i]` fits variant i's frame across as `upright` does, without the redwoods' coverage gain (#1256).
- * A sparse crown can include its extra shoots and fit the width independently
- * without opting into the redwoods' fade and coverage compensation (#1136).
+ * `pineIndex` confines the bounded spray read and gutter to the Sierra pine (#1136).
  */
 export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.BufferGeometry[], sprays: THREE.Texture,
   frame: number, upright?: readonly boolean[], lights?: THREE.Node<'float'>,
   fitted?: readonly boolean[],
-  sparse?: { index: number; shoots: THREE.BufferGeometry }): ImpostorAtlas {
+  pineIndex?: number): ImpostorAtlas {
   // Frames with unlike texels across and up, whose edges take the tree's own colour.
   const fine = !!upright?.some(Boolean) || !!fitted?.some(Boolean)
   const t0 = performance.now()
@@ -234,37 +233,30 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
     return { colour, normals }
   }
   const regular = materials(false)
-  const pine = sparse ? materials(true) : undefined
+  const pine = pineIndex !== undefined ? materials(true) : undefined
 
   const scene = new THREE.Scene()
   const variants: ImpostorVariant[] = []
   const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), shift = new THREE.Matrix4(), place = new THREE.Matrix4()
   const meshes: THREE.InstancedMesh[] = []
   geometries.forEach((geometry, i) => {
-    const shoots = sparse?.index === i ? sparse.shoots : undefined
-    const parts = shoots ? [geometry, shoots] : [geometry]
-    const box = new THREE.Box3()
-    for (const part of parts) {
-      part.computeBoundingBox()
-      box.union(part.boundingBox!)
-    }
+    geometry.computeBoundingBox()
+    const box = geometry.boundingBox!
     const centerY = (box.min.y + box.max.y) / 2
     // A sphere round the vertical centre that holds every vertex.
     let radius = 0, across = 0
-    for (const part of parts) {
-      const pos = part.getAttribute('position')
-      for (let k = 0; k < pos.count; k++) {
-        radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
-        across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
-      }
+    const pos = geometry.getAttribute('position')
+    for (let k = 0; k < pos.count; k++) {
+      radius = Math.max(radius, Math.hypot(pos.getX(k), pos.getY(k) - centerY, pos.getZ(k)))
+      across = Math.max(across, Math.hypot(pos.getX(k), pos.getZ(k)))
     }
     // An upright or fitted frame is as wide as the tree's widest reach, with a texel and a half of empty gutter
     // each side so the next frame's edge never filters into it.
-    const halfWidth = upright?.[i] || fitted?.[i] || shoots ? Math.min(radius, across / (1 - 3 / frame)) : radius
+    const halfWidth = upright?.[i] || fitted?.[i] ? Math.min(radius, across / (1 - 3 / frame)) : radius
     const col = i % cols, row = Math.floor(i / cols)
     variants.push({ radius, halfWidth, centerY, col, row, upright: !!upright?.[i] })
-    const colour = shoots && pine ? pine.colour : regular.colour
-    const layers = parts.map(part => new THREE.InstancedMesh(part, colour, n * n))
+    const colour = i === pineIndex && pine ? pine.colour : regular.colour
+    const mesh = new THREE.InstancedMesh(geometry, colour, n * n)
     for (let fy = 0; fy < n; fy++) for (let fx = 0; fx < n; fx++) {
       const d = hemiOctDecode((fx + 0.5) / n, (fy + 0.5) / n)
       const { right, up } = frameBasis(d)
@@ -274,13 +266,11 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
       const cell = frame / (2 * radius)
       place.makeTranslation((col * n + fx + 0.5) * frame, (row * n + fy + 0.5) * frame, 0)
       m.copy(place).multiply(new THREE.Matrix4().makeScale(frame / (2 * halfWidth), cell, cell)).multiply(basis).multiply(shift)
-      for (const mesh of layers) mesh.setMatrixAt(fy * n + fx, m)
+      mesh.setMatrixAt(fy * n + fx, m)
     }
-    for (const mesh of layers) {
-      mesh.frustumCulled = false
-      meshes.push(mesh)
-      scene.add(mesh)
-    }
+    mesh.frustumCulled = false
+    meshes.push(mesh)
+    scene.add(mesh)
   })
   const depth = Math.max(...variants.map(v => v.radius)) * frame
   const camera = new THREE.OrthographicCamera(0, width, height, 0, -depth * 4, depth * 4)
@@ -302,7 +292,7 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
   // Only for an atlas with fitted frames, the same switch as the anisotropy above: every other
   // atlas (fire flora) keeps the texels it has always had.
   if (fine) {
-    const isolated = sparse && variants[sparse.index]
+    const isolated = pineIndex === undefined ? undefined : variants[pineIndex]
     spreadEdges(renderer, colorTarget, true, frame, isolated)
     spreadEdges(renderer, normalTarget, false, frame, isolated)
   }

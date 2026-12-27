@@ -391,8 +391,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const barkRepeat = sierra ? 1.34 : 1.3
   const ringSet = new Set<number>()
   if (sierra) ringSet.add(-1.2) // Close the downhill side without moving the bark seams.
-  // Above the pine flare the bark seams already trace the taper every
-  // 1.34 m. Keep the root ribs at both distances instead of doubling rings.
+  // Above the pine flare the bark seams already trace the taper every 1.34 m.
   const extraTop = sierra ? 1.65 : H - 0.05
   for (let y = foot; y < extraTop; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
@@ -406,12 +405,16 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const flare = sierra ? 0.52 * (1 - smooth(0.05, 1.65, y)) * smooth(-1.2, 0, y)
       : y < 1.5 ? 0.55 * Math.exp(-Math.max(0, y) * 2.6) : 0
     const r = y >= H ? 0 : stemRadius(y) * (1 + flare)
+    // Four flutes in the trunk itself. The crests spread out toward the
+    // soil and continue below it on the downhill side of the tree.
+    const root = sierra ? (1 - smooth(-0.6, 1.35, y)) * smooth(-1.2, -0.25, y) : 0
     const pts: { p: Vec; n: Vec }[] = []
     for (let j = 0; j <= sides; j++) {
       const a = (j % sides) / sides * Math.PI * 2
       const buttress = flare * 0.5 * Math.cos(3 * a + 0.4) + flare * 0.25 * Math.cos(5 * a - 1)
-      const rr = r * (1 + buttress)
-      const rise = sierra && y > 0 ? 0.12 + flare * (0.8 + buttress) : 0.12
+      const rib = root > 0 ? root * Math.max(0, Math.cos(4 * a - 0.25)) * (0.61 + 0.13 * Math.sin(a)) : 0
+      const rr = r * (1 + buttress) + rib
+      const rise = sierra && y > 0 ? 0.12 + flare * (0.8 + buttress) + rib : 0.12
       const n = v3(Math.cos(a), rise, Math.sin(a))
       pts.push({ p: v3(c.x + Math.cos(a) * rr, y, c.z + Math.sin(a) * rr), n: norm(n) })
     }
@@ -464,14 +467,6 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     for (let i = 0; i + 1 < pts.length; i++) for (let j = 0; j < n; j++) {
       const a = start + i * n + j, b = start + i * n + (j + 1) % n
       out.quad(a, a + n, b + n, b)
-    }
-  }
-  if (baseOn && sierra) {
-    // Four crooked ribs dive back into the hill. Start inside the stem
-    // and finish below grade even on its exposed side.
-    for (const [angle, reach, bend] of [[0.06, 1.48, 0.13], [1.43, 1.16, -0.17], [2.27, 1.39, 0.21], [4.17, 1.54, -0.1]]) {
-      const point = (r: number, y: number, turn = 0) => v3(r * Math.cos(angle + turn), y, r * Math.sin(angle + turn))
-      limb([point(0.25, 1.18), point(0.7, 0.63), point(reach * 0.84, 0.31, bend), point(reach, -1.14, bend)], 0.24, 0.04, 5)
     }
   }
   if (detailOn) for (const stub of sierra ? tree.stubs.slice(-2) : tree.stubs) {
@@ -546,7 +541,9 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     const root = b.points[0], elbow = at(b, 0.5), tip = at(b, 0.96)
     if (baseOn) limb([root, elbow, tip], Math.min(0.09, 0.022 + b.length * 0.022), 0.018, 3)
     for (let i = 0; i < 5; i++) {
-      const t = (i + lerp(0.4, 1, random())) / 5
+      // Seat the inner pair close to the bole so the fine limb stays
+      // connected when it is less than a pixel wide in the picture.
+      const t = (i + lerp(0.4, 1, random())) / 5 - (i === 0 ? 0.06 : 0)
       const from = t < 0.5 ? add(root, sub(elbow, root), t * 2) : add(elbow, sub(tip, elbow), t * 2 - 1)
       const azimuth = b.azimuth + (random() - 0.5) * 0.9
       // Taller shoots at the leader align the 80 pixel bake with the bark repeat, striping the trunk.
@@ -571,8 +568,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
           }
           out.quad(first, first + 2, first + 3, first + 1)
         }
-        // Open fans cover about two thirds as much of a card. Spread the same
-        // shoots both ways along the twig, leaving the leader's bake height alone.
+        // Spread the open sprays along each twig without raising the leader.
         const spread = 1 - smooth(0.76, 0.96, b.t)
         const start = add(from, dir, -0.1 * spread * length)
         const end = add(from, dir, length * (1 + 0.12 * spread))
