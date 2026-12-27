@@ -1,6 +1,6 @@
 import{chromium}from'playwright-core';import assert from'node:assert/strict';import{writeFile}from'node:fs/promises'
 const browser=await chromium.launch({channel:'chrome',headless:true,args:['--enable-unsafe-webgpu','--use-angle=metal','--ignore-gpu-blocklist']})
-try{const page=await browser.newPage();await page.goto('http://127.0.0.1:5187/');await page.waitForFunction(()=>window.mira?.audio,null,{timeout:60000});await page.keyboard.press('h');await page.evaluate(()=>mira.audio.ready())
+try{const page=await browser.newPage();await page.goto('http://127.0.0.1:5187/');await page.waitForFunction(()=>window.mira?.audio,null,{timeout:60000});await page.keyboard.press('Shift');await page.evaluate(()=>mira.audio.ready())
  const r=await page.evaluate(async()=>{
   const {audio,shell}=mira,cues=[],original=audio.cue.bind(audio);audio.cue=(name,p)=>{cues.push(name);original(name,p)}
   const base={mode:'koth',holderName:null,holderIsYou:false,contested:false,scores:[],target:60,winner:null}

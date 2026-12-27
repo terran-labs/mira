@@ -19,9 +19,10 @@ import { snapSeaLevel } from '../../src/world/seaLevel'
 import { generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { createTerrainCollider } from '../../src/world/terrain/collider'
+import { createTerrainColliders } from '../../src/world/terrain/collider'
 import { type CavernPlacement, centreline, floorAt, isSpringOutlet, toLocal, toWorld } from '../../src/world/terrain/caves/cavernShape'
 import { isCoastalGrotto, isSubmergedCavern } from '../../src/world/terrain/caves/seaCaveLayout'
+import { supportBelowAt } from '../../src/world/terrain/caves/realHoles'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { harness } from './harness'
 
@@ -121,11 +122,11 @@ export function terrainMouths(planet: string, seed: number): { mouths: Mouth[]; 
 }
 
 /** A real vehicle on the real terrain and cave colliders, settled at local `s0` facing into the cave or out of it. */
-function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean) {
+function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: number, y0: number, intoCave: boolean, cross = false) {
   const exit = m.exit
   const h = harness(gravity, false)
   const c = m.cave
-  createTerrainCollider(h.world, m.data, c.centreX, c.centreZ)
+  createTerrainColliders(h.world, m.data, c.centreX, c.centreZ)
   const vol = buildCavernVolume(m.data, c, 1)
   h.world.createCollider(
     RAPIER.ColliderDesc.trimesh(vol.collider.vertices, vol.collider.indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
@@ -134,6 +135,8 @@ function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: n
   const terrain = h.terrain as unknown as Record<string, unknown>
   terrain.size = m.data.size
   terrain.heightAt = (x: number, z: number) => m.ground.heightAt(x, z)
+  if (cross) terrain.supportBelow = (x: number, y: number, z: number) =>
+    supportBelowAt(m.data, x, y, z, m.ground.heightAt(x, z)).y
   terrain.normalAt = (x: number, z: number, out: THREE.Vector3) => m.ground.normalAt(x, z, out)
   terrain.liquidHeightAt = () => -Infinity
   terrain.liquidKindAt = () => null
@@ -153,7 +156,7 @@ function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: n
   const into = Math.atan2(sign * c.dirX, sign * c.dirZ), f0 = fwd()
   v.teleport(start, into - Math.atan2(f0.x, f0.z))
   h.step(v, 50) // settle on the suspension
-  return { h, v, input, game, fwd, c, w }
+  return { h, v, input, game, fwd, c, w, cross }
 }
 
 /**
@@ -161,10 +164,11 @@ function rig(m: Mouth, kind: VehicleKind, config: number, gravity: number, s0: n
  * (+1 or -1 in local s). `progress(s)` says how far it has got; the run ends at `goal`. Returns the best.
  */
 function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => number, goal: number): number {
-  const { h, v, input, game, fwd, c, w } = r
+  const { h, v, input, game, fwd, c, w, cross } = r
   const local = { s: 0, t: 0 }
   let best = -Infinity
-  for (let i = 0; i < Math.round(SECONDS * 50); i++) {
+  const seconds = cross ? SECONDS + c.length / DRIVE_PACE : SECONDS
+  for (let i = 0; i < Math.round(seconds * 50); i++) {
     const p = v.body.translation()
     toLocal(c, p.x, p.z, local)
     best = Math.max(best, progress(local.s))
@@ -177,8 +181,11 @@ function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => n
     // A driver heading into a cave at a careful pace: full throttle in low gravity launched the
     // Buggy off the Moon's open ground and tumbled it before it ever reached a mouth.
     const v2 = v.body.linvel()
-    input.state.y = Math.hypot(v2.x, v2.z) < DRIVE_PACE ? 1 : 0
-    input.state.x = Math.max(-1, Math.min(1, -err * 2.5))
+    // Coast over the lip. In flight a throttle correction can pitch the nose down
+    // and steering can roll the vehicle into the wall (#1416).
+    const grounded = v.wheelsGrounded > 0
+    input.state.y = grounded && Math.hypot(v2.x, v2.z) < DRIVE_PACE ? 1 : 0
+    input.state.x = grounded ? Math.max(-1, Math.min(1, -err * 2.5)) : 0
     h.step(v)
     game.time += 0.02
   }
@@ -187,12 +194,14 @@ function drive(r: ReturnType<typeof rig>, ds: number, progress: (s: number) => n
 }
 
 /** Drives one vehicle in from the apron; returns how far past the portal it got (m, may be negative). */
-export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number): number {
+export function driveIn(m: Mouth, kind: VehicleKind, config: number, gravity: number, cross = false): number {
   const c = m.cave, exit = m.exit
   const s0 = exit ? c.length + (c.exitApron ?? c.apron) - 2 : -c.apron + 2
   const w = toWorld(c, s0, centreline(c, s0), { x: 0, z: 0 })
-  const r = rig(m, kind, config, gravity, s0, m.ground.heightAt(w.x, w.z) + 1.4, true)
-  return drive(r, exit ? -1 : 1, s => exit ? (c.exitPortal ?? c.length) - s : s - c.portal, PAST_PORTAL)
+  const r = rig(m, kind, config, gravity, s0, m.ground.heightAt(w.x, w.z) + 1.4, true, cross)
+  const portal = exit ? c.exitPortal ?? c.length : c.portal
+  const goal = cross ? (exit ? portal : c.length - portal) + 5 : PAST_PORTAL
+  return drive(r, exit ? -1 : 1, s => exit ? portal - s : s - portal, goal)
 }
 
 /**

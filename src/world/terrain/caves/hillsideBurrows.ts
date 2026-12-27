@@ -20,7 +20,7 @@ import { WAVE_MAX_AMPLITUDE } from '../../../../shared/water/waves'
 import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
 import {
-  CAVERN_REACH, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
+  CAVERN_REACH, PIT_EDGE, type CavernBranch, type CavernChamber, type CavernLoop, type CavernPlacement, type CavernSkylight,
   branchPlanDistance, centreline, chamberCentreS, chamberPillarLocal, deriveOpeningParams, floorAt, hasChamber, isVolcanoChamber,
   loopPlanDistance, outsidePlanReach, planDistance, planReachBoxes, planReachSpan, planReachWindow, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
@@ -184,6 +184,7 @@ function verifyCarveCellsSafe(
   minRoadPolyline: number,
   checkPoints: readonly { x: number; z: number }[],
   original?: CavernPlacement,
+  survey = false,
 ): boolean {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
   const reach = c.clearRadius + CAVERN_REACH + 3 * cell
@@ -218,7 +219,14 @@ function verifyCarveCellsSafe(
           || floorAt(c, local.s) < floorAt(original, local.s)
         if (changed && !clearOfWorldHazards(data, wx, wz, false, minRoadPolyline)) return false
       }
-      if (insetCarveTooNearRoad(data, row + ix)) return false
+      if (insetCarveTooNearRoad(data, row + ix)) {
+        // Outside a portal the hill can already be below grade. Those
+        // cells stay untouched, including the protected road shoulder.
+        if (survey || c.kind !== 'through-tunnel') return false
+        // Only the feathered outer ring may cross a shoulder. It is
+        // clipped at the road boundary when the network is cut.
+        if (distance < PIT_EDGE && data.heights[row + ix] > floorAt(c, local.s)) return false
+      }
       const ldx = wrapDelta(wx, lakeX, size), ldz = wrapDelta(wz, lakeZ, size)
       if (ldx * ldx + ldz * ldz <= minLakeSq) return false
     }
@@ -257,6 +265,7 @@ export function attachCavernBranches(
   s: HeightSampler,
   c: CavernPlacement,
   existing: readonly CavernPlacement[],
+  survey = false,
 ): void {
   const preSierra = isPreSierraSavedAlpine(data.settings)
   const kind = c.kind
@@ -520,7 +529,7 @@ export function attachCavernBranches(
             if (da <= c.clearRadius + a.radius * a.scale + 8) { safe = false; break }
           }
         }
-        if (safe) safe = verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts)
+        if (safe) safe = verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts, undefined, survey)
 
         if (safe) {
           accepted.push(branch)
@@ -675,6 +684,7 @@ export function attachCavernNetworkEnhancements(
   s: HeightSampler,
   c: CavernPlacement,
   existing: readonly CavernPlacement[],
+  survey = false,
 ): void {
   if (isPreSierraSavedAlpine(data.settings)) return
   if (c.realHole || c.shelter || c.kind === 'burrow' || c.kind === 'spring-outlet') return
@@ -701,7 +711,7 @@ export function attachCavernNetworkEnhancements(
       const da = Math.hypot(wrapDelta(a.x, c.centreX, data.size), wrapDelta(a.z, c.centreZ, data.size))
       if (da <= c.clearRadius + a.radius * a.scale + 8) return false
     }
-    return verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts)
+    return verifyCarveCellsSafe(data, c, minRoadPolyline, checkPts, undefined, survey)
   }
 
   // 1. Enlarge main chamber into a soaring vaulted cathedral dome where thick mountain cover allows.
@@ -1044,6 +1054,23 @@ export function attachCavernNetworkEnhancements(
       )) break
     }
   }
+  // A gallery near the far portal often has no room to continue forward.
+  // Return uphill toward the first junction instead. Check the entire arc
+  // against the same pillars, cover and road margins as the outward gallery.
+  if (!survey && isThrough && loops.length === 0) {
+    for (const br of primaryBranches) {
+      const target = br.startS - 29
+      if (target < c.portal + 14) continue
+      const endS = endSOf(br), endT = endTOf(br)
+      const t = centreline(c, target)
+      if (tryAddLoop([
+        { s: endS, t: endT },
+        { s: target + (endS - target) * 0.4, t: endT },
+        { s: target - 3, t: t + (endT - t) * 0.58 },
+        { s: target, t },
+      ], 5.1, 7.2)) break
+    }
+  }
   if (loops.length > 0) c.loops = loops
 
   // 4d. Vaulted cathedral junction chamber (`c.chambers`) on a long outer loop midpoint with an off-lane rock pillar.
@@ -1182,6 +1209,45 @@ export function attachCavernNetworkEnhancements(
 }
 
 // ---------------------------------------------------------------------------------------
+/** Where a ridge ends close to the original portal, turn two crosscuts
+ * into the thicker flank and join their vaults behind a central rib.
+ * Check the roof over the whole extension, not just the two end points. */
+export function flankCircuit(data: TerrainData, sampler: HeightSampler, site: CavernPlacement,
+  existing: readonly CavernPlacement[]): CavernPlacement | null {
+  const first = site.portal + 8, last = site.length
+  if (site.through || last - first < 16) return null
+  for (const side of [1, -1]) {
+    for (const reach of [26, 22, 18]) {
+      const forks = [first, last].map(startS => ({
+        startS, startT: centreline(site, startS), dirS: 0, dirT: side,
+        length: reach, halfWidth: 4.9, height: 6.4, pocketRadius: 8, pocketHeight: 10,
+      }))
+      const [a, b] = forks.map(v => ({ s: v.startS, t: v.startT + side * reach }))
+      const mid = { s: (first + last) / 2, t: (a.t + b.t) / 2 + side * 3 }
+      const c: CavernPlacement = { ...site, kind: 'cavern', branches: forks,
+        loops: [{ points: [a, mid, b], halfWidth: 5.2, height: 7.2 }] }
+      Object.assign(c, recomputeCavernBounds(c))
+      if (!clearOfExistingCaverns(existing, c.centreX, c.centreZ, c.clearRadius, data.size)) continue
+      const points = [a, mid, b].map(p => toWorld(c, p.s, p.t, { x: 0, z: 0 }))
+      if (!verifyCarveCellsSafe(data, c, BURROW_ROAD_CLEARANCE, points)) continue
+      const w = { x: 0, z: 0 }
+      let safe = true
+      for (let s = first - 9; safe && s <= last + 9; s += 2) {
+        for (let t = -9; t <= reach + 12; t += 2) {
+          const across = centreline(c, s) + side * t
+          const distance = planDistance(c, s, across)
+          if (distance > 1 || distance >= planDistance(site, s, across)) continue
+          const crown = Math.min(Math.hypot(s-a.s, across-a.t), Math.hypot(s-b.s, across-b.t)) < 9 ? 10 : 7.2
+          if (coverAt(sampler, c, s, across, w) < crown + 3 ||
+              !clearOfWorldHazards(data, w.x, w.z, false, BURROW_ROAD_CLEARANCE)) { safe = false; break }
+        }
+      }
+      if (safe) return c
+    }
+  }
+  return null
+}
+
 // Part 2: Alpine & Multi-Biome Hillside Burrows (`kind: 'burrow'`)
 // ---------------------------------------------------------------------------------------
 

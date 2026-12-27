@@ -56,6 +56,10 @@ it('offers every meet and discovery once, with Open and Copy pointing to the sam
   mountHiddenGems(main as unknown as HTMLElement, lifetime.signal)
   const all = (node: Element): Element[] => [node, ...node.children.flatMap(all)]
   const cards = all(main).filter(node => node.tag === 'article')
+  const christmas = new URL(discoveries.find(gem => gem.title === 'Christmas at Camp')!.path, 'https://mira.cc')
+  expect(christmas.searchParams.get('meet')).toBe('yeti')
+  expect(christmas.searchParams.get('celebration')).toBe('christmas')
+  expect(christmas.searchParams.has('time')).toBe(false)
   const expected = [...encounters, ...discoveries, ...studies].map(gem => gem.path)
   expect(new Set(expected).size).toBe(expected.length)
   expect(cards).toHaveLength(expected.length)

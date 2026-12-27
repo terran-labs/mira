@@ -29,7 +29,8 @@ import { glacialBareGround, glacialInhomogeneity, glacialMilkyIce, glacialSignal
 import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
-import { applyFireHistory, fireHistoryObsidian } from './fireHistoryShading'
+import { applyFireHistory } from './fireHistoryShading'
+import { exposedGlass, volcanicRifts } from './volcanicRifts'
 import { PAD_SURFACE_RADIUS, ROAD_WIDTH } from './roadConstants'
 import { PLANET_ROAD_SURFACES, rasterCauseway, roadSurfacePaletteFor, volcanicMasonry } from './routeSurface'
 import type { Road } from './roads'
@@ -75,6 +76,9 @@ import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
+import { flashSwitches } from '../../core/flashSwitches'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
 
 const R = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
 /** Centimetre to decimetre grain in the normal near the camera, gone by 60 m; ripples on sand. */
@@ -85,14 +89,10 @@ export const terrainSurfaceResponse = defineParam({ ...R, default: 0.5, id: 'ter
 export const terrainMacroColour = defineParam({ ...R, id: 'terrain.macroColour', label: 'Ground: large colour variation' })
 /** One accent colour per planet, used sparingly. */
 export const terrainAccent = defineParam({ ...R, id: 'terrain.accent', label: 'Ground: accent colour' })
-/**
- * Issue 643. On Volcanic worlds (look 0), draw the violet mineral accent along broken seams in the
- * rock beds instead of broad patches on steep faces. Production keeps Today (0); beta starts on
- * Option A, violet mineral seams (1). Client-scoped: visual only, zero extra work when 0.
- */
+/** Iron oxide follows the broken rock beds on Fire (#643). */
 export const volcanicAccentBands = defineParam<number>({
   ...R, default: 1, id: 'terrain.volcanicAccentBands',
-  label: 'Volcanic mineral accent: violet seams along rock beds (preview)',
+  label: 'Volcanic mineral accent: iron oxide seams along rock beds',
 })
 /** Effective volcanic rock-bed seam weight for biome `look` and slider `setting` (0 on every non-Volcanic world). */
 export function volcanicAccentBandWeight(look: number, setting: number): number {
@@ -1153,8 +1153,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const sunDir = uniform(new THREE.Vector3(0.4, 0.5, 0.7)).setGroup(renderGroup)
   const sunDaylight = uniform(1).setGroup(renderGroup)
   const gloss = uniform(0)
-  const seam = U(0)
-  const hasSeam = uniform(0)
   // Per-biome sci-fi road & pad tuning:
   // x: slate cool tint blend (Alpine engineered basalt-slate composite)
   // y: composite rib/joint detail weight
@@ -1288,7 +1286,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   }
   syncVolcanicAccent()
   // The cliff and cavern roof use the same warped bed coordinates. The partings carry
-  // the violet mineral, with gaps within a seam and whole beds left bare (#643).
+  // the iron oxide, with gaps within a seam and whole beds left bare (#643).
   const mineralAccent = (
     at: GroundNode, base: GroundNode, cliff: GroundNode, big: GroundNode, mid: GroundNode, slow: GroundNode,
     includeVolcanicBands = true, broken: GroundNode | null = null,
@@ -2675,6 +2673,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let biomeVolcanicBands = false
   const wantWetShore = (lava = biomeLava) => wetShoresActive(wetShoresSetting(), lava, waterSeaFrozen.value === true) && params.get('terrain.dry')?.value !== true
   let biomeWetShore = wantWetShore(false)
+  const wantDdgi = () => ddgiCompiledEnabled() && (flashSwitches.ddgi1 || resolvedQualityProfile() !== 'mobile')
+  let biomeDdgi = wantDdgi()
 
   /**
    * Photorealistic Mars surface fields (issue 486, `marsRegolith.ts`): compiled ONLY when
@@ -2938,6 +2938,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   ) => {
     const basalt = includeBasalt
     const { padSignals, padMask, padShoulder, padCollar, padSeam, roadSignals, rut, guideChannel, paved, legacyPaved, roadAlongWave, slabJoint, ribWave } = curRoadPad
+    const legacyObsidian = biomeSeam
     const glacial = curGlacial
     const drift = curDrift
     const snowIndent = curSnowIndent
@@ -3199,7 +3200,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         }, curWide ? float(curWide.x).sub(0.5).toVar() : null)
         // Fire's eruption history (#685): old ash, folded glass at selected vents, young downhill
         // basalt, laid over the regional ground. Strength 0 by default (terrain.fireHistory).
-        out.assign(applyFireHistory(out, p, cliff, paved, mid, fine))
+        out.assign(applyFireHistory(out, p, cliff, paved, mid, fine, curKalraithObs))
+      }
+      if (legacyObsidian) {
+        const natural = float(1).sub(max(paved, max(padMask, padShoulder))).clamp(0, 1)
+        paintObsidian(out, curKalraithObs.mul(natural), { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount })
       }
       if (withBadlands) {
         // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
@@ -3399,21 +3404,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     return out
   })()
 
-  // Uniform-guard vein calculation on worlds with no glowing seam colour, and gate Hermites to the ~1.5% seam strip.
-  const makeVein = (pavedNode: GroundNode) => Fn(() => {
-    const out = float(0).toVar()
-    If(hasSeam.greaterThan(0.5), () => {
-      const seamOff = big.add(mid.mul(0.12)).abs().toVar()
-      const maskVal = terrainMidSlow.y.toVar()
-      If(seamOff.lessThan(0.014).and(maskVal.greaterThan(-0.25)), () => {
-        const maskH = float(1).toVar()
-        If(maskVal.lessThan(0.35), () => { maskH.assign(hermite(maskVal, -0.25, 1 / 0.6)) })
-        out.assign(invHermite(seamOff, 0, 1 / 0.014).mul(maskH).mul(float(1).sub(pavedNode)))
-      })
-    })
-    return out
-  })()
-  let curVein: GroundNode = float(0)
+  let curRift: GroundNode = vec4(0, 0, 0, 1)
   // The night glow follows each place's own night (sky.orbitalTerminator): the camera's with it off.
   // Skip daylightAt + mix on >99.99% of terrain pixels without Alpine kerb markers.
   const makeKerbMarkerEmissive = (aux: GroundNode, curZone: GroundNode) => Fn(() => {
@@ -3451,25 +3442,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         .add(vec3(0.37, 0.078, 0.009).mul(curLookAux.z))
     }
     if (withLava) em = em.add(vec3(1.0, 0.2, 0.02).mul((contact ? makeShoreGlow(contact) : shoreGlow).add(lakeGlow)).mul(glow))
-    if (withSeam) em = em.add(seam.mul(curVein).mul(0.55))
-    if (withKalraith) {
-      // Glowing crimson-magenta magma fissures strictly inside Kalraith's obsidian glass provinces (#690).
-      const kalraithVein = Fn(() => {
-        const out = float(0).toVar()
-        const obs = curKalraithObs.toVar()
-        If(obs.greaterThan(0.42), () => {
-          const seamOff = big.add(mid.mul(0.12)).abs().toVar()
-          const maskVal = terrainMidSlow.y.toVar()
-          If(seamOff.lessThan(0.015).and(maskVal.greaterThan(-0.2)), () => {
-            const maskH = hermite(maskVal, -0.2, 1 / 0.55)
-            const obsFade = smoothstep(0.42, 0.84, obs)
-            out.assign(invHermite(seamOff, 0, 1 / 0.015).mul(maskH).mul(obsFade).mul(float(1).sub(curRoadPad.paved)))
-          })
-        })
-        return out
-      })()
-      em = em.add(color(KALRAITH_OBSIDIAN_COLORS.seamGlow).mul(kalraithVein).mul(0.52))
-    }
+    if (withKalraith || withSeam) em = em.add(curRift.xyz)
     if (withSnow) {
       const snowSky = biomeGranitic ? vec3(0.027, 0.031, 0.036) : vec3(0.055 * 0.45, 0.125 * 0.45, 0.25 * 0.45)
       em = em.add(snowSky.mul(curSnowShadowAmt))
@@ -3910,6 +3883,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   material.normalNode = shadedNormal
   material.roughnessNode = buildRoughness(shadedNormal, geologyOn)
   material.emissiveNode = buildBaseEmissive()
+  const applyDdgi = () => {
+    if (!biomeDdgi) return
+    const ddgi = sampleDdgiNode(p, surfaceNormal, true).toVar()
+    const baseAo = (material.aoNode ?? float(1)) as GroundNode
+    material.aoNode = skipInNormalsPrePass(baseAo.mul(ddgi.w), float(1))
+    const baseEm = (material.emissiveNode ?? vec3(0)) as GroundNode
+    const albedo = vec3(material.colorNode as GroundNode)
+    material.emissiveNode = baseEm.add(albedo.mul(ddgi.xyz))
+  }
+  applyDdgi()
   wrapPrePassOutputs()
   // The lava banks (lavaBanks.ts): laid over the finished colour and roughness, with their light
   // added to the emissive. Only compiled onto lava worlds (`biomeLava`): once a player visits a
@@ -3917,6 +3900,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   // keeps non-lava worlds like Alpine KTX2 PBR free of an unused lava-bank texture binding (#796).
   let banks = false
   const applyBank = () => {
+    if (biomeKalraith || biomeSeam) {
+      material.colorNode = vec3(material.colorNode as GroundNode).mul(curRift.w)
+      // Narrow polished bands catch grazing light. Leave tracks and pads alone.
+      const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
+      const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
+      material.roughnessNode = float(material.roughnessNode as GroundNode).sub(polish.mul(cut)).max(0.11)
+    }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.
     const ownAo = crack ? skipInNormalsPrePass(hollow, float(1)) : groundAo
@@ -3949,6 +3939,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         material.normalNode = mix(vec3(shadedNormal), up, glaze.mul(0.94)).normalize()
       }
       material.emissiveNode = buildBaseEmissive()
+      applyDdgi()
       wrapPrePassOutputs()
       return
     }
@@ -3962,6 +3953,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     material.colorNode = bank.colour
     material.roughnessNode = bank.roughness
     material.emissiveNode = buildBaseEmissive(biomeLava, biomeSeam, biomeSnow, biomeRouteLook, includeDecking, biomeKalraith, bank.contact).add(bank.light)
+    applyDdgi()
     wrapPrePassOutputs()
   }
   /**
@@ -3974,7 +3966,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     rich, geologyOn, geoTier2, leanMobile, includeDecking, graniteGrainOn, banks && biomeLava, !!coverShade,
     biomeSnow, biomeLava, biomeSeam, biomeAlpine, biomeAscent, biomeSierra, biomeGranitic, biomePbrRocks && biomeGranitic,
     biomeRouteLook, biomeSparkle, biomeMars, biomeTrack, biomeAccent, biomeVolcanicBands, biomeWetShore,
-    biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks,
+    biomeKalraith, biomeBadlands, biomeGlacial, biomeGranitic && resolvedQualityProfile() === 'mobile', bedBreakOn, bedBlocks, biomeDdgi,
   ]
   const surfaceKey = () => switches().map(Number).join('') + (includeBasalt ? ':basalt' : '')
   /** Have three look at the material again, under the key of what it is built from now. */
@@ -3991,7 +3983,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curGraniteGrain,
     curZoneSnow,
     curRoadPad,
-    curVein,
+    curRift,
     curSnowShadowAmt,
     curLookPat,
     curLookAux,
@@ -4042,7 +4034,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGraniteGrain = saved.curGraniteGrain
       curZoneSnow = saved.curZoneSnow
       curRoadPad = saved.curRoadPad
-      curVein = saved.curVein
+      curRift = saved.curRift
       curSnowShadowAmt = saved.curSnowShadowAmt
       curLookPat = saved.curLookPat
       curLookAux = saved.curLookAux
@@ -4142,7 +4134,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           sunDir, naturalLand, vec2(mid, fine), camDist, leanMobile,
         )
         : null
-      curVein = biomeSeam ? makeVein(curRoadPad.paved) : float(0)
       const curSnowNode = biomeSnow ? base.snow : null
       // Glacial has no altitude snow. Only its opaline fields carry powder (#727).
       // Alpine uses the same snow cover as tyre marks, including Sierra's scoured slopes.
@@ -4165,9 +4156,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const effectiveGeo = geologyOn && !usePbrAlpine
       curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
-      // The obsidian mask every Fire layer reads (colour, sheen, fissure glow): the history's glass replaces
-      // the old seedless veins as terrain.fireHistory rises (#685), so nothing of the old pattern is left at 1.
-      curKalraithObs = biomeKalraith ? fireHistoryObsidian(makeKalraithObsidian(), p) : float(0)
+      // Both Fire and the old Obsidian look use the same deposits as the root planner.
+      const volcanicGround = biomeKalraith || biomeSeam
+      curKalraithObs = volcanicGround ? exposedGlass(p.y, surfaceNormal.y, volcanic, makeKalraithObsidian()) : float(0)
+      curRift = volcanicGround
+        ? volcanicRifts(p, pN, surfaceNormal, curKalraithObs, natural, big, mid, fine, worldFoot)
+        : vec4(0, 0, 0, 1)
       curBadlandsProv = biomeBadlands ? makeBadlandsProvinces() : vec4(1, 0, 0, 0)
       curKerbMarkerEmissive = biomeRouteLook && includeDecking ? makeKerbMarkerEmissive(curLookAux, biomeAlpine ? base.zone : float(0)) : vec3(0)
       // The old square-cell glitter would flash through the filtered crystals on Alpine.
@@ -4214,15 +4208,18 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (id === qualityLevel.def.id || id === qualityProfile.def.id) {
       const nextLean = wantLeanMobile()
       const nextGrain = wantGraniteGrain()
+      const nextDdgi = wantDdgi()
       // One-way latch on qualityLevel drops (#408): Mobile Cinematic (4) -> High (3) keeps
       // the compiled shader instead of stalling mid-drive; stepping up (<= 3 -> 4/5) or
-      // switching qualityProfile updates cleanly. Granite grain latches the same way.
+      // switching qualityProfile updates cleanly. Granite grain and DDGI latch the same way.
       const profile = id === qualityProfile.def.id
       const leanMoves = profile ? nextLean !== leanMobile : (!nextLean && leanMobile)
       const grainMoves = profile ? nextGrain !== graniteGrainOn : (nextGrain && !graniteGrainOn)
-      if (leanMoves || grainMoves) {
+      const ddgiMoves = profile ? nextDdgi !== biomeDdgi : (nextDdgi && !biomeDdgi)
+      if (leanMoves || grainMoves || ddgiMoves) {
         if (leanMoves) leanMobile = nextLean
         if (grainMoves) graniteGrainOn = nextGrain
+        if (ddgiMoves) biomeDdgi = nextDdgi
         rebuild()
       }
       return
@@ -4231,6 +4228,14 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       syncVolcanicAccent()
       const nextVolcBands = uVolcanicAccentBands.value > 0
       if (nextVolcBands !== biomeVolcanicBands) { biomeVolcanicBands = nextVolcBands; rebuild() }
+      return
+    }
+    if (id === gfxDdgi.def.id) {
+      // One-way session latch (#408): uGlobal.x already gates DDGI at runtime with a warp-uniform
+      // early-out, so Auto drops (Desktop 3 -> 2 -> 1 -> 0) skip all DDGI reads immediately with
+      // zero mid-drive terrain recompile. Stepping upward (0 -> 1) latches and rebuilds cleanly.
+      const nextDdgi = wantDdgi()
+      if (nextDdgi && !biomeDdgi) { biomeDdgi = true; rebuild() }
       return
     }
     if (id === terrainWetShores.def.id || id === waterSeaFrozen.def.id || id === 'terrain.dry') {
@@ -4372,8 +4377,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         pal.roadLine.value.setHex(original.roadLine)
       }
       snowColour.value.setHex(c.snow)
-      seam.value.setHex(c.seam)
-      hasSeam.value = c.seam ? 1 : 0
       accent.value.setHex(c.accent)
       paletteTrack = original.track
       applyRoadStyle()
@@ -4728,9 +4731,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const place = { y: at.y, big, mid, fine, cliff, rockAmount: g.rockAmount }
       if (layers.fire) {
         If(uKalraithObs.greaterThan(0.5), () => {
-          const obsidian = fireHistoryObsidian(evalKalraithObsidian(at), at).toVar()
+          const obsidian = exposedGlass(at.y, n.y, reading.rock, evalKalraithObsidian(at))
           paintObsidian(out, obsidian, place)
-          out.assign(applyFireHistory(out, at, cliff, float(0), mid, fine))
+          out.assign(applyFireHistory(out, at, cliff, float(0), mid, fine, obsidian))
         })
       }
       if (layers.badlands) {

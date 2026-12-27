@@ -3,6 +3,7 @@ import { songStage } from '../../src/audio/song/stage'
 import { yetiSongCircle } from '../../src/audio/song/yetiCircle'
 import { createSingingPose } from '../../src/world/yetiCamp/life/singing'
 import { surveyResidents, yetiHome, type ResidentHome } from '../../src/world/creatures/glacialFauna/habitat'
+import { DEFAULT_DAYLIGHT } from '../../src/world/sky/skyMath'
 import { atFire, cueFor, gatheringAt, gatheringWeight, newYetiCue, type YetiContext } from '../../src/world/creatures/glacialFauna/yetiLife'
 import { yetiGroup, YETI_HOME_RADIUS } from '../../src/world/creatures/glacialFauna/yetiSpecies'
 import { bodiesOverlap, legOn, type CreatureWorld } from '../../src/world/creatures/plan'
@@ -352,8 +353,8 @@ describe('Signs at the fire', () => {
       expect(cueFor(0, 33, out, { ...exchange(.6), ...override })).toEqual(empty)
     }
     expect(gatheringWeight(0)).toBe(gatheringWeight(24))
-    expect(gatheringWeight(18)).toBeGreaterThan(gatheringWeight(12))
-    expect(gatheringWeight(18)).toBeLessThan(gatheringWeight(21))
+    expect(gatheringWeight(DEFAULT_DAYLIGHT.sunset)).toBeGreaterThan(gatheringWeight(12))
+    expect(gatheringWeight(DEFAULT_DAYLIGHT.sunset)).toBeLessThan(gatheringWeight(21))
   })
 
   it('matches the singing seats without sound and keeps a lone hum closed', () => {

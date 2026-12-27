@@ -44,6 +44,7 @@ import { emptyInput } from '../../core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
+import { reactAt, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
@@ -127,6 +128,13 @@ const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
 const G0 = 9.81
 /** The suspension, the brush and the hub motors: the shared chassis's (src/vehicles/chassis/), as the first truck had them. */
 const SUSPENSION = DEFAULT_SUSPENSION
+/** Start damping above the normal wheel load, reaching full strength at the spring limit. */
+const LANDING_LOAD = 1.5
+/** At full compression dissipate about half the pitch rate per physics step. */
+const LANDING_DAMPING = 26
+/** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
+const SKID_GRIP = 0.35
+const PROP_SPEED = 3
 const BRUSH = DEFAULT_BRUSH
 const MOTOR = DEFAULT_MOTOR
 /** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
@@ -166,7 +174,6 @@ const DROOP_EXTRA = 0.5
 const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
-/** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = WHEEL_GROUND_GROUPS
 const CLIMB_GROUPS = WHEEL_CLIMB_GROUPS
 /** What the body itself rests on or clears, roof down or in the air: timber counts (issue 1011). */
@@ -276,6 +283,8 @@ export class Omega extends Vehicle {
   lift: number
   private readonly chassis: RAPIER.Collider
   private readonly spare: RAPIER.Collider
+  private readonly frontSkid: RAPIER.Collider
+  private skidGrip = SKID_GRIP
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
@@ -394,17 +403,18 @@ export class Omega extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    for (const wedge of omegaSkidWedges(extra)) {
-      game.world.createCollider(
-        RAPIER.ColliderDesc.convexHull(wedge)!
-          .setDensity(0)
-          .setFriction(0.35)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.15)
-          .setCollisionGroups(Vehicle.chassisGroups()),
-        this.body,
-      )
-    }
+    const [front, rear] = omegaSkidWedges(extra)
+    const addSkid = (wedge: Float32Array, bounce: number) => game.world.createCollider(
+      RAPIER.ColliderDesc.convexHull(wedge)!
+        .setDensity(0)
+        .setFriction(SKID_GRIP)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(bounce)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    this.frontSkid = addSkid(front, 0)
+    addSkid(rear, 0.15)
     const spareSpec = omegaSpareCollider(extra)
     this.spare = game.world.createCollider(
       RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
@@ -790,6 +800,14 @@ export class Omega extends Vehicle {
     const grip = omegaGrip.value * build.grip
     const horizSpeedSq = vx * vx + vz * vz
     const horizSpeed = Math.sqrt(horizSpeedSq)
+    // Keep the bumper planted while propped (#642). As the truck picks up speed
+    // the nose can slide over a bank like the Buggy's skid. Ignore vertical falls.
+    const glide = clamp((horizSpeed - PROP_SPEED) / PROP_SPEED, 0, 1)
+    const skidGrip = SKID_GRIP * (1 - glide)
+    if (skidGrip !== this.skidGrip) {
+      this.frontSkid.setFriction(skidGrip)
+      this.skidGrip = skidGrip
+    }
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
     let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
@@ -916,7 +934,7 @@ export class Omega extends Vehicle {
     // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
     // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
     const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
-    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0, peakLoad = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
       const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
@@ -927,6 +945,7 @@ export class Omega extends Vehicle {
       // A pod stands on two rays, fore and aft, and takes the higher ground of the two. A wheel
       // sweeps a steered RoundCylinder volume (with steered multi-ray fallback for bots/wall scrapes, #691).
       let dist = Infinity, rock = 0, groundedWheel = false
+      let target: RAPIER.RigidBody | null = null
       if (pods) {
         let fore = Infinity, aft = Infinity, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, rayDist = Infinity
         for (let end = -1; end <= 1; end += 2) {
@@ -944,6 +963,7 @@ export class Omega extends Vehicle {
         if (hit && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 < GROUND_MIN) hit = null
         if (hit) {
           groundedWheel = true
+          target = supportingVehicle(hit.collider)
           NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
           POINT.set(
             p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
@@ -978,19 +998,27 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.dt = dt
         if (castWheelVolume(OMEGA_VOL_Q, OMEGA_VOL_HIT)) {
           groundedWheel = true
+          target = supportingVehicle(OMEGA_VOL_HIT.collider)
           dist = OMEGA_VOL_HIT.drop + radius
           NORMAL.set(OMEGA_VOL_HIT.nx, OMEGA_VOL_HIT.ny, OMEGA_VOL_HIT.nz)
           POINT.set(OMEGA_VOL_HIT.px, OMEGA_VOL_HIT.py, OMEGA_VOL_HIT.pz)
         }
       }
       if (!groundedWheel) {
-        // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
+        // Off the ground the wheel hangs and carries its rolling momentum unless driven or braked (#555, #1371).
         this.steer[i] = smoothWheelSteer(this.steer[i], airYaw, dt)
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
         const airCmd = brakes ? 0 : (Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle)
-        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
-        else this.spin[i] -= airCmd * top / radius * dt
-        this.rimSpeed[i] = airCmd * top
+        if (pods) {
+          this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6)
+          this.run[i] += airCmd * top * dt
+          this.rimSpeed[i] = airCmd * top
+        } else {
+          if (brakes) this.rimSpeed[i] = 0
+          else if (Math.abs(rawThrottle) > DEADZONE) this.rimSpeed[i] = moveToward(this.rimSpeed[i], rawThrottle * top, 160 * dt)
+          else this.rimSpeed[i] *= Math.max(0, 1 - 0.45 * dt)
+          this.spin[i] -= this.rimSpeed[i] / radius * dt
+        }
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
         continue
@@ -1003,7 +1031,10 @@ export class Omega extends Vehicle {
 
       // The contact's velocity over the ground.
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
-      const cvx = vx + avy * rz - avz * ry, cvy = vy + avz * rx - avx * rz, cvz = vz + avx * ry - avy * rx
+      const surface = target?.velocityAtPoint(POINT)
+      const cvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+      const cvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+      const cvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
       // The wheel's heading on the ground: the body's forward turned by the steering, laid on the surface.
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       FWD.set(-r02 * cos - r00 * sin, -r12 * cos - r10 * sin, -r22 * cos - r20 * sin)
@@ -1044,10 +1075,12 @@ export class Omega extends Vehicle {
       // Suspension (chassis suspensionLoad): the spring over its travel, stiffer past the bump stop,
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
-      const support = squeeze >= 0
+      const load = squeeze >= 0
         ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
+      const support = vehicleLoad(target, load, vN, m, n, dt, G0)
       this.load[i] = support
+      peakLoad = Math.max(peakLoad, support)
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
@@ -1114,8 +1147,23 @@ export class Omega extends Vehicle {
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, ROLL_RELIEF, ARM)
       const gx = FWD.x * along + SIDE.x * side, gy = FWD.y * along + SIDE.y * side, gz = FWD.z * along + SIDE.z * side
       if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
+      reactAt(target, POINT, sx + gx, sy + gy, sz + gz, dt)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
+    }
+    // A hard landing can bounce the tail off its stops and tip the truck over
+    // its nose, or sideways if one wheel takes the hit (#1369). Dampen pitch
+    // and roll in the truck's frame, leaving yaw, flight and recovery alone.
+    if (driven && grounded && glide > 0 && r11 > OMNI_SUSPENSION_HANDOFF) {
+      const load = peakLoad / (share * G0)
+      const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
+      const damping = glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      const pitch = (avx * r00 + avy * r10 + avz * r20) * this.inertia.x * damping
+      // Half as much in roll lets one tire settle without catching the opposite skid corner.
+      const roll = (avx * r02 + avy * r12 + avz * r22) * this.inertia.z * damping * 0.5
+      tx -= r00 * pitch + r02 * roll
+      ty -= r10 * pitch + r12 * roll
+      tz -= r20 * pitch + r22 * roll
     }
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0
@@ -1159,6 +1207,7 @@ export class Omega extends Vehicle {
         const hrx = (ORIGIN.x + climbDirX * wall.timeOfImpact) - comX
         const hry = (ORIGIN.y + climbDirY * wall.timeOfImpact) - comY
         const hrz = (ORIGIN.z + climbDirZ * wall.timeOfImpact) - comZ
+        reactAt(supportingVehicle(wall.collider), POINT.set(hrx + comX, hry + comY, hrz + comZ), wx, wy, wz, dt)
         fx += wx; fy += wy; fz += wz
         // Keep climbing torque moderate so the nose climbs cleanly up onto the wall or vehicle hood.
         tx += (hry * wz - hrz * wy) * 0.45
@@ -1259,7 +1308,7 @@ export class Omega extends Vehicle {
       || (noseY < -PITCH_TUNE.fadeTo && frontGrounded === 0)
       || (pitchSin > 0.64 && grounded <= 2)
     let endResting = false
-    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < 3.0 && Math.abs(vy) < 3.0) {
+    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < PROP_SPEED && Math.abs(vy) < PROP_SPEED) {
       const endZ = noseY > 0 ? 2.5 + (this.build.is6x6 ? 1.05 : 0) : -2.5
       const endY = -0.42
       const ex = p.x + r01 * endY + r02 * endZ

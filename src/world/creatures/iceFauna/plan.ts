@@ -513,8 +513,14 @@ const NEAR_FAR = 90, BIRD = .7, HALF = BIRD / 2
 const NEAR_LONG = 9, NEAR_WIDE = 4
 /** The steepest step from one metre to the next that they waddle over. */
 const NEAR_STEP = .35
-/** Where on it they spend their time: the end of the line, home, where they potter, the brow, the slide's end and the way back. */
-const NEAR_STAGES = [[-7.5, -1], [-.5, -1], [-.5, 1], [6.4, -1], [-3, 1.5], [-7, 0]] as const
+/** Each pair spans the front and back of the file at a stop or on
+ * the walk. A clear view of the climb alone can hide the long wait at
+ * the brow or the whole group while they mill around at home. */
+const NEAR_STAGES = [
+  [[-.5, -1], [-4, -1]], [[3, -1], [0, -1]], [[7, -1], [4, -1]],
+  [[7, 1.5], [6, -1]], [[5, 1.5], [7, 1.5]], [[-3, 1.5], [0, 1.5]],
+  [[-6, 1.5], [-3, 1.5]], [[-7, 0], [-5, 1.5]], [[-4, -1], [-7, 0]],
+] as const
 /** A place for that ground: its middle, the way it climbs, and by how many metres. */
 interface Round { x: number; z: number; wx: number; wz: number; up: number }
 
@@ -566,7 +572,10 @@ function* nearFile(world: IceWorld, arrival: Arrival, plants: readonly WorldPlan
       if (!level(x, z, place.wx, place.wz)) continue
       const most = second.place ? 0 : 1
       let hidden = 0
-      for (const [along, side] of NEAR_STAGES) if (arrival.points(...spot(place, along, side), BIRD, HALF) === 0 && ++hidden > most) break
+      for (const stage of NEAR_STAGES) {
+        if (stage.some(([along, side]) => arrival.points(...spot(place, along, side), BIRD, HALF) > 0)) continue
+        if (++hidden > most) break
+      }
       if (!hidden) return place
       if (hidden <= most) second.place = place
     }

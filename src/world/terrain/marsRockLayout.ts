@@ -76,6 +76,7 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
  */
 export function plantMarsRocks(data: TerrainData, sampler: HeightSampler): MarsRock[] {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
+  if (data.marsRocks) return data.marsRocks
 
   const worldSize = data.size
   const half = worldSize * 0.5

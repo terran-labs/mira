@@ -97,7 +97,7 @@ export class WorldFinder {
     input.addEventListener('input', () => this.search(input.value), { signal })
     input.addEventListener('search', () => this.search(input.value), { signal })
     input.addEventListener('keydown', event => {
-      if (event.isComposing || this.element.hidden || !this.rows.length) return
+      if (event.defaultPrevented || event.isComposing || this.element.hidden || !this.rows.length) return
       if (event.key === 'ArrowDown') { event.preventDefault(); this.rows[0].button.focus() }
       else if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); this.pick(this.rows[0].find) }
     }, { signal })

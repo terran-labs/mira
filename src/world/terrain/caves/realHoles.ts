@@ -25,7 +25,7 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -468,7 +468,8 @@ export function crossingFixture(data: TerrainData, base: CavernPlacement, floor:
     ...base, x, z, y: floor, exitY: floor, dirX, dirZ, length, bend: 0,
     portal: 3, exitPortal: length - 5.5, apron: 10, exitApron: 10,
     centreX: cx, centreZ: cz, clearRadius: length / 2 + 12,
-    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, hasCrystals: false, chamberS: length,
+    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, loops: undefined, subBranches: undefined, chambers: undefined,
+    mineralPool: undefined, skylights: undefined, hasCrystals: false, chamberS: length,
   }
   return out
 }
@@ -736,7 +737,7 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
-    const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
+    const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {
       const maxCrown = floor + Math.max(c.tunnelHeight, c.chamberHeight) + 2.5
