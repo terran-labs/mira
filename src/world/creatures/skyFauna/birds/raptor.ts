@@ -81,13 +81,14 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
     weigh(p, amount, shares) {
       const i = p.z < 0 ? 0 : 1
       // The body ends at .1 across. The first flight section starts
-      // outside that, and the hocks start below the back of the keel.
+      // outside that. Include the front of each thigh in the leg so
+      // the raised breast cannot pull its leading point out of the skin.
       // All copies of a sewn rim must get the same weights.
       if (Math.abs(p.z) > .104) {
         const arm = .76 + .24 * smooth(Math.abs(p.z), .115, .195)
         if (arm < 1) back.weigh(p, amount * (1-arm), shares)
         wings[i].hold.weigh(p, amount * arm, shares)
-      } else if (p.y < -.115 && (p.x < 0 || p.y < -.14)) legs[i].hold.weigh(p, amount, shares)
+      } else if (p.y < -.115 && (p.x < .018 || p.y < -.14)) legs[i].hold.weigh(p, amount, shares)
       else back.weigh(p, amount, shares)
     },
   }
@@ -141,12 +142,14 @@ function skin(ctx: Coat, body: Group, plum: Plumage, back: Hold,
       // Long scapulars overlap the inner wing. The outer pair lie
       // lower on the folded secondaries, following the curve of the back.
       for (const side of sides) for (const i of [0,2]) {
-        const z = side*(.052+.014*i)
-        s.loft([[-.235+.021*i,.06-.011*i,.83*z,.002,.004],
-          [-.181+.016*i,.096-.013*i,z,.01,.019],
-          [-.107,.098-.014*i,z,.015,.021],
+        const z = side*(.052+.015*i)
+        s.loft([[-.226+.017*i,.036-.008*i,.82*z,.002,.004],
+          [-.205+.016*i,.069-.012*i,.94*z,.009,.014],
+          [-.181+.016*i,.088-.013*i,z,.014,.019],
+          [-.15+.009*i,.096-.015*i,z,.016,.02],
+          [-.107,.098-.016*i,z,.017,.021],
           [-.038,.078-.013*i,z,.016,.022],[.071,.06-.012*i,.8*z,.008,.013]],
-        (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.89+.1*h+.1*t),
+        (p,h,f,t) => plum.breast(p,.74-.18*i,f,t).multiplyScalar(.86+.08*h+.075*t),
         { rings: 4, steps: 1, fixedUp: [0,1,0] })
       }
     }

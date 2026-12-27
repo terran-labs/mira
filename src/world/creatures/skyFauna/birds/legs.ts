@@ -27,15 +27,15 @@ export function leg(ctx: Coat, body: Group, side: number, plum: Plumage) {
     at: new Vector3(-.027,-.084,z), way: new Vector3(0,-1,.33*side), along: .046, across: .026,
   }
   const hold = strand(root, body, [
-    { bone: upper, at: new Vector3(0,-.115,z), way: below, soft: .031 },
+    { bone: upper, at: new Vector3(0,-.115,z), way: below, soft: .044 },
     { bone: lower, at: new Vector3(0,-.155,z), way: below, soft: .036 },
   ])
 
   function draw(s: Sculpt, tier: Tier) {
     const ankle = goal.at.y, { x,y } = hock
     const rows = [
-      [-.035,-.119,z,.051,.041], [x+.016,y+.024,z,.056,.043],
-      [x+.008,y,z,plum.boots ? .05 : .03,.039], [x*.78,y-.019,z,plum.boots ? .041 : .016,plum.boots ? .035 : .014],
+      [-.034,-.119,z,.042,.04], [x+.013,y+.024,z,.048,.042],
+      [x+.008,y,z,plum.boots ? .046 : .03,.038], [x*.78,y-.019,z,plum.boots ? .041 : .016,plum.boots ? .035 : .014],
       [x*.42,ankle+.049,z,plum.boots ? .032 : .012,plum.boots ? .028 : .011], [0,ankle,z,plum.boots ? .022 : .011,plum.boots ? .02 : .012],
     ]
     s.limb(socket, tier === 2 ? [rows[1],rows[5]] : rows, (v,h,f,u) => {

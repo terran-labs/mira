@@ -110,10 +110,11 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     coverts.rotation.set(0, side * (close + lay - .39 * overlap + .09 * crook), -.74 * pack - .4 * overlap)
     inner.rotation.y = -side * (fold.forearmSlide + slide) * crook
     hand.rotation.y = side * (fold.handSlide + slide) * crook
-    inner.rotation.z = twist + .16 * settle + .08 * stroke
+    // Roll the last few secondaries flat under the scapulars as the wrist nests.
+    inner.rotation.z = twist + .16 * settle + .08 * stroke + .13 * nest
     hand.rotation.z = twist + .18 * stroke + .19 * brake - .22 * speed
     coverts.scale.set(1 - fold.shoulderStack * pack, .9 + .1 * open - .31 * pack, length)
-    inner.scale.set(1 - fold.forearmStack * pack, 1 - .37 * pack, length)
+    inner.scale.set(1 - fold.forearmStack * pack - .047 * nest, 1 - .37 * pack, length)
     // Primaries stack edgewise on recovery and part on the power stroke.
     // Let the ends of the long feathers trail the wrist. They part as
     // the wing pushes down and close behind it on the return stroke.
@@ -223,7 +224,9 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
     }
     const farFan = tier === 2 && tips.length > 0
     if (farFan) {
-      const a = tips[1][0], b = tips[tips.length-2][0]
+      // At distance each pair of primaries reads as a single finger.
+      const a = (tips[0][0] + tips[1][0]) / 2
+      const b = (tips[tips.length-2][0] + tips[tips.length-1][0]) / 2
       centers.push((a+b)/2)
       rows.push([0, height, side*shoulder + span, depth, (a-b)/2])
     }
@@ -234,8 +237,13 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
       const row = Math.round(along*(rows.length-1))
       v.x += centers[row]
       if (farFan && along === 1) {
-        v.z -= span * .012 * Math.abs(top)
-        v.y += .03
+        // Bring the middle of the section back towards the wrist.
+        // Keep the leading and trailing fingers at their full reach.
+        const i = chord < .5 ? 0 : tips.length - 2
+        const notch = Math.abs(top) > .5
+        const end = notch ? split + .052 : (tips[i][1] + tips[i+1][1]) / 2
+        v.z = side*shoulder + span*end
+        v.y += notch ? .019 : .36 * (tips[i][2] + tips[i+1][2])
       }
       if (!tier && row) {
         // Sample the two small rows in front more closely than the
@@ -272,7 +280,21 @@ export function wing(body: Group, side: number, plum: Plumage, articulatedFan = 
       return shade(u,chord,top,rim)
     }, { axis, rings: [12,6,4][tier], steps: 1, grain: 1.4 })
 
-    if (farFan) return
+    if (farFan) {
+      // The central primary starts inside the hand. A triangular section
+      // runs from +1 to -1/2. Recenter it and use 4/3 of the wrist radius
+      // to keep a pixel of thickness when viewed edge on.
+      const mid = Math.floor(tips.length/2)
+      const [x, end, up] = tips[Math.floor((tips.length-1)/2)]
+      const start = split - .036
+      s.loft([[0,height,side*shoulder + span*start,depth*.6,.082],
+        [0,height,side*shoulder + span*end,depth*4/3,.021]], (v, top, _flank, u) => {
+        v.x += (x + tips[mid][0])*.5*u
+        v.y += .005 + (.76*up - depth/3)*u
+        return plum.vane(end,top,1)
+      }, { axis, rings: 3, steps: 1 })
+      return
+    }
     // The vanes start inside the continuous hand.
     const [front, back] = outline[3]
     const profile = tier ? [0,.54,.92,1] : [0,.28,.53,.76,.92,1]
