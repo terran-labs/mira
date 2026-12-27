@@ -5,7 +5,7 @@ import type { CreaturePath } from './plan'
 
 type Point = { x: number; z: number }
 type Position = Point & { y: number }
-export type HomeDisc = Point & { radius: number }
+export type HomeDisc = Point & { radius: number; low?: boolean }
 export type Facing = Position & { dx: number; dz: number }
 export interface BigfootHomeSite {
   hollow?: Facing & { tree: Giant }
@@ -19,7 +19,7 @@ export interface BigfootHomeSite {
 const gap = (a: Point, b: Point) => Math.hypot(a.x-b.x, a.z-b.z)
 const step = (p: Point, dx: number, dz: number, along: number, side = 0) =>
   ({ x: p.x + dx*along - dz*side, z: p.z + dz*along + dx*side })
-const disc = (p: Point, radius: number): HomeDisc => ({ x: p.x, z: p.z, radius })
+const disc = (p: Point, radius: number, low = true): HomeDisc => ({ x: p.x, z: p.z, radius, low })
 
 /** Test the whole walk. Samples in the middle of a long straight are as
  * important as its ends. The half sample of slack covers a curved step. */
@@ -63,15 +63,20 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
     for (const tree of trail.redwoods ?? []) {
       const d = gap(home,tree)
       if (d > 22) break
-      yield
-      const dx = (home.x-tree.x)/d, dz = (home.z-tree.z)/d
-      const foot = step(tree, dx, dz, tree.radius+1.55)
-      const cheeks = [-1.25,0,1.25].map(side => disc(step(foot,dx,dz,0,side),1.08))
-      if (!cheeks.every(clear)) continue
-      const floor = levels(foot,2,ground)
-      if (floor.rise > .95) continue
-      solids.push(...cheeks)
-      return { ...foot, y: floor.high+.06, dx, dz, tree }
+      const facing = Math.atan2(home.z-tree.z,home.x-tree.x)
+      // Tuck the back of the bed between the buttresses. A footpath
+      // beside one jamb need not rule out the whole tree.
+      for (const turn of [0,1,-1,2,-2,3,-3,4,-4]) {
+        yield
+        const a = facing + turn*Math.PI/16, dx = Math.cos(a), dz = Math.sin(a)
+        const foot = step(tree,dx,dz,tree.radius+1.18)
+        const cheeks = [-1.32,-.66,0,.66,1.32].map(side => disc(step(foot,dx,dz,0,side),.74,false))
+        if (!cheeks.every(clear)) continue
+        const floor = levels(foot,1.85,ground)
+        if (floor.rise > 1.1) continue
+        solids.push(...cheeks)
+        return { ...foot, y: floor.high+.06, dx, dz, tree }
+      }
     }
   }
   const hollow = yield* door()
@@ -103,16 +108,19 @@ export function* bigfootHomeSite(trail: BigfootTrail): Generator<void, BigfootHo
         const ends = feet.map(p => ground(p.x,p.z))
         if (Math.max(...ends) - Math.min(...ends) > .52) continue
         if (!best) best = { log, feet, stand:seated(stand), score:Infinity }
-        for (const radius of [4.2, 3.35, 2.5]) {
-          const cost = walk + (4.2-radius)*5
-          if (cost >= best.score) continue
-          const p = step(log,dx,dz,radius+1.46), rim = disc(p,radius+.76)
-          if (!clear(rim)) continue
-          const { high, rise } = levels(p,radius,ground)
-          if (rise > .88) continue
-          const score = cost + rise*5
-          if (score >= best.score) continue
-          best = { log, stand:seated(stand), feet:[...feet,rim], pond:{ ...p, y:high+.11, radius }, score }
+        for (const radius of [4.2, 3.35, 2.5, 1.8]) {
+          const cost = walk + (4.2-radius)*9
+          if (cost >= best.score) break
+          // The bank can curve round either broken end of the log.
+          for (const side of [0,1.9,-1.9,3.8,-3.8]) {
+            const p = step(log,dx,dz,radius+1.46,side), rim = disc(p,radius+.76)
+            if (!clear(rim)) continue
+            const { high, rise } = levels(p,radius,ground)
+            if (rise > .88) continue
+            const score = cost + rise*5 + Math.abs(side)*.65
+            if (score >= best.score) continue
+            best = { log, stand:seated(stand), feet:[...feet,rim], pond:{ ...p, y:high+.11, radius }, score }
+          }
         }
       }
     }
