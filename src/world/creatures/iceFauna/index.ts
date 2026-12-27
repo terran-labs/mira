@@ -740,7 +740,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())
         return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: BELUGA_TALL, within: BELUGA_NOTICE,
           // Whoever opens the link sees the mother and calf at once, while their vehicle waits on the bank the third one looks up to.
-          film: { of: 'beluga:1', back: aspect => aspect < 1 ? 6.2 : 4.8, sides: [-.9, .9, -1.2, 1.2, -.6, .6], up: .3, shore: { x: family.bankX, z: family.bankZ } },
+          film: { of: 'beluga:1', back: aspect => aspect < 1 ? 7.4 : 4.8, sides: [-.9, .9, -1.2, 1.2, -.6, .6], up: .3, shore: { x: family.bankX, z: family.bankZ } },
           about: () => ({ home: body.x, hour: 12, way: [] }) }
       } else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they

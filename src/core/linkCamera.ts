@@ -52,7 +52,8 @@ export interface LinkCameraRig {
   releaseArm(): void
   readonly armHeld: boolean
   /** Stand the lens at a pose of its own, or move it there; undefined lets it go. Absent on a rig with no such lens. */
-  holdPose?(pose: MeetPose | undefined): void
+  /** `along`: the lens went there with its animal, and whatever is on the way to the lens goes along by as much. */
+  holdPose?(pose: MeetPose | undefined, along?: boolean): void
 }
 
 /** What a link's start says about its picture: the camera's line when it is not the heading, its tip and its arm. */
@@ -168,7 +169,7 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
           const lens = subject ? alongside(hold, pose, hold.from, Math.max(0, dt), subject) : hold.lens ?? pose
           if (!lens) { hold = undefined; camera.releaseArm(); return }
           hold.lens = lens
-          camera.holdPose?.(lens)
+          camera.holdPose?.(lens, true)
         } else {
           // As far as the animal has walked from where it was planned to be, so far the lens goes with it (unless anchored to a fixed site).
           const from = hold.still || pose.fixed ? undefined : hold.from, mx = subject && from ? near(subject.x - from.x) : 0, mz = subject && from ? near(subject.z - from.z) : 0

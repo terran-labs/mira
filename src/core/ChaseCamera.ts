@@ -1300,15 +1300,25 @@ export class ChaseCamera implements System {
    * Stand the lens at a pose of its own, apart from the vehicle, each frame until it is let go: for a link's first picture
    * (#1065). The chase camera goes on underneath with its held line and arm, and
    * the view eases back to it when the pose is let go: by `releaseArm`, the pointer and the wheel. Under reduced motion it cuts.
-   * Called again, it moves the lens (it goes with an animal that walks). Only `?meet=` asks for this; nothing is saved.
+   * Called again, it moves the lens (it goes with an animal that walks). With `along`, a fall or an ease that is still on its way to the
+   * lens is carried with it: it trailed an eagle by five metres, and she was out of the first picture (27 December 2026). Only `?meet=` asks for this; nothing is saved.
    */
-  holdPose(pose: MeetPose | undefined): void {
+  holdPose(pose: MeetPose | undefined, along = false): void {
     if (!pose || !Number.isFinite(pose.x + pose.y + pose.z + pose.yaw + pose.pitch)) { this.dropPose(false); return }
     const near = Number.isFinite(pose.near) ? clamp(pose.near, 0.04, 0.5) : LINK_POSE_NEAR
     const held = this.linkPose
+    if (held && along) this.carry(pose.x - held.x, pose.y - held.y, pose.z - held.z)
     if (held) { held.x = pose.x; held.y = pose.y; held.z = pose.z; held.yaw = pose.yaw; held.pitch = pose.pitch; held.near = near }
     else this.linkPose = { x: pose.x, y: pose.y, z: pose.z, yaw: pose.yaw, pitch: pose.pitch, near, own: null }
     this.linkPose!.under = pose.under
+  }
+  /** Move the camera on its way to a link's lens as far as that lens has just gone. */
+  private carry(dx: number, dy: number, dz: number): void {
+    const size = this.terrain.wrapSize, shot = this.cinematic
+    if (size) { dx -= Math.round(dx / size) * size; dz -= Math.round(dz / size) * size }
+    const by = this.linkPoseAt.set(dx, dy, dz)
+    if (shot) { this.game.camera.position.add(by); shot.position.add(by); shot.target.add(by); shot.look.add(by) }
+    else this.blend?.from.add(by)
   }
 
   /** Let the lens's own pose go: eased back to the chase camera from where it stands, or cut where motion is reduced or it was never shown. */

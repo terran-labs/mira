@@ -2770,7 +2770,7 @@ export class ProceduralTerrain implements Terrain {
 
   /** Where one of them is now, by the plan that draws it, or as it is drawn where that can differ: for a link's lens that goes with it. */
   meetWhere(animal: string): { x: number; y: number; z: number } | undefined {
-    const at = this.whereabouts(animal, dayNow()), drawn = at?.drawn?.()
+    const now = this.whereabouts(animal, dayNow()), at = now?.drawnAt === undefined ? now : this.whereabouts(animal, now.drawnAt), drawn = at?.drawn?.()
     return at && drawn ? { ...at, ...drawn } : at
   }
   /** The deep sea's animals are none of the land's cast: they answer for themselves. */

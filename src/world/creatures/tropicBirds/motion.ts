@@ -29,7 +29,7 @@ export function beside(shore: Shore, animal: string, size: number, t = 0): (Wher
       return { x: wrapCoord(sky.x + f.x, size), y: sky.y + f.y - .25, z: wrapCoord(sky.z + f.z, size), hx: Math.cos(f.heading), hz: Math.sin(f.heading), tall: .5 }
     }), [one] = at.splice(which, 1)
     return {
-      ...one, long: 2.3, herd: at,
+      ...one, long: 1, span: 2.3, herd: at,
       // From the side they lean away from, and a little below, where the whole of both wings shows. It rounds a bend in every six
       // seconds, so a lens that turned with it would swing the whole beach about.
       film: { back: aspect => aspect < 1 ? 6.8 : 5.2, sides: [0, .4, -.4, .8, -.8, 1.3, -1.3, Math.PI], up: -1.1, level: true, toward: { hx: Math.sin(sky.facing), hz: Math.cos(sky.facing) }, shore: sky },

@@ -58,8 +58,8 @@ export interface MeetFilm {
   back(aspect: number): number
   /** The sides it is tried from, radians round from the way it faces, the wanted one first. */
   sides: readonly number[]
-  /** How far over the middle of it the lens stands, metres. */
-  up?: number
+  /** How far over the middle of it the lens stands, metres, for the shape of the screen where that matters. */
+  up?: number | ((aspect: number) => number)
   /** The lens goes along with it and does not turn: for one whose way bends all the time. */
   level?: true
   /** The way over the ground such a lens is wanted from, a unit vector, which its `sides` are counted from then. */
@@ -99,6 +99,13 @@ interface Found extends Place {
   /** Others about it that are none of its family, with how wide each is, metres: no lens is wanted with one of them before the animal or larger in the picture. */
   among?: readonly { x: number; z: number; wide: number }[]
   film?: MeetFilm
+  /** How wide it is across its wings, metres: what makes a bird large in a picture. */
+  span?: number
+  /**
+   * The moment its family is drawn at, room seconds. A family that never jumps makes up a late frame slowly, so it can be drawn many seconds
+   * behind the room's clock: an eagle flew 200 m from the lens that went by the clock (27 December 2026). For a lens that goes with it, never for a start.
+   */
+  drawnAt?: number
   /** Where the game draws it at this moment, for one whose drawn course can leave its timetable: for a lens that goes with it, never for a start. */
   drawn?(): Place | undefined
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
@@ -1533,7 +1540,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     if (!park) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
     const path = [first]
     for (let i = 1; i < ALONG_LOOKS; i++) { const at = ask(from + i * ALONG_STEP, name); if (at) path.push(at); if (i % 6 === 0) yield }
-    const shape = aspect ?? MEET_ASPECT, { hx, hz } = film.toward ?? first, pose = lensAlong(film.level ? path.map(at => ({ ...at, hx, hz })) : path, film.back(shape), film.sides, film.up ?? 0, ground, shape)
+    const shape = aspect ?? MEET_ASPECT, { hx, hz } = film.toward ?? first, up = typeof film.up === 'function' ? film.up(shape) : film.up ?? 0
+    const pose = lensAlong(film.level ? path.map(at => ({ ...at, hx, hz })) : path, film.back(shape), film.sides, up, ground, shape)
     if (film.level && pose?.turn) pose.turn.level = true
     yield
     const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z)), spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: !!pose, ...(pose ? { pose } : {}) }

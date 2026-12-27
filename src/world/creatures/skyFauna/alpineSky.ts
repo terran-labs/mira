@@ -51,6 +51,8 @@ import type { BirdBuilder, BirdModel, BirdPose } from './birds/types'
 export const ALPINE_CANOPY = 38
 /** How tall a link takes an eagle for, metres: the body, sitting or on open wings. */
 const EAGLE_TALL = .8
+/** An eagle as she is drawn, metres, and how high over her a link's lens looks from, radians. */
+const EAGLE_SIZE = { span: 2.7, length: 1.1 }, EAGLE_OVER = .73
 /** How far from the lake the birds range, metres. */
 export const ALPINE_SKY_RANGE = 460
 
@@ -361,17 +363,22 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const which = memberOf(animal, 'golden-eagle')
     if (which === undefined || which > 1 || disposed || !Number.isFinite(t)) return undefined
     const place = (i: number) => {
-      const f = flightPose(plan.paths[i], t, newFlightPose()), hx = Math.cos(f.yaw), hz = -Math.sin(f.yaw)
+      const f = flightPose(plan.paths[i], t, newFlightPose()), { perched } = f, hx = Math.cos(f.yaw), hz = -Math.sin(f.yaw)
       // On the crag its feet are at the place, and in the air the middle of it is.
-      return { x: size > 0 ? wrapCoord(f.x, size) : f.x, y: f.y - EAGLE_TALL / 2 * (1 - f.perched), z: size > 0 ? wrapCoord(f.z, size) : f.z, hx, hz }
+      return { x: size > 0 ? wrapCoord(f.x, size) : f.x, y: f.y - EAGLE_TALL / 2 * (1 - f.perched), z: size > 0 ? wrapCoord(f.z, size) : f.z, hx, hz, perched }
     }
-    const at = place(which), mate = place(1 - which), crag = plan.paths[0].perches[0] ?? home
+    const { perched, ...at } = place(which), { perched: _, ...mate } = place(1 - which), crag = plan.paths[0].perches[0] ?? home
     if (!Number.isFinite(at.x + at.y + at.z)) return undefined
     // From the side away from the mate, who is then beyond it in the picture and never before it.
     const dx = size > 0 ? wrapDelta(at.x, mate.x, size) : mate.x - at.x, dz = size > 0 ? wrapDelta(at.z, mate.z, size) : mate.z - at.z, side = dx * at.hz - dz * at.hx > 0 ? -1 : 1
+    // Her wings, 2.7 m across, take a fifth of a wide screen at 4.6 m and over a third of a phone's at 8.6 m; sitting, she is a third of
+    // that and the phone's lens is nearer. From well over her, so that the mountains are behind her: level with her there is only cloud,
+    // since she flies over every summit and the land bends away under her.
+    const from = (aspect: number) => aspect > 1 ? 4.6 : perched ? 5.2 : 8.6, { span, length } = EAGLE_SIZE
     return {
-      ...at, tall: EAGLE_TALL, long: 1.2, herd: [mate],
-      film: { back: aspect => aspect < 1 ? 5.6 : 4.6, sides: [.8, 1.15, .5, -.8, -1.15].map(a => a * side), up: .55, shore: { x: crag.x, z: crag.z } },
+      ...at, tall: EAGLE_TALL, long: length, ...(perched ? {} : { span }), herd: [mate],
+      film: { back: aspect => from(aspect) * Math.cos(EAGLE_OVER), sides: [.45, .7, .25, 1.15, -.45, -.7, -1.15].map(a => a * side), up: aspect => from(aspect) * Math.sin(EAGLE_OVER), shore: { x: crag.x, z: crag.z } },
+      ...(Number.isFinite(shown) ? { drawnAt: shown } : {}),
       about: () => ({ home: at.x, hour: 11, way: [] }),
     }
   }

@@ -329,7 +329,7 @@ describe('a link to an animal', () => {
     for (const name of ['manatee', 'dolphin', 'turtle', 'golden-eagle', 'beluga', 'frigatebird', 'manta', 'otter'] as const) {
       const { fauna, ground, size } = worldOf(MEET[name].planet)
       try {
-        let looks = 0, lost = 0, least = Infinity, hidden = 0
+        let looks = 0, lost = 0, least = Infinity, hidden = 0, smallest = Infinity
         for (const aspect of [1.6, 390 / 844]) for (let i = 0; i < 4; i++) {
           const now = T + i * 211, say = `${name}, ${i}, ${aspect.toFixed(1)}`, ask = (t: number, who: string = name) => fauna!.whereabouts(who, t)
           const early = meetReply(name, ask, now - MEET_LATER, ground, aspect, [], 0), start = early?.position && meetReply(name, ask, now, ground, aspect, [], 0, early.position)
@@ -347,6 +347,13 @@ describe('a link to an animal', () => {
             hold.step(.05, 1, car.x + Math.min(4, f * .01), car.z, false, at)
             if (!hold.held) { wrong.push(`${say}: let go after ${(f / 20).toFixed(1)} s`); break }
             if (f % 10) continue
+            // How large it is as the cover lifts, by the widest it shows: its height, its length or its wings. A speck of 12 points passed as whole.
+            if (!f) {
+              const dx = wrapDelta(lens.x, at.x, size), dz = wrapDelta(lens.z, at.z, size), away = Math.hypot(dx, dz), across = Math.abs(at.hx * dz - at.hz * dx) / away
+              const wide = Math.max(at.tall ?? 0, (at.long ?? 0) * across, (at.span ?? 0) * Math.sqrt(1 - across * across)) * 844 / (2 * MEET_LENS * Math.hypot(away, at.y - lens.y))
+              smallest = Math.min(smallest, wide)
+              if (wide < 100) wrong.push(`${say}: only ${wide.toFixed(0)} points in the first picture`)
+            }
             const middle = at.y + (at.tall ?? 0) / 2, shown = meetThrough(lens, at.x, middle, at.z, aspect, size), high = (at.tall ?? 0) / (2 * MEET_LENS * shown.ahead)
             looks++; least = Math.min(least, high)
             const out = !(shown.ahead > 1.5 && shown.at > .12 && shown.at < .88 && shown.up > .25 && shown.up < .75) || high < MEET_LEAST * .8
@@ -360,13 +367,31 @@ describe('a link to an animal', () => {
           hold.step(.05, 1, car.x + 4, car.z, true, ask(now + 90, follow))
           if (hold.held || !freed) wrong.push(`${say}: a touch does not give the vehicle back`)
         }
-        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points`
+        seen[name] = `${looks} looks, ${lost} out, ${hidden} behind ground, at least ${(least * 844).toFixed(0)} points high, ${smallest.toFixed(0)} the widest way at first`
         if (lost > looks * .03 || hidden > looks * .03) wrong.push(`${name}: ${seen[name]}`)
       } finally { fauna?.dispose() }
     }
     console.info('[meet any] alongside', seen)
     expect(wrong).toEqual([])
   }, 120_000)
+
+  // The bug: slow frames under the cover left the eagle eight seconds and 200 m behind the room's clock, which the lens went by.
+  it.each([['golden-eagle', 'alpine', 'alpine-golden-eagle'], ['otter', 'alpine', 'alpine-river-otter'], ['dolphin', 'archipelago', 'spinner-dolphins'], ['turtle', 'archipelago', 'green-turtles']] as const)(
+    'says where the %s is drawn when slow frames have left it behind the clock', async (name, planet, id) => {
+      const { fauna, size, warm } = worldOf(planet)
+      let clock = T
+      setDayClock(() => clock)
+      try {
+        await warm()
+        fauna!.update(10)
+        clock += 8
+        fauna!.update(10.1)
+        const { drawnAt } = fauna!.whereabouts(name, clock)!, at = fauna!.whereabouts(name, drawnAt!)!, drawn: number[] = []
+        expect(clock - drawnAt!).toBeGreaterThan(6)
+        forEachWildlife((x, _y, z, _radius, _buffer, who) => { if (who === id) drawn.push(wrapDistance(x, z, at.x, at.z, size)) })
+        expect(Math.min(...drawn), `${drawn.length} of them`).toBeLessThan(1)
+      } finally { fauna?.dispose(); setDayClock(() => T) }
+    }, 120_000)
 
   // A Glasswing's wing filled half the picture of the Emberlings, and the elk stood behind a fir (27 December 2026).
   it('shows no other animal before the one that is named, nor boughs, by itself or with a friend there', () => {
