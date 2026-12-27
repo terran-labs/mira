@@ -339,14 +339,15 @@ describe('plants blended into the ground (#330)', () => {
       cover.update()
       const mesh = (scene.getObjectByName('groundcover')!.children as THREE.Mesh[]).find((m) => m.name !== 'fireflies')!
       const mat = mesh.material as THREE.MeshStandardNodeMaterial
-      expect(mat.customProgramCacheKey()).toBe('groundcover:blend')
+      const archName = mat.customProgramCacheKey()
       const archBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archBlend.vertex, archBlend.fragment, 'wgsl'), 'groundcover arch blend').toEqual([])
 
       // Switching to Alpine+Snow rebuilds groundcover shader with snow+alpine branches and bumps version.
       const v0 = mat.version
       look.setLook(2, false, false, 80)
-      expect(mat.customProgramCacheKey()).toBe('groundcover:blend-snow-alpine')
+      const alpineName = mat.customProgramCacheKey()
+      expect(alpineName, 'another ground, so another shader').not.toBe(archName)
       expect(mat.version).toBeGreaterThan(v0)
       const alpineBlend = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(alpineBlend.vertex, alpineBlend.fragment, 'wgsl'), 'groundcover alpine blend').toEqual([])
@@ -370,7 +371,7 @@ describe('plants blended into the ground (#330)', () => {
       const v1 = mat.version
       look.setLook(0, false, false, 1e6)
       params.set(vegBlend.def.id, 0)
-      expect(mat.customProgramCacheKey()).toBe('groundcover:plain')
+      expect([archName, alpineName], 'no blend, so another shader').not.toContain(mat.customProgramCacheKey())
       expect(mat.version).toBeGreaterThan(v1)
       const archPlain = buildStages(mesh, THREE.WGSLNodeBuilder)
       expect(shaderScopeErrors(archPlain.vertex, archPlain.fragment, 'wgsl'), 'groundcover arch plain').toEqual([])

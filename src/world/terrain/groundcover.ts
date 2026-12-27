@@ -2544,10 +2544,12 @@ function attributeInputs(reach: number): CoverInputs {
 }
 
 function coverMaterial(reach: number, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null): THREE.MeshStandardNodeMaterial {
-  return coverMaterialFrom(attributeInputs(reach), look, coverMap)
+  // The reach is a constant in the shader, so it belongs in the shader's name: without it three gives every layer the
+  // first one's shader, and plants end at another layer's distance (#1247).
+  return coverMaterialFrom(attributeInputs(reach), look, coverMap, `:to${reach}`)
 }
 
-/** `ownName` is added to the shader's name when `inputs` read buffers that belong to this material alone (MergedCover). */
+/** `ownName` is added to the shader's name for what `inputs` build into this shader alone: MergedCover's buffers, a layer's reach. */
 function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, coverMap: THREE.Texture | null = null, ownName = ''): THREE.MeshStandardNodeMaterial {
   const { origin, param, plantTint, groundAttr, local, baseColor, shape, trackFoot } = inputs
   const sway = shape.x
