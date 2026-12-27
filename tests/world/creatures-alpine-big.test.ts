@@ -10,6 +10,8 @@ import { applyCreaturePose } from '../../src/world/creatures/rig'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { planValley } from '../../src/world/creatures/alpineBig/plan'
+import { guardResidents } from '../../src/world/creatures/alpineBig/guards'
+import * as walking from '../../src/world/creatures/plan'
 import { bearPose, elkPose, herdClock, newFrame } from '../../src/world/creatures/alpineBig/pose'
 import { RIDE } from '../../src/world/creatures/alpineBig/ride'
 import * as people from '../../src/world/people'
@@ -469,16 +471,20 @@ it('waits for a parked car on the file to water or the calves’ lap', () => {
       const route = meadowPassage(group, ground, ctx.data.size)
       const vehicles = [car]
       for (let k = 0; k < group.cycle * hz; k++) {
-        const t = k / hz, phase = route.advance(t, clock(t), vehicles)
-        if (k % hz === 0) {
-          const late = meadowPassage(group, ground, ctx.data.size)
-          expect(late.advance(t, clock(t), vehicles)).toBeCloseTo(phase)
-        }
+        const t = k / hz, phase = clock(t), path = route.advance(t, phase, vehicles)
+        const compare = k % hz === 0
+        const late = compare ? meadowPassage(group, ground, ctx.data.size).advance(t, phase, vehicles) : undefined
         frames.forEach((frame, i) => {
           const a = frame.body, beforeX = a.x, beforeZ = a.z
-          elkPose(v, i, t, phase, ground, frame)
-          route.settle(i, a)
-          pass(i, t, frame, vehicles)
+          elkPose(v, i, t, phase, ground, frame, undefined, path)
+          pass(i, t, frame, vehicles, path)
+          if (compare) {
+            const other = newFrame()
+            elkPose(v, i, t, phase, ground, other, undefined, late)
+            if (a.x !== other.body.x || a.z !== other.body.z || a.yaw !== other.body.yaw) {
+              throw Error('Different elk for a late visitor ' + [i, t, hz])
+            }
+          }
           if (k && Math.hypot(a.x - beforeX, a.z - beforeZ) * hz > fastest + 1e-5) {
             throw Error('Jump near parked car ' + [i, t, hz])
           }
@@ -495,15 +501,38 @@ it('waits for a parked car on the file to water or the calves’ lap', () => {
           }
         })
       }
-      expect(route.advance(group.cycle, 0, [])).toBe(0)
+      expect(route.advance(group.cycle, 0, [])).toBeUndefined()
     }
   }
   console.info('Elk parked hull contacts', hits, 'of', samples)
   expect(hits).toBe(0)
 })
 
-// Braking after departure must let moving hooves settle. On release
-// the herd walks on from those prints instead of jumping to the water.
+// The fallback at the other end of the trail can itself contain a car.
+it('opens on clear ground when both the meadow and the bank are occupied', () => {
+  const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.elk]
+  const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
+  const bull = group.members[0], p = bull.legs[bull.legs.length - 1].path
+  const cars = [0, p.n - 1].map(k => ({ id: k + 1, x: p.x[k], z: p.z[k], y: ground(p.x[k], p.z[k]) + .65, hull: 2.1 }))
+  const route = meadowPassage(group, ground, ctx.data.size)
+  const frames = group.members.map(() => newFrame())
+  for (const t of [0, 12, 55, 83, 113]) {
+    const path = route.advance(t, t, cars)
+    frames.forEach((frame, i) => {
+      elkPose(v, i, t, t, ground, frame, undefined, path)
+      const { x, z } = frame.body, { spec } = group.members[i]
+      const r = spec.scale * spec.species.radius
+      for (const car of cars) expect(Math.hypot(car.x-x, car.z-z)).toBeGreaterThan(car.hull + r)
+      for (let j = 0; j < i; j++) {
+        const b = frames[j].body, s = group.members[j].spec
+        expect(Math.hypot(b.x-x, b.z-z)).toBeGreaterThanOrEqual(r + s.scale * s.species.radius)
+      }
+    })
+  }
+})
+
+// Braking after departure must leave a late observer looking at the
+// very same planted feet. Clearing the road cannot skip the walk home.
 it('pulls up in mid walk and steps on when the car leaves', () => {
   const ctx = habitat(373048), v = planValley(ctx), group = v.plan.groups[v.elk]
   const ground = (x: number, z: number) => ctx.sampler.heightAt(x, z)
@@ -511,24 +540,25 @@ it('pulls up in mid walk and steps on when the car leaves', () => {
   const car = { id: 9, x, z, y: ground(x, z) + .65, hull: 2.1 }
   const route = meadowPassage(group, ground, ctx.data.size)
   const frames = group.members.map(() => newFrame())
-  const firstReturn = Math.min(...group.members.map(m => m.legs[m.legs.length - 1].start))
   const fastest = Math.max(...group.members.flatMap(m => m.legs.filter(l => !l.still).map(l => l.speed)))
-  let last = 44
-  for (let k = 44 * 30; k <= Math.ceil(firstReturn * 30); k++) {
+  for (let k = 44 * 30; k <= group.cycle * 30; k++) {
     const t = k / 30, parked = t >= 47 && t < 56
-    const phase = route.advance(t, t, parked ? [car] : [])
+    const path = route.advance(t, t % group.cycle, parked ? [car] : [])
     frames.forEach((frame, i) => {
       const beforeX = frame.body.x, beforeZ = frame.body.z
-      elkPose(v, i, t, phase, ground, frame)
+      elkPose(v, i, t, t, ground, frame, undefined, path)
       const p = frame.body
-      route.settle(i, p)
       if (t > 44 && Math.hypot(p.x - beforeX, p.z - beforeZ) * 30 > fastest + 1e-5) throw Error('Skipped a step ' + [t, i])
       if (parked && Math.hypot(p.x - x, p.z - z) < car.hull) throw Error('Walked through a braked car')
-      if (t === 55) expect(p.feet.every(f => f.stance)).toBe(true)
+      if (t === 55 || t === group.cycle) {
+        const late = meadowPassage(group, ground, ctx.data.size).advance(t, t % group.cycle, parked ? [car] : [])
+        const other = newFrame()
+        elkPose(v, i, t, t, ground, other, undefined, late)
+        expect(p.feet.every(f => f.stance)).toBe(true)
+        expect([p.x, p.z, p.yaw, p.feet]).toEqual([other.body.x, other.body.z, other.body.yaw, other.body.feet])
+      }
     })
-    last = phase
   }
-  expect(last).toBe(Math.ceil(firstReturn * 30) / 30)
 })
 
 // A detour proposed by one driver must look identical to someone joining
@@ -561,9 +591,64 @@ it('walks off a driver’s line on the agreed room clock', () => {
     late(i, when, b, [])
     expect(b.body).toEqual(a.body)
     expect(Math.abs((a.body.x-x)*hz - (a.body.z-z)*hx)).toBeGreaterThan(driver.hull)
+
+    // The second car arrives after the room agreed to the detour, and
+    // stays longer than the record. Check the swept step through rejoin.
+    const parked = { id: 10, x: (x+a.body.x)/2, z: (z+a.body.z)/2, y, hull: .6 }
+    const until = e.end + 1
+    const route = meadowPassage(group, ground, ctx.data.size)
+    let gap = Infinity, samples = 0
+    for (let k = 1; k <= Math.ceil((until + e.end - e.start - when)*30); k++) {
+      const t = when + k/30, vehicles = t < until ? [parked] : []
+      const before = { x: a.body.x, z: a.body.z }
+      const path = route.advance(t, clock(t), vehicles)
+      elkPose(v, i, t, clock(t), ground, a, undefined, path)
+      lead(i, t, a, vehicles, path)
+      const dx = a.body.x-before.x, dz = a.body.z-before.z
+      const u = parked.x-before.x, w = parked.z-before.z
+      const d = dx*dx + dz*dz, f = d ? Math.max(0, Math.min(1, (u*dx+w*dz)/d)) : 0
+      if (t < until) {
+        gap = Math.min(gap, Math.hypot(u-f*dx, w-f*dz) - parked.hull)
+        samples++
+      }
+      if (Math.sqrt(d)*30 > group.aside!.pace * 1.5 + 1e-5) throw Error('Skipped a return step at ' + t)
+    }
+    console.info('Elk detour minimum hull gap', gap, 'over', samples, 'steps')
+    expect(gap).toBeGreaterThan(0)
+    expect(Math.hypot(a.body.x-x, a.body.z-z)).toBeLessThan(1e-5)
   } finally {
     resetCreatureEvents()
     setCreatureRoom(old)
+  }
+})
+
+it('holds a moving contact pulse on pause without pushing or pulsing at a parked car', () => {
+  const game = gameAt(0), root = new THREE.Group(), tile = new THREE.Vector3()
+  const bounds = { radius: 1, rx: 1, ry: 1, rz: 1, offsetX: 0, offsetY: 0 }
+  const car = { id: 9, x: 1, y: 0, z: 0, vx: -5, vz: 0, radius: 1 }
+  const vehicles = vi.spyOn(people, 'worldVehicles').mockReturnValue([car])
+  const deflect = vi.spyOn(people, 'deflectVehicle')
+  const guards = guardResidents(game as unknown as Game, [{ root, bounds }], 2048, false)
+  try {
+    guards.ready()
+    const pulse = game.scene.getObjectByName('creature-zorb-shield')!
+    guards.update(1/60, 1, tile)
+    expect(pulse.visible).toBe(true)
+    const intensity = pulse.userData.zorbShield.alpha
+    car.vx = 0
+    guards.update(0, 1, tile)
+    game.isPaused = true
+    guards.update(.2, 1.2, tile)
+    expect(pulse.visible).toBe(true)
+    expect(pulse.userData.zorbShield.alpha).toBe(intensity)
+    game.isPaused = false
+    for (let k = 1; k <= 90; k++) guards.update(1/30, 1+k/30, tile)
+    expect(pulse.visible).toBe(false)
+    expect(deflect).not.toHaveBeenCalled()
+  } finally {
+    guards.dispose()
+    deflect.mockRestore()
+    vehicles.mockRestore()
   }
 })
 
@@ -572,21 +657,39 @@ it('walks off a driver’s line on the agreed room clock', () => {
 it('offers the herd before the coats and cancels a covered build cleanly', async () => {
   const ctx = habitat(373048), game = { ...gameAt(0), worldInView: false }
   const count = wildlifeSourceCount()
+  const build = walking.buildGrid, grids: number[] = []
+  const grid = vi.spyOn(walking, 'buildGrid').mockImplementation((world, spec) => {
+    const start = performance.now()
+    const result = build(world, spec)
+    grids.push(performance.now() - start)
+    return result
+  })
+  const create = () => ALPINE_BIG_CAST.create({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
   const before = performance.now()
-  const cast = ALPINE_BIG_CAST.create({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
+  const cast = create()
   const opened = performance.now(), coat = () => game.scene.getObjectByName('Sierra elk')!.children.filter(n => n.name.endsWith(' coat'))
   try {
     expect(cast.whereabouts('elk', 1)).toBeDefined()
     expect(coat()).toHaveLength(0)
     const system = [...game.systems][0] as unknown as { warmCpuDuringBatch(next: () => Promise<void>): Promise<void> }
-    const start = performance.now()
-    let turns = 0
-    await system.warmCpuDuringBatch(async () => { turns++ })
+    const slices: number[] = []
+    let start = performance.now()
+    const slice = () => { const now = performance.now(); slices.push(now-start); start = now }
+    await system.warmCpuDuringBatch(async () => { slice() })
+    slice()
     expect(coat().length).toBeGreaterThan(0)
-    console.info('Elk plan ms', opened-before, 'deferred coats ms', performance.now()-start, 'yields', turns)
-  } finally { cast.dispose() }
-  const another = ALPINE_BIG_CAST.create({ ...ctx, game: game as unknown as Game, liquidHeightAt: () => -Infinity })
-  another.dispose()
+    console.info('Elk plan ms', opened-before, 'grid ms', grids[0], 'deferred coats ms', start-opened,
+      'yields', slices.length - 1, 'longest slice ms', Math.max(...slices))
+    cast.dispose()
+    for (let k = 1; k <= 3; k++) {
+      const start = performance.now(), another = create()
+      console.info('Elk plan repeat ms', performance.now()-start, 'grid ms', grids[k])
+      another.dispose()
+    }
+  } finally {
+    cast.dispose()
+    grid.mockRestore()
+  }
   expect(game.scene.children).toHaveLength(0)
   expect(wildlifeSourceCount()).toBe(count)
 })

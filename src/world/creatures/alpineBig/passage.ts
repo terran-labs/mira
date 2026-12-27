@@ -1,124 +1,151 @@
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
-import { legDistance, type CreatureGroup } from '../plan'
-import { roundStep, seatOnPath, settlePose, type CreatureGround, type CreaturePose } from '../pose'
+import { legDistance, legOn, turnOnSpot, type CreatureGroup, type CreatureLeg, type CreatureMember } from '../plan'
+import { pathSeat, type CreatureGround, type CreatureSeat } from '../pose'
 
 export const parked = (v: WorldPerson) => (v.vx ?? 0) ** 2 + (v.vz ?? 0) ** 2 < .5 ** 2
+const radius = (m: CreatureMember) => m.spec.species.radius * m.spec.scale
+const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
 
-// Each excursion begins and ends with all four standing in the same prints.
-// The calves' two laps and the walk to water can each be missed independently.
-const lap = 1, water = 2, home = 4
-const meadow = (phase: number) => phase <= 3 || (phase >= 28 && phase <= 38) || phase >= 136
-const bank = (phase: number) => phase >= 79 && phase <= 87
+// Distance from a hull to the whole step, including a bumper between samples.
+// Each endpoint is in the same (unwrapped) world image as the last one.
+export function crosses(v: WorldPerson, size: number, reach: number,
+  ax: number, az: number, bx = ax, bz = az) {
+  const x = wrapDelta(ax, v.x, size), z = wrapDelta(az, v.z, size)
+  const dx = bx-ax, dz = bz-az, d = dx*dx + dz*dz
+  const f = d ? Math.min(1, Math.max(0, (x*dx + z*dz) / d)) : 0
+  return (x-f*dx)**2 + (z-f*dz)**2 < ((v.hull ?? v.radius ?? 2) + reach)**2
+}
 
-/** A parked car can outlast a whole trip. Keep the file together on the
- * original ground, including the last calf, without pushing the car away. */
+/** Keep the approved trail, shortening it from the lake end. Come home on
+ * those same prints, with the ordinary planted turn and original arrival.
+ * No leg in the world's timetable is edited. */
+function shorten(m: CreatureMember, cutoff: number, skipLap: boolean) {
+  const out = m.legs[m.legs.length-2], back = m.legs[m.legs.length-1]
+  const home = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
+  if (cutoff === Infinity) return { ...m, ...home, legs: m.legs.slice(-2) }
+  const legs = skipLap ? [] : m.legs.slice(0, -2)
+  const distance = legDistance(out, cutoff - out.start - out.pre)
+  const n = Math.min(out.path.n, Math.floor(distance / out.path.ds) + 1)
+  if (n > 1) {
+    const end = (leg: CreatureLeg, offset: number) => {
+      const p = leg.path
+      return legOn({ n, length: p.ds * (n-1), ds: p.ds, u: new Float64Array(n),
+        x: p.x.subarray(offset, offset+n), z: p.z.subarray(offset, offset+n),
+        hx: p.hx.subarray(offset, offset+n), hz: p.hz.subarray(offset, offset+n) },
+      leg.gait, m.spec.scale, leg.speed, leg.to)
+    }
+    const there = end(out, 0), here = end(back, back.path.n-n)
+    there.start = out.start
+    there.turn = out.turn
+    here.start = back.start + span(back) - span(here)
+    const p = there.path, q = here.path
+    here.turn = turnOnSpot(m.spec, p.x[n-1], p.z[n-1], p.hx[n-1], p.hz[n-1], q.hx[0], q.hz[0], there.to)
+    if (here.turn) here.turn.start = here.start - span(here.turn) - .1
+    legs.push(there, here)
+  }
+  return { ...m, ...home, legs }
+}
+
+// Cut the whole file at one instant, before the first body reaches a hull.
+// Derive this instant from the paths and the shared cars, never from the
+// frame on which this observer started watching or last saw a brake light.
+function firstApproach(leg: CreatureLeg, reach: number, cars: readonly WorldPerson[], size: number) {
+  const p = leg.path
+  for (let k = 1; k < p.n; k++) {
+    if (!cars.some(v => crosses(v, size, reach, p.x[k-1], p.z[k-1], p.x[k], p.z[k]))) continue
+    const s = (k-1)*p.ds, ramp = leg.ramp
+    const time = s < .5 * leg.speed * ramp ? Math.sqrt(2*s*ramp/leg.speed) : s/leg.speed + .5*ramp
+    return leg.start + leg.pre + time
+  }
+  return Infinity
+}
+
+/** When both ends are occupied, reserve a clear stand for each member
+ * from the same dry ground its route planner checked. */
+function refuge(group: CreatureGroup, cars: readonly WorldPerson[], size: number) {
+  const taken: (CreatureSeat & { r: number })[] = []
+  for (const m of group.members) {
+    const r = radius(m), path = m.legs[m.legs.length-1].path
+    function free(x: number, z: number) {
+      return !cars.some(v => crosses(v, size, r + .2, x, z)) &&
+        !taken.some(p => (p.x-x)**2 + (p.z-z)**2 < (r+p.r)**2)
+    }
+    let place: CreatureSeat | undefined
+    for (let k = path.n-1; k >= 0; k--) {
+      if (!free(path.x[k], path.z[k])) continue
+      place = { x: path.x[k], z: path.z[k], hx: path.hx[k], hz: path.hz[k] }
+      break
+    }
+    const grid = group.grid
+    if (!place && grid) {
+      let nearest = Infinity
+      for (let k = 0; k < grid.clearance.length; k++) {
+        if (grid.clearance[k] < r + grid.cell) continue
+        const x = grid.corner[0] + (k%grid.n+.5)*grid.cell, z = grid.corner[1] + (Math.floor(k/grid.n)+.5)*grid.cell
+        const d = (m.x-x)**2 + (m.z-z)**2
+        if (d >= nearest || !free(x,z)) continue
+        nearest = d
+        place = { x, z, hx: m.hx, hz: m.hz }
+      }
+    }
+    if (!place) return
+    taken.push({ ...place, r })
+  }
+  return group.members.map((m,i) => ({ ...m, ...taken[i], legs: [] }))
+}
+
+/** A parked car can outlast a whole excursion. An observer joining after
+ * departure reconstructs the shortened outing on the same room clock. */
 export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size: number) {
-  const { members, cycle } = group
-  const radii = members.map(({ spec }) => spec.species.radius * spec.scale)
-  const centre = members[0]
+  const { members } = group, centre = members[0]
   const cars: WorldPerson[] = []
-  const checked = new Map<number, { x: number; z: number; hull: number; mask: number }>()
-  const seat = { x: 0, z: 0, hx: 1, hz: 0 }
-  let last = NaN, previous = NaN, shown = 0, pace = 1
-
-  function blocks(v: WorldPerson) {
-    const x = centre.x + wrapDelta(centre.x, v.x, size), z = centre.z + wrapDelta(centre.z, v.z, size)
-    if ((x-centre.x)**2 + (z-centre.z)**2 > 32**2 || Math.abs(v.y - ground(x, z)) > 4) return 0
-    const hull = v.hull ?? v.radius ?? 2
-    const last = checked.get(v.id)
-    if (last && last.hull === hull && last.x === x && last.z === z) return last.mask
-    let blocked = 0
-    for (let i = 0; i < members.length; i++) {
-      const m = members[i], keep = (radii[i] + hull + .2) ** 2
-      if ((x-m.x)**2 + (z-m.z)**2 < keep) blocked |= home
-      for (const leg of m.legs) {
-        const bit = leg.start < 28 ? lap : water
-        if (blocked & bit || leg.still) continue
-        // Samples are at most 8 cm apart. Include both ends of a walk.
-        const p = leg.path
-        for (let k = 0; k < p.n; k++) {
-          if ((x-p.x[k])**2 + (z-p.z[k])**2 < keep) { blocked |= bit; break }
-        }
-      }
+  let signature = '', shown = NaN, last = NaN
+  let route: { groups: CreatureGroup[] } | undefined
+  function choose() {
+    if (!cars.length) return
+    const occupied = (m: CreatureMember, k: number) => {
+      const p = m.legs[m.legs.length-1].path
+      return cars.some(v => crosses(v, size, radius(m)+.2, p.x[k], p.z[k]))
     }
-    checked.set(v.id, { x, z, hull, mask: blocked })
-    return blocked
-  }
-
-  // If somebody brakes across a walk already in progress, look ahead along
-  // the actual bend, not along the tangent of a running calf.
-  function room(phase: number) {
-    for (let ahead = 0; ahead <= 1; ahead += .125) {
-      for (let i = 0; i < members.length; i++) {
-        const step = roundStep(group, i, phase + ahead, seat)
-        if (!step) continue
-        const { leg, into } = step
-        seatOnPath(leg.path, legDistance(leg, into - leg.pre), seat)
-        for (const v of cars) {
-          const gap = radii[i] + (v.hull ?? v.radius ?? 2) + .2
-          if (wrapDelta(seat.x, v.x, size)**2 + wrapDelta(seat.z, v.z, size)**2 < gap ** 2) return ahead
-        }
-      }
+    if (members.some(m => occupied(m, m.legs[m.legs.length-1].path.n-1))) {
+      const clearBank = members.every(m => !occupied(m, 0))
+      const seats = clearBank ? members.map(m => ({ ...m,
+        ...pathSeat(m.legs[m.legs.length-2].path, true, { x: 0, z: 0, hx: 1, hz: 0 }), legs: [] })) : refuge(group, cars, size)
+      return seats && { ...group, members: seats }
     }
-    return 1
+    let cutoff = Infinity, skipLap = false
+    for (const m of members) {
+      if (m.legs.length > 2 && firstApproach(m.legs[0], radius(m)+.2, cars, size) < Infinity) skipLap = true
+      const leg = m.legs[m.legs.length-2]
+      cutoff = Math.min(cutoff, firstApproach(leg, radius(m)+.2, cars, size))
+    }
+    if (!skipLap && cutoff === Infinity) return
+    // They browse on dry ground when they have stopped short of water.
+    const stops = cutoff === Infinity ? group.stops : group.stops.map(s => ({ ...s, activity: 'graze' as const }))
+    return { ...group, stops, members: members.map(m => shorten(m, cutoff, skipLap)) }
   }
-
   function advance(t: number, phase: number, vehicles: readonly WorldPerson[]) {
-    let blocked = 0
     cars.length = 0
-    if (checked.size > vehicles.length + 8) checked.clear()
     for (const v of vehicles) {
       if (!parked(v)) continue
-      const mask = blocks(v)
-      if (mask) { blocked |= mask; cars.push(v) }
+      const dx = wrapDelta(centre.x, v.x, size), dz = wrapDelta(centre.z, v.z, size)
+      if (dx*dx+dz*dz <= 32**2 && Math.abs(v.y-ground(centre.x+dx, centre.z+dz)) <= 4) cars.push(v)
     }
-    const dt = t - last
+    // A stopped chassis can rock by millimetres. Keep the same prints.
+    const key = !cars.length ? '' : cars.map(v => [Math.round(v.x*32), Math.round(v.z*32), v.hull ?? v.radius].join(',')).sort().join('/')
+    const cold = !(t-last >= 0 && t-last <= 1)
+    const together = phase <= 3 || (phase >= 28 && phase <= 38) || phase >= 136
+    if (cold || (key !== signature && (cars.length || together || !route))) {
+      const changed = choose()
+      route = changed ? { groups: [changed] } : undefined
+      signature = key
+    }
     last = t
-    const cold = !(dt >= 0 && dt <= 1)
-    const onTime = shown === previous
-    previous = phase
-    if (cold) {
-      pace = 1
-      if (blocked & home) return shown = 83
-      shown = 0
-    }
-    if (!blocked && (cold || onTime)) return shown = phase
-
-    // Rejoin only on matching feet. Clearing a track midway through a
-    // skipped outing must not teleport the family to the other end of it.
-    if (meadow(shown) && !(blocked & home)) {
-      if ((blocked & lap || (!onTime && shown === 3)) && phase > 3 && phase < 28) return shown = 3
-      if ((blocked & water || (!onTime && shown === 37)) && phase > 38 && phase < 136) return shown = 37
-    }
-    if (bank(shown) && ((blocked & (home | water)) || (!onTime && shown === 83 && !bank(phase)))) return shown = 83
-    const distance = (phase - shown + cycle) % cycle
-    if (cold || (meadow(shown) && meadow(phase)) || (bank(shown) && bank(phase)) ||
-        (!cars.length && distance <= dt * 1.01 && pace === 1)) {
-      pace = 1
-      return shown = phase
-    }
-    // With an unchanged park the witness who joins later gets the same
-    // skipped excursion. Only a car arriving after departure can stop a step.
-    if (onTime && !(blocked & (phase < 28 ? lap : water))) return shown = phase
-    const clear = cars.length ? room(shown) : 1
-    pace = Math.min(1, pace + dt * 2, Math.max(0, (clear - .125) * 1.5))
-    return shown = (shown + Math.min(distance, dt * pace, Math.max(0, clear - .125))) % cycle
+    shown = phase
+    return route
   }
 
-  function settle(i: number, p: CreaturePose) {
-    if (pace === 1 || !p.moving) return
-    p.speed *= pace
-    p.sway.bob *= pace
-    p.sway.rock *= pace
-    for (const foot of p.feet) if (!foot.stance) {
-      foot.y += (ground(foot.x, foot.z) - foot.y) * (1 - pace)
-      foot.lift *= pace
-      if (!pace) foot.stance = 1
-    }
-    settlePose(members[i], ground, p)
-  }
-  // A link can choose a new hour without advancing the room clock. Never
-  // answer that query with the herd's position in the previous light.
-  return { advance, settle, at: (t: number, phase: number) => last === t && phase === previous ? shown : phase }
+  // A meet link can preview another hour without advancing the room clock.
+  return { advance, at: (t: number, phase: number) => last === t && shown === phase ? route : undefined }
 }

@@ -7,6 +7,7 @@ import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShie
   type ShieldActor } from '../shield'
 import { CreatureShieldVisual } from '../shieldVisual'
 import type { ShieldEllipsoid } from '../worldFauna/batch'
+import { parked } from './passage'
 
 export interface Resident {
   root: THREE.Group
@@ -21,6 +22,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
   }
   const shields: ReturnType<typeof shield>[] = []
   const contact = createShieldBounce()
+  const moving: ReturnType<typeof worldVehicles>[number][] = []
   const cooldowns = new Map<number, number>()
   const pool = [new CreatureShieldVisual(game.scene)]
   pool[0].resetForPool()
@@ -38,22 +40,24 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     }
   }
   function update(dt: number, seconds: number, tile: THREE.Vector3) {
-    now = seconds
-    step = dt
     for (const { root, actor, bounds } of shields) {
       actor.radius = bounds.radius
       actor.x = root.position.x + bounds.offsetX * Math.cos(root.rotation.y)
       actor.z = root.position.z - bounds.offsetX * Math.sin(root.rotation.y)
       actor.y = root.position.y + bounds.offsetY
     }
-    if (faunaShield.value && dt > 0) forEachActiveShot(shot)
-    const vehicles = worldVehicles()
+    if (game.isPaused || !(dt > 0)) return
+    now = seconds
+    step = dt
+    if (faunaShield.value) forEachActiveShot(shot)
+    moving.length = 0
+    for (const v of worldVehicles()) if (!parked(v)) moving.push(v)
     for (const field of shields) {
       const { root, actor, bounds, state } = field
-      if (root.visible && faunaShield.value && dt > 0) {
+      if (root.visible && faunaShield.value) {
         // Show the same soft contact as other ground animals. The herd
         // gives way, so the shield never applies an impulse to a car.
-        if (vehicles.length) stepCreatureShield(state, actor, vehicles, seconds, 1, contact, undefined, cooldowns, size)
+        stepCreatureShield(state, actor, moving, seconds, 1, contact, undefined, cooldowns, size)
         if (state.pulseSeq > field.pulse && !field.visual) {
           field.visual = pool.pop() ?? new CreatureShieldVisual(game.scene)
           field.visual.activateFromPool()

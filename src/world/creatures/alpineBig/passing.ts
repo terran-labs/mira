@@ -5,12 +5,12 @@ import {
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureKept, creatureRoom, creatureTrip, takeCreatureEvent } from '../events'
-import { creatureOrigin, planAside } from '../makeWay'
-import { bodiesOverlap, type CreatureGroup } from '../plan'
-import { creaturePose, newCreaturePose, roundStep, type CreatureGround } from '../pose'
+import { asideUntil, creatureOrigin, creatureStep, planAside } from '../makeWay'
+import { bodiesOverlap, legDistance, type CreatureGroup, type CreaturePlan } from '../plan'
+import { creaturePose, newCreaturePose, roundStep, seatOnPath, settlePose, standPose, type CreatureGround } from '../pose'
 import { visitPose, type CreatureVisit } from '../visit'
 import type { Frame } from './pose'
-import { parked } from './passage'
+import { crosses, parked } from './passage'
 
 const key = CREATURE_PLANS.alpineElk
 
@@ -19,23 +19,45 @@ const key = CREATURE_PLANS.alpineElk
 export function makeRoom(group: CreatureGroup, clock: (t: number) => number, ground: CreatureGround, size: number) {
   const plan = { groups: [group] }
   const trips: (CreatureVisit | undefined)[] = []
+  const progress = group.members.map(() => ({ time: NaN, delay: 0 }))
   const next = group.members.map(() => -Infinity)
   const radius = group.members.map(({ spec }) => .85 * spec.scale * spec.species.radius)
   const a = newCreaturePose(4), b = newCreaturePose(4)
   const at = (t: number) => ({ ...group, phase: clock(t) - t % group.cycle })
+
+  // Sweep the recorded walk itself, including its last step onto the round.
+  // A driver can park after the room has already agreed to this detour.
+  const point = { x: 0, z: 0, hx: 1, hz: 0 }
+  function position(trip: CreatureVisit, time: number) {
+    if (time >= trip.end) return trip.rejoin ?? trip.home
+    const step = creatureStep(group, trip.member, trip, time, point)
+    if (step) seatOnPath(step.leg.path, legDistance(step.leg, step.into - step.leg.pre), point)
+    return point
+  }
+  function blocked(trip: CreatureVisit, from: number, to: number, vehicles: readonly WorldPerson[]) {
+    if (!vehicles.some(parked)) return false
+    const reach = radius[trip.member] + .2
+    let { x, z } = position(trip, from)
+    do {
+      from = Math.min(to, from + .1)
+      const p = position(trip, from)
+      for (const v of vehicles) {
+        if (parked(v) && crosses(v, size, reach, x, z, p.x, p.z) && Math.abs(v.y - ground(x, z)) < 4) return true
+      }
+      x = p.x
+      z = p.z
+    } while (from < to)
+    return false
+  }
 
   function fits(trip: CreatureVisit, vehicles: readonly WorldPerson[]) {
     const i = trip.member, home = trip.rejoin ?? trip.home
     // A shortened repeat may end on another leg. Never cut back to it mid-stride.
     if (roundStep(group, i, clock(trip.end), b) ||
         Math.hypot(b.x - home.x, b.z - home.z, b.hx - home.hx, b.hz - home.hz) > 1e-5) return false
+    if (blocked(trip, trip.start, trip.end, vehicles)) return false
     for (let t = trip.start; t < trip.end; t += .2) {
       visitPose(group, trip, t, ground, a)
-      for (const v of vehicles) {
-        if (!parked(v) || Math.abs(v.y - a.y) > 4) continue
-        const keep = (v.hull ?? v.radius ?? 2) + radius[i] + .4
-        if (wrapDelta(a.x, v.x, size)**2 + wrapDelta(a.z, v.z, size)**2 < keep ** 2) return false
-      }
       for (let j = 0; j < group.members.length; j++) {
         if (j === i) continue
         const other = trips[j]
@@ -81,19 +103,48 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
     }
   }
 
-  return (i: number, t: number, frame: Frame, vehicles: readonly WorldPerson[]) => {
+  return (i: number, t: number, frame: Frame, vehicles: readonly WorldPerson[], route?: CreaturePlan) => {
+    const play = progress[i]
     const e = takeCreatureEvent(key, 0, i, t)
     if (e?.kind === CREATURE_ASIDE && e.from) {
       trips[i] = creatureTrip({ groups: [at(e.start)] }, e)
+      play.time = NaN
+      play.delay = 0
     }
     const trip = trips[i]
-    if (!trip || t >= trip.end) {
-      trips[i] = undefined
-      if (t >= next[i] && vehicles.length) pass(i, t, frame, vehicles)
+    if (!trip) {
+      if (!route && t >= next[i] && vehicles.length) pass(i, t, frame, vehicles)
       return
     }
-    if (visitPose(group, trip, t, ground, frame.body) < 0) return
-    const ease = Math.min(1, t - trip.start, trip.end - t)
+    if (t < trip.start) return
+    const back = asideUntil(trip)
+    const first = t >= back - trip.hold ? back - trip.hold : trip.start
+    const previous = Number.isFinite(play.time) ? play.time : first
+    let time = Math.min(t - play.delay, trip.end)
+    // At the far stop, check the whole way home before lifting a hoof.
+    // After that, check each actual step in case a car pulls across it.
+    const leaving = previous <= back && time > back
+    const stop = leaving ? back : previous
+    const seat = trip.rejoin ?? trip.home
+    const missed = time >= trip.end && Math.hypot(frame.body.x-seat.x, frame.body.z-seat.z) > 1e-5
+    const wait = missed || blocked(trip, previous, leaving ? trip.end : time, vehicles)
+    if (wait) {
+      time = Math.min(stop, trip.end - 1e-6)
+      play.delay = t - time
+    } else if (time >= trip.end) {
+      trips[i] = undefined
+      play.time = NaN
+      play.delay = 0
+      return
+    }
+    play.time = time
+    const p = frame.body
+    if (visitPose(group, trip, time, ground, p) < 0) return
+    if (wait && p.moving) {
+      standPose(group.members[i], p, ground, p)
+      settlePose(group.members[i], ground, p)
+    }
+    const ease = Math.min(1, time - trip.start, trip.end - time)
     const { elk } = frame
     elk.lie *= 1 - ease
     elk.bugle *= 1 - ease
