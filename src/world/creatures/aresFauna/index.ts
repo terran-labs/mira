@@ -561,7 +561,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     for (let j = 0; j < SKIMMERS; j++) {
       const animal = skimmers[j]
       const p = live ? animal.state : skimmerPose(plan, j, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer)
-      visit(p.x, p.y + (animal?.shieldOffsetY ?? .1), p.z, animal?.shieldRadius ?? 1, 3.4, 'dust-skimmer', 'Dust skimmers', true, NOTICE)
+      const escorting = live && escortFor !== undefined && escortBy === j
+      visit(p.x, p.y + (animal?.shieldOffsetY ?? .1), p.z, animal?.shieldRadius ?? 1, escorting ? 0 : 3.4, 'dust-skimmer', 'Dust skimmers', !escorting, NOTICE)
     }
   })
 

@@ -19,10 +19,11 @@ import { faunaDetail, faunaRange } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
-import { setDayClock } from '../../src/world/sky/dayCycle'
+import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
-import { wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
+import { wildlifeClearanceRay, wildlifeSourceCount, forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { ARES_CAST, aresKeepOut, createAresFauna } from '../../src/world/creatures/aresFauna'
 import { planAres, SKIMMERS, TUMBLERS, type AresWorld } from '../../src/world/creatures/aresFauna/plan'
 import { newSkimmerState, newTumblerState, skimmerPose, tumblerPose } from '../../src/world/creatures/aresFauna/pose'
@@ -185,10 +186,12 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
       if (prior) expect(fauna.plan).toEqual(prior)
       prior = fauna.plan
       const registered: number[][] = [], marked: number[][] = []
+      const guard = new WildlifeAvoidBuffer()
       forEachWildlife((x, y, z) => {
         registered.push([x, z])
         expect(clear(x, z, 1)).toBe(true)
-        expect(new WildlifeAvoidBuffer().collect(x, y, z, 3, 1, data.size)).toBe(0)
+        guard.collect(x, y, z, 3, 1, data.size)
+        expect(guard.evaluateGuard(1, 0, 1, 0, .75).intruding).toBe(true)
       })
       forEachWildlifeMark(m => marked.push([m.x, m.z]))
       expect(marked).toHaveLength(TUMBLERS + SKIMMERS)
@@ -245,6 +248,44 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
     } finally { fauna.dispose() }
     expect(wildlifeMarkSourceCount()).toBe(marks)
   }
+})
+
+it('bots give every resident room except the skimmer currently escorting the car', () => {
+  const { camera, clock, data, fauna, roots, scene } = build(canonicalSeed('ares'))
+  try {
+    const { site } = fauna.plan!
+    clock.now += (12 - hourWhere(site.x, data.size, clock.now)) * effectiveDayLength() / 24
+    const animals = roots(), group = scene.getObjectByName('Ares wildlife')!
+    const guard = new WildlifeAvoidBuffer()
+    const check = (escort?: THREE.Object3D) => {
+      // Neighbours may also be in braking range. Check each animal at its own centre.
+      for (const animal of animals) {
+        const { x, y, z } = animal.position
+        guard.collect(x, y, z, 3, 1, data.size)
+        expect(guard.hasWithin(.001), animal.name).toBe(animal !== escort)
+      }
+    }
+    // Offline the camera stands in for the car. Drive past in daylight, then stop.
+    camera.position.set(site.x, 0, site.z)
+    fauna.update(1)
+    check()
+    camera.position.copy(animals[TUMBLERS].position)
+    camera.position.x -= 8
+    clock.now += 1
+    fauna.update(2)
+    camera.position.x += 1
+    clock.now += .1
+    fauna.update(2.1)
+    expect(group.userData.escort).toBeDefined()
+    const escort = animals[TUMBLERS + group.userData.escort.by]
+    check(escort)
+    const { x, y, z } = escort.position
+    expect(wildlifeClearanceRay(x - 5, y, z, 1, 0, 0, 5)).toBe(false)
+    clock.now += 10
+    fauna.update(12.1)
+    expect(group.userData.escort).toBeUndefined()
+    check()
+  } finally { fauna.dispose() }
 })
 
 describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
