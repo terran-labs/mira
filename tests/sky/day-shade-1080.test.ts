@@ -48,6 +48,8 @@ describe('the ground minimum by day (#1080)', () => {
   it('counts the sun by day only while it is on, and takes the sun out again at dusk', () => {
     applyPlanet('alpine', 894493, { timeOfDay: 12 })
     params.set('sun.dayLength', 0)
+    // Aurora storms run on the wall clock, and one passing by lights the night by itself.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 27))
     let sunY = 1
     vi.spyOn(orbit, 'surfaceSky').mockImplementation((_id, _t, _h, _lat, _az, sun) => {
       sun.splice(0, 3, Math.sqrt(Math.max(0, 1 - sunY * sunY)), sunY, 0)
