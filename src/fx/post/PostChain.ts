@@ -1423,7 +1423,7 @@ export class PostChain {
       }
       if (this.sky && this.sky !== sky) {
         this.sky.rays.strength.value = 0
-        this.sky.skyBankOn.value = 1
+        if (this.sky.skyBankOn) this.sky.skyBankOn.value = 1
       }
       this.sky = sky
       this.scope = { renderer, backend, context, device, scene, camera }
@@ -1683,7 +1683,7 @@ export class PostChain {
     const volumeShare = this.u.cloudActive.value
     const froxelFog = this.activeFroxelFog
     const beams = this.froxelBeams
-    const prevSkyBankOn = this.sky?.skyBankOn.value
+    const prevSkyBankOn = this.sky?.skyBankOn?.value
     const tier = this.coveredTier(preset)
     if (tier === 'off') {
       this.finishWarmGraph()
@@ -1696,7 +1696,7 @@ export class PostChain {
         this.coveredDraws++
         this.warmGraph = null
       } finally {
-        if (this.sky && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
+        if (this.sky?.skyBankOn && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
         this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
       }
       return
@@ -1784,7 +1784,7 @@ export class PostChain {
         perspective.projectionMatrixInverse.copy(cameraView.inverse)
       }
       this.setGraphEffectsActive(clouds, froxelFog, beams, volumeShare)
-      if (this.sky && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
+      if (this.sky?.skyBankOn && prevSkyBankOn !== undefined) this.sky.skyBankOn.value = prevSkyBankOn
       if (graph.maskTex) graph.maskTex.autoUpdate = maskUpdate
       if (graph.raysTex) graph.raysTex.autoUpdate = raysUpdate
       if (graph.raysFirstTex) graph.raysFirstTex.autoUpdate = raysFirstUpdate
@@ -2018,13 +2018,13 @@ export class PostChain {
     // The sky's cheap rays follow this chain's settings; without it they stop.
     if (this.sky) {
       this.sky.rays.strength.value = 0
-      this.sky.skyBankOn.value = 1
+      if (this.sky.skyBankOn) this.sky.skyBankOn.value = 1
     }
     this.sky = null
   }
 
   private syncSkyBanks(coveredByBackdrop: boolean): void {
-    if (this.sky) this.sky.skyBankOn.value = coveredByBackdrop ? 0 : 1
+    if (this.sky?.skyBankOn) this.sky.skyBankOn.value = coveredByBackdrop ? 0 : 1
   }
 
   private active = false

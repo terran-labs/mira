@@ -255,7 +255,7 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
-    const bankOn = this.sky.skyBankOn.value
+    const bankOn = this.sky.skyBankOn?.value
     try {
       if (mrt) renderer.setMRT(null)
       renderer.xr.enabled = false
@@ -264,7 +264,7 @@ export class SkyEnvironmentMap {
       this.target.texture.mipmapsAutoUpdate = false
       this.sky.cloudLayerVisible = true
       this.sky.showSunDisc.value = 0
-      this.sky.skyBankOn.value = 0
+      if (this.sky.skyBankOn) this.sky.skyBankOn.value = 0
       for (const [cubeCam, rt, obj] of [
         [this.skyCamera, this.source, this.capture],
         [this.filterCamera, this.target, this.filter],
@@ -288,7 +288,7 @@ export class SkyEnvironmentMap {
       renderer.autoClearColor = autoClearColor
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
-      this.sky.skyBankOn.value = bankOn
+      if (this.sky.skyBankOn && bankOn !== undefined) this.sky.skyBankOn.value = bankOn
     }
   }
 
@@ -326,7 +326,7 @@ export class SkyEnvironmentMap {
     const filteredMips = this.target.texture.mipmapsAutoUpdate
     const visible = this.sky.cloudLayerVisible
     const disc = this.sky.showSunDisc.value
-    const bankOn = this.sky.skyBankOn.value
+    const bankOn = this.sky.skyBankOn?.value
     let restoreClouds: (() => void) | null = null
     const start = longFrames.start()
     try {
@@ -342,7 +342,7 @@ export class SkyEnvironmentMap {
         // rarely, as by day, each refresh drew that lottery once. The sun's own light and highlight are
         // the directional light's, so nothing is lost but the pulse.
         this.sky.showSunDisc.value = 0
-        this.sky.skyBankOn.value = 0
+        if (this.sky.skyBankOn) this.sky.skyBankOn.value = 0
         // Clouds the player does not see give their light but no shapes (issue 1244).
         if (even) restoreClouds = evenClouds(this.sky)
         this.skyCamera.update(renderer, this.capture)
@@ -398,7 +398,7 @@ export class SkyEnvironmentMap {
       restoreClouds?.()
       this.sky.cloudLayerVisible = visible
       this.sky.showSunDisc.value = disc
-      this.sky.skyBankOn.value = bankOn
+      if (this.sky.skyBankOn && bankOn !== undefined) this.sky.skyBankOn.value = bankOn
       this.stats.lastCpuMs = performance.now() - start
       this.stats.totalCpuMs += this.stats.lastCpuMs
       longFrames.end('sky.pmrem', start)
