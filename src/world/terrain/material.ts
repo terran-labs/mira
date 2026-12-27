@@ -2943,12 +2943,12 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
    * shelves just past where the ground stops holding (#1441). A cap is measured in metres down from the bed's top, so a
    * thick bed wears no thicker a cap. Drawn only: it is not cover, and nothing underfoot reads it.
    */
-  const ledgeSnow = (land: GroundNode, shelves: GroundNode, withGeo: boolean): GroundNode => Fn(() => {
+  const ledgeSnow = (land: GroundNode, shelves: GroundNode | null, withGeo: boolean): GroundNode => Fn(() => {
     const out = float(0).toVar()
     const slope = float(glacialSlope).toVar(), grain = float(mid).mul(0.6).add(float(fine).mul(0.5)).toVar()
     const bed = withGeo ? vec4(curGeo.bed).toVar() : null, thick = withGeo && curGeo.state ? float(vec4(curGeo.state).z).toVar() : float(1)
     If(land.greaterThan(0.001).and(slope.greaterThan(0.2)).and(slope.lessThan(0.86)), () => {
-      const shelf = float(shelves).toVar()
+      const shelf = shelves ? float(shelves).toVar() : float(0)
       const steeper = slope.sub(0.40).max(0).mul(2.6)
       const cling = smoothstep(0.02, 0.24, shelf.add(grain.mul(0.45)).add(bakedCavity.max(0).mul(0.3)).sub(steeper))
         .mul(float(1).sub(smoothstep(0.42, 0.62, slope))).mul(0.55)
@@ -3337,7 +3337,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (glacial) {
         out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
-        out.assign(glacialLand(out, glacial.snowColour, glacial.iceColour, glacial.snow, glacial.ice, ledgeSnow(glacial.rockCoverage, glacial.slate.x, withGeo)))
+        out.assign(glacialLand(out, glacial.snowColour, glacial.iceColour, glacial.snow, glacial.ice, ledgeSnow(glacial.rockCoverage, glacial.shelves, withGeo)))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))

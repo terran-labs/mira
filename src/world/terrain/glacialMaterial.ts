@@ -182,12 +182,13 @@ export function glacialSurface(
 
   // Slate splits level. x is its shelves, a hand to a forearm thick, which also catch the snow on a cliff;
   // y its leaves, two fingers thick, for a face at arm's length. Each goes before a pixel can span it.
-  const slate = Fn(() => {
+  // A phone up to High goes without: its shader is slow enough to build (#1424).
+  const slate = lean ? null : Fn(() => {
     const out = vec2(0).toVar()
     If(bareRock.greaterThan(0.001).and(foot.lessThan(0.30)), () => {
       const q = vec3(at).toVar()
       out.x.assign(float(fastNoise3(q.mul(vec3(0.45, 3.1, 0.45)))).mul(float(1).sub(smoothstep(0.09, 0.30, foot))))
-      if (!lean) If(foot.lessThan(0.045), () => {
+      If(foot.lessThan(0.045), () => {
         out.y.assign(float(fastNoise3(q.mul(vec3(1.4, 15, 1.4)).add(7.3))).mul(float(1).sub(smoothstep(0.014, 0.045, foot))))
       })
     })
@@ -318,22 +319,22 @@ export function glacialSurface(
   const tone = glacialRock(land, regolith)
   const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(float(land).sub(ice).sub(snow)).mul(0.25)
   const drifts = windDrifts(vec3(at).xz, snow, foot, lean)
-  const slateRelief = slate.x.mul(0.035).add(slate.y.mul(0.007)).mul(bareRock)
   const low = smoothstep(GLACIAL_GROUND.duskFrom[0], GLACIAL_GROUND.duskFrom[1], float(sun.y))
     .mul(float(1).sub(smoothstep(GLACIAL_GROUND.duskGone[0], GLACIAL_GROUND.duskGone[1], float(sun.y))))
   const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.5)))).toVar()
   // The Moon's craters stay under the snow as soft bowls, their rims a shade paler and their floors a shade bluer.
   const snowColour = glacialSnowColour(normal, sun, noises.x, noises.y, noises.z, hollow)
     .mul(float(1).add(rock.y.mul(0.35)).add(drifts.y.mul(0.03)).sub(0.015)).min(1).toVar()
+  const relief = rock.x.add(grainHeight).add(drifts.x).add(layers.z.mul(ice)), rockTint = tone.tint.add(rock.y)
   return {
     ice,
     snow,
     held: ice.add(snow).toVar(),
     iceColour,
     snowColour,
-    relief: rock.x.add(grainHeight).add(drifts.x).add(layers.z.mul(ice)).add(slateRelief),
-    slate,
-    rockTint: tone.tint.add(rock.y).add(slate.x.mul(0.10).add(slate.y.mul(0.13)).mul(bareRock)),
+    relief: slate ? relief.add(slate.x.mul(0.035).add(slate.y.mul(0.007)).mul(bareRock)) : relief,
+    shelves: slate ? slate.x : null,
+    rockTint: slate ? rockTint.add(slate.x.mul(0.10).add(slate.y.mul(0.13)).mul(bareRock)) : rockTint,
     rockBalance: tone.balance,
     rockCoverage: land,
     rockRoughness: tone.roughness,
