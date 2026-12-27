@@ -278,6 +278,39 @@ it('keeps the full path clear through drift, braking and departure under a perch
   }
 })
 
+it.each([-1,1])('walks out of an unexpected parked overlap on side %i', side => {
+  const hz = 60, meter = travel(hz), plan = planEmberlings(bank,seed)
+  const frames = birdFrames(plan,bank), flat = ()=>0
+  sampleBirds(bank,plan,2048,17,flat,frames)
+  meter.measure(frames,true)
+  const leader = frames.walkers[0].body
+  const car = {id:1,x:leader.x+side,y:.8,z:leader.z,vx:0,vz:0,radius:2.2}
+  const parked = [car], before = {...car}
+  const last = frames.walkers.map(({body})=>({x:body.x,y:body.y,z:body.z}))
+  let inward = 0, reentered = 0, inside = 0, clearedAt = 0
+  for (let k=1;k<=8*hz;k++) {
+    sampleBirds(bank,plan,2048,17+k/hz,flat,frames,undefined,undefined,parked)
+    meter.measure(frames,false)
+    inside=0
+    frames.walkers.forEach(({body},i)=>{
+      const a=last[i], x=a.x-car.x, z=a.z-car.z
+      const margin = car.radius+.42
+      if (Math.hypot(x,z)<margin) {
+        // The closest point of an escape step must be its start.
+        if (x*(body.x-a.x)+z*(body.z-a.z)<-1e-9) inward++
+      } else if (swept(a,body,before,car,margin)) reentered++
+      if (Math.hypot(body.x-car.x,body.z-car.z)<margin ||
+          body.feet.some(p=>Math.hypot(p.x-car.x,p.z-car.z)<car.radius)) inside++
+      a.x=body.x; a.y=body.y; a.z=body.z
+    })
+    if (!inside && !clearedAt) clearedAt=k/hz
+  }
+  console.info('Overlap',side,{inward,reentered,inside,clearedAt,leader:Math.hypot(leader.x-car.x,leader.z-car.z)})
+  meter.report('escape '+side)
+  expect(car).toEqual(before)
+  expect({inward,reentered,inside}).toEqual({inward:0,reentered:0,inside:0})
+})
+
 it.each(['along','across','widest','landing','night'])('stays cool and clear through %s', scenario => {
   // A hot lip on the warm side and a fissure behind the dust bath.
   crossing(scenario,bank,2048,()=>0,(x,z)=>x<5.5 && !(x< -3 && z>.7))
@@ -294,7 +327,10 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
   const all = [...frames.walkers.map(w=>w.body), ...frames.wings, ...frames.walkers.flatMap(w=>w.body.feet)]
   const last = all.map(()=>({x:0,y:0,z:0}))
   let hot = 0, crossings = 0, samples = 0, naps = 0
-  for (let k=0;k<=20*hz;k++) {
+  const along = scenario==='along'
+  let mismatch = 0, atStop = 0, onReturn = 0, comparisons = 0
+  // Continue past the original crossing until the vehicle has left the bank.
+  for (let k=0;k<=(along ? 32 : 20)*hz;k++) {
     const t = k/hz, d = Math.min(8,t,20-t)
     const v = t<8 ? 1 : t<12 ? 0 : -1
     if (scenario==='along') { car.x=.85-2.4+.6*d; car.vx=.6*v }
@@ -313,6 +349,19 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
     const phase = scenario==='night' || scenario==='public' ? 30 : 17
     sampleBirds(site,plan,size,phase-site.phase+t,ground,frames,undefined,undefined,cars,cool)
     meter.measure(frames,k===0)
+    if (along) {
+      const joined = birdFrames(plan,site)
+      sampleBirds(site,plan,size,phase-site.phase+t,ground,joined,undefined,undefined,cars,cool)
+      const seen = [...joined.walkers.map(w=>w.body), ...joined.wings, ...joined.walkers.flatMap(w=>w.body.feet)]
+      for (let i=0;i<all.length;i++) {
+        const a = all[i], b = seen[i]
+        const gap = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+        if (t>=8 && t<=12) atStop = Math.max(atStop,gap)
+        if (t>12) onReturn = Math.max(onReturn,gap)
+        mismatch = Math.max(mismatch,gap)
+        comparisons++
+      }
+    }
     for (const w of frames.walkers) if (w.frame.nap>.99) naps++
     for (let i=0;i<all.length;i++) {
       const p = all[i], wing = i>=5 && i<8, a=last[i]
@@ -332,6 +381,10 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
   }
   console.info('Vehicle sweep',scenario,{crossings,samples,hot,naps})
   meter.report(scenario)
+  if (along) {
+    console.info('Late arrivals along',JSON.stringify({comparisons,mismatch,atStop,onReturn}))
+    expect(mismatch).toBe(0)
+  }
   if (scenario==='night') expect(naps).toBeGreaterThan(0)
   expect(hot).toBe(0)
   expect(crossings).toBe(0)
