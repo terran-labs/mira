@@ -243,7 +243,9 @@ it('keeps the full path clear through drift, braking and departure under a perch
       const arrivals = [...fresh.walkers.map(w=>w.body),...fresh.wings,...fresh.walkers.flatMap(w=>w.body.feet)]
       for (let i=0;i<arrivals.length;i++) {
         const a = arrivals[i], b = i<points.length ? points[i] : feet[i-points.length]
-        mismatch = Math.max(mismatch,Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z))
+        const gap = Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z)
+        if (gap>0 && !mismatch) console.info('First lag',scenario,k,i,car.x,car.z,a.x,a.z,b.x,b.z)
+        mismatch = Math.max(mismatch,gap)
         comparisons++
       }
       if (scenario==='drift' && elapsed>=8 && elapsed<=12) {

@@ -35,7 +35,7 @@ export type CoolGround = (x:number,z:number)=>boolean
 // on their own side. Between the perches and the warm lip, turn that
 // waiting line through a semicircle. A member always takes the shoulder
 // of its assigned lane, even if the car stops or a viewer arrives halfway.
-const perch = -1.25, lip = 5.25
+const perch = -1.25, middle = 2
 function waitAt(bank:GlassBank, body:CreaturePose, cars:readonly WorldPerson[], size:number, side:number) {
   let forward = 0, back = 0, out = 0
   const along = (body.x-bank.x)*bank.hx+(body.z-bank.z)*bank.hz
@@ -45,13 +45,17 @@ function waitAt(bank:GlassBank, body:CreaturePose, cars:readonly WorldPerson[], 
     if (dx*dx+dz*dz>32*32) continue
     const r = radius(v)+.72, x = dx*bank.hx+dz*bank.hz
     const z = dz*bank.hx-dx*bank.hz
-    const angle = Math.PI*Math.max(0,Math.min(1,(x-perch)/(lip-perch)))
+    // At the warm end the driver can brake and reverse while the birds
+    // walk home. Let a full hull radius turn the normal by only 45 degrees.
+    const angle = x<middle ? .5*Math.PI*Math.max(0,(x-perch)/(middle-perch))
+      : .5*Math.PI+Math.atan((x-middle)/r)
     const nx = Math.cos(angle), nz = Math.sin(angle)
-    const release = Math.max(0,(Math.abs(across-z)-r)*(1+nz),(Math.abs(v.y-body.y)-r-1)*.65,
+    const lateral = (z-across)*side
+    const release = Math.max(0,(Math.abs(lateral)-r)*(1+Math.sign(lateral)*nz),(Math.abs(v.y-body.y)-r-1)*.65,
       (Math.hypot(v.vx ?? 0,v.vz ?? 0)-2)*4)
     // Project onto the tangent of the expanded hull. Combine components
     // independently so a change of the widest blocker cannot swap sides.
-    const depth = r+(x-along)*nx+(z-across)*nz*side-release
+    const depth = r+(x-along)*nx+lateral*nz-release
     if (depth<=0) continue
     forward = Math.max(forward,depth*nx)
     back = Math.min(back,depth*nx)
