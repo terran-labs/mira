@@ -58,7 +58,7 @@ function watch([JUMP, BRUSH]) {
    * One fault of a kind and an animal is told once, with how many frames it lasted and the worst of them. A body in the car
    * also brings `where`: each time it went in stands in `times`, with the frame on which its deepest joint was deepest.
    */
-  const fault = (what, who, much, where) => {
+  const fault = (what, who, much, where, how) => {
     const key = what + who, now = +((performance.now() - begun) / 1000).toFixed(2)
     let one = told.get(key)
     if (!one) { told.set(key, one = { what, who, at: now, until: now, frames: 0, worst: much }); drive.faults.push(one) }
@@ -68,6 +68,7 @@ function watch([JUMP, BRUSH]) {
       time.until = now; time.frames++; time.bones = Math.max(time.bones, much)
       if (where.deep > time.deep) Object.assign(time, { deep: where.deep, joint: where.joint, aside: where.aside, up: where.up, ahead: where.ahead, speed: where.speed, second: now })
     }
+    if (how && (one.frames === 0 || much > one.worst)) one.how = how
     one.frames++; one.until = now; one.worst = Math.max(one.worst, much)
   }
   const css = document.createElement('style')
@@ -136,6 +137,19 @@ function watch([JUMP, BRUSH]) {
     return { ...c, off, news, past, aside: Math.sin(best - straight), angle: Math.atan2(ax * c.fz - az * c.fx, ax * c.fx + az * c.fz) }
   }
 
+  /**
+   * How much further a body went in this frame than its own speed explains, metres. `frames` are the lengths of this frame
+   * and the two before it, seconds. The game skips a browser frame now and then to keep its pace: nothing moves in that one,
+   * and the next carries the time of both. So a body may go as far as it would in all three at the fastest of its last three
+   * moves, and half as much again, which is the most a clock that catches up adds. One seen for the first time has no speed.
+   */
+  const leap = (body, went, frames) => {
+    const time = frames.reduce((a, b) => a + b, 0), speed = body.step && Math.max(...body.step)
+    body.still = (body.still ?? 0) + frames[0]
+    if (went > 1e-4) { body.step = [went / Math.max(1e-3, Math.min(body.still, time)), ...(body.step ?? []).slice(0, 2)]; body.still = 0 }
+    return { jump: speed === null ? 0 : went - speed * 1.5 * time, how: `went ${went.toFixed(2)} m, at ${(speed ?? 0).toFixed(1)} m/s before, frames of ${frames.map(one => (1000 * one).toFixed(0)).join(', ')} ms, the last first` }
+  }
+
   const p = new V(), nearTo = new V()
   /** The shortest way out of the car to one of its sides, metres, or -1 outside. Up and down do not count: the solid shapes are flat, and a joint on the cabin floor would pass for a brush. */
   const inTheCar = (p, solids, q) => {
@@ -147,11 +161,12 @@ function watch([JUMP, BRUSH]) {
     }
     return least
   }
-  let last = begun, was = null, before = 0
+  let last = begun, was = null, before = 0, frames = [0, 0, 0]
   const frame = () => {
     // What is drawn now was moved by this frame or by the one before it, whichever way round the two are called.
     const now = performance.now(), dt = (now - last) / 1000, span = Math.max(dt, before), c = drive.car()
     last = now; before = dt
+    frames = [dt, frames[0], frames[1]]
     if (drive.frames++ % 60 === 0) gather()
     if (dt > drive.slowest) drive.slowest = dt
     const v = m.player.body.linvel()
@@ -167,14 +182,11 @@ function watch([JUMP, BRUSH]) {
     const solids = []
     for (let i = 0; i < m.player.body.numColliders(); i++) { const one = m.player.body.collider(i); if (!one.isSensor()) solids.push(one) }
     for (const [root, body] of drive.bodies) {
-      if (body.bones.size < 3 || !shown(root)) { body.at = body.step = null; continue }
+      if (body.bones.size < 3 || !shown(root)) { body.at = body.step = null; body.still = 0; continue }
       const e = root.matrixWorld.elements, here = [e[12], e[13], e[14]]
       if (body.at) {
-        const step = here.map((x, i) => i === 1 ? x - body.at[i] : short(x - body.at[i]))
-        // Against how fast it went the frame before: a bird covers half a metre in a slow frame and jumps nowhere.
-        const jump = Math.hypot(...step) - (body.step ?? 0) * 1.5 * span
-        if (body.step !== null && jump > JUMP) fault('jumps in one frame, metres', body.who, jump)
-        if (dt > 0) body.step = Math.hypot(...step) / dt
+        const went = Math.hypot(...here.map((x, i) => i === 1 ? x - body.at[i] : short(x - body.at[i]))), { jump, how } = leap(body, went, frames)
+        if (jump > JUMP) fault('jumps in one frame, metres', body.who, jump, null, how)
       }
       body.at = here
       const off = Math.hypot(short(here[0] - c.x), here[1] - c.y, short(here[2] - c.z))
@@ -314,8 +326,8 @@ await browser.close().catch(() => {})
 
 if (!visited.length) faults.push('no animal to drive up to')
 const contacts = [], brushes = []
-for (const { what, who, at, until, frames, worst, times } of seen.faults) {
-  const line = `${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames`
+for (const { what, who, at, until, frames, worst, times, how } of seen.faults) {
+  const line = `${who} ${what}: ${worst.toFixed(1)}, second ${at} to ${until}, ${frames} frames${how ? `; the worst ${how}` : ''}`
   ;(times && !times.some(one => one.deep > BRUSH) ? brushes : faults).push(line)
   for (const t of times ?? []) contacts.push(`${who} second ${t.at} to ${t.until}, ${t.frames} frames, ${t.bones} bones: deepest ${t.joint}, ${t.deep} m in the car at second ${t.second}, ${Math.abs(t.aside)} m ${t.aside < 0 ? 'left' : 'right'} of the middle, ${Math.abs(t.ahead)} m ${t.ahead < 0 ? 'behind' : 'ahead of'} it, ${t.up} m up; car ${t.enters} m/s as it went in after a frame of ${t.frame} ms, ${t.speed} m/s then`)
 }
