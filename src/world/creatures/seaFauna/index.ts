@@ -17,12 +17,13 @@ import { isTropicSea, planTropicSeaSteps, type TropicSeaPlan } from './world'
 import { reef } from './reef'
 import { lagoon } from './lagoon'
 import { greatWhales } from './whales'
+import { whaleSharkMeet } from './whaleSharksMeet'
 
 /** One that takes long to sculpt does it in pieces (#866). */
 export type TropicSeaPart = (stage: SeaStage, plan: TropicSeaPlan) => SeaCast<TropicSeaPlan> | Generator<SliceStep, SeaCast<TropicSeaPlan>>
 
 /** Every group of animals in the Tropic sea, in the order they are sculpted. */
-export const TROPIC_SEA: readonly TropicSeaPart[] = [reef, greatWhales, lagoon]
+export const TROPIC_SEA: readonly TropicSeaPart[] = [reef, greatWhales, lagoon, whaleSharkMeet]
 
 /** The bones of the largest animal sculpted into the stage's own batch, an octopus. */
 export const REEF_BONES = 44

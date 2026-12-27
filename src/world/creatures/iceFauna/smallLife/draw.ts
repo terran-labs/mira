@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import {
   attribute, diffuseColor, dot, float, normalView, normalWorld, positionGeometry, positionView,
-  positionViewDirection, sin, smoothstep, uv, vec3,
+  positionViewDirection, sin, smoothstep, uniform, uv, vec3,
 } from 'three/tsl'
 import { nearestImage } from '../../../../../shared/wrap'
 import { faunaRange } from '../../../../../shared/faunaParams'
@@ -25,7 +25,9 @@ const levels = registerLodKind({
 
 /** A wet scale reflects a narrow image of the lamps. Keep that highlight
  * directional and limit the diffuse return, even at the centre of the beam. */
-class ScaleLighting extends T.PhysicalLightingModel {
+class SwimmerLighting extends T.PhysicalLightingModel {
+  constructor(private readonly cod: T.Node<'bool'>) { super() }
+
   override direct(input: Parameters<T.PhysicalLightingModel['direct']>[0], builder: T.NodeBuilder) {
     const source = input as typeof input & { lightNode?: { light?: { isSpotLight?: boolean } } }
     if (!source.lightNode?.light?.isSpotLight) return super.direct(input,builder)
@@ -36,7 +38,7 @@ class ScaleLighting extends T.PhysicalLightingModel {
     const half = positionViewDirection.add(input.lightDirection as T.Node<'vec3'>).normalize()
     const flash = normalView.dot(half).clamp().pow(32)
     const returnScale = flash.mul(2.35).add(1).div(peak.mul(.72).add(1))
-    super.direct({...input, lightColor:incident.mul(returnScale)},builder)
+    super.direct({...input, lightColor:this.cod.select(incident.mul(returnScale),incident)},builder)
   }
 
   override indirect(builder: T.NodeBuilder) {
@@ -47,7 +49,8 @@ class ScaleLighting extends T.PhysicalLightingModel {
       context: { reflectedLight: { indirectDiffuse: T.Node<'vec3'> } }
     }).context.reflectedLight
     const sky = smoothstep(-.48,.56,normalWorld.y).mul(nightVisNode)
-    indirectDiffuse.addAssign(diffuseColor.rgb.mul(vec3(.055,.088,.118)).mul(sky))
+    const flank = diffuseColor.rgb.mul(vec3(.055,.088,.118)).mul(sky)
+    indirectDiffuse.addAssign(this.cod.select(flank,vec3(0)))
   }
 }
 
@@ -77,25 +80,28 @@ function finish(species: Species, glass: boolean) {
   } else {
     m.outputNode = animalOutput
     m.roughnessNode = uv().y
-    if (species === 'angel') {
-      // The mass rolls into shade at its edges. Once it occupies only
-      // a few pixels, preserve the amber point seen from the chase camera.
-      const distant = smoothstep(5,11,positionView.length())
-      const centre = smoothstep(.04,.92,facing).mul(.88).add(.12)
-      const core = centre.mul(1.18).mul(distant.oneMinus()).add(distant.mul(2.45))
-      const throat = smoothstep(2.1,6.8,p.y).oneMinus().mul(.105)
-      const light = uv().x.mul(core).add(uv().x.oneMinus().mul(throat))
-      m.emissiveNode = vec3(1,.236,.043).mul(light.mul(nightVisNode).add(uv().x.mul(.22)))
-    } else {
-      // Tiny broken rows on the back, filtered out when a speckle is
-      // narrower than a pixel. These coordinates follow the bending skin.
-      const x = p.x.mul(9.9).add(p.z.mul(2.3)), y = p.z.mul(12.7).add(p.y.mul(10.5))
-      const dots = sin(x.add(sin(y))).mul(sin(y.add(sin(x.mul(.61)))))
-      const ink = smoothstep(.51,.9,dots).mul(smoothstep(1,4,x.fwidth().max(y.fwidth())).oneMinus())
-      m.colorNode = vec3(1).mul(ink.mul(uv().x).mul(.63).oneMinus())
-      m.metalness = .32
-      m.setupLightingModel = () => new ScaleLighting()
-    }
+    // Both opaque draws use the same attributes and pipeline. Select the species per draw
+    // so the two skeletons keep their own uniforms without compiling the water graph twice.
+    const cod = uniform(species === 'cod' ? 1 : 0).greaterThan(.5)
+    m.metalness = species === 'cod' ? .32 : 0
+    m.setupLightingModel = () => new SwimmerLighting(cod)
+
+    // The mass rolls into shade at its edges. Once it occupies only
+    // a few pixels, preserve the amber point seen from the chase camera.
+    const distant = smoothstep(5,11,positionView.length())
+    const centre = smoothstep(.04,.92,facing).mul(.88).add(.12)
+    const core = centre.mul(1.18).mul(distant.oneMinus()).add(distant.mul(2.45))
+    const throat = smoothstep(2.1,6.8,p.y).oneMinus().mul(.105)
+    const light = uv().x.mul(core).add(uv().x.oneMinus().mul(throat))
+    const amber = vec3(1,.236,.043).mul(light.mul(nightVisNode).add(uv().x.mul(.22)))
+    m.emissiveNode = cod.select(vec3(0),amber)
+
+    // Tiny broken rows on the back, filtered out when a speckle is
+    // narrower than a pixel. These coordinates follow the bending skin.
+    const x = p.x.mul(9.9).add(p.z.mul(2.3)), y = p.z.mul(12.7).add(p.y.mul(10.5))
+    const dots = sin(x.add(sin(y))).mul(sin(y.add(sin(x.mul(.61)))))
+    const ink = smoothstep(.51,.9,dots).mul(smoothstep(1,4,x.fwidth().max(y.fwidth())).oneMinus())
+    m.colorNode = cod.select(vec3(1).mul(ink.mul(uv().x).mul(.63).oneMinus()),vec3(1))
   }
   applyCurve(m)
   return m
