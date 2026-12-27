@@ -29,6 +29,18 @@ const freshCyber = async () => { vi.resetModules(); return import('../../src/veh
 beforeAll(initPhysics)
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
+/** An Omega whose files and whose shape arrive when the test says so. */
+function omegaWaiting(config: number) {
+  const h = harness()
+  vi.stubGlobal('window', globalThis)
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let loaded!: (shape: ReturnType<typeof omegaShapes.generatedOmegaShape>) => void, arrived!: () => void
+  vi.spyOn(omegaShapes, 'loadOmegaShape').mockReturnValue(new Promise(resolve => { loaded = resolve }))
+  vi.spyOn(omegaShapes, 'downloadOmegaShape').mockReturnValue(new Promise(resolve => { arrived = resolve }))
+  const truck = new Omega(h.game, h.terrain, new Vector3(0, 2, 0), 0, config)
+  return { h, truck, loaded, arrived, limit: unseenBodyWait.value * 1000 }
+}
+
 describe('trucks made in pieces (#866)', () => {
   it('makes the same Cyber in pieces as in one go, vertex for vertex', async () => {
     const [pieces] = await (await freshCyber()).loadCyberShape(0)
@@ -66,23 +78,33 @@ describe('trucks made in pieces (#866)', () => {
     expect(turns).toHaveBeenCalledTimes(1)
   })
 
-  // The bug: on a slow or busy phone the player drove up to the plain body, because the pauses between the
-  // pieces counted against the time allowed for the download.
-  it.each([['are here', true], ['never come', false]])('the Omega waits for its sculpted body when the files %s', async (_, arrive) => {
-    const h = harness(), limit = unseenBodyWait.value * 1000
-    vi.stubGlobal('window', globalThis)
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let built!: (shape: ReturnType<typeof omegaShapes.generatedOmegaShape>) => void
-    vi.spyOn(omegaShapes, 'loadOmegaShape').mockReturnValue(new Promise(resolve => { built = resolve }))
-    vi.spyOn(omegaShapes, 'downloadOmegaShape').mockReturnValue(arrive ? Promise.resolve() : new Promise(() => {}))
-    const truck = new Omega(h.game, h.terrain, new Vector3(0, 2, 0), 0, 1)
+  // The bug: on a slow or busy phone the player drove up to the plain body, because the page's own work
+  // counted against the time allowed for the download.
+  it('the Omega ends with its sculpted body on a page busy for longer than the limit', async () => {
+    const { h, limit, loaded, arrived, truck } = omegaWaiting(1)
+    const mount = vi.spyOn(truck, 'mountSculpted'), sculpt = omegaShapes.generatedOmegaShape(1)[0].clone()
+    sculpt.name = 'omega-hybrid-source'
+    try {
+      // The page was held past the limit: its overdue timer comes first, then the news that the files are here.
+      vi.advanceTimersToNextTimer()
+      arrived()
+      // Building takes longer than the limit as well.
+      await vi.advanceTimersByTimeAsync(limit * 5)
+      expect(truck.bodyReady).toBe(false)
+      loaded([sculpt, omegaShapes.generatedOmegaShape(1)[1]])
+      expect(await truck.waitForCoveredBody()).toBe(true)
+      expect(mount.mock.calls.map(call => call[0])).toEqual([sculpt])
+    } finally { truck.dispose(); h.world.free() }
+  })
+
+  it('the Omega takes its generated body when the files never come', async () => {
+    // Another build: a loaded body is kept for the next truck of the same one.
+    const { h, limit, truck } = omegaWaiting(3)
     try {
       await vi.advanceTimersByTimeAsync(limit - 1)
       expect(truck.bodyReady).toBe(false)
-      await vi.advanceTimersByTimeAsync(limit * 5)
-      expect(truck.bodyReady).toBe(!arrive)
-      built(omegaShapes.generatedOmegaShape(1))
-      expect(await truck.waitForCoveredBody()).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(truck.bodyReady).toBe(true)
     } finally { truck.dispose(); h.world.free() }
   })
 })

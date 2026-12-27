@@ -84,7 +84,7 @@ import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
 import { downloadOmegaShape, generatedOmegaShape, loadOmegaShape } from './stockBase'
 import { stockTrackPod } from '../tracks/stockTrackPod'
 import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
-import { settled, trackUnseenBody } from '../unseenBody'
+import { delivered, trackUnseenBody } from '../unseenBody'
 import { TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
@@ -505,7 +505,7 @@ export class Omega extends Vehicle {
       // Bound the wait for the optional sculpt's files, including its decoder and URL chunks. A late
       // result can supply another truck but must never replace a truck already on screen.
       let here = false
-      await settled(Promise.race([work, downloadOmegaShape(id).then(() => { here = true })]))
+      await delivered(Promise.race([work, downloadOmegaShape(id).then(() => { here = true })]))
       // With the files here only our own building is left, which gives way to the page and always ends.
       // It has no limit: a busy page must not cost a player the sculpted body (#866).
       if (here) await work
