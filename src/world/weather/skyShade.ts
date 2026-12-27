@@ -219,7 +219,9 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
       // The short way round the wrapping world.
       const dx = camX - sweptX, dz = camZ - sweptZ, wrap = terrain.size
       const moved = Math.hypot(dx - wrap * Math.round(dx / wrap), dz - wrap * Math.round(dz / wrap))
-      if (immediate || ground.version !== version || curveNow !== curve || moved > SKY_SHADE_CUT) {
+      // A climb changes curvature every frame. Glide between sweeps as for
+      // a moving sun, reserving synchronous work for cuts and mode changes.
+      if (immediate || ground.version !== version || (curveNow > 0) !== (curve > 0) || moved > SKY_SHADE_CUT) {
         version = ground.version; curve = curveNow
         begin(now, camX, camZ, ground.data, ground.cells)
         while (!sweep.step());
@@ -229,7 +231,8 @@ export function createSkyShade(terrain: { readonly size: number }, land: Pick<Te
       if (blend < 1) blend = Math.min(1, Math.max(0, (now - blendFrom) / blendMs))
       if (!busy) {
         const step = resweepStep(dir.y), turned = dir.dot(swept) < Math.cos((step.degrees * Math.PI) / 180) && now - startedAt >= step.ms
-        if (!turned && moved < SKY_SHADE_MOVE) return
+        if (!turned && moved < SKY_SHADE_MOVE && curveNow === curve) return
+        curve = curveNow
         // The glide takes as long as this one took to come due, so it arrives as the next is ready.
         blendMs = Math.min(BLEND_MS_MOST, Math.max(BLEND_MS_LEAST, now - startedAt))
         begin(now, camX, camZ, ground.data, ground.cells)

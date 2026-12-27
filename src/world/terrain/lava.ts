@@ -35,15 +35,14 @@ import {
 } from './generate'
 import { perlin, rng, smoothstep, subSeed } from './noise'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from './settings'
-import { alpineIceLine } from './alpineIce'
-import { LOOK_GLACIAL } from './glacialFields'
+import { isHotSpringExposed, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_VALLEY_SEED } from './alpineValley'
 import { canyonOffset } from './massifCanyon'
 import { TURN_GENTLE, distanceToPolylineCapped, normalize2, sq, steer, visitNearPolyline, withinPolyline } from './raster'
 import { type Road, type RoadFord, rimRoadRadius } from './roads'
 import { FORD_DEPTH, MAX_GRADE, ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
 import { HeightSampler } from './sampler'
-import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed } from './hydrology'
+import { buildWatershedContext, hasSpringHeadwaterSupport, registerWatershedRiver, routeWatershed, smoothVolcanicRiverPolyline } from './hydrology'
 
 export interface LavaLake {
   x: number
@@ -117,6 +116,13 @@ export interface LavaRiver {
   width: number
   /** Headwater basin for a spring-fed river. An overflow draws from the summit lake. */
   source?: LavaPool
+  /** The original channel start and downstream bearing, retained when a spring extends the line uphill. */
+  headwater?: {
+    kind: 'cleft' | 'tarn' | 'portal'
+    mouth: LavaRiverPoint
+    dirX: number
+    dirZ: number
+  }
   pool: LavaPool
   /** Steep runs of the river: places for a waterfall. `start` and `end` are indices into
    * `points` and `height` is how far the bed falls between them, in metres. A run is steep
@@ -188,6 +194,8 @@ interface Planned {
   tributary?: boolean
   endSurface?: number
   lakeRadius?: number
+  /** Index where the watershed-routed tail begins after a fixed caldera spillway breach (#1319). */
+  routedStart?: number
 }
 
 /** Follow the breached flank, choosing a coastal outlet beyond the foot when
@@ -645,8 +653,9 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         existingPools: bookedPools,
       })
       if (routed) {
+        const prefixLen = Math.min(out.pts.length, 14)
         registerPlan({
-          pts: out.pts.slice(0, Math.min(out.pts.length, 14)).concat(routed.pts.slice(1)),
+          pts: out.pts.slice(0, prefixLen).concat(routed.pts.slice(1)),
           dirX: out.dirX,
           dirZ: out.dirZ,
           overflow: true,
@@ -654,6 +663,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
           tributary: routed.outcome === 'tributary',
           endSurface: routed.endSurface,
           lakeRadius: routed.lakeRadius,
+          routedStart: Math.max(0, prefixLen - 1),
         })
       } else {
         registerPlan(out)
@@ -690,6 +700,7 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
         tributary: routed.outcome === 'tributary',
         endSurface: routed.endSurface,
         lakeRadius: routed.lakeRadius,
+        routedStart: Math.max(0, breachPts.length - 1),
       })
     }
   }
@@ -801,6 +812,29 @@ function planRiversV2(data: TerrainData, s: HeightSampler, lake: LavaLake): Plan
     }
   }
 
+  // Smooth accepted volcanic centerlines only after all rivers are planned so watershed
+  // registration, spring support checks, and pool/river acceptance stay bit-identical (#1319).
+  if (ctx.volcanic) {
+    const calderaHardClear = Math.min(ctx.hardClear, ROAD_FLAT_HALF + ROAD_SHOULDER + 4)
+    for (const plan of accepted) {
+      if (plan.overflow && plan.routedStart === undefined) continue
+      if (!plan.seaMouth && !plan.tributary && plan.lakeRadius) {
+        let bed = plan.overflow ? lake.surface - RIVER_LAVA_DEPTH + 0.05 : Infinity
+        for (let pi = 0; pi < plan.pts.length; pi++) {
+          const p = plan.pts[pi]
+          bed = Math.min(s.heightAt(p.x, p.z) - CHANNEL_DEPTH, bed - 0.05)
+        }
+        plan.endSurface = bed + RIVER_LAVA_DEPTH
+      }
+      const start = plan.routedStart ?? 0
+      const tail = start > 0 ? plan.pts.slice(start) : plan.pts
+      const hardClear = plan.overflow ? calderaHardClear : ctx.hardClear
+      const skipStartRoadChecks = plan.overflow ? 6 : 0
+      const smoothedTail = smoothVolcanicRiverPolyline(ctx, tail, Boolean(plan.seaMouth), hardClear, skipStartRoadChecks)
+      plan.pts = start > 0 ? plan.pts.slice(0, start).concat(smoothedTail) : smoothedTail
+    }
+  }
+
   return accepted
 }
 
@@ -833,6 +867,9 @@ function carveRiverChannelV2(
   const wetHalf = r.width * 0.5
   // Its own world setting: worlds made before it keep the banks they were made with.
   const alpineBanks = data.settings.kind === KIND_ALPINE && (data.settings.alpineRevision ?? 0) >= 2 && data.settings.alpineRiverBanks === 1
+  // Volcanic lava chutes incise into steep flanks and build natural containment levees (#1319).
+  const volcanicBanks = data.settings.kind === KIND_VOLCANIC
+  const steepBanks = alpineBanks || volcanicBanks
   const bankCrestOuter = wetHalf + Math.max(5.5, cell * 1.45)
   const maxReach = bankCrestOuter + 28
   const bankSeed = subSeed(data.seed, 91)
@@ -924,7 +961,7 @@ function carveRiverChannelV2(
     const headMask = smoothstep(0.5, 3, seg)
     const steepExtra = Math.min(0.7, slopeShoulder * Math.min(1.2, slope) * 0.24) * (1 - onRoad) * headMask
     // Leave room for the crossfall between the sampled bed and the two banks.
-    const incision = alpineBanks ? steepExtra * 0.65 * roadProtect : 0
+    const incision = steepBanks ? steepExtra * (volcanicBanks ? 0.75 : 0.65) * roadProtect : 0
     const bedTarget = surface - floor - steepExtra - incision + CHANNEL_DEPTH * out * out
     if (d <= localWetHalf + 0.65) {
       let cutTarget = surface <= 0 ? Math.min(bedTarget, h[i]) : bedTarget
@@ -944,12 +981,12 @@ function carveRiverChannelV2(
     }
 
     // 2. Both-side natural bank containment on low cross-sloped flanks.
-    const bankStart = localWetHalf - (alpineBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
+    const bankStart = localWetHalf - (steepBanks ? Math.min(cell * 0.28, localWetHalf * 0.28) : 0.15)
     if (d <= bankStart || roadProtect <= 0) { finishSeam(); continue }
 
-    // A steep Alpine reach still needs shoulders. Keep the original mask on
+    // A steep Alpine or Volcanic reach still needs shoulders. Keep the original mask on
     // legacy saves and cap new fill so an exposed cliff cannot grow a dam.
-    const fallMask = alpineBanks ? 1 : 1 - smoothstep(0.72, 0.95, slope)
+    const fallMask = steepBanks ? 1 : 1 - smoothstep(0.72, 0.95, slope)
     const seaMask = smoothstep(0.35, 1.45, surface)
     const tribMask = r.tributary && seg >= pts.length - 3 ? 0 : 1
     let basinMask = 1
@@ -977,7 +1014,7 @@ function carveRiverChannelV2(
 
     const bankNoise = 0.5 + 0.5 * perlin(vx * 0.045, vz * 0.045, bankSeed)
     const bankCrest = surface + 1.2 + 0.35 * bankNoise
-    const deficit = alpineBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
+    const deficit = steepBanks ? Math.min(2 * cell, bankCrest - h[i]) : bankCrest - h[i]
     if (deficit <= 0) { finishSeam(); continue }
 
     const bankTailOuter = localCrestOuter + Math.min(28, Math.max(12, deficit * 2.2))
@@ -1119,6 +1156,9 @@ export const lavaPass: TerrainPass = {
         bed = Math.min(target, bed - (plan.seaMouth ? 0.012 : 0.05))
         points.push({ x: p.x, y: bed + RIVER_LAVA_DEPTH, z: p.z })
       }
+      if (!plan.seaMouth && !plan.tributary && plan.endSurface !== undefined) {
+        pool.surface = Math.min(pool.surface, plan.endSurface)
+      }
       pool.surface = Math.min(pool.surface, points[points.length - 1].y)
       // Bring the last stretch smoothly down to the receiving basin or sub-sea estuary.
       const runout = Math.max(0, points.length - (v2 && plan.seaMouth ? 8 : 4))
@@ -1206,7 +1246,7 @@ export const lavaPass: TerrainPass = {
       // candidates. A frozen spring must never reach carving, contacts or landmarks.
       const sites = pools.slice()
       const siteLimit = sites.length + 4
-      const iceLine = Math.fround(alpineIceLine(data))
+      const springCtx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: -Infinity, seaKind: 1 })
       for (let attempt = 0; attempt < 96 && sites.length < siteLimit; attempt++) {
         const [dx, dz] = randomDirection(roll)
         const distance = v.radius * (0.55 + roll() * 1.45)
@@ -1223,8 +1263,8 @@ export const lavaPass: TerrainPass = {
         if (data.layout.spawns.some(p => Math.hypot(x - p.x, z - p.z) < SPAWN_BLEND_RADIUS + radius)) continue
         const site = { x, z, radius, surface, hotSpring: true }
         sites.push(site)
-        // Still-water vertices and the ice line are both float32 in Volcanics.
-        if (data.settings.look !== LOOK_GLACIAL && Math.fround(surface) < iceLine) pools.push(site)
+        // Still-water vertices and the ice line are both float32 in Volcanics (#1296).
+        if (isHotSpringExposed(springCtx, site)) pools.push(site)
         else (data.springClearings ??= []).push({ x, z, radius, surface })
       }
     }

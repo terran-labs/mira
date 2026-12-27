@@ -64,6 +64,32 @@ export const cyberPower = defineParam({
   default: 1, min: 0.4, max: 2, step: 0.05,
 })
 
+/** Road steering for the wheeled builds. Tracks retain their pod limits. */
+export const cyberTurnShare = defineParam({
+  id: 'cyber.turnShare', label: 'Steering at speed (× grip)', group: 'Cyber', scope: 'world',
+  default: 2.1, min: 0.8, max: 3, step: 0.05,
+})
+export const cyberSteerFloor = defineParam({
+  id: 'cyber.steerFloor', label: 'Least front steering at speed (degrees)', group: 'Cyber', scope: 'world',
+  default: 6, min: 0, max: 10, step: 0.25,
+})
+export const cyberRearSteerFade = defineParam({
+  id: 'cyber.rearSteerFade', label: 'Rear steering gone by (m/s)', group: 'Cyber', scope: 'world',
+  default: 42, min: 16, max: 60, step: 1,
+})
+export const cyberSteerRate = defineParam({
+  id: 'cyber.steerRate', label: 'Steering input response (per second)', group: 'Cyber', scope: 'world',
+  default: 14, min: 5, max: 25, step: 1,
+})
+export const cyberCornerGrip = defineParam({
+  id: 'cyber.cornerGrip', label: '4×4 lateral grip at speed', group: 'Cyber', scope: 'world',
+  default: 2.65, min: 1, max: 4, step: 0.05,
+})
+export const cyberLeviathanCornerGrip = defineParam({
+  id: 'cyber.leviathanCornerGrip', label: 'Leviathan lateral grip at speed', group: 'Cyber', scope: 'world',
+  default: 2.3, min: 1, max: 4, step: 0.05,
+})
+
 /** Cooperative held midair air-roll authority under steer + throttle on non-thruster Cyber configs (#555): rad/s^2. */
 export const cyberAirRoll = defineParam({
   id: 'cyber.airRoll', label: 'Midair held roll control', group: 'Cyber', scope: 'world',
@@ -81,8 +107,7 @@ export const cyberFrontBrakeBias = defineParam({
 })
 
 /**
- * Cold-gas thruster vertical lift acceleration (m/s^2) on Cyber configs 0..2 (disabled on 6x6
- * Leviathan). Combined with cyber.thrusterBurn, default 24 m/s^2 for 2.5 s launches ~105 m.
+ * Belly lift on Cyber Standard.
  */
 export const cyberThrusterAccel = defineParam({
   id: 'cyber.thrusterAccel', label: 'Cold-gas thruster lift (m/s²)', group: 'Cyber', scope: 'world',
@@ -92,7 +117,7 @@ export const cyberThrusterAccel = defineParam({
 /** Full-thrust cold-gas burn duration (seconds) from a full tank. */
 export const cyberThrusterBurn = defineParam({
   id: 'cyber.thrusterBurn', label: 'Cold-gas burn time (s)', group: 'Cyber', scope: 'world',
-  default: 2.5, min: 0.5, max: 8, step: 0.1,
+  default: 6, min: 0.5, max: 8, step: 0.1,
 })
 
 /** Seconds to recharge the cold-gas tank on the ground (airborne recharges at 45% rate). */
@@ -101,13 +126,13 @@ export const cyberThrusterRecharge = defineParam({
   default: 4.5, min: 0.5, max: 15, step: 0.25,
 })
 
-/** Attitude-thruster authority in the air: W/S pitch, Q/E roll, A/D yaw (1 = a crisp barrel roll in about 1.4 s). */
+/** Attitude-thruster authority in the air: W/S pitch, A/D roll, Q/E yaw (1 = a crisp barrel roll in about 1.4 s). */
 export const cyberThrusterSteer = defineParam({
   id: 'cyber.thrusterSteer', label: 'Cold-gas attitude authority', group: 'Cyber', scope: 'world',
   default: 1, min: 0, max: 2.5, step: 0.05,
 })
 
-/** Rear diffuser thrusters' forward push on the ground with W + Space (m/s^2). */
+/** Rear diffuser thrusters' forward push and the matching retro brake (m/s^2). */
 export const cyberThrusterBoost = defineParam({
   id: 'cyber.thrusterBoost', label: 'Cold-gas rear boost (m/s²)', group: 'Cyber', scope: 'world',
   default: 14, min: 2, max: 40, step: 1,

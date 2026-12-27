@@ -109,4 +109,36 @@ describe('zero-stall uncovered Auto drops for vehicleShading (#408)', () => {
       controller.dispose()
     }
   })
+
+  it('keeps Desktop High entry at tier 2 across uncovered Auto High->Medium->Low->Minimal drops while manual setLevel still switches (#962)', () => {
+    params.set(qualityProfile.def.id, 2) // desktop profile: High=2, Med=1, Low/Minimal=0
+    params.set(qualityLevel.def.id, 3) // High
+    const controller = new QualityController()
+    const apply = (by: 'player' | 'governor' | 'start', covered?: boolean) =>
+      (controller as unknown as { apply(b: 'player' | 'governor' | 'start', c?: boolean): void }).apply(by, covered)
+    try {
+      apply('start', true)
+      expect(vehicleShading.value).toBe(2)
+
+      // Desktop High cold entry only warms tier 2 across its relief levels and Minimal direct-to-canvas target.
+      controller.markVehicleShadingWarmed(2)
+
+      for (const targetLevel of [2, 1, 0] as QualityLevel[]) {
+        controller.governor.reset(targetLevel, 'level-drop')
+        apply('governor', false)
+        expect(qualityLevel.value).toBe(targetLevel)
+        expect(vehicleShading.value).toBe(2)
+        expect(effectiveQuality().vehicleShading).toBe(2)
+        expect(shadowQuality.value).toBe(presetFor(targetLevel)['gfx.shadowQuality'])
+      }
+
+      // Manual covered Switches to Medium (1) and Low (0) still apply their native shading tiers.
+      controller.setLevel(2)
+      expect(vehicleShading.value).toBe(1)
+      controller.setLevel(1)
+      expect(vehicleShading.value).toBe(0)
+    } finally {
+      controller.dispose()
+    }
+  })
 })

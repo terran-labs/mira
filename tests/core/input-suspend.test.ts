@@ -28,6 +28,21 @@ describe('Input suspend and key retention', () => {
     expect(input.poll().fire).toBe(true)
   })
 
+  it('a Crab Walk search tap yields to manual steering and cannot survive a pause', () => {
+    vi.stubGlobal('navigator', {})
+    const input = new Input(new EventTarget() as unknown as Window)
+    input.tapCrab(1)
+    expect(input.poll().w).toBe(1)
+    input.external.w = -1
+    expect(input.poll().w).toBe(-1)
+    input.external.w = 0
+    expect(input.poll().w).toBe(0)
+    input.tapCrab(-1)
+    input.suspended = true
+    input.suspended = false
+    expect(input.poll().w).toBe(0)
+  })
+
   it('keeps held drive keys active across suspend and resume', () => {
     const target = new EventTarget() as unknown as Window
     vi.stubGlobal('navigator', {})

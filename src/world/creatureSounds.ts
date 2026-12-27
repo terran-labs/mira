@@ -10,6 +10,19 @@
 export const CREATURE_SOUND_HOOVES = 1
 /** The loon on the lake wailed. */
 export const CREATURE_SOUND_LOON = 2
+export const CREATURE_SOUND_SLAP = 3
+export const CREATURE_SOUND_GIGGLE = 4
+export const CREATURE_SOUND_CLATTER = 5
+
+type Horn = (at: { x:number; y:number; z:number }) => void
+const horns = new Set<Horn>()
+export function onWildlifeHorn(f: Horn) {
+  horns.add(f)
+  return () => { horns.delete(f) }
+}
+export function wildlifeHorn(at: Parameters<Horn>[0]) {
+  for (const f of horns) f(at)
+}
 
 export type CreatureSoundListener = (kind: number, x: number, y: number, z: number) => void
 

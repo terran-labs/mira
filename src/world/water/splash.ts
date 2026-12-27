@@ -21,13 +21,20 @@ type BodySplasher = (at: Vector3, velocity: Vector3, halfBeam: number, mass: num
 const bodySplashers = new WeakMap<object, BodySplasher>()
 type BodyFoam = (at: Vector3, radius: number) => void
 const foam = new WeakMap<object, BodyFoam>()
+type Footfall = (at:Vector3, yaw:number, side:number) => void
+const steps = new WeakMap<object, Footfall>()
+export function waterStep(game:object, at:Vector3, yaw:number, side:number) {
+  steps.get(game)?.(at,yaw,side)
+}
 
 /** WaterEffects, for its game: register its water spray for big bodies (null to clear). */
-export function setBodySplash(game: object, fn: BodySplasher | null, wash?: BodyFoam): void {
+export function setBodySplash(game: object, fn: BodySplasher | null, wash?: BodyFoam, step?: Footfall): void {
   if (fn) bodySplashers.set(game, fn)
   else bodySplashers.delete(game)
   if (fn && wash) foam.set(game, wash)
   else foam.delete(game)
+  if (fn && step) steps.set(game, step)
+  else steps.delete(game)
 }
 
 /** The swell washes past a body already afloat. No impact or spray column. */

@@ -23,16 +23,16 @@ import { FIELD_UNIT, LogoRenderer, type PixelRect } from '../brand/logoRenderer'
 import { logoBudget, STILL_SECONDS } from '../brand/LogoMark'
 import { metalUniforms } from '../brand/wordmarkMetal'
 import {
-  deepenWordmark, wordmarkDrawnShare, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
-  surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
+  deepenWordmark, pitchWordmark, wordmarkCameraElevation, followWordmarkAnchor, liftPlacement, lobbyWordmarkWipe, placementOf, placeWordmark, poseView, raisePlacement,
+  stepWordmarkWipe, surfacePoint, wordmarkCrispPass, wordmarkCurvature, wordmarkGlobeWipe, wordmarkOverviewAnchor, wordmarkPlacement,
   wordmarkRise, wordmarkRiseToViewY, wordmarkSize, wordmarkSolid, LOBBY_MARK_LIMB_FEATHER,
-  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc,
+  MARK_PLANE_FEATHER, WORDMARK_SCENE_GLSL, WordmarkRig, type Placement, type WordmarkBox, type WordmarkDisc, type WordmarkWipeState,
 } from '../brand/wordmarkScene'
 import { getWordmarkStudy, stepWordmarkStudy, subscribeWordmarkStudy, WORDMARK_STUDY_REST, type WordmarkStudyBlend } from '../brand/wordmarkStudy'
 import { HALO_FIELD_DENSITY, MARK_HALO_FADE_SPAN, MARK_HALO_REACH } from '../brand/wordmarkField'
 import { ASPECT, wordmarkContours } from '../brand/wordmarkMesh'
 import { WordmarkOverlay } from '../brand/wordmarkOverlay'
-import { recordStartupLobbyFrame, startupTiming } from '../../core/diagnostics'
+import { recordStartupLobbyFrame, recordStartupPhase, startupTiming } from '../../core/diagnostics'
 import { frameCapMs } from '../../core/quality'
 /** Why the lobby showed the flat wordmark instead of the name in the scene, once, for the diagnostics. */
 function noteWordmarkFallback(reason: string): void { if (!startupTiming.wordmarkFallback) { startupTiming.wordmarkFallback = reason; console.info(`Mira: flat lobby wordmark: ${reason}`) } }
@@ -51,7 +51,8 @@ let openingPlayed = false
 /** The loading veil is still up: loading, or waiting for the tap that begins (src/ui/TapToBegin.ts). */
 const veiled = () => { const boot = document.documentElement.dataset.boot; return boot === 'loading' || boot === 'ready' }
 import { WordmarkCrisp } from '../brand/wordmarkCrisp'
-import { defineParam, params, sunPortal, type ParamValue } from '../../../shared/params'
+import { hasCreatorAccess } from '../../vehicles/available'
+import { defineParam, params, type ParamValue } from '../../../shared/params'
 import { lobbyResonantOrbits } from '../../../shared/previewParams'
 import { resonantOrbit, resonantTurns, spreadPhases } from './resonance'
 import { currentPlanet, ORDINARY_BODY, planetById, type PlanetBody } from '../../world/planets'
@@ -103,7 +104,12 @@ export function siteMapRotation(site: readonly number[], scale: number, tilt: nu
     -Math.sin(pitch) * Math.sin(sum), Math.cos(pitch) * Math.cos(diff)]
 }
 
+export type LobbyFailure = 'context' | 'shader' | 'lost'
+const RETRY_DELAYS = [350, 1400]
+
 export interface GalaxyOptions {
+  /** Expose direct entry only once automatic recovery has run out. */
+  onRecovery?(failure?: LobbyFailure): void
   worlds: readonly GalaxyWorld[]
   twins?: boolean
   onTwinAction?(worldId: string, action: TwinAction): void
@@ -2914,6 +2920,8 @@ export class Galaxy {
   private drewGlassBackdrop = false
   private glass?: GalaxyGlass
   private gl: WebGL2RenderingContext | null = null
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private retryCount = 0
   private twinRenderer?: TwinRenderer
   private twinScreen: TwinPlace[] = []
   private twinsVisible = false
@@ -2965,8 +2973,10 @@ export class Galaxy {
   /** The share of orbital motion and of the view's drift now: 1 free, 0 held for reading. */
   private motionScale = 1
   private motionEasing = false
-  /** The wordmark's dissolve as drawn: it chases the camera's height through the plane (chaseWipe). */
+  /** The wordmark's dissolve as drawn: unified eased sweep for camera tilt and globe clearance (#1320). */
   private markWipe = NaN
+  /** Monotonic downward-pan wipe tracker for stepMark (#1320). */
+  private markWipeState?: WordmarkWipeState
   /**
    * The time the lobby's motion is drawn against (presentClock.ts): the orbits, the view's swing,
    * the flights, the return home and the name's fades. A late frame moves them by about one
@@ -3118,10 +3128,17 @@ export class Galaxy {
         this.loop(performance.now(), true, snapBannerFit)
       }
     }); this.resizeObserver.observe(host)
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.releaseRevealHold(); this.syncPresence(); cancelAnimationFrame(this.frame); if (this.active && !document.hidden) { this.last = -Infinity; this.present.resume(performance.now()); this.loop(performance.now(), true) } }, { signal: this.abort.signal })
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) this.releaseRevealHold()
+      this.syncPresence()
+      cancelAnimationFrame(this.frame)
+      if (!this.active || document.hidden) return
+      if (!this.live) { this.retryLobby(); return }
+      this.last = -Infinity
+      this.present.resume(performance.now())
+      this.loop(performance.now(), true)
+    }, { signal: this.abort.signal })
   }
-  /** False when WebGL 2 is not available: the caller keeps the ordinary lobby. */
-  static supported(): boolean { try { return Boolean(document.createElement('canvas').getContext('webgl2')) } catch { return false } }
   get glassContextLost(): boolean { return this.gl?.isContextLost() ?? false }
   get live(): boolean { return this.gl !== null && !this.gl.isContextLost() }
   /** Worlds whose painted maps have arrived. */
@@ -3196,6 +3213,7 @@ export class Galaxy {
     this.logoSeen = false; this.handled = performance.now()
     // The time in play is not lobby time: the orbits carry on from where they were left.
     this.present.resume(performance.now())
+    this.retryCount = 0
     this.acquire()
   }
   /** Back out to the whole system, for example after returning from a world's panel. */
@@ -3547,10 +3565,16 @@ export class Galaxy {
   private blur = 0
 
   /** The galaxy's canvas and context, before it is in the page. */
-  private static context(): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
+  private static context(retry = false): { canvas: HTMLCanvasElement; gl: WebGL2RenderingContext | null } {
     const canvas = document.createElement('canvas')
     canvas.className = 'galaxy-canvas'; canvas.setAttribute('aria-hidden', 'true')
-    return { canvas, gl: canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' }) }
+    try {
+      const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: retry ? 'default' : 'high-performance' })
+      return { canvas, gl }
+    } catch (error) {
+      console.warn('Mira could not create the lobby context.', error)
+      return { canvas, gl: null }
+    }
   }
   /** Contexts made by prepare(), their programs compiling, for the next showing to take. */
   private prepared: { galaxy: ReturnType<typeof Galaxy.context>; crisp: ReturnType<typeof WordmarkCrisp.context> | null } | null = null
@@ -3592,19 +3616,51 @@ export class Galaxy {
     }
   }
 
+  /** A tab may regain graphics long after the last automatic attempt. */
+  retryLobby(): void {
+    if (!this.active || this.live) return
+    this.retryCount = 0
+    this.rebuild()
+  }
+
+  private rebuild(): void {
+    const selected = this.options.worlds[this.chosen]?.id
+    this.release()
+    this.acquire()
+    if (selected && this.live) this.choose(selected)
+  }
+
+  private recover(reason: LobbyFailure): void {
+    recordStartupPhase('lobby graphics', performance.now(), reason)
+    clearTimeout(this.retryTimer)
+    const delay = RETRY_DELAYS[this.retryCount]
+    if (delay === undefined) {
+      this.options.onRecovery?.(reason)
+      return
+    }
+    this.retryTimer = setTimeout(() => {
+      if (!this.active || document.hidden || this.live) return
+      this.retryCount++
+      this.rebuild()
+    }, delay)
+  }
+
   private acquire(): void {
-    const made = this.prepared?.galaxy ?? Galaxy.context()
+    // The real canvas is the capability check. A separate probe used a second context slot.
+    const made = this.prepared?.galaxy ?? Galaxy.context(this.retryCount > 0)
     try {
       const canvas = this.canvas = made.canvas
-      this.host.prepend(canvas)
       const gl = made.gl
-      if (!gl) return
+      if (!gl) return this.recover('context')
       // Compiled ahead by prepare() when the lobby comes back from a world (programWarm.ts).
       const program = linkProgram(gl, VERTEX, FRAGMENT)
       if (!program || !gl.getProgramParameter(program, gl.LINK_STATUS)) {
         if (program) { console.warn('Mira galaxy shader failed.', gl.getProgramInfoLog(program)); gl.deleteProgram(program) }
-        return
+        flushWarmed(gl)
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+        return this.recover('shader')
       }
+      this.host.prepend(canvas)
       const vao = this.vao = gl.createVertexArray()
       gl.useProgram(program); gl.bindVertexArray(vao)
       for (const name of UNIFORMS) this.uniforms[name] = gl.getUniformLocation(program, name)
@@ -3665,13 +3721,12 @@ export class Galaxy {
         event.preventDefault(); cancelAnimationFrame(this.frame); this.options.onLogo?.(false); this.markOverlay?.hide()
         // Until the context comes back (then the name in the scene returns with it), the page's own SVG mark shows.
         startupTiming.wordmarkFallback = 'the lobby WebGL2 context was lost'
+        // Give the browser first chance to restore. Some drivers never send restored.
+        this.recover('lost')
       }, options)
       canvas.addEventListener('webglcontextrestored', () => {
         if (!this.active || this.canvas !== canvas || this.gl !== gl) return
-        const selected = this.options.worlds[this.chosen]?.id
-        this.release(); this.acquire()
-        if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
-        if (selected) this.choose(selected)
+        this.rebuild()
       }, options)
       const label = (target: EventTarget | null) => (target as Element | null)?.closest?.<HTMLElement>('.galaxy-label')?.dataset.world
       this.host.addEventListener('pointerdown', event => {
@@ -3730,7 +3785,13 @@ export class Galaxy {
         this.overviewZoomScale = pose.distance / home.distance
         this.applyPose(pose); this.reach = this.distance
       }
+      this.options.onRecovery?.()
       this.show()
+      if (this.live) {
+        if (this.retryCount) recordStartupPhase('lobby graphics', performance.now(), 'recovered')
+        this.retryCount = 0
+        if (startupTiming.wordmarkFallback === 'the lobby WebGL2 context was lost') startupTiming.wordmarkFallback = undefined
+      }
       flushWarmed(gl)
     } finally {
       cancelAnimationFrame(this.prepareFrame); this.prepareFrame = 0
@@ -3772,6 +3833,7 @@ export class Galaxy {
     catch (error) { console.warn('Lobby glass unavailable; keeping CSS.', error) }
   }
   private release(): void {
+    clearTimeout(this.retryTimer)
     this.pointAt(undefined)
     this.acquireAbort?.abort(); this.acquireAbort = undefined
     this.dropPrepared()
@@ -5200,7 +5262,7 @@ export class Galaxy {
     const anchor = lobbyDetailsWordmarkY(this.overviewMarkAnchor ?? goalAnchor, pan, usableTop, markHeight)
     if (overview && !this.returningHome) this.options.onWordmarkAnchor?.(anchor)
     const none = { mode: 0, placement: null, pixelsPerUnit: 0, cssPixelsPerUnit: 0, opacity: 0, wipe: 1, moving: anchorMoving, layout }
-    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.wake = 2 }
+    if (mode !== this.markMode) { this.markMode = mode; this.markStart = null; this.markRig.pose = null; this.markWipe = NaN; this.markWipeState = undefined; this.wake = 2 }
     // The name in space needs only the field's shader to have built. Without it (the device's
     // WebGL2 cannot compile or link it) the flat vector mark stands in, and the reason is kept
     // in the startup diagnostics. Neither time nor precision decides this: an 8-bit field
@@ -5304,13 +5366,22 @@ export class Galaxy {
       ? this.studyMarkPlacement(lifted, markView, view, lift, system, correction)
       : lifted
     const projectedBox = mode >= 4 ? this.projectMarkBox(placement, view) : undefined
-    // Ease the tilt trigger in both directions. Globe approach still responds on the live projection.
+    // Unify tilt and full-box globe triggers into one monotonic eased sweep (#1320), with no
+    // wordmarkDrawnShare feedback loop and no mid-descent rebound if a planet clears underneath.
     const tiltWipe = projectedBox ? lobbyWordmarkWipe(placement, view, sunScreenY) : 1
-    this.markWipe = chaseWipe(this.markWipe, tiltWipe, elapsed, held)
-    // Globes keep clear of the part the plane dissolve still draws, by its own eased wipe (whole
-    // when a study turns the plane dissolve off), never this combined wipe.
-    const planeDrawn = import.meta.env.DEV ? mix(1, this.markWipe, this.markStudyBlend.dissolve) : this.markWipe
-    const wipe = projectedBox ? Math.min(this.markWipe, wordmarkGlobeWipe(projectedBox, discs, wordmarkDrawnShare(planeDrawn))) : 1
+    const globeWipe = projectedBox ? wordmarkGlobeWipe(projectedBox, discs) : 1
+    const eyeLen = Math.hypot(view.eye[0], view.eye[1], view.eye[2])
+    const elevation = eyeLen > 1e-6 ? view.eye[1] / eyeLen : 1
+    const prevWipeState = Number.isFinite(this.markWipe)
+      ? (this.markWipeState ?? { shown: this.markWipe, prevElevation: elevation, lowElevation: elevation, downCeiling: 1, downLocked: false, stallSeconds: 0 })
+      : undefined
+    const resetLock = Boolean(this.opening) || this.returning !== null || (this.returnTo !== null && !this.returnTo.framing)
+    const wipeStep = stepWordmarkWipe(prevWipeState, {
+      tiltWipe, globeWipe, elevation, elapsed, dragging, snap: held, resetLock,
+    }, chaseWipe)
+    this.markWipeState = wipeStep.state
+    this.markWipe = wipeStep.wipe
+    const wipe = wipeStep.wipe
     this.markFrame = { mode, screen, system, correction }
     const now = this.present.now
     if (this.markStart === null) this.markStart = held ? now - 1e6 : now
@@ -5318,7 +5389,7 @@ export class Galaxy {
     // changed, the context restored) the same curve runs from the first frame here.
     const opacity = this.opening || (this.returnTo && !this.returnTo.framing) || this.returning !== null ? 1 : wordmarkFade((now - this.markStart) / 1000)
     return { mode, placement, box: projectedBox, pixelsPerUnit: box.height * sy * 1.1, cssPixelsPerUnit: box.height * 1.1,
-      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || this.markWipe !== tiltWipe || opacity < 1 || this.liftShown !== liftGoal, layout }
+      opacity, wipe, moving: studyMoving || rigMoving || anchorMoving || wipeStep.pending || opacity < 1 || this.liftShown !== liftGoal, layout }
   }
   private studyMarkPlacement(p: Placement, rig: ReturnType<typeof poseView>, live: ReturnType<typeof poseView>, lift: number, system: number, correction: number): Placement {
     const { depth, facing } = this.markStudyBlend
@@ -5884,7 +5955,7 @@ export class Galaxy {
   private pointerTarget(event: PointerEvent, margin: number, caption?: string): string | undefined {
     const box = this.canvas.getBoundingClientRect()
     const skipped = this.skipped?.pointer === event.pointerId ? this.skipped : null
-    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, sunPortal.value && this.controllable)
+    return pickLobbyTarget(skipped?.screen ?? this.screen, skipped?.sun ?? this.sunScreen, event.clientX - box.left, event.clientY - box.top, margin, caption, this.controllable && hasCreatorAccess())
   }
   refreshCaptions(): void { this.wake = 2 }
   /** Draw and publish hit geometry in the same turn as a synchronous lobby layout change. */

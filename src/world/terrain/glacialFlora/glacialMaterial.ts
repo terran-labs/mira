@@ -20,7 +20,9 @@ import {
   vec4,
 } from 'three/tsl'
 import { defineParam } from '../../../../shared/params'
+import { resolvedQualityProfile } from '../../../core/quality'
 import { NightBarkLighting, barkGroundShare } from '../barkGround'
+import { PlantShadowReach, plantShadowMask } from '../plantShadows'
 import type { FootOptions } from '../vegBlend'
 import { CLUSTERS, CORE_BASE, CORE_SPAN, species } from './glacialSpecies'
 
@@ -33,6 +35,9 @@ import { CLUSTERS, CORE_BASE, CORE_SPAN, species } from './glacialSpecies'
  * lights: a heart hidden in its buds and showing through cracks in a trunk's bark, and veins that
  * climb it in broken lengths. The two swell in turn.
  */
+
+/** Whole to 105 m, 60 m on phones, as the drawn plants' shadows were. */
+export const GLACIAL_SHADOWS = new PlantShadowReach(() => resolvedQualityProfile() === 'mobile' ? 60 : 105)
 
 /** How bright the small lights are. The body takes none of it. */
 export const glacialLightGain = defineParam<number>({
@@ -364,6 +369,7 @@ export function createGlacialFloraMaterial(atlas: T.Texture) {
   const flower = smoothstep(42, 72, positionView.z.negate()).oneMinus().mul(FLOWER_SHADE)
   const shade = mix(mix(flower, close.mul(CROWN_SHADE), s.needle), close, s.bark)
   material.setupLightingModel = () => new NightBarkLighting(shade.mul(dusk), s.bark, look.ribs)
+  material.maskShadowNode = plantShadowMask(GLACIAL_SHADOWS)
   return { material, seconds, dusk, tune }
 }
 

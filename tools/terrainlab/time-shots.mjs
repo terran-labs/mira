@@ -18,7 +18,6 @@ const browser = await chromium.launch({
 const page = await browser.newPage({ viewport: { width: 1280, height: 720 } })
 await page.goto(`${base}?autoplay=1`, { waitUntil: 'load' })
 await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 60000 })
-await page.keyboard.press('KeyH').catch(() => {})
 await page.evaluate(() => {
   const g = window.mira.game
   const orig = g.renderer.render.bind(g.renderer)

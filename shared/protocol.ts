@@ -88,6 +88,18 @@ export const isBotId = (id: number) => id >= BOT_ID_BASE && id < BOT_ID_BASE + M
 /** Highest id the server hands to a real player. */
 export const MAX_PLAYER_ID = BOT_ID_BASE - 1
 
+/**
+ * Remove `removed` from a bot-index or bot-id keyed map and shift every higher key down by one.
+ * Keeps host (`BotManager`, `NetClient`) and room (`Room`) override tables aligned when a bot is
+ * ejected from the line-up (#976).
+ */
+export function shiftBotOverrides<T>(overrides: Map<number, T>, removed: number): void {
+  overrides.delete(removed)
+  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
+    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
+  }
+}
+
 /** Vehicle kinds a player may announce. Must match VehicleKind in src/vehicles/index.ts. */
 export const VEHICLE_KINDS = ['buggy', 'buggy-classic', 'buggy-syn3h', 'jet', 'hovercraft', 'tank', 'cyber', 'omega', 'rey'] as const
 export type WireVehicleKind = (typeof VEHICLE_KINDS)[number]
@@ -102,9 +114,15 @@ export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
  * an older room or client that knows only the pair reads and relays it unchanged.
  */
 export const DEFAULT_TRIM = '#0c0e11'
+/** Stock Rey orange. Skin is independent of every vehicle paint palette. */
+export const DEFAULT_SKIN = '#ef7719'
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/
 
-/** Lower case #rrggbb, or null. */
+export function cleanSkin(raw: unknown): string | undefined {
+  const c = cleanColor(raw)
+  return c && c !== DEFAULT_SKIN ? c : undefined
+}
+
 /** A trim colour as a player record carries it: the cleaned colour, or nothing for the default or junk. */
 export function cleanTrim(raw: unknown): string | undefined {
   const c = cleanColor(raw)
@@ -417,12 +435,15 @@ export interface PlayerInfo {
   colors: [string, string]
   /** The trim colour, #rrggbb (issue 529). Absent means DEFAULT_TRIM, as every older client and room sends. */
   trim?: string
+  /** Absent on older clients and for stock orange. */
+  skin?: string
   /** A vehicle simulated by the host rather than a person. */
   bot?: boolean
   /**
    * "Bots may play with me" (the person's own setting): false asks the host's bots never to
    * grab them for fun. Absent means yes, which is what an older client that never sends it gets;
-   * the stop words in chat still work for everyone.
+   * the stop words in chat still work for everyone. It never means the person is away or in the
+   * lobby: the room reads presence from `race-ready` and from states (#944).
    */
   play?: boolean
   /**
@@ -438,7 +459,7 @@ export interface PlayerInfo {
   /** Muted for everyone by a moderator (shared/moderation.ts): the room relays none of their chat. */
   muted?: true
   /**
-   * What the room vouches for about this player: 'creator' when its hello proved the creator
+   * What the room vouches for about this player: 'creator' when its latest key proved the creator
    * key (server/creator.ts). Set only by the room; any role a client sends is ignored. Absent
    * for everyone else and from older rooms; an older client ignores it and shows no badge.
    * A general field so later roles (a moderator, say) need no protocol change.
@@ -457,6 +478,17 @@ export type PlayerRole = 'creator'
 export const BOT_TRAITS = ['boldness', 'curiosity', 'sociability', 'mischief', 'patience'] as const
 export type BotTrait = typeof BOT_TRAITS[number]
 export type BotTraits = Partial<Record<BotTrait, number>>
+/**
+ * Per-player playful-bot consent and cooldown state synced through the room so a stop request,
+ * cord-break opt-out, or the ten-minute cooldown survives world rebuilds, reconnects, and host
+ * changes (#978). `cooldown` is remaining seconds (0..600) from the moment sent.
+ */
+export interface BotPlayState {
+  stopped?: boolean
+  cooldown?: number
+  played?: boolean
+  breaks?: number
+}
 /** A moderator's change to one bot: a number sets that trait, null drops its override (back to the bot's nature). */
 export type BotTraitsPatch = Partial<Record<BotTrait, number | null>>
 
@@ -690,7 +722,7 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
@@ -704,7 +736,9 @@ export type ClientMessage =
    * de-duplicates a name exactly as at hello, and takes at most one rename per
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
-  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  /** Re-check the portal on this socket. Only the request number returns to the sender. */
+  | { type: 'creator-key'; creator?: string; request: number }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
   | { type: 'mute'; id: number; muted: boolean }
   /** Moderators only: eject a player, kept out of this world for the chosen time, or remove a bot. */
@@ -718,6 +752,8 @@ export type ClientMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraitsPatch }
   /** Host only: switch one bot's vehicle kind. */
   | { type: 'bot-kind'; bot: number; kind: WireVehicleKind }
+  /** Host only: persist and broadcast one player's playful-bot consent and remaining cooldown (#978). */
+  | { type: 'bot-play'; player: number; stopped?: boolean; cooldown?: number; played?: boolean; breaks?: number }
   /**
    * The grabbed player asks player (or bot) `from` to let go of the cord it has tied to them: a
    * press of their own Grapple, or a double tap of brake. The room checks that `from`'s cord is
@@ -727,6 +763,13 @@ export type ClientMessage =
   | { type: 'unhook'; from: number }
   | { type: 'ping'; t: number }
   | { type: 'param'; id: string; value: ParamWireValue }
+  /**
+   * Several world settings changed in one action (a pasted world, a card reset, the changes
+   * replayed after a dropout), at most MAX_PARAM_BATCH. The room treats each exactly as a
+   * `param`, in the order given, and answers each the same way. Sent only to a room whose
+   * welcome says `paramBatch`: an older room counts the type as malformed (#967).
+   */
+  | { type: 'params'; values: Record<string, ParamWireValue> }
   /** Optional bot actor: only the current host may act for a live bot it simulates. */
   | { type: 'fire'; shot: ShotInfo; bot?: number }
   /**
@@ -803,7 +846,13 @@ export type ClientMessage =
    */
   | { type: 'horn'; hz: number; hold?: true }
   | { type: 'horn'; end: number }
-  /** A human announces their own driving state; lobby spectators default to ineligible. */
+  /**
+   * A human announces their own driving state; lobby spectators default to ineligible for races.
+   * This is also the room's only word on presence in play (#944): after `driving: false` the
+   * sender cannot hold the hill, keep "it" or be preferred as host until it says true again.
+   * A client that never sends it counts as playing. Not to be confused with `PlayerInfo.play`,
+   * the bots preference, which says nothing about presence.
+   */
   | { type: 'race-ready'; driving: boolean }
   | { type: 'race'; race: RaceUpdate }
   /** A participant withdraws themselves, never another vehicle. */
@@ -851,6 +900,8 @@ export type ServerMessage =
   | { type: 'voice-mics'; open: number[]; off: number[] }
   | {
       type: 'welcome'
+      /** The room accepts live portal changes. Only an unconfigured local server accepts short keys. */
+      creatorSync?: 'strict' | 'local'
       v: number
       id: number
       slot: number
@@ -863,6 +914,11 @@ export type ServerMessage =
       botTraits?: Record<number, BotTraits>
       /** Bots' vehicle overrides set in this room, by bot id. */
       botKinds?: Record<number, BotVehicleKind>
+      /**
+       * Playful-bot consent and remaining cooldown per human player id (#978).
+       * Present (even empty) only from a room that accepts `bot-play` updates.
+       */
+      botPlay?: Record<number, BotPlayState>
       players: PlayerInfo[]
       params: Record<string, ParamWireValue>
       game: GameState
@@ -870,6 +926,8 @@ export type ServerMessage =
       race?: RaceState | null
       /** This room understands a ram reported for a bot (`ram.bot`). Absent from older rooms. */
       botRams?: true
+      /** This room takes several world settings in one `params` message (#967). Absent from older rooms. */
+      paramBatch?: true
       /** This room relays Plasma Thunder's charge and aim (`charge`). Absent from older rooms. */
       chargeAim?: true
       /** This room relays horns (`horn`, #847). Absent from older rooms. */
@@ -899,7 +957,7 @@ export type ServerMessage =
     }
   | { type: 'pong'; t: number; serverTime: number }
   | { type: 'join'; player: PlayerInfo }
-  | { type: 'profile'; player: PlayerInfo }
+  | { type: 'profile'; player: PlayerInfo; creatorRequest?: number }
   | { type: 'leave'; id: number }
   /** `from` is 0 when the server is correcting a rejected change back to the room's value. */
   | { type: 'param'; id: string; value: ParamWireValue; from: number }
@@ -946,6 +1004,8 @@ export type ServerMessage =
   | { type: 'bot-traits'; bot: number; traits: BotTraits }
   /** One bot's host-selected vehicle kind, to everyone. */
   | { type: 'bot-kind'; bot: number; kind: BotVehicleKind }
+  /** One player's playful-bot consent and remaining cooldown (null clears it), to everyone (#978). */
+  | { type: 'bot-play'; player: number; state: BotPlayState | null }
   /**
    * The room's world was replaced: set every world parameter to its default, then apply
    * `params`. `idle`: nobody was playing; `host`: player `from` asked for defaults; `join`:
@@ -978,6 +1038,8 @@ export type ServerMessage =
   | { type: 'tune'; e: HornTuneWire }
 
 export const MAX_JSON_BYTES = 8192
+/** The most settings one `params` message may carry. More are sent as further messages. */
+export const MAX_PARAM_BATCH = 100
 // The room retains its registered world settings and up to 256 additional ids. A 64-character id, finite number and JSON punctuation
 // fit in 96 characters. Keep the ordinary message budget for the hello envelope.
 export const maxHelloChars = () => MAX_JSON_BYTES + (params.worldCount + MAX_EXTRA_ROOM_PARAMS) * 96

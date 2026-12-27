@@ -3,6 +3,7 @@
  * the hour shows. The half of weatherMap.ts and fogMap.ts that needs no renderer, kept apart so
  * weatherState.ts can answer without loading one (#954). Both files hand these on under their old names.
  */
+import { DEFAULT_DAYLIGHT } from '../sky/skyMath'
 import { fogNightBankShare } from '../../../shared/previewParams'
 
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
@@ -60,8 +61,9 @@ export interface FogMap {
   sea: number
 }
 
-/** The dawn window (hours). */
-export const FOG_DAWN = { peak: 6.5, spread: 0.7, from: 5.25, to: 7.75 }
+/** The reference window for reports. In play the peak follows local sunrise. */
+const peak = DEFAULT_DAYLIGHT.sunrise
+export const FOG_DAWN = { peak, spread: 0.7, from: peak - 1.25, to: peak + 1.25 }
 
 /** The map's value (coast, valley, floor) at world (x, z), bilinear and wrapping, for the CPU. */
 export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: number; valley: number; top: number; bridge?: number } = { coast: 0, valley: 0, top: 0 }) {
@@ -96,16 +98,16 @@ export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: nu
 
 const INV_DAWN_2W2 = -1 / (2 * FOG_DAWN.spread * FOG_DAWN.spread)
 const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
-let lastFogHour = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoast = 0, lastFogValley = 0
+let lastFogHour = NaN, lastSunrise = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoast = 0, lastFogValley = 0
 
 /**
  * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
- * dawn (FOG_DAWN: about an hour of thick fog round 6.5 h), the show. Outside the dawn window
+ * dawn (FOG_DAWN: about an hour of thick fog around sunrise), the show. Outside the dawn window
  * the night bank setting determines how far the coast's fog returns in the evening, and the
  * valleys hold that much through the night, lifting by about 10 h. Midday is clear. `allDay`
  * keeps that share of the peak at any hour (a marsh).
  */
-export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
+export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }, sunrise = FOG_DAWN.peak): { coast: number; valley: number } {
   const res = out ?? { coast: 0, valley: 0 }
   if (!Number.isFinite(hour)) {
     res.coast = 0; res.valley = 0
@@ -113,14 +115,14 @@ export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; 
   }
   const safeAllDay = Number.isFinite(allDay) ? allDay : 0
   const nightShare = fogNightBankShare.value
-  if (hour === lastFogHour && safeAllDay === lastFogAllDay && nightShare === lastFogNightShare) {
+  if (hour === lastFogHour && sunrise === lastSunrise && safeAllDay === lastFogAllDay && nightShare === lastFogNightShare) {
     res.coast = lastFogCoast
     res.valley = lastFogValley
     return res
   }
   allDay = safeAllDay
   const h = ((hour % 24) + 24) % 24
-  let dDawn = Math.abs(h - FOG_DAWN.peak)
+  let dDawn = Math.abs(h - sunrise)
   if (dDawn > 12) dDawn = 24 - dDawn
   // Night: from 21 h to 7.5 h, easing out by 10 h and in from 18.5 h.
   const night = h >= 21 || h <= 7.5 ? 1 : h < 10 ? 1 - smooth(7.5, 10, h) : h > 18.5 ? smooth(18.5, 21, h) : 0
@@ -132,6 +134,7 @@ export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; 
   const valley = Math.max(dawn, nightShare * night)
   res.coast = lastFogCoast = allDay + (1 - allDay) * coast
   res.valley = lastFogValley = allDay + (1 - allDay) * valley
+  lastSunrise = sunrise
   lastFogHour = hour
   lastFogAllDay = allDay
   lastFogNightShare = nightShare

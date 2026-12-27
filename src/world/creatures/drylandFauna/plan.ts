@@ -4,6 +4,7 @@ import { lavaSurfaceAt } from '../../terrain/lava'
 import { hash2 } from '../../terrain/noise'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import type { WorldFaunaContext } from '../worldFauna'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 export const DESERT = 1
 export const BADLANDS = 6
@@ -28,7 +29,7 @@ export interface DrylandPlan extends Point {
 }
 
 export function matchesDrylands(data: Pick<TerrainData, 'settings'>) {
-  return data.settings.look === DESERT || data.settings.look === BADLANDS
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'fauna:drylands-cast')
 }
 
 export function locate(site: DrylandPlan, u: number, v: number, out: Point) {

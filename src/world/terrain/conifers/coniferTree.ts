@@ -386,23 +386,33 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const sectors = 3
   const perSector = sides / sectors
   const foot = -0.6
-  const barkRepeat = 1.3
+  // With the deeper pine foot, 1.3 m lands on exactly four phone texels
+  // or five desktop texels. Break that alignment to avoid bands on the bark.
+  const barkRepeat = sierra ? 1.34 : 1.3
   const ringSet = new Set<number>()
-  for (let y = foot; y < H - 0.05; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
+  if (sierra) ringSet.add(-1.2) // Close the downhill side without moving the bark seams.
+  // Above the pine flare the bark seams already trace the taper every
+  // 1.34 m. Keep the root ribs at both distances instead of doubling rings.
+  const extraTop = sierra ? 1.65 : H - 0.05
+  for (let y = foot; y < extraTop; y += y < 1.2 ? 0.3 : 1.1) ringSet.add(+y.toFixed(3))
   // A ring on every tile edge, so no segment spans two tiles.
   for (let y = foot + barkRepeat; y < H - 0.05; y += barkRepeat) ringSet.add(+y.toFixed(3))
   const ringYs = [...ringSet].sort((a, b) => a - b)
   ringYs.push(H)
   const ringPoints = (y: number) => {
     const c = axis(y)
-    const flare = y < 1.5 ? (sierra ? 0.24 : 0.55) * Math.exp(-Math.max(0, y) * 2.6) : 0
+    // The planter sinks this stem by 0.4 m. Carry the buttresses above
+    // that line, then tuck them in below the slope instead of cutting flat.
+    const flare = sierra ? 0.52 * (1 - smooth(0.05, 1.65, y)) * smooth(-1.2, 0, y)
+      : y < 1.5 ? 0.55 * Math.exp(-Math.max(0, y) * 2.6) : 0
     const r = y >= H ? 0 : stemRadius(y) * (1 + flare)
     const pts: { p: Vec; n: Vec }[] = []
     for (let j = 0; j <= sides; j++) {
       const a = (j % sides) / sides * Math.PI * 2
       const buttress = flare * 0.5 * Math.cos(3 * a + 0.4) + flare * 0.25 * Math.cos(5 * a - 1)
       const rr = r * (1 + buttress)
-      const n = v3(Math.cos(a), 0.12, Math.sin(a))
+      const rise = sierra && y > 0 ? 0.12 + flare * (0.8 + buttress) : 0.12
+      const n = v3(Math.cos(a), rise, Math.sin(a))
       pts.push({ p: v3(c.x + Math.cos(a) * rr, y, c.z + Math.sin(a) * rr), n: norm(n) })
     }
     return pts
@@ -456,6 +466,14 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       out.quad(a, a + n, b + n, b)
     }
   }
+  if (baseOn && sierra) {
+    // Four crooked ribs dive back into the hill. Start inside the stem
+    // and finish below grade even on its exposed side.
+    for (const [angle, reach, bend] of [[0.06, 1.48, 0.13], [1.43, 1.16, -0.17], [2.27, 1.39, 0.21], [4.17, 1.54, -0.1]]) {
+      const point = (r: number, y: number, turn = 0) => v3(r * Math.cos(angle + turn), y, r * Math.sin(angle + turn))
+      limb([point(0.25, 1.18), point(0.7, 0.63), point(reach * 0.84, 0.31, bend), point(reach, -1.14, bend)], 0.24, 0.04, 5)
+    }
+  }
   if (detailOn) for (const stub of sierra ? tree.stubs.slice(-2) : tree.stubs) {
     limb([stub.from, stub.to], stub.radius, stub.radius * 0.4, 3)
   }
@@ -476,12 +494,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
     return norm(v3(c.x * 0.8 + card.x * facing * 0.2, c.y * 0.8 + card.y * facing * 0.2, c.z * 0.8 + card.z * facing * 0.2))
   }
   /**
-   * One spray card: `rows` stations from s0 to s1 along a path, three columns across
-   * with the wings folded down by `fold`. Returns nothing; writes triangles.
+   * One spray card: `rows` stations from s0 to s1 along a path, `cols` columns across (3 for a
+   * folded V-card, 2 for a flat quad on mobile mid side sprays) with the wings folded down by
+   * `fold`. Returns nothing; writes triangles.
    */
   const sprayCard = (path: (s: number) => Vec, s0: number, s1: number, width: (s: number) => number,
-    roll: number, fold: number, rows: number, tone: number, newGrowth: number) => {
-    const cols = 3
+    roll: number, fold: number, rows: number, tone: number, newGrowth: number, cols = 3) => {
     const start = out.position.length / 3
     for (let i = 0; i < rows; i++) {
       const s = lerp(s0, s1, i / (rows - 1))
@@ -515,10 +533,10 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
   const segLen = hero ? 0.9 : 1.6
   const whorlCount = (spec.boughs[0] + spec.boughs[1]) / 2
   /** Drooping branchlet spray leaving `root` along `dir`, `length` long. */
-  const branchlet = (root: Vec, dir: Vec, length: number, droop: number, roll: number, widthShare: number, tone: number, rows: number) => {
+  const branchlet = (root: Vec, dir: Vec, length: number, droop: number, roll: number, widthShare: number, tone: number, rows: number, cols = 3) => {
     const path = (s: number) => add(add(root, dir, s * length), v3(0, -1, 0), droop * length * s * s)
     sprayCard(path, 0, 1, s => length * widthShare * (0.45 + 0.55 * Math.sin(Math.PI * (0.18 + 0.82 * s))),
-      roll, 0.35, rows, tone, 1)
+      roll, cols === 2 ? 0 : 0.35, rows, tone, 1, cols)
   }
   const turn = (flat: Vec, angle: number, fall: number) => norm(v3(
     flat.x * Math.cos(angle) - flat.z * Math.sin(angle), -fall, flat.x * Math.sin(angle) + flat.z * Math.cos(angle)))
@@ -553,8 +571,12 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
           }
           out.quad(first, first + 2, first + 3, first + 1)
         }
-        const end = add(from, dir, length)
-        if (baseOn) brush(from, end, spin, length * 0.48)
+        // Open fans cover about two thirds as much of a card. Spread the same
+        // shoots both ways along the twig, leaving the leader's bake height alone.
+        const spread = 1 - smooth(0.76, 0.96, b.t)
+        const start = add(from, dir, -0.1 * spread * length)
+        const end = add(from, dir, length * (1 + 0.12 * spread))
+        if (baseOn) brush(start, end, spin, length * (0.48 + 0.13 * spread))
         if (detailOn) {
           brush(from, end, spin + Math.PI / 2, length * 0.43)
           if (hand === 1) {
@@ -567,11 +589,17 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       }
     }
   }
+  // Mobile base crowns (!deep && !hero) skip inner interwhorl boughs (order 1, documented as hero
+  // only) and build one slightly wider flat side branchlet per segment instead of two folded ones,
+  // cutting dense-fir punch-through overdraw and base/shadow triangle load while preserving every
+  // outer whorl silhouette and the trunk foot (#1193). Desktop (deep = true) is untouched.
+  const phoneBase = !hero && !deep
   for (const b of tree.boughs) {
     if (sierra) {
       pineBough(b)
       continue
     }
+    if (phoneBase && b.order === 1) continue
     const L = b.length
     const path = (s: number) => at(b, s)
     // Bough wood under the foliage: seen from beneath and between sprays up close.
@@ -643,7 +671,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
       const flat = norm(v3(tangent.x, 0, tangent.z))
       // Side sprays reach into the gap between boughs and droop, so a bough is a deep
       // drooping mass from the side, not a flat plate seen edge on.
-      const sideCount = hero ? (cardLen > 0.6 && b.t < 0.55 ? 2 : 1) : (cardLen > 0.7 ? 2 : 1)
+      const sideCount = hero ? (cardLen > 0.6 && b.t < 0.55 ? 2 : 1) : (phoneBase ? 1 : (cardLen > 0.7 ? 2 : 1))
       for (let m = 0; m < sideCount; m++) {
         const hand = (m === 0 ? 1 : -1) * (k % 2 ? 1 : -1)
         const root = path(lerp(s0, s1, lerp(0.15, 0.5, random())))
@@ -651,7 +679,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         const length = Math.max(cardLen * 0.55, lerp(0.3, 0.75, smooth(0.45, 0.9, b.t)), Math.min(2.4, gapHalf * lerp(0.95, 1.25, random()))) * (hero ? 1 : 1.15)
         // Mid sprays stay flatter: each bough reads as a tier from a distance, not a curtain.
         branchlet(root, turn(flat, angle, hero ? lerp(0.25, 0.6, random()) : lerp(0.05, 0.25, random())), length, lerp(0.15, 0.35, random()),
-          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : 0.45, b.tone * 0.92, hero && length > (deep ? 1.5 : 1.1) ? 3 : 2)
+          hand * lerp(0.2, 0.6, random()), hero ? 0.34 : (phoneBase ? 0.52 : 0.45), b.tone * 0.92, hero && length > (deep ? 1.5 : 1.1) ? 3 : 2, phoneBase ? 2 : 3)
       }
       // A short drooping spray under each bough reaches down to the tier below, so the
       // tiers overlap into one mass instead of plates with sky between them.
@@ -659,7 +687,7 @@ export function coniferGeometry(tree: Skeleton, level: ConiferLevel, deep = true
         const root = path(lerp(s0, s1, 0.5))
         const drop = lerp(spec.spacing[0], spec.spacing[1], 1 - b.t) * lerp(1.5, 2.1, random())
         branchlet(root, turn(flat, (random() - 0.5) * 0.9, lerp(0.9, 1.4, random())), drop, 0.15,
-          lerp(1.1, 1.8, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.4 : 0.5, b.tone * 0.85, 2)
+          lerp(1.1, 1.8, random()) * (random() < 0.5 ? -1 : 1), hero ? 0.4 : 0.5, b.tone * 0.85, 2, phoneBase ? 2 : 3)
       }
       // Hero only: two dark layers of older shoots along the inside of the bough, one tipped
       // above and one below it, so looking into the crown from close by you see depth of

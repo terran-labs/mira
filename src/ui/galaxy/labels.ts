@@ -616,9 +616,64 @@ export function compactCaptionReturn(
   })
 }
 
+/** The most option pairs one exhaustive search may test before it gives up (#1166). */
+const COMPLETE_SEARCH_WORK = 40000
+let conflictMemo = new Uint8Array(0)
+
+/**
+ * The first layout, in the captions' order and each caption's own order of preference, that gives
+ * every caption one of its offered places with no two overlapping. Undefined when there is none,
+ * or when finding out would test more than `limit` pairs. A depth-first search that, after each
+ * choice, strikes from every later caption the places that choice blocks, and backs up as soon as
+ * one is left with none. Backing up changes the last captions first, so the earlier (higher
+ * priority) names keep their preferred places whenever any layout allows it.
+ */
+function completeLayout(domains: readonly (readonly CaptionOption[])[], limit = COMPLETE_SEARCH_WORK): CaptionOption[] | undefined {
+  const n = domains.length
+  const start: number[] = [], flat: CaptionOption[] = []
+  for (const options of domains) { start.push(flat.length); flat.push(...options) }
+  const total = flat.length
+  if (conflictMemo.length < total * total) conflictMemo = new Uint8Array(total * total)
+  else conflictMemo.fill(0, 0, total * total)
+  let work = 0
+  // 0 untested, 1 apart, 2 overlapping.
+  const clash = (a: number, b: number): boolean => {
+    const at = a * total + b
+    let memo = conflictMemo[at]
+    if (!memo) { memo = overlaps(flat[a], flat[b]) ? 2 : 1; conflictMemo[at] = conflictMemo[b * total + a] = memo }
+    return memo === 2
+  }
+  const pick = new Array<number>(n)
+  const search = (v: number, live: readonly (readonly number[])[]): boolean | undefined => {
+    if (v === n) return true
+    for (const choice of live[v]) {
+      const next = live.slice()
+      let dead = false
+      for (let w = v + 1; w < n && !dead; w++) {
+        const kept: number[] = []
+        for (const other of live[w]) if (!clash(choice, other)) kept.push(other)
+        work += live[w].length
+        if (work > limit) return undefined
+        next[w] = kept
+        dead = !kept.length
+      }
+      if (dead) continue
+      pick[v] = choice
+      const found = search(v + 1, next)
+      if (found !== false) return found
+    }
+    return false
+  }
+  const live = domains.map((options, v) => options.map((_, i) => start[v] + i))
+  return search(0, live) ? pick.map(i => flat[i]) : undefined
+}
+
 /**
  * Keep priority order for unavoidable suppression. Before giving up, try moving up to three
  * other names. Every successful branch keeps all the earlier names, even if one loses a line.
+ * Should that bounded search still leave a planet unnamed, an exhaustive one over the places
+ * already offered names it whenever any layout of them can (#1166). One still unnamed after the
+ * compact gap filler gets the same search over compact and wrapped places as well.
  */
 export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
   const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
@@ -629,7 +684,33 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
   let placed = new Map<CaptionCandidate, CaptionOption>()
   const occupied: CaptionOption[] = []
   const sorted = [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)
+  const firstMoon = sorted.findIndex(caption => caption.moon)
+  const planetCount = firstMoon < 0 ? sorted.length : firstMoon
+  /**
+   * #1166: on a phone, a named room's long names left Mire or Alpine unnamed at 18 of 360
+   * headings, for up to seven seconds of a turning view, although moving a few other names made
+   * room for all of them: the relocation above stops at three moves and 96 tries. Each planet it
+   * left out, in priority order, gets an exhaustive search over the ordinary places already
+   * offered, which keeps every name placed so far. Before the moons, which never move a planet.
+   */
+  const nameEveryPlanet = () => {
+    if (placed.size === planetCount) return
+    for (let ci = 0; ci < planetCount; ci++) {
+      const missing = sorted[ci]
+      if (placed.has(missing)) continue
+      const usable = (caption: CaptionCandidate) => caption.options.filter(option =>
+        !option.fallback && !hitsReserved(caption.id, option.box, CAPTION_SEPARATION))
+      if (!usable(missing).length) continue
+      const group = sorted.slice(0, planetCount).filter(caption => caption === missing || placed.has(caption))
+      const found = completeLayout(group.map(usable))
+      if (!found) continue
+      placed = new Map(group.map((caption, i) => [caption, found[i]]))
+    }
+    occupied.length = 0
+    for (const option of placed.values()) occupied.push(option)
+  }
   for (let ci = 0; ci < sorted.length; ci++) {
+    if (ci === planetCount) nameEveryPlanet()
     const caption = sorted[ci]
     const separation = caption.moon ? MOON_CLEARANCE : CAPTION_SEPARATION
     const free = (options: readonly CaptionOption[], clearOnly: boolean): CaptionOption | undefined => {
@@ -701,6 +782,7 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       }
     }
   }
+  if (planetCount === sorted.length) nameEveryPlanet()
   const out = new Map<string, CaptionOption>()
   for (const [caption, option] of placed) out.set(caption.id, option)
   // Fill a local gap. Rehome at most one neighbour if it can keep the same content
@@ -728,6 +810,30 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
       out.set(neighborId, alternate)
       out.set(caption.id, option)
       break
+    }
+  }
+  // Last, a planet still unnamed: the same exhaustive search over every place offered, compact and
+  // wrapped ones too (#1166: at every phone heading where the ordinary places could not name
+  // Alpine or Mire, a layout with one compact name could). Each named planet tries the place it
+  // has first, so names move only when they must. A moon's name gives way to a planet's.
+  for (let ci = 0; ci < planetCount; ci++) {
+    const missing = sorted[ci]
+    if (out.has(missing.id)) continue
+    const moons: CaptionOption[] = []
+    for (let mi = planetCount; mi < sorted.length; mi++) { const moon = out.get(sorted[mi].id); if (moon) moons.push(moon) }
+    const usable = (caption: CaptionCandidate, besideMoons: boolean) => {
+      const current = out.get(caption.id)
+      const options = caption.options.filter(option => option !== current && !hitsReserved(caption.id, option.box, CAPTION_SEPARATION) &&
+        (!besideMoons || !moons.some(moon => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))))
+      return current ? [current, ...options] : options
+    }
+    const group = sorted.slice(0, planetCount).filter(caption => caption === missing || out.has(caption.id))
+    const found = completeLayout(group.map(caption => usable(caption, true))) ?? (moons.length ? completeLayout(group.map(caption => usable(caption, false))) : undefined)
+    if (!found) continue
+    group.forEach((caption, i) => out.set(caption.id, found[i]))
+    for (let mi = planetCount; mi < sorted.length; mi++) {
+      const id = sorted[mi].id, moon = out.get(id)
+      if (moon && found.some(option => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) out.delete(id)
     }
   }
   return out

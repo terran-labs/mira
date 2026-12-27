@@ -1,11 +1,11 @@
 import type { GrottoSite } from '../Grottos'
 import type { Camera, Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
-import type { System } from '../../../core/Game'
+import type { CoveredWarm, System } from '../../../core/Game'
 import { nextFrame, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
 import { hasGlassCountry } from './country'
-import type { FireGround, createObsidianGrove, obsidianGroveSteps } from './grove'
+import type { FireGround, WarmGrove, createObsidianGrove, obsidianGroveSteps } from './grove'
 
 /** Milliseconds of a frame the plants may take: behind the loading screen, and in play when the world changes. */
 const COVERED_MS = 30, IN_PLAY_MS = 4
@@ -22,11 +22,14 @@ const COVERED_MS = 30, IN_PLAY_MS = 4
  */
 export class ObsidianFlora implements System {
   private grove?: ReturnType<typeof createObsidianGrove>
+  private staged?: WarmGrove
+  private staging?: Promise<void>
+  private primaryExposed = false
   private loading?: Promise<void>
   /** The world the plants stand on, or are being loaded for. */
   private built?: TerrainData
   /** The world whose grottos are known. */
-  private laid?: TerrainData
+  private laid: TerrainData
   /** The plants being planned and built now, a piece at a time. */
   private job?: Generator<SliceStep, void>
   /** What the build takes of a frame. More as soon as somebody waits for it behind the loading screen, whoever began it. */
@@ -38,7 +41,9 @@ export class ObsidianFlora implements System {
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly GrottoSite[],
     private ground?: () => FireGround,
-  ) { this.laid = sampler.data }
+  ) {
+    this.laid = sampler.data
+  }
 
   /** Triangles, draw calls and shadow draws of the plants now drawn. */
   stats() { return this.grove?.stats() ?? { triangles: 0, draws: 0, shadows: 0 } }
@@ -46,6 +51,16 @@ export class ObsidianFlora implements System {
   rebuild() {
     this.clear()
     this.laid = this.sampler.data
+    ObsidianFlora.prefetch(this.laid)
+  }
+
+  // The first world draw can outrun a dynamic import started at entry. Fetch
+  // only the code with the terrain. Site planning still waits for entry.
+  private static prefetched?: Promise<typeof import('./grove')>
+  static prefetch(data: TerrainData) {
+    if (this.prefetched || !hasGlassCountry(data)) return
+    this.prefetched = import('./grove')
+    void this.prefetched.catch(() => { this.prefetched = undefined })
   }
 
   private clear() {
@@ -58,6 +73,9 @@ export class ObsidianFlora implements System {
     this.turnMs = IN_PLAY_MS
     this.grove?.dispose()
     this.grove = undefined
+    this.staged = undefined
+    this.staging = undefined
+    this.primaryExposed = false
   }
 
   private looked?: { data: TerrainData; glass: boolean }
@@ -75,12 +93,19 @@ export class ObsidianFlora implements System {
     if (!this.entered() || performance.now() < this.retryAt) return undefined
     this.built = data
     const revision = this.revision
-    const task = import('./grove').then(({ obsidianGroveSteps }) => {
+    this.staging = (ObsidianFlora.prefetched ?? import('./grove')).then(({ obsidianGroveSteps }) => {
       if (revision !== this.revision) return
-      this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.()), data)
-      return this.inTurns(this.job)
+      this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.(),
+        grove => { this.staged = grove }), data)
+      // The first yield exposes the two hidden meshes. Planning stays sliced.
+      this.job.next()
+    })
+    const task = this.staging.then(() => {
+      if (revision === this.revision && this.job) return this.inTurns(this.job)
     }).catch(err => {
       if (revision === this.revision) {
+        this.staged = undefined
+        this.primaryExposed = false
         this.built = undefined
         this.retryAt = performance.now() + 5000
       }
@@ -100,7 +125,10 @@ export class ObsidianFlora implements System {
         if (step.done) { this.grove = step.value ?? undefined; return }
         yield step.value
       }
-    } finally { build.return(null) }
+    } finally {
+      build.return(null)
+      if (!this.grove) this.staged = undefined
+    }
   }
 
   /** `runSliced`, with a share of the frame that can change while the build is under way. */
@@ -113,8 +141,22 @@ export class ObsidianFlora implements System {
     }
   }
 
+  // Start the lazy import before the first visible world draw.
+  prepareEntryMaterials() { this.prepareCoveredDraw() }
+
+  stageLongestMeshes() { return this.staged ? undefined : this.staging }
+
   prepareCoveredDraw() {
     if (this.startLoad()) this.turnMs = COVERED_MS
+  }
+
+  // A sliced grove can miss the world sweep. Submit its real meshes while discovery still
+  // accepts async pipelines, before the CPU warmup and the first confirmation draw.
+  async warmCovered(warm: CoveredWarm): Promise<void> {
+    if (this.primaryExposed) return
+    this.prepareCoveredDraw()
+    await this.staging
+    if (this.staged && !this.primaryExposed) warm.draw()
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
@@ -126,10 +168,14 @@ export class ObsidianFlora implements System {
   }
 
   *precompileMeshes(): Iterable<Mesh> {
-    if (this.grove) yield* this.grove.precompileMeshes(this.camera)
+    if (!this.staged) return
+    yield* this.staged.precompileMeshes(this.camera)
+    this.primaryExposed = true
   }
 
-  precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
+  precompileLongestMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
+  precompileQualityMeshes(): Iterable<Mesh> { return this.staged?.precompileMeshes(this.camera) ?? [] }
+  precompileReliefMeshes(): Iterable<Mesh> { return this.precompileQualityMeshes() }
 
   update(dt: number) {
     this.startLoad()

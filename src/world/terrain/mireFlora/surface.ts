@@ -6,6 +6,7 @@ import {
 import { applyCurve } from '../../curve'
 import { rootInGround } from '../vegBlend'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { MIRE_LOOK } from '../../water/mireGlow'
 import { drawnWaterLift } from '../../water/drawnWaterLift'
 import { BarkMaterial } from '../barkGround'
@@ -78,10 +79,11 @@ export function paintVeins(seed: number): T.Texture {
 
 
 // Wrap light around the thin margins and shade a luminous core behind the
-// vessels. Keeping depth writes avoids sorting overlapping transparent instances.
+// vessels. Keeping depth writes avoids sorting overlapping transparent instances. `masked`
+// (lodTransitions.solidMask) hands a plant over from one shape to the next pixel by pixel.
 // `land` is given for the pads and lotuses: a material of their own, on the land plants' clock and daylight, that rides
 // the water. Only they pay for reading it.
-export function surface(atlas: T.Texture, land?: { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }) {
+export function surface(atlas: T.Texture, masked: boolean, land?: { seconds: T.UniformNode<'float', number>; daylight: T.UniformNode<'float', number> }) {
   const seconds = land?.seconds ?? uniform(0), daylight = land?.daylight ?? uniform(1)
   const material = new BarkMaterial({ side: T.DoubleSide })
   material.name = land ? 'Mire floating foliage' : 'Mire foliage'
@@ -133,8 +135,13 @@ export function surface(atlas: T.Texture, land?: { seconds: T.UniformNode<'float
       if (builder.needsPreviousData()) positionPrevious.addAssign(p.sub(positionLocal))
       return p
     })()
+    if (masked) material.maskNode = lodDitherKeep(attribute<'float'>('lodFade', 'float'))
     // No foot in the ground: the bed is at least .35 m down (poolFits), and a leaf takes its colour from the lowest 3 cm.
-  } else rootInGround(material, { layers: { shore: true }, wood })
+  } else {
+    // With the foot's share of the sky, in one input: a pixel shader has sixteen, and one stays free.
+    if (masked) material.maskNode = lodDitherKeep(material.sharedInput(vec3(attribute<'float'>('lodFade', 'float'), 0, 0)).x)
+    rootInGround(material, { layers: { shore: true }, wood })
+  }
   applyCurve(material, 'instance')
   return { material, seconds, daylight }
 }

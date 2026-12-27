@@ -62,58 +62,58 @@ describe('Buggy throttle-based mid-air attitude control (#692)', () => {
     const brk = airborneGyro({ throttle: 0, brakes: true, steerRate: 0, wheelSpin: 40, wheelAccel: -180, airTime, spool: 0 }, buggyAirGyroPitch.def.default)
     const neutral = airborneGyro({ throttle: 0, brakes: false, steerRate: 0, wheelSpin: 40, wheelAccel: -30, airTime, spool: 0 }, buggyAirGyroPitch.def.default)
 
-    expect(fwd.pitch).toBeGreaterThan(buggyAirGyroPitch.def.default)
-    expect(rev.pitch).toBeLessThan(-buggyAirGyroPitch.def.default)
+    expect(fwd.pitch).toBeLessThan(-buggyAirGyroPitch.def.default)
+    expect(rev.pitch).toBeGreaterThan(buggyAirGyroPitch.def.default)
     expect(brk.pitch).toBeLessThan(-buggyAirGyroPitch.def.default)
     expect(neutral.pitch).toBe(0)
   })
 
-  it('pitches nose UP on forward throttle, nose DOWN on reverse throttle while moving forward, and holds steady when neutral', () => {
-    const up = makeAirBuggy(-25, 20)
-    const down = makeAirBuggy(-25, 25)
+  it('pitches nose down on forward throttle, nose up on reverse throttle while moving forward, and holds steady when neutral', () => {
+    const forward = makeAirBuggy(-25, 20)
+    const reverse = makeAirBuggy(-25, 25)
     const neutral = makeAirBuggy(-25, 25)
     try {
       // Establish airborne coast past grace+spool (0.55 s) so all three start steady in free air.
-      up.step(33); down.step(33); neutral.step(33)
+      forward.step(33); reverse.step(33); neutral.step(33)
       expect(Math.abs(neutral.buggy.body.angvel().x)).toBeLessThan(1e-4)
 
       // Apply 0.30 s (18 ticks) of mid-air throttle correction.
-      up.buggy.input.y = 1
-      down.buggy.input.y = -1
-      up.step(18); down.step(18); neutral.step(18)
+      forward.buggy.input.y = 1
+      reverse.buggy.input.y = -1
+      forward.step(18); reverse.step(18); neutral.step(18)
 
-      // Forward throttle: crisp nose-up pitch response.
-      expect(up.buggy.body.angvel().x).toBeGreaterThan(1.2)
-      expect(up.pitchRad()).toBeGreaterThan(0.15)
+      // Forward throttle: crisp nose-down pitch response.
+      expect(forward.buggy.body.angvel().x).toBeLessThan(-1.2)
+      expect(forward.pitchRad()).toBeLessThan(-0.15)
 
       // Reverse throttle while flying forward at 25 m/s: free wheels decelerate/reverse (not ground regen!)
-      // and nose pitches down briskly.
-      expect(down.buggy.motorSpeed).toBeLessThan(12)
-      expect(down.buggy.body.angvel().x).toBeLessThan(-1.2)
-      expect(down.pitchRad()).toBeLessThan(-0.15)
+      // and the nose pitches up.
+      expect(reverse.buggy.motorSpeed).toBeLessThan(12)
+      expect(reverse.buggy.body.angvel().x).toBeGreaterThan(1.2)
+      expect(reverse.pitchRad()).toBeGreaterThan(0.15)
 
       // Neutral throttle: holds steady with zero drift.
       expect(Math.abs(neutral.buggy.body.angvel().x)).toBeLessThan(1e-4)
       expect(Math.abs(neutral.pitchRad())).toBeLessThan(1e-3)
     } finally {
-      up.cleanup(); down.cleanup(); neutral.cleanup()
+      forward.cleanup(); reverse.cleanup(); neutral.cleanup()
     }
   })
 
   it('reverses pitch cleanly mid-air (W -> S) and stays cleanly separated from winged flight (#687)', () => {
     const env = makeAirBuggy(-25, 20)
     try {
-      // W pressed again in the air (#712) for 0.60 s -> nose pitching UP.
+      // W pressed again in the air (#712) for 0.60 s -> nose pitching down.
       armAirControl(env.buggy)
       env.buggy.input.y = 1
       env.step(36)
-      const peakUpRate = env.buggy.body.angvel().x
-      expect(peakUpRate).toBeGreaterThan(1.0)
+      const peakDownRate = env.buggy.body.angvel().x
+      expect(peakDownRate).toBeLessThan(-1.0)
 
-      // Switch to S for 0.45 s -> arrests nose-up spin and pitches nose DOWN.
+      // Switch to S for 0.45 s -> arrests the dive and pitches the nose up.
       env.buggy.input.y = -1
       env.step(27)
-      expect(env.buggy.body.angvel().x).toBeLessThan(-0.5)
+      expect(env.buggy.body.angvel().x).toBeGreaterThan(0.5)
 
       // Open wings (Space): airborneGyro disengages cleanly (airGyro resets) so winged flight owns pitch.
       env.buggy.input.y = 0

@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
+import { DEFAULT_SKIN } from '../../shared/protocol'
 import { GECKO, GeckoDriver } from '../../src/vehicles/drivers/GeckoDriver'
 import { Batch, craftMaterial } from '../../src/vehicles/omega/craftKit'
 import { OMEGA, OMEGA_EYE, OMEGA_LETTERS, OMEGA_SEAT, OMEGA_WORD, OmegaBody, omegaAxles } from '../../src/vehicles/omega/omegaBody'
@@ -83,7 +84,7 @@ describe('the gecko driver', () => {
     for (const name of ['core', 'halo', 'catchlight']) { expect(named.get(name)!.emissiveIntensity).toBeGreaterThan(1); expect(roleOf(named.get(name)!)).toBe('lamp') }
     const hue = (m: T.MeshStandardMaterial) => m.color.getHSL({ h: 0, s: 0, l: 0 })
     // Orange skin, blue eyes, amber core, cyan halo.
-    expect(hue(named.get('skin')!).h).toBeGreaterThan(0.05); expect(hue(named.get('skin')!).h).toBeLessThan(0.12)
+    expect('#' + named.get('skin')!.color.getHexString()).toBe(DEFAULT_SKIN)
     expect(hue(named.get('eye')!).h).toBeGreaterThan(0.58); expect(hue(named.get('eye')!).h).toBeLessThan(0.68)
     expect(named.get('halo')!.emissive.b).toBeGreaterThan(named.get('halo')!.emissive.r)
     expect(named.get('core')!.emissive.r).toBeGreaterThan(named.get('core')!.emissive.b)

@@ -28,7 +28,6 @@ const errors = []
 page.on('pageerror', (e) => errors.push(`pageerror: ${e.message}`))
 await page.goto(`${base}?autoplay=1${seed ? `&seed=${seed}` : ""}${process.env.QUERY ? `&${process.env.QUERY}` : ""}`, { waitUntil: "load" })
 await page.waitForFunction(() => window.mira?.game?.tick > 40, null, { timeout: 60000 })
-await page.keyboard.press('KeyH').catch(() => {}) // dismiss the controls card if it is up
 
 const read = () => page.evaluate(() => {
   const s = window.mira

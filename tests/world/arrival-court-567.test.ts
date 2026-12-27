@@ -66,22 +66,18 @@ describe('connected arrival court', () => {
       for (const station of stations) {
         expect(wrapDistance(pad.x, pad.z, station.x, station.z, on.size)).toBeGreaterThan(ARRIVAL_COURT_RADIUS + station.footprintRadius)
       }
-      const countSurfaces = () => {
-        let count = 0
-        world.forEachCollider(collider => {
-          if (collider.collisionGroups() === groups(GROUP_TERRAIN, GROUP_ALL)) count++
-        })
-        return count
-      }
-      expect(countSurfaces()).toBe(stations.length + 1)
       const withArrival = world.colliders.len()
 
       sampler.data.settings.arrivalCourt = 0
       bases.rebuild()
       expect(scene.getObjectByName('arrival-court')).toBeUndefined()
-      expect(countSurfaces()).toBe(stations.length)
-      // The court owns a driving surface and a separate physical guard.
-      expect(world.colliders.len()).toBe(withArrival - 2)
+      // Nothing of the court is left to drive into: the same solids stand as in a world that never had one.
+      const bare = new RAPIER.World({ x: 0, y: -9.81, z: 0 }), never = new SpaceBaseSystem(new Scene(), bare, sampler)
+      const without = bare.colliders.len()
+      never.dispose()
+      bare.free()
+      expect(withArrival).toBeGreaterThan(without)
+      expect(world.colliders.len()).toBe(without)
     } finally {
       bases.dispose()
       world.free()

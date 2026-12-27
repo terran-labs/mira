@@ -29,10 +29,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   the result at `../Syn3h-stable/tiers/browser-core-<commit>.json` on the release machine. A
   failure never takes a live beta down. A result is saved only from a checkout with no changed
   tracked files: a runner sets `MIRA_BROWSER_CHECKS_SERVER` and `MIRA_CHECK_OUT` instead of
-  editing the check files. The promotion also refuses a result whose checks ran in a checkout of
-  another commit, whatever commit the file claims. A saved pass for the commit is not run again
-  without `--force`. The command stops inside `MIRA_HEAVY_DEADLINE` when the job that runs it
-  sets one, and does not start with too little time left.
+  editing the check files. The dev server of these checks watches no files without being told, so
+  a late file event from macOS cannot reload the page under a check. The promotion also refuses a
+  result whose checks ran in a checkout of another commit, whatever commit the file claims. A saved
+  pass for the commit is not run again without `--force`. The command stops inside
+  `MIRA_HEAVY_DEADLINE` when the job that runs it sets one, and does not start with too little
+  time left.
 - **At the beta cut, the operator's step:** the long sweeps (`npm run test:sweeps`: the sweep
   cases held out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them, so
   queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
@@ -246,7 +248,7 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
 
 1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
    The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (accepted work check, Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
@@ -342,3 +344,18 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   25 November 2026 with `MIRA_DOMAIN_WORKER=syn3h-staging tools/domain.sh attach beta.mira.cc
   --owner-approved --zone mira.cc`; rollback from the zone export
   `../Syn3h-stable/dns/20261125-133916-mira.cc`).
+
+### Shared Players today counter
+
+Before the first beta with the shared binding, confirm the deployed production Worker
+exports `PlayersTodayDO` with its SQLite migration `v2` and binds it as `PLAYERS_TODAY`.
+Hold the beta if that prerequisite is missing. The normal beta deploy binds the same
+class through `script_name = "syn3h"` in `wrangler.staging.toml`. Keep `ROOMS` local
+to each Worker. Beta needs no new migration, KV namespace or secret.
+
+Check `/presence` on each host after the beta deploy. The first beta read or room report
+forwards unexpired visits with their original deadlines. Allow for cached reads and
+renewals before comparing `population.today`. A browser playing on both hosts counts
+once over the rolling day. Each host reports only its own active players in
+`population.online`. If the shared count is unavailable, the lobby can omit the daily
+line. Rolling beta back to its old binding leaves existing visits to expire normally.

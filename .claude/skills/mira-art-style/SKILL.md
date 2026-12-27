@@ -48,7 +48,7 @@ Then read the section for your subject in [docs/ART-STYLE.md](../../../docs/ART-
 7. **Glow is small and local.** Tips, veins, a core. Never the whole surface (#1056).
 8. **Every transparent mesh declares its place in the water order** in the same change (`src/world/AGENTS.md`; held by `tests/water/transparent-water-sort-736.test.ts`).
 9. **Nothing is built in view.** Materials and pipelines are made under the loading cover (`tools/gl-error-probe.mjs`).
-10. **Separate levels of detail**, switched whole by distance. Never one mesh thinned.
+10. **Separate levels of detail that are the same thing.** Near, middle and far have the same count, direction and length of every large part, with random numbers drawn in the same order at each. One hands over to the next over a moment, never in one frame (#1015; `docs/ART-STYLE.md` section 1). Never one mesh thinned.
 11. **Fire, smoke, heat and energy are soft volume.** No teardrop sprites, hard cutouts, solid cones or discs, no full-screen flash. A structure's glow fits the structure's shape (`docs/ART-STYLE.md` section 7).
 12. **Three previews before a merge** for any rework of lava, fire or smoke, cockpit geometry or a vehicle's transformation.
 13. **Everything shares the same air.** Fog and haze come from `src/world/weather/atmosphere.ts` at every level ([distance rules](../../../AGENTS.md#distance-fog-and-occlusion)).
