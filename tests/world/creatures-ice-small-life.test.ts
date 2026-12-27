@@ -92,21 +92,25 @@ it('waits for the room before visiting the lights and gives a late visitor the s
   for (const a of first.angels) expect(wrapDistance(a.x,a.z,vehicle.x,vehicle.z,home.size)).toBeGreaterThan(3)
 })
 
-it('parts around a vehicle across the world seam and closes behind it', () => {
+it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m off centre at the world seam', offset => {
   const a = new SmallSwim(home), b = new SmallSwim(home)
-  const visitor = {id:9,x:-1025,y:-2,z:20,radius:2,vx:5}
-  let gap = Infinity, open = false
+  const visitor = {id:9,x:-1025,y:-2,z:20+offset,radius:2,vx:5}
+  let gap = Infinity, open = false, jump = 0
   for (let n=-180; n<=180; n++) {
     visitor.x = -1025+n/12
     const t = now+n/60
+    const previous = a.school.map(f => [f.x,f.y,f.z])
     a.place(t,[visitor],null)
-    for (const f of a.school) {
+    for (const [i,f] of a.school.entries()) {
+      const [x,y,z] = previous[i]
+      if (n > -180) jump = Math.max(jump, Math.hypot(f.x-x,f.y-y,f.z-z)/f.length)
       if (!f.visible) throw new Error('A fish disappeared beside one vehicle')
       gap = Math.min(gap,Math.hypot(wrapDistance(f.x,f.z,visitor.x,visitor.z,home.size),f.y-visitor.y))
       if (Math.abs(f.z-20)>3) open = true
     }
   }
   expect(gap).toBeGreaterThan(3)
+  expect(jump).toBeLessThan(1) // No fish travels its own length in one frame.
   expect(open).toBe(true)
   b.place(now+3,[],null)
   expect(a.school).toEqual(b.school)

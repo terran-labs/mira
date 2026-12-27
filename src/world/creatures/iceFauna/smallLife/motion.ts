@@ -151,11 +151,23 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
     if (speed > .05) {
       const sx = -vz/speed, sz = vx/speed
       const along = (vx*dx+vz*dz)/speed, across = sx*dx+sz*dz
-      const open = smoothstep(.05,.8,speed)*smoothstep(-r-3,-r,along)*
+      const open = smoothstep(.05,.8,speed)*(1-smoothstep(r+1,r+PART,d))*smoothstep(-r-PART,-r,along)*
         (1-smoothstep(r,r+min(PART,speed*1.6+2),along))*(1-smoothstep(r,r+1,Math.abs(dy)))
-      const shift = (across > 0 || (!across && i%2) ? 1 : -1)*max(0,r+.42-Math.abs(across))*open
-      a.x += sx*shift
-      a.z += sz*shift
+      // Split the ranks by the track through the nursery. Using the sign of
+      // the swimming fish's offset here lets it switch sides in one frame.
+      const track = px*sx+pz*sz
+      const room = max(0,h.radius-r-.45)
+      const lane = ((i*7)%11-5)*.18*room
+      const side = lane > track || (lane === track && i%2) ? 1 : -1
+      const gap = min(h.radius-side*track,r+.12+.6*Math.abs(lane))
+      const shift = side*max(0,gap-side*across)*open
+      const cross = track+across+shift
+      // Shorten the arc at the outer edge instead of clipping it back into the hull.
+      const limit = Math.sqrt(max(0,h.radius*h.radius-cross*cross))
+      const forward = sz*a.x-sx*a.z
+      const trim = max(-limit,min(limit,forward))-forward
+      a.x += sx*shift+sz*trim
+      a.z += sz*shift-sx*trim
     }
     const x = a.x-px, z = a.z-pz, distance = hypot(x,z)
     const radius = Math.sqrt(max(0,r*r-dy*dy))
