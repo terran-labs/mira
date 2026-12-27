@@ -11,7 +11,8 @@
  * highest there is, and never below a fifth of the way up, so a world short of high ground has
  * fewer bands and none in a valley. At one height a drivable granite shelf
  * (`TerrainData.graniteShelves`) or bench (`benchPatches`) beats one only a goat can get to, and
- * either beats a natural bench in the rock. A band walks its ledge in single file, and stands or lies at the outer edge.
+ * either beats a natural bench in the rock. Reserve one round for a wide shelf if the band can get
+ * there and back. A band walks a narrow ledge in single file, and stands or lies at the outer edge.
  * Where a way a goat can bound up joins two benches (`benchLinks`), the band lives on both and goes up and down
  * between them. A grassy alp is a bench too, and nobody's home.
  *
@@ -322,6 +323,12 @@ export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning
   spots.sort((a, b) => b.score - a.score || a.order - b.order)
   yield
 
+  const route = (home: GroupSpec['home'], reach: number): Omit<GroupSpec, 'id' | 'members'> => ({
+    home, stops: 6, drinks: false, activities: ON_ROCK,
+    linger: [7 * tuning.linger, 17 * tuning.linger],
+    cell: .75, reach, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
+  })
+
   // Best first, each a proper distance from the last. A bench that will not hold a round (cut up by
   // cliffs, or grown over) is passed by; a bounded number of tries keeps loading quick.
   let tries = 0
@@ -332,12 +339,7 @@ export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning
     if (built.some(b => within(spot.x, spot.z, b, b.r + (spot.ledge ? 2 : 20)))) continue
     tries++
     const home = { x: spot.x, z: spot.z, radius: spot.two ? GOAT_HOME_MAX : spot.ledge ? Math.min(GOAT_HOME_MAX, Math.max(32, spot.ledge.length / 2 + 14)) : 34 }
-    const spec: Omit<GroupSpec, 'id' | 'members'> = {
-      home,
-      stops: 6, drinks: false, activities: ON_ROCK,
-      linger: [7 * tuning.linger, 17 * tuning.linger],
-      cell: .75, reach: spot.two ? GOAT_HOME_MAX : REACH, maxSlope: GOAT_MAX_SLOPE, stands: PERCH_SLOPE, sparse: 1.6, contour: 2.2, hurry: clamp01(tuning.scurry),
-    }
+    const spec = route(home, spot.two ? GOAT_HOME_MAX : REACH)
     const near = worldAt(home, ledges)
     // One draw of stops may strand somebody where the next would not. A home made for them is worth another two.
     let band: CreatureGroup | undefined
@@ -350,6 +352,54 @@ export function* goatPlanSteps(data: TerrainData, sampler: HeightSampler, tuning
     band.aside = { pace: tuning.pace }
     groups.push(band)
     homes.push(home)
+  }
+
+  // Peak scores alone can fill every slot before the first drivable shelf.
+  // Keep the established routes and their seeds until a whole replacement
+  // round fits. Try three lookouts on the level part, starting near the trail.
+  const above = homes.filter(p => ground(p.x, p.z) > limit).length
+  const carvedHome = homes.map(p => ledges.some(l => l.x === p.x && l.z === p.z))
+  const floors = shelves.filter(s => s.approachStart > 1 && s.path[2] > lowest)
+    .sort((a, b) => b.path[2] - a.path[2])
+  shelf: for (const { path, approachStart } of floors) {
+    const onFloor = (x: number, z: number, margin: number) => {
+      for (let k = 4; k < approachStart * 4; k += 4) {
+        const dx = wrapDelta(path[k], path[k - 4], size), dz = wrapDelta(path[k + 1], path[k - 3], size)
+        const u = wrapDelta(x, path[k - 4], size), v = wrapDelta(z, path[k - 3], size)
+        const t = clamp01((u * dx + v * dz) / (dx * dx + dz * dz || 1))
+        const radius = path[k - 1] + (path[k + 3] - path[k - 1]) * t
+        if (Math.hypot(u - t * dx, v - t * dz) + margin <= radius) return true
+      }
+      return false
+    }
+    if (groups.some(g => g.stops.some(p => onFloor(p.x, p.z, 1)))) break
+    for (const [draw, fraction] of [.75, .5, .85].entries()) {
+      const at = 4 * Math.floor((approachStart - 1) * fraction)
+      const x = path[at], z = path[at + 1], h = ground(x, z)
+      if (h <= lowest || built.some(b => within(x, z, b, b.r + 2))) continue
+      // Keep the leading bands on their ledges for visitors. Prefer replacing
+      // an ordinary bench. A shelf near another band can only belong to it.
+      let slot = -1
+      for (let i = homes.length - 1; i > 0; i--) {
+        if (carvedHome[i] && i !== homes.length - 1) continue
+        if (h <= limit && ground(homes[i].x, homes[i].z) > limit && above - 1 < homes.length / 2) continue
+        if (homes.some((p, j) => j !== i && within(x, z, p, GOAT_SPACING))) continue
+        slot = i
+        if (!carvedHome[i]) break
+      }
+      if (slot < 0) continue
+      const home = { x, z, radius: 34 }, near = worldAt(home, ledges)
+      const spec = { ...route(home, REACH), id: 40 + slot + 100 * draw, members: GOAT_MEMBERS }
+      const band = (yield* planCreatureSteps(near, [spec])).groups[0]
+      if (!roams(band) || !band.stops.some(p => !onFloor(p.x, p.z, -1))) continue
+      // Allow room for all four at the lookout. The planner has already
+      // checked the climb, turns and return for each member of the family.
+      if (!band.members.every(m => onFloor(m.x, m.z, 1))) continue
+      band.aside = { pace: tuning.pace }
+      homes[slot] = home
+      groups[slot] = band
+      break shelf
+    }
   }
   const sight = homes.map(a => homes.reduce((least, b) => a === b ? least
     : Math.min(least, Math.hypot(wrapDelta(a.x, b.x, size), wrapDelta(a.z, b.z, size)) / 2 - GOAT_HOME_MAX), Infinity))
