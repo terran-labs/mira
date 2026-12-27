@@ -197,7 +197,8 @@ class Passage {
     // Give a stationary visitor at the edge the original lamp visit. Ignore
     // the direction of a very slow drift, which is noisy even at a standstill.
     const cruise = smoothstep(.05,.4,speed)
-    this.moored = (1-cruise)*smoothstep(3,6.75,distance)
+    // Give the longer move away from the lamps more time than the turn.
+    this.moored = (1-smoothstep(.05,.5,speed))*smoothstep(3,6.75,distance)
     const moving = this.moving = 1-max(0,1-max(0,speed-.05)/4.6)**2
     const tx = speed ? vx/speed : 0, tz = speed ? vz/speed : 0
     const track = pz*tx-px*tz
