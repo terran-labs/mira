@@ -51,8 +51,10 @@ const contact: Key[] = [
   [0, 'nest'],
   [6, 'stand'],
   [13, 'settle'],
-  [24, 'swim'],
-  [72, 'swim'],
+  // The grounded pose changes while the animal is out in deep water.
+  // Depth at the ribs decides how much of that pose is still in use.
+  [31, 'settle'],
+  [55, 'reach'],
   [79, 'reach'],
   [82, 'plant'],
   [86, 'pull'],
@@ -88,15 +90,13 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     scale = sizes[i]
   const t = (p.phase = (((seconds + h.phase + (i >= 2 ? HALF : 0)) % ROUND) + ROUND) % ROUND)
   const away = cow ? 0 : sat(0, 8, t) * (1 - sat(102, HOME, t))
-  const afloat = cow ? 0 : sat(13, 24, t) * (1 - sat(72, 85, t))
+  const shuffle = 1 - sat(13, 24, t) * (1 - sat(72, 85, t))
   const circle = cow ? 0 : sat(39, 58, t)
   const turn = circle + (cow ? 0 : sat(94, 103, t))
   const angle = side * PI * turn
   const rest = (p.rest = cow ? 1 : 1 - away)
   p.warm = cow ? 1 : 1 - sat(11, 24, t) * (1 - sat(90, 233, t))
-  p.water = afloat
   p.ride = calf ? sat(26, 35, t) * (1 - sat(64, 72, t)) : 0
-  p.stroke = cow ? 0 : sin(1.83 * t) * away * (1 - afloat)
   posture(p, t, i)
   // Give the muzzle room to reach and set the tusks before hauling the hips up.
   let u = LAND
@@ -104,7 +104,7 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     u -= 4.9 * sat(6, 16, t) + 8.95 * sat(14, 31, t) + 3.7 * sat(30, 43, t)
     u += 3.7 * sat(55, 67, t) + 7.58 * sat(66, 80, t) + 1.6 * sat(82, 86, t) + 4.67 * sat(86, 96, t)
   }
-  const slide = step(t / 4) * 0.085 * away * (1 - afloat)
+  const slide = step(t / 4) * 0.085 * away * shuffle
   u += slide * cos(angle)
   let v = side * ((bull ? 1.036 : 0.884) * rest + LANE * away)
   // A broad half circle keeps the calf aboard as they turn for shore.
@@ -124,27 +124,31 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     const close = sat(23, 27, t) * sat(74, 70, t)
     v += (0.656 + 0.018 * step(t / 15)) * cos((p.ride * PI) / 2) + 0.56 * spread * (1 - close) + 1.145 * around
     u += 0.12 + 0.07 * step((8 * t) / HALF)
-    if (t >= 24 && t <= 72) {
-      p.from = 'swim'
-      p.to = 'ride'
-      p.blend = p.ride
-    }
   }
   p.x = wrapCoord(h.x + u * h.nx - v * h.nz, h.size)
   p.z = wrapCoord(h.z + u * h.nz + v * h.nx, h.size)
   p.yaw = -Math.atan2(h.nz, h.nx) - angle
   const shelf = min(0, h.floor(p.x, p.z))
-  const glide = 0.045 * sin(0.8 * t) * afloat
-  const floatY = -0.23 * scale + glide
-  // The bone pose already includes the height of the ribs on dry ice.
-  // At the lip let the sloping shelf take the belly before the forefeet set.
-  const height = cow ? 0 : sat(13, 24, t) * (1 - sat(82, 86, t))
-  p.y = h.sea + max(shelf + 0.5 * scale * height, floatY)
+  // The ribs float 23 cm below the surface, with 57 cm of belly beneath
+  // them on the bull. The calf floats sooner on the very same shelf.
+  const immersion = 0.23 * scale
+  p.water = sat(0, immersion + 0.57 * scale, -shelf)
+  p.stroke = sin(1.83 * t) * away * (1 - p.water)
+  const floatY = -immersion + 0.045 * sin(0.8 * t) * p.water
+  // When sliding, the grounded pose already raises the ribs off the ice.
+  // Reaching and swimming both start with the spine at the root instead.
+  const reach = cow ? 0 : sat(31, 55, t) * (1 - sat(82, 86, t))
+  const belly = 0.5 * scale
+  p.y = h.sea + max(shelf + belly, floatY) - belly * (1 - reach) * (1 - p.water)
   if (calf) {
     const lift = sin((p.ride * PI) / 2)
-    p.y += (0.64 - 0.23 * sizes[2] + 0.23 * scale) * lift
+    p.y += (0.64 - 0.23 * sizes[2] + immersion) * lift
   }
-  p.act = cow || t >= HOME ? 'rest' : p.ride > 0.5 ? 'ride' : t < 14 ? 'shuffle' : t < 74 ? 'swim' : t < 94 ? 'haul out' : 'settle'
+  if (cow || t >= HOME) p.act = 'rest'
+  else if (p.ride > 0.5) p.act = 'ride'
+  else if (t >= 94) p.act = 'settle'
+  else if (t >= 74) p.act = 'haul out'
+  else p.act = p.water > 0.5 ? 'swim' : 'shuffle'
   return p
 }
 

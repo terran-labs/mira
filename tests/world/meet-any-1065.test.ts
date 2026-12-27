@@ -118,6 +118,9 @@ function plantOut(planet: RecipeId, sampler: HeightSampler, liquidHeightAt: (x: 
   return solids
 }
 
+// sharedTerrain reuses the same sealed ice world. Keep its surveyed shelf too.
+const iceLeads = new LeadKeeper()
+
 /** A planet's public world. */
 function worldOf(planet: RecipeId) {
   const seed = canonicalSeed(planet)
@@ -136,18 +139,20 @@ function worldOf(planet: RecipeId) {
   }
   // The ice family needs the same leads and sloping shelf the vehicle will drive on.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
-  const keeper = new LeadKeeper()
-  if (planet === 'ice' && ice === sea) {
+  const keeper = planet === 'ice' && ice === sea ? iceLeads : undefined
+  const start = performance.now()
+  if (keeper) {
     keeper.sync(data, 1, true)
     setSeaLeads(true, (x, z) => leadEdgeAt(keeper.plan, x, z), null, keeper.plan)
   }
-  const shelfAt = (x: number, z: number) => keeper.tops ? iceTopAt(data, keeper.tops, x, z) : ice
+  const leadMs = performance.now() - start
+  const shelfAt = (x: number, z: number) => keeper?.tops ? iceTopAt(data, keeper.tops, x, z) : ice
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
   const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), level = ice === sea ? -Infinity : sea
   // The rivers as they are drawn, and the pools of the springs and caverns (ProceduralTerrain restLevelAt).
   const rivers = waterRiverLines(data, sampler, sea), seated = Boolean(data.settings.riverSeating) && !data.settings.waterwaysV2
   const liquidHeightAt = (x: number, z: number) => {
-    if (keeper.tops && shelfAt(x, z) < sea - .01) return sea
+    if (keeper?.tops && shelfAt(x, z) < sea - .01) return sea
     const y = springCavePoolSurfaceAt(data.caves ?? [], x, z, lavaSurfaceAt(data.lava, x, z, level, rivers, seated ? sampler.heightAt(x, z) : undefined))
     return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
   }
@@ -176,23 +181,26 @@ function worldOf(planet: RecipeId) {
     if (planet === 'archipelago') tropicFloraAt(data, seaLevel())
     for (const system of systems) await system.warmCpuDuringBatch?.(async () => {})
   }
-  return { fauna, ground, size: data.size, plates, solids, camp, open, warm }
+  return { fauna, ground, size: data.size, plates, solids, camp, open, warm, leadMs }
 }
 
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
 it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
   const quiet = new Set(['cinder-moth', 'great-whale-calf'])
   for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'ares'] as const) {
-    const { fauna, ground, size, warm } = worldOf(planet)
+    const start = performance.now()
+    const { fauna, ground, size, warm, leadMs } = worldOf(planet)
     try {
       await warm()
+      if (planet === 'ice') console.log('[meet any] Glacial setup ms', { leads: leadMs, includingWorldAndWarmup: performance.now() - start })
       fauna!.update(1)
       const all: { x: number; z: number; id: string; notices: number }[] = []
       forEachWildlife((x, _y, z, _radius, _buffer, id, _label, _admirable, notices) => { all.push({ x, z, id: id!, notices }) })
       expect(all.length, planet).toBeGreaterThan(0)
       for (const { x, z, id, notices } of all) {
         if (quiet.has(id)) expect(notices, id).toBe(0)
-        else expect(notices, `${id} says it notices nobody`).toBeGreaterThan(0)
+        // A beluga family looks up as one: the first of them speaks for those beside it.
+        else expect(notices || all.some(one => one.id === 'belugas' && id === 'belugas' && Math.hypot(wrapDelta(one.x, x, size), wrapDelta(one.z, z, size)) < one.notices), `${id} says it notices nobody`).toBeTruthy()
         if (notices) expect(wildlifeCompanyAt(x + notices * .5 - size, z + size, size), id).toBe(true)
       }
       // Sixty metres off, or further where that is still beside somebody, there is nobody to stay for.

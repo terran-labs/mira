@@ -36,7 +36,8 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
         drain(walrusBody(batch, m, mobile))
         const animate = drain(walrusMotion(m))
         batch.build(group, material, material, false)
-        const bodies = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh)
+        const warm = new Set(batch.warmMeshes(new PerspectiveCamera()))
+        const bodies = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh && !warm.has(c))
         expect(bodies).toHaveLength(3)
         for (const body of bodies) {
           const { skinIndex, skinWeight } = body.geometry.attributes
@@ -67,6 +68,23 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
     }
   } finally {
     material.dispose()
+  }
+})
+
+it('slides until the shelf drops away and finds its feet again in the shallows', () => {
+  // At the same point in a stroke, the calf can swim where an adult still touches.
+  for (const t of [23.5, 75]) {
+    const onShelf = (i: number, depth: number) =>
+      walrusAt({ ...bank, floor: () => -depth }, i, t - (i >= 2 ? ROUND / 2 : 0), place())
+    for (const i of [0, 2, 3]) {
+      expect(onShelf(i, 0).water).toBe(0)
+      expect(onShelf(i, 0.2).water).toBeGreaterThan(0)
+      expect(onShelf(i, 0.2).water).toBeLessThan(1)
+      expect(onShelf(i, 1).water).toBe(1)
+    }
+    expect(onShelf(0, 0.4).water).toBeLessThan(1)
+    expect(onShelf(2, 0.4).water).toBeLessThan(1)
+    expect(onShelf(3, 0.4).water).toBe(1)
   }
 })
 
@@ -219,10 +237,12 @@ it('puts the public link and the map beside open water and clears both when the 
     expect(leadEdgeAt(leads, here.x, here.z)).toBeGreaterThan(0)
     expect(here.herd).toHaveLength(3)
     for (let t = 0; t < ROUND; t += 0.5) {
-      const p = walrusAt(h, 0, t - h.phase, place())
-      if (p.water > 0.99 && h.floor(p.x, p.z) > -0.6) throw Error('Swimming on ice at ' + t)
-      for (const s of fauna.plan().seals)
-        for (const [x, z] of [s.a, s.b]) if (wrapDistance(x, z, p.x, p.z, h.size) < MARGIN) throw Error('Walrus in the seal lane')
+      for (const i of [0, 2, 3]) {
+        const p = walrusAt(h, i, t - h.phase, place())
+        if (p.water > 0.99 && h.floor(p.x, p.z) > -0.6 * sizes[i]) throw Error('Swimming on ice at ' + t + ' for ' + i)
+        for (const s of fauna.plan().seals)
+          for (const [x, z] of [s.a, s.b]) if (wrapDistance(x, z, p.x, p.z, h.size) < MARGIN) throw Error('Walrus in the seal lane')
+      }
     }
     setSeaLeads(false, () => Infinity, null)
     expect(fauna.whereabouts('walrus', 1800000000)).toBeUndefined()

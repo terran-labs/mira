@@ -143,10 +143,19 @@ export function* walrusMotion(m: Walrus) {
   return (p: WalrusPlace, t: number, look: number, h: HaulOut) => {
     const a = frames[p.from],
       b = frames[p.to]
-    for (let i = 0; i < bones.length; i++) bones[i].quaternion.slerpQuaternions(a.rotations[i], b.rotations[i], p.blend)
+    for (let i = 0; i < bones.length; i++) {
+      const q = bones[i].quaternion
+      if (p.water === 1) q.copy(frames.swim.rotations[i])
+      else {
+        q.slerpQuaternions(a.rotations[i], b.rotations[i], p.blend)
+        if (p.water > 0) q.slerp(frames.swim.rotations[i], p.water)
+      }
+      if (p.ride > 0) q.slerp(frames.ride.rotations[i], p.ride)
+    }
     const breath = sin(0.855 * t + 2 * index),
       sigh = p.rest * Math.pow(0.5 + 0.5 * sin(0.19 * t + index), 10)
-    ids.centre.position.y = T.MathUtils.lerp(a.height, b.height, p.blend) + 0.008 * breath + 0.016 * sigh
+    const grounded = T.MathUtils.lerp(a.height, b.height, p.blend)
+    ids.centre.position.y = grounded * (1 - p.water) + 0.008 * breath + 0.016 * sigh
     ids.rib.scale.set(1, 1 + 0.019 * breath + 0.025 * sigh, 1 + 0.016 * breath + 0.026 * sigh)
     const wave = p.water * sin(t * 1.68 + index)
     turn('back', 0, wave * 0.065, 0)
