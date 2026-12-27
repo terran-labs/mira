@@ -156,8 +156,8 @@ async function main(): Promise<void> {
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
     const lens = start.pose
-    const submerged = start.follow === 'manatee' && lens &&
-      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)
+    const submerged = Boolean(lens && terrain.liquidKindAt?.(lens.x, lens.z) !== 'lava' &&
+      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z))
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
       ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
@@ -395,6 +395,12 @@ async function main(): Promise<void> {
   })
 
   let worldAttached = false
+  let initialChoiceKind: string | undefined
+  let linkVehicle: 'buggy' | undefined
+  // Vehicles that stay planted on the seabed at rest by pure physics (#1259): Buggy (water.sink = 0.6),
+  // Omega (buoyancy = 0), and Tank (buoyancy = 0). Buoyant saved craft (Cyber, Jet, Hovercraft, Rey)
+  // float off the bed unless the visitor explicitly named `?vehicle=`.
+  const SEABED_VEHICLES = new Set(['buggy', 'buggy-syn3h', 'omega', 'tank'])
   let setPlayer!: (player: Vehicle) => void
   let terrain!: ReturnType<typeof createTerrain>
   let environment!: ReturnType<typeof createEnvironment>
@@ -443,9 +449,11 @@ async function main(): Promise<void> {
     await firstWorld.gap()
 
     const spawn = terrain.materializationPoint?.() ?? terrain.spawnPoint(0)
-    // An explicit vehicle wins, then a matching resume or the saved vehicle preference.
+    // An explicit vehicle wins, then an underwater link's seabed vehicle (#1259), then a matching resume or saved preference.
     const choice = readVehicleChoice()
-    const kind = resolveInitialVehicleKind(query.get('vehicle'), saved?.kind ?? choice.vehicleKind)
+    initialChoiceKind = choice.vehicleKind
+    linkVehicle = !saved && !query.has('vehicle') && linkStart.underwater && !SEABED_VEHICLES.has(choice.vehicleKind) ? 'buggy' : undefined
+    const kind = resolveInitialVehicleKind(query.get('vehicle') ?? linkVehicle, saved?.kind ?? choice.vehicleKind)
     const initialConfig = resolveVehicleConfig(kind, direct ? direct.config : choice.vehicleConfigs?.[kind] ?? 0)
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
@@ -910,7 +918,8 @@ async function main(): Promise<void> {
     // The lobby may have changed the vehicle after this one spawned. Rebuilding every system
     // that holds the player is riskier than a reload this close to the demo, so reload.
     // A pending automatic resume may still match once the room resolves its world.
-    if (!query.has('vehicle') && !pendingResume && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
+    const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
+    if (!query.has('vehicle') && !pendingResume && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) {
       // The entry intent, not the cleaned bar: it may hold the world the player was invited to.
       const url = lobbyAddress.vehicleReloadURL(asked, currentPlanet().id)
       if (proposeAlpineCreation) {
@@ -1153,7 +1162,8 @@ async function main(): Promise<void> {
     if (joined) return
     const player = slot.current
     // Vehicle swap reloads in join(); do not preconnect a socket that will be abandoned.
-    if (!query.has('vehicle') && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
+    const keepLinkVehicle = Boolean(linkVehicle && player.kind === linkVehicle && shell.vehicleKind === initialChoiceKind)
+    if (!query.has('vehicle') && !keepLinkVehicle && shell.vehicleKind !== player.kind && !(shell.vehicleKind === 'buggy-syn3h' && player.kind === 'buggy')) return
     const asked = shell.room || roomFromQuery(query)
     // Saved worlds and seed-named links mint a fresh parallelRoomName() inside join().
     if (isDefaultRoom(asked) && (shell.enteringSavedWorld || namesItsOwnWorld(query, worldSeed.value))) return

@@ -106,8 +106,8 @@ export function linkCameraHold(camera: LinkCameraRig, wrap: () => number = () =>
         // The first touch of the controls, once the vehicle stands at the start: back to the vehicle's own camera.
         if (touched && hold.x !== undefined) { hold = undefined; camera.releaseArm(); return }
         const size = wrap(), near = (d: number) => size > 0 ? d - Math.round(d / size) * size : d
-        // As far as the animal has walked from where it was planned to be, so far the lens goes with it.
-        const from = hold.still ? undefined : hold.from, mx = subject && from ? near(subject.x - from.x) : 0, mz = subject && from ? near(subject.z - from.z) : 0
+        // As far as the animal has walked from where it was planned to be, so far the lens goes with it (unless anchored to a fixed site).
+        const from = hold.still || pose.fixed ? undefined : hold.from, mx = subject && from ? near(subject.x - from.x) : 0, mz = subject && from ? near(subject.z - from.z) : 0
         const my = subject && from ? subject.y - from.y : 0
         // In the copy of a repeating world that the vehicle stands in.
         const tx = x + near(pose.x + mx - x), tz = z + near(pose.z + mz - z)

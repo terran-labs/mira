@@ -6,6 +6,8 @@ export interface MeetEntry {
   planet: RecipeId
   /** Who lives there, as its planet's card says it before "here" (`LinkStart.says`): "Polar bears live". */
   lives: string
+  /** True when the link begins on the seabed, where buoyant saved craft would float away before the visitor drives (#1259). */
+  underwater?: boolean
 }
 /**
  * Every animal the link accepts: only those that are in this build. The lobby reads this table, so it imports no family.
@@ -35,6 +37,9 @@ export const MEET = {
   bigfoot: { planet: 'alpine', lives: 'Bigfoot lives' },
   elk: { planet: 'alpine', lives: 'Elk live' },
   waft: { planet: 'swamp', lives: 'Two Wafts tend their garden' },
+  'garden-eel': { planet: 'archipelago', lives: 'Garden eels live', underwater: true },
+  octopus: { planet: 'archipelago', lives: 'A day octopus lives', underwater: true },
+  pufferfish: { planet: 'archipelago', lives: 'Pufferfish rake sand circles', underwater: true },
 } as const satisfies Record<string, MeetEntry>
 export type MeetAnimal = keyof typeof MEET
 export const MEET_ANIMALS = Object.keys(MEET) as MeetAnimal[]
