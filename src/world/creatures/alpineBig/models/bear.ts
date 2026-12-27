@@ -91,16 +91,16 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
   }, {rings:14, nearRings:20, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
   const blink = lids(ctx, body, b, eyes, fur)
   if (cub) {
-    // The glossy pupil is near only. Keep a dark centre on the same gaze
-    // bone when the middle eye becomes part of the coat draw.
+    // A dark rim surrounds the glossy pupil up close. At middle distance
+    // the pupil drops out, so close the rim over the iris on the same bone.
     body.over(fixed(root, b.gaze))
     for (const eye of eyes) {
       const { at, way, up, unit } = eye
       const rim = (depth: number, radius: number) =>
         [...at.clone().addScaledVector(way, depth * unit).toArray(), .9 * radius * unit, 1.13 * radius * unit]
-      body.loft([], 0x090707, {
+      body.loft([rim(.08, .91), rim(.25, .76)], 0x090707, {
         middlePoints: [rim(.18, .77), rim(.44, .66), rim(.54, .005)],
-        near: true, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
+        near: true, nearRings: 10, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
       })
     }
   }
