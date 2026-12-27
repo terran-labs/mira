@@ -28,7 +28,7 @@ export function perchOf(bank: GlassBank, i: number) {
 
 /** The ash words, their walking lanes and the whole choir court all use these clearings.
  * Use the original surveyed lava level, including on a late join after a host raised it. */
-export function* glassBankSteps(ctx: WorldFaunaContext, herd?: CreaturePlan): Generator<SliceStep, GlassBank | undefined> {
+export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: CreaturePlan): Generator<SliceStep, GlassBank | undefined> {
   const { data, sampler, arrival } = ctx
   const { size, seed, lava, settings } = data
   const singer = singerPlace(data)

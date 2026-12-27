@@ -133,7 +133,7 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       [-.027,.38,s*.087,.038,.019],[-.084,.364,s*.078,.011,.011],
     ],plumage,{rings:7,nearRings:10,steps:2,fixedUp:[0,1,0]})
   }
-  feathers.finish(false,groom(ctx,{
+  const comb = groom(ctx,{
     hairs:[620,220,36,0],length:.018,root:.97,tip:1.15,
     thick:p=>p.x>.355 || p.y<.28 ? 0 : p.x<-.2 ? .35 : 1,
     lie(p,n,random,along,hair) {
@@ -144,7 +144,8 @@ export const emberling: EmberlingBuilder = (ctx, root, legs, hipHeight, variant)
       hair.lift = .57
       return p.x>.25 ? .007 : .014+.009*random()
     },
-  }))
+  })
+  feathers.finish(false,(g,level) => { comb(g,level) })
 
   const brush: Plume[] = [], crown: Plume[] = []
   for (let j=-3;j<=3;j++) {

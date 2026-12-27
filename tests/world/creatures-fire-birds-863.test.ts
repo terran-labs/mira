@@ -39,7 +39,7 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const plants = firePlants(sampler,0), arrival = new Arrival(data,sampler,clear,plants)
   const liquidHeightAt = (x:number,z:number) => lavaSurfaceAt(data.lava,x,z,0)
   const start = performance.now()
-  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt} as WorldFaunaContext))
+  const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt}))
   expect(at).toBeDefined()
   if (!at) return
   console.info('Fire bank',at,'survey ms',performance.now()-start,'singer',singerPlace(data))
