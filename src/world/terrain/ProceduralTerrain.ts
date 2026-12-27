@@ -1152,6 +1152,10 @@ export class ProceduralTerrain implements Terrain {
     this.seam = followers
   }
 
+  prepareArrivalColliders(x: number, z: number): void {
+    this.caverns.syncColliders(x, z)
+  }
+
   /**
    * The wrapping world, each physics step.
    *

@@ -202,6 +202,8 @@ export interface Terrain {
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
+  /** Make the ground solid at the final link, save or pad position before revealing it. */
+  prepareArrivalColliders?(x: number, z: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
