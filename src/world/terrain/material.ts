@@ -2829,11 +2829,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
 
   // A place's own fields, as the two world layers below read them: the terrain hands in its pixel's, a
   // plant's foot hands in its own (#1067). `road` is what a road or a pad does to the layer; bare ground has none.
-  type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode; up: GroundNode }
+  type GroundPlace = { y: GroundNode; big: GroundNode; mid: GroundNode; fine: GroundNode; cliff: GroundNode; rockAmount: GroundNode }
   type RoadOver = { paved: GroundNode; rut: GroundNode; keep: GroundNode }
 
   /** Black obsidian flows over Fire's rust soil, laid onto `out` by `mask` (evalKalraithObsidian, #690). */
-  const paintObsidian = (out: GroundNode, mask: GroundNode, place: GroundPlace, road?: RoadOver, bedTone?: GroundNode | null): void => {
+  const paintObsidian = (out: GroundNode, mask: GroundNode, place: GroundPlace & { up: GroundNode }, road?: RoadOver, bedTone?: GroundNode | null): void => {
     const { y, big, mid, fine, cliff, rockAmount, up } = place
     const obs = mask.toVar()
     If(obs.greaterThan(0.005), () => {
@@ -3216,7 +3216,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (withBadlands) {
         // Badlands regional geological variety (#690): alkali salt flats, dark basalt caprock, and ribbed
         // hoodoo strata, harmonizing roads gently with each province so tracks never look pasted on.
-        paintBadlandsProvinces(out, curBadlandsProv, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount, up: vec3(surfaceNormal).y }, {
+        paintBadlandsProvinces(out, curBadlandsProv, { y: p.y, big, mid, fine, cliff, rockAmount: base.rockAmount }, {
           paved, rut, keep: withRouteLook ? float(1).sub(curLookPat.z.mul(uLookOn).mul(0.8)) : float(1),
         }, { shift: curBed ? float(curBed.x) : null })
       }
