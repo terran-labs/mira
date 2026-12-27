@@ -154,7 +154,7 @@ async function mountFamily(id: string, world: string, phone: boolean) {
   setDayClock(() => clock)
   profile.value = phone ? 1 : 2
   try {
-    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: seaLevel, leads: leads.plan })
+    const made = family.create({ data, sampler, game: game as unknown as Game, liquidHeightAt: () => 0, leads: leads.plan })
     // The game makes a large family a piece a frame. Here nobody is driving meanwhile.
     const cast: CastMember = Symbol.iterator in made ? drain(made) : made
     for (const name of ASKED) cast.whereabouts?.(name, EPOCH)
@@ -162,10 +162,14 @@ async function mountFamily(id: string, world: string, phone: boolean) {
     for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
     const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
-    // The manatees and the glass birds are sculpted once the world is in view, a piece a frame, and the birds wait for
-    // their glass to have been drawn as well.
+    // The manatees and the glass birds are sculpted once the world is in view, a piece a frame, and none of a family is
+    // drawn before all of them are ready and the camera is near. The birds wait for their glass to have been drawn as well.
     game.worldInView = !drawnBy(scene).size
-    for (let frame = 1; frame < LATE && !drawnBy(scene).size; frame++) {
+    const drawn = () => [...drawnBy(scene).values()].some(shown)
+    for (let frame = 1; game.worldInView && frame < LATE && !drawn(); frame++) {
+      let near = false
+      forEachWildlife((x, y, z) => { if (!near) camera.position.set(x, y + 3, z); near = true })
+      camera.updateMatrixWorld()
       run(EPOCH + frame / 60, 1 / 60)
       scene.traverse(node => { if (node.name === 'Wildlife glass warm-up') (node.onAfterRender as () => void)() })
       await nextFrame()
