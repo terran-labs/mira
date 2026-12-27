@@ -66,7 +66,7 @@ import {
   KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
-  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
+  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM, RIB_FULL,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
 } from './cliffGeology'
 import {
@@ -1127,7 +1127,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     bedWave(pN),
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
-  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid)).toVar()
+  // The glass worlds mirror their relief, and in half precision its steps are wider than a pixel: rows of white dots (#898).
+  const glassWorld = (): boolean => biomeKalraith || biomeSeam
+  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid), undefined, glassWorld).toVar()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
@@ -2614,7 +2616,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const x = bedIn.x.fract().mul(2).sub(1).toVar(), x2 = x.mul(x).toVar()
         const tall = bedIn.w.mul(0.55).add(0.45)
-        let nose: GroundNode = float(1).sub(x2.mul(x2)).mul(tall)
+        // Glass mirrors the crease under a ledge as a string of beads, so there the nose rounds off as its lip nears a pixel (#898).
+        const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
+        let nose: GroundNode = float(1).sub(curve).mul(tall)
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
         // thickness, so no groove or step runs on past it. A joint is a cut.
         if (stateIn && rockBase) {
@@ -3555,12 +3559,21 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       ? shoreWet.mul(float(1).sub(smoothstep(0.04, 0.1, float(1).sub(vec3(surfaceNormal).y)))).mul(0.5).toVar()
       : shoreWet
     const wetted = (r: GroundNode): GroundNode => withWetShore ? wetGroundRoughness(r, mid, sheenWet) : r
+    // Volcanic glass: narrow polished bands catch grazing light. Tracks and pads are left alone. It goes in ahead of
+    // `steadyHighlight`: taken off afterwards it undid that guard on every ledge a pixel wide, which then mirrored the
+    // sky as a row of white dots (#898).
+    const withGlass = (r: GroundNode): GroundNode => {
+      if (!biomeKalraith && !biomeSeam) return r
+      const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
+      const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
+      return float(r).sub(polish.mul(cut)).max(0.11)
+    }
     if (!rich) {
       const plain = withTrack
         ? max(float(0.78), float(0.97).sub(cliff.mul(0.1)))
         : max(float(0.78), float(0.97).sub(cliff.mul(0.1)).sub(paved.mul(0.16)))
       const basePlain = withKalraith ? plain.sub(gloss).sub(curKalraithObs.mul(KALRAITH_OBSIDIAN_GLOSS * 0.75)).max(0.14) : plain.sub(gloss)
-      return steadyHighlight(withGlacial(wetted(withAscentIce(basePlain))), shadedNormal)
+      return steadyHighlight(withGlacial(wetted(withAscentIce(withGlass(basePlain)))), shadedNormal)
     }
     const shoreGloss = withLava ? invHermite(aboveSea, 1, 1 / 11).mul(glow).mul(0.12) : float(0)
     const roughPair = (Fn((_: unknown[], builder: GroundNode) => {
@@ -3647,7 +3660,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // A crack at a fault is rough and holds no highlight: polished rock would mirror the sky from inside it (#898).
     const crack = crackDark()
     const withCrack = (r: GroundNode): GroundNode => crack ? mix(r, float(1), crack) : r
-    if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(applyMarsRoughness(shipped))))), shadedNormal, glintNode)
+    if (!withGeo) return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(shipped)))))), shadedNormal, glintNode)
     // Cliff geology (issue 448): rock takes its beds' roughness, and close ground its grain's.
     const withGeology = Fn((_: unknown[], builder: GroundNode) => {
       const out = float(shipped).toVar()
@@ -3680,7 +3693,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       })
       return out
     })()
-    return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(applyMarsRoughness(withGeology))))), shadedNormal, glintNode)
+    return steadyHighlight(withGlacial(wetted(withAscentIce(withCrack(withGlass(applyMarsRoughness(withGeology)))))), shadedNormal, glintNode)
   }
 
   const buildNormal = (richSurface: boolean, withGeo = geologyOn, withRouteLook = biomeRouteLook, withSparkle = biomeSparkle, withGlint = biomeSnow || biomeSparkle, withMars = biomeMars, withTrack = biomeTrack, isLeanMobile = leanMobile) => {
@@ -3777,7 +3790,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
-          cliffH.addAssign(mx_noise_float(vec3(pN.x.mul(0.32), p.y.mul(0.68), pN.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
+          cliffH.addAssign(mx_noise_float(vec3(pN.x.mul(0.32), p.y.mul(0.68), pN.z.mul(0.32)).add(19), undefined, glassWorld).mul(0.32).mul(rCrag))
           if (!isLeanMobile) {
             const rGrit = resolved(1.8).toVar()
             If(rGrit.greaterThan(0.001), () => {
@@ -3917,10 +3930,6 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   const applyBank = () => {
     if (biomeKalraith || biomeSeam) {
       material.colorNode = vec3(material.colorNode as GroundNode).mul(curRift.w)
-      // Narrow polished bands catch grazing light. Leave tracks and pads alone.
-      const polish = curKalraithObs.mul(float(1).sub(max(curRoadPad.paved, max(curRoadPad.padMask, curRoadPad.padShoulder))))
-      const cut = curRift.w.sub(1).mul(0.33).add(biomeSeam ? 0.41 : 0.13)
-      material.roughnessNode = float(material.roughnessNode as GroundNode).sub(polish.mul(cut)).max(0.11)
     }
     const crack = crackDark(), hollow: GroundNode = crack ? float(bakedAo).mul(float(1).sub(crack.mul(FAULT_CRACK.shade))) : bakedAo
     // Restore the original graph only when leaving a glazed or a cracked variant.

@@ -283,16 +283,16 @@ describe('bed breakup (#898)', () => {
       [1.0, 0.6, 0.35, 0.8],   // medium-range cliff where thin beds fade before massive beds
       [1.0, 0.6, 0.75, 0],     // farther cliff near the thin/massive pixel fade crossover
     ] as const) {
-      for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
-        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+      for (const glass of [false, true]) for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
+        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
         let worst = 0
         for (let b = db; b <= 30; b += db) {
-          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
           expect(Number.isFinite(now)).toBe(true)
           worst = Math.max(worst, Math.abs(now - last))
           last = now
         }
-        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} at (${x},${z})`).toBeLessThan(maxStep)
+        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} glass=${glass} at (${x},${z})`).toBeLessThan(maxStep)
       }
     }
   })
@@ -425,4 +425,21 @@ describe('the bed breakup switch reaches the drawn ground (#898)', () => {
       } finally { geo.dispose(); ground.dispose() }
     })
   }
+
+  // The bug this catches: glass mirrors its relief, and lumps read in half precision step wider than a pixel up close, so
+  // Fire's slopes shone with rows of white dots. Other worlds keep the cheaper noise for the same lumps.
+  it('reads the lumps of the glass worlds in full precision where the device draws in half', () => {
+    const ground = createTerrainMaterial(), geo = new T.PlaneGeometry(4, 4, 2, 2)
+    try {
+      const n = geo.getAttribute('position').count
+      geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
+      geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
+      for (const [look, glass] of [[0, true], [5, true], [3, false]] as const) {
+        ground.setLook(look, look === 0, false, 1e6)
+        const { vertex, fragment } = buildStages(new T.Mesh(geo, ground.material), T.WGSLNodeBuilder, [], ['shader-f16'])
+        expect(fragment.includes('fn simplex3F32'), `look ${look}`).toBe(glass)
+        expect(shaderScopeErrors(vertex, fragment, 'wgsl'), `look ${look}`).toEqual([])
+      }
+    } finally { geo.dispose(); ground.dispose() }
+  })
 })
