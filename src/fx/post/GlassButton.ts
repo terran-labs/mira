@@ -343,9 +343,10 @@ export class GlassButton {
       let sat: number
       if (this.flatMode) {
         rgba = flatFillRgba(currentTint(), !isCard && pressed, !isCard && active)
-        const isOpenCard = isCard && b.classList.contains('is-open')
-        blurPx = isOpenCard ? 18 : 14
-        sat = isOpenCard ? 1.35 : 1.25
+        // Android Flat paints these surfaces here instead of using CSS backdrop filters.
+        const cardFrost = isCard ? b.classList.contains('is-open') : b.matches(pressable)
+        blurPx = cardFrost ? 18 : 14
+        sat = cardFrost ? 1.35 : 1.25
       } else {
         const token = active || pressed ? '--glass-body-on' : hovered ? '--glass-body-hover' : '--glass-body'
         rgba = isCard ? CARD_RGBA : readGlassTint(style.getPropertyValue(token).trim())

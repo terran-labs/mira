@@ -524,11 +524,12 @@ export class Shell implements System {
   private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
   private lastWorldBiome = ''
 
-  /** Keep the shell's biome palette tokens in sync with the active world for in-world modals (#774). */
+  /** Touch controls mount beside the shell, so neither root inherits the other's palette. */
   private syncWorldBiome(recipe = currentPlanet().id): void {
     if (recipe === this.lastWorldBiome) return
     this.lastWorldBiome = recipe
     applyWorldBiomePalette(this.element, recipe)
+    applyWorldBiomePalette(this.touch.element, recipe)
   }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
@@ -678,7 +679,6 @@ export class Shell implements System {
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
-    this.syncWorldBiome()
     document.body.append(this.element); document.body.classList.add('has-game-shell')
     this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
@@ -733,6 +733,7 @@ export class Shell implements System {
     })
     this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.layout)
+    this.syncWorldBiome()
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
     this.touch.tag = {
