@@ -34,7 +34,6 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       mira.game.quality.setAuto(false)
       mira.game.quality.setLevel(3)
     })
-    await page.waitForFunction(() => Number(document.documentElement.dataset.gfx) > 0 && document.querySelector('.mira-shell').dataset.uiFrost === 'on')
     const tap = (locator) => touch ? locator.tap() : locator.click()
     const menu = page.locator('.lobby-menu-button')
     const compact = await menu.isVisible()
@@ -123,26 +122,6 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
     assert.ok(cardOrder.includes('lobby-scene'), `${mode}: advanced scene settings follow the common cards`)
     assert.match(await panel.locator('.wi-card[data-section=sound] .wi-sum').textContent(), /Music \d+% · Master \d+%/)
 
-    const panelFilters = await panel.evaluate(el => {
-      const shell = el.closest('.mira-shell'), root = document.documentElement
-      const filter = node => getComputedStyle(node).backdropFilter || getComputedStyle(node).webkitBackdropFilter
-      const normal = filter(el)
-      const nested = [...el.querySelectorAll('.wi-glass, button')].map(filter)
-      const toggle = (node, name, value) => {
-        const saved = node.getAttribute(name)
-        node.setAttribute(name, value)
-        const off = filter(el)
-        if (saved === null) node.removeAttribute(name)
-        else node.setAttribute(name, saved)
-        return off
-      }
-      return { normal, nested, lowest: toggle(root, 'data-gfx', '0'), shed: toggle(shell, 'data-ui-frost', 'off'), driveShed: toggle(root, 'data-drive-glass', 'shed') }
-    })
-    assert.match(panelFilters.normal, /blur\(/, `${mode}: Flat Settings card carries backdrop frost at full quality`)
-    assert.ok(panelFilters.nested.every(value => value === 'none'), `${mode}: Flat Settings controls carry no additional filter`)
-    assert.deepEqual([panelFilters.lowest, panelFilters.shed, panelFilters.driveShed], ['none', 'none', 'none'])
-    await page.screenshot({ path: `${out}/${mode}-flat-settings.png` })
-
     // Glass: Style and Tint, and the Liquid style's tuning in one fold, closed at first, there only
     // at Liquid. Bug caught: Liquid's sliders shown at Flat, where they do nothing, or
     // missing at Liquid (the owner, 22 November 2026).
@@ -179,6 +158,34 @@ for (const mode of ['desktop', 'phone', 'landscape', 'ipad-portrait', 'ipad-land
       return [defaultTint(GLASS_FLAT), defaultTint(GLASS_LIQUID)]
     })
     await checkTint(flatTint)
+    // Flat's frost, read with everything that may shed it held at full: which level this
+    // machine settles at is not the question here.
+    const panelFilters = await panel.evaluate(el => {
+      const shell = el.closest('.mira-shell'), root = document.documentElement
+      const filter = node => getComputedStyle(node).backdropFilter || getComputedStyle(node).webkitBackdropFilter
+      const held = [[root, 'data-gfx', '2'], [root, 'data-drive-glass', 'on'], [shell, 'data-ui-frost', 'on']].map(([node, name, full]) => {
+        const saved = node.getAttribute(name)
+        node.setAttribute(name, full)
+        return () => saved === null ? node.removeAttribute(name) : node.setAttribute(name, saved)
+      })
+      const normal = filter(el)
+      const nested = [...el.querySelectorAll('.wi-glass, button')].map(filter)
+      const toggle = (node, name, value) => {
+        const saved = node.getAttribute(name)
+        node.setAttribute(name, value)
+        const off = filter(el)
+        if (saved === null) node.removeAttribute(name)
+        else node.setAttribute(name, saved)
+        return off
+      }
+      const read = { normal, nested, lowest: toggle(root, 'data-gfx', '0'), shed: toggle(shell, 'data-ui-frost', 'off'), driveShed: toggle(root, 'data-drive-glass', 'shed') }
+      for (const restore of held) restore()
+      return read
+    })
+    assert.match(panelFilters.normal, /blur\(/, `${mode}: Flat Settings card carries backdrop frost at full quality`)
+    assert.ok(panelFilters.nested.every(value => value === 'none'), `${mode}: Flat Settings controls carry no additional filter`)
+    assert.deepEqual([panelFilters.lowest, panelFilters.shed, panelFilters.driveShed], ['none', 'none', 'none'])
+    await page.screenshot({ path: `${out}/${mode}-flat-settings.png` })
     await offerTintReset(flatTint)
     await page.waitForFunction(() => {
       const section = document.querySelector('#lobby-settings .wi-card[data-section="glass"]')
