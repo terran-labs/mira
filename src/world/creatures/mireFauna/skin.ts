@@ -1,5 +1,5 @@
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three/webgpu'
-import { materialColor, mix, positionWorld, smoothstep, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { materialColor, mix, positionWorld, smoothstep, step, texture, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { surfaceOffsetNode } from '../../water/sideOfSurface'
 import { materials, type Coat } from '../worldFauna/sculpt'
@@ -13,8 +13,11 @@ export function wetCoat({palette,mobile}: Coat, water: number) {
   const level = uniform(water)
   const offset: typeof positionWorld.y = mobile ? positionWorld.y.sub(level) : surfaceOffsetNode(positionWorld,level).y
   const dry = smoothstep(-.014,.024,offset)
-  palette.fur.colorNode = materialColor.rgb.mul(mix(.52,1,dry))
-  palette.fur.roughnessNode = mix(.31,.9,dry)
+  // The capybara's bare nose uses the coat's diffuse sky light. Keep a
+  // little satin sheen even at the waterline, where wet fur turns glossy.
+  const nose = step(4,uv().x.negate())
+  palette.fur.colorNode = mix(materialColor.rgb.mul(mix(.52,1,dry)),vec3(1),nose)
+  palette.fur.roughnessNode = mix(mix(.31,.9,dry),.66,nose)
 }
 
 // The frog's skin is coloured by the mesh. Keep the coat texture on the
