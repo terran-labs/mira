@@ -1,7 +1,7 @@
 import * as THREE from 'three/webgpu'
-import { faunaShield } from '../../../../shared/faunaParams'
+import { faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import type { Game } from '../../../core/Game'
-import { worldVehicles } from '../../people'
+import { deflectVehicle, worldVehicles } from '../../people'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type ShieldActor } from '../shield'
@@ -55,9 +55,11 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     for (const field of shields) {
       const { root, actor, bounds, state } = field
       if (root.visible && faunaShield.value) {
-        // Show the same soft contact as other ground animals. The herd
-        // gives way, so the shield never applies an impulse to a car.
-        stepCreatureShield(state, actor, moving, seconds, 1, contact, undefined, cooldowns, size)
+        // A standing animal may have no time to step aside. Only moving
+        // vehicles reach this check, so a parked visitor stays put.
+        if (stepCreatureShield(state, actor, moving, seconds, faunaShieldBounce.value, contact, undefined, cooldowns, size)) {
+          deflectVehicle(contact.vehicleId, contact.vx, contact.vy, contact.vz, contact.wx, contact.wy, contact.wz)
+        }
         if (state.pulseSeq > field.pulse && !field.visual) {
           field.visual = pool.pop() ?? new CreatureShieldVisual(game.scene)
           field.visual.activateFromPool()
