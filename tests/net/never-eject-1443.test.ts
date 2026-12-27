@@ -145,9 +145,9 @@ describe('a made planet nobody is on for a while', () => {
       expect(worlds.forSocket(FAKE, now)).toBeNull()
       expect(worlds.canReport(FAKE, 1, 0)).toBe(false)
     }
-    // Back on it, it is listed again.
+    // Back on it, it is listed again (the list is made afresh every five seconds).
     expect(worlds.canReport(made.room, 1, 0)).toBe(true)
-    registry.report(made.room, 1, now, 'alpine', 1, 0, made.seed, 4242)
+    registry.report(made.room, 1, now += 5000, 'alpine', 1, 0, made.seed, 4242)
     expect(registry.publicDirectory(new URLSearchParams('recipe=alpine&order=recommended'), now, MAX_ROOM_PLAYERS)).toMatchObject({ total: 1 })
   })
 

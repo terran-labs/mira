@@ -3624,6 +3624,14 @@ export class NetClient implements System {
       case 'welcome': {
         this.micsRevision++
         this.mics.clear() // the room says again, after this, if anyone is in voice
+        const room = this.ctx.room
+        if (createdPublicRoom(room) && msg.room !== room) {
+          // Some other room's world: never taken, and no proof that ours is gone. A room server on
+          // another build can answer so for a while. Drive on here and ask again (#1443).
+          this.onDisconnect(true)
+          this.conn.reconnectSoon(Math.min(5000, 250 * 2 ** Math.min(this.busyRetries++, 5)))
+          break
+        }
         const sierraWelcome = msg.params['terrain.kind'] === KIND_ALPINE && msg.params['terrain.alpineAscent'] === 1
           && msg.params['terrain.alpineRelief'] === ALPINE_SIERRA_SETTINGS['terrain.alpineRelief']
         if (this.offeredSierra && msg.alpineRelief4 !== true && !sierraWelcome) {
@@ -3631,17 +3639,7 @@ export class NetClient implements System {
           reloadForNewProtocol()
           break
         }
-        const room = this.ctx.room
-        if (createdPublicRoom(room)) {
-          if (msg.room !== room) {
-            // Some other room's world: never taken, and no proof that ours is gone. A room server on
-            // another build can answer so for a while. Drive on here and ask again (#1443).
-            this.onDisconnect(true)
-            this.conn.reconnectSoon(Math.min(5000, 250 * 2 ** Math.min(this.busyRetries++, 5)))
-            break
-          }
-          clearPublicWorldClaim(room)
-        }
+        if (createdPublicRoom(room)) clearPublicWorldClaim(room)
         this.hostTerm++
         longFrames.event('network.welcome')
         this.welcomedAt = performance.now()
