@@ -213,7 +213,7 @@ uGlobal.onRenderUpdate(({ renderer }) => {
   if (renderer && ddgiGpuState.global.x > 0.5) uploadDdgiBuffer(renderer)
 })
 
-const ddgiStorage = storage(ddgiGpuState.buffer, 'vec4', ddgiGpuState.buffer.count).toReadOnly()
+const ddgiStorage = storage(ddgiGpuState.buffer, 'vec4').toReadOnly()
 
 // ---------------------------------------------------------------------------------------
 // Shared TSL Octahedral Math & 2-Cascade Probe Lookup
