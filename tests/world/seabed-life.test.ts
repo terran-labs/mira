@@ -14,6 +14,7 @@ import { sharedTerrain } from './sharedTerrain'
 import { waterRootedContact, waterShaftContact } from '../../shared/previewParams'
 import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
 import { setFrondParting } from '../../src/world/terrain/SeabedLife'
+import { REEF_FISH } from '../../src/world/terrain/reefFish'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -111,12 +112,56 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       }
       // A school keeps one pace: fish that each kept their own would scatter round the loop.
       const paces = new Map<string, Set<number>>()
+      const kinds = new Map<string, number>()
       for (const f of a.fish) {
         const key = `${f.cx},${f.cz}`
+        if (biome !== 'archipelago') expect(f.species).toBeUndefined()
+        else {
+          expect(f.species).toBeDefined()
+          if (!kinds.has(key)) kinds.set(key, f.species!)
+          expect(f.species).toBe(kinds.get(key))
+        }
         paces.set(key, (paces.get(key) ?? new Set()).add(f.speed))
       }
       for (const set of paces.values()) expect(set.size, `${biome} school pace`).toBe(1)
     }
+  })
+
+  it('packs every visible reef fish exactly once into the draw for its species', () => {
+    applyPlanet('archipelago', 1)
+    snapSeaLevel()
+    const data = sharedTerrain(1, currentTerrainSettings())
+    const scene = new THREE.Scene()
+    const life = new SeabedLife(scene, new HeightSampler(data))
+    try {
+      const fish = buildSeabedLifeLayout(data, 0, 1, false).fish
+      const id = (name: string, phase: number) => name + '/' + Math.fround(phase)
+      for (const density of [1, .5, 1]) {
+        params.set(waterSeabedLife.def.id, density)
+        life.update()
+        const schools = new Map<string, string[]>()
+        for (const f of fish) {
+          const key = `${f.cx},${f.cz}`
+          if (!schools.has(key)) schools.set(key, [])
+          schools.get(key)!.push(id(REEF_FISH[f.species!].name, f.phase))
+        }
+        const expected = [...schools.values()].flatMap(g => g.slice(0, Math.round(g.length*density)))
+        const drawn: string[] = [], kinds = new Set<string>()
+        scene.traverseVisible(mesh => {
+          if (mesh.name !== 'seabed-fish') return
+          const kind = mesh.userData.reefKind
+          expect(kinds.has(kind)).toBe(false)
+          kinds.add(kind)
+          const g = (mesh as THREE.Mesh<THREE.InstancedBufferGeometry>).geometry
+          const triangles = g.index!.count / 3
+          expect(triangles).toBeLessThanOrEqual(324 * 1.2)
+          if (density === 1) console.info(kind, triangles, 'triangles per fish,', g.instanceCount, 'fish')
+          for (let i = 0; i < g.instanceCount; i++) drawn.push(id(kind, g.attributes.fishOrbit.getZ(i)))
+        })
+        expect(kinds.size).toBe(REEF_FISH.length)
+        expect(drawn.sort()).toEqual(expected.sort())
+      }
+    } finally { life.dispose() }
   })
 
   it('produces zero seabed life on dry, lava-sea, or frozen-sea worlds', () => {
