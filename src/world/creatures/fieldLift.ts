@@ -22,6 +22,7 @@ export interface FieldLift {
   id?: number; rest: number
   /** How far the feet have unfolded onto a parked roof, and each sole's height relative to the highest. */
   planted: number; soles: number[]
+  roof?: RoofContact
   /** How far off its place it still is, metres and radians, when word of a stand came after that had begun; and how fast it goes home. */
   x: number; z: number; turn: number; pace: number
   /** Where its pose had it last. */
@@ -122,12 +123,39 @@ function overlaps(v: Comer, at: CreaturePose, scale: number, x: number, z: numbe
 }
 
 let canopy: Surface | undefined
-const roofSoles: number[] = []
-/** Use the surface under each hoof, not the top of the box around the entire vehicle.
- * The Buggy's glass arches outside the solid ridge. Sample the same generated dome there. */
-function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, delta: (from: number, to: number) => number, soles: number[]): number {
+/** Copy the glass triangles during body construction, before the first encounter. */
+export function prepareBuggyCanopy(): Surface {
+  if (!canopy) {
+    const parts = buildCanopy(0).map(p => p.geometry)
+    canopy = Surface.from(parts)
+    for (const part of parts) part.dispose()
+  }
+  return canopy
+}
+
+interface RoofContact {
+  car: Comer; rotation: Quaternion
+  x: number; z: number; hx: number; hz: number; scale: number
+  feet: { x: number; z: number }[]
+  top: number; soles: number[]
+}
+
+/** The Buggy's glass arches outside the solid ridge. Measure the higher surface at each hoof. */
+function roofUnder(last: RoofContact | undefined, v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, scale: number, delta: (from: number, to: number) => number): RoofContact {
+  const rotation = new Quaternion().copy(body.rotation()).normalize()
+  // Measure from the last sample so slow drift adds up. A small turn can
+  // move the end of the roof even when the chassis centre stays still.
+  if (last && last.car.chassis === body && last.car.vehicle === v.vehicle && last.scale === scale &&
+    last.car.top === v.top && last.car.beam === v.beam && last.car.long === v.long && last.car.under === v.under) {
+    const car = last.car, radius = Math.hypot(v.long, v.beam, Math.max(v.top, v.under))
+    const travel = Math.hypot(v.x - car.x, v.y - car.y, v.z - car.z) + radius * rotation.angleTo(last.rotation)
+    const step = Math.hypot(at.x - last.x, at.z - last.z) + scale * BODY.ahead * Math.hypot(at.hx - last.hx, at.hz - last.hz)
+    const mm = .001
+    if (travel < mm && step < mm && at.feet.every((p, i) => Math.hypot(p.x - last.feet[i].x, p.z - last.feet[i].z) < mm)) return last
+  }
+  const soles: number[] = []
   const height = v.long + v.beam + v.top + v.under, down = new RAPIER.Ray({ x: 0, y: v.y + height, z: 0 }, { x: 0, y: -1, z: 0 })
-  const inverse = new Quaternion().copy(body.rotation()).invert(), dir = new Vector3(0, -1, 0).applyQuaternion(inverse)
+  const inverse = rotation.clone().invert(), dir = new Vector3(0, -1, 0).applyQuaternion(inverse)
   const surface = (x: number, z: number) => {
     down.origin.x = v.x + x; down.origin.z = v.z + z
     let y = -Infinity
@@ -138,9 +166,8 @@ function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePo
       if (hit >= 0) y = Math.max(y, down.origin.y - hit)
     }
     if (v.vehicle === 'buggy') {
-      canopy ??= Surface.from(buildCanopy(0).map(p => p.geometry))
       const origin = new Vector3(x, height, z).applyQuaternion(inverse)
-      const hit = canopy.ray([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z], height * 2)
+      const hit = prepareBuggyCanopy().ray([origin.x, origin.y, origin.z], [dir.x, dir.y, dir.z], height * 2)
       if (hit) y = Math.max(y, down.origin.y - origin.distanceTo(new Vector3(...hit.point)))
     }
     return y
@@ -159,7 +186,8 @@ function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePo
   }
   // A hoof beyond the roof cannot reach down to a bumper or the road.
   for (let i = 0; i < soles.length; i++) soles[i] = highest - soles[i] <= .5 * scale ? soles[i] - highest : 0
-  return Number.isFinite(highest) ? highest : v.y + v.top
+  return { car: { ...v }, rotation, x: at.x, z: at.z, hx: at.hx, hz: at.hz, scale,
+    feet: at.feet.map(({ x, z }) => ({ x, z })), top: Number.isFinite(highest) ? highest : v.y + v.top, soles }
 }
 
 /**
@@ -227,10 +255,11 @@ export function stayPut(ride: FieldLift, was: CreaturePose, at: CreaturePose, de
 export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, ahead: number, vehicles: readonly Comer[], dt: number,
   delta: (from: number, to: number) => number, land: CreatureGround, later: (t: number) => Pick<CreaturePose, 'x' | 'z' | 'hx' | 'hz'>): boolean {
   // The clock has jumped and it is somewhere else altogether: whatever held it up is not here.
-  if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined })
+  if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined, roof: undefined })
   ride.px = at.x; ride.pz = at.z
   if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0
   let soon = Infinity, to = 0, asked = false, parked = false
+  let contact: RoofContact | undefined
   // On its way home it is seen somewhere else than its place, and a vehicle must go through neither.
   const c = Math.cos(ride.turn), s = Math.sin(ride.turn)
   const seen = ride.x !== 0 || ride.z !== 0 ? { ...at, x: at.x + ride.x, z: at.z + ride.z, hx: at.hx * c - at.hz * s, hz: at.hx * s + at.hz * c } : undefined
@@ -247,12 +276,15 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
       if (!it) continue
       if (it.soon < soon) { soon = it.soon; ride.id = v.id }
       const rest = !!it.parked && !seen
-      const need = rest && v.chassis ? roofUnder(v, v.chassis, at, scale, delta, roofSoles) - at.y : it.roof + (rest ? 0 : OVER)
+      const roof = rest && v.chassis ? roofUnder(ride.roof, v, v.chassis, at, scale, delta) : undefined
+      const need = roof ? roof.top - at.y : it.roof + (rest ? 0 : OVER)
       if (need <= to) continue
-      to = need; parked = rest
-      if (rest) for (let i = 0; i < at.feet.length; i++) ride.soles[i] = v.chassis ? roofSoles[i] : 0
+      to = need; parked = rest; contact = roof
     }
   }
+  ride.roof = contact
+  if (contact) ride.soles = contact.soles
+  else if (parked) ride.soles.length = 0
   if (to > 0) { ride.rest = 0; ride.to = to } else { ride.rest += dt; if (ride.rest > HOLD) ride.to = 0 }
   // Off its place it goes there just over the ground: never dragging its hooves.
   const off = Math.hypot(ride.x, ride.z)

@@ -26,7 +26,7 @@ import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMar
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { CastFamily, CastMember } from '../cast'
 import { creatureKept, creatureRoom, followCreatureTrip, planHold, proposeCreatureTrip, retellCreatureEvents, type CreatureTripState } from '../events'
-import { applyFieldLift, comerOf, hangs, newFieldLift, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
+import { applyFieldLift, comerOf, hangs, newFieldLift, prepareBuggyCanopy, stayPut, stepFieldLift, type Comer, type FieldLift } from '../fieldLift'
 import { followGaze, type Gaze } from '../gaze'
 import { footShade, shadeGeometry } from '../groundShade'
 import { asideUntil, heedVehicle } from '../makeWay'
@@ -206,6 +206,9 @@ function* buildMountainGoats(made: { drop: () => void }, ctx: WorldFaunaContext)
     }
     yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, land)
     markStaticCurveTree(top)
+    yield
+
+    prepareBuggyCanopy()
     yield
 
     // Fit each one's field to its whole posed outline, standing square at the origin: where its band is does not matter here.

@@ -908,11 +908,18 @@ it('stand with all four hooves on the curved Buggy roof when the driver stops un
     Object.assign(member, { x, z, hx: 0, hz: -1 })
     const plan = { groups: [{ id: 0, stops: [], cycle: 60, phase: 0, members: [member] }] }
     const car = comerOf({ id: 7, x, y, z, heading: 0, vehicle: 'buggy', chassis: buggy.body, ...buggy.standingPlan(), under: buggy.restHeight() }, undefined, 0)
-    for (let k = 0; k < 5 / FRAME; k++) {
+    const tick = (k: number) => {
       creaturePose(plan, 0, 0, k * FRAME, level, pose)
       stepFieldLift(ride, pose, 1, goatAhead.def.default, [car], FRAME, straight, level, () => pose)
       applyFieldLift(ride, member, level, pose)
     }
+    let samples = 0
+    for (let k = 0; k < 5 / FRAME; k++) {
+      const last = ride.roof
+      tick(k)
+      if (ride.roof !== last) samples++
+    }
+    console.info('Roof measurements in five seconds at rest', samples)
     const gaps = pose.feet.map(foot => {
       const ray = new THREE.Raycaster(new THREE.Vector3(foot.x - x, 2, foot.z - z), new THREE.Vector3(0, -1, 0))
       const hit = ray.intersectObject(glass)[0]
@@ -922,6 +929,18 @@ it('stand with all four hooves on the curved Buggy roof when the driver stops un
     })
     console.info('Billy hoof gaps above Buggy glass, mm', gaps.map(gap => Math.round(gap * 1000)))
     for (const gap of gaps) expect(Math.abs(gap)).toBeLessThan(.02)
+
+    // Suspension settles half a millimetre per frame. Reusing the previous
+    // frame forever would leave every hoof three centimetres above the glass.
+    const before = pose.feet.map(foot => foot.y)
+    for (let k = 1; k <= 120; k++) {
+      car.y = y - Math.min(60, k) * .0005
+      buggy.body.setTranslation({ x, y: car.y, z }, true)
+      world.propagateModifiedBodyPositionsToColliders()
+      tick(5 / FRAME + k)
+    }
+    for (const [i, foot] of pose.feet.entries())
+      expect(Math.abs(before[i] - foot.y - .03), 'hoof follows the settling roof').toBeLessThan(.002)
   } finally { glass.geometry.dispose(); glass.material.dispose(); buggy.dispose(); world.free() }
 })
 
