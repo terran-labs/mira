@@ -104,7 +104,7 @@ export function siteMapRotation(site: readonly number[], scale: number, tilt: nu
     -Math.sin(pitch) * Math.sin(sum), Math.cos(pitch) * Math.cos(diff)]
 }
 
-type LobbyFailure = 'context' | 'shader' | 'lost'
+export type LobbyFailure = 'context' | 'shader' | 'lost'
 const RETRY_DELAYS = [350, 1400]
 
 export interface GalaxyOptions {

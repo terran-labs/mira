@@ -70,7 +70,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -4393,7 +4393,7 @@ export class Shell implements System {
   }
 
   /** The existing caption buttons keep their world actions and keyboard access during an outage. */
-  private showLobbyRecovery(reason?: Parameters<NonNullable<GalaxyOptions['onRecovery']>>[0]): void {
+  private showLobbyRecovery(reason?: LobbyFailure): void {
     const labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
     if (!reason && !this.element.classList.contains('galaxy-flat')) return
     this.element.classList.toggle('galaxy-flat', !!reason)

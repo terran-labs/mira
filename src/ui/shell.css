@@ -626,7 +626,8 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
   min-height: 44px; padding: 4px; border: 1px solid var(--s3-line-quiet); border-radius: var(--glass-control-radius);
   background: var(--glass-body); touch-action: pan-y; white-space: normal;
 }
-.mira-shell.galaxy-flat .galaxy-labels button.galaxy-label:not(#galaxy-caption):last-of-type { justify-self: center; }
+.mira-shell.galaxy-flat .saved-moons, .mira-shell.galaxy-flat .galaxy-world-focus-ring { display: none; }
+.mira-shell.galaxy-flat:not(.lobby-twins) .galaxy-label:nth-child(3n + 1 of .galaxy-label):nth-last-child(1 of .galaxy-label) { grid-column: 2; }
 /* Override even a previous frame's inline projection during a mid-session outage. */
 .mira-shell.galaxy-flat .galaxy-labels button[data-world] { translate: 0px 0px !important; }
 .mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption):is(:hover, :focus-visible) {
