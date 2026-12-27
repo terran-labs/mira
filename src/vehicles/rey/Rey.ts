@@ -318,7 +318,7 @@ export class Rey extends Vehicle {
   }
 
   protected override applyColors(): void {
-    this.rig.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+    this.rig.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin)
     this.energyHex = this.energyTint()
     this.hoverboard.setTint(this.energyHex)
     this.shieldVisual.setTint(this.energyHex)

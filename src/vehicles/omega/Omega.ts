@@ -644,7 +644,7 @@ export class Omega extends Vehicle {
 
   protected override bodyMass(): number { return this.massUnits }
   protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
-  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }
+  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }

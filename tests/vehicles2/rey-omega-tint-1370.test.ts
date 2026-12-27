@@ -1,7 +1,7 @@
 import * as T from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
-import { DEFAULT_TRIM } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../shared/protocol'
 import { vehicleShading } from '../../src/core/quality'
 import { createLiquidState } from '../../src/vehicles/lava'
 import { OmegaBody } from '../../src/vehicles/omega/omegaBody'
@@ -53,15 +53,21 @@ describe('Omega driver palette (#1370)', () => {
         expect(colours(seated)).toEqual(original)
 
         // Locate skin by a chosen tint so a palette reorder never invalidates this check.
-        truck.setColors('#1f4b8e', '#49e6ff', '#000000')
+        expect(original).toContain(0xef7719)
+        truck.setColors('#1f4b8e', '#bb2211', '#000000')
+        expect(colours(seated)).toContain(0xef7719)
+        truck.setColors('#1f4b8e', '#bb2211', '#000000', '#49e6ff')
         const skin = colours(seated).indexOf(0x49e6ff)
         expect(skin).toBeGreaterThanOrEqual(0)
         expect(packedColours(seated)).toContain(0x49e6ff)
         expect(packedColours(standing)).toContain(original[skin])
 
         truck.setColors('#1f4b8e', stock.accent)
-        expect(colours(seated)[skin]).toBe(new T.Color(stock.accent).getHex())
-        truck.setColors(stock.body, stock.accent, DEFAULT_TRIM)
+        expect(colours(seated)[skin]).toBe(0x49e6ff)
+        walker.setColors('#1f4b8e', stock.accent, '#777777', '#49e6ff')
+        expect(colours(standing)[skin]).toBe(0x49e6ff)
+        walker.setColors('#1768b4', '#49e6ff', DEFAULT_TRIM, DEFAULT_SKIN)
+        truck.setColors(stock.body, stock.accent, DEFAULT_TRIM, DEFAULT_SKIN)
         expect(colours(seated)).toEqual(original)
         expect(packedColours(seated)).toContain(original[skin])
         expect(packedColours(seated)).not.toContain(0x49e6ff)

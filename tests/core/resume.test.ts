@@ -12,6 +12,13 @@ import { defineParam, params, worldSeed } from '../../shared/params'
 const saved = (): ResumeSnapshot => ({ version: 1, savedAt: Date.now(), room: 'lobby', seed: 1, wasHost: true, world: {}, kind: 'buggy', colors: {body:'#123456',accent:'#abcdef'}, p:[10,12,20], q:[0,0,0,1], v:[1,2,3], w:[0,0,0], wingsOpen:true,special:true,cameraMode:2,timeOfDay:10 })
 afterEach(() => { vi.unstubAllGlobals(); params.set('world.seed', 1) })
 describe('resume validation', () => {
+  it('keeps a saved skin tone and accepts older saves or malformed optional skin', () => {
+    const s = saved()
+    for (const skin of [undefined, 'broken', '#21bfad']) {
+      const parsed = parseResume(JSON.stringify({ ...s, colors: { ...s.colors, skin } }))
+      expect(parsed?.colors).toEqual(skin === '#21bfad' ? { ...s.colors, skin } : s.colors)
+    }
+  })
   it('skips the pad arrival for the saved vehicle in the same room and world', () => {
     const s = saved()
     params.set('world.seed', s.seed)

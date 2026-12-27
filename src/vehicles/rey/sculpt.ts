@@ -30,7 +30,7 @@ export interface ReySculpt {
   update(boardBlend?: number, blink?: number, gaze?: number, grip?: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
-  setColors(body: string, accent: string, trim?: string): void
+  setColors(body: string, skinHex: string, trim?: string): void
   /** Release after removing showroom bindings. Removes the separately mounted head, too. */
   dispose(): void
 }
@@ -340,12 +340,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
 
   const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xdaccb9)
-  const setColors = (bodyHex: string, accent: string, trim?: string) => {
+  const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.suit.color.copy(colour).multiplyScalar(.62)
     if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
     else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
-    palette.skin.color.set(accent)
+    palette.skin.color.set(skinHex)
     tintJaw()
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)

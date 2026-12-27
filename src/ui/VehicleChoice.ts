@@ -2,7 +2,7 @@ import type { VehicleKind } from '../vehicles'
 import { isVehicleAvailable, isVehicleSelectable } from '../vehicles/available'
 import { sanitizeInGameConfig } from '../vehicles/configs'
 import { SIGNATURE_TINTS, type TintPair } from '../vehicles/tints'
-import { DEFAULT_TRIM } from '../../shared/protocol'
+import { cleanSkin, DEFAULT_SKIN, DEFAULT_TRIM } from '../../shared/protocol'
 
 export interface VehicleChoice {
   vehicleKind: VehicleKind
@@ -10,6 +10,8 @@ export interface VehicleChoice {
   accentColor: string
   /** The shared trim colour (issue 529), only when chosen: absent is gloss black (DEFAULT_TRIM). */
   trimColor?: string
+  /** One skin tone for the player across all vehicle choices. */
+  skinColor?: string
   /** Player-customised colours for signature vehicles (SIGNATURE_TINTS), keyed by vehicle kind. */
   vehicleTints?: Record<string, TintPair>
   /** Last chosen configuration per vehicle kind (only non-zero entries stored). */
@@ -96,28 +98,32 @@ export interface TintControlsOptions {
   onColor: (key: TintKey, value: string) => void
   onRandomize?: () => void
   onOpenPalette?: () => void
-  initial?: TintPair
+  initial?: PlayerTint
   signal?: AbortSignal
 }
 
 export interface TintControls {
   element: HTMLDivElement
   inputs: HTMLInputElement[]
-  sync(colors: TintPair): void
+  sync(colors: PlayerTint): void
 }
 
-/** The vehicle's three colours: body, accent and trim (issue 529). */
-export type TintKey = 'body' | 'accent' | 'trim'
+export type PlayerTint = TintPair & { skin?: string }
+export type TintKey = keyof PlayerTint
+const skinTones = [
+  ['Gecko Orange', DEFAULT_SKIN], ['Sand', '#e7b676'], ['Leaf', '#83bb43'],
+  ['Lagoon', '#21bfad'], ['Orchid', '#aa79e6'], ['Coral', '#eb5975'],
+] as const
 
-/** Shared vehicle colour controls (Body, Accent, Trim, Randomize, Palette) used by the Game card and V switcher modal. */
+/** Shared player colour controls used by the Game card and V switcher modal. */
 export function createTintControls(options: TintControlsOptions): TintControls {
   const listenerOpts = options.signal ? { signal: options.signal } : undefined
   const tint = document.createElement('div')
   tint.className = 'wi-tint'
   tint.setAttribute('role', 'group')
-  tint.setAttribute('aria-label', 'Vehicle colours')
+  tint.setAttribute('aria-label', 'Player colours')
   const inputs: HTMLInputElement[] = []
-  for (const [key, name] of [['body', 'Body'], ['accent', 'Accent'], ['trim', 'Trim']] as const) {
+  for (const [key, name] of [['body', 'Body'], ['accent', 'Accent'], ['trim', 'Trim'], ['skin', 'Skin Tone']] as const) {
     const swatch = document.createElement('label')
     swatch.className = 'wi-swatch'
     swatch.title = `${name} colour`
@@ -125,7 +131,7 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     input.type = 'color'
     input.dataset.tint = key
     input.setAttribute('aria-label', `${name} colour`)
-    if (options.initial) input.value = options.initial[key] ?? DEFAULT_TRIM
+    if (options.initial) input.value = options.initial[key] ?? (key === 'skin' ? DEFAULT_SKIN : DEFAULT_TRIM)
     input.addEventListener('input', () => options.onColor(key, input.value), listenerOpts)
     const caption = document.createElement('span')
     caption.textContent = name
@@ -133,6 +139,21 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     tint.append(swatch)
     inputs.push(input)
   }
+  const tones = document.createElement('div')
+  tones.className = 'wi-skin-tones'
+  tones.setAttribute('role', 'group')
+  tones.setAttribute('aria-label', 'Skin Tone presets')
+  const presets = skinTones.map(([name, color]) => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.title = name
+    button.setAttribute('aria-label', name)
+    button.setAttribute('style', '--tone: ' + color)
+    button.addEventListener('click', () => options.onColor('skin', color), listenerOpts)
+    tones.append(button)
+    return button
+  })
+  tint.append(tones)
   if (options.onRandomize || options.onOpenPalette) {
     const actions = document.createElement('span')
     actions.className = 'wi-tint-actions'
@@ -157,14 +178,17 @@ export function createTintControls(options: TintControlsOptions): TintControls {
     }
     tint.append(actions)
   }
-  const sync = (colors: TintPair) => {
+  const sync = (colors: PlayerTint) => {
+    const skin = colors.skin ?? DEFAULT_SKIN
+    presets.forEach((button, i) => button.setAttribute('aria-pressed', String(skinTones[i][1] === skin)))
     const active = typeof document !== 'undefined' ? document.activeElement : null
     for (const input of inputs) {
       const key = input.dataset.tint as TintKey
-      const value = key === 'trim' ? colors.trim ?? DEFAULT_TRIM : colors[key]
+      const value = key === 'skin' ? skin : colors[key] ?? DEFAULT_TRIM
       if (value && input.value !== value && active !== input) input.value = value
     }
   }
+  if (options.initial) sync(options.initial)
   return { element: tint, inputs, sync }
 }
 
@@ -252,6 +276,7 @@ export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): Veh
   // vehicle now hidden (the tank), land in the Buggy.
   const requested = value?.vehicleKind
   const kind = requested !== undefined && playVehicles().some(v => v.id === requested) ? requested : 'buggy-syn3h'
+  const skinColor = cleanSkin(value?.skinColor)
   const vehicleTints = cleanTints(value?.vehicleTints)
   const vehicleConfigs = cleanConfigs(value?.vehicleConfigs)
   return {
@@ -259,6 +284,7 @@ export function sanitizeVehicleChoice(value: Partial<VehicleChoice> | null): Veh
     bodyColor: validColor(value?.bodyColor, defaults.bodyColor),
     accentColor: validColor(value?.accentColor, defaults.accentColor),
     ...(validColor(value?.trimColor, DEFAULT_TRIM) !== DEFAULT_TRIM ? { trimColor: validColor(value?.trimColor, DEFAULT_TRIM).toLowerCase() } : {}),
+    ...(skinColor ? { skinColor } : {}),
     ...(vehicleTints ? { vehicleTints } : {}),
     ...(vehicleConfigs ? { vehicleConfigs } : {}),
   }

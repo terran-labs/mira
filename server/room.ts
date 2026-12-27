@@ -67,6 +67,7 @@ import {
   STATE_BYTES,
   type WireState,
   cleanColor,
+  cleanSkin,
   cleanTrim,
   cleanKind,
   cleanVehicleConfig,
@@ -905,7 +906,7 @@ export class Room {
         this.onDetonate(player, msg.shooter, msg.shot, msg.at, msg.cause, msg.victim)
         break
       case 'profile':
-        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim)
+        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim, msg.skin)
         if (typeof msg.shareLocation === 'boolean') this.onShareLocation(peer, player, msg.shareLocation)
         break
       case 'mute':
@@ -1499,6 +1500,7 @@ export class Room {
           ...vcfgOf(entry.info.vcfg),
           kind: cleanKind(entry.info.kind) ?? 'buggy', colors: cleanColors(entry.info.colors) ?? [...DEFAULT_COLORS],
           trim: cleanTrim(entry.info.trim),
+          skin: cleanSkin(entry.info.skin),
         })
         player.token = entry.token
         player.joinedAt = 0
@@ -1567,6 +1569,8 @@ export class Room {
         const heldVcfg = vcfgOf(info.vcfg).vcfg
         if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
         held.info.colors = cleanColors(info.colors) ?? held.info.colors
+        const heldSkin = cleanSkin(info.skin)
+        if (heldSkin) held.info.skin = heldSkin; else delete held.info.skin
         const heldTrim = cleanTrim(info.trim)
         if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
         if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
@@ -1583,6 +1587,7 @@ export class Room {
       ...vcfgOf(info.vcfg),
       kind: cleanKind(info.kind) ?? 'buggy', colors: cleanColors(info.colors) ?? [...DEFAULT_COLORS],
       trim: cleanTrim(info.trim),
+      skin: cleanSkin(info.skin),
     }
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
@@ -1851,6 +1856,7 @@ export class Room {
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
+      ...(cleanSkin(msg.skin) ? { skin: cleanSkin(msg.skin) } : {}),
       ...(cleanTrim(msg.trim) ? { trim: cleanTrim(msg.trim) } : {}),
       // Only a deliberate no is carried: absent means the bots may play.
       ...(msg.play === false ? { play: false } : {}),
@@ -2269,7 +2275,7 @@ export class Room {
     return bot
   }
 
-  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown): void {
+  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown, skin?: unknown): void {
     const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
@@ -2278,8 +2284,9 @@ export class Room {
     const n = name === undefined ? player.info.name : this.rename(player, name)
     const mayPlay = play === undefined ? player.info.play !== false : play !== false
     // A profile without `trim` (an older client) keeps the trim it has; one with it sets it, the default clearing it.
+    const tone = skin === undefined ? player.info.skin : cleanSkin(skin)
     const t = trim === undefined ? player.info.trim : cleanTrim(trim)
-    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && n === player.info.name && mayPlay === (player.info.play !== false)) return
+    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && tone === player.info.skin && n === player.info.name && mayPlay === (player.info.play !== false)) return
     if (k !== player.info.kind && player.session) {
       sessionKind(player.session, this.now(), k)
       player.sessionVersion = (player.sessionVersion ?? 0) + 1
@@ -2290,6 +2297,8 @@ export class Room {
     player.info.colors = c
     if (t) player.info.trim = t
     else delete player.info.trim
+    if (tone) player.info.skin = tone
+    else delete player.info.skin
     player.info.name = n
     const wasPlayOff = player.info.play === false
     if (mayPlay) delete player.info.play

@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
-import { DEFAULT_TRIM } from '../../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM } from '../../../shared/protocol'
 import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
@@ -146,14 +146,12 @@ export class ReyRig {
     }
   }
 
-  setColors(body: string, accent: string, trim?: string): string {
-    // Both factory palettes mean stock Rey. Omega's black accent is for its
-    // fittings, but a player can still choose a dark skin with a custom pair.
+  setColors(body: string, accent: string, trim?: string, skin = DEFAULT_SKIN): string {
+    // Factory paint keeps the linen suit. Skin follows the player even during paint transitions.
     const omega = SIGNATURE_TINTS.omega
     const standard = (body === '#1768b4' && accent === '#49e6ff')
       || (body === omega.body && accent === omega.accent)
     const armor = standard ? '#f2e5cf' : body
-    const skin = standard ? '#ef7719' : accent
     const boot = !trim || trim === DEFAULT_TRIM ? '#b1a89a' : trim
     for (const { sculpt, drape } of this.views) {
       sculpt.setColors(armor, skin, boot)

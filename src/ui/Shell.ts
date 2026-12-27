@@ -53,7 +53,7 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
+import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type PlayerTint, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
 import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
@@ -99,7 +99,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -1805,6 +1805,8 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
+  private resumedSkin?: string
+  get skinColor(): string { return this.resumedSkin ?? this.choice.skinColor ?? DEFAULT_SKIN }
   private resumedTint: Required<TintPair> | null = null
   private get tintKind(): VehicleKind { return this.started ? this.activeVehicleKind : this.choice.vehicleKind }
   private get chosenTint(): Required<TintPair> { return this.resumedTint ?? tintFor(this.choice, this.tintKind) }
@@ -1813,17 +1815,18 @@ export class Shell implements System {
   /** The trim colour (issue 529): gloss black until chosen. */
   get trimColor(): string { return this.chosenTint.trim }
   /** Set the entry swatches for the vehicle that actually spawned without changing preferences. */
-  entryTint(resume?: TintPair): Required<TintPair> {
+  entryTint(resume?: PlayerTint): Required<TintPair> {
+    this.resumedSkin = resume ? resume.skin ?? DEFAULT_SKIN : undefined
     this.resumedTint = resume ? { ...resume, trim: resume.trim ?? DEFAULT_TRIM } : null
     const tint = this.resumedTint ?? tintFor(this.choice, this.activeVehicleKind)
     this.tintTransition.jump({ body: tint.body, accent: tint.accent })
     return tint
   }
   /** The colours showing now: body and accent as they ease (tintTransition), and the trim, which changes at once. */
-  private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM }
-  private currentColors(): { body: string; accent: string; trim: string } {
+  private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM, skin: DEFAULT_SKIN }
+  private currentColors(): Required<PlayerTint> {
     const c = this.tintTransition.current, out = this.shownColors
-    out.body = c.body; out.accent = c.accent; out.trim = this.trimColor
+    out.body = c.body; out.accent = c.accent; out.trim = this.trimColor; out.skin = this.skinColor
     return out
   }
   get playerName(): string { return cleanPlayerName(this.nameInput.value) || 'Explorer' }
@@ -3015,13 +3018,18 @@ export class Shell implements System {
   private vehicleSwitcherTintSync: (() => void) | null = null
   private setTint(key: TintKey, value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    const next = { ...this.chosenTint, [key]: value.toLowerCase() }
-    this.resumedTint = null
-    setTintFor(this.choice, next, this.tintKind)
-    // A dragged picker paints at once; only Randomize eases. The easing carries body and accent only.
-    const now = this.chosenTint
-    this.tintTransition.jump({ body: now.body, accent: now.accent })
-    this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
+    if (key === 'skin') {
+      this.resumedSkin = undefined
+      this.choice.skinColor = value.toLowerCase()
+    } else {
+      const next = { ...this.chosenTint, [key]: value.toLowerCase() }
+      this.resumedTint = null
+      setTintFor(this.choice, next, this.tintKind)
+      this.tintTransition.jump({ body: next.body, accent: next.accent })
+    }
+    // A skin change during Randomize preserves the paint animation.
+    const now = this.tintTransition.current
+    this.onTint?.(now.body, now.accent, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
     this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true, this.trimColor) }, 200)
@@ -6853,8 +6861,8 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   // A colour picked in play repaints the local vehicle at once and, once settled, tells the room.
   shell.onTint = (body, accent, commit, trim) => {
     // A commit only announces: the vehicle already shows these colours, or is easing to them.
-    if (!commit) activePlayer.setColors(body, accent, trim)
-    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void } }).miraNet?.setProfile?.({ colors: { body, accent, ...(trim ? { trim } : {}) } })
+    if (!commit) activePlayer.setColors(body, accent, trim, shell.skinColor)
+    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: PlayerTint }): void } }).miraNet?.setProfile?.({ colors: { body, accent, trim, skin: shell.skinColor } })
   }
   // A rename in the Me card: this vehicle's own label and the room follow at once.
   shell.onRename = name => {
