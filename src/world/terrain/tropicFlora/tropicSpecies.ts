@@ -1,4 +1,5 @@
 import type { HardParts, HardRole } from '../hardParts'
+import { closeTubes, type Grid } from '../tubeJoin'
 import * as T from 'three/webgpu'
 function random(seed: number) {
   return () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
@@ -21,6 +22,7 @@ class Surface {
   uv: number[] = []
   botanics: number[] = []
   faces: number[] = []
+  grids: Grid[] = []
   /** Where a limb leaves its trunk: a point, the way the trunk faces there, and how much of that the limb takes. */
   joints: [number, T.Vector3, number][] = []
   /** What wood has in the leaf's place: 0, or below 0 by how many metres sooner its moss ends (tropicMaterial.ts). */
@@ -46,6 +48,7 @@ class Surface {
   }
   patch(n: number, m: number, tile: number, point: Point) {
     const start = this.pos.length / 3
+    this.grids.push([start, n, m])
     for (let j = 0; j <= m; j++)
       for (let i = 0; i <= n; i++) {
         this.vertex(tile, point, i / n, j / m)
@@ -140,6 +143,7 @@ class Surface {
     g.setAttribute('botanics', new T.InterleavedBufferAttribute(interleaved, 2, 5))
     g.setIndex(this.faces)
     g.computeVertexNormals()
+    closeTubes(g, this.grids)
     const normal = g.getAttribute('normal')
     for (const [i, facing, share] of this.joints) {
       const own = new V().fromBufferAttribute(normal, i)

@@ -1,16 +1,16 @@
 import * as T from 'three/webgpu'
-import { attribute, cameraPosition, fract, normalView, normalWorld, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
+import { attribute, cameraPosition, fract, normalView, positionViewDirection, positionWorld, smoothstep, uniform, uv, vec2, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { LateJob, type SliceStep } from '../../../core/sliced'
-import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 import { markStaticCurveTree } from '../../curve'
 import type { WorldPerson } from '../../people'
 import { nightVisNode } from '../../terrain/bioGlow'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
 import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
+import { fireLight, fireLightFor } from '../fireLight'
 import type { CreaturePlan } from '../plan'
 import { newCreaturePose } from '../pose'
 import { applyCreaturePose, trunkHeight } from '../rig'
@@ -34,23 +34,9 @@ export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
   return { sampled:NaN, walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }
 
-/** The local stretch of lava acts as a broad source below the bank.
- * Distance and incidence are evaluated on the skin, including in flight. */
-function bankLight(source: T.Vector3) {
-  const ray = uniform(source).sub(positionWorld)
-  const range2 = ray.dot(ray)
-  const facing = normalWorld.dot(ray).div(range2.max(.01).sqrt())
-  const falloff = nightVisNode.mul(hotExposureNode()).div(range2.mul(.0045).add(1))
-  const bounce = vec3(1,.29,.09).mul(falloff)
-  const tint = attribute('color','vec3').max(0).sqrt()
-  const coat = tint.mul(bounce).mul(facing.mul(.78).add(.29).max(.09))
-  const transmitted = bounce.mul(tint.add(.12)).mul(facing.abs().mul(.38).add(.24))
-  return { coat,transmitted }
-}
-
 /** The two surfaces of the sail share their colours. At a grazing
  * angle light travels through more glass and the panes darken. */
-function glassFilm(mobile: boolean, light?: ReturnType<typeof bankLight>) {
+function glassFilm(mobile: boolean) {
   const film = scenery(new T.MeshStandardNodeMaterial({
     name:'Glasswing silk', vertexColors:true, roughness:.45, transparent:true, depthWrite:true,
   }),mobile)
@@ -76,7 +62,8 @@ function glassFilm(mobile: boolean, light?: ReturnType<typeof bankLight>) {
   film.roughnessNode = worn.mul(.22).add(.44)
   film.opacityNode = pane.mul(grazing.mul(-.19).add(.26)).oneMinus()
   const daylight = window.add(glint).mul(day)
-  film.emissiveNode = light ? daylight.add(light.coat.mul(smoothstep(0,.09,glass).oneMinus())).add(light.transmitted.mul(pane)) : daylight
+  const { coat, transmitted } = fireLight()
+  film.emissiveNode = daylight.add(coat.mul(smoothstep(0,.09,glass).oneMinus())).add(transmitted.mul(pane))
   return film
 }
 
@@ -88,20 +75,14 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   const top = new T.Group(), batch = new FaunaBatch()
   top.name = 'Fire glass birds'
   top.visible = false
-  const citizens: { root:T.Group; bounds:ShieldEllipsoid; flyer:boolean; animate(t:number):void }[] = []
+  const citizens: { root:T.Group; bounds:ShieldEllipsoid; flyer:boolean; light:ReturnType<typeof fireLightFor>; animate(t:number):void }[] = []
   const films: {mesh:T.SkinnedMesh; root:T.Group; order:(left:boolean)=>void}[] = []
   const lamps = new Map<T.Group,T.Object3D>()
   let guards: ReturnType<typeof guardBodies> | undefined
-  const distance = (bank.shore ?? 0)+2
-  const lava = new T.Vector3(bank.x+distance*bank.hx,ground(bank.x,bank.z)-6,bank.z+distance*bank.hz)
-  const source = lava.clone()
   const palette = volcanicMaterials(mobile)
-  const light = bank.shore ? bankLight(source) : undefined
-  if (light) {
-    const tips = palette.fur.emissiveNode as T.Node<'vec3'>
-    palette.fur.emissiveNode = vec3(tips).add(light.coat)
-  }
-  const glass = glassFilm(mobile,light)
+  const glass = glassFilm(mobile)
+  // The emberling coat and the glasswing film both read the light from the first bone.
+  const reflect = (root:T.Group, height:number) => fireLightFor(root, sampler, height, game.renderer, ctx.lavaBanks, top.position)
   // The visible skins share the batch's padded skeleton length. A transparent
   // material on an ordinary mesh or a shorter skeleton would warm the wrong shader.
   batch.standIn(top,palette.fur,palette.polished,!mobile,22,ground)
@@ -139,7 +120,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
         const rest = newEmberlingFrame().look
         const bounds = batch.fitEllipsoid(root,[-1,0,1].map(turn => () =>
           model.pose({...rest,headYaw:turn,neck:1,crest:1,arms:1,tailYaw:.72*turn},0)),.025)!
-        citizens.push({root,bounds,flyer:false,animate(t) {
+        citizens.push({root,bounds,flyer:false,light:reflect(root,.34*member.spec.scale),animate(t) {
           applyCreaturePose(model.rig,member,body)
           model.pose(frame.look,t+i*2.4)
           const heat = .16+.17*(1+Math.sin(.84*t+i))+.38*bank.warmth*body.look
@@ -159,7 +140,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
         const spread = batch.fitEllipsoid(root,[-1,0,1].map(flap => () =>
           model.pose({...rest,legs:0,grip:0,spread:1,flap},0)),.04)!
         const bounds = {...folded}
-        citizens.push({root,bounds,flyer:true,animate(t) {
+        citizens.push({root,bounds,flyer:true,light:reflect(root,0),animate(t) {
           model.pose(f.pose,t)
           root.rotation.set(f.roll,-Math.atan2(f.hz,f.hx),f.pitch,'YZX')
           const grip = -model.perch.x*GLIDER_SIZE*f.pose.grip
@@ -209,7 +190,6 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
     if (!guards || !covered) return
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
-    source.copy(lava).add(top.position)
     const range = faunaRange.value
     view.copy(eye).sub(top.position)
     const visible = range > 0 && (view.x-bank.x)**2+(view.z-bank.z)**2 < (160*range+25)**2
@@ -225,6 +205,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       const d = view.distanceToSquared(root.position)
       const near = (mobile ? 4.6 : 7)*range*(flyer ? 1.9 : 1)
       root.visible = visible && d < ((mobile ? 92 : 150)*range*(flyer ? 1 : .55))**2
+      if (root.visible) bird.light(dt)
       root.userData.level = d < near*near ? 0 : d < (near*(faunaDetail.value ? 4 : 2.8))**2 ? 1 : 2
     }
     if (dt>0) {

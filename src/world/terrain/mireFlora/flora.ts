@@ -1,6 +1,7 @@
 import type { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
+import { closeTubes, type Grid } from '../tubeJoin'
 import { crownPetal, farCrownBud } from './crownPetals'
 
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
@@ -33,9 +34,11 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
     (tier === 2 ? .38 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5 * (1 - s ** 6)
   const random = rng(seed)
   const pos: number[] = [], pigment: number[] = [], glow: number[] = [], tissue: number[] = [], index: number[] = []
+  const grids: Grid[] = []
   // At a pointed end the whole row has the same position. Keep the UV seam
   // but omit the zero-area halves of the last quads in the distant mesh.
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample, pole?: 'base' | 'tip' | 'both') {
+    grids.push([pos.length / 3, nx, ny])
     for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
       const u = i / nx, v = j / ny, k = pos.length / 3
       const s = point(u, v)
@@ -246,6 +249,7 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
   for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))
   geo.computeVertexNormals()
+  closeTubes(geo, grids)
   geo.computeBoundingBox()
   return geo
 }
