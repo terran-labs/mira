@@ -924,7 +924,7 @@ function placeSpring(c: CavernPlacement): void {
 /** The original surface exclusions also seed the forest and the solid
  * boulders. Survey on scratch ground so a wider gallery cannot renumber
  * their slots or feed an excavated floor into the next site's search. */
-function* surveyCavernSitesSteps(data: TerrainData): Generator<SliceStep, TerrainData> {
+export function* surveyCavernSitesSteps(data: TerrainData): Generator<SliceStep, TerrainData> {
   const ground = { ...data, heights: data.heights.slice(), volcanic: data.volcanic.slice(), caverns: data.caverns?.slice() ?? [] }
   const options = ground.caverns
   const sampler = new HeightSampler(ground)
