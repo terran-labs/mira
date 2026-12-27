@@ -4,8 +4,11 @@ export interface HarpPart {
   x: number; y: number; z: number
   /** The pitch of each blade. */
   hz: readonly number[]
-  /** The strokes of this piece. Empty while nobody plays. */
+  /** The strokes of this piece, or what it answers a passer-by. Empty while it is silent. */
   notes: readonly { time: number; blade: number; force: number }[]
 }
+
+/** Seconds in which a blade's own note falls by 60 dB. */
+export const BLADE_RINGS = 3.6
 
 export const harpStage = { part: undefined as HarpPart | undefined }

@@ -68,7 +68,7 @@ import { CAMP_COOLDOWN, campContact, cushionCampBounce } from './yetiPassage'
 import { coatSlots, yetiCoats } from './yetiCoats'
 import { campHands, foldKnees, restHands } from './yetiHands'
 import { HARP_REACH, harpBody, harpGaze, harpGesture, harpHand, newHarpGesture, type HarpHeld } from './yetiHarpPlay'
-import { FROST_AHEAD, harpPoint, harpStayAt } from './yetiHarpWalk'
+import { FROST_AHEAD, harpPoint } from './yetiHarpWalk'
 import { atFire, cueFor, gatheringWeight, newYetiCue, type YetiContext } from './yetiLife'
 import { YETI_FAMILY, YETI_RIDER, type YetiAge } from './yetiSpecies'
 import { keystoneCelebrationFor } from '../celebrations'
@@ -501,11 +501,6 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
       // Both hands and the eyes belong to the harp until the mallet lies in its rest again.
       turn = THREE.MathUtils.lerp(turn, harpGaze(tune), busy)
       alert *= 1 - busy; tilt *= 1 - busy; wave *= 1 - busy
-    }
-    // The young one who came along looks at the blades, and at a driver only for a moment.
-    const beside = harp?.harp.listener
-    if (beside?.index === one.index && !pose.moving && Math.hypot(pose.x - beside.x, pose.z - beside.z) < .3) {
-      turn = THREE.MathUtils.lerp(turn, turnTo(b, harp!.harp.x, harp!.harp.z), pose.rest * (1 - .6 * warmth))
     }
     look.alert = alert; look.tilt = tilt; look.wave = wave
     look.pace = Math.min(1, pose.speed / cruise); look.stride = pose.stride
@@ -1003,24 +998,21 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   // and the family was drawn 31 m off on a desktop and 46 m on a phone (preview round 20, 24 December 2026). The camp's
   // own check costs nothing when the clock has not moved. Asked for by name, since the camp is not in every build.
   const toClock = (plans as { syncCamp?: () => void }).syncCamp
-  // The harp's player, or the place it plays at while nobody does. The link brings the visitor by day, as a piece begins (#1437).
+  // The harp is met at any hour. By day it answers whoever drives past, so the visit starts beside that line (#1437).
   const atHarp = (t: number): Whereabouts | undefined => {
-    const { harp: site, yetiPlan } = plans, family = yetiPlan.groups[0]
-    const stay = site && harpStayAt(family, site, t), player = stay?.player ?? site?.day ?? site?.evening
-    if (!site || !player || !plans.yeti) return undefined
-    const { ground } = residents.yeti[player.index], home = plans.yeti
-    const at = planWhereabouts(yetiPlan, 0, player.index, t, ground)
-    if (!at) return undefined
+    const { harp: site, yetiPlan } = plans, home = plans.yeti
+    if (!site || !home) return undefined
+    const { ground } = residents.yeti[site.player.index]
     const about = (): MeetAbout => {
-      const out = family.members[player.index].legs.find(leg => leg.path === player.out.path)
-      const arrives = out && out.start + out.pre + out.move + out.post - (t + family.phase)
-      const frost = harpPoint(site, 0, -FROST_AHEAD)
+      const { visit } = site, eye = harpPoint(site, 1.6 * (visit?.side ?? 1), -5.4)
       return {
-        home: home.x, way: [...planWay(yetiPlan, 0, t, ground), site, frost],
-        ...(arrives === undefined ? {} : { hour: hourWhere(home.x, data.size, t + THREE.MathUtils.euclideanModulo(arrives, family.cycle)) }),
+        home: home.x, way: [...planWay(yetiPlan, 0, t, ground), site, harpPoint(site, 0, -FROST_AHEAD)],
+        ...(visit ? { view: { entry: visit, eye: { ...eye, y: ground(eye.x, eye.z) + 1.5 }, aim: { x: site.x, y: site.y + 1.15, z: site.z } } } : {}),
       }
     }
-    return { ...at, ...(stay ? {} : { x: player.x, y: ground(player.x, player.z), z: player.z, hx: player.hx, hz: player.hz }), keep: MEET_BIG, about }
+    // Its show side counts as its face, and both of its ends are to be in the picture.
+    const { x, y, z, hx, hz } = site, herd = [-1.1, 1.1].map(end => harpPoint(site, end, 0))
+    return { x, y, z, hx, hz, tall: 2.2, herd, keep: MEET_BIG, about }
   }
   const meet = (animal: string, t: number): Whereabouts | undefined => {
     toClock?.()

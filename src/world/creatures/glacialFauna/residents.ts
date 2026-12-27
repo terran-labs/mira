@@ -51,7 +51,7 @@ export interface ResidentPlans {
   /** Whole-family rest in the group clock, including a stopped evening. */
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
-  /** The ice harp and the two who play it, where there is room for one (#1437). */
+  /** The ice harp and the one who plays it in the evening, where there is room for one (#1437). */
   harp?: HarpSite
   bears: (ResidentHome | undefined)[]
   /** The shores the bears were tried at (`leadsMoveBears`). */
@@ -315,10 +315,8 @@ export class Residents {
 
   /** The harp's player stops for a car on its way or on its mark. Once it plays, it stays where it is. */
   private carsFor(one: Resident, vehicles: readonly WorldPerson[]): readonly Disc[] | undefined {
-    const { harp } = this.plans, player = harp?.evening?.index === one.index ? harp.evening
-      : harp?.day?.index === one.index ? harp.day : undefined
-    const { pose } = one
-    if (!player || (this.harp?.playing && this.harp.player === one.index) ||
+    const player = this.plans.harp?.player, { pose } = one
+    if (player?.index !== one.index || (this.harp?.playing && this.harp.player === one.index) ||
       this.dist(pose.x, pose.z, player.x, player.z) > 16) return
     this.parked.length = 0
     for (const car of vehicles) {

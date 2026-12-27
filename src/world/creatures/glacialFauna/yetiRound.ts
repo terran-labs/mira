@@ -13,7 +13,7 @@ import { hallTripSteps, type Hall, type HallTrip, type Trail } from './yetiHallW
 import { coatRadius } from './yetiCrowd'
 import { outsideTrack } from './yetiPassage'
 import { meadowTrails, misses, type Meadow } from './yetiForage'
-import { DAY_PLAYER, harpSteps, installEvening, reserveHarp, type HarpSite, type HarpWork } from './yetiHarpWalk'
+import { harpSteps, installEvening, reserveHarp, type HarpSite, type HarpWork } from './yetiHarpWalk'
 import { YETI_MAX_SLOPE } from './yetiSpecies'
 
 const span = (leg: CreatureLeg) => leg.pre + leg.move + leg.post
@@ -159,8 +159,7 @@ function shifted(leg: CreatureLeg, offset: number): CreatureLeg {
 }
 
 function campClock(home: ResidentHome, size: number, plan: (day: number, daylight: number, phase: number,
-  frozenDay: boolean, rest: { arrive: number; leave: number }, trip?: HallTrip, harp?: HarpSite) => void,
-trails: (Trail & { wait?: ReturnType<typeof end> })[] = []) {
+  frozenDay: boolean, rest: { arrive: number; leave: number }, trip?: HallTrip) => void, trails: Trail[] = []) {
   let trip: HallTrip | undefined, harp: HarpSite | undefined, verse = 0
   const rest = { arrive: 0, leave: 0 }
   let lastDay = NaN, start = NaN, epoch = NaN, night = NaN, spatial = NaN, lastSunset = NaN
@@ -185,21 +184,20 @@ trails: (Trail & { wait?: ReturnType<typeof end> })[] = []) {
     // A shortened day must still leave time for a real visit and for
     // night at the camp. Otherwise keep the ordinary meadow timetable.
     const visit = trip && day * 2/3 >= trip.outward + trip.inward + 34 ? trip : undefined
-    plan(day, daylight, phase, !day && local >= leave && local < gather, rest, visit, harp)
+    plan(day, daylight, phase, !day && local >= leave && local < gather, rest, visit)
     if (trip) trip.active = !!visit
     visit?.install(home.group, 2, rest.arrive-2)
     // The evening's pieces fall between the last return and the first departure.
-    if (harp?.evening) installEvening(home.group, harp.evening, Math.max(rest.arrive, daylight), rest.leave, verse)
+    if (harp) installEvening(home.group, harp.player, Math.max(rest.arrive, daylight), rest.leave, verse)
   }
   sync()
   return { rest, sync,
     /** The ice harp, last of all: nothing planned before it moves (#1437). */
-    *addHarp(work: Omit<HarpWork, 'group' | 'reverse' | 'approach' | 'paths' | 'waits'>, seconds: number) {
+    *addHarp(work: Omit<HarpWork, 'group' | 'reverse' | 'approach' | 'paths'>, seconds: number) {
       const paths: HarpWork['paths'] = trails.flatMap(({ i, back, forage }) =>
-        [{ i, path: back.path, trodden: true }, ...(forage ? [{ i, path: forage.path }] : [])])
+        [{ i, path: back.path }, ...(forage ? [{ i, path: forage.path }] : [])])
       if (trip) paths.push(...trip.lanes)
-      harp = yield* harpSteps({ ...work, group: home.group, reverse, paths, approach: i => entrance(work.site, i).approach,
-        waits: new Map(trails.flatMap(({ i, wait }) => wait && !trip?.includes(i) ? [[i, wait] as const] : [])) })
+      harp = yield* harpSteps({ ...work, group: home.group, reverse, paths, approach: i => entrance(work.site, i).approach })
       if (!harp) return
       verse = seconds
       reserveHarp(home.group, harp)
@@ -252,11 +250,6 @@ export function localRound(home: ResidentHome, site: YetiGathering, size: number
   })
 }
 
-/** Each walk along `path` with the walk back that follows it. */
-function pairsAt(legs: readonly CreatureLeg[], path: CreaturePath) {
-  return legs.flatMap((leg, i) => leg.path === path && legs[i + 1] ? [[leg, legs[i + 1]]] : [])
-}
-
 /** Give each transfer sole use of the entrance, including the turn to
  * sit. All decisions land on the room clock. creaturePose interpolates
  * each leg analytically, so there is no frame history to replay on join. */
@@ -283,7 +276,7 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
   const turnTime = (leg?: CreatureLeg) => leg ? span(leg) + .1 : 0
   const slot = ({ back, face }: typeof routes[number]) =>
     tick(span(back) + Math.max(turnTime(back.turn), turnTime(face)) + 2.2)
-  return campClock(home, size, (day, daylight, offset, frozenDay, rest, trip, ice) => {
+  return campClock(home, size, (day, daylight, offset, frozenDay, rest, trip) => {
     // Use twilight on shorter days, sharing the extra time evenly between
     // dawn and dusk. Keep a third of the day for rest even on long detours.
     const file = trip ? routes.filter(r => !trip.includes(r.i)) : routes
@@ -300,8 +293,6 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
       const { x, z, hx, hz } = site.seats[i]
       Object.assign(member, { x, z, hx, hz, legs: [] })
     })
-    const hours = { from: 0, until: 0 }
-    let join: (() => void) | undefined
     let left = 2 + (trip?.shared.leave ?? 0)
     let right = Math.floor(daylight * 60) / 60 - 2 - (trip?.shared.arrive ?? 0)
     // Reverse order on departure. On a short day the deeper seats stay
@@ -311,7 +302,7 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
       const duration = slot(file[k])
       if (!frozenDay && right - left < 2 * duration + 10) break
       const member = group.members[i], { spec } = member
-      let legs: CreatureLeg[] = []
+      const legs: CreatureLeg[] = []
       const add = (leg: CreatureLeg, start: number, previous: CreatureLeg) => {
         const before = end(previous.path)
         const turn = turnOnSpot(spec, before.x, before.z, before.hx, before.hz,
@@ -329,21 +320,15 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
       // The meadow stays active on long days and when the sun is held
       // overhead. Every trip returns to this walker's own starting place.
       const from = frozenDay ? 0 : left, until = frozenDay ? cycle : right
-      if (i === DAY_PLAYER) { hours.from = from; hours.until = until }
-      const harp = i === DAY_PLAYER ? ice?.day : undefined
-      const far = Math.max(forage ? span(forage) : 0, harp ? Math.max(span(harp.out), span(harp.back)) : 0)
-      if (far && until - from > 2 * far + 28 + spec.lag) {
-        const homeward = forage && legOn(reverse(forage.path), forage.gait, spec.scale, forage.speed, site.stop)
+      if (forage && until - from > 2 * span(forage) + 28 + spec.lag) {
+        const homeward = legOn(reverse(forage.path), forage.gait, spec.scale, forage.speed, site.stop)
         const visits = Math.max(1, Math.floor((until - from) / (150 + spec.lag * 2)))
         const period = (until - from) / visits
         const pause = 8 + spec.lag / 2
-        // One errand in three is a tune on the ice harp, and the only one is.
-        const errand = (j: number) => harp && (!forage || visits === 1 || j % 3 === 1) ? harp : { out: forage!, back: homeward! }
         for (let j = 0; j < visits; j++) {
-          const { out: go, back: come } = errand(j)
           const out = tick(from + period * j + pause)
-          add(go, out, legs.at(-1) ?? errand(visits - 1).back)
-          add(come, tick(from + period * (j + 1) - pause - span(come)), go)
+          add(forage, out, legs.at(-1) ?? homeward)
+          add(homeward, tick(from + period * (j + 1) - pause - span(homeward)), forage)
         }
       }
       if (!frozenDay) {
@@ -351,28 +336,7 @@ export function* campRoundSteps(home: ResidentHome, site: YetiGathering, size: n
         if (face) legs.push({ ...shifted(face, right + span(into) + .1), to: group.stops.length - 1 })
       } else if (!legs.length) Object.assign(member, end(back.path))
       member.legs = legs
-      if (i === ice?.listener?.index) join = () => {
-        // Those of its own errands that this one would cut into are left out. The turns between legs follow from the order.
-        const { out, back: home } = ice.listener!, first = Math.max(from, hours.from), last = Math.min(until, hours.until)
-        const errands = legs.filter(leg => leg.path !== back.path && leg.path !== into.path && !leg.still)
-        const pairs = errands.flatMap((go, j) => j % 2 ? [] : [[go, errands[j + 1]]])
-        for (const [go, come] of pairsAt(group.members[DAY_PLAYER].legs, ice.day!.out.path)) {
-          const mine = [shifted(out, tick(go.start + span(go) + 4 - span(out))), shifted(home, tick((come.turn ?? come).start + 5))]
-          const begins = mine[0].start - 5, ends = mine[1].start + span(mine[1]) + 5
-          if (begins < first || ends > last) continue
-          for (let j = pairs.length; j--;) if (pairs[j][0].start - 5 < ends && pairs[j][1].start + span(pairs[j][1]) + 5 > begins) pairs.splice(j, 1)
-          pairs.push(mine)
-        }
-        const middle = pairs.sort((a, b) => a[0].start - b[0].start).flat(), ending = legs.at(-1)!
-        const rest = legs.filter(leg => leg.path === into.path || (leg.still && leg === ending))
-        const leaving = legs.filter(leg => leg.path === back.path)
-        legs = leaving
-        for (const leg of middle) add({ ...leg, turn: undefined }, leg.start, legs.at(-1) ?? middle.at(-1)!)
-        for (const leg of rest) if (leg.still) legs.push(leg); else add(into, leg.start, legs.at(-1)!)
-        member.legs = legs
-      }
     }
-    join?.()
     if (left === 2 && !trip) rest.arrive = 0
   }, routes)
 }

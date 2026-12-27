@@ -53,7 +53,7 @@ it.each(seeds)('seats the whole family by dusk regardless of join time on %i', s
     // A visitor who joins during lunch must find everyone on their own
     // seat inside. Nobody turns back until the whole file is in the hall.
     // The evening's walks to the ice harp come after all of this and have their own test (#1437).
-    const tune = new Set([plans.harp?.evening, plans.harp?.day, plans.harp?.listener].flatMap(p => p ? [p.out.path, p.back.path, 'face' in p ? p.face?.path : undefined] : []))
+    const player = plans.harp?.player, tune = new Set([player?.out.path, player?.back.path, player?.face?.path])
     const own = (i: number) => group.members[i].legs.filter(l => !tune.has(l.path))
     const inHall = group.cycle + plans.campRest!.arrive / 2 - group.phase
     const occupied = new Set<number>()

@@ -678,6 +678,18 @@ describe('the ice harp', () => {
     voice.dispose()
   })
 
+  it('sounds a blade at once that a passing car has only just rung', () => {
+    const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), notes = [{ time: 1000, blade: 0, force: .5 }]
+    harpStage.part = { ...part, notes }
+    for (let i = 0; i < 60; i++) {
+      if (i === 30) notes.push({ time: 1002.49, blade: 1, force: .5 })
+      voice.update({ x: 0, y: 0, z: 0 }, true, 5 + i / 60, 1002 + i / 60)
+    }
+    const struck = fake.writes.filter(w => w.param === 'gain.gain' && w.method === 'setValueAtTime' && w.value === 0).map(w => w.time)
+    expect([...new Set(struck.map(t => +t.toFixed(6)))]).toEqual([5.5])
+    voice.dispose()
+  })
+
   it('says nothing far away, off, or of a stroke that is already past', () => {
     for (const [at, enabled, room] of [[500, true, 1000.8], [0, false, 1000.8], [0, true, 1003.4]] as const) {
       const fake = fakeContext(), voice = new HarpVoice(fake.context, fake.output), idle = voice.nodeCount

@@ -13,6 +13,7 @@ import { attribute, exp, float, floor, fract, max, mix, normalGeometry, position
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { fastNoise3 } from '../../core/shaderF16'
 import { nearestImage } from '../../../shared/wrap'
+import type { HarpNote } from './life/harpTune'
 import type { HarpHeld } from '../creatures/glacialFauna/yetiHarpPlay'
 import { FROST_AHEAD, FROST_HALF, harpPoint, type HarpSite } from '../creatures/glacialFauna/yetiHarpWalk'
 import { scenery } from '../creatures/worldFauna/sculpt'
@@ -30,9 +31,11 @@ type N = any // TSL node
 const SWEPT = 2.72, BANK = 3.35
 /** Metres at which the patch begins to fade into the snow, and is gone. */
 const FADE = [62, 88] as const
-/** Seconds for the frost to gather, and to let go before the next stroke. */
-const GATHER = .6, LETS_GO = .5
-/** Seconds in which a struck blade's light falls to a third. It is gone when the next note takes over the frost. */
+/** Seconds for the frost to gather, and to let go before the next stroke. Between quick strokes it takes these shares of the time. */
+const GATHER = .6, LETS_GO = .5, SHARE = .4
+/** However it is struck, frost neither comes nor goes in less than this, seconds. */
+const SOONEST = .15
+/** Seconds in which a struck blade's light falls to a third. */
 const RING = 1.5
 /** The rim of swept snow: where on the way out its foot, its crest and its far foot lie, and how high it stands, metres. */
 const RIM = [2.8, 3.06, 3.5] as const, RIM_HEIGHT = .13
@@ -92,7 +95,7 @@ function sweptIce(mobile: boolean, seed: number) {
     .mul(float(1).sub(smoothstep(FROST_HALF - .34, FROST_HALF - .04, max(p.x.abs(), p.y.abs()))))
     .mul(float(1).sub(smoothstep(front.sub(.5), front, reach)))
   // Grains a centimetre and a half wide, each at its own angle, as far off as an eye can part them.
-  const at = p.mul(68).toVar(), cell = floor(at), from = fract(at).sub(.5)
+  const at: N = p.mul(68).toVar(), cell: N = floor(at), from: N = fract(at).sub(.5)
   const one = fract(sin(cell.dot(vec2(12.9898, 78.233))).mul(43758.5453)).toVar()
   const fine = float(1).sub(smoothstep(.3, 1.1, at.x.fwidth().add(at.y.fwidth()))).toVar()
   const grain = mix(float(.62), one.mul(.75).add(.35).mul(float(1).sub(smoothstep(.09, .27, from.dot(from)))), fine)
@@ -119,10 +122,12 @@ function sweptIce(mobile: boolean, seed: number) {
  * fire always lies on the player's side, so what of its light goes into a blade is gathered at the edges on that side.
  */
 function bladeIce(mobile: boolean, fire: N) {
-  const struck = uniform(new THREE.Vector4(-1, 0, -1, 0))
+  // The light in each of the five, so that a quick run leaves them all glowing and none goes out at the next.
+  const first = uniform(new THREE.Vector4()), last = uniform(0)
   const m = scenery(new THREE.MeshStandardNodeMaterial({ name: 'Harp ice', vertexColors: true, metalness: 0 }), mobile)
   const blade: N = attribute('blade', 'float')
-  const lit: N = varying(blade.sub(struck.x).abs().lessThan(.5).select(struck.y, float(0)).add(blade.sub(struck.z).abs().lessThan(.5).select(struck.w, float(0))))
+  const lit: N = varying(blade.lessThan(.5).select(first.x, blade.lessThan(1.5).select(first.y,
+    blade.lessThan(2.5).select(first.z, blade.lessThan(3.5).select(first.w, last)))))
   const at: N = uv()
   const cloud: N = fastNoise3(vec3(at.mul(vec2(31, 19)), blade.mul(7.3))).toVar()
   // Where a slow noise crosses zero there is a thin sheet of white: a crack that runs up through the ice, seen from either side.
@@ -133,7 +138,7 @@ function bladeIce(mobile: boolean, fire: N) {
   const edge = smoothstep(.055, .125, at.x.abs()).toVar()
   const warm = vec3(fire).mul(normalGeometry.z.mul(.5).add(.5)).mul(edge.mul(.11).add(crack.mul(.05)).add(.012))
   m.emissiveNode = vec3(.2, .62, .72).mul(lit).mul(exp(at.dot(at).mul(-7)).mul(.7).add(edge.mul(.2)).add(.2)).add(warm) as unknown as THREE.Node<'vec3'>
-  return { material: m, struck }
+  return { material: m, first, last }
 }
 
 export interface IceHarp {
@@ -141,7 +146,8 @@ export interface IceHarp {
   readonly meshes: readonly THREE.Mesh[]
   /** Triangles of the harp near by, and of the patch. */
   readonly triangles: { harp: number; patch: number }
-  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>): void
+  /** `answers` are the notes it gives a passer-by, beside those of the piece that `held` has. */
+  update(seconds: number, eye: THREE.Vector3, held: Readonly<HarpHeld>, answers?: readonly HarpNote[]): void
   dispose(): void
 }
 
@@ -208,10 +214,13 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
   const meshes = [...levels.flat(), patch]
   const X = new THREE.Vector3(1, 0, 0), near = mobile ? 7 : 11, far = mobile ? 26 : 42
   let shown = -1, x = NaN, z = NaN
+  // The figure that lies on the ice, how far it has gathered and how much of it there is.
+  let figure: HarpNote | undefined, grown = 0, lies = 0, before = NaN
+  const light = [0, 0, 0, 0, 0]
   return {
     root, meshes,
     triangles: { harp: levels[2].reduce((sum, m) => sum + m.geometry.index!.count / 3, 0), patch: kept.length / 3 },
-    update(seconds, eye, held) {
+    update(seconds, eye, held, answers) {
       const nextX = nearestImage(harp.x, eye.x, size), nextZ = nearestImage(harp.z, eye.z, size)
       const moved = nextX !== x || nextZ !== z
       x = nextX; z = nextZ
@@ -224,13 +233,33 @@ export function createIceHarp({ harp, seed, mobile, size, cell, drawnGround, hei
       if (patch.visible) followSnow(x + frost.x - harp.x, z + frost.z - harp.z)
       swept.fade.value = 1 - smooth(distance, FADE[0], FADE[1])
 
-      const { turn } = held, i = turn.strokeBefore(seconds), note = turn.notes[i], before = turn.notes[i - 1]
-      const lit = (n?: typeof note) => n && seconds >= n.time ? n.force * Math.exp((n.time - seconds) / RING) : 0
-      ice.struck.value.set(note?.blade ?? -1, lit(note), before?.blade ?? -1, before?.blade === note?.blade ? 0 : lit(before))
-      const age = note ? seconds - note.time : 0
-      const { m, n, s } = figures[note?.blade ?? 0]
-      swept.figure.value.set(m, n, s, note ? smooth(age, 0, GATHER) * (1 - smooth(seconds, note.until - LETS_GO, note.until)) * (.75 + .25 * note.force) : 0)
-      swept.front.value = 6 * Math.min(1, age / GATHER)
+      light.fill(0)
+      let note: HarpNote | undefined
+      for (const list of [held.turn.playing ? held.turn.notes : undefined, answers]) if (list) for (const one of list) {
+        if (one.time > seconds) break
+        light[one.blade] = Math.max(light[one.blade], one.force * Math.exp((one.time - seconds) / RING))
+        if (!note || one.time >= note.time) note = one
+      }
+      ice.first.value.set(light[0], light[1], light[2], light[3])
+      ice.last.value = light[4]
+
+      // One figure at a time. The next begins to gather when the last has gone from the ice.
+      const dt = Math.min(1, Math.max(0, seconds - before || 0))
+      before = seconds
+      if (note && seconds >= note.until) note = undefined
+      let wanted = 0
+      if (figure && figure === note) {
+        const long = SHARE * (note.until - note.time)
+        grown = Math.min(1, grown + dt / Math.min(GATHER, long))
+        wanted = smooth(grown, 0, 1) * (1 - smooth(seconds, note.until - Math.min(LETS_GO, long), note.until))
+      }
+      lies += Math.max(-dt / SOONEST, Math.min(dt / SOONEST, wanted - lies))
+      if (figure !== note && lies <= 1e-4) { figure = note; grown = lies = 0 }
+      if (figure) {
+        const { m, n, s } = figures[figure.blade]
+        swept.figure.value.set(m, n, s, lies * (.75 + .25 * figure.force))
+        swept.front.value = 6 * grown
+      } else swept.figure.value.w = 0
 
       const mallet = levels[detail][2]
       if (mallet) {

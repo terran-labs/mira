@@ -3,10 +3,11 @@
  *
  * The camp, its seats and every errand are planned first and never move for it. The harp is then
  * fitted between them: on level ground, which the Yetis sweep clear down to the ice, off the roads, the
- * plants and every trodden path, clear of the arrival fan and the parked car. One adult goes there on an
- * errand by day, and a young one comes along to listen where its way is free. In the evening an old or a
- * grown one goes, from the seat beside the opening, the only one that can be left without passing a
- * neighbour. Where nothing fits there is no harp, and that world keeps its plan as it was.
+ * plants and every trodden path, clear of the arrival fan and the parked car. In the evening an old or a
+ * grown one goes there from the seat beside the opening, the only one that can be left without passing a
+ * neighbour. By day the family has no room in its round for the trip, and the harp answers whoever drives
+ * past (yetiCamp/life/harpAnswer.ts). Where nothing fits there is no harp, and that world keeps its plan
+ * as it was. Everything here follows from the camp's own plan, so a camp that moves takes its harp along.
  */
 import { glacialFissure } from '../../flora/glacialFissure'
 import { glacialFieldPhases } from '../../terrain/glacialFields'
@@ -32,17 +33,10 @@ export interface HarpSite {
   x: number; y: number; z: number
   /** The way the player faces, over the blades and the frost and away from the fire. Harp -Z. */
   hx: number; hz: number
-  day?: HarpPlayer
-  evening?: HarpPlayer
-  /** The young one who crouches beside the harp by day. */
-  listener?: HarpListener
-}
-
-export interface HarpListener {
-  index: number
-  x: number; z: number
-  out: CreatureLeg
-  back: CreatureLeg
+  /** Who plays it in the evening. */
+  player: HarpPlayer
+  /** Where a visitor's vehicle stands beside the line that rolls past the blades, if there is room for one. */
+  visit?: { x: number; z: number; side: 1 | -1 }
 }
 
 export interface HarpPlayer {
@@ -53,17 +47,15 @@ export interface HarpPlayer {
   back: CreatureLeg
   /** Seconds from leaving to standing at the harp, and from leaving that to being home again. */
   going: number; coming: number
-  /** The turn into its own seat, for the one who comes from the fire. */
+  /** The turn into its own seat. */
   face?: CreatureLeg
 }
 
-export const DAY_PLAYER = 1
-/** The young ones who go out by day, in the order in which they are asked along. */
-export const LISTENERS = [6, 2] as const
-/** Where a listener crouches in the harp's frame: past either end of the cradle, with the blades and the frost before it. */
-const BESIDE = [{ x: 2.6, z: .5 }, { x: -2.9, z: .5 }] as const
 /** On the left of the opening the old Yeti plays in the evening, on the right the adult by the car. */
 const EVENING = { [-1]: 9, [1]: 8 } as const
+
+/** Places for a visitor in the harp's frame, the wanted one first: 9 to 11 m off, and past the end of the swept ice. */
+const VISITS = [[7.6, -5.2], [-7.6, -5.2], [8.6, -4.8], [-8.6, -4.8], [9.8, -5], [-9.8, -5], [7.6, -7], [-7.6, -7]] as const
 
 /** How far from the fire a harp may stand, metres. The nearest place that fits is taken. */
 const RADII = [17, 19, 21.5, 24, 27, 30, 34, 38, 42, 45] as const, FARTHEST = 45
@@ -78,7 +70,7 @@ const end = (path: CreaturePath) => pathSeat(path, true, { x: 0, z: 0, hx: 1, hz
 interface Ground {
   ground: (x: number, z: number) => number; free: Free; seed: number; size: number
   /** Told why each place that was tried is refused. */
-  refused?: (why: 'taken' | 'uneven' | 'path' | 'plant' | 'walk' | 'day' | 'listener') => void
+  refused?: (why: 'taken' | 'uneven' | 'path' | 'plant' | 'walk') => void
 }
 
 /**
@@ -112,8 +104,6 @@ export function harpGround(at: Pick<HarpSite, 'x' | 'z' | 'hx' | 'hz'>, { ground
   return sum / n
 }
 
-type Wait = { x: number; z: number; hx: number; hz: number }
-
 export interface HarpWork extends Ground {
   group: CreatureGroup
   site: YetiGathering
@@ -121,19 +111,13 @@ export interface HarpWork extends Ground {
   reverse: (path: CreaturePath) => CreaturePath
   /** The way out of the opening from a seat. */
   approach: (index: number) => Point[]
-  /**
-   * Every path the family already walks, the way to the cave among them. One that is `trodden` leads from a seat to
-   * its walker's place outside. The first adult is the last to go out on such a path and the first to come back, so
-   * while it is out the others stand at the ends of theirs (yetiRound.ts).
-   */
-  paths: { i: number; path: CreaturePath; trodden?: boolean }[]
-  /** Where each of those who go out by day waits outside the camp. */
-  waits: ReadonlyMap<number, Wait>
+  /** Every path the family already walks, the way to the cave among them. */
+  paths: { i: number; path: CreaturePath }[]
 }
 
-/** Both walks if there is such a place, else the best place with one of them. Pieces, for the loader. */
+/** The nearest place that fits and that its player can reach. Pieces, for the loader. */
 export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | undefined> {
-  const { group, site, meadow, ground, seed, size, reverse, paths, waits, refused } = work
+  const { group, site, meadow, ground, seed, size, reverse, paths, refused } = work
   if (!group.grid || group.members.length < 10) return
   const { hearth: h, approach: a } = site
   const phases = glacialFieldPhases(seed)
@@ -144,7 +128,8 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
   const plants = meadow.plants.filter(p => Math.hypot(p.x - h.x, p.z - h.z) < FARTHEST + 14 + p.reach)
   const { n, cell, corner, clearance, clearPath } = group.grid
 
-  const walkable = (path: CreaturePath, index: number, evening: boolean, beside?: CreaturePath) => {
+  /** Everybody else sits at the fire while this one is on its way. */
+  const walkable = (path: CreaturePath, index: number) => {
     const { spec } = group.members[index], body = spec.species.radius * spec.scale, coat = coatRadius(index)
     let last = 0
     for (let k = 0; k < path.n; k++) {
@@ -162,12 +147,8 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
     if (clearPath && !clearPath(path, body)) return false
     if (!misses(path, site.parking, 3.3 + body) || !misses(path, h, 1.99 + coat)) return false
     if (plants.some(p => !misses(path, p, p.reach + coat))) return false
-    // Everybody else is at the fire in the evening. By day the others are out, each at its place or about near it.
-    if (evening) return [-1, 1].every(s => misses(path, at(s, Math.atan2(4.98, 5.94), Math.hypot(4.98, 5.94)), coat + .34)) &&
+    return [-1, 1].every(s => misses(path, at(s, Math.atan2(4.98, 5.94), Math.hypot(4.98, 5.94)), coat + .34)) &&
       site.seats.every((seat, j) => j === index || misses(path, seat, coat + coatRadius(j)))
-    if (beside && !apart(path, beside, coat + coatRadius(DAY_PLAYER))) return false
-    return paths.every(({ i, path: other, trodden }) => i === index ||
-      (trodden ? misses(path, end(other), coat + coatRadius(i)) : apart(path, other, coat + coatRadius(i))))
   }
 
   /** Round the camp at `radius` to the angle of the harp, then straight out to the mark, facing `o` there. */
@@ -179,35 +160,19 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
     return chain
   }
 
-  const player = (index: number, path: CreaturePath, home?: { x: number; z: number; hx: number; hz: number }): HarpPlayer => {
+  const player = (index: number, path: CreaturePath, home: { x: number; z: number; hx: number; hz: number }): HarpPlayer => {
     const { spec } = group.members[index], { scale, species } = spec
     const speed = Math.min(.84, species.walk.speed * scale), to = group.stops.length - 1
     const out = legOn(path, species.walk, scale, speed, to), back = legOn(reverse(path), species.walk, scale, speed, to)
     const mark = end(path)
-    out.turn = home && turnOnSpot(spec, home.x, home.z, home.hx, home.hz, path.hx[0], path.hz[0], to)
+    out.turn = turnOnSpot(spec, home.x, home.z, home.hx, home.hz, path.hx[0], path.hz[0], to)
     back.turn = turnOnSpot(spec, mark.x, mark.z, mark.hx, mark.hz, back.path.hx[0], back.path.hz[0], to)
     const last = end(back.path)
-    const face = home && turnOnSpot(spec, home.x, home.z, last.hx, last.hz, home.hx, home.hz, to)
+    const face = turnOnSpot(spec, home.x, home.z, last.hx, last.hz, home.hx, home.hz, to)
     return { index, x: mark.x, z: mark.z, hx: mark.hx, hz: mark.hz, out, back, face,
       going: turning(out.turn) + span(out), coming: turning(back.turn) + span(back) + turning(face) }
   }
 
-  /** A way for one who is already outside, from where it waits on this `side` of the camp. */
-  const fromOutside = (index: number, side: number, angle: number, r: number, mark: Point, o: Point, beside?: CreaturePath) => {
-    const wait = waits.get(index)
-    if (!wait) return
-    const u = side * ((wait.x - h.x) * a.z - (wait.z - h.z) * a.x), v = (wait.x - h.x) * a.x + (wait.z - h.z) * a.z
-    if (!(u > 0)) return
-    const { spec } = group.members[index]
-    for (const radius of [12.9, 14.2, 16.5]) {
-      const path = track(round([wait], Math.atan2(u, v), side, angle, Math.min(radius, r - PLAYER_BEHIND - 2.4), mark, o),
-        () => false, () => true, h, spec.species.turnRadius * spec.scale)
-      if (path && walkable(path, index, false, beside)) return path
-    }
-  }
-
-  let best: HarpSite | undefined
-  // The nearest place that both players can reach, else the nearest for the evening's, else for the day's.
   for (const r of RADII) for (const side of [-1, 1]) for (const angle of [1.31, 1.13, 1.49, 1.67, .97, 1.85, 2.03, 2.25, 2.5]) {
     yield
     const c = at(side, angle, r), o = { x: (c.x - h.x) / r, z: (c.z - h.z) / r }
@@ -219,46 +184,17 @@ export function* harpSteps(work: HarpWork): Generator<undefined, HarpSite | unde
     if (paths.some(({ i, path }) => !misses(path, c, CRADLE + coatRadius(i)) || !misses(path, frost, FROST + .4))) { refused?.('path'); continue }
     if (plants.some(p => Math.hypot(p.x - c.x, p.z - c.z) < p.reach + CRADLE || Math.hypot(p.x - frost.x, p.z - frost.z) < p.reach + FROST + .5)) { refused?.('plant'); continue }
     const mark = harpPoint(place, PLAYER_ACROSS, PLAYER_BEHIND)
-    const found: HarpSite = { ...place, y }
-    const evening = EVENING[side as -1 | 1], { spec } = group.members[evening]
+    const index = EVENING[side as -1 | 1], { spec } = group.members[index]
     for (const radius of [12.9, 14.2]) {
-      const path = track(round(work.approach(evening), .49, side, angle, Math.min(radius, r - PLAYER_BEHIND - 2.4), mark, o),
+      const path = track(round(work.approach(index), .49, side, angle, Math.min(radius, r - PLAYER_BEHIND - 2.4), mark, o),
         () => false, () => true, h, spec.species.turnRadius * spec.scale)
-      if (!path || !walkable(path, evening, true)) continue
-      found.evening = player(evening, path, site.seats[evening])
-      break
+      if (!path || !walkable(path, index)) continue
+      const visit = VISITS.map(([x, z]) => ({ ...harpPoint(place, x, z), side: x > 0 ? 1 as const : -1 as const })).find(p => work.free(p.x, p.z, 3.4) &&
+        Math.abs(ground(p.x, p.z) - y) < 1.2 && paths.every(({ i, path }) => misses(path, p, 3.3 + coatRadius(i))))
+      return { ...place, y, player: player(index, path, site.seats[index]), visit }
     }
-    yield
-    const day = fromOutside(DAY_PLAYER, side, angle, r, mark, o)
-    if (day) found.day = player(DAY_PLAYER, day)
-    else refused?.('day')
-    if (!found.evening && !found.day) refused?.('walk')
-    const worth = (s?: HarpSite) => s ? (s.evening ? 2 : 0) + (s.day ? 1 : 0) : 0
-    if (worth(found) > worth(best)) best = found
-    if (worth(best) < 3) continue
-    yield
-    // Somebody small comes along by day, if there is a free way to a place beside the harp.
-    for (const index of LISTENERS) for (const spot of BESIDE) {
-      const seat = harpPoint(place, spot.x, spot.z), ahead = harpPoint(place, .25 * spot.x, spot.z - 2.4)
-      const long = Math.hypot(ahead.x - seat.x, ahead.z - seat.z)
-      const path = fromOutside(index, side, angle, r, seat,
-        { x: (ahead.x - seat.x) / long, z: (ahead.z - seat.z) / long }, day)
-      if (!path) continue
-      const { scale, species } = group.members[index].spec, speed = Math.min(.84, species.walk.speed * scale), to = group.stops.length - 1
-      found.listener = { index, ...seat, out: legOn(path, species.walk, scale, speed, to), back: legOn(reverse(path), species.walk, scale, speed, to) }
-      return found
-    }
-    refused?.('listener')
-    return found
+    refused?.('walk')
   }
-  return best
-}
-
-/** Two paths keep `gap` between them all the way. Samples of one against the whole of the other. */
-function apart(a: CreaturePath, b: CreaturePath, gap: number): boolean {
-  const pad = gap + 4 * a.ds
-  for (let k = 0; k < a.n; k += 8) if (!misses(b, { x: a.x[k], z: a.z[k] }, pad)) return false
-  return misses(b, end(a), gap)
 }
 
 /** Side trips off the timetable go round the harp and the frost too. */
@@ -300,29 +236,25 @@ export function installEvening(group: CreatureGroup, player: HarpPlayer, dusk: n
   group.members[player.index].legs = legs
 }
 
-export interface HarpStay { player: HarpPlayer; evening: boolean; from: number; to: number }
+export interface HarpStay { player: HarpPlayer; from: number; to: number }
 
 /**
- * Who is at the harp by the timetable at room time `t`, and from when to when, in room seconds that
- * come out the same on every client however late it joined.
+ * Whether somebody is at the harp by the timetable at room time `t`, and from when to when, in room seconds
+ * that come out the same on every client however late it joined.
  */
-export function harpStayAt(group: CreatureGroup, harp: HarpSite, t: number): HarpStay | undefined {
-  const { cycle, phase, members } = group
+export function harpStayAt(group: CreatureGroup, { player }: HarpSite, t: number): HarpStay | undefined {
+  const { cycle, phase, members } = group, { legs } = members[player.index]
   const round = Math.floor((t + phase) / cycle), clock = t + phase - round * cycle
-  for (const [player, evening] of [[harp.evening, true], [harp.day, false]] as const) {
-    if (!player) continue
-    const { legs } = members[player.index]
-    for (let i = 0; i < legs.length; i++) {
-      if (legs[i].path !== player.out.path) continue
-      const next = legs[(i + 1) % legs.length]
-      const from = legs[i].start + span(legs[i])
-      let to = next.turn ? next.turn.start : next.start
-      if (to < from) to += cycle
-      for (const turn of [0, -cycle]) {
-        if (clock >= from + turn && clock < to + turn) {
-          const zero = round * cycle - phase + turn
-          return { player, evening, from: zero + from, to: zero + to }
-        }
+  for (let i = 0; i < legs.length; i++) {
+    if (legs[i].path !== player.out.path) continue
+    const next = legs[(i + 1) % legs.length]
+    const from = legs[i].start + span(legs[i])
+    let to = next.turn ? next.turn.start : next.start
+    if (to < from) to += cycle
+    for (const turn of [0, -cycle]) {
+      if (clock >= from + turn && clock < to + turn) {
+        const zero = round * cycle - phase + turn
+        return { player, from: zero + from, to: zero + to }
       }
     }
   }

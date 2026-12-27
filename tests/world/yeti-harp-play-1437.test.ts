@@ -16,8 +16,9 @@ import { harpWorld } from './harpWorld'
 beforeAll(initPhysics)
 afterAll(() => setDayClock(roomSeconds))
 
-describe('playing the ice harp', () => {
-  const { data, sampler, plants } = harpWorld(526290)
+// One world where the old Yeti plays, and one where the grown one does. No other can be chosen (yetiHarpWalk.ts).
+describe.each([[526290, 8], [5, 9]])('playing the ice harp on %i', (seed, index) => {
+  const { data, sampler, plants } = harpWorld(seed)
   const camera = new THREE.PerspectiveCamera()
   const game = { scene: new THREE.Scene(), camera, add() {}, remove() {} } as unknown as Parameters<typeof createGlacialResidents>[0]['game']
   let now = 1_800_000_000, frame = 0
@@ -30,10 +31,11 @@ describe('playing the ice harp', () => {
     const stay = harpStayAt(group, site, t)
     if (stay && stay.from > now) stays.set(stay.from, stay)
   }
-  const players = [...new Set([...stays.values()].map(s => s.player.index))]
+  const stay = [...stays.values()][0]
 
-  it.each(players)('player %i strikes every blade where the ice is, at the moment it sounds', index => {
-    const stay = [...stays.values()].find(s => s.player.index === index)!, head = new THREE.Vector3(), { harp } = family
+  it('strikes every blade where the ice is, at the moment it sounds', () => {
+    expect(stay.player.index).toBe(index)
+    const head = new THREE.Vector3(), { harp } = family
     now = stay.from + 4
     family.update(frame += 100)
     expect(harp!.turn.playing).toBe(true)
@@ -48,13 +50,13 @@ describe('playing the ice harp', () => {
     })
     console.info(`player ${index}: felt to ice at ${notes.length} strokes, cm: ${off.map(d => (d * 100).toFixed(1)).join(' ')}`)
     for (const d of off) {
-      expect(d).toBeGreaterThan(-.03)
-      expect(d).toBeLessThan(.03)
+      expect(d).toBeGreaterThan(-.01)
+      expect(d).toBeLessThan(.01)
     }
   })
 
-  it.each(players)('player %i takes the mallet from its rest and lays it back without a jump', index => {
-    const stay = [...stays.values()].find(s => s.player.index === index)!, { harp } = family, was = new THREE.Vector3(), dt = 1 / 60
+  it('takes the mallet from its rest and lays it back without a jump', () => {
+    const { harp } = family, was = new THREE.Vector3(), dt = 1 / 60
     const gesture = newHarpGesture()
     let fastest = 0, taken = NaN, laid = NaN, arm = 0, jump = 0
     for (const [from, to] of [[stay.from, stay.from + 7], [stay.to - 7, stay.to + .5]]) {

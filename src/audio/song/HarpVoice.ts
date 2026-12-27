@@ -10,7 +10,7 @@ import { TimedPlug, whiteBuffer } from '../Engine'
 import { holdGain } from '../holdGain'
 import { kRate } from '../kRate'
 import { clampAudioHz } from '../nyquist'
-import { harpStage, type HarpPart } from './harpStage'
+import { BLADE_RINGS, harpStage, type HarpPart } from './harpStage'
 import { songVolume } from './params'
 import { songCutoff, songLevel } from './SongVoice'
 
@@ -19,8 +19,10 @@ const BASE = .15
 /** Metres over which it can be heard. */
 const RANGE = 95
 const AHEAD = .5
+/** A blade that a passing vehicle rings is known only as it happens, and sounds at once if it is no later than this, seconds. */
+const LATE = .15
 /** A free bar's partials, each with its share and the seconds in which it falls by 60 dB. */
-const PARTIALS = [[1, 1, 3.6], [2.76, .34, 1.5], [5.4, .11, .6], [8.93, .035, .22]] as const
+const PARTIALS = [[1, 1, BLADE_RINGS], [2.76, .34, 1.5], [5.4, .11, .6], [8.93, .035, .22]] as const
 
 export class HarpVoice {
   private readonly mix: GainNode
@@ -86,7 +88,7 @@ export class HarpVoice {
     const z = worldSize > 0 ? nearestImage(part.z, listener.z, worldSize) : part.z
     const distance = Math.hypot(x - listener.x, part.y - listener.y, z - listener.z), open = songLevel(distance, RANGE)
     if (!(open > 0)) return this.silence(now)
-    if (part.notes !== this.notes) { this.notes = part.notes; this.booked = room }
+    if (part.notes !== this.notes) { this.notes = part.notes; this.booked = room - LATE }
     this.close = distance < 32 && room > part.notes[0].time - 3 && room < part.notes[part.notes.length - 1].time + 4
     this.pan.positionX.value = x; this.pan.positionY.value = part.y + 1.4; this.pan.positionZ.value = z
     const gain = BASE * Math.min(2, worldLevel) * Math.min(2, transmission) * songVolume.value * open
@@ -95,8 +97,8 @@ export class HarpVoice {
     for (const note of part.notes) {
       if (note.time <= this.booked || note.time > room + AHEAD) continue
       this.booked = note.time
-      const at = now + note.time - room
-      if (at < now) continue
+      const due = now + note.time - room, at = Math.max(now, due)
+      if (due < now - LATE) continue
       if (!this.ringing.length) { holdGain(this.mix.gain, now); this.mix.gain.setTargetAtTime(gain, now, .01) }
       this.strike(part.hz[note.blade], note.force, at, note.time)
     }

@@ -25,7 +25,7 @@ export interface MeetEntry {
  */
 export const MEET = {
   yeti: { planet: 'ice', lives: 'A Yeti family lives' },
-  'yeti-harp': { planet: 'ice', lives: 'A Yeti plays the ice harp' },
+  'yeti-harp': { planet: 'ice', lives: 'An ice harp sings' },
   'polar-bear': { planet: 'ice', lives: 'Polar bears live' },
   tortoise: { planet: 'volcanic', lives: 'Tortoises live' },
   glasswing: { planet: 'volcanic', lives: 'Glasswings roost' },

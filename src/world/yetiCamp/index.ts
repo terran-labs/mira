@@ -23,6 +23,9 @@ import { createContactShadows } from './contactShadows'
 import { harpStage, type HarpPart } from '../../audio/song/harpStage'
 import { createIceHarp } from './iceHarp'
 import { harpTuning } from './life/harpTune'
+import { HarpAnswer } from './life/harpAnswer'
+import { onWildlifeHorn } from '../creatureSounds'
+import { worldVehicles } from '../people'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
 import { createCampObjects } from './objects'
@@ -141,6 +144,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const quiet = createYetiSpeechCue()
   const silence: HarpPart['notes'] = []
   const tune: HarpPart | undefined = harpSite && { x: harpSite.x, y: harpSite.y, z: harpSite.z, hz: harpTuning(seed).hz, notes: silence }
+  // With nobody at it, it answers the vehicles that roll past and their horns.
+  const answer = harpSite && new HarpAnswer(harpSite, size), deaf = answer && onWildlifeHorn(at => answer.horn(at))
   const hideHarp = () => {
     if (harp) harp.root.visible = false
     if (harpStage.part === tune) harpStage.part = undefined
@@ -235,8 +240,10 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     const state = family.gatheringState
     if (harp && family.harp) {
       harp.root.visible = true
-      harp.update(Number.isFinite(shown) ? shown : room, eye, family.harp)
-      tune!.notes = !game.isPaused && family.harp.turn.playing ? family.harp.turn.notes : silence
+      const clock = Number.isFinite(shown) ? shown : room, { turn } = family.harp
+      if (!game.isPaused) answer!.update(clock, worldVehicles(), turn.playing)
+      harp.update(clock, eye, family.harp, answer!.notes)
+      tune!.notes = game.isPaused ? silence : turn.playing ? turn.notes : answer!.notes
       harpStage.part = tune
     }
     if (game.isPaused || !Number.isFinite(shown) || !family.group.visible || state === 'hidden') {
@@ -269,6 +276,7 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
     dispose() {
       if (disposed) return
       disposed = true
+      deaf?.()
       if (caveVillageWork) {
         try { caveVillageWork.return(null) } catch { /* ignore */ }
         caveVillageWork = null

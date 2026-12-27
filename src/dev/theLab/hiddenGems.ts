@@ -15,7 +15,7 @@ const visits = {
   'dust-skimmer': ['Dust Skimmers', 'Watch three skimmers bank over the red sand of Mars.'],
   'rust-tumbler': ['Rust Tumblers', 'Follow five tumblers as they curl up and roll across Mars.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
-  'yeti-harp': ['The Ice Harp', 'Hear a Yeti play five blades of ice while frost draws every note on Glacial.'],
+  'yeti-harp': ['The Ice Harp', 'Roll past five blades of ice on Glacial and each one rings. After dark a Yeti plays them.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
   elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
