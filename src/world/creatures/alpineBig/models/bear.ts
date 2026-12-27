@@ -1,11 +1,11 @@
 import * as THREE from 'three/webgpu'
+import { drain } from '../../../../core/sliced'
 import { color, joint, mix, sides, smooth, Sculpt, type Coat } from '../../worldFauna/sculpt'
 import { carryHead, placeOf } from '../../chain'
 import { fixed, strand } from '../../worldFauna/skin'
 import { legs } from './shared'
-import type { Frame } from '../pose'
 import { RIDE } from '../ride'
-import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, finishCoat, type ValleyBones } from './pelt'
+import { at, V, valleySkeleton, pelt, sockets, lids, tailFur, coatSteps, type ValleyBones } from './pelt'
 
 export type BearKind = 'adult' | 'cub'
 export interface BearLook {
@@ -32,43 +32,11 @@ const dark = color(0x271c1b), sable = color(0x51382d), umber = color(0x744f36)
 const cinnamon = color(0xbf9163), pad = color(0x21191a)
 const { lerp } = THREE.MathUtils
 
-const carry = V(), slope = new THREE.Euler()
-type Prints = Frame['body']['feet']
-
 // The last two forepaw prints leave the rump together. The wrist is free
 // until the paw has folded under the chest and starts reaching for land.
 const letGo = 8.93, carried = 9.13
 
-/** Seconds from the start of a cub's climb. Keep both sets of prints fixed.
- * The rear pads have to leave before the rising trunk pulls the pelvis down
- * against a straight leg. Gather in the cub's frame, then open onto the coat. */
-export function cubHop(body: Frame['body'], seconds: number, ground: Prints, back: Prints): void {
-  if (seconds <= .58 || seconds >= 1.31) return
-  slope.set(body.roll, 0, body.pitch)
-  for (const [i, foot] of body.feet.entries()) {
-    const fore = bearLegs[i].fore, side = Math.sign(bearLegs[i].footZ)
-    const lift = fore ? .58 : .64, land = fore ? 1.24 : 1.31
-    if (seconds <= lift || seconds >= land) continue
-    const w = (seconds - lift) / (land - lift)
-    const fold = smooth(w, 0, .31), reach = smooth(w, .61, 1)
-    if (fore) carry.set(.15, -.18, side * .093)
-    else carry.set(-.155, -.213, side * .09)
-    carry.applyEuler(slope)
-    const x = body.x + carry.x * body.hx - carry.z * body.hz
-    const y = body.y + bearLegs[i].hipY * bearScale.cub + carry.y
-    const z = body.z + carry.x * body.hz + carry.z * body.hx
-    const from = ground[i], to = back[i]
-    foot.x = lerp(lerp(from.x, x, fold), to.x, reach)
-    foot.y = lerp(lerp(from.y, y, fold), to.y, reach)
-    foot.z = lerp(lerp(from.z, z, fold), to.z, reach)
-    foot.stance = 0
-    foot.swing = w
-    foot.lift = .045 * Math.sin(Math.PI * w)
-    foot.face = w < .5 ? from.face : to.face
-  }
-}
-
-function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
+function* mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: number) {
   const root = b.rig.root, hide = pelt(b, bearLegs, true), eyes = sockets(b, true, cub)
   const body = new Sculpt(ctx, root, 'Sierra black bear', false, hide.back)
   const poll = at(b.head, root), size = b.head.scale.x
@@ -170,7 +138,7 @@ function mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end: 
         pad, {rings:5,steps:1,near:'only'})
     }
   })
-  finishCoat(ctx, body, {
+  yield* coatSteps(ctx, body, {
     hairs:[1580,384,0,0], length:.055, root:1.115, tip:1.25,
     thick(p,n) {
       if (p.x > poll.x + .065 && p.y > poll.y - .038) return 0
@@ -229,12 +197,18 @@ function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
 }
 
 export function blackBear(ctx: Coat, root: THREE.Group, kind: BearKind = 'adult') {
+  return drain(bearSteps(ctx, root, kind))
+}
+
+export function* bearSteps(ctx: Coat, root: THREE.Group, kind: BearKind) {
   const cub = kind === 'cub', end = cub ? .247 : .313
   root.scale.setScalar(bearScale[kind])
   const b = valleySkeleton(root,bearLegs,true,cub ? 1.15 : 1)
   const { rig, pelvis, loin, chest, head, neck, jaw, eyes, ears } = b
   const fur = cub ? color(0x49332a) : sable
-  const blink = mantle(ctx,b,cub,fur,end)
+  yield
+  const blink = yield* mantle(ctx,b,cub,fur,end)
+  yield
   const nose = features(ctx,b,end,fur)
   tailFur(ctx,b,fur,dark)
 
