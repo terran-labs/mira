@@ -23,10 +23,15 @@ export function rockSampler(rock: CavernRockMesh) {
     }
   }
 
+  const backs: number[] = []
   // Closest intersection of the requested facing within this growth's height
   // window. Reject steep folds that turn back on themselves or reach daylight.
   return (x: number, z: number, y: number, up: boolean, window: number) => {
+    // Test the exact horizontal coordinates the mesh's Float32 buffer stores.
+    x = Math.fround(x)
+    z = Math.fround(z)
     const col = Math.floor(x / 4), row = Math.floor(z / 4)
+    backs.length = 0
     let best = window, a = -1, b = 0, c = 0, u = 0, v = 0, height = 0
     for (let k = bins[key(col, row)]; k; k = links[k - 2]) {
       const i = links[k - 1]
@@ -36,23 +41,35 @@ export function rockSampler(rock: CavernRockMesh) {
       const bx = p[ib] - p[ia], bz = p[ib + 2] - p[ia + 2]
       const cx = p[ic] - p[ia], cz = p[ic + 2] - p[ia + 2]
       const det = bx * cz - bz * cx
-      if (up ? det >= -1e-7 : det <= 1e-7) continue
+      if (Math.abs(det) <= 1e-7) continue
       const s = (dx * cz - dz * cx) / det
       if (s < -1e-6 || s > 1.000001) continue
       const t = (dz * bx - dx * bz) / det
       if (t < -1e-6 || s + t > 1.000001) continue
       const hit = p[ia + 1] * (1 - s - t) + p[ib + 1] * s + p[ic + 1] * t
+      if (up ? det > 0 : det < 0) {
+        backs.push(hit)
+        continue
+      }
       if (Math.abs(hit - y) >= best) continue
       best = Math.abs(hit - y)
       a = ia / 3; b = ib / 3; c = ic / 3; u = s; v = t; height = hit
     }
     if (a < 0) return null
+    // A folded lip can be thinner than the usual overlap. Keep the rim
+    // inside the first third of the solid interval or retreat up the ledge.
+    let embed = 0.055
+    for (const back of backs) {
+      const thickness = up ? height - back : back - height
+      if (thickness >= 0) embed = Math.min(embed, thickness / 3)
+    }
+    if (embed < 0.002) return null
     const w = 1 - u - v
     const read = (f: Float32Array) => f[a] * w + f[b] * u + f[c] * v
     const norm = (i: number) => n[a * 3 + i] * w + n[b * 3 + i] * u + n[c * 3 + i] * v
     if (read(skin) > 0.04 || (up ? norm(1) < 0.1 : norm(1) > -0.1)) return null
     return {
-      y: height, nx: norm(0), ny: norm(1), nz: norm(2),
+      y: height, embed, nx: norm(0), ny: norm(1), nz: norm(2),
       light: read(rock.occlusion), fill: read(rock.fill), mouth: read(rock.mouth),
       glow: read(rock.glow), volcanic: read(rock.volcanic), skin: read(skin),
     }

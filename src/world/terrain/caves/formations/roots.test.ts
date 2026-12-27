@@ -2,6 +2,21 @@ import { expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type { CavernPlacement } from '../cavernShape'
 import { CavernWondersObject, paletteForCavern } from './index'
+import { rockSampler } from './surface'
+
+it('keeps a hanging root inside a thin return of the ceiling', () => {
+  const rock = {
+    positions: new Float32Array([-1, 9, -1, 1, 9, -1, 0, 9, 1, -1, 9.03, -1, 1, 9.03, -1, 0, 9.03, 1]),
+    normals: new Float32Array([0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0]),
+    indices: new Uint32Array([0, 1, 2, 3, 5, 4]),
+    skin: new Float32Array(6), volcanic: new Float32Array(6), glow: new Float32Array(6),
+    fill: new Float32Array(6), mouth: new Float32Array(6),
+    ao: new Float32Array(6).fill(1), occlusion: new Float32Array(6).fill(0.7),
+  }
+  const hit = rockSampler(rock)(0, 0, 9, false, 1)!
+  expect(hit.y + hit.embed).toBeGreaterThan(9)
+  expect(hit.y + hit.embed).toBeLessThan(9.03)
+})
 
 it('follows a creased vault as its daylight changes and releases only its own geometry', () => {
   const placement = { centreX: 0, centreZ: 0, dirX: 1, dirZ: 0, x: 0, z: 0, y: 0, length: 42, apron: 5 } as CavernPlacement
@@ -13,7 +28,7 @@ it('follows a creased vault as its daylight changes and releases only its own ge
     fill: new Float32Array(6).fill(0.5), mouth: new Float32Array(6).fill(0.4),
     ao: new Float32Array(6).fill(1), occlusion: new Float32Array(6).fill(0.7),
   }
-  const host = new THREE.Mesh()
+  const host = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial())
   const release = vi.spyOn(host.material, 'dispose')
   const finds = new THREE.MeshBasicMaterial()
   const plan = {

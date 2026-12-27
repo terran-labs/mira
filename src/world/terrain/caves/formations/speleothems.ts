@@ -203,7 +203,7 @@ function emitDrip(
       const host = j === 0 ? rim[i] : j === 1 ? sample(x, z, centre.y, up, 4 * r) : centre
       if (!host) return false
       const slope = (rim[i].y - centre.y) * w * (1 - t)
-      const y = j === 0 ? host.y - dir * 0.055 : j === 1 ? host.y + dir * 0.042
+      const y = j === 0 ? host.y - dir * host.embed : j === 1 ? host.y + dir * 0.042
         : centre.y + slope + dir * u * length
       if (j < 2) bd.roots.push(bd.pos.length, host.nx, host.ny, host.nz, j === 0 ? 1 : 0.88)
       const light = host.light * (1 + wet * (0.49 + 0.12 * rib))
