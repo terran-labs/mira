@@ -105,9 +105,12 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const keep = hull(v) + reach + .08
     const d = hypot(x, z)
     if (d > 11 + keep) continue
-    const nx = d ? x / d : 1, nz = d ? z / d : 0
-    const along = p.x * nx + p.z * nz - d
-    const across = p.z * nx - p.x * nz
+    // At the centre there is no inshore side. Keep one common lane
+    // through the middle, then turn it gradually towards the shore.
+    const angle = atan2(z, x) * smoothstep(d, 1, 4)
+    const nx = cos(angle), nz = sin(angle)
+    const along = (p.x - x) * nx + (p.z - z) * nz
+    const across = (p.z - z) * nx - (p.x - x) * nz
     const move = weight * excess(along + keep - across * across / (2 * keep))
     p.x -= move * nx
     p.z -= move * nz
@@ -116,11 +119,13 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
   // edge instead of snapping to the other side of either obstacle.
   if (dt > 0 && dt < 1) {
     const step = hypot(p.x - p.previousX, p.z - p.previousZ)
-    // Reserve part of the stroke for rising. In the pair's frame the
-    // calf also slips 0.97 m in six seconds (peak 0.243 m/s), rotates
-    // 1.39 m about the centre and moves fore and aft. Both swimmers
-    // must use the same allowance before applying their offsets.
-    const budget = dt * (.9 * SWIM_SPEED - (pair ? .35 : 0))
+    // Reserve part of the stroke for rising. Both swimmers spend the
+    // same allowance on the calf moving under the flipper. Outside
+    // those seconds only the rotation of the pair costs them speed.
+    const phase = (now + home.phase) % CIRCUIT
+    const slip = pair ? .97 * Math.abs(bout(phase, 3, 37, 6) - bout(phase - dt, 3, 37, 6)) : 0
+    const orbit = pair ? (1.39 + .16) * tau / CIRCUIT : 0
+    const budget = max(0, dt * (.9 * SWIM_SPEED - orbit) - slip)
     if (step > budget) {
       p.x = lerp(p.previousX, p.x, budget / step)
       p.z = lerp(p.previousZ, p.z, budget / step)

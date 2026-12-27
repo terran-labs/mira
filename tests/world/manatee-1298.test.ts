@@ -246,7 +246,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
   const traffic: WorldPerson[] = []
   const hz = 30, frames = hz * CIRCUIT
   const peaks = lengths.map(() => 0), faults: string[] = []
-  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing'] as const) {
+  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing', 'centre'] as const) {
     let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
     const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
     for (const at of starts) {
@@ -259,6 +259,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
       const visitor = manateeVisitor()
       for (let f = 0; f <= frames; f++) {
         const t = f / hz
+        if (mode === 'centre') cars[0].x = .01 * (t / 48 - 1)
         if (mode === 'drifting') cars[0].x = 3.5 + .7 * Math.sin(2 * Math.PI * (t - .02) / 12)
         if (mode === 'stop') {
           cars[0].x = 0
@@ -276,6 +277,14 @@ it('keeps the whole family clear through every interval, including a drifting hu
           const root = models[age].root, previous = root.position.clone()
           swim(pose, home, age, t, traffic, trip)
           if (!pose.clear) throw Error('No safe lane through the boats')
+          if (mode === 'centre' && (age === 0 || age === 3)) {
+            const late = swim(swimmer(), home, age, t, traffic, trip)
+            const parked = swim(swimmer(), home, age, t - 2, traffic, trip)
+            swim(parked, home, age, t, traffic, trip)
+            for (const other of [late, parked]) {
+              familyError = Math.max(familyError, Math.hypot(other.x - pose.x, other.z - pose.z))
+            }
+          }
           if (!animateManatee(models[age], pose, home, bed, ctx.liquidHeightAt)) throw Error('Invalid swim')
           if (f) {
             const travel = root.position.distanceTo(previous)
@@ -317,7 +326,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
     }
     console.info('Manatee passage', { mode, entries, checks, crossed, swept, step, familyError })
     expect(entries + crossed).toBe(0)
-    expect(familyError).toBe(0)
+    expect(familyError).toBeLessThan(1e-6)
   }
   console.info('Manatee speed', { hz, peaks, limit: SWIM_SPEED, violations: faults.length })
   expect(faults.slice(0, 5)).toEqual([])
