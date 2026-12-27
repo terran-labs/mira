@@ -250,7 +250,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
   const traffic: WorldPerson[] = []
   const hz = 30, frames = hz * CIRCUIT
   const peaks = lengths.map(() => 0), faults: string[] = []
-  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing', 'centre'] as const) {
+  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing', 'centre', 'west', 'east'] as const) {
     let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
     const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
     for (const at of starts) {
@@ -264,6 +264,10 @@ it('keeps the whole family clear through every interval, including a drifting hu
       for (let f = 0; f <= frames; f++) {
         const t = f / hz
         if (mode === 'centre') cars[0].x = .01 * (t / 48 - 1)
+        if (mode === 'west' || mode === 'east') {
+          cars[0].x = -2.5
+          cars[0].z = (mode === 'west' ? 1 : -1) * T.MathUtils.clamp((f - 24 * hz + .5) * .002, -.001, .001)
+        }
         if (mode === 'drifting') cars[0].x = 3.5 + .7 * Math.sin(2 * Math.PI * (t - .02) / 12)
         if (mode === 'stop') {
           cars[0].x = 0
@@ -281,7 +285,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
           const root = models[age].root, previous = root.position.clone()
           swim(pose, home, age, t, traffic, trip)
           if (!pose.clear) throw Error('No safe lane through the boats')
-          if (mode === 'centre' && (age === 0 || age === 3)) {
+          if ((mode === 'centre' || mode === 'west' || mode === 'east') && (age === 0 || age === 3)) {
             const late = swim(swimmer(), home, age, t, traffic, trip)
             const parked = swim(swimmer(), home, age, t - 2, traffic, trip)
             swim(parked, home, age, t, traffic, trip)

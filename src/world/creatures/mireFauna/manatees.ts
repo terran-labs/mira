@@ -1,5 +1,5 @@
 import { DoubleSide, Group } from 'three/webgpu'
-import { mix, uniform, uv, vec3 } from 'three/tsl'
+import { materialColor, mix, positionGeometry, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { worldLavaAltitude } from '../../../../shared/params'
 import { nearestImage } from '../../../../shared/wrap'
@@ -18,6 +18,7 @@ import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
+import { BED_JOINTS, grazingBed } from './manateeBed'
 import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
 import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
 import { poolSteps } from './manateeSite'
@@ -45,6 +46,15 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   const skin = palette.fur
   skin.name = 'Manatee skin'
   skin.side = DoubleSide
+  // Uneven skin folds turn round the neck and all but disappear over
+  // the ribs. In bind space the ridges stay with the animal as it bends.
+  const q = positionGeometry
+  const crease = q.x.add(q.y.mul(.12)).sub(q.y.mul(q.y).mul(.38))
+  const bend = crease.mul(99).add(sin(q.z.mul(24).add(q.y.mul(13))).mul(.66))
+  const neck = smoothstep(.04, .29, crease.add(.73).abs()).oneMinus()
+  const fade = smoothstep(.55, 2.5, bend.fwidth()).oneMinus()
+  const folds = smoothstep(.44, 1, sin(bend)).mul(fade).mul(neck.mul(.25).add(.045))
+  skin.colorNode = materialColor.rgb.mul(folds.oneMinus())
   skin.roughnessNode = mix(.56, .14, uv().x)
   skin.emissiveNode = vec3(.002, .008, .004).mul(uv().y).mul(night)
   const animals = lengths.map((_, age) => manateeSkeleton(age))
@@ -55,10 +65,13 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   let trip: Visit | undefined
   top.add(far, ...roots)
   scene.add(top)
-  batch.standIn(top, skin, skin, false, FAMILY_BONES)
+  const bed = grazingBed(top, ground)
+  if (home) bed.plant(home)
+  batch.standIn(top, skin, skin, false, FAMILY_BONES + BED_JOINTS)
   const bodies = new LateJob(sculpt())
   function* sculpt(): Generator<SliceStep, void> {
     for (const m of animals) yield* manateeBody(batch, far, m, mobile)
+    yield* bed.build(batch, roots[0], far, mobile)
     yield* batch.buildSteps(top, skin, skin, false)
     markStaticCurveTree(top)
   }
@@ -115,6 +128,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     const grove = ctx.grove && ctx.garden ? { ...ctx.grove, grottos: ctx.garden.layout() } : ctx.grove
     pending = new LateJob((function* () {
       home = yield* poolSteps({ ...ctx, grove }, next)
+      if (home) bed.plant(home)
       last = -Infinity
       for (const pose of poses) pose.last = -Infinity
     })())

@@ -287,10 +287,11 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
       rim(arc, t => .002+.006*sin(PI*t), 0, eye, false, 4)
     }
     // The valves close under water, leaving just a crescent.
-    const N = vec(.087, .030, s*.066), L = vec(-.24, -.31, s*.92).normalize(), H = vec(.847, .39, .37*s).normalize(), D = vec(-.456, .844, .28*s).normalize()
+    const N = vec(.052, .017, s*.066), D = vec(-.708, .646, .28*s).normalize()
+    const L = vec(0, -.28, .646*s).normalize(), H = L.clone().cross(D).multiplyScalar(-s)
     const nose = circle(small+2, a => N.clone().addScaledVector(L, .034*cos(a)).addScaledVector(H, .023*sin(a)).addScaledVector(D, .003))
     rim(nose, () => .006, 0, eye)
-    oval(N.clone().addScaledVector(D, .004), L.clone().multiplyScalar(.030), H.clone().multiplyScalar(.021), D.clone().multiplyScalar(.006), 4, eye, small, 4)
+    oval(N.clone().addScaledVector(D, .006), L.clone().multiplyScalar(.030), H.clone().multiplyScalar(.021), D.clone().multiplyScalar(.006), 4, eye, small, 4)
     oval(N.clone().addScaledVector(D, .008), L.clone().multiplyScalar(.029), H.clone().multiplyScalar(.020), D.clone().multiplyScalar(.008), 0, fix('valve'+s), small, 4)
     const lip = fix('lip'+s)
 

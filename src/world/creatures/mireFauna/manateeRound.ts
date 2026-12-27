@@ -105,13 +105,24 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pa
     const keep = hull(v) + reach + .08
     const d = hypot(x, z)
     if (d > 11 + keep) continue
-    // At the centre there is no inshore side. Keep one common lane
-    // through the middle, then turn it gradually towards the shore.
-    const angle = atan2(z, x) * smoothstep(d, 1, 4)
-    const nx = cos(angle), nz = sin(angle)
+    // Work in the hull's radial frame. Interpolating its azimuth
+    // would turn +pi and -pi into two different detours. A boat well
+    // inside the swimming ring leaves the circuit itself unchanged.
+    const inner = 7 - .35 + (pair ? .25 : 0)
+    // When two boats overlap, the outer boat can send the pair inside
+    // the ring. Pass both on its side, including a boat dead centre.
+    const central = vehicles.length > 1 && d + keep < inner
+    const other = central && vehicles.find(u => u !== v && u.y <= home.water + 3 &&
+      wrapDistance(u.x, u.z, v.x, v.z, home.size) < keep + hull(u) + reach)
+    const pressure = other ? 1 : smoothstep(d + keep, inner - 1.5, inner)
+    if (!pressure) continue
+    const rx = other ? wrapDelta(home.x, other.x, home.size) : x
+    const rz = other ? wrapDelta(home.z, other.z, home.size) : z
+    const radial = hypot(rx, rz)
+    const nx = radial ? rx / radial : 1, nz = radial ? rz / radial : 0
     const along = (p.x - x) * nx + (p.z - z) * nz
     const across = (p.z - z) * nx - (p.x - x) * nz
-    const move = weight * excess(along + keep - across * across / (2 * keep))
+    const move = weight * pressure * excess(along + keep - across * across / (2 * keep))
     p.x -= move * nx
     p.z -= move * nz
   }
@@ -249,11 +260,11 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
   }
 
   const x = home.x + p.x, z = home.z + p.z
-  const nose = landmark(m, b.skull, .087, .034, 0)
+  const nose = landmark(m, b.skull, .052, .017, 0)
   const surface = water(x + nose.x, z + nose.z)
   // A dry cell returns negative infinity. Even a zero blend with it is NaN.
   if (!Number.isFinite(surface)) return false
-  const air = surface + .012 * k - nose.y
+  const air = surface + .023 * k - nose.y
   const chin = landmark(m, b.jaw, .135, -.28, 0)
   let bed = ground(x + chin.x, z + chin.z) - chin.y + .065 * k
   for (const side of [-1, 1]) {
