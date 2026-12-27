@@ -1470,14 +1470,14 @@ export class Shell implements System {
     const url = this.lobbyAddress?.inviteURL(room, world) ?? inviteUrl(location.origin, room, world)
     this.invite.update(url, room, this.playerCount, createdPublicRoom(room) ? currentWorldName() : undefined)
   }
-  private place = { asked: '', seat: '', room: '', recipe: '', nameSeed: -1, name: null as string | null }
+  private place?: { asked: string; seat: string; room: string; recipe: string; nameSeed: number; name: string | null }
   /**
    * What the planet the player is on is called: an extra public planet by its own name, every other
    * world by its name setting. Read every frame, so it is worked out only when the room or the world
    * changes. The seat is remembered through a dropped connection: the name must not change with it.
    */
   placeName(): string {
-    const p = this.place, net = this.sessionNet(), asked = net?.room ?? this.room, recipe = currentPlanet().id
+    const p = this.place ??= { asked: '', seat: '', room: '', recipe: '', nameSeed: -1, name: null }, net = this.sessionNet(), asked = net?.room ?? this.room, recipe = currentPlanet().id
     if (asked !== p.asked) { p.asked = asked; p.seat = '' }
     if (net?.actualRoomName) p.seat = net.actualRoomName
     const room = p.seat || asked
