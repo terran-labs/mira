@@ -208,14 +208,14 @@ function difference(a:Point,b:Point) {
 }
 
 // Closest approach over the entire relative segment. For a flyer, clip the
-// interval to the part below roof clearance before checking the plan view.
+// interval to the full band from the floor to the roof in relative space.
 function swept(a: Point,b: Point,from: WorldPerson,to: WorldPerson,r:number,roof=Infinity) {
   const x = a.x-from.x, z = a.z-from.z
   const dx = b.x-to.x-x, dz = b.z-to.z-z
   const start = a.y-from.y, end = b.y-to.y
-  if (start>=roof && end>=roof) return false
-  const low = start>=roof ? (roof-start)/(end-start) : 0
-  const high = end>=roof ? (roof-start)/(end-start) : 1
+  if ((start>=roof && end>=roof) || (start<=-roof && end<=-roof)) return false
+  const low = Math.abs(start)>=roof ? (Math.sign(start)*roof-start)/(end-start) : 0
+  const high = Math.abs(end)>=roof ? (Math.sign(end)*roof-start)/(end-start) : 1
   const u = Math.max(low,Math.min(high,-(x*dx+z*dz)/(dx*dx+dz*dz || 1)))
   return Math.hypot(x+dx*u,z+dz*u)<r
 }
@@ -326,7 +326,56 @@ it.each([-1,1])('walks out of an unexpected parked overlap on side %i', side => 
   expect({inward,reentered,inside}).toEqual({inward:0,reentered:0,inside:0})
 })
 
-it.each(['along','across','widest','landing','night'])('stays cool and clear through %s', scenario => {
+// A body takes up its planned clearance radius even at rest.
+function spacing({walkers}:ReturnType<typeof birdFrames>) {
+  let gap = Infinity
+  for (let i=0;i<walkers.length;i++) for (let j=0;j<i;j++) {
+    const a=walkers[i], b=walkers[j], x=a.member.spec, y=b.member.spec
+    gap=Math.min(gap,Math.hypot(a.body.x-b.body.x,a.body.z-b.body.z)-x.species.radius*x.scale-y.species.radius*y.scale)
+  }
+  return gap
+}
+
+it('gives all five Emberlings room through rest and rejoins after a parked driver disconnects',()=>{
+  const hz=60, meter=travel(hz), pack=planEmberlings(bank,seed), frames=birdFrames(pack,bank)
+  const car={id:1,x:2,z:0,y:.8,radius:2.2,vx:0,vz:0}
+  const flat=()=>0, cool=(x:number,z:number)=>x<5.5 && !(x< -3 && z>.7)
+  const last=positions(frames).map(()=>({x:0,y:0,z:0}))
+  let min=Infinity, pair=0, hot=0, crossed=0, compared=0, mismatch=0, recovered=0, naps=0
+  for(let k=0;k<=48*hz;k++){
+    const t=17+k/hz, present=t<55
+    sampleBirds(bank,pack,2048,t,flat,frames,undefined,undefined,present?[car]:[],cool)
+    meter.measure(frames,k===0)
+    const live=positions(frames)
+    min=Math.min(min,spacing(frames))
+    if (!k) pair=Math.hypot(live[0].x-live[3].x,live[0].z-live[3].z)
+    if (!present) {
+      const fresh=birdFrames(pack,bank)
+      sampleBirds(bank,pack,2048,t,flat,fresh,undefined,undefined,[],cool)
+      const gap=Math.max(...positions(fresh).map((p,i)=>difference(p,live[i])))
+      mismatch=Math.max(gap,mismatch)
+      if (gap) recovered=t-55+1/hz
+    }
+    for (const w of frames.walkers) if (w.frame.nap>.99) naps++
+    live.forEach((p,i)=>{
+      const wing=i>=5 && i<8
+      if (!wing && !cool(p.x,p.z)) hot++
+      if (present && k) {
+        compared++
+        if (swept(last[i],p,car,car,car.radius+(wing ? 1 : i<5 ? .42 : 0),wing?car.radius+1:Infinity)) crossed++
+      }
+      last[i].x=p.x; last[i].y=p.y; last[i].z=p.z
+    })
+  }
+  console.info('Parked flock',JSON.stringify({pair,min,hot,crossed,compared,naps,mismatch,recovered}))
+  meter.report('disconnect')
+  expect(naps).toBeGreaterThan(0)
+  expect(recovered).toBeLessThan(10)
+  expect({hot,crossed}).toEqual({hot:0,crossed:0})
+  expect(min).toBeGreaterThanOrEqual(0)
+})
+
+it.each(['along','across','widest','landing','overhead','night'])('stays cool and clear through %s', scenario => {
   // A hot lip on the warm side and a fissure behind the dust bath.
   crossing(scenario,bank,2048,()=>0,(x,z)=>x<5.5 && !(x< -3 && z>.7))
 })
@@ -342,6 +391,7 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
   const all = positions(frames)
   const last = all.map(()=>({x:0,y:0,z:0}))
   let hot = 0, crossings = 0, samples = 0, naps = 0
+  let min=Infinity, descending=0, ascending=0
   const along = scenario==='along'
   let mismatch = 0, atStop = 0, onReturn = 0, comparisons = 0
   // Continue past the original crossing until the vehicle has left the bank.
@@ -355,7 +405,9 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
       other.radius=1.6+.15*d
       if (k%2===0) { cars.reverse(); from.reverse() }
     }
-    if (scenario==='landing') { car.x=2.7; car.y=.8+(8-d)*1.5; car.vy=-1.5*v }
+    if (scenario==='landing'||scenario==='overhead') {
+      car.x=scenario==='landing'?2.7:-1.25; car.y=.8+(8-d)*1.5; car.vy=-1.5*v
+    }
     if (scenario==='public') {
       const p = onBank(site,.85,-2.4+.6*d)
       car.x=p.x; car.z=p.z; car.y=ground(p.x,p.z)+.8
@@ -366,6 +418,8 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
     meter.measure(frames,k===0)
     const joined = birdFrames(plan,site)
     sampleBirds(site,plan,size,phase-site.phase+t,ground,joined,undefined,undefined,cars,cool)
+    min=Math.min(min,spacing(frames))
+    if (scenario==='overhead' && k===308) console.info('Overhead 308',car.y,all[5].y,all[5].x,all[5].z)
     const seen = positions(joined)
     for (const w of frames.walkers) if (w.frame.nap>.99) naps++
     for (let i=0;i<all.length;i++) {
@@ -378,9 +432,11 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
       if (!wing && !cool(p.x,p.z)) hot++
       if (k) for (let j=0;j<cars.length;j++) {
         const c = cars[j], r = Math.max(from[j].radius,c.radius)
-        if (Math.min(c.y,from[j].y)>r+1) continue
+        if (!wing && Math.min(c.y,from[j].y)>ground(p.x,p.z)+r+1) continue
         samples++
         if (swept(a,p,from[j],c,r+(wing ? 1 : i<5 ? .42 : 0),wing ? r+1 : Infinity)) {
+          if (wing && v>0) descending++
+          if (wing && v<0) ascending++
           if (!crossings) console.info('First crossing',scenario,k,i,c.id,a.x,a.z,p.x,p.z)
           crossings++
         }
@@ -390,7 +446,9 @@ function crossing(scenario:string, site:GlassBank, size:number, ground:typeof la
     cars.forEach((c,i)=>Object.assign(from[i],c))
   }
   console.info('Vehicle sweep',scenario,{crossings,samples,hot,naps})
+  console.info('Separation',scenario,min,descending,ascending)
   meter.report(scenario)
+  expect(min).toBeGreaterThanOrEqual(0)
   console.info('Late arrivals',scenario,JSON.stringify({comparisons,mismatch,atStop,onReturn}))
   expect(mismatch).toBe(0)
   if (scenario==='night') expect(naps).toBeGreaterThan(0)
@@ -555,14 +613,42 @@ it.each([1,2])('defers skins and keeps wings sorted across water through all thr
     let bounces = 0
     const flash = () => scene.children.some(c=>c.name==='creature-zorb-shield' && c.visible)
     game.isPaused = false
-    setVehicleDeflector(()=>{ bounces++; return true })
+    let impulse=0,spin=0
+    setVehicleDeflector((_id,x,y,z,wx,wy,wz)=>{
+      bounces++
+      impulse=Math.hypot(x,y,z)
+      spin=Math.hypot(wx,wy,wz)
+      return true
+    })
     try {
+      const plan=planEmberlings(bank,seed), trip=birdEncounter(bank,0,2048)
+      const car={id:73,x:11,y:.8,z:.2,radius:2.2,vx:-1.02,vz:0}
+      const events=[car]
+      let beforeStop=0, slow=0
+      for (let k=0;k<=12*60;k++) {
+        const s=k/60, t=17+s
+        car.vx=s<7.5?-1.02:s<8?-.98:0
+        if (k) car.x+=car.vx/60
+        sampleBirds(bank,plan,2048,t,land,family.frames,trip(t,events),undefined,events)
+        family.skins.draw(t,1/60,t,events)
+        if (s<7.5) beforeStop=bounces
+        if (s<8) slow=bounces
+      }
+      console.info('Approach',profile,beforeStop,slow-beforeStop,bounces-slow)
+      const approach=bounces
+      bounces=0
       draw(8,6,true)
       draw(17,0,false)
       draw(18,.35,false)
       expect(bounces).toBe(0)
-      draw(19,6,false)
+      draw(19,1.02,false)
+      console.info('Forced contact',profile,bounces,impulse,spin)
+      expect(approach).toBe(0)
       expect(bounces).toBe(1)
+      expect(impulse).toBeGreaterThan(0)
+      expect(spin).toBe(0)
+      draw(20,6,false)
+      expect(bounces).toBe(2)
       expect(flash()).toBe(true)
       game.isPaused = true
       family.update(20)
