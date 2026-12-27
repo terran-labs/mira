@@ -30,7 +30,7 @@ import { usesGlacialBasinPasses } from './worldTraits'
 import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
-import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
+import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } from './architectureLayout'
 import { type SpaceBasePlacement, spaceBasesPass } from '../architecture/spaceBaseLayout'
 import { type SpringCavePlacement, springCavesPass } from './springCaveLayout'
 import { archipelagoCascadesPass } from './archipelagoCascades'
@@ -44,7 +44,7 @@ import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
-import { type Road, roadsPass } from './roads'
+import { type BaselineTerrainSnapshot, type Road, roadsPass } from './roads'
 import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
@@ -376,6 +376,8 @@ export interface TerrainData {
    * trial layer is turned up; undefined until then, null on every other world. See fireHistory.ts.
    */
   fireHistory?: FireHistory | null
+  /** Pre-finalization Glacial road/terrain snapshot so flora RNG stays stable across workers (#1325). */
+  baselineFlora?: BaselineTerrainSnapshot
   /** Milliseconds spent in each pass, for profiling. */
   timings: Record<string, number>
 }
@@ -1541,7 +1543,7 @@ export const shapePass: TerrainPass = {
  * import this one: resolving at call time keeps the import cycle harmless.
  */
 export function defaultPasses(): TerrainPass[] {
-  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
+  return [shapePass, alpineGeomorphPass, roadsPass, lavaPass, inlandLakesPass, archipelagoCascadesPass, springCavesPass, ventsPass, monumentPass, archPass, architecturePass, spaceBasesPass, cavernPass, seaCavesPass, connectRampRoadsPass, alpineTurnoutPass, alpineAscentPass, alpineLandformPass, forestPass]
 }
 
 /**
@@ -1597,6 +1599,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
         alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
       forestGround = surveyCavernSites(data)
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
       const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
       if (cliff) {
         carveCavern(forestGround, cliff)

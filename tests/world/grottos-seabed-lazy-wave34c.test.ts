@@ -77,7 +77,11 @@ describe('Wave 34C SeabedLife lazy dry-world shapes & Grottos lazy stands (#151)
         if (dz > half) dz -= size; else if (dz < -half) dz += size
         return Math.hypot(dx, dz)
       }
-      const farSite = sites.reduce((best, s) =>
+      // Pick a distant stand with an elder (> 2.0 scale) so static Rapier stem capsules exist
+      // to verify lazy physics activation (style=1 fairy rings cap at <= 2.0 scale under springs).
+      const elderSites = sites.filter(s => s.plants.some(p => p.scale > 2))
+      expect(elderSites.length).toBeGreaterThan(0)
+      const farSite = elderSites.reduce((best, s) =>
         wrapDist(s.x, s.z, pad.x, pad.z) > wrapDist(best.x, best.z, pad.x, pad.z) ? s : best,
       )
       expect(wrapDist(farSite.x, farSite.z, pad.x, pad.z)).toBeGreaterThan(250)
