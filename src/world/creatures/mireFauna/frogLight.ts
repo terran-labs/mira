@@ -2,7 +2,7 @@ import * as T from 'three/webgpu'
 import { attribute, smoothstep, uv, vec3 } from 'three/tsl'
 import { faunaShade } from '../../../../shared/faunaParams'
 import { addCurvePivots, applyCurve, writeCurvePivot } from '../../curve'
-import { GROUND_SHADE_ORDER } from '../groundShade'
+import { registerAcrossWater, unregisterAcrossWater } from '../../water/acrossSurface'
 import type { frog } from './motion'
 
 // The leaf isn't terrain. One transparent draw for the pond carries five
@@ -28,7 +28,9 @@ export function frogLight(mobile: boolean) {
   const mesh = new T.InstancedMesh(geometry,material,capacity)
   mesh.name = material.name
   mesh.frustumCulled = false
-  mesh.renderOrder = GROUND_SHADE_ORDER
+  // Both the prints and the halo lie on the dry side of the pond.
+  mesh.renderOrder = 0
+  registerAcrossWater(mesh,'above')
   mesh.instanceMatrix.setUsage(T.StreamDrawUsage)
   mesh.matrixAutoUpdate = mesh.matrixWorldAutoUpdate = false
   mesh.visible = false
@@ -78,7 +80,7 @@ export function frogLight(mobile: boolean) {
       strength.needsUpdate = true
     }
   }
-  return {mesh,update,dispose() { geometry.dispose(); material.dispose() }}
+  return {mesh,update,dispose() { unregisterAcrossWater(mesh); geometry.dispose(); material.dispose() }}
 }
 
 // Belly, hands, feet. Each patch reaches just past the discs at the tips.

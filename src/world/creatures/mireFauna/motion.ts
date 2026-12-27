@@ -2,6 +2,7 @@ import { Euler, Group, Matrix4, Quaternion, Vector3 } from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
+import { localBox } from '../../water/vehicleWaterFx'
 import type { Site } from '../../terrain/mireFlora/grove'
 import { bladeMatrix } from '../../terrain/mireFlora/lobeContact'
 import type { MireCup } from '../../terrain/mireFlora/MireFlora'
@@ -54,6 +55,8 @@ export interface Moment {
   /** Moving water is only sampled in a live pose, never to choose a bank. */
   surface?: Ground
   visitors: readonly WorldPerson[]
+  vehicles?: readonly WorldPerson[]
+  tiltAt?(x: number, z: number): Quaternion | undefined
   size: number
 }
 
@@ -353,6 +356,44 @@ function bankHop(plant: FrogPlant, i: number, world: Vector3) {
   return { start,end,faceStart,faceEnd,axis,turn,across,climb }
 }
 
+const vertical = new Vector3(), inverse = new Quaternion()
+// Measure the top of every solid box along world up, including a tilted
+// chassis. A Zorb has no exposed chassis and carries its own radius.
+function roof(v: WorldPerson) {
+  if (!v.chassis) return v.y+(v.beam ? Math.max(1.1,v.beam) : v.radius ?? v.hull ?? 0)
+  let top = -Infinity
+  for (let i=0;i<v.chassis.numColliders();i++) {
+    const part = v.chassis.collider(i)
+    const box = !part.isSensor() && localBox(part)
+    if (!box) continue
+    vertical.set(0,1,0).applyQuaternion(inverse.copy(part.rotation()).conjugate())
+    const {x,y,z} = box.h
+    top = Math.max(top,part.translation().y+vertical.dot(box.c)
+      +Math.abs(vertical.x*x)+Math.abs(vertical.y*y)+Math.abs(vertical.z*z))
+  }
+  return top
+}
+
+// Reconstruct the launch from room motion, so even a late viewer needs
+// no previous frame. Ease in cars entering the arc since the push.
+function overCar(frame: Moment, a: Vector3, b: Vector3, age: number, u: number, steep: boolean) {
+  const span = .5*Math.hypot(a.x-b.x,a.z-b.z)+.12
+  const peak = .5*(a.y+b.y)+HOP_HEIGHT*FROG_SCALE*(steep ? .06 : .96)
+  let lift = 0
+  for (const v of frame.vehicles ?? []) {
+    const x = wrapDelta((a.x+b.x)/2,v.x,frame.size), z = wrapDelta((a.z+b.z)/2,v.z,frame.size)
+    const c = Math.cos(v.heading ?? 0), s = Math.sin(v.heading ?? 0)
+    const distance = (dx:number,dz:number) => v.beam && v.long
+      ? Math.max(Math.abs(dx*c-dz*s)-v.beam,Math.abs(dx*s+dz*c)-v.long)
+      : Math.hypot(dx,dz)-(v.radius ?? v.hull ?? 0)
+    const gap = Math.min(distance(x,z),distance(x-age*(v.vx??0),z-age*(v.vz??0)))-span
+    if (gap>=.6) continue
+    const extra = roof(v)+.25-peak
+    if (extra<=2.5) lift = Math.max(lift,extra*(1-rise(gap,0,.6)))
+  }
+  return lift*rise(Math.min(u,1-u),0,.2)
+}
+
 export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
   const {root,model} = buildTreeFrog(ctx,FROG_SCALE)
   const throat = root.getObjectByName('throat')!
@@ -412,11 +453,19 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
           if (drop>HOP_HEIGHT) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
         }
       }
-    } else if (bank) {
+    } else if (bank && plant) {
       root.position.lerpVectors(bank.start,bank.end,u)
       if (steep) up.copy(bank.faceStart).applyAxisAngle(bank.axis,u*bank.turn)
       else up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
       ahead.copy(bank.across)
+      // The seats already include yaw and scale. Apply the spring about
+      // the stem last, in the same order as composeTiltedMatrix.
+      const tilt = frame.tiltAt?.(plant.x,plant.z)
+      if (tilt && tilt.w!==1) {
+        root.position.sub(plant).applyQuaternion(tilt).add(plant)
+        up.applyQuaternion(tilt)
+        ahead.applyQuaternion(tilt)
+      }
     } else {
       // Fit the shield in local space before the grove is available.
       root.position.set(0,0,0)
@@ -428,6 +477,11 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     // The two contact faces and spring trigger stay fixed on the plant.
     const height = HOP_HEIGHT*4*u*(1-u)
     root.position.addScaledVector(up,(model.stand+height)*FROG_SCALE)
+    if (height>0 && frame.vehicles?.length && (bank || pad)) {
+      const a = bank?.start ?? rippleRest(pad!,0,touch)
+      const b = bank?.end ?? rippleRest(pad!,1,normal)
+      root.position.y += overCar(frame,a,b,t-(back>0 ? 13 : 3),u,steep)
+    }
     root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)

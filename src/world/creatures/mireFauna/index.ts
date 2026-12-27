@@ -161,7 +161,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     for (const a of residents) if (a.active) absorbCreatureShieldShot(a.field,a.actor,x,y,z,vx,vy,vz,dt,last,data.size)
   }
   function contact() {
-    const vehicles = worldVehicles()
+    const vehicles = frame.vehicles ?? []
     if (top.visible && faunaShield.value) forEachActiveShot(shot)
     for (const a of residents) {
       const {root,actor,field,bounds} = a
@@ -210,6 +210,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       frame.night = chorus(frame.now,plan!.bank.x,data.size)
       frame.surface = ctx.liquidHeightAt
       frame.visitors = worldPeople()
+      frame.vehicles = worldVehicles()
+      frame.tiltAt = ctx.grove?.tiltAt
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.
       top.position.set(0,0,0)

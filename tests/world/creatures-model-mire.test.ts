@@ -2,6 +2,9 @@ import { expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { ripplePadBend } from '../../shared/previewParams'
+import { createWorld, initPhysics, RAPIER } from '../../src/core/physics'
+import { BUGGY_HULL } from '../../src/vehicles/buggyHull'
+import { chassisGap } from '../../src/world/terrain/sceneryContact'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { setWorldVehicles } from '../../src/world/people'
 import { curveRadius, rigidCurveMatrix } from '../../src/world/curve'
@@ -11,7 +14,7 @@ import {
   greatBlueHeron, buildCapybara, buildTreeFrog, type HeronPose,
 } from '../../src/world/creatures/mireFauna/models'
 import { frogSeats } from '../../src/world/creatures/mireFauna/bank'
-import { capybara, frog, heron, type Moment } from '../../src/world/creatures/mireFauna/motion'
+import { capybara, frog, heron, ROUND, type Moment } from '../../src/world/creatures/mireFauna/motion'
 import { grow } from '../../src/world/terrain/mireFlora/flora'
 import { MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
@@ -397,6 +400,64 @@ it('rides the spring at both ends of a hop and keeps its own time', () => {
     grove.dispose()
     ctx.batch.dispose()
     ctx.palette.dispose()
+  }
+})
+
+// Park a Buggy with its rear corner across the jump and both lips free.
+// The control must actually enter the solid hull, not just its bounding circle.
+it('clears a parked Buggy without moving either lip or delaying a hop', async () => {
+  await initPhysics()
+  const world = createWorld(9.81)
+  const chassis = world.createRigidBody(RAPIER.RigidBodyDesc.fixed())
+  world.createCollider(RAPIER.ColliderDesc.convexHull(Float32Array.from(BUGGY_HULL))!,chassis)
+  const site = {kind:'ripple' as const,x:0,y:0,z:0,scale:1,yaw:.55,radius:5}
+  const material = new THREE.MeshBasicMaterial()
+  const grove = lobeGrove(new THREE.Scene(),[site],2048,material,{field:new LodField(MIRE_LOD,1),masked:false})
+  const item = grove.items[0], ctx = sample(false), {root,pose} = frog(ctx,undefined,0)
+  const frame: Moment = {t:3.285,now:1_800_000_003.285,night:0,ground:()=>0,visitors:[],size:2048}
+  try {
+    pose(frame,item)
+    const car = new THREE.Vector3().copy(root.position).sub(new THREE.Vector3(1.25,.395,1.835))
+    const cars = [{id:1,x:car.x+frame.size,y:car.y,z:car.z,beam:1.37,long:2.17,chassis}]
+    chassis.setTranslation(car,true)
+    world.step()
+    const roof = car.y+Math.max(...BUGGY_HULL.filter((_,j)=>j%3===1))
+    expect(chassisGap(chassis,root.position)).toBeLessThan(0)
+    const apex = root.position.clone()
+    frame.vehicles = cars
+    pose(frame,item)
+    expect(root.position.y-roof).toBeGreaterThan(.2)
+    console.log('Mire parked Buggy apex',root.position.y-roof,'m above roof')
+    // A vehicle too high to clear must not launch a frog into the sky.
+    frame.vehicles = [{id:2,x:car.x,y:car.y,z:car.z,radius:4}]
+    pose(frame,item)
+    expect(root.position).toEqual(apex)
+    const free = new THREE.Vector3()
+    for (const fps of [20,30,60]) {
+      let before = 0, through = 0, slip = 0
+      for (let j=0;j<ROUND*fps;j++) {
+        frame.t = j/fps
+        frame.now = 1_800_000_000+frame.t
+        frame.vehicles = []
+        pose(frame,item)
+        free.copy(root.position)
+        if (chassisGap(chassis,free)<0) before++
+        frame.vehicles = cars
+        pose(frame,item)
+        if (chassisGap(chassis,root.position)<0) through++
+        if (root.userData.contact===1) slip = Math.max(slip,free.distanceTo(root.position))
+      }
+      console.log('Mire parked Buggy',fps,'fps',before,'unadjusted',through,'through of',ROUND*fps)
+      expect(before).toBeGreaterThan(0)
+      expect(through).toBe(0)
+      expect(slip).toBe(0)
+    }
+  } finally {
+    grove.dispose()
+    material.dispose()
+    ctx.batch.dispose()
+    ctx.palette.dispose()
+    world.free()
   }
 })
 

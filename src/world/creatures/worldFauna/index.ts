@@ -309,6 +309,7 @@ export interface WorldFaunaContext {
     waterAt: Ground
     grottos: readonly { x: number; z: number }[]
     cups?(): readonly MireCup[] | undefined
+    tiltAt?(x: number, z: number): THREE.Quaternion | undefined
   }
   /** The Waft need individual caps, changes of layout and a way to light the ones they tend. */
   garden?: Pick<Grottos, 'layout' | 'tend' | 'lantern'> & Partial<Pick<Grottos, 'plantGarden'>>

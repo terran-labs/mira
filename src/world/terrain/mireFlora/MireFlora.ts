@@ -42,6 +42,8 @@ export class MireFlora implements System {
 
   get geckos() { return this.grove?.geckos }
 
+  tiltAt(x: number, z: number) { return this.grove?.tiltAt(x,z) }
+
   get floraSprings() {
     return this.grove?.floraSprings
   }

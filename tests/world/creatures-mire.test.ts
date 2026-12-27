@@ -29,6 +29,8 @@ import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { worldSeaKind } from '../../src/world/terrain/settings'
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { waterRiverLines } from '../../src/world/water/falls'
+import { orderFor, trackedAcrossWater } from '../../src/world/water/acrossSurface'
+import { WATER_RENDER_ORDER } from '../../src/world/terrain/volcanics'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { wrapCoord } from '../../shared/wrap'
@@ -220,9 +222,10 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
   const scene = new T.Scene(), camera = new T.PerspectiveCamera()
   const game = {scene,camera,isPaused:false} as unknown as Game
   let pads: ReturnType<typeof lobeGrove> | undefined
+  const tilt = new T.Quaternion()
   const ctx = { game,sampler,data,arrival:new Arrival(data,sampler),liquidHeightAt:()=>0,
     garden:{layout:()=>[],tend(){},lantern(){}},
-    grove:{grottos:[],waterAt:()=>pads ? -Infinity : 0,cups:()=>pads?.items} }
+    grove:{grottos:[],waterAt:()=>pads ? -Infinity : 0,cups:()=>pads?.items,tiltAt:()=>tilt} }
   const plan = planMire(ctx)!, {x,z} = plan.bank, y = plan.water
   plan.frogs = [
     {kind:'crown',x:x-4,y,z:z-4,yaw:0,scale:1},
@@ -231,6 +234,7 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
   camera.position.set(x,y+2,z)
   const owners = vi.spyOn(curve,'setCurveOwner')
   const family = drain(MIRE_CAST.create(ctx))
+  const light = scene.getObjectByName('Mire frog shade and glow') as T.InstancedMesh
   const pivots = new Map(owners.mock.calls)
   owners.mockRestore()
   const drawn = () => family.roots.filter(r=>r.name.startsWith('Tree frog') && r.visible)
@@ -246,6 +250,18 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
     expect(count()).toBe(6)
     const bank = drawn().map(r=>r.position.clone())
     expect(bank).toHaveLength(6)
+    // A vehicle leans the plant. At the same room time the frogs must
+    // turn with their leaves about the stem, even without a pad in view.
+    const facing = drawn().map(r=>r.quaternion.clone())
+    tilt.setFromAxisAngle(new T.Vector3(1,0,0),.24)
+    family.update(.5)
+    drawn().forEach((root,i)=>{
+      const stem = plan.frogs[Math.floor(i/3)]
+      const carried = bank[i].clone().sub(stem).applyQuaternion(tilt).add(stem)
+      expect(root.position.distanceTo(carried)).toBeLessThan(.0001)
+      expect(root.quaternion.angleTo(facing[i].premultiply(tilt))).toBeLessThan(.0001)
+    })
+    tilt.identity()
     pads = lobeGrove(scene,[-5,0,5].map(d=>({kind:'ripple',x:x+data.size+3,y,z:z-data.size+d,
       radius:4,yaw:0,scale:.83})),data.size,material,{field:new LodField(MIRE_LOD,1),masked:false})
     family.update(1)
@@ -281,7 +297,11 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
     // A distant caller used to be culled before its neighbours' leaves
     // were in sight. Watch the actual far coats and the shared halo draw.
     for (const p of [sunDayLength,sunSpatialScale,sunTimeOfDay]) params.set(p.def.id,0)
-    const light = scene.getObjectByName('Mire frog shade and glow') as T.InstancedMesh
+    // Sorting before water always passes a generic transparency audit
+    // but lets the pond paint over the glow for a driver on the bank.
+    expect(trackedAcrossWater().get(light)).toBe('above')
+    expect(light.renderOrder).toBeGreaterThan(WATER_RENDER_ORDER)
+    expect(orderFor(light.renderOrder,true)).toBeLessThan(WATER_RENDER_ORDER)
     const powers = light.geometry.attributes.frogLight
     const callers = new Set<string>()
     const start = 1800000000-family.plan!.offset
@@ -319,6 +339,7 @@ it.each([false,true])('keeps the bank frogs, limits draws and wraps the pad shie
   } finally {
     off()
     family.dispose()
+    expect(trackedAcrossWater().has(light)).toBe(false)
     pads?.dispose()
     material.dispose()
   }
