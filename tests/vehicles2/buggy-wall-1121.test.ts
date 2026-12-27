@@ -12,11 +12,17 @@ const terrainGroups = groups(GROUP_TERRAIN, GROUP_ALL)
 const steps = (seconds: number) => Math.round(seconds / FIXED_DT)
 
 describe('Buggy under held throttle (#1121)', () => {
-  for (const [run, size, gravity = 9.81] of [[3, 1], [8, 1], [20, 1], [8, 1.5], [20, 2.5], [20, 3], [8, 1, 1.62]]) {
-    it(`stops on four wheels after ${run} m on ${size}x tires at gravity ${gravity}`, () => {
+  for (const { run, size, gravity = 9.81, classic = false } of [
+    { run: 3, size: 1 }, { run: 8, size: 1 }, { run: 20, size: 1 },
+    { run: 8, size: 1.5 }, { run: 20, size: 2.5 }, { run: 20, size: 3 },
+    { run: 8, size: 1, gravity: 1.62 }, { run: 20, size: 2.5, classic: true },
+  ]) {
+    it(`stops on four wheels after ${run} m on ${size}x tires at gravity ${gravity}${classic ? ' (classic)' : ''}`, () => {
       const previous = params.get('buggy.tyreSize')!.value
+      const nextGen = params.get('buggy.nextGen')!.value
       const { world, game, terrain, step } = harness(gravity)
       params.set('buggy.tyreSize', size)
+      params.set('buggy.nextGen', !classic)
       const v = new MiraBuggy(game, terrain, new Vector3(0, 1.5, 0), 0)
       try {
         step(v, steps(3))
@@ -41,6 +47,7 @@ describe('Buggy under held throttle (#1121)', () => {
         v.dispose()
         world.free()
         params.set('buggy.tyreSize', previous)
+        params.set('buggy.nextGen', nextGen)
       }
     })
   }

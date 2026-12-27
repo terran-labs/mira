@@ -1690,13 +1690,14 @@ export class MiraBuggy extends Vehicle {
         gripAt(this.terrain, this.hitPoint.x, this.hitPoint.z, this.hitPoint.y)
       // Vector3.Min against (1000, 1000, 1000): an upper clamp only, as in the source.
       const fx = Math.min(-hitVel.x * friction, 1000) // Sideslip
-      const shareZ = this.motorSpeed > hitVel.z ? driveShare : 1
-      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) * shareZ
+      // As with the classic force clamp, limit what reaches the road. Keep the
+      // motor's slip damping intact so a stalled wheel cannot wind up indefinitely.
+      const fz = Math.min(-(hitVel.z - this.motorSpeed) * friction, 1000) * (this.motorSpeed > hitVel.z ? driveShare : 1)
       if (this.lastSteerQ === 0) ub.transformDirectionUnity(fx, 0, fz, this.v2)
       else ub.transformDirectionUnity(fx * this.steerCos - fz * this.steerSin, 0, fx * this.steerSin + fz * this.steerCos, this.v2)
       ub.addForceAtPosition(this.v2, this.hitPoint)
       reactAt(target, this.hitPoint, this.v2.x, this.v2.y, this.v2.z, dt)
-      this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque * shareZ
+      this.motorSpeed += (hitVel.z - this.motorSpeed) * friction * dt * invMotorTorque
       if (!inverted) {
         const spring = this.suspensionForce(i, dt, mass, false, shocksVal, reboundVal, bumpVal)
         const f = vehicleLoad(target, spring, hitVel.y, mass, this.wheelCount, dt, 9.81)
