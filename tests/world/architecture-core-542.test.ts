@@ -172,7 +172,7 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
   it.each([3.6, 4.2, 4.7, 5.8, 8])('keeps every plant inside a glasshouse of %f m', radius => {
     const out: string[] = []
     for (let seed = 1; seed <= 40; seed++) {
-      const { meshes } = buildSpaceBaseGeometry({ ...generateWorldSpaceBase(BASE_ARCHETYPE_IDS[0], 1, 1), primitives: [
+      const { meshes } = buildSpaceBaseGeometry({ ...generateBaseArchetype(BASE_ARCHETYPE_IDS[0], 1), primitives: [
         { kind: 'dome', x: 0, y: 0, z: 0, radius, subdivisions: 2, biosphere: { seed, terraces: 3, ferns: 7, succulents: 6, blossoms: 8, butterflies: 10 } },
       ] })
       for (const role of ['foliage', 'blossom', 'soil'] as const) {
