@@ -1239,6 +1239,8 @@ function emitBiosphereGarden(m: MeshCollector, d: DomeSpec, bio: BiosphereSpec, 
   const next = archRng(bio.seed ^ 0x55aa33cc)
   const { x, y, z, radius } = d
   const usableR = radius * 0.84
+  // How far from the middle a leaf may reach. The glass is flat panes, whose middles stand at 0.93 of the radius (#1172).
+  const inside = radius * 0.9
 
   // 1. Tiered concentric terraced garden beds + central glowing botanical spring pool.
   const tiers = Math.max(2, bio.terraces)
@@ -1269,11 +1271,13 @@ function emitBiosphereGarden(m: MeshCollector, d: DomeSpec, bio: BiosphereSpec, 
   const frondSegs = lod === 0 ? 5 : lod === 1 ? 4 : 2
   for (let f = 0; f < fernCount; f++) {
     const ang = (f / fernCount) * Math.PI * 2 + range(next, -0.22, 0.22)
-    const dist = usableR * range(next, 0.28, 0.82)
+    const bed = usableR * range(next, 0.28, 0.82)
+    const fernScale = range(next, 0.85, 1.45) * Math.min(1.25, radius / 8.5)
+    // A big fern stands further in, so that no frond tip, 1.9 m out and 0.93 m up at scale 1, goes through the glass.
+    const dist = Math.min(bed, Math.sqrt(inside ** 2 - (0.87 + 0.93 * fernScale) ** 2) - 1.9 * fernScale)
     const fx = x + Math.cos(ang) * dist
     const fz = z + Math.sin(ang) * dist
     const fy = groundHeightAt(dist)
-    const fernScale = range(next, 0.85, 1.45) * Math.min(1.25, radius / 8.5)
     const baseYaw = range(next, 0, Math.PI * 2)
 
     for (let k = 0; k < frondsPerFern; k++) {
@@ -1337,18 +1341,22 @@ function emitBiosphereGarden(m: MeshCollector, d: DomeSpec, bio: BiosphereSpec, 
   if (lod <= 1) {
     const blossomCount = lod === 0 ? Math.round(bio.blossoms * 1.25) : bio.blossoms
     const petals = lod === 0 ? 6 : 5
+    // The ferns and succulents shrink with the glass. So do these, or a small dome wears its flowers on the outside (#1172).
+    const small = Math.min(1, radius / 5.8)
     for (let b = 0; b < blossomCount; b++) {
       const ang = (b / blossomCount) * Math.PI * 2 + range(next, -0.3, 0.3)
       const dist = usableR * range(next, 0.14, 0.68)
       const bx = x + Math.cos(ang) * dist
       const bz = z + Math.sin(ang) * dist
       const by = groundHeightAt(dist)
-      const stalkH = range(next, 1.8, Math.min(4.8, radius * 0.48))
-      const leanX = Math.cos(ang + 0.6) * range(next, 0.25, 0.75)
-      const leanZ = Math.sin(ang + 0.6) * range(next, 0.25, 0.75)
-      const top: V3 = [bx + leanX, by + stalkH, bz + leanZ]
+      const tall = small * range(next, 1.8, Math.min(4.8, radius * 0.48))
+      const leanX = small * Math.cos(ang + 0.6) * range(next, 0.25, 0.75)
+      const leanZ = small * Math.sin(ang + 0.6) * range(next, 0.25, 0.75)
+      const petalR = small * range(next, 0.38, 0.65)
+      // The petals open a third of their length above the stalk, and stay under the glass too.
+      const headroom = Math.sqrt(Math.max(0, inside ** 2 - (Math.hypot(bx + leanX - x, bz + leanZ - z) + petalR) ** 2)) - (by - y) - petalR * 0.32
+      const top: V3 = [bx + leanX, by + Math.max(0.3 * small, Math.min(tall, headroom)), bz + leanZ]
       m.addBeam('foliage', [bx, by, bz], top, 0.075, false)
-      const petalR = range(next, 0.38, 0.65)
       for (let p = 0; p < petals; p++) {
         const pa = (p / petals) * Math.PI * 2 + b
         const pdx = Math.cos(pa), pdz = Math.sin(pa)
