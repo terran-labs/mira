@@ -72,6 +72,7 @@ describe('the fade between two poses', () => {
   })
 
   it('lets a foot stopped in the air land, though its new place was written before it was told', () => {
+    // A walker's feet are given in its path's own coordinates. Those never wrap at the world's seam.
     const foot = { x: 0, y: .05, z: 0, swing: .7 }, fade = new PoseFade([], [], [foot])
     fade.begin(0, 'walks'); fade.carry()
     let swing = .3, y = .05
