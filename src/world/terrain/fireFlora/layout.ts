@@ -4,10 +4,9 @@ import { clearOfPlates, singerClearings } from '../../chime/sites'
 import { clipRiverAboveLevel, waterRiverLines } from '../../water/falls'
 import { nearCavern } from '../caves/cavernLayout'
 import { cavernMagmaPoolSurfaceAt } from '../caves/cavernShape'
-import { SEA_LEVEL } from '../generate'
+import { SEA_LEVEL, type TerrainData } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
-import type { TerrainData } from '../generate'
 import { laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
@@ -53,7 +52,7 @@ interface FireBaseGround {
   banks: BankSources
 }
 
-/** By world: the terrain keeps one sampler and gives it every new world in turn. */
+/** By the world and not by the sampler: the game keeps one sampler and hands it the new world's ground (`ProceduralTerrain`). */
 const baseGroundCache = new WeakMap<TerrainData, FireBaseGround>()
 
 /**
@@ -68,6 +67,7 @@ export function fireBaseGround({ data }: Pick<HeightSampler, 'data'>, sea = SEA_
     const cached = baseGroundCache.get(data)
     if (cached) return cached
   }
+  // A sampler of its own: the caller's may be reading another world by the time `liquid` is asked.
   const sampler = new HeightSampler(data), { lava, settings, size } = data, hot = settings.dry ? -Infinity : sea
   const lines = waterRiverLines(data, sampler, sea)
   const seated = Boolean(settings.riverSeating) && !settings.waterwaysV2

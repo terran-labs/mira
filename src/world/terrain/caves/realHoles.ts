@@ -16,7 +16,8 @@
  *    changed neighbours and only the 4 m corners with outer cells;
  *  - outer ring (2 cells out) as plain 2-triangle 4 m terrain cells so every corner of every
  *    changed cell has clipmap sink level >= 2 across both 1-2 m and 4 m clipmap rings, while the
- *    outer boundary loop carries only the 4 m corners (zero T-junctions, zero LOD cracks).
+ *    outer boundary loop carries only the 4 m corners. A finer clipmap ring has vertices between
+ *    those corners, so the drawn mesh runs on under the ground there (`borderStrip`, #1383).
  *
  * Flooded/liquid caverns (submerged sea/lake caves, coastal tide-grottos, magma-pool chambers, and
  * spring outlets) remain on their carved heightfield path so `liquidBodyAt`, water/lava buoyancy,
@@ -676,6 +677,59 @@ export function realHoleSkinFor(data: TerrainData, c: CavernPlacement): HoleSkin
   const idx = data.caverns.indexOf(c)
   if (idx < 0) return null
   return state.skins.get(idx) ?? null
+}
+
+/** How far the strip under a skin's outer edge runs on beneath the ground beside it (m), at most half a cell. */
+export const BORDER_STRIP_WIDTH = 1
+/** How far under that ground the strip's far edge lies (m). */
+export const BORDER_STRIP_DEPTH = 0.02
+
+/**
+ * A strip that carries a skin's outer edge on just under the ground beside it (#1383).
+ *
+ * On that edge the skin has only the grid's corners. The clipmap also has vertices between them
+ * wherever it is drawn finer than the grid, and the planet's curve lifts each one a few millimetres
+ * off the skin's straight edge. The sky showed through the slit as rows of single pixels. The spacing
+ * changes with distance and quality, so no fixed set of vertices on the skin could match it: the strip
+ * lies behind the slit instead. It starts on the skin's own edge vertices and follows the neighbouring
+ * cell's two triangles, folded where that cell is folded, so it cannot rise through a sharp brow. It
+ * wears the ground's normals. Drawn only: never part of the skin that wheels and rays meet.
+ *
+ * Indices below the skin's vertex count are the skin's own; the strip's new vertices follow them.
+ */
+export function borderStrip(data: TerrainData, skin: HoleSkin): { positions: Float32Array; normals: Float32Array; indices: Uint32Array } {
+  const n = data.resolution, cell = data.cell, half = data.size / 2, first = skin.positions.length / 3
+  const reach = Math.min(BORDER_STRIP_WIDTH, cell / 2)
+  const corner = new Map<number, number>()
+  for (let v = 0; v < first; v++) {
+    if (!skin.boundaryVertices[v]) continue
+    corner.set(Math.round((skin.positions[v * 3 + 2] + half) / cell) * n + Math.round((skin.positions[v * 3] + half) / cell), v)
+  }
+  const pos: number[] = [], nor: number[] = [], idx: number[] = [], normal = [0, 0, 0]
+  // The tile wraps: ground beyond its border is read from the far side.
+  const wrap = (p: number) => p < -half ? p + data.size : p > half ? p - data.size : p
+  const under = (x: number, z: number): number => {
+    const sx = wrap(x), sz = wrap(z)
+    pos.push(x, terrainSurfaceAt(data, sx, sz) - BORDER_STRIP_DEPTH, z)
+    terrainNormalAt(data, sx, sz, normal, 0)
+    nor.push(normal[0], normal[1], normal[2])
+    return first + pos.length / 3 - 1
+  }
+  for (let e = 0; e < skin.loopEdges.length; e += 2) {
+    const ga = skin.loopEdges[e], gb = skin.loopEdges[e + 1], a = corner.get(ga), b = corner.get(gb)
+    if (a === undefined || b === undefined) continue
+    const ax = -half + (ga % n) * cell, az = -half + Math.floor(ga / n) * cell
+    // Along the edge, and out of the skin across it (loopEdges runs round the owned cells).
+    const tx = Math.sign(gb % n - ga % n), tz = Math.sign(Math.floor(gb / n) - Math.floor(ga / n)), ox = tz, oz = -tx
+    // The neighbouring cell folds along the diagonal that leaves this edge at one of its ends.
+    const fold = tx !== 0 ? reach : cell - reach
+    const outA = under(ax + ox * reach, az + oz * reach)
+    const mid = under(ax + tx * fold + ox * reach, az + tz * fold + oz * reach)
+    const outB = under(ax + tx * cell + ox * reach, az + tz * cell + oz * reach)
+    if (tx !== 0) idx.push(a, b, outB, a, outB, mid, a, mid, outA)
+    else idx.push(a, b, mid, a, mid, outA, b, outB, mid)
+  }
+  return { positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx) }
 }
 
 /** What `supportBelow` found: the ground's height and where it came from. */

@@ -474,7 +474,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         const ride = escort?.by === j ? escort : undefined
         const landed = !snapped && state.settle === 1
         skimmerPose(plan, j, shown, hour, land, state, ride)
-        if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize, dt, snapped ? undefined : root.position)
+        if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize, dt, land, snapped ? undefined : root.position)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * 1.5 * reach) ** 2
