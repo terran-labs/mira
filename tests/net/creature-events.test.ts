@@ -107,6 +107,20 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
 
+  it('shares a pad hop with both drivers and a newcomer without taking the manatee’s visit', () => {
+    const a = join('Driver'), b = join('Watcher')
+    place(a.peer,HERE)
+    const visit = trip(a.id,{plan:CREATURE_PLANS.mireManatees,member:0})
+    const hop = trip(a.id,{plan:CREATURE_PLANS.mirePadFrogs,member:2,kind:CREATURE_ASIDE,end:now()+6})
+    offer(a.peer,visit)
+    offer(a.peer,hop)
+    for (const {peer} of [a,b]) expect(heard(peer)).toEqual([visit,hop])
+    clock += 1500
+    expect(join('Late').peer.all('welcome')[0].creatures!.map(decodeCreatureEvent)).toEqual([visit,hop])
+    expect(decodeCreatureEvent(encodeCreatureEvent({...hop,member:3}))).toBeNull()
+    expect(decodeCreatureEvent(encodeCreatureEvent({...hop,kind:CREATURE_VISIT}))).toBeNull()
+  })
+
   it('gives the Mars flock one course and replays it and the parked detour to a newcomer', () => {
     const a = join('Driver'), b = join('Parked')
     place(a.peer, HERE, [5, 0, 0])

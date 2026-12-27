@@ -3,6 +3,8 @@ import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { Site } from '../../terrain/mireFlora/grove'
+import { bladeMatrix } from '../../terrain/mireFlora/lobeContact'
+import type { MireCup } from '../../terrain/mireFlora/MireFlora'
 import { currentDeclination } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { sunDirection } from '../../sky/skyMath'
@@ -18,12 +20,14 @@ import { capyPads, loafShift } from './models/capybara'
 import { heronPads } from './models/heron'
 import { bankNormal, print, step } from './models/limb'
 import { wetCoat } from './skin'
+import { padHop } from './padHop'
 
 export const interest = defineParam({
   id:'fauna.mireAttention', label:'Mire head turn distance (m)', group:'World: Animals',
   scope:'client', default:12, min:0, max:25, step:.5,
 })
 const tau = 2*Math.PI
+const HOP_HEIGHT = .22
 export const ROUND = 120
 const mod = (v: number, d: number) => ((v%d)+d)%d
 const ease = (v: number) => v<0 ? 0 : v>1 ? 1 : v*v*(3-2*v)
@@ -331,62 +335,128 @@ export function heron(ctx: Coat, plan: MirePlan, i: number, host: ReturnType<typ
   return {root,pose,wings:i ? undefined : {beats:[61.83,62.28,71.65,72.1],open:() => Math.max(p.spread,.47*smooth(p.dip ?? 0,0,.86))}}
 }
 
-// Pairs of plant-local surface vertices shared by the hero and middle meshes, each with the way
-// the hero leaf faces around it. On the first three lanterns, follow one quarter of a rib at v=.2.
-// On crown leaves 0, 2 and 3, cross the keel from t=1/2 to 2/3.
-const seats = {
-  lantern: [
-    [2.0435,4.2459,.0153, 1.7547,4.2459,.2735, .817,.575,.044, -.044,.575,.817],
-    [-1.3691,3.3559,.3682, -1.6579,3.3559,.6263, .817,.575,.044, -.044,.575,.817],
-    [.3683,2.2454,.9694, .1434,2.2454,1.1705, .817,.575,.044, -.044,.575,.817],
-  ],
-  crown: [
-    [2.0112,1.4164,.3393, 2.4469,1.2315,.4755, .427,.902,-.06, .198,.974,-.112],
-    [.4196,1.2613,-1.9135, .6082,1.047,-2.3727, -.017,.898,-.44, -.071,.961,-.266],
-    [1.0528,1.4668,1.7243, 1.1993,1.3321,2.1253, .28,.929,.241, .183,.983,.016],
-  ],
+// The centre and height are in plant coordinates. Tilt is the outward normal.
+// The contact test checks this circle for the toes, in metres regardless of plant scale.
+function seat(x: number, height: number, z: number, nx: number, ny: number, nz: number) {
+  return { centre: { x, z }, height, radius: .05, tilt: new Vector3(nx,ny,nz) }
 }
 
-export function frog(ctx: Coat, plant: FrogPlant, i: number) {
-  const {root,model} = buildTreeFrog(ctx)
-  root.name = 'Tree frog '+plant.kind+' '+(i+1)
-  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
-  root.rotation.order = 'YXZ'
-  const world = new Vector3(0,1,0)
-  const [start,end,faceStart,faceEnd] = [0,3,6,9].map(k =>
-    new Vector3().fromArray(seats[plant.kind][i],k).applyAxisAngle(world,plant.yaw))
-  start.multiplyScalar(plant.scale).add(plant)
-  end.multiplyScalar(plant.scale).add(plant)
-  faceStart.normalize()
-  faceEnd.normalize()
+// The two ends of each hop are surface vertices shared by the near and middle leaves.
+// Follow the ribs on the lanterns and cross the keel on crown leaves 0, 2 and 3.
+export const frogSeats = {
+  lantern: [
+    [seat(2.0435,4.2459,.0153, .817,.575,.044), seat(1.7547,4.2459,.2735, -.044,.575,.817)],
+    [seat(-1.3691,3.3559,.3682, .817,.575,.044), seat(-1.6579,3.3559,.6263, -.044,.575,.817)],
+    [seat(.3683,2.2454,.9694, .817,.575,.044), seat(.1434,2.2454,1.1705, -.044,.575,.817)],
+  ],
+  crown: [
+    [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],
+    [seat(.4196,1.2613,-1.9135, -.017,.898,-.44), seat(.6082,1.047,-2.3727, -.071,.961,-.266)],
+    [seat(1.0528,1.4668,1.7243, .28,.929,.241), seat(1.1993,1.3321,2.1253, .183,.983,.016)],
+  ],
+  // Centres of the clear triangles on the facing lips of blades 2 and 3.
+  // Each is local to its own blade, before the spring bends the neck.
+  ripple: [
+    seat(2.806189,1.193394,-.975050, .031387,.962038,.271106),
+    seat(2.982025,1.353022,1.056673, .054366,.912458,-.405543),
+  ],
+} as const
+
+function bankHop(plant: FrogPlant, i: number, world: Vector3) {
+  const [from,to] = frogSeats[plant.kind][i]
+  const at = ({centre,height}: ReturnType<typeof seat>) => new Vector3(centre.x,height,centre.z)
+    .applyAxisAngle(world,plant.yaw).multiplyScalar(plant.scale).add(plant)
+  const start = at(from), end = at(to)
+  const faceStart = from.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
+  const faceEnd = to.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
   const across = new Vector3().subVectors(end,start).normalize()
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
-  const steep = plant.kind==='lantern'
   const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
+  return { start,end,faceStart,faceEnd,across,climb }
+}
+
+export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
+  const {root,model} = buildTreeFrog(ctx)
+  root.name = 'Tree frog '+(plant?.kind ?? 'ripple')+' '+(i+1)
+  // Yaw first, so a frog on a slope still has a heading for its glance and its mark on the map.
+  root.rotation.order = 'YXZ'
+  const world = new Vector3(0,1,0)
+  const bank = plant && bankHop(plant,i,world)
+  // The planet bends each blade about its instance origin. Bending the
+  // frog vertex by vertex instead can bury its feet a centimetre deep.
+  const hop = plant ? undefined : padHop(i)
+  const pivot = plant ? undefined : new Group()
+  if (pivot) pivot.userData.rigidCurveRoot = true
   const up = new Vector3(), ahead = new Vector3(), right = new Vector3(), basis = new Matrix4()
+  const touch = new Vector3(), normal = new Vector3(), swing = new Quaternion()
+  function ride({ p, leaves }: MireCup, u: number) {
+    for (let j=0; j<2; j++) {
+      const {centre,height,tilt} = frogSeats.ripple[j]
+      bladeMatrix(basis,leaves[2+j],p.x,p.y,p.z)
+      touch.set(centre.x,height,centre.z).applyMatrix4(basis)
+      normal.copy(tilt).transformDirection(basis)
+      if (!j) { root.position.copy(touch); up.copy(normal) }
+      else { root.position.lerp(touch,u); up.lerp(normal,u).normalize() }
+      // Carry the bend between the two moving blades along with the hop.
+      if (pivot) {
+        touch.setFromMatrixPosition(basis)
+        if (!j) pivot.position.copy(touch)
+        else pivot.position.lerp(touch,u)
+      }
+    }
+    // Direction from the first lip to the next in the resting plant.
+    // Bending the other leaf must not turn a seated frog.
+    swing.slerpQuaternions(leaves[2].tilt,leaves[3].tilt,u)
+    ahead.set(-.970505,-.047061,.236444).applyAxisAngle(world,p.yaw).applyQuaternion(swing)
+  }
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
-  function pose(frame: Moment) {
-    const t = mod(frame.t+3*i+(plant.kind==='crown' ? 1 : 0),20)
+  function pose(frame: Moment, pad?: MireCup) {
+    const round = mod(frame.t+3*i+(plant?.kind==='crown' ? 1 : 0),20)
+    const t = pad && hop ? hop.clock(frame.now,round) : round
     const out = rise(t,3,3.57), back = rise(t,13,13.57)
     const u = out-back
+    const steep = plant?.kind==='lantern'
     // How far round from the way out it faces, in half turns: out, up the leaf, back, up it again.
     const about = steep ? .5*(rise(t,4.6,6.4)+rise(t,9.6,11.4)-rise(t,14.6,16.4))-.5*rise(t,18.2,20)
       : rise(t,9,11)-rise(t,18,20)
-    up.lerpVectors(faceStart,faceEnd,u).normalize()
-    ahead.copy(across).addScaledVector(up,-across.dot(up)).normalize().applyAxisAngle(up,-climb*Math.PI*about)
+    if (pad) {
+      ride(pad,u)
+      // A leaf lifting over a bonnet carries its passenger. Only a drop
+      // deeper than the frog's usual hop calls for the other lip.
+      if (hop && (u===0 || u===1)) {
+        const leaf = pad.leaves[2+u]
+        if (leaf.tilt.w!==1) {
+          const {centre,height} = frogSeats.ripple[u]
+          const rest = touch.set(centre.x,height,centre.z).applyQuaternion(leaf.rest)
+          const drop = pad.p.y+leaf.y+rest.y*leaf.scale-root.position.y
+          if (drop>HOP_HEIGHT) hop.dip(frame.now,round,root.position.x,root.position.z,frame.size)
+        }
+      }
+    } else if (bank) {
+      root.position.lerpVectors(bank.start,bank.end,u)
+      up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
+      ahead.copy(bank.across)
+    } else {
+      // Fit the shield in local space before the grove is available.
+      root.position.set(0,0,0)
+      up.copy(world)
+      ahead.set(1,0,0)
+    }
+    ahead.addScaledVector(up,-ahead.dot(up)).normalize().applyAxisAngle(up,-(bank?.climb ?? 1)*Math.PI*about)
     root.quaternion.setFromRotationMatrix(basis.makeBasis(ahead,up,right.crossVectors(ahead,up)))
-    root.position.lerpVectors(start,end,u).addScaledVector(up,model.stand+.22*4*u*(1-u))
+    root.position.addScaledVector(up,model.stand+HOP_HEIGHT*4*u*(1-u))
     p.leap = back>0 ? back : out
     p.crouch = bout(t,2.5,4,.42)+bout(t,12.5,14,.42)
     p.cling = steep ? 1 : 0
     // One caller and two answers, a third of a period apart. At dusk
     // the throat inflates quickly, then takes longer to soften again.
     const beat = mod(frame.t-.8*i,2.4)
-    p.call = frame.night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
+    const night = pad ? chorus(frame.now,pad.p.x,frame.size) : frame.night
+    p.call = night*rise(beat,0,.12)*(1-rise(beat,.14,.62))*(1-p.crouch)
     p.headYaw = .2*Math.sin(frame.now*.94+3*i)+glance(root,frame,i)
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)
   }
-  return {root,pose}
+  return {root,pose,pivot}
 }

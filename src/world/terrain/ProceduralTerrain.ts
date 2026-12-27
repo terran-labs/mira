@@ -450,7 +450,7 @@ export class ProceduralTerrain implements Terrain {
       bare: (x, z, r) => clear(x, z, r) && !this.outcroppings?.drawnOver(x, z, r),
       ...faunaGround(this.sampler, worldLavaAltitude.value),
       lakeHabitat: this.lakeFloor?.habitat(),
-      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout() },
+      grove: { waterAt: this.plantWaterAt, grottos: this.grottos.layout(), cups: () => this.mireFlora?.cups },
       garden: this.grottos,
       plants,
       leads: this.faunaLeads,

@@ -4,7 +4,7 @@ import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { orTakenBack, type SliceStep } from '../../../core/sliced'
-import { markStaticCurveTree } from '../../curve'
+import { markStaticCurveTree, setCurveOwner } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
 import { deflectVehicle, worldPeople, worldVehicles } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -23,7 +23,7 @@ import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch, shieldBetween } from '../worldFauna/batch'
 import { materials, randomStream } from '../worldFauna/sculpt'
 import { frogSkin } from './skin'
-import { CAPYBARA_SIZE, planMireSteps, type MirePlan } from './bank'
+import { CAPYBARA_SIZE, frogPads, planMireSteps, type MirePlan } from './bank'
 import { capybara, CAPYBARA_SCALE, capybaraPlace, chorus, frog, heron, interest, ROUND, type Moment } from './motion'
 
 /** How tall the grown capybara without a passenger stands, metres: measured on the drawn animal, 25 December 2026. */
@@ -70,12 +70,24 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   for (const i of [0,1]) { birds.push(heron(coat,plan,i,family[1])); yield }
   const frogCoat = { ...coat, batch:frogBatch, palette:skin }
   for (const plant of plan.frogs) for (const i of [0,1,2]) { frogs.push(frogBatch.alike(frog,() => frog(frogCoat,plant,i))); yield }
+  // The pads can be hundreds of metres from the two plants by the bank.
+  // Keep their residents and share the same skin with three more frogs.
+  const padStart = family.length+birds.length+frogs.length
+  if (ctx.grove?.cups) for (const i of [0,1,2]) {
+    frogs.push(frogBatch.alike(frog,() => frog(frogCoat,undefined,i)))
+    yield
+  }
   const animals = [...family,...birds,...frogs]
+  const choosePads = frogPads(ctx,plan.bank)
   const roots = animals.map(a => a.root)
   top.add(...roots)
   for (const { root } of family) root.userData.onLegs = true
   yield* batch.buildSteps(top,palette.fur,palette.polished,!mobile,(x,z) => sampler.heightAt(x,z))
   yield* frogBatch.buildSteps(top,skin.fur,palette.polished,!mobile)
+  for (const {root,pivot} of frogs) if (pivot) {
+    top.add(pivot)
+    frogBatch.setCurveOwner(root,pivot)
+  }
   const triangles = batch.triangles.map((n,i) => n+frogBatch.triangles[i])
   markStaticCurveTree(top)
 
@@ -100,7 +112,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     root.userData.shieldBounds = bounds
     const actor = { x:0,y:0,z:0,radius:bounds.radius,naturalEscape:false }
     return {
-      root, small, bounds, actor, field:createCreatureShieldState(),
+      root, small, bounds, actor, field:createCreatureShieldState(), active:true,
+      pivot:'pivot' in animal ? animal.pivot : undefined,
       firstSight:small ? 0 : ctx.arrival?.firstSight(i<family.length ? 'capybaras' : 'great blue heron') ?? 0,
       open:wings && spread && (() => { shieldBetween(folded,spread,wings.open(),bounds); actor.radius = bounds.radius }),
       label:small ? 'Tree frogs' : i<family.length ? 'Capybaras' : 'Great blue herons',
@@ -133,27 +146,32 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
   let last = NaN, dt = 0
   const unhear = onDisturbance((x,y,z,radius,_source,kind) => {
     if (!top.visible || kind!==DISTURBANCE_LASER || game.isPaused || !faunaShield.value) return
-    for (const a of residents) absorbCreatureShieldLaser(a.field,a.actor,x,y,z,radius,last,data.size)
+    for (const a of residents) if (a.active) absorbCreatureShieldLaser(a.field,a.actor,x,y,z,radius,last,data.size)
   })
   function shot(x: number,y: number,z: number,vx: number,vy: number,vz: number) {
-    for (const a of residents) absorbCreatureShieldShot(a.field,a.actor,x,y,z,vx,vy,vz,dt,last,data.size)
+    for (const a of residents) if (a.active) absorbCreatureShieldShot(a.field,a.actor,x,y,z,vx,vy,vz,dt,last,data.size)
   }
   function contact() {
     const vehicles = worldVehicles()
     if (top.visible && faunaShield.value) forEachActiveShot(shot)
     for (const a of residents) {
       const {root,actor,field,bounds} = a
-      if (top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
+      if (a.active && top.visible && faunaShield.value && stepCreatureShield(field,actor,vehicles,last,
         faunaShieldBounce.value,bounce,undefined,cooldowns,data.size)) {
         deflectVehicle(bounce.vehicleId,bounce.vx,bounce.vy,bounce.vz,bounce.wx,bounce.wy,bounce.wz)
       }
       if (field.pulseSeq !== a.pulse && root.visible && faunaShield.value && !a.visual) {
         a.visual = pool.pop() ?? new CreatureShieldVisual(scene)
+        // A pooled flash may have belonged to a different leaf last time.
+        setCurveOwner(a.visual.mesh,a.pivot ?? top)
         a.visual.activateFromPool()
       }
       a.pulse = field.pulseSeq
       if (!a.visual) continue
-      a.visual.update(dt,last,field,actor.x+top.position.x,actor.y,actor.z+top.position.z,
+      // The pulse also emits its sound here. Use the same image as the frog.
+      const x = a.pivot ? nearestImage(actor.x,camera.position.x,data.size) : actor.x+top.position.x
+      const z = a.pivot ? nearestImage(actor.z,camera.position.z,data.size) : actor.z+top.position.z
+      a.visual.update(dt,last,field,x,actor.y,z,
         bounds.rx,bounds.ry,bounds.rz,root.rotation.y,mobile)
       if (!a.visual.mesh.visible || !root.visible || !faunaShield.value) {
         a.visual.resetForPool()
@@ -186,8 +204,16 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
       // Leave the plan and registry in canonical coordinates. Only the
       // batch parent moves to the camera's nearest image of the bank.
       top.position.set(0,0,0)
+      const cups = ctx.grove?.cups?.()
+      const pads = cups && choosePads(cups)
       for (let i=0;i<animals.length;i++) {
-        animals[i].pose(frame)
+        // The grove can arrive late or be replaced. An empty slot has
+        // neither a visible frog nor a shield or wildlife entry.
+        const slot = i>=padStart ? pads?.[i-padStart] : undefined
+        const pad = slot===undefined ? undefined : cups?.[slot]
+        residents[i].active = i<padStart || !!pad
+        if (!residents[i].active) continue
+        animals[i].pose(frame,pad)
         const {root,actor,bounds,open} = residents[i]
         open?.()
         actor.x = root.position.x + bounds.offsetX*Math.cos(root.rotation.y)
@@ -201,7 +227,17 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     top.position.set(nearestImage(by.x,eye.x,data.size)-by.x,0,nearestImage(by.z,eye.z,data.size)-by.z)
     let visible = 0
     for (const a of residents) {
+      if (!a.active) { a.root.visible = false; continue }
       const p = a.root.position
+      // A pad can be on a different bank across the seam. Keep the
+      // registry in world coordinates and only wrap the drawn frog.
+      if (a.pivot) {
+        const origin = a.pivot.position
+        origin.x = nearestImage(origin.x,eye.x,data.size)-top.position.x
+        origin.z = nearestImage(origin.z,eye.z,data.size)-top.position.z
+        p.x = nearestImage(p.x,eye.x,data.size)-top.position.x
+        p.z = nearestImage(p.z,eye.z,data.size)-top.position.z
+      }
       a.distance = ((p.x+top.position.x-eye.x)**2+(p.y-eye.y)**2+(p.z+top.position.z-eye.z)**2) /
         (a.small ? .035 : 1)
       a.root.visible = top.visible && a.distance < Math.max(far,a.firstSight)**2
@@ -209,8 +245,14 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     }
     // Each close coat adds one glossy draw. Give that draw to the closest
     // animals first and leave room for every distant silhouette.
-    let close = mobile ? 12-visible : residents.length
     if (visible) drawOrder.sort(nearest)
+    // Even if the two banks meet, draw at most the original two trios.
+    let frogsInView = 0
+    for (const a of drawOrder) if (a.small && a.root.visible && ++frogsInView>6) {
+      a.root.visible = false
+      visible--
+    }
+    let close = mobile ? 12-visible : residents.length
     for (const a of drawOrder) {
       if (!a.root.visible) continue
       const near = a.distance < ((faunaDetail.value ? 7 : 4)*reach)**2
@@ -221,8 +263,8 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     frogBatch.sync()
   }
   const unregister = registerWildlifeSource(visit => {
-    if (top.visible) for (const {actor,kind,label} of residents)
-      visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true,interest.value)
+    if (top.visible) for (const {actor,kind,label,active} of residents)
+      if (active) visit(actor.x,actor.y,actor.z,actor.radius,3.4,kind,label,true,interest.value)
   })
   const mark: WildlifeMark = {kind:'capybara',groupId:data.seed,x:0,z:0}
   const unmark = registerWildlifeMarkSource(emit => {
