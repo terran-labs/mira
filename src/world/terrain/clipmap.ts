@@ -3,10 +3,10 @@ import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxS
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
 import { curveFactor, setLimbEase } from '../curve'
-import { limbEase, localTerrainCeiling, updateGroundClearance, type GroundClearanceState, type LimbEase } from './limbEase'
+import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
-import { bicubicElevation } from './bicubic'
+import { bicubicClampLimit, bicubicElevation } from './bicubic'
 import { APRON_ANCHOR, APRON_CELLS, createClipmapLattice } from './clipmapLattice'
 import { ClipmapCuts } from './clipmapCuts'
 import { ClipmapCutover, MORPH_START, RING_RADIUS, ringHole, ringVertexInto, snapRing } from './clipmapGrid'
@@ -85,9 +85,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
   const limb: LimbEase = { gain: 0, from: 0, to: 0 }
-  const groundClearance: GroundClearanceState = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
-  const sampleHeight = (x: number, z: number) => sampler.heightAt(x, z)
-  const updateLod = (camera: T.Vector3) => {
+  const updateLod = (camera: T.Vector3, groundHeight = 0) => {
     const cx = camera.x, cz = camera.z
     if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
     field.eye.value.set(cx, cz)
@@ -120,8 +118,6 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
-    const rawGroundY = localTerrainCeiling(sampleHeight, cx, cz)
-    const groundHeight = updateGroundClearance(groundClearance, cx, cz, rawGroundY, clock())
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
       relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),
@@ -219,7 +215,27 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
       const sm = lowTri
         ? ((wCorner & SMOOTH_FLAG) ? 1 - u - v : 0) + ((w10 & SMOOTH_FLAG) ? u : 0) + ((w01 & SMOOTH_FLAG) ? v : 0)
         : ((wCorner & SMOOTH_FLAG) ? u + v - 1 : 0) + ((w01 & SMOOTH_FLAG) ? 1 - u : 0) + ((w10 & SMOOTH_FLAG) ? 1 - v : 0)
-      if (sm > 0.999) y += Math.max(-0.01, Math.min(0.01, bicubicElevation(data, gx, gz) - y))
+      if (sm > 0.999) {
+        const h00 = atlas[4 * (row0 + i0)], h10 = atlas[4 * (row0 + i1)]
+        const h01 = atlas[4 * (row1 + i0)], h11 = atlas[4 * (row1 + i1)]
+        const gLow = Math.hypot(h10 - h00, h01 - h00) * invCell
+        const gHigh = Math.hypot(h11 - h01, h11 - h10) * invCell
+        let triGrad = gLow < gHigh ? gLow : gHigh
+        if (u < 0.001) {
+          const im = i0 === 0 ? n - 1 : i0 - 1
+          // Adjacent triangle across u = 0 is cell (i-1, j)'s high triangle [(i0,j1),(i0-1,j1),(i0,j0)].
+          const gLeft = Math.hypot(h01 - atlas[4 * (row1 + im)], h01 - h00) * invCell
+          if (gLeft < triGrad) triGrad = gLeft
+        }
+        if (v < 0.001) {
+          const jm = j0 === 0 ? n - 1 : j0 - 1
+          // Adjacent triangle across v = 0 is cell (i, j-1)'s high triangle [(i1,j0),(i0,j0),(i1,j0-1)].
+          const gDown = Math.hypot(h10 - h00, h10 - atlas[4 * (jm * n + i1)]) * invCell
+          if (gDown < triGrad) triGrad = gDown
+        }
+        const maxDelta = bicubicClampLimit(triGrad)
+        y += Math.max(-maxDelta, Math.min(maxDelta, bicubicElevation(data, gx, gz) - y))
+      }
       if (s === field.finest.value && field.microGain.value > 0) {
         const distance = Math.max(Math.abs(ox + ix * s - eye.x), Math.abs(oz + iz * s - eye.y)) / s
         const range = 1 - T.MathUtils.smoothstep(distance, field.morphBand.value.x - (MORPH_START - MICRO_FADE_START), field.morphBand.value.x)

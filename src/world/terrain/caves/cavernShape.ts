@@ -292,7 +292,9 @@ export interface CavernPlacement {
   hasCrystals?: boolean
   /** Deterministic mineral palette index (0..3) for interior crystal clusters. */
   crystalTheme?: number
-  /** Optional recessed shallow magma pool inside the rear chamber on active volcanic worlds (#705 Phase 3). */
+  /** A perched spring and its ceiling seep. Coordinates are canonical world metres. */
+  mineralPool?: { x: number; z: number; radius: number; surface: number; fallX: number; fallZ: number }
+  /** Recessed basalt basin on active volcanic worlds (#705). */
   magmaPool?: { x: number; z: number; radius: number; surface: number }
   /** Interior volcanic ember-basalt crack and magma bounce glow strength (0 for cold caverns, #705 Phase 3). */
   volcanicGlow?: number
@@ -377,6 +379,34 @@ export function cavernMagmaPoolSurfaceAt(
     if (dx * dx + dz * dz < mp.radius * mp.radius) y = mp.surface
   }
   return y
+}
+
+// Shared by the rendered mesh, its Rapier triangles and the support query.
+// The floor eases back to the authored grade before the gallery walls.
+export function springBed(c: CavernPlacement, x: number, z: number, floor: number): number {
+  const p = c.mineralPool
+  if (!p) return floor
+  const dx = x - p.x, dz = z - p.z
+  if (dx * dx + dz * dz >= p.radius ** 2) return floor
+  const bankNoise = noise3(dx * 0.32, 1, dz * 0.32, c.seed)
+  const d = Math.hypot(dx, dz) / (p.radius * (0.86 + bankNoise * 0.14))
+  if (d >= 1) return floor
+  const bank = smoothstep(0.18, 1, d)
+  return (p.surface - 0.85) * (1 - bank) + floor * bank
+}
+
+/** Canonical coordinates. A single pass for both kinds on the wheel sampling path. */
+export function cavernPoolAt(caverns: readonly CavernPlacement[], x: number, z: number, above: number) {
+  let hit: CavernPlacement | undefined
+  for (let i = 0; i < caverns.length; i++) {
+    const c = caverns[i], p = c.magmaPool ?? c.mineralPool
+    if (!p || p.surface <= above) continue
+    if ((x - p.x) ** 2 + (z - p.z) ** 2 < p.radius ** 2) {
+      hit = c
+      above = p.surface
+    }
+  }
+  return hit
 }
 
 /** Outside this plan distance from the cavity the ground is untouched. */
@@ -1032,7 +1062,28 @@ function geologicalWallRelief(
     const scallop = 0.24 * Math.sin(s * 0.44 + y * 0.52 + (c.seed & 31) * 0.17)
     return strataAmp * strataWave + ribWave + scallop
   }
+  if (c.loops?.length && !c.yetiSanctuary) {
+    // Bedding breaks along larger vertical joints. Keep the modulation
+    // in the shared field so the drawn ledges and the collider agree.
+    const bed = noise3(s * 0.19, y * 0.7, t * 0.19, c.seed + 33)
+    const block = noise3(s * 0.24, y * 0.07, t * 0.24, c.seed + 18)
+    return strataAmp * strataWave + ribWave + bed * 0.58 + block * 0.54
+  }
   return strataAmp * strataWave + ribWave
+}
+
+/** Air kept round the clear lane beyond its own size, m: the rock is meshed on a grid as wide as a metre, which rounds a corner off. */
+const LANE_AIR = 0.5
+
+/**
+ * The cavity after its relief. Scallops, ledges and ribs together can swell two metres into a bore, and now and then
+ * they met in the driving lane: a knob of rock at a truck's window height in a burrow's mouth (#542). The lane is air.
+ * `bare`: the cavity before the relief. `across`, `up`: metres from the lane's centre line and above the floor.
+ */
+function besideLane(bare: number, cavity: number, across: number, up: number): number {
+  const side = across - CLEAR_LANE_HALF - LANE_AIR, over = up - CLEAR_LANE_TOP - LANE_AIR
+  const lane = side > over ? side : over
+  return cavity > lane && cavity > bare ? (bare > lane ? bare : lane) : cavity
 }
 
 /** Portal collar band at `(s, dt)` with seeded asymmetric brow skew so portals never read as stamped hoops. */
@@ -1187,11 +1238,11 @@ export function rockField(c: CavernPlacement, s: number, t: number, y: number, g
     const entryProx = 1 - smoothstep(2, 14, Math.abs(s - c.portal))
     const exitProx = c.through && c.exitPortal !== undefined ? 1 - smoothstep(2, 14, Math.abs(s - c.exitPortal)) : 0
     const portalProx = entryProx > exitProx ? entryProx : exitProx
-    cavity += lift * (c.yetiSanctuary ? .5 : 1) * (
+    cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
       1.15 * fbm3(s * 0.085, y * 0.11, t * 0.085, c.seed, 3)
       + 0.3 * noise3(s * 0.31, y * 0.31, t * 0.31, c.seed + 977)
       + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-    )
+    ), across, y - floor)
   }
 
   // Natural rock pillar(s) left standing inside the chamber, offset cleanly away from the driving centreline.
@@ -1571,11 +1622,11 @@ export function rockFieldColumn(
     if (cavity > 6 && hill > 6) { out[fi] = cavity < hill ? cavity : hill; continue }
     if (y > floorRelief && cavity < 4.5 && cavity > -4.5) {
       const lift = smoothstep(0.2, 2.6, y - floor)
-      cavity += lift * (c.yetiSanctuary ? .5 : 1) * (
+      cavity = besideLane(cavity, cavity + lift * (c.yetiSanctuary ? .5 : 1) * (
         1.15 * fbm3(s085, y * 0.11, t085, c.seed, 3)
         + 0.3 * noise3(s31, y * 0.31, t31, c.seed + 977)
         + geologicalWallRelief(c, s, t, y, strataCos, strataSin, ribStrength, portalProx)
-      )
+      ), across, y - floor)
     }
     if (nearPillar) {
       let pu = (y - floor) * invChamberH

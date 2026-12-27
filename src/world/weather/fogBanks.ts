@@ -8,6 +8,7 @@ import { renderGroup, texture, uniform } from 'three/tsl'
 import { params } from '../../../shared/params'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 import type { Terrain } from '../Terrain'
+import { daylightWhere } from '../sky/hourWhere'
 import type { TerrainData } from '../terrain/generate'
 import { ALPINE_VALLEY_START, alpineAscentActive } from '../terrain/alpineValley'
 import { seaLevel } from '../seaLevel'
@@ -84,7 +85,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
   let lastCamX = NaN
   let lastCamZ = NaN
   let lastHadSample = false
-  let lastHour = NaN
+  let lastHour = NaN, lastSunrise = NaN
   let lastSunY = NaN
   let lastAir = NaN
   let lastBanks = NaN
@@ -181,6 +182,7 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
     update(hour, camera, sunY = 1, cloudBase = 300) {
       if (disposed) return
       if (pending) ensureBuilt()
+      const { sunrise } = daylightWhere(camera.z, terrain.size)
       const safeHour = Number.isFinite(hour) ? hour : 12
       const safeSunY = Number.isFinite(sunY) ? sunY : 1
       const safeCloudBase = Number.isFinite(cloudBase) ? cloudBase : 300
@@ -209,16 +211,17 @@ export function createFogBanks(terrain: Terrain, options?: FogBanksOptions): Fog
         detail.value = detailVal
       }
       if (
-        safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
+        sunrise !== lastSunrise || safeHour !== lastHour || air !== lastAir || banksVal !== lastBanks || postCloudFogBridge.value !== lastBridgeOn ||
         allDayVal !== lastAllDay || coastVal !== lastCoast || valleyVal !== lastValley
       ) {
+        lastSunrise = sunrise
         lastHour = safeHour; lastAir = air; lastBanks = banksVal
         lastAllDay = allDayVal; lastCoast = coastVal; lastValley = valleyVal
         const strength = banksVal * air * FOG_BANK_DENSITY
         let wCoast = 0
         let wValley = 0
         if (strength > 0) {
-          const w = fogHourWeights(safeHour, allDayVal, hourWeights)
+          const w = fogHourWeights(safeHour, allDayVal, hourWeights, sunrise)
           wCoast = strength * coastVal * w.coast
           wValley = strength * valleyVal * w.valley
         }

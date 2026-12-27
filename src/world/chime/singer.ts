@@ -9,6 +9,8 @@ import { structuralOccupancy } from '../terrain/sceneryOccupancy'
 import { classifySurface, sampleGrid } from '../terrain/surface'
 import type { ChimeSite } from './sites'
 
+/** Seconds between the first breath and its note, also the master's settling deadline. */
+export const CHIME_INTAKE = 1.42
 export const CHIME_STEP = .55
 export const CHIME_STRIDES = 3
 export const CHIME_RADIUS = 1.15

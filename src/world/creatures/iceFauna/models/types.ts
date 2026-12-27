@@ -73,6 +73,8 @@ export interface WhalePose extends IceHeadPose {
   bend: number
   /** Body bend in the vertical plane (+ head and tail up) for spy-hopping and arching to blow. */
   arch: number
+  /** The beluga lifts its chest while its tail trails down the ice shelf. */
+  shelfRise?: number
   /** Flippers: rotation out from the body, 0 tucked .. 1 spread. Left and right apart. */
   flipperL: number
   flipperR: number

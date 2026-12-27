@@ -1,8 +1,9 @@
-import { Box3, Group, type Mesh, Vector3 } from 'three/webgpu'
+import { Box3, Group, Matrix4, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { expect, it } from 'vitest'
 import { mateSeats, MODE_PERCH, planFlight, SEAT, type FlightPath, type Perch } from '../../src/world/creatures/flight/plan'
 import { flightPose, newFlightPose } from '../../src/world/creatures/flight/pose'
 import { ALPINE_SKY_CAST, birdPoseFrom } from '../../src/world/creatures/skyFauna/alpineSky'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
 import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
 import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import type { BirdPose } from '../../src/world/creatures/skyFauna/birds/types'
@@ -73,38 +74,50 @@ it('keeps both eagles clear on the first downstroke and the return glide', () =>
   // On a level ridge the approach runs along X. Looking back at the same
   // ridge from another bearing must not put the mate in the flight path.
   const seed = 373048, pair = ALPINE_SKY_CAST.slice(0, 2), palette = materials(false)
+  const batches: FaunaBatch[] = []
   try {
     const rigs = pair.map(kind => {
       const root = new Group(), f = newFlightPose(), p = {} as BirdPose
       root.scale.setScalar(kind.scale)
-      // Leave each part on its own joint so the bounds include every flight feather.
-      const model = kind.build({ mobile: false, random: randomStream(seed), palette }, root)
-      const parts = (root.getObjectsByProperty('type', 'Mesh') as Mesh[]).map(mesh => ({ mesh, box: new Box3() }))
-      expect(parts.length).toBeGreaterThan(0)
+      const batch = new FaunaBatch(), scene = new Group()
+      batches.push(batch)
+      root.name = kind.name
+      scene.add(root)
+      const model = kind.build({ batch, mobile: false, random: randomStream(seed), palette }, root)
+      batch.build(scene, palette.fur, palette.polished, false)
+      const mesh = scene.children.find((m): m is SkinnedMesh => m instanceof SkinnedMesh && m.name.includes(', near coat'))!
+      // Cache the posed vertices once. Group all the faces by the bone
+      // carrying their first vertex to bound a close pass cheaply.
+      const points = Array.from({ length: mesh.geometry.attributes.position.count }, () => new Vector3())
+      const index = mesh.geometry.index!.array
+      const parts = mesh.skeleton.bones.map(() => ({ points: [] as Vector3[], box: new Box3() }))
+      for (let i = 0; i < index.length; i += 3) {
+        const part = parts[mesh.geometry.attributes.skinIndex.getX(index[i])]
+        part.points.push(points[index[i]], points[index[i+1]], points[index[i+2]])
+      }
+      const used = parts.filter(part => part.points.length)
+      expect(used.length).toBeGreaterThan(0)
       return (path: FlightPath, seconds: number) => {
         flightPose(path, seconds, f)
         birdPoseFrom(f, seconds, kind.beat, kind.dihedral, .3, p)
         root.position.set(f.x, f.y - model.perch.y * kind.scale * f.perched, f.z)
         root.rotation.set(f.roll, f.yaw, f.pitch * f.level, 'YZX')
         model.pose(p, seconds)
-        root.updateMatrixWorld(true)
-        for (const { box, mesh } of parts) box.setFromObject(mesh, true)
-        return parts
+        scene.updateMatrixWorld(true)
+        const place = skinPlacer(mesh, new Matrix4())
+        for (let i = 0; i < points.length; i++) place(i, points[i])
+        for (const part of used) part.box.setFromPoints(part.points)
+        return used
       }
     })
     const clearance = .2, nearest = new Vector3()
     const distance = (a: Box3, b: Box3) => b.distanceToPoint(a.clampPoint(b.min, nearest))
     // At a close pass a single box around a wing includes empty space
     // between the primaries. Bound the individual triangles in that case.
-    function faces(mesh: Mesh, near: Box3) {
-      const { geometry, matrixWorld } = mesh, index = geometry.index
-      const p = geometry.getAttribute('position'), point = new Vector3(), boxes: Box3[] = []
-      for (let i = 0; i < (index?.count ?? p.count); i += 3) {
-        const box = new Box3()
-        for (let j = i; j < i + 3; j++) {
-          point.fromBufferAttribute(p, index ? index.getX(j) : j)
-          box.expandByPoint(point.applyMatrix4(matrixWorld))
-        }
+    function faces(points: Vector3[], near: Box3) {
+      const boxes: Box3[] = []
+      for (let i = 0; i < points.length; i += 3) {
+        const box = new Box3().expandByPoint(points[i]).expandByPoint(points[i+1]).expandByPoint(points[i+2])
         if (distance(box, near) < clearance) boxes.push(box)
       }
       return boxes
@@ -134,7 +147,7 @@ it('keeps both eagles clear on the first downstroke and the return glide', () =>
                 gap = Math.min(gap, coarse)
                 continue
               }
-              const first = faces(u.mesh, v.box), second = faces(v.mesh, u.box)
+              const first = faces(u.points, v.box), second = faces(v.points, u.box)
               for (const one of first) for (const other of second) gap = Math.min(gap, distance(one, other))
             }
           }
@@ -143,6 +156,7 @@ it('keeps both eagles clear on the first downstroke and the return glide', () =>
       }
     }
   } finally {
+    for (const batch of batches) batch.dispose()
     palette.dispose()
   }
 })

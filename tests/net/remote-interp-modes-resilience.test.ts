@@ -41,6 +41,61 @@ describe('ServerClock finite-input resilience', () => {
     expect(clock.rtt).toBe(goodRtt)
     expect(clock.now()).toBeCloseTo(goodNow + 0.04, 4)
   })
+
+  it('recovers at once on the first slower pong after a device sleep stalls the local clock (#948)', () => {
+    let local = 0, server = 1_000_000
+    const clock = new ServerClock(() => local)
+    for (let i = 0; i < 8; i++) {
+      const sent = local
+      local += 20; server += 20
+      clock.pong(sent, (server - 10) / 1000)
+      local += 2000; server += 2000
+    }
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(15)
+
+    // Device sleeps 30 s: room time advances while performance.now() stands still (macOS/iOS/Android).
+    server += 30_000
+    const sent = local
+    local += 60; server += 60
+    clock.pong(sent, (server - 30) / 1000)
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(100)
+    expect(clock.rtt).toBeCloseTo(0.06, 4)
+
+    // A 60 s sleep where a stale pre-sleep pong drains first, followed by one slower post-wake pong.
+    const preSleepSent = local
+    const preSleepServer = (server + 10) / 1000
+    server += 60_000
+    local += 20; server += 20
+    clock.pong(preSleepSent, preSleepServer)
+    const wakeSent = local
+    local += 80; server += 80
+    clock.pong(wakeSent, (server - 40) / 1000)
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(100)
+  })
+
+  it('keeps the quickest sample through extreme asymmetric jitter and delayed pongs on a continuous clock (#948)', () => {
+    let local = 0, server = 1_000_000
+    const clock = new ServerClock(() => local)
+    for (let i = 0; i < 8; i++) {
+      const sent = local
+      local += 20; server += 20
+      clock.pong(sent, (server - 10) / 1000)
+      local += 2000; server += 2000
+    }
+
+    // Severe asymmetric jitter: 590 ms uplink, 10 ms downlink (rtt 600 ms, midpoint offset +290 ms).
+    const jitterSent = local
+    local += 600; server += 600
+    clock.pong(jitterSent, (server - 10) / 1000)
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(15)
+
+    // Continuous local clock with a 5 s in-flight stall (e.g. Windows sleep where performance.now() ticked).
+    const stallSent = local
+    const stallServer = (server + 10) / 1000
+    local += 5050; server += 5050
+    clock.pong(stallSent, stallServer)
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(15)
+  })
 })
 
 describe('SnapshotBuffer and RemotePlayer resilience', () => {
@@ -310,5 +365,82 @@ describe('NetClient mode, wrap-seam spawn, and wrap-seam shove correctness', () 
     expect(spawnedAt!.x).toBeCloseTo(1028, 3)
     expect(played).toHaveLength(1)
     expect(played[0]!.pos?.x).toBeCloseTo(1028, 3)
+  })
+
+  it('snaps room clock, restarts remote latency estimates, and pings immediately on wake after sleep (#948)', () => {
+    let local = 0, server = 1_000_000
+    const clock = new ServerClock(() => local)
+    for (let i = 0; i < 8; i++) {
+      const sent = local
+      local += 20; server += 20
+      clock.pong(sent, (server - 10) / 1000)
+      local += 2000; server += 2000
+    }
+
+    const buf = new SnapshotBuffer(32)
+    const preT = server / 1000
+    buf.push({ t: preT - 0.1, p: [0, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, preT - 0.07)
+    buf.push({ t: preT - 0.05, p: [0.5, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, preT - 0.02)
+
+    const sentMsgs: unknown[] = []
+    const net = Object.create(NetClient.prototype)
+    Object.assign(net, {
+      clock,
+      remotes: new Map([[2, { buffer: buf }]]),
+      conn: { state: 'open' },
+      pingsSent: 8,
+      pingTimer: 1.9,
+      lastPingAt: -Infinity,
+      heartbeat: { visibility: vi.fn() },
+      send: (msg: unknown) => sentMsgs.push(msg),
+    })
+
+    // Sleep 30 s with socket open: server advances 30 s while local clock stands still.
+    server += 30_000
+
+    // Returning to visible triggers an immediate ping instead of waiting up to 2 s,
+    // and back-to-back resume events within 100 ms do not spam duplicate pings.
+    const prevDoc = globalThis.document
+    vi.stubGlobal('document', { hidden: false })
+    try {
+      net.onVisibility()
+      net.onResumed()
+    } finally {
+      if (prevDoc === undefined) vi.unstubAllGlobals()
+      else vi.stubGlobal('document', prevDoc)
+    }
+    expect(sentMsgs.filter((m) => (m as { type?: string }).type === 'ping')).toHaveLength(1)
+
+    // Remote states arriving before the post-wake pong land with clock still 30 s behind.
+    const postT = server / 1000
+    buf.push({ t: postT, p: [300, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, clock.now())
+    buf.push({ t: postT + 0.05, p: [300.5, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, clock.now())
+    expect(buf.ping).toBeLessThan(-20)
+
+    // First post-wake pong (slower 60 ms RTT) arrives.
+    const wakePingSent = local
+    local += 60; server += 60
+    net.onMessage({ type: 'pong', t: wakePingSent, serverTime: (server - 30) / 1000 })
+
+    // Clock snapped back to room time, remote buffer latency restarted, and fast pings re-armed.
+    expect(Math.abs(clock.now() * 1000 - server)).toBeLessThan(100)
+    expect(buf.ping).toBe(0)
+    expect(buf.jitter).toBe(0)
+    expect(buf.autoDelay).toBe(DELAY_FLOOR)
+    expect(net.pingsSent).toBeLessThanOrEqual(1)
+    expect(net.pingTimer).toBeLessThanOrEqual(0.25)
+
+    // Subsequent remote states measure clean positive latency and interpolate without stalling.
+    local += 50; server += 50
+    const s1 = server / 1000 - 0.03
+    buf.push({ t: s1, p: [301, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, clock.now())
+    local += 50; server += 50
+    const s2 = server / 1000 - 0.03
+    buf.push({ t: s2, p: [301.5, 5, 0], q: [0, 0, 0, 1], v: [10, 0, 0], w: [0, 0, 0], input: emptyInputLike() }, clock.now())
+    expect(buf.ping).toBeGreaterThanOrEqual(0)
+    expect(buf.ping).toBeLessThan(0.2)
+    const sample = buf.sample(clock.now() - buf.delay(0.05, 0, 0.5), 1)
+    expect(sample.mode).toBe('interpolate')
+    expect(sample.p[0]).toBeGreaterThan(300)
   })
 })

@@ -14,6 +14,7 @@ import { Rey } from '../../src/vehicles/rey/Rey'
 import { ReyRig } from '../../src/vehicles/rey/ReyRig'
 import { boardingPosition } from '../../src/vehicles/rey/omegaTransfer'
 import { reyBootSize } from '../../src/vehicles/rey/params'
+import { DEFAULT_SKIN } from '../../shared/protocol'
 import { mergedSurfaces } from '../../src/vehicles/skins/mergeStatic'
 import { AstraFloraPhysics } from '../../src/world/terrain/astraFloraPhysics'
 import { grow as ice } from '../../src/world/terrain/glacialFlora/glacialSpecies'
@@ -332,7 +333,7 @@ describe('Rey in the cabin and on foot', () => {
       const head = mesh(rig, 'rey-sculpt-head')
       const { position, normal, surfaceId } = head.geometry.attributes
       const palette = mergedSurfaces.get(head.material as T.Material)!
-      const skin = palette.findIndex(m => m.color.getHex() === 0xf2982c)
+      const skin = palette.findIndex(m => m.color.getHex() === new T.Color(DEFAULT_SKIN).getHex())
       const pupil = palette.findIndex(m => m.color.getHex() === 0x110906)
       for (const side of [-1, 1]) {
         const forward = new T.Vector3(0, 0, -1).applyEuler(new T.Euler(.34, -side * .46, 0, 'YXZ'))

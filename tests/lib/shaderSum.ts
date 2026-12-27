@@ -21,9 +21,9 @@ const METHODS: Record<string, (...v: number[]) => number> = {
   smoothstep: (low, high, x) => { const t = clamp((x - low) / (high - low)); return t * t * (3 - 2 * t) },
 }
 
-/** What a pixel has been given, and what the shader has written since: by node, or by name for a property. */
+/** What a pixel has been given, and what the shader has written since: by node, or by name for a property and a mesh's own attribute. */
 export type Known = Map<unknown, number[]>
-const keyOf = (node: N): unknown => node.isPropertyNode && node.name ? node.name : node
+const keyOf = (node: N): unknown => node.isPropertyNode && node.name ? node.name : node.type === 'AttributeNode' ? node.getAttributeName() : node
 /** What a uniform's own update asks of a frame. With no camera, view space is the world's own. */
 const FRAME: N = { renderer: { toneMappingExposure: 1 }, camera: null }
 

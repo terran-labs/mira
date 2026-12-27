@@ -8,7 +8,7 @@ import { defineParam } from '../../../shared/params'
 import { levelNumber, qualityLevel } from '../../core/quality'
 import { copyDevice, GatedViewportDepthTexture, GatedViewportTexture, midPassCopyAllowed, type CopyDevice } from '../../core/midPassCopy'
 import { cameraInWaterNode } from './daylight'
-import { mediumHere } from './drawnSurface'
+import { mediumHere, undersideVisibility } from './drawnSurface'
 import { waterUnderDistortion } from './params'
 import { airTo, airUndo, applyAir } from '../weather/atmosphere'
 import { flatFromDrawn } from '../weather/waterLevelMap'
@@ -162,8 +162,7 @@ interface SurfaceOptics {
    */
   marked?: boolean
   /**
-   * Light on the bed seen through the water at world `point` under `depth` metres (caustics.ts:
-   * the caustic web and the bank's contact shade), a multiplier. 1 when absent.
+   * Contact shade on the already lit bed seen through the water, a multiplier. 1 when absent.
    */
   bedLight?: (point: N, depth: N, receiver: N) => N
   /** Metres of water at which the bend reaches full strength. REFRACT_DEPTH when absent. */
@@ -205,7 +204,8 @@ export function refractThrough(
         const fromAbove = faceDirection.greaterThan(0).toVar()
         const inWater = float(0).toVar()
         If(fromAbove.not(), () => {
-          inWater.assign(mediumHere(cameraInWaterNode, 1) as unknown as THREE.Node<'float'>)
+          inWater.assign(undersideVisibility(mediumHere(cameraInWaterNode, 1)) as unknown as THREE.Node<'float'>)
+          If(inWater.lessThanEqual(0.001), () => { res.a.assign(0) })
         })
         If(fromAbove.or(inWater.greaterThan(0.001)), () => {
           If(fromAbove.or(res.a.lessThan(0.998)), () => {
@@ -316,10 +316,10 @@ export function refractThrough(
               res.assign(vec4(applyAir(res.rgb, airTo(fogNode)), cover))
             }).Else(() => {
               const seen = colour.sample(sampleUv).level(float(0)).rgb
-              res.assign(vec4(mix(seen, res.rgb, res.a), 1))
+              res.assign(vec4(mix(seen, res.rgb, res.a), inWater))
             })
           }).Else(() => {
-            res.assign(vec4(res.rgb, 1))
+            res.assign(vec4(res.rgb, inWater))
           })
         })
       })

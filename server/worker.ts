@@ -175,6 +175,13 @@ interface Attachment {
   terrainRevision?: number
   /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
   release?: string
+  /**
+   * Room.profileVersionOf as of the `info` kept here, and the client's driving word
+   * (Room.drivingOf). `info` is rewritten whenever the version moves, so a wake rebuilds the
+   * player as they last were, not as they said hello (#946).
+   */
+  pv?: number
+  driving?: boolean
   /** The release this socket's client said it runs, as the Worker passed it on (#836). */
   rel?: string
 }
@@ -1113,7 +1120,14 @@ export class RoomDO {
   /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
   private readonly sharedToday = new SharedPlayersToday()
   private sharedTodayFlush: Promise<void> | null = null
-  private sharedBackfilled = false
+
+  private loadPopulation(store: LobbyPopulationStore, now: number): LobbyPopulation {
+    const population = store.load(now)
+    // A quiet host may receive /presence before its first room report after a deploy.
+    // Carry over unexpired visits on either path, keeping each original deadline.
+    if (this.env.PLAYERS_TODAY) this.sharedToday.note(population.seenEntries(now), now)
+    return population
+  }
 
   /**
    * Send what the shared counter is owed (or read its total) in the background, coalescing
@@ -1185,15 +1199,12 @@ export class RoomDO {
     try {
       if (!this.population) {
         if (!store.exists()) storage.transactionSync(() => store.create())
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       }
       storage.transactionSync(() => store.report(roomKey, members, now))
       if (members) this.population.report(roomKey, members, now)
       else this.population.awaitReport(roomKey, now)
       if (this.env.PLAYERS_TODAY) {
-        // The first time, everything this host already counted, each with its own expiry, so the
-        // shared count takes it over without extending any visit.
-        if (!this.sharedBackfilled) { this.sharedToday.note(this.population.seenEntries(now), now); this.sharedBackfilled = true }
         if (members?.length) this.sharedToday.note(members.map(key => [key, now + LOBBY_POPULATION_DAY_MS] as const), now)
         this.flushSharedToday(now)
       }
@@ -1221,7 +1232,7 @@ export class RoomDO {
           const today = await this.readSharedToday(now)
           return today === null ? { online: 0 } : { online: 0, today }
         }
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       } catch {
         return undefined
       }
@@ -1612,12 +1623,24 @@ export class RoomDO {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
-          ws.serializeAttachment({ ...att, info, heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
+          const driving = room.drivingOf(peer)
+          ws.serializeAttachment({ ...att, info, pv: room.profileVersionOf(peer), ...(driving !== undefined ? { driving } : {}), heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}) } satisfies Attachment)
           if (state) this.stateWrittenAt.set(ws, now)
         }
       } else {
         // Cheap checks first (a bit and a number); the session and base64 state are copied only when a rewrite is due.
         const now = Date.now()
+        // The player changed vehicle, name, colours or driving state (or was muted or renamed):
+        // keep the socket's copy current at once. These are rare and budgeted by the room, so
+        // there is no throttle; a state costs one number compared.
+        const pv = room.profileVersionOf(peer)
+        const info = pv >= 0 && pv !== att.pv ? room.info(peer) : null
+        if (info) {
+          const driving = room.drivingOf(peer)
+          const { driving: _d, ...rest } = att
+          att = { ...rest, info, pv, heardAt: now, ...(driving !== undefined ? { driving } : {}) }
+          ws.serializeAttachment(att satisfies Attachment)
+        }
         const version = room.sessionVersionOf(peer)
         const pauseOrSessionChanged = room.pausedOf(peer) !== Boolean(att.paused) || (version >= 0 && version !== att.sv)
         if (pauseOrSessionChanged && now - (this.pauseWrittenAt.get(ws) ?? 0) >= ATTACHMENT_PAUSE_MS) {
@@ -1839,7 +1862,7 @@ export class RoomDO {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) })
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) }, att.driving, att.pv !== undefined)
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

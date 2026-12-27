@@ -107,6 +107,16 @@ export function addDistrictLandmark(
       }
       break
     case 'pavilion-hangar':
+      if (plan.palette.id === 'moon') {
+        out.push({
+          kind: 'dome', x, y, z, radius: 8, subdivisions: 2, haloRing: true,
+          biosphere: {
+            seed: plan.seed ^ 0x208c, terraces: 2, ferns: 9, succulents: 8, blossoms: 7,
+            butterflies: 16, mistColor: plan.palette.mist,
+          },
+        })
+        break
+      }
       out.push({
         kind: 'room', x, y, z, yaw, halfWidth: 5.2, length: 14, ceilingHeight: 6.5,
         portalHalfWidth: 4.7, portalHeight: 5.2, wallThickness: 0.7, skylight: true, ribCount: 8,

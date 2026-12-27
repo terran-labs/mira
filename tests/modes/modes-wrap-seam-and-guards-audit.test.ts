@@ -126,12 +126,13 @@ describe('KotH lava exclusion, game principle, and StuckTimer / computeHillZone 
 describe('TagMarker & BoundsGuard non-finite guards', () => {
   it('guards non-finite dt and target position in TagMarker and zeroes non-finite angvel in BoundsGuard', () => {
     const scene = new THREE.Scene()
-    const game = { scene } as unknown as Game
+    const game = { scene, camera: new THREE.PerspectiveCamera() } as unknown as Game
     const marker = new TagMarker(game)
-    const target = { object: { position: new THREE.Vector3(NaN, 5, 0) } } as unknown as import('../../src/vehicles/Vehicle').Vehicle
+    const target = { object: new THREE.Group(), zorb: { active: false } } as unknown as import('../../src/vehicles/Vehicle').Vehicle
+    target.object.position.set(NaN, 5, 0)
     marker.target = target
     marker.update(NaN)
-    const obj = (marker as unknown as { marker: THREE.Group }).marker
+    const obj = marker.mesh
     expect(obj.visible).toBe(false)
 
     target.object.position.set(10, 5, -20)

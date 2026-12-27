@@ -83,7 +83,7 @@ export interface TerrainMeshes {
   /** The same as `update`, one chunk per step, for a rebuild spread across frames. */
   updateSteps(data: TerrainData): Generator<void>
   /** Pick each chunk's level of detail for a camera position. */
-  updateLod(camera: THREE.Vector3): void
+  updateLod(camera: THREE.Vector3, groundHeight?: number): void
   /** Height of the currently drawn triangle, in the unbent periodic tile. */
   heightAt(x: number, z: number): number
   /** Distances at which chunks drop to half and quarter detail. Defaults LOD_NEAR, LOD_FAR. */

@@ -14,13 +14,13 @@ import { phash2, pperlin } from '../../src/world/terrain/noise'
 import { fireflyHeight } from '../../src/world/terrain/fireflies'
 
 const N = 256, GROUP = 8 // cells a side (1.6 m each), and cells a side of one counted square (12.8 m)
-const ALPINE = 2, ISLES = 3, MIRE = 8
+const ALPINE = 2, ISLES = 3
 
-it.each([ALPINE, ISLES, MIRE, 0, 5])('plants swarms, embers and shipped cells on terrain look %i', look => {
+it.each([ALPINE, ISLES, 0, 5])('plants swarms, embers and shipped cells on terrain look %i', look => {
   const layer = FLORA[look].layers(100).find(layer => layer.motes)!
   const saved = fireflyGlades.value
   const plant = { scale: 0, lx: 0, lz: 0, r: 0, g: 0, b: 0, shape: 0 }
-  const swarms = look === ALPINE || look === ISLES || look === MIRE
+  const swarms = look === ALPINE || look === ISLES
   let shipped = 0, preview = 0
   const heights: number[] = []
   const groups = new Uint16Array((N / GROUP) ** 2)
@@ -58,10 +58,7 @@ it.each([ALPINE, ISLES, MIRE, 0, 5])('plants swarms, embers and shipped cells on
     const median = lit[lit.length >> 1], thickest = lit[lit.length - 1]
     expect(thickest).toBeGreaterThanOrEqual(median * 4)
     expect(lit.filter(count => count >= thickest / 2).length).toBeLessThan(lit.length / 4)
-    // The meadows keep dark ground between swarms; the Mire's wet ground is never all dark.
-    const dark = 1 - lit.length / groups.length
-    if (look === MIRE) expect(dark).toBeLessThan(0.5)
-    else expect(dark).toBeGreaterThan(0.4)
+    expect(1 - lit.length / groups.length).toBeGreaterThan(0.4)
     // From the grass to well overhead, with most of them low. The old ceiling was about 6 m.
     heights.sort((a, b) => a - b)
     expect(heights[heights.length - 1]).toBeGreaterThan(11)

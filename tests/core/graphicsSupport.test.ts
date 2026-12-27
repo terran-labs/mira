@@ -65,7 +65,7 @@ describe('showStartFailure', () => {
       return node
     }
     const fatal = make('div'); fatal.id = 'fatal'
-    const doc = { body: { append: () => {} }, getElementById: (id: string) => (id === 'fatal' ? fatal : null), createElement: make }
+    const doc = { head: { append: () => {} }, body: { append: () => {} }, getElementById: (id: string) => (id === 'fatal' ? fatal : null), createElement: make }
     const text = (n: Node): string => [n.textContent ?? '', ...n.children.map(text)].join(' ')
     return { doc: doc as unknown as NoticeDocument, fatal, text }
   }

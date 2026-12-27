@@ -283,4 +283,34 @@ describe('#997 asleep phone does not keep last night\'s private world alive', ()
     expect(alice.rewrites).toBe(1)
     expect((alice.attachment as { heardAt?: number }).heardAt).toBe(clock)
   })
+
+  it('preserves skin tone (#1422), driving flag, and fresh heardAt across a wake within SILENT_MS', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {})
+    let clock = 60_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => clock)
+
+    const store = new Map<string, unknown>()
+    const alice = new FakeSocket({ room: 'skin-wake', at: clock })
+    const beforeWake = makeRoomDO(store, [alice])
+    await Promise.resolve(); await Promise.resolve()
+
+    beforeWake.webSocketMessage(alice as never, hello('Alice', { 'game.rejoin': true }, { resume: ALICE_TOKEN, skin: '#c68642' }))
+    clock += 1000
+    beforeWake.webSocketMessage(alice as never, JSON.stringify({ type: 'profile', kind: 'jet', skin: '#8d5524' }))
+    beforeWake.webSocketMessage(alice as never, JSON.stringify({ type: 'race-ready', driving: true }))
+    expect((alice.attachment as { heardAt?: number; driving?: boolean; info?: { skin?: string } })).toMatchObject({
+      heardAt: clock,
+      driving: true,
+      info: { kind: 'jet', skin: '#8d5524' },
+    })
+
+    // Wake 90 s later (past REJOIN_GRACE 30 s, inside SILENT_MS 180 s): Alice stays live with updated skin + driving.
+    clock += 90_000
+    const bob = new FakeSocket({ room: 'skin-wake', at: clock })
+    const afterWake = makeRoomDO(store, [alice, bob])
+    await Promise.resolve(); await Promise.resolve()
+    afterWake.webSocketMessage(bob as never, hello('Bob'))
+    expect(alice.closed).toBe(false)
+    expect(knownPlayers(bob.sent).find(p => p.name === 'Alice')).toMatchObject({ kind: 'jet', skin: '#8d5524' })
+  })
 })

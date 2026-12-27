@@ -39,6 +39,7 @@ import { joint, materials, randomStream, smooth } from '../worldFauna/sculpt'
 import { multiLakeFaunaFrame } from '../worldFauna/species'
 import type { WorldFaunaContext } from '../worldFauna'
 import { alpineAirSteps } from './ridge'
+import { RAPTOR_BONES } from './birds/raptor'
 import { goldenEagle } from './birds/goldenEagle'
 import { peregrine } from './birds/peregrine'
 import { raven } from './birds/raven'
@@ -95,11 +96,13 @@ export function* planAlpineSkySteps(world: FlightWorld, home: { x: number; z: nu
 
 /** Turn where a bird is in its circuit into how its model holds itself. */
 export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, dihedral: number, seed: number, out: BirdPose): BirdPose {
-  const stroke = Math.sin((seconds + seed) * beat * Math.PI * 2)
+  const phase = (seconds + seed) * beat * Math.PI * 2
+  const stroke = Math.sin(phase)
   out.spread = flight.spread
   out.flex = flight.flex
   out.tuck = flight.tuck
   out.flap = stroke * flight.flapping
+  out.strokeSpeed = Math.cos(phase) * flight.flapping
   out.dihedral = dihedral * (1 - flight.flapping)
   out.tail = flight.tail
   // During a roll, steer by the tilt of the wings. The head and tail then
@@ -130,10 +133,12 @@ export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, 
     const swing = Math.cos(first + free * Math.atan2(Math.sin(delta), Math.cos(delta)))
     const power = .56 + .44 * free
     out.flap = (1 - power + power * swing) * (1 - free * (1 - flight.flapping)) * out.spread
+    out.strokeSpeed *= free
     out.dihedral *= free
   } else if (landing !== undefined && landing > -.65 && landing < .65) {
     // Brake with raised wings, bend the legs on contact, then settle.
     const brake = smooth(landing, -.65, -.06) * (1 - smooth(landing, .12, .6))
+    out.strokeSpeed *= 1 - brake
     out.flap += (.78 - out.flap) * brake
     out.level += .32 * (1 - out.level) * brake
     out.tail += .58 * (1 - out.tail) * brake
@@ -145,7 +150,7 @@ export function birdPoseFrom(flight: FlightPose, seconds: number, beat: number, 
 }
 
 function newBirdPose(): BirdPose {
-  return { spread: 0, flex: 0, tuck: 0, flap: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0 }
+  return { spread: 0, flex: 0, tuck: 0, flap: 0, strokeSpeed: 0, dihedral: 0, tail: 0, tailTwist: 0, tailPitch: 0, headYaw: 0, headPitch: 0, legs: 1, grip: 1, level: 0, stride: 0, beak: 0 }
 }
 
 /** A visitor gets one glance per stop. Each bird waits its own fraction
@@ -177,7 +182,7 @@ export function perchedGlance(kind: Kind, index: number) {
 }
 
 /** The bones of each bird, for the shader they share. */
-export const SKY_BONES = 17
+export const SKY_BONES = RAPTOR_BONES
 
 interface Bird {
   glance: ReturnType<typeof perchedGlance>

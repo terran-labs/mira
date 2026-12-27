@@ -1,4 +1,5 @@
 /** The one material all the native plants of Fire's obsidian country wear (issue #864). */
+import { volcanicLight } from '../volcanicPalette'
 import * as T from 'three/webgpu'
 import {
   Fn, attribute, cameraPosition, float, length, mix, modelWorldMatrix, normalViewGeometry,
@@ -58,7 +59,7 @@ export function obsidianSurface(worldSize: number) {
   // Edges take a paler, warmer share of the plant's own colour. It is lit like the rest of it, so it
   // reads against black ground by day and goes dark with it at night.
   const pigment = attribute('pigment', 'vec3')
-  material.colorNode = mix(pigment, pigment.mul(1.35).add(vec3(0.09, 0.065, 0.075)), edge.mul(flesh.w))
+  material.colorNode = mix(pigment, pigment.mul(1.35).add(vec3(...volcanicLight.rim)), edge.mul(flesh.w))
   // Silver is a broad brushed sheen, and settles to a matte grey with distance so nothing glitters.
   const sheen = flesh.z.mul(float(1).sub(calm))
   material.metalnessNode = sheen.mul(0.38)
@@ -68,9 +69,9 @@ export function obsidianSurface(worldSize: number) {
   // Cubed, so that a reed's light is a ring at each joint and the stem between two joints has none, in the far shape too.
   const ring = flesh.y.max(0)
   const ember = ring.mul(ring).mul(ring).add(flesh.y.negate().max(0).mul(hearth)).mul(night).mul(float(1).sub(smoothstep(EMBER_FROM, EMBER_TO, away)))
-  material.emissiveNode = vec3(1, 0.23, 0.075).mul(ember.mul(0.5))
+  material.emissiveNode = vec3(...volcanicLight.emission).mul(ember.mul(volcanicLight.glass))
 
-  // Painted in the glass's own colours from the foot up, so the night holds them just as it holds the glass.
+  // Keep the rooted plants legible under the same night light as the ground.
   holdPlantAtNight(material, float(0), float(1))
   // The last few centimetres are the ground itself, its colour and its light (#1067). They climb as a leaf's do and not
   // as a trunk's, or a cushion of moss would be all ground. `Shape.build` in plants.ts paints the way there.

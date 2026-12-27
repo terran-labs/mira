@@ -1,13 +1,55 @@
 import { describe, expect, it } from 'vitest'
-import { lobbyTotalsText } from '../../src/ui/galaxy/LobbyTotals'
+import { lobbyTotalsText, mountLobbyTotals } from '../../src/ui/galaxy/LobbyTotals'
 import { lobbyPopulation, PRESENCE_TTL, readPresence } from '../../src/ui/galaxy/presence'
+
+interface FakeEl {
+  tagName: string
+  className: string
+  hidden: boolean
+  textContent: string
+  parent: FakeEl | null
+  children: FakeEl[]
+  ownerDocument: { createElement: (tag: string) => FakeEl }
+  append: (...nodes: FakeEl[]) => void
+  remove: () => void
+}
+
+function createFakeHost(): FakeEl {
+  const doc = {
+    createElement: (tag: string): FakeEl => {
+      const node: FakeEl = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        hidden: false,
+        textContent: '',
+        parent: null,
+        children: [],
+        ownerDocument: doc,
+        append(...nodes: FakeEl[]) {
+          for (const child of nodes) {
+            child.parent = node
+            node.children.push(child)
+          }
+        },
+        remove() {
+          if (!node.parent) return
+          const index = node.parent.children.indexOf(node)
+          if (index >= 0) node.parent.children.splice(index, 1)
+          node.parent = null
+        },
+      }
+      return node
+    },
+  }
+  return doc.createElement('footer')
+}
 
 describe('lobby totals footer', () => {
   const format = new Intl.NumberFormat('en-US')
 
-  it('hides online at confirmed zero and distinguishes missing totals', () => {
+  it('hides online at confirmed zero and leaves both lines empty when totals are missing', () => {
     expect(lobbyTotalsText({ online: 0, today: 0 }, format)).toEqual({ online: '', today: '0 players today' })
-    expect(lobbyTotalsText(null, format)).toEqual({ online: '', today: 'Player totals unavailable' })
+    expect(lobbyTotalsText(null, format)).toEqual({ online: '', today: '' })
   })
 
   it('shows the day alone while the live count recovers after a wake, through the real reader (#759)', () => {
@@ -18,10 +60,13 @@ describe('lobby totals footer', () => {
     expect(lobbyTotalsText(woken, format)).toEqual({ online: '', today: '3 players today' })
     const recovered = lobbyPopulation(readPresence({ ...response, population: { online: 2, today: 3 } }), at)
     expect(lobbyTotalsText(recovered, format)).toEqual({ online: '2 players online', today: '3 players today' })
-    // A malformed count is not shown as a number or a zero: the footer says the totals are unavailable.
+    // A malformed or empty count is never shown as a number, zero or placeholder text (#1331).
     const broken = lobbyPopulation(readPresence({ ...response, population: { online: 2, today: -3 } }), at)
-    expect(lobbyTotalsText(broken, format)).toEqual({ online: '', today: 'Player totals unavailable' })
-    expect(lobbyTotalsText(lobbyPopulation(readPresence({ ...response, population: {} }), at), format).today).toBe('Player totals unavailable')
+    expect(lobbyTotalsText(broken, format)).toEqual({ online: '', today: '' })
+    expect(lobbyTotalsText(lobbyPopulation(readPresence({ ...response, population: {} }), at), format)).toEqual({
+      online: '',
+      today: '',
+    })
   })
 
   it('formats counts in the supplied locale and uses the singular for one player', () => {
@@ -39,5 +84,39 @@ describe('lobby totals footer', () => {
     const snapshot = readPresence({ ...response, population: { online: 0, today: 0 } })
     expect(lobbyPopulation(snapshot, at + PRESENCE_TTL - 1)).toEqual({ online: 0, today: 0 })
     expect(lobbyPopulation(snapshot, at + PRESENCE_TTL)).toBeNull()
+  })
+
+  it('hides the footer host cleanly when totals are unavailable and reveals it on live counts (#1331)', () => {
+    const host = createFakeHost()
+    const mounted = mountLobbyTotals(host as unknown as HTMLElement)
+    const [totals] = host.children
+    const [online, today] = totals.children
+
+    expect(host.hidden).toBe(true)
+    expect(online.textContent).toBe('')
+    expect(today.textContent).toBe('')
+
+    // Confirmed zero online with day count absent still produces no text, so the host stays hidden.
+    mounted.setPopulation({ online: 0 })
+    expect(host.hidden).toBe(true)
+
+    mounted.setPopulation({ online: 0, today: 5 })
+    expect(host.hidden).toBe(false)
+    expect(online.textContent).toBe('')
+    expect(today.textContent).toMatch(/5 players today/)
+
+    mounted.setPopulation({ online: 2, today: 5 })
+    expect(host.hidden).toBe(false)
+    expect(online.textContent).toMatch(/2 players online/)
+    expect(today.textContent).toMatch(/5 players today/)
+
+    mounted.setPopulation(null)
+    expect(host.hidden).toBe(true)
+    expect(online.textContent).toBe('')
+    expect(today.textContent).toBe('')
+
+    mounted.dispose()
+    expect(host.children).toHaveLength(0)
+    expect(host.hidden).toBe(true)
   })
 })

@@ -14,7 +14,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { params } from '../../shared/params'
-import { seaFloeGiant, seaFloeSkirt, seaFloeSlickAt, seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
+import { seaFloeGiant, seaFloeSkirt, skirtHoldDegrees, seaFloeSwell, seaFloeTipAtRim, seaFloeTipSmall } from '../../shared/seaFloeParams'
 import { VEHICLE_KINDS, type VehicleKind } from '../../src/vehicles'
 import { SKIRT_DROP, SKIRT_LIFT, SKIRT_SPRING } from '../../src/vehicles/Hovercraft'
 import { emptyFloePlan, type FloePlan } from '../../src/world/terrain/floes/plan'
@@ -59,7 +59,7 @@ describe('a slab in the world', () => {
 describe('on a drifting slab', () => {
   it.each(KINDS)('%s drives, turns and brakes over the ice as it does on still ice', kind => {
     flat()
-    // On the sheet's grip (#1277) the buggy spins out of this turn at full throttle, and where a spin ends is chance: on
+    // On the slab's grip the buggy spins out of this turn at full throttle, and where a spin ends is chance: on
     // still ice alone, starts a millimetre apart ended 9 degrees apart. At half it holds the turn, and they end alike.
     const gas = kind === 'buggy' ? 0.5 : 1
     const run = (plan: FloePlan): { top: number; far: number; side: number; heading: number; end: number } => {
@@ -139,8 +139,7 @@ describe('on a drifting slab', () => {
   const above = (s: Scene): number => { const p = s.v.body.translation(); return p.y - s.floes.topAt(p.x, p.z) }
   const moved = (from: ReturnType<Scene['place']>, to: ReturnType<Scene['place']>): number => Math.hypot(to.x - from.x, to.z - from.z)
   /** The lean it holds on up to, degrees, and how far its hold gives at that lean, metres: nearer its spot than this it has not left it. */
-  const hold = (): number => seaFloeSlickAt.value + seaFloeSkirt.value
-  const give = (): number => 9.81 * Math.tan(hold() * Math.PI / 180) / SKIRT_SPRING
+  const give = (): number => 9.81 * Math.tan(skirtHoldDegrees() * Math.PI / 180) / SKIRT_SPRING
 
   it('a hovercraft left alone settles and stays where it stopped, and lifts when it is driven', () => {
     const s = left(0.3)
@@ -151,8 +150,8 @@ describe('on a drifting slab', () => {
     s.step(steps(60))
     const to = s.place()
     // On ice that leans, though less than it holds on.
-    expect(leanDeg(s.floes)).toBeGreaterThan(hold() / 4)
-    expect(leanDeg(s.floes)).toBeLessThan(hold())
+    expect(leanDeg(s.floes)).toBeGreaterThan(skirtHoldDegrees() / 4)
+    expect(leanDeg(s.floes)).toBeLessThan(skirtHoldDegrees())
     expect(moved(from, to)).toBeLessThan(give())
     was = above(s)
     Object.assign(s.input.state, { y: 1 })
@@ -167,18 +166,18 @@ describe('on a drifting slab', () => {
     const s = left(0.3)
     s.step(steps(5))
     const sat = above(s), from = s.place()
-    expect(leanDeg(s.floes)).toBeLessThan(hold())
+    expect(leanDeg(s.floes)).toBeLessThan(skirtHoldDegrees())
     // The same slab, with a hold that ends short of the lean it has.
-    params.set(seaFloeSlickAt.def.id, seaFloeSlickAt.def.min!)
-    expect(leanDeg(s.floes)).toBeGreaterThan(hold())
+    params.set(seaFloeSkirt.def.id, seaFloeSkirt.def.min!)
+    expect(leanDeg(s.floes)).toBeGreaterThan(skirtHoldDegrees())
     s.step(steps(20))
     expect(above(s)).toBeGreaterThan(sat + SKIRT_DROP / 2)
     expect(moved(from, s.place())).toBeGreaterThan(give())
-    params.set(seaFloeSlickAt.def.id, seaFloeSlickAt.def.default)
+    params.set(seaFloeSkirt.def.id, seaFloeSkirt.def.default)
     const rim = left(0.75)
     let gone = false, lean = 0
     for (let n = 0; n < steps(90) && !gone; n++) { rim.step(); lean = Math.max(lean, leanDeg(rim.floes)); gone = !rim.onFloe() }
-    expect(lean).toBeGreaterThan(hold())
+    expect(lean).toBeGreaterThan(skirtHoldDegrees())
     expect(gone).toBe(true)
   }, 60_000)
 })

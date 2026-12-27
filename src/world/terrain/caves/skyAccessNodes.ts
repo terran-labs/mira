@@ -17,7 +17,7 @@
 import { DataTexture, DataUtils, HalfFloatType, LinearFilter, RGBAFormat, Vector2, Vector3, Vector4, ClampToEdgeWrapping, type Material, type NodeBuilder } from 'three/webgpu'
 import { Fn, If, bool, dot, exp, float, max, min, mix, renderGroup, smoothstep, texture, uniform, vec2, wgslFn } from 'three/tsl'
 import { useShaderF16 } from '../../../core/shaderF16'
-import { deferTextureDispose } from '../../../core/textureLifecycle'
+import { deferTextureDispose, stampSwappableTexture } from '../../../core/textureLifecycle'
 import { wrapDelta } from '../../../../shared/wrap'
 import { ACCESS_CELL, CAVE_MIN_EDGE, CAVE_MIN_TINT, NIGHT_RELIEF_FACE_MAX, NIGHT_RELIEF_FROM, NIGHT_RELIEF_LEAST, NIGHT_RELIEF_TO, NIGHT_RELIEF_UP_FROM, NIGHT_RELIEF_UP_TO, ROOF_SKIN, caveFalloff, caveFloor, caveMinimum, exposedForShown, liveGrade, liveTone, nightGroundMinimum, nightGroundOwnColour, nightGroundRelief, openGroundTarget, type AccessGrid } from './skyAccessParams'
 import type { GridFrame } from './skyAccess'
@@ -74,20 +74,20 @@ let atlasData: Uint16Array | null = null
 let atlasWidth = 1
 let atlasHeight = 1
 let atlasTex: DataTexture | null = null
-/**
- * Monotonically increasing initial texture version so every allocated backing DataTexture gets
- * a strictly unique WebGPU `textureData.generation` (`blank` starts at 1). Three.js WebGPU
- * `_createBindings()` does not add new bind groups to `textureData.bindGroups`, and
- * `Bindings._update()` only rebuilds a bind group when `binding.generation !== generation`:
- * without a unique version per replacement texture, a new `DataTexture` (version 1) collides
- * with a disposed texture's generation (1) and leaves stale bind groups referencing a
- * destroyed GPUTexture.
- */
-let nextAtlasVersion = 1
-
 /** Quantize atlas height to 64-row steps (256-row floor = 2 MiB at 1024 px wide) so normal world switches reuse one GPU texture in place. */
 const MIN_ATLAS_HEIGHT = 256
 const ATLAS_HEIGHT_STEP = 64
+
+/**
+ * The square of texels at the texture's origin that belongs to the caustics' shade map (#1085,
+ * water/sunCover.ts), not to a cave. It lives here because every lit shader that draws caustics already
+ * binds this texture: a texture of its own would be one more binding in materials that have none to
+ * spare. Caves are packed round it. All zero reads as nothing overhead.
+ */
+export const COVER_BLOCK = 64
+/** Counts every time the block's texels were cleared under its owner, who must then write them again. */
+let coverEpoch = 0
+export function coverBlockEpoch(): number { return coverEpoch }
 
 /**
  * Lay out a world's grids in the texture before any is built (#715): their sizes are known from
@@ -110,7 +110,7 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   }
   // Shelf packing, tallest first.
   const order = frames.map((_, i) => i).sort((a, b) => frames[b].nt - frames[a].nt)
-  let x = 0, y = 0, shelf = 0
+  let x = COVER_BLOCK + PAD, y = 0, shelf = COVER_BLOCK + PAD
   const width = Math.max(ATLAS_WIDTH, ...frames.map(f => f.ns + PAD))
   const at: { u0: number; v0: number }[] = new Array(frames.length)
   for (const i of order) {
@@ -123,6 +123,12 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   const height = y + shelf
   for (let i = 0; i < frames.length; i++) placed.push({ frame: frames[i], u0: at[i].u0, v0: at[i].v0, readyAt: NaN })
 
+  return layAtlas(width, height)
+}
+
+/** A cleared texture of at least `width` by `height`. Returns its bytes. */
+function layAtlas(width: number, height: number): number {
+  coverEpoch++
   // Fast path: reuse the live backing texture in place whenever the packed atlas fits.
   if (atlasTex && atlasData && width <= atlasWidth && height <= atlasHeight) {
     atlasData.fill(0)
@@ -145,16 +151,33 @@ export function beginSkyAccess(frames: readonly GridFrame[], size: number): numb
   tex.minFilter = LinearFilter
   tex.wrapS = tex.wrapT = ClampToEdgeWrapping
   tex.generateMipmaps = false
-  nextAtlasVersion = Math.max(nextAtlasVersion, old.version)
-  tex.version = nextAtlasVersion
-  tex.needsUpdate = true
-  nextAtlasVersion = tex.version
+  stampSwappableTexture(tex, true, old.version)
   atlasTex = tex
   atlasNode.value = tex
   if (old !== blank) deferTextureDispose(old)
   live.invSize.set(1 / allocWidth, 1 / allocHeight)
   return atlasData.byteLength
 }
+
+/** Have the texture ready for the shade map on a world with no caves, before play: it is never swapped in view. */
+export function ensureCoverBlock(): void {
+  if (!atlasTex) layAtlas(ATLAS_WIDTH, COVER_BLOCK)
+}
+
+/**
+ * Write the shade map's texels (COVER_BLOCK squared, four half floats each) into the texture's own copy,
+ * so a later upload of the whole texture, when a cave's grid lands, carries them too. The caller sends
+ * just the block to the GPU (water/sunCover.ts); returns the texture to send it to, null with none.
+ */
+export function writeCoverBlock(texels: Uint16Array): DataTexture | null {
+  if (!atlasData || !atlasTex) return null
+  const row = COVER_BLOCK * 4
+  for (let j = 0; j < COVER_BLOCK; j++) atlasData.set(texels.subarray(j * row, (j + 1) * row), j * atlasWidth * 4)
+  return atlasTex
+}
+
+/** The shade map at a cell, filtered between cells: the same texture binding as every cave read. */
+export const coverTexel = (cell: N): N => atlasNode.sample(cell.add(0.5).mul(skyParamsU.xy)).level(0)
 
 /** Read-only snapshot of the active Cave sky access texture binding, for lifecycle tests. */
 export function skyAccessTextureState(): { texture: DataTexture; version: number; width: number; height: number } {
@@ -259,8 +282,9 @@ export function skyAccessHere(x: number, y: number, z: number, now = performance
 export function skyAccessSlotsInUse(): number { return live.count }
 
 const INV_CELL = 1 / ACCESS_CELL
+const gridIndex = (metres: N): N => (INV_CELL === 1 ? metres : metres.mul(INV_CELL)).toConst()
 const skyAccessUvWgsl: N = wgslFn(`fn skyAccessUv(p:vec3<f32>,a:vec4<f32>,b:vec4<f32>,c:vec4<f32>,s:vec4<f32>)->vec3<f32>{let dx=p.x-a.x;let dz=p.z-a.y;let fi=(dx*a.z+dz*a.w-b.x)*${INV_CELL};let fj=(dz*a.z-dx*a.w-b.y)*${INV_CELL};let ok=select(0.0,1.0,fi>=0.0&&fj>=0.0&&fi<=c.z-1.0&&fj<=c.w-1.0);return vec3<f32>((c.x+fi+0.5)*s.x,(c.y+fj+0.5)*s.y,ok);}`)
-const skyAccessEvalWgsl: N = wgslFn(`fn skyAccessEval(y:f32,v:vec2<f32>,b:vec4<f32>,s:vec4<f32>)->f32{if(y>=v.y+b.z-${ROOF_SKIN}){return 1.0;}return mix(1.0,s.w+(1.0-s.w)*exp(-max(v.x,0.0)/s.z),b.w);}`)
+const skyAccessEvalWgsl: N = wgslFn(`fn skyAccessEval(y:f32,v:vec2<f32>,b:vec4<f32>,s:vec4<f32>)->vec2f{if(y>=v.y+b.z-${ROOF_SKIN}){return vec2f(1,0);}return vec2f(mix(1.0,s.w+(1.0-s.w)*exp(-max(v.x,0.0)/s.z),b.w),-v.x);}`)
 const terrainSkyHeight = new WeakMap<Material, (xz: N) => N>()
 
 /** The clipmap's source surface keeps its identity when coarse triangles dip below a cave roof. */
@@ -276,12 +300,16 @@ export function setTerrainSkyHeight(material: Material, nativeHeight: (xz: N) =>
  * body once and reuses it in later materials, with the uniform and texture names of the first, which
  * the later ones never declare (WebGPU "struct member not found", WebGL a name clash with a matrix).
  */
-export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: unknown[], builder: NodeBuilder) => {
-  const out = float(1).toVar()
+export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => caveSkySample(world, maxSlots).x
+
+/** Sky access and negative passage metres. One componentwise minimum keeps
+ * the least light and the longest sheltered stretch in overlapping grids. */
+export const caveSkySample = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: unknown[], builder: NodeBuilder) => {
+  const out = vec2(1, 0).toVar()
   const slots = Math.max(1, Math.min(ACCESS_SLOTS, maxSlots))
   const compactWgsl = useShaderF16(builder)
   If(countU.greaterThan(0.5), () => {
-    const sampleNative = terrainSkyHeight.get(builder.material)
+    const sampleNative = builder.material && terrainSkyHeight.get(builder.material)
     const nativeY = sampleNative ? float(0).toVar() : null
     const sampled = sampleNative ? bool(false).toVar() : null
     for (let k = 0; k < slots; k++) {
@@ -296,8 +324,8 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           return
         }
         const dx = world.x.sub(a.x), dz = world.z.sub(a.y)
-        const fi = dx.mul(a.z).add(dz.mul(a.w)).sub(b.x).mul(INV_CELL).toConst()
-        const fj = dz.mul(a.z).sub(dx.mul(a.w)).sub(b.y).mul(INV_CELL).toConst()
+        const fi = gridIndex(dx.mul(a.z).add(dz.mul(a.w)).sub(b.x))
+        const fj = gridIndex(dz.mul(a.z).sub(dx.mul(a.w)).sub(b.y))
         const inside = fi.greaterThanEqual(0).and(fj.greaterThanEqual(0)).and(fi.lessThanEqual(c.z.sub(1))).and(fj.lessThanEqual(c.w.sub(1)))
         If(inside, () => {
           // Texel centres sit at (u0 + i + 0.5): reading at the cell's fraction filters between cells.
@@ -322,7 +350,7 @@ export const caveSkyAccess = (world: N, maxSlots = ACCESS_SLOTS): N => Fn((_: un
           If(insideRoof, () => {
             const access = skyParamsU.w.add(float(1).sub(skyParamsU.w).mul(exp(max(cell.x, 0).negate().div(skyParamsU.z))))
             // A grid that has just been built fades in over ACCESS_FADE_MS, so a cave never pops dark.
-            out.assign(min(out, mix(float(1), access, b.w)))
+            out.assign(min(out, vec2(mix(float(1), access, b.w), cell.x.negate())))
           })
         })
       }
@@ -392,7 +420,17 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, nightLevel: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+/**
+ * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
+ * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
+ * Keeps `SkyEnvironmentMap` diffuse sky fill in lockstep with `hemi.color` and night fog while
+ * leaving `scene.environmentIntensity` intact for water, wet shores, ice glaze, and vehicles.
+ */
+export const nightIblLevelU: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => {
+  const v = skyAccessLight.nightLevel
+  return Number.isFinite(v) ? Math.max(0, v) : 1
+})
 /**
  * The night sky's light on open level ground as a luminance (the sky light plus the starlight key times
  * its height, over pi), before exposure (#715): a surface's albedo times this is roughly what the night
@@ -423,9 +461,14 @@ export const nightFaceLight = (n: N, skyShare: N | null = null): N => {
 }
 const nightUpValue = new Vector3()
 /** Straight up in view space. */
-const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
+export const nightUpU: N = uniform(nightUpValue).setGroup(renderGroup).onRenderUpdate((frame) => {
   nightUpValue.set(0, 1, 0)
   return frame.camera ? nightUpValue.transformDirection(frame.camera.matrixWorldInverse) : nightUpValue
+})
+const nightGroundBounceTintValue = new Vector3(...CAVE_MIN_TINT)
+/** Unit-luminance biome night ground-bounce tint (starlightGroundTint, #1317): warm terracotta on Fire, cool slate/ice on Alpine and Glacial. */
+export const nightGroundBounceTintU: N = uniform(nightGroundBounceTintValue).setGroup(renderGroup).onRenderUpdate(() => {
+  return nightGroundBounceTintValue.copy(skyAccessLight.groundTint)
 })
 /**
  * How many times the ground's night minimum a surface takes: 1 on the darkest, more on paler ground (#1035), and
