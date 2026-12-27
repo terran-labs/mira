@@ -7,7 +7,10 @@
  * igloos". So no rock a cave draws may stand above the hillside that was there before the cave was cut.
  *
  * And the hill's own ground runs round the lip: no cave stone in front of the portal, where the roof first covers the
- * way in. Without that the stone meets the hill in a cut, as if stamped with a cookie cutter.
+ * way in. Without that the stone meets the hill in a cut, as if stamped with a cookie cutter. Under water and on
+ * Glacial that ground is silt or snow and hung on the upright cut like wet clay, so there it runs over the brow and
+ * the wall below is stone or ice: steep, never a plate of stone lying on the hill. The ground of a lip is lit like
+ * the hill: it once took the throat's shade out in the open, and a dark patch with stepped edges lay round the mouth.
  */
 import type { World } from '@dimforge/rapier3d-compat'
 import * as THREE from 'three/webgpu'
@@ -15,6 +18,7 @@ import { afterAll, describe, expect, it } from 'vitest'
 import { canonicalSeed } from '../../shared/publicWorldIdentity'
 import { applyPlanet } from '../../src/world/planets'
 import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { AO_LEAST } from '../../src/world/terrain/cavity'
 import { type CavernPlacement, floorAt, groundBefore, toLocal } from '../../src/world/terrain/caves/cavernShape'
 import { buildCavernVolume } from '../../src/world/terrain/caves/cavernVolume'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
@@ -30,25 +34,43 @@ const GRID_ERROR = 0.4
 /** Rock this close to the cave's own floor is the floor, which may lie over a dip in front of the mouth, metres. */
 const FLOOR_BAND = 1
 
-/** How far in front of its portal a cave's own stone is still drawn, metres. 0 when the hill runs up to the portal. */
-function stoneInFront(data: TerrainData, c: CavernPlacement): number {
+/**
+ * What lies in front of a cave's portal: how far out its own stone is still drawn, metres, 0 when the hill runs up to
+ * the portal, and how flat the flattest of it lies, 1 level and 0 upright; and the least light the hill's ground takes
+ * there where the atlas knows only the pit.
+ */
+function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: number; light: number } {
   const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), at = { s: 0, t: 0 }
   const caves = new Caverns(new THREE.Scene(), {} as World, new HeightSampler({ ...data, caverns: [c] }),
     new THREE.PerspectiveCamera(), look, rock, true, false, () => clip)
-  let far = 0, stones = 0
+  const out = (s: number) => c.through && c.exitPortal !== undefined ? Math.max(c.portal - s, s - c.exitPortal) : c.portal - s
+  let far = 0, stones = 0, flat = -1, light = 1, lip = 0
   try {
     for (const m of caves.precompileMeshes()) {
-      if (!m.name.startsWith('cavern-rock-')) continue
       const p = m.geometry.getAttribute('position')
+      if (m.name.startsWith('cavern-outer-rock-')) {
+        // w is the atlas's share, 0 to 1, and twice the vertex's own light in 255ths (Caverns.ts, insetGeometry).
+        const frame = m.geometry.getAttribute('insetFrame')
+        for (let i = 0; i < p.count; i++) {
+          if (out(toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, at).s) < 0) continue
+          lip++
+          const w = frame.getW(i), own = Math.floor(w / 2)
+          if (w - 2 * own < 0.99) light = Math.min(light, own / 255)
+        }
+      }
+      if (!m.name.startsWith('cavern-rock-')) continue
+      const up = m.geometry.getAttribute('normal')
       for (const i of new Set(m.geometry.getIndex()!.array)) {
-        const { s } = toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, at)
         stones++
-        far = Math.max(far, c.through && c.exitPortal !== undefined ? Math.max(c.portal - s, s - c.exitPortal) : c.portal - s)
+        const ahead = out(toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, at).s)
+        far = Math.max(far, ahead)
+        if (ahead > 0.01) flat = Math.max(flat, up.getY(i))
       }
     }
   } finally { caves.dispose(); rock.dispose(); clip.dispose(); look.dispose() }
   expect(stones).toBeGreaterThan(0)
-  return far
+  expect(lip).toBeGreaterThan(0)
+  return { stone: far, flat, light }
 }
 
 describe('cave mouths lie in their hill (#1383)', () => {
@@ -67,7 +89,13 @@ describe('cave mouths lie in their hill (#1383)', () => {
         if (c.realHole) continue
         const sea = c as SeaCavernPlacement, kind = sea.coastalGrotto ? 'grotto' : sea.submerged ? 'flooded' : c.magmaPool ? 'magma' : null
         // One of each kind a world is enough for the stone at the lip; the rock itself is looked at in every cave.
-        if (kind && !here.has(kind)) { here.add(kind); expect(stoneInFront(data, c), `cave ${i}, stone in front of its portal`).toBeLessThan(0.01) }
+        if (kind && !here.has(kind)) {
+          here.add(kind)
+          const front = inFront(data, c)
+          if (kind === 'flooded' || id === 'ice') expect(front.flat, `cave ${i}, stone lying on the hill in front of its portal`).toBeLessThan(0.6)
+          else expect(front.stone, `cave ${i}, stone in front of its portal`).toBeLessThan(0.01)
+          expect(front.light, `cave ${i}, light on the lip in front of its portal`).toBeGreaterThanOrEqual(AO_LEAST - 1 / 255)
+        }
         if (kind) seen[kind]++
         const p = buildCavernVolume(data, c, 1).rock.positions
         let proud = 0, where = ''

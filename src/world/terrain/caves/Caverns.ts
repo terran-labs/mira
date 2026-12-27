@@ -323,6 +323,17 @@ function rockGeometry(v: CavernVolume, useCavityAO: boolean, submerged = false):
   })
 }
 
+/** Let `mesh` cast `extra` triangles of its own vertices as well: a second index range, drawn into shadows only. */
+function castAlso(mesh: THREE.Mesh, extra: number[]): void {
+  const g = mesh.geometry, drawn = g.getIndex()!.array, count = drawn.length
+  const all = new Uint32Array(count + extra.length)
+  all.set(drawn); all.set(extra, count)
+  g.setIndex(new THREE.BufferAttribute(all, 1))
+  g.setDrawRange(0, count)
+  mesh.onBeforeShadow = () => g.setDrawRange(0, all.length)
+  mesh.onAfterShadow = () => g.setDrawRange(0, count)
+}
+
 /** Dispose a child mesh's geometry (the outer rock of a level). */
 function disposeChild(o: THREE.Object3D): void {
   if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose()
@@ -337,10 +348,12 @@ function* outerOf(rock: THREE.Mesh): Iterable<THREE.Mesh> {
  * A mesh as a clipmap inset (clipmapField.ts): its positions, and `insetFrame` = its geometric
  * normal and the share of the atlas's volcanic, cavity and road to take (1 within 1.5 m of the carved
  * ground the atlas holds, 0 from 3 m over the carved pit, whose values describe the pit, not this
- * surface). Positions are metres from (wx, 0, wz).
+ * surface). Positions are metres from (wx, 0, wz). `cover` is how far each vertex lies under a cave's
+ * roof or toward the cave's own stone, 0 to 1; there the atlas gives way to `edgeLight`, which both
+ * materials hold where they meet.
  */
 function* insetGeometry(name: string, positions: Float32Array, normals: Float32Array, indices: ArrayLike<number>,
-  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array): Generator<void, THREE.BufferGeometry> {
+  sampler: HeightSampler, wx: number, wz: number, ao?: Float32Array, cover?: Float32Array, edgeLight?: Float32Array): Generator<void, THREE.BufferGeometry> {
   const count = positions.length / 3
   const frame = new Float32Array(count * 4)
   for (let i = 0; i < count; i++) {
@@ -351,9 +364,14 @@ function* insetGeometry(name: string, positions: Float32Array, normals: Float32A
     const over = positions[i * 3 + 1] - sampler.heightAt(wx + positions[i * 3], wz + positions[i * 3 + 2])
     const t = Math.min(1, Math.max(0, (over - 1.5) / 1.5))
     frame[i * 4] = normals[i * 3]; frame[i * 4 + 1] = normals[i * 3 + 1]; frame[i * 4 + 2] = normals[i * 3 + 2]
-    // w = share of the atlas + 2 * the vertex's own pre-carve occlusion in 255ths (clipmapField.ts).
-    const own = ao ? Math.round(Math.min(1, Math.max(0, ao[i])) * 255) : 255
-    frame[i * 4 + 3] = (1 - t * t * (3 - 2 * t)) * (1 - (cover?.[i] ?? 0)) + 2 * own
+    // The rest of the light is the vertex's own: the edge's as far as it is near the edge, the hill's light from
+    // before the carve as far as the atlas knows only the pit. A lip over a pit, at a grotto, a cave under water
+    // or a magma chamber, once took the throat's shade out in the open and stood dark in its hill (#1383).
+    const near = cover?.[i] ?? 0, pit = t * t * (3 - 2 * t) * (1 - near), rest = near + pit, hill = ao?.[i] ?? 1
+    const light = rest > 0 ? (near * (edgeLight?.[i] ?? hill) + pit * hill) / rest : hill
+    // w = share of the atlas + 2 * the vertex's own occlusion in 255ths (clipmapField.ts).
+    const own = Math.round(Math.min(1, Math.max(0, light)) * 255)
+    frame[i * 4 + 3] = 1 - rest + 2 * own
   }
   const g = new THREE.BufferGeometry()
   g.name = name
@@ -410,7 +428,7 @@ function* buildSplitRockGeometries(
   wz: number,
   useCavityAO: boolean,
   submerged: boolean,
-): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null }> {
+): Generator<void, { rockGeo: THREE.BufferGeometry; outerGeo: THREE.BufferGeometry | null; lipShadow?: number[] }> {
   const rk = v.rock
   const idx = rk.indices
   const baseCount = rk.skin.length
@@ -419,6 +437,10 @@ function* buildSplitRockGeometries(
   // water and the magma chambers went without while a band of rock hid their edge; with the band gone (#1383) their
   // stone met the hill in a straight cut. The Yeti's home dresses its own mouth in snow.
   const wrap = !placement.yetiSanctuary
+  // Under water and on Glacial the hill's ground is silt or snow, with no face of its own to show on an upright cut:
+  // it hung there like wet clay. There it lies over the brow, and the wall below shows the cave's beds or its
+  // banded ice (#1383).
+  const stoneWall = wrap && !placement.realHole && (submerged || sampler.data.settings.look === LOOK_GLACIAL)
   // Keep a stone interior even in short shelters. In a broad through
   // tunnel daylight reaches farther past the crown than in a tight bore.
   const covered = (placement.exitPortal ?? placement.length) - placement.portal
@@ -426,6 +448,8 @@ function* buildSplitRockGeometries(
   // Bake one shade value at the handoff. The two materials normally
   // estimate shelter differently (atlas above, depth below).
   const throatShade = 0.12
+  // The light on the edge between the two: the throat's, or in the open the hill's own.
+  const edgeLight = new Float32Array(baseCount).fill(throatShade)
   const local = { s: 0, t: 0 }
   let anyOuter = false
   for (let i = 0; i < baseCount; i++) {
@@ -438,7 +462,12 @@ function* buildSplitRockGeometries(
       const depth = placement.through && placement.exitPortal !== undefined
         ? Math.min(local.s - placement.portal, placement.exitPortal - local.s)
         : local.s - placement.portal
-      s = Math.max(s, OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat))
+      const open = OUTER_ROCK_ISO * (2 - Math.max(0, depth) / throat)
+      if (stoneWall) {
+        const roofed = 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, open)
+        edgeLight[i] = rk.ao[i] * (1 - roofed) + throatShade * roofed
+        s = Math.max(s, Math.min(open, 2 * OUTER_ROCK_ISO * smoothstep(0.25, 0.7, rk.normals[i * 3 + 1])))
+      } else s = Math.max(s, open)
     } else s *= smoothstep(-0.28, 0.08, rk.normals[i * 3 + 1])
     outerScore[i] = s
     if (s >= OUTER_ROCK_ISO) anyOuter = true
@@ -466,6 +495,7 @@ function* buildSplitRockGeometries(
   const eFill: number[] = []
   const eMouth: number[] = []
   const eGlow: number[] = []
+  const eLight: number[] = []
 
   const edgeVerts = new Map<number, number>()
   let nextVert = baseCount
@@ -493,6 +523,7 @@ function* buildSplitRockGeometries(
     eFill.push(wrap ? 0 : bFill[u] * it + bFill[w] * t)
     eMouth.push(wrap ? 0 : bMouth[u] * it + bMouth[w] * t)
     eGlow.push(bGlow[u] * it + bGlow[w] * t)
+    eLight.push(edgeLight[u] * it + edgeLight[w] * t)
     const id = nextVert++
     edgeVerts.set(key, id)
     return id
@@ -546,6 +577,8 @@ function* buildSplitRockGeometries(
   mouthF.set(bMouth, 0); mouthF.set(eMouth, baseCount)
   const glowF = new Float32Array(total)
   glowF.set(bGlow, 0); glowF.set(eGlow, baseCount)
+  const lightF = new Float32Array(total)
+  lightF.set(edgeLight, 0); lightF.set(eLight, baseCount)
   if (wrap) {
     // The inset has no bounce. Ramp both sources of cave light up from
     // zero on that exact shared edge, with no new fragment instructions.
@@ -572,7 +605,7 @@ function* buildSplitRockGeometries(
     const data = rockGeo.getAttribute('cavernData')
     for (let i = 0; i < total; i++) {
       const edge = i < baseCount ? smoothstep(0, OUTER_ROCK_ISO, outerScore[i]) : 1
-      if (edge > 0) data.setY(i, data.getY(i) * (1 - edge) + throatShade * edge)
+      if (edge > 0) data.setY(i, data.getY(i) * (1 - edge) + lightF[i] * edge)
     }
   }
 
@@ -592,6 +625,7 @@ function* buildSplitRockGeometries(
   const oNor = new Float32Array(oCount * 3)
   const oAo = new Float32Array(oCount)
   const cover = wrap ? new Float32Array(oCount) : undefined
+  const oLight = wrap ? new Float32Array(oCount) : undefined
   for (let i = 0; i < oCount; i++) {
     if (i % MESH_BATCH === 0) yield
     const vi = order[i], vi3 = vi * 3, i3 = i * 3
@@ -599,11 +633,21 @@ function* buildSplitRockGeometries(
     oNor[i3] = normals[vi3]; oNor[i3 + 1] = normals[vi3 + 1]; oNor[i3 + 2] = normals[vi3 + 2]
     // The atlas sees the top of the hill. Fade out its daylight under
     // the roof. Interior rock already receives its own cave occlusion.
-    oAo[i] = cover ? throatShade : aoF[vi]
+    oAo[i] = aoF[vi]
     if (cover) cover[i] = vi >= baseCount ? 1 : 1 - smoothstep(OUTER_ROCK_ISO, 2 * OUTER_ROCK_ISO, outerScore[vi])
+    if (oLight) oLight[i] = lightF[vi]
   }
-  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover)
-  return { rockGeo, outerGeo }
+  const outerGeo = yield* insetGeometry('cavern-outer-rock', oPos, oNor, outerIdx, sampler, wx, wz, oAo, cover, oLight)
+  if (!wrap) return { rockGeo, outerGeo }
+  // The hill's insets cast no shadow, so the arch lost its own when the hill's ground took it over (#1364). Its
+  // walls and roof, all of the lip that is not the hill's old surface, stay in the rock's shadow.
+  const casts = (v: number) => v >= baseCount || bSkin[v] * smoothstep(-0.28, 0.08, bNor[v * 3 + 1]) < OUTER_ROCK_ISO
+  const lipShadow: number[] = []
+  for (let i = 0; i < outer.length; i += 3) {
+    if (i % (3 * MESH_BATCH) === 0) yield
+    if (casts(outer[i]) && casts(outer[i + 1]) && casts(outer[i + 2])) lipShadow.push(outer[i], outer[i + 1], outer[i + 2])
+  }
+  return { rockGeo, outerGeo, lipShadow }
 }
 
 export class Caverns implements System {
@@ -820,10 +864,12 @@ export class Caverns implements System {
     if (meshGround) ground.userData.clipmapInset = 1
     let rockGeo: THREE.BufferGeometry
     let outerGeo: THREE.BufferGeometry | null = null
+    let lipShadow: number[] | undefined
     if (meshGround) {
       const split = yield* buildSplitRockGeometries(volume, placement, this.sampler, wx, wz, useCavityAO, submerged)
       rockGeo = split.rockGeo
       outerGeo = split.outerGeo
+      lipShadow = split.lipShadow
     } else {
       rockGeo = rockGeometry(volume, useCavityAO, submerged)
     }
@@ -847,6 +893,7 @@ export class Caverns implements System {
       const usesClipmap = mesh === ground && Boolean(meshGround)
       // The hill casts through terrainShade. Keep local rock shadows for the desktop interior.
       mesh.castShadow = mesh === rock ? receiveShadow && voxel === 1 : !usesClipmap
+      if (mesh === rock && mesh.castShadow && lipShadow?.length) castAlso(rock, lipShadow)
       mesh.receiveShadow = usesClipmap ? true : receiveShadow
       mesh.visible = visible
       mesh.position.set(wx, 0, wz)
