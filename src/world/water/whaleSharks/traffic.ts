@@ -7,7 +7,9 @@ import { cellOf, type WhaleSharkEvent, type WhaleSharkMember, type WhaleSharkPla
 import type { WhaleSharkPose } from './pose'
 
 type Point = { x: number; y: number; z: number }
-type Track = { time: number; side: number; down: number }
+type Offset = { x: number; z: number; down: number }
+type Track = Offset & { time: number }
+const empty: readonly WorldPerson[] = []
 const fade = (lo: number, hi: number, value: number) => {
   const u = Math.max(0, Math.min(1, (value - lo) / (hi - lo)))
   return 1 - u * u * (3 - 2 * u)
@@ -31,11 +33,69 @@ export function clearLeap(plan: WhaleSharkPlan, cars: readonly WorldPerson[], le
   return true
 }
 
+/** Room below the belly at the applied position. Start the climb
+ * before crossing a cell edge, even after the vehicle has gone.
+ * The bed rises at most half a metre per metre of approach here. */
+function diveRoom(plan: WhaleSharkPlan, x: number, y: number, z: number, length: number): number {
+  const { grid, size } = plan, { cell, n, depth } = grid
+  if (!n) return Infinity
+  const index = cellOf(grid, size, x, z), col = index % n, row = Math.floor(index / n)
+  const u = wrapCoord(x, size) + size / 2 - col * cell
+  const v = wrapCoord(z, size) + size / 2 - row * cell
+  const bottom = plan.sea - y + .12 * length + 1
+  let room = depth[index] - bottom
+  for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+    const next = depth[((row + j + n) % n) * n + (col + i + n) % n] - bottom
+    if (next >= room) continue
+    const dx = i < 0 ? u : i > 0 ? cell - u : 0
+    const dz = j < 0 ? v : j > 0 ? cell - v : 0
+    room = Math.min(room, Math.max(0, next) + .5 * Math.max(dx, dz))
+  }
+  return room
+}
+
 export class SharkTraffic {
   // A boat leaving after takeoff cannot restart a cancelled leap half way through.
   private readonly leaps = new WeakMap<WhaleSharkEvent, { start: number; clear: boolean }>()
   private readonly tracks = new WeakMap<WhaleSharkMember, Track>()
   constructor(readonly vehicles: () => readonly WorldPerson[], readonly self?: () => number) {}
+
+  // Bin the vehicles once per step on the route's wrapping grid. A
+  // distant boat costs no hull or steering calculations per animal.
+  private plan?: WhaleSharkPlan
+  private longest = 0
+  private time = NaN
+  private readonly cells: WorldPerson[][] = []
+  private readonly used: WorldPerson[][] = []
+
+  private nearby(plan: WhaleSharkPlan, t: number, p: Point): readonly WorldPerson[] {
+    const { grid, size } = plan, { n, cell } = grid
+    if (!n) return this.vehicles()
+    if (this.plan !== plan) {
+      this.plan = plan
+      this.time = NaN
+      this.longest = 0
+      for (const f of plan.families) for (const m of f.members) this.longest = Math.max(this.longest, m.length)
+    }
+    if (this.time !== t) {
+      this.time = t
+      for (const bucket of this.used) bucket.length = 0
+      this.used.length = 0
+      for (const v of this.vehicles()) {
+        const c = cellOf(grid, size, v.x, v.z), col = c % n, row = Math.floor(c / n)
+        // Include the lead, the possible lateral offset and the other
+        // side of a pair of hulls before discarding a whole cell.
+        const reach = Math.ceil((3 * this.longest + 2 * hull(v) + 2) / cell)
+        for (let j = -reach; j <= reach; j++) for (let i = -reach; i <= reach; i++) {
+          const id = ((row + j + n) % n) * n + (col + i + n) % n
+          const bucket = this.cells[id] ??= []
+          if (!bucket.length) this.used.push(bucket)
+          bucket.push(v)
+        }
+      }
+    }
+    return this.used.length ? this.cells[cellOf(grid, size, p.x, p.z)] ?? empty : empty
+  }
 
   skip(plan: WhaleSharkPlan, e: WhaleSharkEvent, length: number, now: number, start: number,
     at: (t: number) => Point): boolean {
@@ -44,7 +104,9 @@ export class SharkTraffic {
     const a = start + .18 * e.duration, b = start + .76 * e.duration
     const vehicles = this.vehicles()
     const clear = !vehicles.length || clearLeap(plan, vehicles, length, at(a), at(b), a - now, b - now)
-    if (now >= start) this.leaps.set(e, { start, clear })
+    // A boat can arrive during the gathering dip. Commit to a clear
+    // launch only at takeoff, but never restart a cancelled leap.
+    if (now >= a || (!clear && now >= start)) this.leaps.set(e, { start, clear })
     return !clear
   }
 
@@ -53,7 +115,7 @@ export class SharkTraffic {
    * Bias to starboard at dead centre. While the side changes, dip under
    * the obstacle instead of flipping to the other side of it. */
   private offset(plan: WhaleSharkPlan, p: WhaleSharkPose, length: number, cars: readonly WorldPerson[],
-    dt: number, rider: number | undefined, visit: boolean, out: Track) {
+    dt: number, rider: number | undefined, visit: boolean, out: Offset, last: Track, step: number) {
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw)
     const x = p.x + dt * p.vx, z = p.z + dt * p.vz, y = p.y + dt * p.vy
     let side = 0, down = 0, best = Infinity
@@ -75,8 +137,29 @@ export class SharkTraffic {
         best = car.id
       }
     }
-    // Evaluate depth after choosing the side, including the other hulls.
-    const px = x + side * fz, pz = z - side * fx
+    // Limit in world axes so a turn cannot swing the old offset through
+    // a hull. Only then choose the dive under the hulls actually in reach.
+    const dx = side * fz - last.x, dz = -side * fx - last.z
+    const fraction = strokeFraction(dx * dx + dz * dz, step * step, 1)
+    out.x = fraction < 1 ? last.x + dx * fraction : side * fz
+    out.z = fraction < 1 ? last.z + dz * fraction : -side * fx
+    if (!out.x && !out.z && !last.down && !cars.length) {
+      out.down = 0
+      return false
+    }
+    let px = x + out.x, pz = z + out.z
+    let room = diveRoom(plan, px, y, pz, length)
+    if (room < 0) {
+      // The lateral stroke would enter a cell shallower than the
+      // undisturbed route. Stay on the safe side of its boundary.
+      const cell = plan.grid.cell
+      const u = (wrapCoord(x, plan.size) + plan.size / 2) % cell
+      const v = (wrapCoord(z, plan.size) + plan.size / 2) % cell
+      out.x = Math.max(-u, Math.min(out.x, cell - u - .001))
+      out.z = Math.max(-v, Math.min(out.z, cell - v - .001))
+      px = x + out.x; pz = z + out.z
+      room = diveRoom(plan, px, y, pz, length)
+    }
     for (const car of cars) {
       if (car.id === rider) continue
       const dx = wrapDelta(car.x, px, plan.size) - dt * (car.vx ?? 0)
@@ -88,58 +171,55 @@ export class SharkTraffic {
       const weight = fade(end, end + (visit ? .35 : 1.65) * length, along) * fade(.55 * keep, keep + 1, Math.abs(dy))
       if (weight) down = Math.max(down, weight * bowAround(dy, across, keep))
     }
-    if ((side || down) && plan.grid.n) {
-      const bed = plan.sea - plan.grid.depth[cellOf(plan.grid, plan.size, px, pz)]
-      if (y < bed + .12 * length + 1) side = down = 0
-      else down = Math.min(down, y - bed - .12 * length - 1)
-    }
-    out.side = side
-    out.down = down
+    // The ground has priority even during a limited return to the route.
+    const applied = Math.max(last.down - step, Math.min(last.down + step, down))
+    out.down = Math.max(0, Math.min(applied, room))
+    return fraction < 1 || applied !== down
   }
 
-  private readonly here = { time: 0, side: 0, down: 0 }
+  private readonly here = { x: 0, z: 0, down: 0 }
   private readonly ahead = { ...this.here }
   private readonly behind = { ...this.here }
 
   bend(plan: WhaleSharkPlan, member: WhaleSharkMember, t: number, p: WhaleSharkPose, visit: boolean, towing: boolean) {
-    if (p.mood === 'breach') return
-    const cars = this.vehicles(), last = this.tracks.get(member)
-    if (!cars.length && !last) return
+    let last = this.tracks.get(member)
+    // Only an observer's very first pose may start part way round a hull.
+    // Remember even a completely clear stroke. An older sample cannot
+    // spend the same movement twice.
+    const dt = last ? Math.max(0, t - last.time) : Infinity
+    if (!last) {
+      last = { time: t, x: 0, z: 0, down: 0 }
+      this.tracks.set(member, last)
+    }
+    last.time = Math.max(t, last.time)
+    const cars = p.mood === 'breach' ? empty : this.nearby(plan, t, p)
+    if (!cars.length && !last.x && !last.z && !last.down) return
     const rider = towing ? this.self?.() : undefined
     const { here, ahead, behind } = this
-    this.offset(plan, p, member.length, cars, 0, rider, visit, here)
-    if (!here.side && !here.down && !last) return
-    // Like the manta, bound the movement back when a driver departs.
-    // Drawing and physics can ask for the same time or sample out of order.
-    const dt = last ? t - last.time : Infinity
-    if (last && dt >= 0 && dt < .5) {
-      const ds = here.side - last.side, dd = here.down - last.down
-      const fraction = strokeFraction(ds * ds + dd * dd, plan.cruise ** 2, dt)
-      here.side = last.side + ds * fraction
-      here.down = last.down + dd * fraction
-    }
-    if (!here.side && !here.down) {
-      if (dt >= 0) this.tracks.delete(member)
+    // Split the half metre allowance between lateral and vertical motion.
+    const step = dt === Infinity ? Infinity : Math.min(.5 * Math.SQRT1_2, plan.cruise * dt)
+    const limited = this.offset(plan, p, member.length, cars, 0, rider, visit, here, last, step)
+    if (!here.x && !here.z && !here.down) {
+      last.x = last.z = last.down = 0
       return
     }
-    if (dt >= 0) {
-      const save = last ?? { ...here }
-      save.time = t; save.side = here.side; save.down = here.down
-      if (!last) this.tracks.set(member, save)
-    }
-    // Centre the tangent on the same curve used for the skin and the tow point.
-    this.offset(plan, p, member.length, cars, -.5, rider, visit, behind)
-    this.offset(plan, p, member.length, cars, .5, rider, visit, ahead)
+    // A newly arrived hull must not bank the whole skin towards a
+    // future offset several metres beyond this stroke.
+    const reach = limited ? step : Infinity
+    this.offset(plan, p, member.length, cars, -.5, rider, visit, behind, last, reach)
+    this.offset(plan, p, member.length, cars, .5, rider, visit, ahead, last, reach)
     const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw)
-    p.x = wrapCoord(p.x + here.side * fz, plan.size)
-    p.z = wrapCoord(p.z - here.side * fx, plan.size)
+    last.x = here.x; last.z = here.z; last.down = here.down
+    p.x = wrapCoord(p.x + here.x, plan.size)
+    p.z = wrapCoord(p.z + here.z, plan.size)
     p.y -= here.down
-    const lateral = ahead.side - behind.side, dive = ahead.down - behind.down
+    const lateral = (ahead.x - behind.x) * fz - (ahead.z - behind.z) * fx
+    const dive = ahead.down - behind.down
     const run = Math.max(2, Math.hypot(p.vx, p.vz))
     p.vx += lateral * fz; p.vz -= lateral * fx; p.vy -= dive
     p.yaw += Math.atan2(lateral, run)
     p.pitch = Math.max(-1.1, Math.min(1.1, p.pitch - Math.atan2(dive, run)))
-    const turn = 4 * (ahead.side + behind.side - 2 * here.side) / run
+    const turn = 4 * ((ahead.x + behind.x - 2 * here.x) * fz - (ahead.z + behind.z - 2 * here.z) * fx) / run
     p.turn += Math.max(-.3, Math.min(.3, turn))
     p.bank += .22 * Math.max(-1, Math.min(1, turn))
     p.speed = Math.hypot(p.vx, p.vy, p.vz)

@@ -291,9 +291,7 @@ function placeAt(
     if (d < 0 || d > e.duration) continue
     const u = d / e.duration
     if (e.mood === 'solo') solo(plan, fam, e, u, out)
-    else if (e.mood === 'breach') {
-      if (!omitLeap) breach(plan, m.length, e, u, out, frame.fx, frame.fz)
-    }
+    else if (e.mood === 'breach') breach(plan, m.length, e, u, out, frame.fx, frame.fz, omitLeap)
     else curious(plan, e, u, interest, out)
   }
 }
@@ -338,7 +336,7 @@ export function archedBreachSample(
   const y0 = Math.min(baseY, sea - 1 - 0.12 * length)
   const top = sea + topScale * length
   // Gathering dive (u = 0..0.28) to build power before breaking the surface.
-  const dip = 2.2 * bell(Math.min(1, u / 0.28))
+  const dip = gatheringDip(u)
   // Ballistic arching leap (u = 0.18..0.74): smooth takeoff, high forward crest at u = 0.46, angled entry dive.
   const s = Math.min(1, Math.max(0, (u - 0.18) / 0.56))
   const arc = s > 0 && s < 1 ? Math.pow(Math.sin(Math.PI * s), 1.35) : 0
@@ -355,18 +353,29 @@ export function archedBreachSample(
   return { y, arch, bank, pitchLead, airborne }
 }
 
+const gatheringDip = (u: number) => 2.2 * bell(u / .28)
+
 /**
  * A breach is a fluid, forward-momentum arched whale-style leap (#1150, #717): a gathering dip,
  * a brisk forward-angled climb lifting the whole body clear above the sea, a curving convex crest
  * rolling onto its side, and an angled nose-first plunge back underwater.
  */
 function breach(plan: WhaleSharkPlan, length: number, e: WhaleSharkEvent, u: number,
-  out: { x: number; y: number; z: number; mood: WhaleSharkMood; pitch: number; bank: number; arch: number }, fx: number, fz: number): void {
+  out: { x: number; y: number; z: number; mood: WhaleSharkMood; pitch: number; bank: number; arch: number },
+  fx: number, fz: number, omitLeap: boolean): void {
   // Forward carry through takeoff, crest, and descent; eases gently underwater after splashdown.
   const cruiseScale = Math.min(1, Math.max(0.2, plan.cruise / 5))
-  const surge = BREACH_SURGE * length * cruiseScale * (smooth(0.08, 0.62, u) - smooth(0.68, 1.0, u))
+  // A late cancellation keeps the gathering dip and the distance
+  // already travelled. Ease back onto the route under the boat.
+  const carry = omitLeap ? smooth(.08, .62, Math.min(.18, u)) * (1 - smooth(.18, .46, u))
+    : smooth(.08, .62, u) - smooth(.68, 1, u)
+  const surge = BREACH_SURGE * length * cruiseScale * carry
   out.x += fx * surge
   out.z += fz * surge
+  if (omitLeap) {
+    out.y = Math.min(out.y, plan.sea - 1 - .12 * length) - gatheringDip(u)
+    return
+  }
   const rollSign = (e.member & 1) === 0 ? 1 : -1
   const sample = archedBreachSample(u, length, plan.sea, out.y, rollSign, BREACH_TOP)
   out.y = sample.y

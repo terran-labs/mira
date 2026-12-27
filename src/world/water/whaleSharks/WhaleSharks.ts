@@ -38,7 +38,7 @@ import { WhaleSharkBodies, whaleSharkOf } from './bodies'
 import { WhaleSharkInteraction, type WhaleSharkFlex, type WhaleSharkInteractionEvent, type WhaleSharkInteractionSnapshot } from './interaction'
 import { emptyPlan, safeAt, type WhaleSharkPlan } from './plan'
 import {
-  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, familyPositions, newPose, whaleSharkPose,
+  WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
 import { LateJob, type SliceStep } from '../../../core/sliced'
@@ -112,6 +112,9 @@ interface Drawn {
   fi: number
   mi: number
   dist: number
+  time: number
+  pose: WhaleSharkPose
+  flex: WhaleSharkFlex
 }
 
 export class WhaleSharks {
@@ -129,7 +132,9 @@ export class WhaleSharks {
   private readonly pose = newPose()
   private readonly eyeAt = new THREE.Vector3()
   private readonly playerAt = new THREE.Vector3()
-  private readonly flexScratch: WhaleSharkFlex = { arch: 0, nod: 0, tailFlick: 0, inviteGlow: 0 }
+  private posedPlan?: WhaleSharkPlan
+  private school: Drawn[][] = []
+  private positions: WhaleSharkPose[][] = []
   private readonly traffic?: SharkTraffic
   readonly interaction: WhaleSharkInteraction
   private readonly pendingEvents: WhaleSharkInteractionEvent[] = []
@@ -313,14 +318,26 @@ export class WhaleSharks {
     return this.interaction.triggerGreeting(plan, fi, mi, this.physicsTime(), eye, this.curiousAt.get(fi) ?? null)
   }
 
-  private livePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose, flex?: WhaleSharkFlex): WhaleSharkPose {
-    whaleSharkPose(plan, fi, mi, t, out, this.curiousAt.get(fi) ?? null, this.traffic)
-    const visit = this.interaction.applyPose(fi, mi, out, flex)
-    this.traffic?.bend(plan, plan.families[fi].members[mi], t, out, visit, visit && this.interaction.towing)
-    return out
+  /** One solve per simulation step. The mesh, tow point and map borrow
+   * the same canonical pose. Only the collider needs a wrapped copy. */
+  private livePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out?: WhaleSharkPose): WhaleSharkPose {
+    if (this.posedPlan !== plan) {
+      this.posedPlan = plan
+      this.school = plan.families.map((f, i) => f.members.map((_, j) => ({
+        fi: i, mi: j, dist: 0, time: NaN, pose: newPose(),
+        flex: { arch: 0, nod: 0, tailFlick: 0, inviteGlow: 0 },
+      })))
+      this.positions = this.school.map(row => row.map(s => s.pose))
+    }
+    const sample = this.school[fi][mi], p = sample.pose
+    if (sample.time !== t) {
+      whaleSharkPose(plan, fi, mi, t, p, this.curiousAt.get(fi) ?? null, this.traffic)
+      const visit = this.interaction.applyPose(fi, mi, p, sample.flex)
+      this.traffic?.bend(plan, plan.families[fi].members[mi], t, p, visit, visit && this.interaction.towing)
+      sample.time = t
+    }
+    return out ? Object.assign(out, p) : p
   }
-
-  private readonly anchorPose = newPose()
 
   /** A hook touched this collider at `at`: the adult it belongs to and the point in its own frame, or null. */
   catchAt(colliderHandle: number, at: THREE.Vector3): { key: number; local: [number, number, number] } | null {
@@ -328,7 +345,7 @@ export class WhaleSharks {
     if (!ref || !ref.adult) return null
     const plan = this.lastPlan
     if (!plan.families[ref.family]?.members[ref.member]) return null
-    const p = this.livePose(plan, ref.family, ref.member, this.physicsTime(), this.anchorPose)
+    const p = this.livePose(plan, ref.family, ref.member, this.physicsTime())
     const b = bodyPointOf(p, at.x, at.y, at.z, plan.size)
     return { key: sharkKey(ref.family, ref.member), local: [b.along, b.side, b.up] }
   }
@@ -340,7 +357,7 @@ export class WhaleSharks {
     if (!plan.families[fi]?.members[mi]) return false
     const t = this.physicsTime()
     if (!Number.isFinite(t)) return false
-    const p = this.livePose(plan, fi, mi, t, this.anchorPose)
+    const p = this.livePose(plan, fi, mi, t)
     anchorOf(p, local[0], local[1], local[2], this.clock.rate, this.anchorOut)
     pos.set(this.anchorOut.x, this.anchorOut.y, this.anchorOut.z)
     vel.set(this.anchorOut.vx, this.anchorOut.vy, this.anchorOut.vz)
@@ -371,10 +388,10 @@ export class WhaleSharks {
     return this.lastPlan
   }
   /** All members, even beyond the draw distance. Keep curious visits on the same course as the mesh. */
-  mapPositions(fi: number) {
-    if (this.traffic) return this.lastPlan.families[fi].members.map((_, mi) =>
-      this.livePose(this.lastPlan, fi, mi, this.clock.t, newPose()))
-    return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
+  mapPositions(fi: number): readonly Readonly<WhaleSharkPose>[] {
+    const t = this.physicsTime(), family = this.lastPlan.families[fi]
+    for (let mi = 0; mi < family.members.length; mi++) this.livePose(this.lastPlan, fi, mi, t)
+    return this.positions[fi]
   }
   /** Live physics pose, including the room's curious visit target or active greeting/tow interaction. */
   encounterPose(fi: number, mi: number, out: WhaleSharkPose): WhaleSharkPose | null {
@@ -418,7 +435,7 @@ export class WhaleSharks {
 
   /** The room time physics is at: what the cord's shark anchor is evaluated at. */
   physicsTime(): number {
-    return Number.isFinite(this.bodyT) ? this.bodyT : this.clock.t
+    return this.held ?? (Number.isFinite(this.bodyT) ? this.bodyT : this.clock.t)
   }
 
   /** Each frame: clock, levels of detail, gaze, curious visits, bubbles, breach splashes. */
@@ -429,6 +446,7 @@ export class WhaleSharks {
     if (this.shapeJob.done) this.selectShape()
     if (plan !== this.lastPlan) {
       this.lastPlan = plan
+      this.bodyT = NaN
       this.curiousAt.clear()
       this.splashed.clear()
       this.interaction.reset()
@@ -439,8 +457,9 @@ export class WhaleSharks {
     const pick = Math.max(0, Math.min(2, Math.round(whaleSharkHue.value)))
     const hue = pick === 2 ? seaTint(this.hooks.look?.() ?? 3) : GLOW_HUES[pick]
     this.hueU.value.set(hue[0], hue[1], hue[2])
-    let t = this.clock.step(dt, this.hooks.roomTime() + this.clockShift, this.hooks.towed())
-    if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1; t = this.held }
+    this.clock.step(dt, this.hooks.roomTime() + this.clockShift, this.hooks.towed())
+    if (this.held !== null) { this.clock.t = this.held; this.clock.rate = 1 }
+    const t = this.physicsTime()
     // Drawing follows the camera (photo mode, a spectator, a film), bodies follow the vehicle.
     const eye = this.hooks.view ? this.hooks.view(this.eyeAt) : this.hooks.eye(this.eyeAt)
     const families = Math.min(plan.families.length, Math.round(whaleSharkDrawn.value))
@@ -476,7 +495,7 @@ export class WhaleSharks {
       const feeding = atVent(plan, fam, t)
       for (let mi = 0; mi < fam.members.length; mi++) {
         const m = fam.members[mi]
-        const p = this.livePose(plan, fi, mi, t, this.pose, this.flexScratch)
+        const p = this.livePose(plan, fi, mi, t)
         const dx = wrapDelta(eye.x, p.x, plan.size), dy = p.y - eye.y, dz = wrapDelta(eye.z, p.z, plan.size)
         const dist = Math.hypot(dx, dy, dz)
         if (dist > far) continue
@@ -496,14 +515,14 @@ export class WhaleSharks {
         }
         const speed = Math.min(1, p.speed / Math.max(1, plan.cruise))
         const turn = Math.max(-1, Math.min(1, p.turn))
-        const flex = this.flexScratch
+        const flex = this.school[fi][mi].flex
         this.rig.pose(p.tail, speed, m.stroke ?? 1, turn, gaze, p.mood === 'gathering' ? feeding : 0,
           flex.arch, flex.nod, flex.tailFlick)
         this.skin.write(row++)
         const since = t - (this.hooked.get(`${fi}:${mi}`) ?? -Infinity)
         const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
         // How busy it is: speed against cruise, turning, climbing or diving hard, a fresh hook.
-        const activity = Math.min(1.5, 0.35 * Math.min(2, p.speed / Math.max(1, plan.cruise)) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare + this.flexScratch.inviteGlow * 0.45)
+        const activity = Math.min(1.5, 0.35 * Math.min(2, p.speed / Math.max(1, plan.cruise)) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare + flex.inviteGlow * 0.45)
         b.paint(k, m.spotSeed, m.glowSeed, flare, activity, flex.inviteGlow)
         this.breachSplash(plan, fi, mi, p, t, eye, dt)
       }
@@ -529,9 +548,10 @@ export class WhaleSharks {
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(0.25, dt) : 0
     // Advance physics time by the step at the draw clock's rate; resync if it has drifted.
     if (!Number.isFinite(this.bodyT) || Math.abs(this.bodyT - this.clock.t) > 0.5) this.bodyT = this.clock.t
-    else this.bodyT += safeDt * this.clock.rate
-    // Bodies go where the shark will be at the end of this step.
-    const t = this.bodyT + safeDt * this.clock.rate
+    // Publish the end of the step to every reader, even with several
+    // physics steps per draw or several draws per physics step.
+    this.bodyT = this.held ?? (this.bodyT + safeDt * this.clock.rate)
+    const t = this.bodyT
     if (plan.families.length && Number.isFinite(t)) {
       const eye = this.hooks.eye(this.eyeAt)
       if (!Number.isFinite(eye.x + eye.y + eye.z)) { bodies.end(); return }
@@ -544,20 +564,24 @@ export class WhaleSharks {
       for (let fi = 0; fi < plan.families.length; fi++) {
         const fam = plan.families[fi]
         for (let mi = 0; mi < fam.members.length; mi++) {
-          const p = this.livePose(plan, fi, mi, t, this.pose)
+          const p = this.livePose(plan, fi, mi, t)
           const d = Math.hypot(wrapDelta(eye.x, p.x, plan.size), p.y - eye.y, wrapDelta(eye.z, p.z, plan.size))
           const interest = this.encounterInterest
           const forBot = interest?.key === sharkKey(fi, mi) && Math.hypot(
             wrapDelta(interest.position.x, p.x, plan.size), p.y - interest.position.y,
             wrapDelta(interest.position.z, p.z, plan.size),
           ) < 40
-          if (forBot || d < BODY_REACH || this.interaction.owns(fi, mi)) this.drawn.push({ fi, mi, dist: forBot ? -1 : d })
+          if (forBot || d < BODY_REACH || this.interaction.owns(fi, mi)) {
+            const sample = this.school[fi][mi]
+            sample.dist = forBot ? -1 : d
+            this.drawn.push(sample)
+          }
         }
       }
       this.drawn.sort((p, q) => p.dist - q.dist || p.fi - q.fi || p.mi - q.mi)
-      for (const { fi, mi, dist } of this.drawn) {
+      for (const { fi, mi, dist, pose } of this.drawn) {
         const m = plan.families[fi].members[mi]
-        const p = this.livePose(plan, fi, mi, t, this.pose)
+        const p = Object.assign(this.pose, pose)
         // Bodies live at the eye's image of the shark, as the drawing does.
         const image = dist === -1 ? this.encounterInterest?.position ?? eye : eye
         const dx = wrapDelta(image.x, p.x, plan.size), dz = wrapDelta(image.z, p.z, plan.size)

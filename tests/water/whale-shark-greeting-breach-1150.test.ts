@@ -26,6 +26,7 @@ import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, snapSeaLevel } from '../../src/world/seaLevel'
 import { setBodySplash } from '../../src/world/water/splash'
 import { WhaleSharks, sharkKey } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { whaleSharkOfBody } from '../../src/world/water/whaleSharks/bodies'
 import { WhaleSharkInteraction } from '../../src/world/water/whaleSharks/interaction'
 import { DEFAULT_PLAN_OPTIONS, type WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
 import { newPose, whaleSharkPose } from '../../src/world/water/whaleSharks/pose'
@@ -135,6 +136,86 @@ describe('whale shark curious greeting and turnaround tow invitation (#1150)', (
 })
 
 describe('whale sharks make room for vehicles (#1426)', () => {
+  it('starts a dodge from the clear stroke, with the same centre on the map, cord and skin', () => {
+    const plan = archipelagoPlan(), family = plan.families[0]
+    const leg = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const t = leg.start + leg.duration * .5 - family.phase
+    const free = whaleSharkPose(plan, 0, 0, t, newPose())
+    const cars: { id: number; x: number; y: number; z: number; radius: number }[] = []
+    const h = harness(9.81, false)
+    const sharks = new WhaleSharks(h.game.scene, {
+      game: h.game, plan: () => plan, roomTime: () => t, vehicles: () => cars,
+      eye: v => v.set(free.x, free.y, free.z), people: () => [], towed: () => false, quiet: () => true,
+    }, h.world)
+    const anchor = new THREE.Vector3(), velocity = new THREE.Vector3()
+    try {
+      sharks.update(0)
+      cars.push({ id: 8, x: free.x, y: free.y, z: free.z, radius: 2.5 })
+      sharks.fixedUpdate(FIXED_DT)
+      const body = sharks.encounterPose(0, 0, newPose())!
+      const dist = Math.hypot(body.x - free.x, body.y - free.y, body.z - free.z)
+      expect(dist).toBeLessThanOrEqual(free.speed * FIXED_DT + .5)
+      // The full lateral turn clears the hull, but the first step
+      // does not. Use the water below the *actual* lateral step.
+      expect(body.y).toBeLessThan(whaleSharkPose(plan, 0, 0, t + FIXED_DT, newPose()).y)
+      sharks.update(0)
+      const map = sharks.mapPositions(0)[0]
+      expect(sharks.anchorAt(sharkKey(0, 0), [0, 0, 0], anchor, velocity)).toBe(true)
+      expect(anchor.toArray()).toEqual([body.x, body.y, body.z])
+      expect([map.x, map.y, map.z]).toEqual(anchor.toArray())
+      const collider = new THREE.Vector3(Infinity, 0, 0)
+      h.world.forEachRigidBody(b => {
+        const ref = whaleSharkOfBody(b.handle)
+        if (ref?.family === 0 && ref.member === 0) {
+          const pos = b.nextTranslation()
+          collider.set(pos.x, pos.y, pos.z)
+        }
+      })
+      expect(collider.distanceTo(anchor)).toBeLessThan(.001)
+      const skin = new THREE.Vector3()
+      let nearest = Infinity
+      for (const mesh of sharks.meshes) {
+        const at = mesh.geometry.getAttribute('sharkAt')
+        if (!at) continue
+        for (let i = 0; i < (mesh.geometry as THREE.InstancedBufferGeometry).instanceCount; i++) {
+          nearest = Math.min(nearest, skin.set(at.getX(i), at.getY(i), at.getZ(i)).distanceTo(anchor))
+        }
+      }
+      expect(nearest).toBeLessThan(.001)
+      sharks.holdClock(t + FIXED_DT / 2)
+      sharks.update(0)
+      const earlier = sharks.mapPositions(0)[0]
+      expect(Math.hypot(earlier.x - body.x, earlier.y - body.y, earlier.z - body.z))
+        .toBeLessThanOrEqual(free.speed * FIXED_DT / 2 + .5)
+    } finally {
+      sharks.dispose()
+      h.world.free()
+    }
+  })
+
+  it('climbs out of a dive before the bed rises, even when the hull leaves at the cell boundary', () => {
+    const depth = new Float32Array(64).fill(40)
+    const plan = { ...archipelagoPlan(), size: 256, grid: { n: 8, cell: 32, depth, safe: new Uint8Array(64).fill(1) } }
+    const m = plan.families[0].members[0], y = plan.sea - 5
+    const half = .12 * m.length
+    depth.fill(5 + half + 1.2, 32)
+    const cars = [{ id: 9, x: 16 + .35 * (3 + .27 * m.length), y, z: -6, radius: 2.5 }]
+    const traffic = new SharkTraffic(() => cars)
+    let previous = y, deepest = 0, gap = Infinity, jump = 0
+    for (let i = -90; i <= 20; i++) {
+      if (i === 0) cars.length = 0
+      const p = { ...newPose(), x: 16, y, z: i * plan.cruise / 30, vz: plan.cruise }
+      traffic.bend(plan, m, i / 30, p, false, false)
+      deepest = Math.max(deepest, y - p.y)
+      gap = Math.min(gap, p.y - half - (plan.sea - depth[p.z < 0 ? 24 : 32]))
+      if (i > -90) jump = Math.max(jump, Math.abs(p.y - previous))
+      previous = p.y
+    }
+    expect(deepest).toBeGreaterThan(half)
+    expect(gap).toBeGreaterThanOrEqual(1)
+    expect(jump).toBeLessThanOrEqual(.5)
+  })
+
   it('passes a stopped submarine on one curve, including for a second observer arriving beside it', () => {
     const plan = archipelagoPlan(), family = plan.families[0], m = family.members[0]
     const road = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
@@ -172,9 +253,12 @@ describe('whale sharks make room for vehicles (#1426)', () => {
     const at = (u: number, traffic?: SharkTraffic) => whaleSharkPose(plan, family.index, event.member,
       start + u * event.duration, newPose(), null, traffic)
     const landing = at(.72)
-    const boats = [{ id: 7, x: landing.x, y: plan.sea, z: landing.z, radius: 2.5 }]
+    const boat = { id: 7, x: landing.x, y: plan.sea, z: landing.z, radius: 2.5 }
+    const boats: (typeof boat)[] = []
     const pass = new SharkTraffic(() => boats)
-    expect(at(.01, pass).mood).not.toBe('breach')
+    expect(at(.01, pass).mood).toBe('breach')
+    boats.push(boat)
+    expect(at(.16, pass).mood).not.toBe('breach')
     boats.length = 0
     expect(at(.46, pass).y).toBeLessThan(plan.sea)
     expect(at(.46, new SharkTraffic(() => []))).toEqual(at(.46))
