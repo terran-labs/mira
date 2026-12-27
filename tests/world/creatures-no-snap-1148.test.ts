@@ -3,7 +3,8 @@
  * maths runs past a half turn, throws a head, a leg or the whole body round between one picture and the next. The fox
  * stood on its head in one frame and on its feet in the next.
  *
- * No joint has a speed limit here. Whatever really moves is on its way in the pictures before or after as well.
+ * It is judged by the skin and not by the joint: a chipmunk's paw spins fast and goes nowhere. Nothing has a speed
+ * limit. Whatever really moves is on its way in the pictures before or after as well, and not back again in the next.
  */
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -18,8 +19,8 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 const EPOCH = 1_800_000_000
 /** Looks a second. A chipmunk bounds ten times in one, so at 60 its ordinary run would look like jumps. */
 const RATE = 240
-/** Degrees from one look to the next that nobody would see as a jump. */
-const UNSEEN = 4
+/** How far a bit of skin may go at once and nobody sees it, metres. A young rabbit that a car stops in mid hop makes 2.1 cm. */
+const UNSEEN = .025
 /** Seconds of an ordinary day that every family is watched for as well. */
 const PLAIN = 2
 
@@ -32,18 +33,19 @@ const SNAPPED: Record<string, { world: string; moments: [body: string, ...second
   'volcanic-cast': { world: 'volcanic', moments: [['Basalt tortoise 1', 25.87, 102.514], ['Basalt tortoise 2', 26.946]] },
   'drylands-cast': { world: 'desert', moments: [['Fennec fox', 42.42]] },
   'desert-lizards': { world: 'desert', moments: [['Desert lizard 0', 98.101, 135.76], ['Desert lizard 1', 36.8]] },
-  'glacial-ice': { world: 'ice', moments: [['Arctic fox 0.0', 3.052, 97.937, 119.981], ['Weddell seal 1', 4.215, 147.309, 223.09], ['Penguin 0.1', 77.581], ['Lead penguin 0.0', 162.882]] },
-  'alpine-valley-fauna': { world: 'alpine', moments: [['Mule deer doe', 20.23, 75.34]], hops: 'Cottontail' },
+  'glacial-ice': { world: 'ice', moments: [['Arctic fox 0.0', 3.052, 97.937, 119.981], ['Weddell seal 1', 4.215, 147.309, 223.09], ['Penguin 0.1', 77.581], ['Lead penguin 0.0', 162.882], ['Lead penguin 0.1', 1346.071]] },
+  'alpine-valley-fauna': { world: 'alpine', moments: [['Mule deer doe', 20.23, 75.34], ['Painted pond turtle', 17.287], ['Pond turtle', 95.752]], hops: 'Cottontail' },
 }
 
 const range = [faunaRange, faunaShield, residentNear] as { value: number }[], usual = range.map(({ value }) => value)
 afterAll(() => range.forEach((param, i) => { param.value = usual[i] }))
 
 /** The family alone in its world, everybody drawn from near by wherever the eye is, and no vehicle for a kilometre. */
-async function mount(id: string, world: string) {
+async function mount(id: string, world: string, somebody: string) {
   const { data, sampler, leads } = groundOf(world), scene = new THREE.Group(), camera = new THREE.PerspectiveCamera(160, 1, .1, 20000)
   const covers: { warmCpuDuringBatch?(next: () => Promise<void>): unknown }[] = []
-  const game = { scene, camera, isPaused: false, add(system: object) { covers.push(system) }, remove() {} }
+  const game = { scene, camera, isPaused: false, worldInView: false, isApplyingQuality: false, quality: { isUltraCapturing: false, preparePostChange() {} },
+    add(system: object) { covers.push(system) }, remove() {} }
   ;[12, 0, 400].forEach((value, i) => { range[i].value = value })
   let clock = EPOCH, seconds = 0
   setDayClock(() => clock)
@@ -52,67 +54,96 @@ async function mount(id: string, world: string) {
   for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
   const cars: WorldPerson[] = []
   setWorldPeople(() => cars); setWorldVehicles(() => cars)
-  return { scene, camera, cars, dispose: () => cast.dispose(), draw(s: number, dt = 1 / RATE) {
+  const draw = (s: number, dt = 1 / RATE) => {
     clock = EPOCH + s; seconds += dt
     camera.updateMatrixWorld(true)
     cast.update(seconds)
     scene.updateMatrixWorld()
-  } }
+  }
+  camera.position.set(0, 90, 0)
+  draw(0, 1)
+  // The birds of Fire get their bodies once the world is in view and their glass has been drawn.
+  const drawn = () => { const of = scene.getObjectByName(somebody)?.parent; return !!of && shown(of) }
+  for (const until = performance.now() + 5000; !drawn() && performance.now() < until;) {
+    game.worldInView = true
+    scene.traverse(node => { if (/glass warm-up$/.test(node.name)) (node as unknown as { onAfterRender(): void }).onAfterRender() })
+    draw(0)
+    await new Promise(resolve => setTimeout(resolve, 1))
+  }
+  return { scene, camera, cars, draw, dispose: () => cast.dispose() }
 }
 
-/** Everything that carries skin, down from the animal's own root, with whose it is. */
-function jointsOf(scene: THREE.Object3D): Map<THREE.Object3D, string> {
-  const joints = new Map<THREE.Object3D, string>()
+interface Skin { who: string; far: THREE.Vector3[] }
+const AXES = ['x', 'y', 'z'] as const
+/** Every joint that carries skin, whose it is, and the six bits of that skin farthest out on it, in the joint's own frame. */
+function skinOf(scene: THREE.Object3D): Map<THREE.Object3D, Skin> {
+  const joints = new Map<THREE.Object3D, Skin>(), at = new THREE.Vector3()
   scene.traverse(node => {
     const mesh = node as THREE.SkinnedMesh
     if (!mesh.isSkinnedMesh || /warm-up$/.test(mesh.name)) return
-    for (const bone of mesh.skeleton.bones) for (let up: THREE.Object3D | null = bone; up && up !== mesh.parent && up !== scene; up = up.parent) joints.set(up, mesh.name.split(', ')[0])
+    const { position, skinIndex, skinWeight } = mesh.geometry.attributes as Record<string, THREE.BufferAttribute>, { bones, boneInverses } = mesh.skeleton
+    for (let i = 0; i < position.count; i++) {
+      let most = 0
+      for (let k = 1; k < 4; k++) if (skinWeight.getComponent(i, k) > skinWeight.getComponent(i, most)) most = k
+      const b = skinIndex.getComponent(i, most), bone = bones[b]
+      // A skeleton may be filled up with bones that hang from nothing.
+      if (!bone?.parent) continue
+      at.fromBufferAttribute(position, i).applyMatrix4(mesh.bindMatrix).applyMatrix4(boneInverses[b])
+      let skin = joints.get(bone)
+      if (!skin) joints.set(bone, skin = { who: mesh.name.split(', ')[0], far: Array.from({ length: 6 }, () => at.clone()) })
+      AXES.forEach((axis, a) => {
+        if (at[axis] < skin.far[2 * a][axis]) skin.far[2 * a].copy(at)
+        if (at[axis] > skin.far[2 * a + 1][axis]) skin.far[2 * a + 1].copy(at)
+      })
+    }
   })
   return joints
 }
 
-const side = new THREE.Vector3()
-/** Which way the three sides of a joint face against what it hangs from. A stretched joint is not a turned one. */
-const sidesOf = (node: THREE.Object3D) => [0, 1, 2].flatMap(i => side.setFromMatrixColumn(node.matrix, i).normalize().toArray())
-/** The most one of them turned, degrees. */
-const turned = (a: number[], b: number[]) => Math.max(...[0, 3, 6].map(i => 2 * Math.asin(Math.min(1, Math.hypot(a[i] - b[i], a[i + 1] - b[i + 1], a[i + 2] - b[i + 2]) / 2)))) * 180 / Math.PI
-
-/** Watch everybody who can be seen for `lasts` seconds from second `from`, and say who turned between two looks what they turned between no others near them. */
-function watch(joints: Map<THREE.Object3D, string>, draw: (s: number, dt?: number) => void, from: number, lasts: number): string[] {
-  const seen = [...joints].map(([node, who]) => ({ node, who, last: undefined as number[] | undefined, turns: [] as number[] })), found: string[] = []
+const spot = new THREE.Vector3(), step = new THREE.Vector3()
+/** Watch everybody who can be seen for `lasts` seconds from second `from`, and say whose skin went somewhere between two looks as it did between no others near them, or there and back. */
+function watch(joints: Map<THREE.Object3D, Skin>, draw: (s: number, dt?: number) => void, from: number, lasts: number): string[] {
+  const seen = [...joints].map(([node, { who, far }]) => ({ node, who, far, last: far.map(() => new THREE.Vector3(NaN)), by: far.map(() => new THREE.Vector3()), went: [] as number[] })), found: string[] = []
   for (let k = 0; k <= lasts * RATE; k++) {
     draw(from + k / RATE)
-    for (const joint of seen) {
+    for (const { node, who, far, last, by, went } of seen) {
       // Nobody sees a beaver turn over inside its lodge.
-      const now = shown(joint.node) ? sidesOf(joint.node) : undefined
-      joint.turns.push(now && joint.last ? turned(joint.last, now) : NaN)
-      joint.last = now
-      const [a, b, it, c, d] = joint.turns.slice(-5)
-      if (it > UNSEEN && it > 3 * Math.max(a, b, c, d)) found.push(`${joint.who}, ${joint.node.name || 'whole body'}: ${it.toFixed(0)} degrees at once at second ${(from + (k - 2) / RATE).toFixed(3)}`)
+      const there = shown(node)
+      let most = 0, back = 0
+      far.forEach((point, i) => {
+        step.subVectors(spot.copy(point).applyMatrix4(node.matrixWorld), last[i])
+        most = Math.max(most, step.length())
+        if (step.dot(by[i]) < 0) back = Math.max(back, Math.min(step.length(), by[i].length()))
+        by[i].copy(step)
+        if (there) last[i].copy(spot)
+        else last[i].set(NaN, 0, 0)
+      })
+      went.push(there ? most : NaN)
+      const [a, b, it, c, d] = went.slice(-5)
+      if (there && back > UNSEEN) found.push(`${who}, ${node.name || 'whole body'}: ${(100 * back).toFixed(1)} cm there and back at once at second ${(from + k / RATE).toFixed(3)}`)
+      if (it > UNSEEN && it > 3 * Math.max(a, b, c, d)) found.push(`${who}, ${node.name || 'whole body'}: ${(100 * it).toFixed(1)} cm at once at second ${(from + (k - 2) / RATE).toFixed(3)}`)
     }
   }
   return found
 }
 
 it.each(Object.entries(SNAPPED))('%s: nobody turns over from one picture to the next', async (id, { world, moments, hops }) => {
-  const { scene, camera, cars, draw, dispose } = await mount(id, world), spot = new THREE.Vector3(), found: string[] = []
+  const { scene, camera, cars, draw, dispose } = await mount(id, world, moments[0][0]), found: string[] = []
   let sights = 0
-  /** The eye goes over it, and the family settles there before anybody looks. */
-  const over = (root: THREE.Object3D, s: number) => {
-    for (const before of [.4, .3]) {
-      draw(s - before, 1)
+  /** The eye goes over it, and the family settles there before anybody looks from second `from` on. */
+  const over = (root: THREE.Object3D, from: number) => {
+    for (const before of [.1, 1 / RATE]) {
+      draw(from - before, 1)
       root.getWorldPosition(spot)
       camera.position.copy(spot).y += 4
       camera.lookAt(spot)
     }
   }
-  camera.position.set(0, 90, 0)
-  draw(0, 1)
-  const joints = jointsOf(scene)
+  const joints = skinOf(scene)
   for (const [body, ...seconds] of moments) for (const s of seconds) {
     const root = scene.getObjectByName(body)
     if (!root) continue
-    over(root, s)
+    over(root, s - .15)
     found.push(...watch(joints, draw, s - .15, .3))
     if (shown(root)) sights++
   }
@@ -125,7 +156,7 @@ it.each(Object.entries(SNAPPED))('%s: nobody turns over from one picture to the 
       draw(s - .1, 1); root.getWorldPosition(was); draw(s, .1); root.getWorldPosition(spot)
       if (spot.distanceTo(was) < .03) continue
       draw(s + 1, 1); root.getWorldPosition(alone)
-      over(root, s)
+      over(root, s - .1)
       found.push(...watch(joints, draw, s - .1, .1))
       root.getWorldPosition(spot)
       ahead.set(2.6, 0, 0).applyQuaternion(root.quaternion).add(spot)
@@ -145,9 +176,11 @@ it.each(Object.entries(SNAPPED))('%s: nobody turns over from one picture to the 
 })
 
 it('tells a snap from a fast turn', () => {
-  const head = new THREE.Object3D(), joints = new Map([[head, 'Somebody']])
-  const by = (turnAt: (s: number) => number) => watch(joints, s => { head.rotation.z = turnAt(s); head.updateMatrix() }, 0, .5)
+  const head = new THREE.Object3D(), joints = new Map([[head, { who: 'Somebody', far: [new THREE.Vector3(.3, 0, 0)] }]])
+  const by = (turnAt: (s: number) => number) => watch(joints, s => { head.rotation.z = turnAt(s); head.updateMatrixWorld() }, 0, .5)
   expect(by(s => 12 * s)).toEqual([])
   expect(by(s => Math.sin(9 * s))).toEqual([])
   expect(by(s => s > .25 ? 1 : 0)).toHaveLength(1)
+  // The clock of the world is near two thousand million, and whatever is multiplied with it rattles.
+  expect(by(s => Math.sin((EPOCH + s) * (2 + s * s)))).not.toEqual([])
 })
