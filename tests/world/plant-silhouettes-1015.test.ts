@@ -112,7 +112,7 @@ function starBloom(level: 'mid' | 'far', phase: number) {
 it('keeps the same plant in view as the player approaches', () => {
   for (const kind of [0, 1]) checkTransitions(species[kind], [grow(kind, 0), grow(kind, 1), grow(kind, 2)],
     { leaf: tropicLeaf, area: 'middle to far', tint: 'middle to far' })
-  checkTransitions('cascade fern', [buildFernGeometry(true), buildFernGeometry(false)])
+  checkTransitions('cascade fern', [buildFernGeometry('near'), buildFernGeometry('middle'), buildFernGeometry('far')])
   // Both groves use seed 802. Fire bakes the three taller species from their near meshes.
   for (const kind of firePlants) {
     const levels = [fire(kind, 0, 802), fire(kind, 1, 802)]
