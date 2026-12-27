@@ -4216,6 +4216,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
             bed: broken ? broken.x : bedHeight.add(sin(bedHeight.mul(uneven.k).add(uneven.p)).mul(uneven.a)),
             // A few centimetres either side of a bed's edge, two pixels at least, a quarter of the bed at most.
             bedFade: min(biomeMars ? fadeMetres.mul(MARS_BEDS.perMetre) : fadeMetres.div(broken ? geologyRock.x.mul(broken.y) : geologyRock.x), 0.25),
+            // A level that sheds the cliff geology in play hides the beds by its uniform. Mars always paints its strata.
+            bedsDrawn: biomeMars || (geologyOn && uGeology.greaterThan(0.5)),
             // Frost and snow lie over the pack as the generated ground painted them.
             natural: natural.mul(terrainPbrPackReady(biomeLayeredPack)).mul(biomeSnow ? float(1).sub(base.snow) : float(1)),
             // Nothing is wet beside lava or a frozen sea.

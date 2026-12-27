@@ -63,6 +63,8 @@ export interface LayeredGroundInputs {
   bed: GroundNode
   /** How far from a bed's edge the wall's photograph is whole again, in beds. */
   bedFade: GroundNode
+  /** Whether the generated cliff draws its beds: known when the ground is built, or a test where a level can hide them in play. */
+  bedsDrawn: boolean | GroundNode
   /** 1 where the pack may show, 0 on roads and pads and until the pack is resident. */
   natural: GroundNode
   /** Wet shore amount 0..1. */
@@ -117,7 +119,7 @@ const TURNED: Plane = {
 }
 
 export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroundLook, input: LayeredGroundInputs): LayeredGroundResult {
-  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, natural, wet, generated, generatedRoughness, rich, zones } = input
+  const { p, pN, dpx, dpy, normal, aboveWater, big, mid, fine, bed, bedFade, bedsDrawn, natural, wet, generated, generatedRoughness, rich, zones } = input
   /** A mapped shore left to the generated ground: photographs lie on ground cover and wall rock only. */
   const ownShore = !!(zones && look.generatedShore)
   /** The roles in the order they are laid, each over the ones before it. */
@@ -162,7 +164,8 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
     }
 
     // Read before any branch: other terms of the ground read the same beds outside this one.
-    const inBeds = float(bed).toVar(), edgeOfBed = float(bedFade).toVar()
+    const drawn = typeof bedsDrawn === 'boolean' ? null : bedsDrawn, bedded = !!bedsDrawn
+    const inBeds = bedded ? float(bed).toVar() : float(0), edgeOfBed = bedded ? float(bedFade).toVar() : float(1)
 
     const colour = vec3(gen).toVar()
     const tilt = vec4(0, 0, 0, genRough).toVar()
@@ -174,9 +177,16 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
       // A tall wall shows a small tile many times over, and those fields give it only two or three shifts, so
       // the copies line up into stripes. There every rock bed starts elsewhere, and the pair changes sooner
       // along it. The seam between two beds falls on the generated bed line. No tap is added.
+      // Where the cliff draws no beds (a phone below High) such a seam would rule level lines of its own: there the
+      // pair changes with the place on the wall instead, up it and along it, and one copy fades into the next.
       const bedShift = !!look.bedShift
       const turns = fields.x.mul(4).add(fields.y.mul(vec2(3, bedShift ? 9 : 3))).toVar()
-      const copies = (bedShift ? turns.floor().add(vec2(0, inBeds.floor().mul(5))) : turns.floor()).toVar()
+      if (bedShift && (drawn || !bedded)) {
+        const climb = dot(at, vec3(0.55, 0.7, 0.35)).div(look.tile[0])
+        turns.y.addAssign(drawn ? select(drawn, float(0), climb) : climb)
+      }
+      const copies = turns.floor().toVar()
+      if (bedShift && bedded) copies.y.addAssign(drawn ? select(drawn, inBeds.floor().mul(5), float(0)) : inBeds.floor().mul(5))
       const betweens = turns.fract().toVar()
       // A wall is read from the sides it faces. Two sides averaged wash each other out, so the blend is
       // narrow (the normal's eighth power, less a twentieth), and a side with almost no weight is not read.
@@ -233,8 +243,10 @@ export function pbrLayeredGroundSurface(packNode: GroundNode, look: LayeredGroun
             // The grain drops to a third at a bed's edge, so the photograph of one bed never meets the next one's in
             // a hard line and the generated bed line stands clear. None at all showed close up on a phone as a
             // stripe of plain rock, wherever the cliff draws no line at that edge.
+            // A cliff that draws no beds keeps all of it: the drop would be a level bar, dark in low sun.
             const through = inBeds.fract().toConst()
-            const inside = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(edgeOfBed)).mul(0.65).add(0.35).toVar()
+            const whole = smoothstep(0.2, 1, min(through, float(1).sub(through)).div(edgeOfBed)).mul(0.65).add(0.35)
+            const inside = (!bedded ? float(1) : drawn ? select(drawn, whole, float(1)) : whole).toVar()
             detail.assign(mix(vec3(1), detail, inside))
             const wallTilt: GroundNode = mix(firstTilt, secondTilt, smoothstep(0.25, 0.75, betweens.y)).toConst()
             // Rock keeps its generated roughness, as it keeps its colour: every bed has its own, and in low sun
