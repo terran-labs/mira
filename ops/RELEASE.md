@@ -344,3 +344,18 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   25 November 2026 with `MIRA_DOMAIN_WORKER=syn3h-staging tools/domain.sh attach beta.mira.cc
   --owner-approved --zone mira.cc`; rollback from the zone export
   `../Syn3h-stable/dns/20261125-133916-mira.cc`).
+
+### Shared Players today counter
+
+Before the first beta with the shared binding, confirm the deployed production Worker
+exports `PlayersTodayDO` with its SQLite migration `v2` and binds it as `PLAYERS_TODAY`.
+Hold the beta if that prerequisite is missing. The normal beta deploy binds the same
+class through `script_name = "syn3h"` in `wrangler.staging.toml`. Keep `ROOMS` local
+to each Worker. Beta needs no new migration, KV namespace or secret.
+
+Check `/presence` on each host after the beta deploy. The first beta read or room report
+forwards unexpired visits with their original deadlines. Allow for cached reads and
+renewals before comparing `population.today`. A browser playing on both hosts counts
+once over the rolling day. Each host reports only its own active players in
+`population.online`. If the shared count is unavailable, the lobby can omit the daily
+line. Rolling beta back to its old binding leaves existing visits to expire normally.

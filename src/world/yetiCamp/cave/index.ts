@@ -16,7 +16,7 @@ import { markStaticCurveTree } from '../../curve'
 import { FLOOR_LIFT, floorAt, type CavernPlacement } from '../../terrain/caves/cavernShape'
 import { findYetiHomeCavern } from '../../terrain/caves/yetiHomeCave'
 import type { WorldFaunaContext } from '../../creatures/worldFauna'
-import type { GlacialResidentsHandle } from '../../creatures/glacialFauna'
+import type { fireLight } from '../fire/warmth'
 import { createCampFire, hearthSteps } from '../fire'
 import { createChimneyPlume } from './chimneyPlume'
 import { interiorVillageSteps } from './village'
@@ -35,17 +35,17 @@ type VillageContext = Pick<WorldFaunaContext, 'data' | 'sampler' | 'interiorVisi
 
 export function* caveVillageSteps(
   ctx: VillageContext,
-  family?: GlacialResidentsHandle,
+  light?: ReturnType<typeof fireLight>,
 ): Generator<SliceStep, YetiCaveVillageHandle | null> {
   // A player can choose another planet while either plume is registered
   // with the water renderer, before the camp owns the new village.
-  return yield* orTakenBack(made => buildVillage(made, ctx, family))
+  return yield* orTakenBack(made => buildVillage(made, ctx, light))
 }
 
 function* buildVillage(
   made: { drop(): void },
   { data, sampler, game, interiorVisible }: VillageContext,
-  family?: GlacialResidentsHandle,
+  light?: ReturnType<typeof fireLight>,
 ): Generator<SliceStep, YetiCaveVillageHandle | null> {
   const cavern: CavernPlacement | undefined = findYetiHomeCavern(data)
   const s = cavern?.yetiSanctuary
@@ -68,7 +68,8 @@ function* buildVillage(
   yield
   const seed = data.seed ^ 0x1272f
   const stones = yield* hearthSteps({ seed, mobile: true, ground })
-  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size })
+  const fire = createCampFire({ seed, mobile, ground, stones, worldSize: size, light })
+  fire.tint.value.setScalar(0) // The hearth has no world position until mounted.
   made.drop = () => { fire.dispose(); village.dispose() }
   yield
   // Slightly fuller interior village hearth glow scale.
@@ -128,7 +129,6 @@ function* buildVillage(
     // Publish only once both fires are ready. Reverse this order on disposal.
     mount() {
       fire.warm(village.root, 28)
-      if (family?.group) fire.warm(family.group, 22)
       game.scene.add(root)
     },
     update,

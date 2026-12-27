@@ -66,6 +66,8 @@ interface Found extends Place {
   within?: number
   /** How tall it stands, metres. */
   tall?: number
+  /** Can cross the whole camera range while the cover lifts. Only move a safe start for a better picture. */
+  roaming?: boolean
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly Relative[]
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
@@ -103,6 +105,8 @@ export interface MeetAbout {
   /** Extra room for animals whose field would lift them over a vehicle beside the path. */
   wayRoom?: number
   camp?: MeetCamp
+  /** A fixed centre for dry parking even while the swimmers move. */
+  pool?: { x: number; z: number; water: number }
   /** Fixed obstacles known before the terrain finishes placing plants. */
   solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
@@ -1208,6 +1212,26 @@ function forestLens(ground: MeetGround, spot: MeetSpot, at: Whereabouts, path: r
   }
 }
 
+// Everyone uses the same seats around the pool, even if they see the
+// family at opposite ends of its circuit or arrive on different screens.
+function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround) {
+  const seats: Place[] = []
+  const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  for (let r = 18; r <= LINK_POSE_FAR + 12 && seats.length < SEATS * 2; r += 2) {
+    const count = Math.ceil(2 * Math.PI * r / 1.6)
+    for (let i = 0; i < count; i++) {
+      if (i % 24 === 0) yield
+      const angle = i * 2 * Math.PI / count
+      const x = near(pool.x + r * Math.cos(angle)), z = near(pool.z + r * Math.sin(angle))
+      if (ground.heightAt(x, z) <= pool.water + .2 ||
+          seats.some(p => Math.hypot(near(p.x - x), near(p.z - z)) < APART)) continue
+      const y = footing(ground, x, z, EASY, MEET_BERTH)
+      if (Number.isFinite(y)) seats.push({ x, y, z })
+    }
+  }
+  return seats
+}
+
 /** `meetReply`, a piece at a time: a long look for a place, under the arrival's cover, that holds up no frame. */
 export function* meetSteps(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
   const number = slot !== undefined && Number.isInteger(slot) && slot >= 0 ? numberOf(slot) : undefined
@@ -1272,7 +1296,45 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       .map(({ x, z }) => ({ x, z }))
     return reply(camp.hearth, chosen, 'the family at its fire', undefined, about, backup)
   }
-  const settle = settler(ground), first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
+  if (animal === 'manatee' && about?.pool) {
+    // The first plan has to allow time to enter. Once the Buggy is
+    // placed the cover asks again. Frame the middle of the first four
+    // seconds of swimming so a fixed lens also sees the pair arrive.
+    const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
+    const seats = yield* shorePlaces(about.pool, ground)
+    const free = (p: Place) => others.every(other => off(p, other) >= APART)
+    const index = number ?? 0, reserved = seats[index]
+    const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
+    const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
+    if (!park) return
+    const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
+    const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
+    const portrait = (aspect ?? MEET_ASPECT) < 1
+    const back = portrait ? 6.1 : 2.95
+    const aim = first.y + (first.tall ?? 1) * .5
+    // Look in from the calf's side first. Test the whole line to the
+    // swimmer and keep the lens over the bed, clear of rocks and hulls.
+    for (const angle of [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]) {
+      const yaw = Math.atan2(first.hx, first.hz) + angle
+      const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
+      const surface = ground.liquidHeightAt(x, z)
+      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, aim - .08)
+      const eye = { x, y, z }
+      if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
+          off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
+          others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
+          !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
+      spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1 }
+      spot.seen = true
+      break
+    }
+    const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
+    return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
+  }
+  // A second look under the lifting cover is already at the animal. Looking ten seconds
+  // further ahead again can put a fast skimmer sixty metres beyond a perfectly good lens.
+  const untilView = mine && here.roaming ? 0 : MEET_LATER
+  const settle = settler(ground), first = ask(now + untilView) ?? here, names = [animal, ...first.instead ?? []]
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.
   if (about?.view) {
     const looks = LOOKS.map(later => ask(now + later) ?? first), best = meetView(about.view, looks.flatMap(at => [at, ...at.herd ?? []]), ground, aspect)
@@ -1318,7 +1380,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   const bestOf = function* (some: readonly string[], enough: number, best?: Tried): Generator<SliceStep, Tried | undefined> {
     for (const name of some) {
       if (best && best.worth >= enough) break
-      const met = name === animal ? first : ask(now + MEET_LATER, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
+      const met = name === animal ? first : ask(now + untilView, name), tried = met && (yield* find(name, met, name === animal ? about : ask(now, name)?.about?.()))
       if (tried && !(best && tried.worth <= best.worth)) best = tried
     }
     return best
@@ -1336,7 +1398,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     best = yield* find(animal, first, about)
     if (best.spot?.pose && best.turned > BACK) for (const [i, one] of (first.herd ?? []).entries()) {
       if (off(one, first) > NEIGHBOUR) continue
-      const name = neighbourName(animal, i + 1), met = ask(now + MEET_LATER, name)
+      const name = neighbourName(animal, i + 1), met = ask(now + untilView, name)
       // A calf beside a grown one is met by the grown one's lens, not by the one close to the ground.
       const tried = met && (yield* find(name, first.tall && first.tall >= MEET_SMALL ? { ...met, tall: Math.max(MEET_SMALL, met.tall ?? 0) } : met, about))
       // Nor is a neighbour met at somebody's vehicle when the one asked for has a place clear of them.
@@ -1363,7 +1425,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     function* openedBy(some: readonly string[], screen: number, t: number): Generator<SliceStep, Opened> {
       let top: Opened
       for (const name of some) {
-        const at = ask(t + MEET_LATER, name)
+        const at = ask(t + untilView, name)
         if (!at || top && top.worth >= 1 + ONE_BACK) continue
         const met = lookedAt(name, at, t), one = yield* findSteps(met, ground, screen, ask(t, name)?.about?.()), worth = !one ? -1 : !one.pose ? 0 : 1 + companyIn(ground, one.pose, { ...met, x: near(at.x), z: near(at.z) }, screen)
         if (one && !(top && worth <= top.worth)) top = { name, spot: one, met, worth }
@@ -1373,7 +1435,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     /** The bands, where there are several to be met, always in one order: whoever has no place at one goes on to the next. */
     const bands: { names: string[]; at: Whereabouts }[] = []
     for (const name of first.instead ? names : [best.name]) {
-      const at = ask(now + MEET_LATER, name), one = at && bands.find(band => at.lives && band.at.lives ? off(band.at.lives, at.lives) < 1 : off(band.at, at) < BAND_WIDE)
+      const at = ask(now + untilView, name), one = at && bands.find(band => at.lives && band.at.lives ? off(band.at.lives, at.lives) < 1 : off(band.at, at) < BAND_WIDE)
       if (one) one.names.push(name)
       else if (at) bands.push({ names: [name], at })
     }
@@ -1384,13 +1446,13 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     const begun = bands.length > 1 ? opened.map(one => bands[bandOf(one?.name)]) : bands
     const begins: MeetSpot[] = []
     for (const t of [now - SEAT_STEP, now, now + SEAT_STEP]) for (const [i, screen] of [MEET_ASPECT, MEET_PHONE].entries()) {
-      const one = opened[i], then = one && ask(t + MEET_LATER, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? yield* opens(all, screen, t) : undefined
+      const one = opened[i], then = one && ask(t + untilView, one.name), at = t === now ? one : then && off(then, one.met) > .3 ? yield* opens(all, screen, t) : undefined
       if (at && (bands.length > 1 || t !== now)) begins.push(at.spot)
     }
     yield
     const seats = first.instead ? herdSeats(ground, bands.map(band => band.at.lives ?? band.at), away, settle) : undefined, given = seats?.flat()
     // Beside a friend, or where everybody begins; and whoever stands somewhere already looks there first.
-    const stood = mine ? bands.findIndex(band => off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
+    const stood = mine ? bands.findIndex(band => band.at.roaming || off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
     let far: (() => MeetStart | undefined) | undefined
     for (const [i, band] of bands.map((band, i) => [i, band] as const).sort(([a], [b]) => Number(b === begin) - Number(a === begin))) {
       const which = bands.length < 2 || band.names.includes(best.name) ? best : yield* bestOf(band.names, 1 + ONE_BACK)
@@ -1406,7 +1468,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
         const cars = others.filter(car => off(car, one.at) < SEAT_REACH), theirs = one !== band && cars.length ? yield* opens(one.names, screen, now) : undefined
         if (theirs?.spot.pose) elsewhere.push({ pose: theirs.spot.pose, aspect: screen, back: off(theirs.spot.pose, theirs.met) })
         for (const name of cars.length ? one.names : []) {
-          const at = name === which.name ? undefined : ask(now + MEET_LATER, name), looked = at && lookedAt(name, at)
+          const at = name === which.name ? undefined : ask(now + untilView, name), looked = at && lookedAt(name, at)
           if (looked) for (const car of cars) { const pose = lensBy(car, looked, screen); if (pose) elsewhere.push({ pose, aspect: screen, back: off(pose, looked) }); yield }
         }
       }

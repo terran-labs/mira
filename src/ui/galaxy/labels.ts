@@ -675,12 +675,18 @@ function completeLayout(domains: readonly (readonly CaptionOption[])[], limit = 
  * already offered names it whenever any layout of them can (#1166). One still unnamed after the
  * compact gap filler gets the same search over compact and wrapped places as well.
  */
-export function captionLayout(captions: readonly CaptionCandidate[], reserved?: ReadonlyMap<string, ScreenBox>): Map<string, CaptionOption> {
-  const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
-    if (!reserved) return false
-    for (const [otherId, rbox] of reserved) if (otherId !== id && otherId !== moving && boxesOverlap(box, rbox, sep)) return true
+export function captionLayout(
+  captions: readonly CaptionCandidate[],
+  reserved?: ReadonlyMap<string, ScreenBox>,
+  held?: ReadonlyMap<string, ScreenBox>,
+): Map<string, CaptionOption> {
+  const hitsBox = (map: ReadonlyMap<string, ScreenBox> | undefined, id: string, box: ScreenBox, sep: number, moving?: string): boolean => {
+    if (!map) return false
+    for (const [otherId, rbox] of map) if (otherId !== id && otherId !== moving && boxesOverlap(box, rbox, sep)) return true
     return false
   }
+  const hitsReserved = (id: string, box: ScreenBox, sep: number, moving?: string): boolean =>
+    hitsBox(reserved, id, box, sep, moving) || hitsBox(held, id, box, sep, moving)
   let placed = new Map<CaptionCandidate, CaptionOption>()
   const occupied: CaptionOption[] = []
   const sorted = [...captions].sort((a, b) => Number(!!a.moon) - Number(!!b.moon) || b.priority - a.priority)
@@ -834,6 +840,53 @@ export function captionLayout(captions: readonly CaptionCandidate[], reserved?: 
     for (let mi = planetCount; mi < sorted.length; mi++) {
       const id = sorted[mi].id, moon = out.get(id)
       if (moon && found.some(option => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) out.delete(id)
+    }
+  }
+  // #1349: a fading neighbour's held box must not leave a planet unnamed (which would hold its
+  // own fading box and cascade across a turning view). Any planet still unnamed gets a final
+  // search that keeps already-placed names first in their domains and respects hard `reserved`
+  // boxes, while allowing placements over fading `held` boxes (sequenced below half opacity).
+  if (held?.size) {
+    for (let ci = 0; ci < planetCount; ci++) {
+      const missing = sorted[ci]
+      if (out.has(missing.id)) continue
+      const moons: CaptionOption[] = []
+      for (let mi = planetCount; mi < sorted.length; mi++) { const moon = out.get(sorted[mi].id); if (moon) moons.push(moon) }
+      const usable = (caption: CaptionCandidate, allowFallback: boolean, besideMoons: boolean) => {
+        const current = out.get(caption.id)
+        const clear: CaptionOption[] = [], overHeld: CaptionOption[] = []
+        for (const option of caption.options) {
+          if (option === current) continue
+          if (!allowFallback && option.fallback) continue
+          if (hitsBox(reserved, caption.id, option.box, CAPTION_SEPARATION)) continue
+          if (besideMoons && moons.some(moon => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) continue
+          if (hitsBox(held, caption.id, option.box, CAPTION_SEPARATION)) overHeld.push(option)
+          else clear.push(option)
+        }
+        return current ? [current, ...clear, ...overHeld] : [...clear, ...overHeld]
+      }
+      const group = sorted.slice(0, planetCount).filter(caption => caption === missing || out.has(caption.id))
+      const found = completeLayout(group.map(caption => usable(caption, false, true)))
+        ?? (moons.length ? completeLayout(group.map(caption => usable(caption, false, false))) : undefined)
+        ?? completeLayout(group.map(caption => usable(caption, true, true)))
+        ?? (moons.length ? completeLayout(group.map(caption => usable(caption, true, false))) : undefined)
+      if (!found) continue
+      group.forEach((caption, i) => out.set(caption.id, found[i]))
+      for (let mi = planetCount; mi < sorted.length; mi++) {
+        const id = sorted[mi].id, moon = out.get(id)
+        if (moon && found.some(option => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) out.delete(id)
+      }
+    }
+    // If keeping earlier held-avoiding placements still hit the search work limit and left a
+    // planet unnamed, fall back to the natural unheld layout (respecting hard `reserved`) so
+    // fading held boxes can never reduce the number of named planets (#1349).
+    let outPlanets = 0
+    for (let ci = 0; ci < planetCount; ci++) if (out.has(sorted[ci].id)) outPlanets++
+    if (outPlanets < planetCount) {
+      const unheld = captionLayout(captions, reserved)
+      let unheldPlanets = 0
+      for (let ci = 0; ci < planetCount; ci++) if (unheld.has(sorted[ci].id)) unheldPlanets++
+      if (unheldPlanets > outPlanets) return unheld
     }
   }
   return out

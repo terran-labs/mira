@@ -14,14 +14,14 @@ export function exposedGlass(height: Signal, up: Signal, rock: Signal, flow: Sig
 /** Distance in metres to two joint families. Fractures change direction at
  * brittle corners, then branch into thinner transverse joints. The folding
  * works in 3D so a cut continues up a cliff instead of smearing vertically. */
-function joint(at: Signal, warp: Signal): Signal {
+const joint = Fn(([at, warp]: [Signal, Signal]) => {
   const u = at.dot(vec3(0.82, 0.41, 0.57)).add(warp).toVar()
   const v = at.dot(vec3(-0.57, 0.73, 0.82)).sub(warp.mul(0.56)).toVar()
   const fold = (x: Signal) => x.fract().sub(0.5).abs()
   const across = u.add(fold(v.mul(0.16)).mul(2.8)).add(fold(v.mul(0.53)).mul(0.71)).toVar()
   const branch = v.add(fold(u.mul(0.23)).mul(1.85))
   return min(fold(across.mul(1 / 13)).mul(13), fold(branch.mul(1 / 19)).mul(34)).toVar()
-}
+}, { at: 'vec3', warp: 'float', return: 'float' }) as (at: Signal, warp: Signal) => Signal
 
 /** RGB is emitted light, W the reflectance of the striated crust and its chipped lip. */
 export function volcanicRifts(

@@ -20,7 +20,7 @@ import {
   resetCreatureEvents, setCreatureRoom, type CreatureTripState,
 } from '../../src/world/creatures/events'
 import {
-  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
+  CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, ESCORT_SECONDS, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, agreedCreatureEvent, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK,
   creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
@@ -107,6 +107,28 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
+
+  it('gives the Mars flock one course and replays it and the parked detour to a newcomer', () => {
+    const a = join('Driver'), b = join('Parked')
+    place(a.peer, HERE, [5, 0, 0])
+    place(b.peer, HERE)
+    const start = now() + CREATURE_EVENT_LEAD
+    const ride = trip(a.id, { plan: CREATURE_PLANS.aresFauna, kind: CREATURE_ASIDE, member: 0,
+      x: toQuarters(HERE[0] + 5 * CREATURE_EVENT_LEAD), z: toQuarters(HERE[2]), course: [500, 0], start, end: start + ESCORT_SECONDS })
+    const stop = trip(b.id, { plan: CREATURE_PLANS.aresTumblers, kind: CREATURE_ASIDE, member: 3,
+      x: toQuarters(HERE[0]), z: toQuarters(HERE[2]), start, end: start + 20 })
+    expect(decodeCreatureEvent(encodeCreatureEvent({ ...ride, course: undefined }))).toBeNull()
+    expect(decodeCreatureEvent(encodeCreatureEvent({ ...ride, course: [500, 5000] }))).toBeNull()
+    expect(decodeCreatureEvent(encodeCreatureEvent({ ...stop, course: [500, 0] }))).toBeNull()
+    offer(a.peer, ride)
+    offer(b.peer, { ...ride, who: b.id })
+    offer(b.peer, stop)
+    for (const { peer } of [a, b]) expect(heard(peer)).toEqual([ride, stop])
+    clock += 2500
+    expect(join('Late').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([ride, stop])
+    clock += 20000
+    expect(join('Later').peer.all('welcome')[0]!.creatures).toEqual([])
+  })
 
   const chime = (who: number) => trip(who, { plan: CREATURE_PLANS.fireChime, member: 0, end: now() + 4.5 })
 

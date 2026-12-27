@@ -53,10 +53,10 @@ import { applySkyPreset, SKY_PRESET_NAMES, type SkyPresetName } from '../world/s
 import { TouchControls } from './TouchControls'
 import { heightFullScale, speedFullScale } from './inspector/instrumentScales'
 import { mountSidebarResize } from './sidebarWidth'
-import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
+import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type PlayerTint, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
-import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
+import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
@@ -70,7 +70,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -99,7 +99,7 @@ import { Inspector } from './inspector/Inspector'
 import { buggyForwardHeld, FocusHud, omegaRideDriveTelemetry } from './inspector/FocusHud'
 import { bindSwitch, switchWord } from './inspector/switch'
 import { RaceHud, type RaceRole } from './RaceHud'
-import { DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
+import { DEFAULT_SKIN, DEFAULT_TRIM, isBotId, MAX_NAME_LENGTH, MODE_KOTH, type RaceState } from '../../shared/protocol'
 import { diagnostics, interfaceMode } from './inspector/params'
 import { confirmedMapAdmin, mapNorthUp, mapVisible as showMinimap } from './minimapLayers'
 import { effectiveMapShow } from '../../shared/mapParams'
@@ -132,7 +132,7 @@ import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
-import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
+import { KEEP_WIDTH, mountKeep, starField, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
@@ -211,6 +211,12 @@ const OFFER_CUSTOM_PLANET: boolean = false
 const CAPTION_SHOW_HOLD_MS = 450
 /** Allow the .35 s fade in shell.css to finish before relocating the button. */
 const CAPTION_FADE_MS = 400
+/**
+ * Time after which a 0.35 s ease-in-out/ease-out fade-out is strictly below 0.5 opacity (#1349).
+ * Once past this mark, a fading box stops blocking neighbours so they can fade in cleanly without
+ * two names ever overlapping at >= 0.5 opacity.
+ */
+const CAPTION_BLOCK_MS = 220
 /** A planet that moves further than this in one layout has leapt, px: orbits move a few px a frame. */
 const CAPTION_TELEPORT_PX = 40
 /** A clamped or fallback anchor can jump even when its globe barely moves. */
@@ -411,7 +417,6 @@ export class Shell implements System {
   private twinChooserWorld?: string
   private twinChooserOpener?: HTMLElement
   private twinPadButtons: readonly boolean[] = []
-  private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private creationOpen = false
   onForgeCover: ((covered: boolean) => void) | undefined
@@ -474,7 +479,7 @@ export class Shell implements System {
   onRaceLeave?: () => void
   onRaceCancel?: () => void
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
-  /** The 3D galaxy: the lobby. Absent only where WebGL 2 is, and then the game cannot draw either. */
+  /** Owns the lobby renderer, including recovery when graphics are unavailable. */
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
   private readonly invited = new URLSearchParams(location.search).has('world')
@@ -611,7 +616,6 @@ export class Shell implements System {
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
       <div class="lobby-stage">
       <header class="lobby-brand">${wordmarkSvg('shell-logo')}</header>
-      <p class="lobby-unsupported" hidden>Mira needs WebGL 2. A current Safari, Chrome, Firefox or Edge will run it.</p>
       <div class="lobby-panels" hidden>
         <section data-panel="explore">${heading('Prepare to Explore')}
           <form class="shell-form"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-name">Name</label><input class="wi-pill-input" id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer"></div>
@@ -1807,6 +1811,8 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
   get vehicleKind(): VehicleChoice['vehicleKind'] { return this.choice.vehicleKind }
+  private resumedSkin?: string
+  get skinColor(): string { return this.resumedSkin ?? this.choice.skinColor ?? DEFAULT_SKIN }
   private resumedTint: Required<TintPair> | null = null
   private get tintKind(): VehicleKind { return this.started ? this.activeVehicleKind : this.choice.vehicleKind }
   private get chosenTint(): Required<TintPair> { return this.resumedTint ?? tintFor(this.choice, this.tintKind) }
@@ -1815,17 +1821,18 @@ export class Shell implements System {
   /** The trim colour (issue 529): gloss black until chosen. */
   get trimColor(): string { return this.chosenTint.trim }
   /** Set the entry swatches for the vehicle that actually spawned without changing preferences. */
-  entryTint(resume?: TintPair): Required<TintPair> {
+  entryTint(resume?: PlayerTint): Required<TintPair> {
+    this.resumedSkin = resume ? resume.skin ?? DEFAULT_SKIN : undefined
     this.resumedTint = resume ? { ...resume, trim: resume.trim ?? DEFAULT_TRIM } : null
     const tint = this.resumedTint ?? tintFor(this.choice, this.activeVehicleKind)
     this.tintTransition.jump({ body: tint.body, accent: tint.accent })
     return tint
   }
   /** The colours showing now: body and accent as they ease (tintTransition), and the trim, which changes at once. */
-  private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM }
-  private currentColors(): { body: string; accent: string; trim: string } {
+  private readonly shownColors = { body: '', accent: '', trim: DEFAULT_TRIM, skin: DEFAULT_SKIN }
+  private currentColors(): Required<PlayerTint> {
     const c = this.tintTransition.current, out = this.shownColors
-    out.body = c.body; out.accent = c.accent; out.trim = this.trimColor
+    out.body = c.body; out.accent = c.accent; out.trim = this.trimColor; out.skin = this.skinColor
     return out
   }
   get playerName(): string { return cleanPlayerName(this.nameInput.value) || 'Explorer' }
@@ -2769,7 +2776,7 @@ export class Shell implements System {
     this.biomeBanner?.close(false)
     this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
-    if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
+    if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
@@ -3017,13 +3024,18 @@ export class Shell implements System {
   private vehicleSwitcherTintSync: (() => void) | null = null
   private setTint(key: TintKey, value: string): void {
     if (!/^#[0-9a-f]{6}$/i.test(value)) return
-    const next = { ...this.chosenTint, [key]: value.toLowerCase() }
-    this.resumedTint = null
-    setTintFor(this.choice, next, this.tintKind)
-    // A dragged picker paints at once; only Randomize eases. The easing carries body and accent only.
-    const now = this.chosenTint
-    this.tintTransition.jump({ body: now.body, accent: now.accent })
-    this.onTint?.(this.bodyColor, this.accentColor, false, this.trimColor)
+    if (key === 'skin') {
+      this.resumedSkin = undefined
+      this.choice.skinColor = value.toLowerCase()
+    } else {
+      const next = { ...this.chosenTint, [key]: value.toLowerCase() }
+      this.resumedTint = null
+      setTintFor(this.choice, next, this.tintKind)
+      this.tintTransition.jump({ body: next.body, accent: next.accent })
+    }
+    // A skin change during Randomize preserves the paint animation.
+    const now = this.tintTransition.current
+    this.onTint?.(now.body, now.accent, false, this.trimColor)
     this.vehicleSwitcherTintSync?.()
     clearTimeout(this.tintTimer)
     this.tintTimer = setTimeout(() => { saveVehicleChoice(this.choice); this.onTint?.(this.bodyColor, this.accentColor, true, this.trimColor) }, 200)
@@ -4497,27 +4509,41 @@ export class Shell implements System {
     if (restoreFocus && opener?.tabIndex === 0 && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
   }
 
-  private syncTwinLobby(): void {
-    const flat = !this.galaxy?.live
-    if (flat !== this.element.classList.contains('galaxy-flat')) {
-      this.element.classList.toggle('galaxy-flat', flat)
-      if (flat) {
-        for (const chip of this.galaxyChips.values()) {
-          chip.hidden = false
-          chip.disabled = false
-          chip.classList.remove('is-suppressed')
-          chip.tabIndex = 0
-        }
-        for (const key of this.galaxyWorldKeys.values()) {
-          key.disabled = true
-          key.tabIndex = -1
-        }
-      }
+  /** The existing caption buttons keep their world actions and keyboard access during an outage. */
+  private showLobbyRecovery(reason?: LobbyFailure): void {
+    const labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
+    if (!reason && !this.element.classList.contains('galaxy-flat')) return
+    this.element.classList.toggle('galaxy-flat', !!reason)
+    labels.classList.toggle('modal-card', !!reason)
+    if (!reason) {
+      this.overlay.querySelector('.recovery-sky')?.remove()
+      labels.querySelector('.lobby-recovery')?.remove()
+      labels.setAttribute('aria-label', 'Worlds. Drag to look around.')
+      return
     }
-    const labels = this.element.querySelector('.galaxy-labels')!
-    const description = flat ? 'Worlds' : 'Worlds. Drag to look around.'
-    if (labels.getAttribute('aria-label') !== description) labels.setAttribute('aria-label', description)
-    this.flatTwinPresence?.setActive(flat && this.lobbyPresenceVisible() && !document.hidden)
+    if (!labels.querySelector('.lobby-recovery')) {
+      // Use the same seeded stars as Keep Mira. No GPU context or network request.
+      this.overlay.insertAdjacentHTML('afterbegin', `<svg class="recovery-sky" aria-hidden="true" viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice">${starField(37, 1250, 0, 0, 1200, 900)}</svg>`)
+      labels.insertAdjacentHTML('afterbegin', `<div class="lobby-recovery">
+        <p role="status"></p>
+        <button type="button" class="panel-action is-primary">Retry 3D Lobby</button>
+        <span>Or choose a world</span>
+      </div>`)
+      labels.querySelector('.lobby-recovery button')!.addEventListener('click', () => this.galaxy?.retryLobby())
+    }
+    labels.querySelector('.lobby-recovery p')!.textContent = reason === 'shader'
+      ? 'Your browser couldn’t draw the solar system.'
+      : 'Your browser couldn’t start WebGL 2 for the lobby.'
+    labels.setAttribute('aria-label', 'Worlds')
+    for (const chip of this.galaxyChips.values()) {
+      chip.hidden = chip.disabled = false
+      chip.classList.remove('is-suppressed', 'is-reflowing', 'is-reanchoring', 'is-card-open')
+      chip.tabIndex = 0
+    }
+    for (const key of this.galaxyWorldKeys.values()) {
+      key.disabled = true
+      key.tabIndex = -1
+    }
   }
 
   private twinControls(): HTMLButtonElement[] {
@@ -4565,9 +4591,6 @@ export class Shell implements System {
   }
 
   private startGalaxy(): void {
-    // No WebGL 2: the game cannot draw here either, unless the twin lobby offers the flat list.
-    const supported = Galaxy.supported()
-    if (!supported && !this.twins) { this.element.querySelector<HTMLElement>('.lobby-unsupported')!.hidden = false; return }
     const current = currentPlanet().id, labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
     // Every planet recipe, up to the galaxy's limit with room for Custom. In development,
     // ?worlds=N repeats the recipes to rehearse a crowded system before new ones land.
@@ -4647,11 +4670,6 @@ export class Shell implements System {
     if (this.twins) {
       this.element.classList.add('lobby-twins')
       this.installTwinChooser()
-      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), (values, total) => {
-        this.lobbyTotals.setPopulation(total)
-        this.updateTwinPresence(values)
-      })
-      document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
     const installCaption = (world: GalaxyWorld) => {
       // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
@@ -4816,11 +4834,6 @@ export class Shell implements System {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) banner.close(false)
     }, { signal: this.abort.signal })
-    if (!supported) {
-      this.galaxyFor(this.panels.active || 'index')
-      this.syncTwinLobby()
-      return
-    }
     // Safe areas in a home-screen app, measured once per resize.
     let safeEdges: { top: number; right: number } | undefined
     const safeArea = () => {
@@ -5131,10 +5144,10 @@ export class Shell implements System {
         box.left >= CAPTION_INSET - 0.5 && box.top >= CAPTION_INSET - 0.5 &&
         box.right <= viewW - CAPTION_INSET + 0.5 && box.bottom <= viewH - CAPTION_INSET + 0.5
       const ordered = preferPrevious(candidates, this.captionKeys)
-      let layout = captionLayout(ordered, reserved)
+      let layout = captionLayout(ordered, undefined, reserved)
       // Any currently-visible caption about to leave or switch anchors keeps its old drawn box
-      // reserved while it fades out, so no neighbour claims that spot on the same frame and forces
-      // an instant opacity-0 snap.
+      // in soft `reserved` while it fades out, so neighbours avoid it whenever another slot exists
+      // without ever forcing an unnamed cascade (#1349).
       for (let pass = 0; pass < 2; pass++) {
         let added = false
         for (const [id, chip] of chips) {
@@ -5152,9 +5165,13 @@ export class Shell implements System {
           if (box && oldSafe(box)) { reserved.set(id, box); added = true }
         }
         if (!added) break
-        layout = captionLayout(ordered, reserved)
+        layout = captionLayout(ordered, undefined, reserved)
       }
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      const hitsReservedFade = (id: string, box: ScreenBox): boolean => {
+        for (const [other, rbox] of reserved) if (other !== id && captionBlocked(box, [rbox], 0)) return true
+        return this.hitsBlockingReservation(id, box, now, 0)
+      }
       const placedChips: { box: ScreenBox }[] = []
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
@@ -5171,18 +5188,21 @@ export class Shell implements System {
               ? compactCaptionReturn(id, candidate.options, layout, box => this.captionOccupied(id, box, undefined, 0))
               : undefined
             if (placement) layout.set(id, placement)
-          } else if (this.captionOccupied(id, placement.box, layout)) {
+          } else if (this.captionOccupied(id, placement.box, layout) || hitsReservedFade(id, placement.box)) {
             // A neighbour may still be fading at its old anchor.
             placement = undefined
           }
+        } else if (placement && chip.hidden && hitsReservedFade(id, placement.box)) {
+          placement = undefined
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
         const own = byId.get(id)
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
         if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
           const box = this.drawnBox(id, chip)
-          if (box && oldSafe(box) && !this.captionOccupied(id, box, layout, 0, false, short)) {
-            this.captionReserve.set(id, { box, until: this.captionReserve.get(id)?.until ?? now + CAPTION_FADE_MS })
+          if (box && oldSafe(box) && !this.captionOccupied(id, box, undefined, 0, false, short)) {
+            const prev = this.captionReserve.get(id)
+            this.captionReserve.set(id, { box, until: prev?.until ?? now + CAPTION_FADE_MS, blockUntil: prev?.blockUntil ?? now + CAPTION_BLOCK_MS })
           } else if (box) chip.classList.add('is-reanchoring')
           chip.classList.remove('is-reflowing')
           chip.classList.remove('is-caption-arriving')
@@ -5216,7 +5236,23 @@ export class Shell implements System {
         const drawn = this.chipDrawn.get(chip), step = this.planetDrawn.get(id)
         const shifted = drawn && step && Math.hypot(anchor.x - drawn.x - step.dx, anchor.y - drawn.y - step.dy) > CAPTION_LOCAL_STEP
         const jumped = leapt.has(id) || !!shifted || captionNeedsSnap(false, drawn, anchor, short)
-        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped, oldSafe, layout, short)) {
+        // If this already-visible caption stayed on its anchor via held-box fallback and its new
+        // orbital step would physically enter a still-visible (>= 0.5 opacity) fading neighbour,
+        // hold its current clear drawn box until the neighbour fades below half opacity (or fade
+        // out cleanly if it cannot stay clear), preventing any >= 0.5 opacity overlap (#1349).
+        const hitsBlockingFade = !returning && !fromOpening && !chip.classList.contains('is-reflowing') &&
+          hitsReservedFade(id, box)
+        if (hitsBlockingFade) {
+          const currentDrawn = this.drawnBox(id, chip)
+          if (currentDrawn && oldSafe(currentDrawn) && !hitsReservedFade(id, currentDrawn) &&
+            !this.captionOccupied(id, currentDrawn, layout, 0, false, short) &&
+            !jumped && this.captionKeys.get(id) === captionKey(placement)) {
+            placedChips.push({ box: currentDrawn })
+            scene?.refreshCaptions()
+            continue
+          }
+        }
+        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped || hitsBlockingFade, oldSafe, layout, short)) {
           const held = this.captionReserve.get(id)
           if (held) placedChips.push(held)
           scene?.refreshCaptions()
@@ -5327,7 +5363,8 @@ export class Shell implements System {
         this.overlay.style.setProperty('--lobby-wordmark-center', `${next}px`)
       },
       liftTop: () => safeTop() + 12,
-      presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
+      presenceVisible: () => this.lobbyPresenceVisible(),
+      onRecovery: reason => this.showLobbyRecovery(reason),
       onPresence: updatePublicPresence,
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
@@ -5405,12 +5442,7 @@ export class Shell implements System {
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
-    // WebGL 2 exists but the galaxy would not start (a shader the driver refuses): the world
-    // names stay, as a row of buttons, so a visitor can still choose one and play.
-    if (!this.galaxy.live) for (const chip of chips.values()) chip.disabled = false
-    if (!this.twins) this.element.classList.toggle('galaxy-flat', !this.galaxy.live)
     this.galaxyFor(this.panels.active || 'index')
-    if (this.twins) this.syncTwinLobby()
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -5446,14 +5478,17 @@ export class Shell implements System {
     const fading = chip.classList.contains('is-reflowing')
     if (returning || jumped || fading || this.captionKeys.get(id) !== key) {
       const from = returning ? undefined : this.drawnBox(id, chip)
-      // Hidden captions already wait for the old name to vacate their target; only physical overlap
-      // with another shown caption cuts the 350 ms fade short.
-      const safe = !!from && oldSafe(from) && !this.captionOccupied(id, from, layout, 0, false, short)
-      const until = this.captionReserve.get(id)?.until
+      // Hidden captions already wait for the old name to vacate their target, and neighbours
+      // entering this box via soft-held fallback are deferred by hitsReservedFade until blockUntil.
+      // Only a currently-drawn caption already sitting on `from` while >= 0.5 opacity cuts the fade short.
+      const reserve = this.captionReserve.get(id)
+      const pastHalfFade = fading && reserve !== undefined && reserve.blockUntil <= now
+      const safe = !!from && oldSafe(from) && (pastHalfFade || !this.captionOccupied(id, from, undefined, 0, false, short))
+      const until = reserve?.until
       const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
       if (move === 'fade' && from) {
         if (!fading) {
-          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS })
+          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS, blockUntil: now + CAPTION_BLOCK_MS })
           chip.classList.remove('is-caption-arriving')
           chip.classList.add('is-reflowing')
         }
@@ -5473,8 +5508,8 @@ export class Shell implements System {
   private readonly lastPlacement = new Map<string, CaptionOption>()
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
   private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
-  /** Drawn boxes held for names that are fading out or waiting to move, until a time. */
-  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number }>()
+  /** Drawn boxes held for names that are fading out or waiting to move, until fade and half-opacity deadlines. */
+  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
   private drawnBox(id: string, chip: HTMLButtonElement): ScreenBox | undefined {
     const placement = this.lastPlacement.get(id), at = this.chipDrawn.get(chip)
@@ -5482,11 +5517,21 @@ export class Shell implements System {
     const half = (placement.box.right - placement.box.left) / 2
     return { left: at.x - half, right: at.x + half, top: at.y, bottom: at.y + placement.box.bottom - placement.box.top }
   }
-  /** Boxes no other name may take while a caption is fading out. */
+  /** Boxes no other name should take while a caption is still visibly fading out (>= 0.5 opacity). */
   private drawnReservations(now: number): Map<string, ScreenBox> {
     const out = new Map<string, ScreenBox>()
-    for (const [id, held] of this.captionReserve) { if (held.until > now) out.set(id, held.box); else this.captionReserve.delete(id) }
+    for (const [id, held] of this.captionReserve) {
+      if (held.until <= now) this.captionReserve.delete(id)
+      else if (held.blockUntil > now) out.set(id, held.box)
+    }
     return out
+  }
+  /** True when `box` overlaps another caption's still-visible (>= 0.5 opacity) fading reservation. */
+  private hitsBlockingReservation(id: string, box: ScreenBox, now: number, margin = 0): boolean {
+    for (const [other, held] of this.captionReserve) {
+      if (other !== id && held.blockUntil > now && captionBlocked(box, [held.box], margin)) return true
+    }
+    return false
   }
   /** The fade must leave room for both drawn and planned captions. */
   private captionOccupied(id: string, box: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>, margin = 2, hiddenTargets = true, short = 0): boolean {
@@ -5497,7 +5542,7 @@ export class Shell implements System {
       if (other === id) continue
       const shown = !chip.hidden && !chip.classList.contains('is-suppressed')
       const reflowing = chip.classList.contains('is-reflowing')
-      const reflowDone = reflowing && (this.captionReserve.get(other)?.until ?? 0) <= now
+      const reflowDone = reflowing && (this.captionReserve.get(other)?.blockUntil ?? 0) <= now
       const drawn = shown && !reflowDone ? this.drawnBox(other, chip) : undefined
       const planned = shown || hiddenTargets ? layout?.get(other) : undefined
       // A neighbour changing anchor, shifting past the local step, or mid-fade stays at its old
@@ -5517,7 +5562,7 @@ export class Shell implements System {
       const target = moving ? undefined : planned?.box
       if ((drawn && captionBlocked(box, [drawn], margin)) || (target && captionBlocked(box, [target], margin))) return true
     }
-    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now && captionBlocked(box, [held.box], margin)) return true
+    for (const [other, held] of this.captionReserve) if (other !== id && held.blockUntil > now && captionBlocked(box, [held.box], margin)) return true
     return false
   }
   /** The galaxy's world captions, by world id. */
@@ -6512,7 +6557,7 @@ export class Shell implements System {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
     if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
-    if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
+    if (this.twins) this.updateTwinController()
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
       this.vehicleSwitcherTintSync?.()
@@ -6706,7 +6751,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }
@@ -6858,8 +6903,8 @@ export function attachGameShell(game: Game, player: Vehicle, terrain: Terrain, s
   // A colour picked in play repaints the local vehicle at once and, once settled, tells the room.
   shell.onTint = (body, accent, commit, trim) => {
     // A commit only announces: the vehicle already shows these colours, or is easing to them.
-    if (!commit) activePlayer.setColors(body, accent, trim)
-    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: { body: string; accent: string; trim?: string } }): void } }).miraNet?.setProfile?.({ colors: { body, accent, ...(trim ? { trim } : {}) } })
+    if (!commit) activePlayer.setColors(body, accent, trim, shell.skinColor)
+    if (commit) (window as unknown as { miraNet?: { setProfile?(profile: { colors: PlayerTint }): void } }).miraNet?.setProfile?.({ colors: { body, accent, trim, skin: shell.skinColor } })
   }
   // A rename in the Me card: this vehicle's own label and the room follow at once.
   shell.onRename = name => {

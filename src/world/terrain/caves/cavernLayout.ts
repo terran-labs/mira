@@ -1009,10 +1009,10 @@ export const cavernPass: TerrainPass = {
       const glacial = data.settings.look === LOOK_GLACIAL
       if (glacial) {
         const options = placed.slice()
+        // Disposable candidate survey: skip branch/loop generation on the ~10 candidates and
+        // attach branches/enhancements only to the single winning Yeti home cavern (#1424).
         const survey = (c: CavernPlacement) => {
-          attachCavernBranches(data, sampler, c, options)
           const extended = c === site ? extendCavernDescent(data, sampler, c, options) : c
-          attachCavernNetworkEnhancements(data, sampler, extended, options)
           carveCavern(data, extended)
           options.push(extended)
         }
@@ -1020,7 +1020,12 @@ export const cavernPass: TerrainPass = {
         for (const t of findMountainTunnels(data, options, true)) survey(t)
         for (const v of findVolcanoChambers(data, options)) survey(v)
         for (const b of findHillsideBurrows(data, options)) survey(b)
-        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern)
+        const home = upgradeGlacialYetiHomeCave(data, options, carveCavern, chosen => {
+          const idx = options.indexOf(chosen)
+          const prior = idx >= 0 ? options.slice(0, idx) : placed
+          attachCavernBranches(data, sampler, chosen, prior)
+          attachCavernNetworkEnhancements(data, sampler, chosen, prior)
+        })
         for (let i = options.length - 1; i >= placed.length; i--) {
           if (options[i] !== home) restoreGroundPatch(data, options[i])
         }

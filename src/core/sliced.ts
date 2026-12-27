@@ -8,7 +8,16 @@
  * `drain` runs a job to the end at once, ignoring the promises it yields: the fallback when
  * something needs the result immediately.
  */
-export type SliceStep = void | undefined | PromiseLike<unknown>
+/** Covered work can yield 'task' to run several short slices between paints. */
+export type SliceStep = void | undefined | PromiseLike<unknown> | 'task'
+
+// Leave about one 60 Hz refresh for the next frame within a 50 ms animation interval.
+const frameBudgetMs = 33
+
+function nextTask(): Promise<void> {
+  const { scheduler } = globalThis as { scheduler?: { yield?(): Promise<void> } }
+  return scheduler?.yield?.() ?? new Promise<void>(resolve => setTimeout(resolve, 0))
+}
 
 /** The next animation frame, or the next timer while the page is hidden. */
 export const nextFrame = (): Promise<void> => new Promise(resolve => {
@@ -41,6 +50,7 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
   const budget = Number.isFinite(budgetMs) && budgetMs > 0 ? budgetMs : 6
   await nextFrame()
   let start = performance.now()
+  let lastFrame = start
   for (;;) {
     const step = job.next()
     if (step.done) return
@@ -49,7 +59,16 @@ export async function runSliced(job: Iterator<SliceStep>, budgetMs = 6): Promise
       try { await step.value } catch { /* The job reads the outcome itself. */ }
       start = performance.now()
     }
-    if (performance.now() - start >= budget) { await nextFrame(); start = performance.now() }
+    const now = performance.now()
+    if (now - start < budget) continue
+    if (step.value === 'task' && now - lastFrame < frameBudgetMs) {
+      await nextTask()
+      start = performance.now()
+    } else {
+      await nextFrame()
+      start = performance.now()
+      lastFrame = start
+    }
   }
 }
 

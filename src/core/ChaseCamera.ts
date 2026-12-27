@@ -983,7 +983,20 @@ class ChaseHull {
 }
 
 export class ChaseCamera implements System {
-  target: THREE.Object3D | null = null
+  private root: THREE.Object3D | null = null
+  private readonly handoverOffset = new THREE.Vector3()
+  get target(): THREE.Object3D | null { return this.root }
+  set target(next: THREE.Object3D | null) {
+    // Capture only the placement gap before either rig moves again. A second
+    // switch mid-ease starts at the pivot already on screen.
+    if (!this.root || !next) this.handoverOffset.setScalar(0)
+    else if (this.root !== next) {
+      this.handoverOffset.x += this.root.position.x - next.position.x
+      this.handoverOffset.z += this.root.position.z - next.position.z
+    }
+    this.root = next
+  }
+
   private vehicle: CameraVehicle | null = null
   private previousTarget: THREE.Object3D | null = null
   private readonly previousPosition = new THREE.Vector3()
@@ -1203,6 +1216,7 @@ export class ChaseCamera implements System {
     if (lv && Number.isFinite(lv.x + lv.y + lv.z)) this.steady.set(lv.x, lv.y, lv.z)
     else this.steady.set(0, 0, 0)
     this.pivotY = NaN
+    this.handoverOffset.setScalar(0)
     this.lift = 0
     this.arm = 1
     this.armRate[0] = 0
@@ -1819,6 +1833,7 @@ export class ChaseCamera implements System {
     } else {
       this.pivot.set(target.position.x, this.pivotY + distance * camHeight.value, target.position.z)
     }
+    this.pivot.add(this.handoverOffset)
     this.desired.set(0, 0, distance).applyQuaternion(this.rotation).add(this.pivot)
     const armRadius = rigidCurve.value ? chaseRadius(this.terrain.size) : Infinity
     placeCurvedCamera(target.position, this.desired, armRadius)
@@ -2341,9 +2356,8 @@ export class ChaseCamera implements System {
       this.lastTeleportSeq = vehicle.teleportSeq ?? 0
     }
     const displacementSq = target.position.distanceToSquared(this.previousPosition)
-    // A new target where the last one was is the same player in another vehicle (a switch puts
-    // the new one exactly there, swap.ts swapPlacement): a handover. The view carries on as it
-    // was, orbit and all (the owner, 25 November 2026: "The camera should instead just continue
+    // A nearby target is the same player in another vehicle, or on foot beside it.
+    // Keep the orbit (the owner, 25 November 2026: "The camera should instead just continue
     // to smoothly orbit. There should be no hitch."). A new target anywhere else, or the same one
     // far away (a respawn), is a teleport and starts again behind it.
     const handover = target !== this.previousTarget && this.previousTarget !== null && displacementSq <= HANDOVER_METRES * HANDOVER_METRES
@@ -2374,6 +2388,12 @@ export class ChaseCamera implements System {
     this.keepLinkLine()
     this.previousTarget = target; this.previousPosition.copy(target.position)
     const speed = this.velocity.length(), mode = normalizeCameraMode(camMode.value), first = mode === CAMERA_MODE.ride || this.scopeHeld
+    if (skipHistory || first || mode !== CAMERA_MODE.orbit) this.handoverOffset.setScalar(0)
+    else if (this.handoverOffset.lengthSq() > 0) {
+      // Match the resting height spring. Travel still reaches the pivot in full.
+      this.handoverOffset.multiplyScalar(1 - ease(dt, pivotFollowRate(0)))
+      if (this.handoverOffset.lengthSq() < 1e-8) this.handoverOffset.setScalar(0)
+    }
     camera.userData.firstPerson = first
     camera.userData.seat = first ? target : null
     const subLava = Boolean(vehicle?.subLavaCamera)
@@ -2565,6 +2585,8 @@ export class ChaseCamera implements System {
         this.pivot.y = this.pivotY + Math.max(distance * camHeight.value, this.aimClear)
       }
     }
+    // Sweep from the real vehicle to the eased pivot before solving the boom.
+    this.pivot.add(this.handoverOffset)
     if (corridor) {
       // A spring lagging a fast climb can put its pivot underground.
       this.pivot.y = Math.max(this.pivot.y, target.position.y + radius)

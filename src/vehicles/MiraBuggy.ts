@@ -41,6 +41,7 @@ import { WheelRenderSupport } from './skins/wheelRenderSupport'
 import { type MotorDriveInput, type MotorLoadInput, motorDrive, motorLoad, motorSparkLoad, smoothEffort, smoothSparks, sparkLevel } from './skins/motorDrive'
 import { DEG, UnityBody, lerp, signedAngle, unityEulerAngles } from './unityBody'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from './Vehicle'
+import type { ReyRig } from './rey/ReyRig'
 import { RayCaster, ShapeCaster } from './rayCast'
 import { zorbMorph } from './zorb'
 import {
@@ -895,6 +896,9 @@ export class MiraBuggy extends Vehicle {
     return this.skinReady
   }
 
+  /** Only the generated cabin can supply reliable palm and foot contacts. */
+  getEntryPoints() { return this.skinReady ? this.skin?.entry : undefined }
+
   override get mountsUnseen(): boolean { return !!this.mounting }
   override async waitForCoveredBody(): Promise<boolean> {
     return !!(await this.mounting?.ready) && !this.disposed
@@ -952,11 +956,15 @@ export class MiraBuggy extends Vehicle {
     this.fallback.visible = !this.skinReady
   }
 
+  // While boarding and seated, the Buggy receives the player's paint edits.
+  boardedDriver?: ReyRig
+
   protected override applyColors(): void {
     this.fbBase[0]?.set(this.colors.body)
     this.fbAccent.set(this.colors.accent)
     this.shadeGhost(this.fbPulse)
     this.skin?.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+    this.boardedDriver?.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin)
   }
 
   /** VB 178-179. Only touches Rapier when the centre of mass moved. */
@@ -2655,7 +2663,10 @@ export class MiraBuggy extends Vehicle {
     if (parked) this.resetTransientState()
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     this.resetTransientState()
   }
@@ -2787,6 +2798,15 @@ export class MiraBuggy extends Vehicle {
   }
 
   protected override get wheelPlanKey(): number { return this.tyreSize }
+
+  get drawnTyreRadius(): number {
+    return TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
+  }
+
+  drawnSteer(i: number): number {
+    return this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * this.wheelAlpha
+  }
+
   /** Vehicle.getWaterWheels: every wheel of this build (four or six), updated in place (issue 498). */
   private readonly waterWheels: WaterWheel[]
   override getWaterWheels(): readonly WaterWheel[] {
@@ -2841,7 +2861,7 @@ export class MiraBuggy extends Vehicle {
     support.setFrame(this.object)
     const base = this.chassis.wheel.y
     // The same drawn radius update() hangs the wheels by.
-    const visualRadius = TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
+    const visualRadius = this.drawnTyreRadius
     for (let i = 0; i < this.wheelCount; i++) {
       const hit = this.hitDistance[i], wheel = this.wheels[i], effect = this.wheelEffects[i]
       if (hit < 0 || !effect.grounded || !support.setPlane(effect.point, effect.normal)) continue
@@ -2850,8 +2870,7 @@ export class MiraBuggy extends Vehicle {
       this.wheelPos.set(this.hubX * wheel.side, base + visualRadius - hit, -this.hubZ * wheel.axle)
       const height = support.height(this.wheelPos, reach)
       this.wheelPos.y = THREE.MathUtils.clamp(height, base - this.suspensionRange, base + visualRadius)
-      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * this.wheelAlpha
-      skin.setWheel(i, this.wheelPos, steer, this.spin)
+      skin.setWheel(i, this.wheelPos, this.drawnSteer(i), this.spin)
     }
   }
 
@@ -2879,7 +2898,7 @@ export class MiraBuggy extends Vehicle {
     // A grounded wheel is drawn with its tread on the contact (TYRE_VISUAL_RADIUS), 2 cm above
     // the 0.5 m physics radius at size 1, which used to leave the tyre sunk into the ground.
     // The motor is geared to the tread (m/s), so bigger tyres turn slower at the same speed.
-    const visualTyreR = TYRE_VISUAL_RADIUS * (this.chassis.wheelRadius / WHEEL_RADIUS) * this.tyreSize
+    const visualTyreR = this.drawnTyreRadius
     const skin = this.skin
     const setDrive = skin?.setDrive
     const fallbackVisible = this.fallback.visible
@@ -2910,7 +2929,7 @@ export class MiraBuggy extends Vehicle {
         targetRock = THREE.MathUtils.clamp(Math.atan2(localZ, Math.max(0.2, localY)), -0.42, 0.42)
       }
       this.podRock[i] += (targetRock - this.podRock[i]) * podEase
-      const steer = this.lastSteer[i] + (this.steer[i] - this.lastSteer[i]) * alpha
+      const steer = this.drawnSteer(i)
       skin?.setWheel(i, this.wheelPos, steer, this.spin)
       skin?.setPodRock?.(i, this.podRock[i])
       if (setDrive) {

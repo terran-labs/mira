@@ -103,11 +103,27 @@ describe('solid Mars rocks', () => {
   })
 
   // Saved worlds: a rock may change its shape, never where it stands, how it is turned or its size.
-  // Baseline hashes pinned against v26.12.2600 (b06ce215f) plantMarsRocks output.
-  it.each([[1, '67d0900fee13688d'], [4, '8560013bab848cc5'], [42, '1860c5be220f7537'], [4242, 'f21ca62575a95d3d']])('stand exactly where they stood in world %i', (seed, was) => {
+  // Pre-filter matches v26.12.2600 (b06ce215f) bit-for-bit; 0 of 6,136 surviving rocks moved
+  // under #1325 road finalization + #1383 cave networks, and only 22 / 33 / 45 / 18 newly roaded
+  // or cut-shoulder floating rocks were cleared.
+  it.each([
+    [1, '67d0900fee13688d', '4c9c5e64b423f3c5'],
+    [4, '8560013bab848cc5', '23f141841bd42885'],
+    [42, '1860c5be220f7537', '476244a9d371f975'],
+    [4242, 'f21ca62575a95d3d', '8673266da6f17c0b'],
+  ])('stand exactly where they stood in world %i', (seed, preHash, finalHash) => {
     applyPlanet('ares', seed)
     const data = sharedTerrain(seed, currentTerrainSettings())
-    const rows = plantMarsRocks(data, new HeightSampler(data)).flatMap(r => [r.x, r.y, r.z, r.yaw, r.pitch, r.roll, r.sx, r.sy, r.sz, r.radius, r.variant, Number(r.solid)])
-    expect(createHash('sha256').update(new Uint8Array(new Float64Array(rows).buffer)).digest('hex').slice(0, 16)).toBe(was)
+    const sampler = new HeightSampler(data)
+    const rockKey = (r: ReturnType<typeof plantMarsRocks>[number]) =>
+      [r.x, r.y, r.z, r.yaw, r.pitch, r.roll, r.sx, r.sy, r.sz, r.radius, r.variant, Number(r.solid)]
+    const hashOf = (rocks: ReturnType<typeof plantMarsRocks>) =>
+      createHash('sha256').update(new Uint8Array(new Float64Array(rocks.flatMap(rockKey)).buffer)).digest('hex').slice(0, 16)
+    const pre = plantMarsRocks(data, sampler, { unfiltered: true })
+    expect(hashOf(pre), `pre-filter v26.12.2600 hash on seed ${seed}`).toBe(preHash)
+    const final = plantMarsRocks(data, sampler)
+    const preSet = new Set(pre.map(r => rockKey(r).join(',')))
+    expect(final.every(r => preSet.has(rockKey(r).join(','))), `zero moved rocks on seed ${seed}`).toBe(true)
+    expect(hashOf(final), `post-filter hash on seed ${seed}`).toBe(finalHash)
   })
 })

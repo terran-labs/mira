@@ -93,6 +93,7 @@ const REY_INERTIA_Y = 4.0
 const REY_INERTIA_Z = 6.5
 const CAPSULE_HALF_HEIGHT = 0.56
 const CAPSULE_RADIUS = 0.36
+const MASS_CENTRE_Y = -0.05
 
 /** Nimble speeder-bike tuning for Rey's energy hoverboard on Stage 3's shared ChassisStability primitives (#570 Stage 4). */
 export const REY_SPEEDER_MAGLEV: Readonly<MaglevAttitudeTune> = {
@@ -132,7 +133,8 @@ export class Rey extends Vehicle {
   override readonly ridePosition = new THREE.Object3D()
 
   private readonly collider: RAPIER.Collider
-  private readonly ray = new RayCaster()
+  private readonly ray = new RayCaster(2)
+  parkedSupport?: readonly RAPIER.Collider[]
   private bodyWriter: BodyWriter | null = null
   private get writer(): BodyWriter {
     const w = this.bodyWriter
@@ -273,7 +275,7 @@ export class Rey extends Vehicle {
     )
     this.body.setAdditionalMassProperties(
       REY_MASS,
-      { x: 0, y: -0.05, z: 0 },
+      { x: 0, y: MASS_CENTRE_Y, z: 0 },
       { x: REY_INERTIA_X, y: REY_INERTIA_Y, z: REY_INERTIA_Z },
       { x: 0, y: 0, z: 0, w: 1 },
       true,
@@ -318,7 +320,7 @@ export class Rey extends Vehicle {
   }
 
   protected override applyColors(): void {
-    this.rig.setColors(this.colors.body, this.colors.accent, this.colors.trim)
+    this.rig.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin)
     this.energyHex = this.energyTint()
     this.hoverboard.setTint(this.energyHex)
     this.shieldVisual.setTint(this.energyHex)
@@ -414,7 +416,14 @@ export class Rey extends Vehicle {
     // Cast a ray downward through shared WheelContact filters (catches bridges, arches, ramps, terrain; excludes sensors).
     this.rayOrigin.x = x; this.rayOrigin.y = y + 0.15; this.rayOrigin.z = z
     this.rayDir.x = 0; this.rayDir.y = -1; this.rayDir.z = 0
-    const hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, rayLength, this.body, 0)
+    let hit = castWheelGround(this.ray, this.game.world, this.rayOrigin, this.rayDir, rayLength, this.body, 0)
+    // The parked shell is solid only to walkers. A separate ray slot keeps
+    // the wheel hit intact if the closer face is a wall or an unrelated prop.
+    if (this.parkedSupport) {
+      const roof = this.ray.cast(this.game.world, this.rayOrigin, this.rayDir, hit?.timeOfImpact ?? rayLength,
+        false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, WALKER_WALL_GROUPS, this.body, 1)
+      if (roof && roof.normal.y > .2 && this.parkedSupport.includes(roof.collider)) hit = roof
+    }
     let terrainY = hit ? (y + 0.15 - hit.timeOfImpact) : (t.heightAt?.(x, z) ?? 0)
     if (!Number.isFinite(terrainY)) terrainY = 0
     // On hoverboard, Rey rides over water/lava surfaces just as smoothly as over ground, aligned to wave faces!
@@ -639,14 +648,23 @@ export class Rey extends Vehicle {
       return
     }
 
+    const walkGain = 9.5
     if (this.standHold && this.groundedNow) {
-      // Hold Rey in place on banks up to 25 degrees after a standing switch until input arrives (#1345).
-      const vn = v.x * nx + v.y * ny + v.z * nz
-      const vtx = v.x - vn * nx, vty = v.y - vn * ny, vtz = v.z - vn * nz
-      this.tmpImpulse.x = m * (-vtx - g * nx * ny * dt)
-      this.tmpImpulse.y = m * (-vty + g * (1 - ny * ny) * dt)
-      this.tmpImpulse.z = m * (-vtz - g * nz * ny * dt)
-      this.writer.applyImpulse(this.tmpImpulse, true)
+      // Balance gravity throughout Rapier's substeps. A single uphill impulse
+      // at the start of each tick walks the capsule up the bank (#1345).
+      const weight = m * g
+      const normal = this.surfNormal.set(nx, ny, nz)
+      const reaction = weight * ny
+      // Slow motion along the slope at the usual walking rate. An impact can
+      // still move him, and a rising support can lift him without resistance.
+      const force = this.supportOffset.set(v.x, v.y, v.z).projectOnPlane(normal)
+        .multiplyScalar(-m * walkGain).addScaledVector(normal, -reaction)
+      force.y += weight
+      this.writer.addForce(force)
+      // The normal reaction passes through the lower cap's centre, below the
+      // centre of mass. Balance its turning moment as well as the slope force.
+      this.writer.addTorque(this.supportTorque.crossVectors(this.tmpUp, normal)
+        .multiplyScalar((CAPSULE_HALF_HEIGHT + MASS_CENTRE_Y) * reaction))
       return
     }
 
@@ -655,7 +673,7 @@ export class Rey extends Vehicle {
     const wantLat = strafe * reyStrafeSpeed.value
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
-    const accelGain = coastingFast ? 1.8 : 9.5
+    const accelGain = coastingFast ? 1.8 : walkGain
     const dvFwd = this.groundedNow
       ? (wantFwd - forwardVel) * Math.min(1, accelGain * dt)
       : Math.abs(moveFwd) > 0.05 ? (wantFwd - forwardVel) * Math.min(1, 2.2 * dt) : 0
@@ -1014,7 +1032,7 @@ export class Rey extends Vehicle {
     // (b) Speeding nearby vehicles in this same physics world (deflects both away gently before contact; zero violence!).
     const wrapSize = this.terrain.wrapSize ?? 0
     for (const other of activeVehicles) {
-      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid()) continue
+      if (other === this || other.object.parent !== this.object.parent || !other.body.isValid() || !other.body.isEnabled()) continue
       const op = other.body.translation()
       const ov = other.body.linvel()
       const rx = wrapSize > 0 ? wrapDelta(p.x, op.x, wrapSize) : op.x - p.x
@@ -1150,7 +1168,10 @@ export class Rey extends Vehicle {
     this.towTimer = 0
   }
 
+  onBoardingReset?: () => void
+
   override resetForWorld(): void {
+    this.onBoardingReset?.()
     super.resetForWorld()
     resetAirGyroState(this.boardArming)
     this.resetMotion = true

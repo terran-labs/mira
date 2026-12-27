@@ -149,7 +149,7 @@ function coat(positions: Float32Array, normals: Float32Array, colors: Float32Arr
 }
 
 /** One speck of skin on the first bone, for the covered draw of a batch that is sculpted later. */
-function speck(): THREE.BufferGeometry {
+export function skinSpeck(): THREE.BufferGeometry {
   const weights = new Float32Array(12)
   weights[0] = weights[4] = weights[8] = 1
   return coat(Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1), new Float32Array(9).fill(.5),
@@ -308,7 +308,7 @@ export class FaunaBatch {
     this.top = top
     this.bones = bones
     top.add(this.warmBone)
-    const geometry = speck()
+    const geometry = skinSpeck()
     for (const material of [fur, gloss]) this.addWarm(top, geometry, material, shadows)
     if (ground) top.add((this.shade = new GroundShade([], ground, !shadows)).mesh)
   }
@@ -390,8 +390,9 @@ export class FaunaBatch {
         // included. The mesh's own world matrix is applied after them, so it stays the identity or
         // that move counts twice and the coat is drawn a whole world away (#833).
         mesh.matrixWorldAutoUpdate = false
-        // Sculpted in the middle of a covered entry: not drawn before `sync` has put it in its place.
-        if (staged) mesh.visible = false
+        // Hidden until `sync()` places the animal (or matches its root visibility and active LOD).
+        // Prevents un-culled 3-LOD SkinnedMesh draws during entry from allocating r188 bone textures (#1424).
+        mesh.visible = !staged && root.visible && level === (root.userData.level ?? 0)
         top.add(mesh)
         animal.meshes.push(mesh)
       }

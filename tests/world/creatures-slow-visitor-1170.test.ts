@@ -68,7 +68,15 @@ it('lets no animal jump as a visitor slows down beside it, or drives off again',
             visitor.x = home.x + way; visitor.z = home.z + near; visitor.vx = -car(t)
             visitor.y = name === 'River otter' ? WATER - 1.2 : home.y
           }
+          const { x, z } = root.position
           watch(); frame()
+          if (car && name === 'River otter' && t > .1) {
+            // A departing diver can leave the next target behind the otter.
+            // It can tread water to turn but must never swim tail first.
+            const yaw = root.rotation.y
+            const step = (root.position.x - x) * Math.cos(yaw) - (root.position.z - z) * Math.sin(yaw)
+            if (step < -1e-6) throw Error(`Otter swam backwards by ${-step} m at ${now}`)
+          }
           THREE.Object3D.prototype.updateMatrixWorld.call(root, true)
           points.forEach((point, i) => {
             coat.getVertexPosition(point, at)

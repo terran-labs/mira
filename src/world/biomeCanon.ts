@@ -109,11 +109,14 @@ export type FaunaFeatureId =
   | 'fauna:alpine-valley-fauna'
   | 'fauna:alpine-sky'
   | 'fauna:alpine-bigfoot'
+  | 'fauna:alpine-elk'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
+  | 'fauna:fire-glass-birds'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
+  | 'fauna:ares-cast'
   | 'fauna:chime'
   | 'fauna:waft'
   | 'fauna:tropic-sea'
@@ -148,7 +151,6 @@ export type ReservedCanonId =
   | 'reserved:bigfoot'
   | 'reserved:murmur'
   | 'reserved:glass-flora'
-  | 'reserved:glasswings-emberlings'
   | 'reserved:badlands-arid-flora'
   | 'reserved:tilting-slabs'
   | 'reserved:yeti-footprints'
@@ -228,6 +230,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     fauna: set([
       'fauna:volcanic-cast',
+      'fauna:fire-glass-birds',
       'fauna:chime',
     ]),
     peoples: set(['chime']),
@@ -317,6 +320,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'fauna:alpine-valley-fauna',
       'fauna:alpine-sky',
       'fauna:alpine-bigfoot',
+      'fauna:alpine-elk',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -456,7 +460,6 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
     ]),
     reserved: set([
       'reserved:glass-flora',
-      'reserved:glasswings-emberlings',
     ]),
   },
 
@@ -587,7 +590,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'geology:mars-rocks',
     ]),
     flora: set([]),
-    fauna: set([]),
+    fauna: set(['fauna:ares-cast']),
     peoples: set([]),
     weather: set([
       'weather:dust-devils',
@@ -642,6 +645,7 @@ export interface BiomeContext {
   readonly landlocked: boolean
   readonly freshwater: boolean
   readonly marsOceans: boolean
+  readonly sierra: boolean
   readonly alpineRev: number
   readonly sea: number
   readonly seaKind: 'lava' | 'water' | 'none'
@@ -721,6 +725,7 @@ export function resolveBiomeContext(input: BiomeContextInput): BiomeContext {
     landlocked,
     freshwater,
     marsOceans,
+    sierra: kind === KIND_ALPINE && s.alpineAscent === 1 && (s.alpineRelief === 3 || s.alpineRelief === 4),
     alpineRev,
     sea,
     seaKind,
@@ -980,12 +985,17 @@ export function defaultCanonPolicy(
       if (ctx.dry || !ctx.freshwater || ctx.seaFrozen) return false
       break
 
+    case 'fauna:alpine-elk':
+      if (!ctx.sierra || ctx.dry) return false
+      break
+
     case 'fauna:alpine-valley-fauna':
     case 'fauna:alpine-sky':
     case 'fauna:alpine-bigfoot':
       // Requires Alpine look AND Sierra/glacial-basin traits; Sierra relief on another look never grants Alpine wildlife.
       break
 
+    case 'fauna:fire-glass-birds':
     case 'fauna:volcanic-cast':
       if (ctx.dry || ctx.kind !== KIND_VOLCANIC) return false
       break
@@ -1167,12 +1177,16 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'alpine-valley-fauna': 'fauna:alpine-valley-fauna',
   'alpine-sky': 'fauna:alpine-sky',
   'alpine-bigfoot': 'fauna:alpine-bigfoot',
+  'alpine-elk': 'fauna:alpine-elk',
   'glacial-residents': 'fauna:glacial-residents',
   'glacial-ice': 'fauna:glacial-ice',
   'volcanic-cast': 'fauna:volcanic-cast',
+  'fire-glass-birds': 'fauna:fire-glass-birds',
   'drylands-cast': 'fauna:drylands-cast',
   'desert-lizards': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
+  manatees: 'fauna:mire-cast',
+  'ares-cast': 'fauna:ares-cast',
   chime: 'fauna:chime',
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',
@@ -1219,11 +1233,14 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:alpine-valley-fauna',
   'fauna:alpine-sky',
   'fauna:alpine-bigfoot',
+  'fauna:alpine-elk',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',
+  'fauna:fire-glass-birds',
   'fauna:drylands-cast',
   'fauna:mire-cast',
+  'fauna:ares-cast',
   'fauna:chime',
   'fauna:waft',
   'fauna:tropic-sea',

@@ -1,7 +1,7 @@
 /**
  * The galaxy lobby draws reachable worlds and captions, swings when dragged, rests behind a
  * sheet and takes players straight into their selected world. Exercise desktop, phone and
- * flat fallback entry, the held-still lobby, and skipping a returning player's descent.
+ * graphics recovery, direct entry, the held-still lobby, and skipping a returning player's descent.
  *
  *   tools/heavy.sh node tests/ui/galaxy.mjs
  *
@@ -13,6 +13,7 @@ import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { waitForState } from './stateWait.mjs'
 import { holdGalaxyAt } from './lib/galaxyClock.mjs'
+import { verifyLobbyRecovery } from './lib/galaxyRecovery.mjs'
 const base = process.env.MIRA_URL ?? 'http://127.0.0.1:5187/'
 const out = 'tests/ui/artifacts/galaxy'
 await mkdir(out, { recursive: true })
@@ -1040,12 +1041,12 @@ try {
   await verifyCreatedWorldFlightRouting()
   await verifyLandscapeBiomeRail()
   for (const view of views) await verifyLobbySpotlight(view)
-  // There is no other lobby. Where the galaxy's shader will not start, its world names stay
-  // as a row of buttons and still opens the planet card.
+  await verifyLobbyRecovery(browser, base, out)
+  // Direct entry remains available while the lobby's own graphics are down.
   const flat = await browser.newPage({ viewport: { width: 390, height: 844 } })
   await flat.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return this.className === 'galaxy-canvas' ? null : get.call(this, kind, ...rest) } })
   await flat.goto(`${base}?room=galaxy-flat-${Date.now()}`, { waitUntil: 'load' }); await ready(flat)
-  assert.equal(await flat.evaluate(() => document.querySelector('.mira-shell').classList.contains('galaxy-flat')), true)
+  await flat.getByRole('button', { name: 'Retry 3D Lobby' }).waitFor()
   // Every world must be reachable, including those in the same column as the Settings dock.
   const flatWorlds = await flat.evaluate(() => window.mira.planets.lobbyOrbitPlanets().map(planet => planet.id))
   for (const id of flatWorlds) await flat.locator(`.galaxy-label[data-world="${id}"]`).click({ trial: true })
@@ -1054,15 +1055,6 @@ try {
   await planetEntry(flat).click()
   await enteredWorld(flat, 'desert')
   await flat.close()
-  // Without WebGL 2 at all the lobby says so plainly (the game cannot draw there either).
-  const bare = await browser.newPage({ viewport: { width: 390, height: 844 } })
-  await bare.addInitScript(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' && !this.isConnected ? null : get.call(this, kind, ...rest) } })
-  await bare.goto(`${base}?room=galaxy-bare-${Date.now()}`, { waitUntil: 'load' })
-  await bare.waitForSelector('.lobby-unsupported:not([hidden])', { timeout: 120000 })
-  assert.equal(await bare.evaluate(() => Boolean(window.mira?.shell?.galaxy)), false)
-  await bare.waitForFunction(() => document.documentElement.dataset.boot === 'done', null, { timeout: 120000 }); await bare.waitForTimeout(1500)
-  await bare.screenshot({ path: `${out}/no-webgl2.png` })
-  await bare.close()
   console.log(JSON.stringify({ ok: true, errors }))
 } finally { await browser.close() }
 if (errors.length) { console.log(errors); process.exitCode = 1 }

@@ -27,9 +27,9 @@ export const alpineGeomorphPass: TerrainPass = {
 const SHELF_PAD_CLEAR = 90
 
 /**
- * Granite shelves (#820), the last pass to carve the ground, just before the forest: roads, rivers,
- * lakes, caves and structures are all in place, so nothing cuts a shelf afterwards and the shelves
- * keep clear of all of them. Every revision 2 Alpine world, saved or new: better ground carries no link
+ * Carve granite shelves (#820) before the forest so trees keep clear of the treads. Roads, rivers,
+ * lakes, caves and structures are all in place. Ridge smoothing preserves the shelves.
+ * Every revision 2 Alpine world, saved or new: better ground carries no link
  * row (#1054). terrain.alpineShelves defaults on and is kept only to turn the pass off while tuning.
  *
  * Cost: it runs in the terrain worker during world entry and freezes no frame. Measured 23 December
@@ -43,9 +43,14 @@ export const graniteShelvesPass: TerrainPass = {
     const s = data.settings
     if (s.kind !== KIND_ALPINE || alpineRevision(s) < 2) return
     if (s.alpineShelves === 1) carveShelves(data)
-    // Read back last, from the ground every carve has left: data only, the ground is unchanged, so
-    // any world (shelves on or off, any landform) gets its benches listed for the goats.
-    const t0 = performance.now()
+  },
+}
+
+/** Survey both natural and carved ledges after ridge smoothing, on the ground a goat will walk. */
+export const benchPatchesPass: TerrainPass = {
+  name: 'benchPatches',
+  run(data) {
+    if (data.settings.kind !== KIND_ALPINE || alpineRevision(data.settings) < 2) return
     const pad = data.layout.spawns[0]
     if (pad) {
       const { water } = shelfKeepOuts(data)
@@ -56,7 +61,6 @@ export const graniteShelvesPass: TerrainPass = {
       data.benchPatches = found.patches
       data.benchLinks = found.links
     }
-    data.timings.benchPatches = performance.now() - t0
   },
 }
 

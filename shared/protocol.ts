@@ -114,9 +114,15 @@ export const DEFAULT_COLORS: [string, string] = ['#7a1838', '#e9a6e0']
  * an older room or client that knows only the pair reads and relays it unchanged.
  */
 export const DEFAULT_TRIM = '#0c0e11'
+/** Stock Rey orange. Skin is independent of every vehicle paint palette. */
+export const DEFAULT_SKIN = '#ef7719'
 const COLOR_PATTERN = /^#[0-9a-f]{6}$/
 
-/** Lower case #rrggbb, or null. */
+export function cleanSkin(raw: unknown): string | undefined {
+  const c = cleanColor(raw)
+  return c && c !== DEFAULT_SKIN ? c : undefined
+}
+
 /** A trim colour as a player record carries it: the cleaned colour, or nothing for the default or junk. */
 export function cleanTrim(raw: unknown): string | undefined {
   const c = cleanColor(raw)
@@ -429,6 +435,8 @@ export interface PlayerInfo {
   colors: [string, string]
   /** The trim colour, #rrggbb (issue 529). Absent means DEFAULT_TRIM, as every older client and room sends. */
   trim?: string
+  /** Absent on older clients and for stock orange. */
+  skin?: string
   /** A vehicle simulated by the host rather than a person. */
   bot?: boolean
   /**
@@ -714,7 +722,7 @@ export type ClientMessage =
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
    */
-  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
@@ -728,7 +736,7 @@ export type ClientMessage =
    * de-duplicates a name exactly as at hello, and takes at most one rename per
    * RENAME_INTERVAL_MS; an ignored rename is answered with the player's current profile.
    */
-  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; name?: string; play?: boolean; shareLocation?: boolean }
+  | { type: 'profile'; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; name?: string; play?: boolean; shareLocation?: boolean }
   /** Re-check the portal on this socket. Only the request number returns to the sender. */
   | { type: 'creator-key'; creator?: string; request: number }
   /** Moderators only (shared/moderation.ts): mute a player for everyone, or lift it. */
