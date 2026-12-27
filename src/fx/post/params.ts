@@ -356,12 +356,6 @@ export const postFroxelLampForward = defineParam({ id: 'post.froxelLampForward',
  */
 export const postFroxelBeamKeep = defineParam<number>({ id: 'post.froxelBeamKeep', label: 'Froxel volume: beam kept from the side (0 none, preview)', group: g, scope: c, default: 0, min: 0, max: 1, step: 0.05 })
 /**
- * A floor under the green of the sun that lights the volume on the Mire (#860, froxelSun.ts sunGreenShare):
- * 1 raises it to the lesser of the sun's red and blue, so a sun with a hole where its green should be lights
- * its fog pale green and not mauve. The owner chose the whole step on 25 December 2026. 0 leaves the sun as it is.
- */
-export const postFogSunGreen = defineParam<number>({ id: 'post.fogSunGreen', label: 'Froxel volume: green floor of the sun on the Mire (0 off)', group: g, scope: c, default: 1, min: 0, max: 1, step: 0.05 })
-/**
  * Headlight beams added up exactly along each line of sight (#860, beamSum.ts) in place of the froxel
  * volume's own, where the volume draws them: their brightness against the painted cones'. 0 builds none.
  * The owner chose a third on 25 December 2026, from pictures drawn at 0.33 on the desktop. Phones and tablets
