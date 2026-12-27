@@ -2,7 +2,7 @@ import { BENTHIC_STRIDE, worldReefLayoutSteps, type BenthicLayout } from './bent
 import { reefCatalog, SceneryCatalog } from './sceneryCatalog'
 import { applyContact, vehicleContact } from './sceneryContact'
 import { structuralOccupancy } from './sceneryOccupancy'
-import { PARROTFISH, REEF_FISH, paintReefFish, reefPigments } from './reefFish'
+import { PARROTFISH, REEF_FISH, REEF_SWELL, SIZE_SPREAD, paintReefFish, reefFormation, reefPigments } from './reefFish'
 import { ReefSchools } from './reefSchools'
 import { deferTextureDispose } from '../../core/textureLifecycle'
 /**
@@ -196,6 +196,7 @@ export interface SeabedSeaweedItem {
 export interface SeabedFishItem {
   /** A named reef species only in the Tropic sea. */
   species?: number
+  beat?: number
   cx: number
   cy: number
   cz: number
@@ -1191,15 +1192,15 @@ export function* buildSeabedLifeLayoutSteps(
       const loose = species === PARROTFISH
       const count = (loose ? 5 : 14) + Math.round((loose ? 2 : 4) * unit(hash2(si, 7, shoalSeed)))
       const nFish = Math.min(MAX_FISH_PER_SHOAL, count)
+      const formation = species === undefined ? undefined : reefFormation(species, nFish, sh.r)
       const maxHeadroomUp = Math.max(0.1, (sea - 0.9 - sh.y) * 0.65)
       const maxClearDown = Math.max(0.1, (sh.y - (sea - sh.depth) - 0.5) * 0.65)
       const safeVert = Math.min(0.45, maxHeadroomUp, maxClearDown)
       for (let fi = 0; fi < nFish; fi++) {
         const r01 = (k: number) => unit(hash2(si * 31 + fi, k, shoalSeed + 99))
-        // The school trails back from its leaders over a third of the loop, most of it near the front.
-        const angle = lead - dir * (loose ? 3.9 * (fi + .4*r01(0)) / nFish : 2.3 * r01(0) ** 1.5)
-        const ringScale = 0.62 + 0.65 * r01(1)
-        const cyOff = (r01(2) - 0.5) * 2 * safeVert * 0.55
+        const seat = formation?.(fi, r01(0), r01(1))
+        const angle = lead - dir * (seat?.lag ?? 2.3 * r01(0) ** 1.5)
+        const cyOff = (r01(2) - 0.5) * 2 * safeVert * (seat ? .92 : .55)
         const cy = Math.min(sea - 0.95, Math.max(sea - sh.depth + 0.6, sh.y + cyOff))
         const bobAmp = Math.min(0.28, Math.max(0.04, (sea - 0.9 - cy) * 0.5))
         const hue = r01(3)
@@ -1210,13 +1211,13 @@ export function* buildSeabedLifeLayoutSteps(
           cx: sh.x,
           cy,
           cz: sh.z,
-          radius: sh.r * ringScale,
+          radius: seat?.radius ?? sh.r * (0.62 + 0.65 * r01(1)),
           speed: pace,
           phase: angle,
           bobAmp,
-          ...(species === undefined ? {} : { species }),
+          ...(species === undefined ? {} : { species, beat: (lead + fi*2.399963) % (2*Math.PI) }),
           scale: species === undefined ? 0.55 + 0.4 * r01(5)
-            : REEF_FISH[species].scale * (.88 + .24 * r01(5)),
+            : REEF_FISH[species].scale * (1 + SIZE_SPREAD * (2*r01(5)-1)),
           r: reef ? .91 + .09 * hue : rCol,
           g: reef ? .94 + .06 * hue : gCol,
           b: reef ? 1 - .07 * hue : bCol,
@@ -3162,21 +3163,26 @@ export class SeabedLife implements System {
     const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
     // Compute fish orbit position and its exact analytical tangent in one pass, saving 2 trig
     // calls and all duplicate phase arithmetic compared to finite-differencing swimAt(clock+0.08).
-    const a1 = clock.mul(0.23).add(fOrbit.z.mul(3.1)).toVar()
+    const reef = isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')
+    // On the reef the changes of speed and radius belong to the whole
+    // school. Individual waves would carry neighbours through each other.
+    const a1 = clock.mul(0.23).add(reef ? school : fOrbit.z.mul(3.1)).toVar()
     const theta = fOrbit.z.add(clock.mul(fOrbit.y)).add(sin(a1).mul(0.3)).toVar()
     const dTheta = fOrbit.y.add(cos(a1).mul(0.069)).toVar()
     const a2 = theta.mul(2).add(school).toVar()
-    const a3 = clock.mul(0.31).add(fOrbit.z.mul(7)).toVar()
-    const r = fOrbit.x.mul(float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08))).toVar()
-    const dr = fOrbit.x.mul(cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248))).toVar()
+    const a3 = clock.mul(0.31).add(reef ? school : fOrbit.z.mul(7)).toVar()
+    const r = fOrbit.x.mul(reef ? float(1).add(sin(a3).mul(REEF_SWELL))
+      : float(1).add(sin(a2).mul(0.16)).add(sin(a3).mul(0.08))).toVar()
+    const dr = fOrbit.x.mul(reef ? cos(a3).mul(.31*REEF_SWELL)
+      : cos(a2).mul(dTheta.mul(0.32)).add(cos(a3).mul(0.0248))).toVar()
     const a4 = theta.add(school.mul(1.7)).toVar()
-    const a5 = clock.mul(0.9).add(fOrbit.z.mul(2.3)).toVar()
+    const a5 = clock.mul(0.9).add(reef ? fTint.z : fOrbit.z.mul(2.3)).toVar()
     const hereY = sin(a4).mul(0.6).add(sin(a5).mul(0.4)).mul(fOrbit.w)
     const dy = cos(a4).mul(dTheta.mul(0.6)).add(cos(a5).mul(0.36)).mul(fOrbit.w)
     const cTh = cos(theta).toVar(), sTh = sin(theta).toVar()
-    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(0.75)).toVar()
+    const here: N = vec3(cTh.mul(r), hereY, sTh.mul(r).mul(reef ? 1 : .75)).toVar()
     const dX = cTh.mul(dr).sub(sTh.mul(r).mul(dTheta))
-    const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(0.75)
+    const dZ = sTh.mul(dr).add(cTh.mul(r).mul(dTheta)).mul(reef ? 1 : .75)
     const fwd: N = normalize(vec3(dX, dy, dZ).add(vec3(1e-5, 0, 0))).toVar()
     const right: N = normalize(vec3(fwd.z, 0, fwd.x.negate()).add(vec3(1e-5, 0, 0))).toVar()
     const up: N = cross(fwd, right).toVar()
@@ -3209,7 +3215,7 @@ export class SeabedLife implements System {
     const swimY = fCenter.y.add(here.y).toVar()
     const swimZ = fCenter.z.add(here.z).add(fishShy.y).add(separation.y).toVar()
     // The swimming wave, faster for a faster fish, and the fins fluttering behind it.
-    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(fOrbit.z.mul(5)).toVar()
+    const beat = time.mul(fOrbit.y.abs().mul(9).add(4.5)).add(reef ? fTint.z : fOrbit.z.mul(5)).toVar()
     const wave = sin(beat.sub(fSurf.y.mul(5.2))).mul(fSurf.x.add(0.03)).mul(0.12)
     // Skip fin-flutter sin() on body vertices where fSurf.w == 0 (~75% of fish vertices).
     const flutter = Fn(() => {
@@ -3227,14 +3233,15 @@ export class SeabedLife implements System {
     const fnAttr = attribute('normal', 'vec3')
     // Keep the 14-trig swimAt() orbit basis and view transform in the vertex stage, never per fragment.
     fishMat.normalNode = normalize(cameraViewMatrix.mul(vec4(right.mul(fnAttr.x).add(up.mul(fnAttr.y)).add(fwd.mul(fnAttr.z)), 0)).xyz.toVarying('vFishNormal'))
-    const fishTintCol = vec3(fTint.x, fTint.y, fTint.z)
+    // The reef uses the blue channel for the phase of the tail instead.
+    const fishTintCol = vec3(fTint.x, fTint.y, reef ? float(1).sub(fTint.x.sub(.91).mul(7/9)) : fTint.z)
     // Its place in the school and how stirred its water is, in one varying.
     const fishBio = vec2(fOrbit.z, wakeStir(vec3(swimX, swimY, swimZ))).toVarying('vFishBio')
     // Pack only the 3 surface channels and 3 RGB tint channels needed in fragment (-2 scalar varyings).
     const fishSurfV = vec3(fSurf.y, fSurf.z, fSurf.w).toVarying('vFishSurf')
     const fishTintV = fishTintCol.toVarying('vFishTint')
     const colour = attribute('color', 'vec3')
-    if (isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')) {
+    if (reef) {
       this.reefMap = reefPigments()
       this.paint = paintReefFish(this.reefMap)
       const ink = colour.toVarying('vFishCol')
@@ -3710,7 +3717,7 @@ export class SeabedLife implements System {
         orbits[idx * 4 + 3] = f.bobAmp
         tints[idx * 4] = f.r
         tints[idx * 4 + 1] = f.g
-        tints[idx * 4 + 2] = f.b
+        tints[idx * 4 + 2] = f.beat ?? f.b
         tints[idx * 4 + 3] = f.scale
         box.expandByPoint(p.set(f.cx, f.cy, f.cz))
         if (f.cy + f.bobAmp + f.scale > maxY) maxY = f.cy + f.bobAmp + f.scale
@@ -3843,10 +3850,11 @@ export class SeabedLife implements System {
       // Reject the whole orbit before evaluating it. The school's course is the same loop
       // as swimAt in the vertex shader, sampled once per nearby fish rather than per vertex.
       if (inRange) {
-        const turn=f.phase+t*f.speed+Math.sin(t023+f.phase*3.1)*0.3
-        const r=f.radius*(1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
-        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+f.phase*2.3)*0.4)*f.bobAmp
-        fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*0.75,speed,beam,out)
+        const reef = f.species !== undefined
+        const turn=f.phase+t*f.speed+Math.sin(t023+(reef ? school : f.phase*3.1))*0.3
+        const r=f.radius*(reef ? 1+Math.sin(t031+school)*REEF_SWELL : 1+Math.sin(turn*2+school)*0.16+Math.sin(t031+f.phase*7)*0.08)
+        const y=(Math.sin(turn+school17)*0.6+Math.sin(t09+(f.beat ?? f.phase*2.3))*0.4)*f.bobAmp
+        fishSeparation(dx+Math.cos(turn)*r,f.cy+y-sourceY,dz+Math.sin(turn)*r*(reef ? 1 : .75),speed,beam,out)
       }
       const i2=i*2
       let x=arr[i2],z=arr[i2+1]

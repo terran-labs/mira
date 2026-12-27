@@ -7,6 +7,9 @@ type Ray = readonly [number, number, number, number]
 type Fish = {
   name: string
   scale: number
+  /** Half the swept diameter and full height, with fins, before scaling. */
+  reach: number
+  height: number
   outline: Section[]
   dorsal: Ray[]
   anal: Ray[]
@@ -20,7 +23,7 @@ type Fish = {
 export const PARROTFISH = 2
 export const REEF_FISH: Fish[] = [
   {
-    name: 'Palette surgeonfish', scale: .57,
+    name: 'Palette surgeonfish', scale: .57, reach: .49, height: .47,
     outline: [[0,-.035,-.035,0],[.018,-.01,-.055,.019],[.054,.035,-.082,.033],[.11,.113,-.119,.046],
       [.19,.168,-.158,.054],[.28,.183,-.176,.059],[.39,.18,-.168,.055],[.49,.152,-.142,.046],
       [.57,.107,-.099,.033],[.62,.055,-.053,.02],[.665,.03,-.034,.014],[.704,.033,-.037,.011],[.71,0,0,0]],
@@ -31,7 +34,7 @@ export const REEF_FISH: Fish[] = [
     tail: [.132,.755,.03], fin: 0x123188, edge: 0x51d4ff, eye: [.122,.056,.026], lip: -.035,
   },
   {
-    name: 'Yellow and blue fusilier', scale: .61,
+    name: 'Yellow and blue fusilier', scale: .61, reach: .47, height: .30,
     outline: [[0,.005,.005,0],[.019,.024,-.011,.012],[.045,.036,-.028,.022],[.09,.059,-.049,.033],
       [.16,.082,-.08,.043],[.246,.098,-.094,.05],[.327,.097,-.091,.048],[.42,.082,-.077,.042],
       [.53,.055,-.051,.032],[.61,.032,-.03,.02],[.67,.023,-.021,.013],[.703,.026,-.025,.009],[.71,0,0,0]],
@@ -41,7 +44,7 @@ export const REEF_FISH: Fish[] = [
     tail: [.116,.721,.015], fin: 0x399ccc, edge: 0xd5f5f8, eye: [.098,.024,.022], lip: .005,
   },
   {
-    name: 'Steephead parrotfish', scale: .94,
+    name: 'Steephead parrotfish', scale: .94, reach: .49, height: .42,
     outline: [[0,-.053,-.053,0],[.011,-.024,-.062,.023],[.029,-.017,-.081,.035],[.042,.039,-.091,.047],
       [.071,.095,-.106,.061],[.136,.129,-.126,.073],[.23,.145,-.133,.079],[.344,.135,-.117,.075],
       [.468,.106,-.084,.059],[.564,.075,-.063,.04],[.645,.05,-.047,.023],[.697,.057,-.051,.017],[.706,0,0,0]],
@@ -52,7 +55,7 @@ export const REEF_FISH: Fish[] = [
     tail: [.15,.759,.046], fin: 0x007878, edge: 0x56f4d0, eye: [.145,.054,.022], lip: -.054,
   },
   {
-    name: 'Schooling bannerfish', scale: .49,
+    name: 'Schooling bannerfish', scale: .49, reach: .68, height: .78,
     outline: [[0,-.054,-.054,0],[.017,-.035,-.071,.016],[.055,-.012,-.079,.026],[.114,.076,-.13,.038],
       [.177,.147,-.166,.046],[.258,.208,-.191,.054],[.339,.22,-.194,.055],[.409,.188,-.181,.049],
       [.501,.132,-.145,.037],[.585,.084,-.084,.023],[.641,.041,-.04,.014],[.682,.04,-.04,.012],[.69,0,0,0]],
@@ -63,6 +66,43 @@ export const REEF_FISH: Fish[] = [
     tail: [.111,.825,.038], fin: 0x282838, edge: 0xfff1bb, eye: [.13,.027,.028], lip: -.054,
   },
 ]
+
+export const REEF_SWELL = .03
+export const SIZE_SPREAD = .12
+
+/** Two loose arcs, with the longer one holding more fish. Across arcs the
+ * radial gap alone suffices. Along each arc the shortest chord suffices.
+ * Both include the largest neighbours at the tightest part of their orbit. */
+export function reefFormation(kind: number, n: number, r: number) {
+  const { scale, reach, height } = REEF_FISH[kind]
+  const gap = (2*reach+height)*scale*(1+SIZE_SPREAD)/(1-REEF_SWELL)
+  const scatter = Math.min(.26, .085*r)
+  const outer = Math.max(1.1*r, 2.81-scatter)
+  const inner = outer - gap - scatter
+  const outside = Math.round(n*outer/(outer+inner))
+  const spread = kind === PARROTFISH ? 4 : 2.35
+  function arc(radius: number, count: number) {
+    const chord = 2*Math.asin(gap/(2*radius))
+    const step = Math.max(chord, Math.min(spread/count, 1.8*chord))
+    // Keep the gap across the end of the arc too.
+    const spare = Math.max(0, Math.min(.55*step, (5.98-count*step)/Math.max(1,count-1)))
+    let angle = 0
+    return (jitter: number) => {
+      const at = angle
+      angle += step + spare*jitter
+      return at
+    }
+  }
+  const outerArc = arc(outer, outside), innerArc = arc(inner, n-outside)
+  return (i: number, jitter: number, offset: number) => {
+    // Interleave the two so the lower densities on a phone show both.
+    const far = Math.round((i+1)*outside/n) > Math.round(i*outside/n)
+    return {
+      radius: (far ? outer : inner) + offset*scatter,
+      lag: far ? outerArc(jitter) : innerArc(jitter) + .54*gap/outer,
+    }
+  }
+}
 
 // Body paint is projected from both sides in the rest pose. The tail beat never
 // moves an eye or a gill over the scales. Fins carry their own colours instead.

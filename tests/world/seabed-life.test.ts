@@ -14,7 +14,7 @@ import { sharedTerrain } from './sharedTerrain'
 import { waterRootedContact, waterShaftContact } from '../../shared/previewParams'
 import { KELP_FOOT_SIDES, KELP_FOOT_TOP, kelpFootVertices } from '../../src/world/terrain/kelpFoot'
 import { setFrondParting } from '../../src/world/terrain/SeabedLife'
-import { REEF_FISH } from '../../src/world/terrain/reefFish'
+import { REEF_FISH, REEF_SWELL, reefFish } from '../../src/world/terrain/reefFish'
 
 afterEach(() => {
   applyPlanet('volcanic', 1)
@@ -125,6 +125,45 @@ describe('shallow seabed life, alien kelp, and seaweeds (#20 + overnight flora)'
       }
       for (const set of paces.values()) expect(set.size, `${biome} school pace`).toBe(1)
     }
+  })
+
+  it('leaves a body height between every pair throughout the school’s round', () => {
+    applyPlanet('archipelago', 8526)
+    const data = sharedTerrain(8526, currentTerrainSettings())
+    const { fish } = buildSeabedLifeLayout(data, 0, 1, false)
+    const bounds = REEF_FISH.map((_, kind) => {
+      // Enclose every position of each tail and fin, even when both
+      // sinusoids peak together. A change of heading preserves this ball.
+      const { pos, surf } = reefFish(kind)
+      let radius = 0, top = 0, bottom = 0
+      for (let i = 0; i < pos.length / 3; i++) {
+        const flutter = .022 * Math.abs(surf[4*i+2] * surf[4*i+3])
+        const reach = Math.abs(pos[3*i]) + .12*(surf[4*i]+.03) + flutter
+        const y = pos[3*i+1]
+        radius = Math.max(radius, Math.hypot(reach, Math.abs(y)+.6*flutter, pos[3*i+2]))
+        top = Math.max(top, y+.6*flutter)
+        bottom = Math.min(bottom, y-.6*flutter)
+      }
+      return { radius, height: top-bottom }
+    })
+    let worst = Infinity, pairs = 0
+    for (let i = 0; i < fish.length; i++) {
+      const f = fish[i], body = bounds[f.species!]
+      for (const other of fish.slice(i+1)) {
+        if (f.cx !== other.cx || f.cz !== other.cz) continue
+        if (f.beat === other.beat || f.cy === other.cy) throw Error('Identical reef neighbours')
+        // Rotation is common, so at every instant the horizontal chord
+        // is at least this long, even if both fish bob to the same depth.
+        const chord = Math.hypot(f.radius - other.radius*Math.cos(f.phase-other.phase),
+          other.radius*Math.sin(f.phase-other.phase)) * (1-REEF_SWELL)
+        const clear = chord - body.radius * (f.scale+other.scale)
+        worst = Math.min(worst, clear/(body.height*Math.max(f.scale,other.scale)))
+        pairs++
+      }
+    }
+    console.info('Reef pairs', pairs, 'minimum clear heights', worst)
+    expect(pairs).toBeGreaterThan(0)
+    expect(worst).toBeGreaterThanOrEqual(1)
   })
 
   it('packs every visible reef fish exactly once into the draw for its species', () => {
