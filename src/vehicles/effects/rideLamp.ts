@@ -99,12 +99,19 @@ export const RIDE_LAMP_OFF: Readonly<RideLampView> = {
 }
 const view: RideLampView = { ...RIDE_LAMP_OFF }
 
-/** The driver's lamp look this frame. `ride` is true only in the Ride camera. Shared scratch result. */
-export function rideLampView(ride: boolean, out: RideLampView = view): RideLampView {
+/**
+ * The driver's lamp look this frame. `ride` is true only in the Ride camera.
+ * `wetness` (0 in dry air, 1 submerged via `lampWetness(depth)`) smoothly tapers the #912
+ * dry-road boost (`reach`, `farRatio`, `graze`) off under water, where `underwaterBeam` and
+ * `underwaterReachScale` already supply extended range and grazing gain (preventing daylight
+ * seabed washout, horizon glow, and coarse pool step-doubling on phones). Shared scratch result.
+ */
+export function rideLampView(ride: boolean, out: RideLampView = view, wetness = 0): RideLampView {
   out.near0 = RIDE_LAMP_OFF.near0; out.near1 = RIDE_LAMP_OFF.near1
   out.landing = 1; out.spread = 1; out.reach = 1; out.gain = 1
   out.farRatio = 1; out.graze = 0
   if (!ride) return out
+  const dry = 1 - Math.min(1, Math.max(0, Number.isFinite(wetness) ? wetness : 0))
   const look = Math.round(Number(rideLamp.value))
   if (look === 1 || look === 4) {
     const full = Math.max(0.5, Number(rideLampNear.value))
@@ -113,13 +120,13 @@ export function rideLampView(ride: boolean, out: RideLampView = view): RideLampV
   if (look === 2 || look === 4) {
     out.landing = Math.max(1, Number(rideLampThrow.value))
     out.spread = out.landing > 1 ? RIDE_THROW_SPREAD : 1
-    out.reach = Math.max(1, Number(rideLampReach.value))
-    out.graze = Math.min(1, Math.max(0, Number(rideLampGraze.value)))
+    out.reach = 1 + (Math.max(1, Number(rideLampReach.value)) - 1) * dry
+    out.graze = Math.min(1, Math.max(0, Number(rideLampGraze.value))) * dry
   }
   if (look === 3 || look === 4) {
     out.gain = Math.min(1, Math.max(0, Number(rideLampDim.value)))
     if (look === 4 && out.gain > 0) {
-      out.farRatio = Math.max(1, Number(rideLampFar.value) / out.gain)
+      out.farRatio = 1 + (Math.max(1, Number(rideLampFar.value) / out.gain) - 1) * dry
     }
   }
   return out

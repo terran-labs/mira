@@ -53,7 +53,7 @@ import { applyCurve } from '../../world/curve'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import type { LampCave } from '../../world/terrain/caves/lampCave'
 import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
-import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
+import { groundHit, lampAxis, lampRangeScale, lampWetness, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
 import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
@@ -76,9 +76,9 @@ export const groundPools = defineParam({
   default: 1, min: 0, max: 2, step: 0.05,
 })
 
-// A 60 m lamp with a 30 degree spread fits within 36 cells even at 2 m cave-mouth refinement.
-// Open-ground pools stay on the usual 4 m lattice; finer worlds use a power-of-two multiple of pitch.
-const MAX_CELLS = 36
+// 44 cells at 4 m pitch covers 172 m without step-doubling, keeping every vehicle's pool flush
+// with the 4 m terrain/seabed grid both on dry Ride beams and underwater (up to 150 m on Jet).
+const MAX_CELLS = 44
 const VERTS = (MAX_CELLS + 1) ** 2, INDICES = MAX_CELLS ** 2 * 6
 /** Metres above the ground the patch is laid, against flicker with the terrain's own surface. */
 const LIFT = 0.06
@@ -227,7 +227,7 @@ export class GroundPools {
       if (distSq > POOL_RANGE_SQ) continue
       const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
       const strength = s.strength * fade, near0 = s.near0 ?? 0, near1 = s.near1 ?? 0
-      const farRatio = s.farRatio ?? 1, graze = s.graze ?? 0
+      const rawFarRatio = s.farRatio ?? 1, rawGraze = s.graze ?? 0
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
       // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
@@ -241,10 +241,20 @@ export class GroundPools {
       const lz = o.position.z + uyZ * py + uzZ * pz
       lamp.set(lx, ly, lz)
       let scale = 1
-      if (underwaterReachScale.value > 1 && groundAt) {
+      let submerged = 0
+      if (groundAt) {
         const level = heightAt(lx, lz)
-        if (level > ly && level > groundAt(lx, lz) + .01) scale = lampRangeScale(level - ly)
+        if (level > ly && level > groundAt(lx, lz) + .01) {
+          const depth = level - ly
+          submerged = lampWetness(depth)
+          if (underwaterReachScale.value > 1) scale = lampRangeScale(depth)
+        }
       }
+      // Underwater pools already receive `rangeGain = scale^2` in the shader; taper #912's dry-road
+      // `farRatio` and `graze` off smoothly on submergence so they never double-stack (#912).
+      const dryShare = 1 - submerged
+      const farRatio = 1 + (rawFarRatio - 1) * dryShare
+      const graze = rawGraze * dryShare
       const reach = pose.reach * scale
       lampAxis(pose, lower, scale)
       const lay = lower.y, laz = lower.z
@@ -398,7 +408,11 @@ export class GroundPools {
                 const geomNL = (dy - dx * sxV - dz * szV) / (dist * Math.hypot(sxV, 1, szV))
                 if (geomNL > 1e-4) {
                   const lifted = rideGrazingIncidence(geomNL, dist, near1, graze)
-                  d[o + STRENGTH] *= Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL)
+                  // Fade vertex grazing gain softly near backface crests (geomNL < 0.015) so rough
+                  // hill crests never bleed an 8x vertex multiplier onto adjacent steep faces (#912).
+                  const crestFade = geomNL < 0.015 ? geomNL * (1 / 0.015) : 1
+                  const gain = 1 + (Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL) - 1) * crestFade
+                  d[o + STRENGTH] *= gain
                 }
               }
             }

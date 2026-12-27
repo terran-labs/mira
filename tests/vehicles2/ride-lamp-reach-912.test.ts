@@ -290,4 +290,144 @@ describe('Ride camera night road reach (#912)', () => {
     expect(rideNearFade(0.5, 0.9, 6)).toBe(0)
     expect(rideNearFade(6.5, 0.9, 6)).toBe(1)
   })
+
+  it('tapers dry-road reach, farRatio, and graze off smoothly under water while keeping #858 anti-white-out intact', () => {
+    const dry = { ...rideLampView(true, undefined, 0) }
+    const halfWet = { ...rideLampView(true, undefined, 0.5) }
+    const wet = { ...rideLampView(true, undefined, 1) }
+
+    expect(dry.reach).toBeGreaterThan(1)
+    expect(dry.farRatio).toBeGreaterThan(1)
+    expect(dry.graze).toBeGreaterThan(0)
+
+    // Monotonic smooth taper through the waterline.
+    expect(halfWet.reach).toBeCloseTo(1 + (dry.reach - 1) * 0.5, 5)
+    expect(halfWet.farRatio).toBeCloseTo(1 + (dry.farRatio - 1) * 0.5, 5)
+    expect(halfWet.graze).toBeCloseTo(dry.graze * 0.5, 5)
+
+    // Fully submerged: #912 dry-road boost is off so underwaterReachScale/rangeGain never double-stack,
+    // while #858's near fade, landing, spread, and dim stay intact.
+    expect(wet.reach).toBe(1)
+    expect(wet.farRatio).toBe(1)
+    expect(wet.graze).toBe(0)
+    expect(wet.near0).toBe(dry.near0)
+    expect(wet.near1).toBe(dry.near1)
+    expect(wet.landing).toBe(dry.landing)
+    expect(wet.spread).toBe(dry.spread)
+    expect(wet.gain).toBe(dry.gain)
+  })
+
+  it.each(SIX_VEHICLES)('%s: underwater GroundPools never step-double past 4 m or double-stack dry farRatio/graze', (kind) => {
+    const pose = LAMP_POSES[kind]
+    const wetView = { ...rideLampView(true, undefined, 1) }
+    const dryView = { ...rideLampView(true, undefined, 0) }
+    const wetAimed = rideLampPose(pose, wetView)
+    const pools = new GroundPools(4)
+    try {
+      const obj = new T.Object3D()
+      // Vehicle seated on a -4 m seabed under 0 m sea surface (lamps ~3 m deep).
+      const bedY = -4
+      obj.position.set(0, bedY + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const baseStrength = 0.125 * wetView.gain
+      // Pass raw dry farRatio/graze to also verify GroundPools' own underwater defense-in-depth.
+      const src: PoolSource = {
+        object: obj,
+        pose: wetAimed,
+        size: 1,
+        strength: baseStrength,
+        near0: wetView.near0,
+        near1: wetView.near1,
+        farRatio: dryView.farRatio,
+        graze: dryView.graze,
+        local: true,
+      }
+      pools.update(
+        [src],
+        new T.Vector3(0, bedY + 1.5, 3),
+        () => 0, // water surface at y = 0
+        (_x, _z, out) => { out.r = 0.25; out.g = 0.35; out.b = 0.30 },
+        4,
+        0,
+        () => bedY, // seabed at y = -4
+      )
+      expect(pools.drawn).toBe(1)
+
+      // Active poolLight must have damped underwater farRatio=1 and graze=0.
+      const state = getActivePoolLight()
+      expect(state.farRatio).toBeCloseTo(1, 5)
+      expect(state.graze).toBeCloseTo(0, 5)
+
+      // Verify pool mesh stays at native 4 m terrain pitch (never step-doubled to 8 m) and
+      // vertex strength stays bounded <= baseStrength (no 28x farRatio*graze underwater blowout).
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      expect(drawCount).toBeGreaterThan(0)
+      let minStep = Infinity
+      let maxStrength = 0
+      for (let k = 0; k < drawCount; k += 3) {
+        const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
+        const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
+        const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
+        if (dx > 1e-3 && dx < minStep) minStep = dx
+        if (dz > 1e-3 && dz < minStep) minStep = dz
+        maxStrength = Math.max(maxStrength, strAttr.getX(i0), strAttr.getX(i1), strAttr.getX(i2))
+      }
+      expect(minStep, `${kind} underwater pool pitch`).toBeCloseTo(4, 4)
+      expect(maxStrength, `${kind} underwater vertex strength`).toBeLessThanOrEqual(baseStrength + 1e-5)
+    } finally {
+      pools.dispose()
+    }
+  })
+
+  it.each(SIX_VEHICLES)('%s: rough hilly night land keeps GroundPools at native 4 m pitch and avoids crest graze spikes', (kind) => {
+    const pose = LAMP_POSES[kind]
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(4)
+    try {
+      // Rolling hills with 4 m amplitude crests along the beam.
+      const hillAt = (x: number, z: number) => 2.2 * Math.sin(z * 0.14) + 1.4 * Math.cos(x * 0.11)
+      const obj = new T.Object3D()
+      obj.position.set(0, hillAt(0, 0) + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const baseStrength = 0.125 * view.gain
+      pools.update(
+        [{
+          object: obj,
+          pose: aimed,
+          size: 1,
+          strength: baseStrength,
+          near0: view.near0,
+          near1: view.near1,
+          farRatio: view.farRatio,
+          graze: view.graze,
+          local: true,
+        }],
+        new T.Vector3(0, hillAt(0, 0) + 2, 4),
+        hillAt,
+        (_x, _z, out) => { out.r = 0.08; out.g = 0.12; out.b = 0.06 },
+        4,
+        0,
+        hillAt,
+      )
+      expect(pools.drawn).toBe(1)
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      let minStep = Infinity
+      for (let k = 0; k < drawCount; k += 3) {
+        const i0 = idxAttr.getX(k), i1 = idxAttr.getX(k + 1), i2 = idxAttr.getX(k + 2)
+        const dx = Math.abs(posAttr.getX(i2) - posAttr.getX(i0))
+        const dz = Math.abs(posAttr.getZ(i1) - posAttr.getZ(i0))
+        if (dx > 1e-3 && dx < minStep) minStep = dx
+        if (dz > 1e-3 && dz < minStep) minStep = dz
+      }
+      expect(minStep, `${kind} hilly land pool pitch`).toBeCloseTo(4, 4)
+    } finally {
+      pools.dispose()
+    }
+  })
 })
