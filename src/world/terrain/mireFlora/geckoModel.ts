@@ -5,6 +5,8 @@ import { useRoughEnvironment } from '../vegBlend'
 import { fixed, strand, type Hold } from '../../creatures/worldFauna/skin'
 import { Sculpt, scenery, joint, color, mix, smooth, sides, type Coat, type Socket, type Paint } from '../../creatures/worldFauna/sculpt'
 import { animalOutput } from '../../../fx/post/animalHistory'
+import { mossLight } from './geckoLight'
+import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
 
 const V = T.Vector3
 
@@ -88,13 +90,25 @@ export function geckoPalette(mobile: boolean) {
   const flash = smoothstep(.9,1,pressure).mul(trunk).mul(smoothstep(0,1,patch).oneMinus())
     .mul(smoothstep(.065,.16,p.y).oneMinus())
   const warm = vec3(1,.48,.12).mul(flash).mul(scales.r.pow(2)).mul(.36)
-  fur.emissiveNode = eye.select(irisColor.mul(.35),warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11))))
+  const moss = mossLight()
+  const day = warm.add(voice.xyz.mul(pouch).mul(scales.r.pow(2)).mul(voice.w.mul(1.38).add(.11)))
+  // Reflect from the patterned skin, leaving the mouth crease dark. The
+  // amber spreads up the sides instead of outlining the underside.
+  const wash = moss.light.mul(pigment.max(0).sqrt().add(.09)).mul(skin)
+  const warmth = smoothstep(.91,1,pressure).mul(trunk).mul(smoothstep(.02,.145,p.y).oneMinus())
+    .mul(smoothstep(.035,.24,p.x.add(.065).abs()).oneMinus())
+  const bellyLight = vec3(1,.51,.15).mul(warmth).mul(scales.r).mul(.16).mul(hotExposureNode())
+  const glint = (iris: T.Node<'vec3'>) => smoothstep(.68,.97,iris.r.min(iris.g).min(iris.b))
+    .mul(hotExposureNode()).mul(.65)
+  const cornea = blend(irisColor.mul(.35),vec3(glint(irisColor)),moss.night)
+  fur.emissiveNode = eye.select(cornea,day.mul(moss.night.oneMinus()).add(wash).add(bellyLight.mul(moss.night)))
+  polished.emissiveNode = vec3(glint(texture(lens,uv()).rgb)).mul(moss.night)
   const fade = uniform(1).onObjectUpdate(({object}) => Number(object?.userData.geckoRoot?.fade ?? 1))
   fur.maskNode = polished.maskNode = lodDitherKeep(fade)
   polished.map = lens
   polished.roughnessNode = smoothstep(.29,.37,uv().sub(.5).length()).mul(.77).add(.18)
   fur.outputNode = polished.outputNode = animalOutput
-  return { fur, polished, paintSteps, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
+  return { fur, polished, moss, paintSteps, dispose() { lens.dispose(); map.dispose(); fur.dispose(); polished.dispose() } }
 }
 
 // The head runs from .27 to .77. The widest section is .42 across and .23 deep.

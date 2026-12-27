@@ -89,6 +89,13 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   let geometry: T.BufferGeometry | undefined
   // Several unequal colonies grow out of the bank. Leave broad gaps and the vehicle approach open.
   const colonies = [[-2.5,-.54,10],[1.57,-2.2,6],[2.31,.8,8],[-1.38,2.38,9],[.43,.05,5]]
+  // The first cushion of each colony anchors its reflected light.
+  let first = 0
+  const centres = colonies.map(([, ,n]) => {
+    const index = first
+    first += n
+    return index
+  })
   const patches = colonies.flatMap(([x,z,n]) => Array.from({length:n}, (_,i) => {
     const a = i*2.39996, spread = Math.sqrt(i)*.31
     const u = x+spread*cos(a), v = z+spread*sin(a)
@@ -147,7 +154,7 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
   warm.visible = warm.frustumCulled = false
   scene.add(warm)
   return {
-    pads, wave, plant,
+    pads, wave, plant, centres,
     detail(mesh: T.InstancedMesh, distance: number) {
       if (geometry) mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
     },

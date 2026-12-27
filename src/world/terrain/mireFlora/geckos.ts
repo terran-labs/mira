@@ -104,6 +104,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   const ground = (x: number,z: number) => under?.ground(x,z) ?? 0
   // Match the final skeleton's 23 matrices in the covered shader warm-up.
   batch.standIn(top,palette.fur,palette.polished,!mobile,23,ground)
+  const lightBank = palette.moss.ground(batch.groundMesh!)
   const meter = { longestMs: 0, totalMs: 0 }
   function* measured(work: Generator<SliceStep,void>) {
     try {
@@ -377,6 +378,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }
       wildlife.contact(dt, seconds)
       batch.sync()
+      lightBank(cast.length,stage?.pads,moss.centres,moss.wave.value)
       footShadows()
     },
     dispose() {

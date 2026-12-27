@@ -15,6 +15,7 @@ import { GeckoConcert } from '../../src/audio/GeckoBand'
 import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wildlifeMarks'
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
+import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 
 const { notes: score, step } = scores[0]
 
@@ -117,6 +118,30 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   expect(wildlifeSourceCount()).toBe(sources)
   expect(wildlifeMarkSourceCount()).toBe(marks)
   expect(scene.children).toHaveLength(0)
+})
+
+it('reuses the ground shadows for reflected light and leaves no pools at dawn', () => {
+  const scene = new T.Scene(), before = skyAccessLight.night
+  const grove = createGrove(scene,terrain('swamp'),()=>0,[])!
+  const g = grove.geckos, site = g.sites[0], shade = g.batch.groundMesh!
+  try {
+    skyAccessLight.night = 0
+    g.update(.016,site,true)
+    const day = shade.count
+    skyAccessLight.night = 1
+    g.update(.016,site,true)
+    expect(shade.count).toBeGreaterThan(day)
+    expect(shade.count).toBeLessThanOrEqual(shade.instanceMatrix.count)
+    for (let i=day;i<shade.count;i++) {
+      const m = new T.Matrix4()
+      shade.getMatrixAt(i,m)
+      expect(m.elements.every(Number.isFinite)).toBe(true)
+      expect(shade.geometry.getAttribute('mossPool').getW(i)).toBeGreaterThan(0)
+    }
+    skyAccessLight.night = 0
+    g.update(.016,site,true)
+    expect(shade.count).toBe(day)
+  } finally { skyAccessLight.night = before; grove.dispose() }
 })
 
 it('keeps sites searchable before sculpting and seats a nearby band before uncovering it', async () => {
