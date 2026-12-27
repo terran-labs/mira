@@ -1642,6 +1642,9 @@ def work(hours, memory):
                 if not start(job, accept, kinds, fresh, past=why):
                     continue  # dropped a moment ago, or skipped as stale
                 started += 1
+                if quiet_for([job]):  # nothing starts behind it in this pass, in no lane; its own jobs do in the next one
+                    line = []
+                    break
                 if alone(job):
                     break
             # The fast lane, after the ordinary line had its turn. `line` is the whole line: `order` is empty while the
