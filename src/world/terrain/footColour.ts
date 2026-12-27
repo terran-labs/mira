@@ -90,7 +90,7 @@ export class FootColour extends THREE.Node {
     return smoothstep(75, 94, d.x.max(d.y))
   }
 
-  sample(xz: N): N {
+  sampleGround(xz: N): N {
     const delta = xz.sub(this.centre).toVar()
     const st = texels(delta).div(SIZE).add(0.5)
     return this.atlas.sample(st).level(float(0)).rgb.mul(this as N)

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
+import { command } from '../../src/ui/searchVocabulary'
 import { LobbySpotlight, rankSpotlightResults } from '../../src/ui/galaxy/LobbySpotlight'
 
 it('keeps exact labels and label words ahead of twelve earlier incidental matches', () => {
@@ -20,6 +21,9 @@ it('ignores the selector used to locate a setting', () => {
 
 class SpotlightElement extends EventTarget {
   dataset: Record<string, string> = {}
+  innerHTML = ''
+  textContent = ''
+  onclick?: () => void
   value = ''
   open = false
   hidden = false
@@ -44,7 +48,7 @@ class SpotlightElement extends EventTarget {
   }
 }
 
-function openSpotlight() {
+function openSpotlight(quick = false) {
   const dialog = new SpotlightElement(), opener = new SpotlightElement()
   const control = new SpotlightElement(), slot = new SpotlightElement()
   vi.stubGlobal('document', {
@@ -53,7 +57,8 @@ function openSpotlight() {
   })
   const abort = new AbortController(), closed = vi.fn()
   const spotlight = new LobbySpotlight(new SpotlightElement() as unknown as HTMLElement, abort.signal, {
-    settings: () => [{ kind: 'setting', id: 'fps', label: 'Frame rate cap', detail: 'Graphics',
+    actions: () => [command('help', 'Help & Controls', () => spotlight.showHelp())],
+    settings: () => [{ kind: 'setting', id: quick ? 'frame-cap' : 'fps', label: 'Frame rate cap', detail: 'Graphics',
       control: control as unknown as HTMLElement, activate: control.focus }],
     savedWorlds: () => [],
     publicResults: async () => [],
@@ -84,6 +89,48 @@ it('keeps the active editor in place when directory results arrive and returns i
     f.abort.abort()
     vi.useRealTimers()
   }
+})
+
+it('opens the shared guide below Quick settings and returns to the same editor', () => {
+  const f = openSpotlight(true)
+  try {
+    const groups = f.dialog.querySelector('[role=grid]').children
+    expect(groups[0].children[0].textContent).toBe('Quick settings')
+    const button = groups[1].children[0].children[0].children[0]
+    expect(button.children[0].textContent).toBe('Help & Controls')
+    button.onclick!()
+    expect(f.dialog.dataset.guide).toBe('open')
+    const guide = f.dialog.querySelector('.spotlight-guide').innerHTML
+    expect(guide).toContain('>H</kbd></span>horn')
+    expect(guide).toContain('>T</kbd></span>hold for Quick Ride Scope')
+    expect(guide).toContain('Ways to play')
+    expect(guide).not.toContain('<img')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.dialog.dataset.guide).toBeUndefined()
+    expect(f.spotlight.open).toBe(true)
+    expect(f.slot.replaceWith).not.toHaveBeenCalled()
+  } finally { f.abort.abort() }
+})
+
+it.each(['help', 'controls', 'keybinds'])('opens %s on Enter and isolates Escape', query => {
+  const f = openSpotlight()
+  try {
+    f.input.value = query
+    f.input.dispatchEvent(new Event('input'))
+    const enter = () => f.input.dispatchEvent(Object.assign(new Event('keydown'), { key: 'Enter' }))
+    enter()
+    expect(f.dialog.dataset.guide).toBe('open')
+    f.dialog.querySelector('.spotlight-back').onclick!()
+    expect(f.input.value).toBe(query)
+    enter()
+    const escape = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    f.dialog.dispatchEvent(escape)
+    expect(escape.defaultPrevented).toBe(true)
+    expect(f.spotlight.open).toBe(false)
+    expect(f.closed).toHaveBeenCalledOnce()
+    expect(f.opener.focus).toHaveBeenCalledOnce()
+    expect(f.dialog.dataset.guide).toBeUndefined()
+  } finally { f.abort.abort() }
 })
 
 it.each(['', 'frame rate'])('closes Spotlight and restores focus on the first Escape (%s)', query => {

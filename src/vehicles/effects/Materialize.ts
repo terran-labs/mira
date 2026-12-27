@@ -54,7 +54,8 @@ import {PAD_DECK_RADIUS} from '../../world/terrain/roadConstants'
 import {Fn,If,float,mix,vec3,vec4} from 'three/tsl'
 import { fastFractal3 } from './fastFractal'
 import type {CoveredWarm,Game,System} from '../../core/Game'
-import {GROUP_VEHICLE,RAPIER} from '../../core/physics'
+import {GROUP_VEHICLE,GROUP_WHEEL,RAPIER} from '../../core/physics'
+import {holdWheelContacts,spillWheelContacts} from '../chassis/VehicleContact'
 import type {Terrain} from '../../world/Terrain'
 import {activeVehicles,REST_HEIGHT,VehicleHidden,type Vehicle} from '../Vehicle'
 import {STACK_SPILL_SPEED,stackSpill} from '../../world/terrain/spawn'
@@ -262,6 +263,7 @@ export function worldEntryMaterializeOptions(heading?:number):MaterializeOptions
 
 export class Materialize implements System {
   private readonly holds:Hold[]=[]
+  private readonly spills=new Map<Vehicle,{hold:Hold;below:Vehicle;elapsed:number}>()
   onCue:MaterializeCueHandler|undefined
   /** The cloud's particles. Rebuilt only when the graphics level changes. */
   cloud!:ParticleBatch
@@ -432,6 +434,7 @@ export class Materialize implements System {
    * it again during a hold starts the hold over from now, and both promises resolve together.
    */
   begin(vehicle:Vehicle,options:MaterializeOptions={}):Promise<void> {
+    this.endSpill(vehicle)
     const seconds=Math.max(0,options.holdSeconds??materializeHold.value)
     const hover=Math.max(0,options.hover??materializeHover.value)
     const body=vehicle.body
@@ -538,11 +541,25 @@ export class Materialize implements System {
 
   /** End `vehicle`'s materialization now, releasing it if held. Safe if it is not materializing. */
   cancel(vehicle:Vehicle):void {
+    this.endSpill(vehicle)
     const hold=this.find(vehicle)
     if(hold)this.release(hold,false)
   }
 
   fixedUpdate(dt:number):void {
+    if(this.spills.size)for(const [vehicle,spill] of this.spills){
+      spill.elapsed+=dt
+      const {hold,below}=spill
+      if(spill.elapsed>=1||!this.alive(hold)||below.detached||!below.body.isValid()){
+        this.endSpill(vehicle)
+        continue
+      }
+      // The hulls separate before the trailing tyres clear the roof. Restore solid
+      // contact promptly, but keep just this pair off each other's suspension.
+      if(hold.colliderGroups.length&&(spill.elapsed>=.5||!this.overlapsRoof(hold,below)))this.restoreHoldColliders(hold)
+      const a=vehicle.body.translation(),b=below.body.translation()
+      if(Math.hypot(a.x-b.x,a.z-b.z)>vehicle.standingPlan().radius+below.standingPlan().radius)this.endSpill(vehicle)
+    }
     if(this.holds.length===0)return
     for(let i=this.holds.length-1;i>=0;i--){
       const hold=this.holds[i]
@@ -672,6 +689,7 @@ export class Materialize implements System {
   }
 
   dispose():void {
+    for(const vehicle of this.spills.keys())this.endSpill(vehicle)
     for(let i=this.holds.length-1;i>=0;i--)this.release(this.holds[i],false)
     this.terrain.setPadArrivalGlow?.(0)
     this.cloud.dispose()
@@ -762,16 +780,20 @@ export class Materialize implements System {
   private maskHoldColliders(hold:Hold):void {
     if(hold.colliderGroups.length>0||!this.alive(hold))return
     const b=hold.vehicle.body
+    // Ignore roofs under our wheels and hide our hull and canopy from other wheels.
+    holdWheelContacts(b,true)
+    const mask=GROUP_VEHICLE|GROUP_WHEEL
     for(let i=0;i<b.numColliders();i++){
       const collider=b.collider(i)
       const original=collider.collisionGroups()
       hold.colliderGroups.push({collider,groups:original})
-      if((original&GROUP_VEHICLE)!==0)collider.setCollisionGroups(original&~GROUP_VEHICLE)
+      if(original&mask)collider.setCollisionGroups(original&~mask)
     }
   }
 
-  /** Restore every collider's exact collision groups when a hold ends. */
+  /** Restore every collider's exact collision groups after the hold and any roof overlap. */
   private restoreHoldColliders(hold:Hold):void {
+    holdWheelContacts(hold.vehicle.body,false)
     if(hold.colliderGroups.length===0)return
     const saved=hold.colliderGroups.splice(0)
     if(!this.alive(hold))return
@@ -787,10 +809,10 @@ export class Materialize implements System {
    * drove under the hologram during the hold), spill sideways on release so we land beside it on
    * four wheels instead of pinning its roof down into a two-wheel crawl (#1197).
    */
-  private occupiedRoofSpill(hold:Hold):void {
+  private occupiedRoofSpill(hold:Hold):Vehicle|undefined {
     if(!hold.holds||hold.departing||hold.linvel.lengthSq()>0)return
     const world=this.game.world,scene=this.game.scene,size=this.terrain.wrapSize??0,p=hold.point
-    let nearestDistSq=3.2*3.2,dxBest=0,dzBest=0,found=false
+    let nearestDistSq=3.2*3.2,dxBest=0,dzBest=0,below:Vehicle|undefined
     for(const other of activeVehicles){
       if(other===hold.vehicle||other.detached)continue
       if(other.object.parent!==scene||(other as unknown as {game?:Game}).game?.world!==world)continue
@@ -802,9 +824,9 @@ export class Materialize implements System {
       const dx=size>0?wrapDelta(op.x,p.x,size):p.x-op.x
       const dz=size>0?wrapDelta(op.z,p.z,size):p.z-op.z
       const dSq=dx*dx+dz*dz
-      if(dSq<nearestDistSq){nearestDistSq=dSq;dxBest=dx;dzBest=dz;found=true}
+      if(dSq<nearestDistSq){nearestDistSq=dSq;dxBest=dx;dzBest=dz;below=other}
     }
-    if(!found)return
+    if(!below)return
     // Hover height (1.05 m) leaves little vertical margin over a roof below, so add a short
     // upward pop alongside the lateral spill so wide hulls (Omega/Cyber) clear the roof cleanly.
     const spillSpeed=Math.max(STACK_SPILL_SPEED,5.5),spillUp=3.0
@@ -816,6 +838,29 @@ export class Materialize implements System {
       const hLen=Math.hypot(spill.vx,spill.vz)||1
       hold.linvel.set((spill.vx/hLen)*spillSpeed,spillUp,(spill.vz/hLen)*spillSpeed)
     }
+    return below
+  }
+
+  private overlapsRoof(hold:Hold,below:Vehicle):boolean {
+    if(!this.alive(hold)||below.detached)return false
+    const body=below.body
+    if(this.game.world.getRigidBody(body.handle)!==body||!body.isEnabled())return false
+    for(const {collider,groups} of hold.colliderGroups){
+      if(!(groups&GROUP_VEHICLE)||!collider.isValid()||collider.isSensor()||!collider.isEnabled())continue
+      for(let i=0;i<body.numColliders();i++){
+        const roof=body.collider(i)
+        if(!roof.isSensor()&&roof.isEnabled()&&collider.contactCollider(roof,0))return true
+      }
+    }
+    return false
+  }
+
+  private endSpill(vehicle:Vehicle):void {
+    const spill=this.spills.get(vehicle)
+    if(!spill)return
+    this.spills.delete(vehicle)
+    spillWheelContacts(vehicle.body,spill.below.body,false)
+    this.restoreHoldColliders(spill.hold)
   }
 
   /** Put the body exactly at the hold pose with no motion. */
@@ -829,9 +874,15 @@ export class Materialize implements System {
   private release(hold:Hold,cue:boolean):void {
     if(this.alive(hold)&&hold.holds){
       const b=hold.vehicle.body
-      this.occupiedRoofSpill(hold)
+      const below=this.occupiedRoofSpill(hold)
       this.pin(hold)
-      this.restoreHoldColliders(hold)
+      // Resolving a deep overlap at release can roll a wide skid back onto the parked
+      // truck (#1369). Let the existing spill move the hull clear first. The ground
+      // stays solid. Bound the mask even if a wall stops the sideways motion.
+      if(cue&&below&&this.overlapsRoof(hold,below)){
+        spillWheelContacts(b,below.body,true)
+        this.spills.set(hold.vehicle,{hold,below,elapsed:0})
+      }else this.restoreHoldColliders(hold)
       if(b.bodyType()!==hold.type)b.setBodyType(hold.type,true)
       b.setLinvel(hold.linvel,true);b.setAngvel(hold.angvel,true)
     }
@@ -854,7 +905,7 @@ export class Materialize implements System {
   private finish(hold:Hold,released=false):void {
     // Every interrupted hold must stop its looping sound, including removed bodies.
     if(!released)this.cue('materializeCancel',hold)
-    this.restoreHoldColliders(hold)
+    if(!this.spills.has(hold.vehicle))this.restoreHoldColliders(hold)
     hold.look?.cancel();hold.look=null
     const i=this.holds.indexOf(hold)
     if(i>=0)this.holds.splice(i,1)

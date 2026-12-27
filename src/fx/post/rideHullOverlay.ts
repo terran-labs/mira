@@ -37,7 +37,6 @@ function makeDummyColor(): THREE.DataTexture {
 function makeDummyDepthTarget(): { target: THREE.RenderTarget; depth: THREE.DepthTexture } {
   const depth = new THREE.DepthTexture(1, 1)
   depth.name = 'ride-hull-dummy-depth'
-  depth.isRenderTargetTexture = true
   depth.wrapS = THREE.ClampToEdgeWrapping
   depth.wrapT = THREE.ClampToEdgeWrapping
   // Attach to a 1x1 single-sample RenderTarget (samples: 0) so WebGPU never infers
@@ -547,7 +546,6 @@ export class RideHullOverlayPass {
       const depthTex = new THREE.DepthTexture(w, h)
       depthTex.name = 'ride-hull-depth'
       depthTex.type = depthType
-      depthTex.isRenderTargetTexture = true
       depthTex.wrapS = THREE.ClampToEdgeWrapping
       depthTex.wrapT = THREE.ClampToEdgeWrapping
       stampSwappableTexture(rt.texture, false)

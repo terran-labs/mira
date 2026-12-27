@@ -17,7 +17,7 @@ import { liquidSelected } from './glassMaterial'
 import { CREATOR_KEY_EVENT } from '../core/creatorKey'
 import { VEHICLE_ACCESS_EVENT } from '../vehicles/available'
 import { PORTAL_OPENED, PORTAL_TITLE } from './creatorKeyRow'
-import { bindPortalHeading, matchesPortalSearch, openPortal, PORTAL_SEARCH_DETAIL, PORTAL_SEARCH_ID, PORTAL_SEARCH_KEYWORDS } from './creatorReveal'
+import { bindPortalHeading, matchesPortalSearch, openPortal, PORTAL_SEARCH_DETAIL, PORTAL_SEARCH_ID } from './creatorReveal'
 import { longFrames } from '../core/longFrames'
 import { cancelStartupPlayRequest, recordEntryStep, recordStartupPlayRequest, recordStartupReveal } from '../core/diagnostics'
 import { clearShaderCoveredPredicate, markShaderReveal, setShaderCoveredPredicate } from '../core/diagnosticShaders'
@@ -56,7 +56,7 @@ import { mountSidebarResize } from './sidebarWidth'
 import { VEHICLE_GLYPHS, configOption, createTintControls, readVehicleChoice, resetTintFor, saveVehicleChoice, setTintFor, tintFor, vehicleConfigFor, vehicleOption, PLAY_VEHICLES, playVehicles, type TintKey, type VehicleChoice } from './VehicleChoice'
 import { resolveVehicleConfig, vehicleConfigs, type VehicleConfig } from '../vehicles/configs'
 import { SlidingPanels } from './SlidingPanels'
-import { activePlayersLabel, populationLabel, PresenceFeed, type Populations } from './galaxy/presence'
+import { activePlayersLabel, populationLabel, type Populations } from './galaxy/presence'
 import { BiomeBanner } from './galaxy/BiomeBanner'
 import { mountLobbyTotals } from './galaxy/LobbyTotals'
 import type { LobbyPopulationSnapshot } from '../../shared/lobbyPopulation'
@@ -70,7 +70,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -82,7 +82,9 @@ import { LobbySettings } from './LobbySettings'
 import { LobbySpotlight, type SpotlightResult } from './galaxy/LobbySpotlight'
 import { SEARCH_TOOLS, bindSearchClear } from './searchField'
 import { preventPanelZoom } from './panelZoom'
-import { fullscreenButton } from './fullscreen'
+import { fullscreenButton, canToggleFullscreen, toggleFullscreen } from './fullscreen'
+import { command, callFriends, searchText, type SearchAction } from './searchVocabulary'
+import { accessoriesOf, newAccessoryState } from '../vehicles/accessories'
 import { WorldGuide } from './finder/WorldGuide'
 import { GuideArrow } from '../world/guide/GuideArrow'
 import { isBelow, offsetTo, toGo, whereWord } from '../world/guide/worldIndex'
@@ -113,7 +115,7 @@ import { LOBBY_ORBIT_HIDDEN, lobbyOrbitPlanets } from '../world/planets'
 import { graphicsLevel, levelNumber, qualityBudget, qualityLevel as qualityParam, thermalGuard, LEVELS, type QualityLevel } from '../core/quality'
 import { CockpitZoomHud } from './CockpitZoomHud'
 import { cockpitZoomDial, camMode, camDistance, camFov, camHeight, camOffset, cameraModeName, normalizeCameraMode } from '../core/ChaseCamera'
-import { CAMERA_MODE } from '../core/cameraModes'
+import { CAMERA_MODE, CAMERA_MODE_CHOICES } from '../core/cameraModes'
 import { rideVehicleVisibility, rideVisibilityMix } from '../vehicles/effects/rideVisibility'
 import { arrivalPath } from '../core/arrival'
 import { recipeKeys, applyPlanet, biomeLine, currentPlanet, currentWorldName, encodeWorld, freshAlpineSettings, freshAlpineWorldCode, hasAlpineWorldSettings, planetById, randomSeed } from '../world/planets'
@@ -130,7 +132,7 @@ import type { ParamPanel } from './ParamPanel'
 import { MatchHud, type MatchState } from './MatchHud'
 import { aboutHtml, fillUpdates, githubReleasesHtml, showAboutTab, updatesSheetHtml, type AboutTab } from './updates/about'
 import { mountWelcome, WELCOME_WIDTH, type Welcome } from './welcome/welcome'
-import { KEEP_WIDTH, mountKeep, type KeepView } from './keep/keep'
+import { KEEP_WIDTH, mountKeep, starField, type KeepView } from './keep/keep'
 import { mountMobileNudge, type MobileNudgeView } from './keep/mobileNudge'
 import { isMobilePwaPlatform, pwaInstall } from './pwa/install'
 import { LobbySheet } from './LobbySheet'
@@ -381,6 +383,7 @@ export interface CinematicCamera {
   readonly linkLens?: { x: number; y: number; z: number; yaw: number; pitch: number } | null
   orbitWhilePaused?(dx: number, dy: number): boolean
   zoomWhilePaused?(deltaY: number, deltaMode?: number, source?: 'wheel' | 'pinch'): boolean
+  readonly isScopeHeld?: boolean
   readonly livePhotoActive?: boolean
   enterLivePhoto?(): boolean
   exitLivePhoto?(blendSeconds?: number): boolean
@@ -408,7 +411,6 @@ export class Shell implements System {
   private twinChooserWorld?: string
   private twinChooserOpener?: HTMLElement
   private twinPadButtons: readonly boolean[] = []
-  private flatTwinPresence?: PresenceFeed
   private readonly abort = new AbortController()
   private creationOpen = false
   onForgeCover: ((covered: boolean) => void) | undefined
@@ -471,7 +473,7 @@ export class Shell implements System {
   onRaceLeave?: () => void
   onRaceCancel?: () => void
   private telemetry: { speed: number; altitude: number; thrust?: number; thrustHeld?: boolean; seaAltitude: number } = { speed: 0, altitude: 0, seaAltitude: 0 }
-  /** The 3D galaxy: the lobby. Absent only where WebGL 2 is, and then the game cannot draw either. */
+  /** Owns the lobby renderer, including recovery when graphics are unavailable. */
   private galaxy?: Galaxy
   /** Arrived by an invite link that names a world: that world is the one to enter. */
   private readonly invited = new URLSearchParams(location.search).has('world')
@@ -608,7 +610,6 @@ export class Shell implements System {
     this.element.innerHTML = `<section class="shell-overlay" role="dialog" aria-modal="true" aria-label="Mira lobby">
       <div class="lobby-stage">
       <header class="lobby-brand">${wordmarkSvg('shell-logo')}</header>
-      <p class="lobby-unsupported" hidden>Mira needs WebGL 2. A current Safari, Chrome, Firefox or Edge will run it.</p>
       <div class="lobby-panels" hidden>
         <section data-panel="explore">${heading('Prepare to Explore')}
           <form class="shell-form"><div class="wi-pill-field shell-pill-field"><label class="wi-pill-label" for="shell-name">Name</label><input class="wi-pill-input" id="shell-name" name="playerName" maxlength="24" autocomplete="nickname" placeholder="Explorer"></div>
@@ -801,13 +802,7 @@ export class Shell implements System {
         again.addEventListener('click', () => { this.tips.forget(); this.inspector.setStatus('Tips will show again for each vehicle.') })
         row.append(again); return row
       },
-      searchActions: [{
-        id: PORTAL_SEARCH_ID,
-        label: PORTAL_TITLE,
-        detail: PORTAL_SEARCH_DETAIL,
-        match: matchesPortalSearch,
-        activate: () => this.openPortalFromSearch(),
-      }],
+      searchActions: () => this.searchCommands(),
       // A new player: Game open on a desktop; touch screens and compact desktops start from the list.
       startOpen: this.touch.layout || this.mqCoarse.matches || this.mqCompact.matches ? [] : ['game'],
       startClosed: true,
@@ -974,12 +969,17 @@ export class Shell implements System {
           this.syncPanels()
         }
       },
-      settings: () => [...this.lobbySettings.spotlightSettings(), this.portalSpotlightResult()],
-      placeholder: () => this.playing ? 'Creatures, places, settings' : 'Settings, worlds, players',
+      settings: () => {
+        const results = this.lobbySettings.spotlightSettings()
+        if (this.playing) this.inspector.addSearchSettings(results, id => this.showCard(id))
+        return results
+      },
+      actions: () => this.searchCommands(),
+      placeholder: () => this.playing ? 'Actions, places, settings' : 'Settings, worlds, players',
       places: query => this.placeResults(query),
       controlsMounted: () => this.lobbySettings.syncSearchControls(),
       savedWorlds: () => {
-        // In a world, Search finds settings only: a saved or public world is the lobby's to open.
+        // Saved and public worlds can only be opened from the lobby.
         if (this.playing) return []
         try {
           return this.savedWorlds.read().entries.map(entry => ({
@@ -1549,17 +1549,116 @@ export class Shell implements System {
   private readonly playWelcome: Welcome
   private readonly updatesSheet: LobbySheet
   private get lobbySheets(): LobbySheet[] { return [this.aboutSheet, this.keepSheet, this.updatesSheet] }
-  /** Universal Search entry that opens the Dimensional portal from Lobby or in-world Search (#1367). */
-  private portalSpotlightResult(): SpotlightResult {
-    return {
-      kind: 'setting',
-      id: PORTAL_SEARCH_ID,
-      label: PORTAL_TITLE,
-      detail: PORTAL_SEARCH_DETAIL,
-      keywords: PORTAL_SEARCH_KEYWORDS,
-      match: matchesPortalSearch,
-      activate: () => this.openPortalFromSearch(),
+  /** Build from live choices. The same commands serve the rail and Search Mira. */
+  private searchCommands(): SearchAction[] {
+    const showGuide = () => {
+      // The sidebar shares these commands with the already open Search dialog.
+      if (this.lobbySpotlight.open || this.openSearch(this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!)) {
+        this.lobbySpotlight.showHelp()
+      }
     }
+    const actions: SearchAction[] = [
+      { id: PORTAL_SEARCH_ID, label: PORTAL_TITLE, detail: PORTAL_SEARCH_DETAIL,
+        match: matchesPortalSearch, activate: () => this.openPortalFromSearch() },
+      command('settings', 'Settings', () => this.playing ? this.showCard('performance') : this.lobbySettings.open()),
+      command('help', 'Help & Controls', showGuide),
+      command('scope', 'Quick Ride Scope', showGuide, 'Hold T and scroll to zoom'),
+      command('about', 'Welcome / About', () => this.playing ? this.openAbout() : this.showLobbyAbout()),
+      command('updates', 'Updates', () => this.showUpdates()),
+      command('invite', 'Invite players', () => this.openJoin()),
+      command('presentation', 'Presentation', () => this.setPresentation(!this.presentation)),
+    ]
+    for (const [key, name, id] of [['audio', 'audio', 'audio.muted'], ['music', 'music', 'audio.musicMuted']]) {
+      const setting = params.get(id)
+      if (setting) actions.push(command(key, setting.value ? 'Unmute ' + name : 'Mute ' + name, () => params.set(id, !setting.value)))
+    }
+    if (canToggleFullscreen()) actions.push(command('fullscreen', 'Fullscreen', () => void toggleFullscreen()))
+    if (!this.playing) {
+      actions.push(command('keep', 'Keep Mira', () => this.showLobbyKeep()))
+      for (const world of this.galaxyWorlds) {
+        if (world.forming || world.id !== world.recipe) continue
+        actions.push(command('planet-' + world.id, world.label, () => {
+          if (this.twins) this.actOnTwin(world.id, 'choose')
+          else if (this.galaxy) this.galaxy.activate(world.id)
+          else this.activateGalaxyWorld(world, this.lobbySettings.search)
+        }, 'Choose planet'))
+      }
+      return actions
+    }
+
+    const locked = () => !canEditWorld()
+    const pauseThen = (run: () => void) => { this.requestPause(); if (this.userPaused) run() }
+    // "friends" can also mean Invite. A plain Enter in a world always calls first.
+    actions.unshift(callFriends)
+    actions.push(
+      command('vehicles', 'Switch vehicle', () => this.openVehicleSwitcher()),
+      command('palette', 'Palette', () => this.openColorPalette()),
+      command('randomize', 'Randomize colors', () => this.randomizeTint()),
+      command('pause', 'Pause', () => this.requestPause()),
+      command('daydream', 'Daydream', () => pauseThen(() => this.startDaydreamFromPause())),
+      command('photo', 'Photo Camera', () => this.enterLivePhoto()),
+      command('shot', 'Screenshot', () => pauseThen(() => void this.takeShot())),
+      command('ultrashot', 'UltraShot', () => pauseThen(() => void this.takeShot('ultrashot'))),
+      command('bugshot', 'BugShot', () => pauseThen(() => void this.takeShot('bugshot'))),
+      command('report', 'Report a bug', () => pauseThen(() => void this.reportSheet.open())),
+      command('players', 'Players', () => this.showCard('players')),
+      command('game', 'Game', () => this.showCard('game')),
+      command('world', 'World', () => this.showCard('world')),
+      command('save', 'Save current world', () => this.saveWorld()),
+      command('leave', 'Leave world', () => this.askExit()),
+    )
+    if (chatLink.available && params.get('chat.show')?.value) {
+      if (params.get('chat.on')?.value) actions.push(command('chat', 'Chat', () => chatLink.open()))
+      if (chatLink.voice) actions.push(command('voice', 'Voice chat', chatLink.voice))
+    }
+    for (const { value, label } of CAMERA_MODE_CHOICES) {
+      actions.push(command('camera-' + value, 'View from ' + label, () => params.set(camMode.def.id, value),
+        'View', undefined, 'view-' + label.toLowerCase()))
+    }
+    for (const { label, value } of modeChoices) {
+      actions.push(command('mode-' + value, label, () => params.set('game.mode', value),
+        locked() ? 'Locked by host' : 'Game mode', locked, label.toLowerCase()))
+    }
+    const race = params.get('race.auto')
+    if (race) actions.push(command('race', 'Landmark races', () => params.set('race.auto', !race.value),
+      locked() ? 'Locked by host' : race.value ? 'Turn off automatic races' : 'Turn on automatic races', locked))
+
+    for (const { id, label } of playVehicles()) {
+      const unavailable = () => !playVehicles().some(vehicle => vehicle.id === id)
+      actions.push(command(id, label, () => this.switchVehicle(id), 'Switch vehicle', unavailable))
+      for (const build of vehicleConfigs(id)) {
+        const config = command(id + '-' + build.id, build.name, () => this.switchVehicle(id, build.id),
+          label, unavailable, build.name.toLowerCase())
+        actions.push({ ...config, match: query => {
+          const q = searchText(query), prefix = searchText(label) + ' '
+          return config.match(q.startsWith(prefix) ? q.slice(prefix.length) : q)
+        } })
+      }
+    }
+    const vehicle = this.drivenVehicle
+    if (vehicle) for (const item of accessoriesOf(vehicle.kind)) {
+      if (item.shown && !item.shown(vehicle)) continue
+      const unavailable = () => vehicle !== this.drivenVehicle || item.shown?.(vehicle) === false ||
+        !!item.read(vehicle, this.game.input.state, newAccessoryState()).unavailable
+      if (item.id === 'crab') {
+        // Q and E are holds. A search press is a short tap and never latches steering.
+        for (const direction of [-1, 1] as const) {
+          const side = direction < 0 ? 'left' : 'right'
+          actions.push(command('crab-' + side, 'Crab Walk ' + side, () => this.game.input.tapCrab(direction),
+            direction < 0 ? 'Hold Q' : 'Hold E', unavailable, 'crab'))
+        }
+      } else {
+        actions.push(command(item.id, item.id === 'flip' ? 'Flip upright' : item.name,
+          () => item.toggle(this.game.input), item.cap, unavailable))
+      }
+    }
+    const rack = this.gearSource()
+    if (rack) for (const id of rack.list()) {
+      const label = rack.labelOf?.(id) ?? id
+      actions.push(command('gear-' + id, id === 'portal' ? 'Equip ' + label : label, () => rack.select(id),
+        'Equip', () => !rack.list().includes(id), id === 'portal' ? 'portal-gun' : id))
+    }
+    return actions
   }
   /** Open the Dimensional portal from Lobby or in-world Search, suspending in-play controls while open (#1367). */
   private openPortalFromSearch(): void {
@@ -2668,7 +2767,7 @@ export class Shell implements System {
     this.biomeBanner?.close(false)
     this.closePlanetDetails()
     if (this.menuVisible && recordStartupReveal()) markShaderReveal()
-    if (this.twins) { this.closeTwinChooser(); this.flatTwinPresence?.setActive(false) }
+    if (this.twins) this.closeTwinChooser()
     this.menuVisible = false; this.overlay.hidden = true; this.overlay.inert = true; if (this.galaxy) this.galaxy.enabled = false
     setNativeGameState(false, 'gameplay')
     this.lobbySettings.close(); for (const sheet of this.lobbySheets) sheet.close()
@@ -3508,7 +3607,9 @@ export class Shell implements System {
   private keydown(event: KeyboardEvent): void {
     if (this.lobbySpotlight?.open) return
     if (this.creationOpen) return
-    if (event.target instanceof Element && event.target.closest('.creator-portal')) return
+    // The rail handles navigation on its own buttons. This listener runs in capture
+    // phase, before their Escape handler and before arrows can capture the cursor.
+    if (event.target instanceof Element && event.target.closest('.creator-portal, .wi-search-actions')) return
     // Waiting for the tap that begins (TapToBegin.ts): that press only begins.
     if (document.documentElement.dataset.boot === 'ready') return
     // Search's shortcut (searchShortcut.ts), in the lobby and in a world; never from a text field,
@@ -3685,7 +3786,7 @@ export class Shell implements System {
       this.inspector.element.querySelector<HTMLInputElement>('.wi-search')!.focus()
       return
     }
-    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && (event.code === 'KeyH' || event.key === '?')) { event.preventDefault(); this.toggleHelp(); return }
+    if (!editing && plainKey && this.started && !this.menuVisible && !event.repeat && event.key === '?') { event.preventDefault(); this.toggleHelp(); return }
     if (!editing && plainKey && this.started && !this.menuVisible && !this.userPaused && !event.repeat && event.code === INTERFACE_KEY && this.capturesCursor) { event.preventDefault(); setInterfaceMode(nextInterfaceMode(interfaceMode.value)); return }
     // A drive key outside any field means the player wants to drive: resume if paused, and
     // capture the cursor (a key press is a gesture). This is also the keyboard-only way back.
@@ -4394,27 +4495,41 @@ export class Shell implements System {
     if (restoreFocus && opener?.tabIndex === 0 && !opener.closest('[hidden], [inert]')) opener.focus({ preventScroll: true })
   }
 
-  private syncTwinLobby(): void {
-    const flat = !this.galaxy?.live
-    if (flat !== this.element.classList.contains('galaxy-flat')) {
-      this.element.classList.toggle('galaxy-flat', flat)
-      if (flat) {
-        for (const chip of this.galaxyChips.values()) {
-          chip.hidden = false
-          chip.disabled = false
-          chip.classList.remove('is-suppressed')
-          chip.tabIndex = 0
-        }
-        for (const key of this.galaxyWorldKeys.values()) {
-          key.disabled = true
-          key.tabIndex = -1
-        }
-      }
+  /** The existing caption buttons keep their world actions and keyboard access during an outage. */
+  private showLobbyRecovery(reason?: LobbyFailure): void {
+    const labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
+    if (!reason && !this.element.classList.contains('galaxy-flat')) return
+    this.element.classList.toggle('galaxy-flat', !!reason)
+    labels.classList.toggle('modal-card', !!reason)
+    if (!reason) {
+      this.overlay.querySelector('.recovery-sky')?.remove()
+      labels.querySelector('.lobby-recovery')?.remove()
+      labels.setAttribute('aria-label', 'Worlds. Drag to look around.')
+      return
     }
-    const labels = this.element.querySelector('.galaxy-labels')!
-    const description = flat ? 'Worlds' : 'Worlds. Drag to look around.'
-    if (labels.getAttribute('aria-label') !== description) labels.setAttribute('aria-label', description)
-    this.flatTwinPresence?.setActive(flat && this.lobbyPresenceVisible() && !document.hidden)
+    if (!labels.querySelector('.lobby-recovery')) {
+      // Use the same seeded stars as Keep Mira. No GPU context or network request.
+      this.overlay.insertAdjacentHTML('afterbegin', `<svg class="recovery-sky" aria-hidden="true" viewBox="0 0 1200 900" preserveAspectRatio="xMidYMid slice">${starField(37, 1250, 0, 0, 1200, 900)}</svg>`)
+      labels.insertAdjacentHTML('afterbegin', `<div class="lobby-recovery">
+        <p role="status"></p>
+        <button type="button" class="panel-action is-primary">Retry 3D Lobby</button>
+        <span>Or choose a world</span>
+      </div>`)
+      labels.querySelector('.lobby-recovery button')!.addEventListener('click', () => this.galaxy?.retryLobby())
+    }
+    labels.querySelector('.lobby-recovery p')!.textContent = reason === 'shader'
+      ? 'Your browser couldn’t draw the solar system.'
+      : 'Your browser couldn’t start WebGL 2 for the lobby.'
+    labels.setAttribute('aria-label', 'Worlds')
+    for (const chip of this.galaxyChips.values()) {
+      chip.hidden = chip.disabled = false
+      chip.classList.remove('is-suppressed', 'is-reflowing', 'is-reanchoring', 'is-card-open')
+      chip.tabIndex = 0
+    }
+    for (const key of this.galaxyWorldKeys.values()) {
+      key.disabled = true
+      key.tabIndex = -1
+    }
   }
 
   private twinControls(): HTMLButtonElement[] {
@@ -4462,9 +4577,6 @@ export class Shell implements System {
   }
 
   private startGalaxy(): void {
-    // No WebGL 2: the game cannot draw here either, unless the twin lobby offers the flat list.
-    const supported = Galaxy.supported()
-    if (!supported && !this.twins) { this.element.querySelector<HTMLElement>('.lobby-unsupported')!.hidden = false; return }
     const current = currentPlanet().id, labels = this.element.querySelector<HTMLElement>('.galaxy-labels')!
     // Every planet recipe, up to the galaxy's limit with room for Custom. In development,
     // ?worlds=N repeats the recipes to rehearse a crowded system before new ones land.
@@ -4544,11 +4656,6 @@ export class Shell implements System {
     if (this.twins) {
       this.element.classList.add('lobby-twins')
       this.installTwinChooser()
-      this.flatTwinPresence = new PresenceFeed(orbitPlanets.map(planet => planet.id), (values, total) => {
-        this.lobbyTotals.setPopulation(total)
-        this.updateTwinPresence(values)
-      })
-      document.addEventListener('visibilitychange', () => this.syncTwinLobby(), { signal: this.abort.signal })
     }
     const installCaption = (world: GalaxyWorld) => {
       // A caption on the scene, not a plate (the owner, 16 November 2026: the lobby is a quiet
@@ -4713,11 +4820,6 @@ export class Shell implements System {
     document.addEventListener('visibilitychange', () => {
       if (document.hidden) banner.close(false)
     }, { signal: this.abort.signal })
-    if (!supported) {
-      this.galaxyFor(this.panels.active || 'index')
-      this.syncTwinLobby()
-      return
-    }
     // Safe areas in a home-screen app, measured once per resize.
     let safeEdges: { top: number; right: number } | undefined
     const safeArea = () => {
@@ -5224,7 +5326,8 @@ export class Shell implements System {
         this.overlay.style.setProperty('--lobby-wordmark-center', `${next}px`)
       },
       liftTop: () => safeTop() + 12,
-      presenceVisible: () => this.lobbyPresenceVisible() && (!this.twins || !!this.galaxy?.live),
+      presenceVisible: () => this.lobbyPresenceVisible(),
+      onRecovery: reason => this.showLobbyRecovery(reason),
       onPresence: updatePublicPresence,
       onLogo: drawn => this.element.classList.toggle('has-animated-logo', drawn),
       topInset: () => this.updateBand(),
@@ -5302,12 +5405,7 @@ export class Shell implements System {
       },
     })
     this.element.classList.add('is-galaxy'); this.galaxy.enabled = true
-    // WebGL 2 exists but the galaxy would not start (a shader the driver refuses): the world
-    // names stay, as a row of buttons, so a visitor can still choose one and play.
-    if (!this.galaxy.live) for (const chip of chips.values()) chip.disabled = false
-    if (!this.twins) this.element.classList.toggle('galaxy-flat', !this.galaxy.live)
     this.galaxyFor(this.panels.active || 'index')
-    if (this.twins) this.syncTwinLobby()
   }
   /**
    * Move a planet label. Called every frame, so it writes only what moved by
@@ -5817,7 +5915,7 @@ export class Shell implements System {
   /**
    * The controls card, in the lower left so it never covers the vehicle. After Play it is the
    * short version: it leaves after five seconds or on the first key, click or touch, but stays
-   * at least a second and a half so an eager driver still gets to read it. H or ? opens the
+   * at least a second and a half so an eager driver still gets to read it. ? opens the
    * full list, which stays for its whole time because the player asked for it.
    */
   showHelp(full = true): void {
@@ -5832,14 +5930,14 @@ export class Shell implements System {
     renderHelp(hint.querySelector('div')!, this.activeVehicleKind, touch, !full, this.hasSeveralGear, Boolean(this.hoverSubModeParam?.value))
     hint.classList.remove('is-tips', 'is-fading'); this.tipsShown = ''
     hint.classList.toggle('is-full', full); this.touch.highlight(null)
-    fillHelpLine(hint.querySelector('small')!, touch ? '' : full ? 'H or ?: hide' : 'H: all controls')
+    fillHelpLine(hint.querySelector('small')!, touch ? '' : '?: hide')
     hint.hidden = false; clearTimeout(this.helpTimer); this.helpInput?.abort(); this.helpInput = undefined
     const hide = () => this.hideHelp()
     this.helpTimer = setTimeout(hide, full ? 8500 : 5000)
     if (full) return
     const shown = performance.now(), input = this.helpInput = new AbortController()
     const dismiss = (event: Event) => {
-      if (event instanceof KeyboardEvent && (event.repeat || event.code === 'KeyH' || event.key === '?')) return
+      if (event instanceof KeyboardEvent && (event.repeat || event.key === '?')) return
       input.abort(); clearTimeout(this.helpTimer)
       this.helpTimer = setTimeout(hide, Math.max(0, 1500 - (performance.now() - shown)))
     }
@@ -5918,7 +6016,7 @@ export class Shell implements System {
   private portraitQuery?: MediaQueryList | null
   /**
    * Every frame: draw the tips the lessons give, in the controls card's place, unless the full
-   * sheet (H) or a stuck hint holds it. On touch the lines name the on-screen buttons.
+   * sheet (?) or a stuck hint holds it. On touch the lines name the on-screen buttons.
    */
   updateTips(dt: number, input: Omit<TipInput, 'touch' | 'tagAllowed'>): void {
     const touch = this.touch.inUse
@@ -5988,7 +6086,7 @@ export class Shell implements System {
       return row
     }))
     const foot = card.querySelector('small')!; foot.replaceChildren()
-    if (!touch) foot.append(keycap(keyFor('help')), ' all controls')
+    if (!touch) foot.append(keycap('?'), ' vehicle controls')
     card.classList.remove('is-full', 'is-fading'); card.classList.add('is-tips'); card.hidden = false
   }
   /**
@@ -6399,11 +6497,17 @@ export class Shell implements System {
     this.mobileNudge.sync()
   }
 
+  private updateCockpitZoom(): void {
+    const visible = cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended
+    const mode = this.cinematic?.isScopeHeld ? CAMERA_MODE.ride : normalizeCameraMode(camMode.value)
+    this.cockpitZoom.update(visible, mode, this.game.camera.fov)
+  }
+
   update(dt = 0): void {
     if (this.biomeBanner?.open && !this.publicDirectoryVisible()) this.biomeBanner.close(false)
     if (this.linkCard) this.openLinkCard()
     if (this.firstLook.stands) this.firstLook.update(dt, this.playing && !this.transitioning && !/^(loading|ready)$/.test(document.documentElement.dataset.boot ?? ''))
-    if (this.twins) { this.syncTwinLobby(); this.updateTwinController() }
+    if (this.twins) this.updateTwinController()
     if (this.tintTransition.update(dt)) {
       this.onTint?.(this.tintTransition.current.body, this.tintTransition.current.accent, false, this.trimColor)
       this.vehicleSwitcherTintSync?.()
@@ -6420,7 +6524,7 @@ export class Shell implements System {
     this.touch.setHoverSub(subEnabled, subActive, canDive)
     this.touch.setJetThrottleLatch(hover?.kind === 'jet' && !hover.zorbed ? hover.throttleLatchState : null)
     this.touch.update()
-    this.cockpitZoom.update(cockpitZoomDial.value && this.vehicleLabelsVisible && !this.aboutOpen && !this.transitioning && !this.qualityVeil && !this.game.input.suspended, normalizeCameraMode(camMode.value), this.game.camera.fov)
+    this.updateCockpitZoom()
     const now = performance.now()
     this.updateSkyTooltip(now)
     const mapAdmin = confirmedMapAdmin()
@@ -6597,7 +6701,7 @@ export class Shell implements System {
     this.colorPalette?.dispose(); this.colorPalette = null
     this.toastParamUnsub?.(); this.toastParamUnsub = undefined
     this.toastStack.dispose()
-    this.flatTwinPresence?.dispose(); this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
+    this.exitLivePhoto(false); this.abort.abort(); this.chipSizes.disconnect(); this.releaseCursor(); this.pauseUnsubscribe?.(); this.pauseUnsubscribe = undefined; clearTimeout(this.tintTimer); clearTimeout(this.mobileNudgeTimer); this.performancePanel.dispose(); this.lobbySettings.dispose(); this.aboutSheet.dispose(); this.keepSheet.dispose(); this.lobbyKeep?.dispose(); this.mobileNudge.dispose(); this.updatesSheet.dispose(); this.gearSelector.dispose(); this.accessories?.dispose(); this.cockpitZoom?.dispose(); clearTimeout(this.customMapTimer); clearTimeout(this.helpTimer); this.helpInput?.abort(); this.help.dispose(); (this.playerPanel as { dispose?(): void } | undefined)?.dispose?.(); (this.banished as { dispose?(): void } | undefined)?.dispose?.(); (this.board as { dispose?(): void } | undefined)?.dispose?.(); (this.hudBoard as { dispose?(): void } | undefined)?.dispose?.(); this.inspector.dispose(); this.focusHud.dispose(); this.fpsMeter.dispose(); this.raceHud.dispose(); this.savedMoons?.dispose(); this.planetCards?.dispose(); this.galaxy?.dispose();  this.matchHud.dispose(); this.invite.dispose(); this.minimap?.dispose(); this.panels.dispose(); this.touch.dispose(); this.element.remove()
     this.game.input.throttleBlocked = false
     document.body.classList.remove('has-game-shell'); this.game.input.suspended = this.previousSuspended; this.game.input.mouseFire = false
   }

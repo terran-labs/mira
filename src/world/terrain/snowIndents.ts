@@ -98,7 +98,7 @@ interface Candidate {
 const bufferData = new Float32Array(SNOW_INDENT_BUFFER_VEC4S * 4)
 bufferData.fill(-1, 0, SNOW_INDENT_HEADER_VEC4S * 4)
 const sharedBuffer = new THREE.StorageBufferAttribute(bufferData, 4)
-const sharedStorage = storage(sharedBuffer, 'vec4', sharedBuffer.count).toReadOnly()
+const sharedStorage = storage(sharedBuffer, 'vec4').toReadOnly()
 
 const staticGroups = new Map<object, readonly SnowIndentInput[]>()
 const dynamicRing: DynamicIndent[] = Array.from({ length: MAX_DYNAMIC_RUTS }, () => ({

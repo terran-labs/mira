@@ -81,6 +81,7 @@ export function plantMarsRocks(
   options?: { unfiltered?: boolean },
 ): MarsRock[] {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
+  if (data.marsRocks) return data.marsRocks
 
   const worldSize = data.size
   const half = worldSize * 0.5

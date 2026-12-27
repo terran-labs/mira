@@ -24,10 +24,10 @@
  */
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
-import { forestPass } from './forest'
+import { forestKindsPlanted, forestPass } from './forest'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
-import { cliffShelterPass } from './caves/cliffShelter'
+import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass, connectRampRoadsPass } from './architectureLayout'
@@ -37,7 +37,8 @@ import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
-import { cavernPass } from './caves/cavernLayout'
+import type { MarsRock } from './marsRockLayout'
+import { cavernPass, carveCavern, surveyCavernSites } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
@@ -350,6 +351,10 @@ export interface TerrainData {
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
+  firePlantingSites?: CavernPlacement[]
+  /** Rock transforms on the original Martian surface, shared by drawing and collision. */
+  marsRocks?: MarsRock[]
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
@@ -1586,9 +1591,23 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
   const passes = options.passes ?? passesForWorld(data)
+  let forestGround: TerrainData | undefined
   for (const pass of passes) {
     t = now()
-    pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      forestGround = surveyCavernSites(data)
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+    }
+    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
     timings[pass.name] = now() - t
     options.onPass?.(pass.name)
   }

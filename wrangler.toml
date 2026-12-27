@@ -35,9 +35,8 @@ bucket_name = "syn3h-versions"
 name = "ROOMS"
 class_name = "RoomDO"
 
-# The shared Players today counter (#759, server/playersToday.ts): digests and expiries only, with
-# no public route. Release N binds it here for mira.cc alone. The beta Worker counts its own host
-# until a later release binds this class from wrangler.staging.toml with script_name = "syn3h".
+# Both public Workers bind this counter. Production owns the class and its v2 migration.
+# Only digests and expiries cross hosts. Rooms and online counts stay local.
 [[durable_objects.bindings]]
 name = "PLAYERS_TODAY"
 class_name = "PlayersTodayDO"

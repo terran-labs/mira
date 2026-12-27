@@ -122,7 +122,17 @@ export class Input {
     this.clearListeners.add(listener)
     return () => { this.clearListeners.delete(listener) }
   }
+  private crabTapUntil = 0
+  private crabDirection = 0
+
+  /** A single press from Search yields to held controls and ends on any input reset. */
+  tapCrab(direction: -1 | 1): void {
+    this.crabDirection = direction
+    this.crabTapUntil = performance.now() + 250
+  }
+
   private notifyClear(): void {
+    this.crabTapUntil = 0
     this.endHorn()
     if (this.physicalSpecial) this.physicalSpecial = 'cancelled'
     for (const fn of this.clearListeners) fn()
@@ -296,7 +306,7 @@ export class Input {
       }
       if (e.code === 'KeyZ') this.toggleZorb()
       if (e.code === 'KeyU') this.requestFlip()
-      if (e.code === 'KeyT') this.pressHorn('key')
+      if (e.code === 'KeyH') this.pressHorn('key')
       if (e.code === 'KeyN' && !e.repeat) this.requestWave()
     })
     listen<GamepadEvent>(target as unknown as EventTarget, 'gamepaddisconnected', event => {
@@ -307,7 +317,7 @@ export class Input {
       }
     })
     listen<KeyboardEvent>(target as unknown as EventTarget, 'keyup', (e) => {
-      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyT') this.releaseHorn('key')
+      this.keys.delete(e.code); this.throttleButtons.delete(e.code); if (e.code === 'KeyH') this.releaseHorn('key')
       // A Mac sends no keyup for a key lifted while Command is down, so any key held before Command
       // may be up already: let go of them all, here and in the camera, or the vehicle drives on (#952).
       if (e.code === 'MetaLeft' || e.code === 'MetaRight') this.releaseHeld()
@@ -494,6 +504,10 @@ export class Input {
     if (ext.y !== undefined && Number.isFinite(ext.y)) s.y = Math.max(-1, Math.min(1, s.y + ext.y))
     if (ext.z !== undefined && Number.isFinite(ext.z)) s.z = Math.max(-1, Math.min(1, s.z + ext.z))
     if (ext.w !== undefined && Number.isFinite(ext.w)) s.w = Math.max(-1, Math.min(1, s.w + ext.w))
+    if (this.crabTapUntil) {
+      if (s.w || performance.now() >= this.crabTapUntil) this.crabTapUntil = 0
+      else s.w = this.crabDirection
+    }
     s.brakes ||= ext.brakes ?? false
     if (s.brakes && !this.brakeWasDown) this.cancelThrottle()
     this.brakeWasDown = s.brakes
@@ -548,7 +562,7 @@ export class Input {
   private lastToot = -Infinity
   /** Keep even a short tap until the next wildlife observation. */
   get gentleHonk() { return performance.now() - this.lastToot < 900 }
-  /** What is holding the horn: the T key, its row in the HUD, a finger on your vehicle. */
+  /** What is holding the horn: the H key, its row in the HUD, a finger on your vehicle. */
   private readonly hornHolds = new Set<HornHold>()
   /** Hold the horn (#1039): it sounds until everything that holds it lets go. */
   pressHorn(by: HornHold): void {

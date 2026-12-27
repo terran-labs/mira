@@ -1,6 +1,6 @@
 import type { GrottoSite } from '../Grottos'
 import type { Camera, Mesh, PerspectiveCamera, Scene } from 'three/webgpu'
-import type { System } from '../../../core/Game'
+import type { CoveredWarm, System } from '../../../core/Game'
 import { nextFrame, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
@@ -22,6 +22,7 @@ const COVERED_MS = 30, IN_PLAY_MS = 4
  */
 export class ObsidianFlora implements System {
   private grove?: ReturnType<typeof createObsidianGrove>
+  private exposed = false
   private loading?: Promise<void>
   /** The world the plants stand on, or are being loaded for. */
   private built?: TerrainData
@@ -58,6 +59,7 @@ export class ObsidianFlora implements System {
     this.turnMs = IN_PLAY_MS
     this.grove?.dispose()
     this.grove = undefined
+    this.exposed = false
   }
 
   private looked?: { data: TerrainData; glass: boolean }
@@ -117,6 +119,14 @@ export class ObsidianFlora implements System {
     if (this.startLoad()) this.turnMs = COVERED_MS
   }
 
+  // A sliced grove can miss the world sweep. Submit its real meshes while discovery still
+  // accepts async pipelines, before the CPU warmup and the first confirmation draw.
+  async warmCovered(warm: CoveredWarm): Promise<void> {
+    if (this.exposed) return
+    await this.warmCpuDuringBatch(warm.yieldFrame)
+    if (this.grove && !this.exposed) warm.draw()
+  }
+
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     const task = this.startLoad()
     if (!task) return
@@ -126,7 +136,9 @@ export class ObsidianFlora implements System {
   }
 
   *precompileMeshes(): Iterable<Mesh> {
-    if (this.grove) yield* this.grove.precompileMeshes(this.camera)
+    if (!this.grove) return
+    yield* this.grove.precompileMeshes(this.camera)
+    this.exposed = true
   }
 
   precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes() }

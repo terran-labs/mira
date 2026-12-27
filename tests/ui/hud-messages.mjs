@@ -75,16 +75,16 @@ try {
     await page.evaluate(() => window.mira.shell.tips.restart()); await page.waitForTimeout(400)
     assert.equal(await page.locator('.spawn-help [data-tip="jet.hover.liftoff"]').count(), 0, `${size}: a learned tip does not come back`)
 
-    // H: the full sheet, on the house panel, not bare text on the scene.
-    await page.keyboard.press('KeyH'); await page.waitForTimeout(300)
+    // ?: the full sheet, on the house panel, not bare text on the scene.
+    await page.keyboard.press('?'); await page.waitForTimeout(300)
     const sheet = await page.evaluate(() => { const el = document.querySelector('.spawn-help'), s = getComputedStyle(el); return { full: el.classList.contains('is-full'), hidden: el.hidden, background: s.backgroundColor, shadow: s.textShadow } })
-    assert.ok(sheet.full && !sheet.hidden, `${size}: H opens the full sheet`)
+    assert.ok(sheet.full && !sheet.hidden, `${size}: ? opens the full sheet`)
     const reach = await page.evaluate(() => { const r = [...document.querySelectorAll('.focus-hud .fh-read.fh-left, .focus-hud .fh-read.fh-right')].map(e => e.getBoundingClientRect()).filter(b => b.height); return { top: document.querySelector('.spawn-help').getBoundingClientRect().top, mid: Math.max(...r.map(b => (b.top + b.bottom) / 2)) } })
     assert.ok(reach.top >= reach.mid - 1, `${size}: the sheet stays below the readouts' centre line (${JSON.stringify(reach)})`)
     assert.notEqual(sheet.background, 'rgba(0, 0, 0, 0)', `${size}: the sheet has a backing (${sheet.background})`)
     assert.equal(sheet.shadow, 'none', `${size}: no shadow on the sheet's text`)
     await page.screenshot({ path: `${shots}/${size}-sheet.png` })
-    await page.keyboard.press('KeyH')
+    await page.keyboard.press('?')
 
     // Cursor free: the sidebar shows and chat toasts do not.
     await page.evaluate(() => { window.mira.params.set('hud.mode', 0, 'local'); window.mira.shell.inspector.open = true })

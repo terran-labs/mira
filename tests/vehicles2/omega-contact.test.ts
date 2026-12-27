@@ -3,7 +3,7 @@ import { Quaternion, Vector3 } from 'three/webgpu'
 import { RAPIER, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics } from '../../src/core/physics'
 import { Omega, OMEGA_MASS } from '../../src/vehicles/omega/Omega'
 import { OMEGA } from '../../src/vehicles/omega/omegaBody'
-import { OMEGA_BUILDS, omegaContactHull, wheelZ } from '../../src/vehicles/omega/omegaChassis'
+import { OMEGA_BUILDS, wheelZ } from '../../src/vehicles/omega/omegaChassis'
 import { harness } from './harness'
 
 beforeAll(initPhysics)
@@ -89,7 +89,7 @@ describe('Omega chassis contact (#578)', () => {
       try {
         h.world.step()
         const extra = v.build.is6x6 ? OMEGA.stretch : 0
-        expect(omegaContactHull(extra).length).toBe(12 * 3)
+        expect(v.body.collider(0).shapeType()).toBe(RAPIER.ShapeType.ConvexPolyhedron)
         expect(v.body.numColliders()).toBe(4)
 
         const m = OMEGA_MASS * v.build.weight
