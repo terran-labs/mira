@@ -16,6 +16,7 @@ import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { ALPINE_BIG_CAST, type createAlpineBig } from './alpineBig'
+import { ARES_CAST } from './aresFauna'
 import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
@@ -63,6 +64,7 @@ export const CAST: readonly CastFamily[] = [
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   ALPINE_BIG_CAST, BIGFOOT_CAST,
+  ARES_CAST,
 ]
 
 export interface CastHandle extends CastMember {

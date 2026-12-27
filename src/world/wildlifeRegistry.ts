@@ -32,6 +32,8 @@ export type WildlifeVisitor = (
   y: number,
   z: number,
   radius: number,
+  /** Bot stand-off in metres. Undefined uses body size. Zero skips steering
+   * and braking during an escort, while gear still clears the animal. */
   buffer: number | undefined,
   id: string | undefined,
   label: string | undefined,
@@ -107,7 +109,8 @@ const filterNear: WildlifeVisitor = (x, y, z, radius, buffer, id, label, admirab
   const dx = wx - nearRefX
   const dz = wz - nearRefZ
   if (dx * dx + dz * dz <= maxR * maxR) {
-    nearVisitor(x, y, z, radius, buf, id, label, admirable, notices)
+    // Keep the full query margin for gear, but pass an explicit opt-out to steering.
+    nearVisitor(x, y, z, radius, buffer === 0 ? 0 : buf, id, label, admirable, notices)
   }
 }
 

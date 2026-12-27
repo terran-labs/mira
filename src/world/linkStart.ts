@@ -101,7 +101,7 @@ const whom = (others: LinkWorld['others'] = []): string => others.map(one => `${
 /** Read the link once. `reloaded`: this page is a reload, and not a visit that has just opened the link. `log` is the console. */
 export function readLinkStart(query: URLSearchParams, log: (line: string) => void = line => console.info(line), reloaded = false): LinkStart {
   const raw = query.get('meet'), direct = directMeet(query), animal = meetAnimal(raw), asked = linkHour(query.get('time'))
-  const destination = direct?.vehicle ?? animal
+  const destination = animal ?? direct?.vehicle
   if (raw && !destination) log(`[meet] "${raw}" is not a destination this link knows (${MEET_LINKS.join(', ')}); starting at the pad`)
   let taken = false, restored = false, used = false
   // A room, a seed or a world in the link is the world it means, whichever that is. Else it is its planet's public one.

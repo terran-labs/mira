@@ -23,6 +23,8 @@ import { sunWhere } from '../../src/world/sky/sunWhere'
 import { waterRiverLines } from '../../src/world/water/falls'
 import { cavernMagmaPoolSurfaceAt } from '../../src/world/terrain/caves/cavernShape'
 import { applyRealHoleOpenings } from '../../src/world/terrain/caves/realHoles'
+import { SceneryOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { chimeObstacles } from '../../src/world/chime/sites'
 import { AstraFloraPhysics, cachedAstraChainShape, type SolidTrunkSite, type SpringPlantSite } from '../../src/world/terrain/astraFloraPhysics'
@@ -124,7 +126,10 @@ function worldOf(planet: RecipeId) {
   const data = sharedTerrain(seed, currentTerrainSettings(), { sealed: true })
   if (data.settings.look === 0) { data.trees = new Float32Array(0); delete data.treePlan }
   applyRealHoleOpenings(data)
-  const sampler = new HeightSampler(data), trees = forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
+  const sampler = new HeightSampler(data), trees = planet === 'ares' ? new SceneryOccupancy(data.size) : forestOccupancy(data), up = { x: 0, y: 1, z: 0 }
+  if (planet === 'ares') for (const r of plantMarsRocks(data, sampler)) if (r.solid) {
+    trees.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
+  }
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
@@ -166,7 +171,7 @@ function worldOf(planet: RecipeId) {
 // #1194: whoever stops beside an animal that notices them is left parked there, and Daydream does not drive them off.
 it('keeps a vehicle company beside every animal that notices one, on each world, and nowhere else', async () => {
   const quiet = new Set(['cinder-moth', 'great-whale-calf'])
-  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago'] as const) {
+  for (const planet of ['alpine', 'ice', 'volcanic', 'desert', 'badlands', 'swamp', 'archipelago', 'ares'] as const) {
     const { fauna, ground, size, warm } = worldOf(planet)
     try {
       await warm()
@@ -199,8 +204,12 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
 describe('a link to an animal', () => {
   it('is offered only for one that its own world answers for', () => {
     for (const planet of new Set(MEET_ANIMALS.map(name => MEET[name].planet))) {
-      // The link opens its planet's card in the lobby, and leads to its public world.
-      expect(lobbyOrbitPlanets().map(p => cleanRecipeId(p.id)), `${planet} has no card in the lobby`).toContain(planet)
+      // Mars has no globe. A plain link must either open a card or take the visitor straight there.
+      const cards = lobbyOrbitPlanets().map(p => cleanRecipeId(p.id))
+      for (const name of MEET_ANIMALS) if (MEET[name].planet === planet && !cards.includes(planet)) {
+        const link = readLinkStart(new URLSearchParams({ meet: name }))
+        expect(link.direct?.planet, `${name} has no way in`).toBe(planet)
+      }
       const { fauna } = worldOf(planet)
       try {
         for (const name of MEET_ANIMALS) if (MEET[name].planet === planet) for (const t of [T, T + MEET_LATER]) {
