@@ -15,6 +15,7 @@ import { drain, type SliceStep } from '../../core/sliced'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
 import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
+import { ARES_CAST } from './aresFauna'
 import { Arrival } from './arrival'
 import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
@@ -56,6 +57,7 @@ export const CAST: readonly CastFamily[] = [
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   BIGFOOT_CAST,
+  ARES_CAST,
 ]
 
 export interface CastHandle extends CastMember {

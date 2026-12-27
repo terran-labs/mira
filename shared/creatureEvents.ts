@@ -39,6 +39,7 @@ export const CREATURE_PLANS = {
   mireWaft: 6,
   tropicWhales: 7,
   fireChime: 8,
+  aresFauna: 15,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10

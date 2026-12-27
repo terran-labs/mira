@@ -114,6 +114,7 @@ export type FaunaFeatureId =
   | 'fauna:volcanic-cast'
   | 'fauna:drylands-cast'
   | 'fauna:mire-cast'
+  | 'fauna:ares-cast'
   | 'fauna:chime'
   | 'fauna:waft'
   | 'fauna:tropic-sea'
@@ -587,7 +588,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'geology:mars-rocks',
     ]),
     flora: set([]),
-    fauna: set([]),
+    fauna: set(['fauna:ares-cast']),
     peoples: set([]),
     weather: set([
       'weather:dust-devils',
@@ -1172,6 +1173,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'volcanic-cast': 'fauna:volcanic-cast',
   'drylands-cast': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
+  'ares-cast': 'fauna:ares-cast',
   chime: 'fauna:chime',
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',
@@ -1223,6 +1225,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:volcanic-cast',
   'fauna:drylands-cast',
   'fauna:mire-cast',
+  'fauna:ares-cast',
   'fauna:chime',
   'fauna:waft',
   'fauna:tropic-sea',

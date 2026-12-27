@@ -93,7 +93,11 @@ export class WildlifeAvoidBuffer {
     z: number,
     radius: number,
     buffer?: number,
+    id?: string,
   ): void => {
+    // A skimmer can escort a car without steering or braking it. The two Mars
+    // residents still count for line of sight and for a parked visitor.
+    if (id === 'dust-skimmer' || id === 'rust-tumbler') return
     const dy = y - this.refY
     if (dy < -WILDLIFE_VERTICAL_BAND || dy > WILDLIFE_VERTICAL_BAND) return
     const wx = this.wrapSize ? nearestImage(x, this.refX, this.wrapSize) : x
