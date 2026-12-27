@@ -37,6 +37,8 @@ export interface YetiCue {
   /** Radians. Positive means down, right, right ear down, forward, right respectively. */
   nod: number; turn: number; tilt: number; lean: number; sway: number
   sit: number; voiceOpen: number
+  /** Shoulders turned to the left over still feet, for the player of the ice harp. */
+  twist?: number
 }
 export interface YetiContext {
   gathering?: YetiGathering

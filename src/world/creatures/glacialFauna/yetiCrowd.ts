@@ -27,7 +27,7 @@ function walker(one: Resident) {
   }
 }
 type Walker = ReturnType<typeof walker>
-type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
+export type Disc = Pick<Walker, 'x' | 'z' | 'oldX' | 'oldZ' | 'radius'>
 
 /** Predict the nearest pass on the two intended tracks. The family uses a
  * single unwrapped map. Choose opposite sides of the relative track, splitting
@@ -189,7 +189,8 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
   const walkers = family.map(walker)
   const others: Disc[] = []
   let frame = NaN, previous = NaN
-  return (one: Resident, shown: number) => {
+  /** `parked`: vehicles that stand on this walker's way, which it stops for or walks round. */
+  return (one: Resident, shown: number, parked?: readonly Disc[]) => {
     if (shown !== frame) {
       previous = shown > frame && shown - frame < .6 ? frame : NaN
       frame = shown
@@ -215,6 +216,7 @@ export function yetiCrowd(family: readonly Resident[], site?: YetiGathering) {
     w.steerX = w.steerZ = 0
     others.length = 0
     for (const obstacle of fixed) others.push(obstacle)
+    if (parked) for (const car of parked) others.push(car)
     for (const b of walkers) {
       if (b === w || (b.time !== shown && b.time !== previous)) continue
       // The spare tracks are synchronised. Steering on top of that arc
