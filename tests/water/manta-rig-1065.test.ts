@@ -144,8 +144,13 @@ describe('the manta in open water', () => {
         expect(run(xs, action, join, true)).toEqual(path.slice(join * 5))
         expect(run(xs, action, -360, false, 2)).toEqual(path.filter((_, i) => i % 10 < 5))
       }
-      // A hull that vanishes at closest approach still cannot teleport the ray.
-      run([7.8, 13.5], 'park', -360, false, 1, 0)
+      // An interrupted dive must not drag the ray farther from the circuit,
+      // or depend on how many frames the observer saw on the way back.
+      const xs = [7.8, 13.5]
+      const path = run(xs, 'park', -360, false, 1, 0)
+      expect(run(xs, 'park', -360, false, 2, 0)).toEqual(path.filter((_, i) => i % 10 < 5))
+      const early = run(xs, 'park', -360, false, 1, -330)
+      expect(early).toEqual(run(xs, 'park', 0, false, 1, -330))
     } finally {
       ;(mesh.material as T.Material).dispose()
       rig.geometry.dispose()

@@ -343,7 +343,7 @@ export interface Manta extends Reactive {
   heave: number
   /** Last visible position relative to this cell's circuit centre. */
   lastX?: number; lastY?: number; lastZ?: number; lastTime?: number
-  arcX?: number; arcZ?: number; edge?: number; lift?: number
+  diving?: boolean; rejoin?: number
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
@@ -973,6 +973,29 @@ export class AbyssalField {
     return (FAUNA_REACH - Math.sqrt(d2)) * INV_FAUNA_BAND
   }
 
+  private onCircuit(m: Manta, t: number) {
+    const a = m.phase * Math.PI * 2 + t * m.rate
+    const ex = Math.cos(a) * m.a, ez = Math.sin(a) * m.b
+    const p = this.placed
+    p.x = ex * m.ct - ez * m.st
+    p.y = m.y + Math.sin(t * .13 + m.phase * 40) * m.heave
+    p.z = ex * m.st + ez * m.ct
+    return p
+  }
+
+  /** Find the first reachable point once on departure. Since the circuit
+   * never outruns the ray, every later point is also reachable. */
+  private intercept(m: Manta, start: number, speed2: number): number {
+    const x = m.lastX!, y = m.lastY!, z = m.lastZ!
+    let lo = 0, hi = (Math.hypot(x, y - m.y, z) + Math.max(m.a, m.b) + m.heave) / Math.sqrt(speed2)
+    for (let i = 0; i < 18; i++) {
+      const dt = (lo + hi) * .5, p = this.onCircuit(m, start + dt)
+      if ((p.x - x) ** 2 + (p.y - y) ** 2 + (p.z - z) ** 2 <= speed2 * dt * dt) hi = dt
+      else lo = dt
+    }
+    return start + hi
+  }
+
   /**
    * Fold the occupied part of the ellipse into a dive. A stationary hull
    * changes only this short arc, so different viewers can evaluate the
@@ -991,7 +1014,7 @@ export class AbyssalField {
       const k = clear / Math.sqrt(d2) - 1
       px += k * dx; py += k * dy; pz += k * dz
     }
-    let depth = 0, nx = 0, nz = 0, lift = 0, edge = 0
+    let depth = 0, nx = 0, nz = 0, lift = 0
     for (const s of stimuli) {
       if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius + s.vx + s.vy + s.vz)) continue
       const clear = s.radius + m.scale + 1
@@ -1015,21 +1038,35 @@ export class AbyssalField {
       // Resolve equal cuts geometrically, independent of vehicle order.
       const first = dx !== nx ? dx > nx : dz !== nz ? dz > nz : sign < lift
       if (amount > depth || (amount === depth && first)) {
-        depth = amount; nx = dx; nz = dz; lift = sign; edge = span - clear
+        depth = amount; nx = dx; nz = dz; lift = sign
       }
     }
-    // Finish an interrupted dive on the same arc. Chasing the moving point
-    // on the free circuit instead can leave the ray behind for half a lap.
-    if (!depth && m.lastTime === previous && m.edge !== undefined) {
-      nx = m.arcX!; nz = m.arcZ!; lift = m.lift!; edge = m.edge
-      depth = Math.max(0, (px - cx) * nx + (pz - cz) * nz - edge)
-    }
+    const speed2 = (Math.max(m.a, m.b) * m.rate) ** 2 + (.13 * m.heave) ** 2
     if (depth > 0) {
-      m.arcX = nx; m.arcZ = nz; m.lift = lift; m.edge = edge
+      m.diving = true
+      m.rejoin = undefined
       // Round the corner with slope between zero and one.
       depth = depth < .5 ? depth * depth : depth - .25
       px -= depth * nx; pz -= depth * nz; py += depth * lift
-    } else m.edge = undefined
+    } else if (m.lastTime !== previous) {
+      m.diving = false
+      m.rejoin = undefined
+    } else if (m.diving || m.rejoin !== undefined) {
+      // A vehicle can disappear in mid-dive. Do not finish a needless
+      // dive or chase the free point for half a lap. Meet it ahead instead.
+      const dt = this.time - previous
+      if (m.diving && dt > 0) {
+        m.diving = false
+        const d2 = (px - cx - m.lastX!) ** 2 + (py - m.lastY!) ** 2 + (pz - cz - m.lastZ!) ** 2
+        if (d2 > speed2 * dt * dt && speed2 > 0) m.rejoin = this.intercept(m, previous, speed2)
+      }
+      if (m.rejoin !== undefined && this.time < m.rejoin) {
+        const end = this.onCircuit(m, m.rejoin), u = dt / (m.rejoin - previous)
+        px = cx + m.lastX! + (end.x - m.lastX!) * u
+        py = m.lastY! + (end.y - m.lastY!) * u
+        pz = cz + m.lastZ! + (end.z - m.lastZ!) * u
+      } else m.rejoin = undefined
+    }
     if (px !== x || py !== y || pz !== z) {
       if (!isOceanWaterAt(this.water, px, pz)) { px = x; pz = z }
       const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
@@ -1068,7 +1105,7 @@ export class AbyssalField {
       // Differentiate the ellipse and its vertical heave. Use the same
       // bound right through the return, including at room-clock precision.
       const dt = this.time - previous, step2 = dx * dx + dy * dy + dz * dz
-      const max2 = ((Math.max(m.a, m.b) * m.rate) ** 2 + (.13 * m.heave) ** 2) * dt * dt
+      const max2 = speed2 * dt * dt
       if (dt >= 0 && step2 > max2) {
         const k = Math.sqrt(max2 / step2)
         px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
