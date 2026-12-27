@@ -14,6 +14,7 @@ const visits = {
   cyber: ['Cybertruck on Mars', 'Fire the cold-gas thrusters on a Martian plain.'],
   yeti: ['The Yeti Family', 'Visit the family at their camp on Glacial.'],
   bigfoot: ['Bigfoot', 'Track down Alpine’s elusive forest giant.'],
+  elk: ['Elk Herd', 'Watch the calves follow their mother across an Alpine meadow.'],
   'polar-bear': ['Polar Bears', 'Meet a polar bear on the ice of Glacial.'],
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
