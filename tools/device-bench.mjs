@@ -30,7 +30,10 @@
  *  - The clock and sky: sun.dayLength 0 and the scene's time of day.
  *  - The level: the governor is off (quality.setAuto(false)) and each level is set directly.
  *  - The pose: before every block the player is teleported to the planet's first spawn pad at
- *    the scene's heading and left to settle for a second of simulation.
+ *    the scene's heading and left to settle for a second of simulation. A scene with a `view`
+ *    then holds the camera still at that eye and target.
+ *  - The ground: a world with a ground pack is measured only once the pack is in place, and each
+ *    row names the ground it was drawn with.
  *  - The motion: a driver system runs first in every physics step and writes the player's input
  *    from a fixed plan keyed on the step number (throttle and a slow weave for drive scenes,
  *    nothing for parked ones). Vehicles copy the input each step (Vehicle.fixedUpdate), so the
@@ -45,7 +48,9 @@
  *    an A/A run: its spread is the noise floor any real difference must clear. An arm may name its
  *    own target (name@android-webview=dir:.) to compare delivery paths.
  *    A setting that only applies at load (a sample rate, a renderer option) is an arm with --pre
- *    name=js: run after the first load, then the page reloads and is measured; --undo name=js runs
+ *    name=js: run after the first load, then the page reloads and is measured (the setting must be one
+ *    the browser keeps; most are not). A setting that works live is an arm with --set name=js: run once
+ *    after the load, with no second load to warm the phone. --undo name=js runs
  *    before the page closes, so a saved client setting does not leak into later loads.
  *  - Toggles (--toggle a,b): inside one load, blocks base, off, base, off, base for each
  *    feature (FEATURES below), at each level.
@@ -103,6 +108,10 @@ export const SCENES = {
   // lights, and a flooded sea cave with 1,174 and their reflections. Toggle glowWorms and glowSilk.
   'glow-worm-chamber': { planet: 'alpine', seed: 4, place: [738.6, 652.7, 60.7], motion: 'parked', bots: 0, heading: 1.963, timeOfDay: 23.7, note: 'Alpine seed 4, parked under the largest glow worm colony, no water.' },
   'glow-worm-sea-cave': { planet: 'archipelago', seed: 8526, vehicle: 'hovercraft', place: [455.7, 750.6, 1], motion: 'parked', bots: 0, heading: 5.105, timeOfDay: 23.7, note: 'Archipelago seed 8526, afloat in a sea cave under glow worms and over their reflections.' },
+  // A `view` holds the camera at [eye, target, field of view] while the car waits on the first pad. #926:
+  // the ground shader on its own, on a cliff across the frame and on sand at a low angle.
+  'tropic-wall': { planet: 'archipelago', seed: 7, world: 'archipelago.7', view: [[-82.53, 78.7, -354.14], [-90, 99.86, -378], 58], motion: 'parked', bots: 0, heading: 0, timeOfDay: 14.5, note: 'Archipelago 7, the camera under a tall cliff that runs across the frame.' },
+  'tropic-beach': { planet: 'archipelago', seed: 7, world: 'archipelago.7', view: [[409.2, 2.2, -249.87], [416.74, 0.05, -255.11], 62], motion: 'parked', bots: 0, heading: 0, timeOfDay: 10.5, note: 'Archipelago 7, the camera at eye height on a beach beside the water.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
   // On the ice beside a basin, looking over its slabs (#1019): for --toggle floes.
@@ -203,9 +212,9 @@ const BOOLEAN_FLAGS = new Set(['list', 'help', 'trace', 'headless', 'no-gpu-time
 const VALUE_FLAGS = new Set([
   'scene', 'levels', 'rounds', 'blocks', 'steps', 'out', 'target', 'serial',
   'width', 'height', 'cool', 'room-port', 'webview-package', 'webview-extras',
-  'url', 'dir', 'channel', 'arm', 'pre', 'undo', 'toggle', 'expect-build',
+  'url', 'dir', 'channel', 'arm', 'pre', 'set', 'undo', 'toggle', 'expect-build',
 ])
-const REPEATABLE_FLAGS = new Set(['arm', 'pre', 'undo', 'expect-build'])
+const REPEATABLE_FLAGS = new Set(['arm', 'pre', 'set', 'undo', 'expect-build'])
 
 function parsePositiveInt(raw, name, { min = 1, max = Number.MAX_SAFE_INTEGER } = {}) {
   if (typeof raw !== 'string' || !/^-?\d+$/.test(raw.trim())) throw new Error(`--${name} requires an integer from ${min} to ${max}`)
@@ -319,6 +328,7 @@ export function parseArgs(argv) {
     return map
   }
   const pre = parseNamedScripts('pre')
+  const after = parseNamedScripts('set')
   const undo = parseNamedScripts('undo')
 
   const expectBuildGlobal = { value: null }
@@ -366,6 +376,7 @@ export function parseArgs(argv) {
     webviewExtras: (single.get('webview-extras') ?? '').split(/\s+/).filter(Boolean),
     arms: arms.map(a => ({ ...a, expectedBuild: expectBuildByArm[a.name] ?? expectBuildGlobal.value })),
     pre,
+    set: after,
     undo,
     toggles,
   }
@@ -771,6 +782,18 @@ async function rigCrowd(scene) {
   return S.bots.vehicles.length
 }
 
+/** Wait for the world's ground pack, so no arm is measured on the ground it wears while loading. Says which ground it is. */
+async function rigGround() {
+  const pack = () => window.__miraPbrRocksStats, t0 = performance.now()
+  while (pack() && !pack().ready && !pack().failed) {
+    if (performance.now() - t0 > 120000) throw new Error(`the ${pack().packId} ground pack had not arrived after 120 s`)
+    await new Promise(r => setTimeout(r, 200))
+  }
+  const p = pack()
+  if (p?.failed) throw new Error(`the ${p.packId} ground pack failed to load: ${p.error}`)
+  return p ? `${p.packId} pack, ${p.width} px${p.anisotropy ? `, ${p.anisotropy}x anisotropic` : ''}` : 'generated'
+}
+
 /** Set a level directly and wait until it is in force and the frames are steady again. */
 async function rigLevel(level) {
   const S = window.mira, q = S.game.quality, rig = window.__rig
@@ -800,6 +823,13 @@ async function rigBlock(scene) {
   const pad = S.terrain.spawnPoint(0).position.clone()
   if (scene.place) pad.set(scene.place[0], 0, scene.place[1])
   S.player.teleport(pad.clone().setY(scene.place?.[2] ?? S.terrain.heightAt(pad.x, pad.z) + 1), scene.heading)
+  if (scene.view) {
+    const [eye, target, fov] = scene.view, V = g.camera.position.constructor
+    S.camera.setCinematicPose(new V(...eye), new V(...target), fov)
+    // The camera eases to a pose; start there, so every block draws the same still view.
+    const shot = S.camera.cinematic
+    g.camera.position.copy(shot.position); shot.look.copy(shot.target); g.camera.fov = fov
+  }
   d.plan = scene.motion === 'drive'
     ? k => k < settle ? [0, 0] : [weave * Math.sin(2 * Math.PI * (k - settle) / period), 1]
     : () => [0, 0]
@@ -841,6 +871,7 @@ const USAGE = `Usage: node tools/device-bench.mjs [options]
   --cool-start                 Each Android load starts at status 0, battery <= 35 C and the fastest core at full, or the run stops
   --toggle CSV                 Within-load paired feature toggles
   --pre arm=JS / --undo arm=JS Pre-reload / teardown scripts per arm
+  --set arm=JS                 Run once after the arm's load, without a reload
   --trace                      Collect per-thread CDP toplevel trace busy ms/s
   --headless                   Run desktop Chrome headless
   --no-gpu-timer               Disable WebGPU timestamp queries
@@ -861,7 +892,7 @@ async function main() {
     return
   }
 
-  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, coolStart, roomPort, channel, webviewPackage, webviewExtras, pre, undo, toggles } = config
+  const { sceneName, scene, levels, rounds, blocks, out, serial, trace, headless, width, height, coolTo, coolStart, roomPort, channel, webviewPackage, webviewExtras, pre, set: after, undo, toggles } = config
   const adb = (...a) => execFileSync('adb', [...(serial ? ['-s', serial] : []), ...a], { encoding: 'utf8', timeout: 30000 })
   const reversedPorts = new Set()
   const forwardedPorts = new Set()
@@ -1113,9 +1144,12 @@ async function main() {
           nativeVersion: build.nativeVersion,
           webviewPackage: arm.target === 'android-webview' ? resolvedWebview?.packageName ?? null : null,
         }
+        if (after[arm.name]) await page.evaluate(code => { new Function('S', code)(window.mira) }, after[arm.name])
         if (scene.bots) info.bots = await page.evaluate(rigCrowd, scene)
         for (const level of levels) {
           const lv = await page.evaluate(rigLevel, level)
+          lv.ground = await page.evaluate(rigGround)
+          console.log(`${arm.name} L${level} ground: ${lv.ground}`)
           await body(page, { ...info, ...lv, level })
         }
         if (errors.length) console.log('page errors:', errors.slice(0, 3).join(' | '))

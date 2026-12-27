@@ -5,14 +5,16 @@
  * Inspects a built `dist/` folder (excluding source maps `.map`, `.assetsignore`, and frozen
  * `v/` archive metadata), prints a concise category breakdown table, and exits 1 if:
  *   1. Any video/animated-gif binary (`.mp4`, `.mov`, `.webm`, `.avi`, `.gif`) ships in `dist/`.
- *   2. Total deployed size exceeds `maxTotalRawBytes` or `maxTotalGzipBytes`.
+ *   2. Total deployed size, not counting biome ground packs, exceeds `maxTotalRawBytes` or
+ *      `maxTotalGzipBytes`.
  *   3. Any stray, uncompressed, Draco, or textured GLB ships, any compressed vehicle GLB
  *      under `assets/vehicles/` exceeds `maxVehicleGlbBytes`, or all vehicle GLBs together
  *      exceed `maxTotalVehicleGlbBytes`.
  *   4. Any stray, unhashed, or malformed `.ktx2` ships, any mobile (<= 512 px) terrain KTX2
- *      pack exceeds `maxTerrainKtx2MobileBytes`, any desktop (<= 1024 px) terrain KTX2 pack
- *      exceeds `maxTerrainKtx2DesktopBytes`, or all terrain KTX2 packs together exceed
- *      `maxTotalTerrainKtx2Bytes`.
+ *      pack exceeds `maxTerrainKtx2MobileBytes`, or any desktop (<= 1024 px) terrain KTX2 pack
+ *      exceeds `maxTerrainKtx2DesktopBytes`. Those are what one world entry downloads. All packs
+ *      together have no ceiling (#926): no player downloads them all, so their total is reported
+ *      on the TERRAIN PACKS line instead.
  *   5. Any share card exceeds `maxShareCardBytes` or any other image exceeds `maxImageBytes`.
  *   6. A model file ships that no deployed script names, or an HTML page names one (#1025):
  *      every model file must be reachable by a player, and the first download requests none.
@@ -47,6 +49,8 @@ export const LIMITS = {
   // total to a round 10 on #1000 (24 December 2026): "Let's just have this be a round number and go with 10
   // megabytes. More importantly, builds don't need to always be as absolutely optimized as they possibly can."
   // So neither total is lowered to chase the build's current size; raise or lower one only on his word.
+  // Both count everything deployed except biome ground packs (#926, his 23 December 2026 decision): a
+  // player downloads one pack per world, never the set, so packs answer to the two per-download ceilings.
   maxTotalRawBytes: Math.round(23.5 * MiB),
   maxTotalGzipBytes: Math.round(10.0 * MiB),
   maxShareCardBytes: 320 * KiB,
@@ -55,7 +59,6 @@ export const LIMITS = {
   maxTotalVehicleGlbBytes: Math.round(1.2 * MiB),
   maxTerrainKtx2MobileBytes: 600 * KiB,
   maxTerrainKtx2DesktopBytes: Math.round(1.5 * MiB),
-  maxTotalTerrainKtx2Bytes: Math.round(2.5 * MiB),
 }
 
 /**
@@ -69,15 +72,14 @@ export const MODEL_LOADERS = [
 
 /** What each limit covers, in the order the documents list them. A limit with no entry here fails limitsTable(). */
 const LIMIT_LABELS = {
-  maxTotalRawBytes: 'Everything deployed, raw',
-  maxTotalGzipBytes: 'Everything deployed, gzip',
+  maxTotalRawBytes: 'Everything deployed except biome ground packs, raw',
+  maxTotalGzipBytes: 'Everything deployed except biome ground packs, gzip',
   maxShareCardBytes: 'The generated share card',
   maxImageBytes: 'Any other image',
   maxVehicleGlbBytes: 'One vehicle GLB under `assets/vehicles/`',
   maxTotalVehicleGlbBytes: 'All vehicle GLBs together',
-  maxTerrainKtx2MobileBytes: 'One mobile (512 px) terrain KTX2 pack',
-  maxTerrainKtx2DesktopBytes: 'One desktop (1024 px) terrain KTX2 pack',
-  maxTotalTerrainKtx2Bytes: 'All terrain KTX2 packs together',
+  maxTerrainKtx2MobileBytes: 'One mobile (512 px) terrain KTX2 pack (one world entry)',
+  maxTerrainKtx2DesktopBytes: 'One desktop (1024 px) terrain KTX2 pack (one world entry)',
 }
 
 /** A size the way the documents state it: `23.5 MiB`, `250 KiB`. */
@@ -105,6 +107,10 @@ export function limitsTable(limits = LIMITS) {
     '| A model file that no deployed script names, or that an HTML page names | `0` | `MODEL_LOADERS`, #1025 |',
     ...sizes.slice(2),
   ].join('\n')
+}
+
+function emptyTerrainPacks() {
+  return { files: 0, mobileFiles: 0, desktopFiles: 0, raw: 0, gzip: 0, largestMobile: 0, largestDesktop: 0 }
 }
 
 function walk(dir, out = []) {
@@ -138,7 +144,9 @@ export function fmtBytes(bytes) {
 
 /**
  * Measure and validate all deployed files in `distDir` against `limits`.
- * Returns `{ ok, files, totalRaw, totalGzip, categories, violations }`.
+ * Returns `{ ok, files, totalRaw, totalGzip, gatedRaw, gatedGzip, terrainPacks, categories, violations }`.
+ * `totalRaw` and `totalGzip` are everything deployed; `gatedRaw` and `gatedGzip` leave out the
+ * biome ground packs and are what the total ceilings measure.
  */
 export function checkBuildSize(distDir, limits = LIMITS) {
   if (!existsSync(distDir)) {
@@ -147,6 +155,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
       files: 0,
       totalRaw: 0,
       totalGzip: 0,
+      gatedRaw: 0,
+      gatedGzip: 0,
+      terrainPacks: emptyTerrainPacks(),
       categories: {},
       violations: [`missing build directory: ${distDir}`],
     }
@@ -157,7 +168,7 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   let totalRaw = 0
   let totalGzip = 0
   let totalVehicleGlbRaw = 0
-  let totalTerrainKtx2Raw = 0
+  const terrainPacks = emptyTerrainPacks()
   const models = [] // every model file the placement rules allow
   const scripts = [] // the text of every deployed script
   const pages = [] // [path, text] of every deployed HTML page
@@ -200,7 +211,9 @@ export function checkBuildSize(distDir, limits = LIMITS) {
       if (!TERRAIN_KTX2.test(rel)) {
         violations.push(`forbidden KTX2 in dist/: ${rel} (${fmtBytes(raw)})`)
       } else {
-        totalTerrainKtx2Raw += raw
+        terrainPacks.files++
+        terrainPacks.raw += raw
+        terrainPacks.gzip += gzip
         const problems = inspectTerrainKtx2(buf)
         for (const problem of problems) {
           violations.push(`invalid terrain KTX2 in dist/: ${rel} (${problem})`)
@@ -209,6 +222,13 @@ export function checkBuildSize(distDir, limits = LIMITS) {
           const maxDim = Math.max(buf.readUInt32LE(20), buf.readUInt32LE(24))
           const tierLimit = maxDim <= 512 ? limits.maxTerrainKtx2MobileBytes : limits.maxTerrainKtx2DesktopBytes
           const tierLabel = maxDim <= 512 ? 'mobile' : 'desktop'
+          if (tierLabel === 'mobile') {
+            terrainPacks.mobileFiles++
+            terrainPacks.largestMobile = Math.max(terrainPacks.largestMobile, raw)
+          } else {
+            terrainPacks.desktopFiles++
+            terrainPacks.largestDesktop = Math.max(terrainPacks.largestDesktop, raw)
+          }
           if (raw > tierLimit) {
             violations.push(`terrain ${tierLabel} KTX2 exceeds ${fmtBytes(tierLimit)} ceiling: ${rel} (${fmtBytes(raw)})`)
           }
@@ -238,22 +258,34 @@ export function checkBuildSize(distDir, limits = LIMITS) {
   if (totalVehicleGlbRaw > limits.maxTotalVehicleGlbBytes) {
     violations.push(`total vehicle GLBs ${fmtBytes(totalVehicleGlbRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalVehicleGlbBytes)}`)
   }
-  if (totalTerrainKtx2Raw > limits.maxTotalTerrainKtx2Bytes) {
-    violations.push(`total terrain KTX2 packs ${fmtBytes(totalTerrainKtx2Raw)} exceeds ceiling ${fmtBytes(limits.maxTotalTerrainKtx2Bytes)}`)
+  const gatedRaw = totalRaw - terrainPacks.raw
+  const gatedGzip = totalGzip - terrainPacks.gzip
+  if (gatedRaw > limits.maxTotalRawBytes) {
+    violations.push(`total deployed raw size without ground packs ${fmtBytes(gatedRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
   }
-  if (totalRaw > limits.maxTotalRawBytes) {
-    violations.push(`total deployed raw size ${fmtBytes(totalRaw)} exceeds ceiling ${fmtBytes(limits.maxTotalRawBytes)}`)
-  }
-  if (totalGzip > limits.maxTotalGzipBytes) {
-    violations.push(`total deployed gzip size ${fmtBytes(totalGzip)} exceeds ceiling ${fmtBytes(limits.maxTotalGzipBytes)}`)
+  if (gatedGzip > limits.maxTotalGzipBytes) {
+    violations.push(`total deployed gzip size without ground packs ${fmtBytes(gatedGzip)} exceeds ceiling ${fmtBytes(limits.maxTotalGzipBytes)}`)
   }
 
-  return { ok: violations.length === 0, files, totalRaw, totalGzip, categories, violations }
+  return { ok: violations.length === 0, files, totalRaw, totalGzip, gatedRaw, gatedGzip, terrainPacks, categories, violations }
+}
+
+/**
+ * The ground packs line of every size report (#926): their total is reported, never gated; the
+ * largest single download on each tier is what a world entry costs, beside its ceiling.
+ */
+export function terrainPacksLine(packs, limits = LIMITS) {
+  const count = Math.max(packs.mobileFiles, packs.desktopFiles)
+  return `TERRAIN PACKS: ${count} packs (${packs.files} files), ${fmtBytes(packs.raw)} total (reported, no ceiling)`
+    + ` | largest phone download ${fmtBytes(packs.largestMobile)} (limit ${fmtBytes(limits.maxTerrainKtx2MobileBytes)})`
+    + ` | largest desktop download ${fmtBytes(packs.largestDesktop)} (limit ${fmtBytes(limits.maxTerrainKtx2DesktopBytes)})`
 }
 
 export function formatReport(res, limits = LIMITS) {
   const lines = [
-    `BUILD SIZE (${res.files} deployed files, excluding .map): ${fmtBytes(res.totalRaw)} raw (limit ${fmtBytes(limits.maxTotalRawBytes)}) | ${fmtBytes(res.totalGzip)} gzip (limit ${fmtBytes(limits.maxTotalGzipBytes)})`,
+    `BUILD SIZE (${res.files} deployed files, excluding .map): ${fmtBytes(res.totalRaw)} raw | ${fmtBytes(res.totalGzip)} gzip`,
+    `  without ground packs: ${fmtBytes(res.gatedRaw)} raw (limit ${fmtBytes(limits.maxTotalRawBytes)}) | ${fmtBytes(res.gatedGzip)} gzip (limit ${fmtBytes(limits.maxTotalGzipBytes)})`,
+    terrainPacksLine(res.terrainPacks, limits),
     '  category   files       raw      gzip',
   ]
   const ordered = Object.entries(res.categories).sort((a, b) => b[1].raw - a[1].raw)

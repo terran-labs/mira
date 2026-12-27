@@ -94,7 +94,8 @@ import { type TerrainResult, requestTerrain } from './terrainWorkerClient'
 import type { WorkerCaves } from './caves/caveWorkerClient'
 import { type BootGround, terrainKey } from './bootTerrain'
 import { type TerrainMaterial, createTerrainMaterial, inlandWaterFor, terrainBlendWidth } from './material'
-import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
+import { lavaPackFits } from '../../core/textureBudget'
+import { attachTerrainPbrRenderer, fetchTerrainPbrPackAhead, terrainPbrPackFor, terrainPbrPackForEntry } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
@@ -201,6 +202,16 @@ export function waterLevelMapWanted(flowsAreLava: boolean, waterSea: boolean, in
   return waterSea || (!flowsAreLava && inland)
 }
 
+/**
+ * Fetch the ground photographs of the world these settings describe (without them, the one in the
+ * parameters), whether or not there is a terrain yet. A lava world waits until the device has said
+ * how many textures it gives, because without room for the pack nothing may be downloaded.
+ */
+export function fetchGroundFor(settings: TerrainSettings = currentTerrainSettings(), priority?: RequestPriority): void {
+  // As setLook will choose it (material.ts), but for a lava world on a device without room for a pack: it gets none either way.
+  const full = settings.kind === KIND_VOLCANIC && !lavaPackFits()
+  fetchTerrainPbrPackAhead(full ? null : terrainPbrPackFor({ look: settings.look, ascent: alpineLandscapeEnabled({ settings }), relief: settings.alpineRelief ?? 0 }), priority)
+}
 
 export class ProceduralTerrain implements Terrain {
   /** Side of the current tile in metres. Changes with the planet size setting. */
@@ -1586,6 +1597,14 @@ export class ProceduralTerrain implements Terrain {
   /** Resolves when the world in the parameters is fully built (now, if it already is). */
   whenReady(): Promise<void> { return this.built }
 
+  beginEntry(settings?: TerrainSettings): void { fetchGroundFor(settings) }
+  async entryGround(): Promise<void> {
+    await terrainPbrPackForEntry()
+    // Alpine's plants keep off its rock, which lies elsewhere without the photographs. Here, not at the next
+    // frame: the entry is about to build the shaders of what is planted.
+    this.cover.matchGround()
+  }
+
   /** Worlds generated off the main thread, by seed and settings, and the requests in flight. */
   private readonly prepared = new Map<string, TerrainResult & { rtinFinest: number; sites?: PreparedSites }>()
   private readonly preparing = new Map<string, Promise<void>>()
@@ -1801,6 +1820,8 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    // A staged world is one being entered, perhaps another than the tap named (a room's welcome, a saved world).
+    if (token !== 0) this.beginEntry(settings)
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return
