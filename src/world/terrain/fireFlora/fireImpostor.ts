@@ -244,6 +244,9 @@ export function fireImpostorMaterial(
   const worldSize = uniform(uniforms.worldSize.value).onRenderUpdate(() => uniforms.worldSize.value)
   const far = uniform(uniforms.far.value).onRenderUpdate(() => uniforms.far.value)
 
+  const fernGain = uniform(1)
+  material.userData.fernGain = fernGain
+
   const table = atlas.variants
   const pick = (f: (v: ImpostorVariant) => number) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -327,7 +330,9 @@ export function fireImpostorMaterial(
     tinted.assign(vec2(form.w, form.z))
     const pixels = radius.mul(height).mul(2).div(dist).mul(400)
     const level = max(float(0), log2(float(atlas.frame).div(max(pixels, 1))))
-    coverageGain.assign(level.mul(0.15).add(1))
+    // Trial (#1015): the tree fern's own cut, set by the capture page.
+    const isFern = form.z.greaterThan(0.5).and(form.z.lessThan(1.5))
+    coverageGain.assign(level.mul(0.15).add(1).mul(isFern.select(fernGain, float(1))))
     if (builder.needsPreviousData()) positionPrevious.assign(world)
     return world
   })()
