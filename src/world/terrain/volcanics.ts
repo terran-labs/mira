@@ -1245,8 +1245,12 @@ export class Volcanics implements System {
     if (!this.replacement) this.noteLaid()
   }
 
+  /**
+   * What stands now, on the ground it was laid on. The sampler may hold the next ground already: a stroke swaps it some
+   * frames before its water is laid again, and a change of quality can finish in between.
+   */
   private noteLaid(): void {
-    const data = this.sampler.data
+    const { data } = this.bedSource!
     this.laid = { water: waterPlan(data), gravity: this.builtGravity, speed: this.builtRiverSpeed, level: this.bodyLevel, sea: this.builtSea, iceLine: alpineIceLine(data) }
   }
 

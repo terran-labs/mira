@@ -139,6 +139,16 @@ describe('who may build', () => {
     expect(xs(sam)).toEqual([0, 100])
   })
 
+  it('starts closed on an emptied Alpine too, which keeps its ground and takes a newcomer\'s other settings', () => {
+    const alpine = { 'terrain.kind': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4, 'world.seed': 4242 }
+    const host = join('Host', true, '', undefined, '', alpine)
+    room.disconnect(host.peer)
+    for (let t = 0; t < 400; t++) { clock += 1000; room.tick() }
+    const next = join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
+    expect(next.welcome.params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3 })
+    expect(next.welcome.params[buildEveryone.def.id] ?? false).toBe(false)
+  })
+
   it('does not follow the host seat, and a world never starts open', () => {
     const host = join('Host', true, '', undefined, '', { [buildEveryone.def.id]: true }), sam = join('Sam')
     expect(host.welcome.params[buildEveryone.def.id] ?? false).toBe(false)

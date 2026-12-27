@@ -427,16 +427,23 @@ export class ConiferForest {
     return true
   }
 
-  /** What a bake depends on. The sprays texture's version is in it: a finer atlas swapped in rebakes. */
+  /** What a bake depends on; the session's pictures serve any forest with the same key. */
   private pictureKey(frame: number, views: 2 | 3): string {
+    // The sprays texture's version is in the key: a finer atlas swapped in rebakes.
     const sprays = this.material.map!
     return `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
   }
 
-  /** Whether the far trees have no pictures yet, or pictures of another size than is asked for now. */
-  needsBake(frame: number, views: 2 | 3): boolean { return !this.impostor || impostorCache?.key !== this.pictureKey(frame, views) }
+  /** True when the pictures this forest needs are painted already: `bake` then only places its trees. */
+  picturesReady(frame: number, views: 2 | 3): boolean { return impostorCache?.key === this.pictureKey(frame, views) }
 
-  /** Bake (or reuse) the impostor atlas and build the one far draw, unless it stands already. Call behind the cover. */
+  /** Whether the far trees have no pictures yet, or pictures of another size than is asked for now. */
+  needsBake(frame: number, views: 2 | 3): boolean { return !this.impostor || !this.picturesReady(frame, views) }
+
+  /**
+   * Bake (or reuse) the impostor atlas and build the one far draw, unless it stands already. Call behind the
+   * cover, unless `picturesReady`.
+   */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
     if (!this.needsBake(frame, views)) return
     const sprays = this.material.map!, key = this.pictureKey(frame, views)
