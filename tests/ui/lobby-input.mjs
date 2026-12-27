@@ -3,7 +3,6 @@ import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { serverUrl } from './lib/server.mjs'
 import { holdGalaxyAt } from './lib/galaxyClock.mjs'
-import { settledLobby } from './stateWait.mjs'
 
 const url = serverUrl('lobby-input')
 const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=metal', '--ignore-gpu-blocklist'] })
@@ -11,8 +10,11 @@ try {
   for (const touch of [true, false]) {
     const viewport = touch ? { width: 390, height: 844 } : { width: 1280, height: 800 }
     const page = await browser.newPage({ viewport, hasTouch: touch, isMobile: touch })
-    await page.goto(url)
-    await settledLobby(page)
+    await page.goto(url + '?intro=0')
+    await page.waitForFunction(() => {
+      const g = window.mira?.shell?.galaxy
+      return document.documentElement.dataset.boot === 'done' && g?.live && !g.opening && g.controllable && g.worldsShown === 1
+    }, null, { timeout: 120000 })
     await holdGalaxyAt(page)
     const start = await page.evaluate(() => {
       const g = window.mira.shell.galaxy
@@ -27,19 +29,21 @@ try {
       return { layers }
     })
     console.log(viewport, start.layers)
-    assert.equal(start.layers.find(layer => layer.name === 'saved-moons')?.events, 'none')
+    for (const layer of start.layers) {
+      if (layer.width >= viewport.width && layer.height >= viewport.height)
+        assert.equal(layer.events, 'none', layer.name + ' must pass input to the galaxy')
+    }
     assert.ok(start.x, 'open sky must hit the canvas')
     const { x, y } = start
     if (touch) {
       // Native input exercises browser hit testing, pointer capture and touch-action together.
       const cdp = await page.context().newCDPSession(page)
-      const events = []
-      page.on('console', msg => { if (msg.text().startsWith('canvas:')) events.push(msg.text()) })
       await page.evaluate(() => {
         const canvas = window.mira.shell.galaxy.canvas
+        window.canvasEvents = []
         for (const type of ['touchstart', 'touchmove', 'touchend', 'pointerdown', 'pointermove', 'pointerup']) {
           canvas.addEventListener(type, e => {
-            if (e.isTrusted && (!('pointerType' in e) || e.pointerType === 'touch')) console.log('canvas:' + type)
+            if (e.isTrusted && (!('pointerType' in e) || e.pointerType === 'touch')) window.canvasEvents.push(type)
           }, { once: true, passive: true })
         }
       })
@@ -49,9 +53,10 @@ try {
       await finger('touchStart', 0)
       for (const dx of [20, 40, 60, 80]) await finger('touchMove', dx)
       await finger('touchEnd')
+      await page.waitForFunction(() => window.canvasEvents.includes('touchend'))
+      const events = await page.evaluate(() => window.canvasEvents)
       console.log(events)
-      assert.deepEqual(events.sort(), ['canvas:pointerdown', 'canvas:pointermove', 'canvas:pointerup',
-        'canvas:touchend', 'canvas:touchmove', 'canvas:touchstart'])
+      assert.deepEqual(events.sort(), ['pointerdown', 'pointermove', 'pointerup', 'touchend', 'touchmove', 'touchstart'])
     } else {
       await page.mouse.move(x, y)
       await page.mouse.down()
