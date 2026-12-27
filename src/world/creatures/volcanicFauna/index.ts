@@ -4,6 +4,7 @@ import { defineParam } from '../../../../shared/params'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
+import { orTakenBack, type SliceStep } from '../../../core/sliced'
 import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
 import { dayNow } from '../../sky/dayCycle'
@@ -12,14 +13,14 @@ import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { creatureRoom } from '../events'
 import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
-import type { CreaturePlan } from '../plan'
+import type { CreatureMember, CreaturePlan } from '../plan'
 import { applyCreaturePose } from '../rig'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream } from '../worldFauna/sculpt'
 import { guardResidents, type Resident } from './guards'
 import { basaltTortoise, cinderMoth, volcanicMaterials } from './models'
-import { homeOf, staysHome } from '../home'
+import { homeSteps, staysHome } from '../home'
 import { keepsake } from '../keepsakes'
 import { TORTOISES, TORTOISE_SIZE } from './plan'
 import { newFamilyPose, volcanicPose, type FamilyPose, type Visitor } from './pose'
@@ -67,34 +68,49 @@ function notice(frame: FamilyPose, visitor: Visitor, vehicles: readonly WorldPer
   visitor.side += (side - visitor.side) * ease
 }
 
-export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
+function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<SliceStep, FamilyHandle> {
   const { game, sampler, data } = ctx
   const { scene, camera } = game
   const land = (x: number, z: number) => sampler.heightAt(x, z)
-  const living = homeOf(ctx, TORTOISES), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now, TORTOISES, living)
+  const living = yield* homeSteps(ctx, TORTOISES), { plan } = living, stays = (now: WorldFaunaContext) => staysHome(now, TORTOISES, living)
   if (!plan) return { update() {}, dispose() {}, stays }
+  yield
   const group = plan.groups[0], home = group.stops[0], firstSight = ctx.arrival?.firstSight('basalt tortoises') ?? 0
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = joint(scene, 'Volcanic wildlife')
   freezeMatrix(top)
   const palette = keepsake('coat', () => volcanicMaterials(mobile)), batch = new FaunaBatch()
   const coat = { mobile, batch, palette, random: randomStream(data.seed ^ 0x863) }
-  const families = group.members.map((member, i) => {
+  // Until `dispose` can take it all back.
+  made.drop = () => {
+    top.removeFromParent()
+    batch.dispose()
+    palette.dispose()
+    retire(top)
+    top.clear()
+  }
+  const tortoise = (member: CreatureMember, i: number) => {
     const root = joint(top, 'Basalt tortoise ' + (i + 1))
     root.scale.setScalar(member.spec.scale)
     const model = batch.alike(`tortoise ${i}`, () => basaltTortoise(coat, root, i))
     model.rig.tread = land
-    const frame = newFamilyPose()
+    const frame = newFamilyPose(), visitor: Visitor = { attention: 0, side: 0 }
     root.userData.stance = frame.body
-    const moths = frame.moths.map((pose, j) => {
-      const wing = joint(top, 'Cinder moth ' + (2 * i + j + 1)), variant = (2 * i + j) % 4
-      wing.scale.setScalar(pose.scale)
-      return { root: wing, model: batch.alike(`moth ${variant}`, () => cinderMoth(coat, wing, variant)), pose }
-    })
-    const visitor: Visitor = { attention: 0, side: 0 }
-    return { root, model, member, frame, moths, visitor }
-  })
-  batch.build(top, palette.fur, palette.polished, !mobile, land)
+    return { root, model, member, frame, visitor }
+  }
+  const moth = (pose: FamilyPose['moths'][number], n: number) => {
+    const wing = joint(top, 'Cinder moth ' + (n + 1)), variant = n % 4
+    wing.scale.setScalar(pose.scale)
+    return { root: wing, model: batch.alike(`moth ${variant}`, () => cinderMoth(coat, wing, variant)), pose }
+  }
+  const families: (ReturnType<typeof tortoise> & { moths: ReturnType<typeof moth>[] })[] = []
+  for (const [i, member] of group.members.entries()) {
+    const one = tortoise(member, i), moths: ReturnType<typeof moth>[] = []
+    yield
+    for (const [j, pose] of one.frame.moths.entries()) { moths.push(moth(pose, 2 * i + j)); yield }
+    families.push({ ...one, moths })
+  }
+  yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, land)
   const residents: Resident[] = []
   for (const [i, { root, model, member, frame, moths }] of families.entries()) {
     volcanicPose(plan, i, 0, 12, () => 0, frame)
@@ -107,6 +123,7 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
         wing.model.pose({ ...wing.pose.wings, beat: stroke, spread: 1 })), .025)!
       residents.push({ root: wing.root, bounds: fit, moth: true })
     }
+    yield
   }
   const guards = guardResidents(game, residents, data.size, mobile, looks)
   markStaticCurveTree(top)
@@ -204,9 +221,12 @@ export function createVolcanicFauna(ctx: WorldFaunaContext): FamilyHandle {
   return handle
 }
 
+/** A piece at a time (#866). */
+const volcanicFaunaSteps = (ctx: WorldFaunaContext) => orTakenBack(made => build(made, ctx))
+
 export const VOLCANIC_CAST = {
   id: 'volcanic-cast',
   matches: ({ settings }: Pick<TerrainData, 'settings'>) => settings.look === 0 && settings.kind === 0 && !settings.dry,
-  create: createVolcanicFauna,
+  create: volcanicFaunaSteps,
   arrival: TORTOISE_SIZE,
 } as const

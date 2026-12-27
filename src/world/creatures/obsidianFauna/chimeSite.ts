@@ -4,6 +4,7 @@ import { VISIT_FAR } from '../../../../shared/creatureEvents'
 import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
 import { nearestImage, wrapDelta } from '../../../../shared/wrap'
 import { resolvedQualityProfile } from '../../../core/quality'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { chimePlates } from '../../chime/params'
 import { CHIME_RADIUS, CHIME_STEP, CHIME_STRIDES, type SingerPlace } from '../../chime/singer'
 import { singerPlace } from '../../chime/sites'
@@ -16,7 +17,7 @@ import type { CastFamily } from '../cast'
 import type { Whereabouts } from '../meet'
 import { guardBodies } from '../volcanicFauna/guards'
 import type { WorldFaunaContext } from '../worldFauna'
-import { createChime } from './chime'
+import { chimeSteps } from './chime'
 import { CHIME_NOTICE, chimeEncounter, type ChimeCue, type ChimeVisitor } from './chimeEncounter'
 
 /** Cue times are absolute seconds on the same clock as the writing.
@@ -35,10 +36,10 @@ const along = Math.cos(ASIDE[0]), towards = Math.sin(ASIDE[0])
 export const CHIME_CAST: CastFamily = {
   id: 'chime',
   matches: data => data.settings.look === 0,
-  create(ctx) {
+  *create(ctx) {
     const place = singerPlace(ctx.data.made ?? ctx.data)
     if (!place) return { update() {}, dispose() {} }
-    const singer = mountChime(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
+    const singer = yield* mountChimeSteps(ctx.game, ctx.sampler, ctx.data.size, place, { now: dayNow, liquidHeightAt: ctx.liquidHeightAt })
     // A brush stroke never moves its home (chime/sites.ts). The ground carries it up or down, or puts it away until it
     // is mended, and the one body stays: made again in play, it would build its shaders in view (#542).
     let floor = singerPlace(ctx.data)?.y
@@ -52,7 +53,12 @@ export const CHIME_CAST: CastFamily = {
 }
 
 /** Place and remove one singer, independently of how the plates were found. */
-export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
+export function mountChime(...from: Parameters<typeof mountChimeSteps>) {
+  return drain(mountChimeSteps(...from))
+}
+
+/** `mountChime`, a piece at a time (#866). Nothing is in the world before the last one. */
+export function* mountChimeSteps(game: WorldFaunaContext['game'], sampler: Pick<WorldFaunaContext['sampler'],'heightAt'>,
   size: number, place: SingerPlace, hooks: SingerHooks = {}) {
   const {x,z,yaw,site} = place
   /** The floor of its home, and whether the ground there still takes it. */
@@ -60,7 +66,7 @@ export function mountChime(game: WorldFaunaContext['game'], sampler: Pick<WorldF
   const c = Math.cos(yaw), s = Math.sin(yaw)
   const ground = (u: number,v: number) => sampler.heightAt(x+c*u+s*v,z-s*u+c*v)-y
   const mobile = resolvedQualityProfile() === 'mobile'
-  const singer = createChime(mobile)
+  const singer = yield* chimeSteps(mobile)
   const { object, bones } = singer
   object.name = 'Chime by the ash word'
   object.rotation.y = yaw

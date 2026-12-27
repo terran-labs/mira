@@ -21,6 +21,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'fx.dustAmount.track': 'Dust thrown up from worn dirt tracks, relative to dry soil. 0 gives none.',
   'fx.dustAmount.snow': 'Powder thrown up from lying snow, relative to dry soil. 0 gives none.',
   'fx.dustAmount.grass': 'Dust thrown up from meadow and turf, relative to dry soil. 0 gives none.',
+  'caves.glowWorms': 'Colonies of glow worms on the damp roofs of Alpine, Archipelago and swamp caves.',
+  'caves.glowWormBrightness': 'How bright cave glow worms and the light they throw on their rock are. 0 puts them out.',
   'fx.dustAmount.glass': 'Ash thrown up from obsidian glass, relative to dry soil. 0 gives none.',
   'fx.dustAmount.mud': 'Dust thrown up from swamp mud, relative to dry soil. 0 gives none.',
   'fx.dustAmount.road': 'Dust thrown up from made roads and pads, relative to dry soil. 0 gives none.',

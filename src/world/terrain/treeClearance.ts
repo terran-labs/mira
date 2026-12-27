@@ -23,7 +23,7 @@ import type { TreeSolid } from './trees'
  */
 const TOUCHING = 0.2
 /** The clear ground left between the vehicle's hull and anything solid where it is set down, metres. */
-const GAP = 0.1
+export const GAP = 0.1
 /** How finely the way out is searched, metres. With `GAP`, the move past a trunk's side is under its radius, the hull's half width and 15 cm. */
 const STEP = 0.025
 /** The farthest a vehicle is moved, metres: the length of the longest fallen log, and room beside it. */
@@ -33,7 +33,7 @@ type Point = { x: number; y: number; z: number }
 type Turn = { x: number; y: number; z: number; w: number }
 interface Part { shape: RAPIER.Shape; at: Vector3; turn: Quaternion }
 /** A solid seen from above: everything within `r` of the line from (ax, az) to (bx, bz), a point for an upright one. */
-interface Outline { ax: number; az: number; bx: number; bz: number; r: number }
+export interface Outline { ax: number; az: number; bx: number; bz: number; r: number }
 
 const UP = new Vector3(0, 1, 0)
 const UPRIGHT: Turn = { x: 0, y: 0, z: 0, w: 1 }
@@ -55,7 +55,7 @@ function partsOf(body: RAPIER.RigidBody): Part[] {
   return parts
 }
 
-function outlineOf(solid: Readonly<TreeSolid>): Outline {
+export function outlineOf(solid: Readonly<TreeSolid>): Outline {
   const ex = solid.shape === 'capsule' ? solid.ax * solid.half : 0, ez = solid.shape === 'capsule' ? solid.az * solid.half : 0
   return { ax: solid.x - ex, az: solid.z - ez, bx: solid.x + ex, bz: solid.z + ez, r: solid.radius }
 }
@@ -75,7 +75,7 @@ const toBox = (x: number, z: number, hl: number, hw: number): number => Math.hyp
  * they overlap. The hull is the box of half length `hl` along (fx, fz) and half width `hw`,
  * centred on (x, z).
  */
-function hullGap(x: number, z: number, fx: number, fz: number, hl: number, hw: number, o: Readonly<Outline>): number {
+export function hullGap(x: number, z: number, fx: number, fz: number, hl: number, hw: number, o: Readonly<Outline>): number {
   // The outline's line in the hull's own frame: x along its length, z across it.
   const ax = (o.ax - x) * fx + (o.az - z) * fz, az = (o.az - z) * fx - (o.ax - x) * fz
   const bx = (o.bx - x) * fx + (o.bz - z) * fz, bz = (o.bz - z) * fx - (o.bx - x) * fz

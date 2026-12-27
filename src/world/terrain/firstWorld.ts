@@ -1,0 +1,179 @@
+/**
+ * The first world, built behind a lobby that is already in use (#866).
+ *
+ * Its ground is asked of the terrain worker as soon as the page knows which world to open. What
+ * must run on the main thread after that is done in short pieces with a frame of the lobby
+ * between them, so the lobby keeps moving. Once somebody is waiting to enter, the pieces grow and
+ * the build finishes as fast as it can.
+ *
+ * A tap on another world, or a setting that reshapes this one, replaces the build: the worker's
+ * request is ended, what was made is taken back, and the world that was asked for is built as the
+ * first one. Nothing of a dropped build can reach the next: each has a request of its own.
+ */
+import type { Game } from '../../core/Game'
+import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
+import { type SliceStep, nextFrame } from '../../core/sliced'
+import { params, worldSeed } from '../../../shared/params'
+import { type BootGround, type BootTerrain, startBootTerrain, terrainKey } from './bootTerrain'
+import { TERRAIN_PARAM_IDS, currentTerrainSettings } from './settings'
+
+/** Main thread time a frame of the idle lobby gives to the world behind it, and what it gives once a player waits. */
+const IDLE_BUDGET_MS = 10
+const WAITING_BUDGET_MS = 100
+/** A setting may change many times in a row (a slider); wait for it to rest before starting again. */
+const SETTLE_MS = 150
+/** With the engine up, a worker that has not said one word in this long is not waited for. */
+const FIRST_WORD_MS = 2000
+
+/** Builds a world piece by piece. Closed early, it takes back what it had made. */
+export type WorldSteps<T> = (game: Game, seed: number, ground?: BootGround) => Generator<SliceStep, T>
+
+const keyNow = () => terrainKey(worldSeed.value, currentTerrainSettings())
+
+interface Step { ms: number; part: string }
+
+/** The part of the world a step just made, or the last one finished before it, from the startup phases `game.add` records. */
+function partSince(phases: number): string {
+  const all = startupTiming.phases
+  for (let i = all.length - 1; i >= 0; i--) {
+    const part = /^build until add \d+: (.*)$/.exec(all[i].name)?.[1]
+    if (part) return i >= phases ? part : `after ${part}`
+  }
+  return 'ground'
+}
+
+/** After the lobby's own frame is on screen, not inside it. */
+async function afterFrame(): Promise<void> {
+  await nextFrame()
+  await new Promise(resolve => setTimeout(resolve))
+}
+
+export class FirstWorld {
+  private key = keyNow()
+  private boot: BootTerrain | null = startBootTerrain(worldSeed.value)
+  /** Counts the builds begun; a build whose number has passed is dropped. */
+  private turn = 0
+  private waiting = false
+  private built = false
+  private settling?: ReturnType<typeof setTimeout>
+  /** The world settings from before the first tap, for a tap that changes its mind. */
+  private untapped?: ReturnType<typeof params.snapshot>
+  private choosing = false
+  private readonly unsubscribe = params.onChange((id, value) => {
+    if (this.untapped && !this.choosing && id in this.untapped) this.untapped[id] = value
+    if (this.choosing || !TERRAIN_PARAM_IDS.has(id)) return
+    clearTimeout(this.settling)
+    this.settling = setTimeout(() => this.follow(), SETTLE_MS)
+  })
+
+  /** Somebody waits to enter: finish fast. */
+  hurry(): void { this.waiting = true }
+
+  /**
+   * A player asked to enter before the world was ready. `apply` sets what the world they chose
+   * will be entered with, starting from the settings the page opened with.
+   */
+  choose(apply: () => void): void {
+    this.hurry()
+    if (this.built) return
+    this.choosing = true
+    try {
+      this.untapped ??= params.snapshot('world')
+      params.applySnapshot(this.untapped, 'preset')
+      apply()
+    } finally { this.choosing = false }
+    this.follow()
+  }
+
+  /** A frame for the lobby between two parts of the start. None once somebody waits. */
+  async gap(): Promise<void> {
+    if (!this.waiting) await afterFrame()
+  }
+
+  /** Other work of the start, in pieces like the world's. */
+  async pieces(job: Generator<SliceStep, unknown>): Promise<void> {
+    await this.inPieces(job, this.turn)
+  }
+
+  async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
+    const start = performance.now()
+    let dropped = 0
+    try {
+      for (;;) {
+        this.follow()
+        const turn = this.turn
+        const ground = await this.ground()
+        // A setting changed while this ground was on its way: ask again, do not generate it here.
+        this.follow()
+        if (turn === this.turn) {
+          const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
+          if (made) {
+            recordStartupPhase('first world behind the lobby', start,
+              `${made.pieces} pieces, longest ${made.longest.toFixed(1)} ms, ${dropped} dropped; slowest steps: ${made.slowest.map(s => `${s.part} ${s.ms.toFixed(0)}`).join(', ')}`)
+            return made.world
+          }
+        }
+        dropped++
+      }
+    } finally {
+      this.built = true
+      clearTimeout(this.settling)
+      this.unsubscribe()
+    }
+  }
+
+  /** Start again if the settings now describe another world than the one being built. */
+  private follow(): void {
+    clearTimeout(this.settling)
+    const key = keyNow()
+    if (this.built || key === this.key) return
+    this.key = key
+    this.turn++
+    const worker = this.boot?.release()
+    // Null: a worker cannot run on this page, and the next world must be told so too.
+    if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
+    else this.boot = startBootTerrain(worldSeed.value, undefined, worker ?? undefined)
+  }
+
+  private async ground(): Promise<BootGround | undefined> {
+    const boot = this.boot
+    if (!boot) return undefined
+    const silence = setTimeout(() => {
+      if (boot.heard()) return
+      console.warn('Terrain worker silent; generating the first world on the main thread.')
+      boot.release()
+    }, FIRST_WORD_MS)
+    try {
+      const result = await boot.result
+      return { key: boot.key, worker: boot.worker, result }
+    } finally { clearTimeout(silence) }
+  }
+
+  private async inPieces<T>(job: Generator<SliceStep, T>, turn: number): Promise<{ world: T; pieces: number; longest: number; slowest: Step[] } | undefined> {
+    let pieces = 0, longest = 0
+    const slowest: Step[] = []
+    try {
+      for (;;) {
+        await afterFrame()
+        if (turn !== this.turn) return undefined
+        const start = performance.now(), budget = this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        let spent: number
+        pieces++
+        do {
+          const from = performance.now(), phases = startupTiming.phases.length
+          const step = job.next()
+          const now = performance.now()
+          spent = now - start
+          slowest.push({ ms: now - from, part: partSince(phases) })
+          slowest.sort((a, b) => b.ms - a.ms)
+          slowest.length = Math.min(slowest.length, 5)
+          if (spent > longest) longest = spent
+          if (step.done) return { world: step.value, pieces, longest, slowest }
+        } while (spent < budget)
+      }
+    } finally {
+      // Does nothing to a finished build.
+      job.return(undefined as T)
+    }
+  }
+}

@@ -21,7 +21,7 @@ import { nearCavern } from './caves/cavernLayout'
 import { ZONE_BANDS, zoneTop } from './elevationZones'
 import { plannedTrees, TREE_STRIDE } from './forest'
 import type { TerrainData } from './generate'
-import { laidOnce, madeGround, settled, skirtLeft } from './madeGround'
+import { laidOnceSteps, madeGround, settled, skirtLeft } from './madeGround'
 import { hash2, lerp, subSeed } from './noise'
 import { distanceToPolylineCapped } from './raster'
 import { ROAD_FLAT_HALF, ROAD_SHOULDER } from './roadConstants'
@@ -34,6 +34,7 @@ import {
   OUTCROP_ARCHETYPES,
   type OutcropArchetype, type OutcropRecipe, type OutcropStats, type TerrainOutcropping,
 } from './TerrainOutcroppings'
+import { drain, type SliceStep } from '../../core/sliced'
 import { hasGlacialLandform, usesGlacialBasinPasses } from './worldTraits'
 
 export { OUTCROP_ARCHETYPES, type OutcropArchetype, type OutcropStats, type TerrainOutcropping }
@@ -101,9 +102,14 @@ function buildTreeGrid(trees: Float32Array, size: number) {
  */
 /** An Alpine world's outcrops, on its ground as it now is (madeGround.ts). */
 export function plantAlpineOutcroppings(data: TerrainData, now: HeightSampler): TerrainOutcropping[] {
-  return settled(now, laidOnce(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now))), ROAD_FLAT_HALF + 6, skirtLeft)
+  return drain(plantingSteps(data, now))
 }
-function layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): TerrainOutcropping[] {
+
+function* plantingSteps(data: TerrainData, now: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
+  const laid = yield* laidOnceSteps(now, 'outcrops', () => layAlpineOutcroppings(data.made ?? data, madeGround(now)))
+  return settled(now, laid, ROAD_FLAT_HALF + 6, skirtLeft)
+}
+function* layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Generator<SliceStep, TerrainOutcropping[]> {
   if (!hasGlacialLandform(data)) return []
 
   const seed = subSeed(data.seed, 7629)
@@ -383,6 +389,7 @@ function layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Terra
     }
   }
 
+  yield
   // --- Band B: Near-valley framing hillside shelves & treeline bastions around the opening lake ---
   const nearTarget = Math.min(OUTCROP_MAX_INSTANCES, out.length + 14)
   const nearMinY = multiLake ? (primaryLake?.elevation ?? 10) + 4.5 : 6.0
@@ -403,6 +410,7 @@ function layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Terra
     }
   }
 
+  yield
   // --- Band C: Full-planet 2,048 x 2,048 m stratified spherical coverage ---
   // Covers ALL 4 quadrants, the closed backdrop chain, cross range, far-side massifs, ridgelines,
   // forested flanks, and the exact antipode (~1,024-1,448 m from lake.centre).
@@ -420,6 +428,7 @@ function layAlpineOutcroppings(data: TerrainData, sampler: HeightSampler): Terra
   for (let pass = 0; pass < 3 && out.length < OUTCROP_MAX_INSTANCES; pass++) {
     const passLimit = pass === 0 ? Math.min(OUTCROP_MAX_INSTANCES, 132) : OUTCROP_MAX_INSTANCES
     for (let ci = 0; ci < cells.length && out.length < passLimit; ci++) {
+      if ((ci & 31) === 31) yield
       const { gx, gz } = cells[ci]
       const x0 = -half + gx * cellSpan
       const z0 = -half + gz * cellSpan
@@ -483,7 +492,7 @@ export const ALPINE_OUTCROP_RECIPE: OutcropRecipe = {
   groupName: 'alpine-granite-outcroppings',
   meshPrefix: 'alpine-outcrop',
   matches: (data: TerrainData) => hasGlacialLandform(data),
-  plant: plantAlpineOutcroppings,
+  plant: plantingSteps,
   buildGeometry: lod => buildButtress(lod),
   buildVariantGeometry: lod => buildKnob(lod),
   createMaterial: createGranite,

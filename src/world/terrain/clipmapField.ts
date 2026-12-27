@@ -9,11 +9,11 @@ import { MORPH_START, MORPH_END } from './clipmapGrid'
 import { curveInverseRadius, limbEaseUniform } from '../curve'
 import { AO_LEAST, CAVITY_UNPACK, type CavityField, cachedCavitySteps, cachedShade, packCavity, shadeSteps } from './cavity'
 import { wideSkyOn } from '../weather/skyReach'
-import { CANOPY_SCALE, ROAD_STEPS, bakeCanopyCover, packRoadCanopy } from './canopyCover'
+import { CANOPY_SCALE, ROAD_STEPS, canopyCoverSteps, packRoadCanopy } from './canopyCover'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START, reliefExclusions, reliefProfile, reliefHarmonics } from './clipmapMicro'
 import { insetSinkLevels } from './terrainInsets'
 import { ROAD_DIST_CAP } from './generate'
-import { drain } from '../../core/sliced'
+import { drain, type SliceStep } from '../../core/sliced'
 
 // Two 10-bit octahedral normal coordinates and one smoothing flag fit exactly in a float.
 const NORMAL_RANGE = 1024
@@ -30,21 +30,21 @@ export const HOLE_FLAG = 2 ** 22
  * inset's own surface: under the pit's floor and the rock's lowest wall.
  */
 export const HOLE_SINK = 40
-interface Packed { rgba: Float32Array; relief: number }
+interface PackedClipmap { rgba: Float32Array; relief: number }
 
-function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): Packed {
-  return drain(packSteps(data, cavity, holes))
+function packClipmapWithRelief(data: TerrainData, cavity = false, holes = false): PackedClipmap {
+  return drain(packClipmapSteps(data, cavity, holes))
 }
 
-/** The packing, a few milliseconds of a desktop's a step (#542). */
-function* packSteps(data: TerrainData, cavity: boolean, holes: boolean): Generator<undefined, Packed> {
+function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): Generator<SliceStep, PackedClipmap> {
   const row = data.resolution
   const n = row - 1
   const isPow2 = (n & (n - 1)) === 0, mask = n - 1
   const rgba = new Float32Array(n * n * 4)
   const excluded = reliefExclusions(data)
   // Sierra forest canopy, 0..1 per cell, carried in the road channel's fraction (null elsewhere: 0).
-  const canopy = bakeCanopyCover(data)
+  const canopy = yield* canopyCoverSteps(data)
+  yield
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
@@ -118,8 +118,12 @@ function* packSteps(data: TerrainData, cavity: boolean, holes: boolean): Generat
           }
         }
       }
-      for (const c of data.caverns ?? []) { stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell); yield }
+      for (const c of data.caverns ?? []) {
+        stampBox(c.centreX, c.centreZ, c.clearRadius + CAVERN_REACH + cell)
+        yield
+      }
       for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
+      yield
     }
     if (hasBases) {
       const margin = cell * 1.5
@@ -164,7 +168,7 @@ function* packSteps(data: TerrainData, cavity: boolean, holes: boolean): Generat
   let top = 0
   const nM1 = n - 1
   for (let z = 0; z < n; z++) {
-    if (z === n >> 1) yield
+    if ((z & 127) === 127) yield
     const zRow = z * row
     const zm = z === 0 ? nM1 : z - 1
     const zp = z === nM1 ? 0 : z + 1
@@ -326,12 +330,12 @@ export class ClipmapField {
   private readonly microListeners = new Set<() => void>()
   private data: TerrainData | null = null
   private _cavityPending = false
-  /** Packed by prepareSteps, waiting for its update(). */
-  private ready: { data: TerrainData; cavity: boolean; holes: boolean; packed: Packed } | null = null
   /** The baked shade the atlas holds now, null without it. */
   private shade: CavityField | null = null
   private revision = 0
   private disposed = false
+  /** An atlas packed ahead by `prepareSteps`, for the next `update` of the same ground. */
+  private prepared: { data: TerrainData; cavity: boolean; holes: boolean; packed: PackedClipmap } | null = null
   constructor() {
     this.atlas.wrapS = this.atlas.wrapT = T.RepeatWrapping
     this.atlas.minFilter = this.atlas.magFilter = T.NearestFilter
@@ -342,14 +346,18 @@ export class ClipmapField {
     return this._cavityPending
   }
 
-  /** Pack `data` before it is the ground, a part a step: the update() that follows only hands it over (#542). */
-  *prepareSteps(data: TerrainData): Generator<void> {
-    const cavity = this.cavity.value > 0.5 || this._cavityPending, holes = this.holes.value > 0.5
-    bakeCanopyCover(data)
+  /**
+   * Pack `data` a piece at a time ahead of `update`, which then only hands it over: the first world behind the
+   * lobby (#866), and the ground a stroke has shaped before it is the ground (#542). `light` false leaves the
+   * land's own shade out, for a start that bakes it later.
+   */
+  *prepareSteps(data: TerrainData, light = true): Generator<SliceStep, void> {
+    const cavity = light && (this.cavity.value > 0.5 || this._cavityPending), holes = this.holes.value > 0.5
+    yield* canopyCoverSteps(data)
     yield
     if (cavity) { yield* cachedCavitySteps(data); yield }
-    if (cavity || wideSkyOn()) yield* shadeSteps(data)
-    this.ready = { data, cavity, holes, packed: yield* packSteps(data, cavity, holes) }
+    if (cavity || (light && wideSkyOn())) yield* shadeSteps(data)
+    this.prepared = { data, cavity, holes, packed: yield* packClipmapSteps(data, cavity, holes) }
   }
 
   update(data: TerrainData, options?: ClipmapUpdateOptions) {
@@ -362,8 +370,8 @@ export class ClipmapField {
     const wantCavity = deferCavity ? false : (this.cavity.value > 0.5 || this._cavityPending)
     this._cavityPending = deferCavity
     this.cavity.value = wantCavity ? 1 : 0
-    const holes = this.holes.value > 0.5, ready = this.ready
-    this.ready = null
+    const holes = this.holes.value > 0.5, ready = this.prepared
+    this.prepared = null
     const packed = ready && ready.data === data && ready.cavity === wantCavity && ready.holes === holes
       ? ready.packed : packClipmapWithRelief(data, wantCavity, holes)
     this.shade = wantCavity ? cachedShade(data) : null

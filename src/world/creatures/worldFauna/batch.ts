@@ -16,6 +16,7 @@
  */
 import * as THREE from 'three/webgpu'
 import { retire } from '../../../core/retire'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { overHorizon } from '../../curve'
 import { footprintOf, GroundShade, type Footprint } from '../groundShade'
@@ -272,13 +273,18 @@ export class FaunaBatch {
    * shape draw none for their fur, and any number after that would be another one for them.
    */
   alike<T>(shape: object | string, build: () => T): T {
+    return drain(this.alikeSteps(shape, function* () { return build() }))
+  }
+
+  /** `alike`, for an animal built in pieces (#866). */
+  *alikeSteps<T>(shape: object | string, build: () => Generator<SliceStep, T>): Generator<SliceStep, T> {
     let mould = this.moulds.get(shape)
     if (!mould) this.moulds.set(shape, mould = typeof shape === 'string' ? keepsake(`shape: ${shape}`, newMould) : newMould())
     this.mould = mould
     this.next = 0
     // One that was never finished is begun again.
     if (!mould.sculpted) mould.parts.length = 0
-    const animal = build()
+    const animal = yield* build()
     mould.sculpted = true
     this.mould = undefined
     return animal
@@ -293,6 +299,11 @@ export class FaunaBatch {
    * `atLeast` pads the skeletons to another batch's bone count, so the two share its pipelines too.
    */
   build(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): void {
+    drain(this.buildSteps(top, fur, gloss, shadows, ground, atLeast))
+  }
+
+  /** `build`, an animal at a time (#866). */
+  *buildSteps(top: THREE.Object3D, fur: THREE.Material, gloss: THREE.Material, shadows: boolean, ground?: Ground, atLeast = 0): Generator<SliceStep, void> {
     this.top = top
     const byRoot = new Map<THREE.Object3D, Part[]>()
     for (const part of this.parts) {
@@ -340,6 +351,7 @@ export class FaunaBatch {
         animal.meshes.push(mesh)
       }
       this.animals.push(animal)
+      yield
     }
     // Warm-up copies: the smallest far mesh of each material, every vertex on one bone that
     // is put in front of the camera for the covered draw. An animal's own meshes are hidden

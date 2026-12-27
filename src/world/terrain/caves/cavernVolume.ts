@@ -22,6 +22,7 @@ import type { TerrainData } from '../generate'
 import { ROAD_DIST_CAP } from '../generate'
 import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
 import { smoothstep } from '../noise'
+import type { SliceStep } from '../../../core/sliced'
 import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
   centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
@@ -894,6 +895,16 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   return {
     step,
     finish: () => step(Infinity)!,
+  }
+}
+
+/** The same volume in pieces of about `sliceMs`. */
+export function* cavernVolumeSteps(data: TerrainData, c: CavernPlacement, voxel = 1, sliceMs = 8): Generator<SliceStep, CavernVolume> {
+  const stepper = createCavernVolumeStepper(data, c, voxel)
+  for (;;) {
+    const volume = stepper.step(sliceMs)
+    if (volume) return volume
+    yield
   }
 }
 

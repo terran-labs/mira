@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import type { System } from '../../../core/Game'
 import { longFrames } from '../../../core/longFrames'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../../core/quality'
@@ -27,12 +28,13 @@ import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
 import type { TerrainMaterial } from '../material'
-import { sameValue, type GroundTiles } from '../groundTiles'
+import type { GroundTiles } from '../groundTiles'
+import { cavernStands } from './cavernStands'
 import type { HeightSampler } from '../sampler'
 import { smoothstep } from '../noise'
 import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
-import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, createCavernVolumeStepper } from './cavernVolume'
+import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper } from './cavernVolume'
 import { createCaveFindMaterial } from './caveFinds'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -71,8 +73,6 @@ export const NON_URGENT_SLICE_BUDGET_MS = 3.5
  * finish upgrading to 1 m detail promptly without stalling a 60 fps frame (#408, #805).
  */
 export const URGENT_UPGRADE_SLICE_BUDGET_MS = 8.0
-/** How far beside its patch of ground a cavern's shading looks (m). */
-const PATCH_BESIDE = 24
 /** Ticks between mover checks while the player is stationary and an unbuilt cavern remains. */
 const MOVER_POLL_TICKS = 15
 const _colPos = { x: 0, y: 0, z: 0 }
@@ -456,12 +456,14 @@ export class Caverns implements System {
      * more to compile (#762). Other worlds keep the shipped look.
      */
     private readonly groundMaterial: () => THREE.Material | null = () => null,
+    /** The caller runs `rebuildSteps()` itself, a piece at a time. */
+    deferBuild = false,
   ) {
     this.group.name = 'caverns'
     // Placed once and re-seated across the seam in update(): kept out of the per-render matrix walk (staticMatrix.ts).
     freezeMatrix(this.group)
     scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   /** The terrain made its materials anew (a clipmap rebuild): every mesh wearing the ground takes the new one. */
@@ -906,7 +908,18 @@ export class Caverns implements System {
     if (markCurve) markStaticCurveTree(this.group)
   }
 
-  private buildFarEntry(c: CavernPlacement, farVol = buildCavernVolume(this.sampler.data, c, 2)): CavernEntry {
+  private buildFarEntry(c: CavernPlacement): CavernEntry {
+    return this.addFarEntry(c, buildCavernVolume(this.sampler.data, c, 2))
+  }
+
+  private *farEntrySteps(c: CavernPlacement): Generator<SliceStep, void> {
+    const volume = yield* cavernVolumeSteps(this.sampler.data, c, 2)
+    yield
+    this.addFarEntry(c, volume)
+    yield
+  }
+
+  private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
     const far = this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c))
     const farTris = (farVol.ground.indices.length + farVol.rock.indices.length) / 3
@@ -989,6 +1002,10 @@ export class Caverns implements System {
    */
   rebuild(changed: GroundTiles | null = null): void {
     if (changed && this.keepUnchanged(changed)) return
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     this.clear()
     const data = this.sampler.data
     const stats: CavernStats = { count: 0, near: 0, far: 0, collider: 0, ms: 0 }
@@ -1013,12 +1030,12 @@ export class Caverns implements System {
         const d2 = wx * wx + wz * wz
         if (d2 < bestDistSq) { bestDistSq = d2; nearestIdx = i }
       }
-      this.buildFarEntry(caverns[nearestIdx])
+      yield* this.farEntrySteps(caverns[nearestIdx])
       for (let i = 0; i < caverns.length; i++) {
         if (i !== nearestIdx) this.pendingFar.push(caverns[i])
       }
     } else {
-      for (const c of caverns) this.buildFarEntry(c)
+      for (const c of caverns) yield* this.farEntrySteps(c)
     }
     this.sunCursor = 0
     this.lastSyncX = NaN
@@ -1039,15 +1056,13 @@ export class Caverns implements System {
   /** False: make all of them. */
   private keepUnchanged(changed: GroundTiles): boolean {
     if (this.pendingFar.length || !this.sawUpdate) return false
-    const data = this.sampler.data, half = data.size / 2, cell = data.cell
+    const data = this.sampler.data
     const waiting = new Set([...this.redo, ...(this.redoing ? [this.redoing] : [])].map(r => r.entry))
     const old = new Set(this.entries), redo: typeof this.redo = []
     for (const c of data.caverns ?? []) {
       const entry = [...old].find(e => e.placement.centreX === c.centreX && e.placement.centreZ === c.centreZ) ?? null
       if (entry) old.delete(entry)
-      const g = c.ground, x = g.ix0 * cell - half, z = g.iz0 * cell - half
-      const still = entry && !waiting.has(entry) && sameValue(entry.placement, c, true)
-        && !changed.touchesBox(x - PATCH_BESIDE, z - PATCH_BESIDE, x + g.nx * cell + PATCH_BESIDE, z + g.nz * cell + PATCH_BESIDE)
+      const still = entry && !waiting.has(entry) && cavernStands(entry.placement, c, data, changed)
       if (!still) redo.push({ entry, placement: c })
     }
     for (const entry of old) { this.entries.splice(this.entries.indexOf(entry), 1); this.removeEntry(entry) }
@@ -1068,7 +1083,7 @@ export class Caverns implements System {
     if (!volume) return
     const { entry, placement } = this.redoing
     this.redoing = null
-    const made = this.buildFarEntry(placement, volume)
+    const made = this.addFarEntry(placement, volume)
     const at = entry ? this.entries.indexOf(entry) : -1
     if (entry && at >= 0) {
       this.entries.pop()

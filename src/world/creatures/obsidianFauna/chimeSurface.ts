@@ -3,6 +3,7 @@
 import * as THREE from 'three/webgpu'
 import { luminance, materialColor, mix, renderGroup, smoothstep, texture as sample, uniform, uv, vec3, vertexColor } from 'three/tsl'
 import { skipInNormalsPrePass } from '../../../core/prePassSkip'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { dimLight } from '../../sky/dimLight'
 import { skyAccessLight } from '../../terrain/caves/skyAccessNodes'
@@ -52,9 +53,10 @@ export const scales = band(.763, .1, true)
 export const weave = band(.886, .062)
 export const plain = band(.975, 0)
 
-function atlas() {
+function* atlas(): Generator<SliceStep, { skin: Uint8Array; light: Uint8Array }> {
   const skin = new Uint8Array(size * size * 4), light = new Uint8Array(skin.length)
   for (let y = 0; y < size; ++y) {
+    if (y && y % 64 === 0) yield
     const v = (y + .5) / size
     const bell = v >= .5 && v < .75
     const turn = bell ? (v - .51) / .23 : (v - .008) / .484
@@ -111,7 +113,9 @@ function atlas() {
   return { skin, light }
 }
 
-let pixels: ReturnType<typeof atlas> | undefined
+let pixels: { skin: Uint8Array; light: Uint8Array } | undefined
+/** The painted skin, a few rows at a time (#866), before `chimeSurface` needs it whole. */
+export function* chimeAtlasSteps(): Generator<SliceStep, void> { if (!pixels) { const made = yield* atlas(); pixels ??= made } }
 function texture(buffer: Uint8Array) {
   const map = new THREE.DataTexture(buffer, size, size)
   map.wrapS = THREE.RepeatWrapping
@@ -122,8 +126,9 @@ function texture(buffer: Uint8Array) {
 }
 
 export function chimeSurface(mobile: boolean) {
-  pixels ??= atlas()
-  const map = texture(pixels.skin), glow = texture(pixels.light)
+  drain(chimeAtlasSteps())
+  const { skin, light: lit } = pixels!
+  const map = texture(skin), glow = texture(lit)
   // The far mesh combines both materials. Locate the resonating part in
   // the atlas so a change of detail cannot change the timing of a breath.
   const response = uniform(new THREE.Vector3())

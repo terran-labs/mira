@@ -249,7 +249,7 @@ describe('Live Glacial procedural vegetation (#802)', () => {
     const releases = assets.map((asset: { dispose(): void }) => vi.spyOn(asset, 'dispose'))
     gSampler.data = generateTerrain(canonicalSeed(moon.id), settingsForRecipe(moon), { resolution: 65 })
     flora.rebuild()
-    // A mesh goes a few drawn frames later, once its replacement holds the shader.
+    // Its meshes wait a few drawn frames for whatever replaces them (src/core/retire.ts, #1058).
     for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired({})
     for (const release of releases) expect(release).toHaveBeenCalledOnce()
     expect(flora.group.children).toHaveLength(0)

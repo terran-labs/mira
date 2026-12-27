@@ -1,5 +1,6 @@
 /** The Chime of Fire (#1095). Metres, +X forward, with soles and hand contacts solved in the same frame. */
 import * as THREE from 'three/webgpu'
+import { drain, orTakenBack, type SliceStep } from '../../../core/sliced'
 import { CHIME_STEP } from '../../chime/singer'
 import { padTurn, solveLimb } from '../rig'
 import { useAnimalLight } from '../worldFauna/coatLight'
@@ -7,8 +8,8 @@ import { FaunaBatch } from '../worldFauna/batch'
 import { joint, randomStream, sides, smooth, type Ground } from '../worldFauna/sculpt'
 import { restOf } from '../worldFauna/skin'
 import { chimeCue, type ChimeMotion } from './chimeEncounter'
-import { chimeBody } from './chimeBody'
-import { chimeSurface } from './chimeSurface'
+import { chimeBodySteps } from './chimeBody'
+import { chimeAtlasSteps, chimeSurface } from './chimeSurface'
 
 const V = THREE.Vector3
 export { CHIME_STEP }
@@ -298,12 +299,27 @@ function moveChime(b: ChimeBones, pose: ChimePose, seconds: number, ground: Grou
 
 /** A glassworker for the lab. No terrain, browser, sound or encounter required. */
 export function createChime(mobile = false, age: ChimeAge = 'adult') {
+  return drain(chimeSteps(mobile, age))
+}
+export type Chime = ReturnType<typeof createChime>
+
+/** `createChime`, a piece at a time (#866). Closed early, it takes back what it had made. */
+export const chimeSteps = (mobile = false, age: ChimeAge = 'adult') => orTakenBack(made => build(made, mobile, age))
+
+function* build(made: { drop: () => void }, mobile: boolean, age: ChimeAge) {
+  yield* chimeAtlasSteps()
   const object = new THREE.Group(), root = joint(object, 'Chime')
   const bones = skeleton(root, age), batch = new FaunaBatch(), surface = chimeSurface(mobile)
   const { palette } = surface
-  chimeBody({ palette, batch, mobile, random: randomStream(1095) }, bones)
+  made.drop = () => { batch.dispose(); surface.dispose() }
+  yield
+  yield* chimeBodySteps({ palette, batch, mobile, random: randomStream(1095) }, bones)
+  yield
   const glass = gather(bones.mouth)
-  batch.build(object, palette.fur, palette.polished, !mobile)
+  made.drop = () => { glass.dispose(); batch.dispose(); surface.dispose() }
+  yield
+  yield* batch.buildSteps(object, palette.fur, palette.polished, !mobile)
+  yield
   root.scale.setScalar(bones.f.scale)
   function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion, distanceSq = 0) {
     root.userData.level = level
