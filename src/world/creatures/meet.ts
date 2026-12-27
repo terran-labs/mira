@@ -1141,10 +1141,44 @@ function cyberStart(ground: MeetGround, others: readonly Place[], slot: number, 
   return { ...answer, position, heading, look: heading, beside: free.filter(p => p !== position), note: 'facing the Martian shield volcano' }
 }
 
+// The lens follows Bigfoot with a constant offset. Check the whole sweep once, after parking,
+// including the first frame. A clear view ten seconds ahead can start inside a redwood (#1417).
+function forestLens(ground: MeetGround, spot: MeetSpot, at: Whereabouts, path: readonly Whereabouts[], cars: readonly Place[], aspect = MEET_ASPECT) {
+  const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  const back = lensBacks(at, aspect)[0], toward = spot.pose ?? spot
+  const angle = Math.atan2(near(toward.x - at.x), near(toward.z - at.z))
+  const turned = aspect < 1 ? 0 : Math.atan((.5 - LENS_AT) * 2 * MEET_LENS * aspect)
+  // Keep the chosen view if possible. Otherwise try the smallest change of angle on either side.
+  for (let i = 0; i < 36; i++) {
+    const way = angle + Math.ceil(i / 2) * (i % 2 ? 1 : -1) * Math.PI / 18
+    const dx = Math.sin(way) * back, dz = Math.cos(way) * back
+    const x = near(at.x + dx), z = near(at.z + dz), yaw = way - turned
+    if (Math.hypot(near(x - spot.x), near(z - spot.z)) > LINK_POSE_FAR) continue
+    const blocked = path.some(p => {
+      const eye = { x: near(p.x + dx), z: near(p.z + dz), yaw }
+      if (ground.clear?.(eye.x, eye.z, .8) === false || cars.some(car => bars(eye, car, aspect, back, ground.size) === 2)) return true
+      // Leave room between half-second samples for the stride and the camera's easing.
+      for (let d = .5; d < back; d += .5) {
+        if (ground.clear?.(near(p.x + dx * d / back), near(p.z + dz * d / back), .65) === false) return true
+      }
+      return false
+    })
+    if (blocked) continue
+    const under = ground.heightAt(x, z)
+    if (!Number.isFinite(under) || ground.liquidHeightAt(x, z) > under || ground.lavaAt(x, z)) continue
+    const y = Math.max(at.y, under) + Math.max(1.1, (at.tall ?? 0) * .85)
+    if (!sight(ground, { x, y, z }, at, .25, .45)) continue
+    const pitch = Math.atan2(at.y - y, back * Math.cos(turned)) - Math.atan((footOf(aspect) - .5) * 2 * MEET_LENS)
+    spot.pose = { x, y, z, yaw, pitch, near: NEAR, still: 1 }
+    return
+  }
+}
+
 /** `meetReply`, a piece at a time: a long look for a place, under the arrival's cover, that holds up no frame. */
 export function* meetSteps(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
   const number = slot !== undefined && Number.isInteger(slot) && slot >= 0 ? numberOf(slot) : undefined
   if (animal === 'cyber') return cyberStart(ground, others, number ?? 0, mine)
+  const arrival = now
   if (number !== undefined) now = Math.round(now / SEAT_STEP) * SEAT_STEP
   const here = ask(now)
   if (!here) return undefined
@@ -1277,6 +1311,12 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   }
   const { met, its, crowd, clear } = best
   const { spot, row } = best
+  const frame = (seat: MeetSpot) => {
+    if (animal !== 'bigfoot') return
+    // Seats share a rounded clock. The camera starts at the actual time the visitor asked.
+    const path = Array.from({ length: 25 }, (_, i) => ask(arrival + i / 2) ?? met)
+    forestLens(ground, seat, met, path, [seat, ...others], aspect)
+  }
   if (spot && number !== undefined) {
     const shape = aspect ?? MEET_ASPECT, away = here.keep ?? MEET_BIG
     type Opened = { name: string; spot: MeetSpot; met: Whereabouts; worth: number } | undefined
@@ -1322,7 +1362,10 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const which = bands.length < 2 || band.names.includes(best.name) ? best : yield* bestOf(band.names, 1 + ONE_BACK)
       if (!which?.spot || i !== begin && !which.spot.pose) continue
       const { met, its, spot } = which, seen = lookedAt(which.name, met)
-      const said = (one: Seated) => reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
+      const said = (one: Seated) => {
+        frame(one.spot)
+        return reply(met, one.spot, `${one.spot.distance.toFixed(0)} m from it${one.spot.pose ? '' : ', from behind the vehicle'}${which.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${one.how}`, which.name, its, one.beside)
+      }
       // Somebody who stands by another band looks at that one, not at the one met here; and whoever stands by one at any of its grown ones.
       const elsewhere: SeatLens[] = []
       if (others.length) for (const one of bands) if (off(one.at, met) < CROWD_REACH) for (const screen of [MEET_ASPECT, MEET_PHONE]) {
@@ -1352,6 +1395,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
   // off: they get the start everybody has.
   const silent = crowd && met.within !== undefined && (!clear || !!spot && spot.distance > met.within)
   if (!spot || silent) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
+  frame(spot)
   const how = `${spot.pose ? '' : spot.seen ? ', from behind the vehicle' : ', where the ground may hide it'}${best.name === animal ? '' : first.instead ? ', met in its place' : ', met in place of its neighbour'}${row ? ', in a row with those there' : ''}`
   return reply(met, spot, `${spot.distance.toFixed(0)} m from it${how}`, best.name, its, row)
 }
