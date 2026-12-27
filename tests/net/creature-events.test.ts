@@ -107,7 +107,7 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
 
-  it('relays just the first track across the dune, including to a visitor arriving during the ride', () => {
+  it('relays just the first track across the dune, including to a visitor arriving during the song', () => {
     const a = join('Driver'), b = join('Other driver')
     place(a.peer, HERE, [8, 0, 0])
     place(b.peer, HERE, [0, 0, 7])

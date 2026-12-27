@@ -2,13 +2,12 @@ import { wrapDelta } from '../../../shared/wrap'
 import type { WorldFaunaContext } from '../creatures/worldFauna'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
 import { designedArrival } from '../terrain/spawn'
-import { hash2 } from '../terrain/noise'
 import { slipAngle } from './params'
 
 /** The origin is midway down the face. u points down the slip, v follows the crest. */
 export interface Face {
   x:number; y:number; z:number; dx:number; dz:number
-  seed:number; fall:number; span:number; foot:number; shelves:never[]; shore:false
+  fall:number; span:number; foot:number
 }
 
 type Land = Pick<WorldFaunaContext,'data'|'sampler'|'liquidHeightAt'|'stillWater'|'bare'|'clear'>
@@ -19,7 +18,7 @@ export function* findFace(ctx:Land, courts:readonly {x:number;z:number}[]=[], de
   const {data,sampler}=ctx
   if (!data.layout.spawns.length || !(data.settings.duneHeight>0)) return
   const pad=designedArrival(sampler)
-  const {size,cell,resolution:n,heights:h,seed}=data
+  const {size,cell,resolution:n,heights:h}=data
   const water=ctx.stillWater ?? ctx.liquidHeightAt, clear=ctx.bare ?? ctx.clear
   const min=Math.tan(degrees*Math.PI/180), half=size/2
   const reach=Math.min(600,half-cell), radius=Math.ceil(reach/cell)
@@ -65,7 +64,7 @@ export function* findFace(ctx:Land, courts:readonly {x:number;z:number}[]=[], de
         }
         if (!open || data.spaceBases?.some(b=>Math.hypot(wrapDelta(x,b.x,size),wrapDelta(z,b.z,size))<b.footprintRadius+23)) continue
         best=score
-        face={x,z,y:H(0),dx,dz,fall,foot,span:Math.hypot(12,fall)/4,seed:hash2(ix,iz,seed),shelves:[],shore:false}
+        face={x,z,y:H(0),dx,dz,fall,foot,span:Math.hypot(12,fall)/4}
       }
     }
   }

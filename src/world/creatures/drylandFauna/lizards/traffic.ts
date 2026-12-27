@@ -121,7 +121,7 @@ export function makeRoom(m:Move,hulls:readonly Hull[]) {
   }
   keepClear(m,hulls)
 }
-export function keepClear(m:Move,hulls:readonly Hull[]) {
+function keepClear(m:Move,hulls:readonly Hull[]) {
   // A moving bumper, or several parked side by side, can still cover
   // the destination. Pick the closest clear edge in the car's own axes.
   if (!hulls.some(h=>clearance(h,m.u,m.v)<margin)) return

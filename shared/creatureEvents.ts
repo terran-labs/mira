@@ -81,7 +81,7 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.aresTumblers]: [5],
   // One invitation moves a whole group towards a parked vehicle's lamps.
   [CREATURE_PLANS.seaAngels]: [1, 1],
-  // The moving sand and its three riders share a single reservation.
+  // One track excites the sand for the whole room.
   [CREATURE_PLANS.singingDunes]: [1],
 }
 

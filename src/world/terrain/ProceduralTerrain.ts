@@ -140,6 +140,9 @@ import { coniferDeepCrowns } from './conifers/coniferForest'
 /** How long a rebuild waits for the tree prep worker before planting without it. */
 const CONIFER_PREP_WAIT_MS = 2500
 import { castSteps, hasCast, type CastHandle } from '../creatures/cast'
+import type { WorldFaunaContext } from '../creatures/worldFauna'
+import { territories as desertCourts } from '../creatures/drylandFauna/lizards/habitat'
+import { duneSteps, type SingingDune } from '../dunes'
 import { leadsMoveBears } from '../creatures/glacialFauna/habitat'
 import type { WorldPlant } from '../creatures/plantClearance'
 import { hasGlacialBasin } from './worldTraits'
@@ -349,9 +352,11 @@ export class ProceduralTerrain implements Terrain {
     // After a pause or a stall the game drops what it had of a step: the animals wait for it then, and never go back by that little.
     const at = this.game.time + share * FIXED_DT
     if (at >= this.animalsAt || at < this.animalsAt - FIXED_DT) this.animalsAt = at
+    this.singingDune?.update(this.animalsAt)
     this.fauna?.update(this.animalsAt)
   }
   private fauna?: CastHandle
+  private singingDune?: SingingDune
   /**
    * False where a trunk or a rock fills the disc: what the animals plan round, kept for a visit that starts beside one.
    * Bodies and nests belong in it. Ground kept free for an animal's own walk does not: a link's lens may stand over a path,
@@ -409,13 +414,15 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private *faunaSteps(): Generator<SliceStep, void> {
+    this.singingDune?.dispose()
+    this.singingDune = undefined
     this.fauna?.dispose()
     // Gone at once: until the last piece nothing may take the old animals for this world's (`replanBears`).
     this.fauna = undefined
     this.faunaData = this.data
     this.faunaLeads = this.leads.plan
     this.faunaGround = undefined
-    if (!hasCast(this.data)) return
+    if (this.data.settings.look !== LOOK_DESERT && !hasCast(this.data)) return
     const started = performance.now()
     const forest = forestOccupancy(this.data)
     const rocks = new SceneryOccupancy(this.data.size)
@@ -440,7 +447,7 @@ export class ProceduralTerrain implements Terrain {
     yield
     const plants = this.data.settings.look === 0 ? yield* this.firePlants() : (yield* this.glacialFlora.planSteps()).map(glacialFootprint)
     yield
-    this.fauna = yield* castSteps({
+    const context: WorldFaunaContext = {
       interiorVisible: placement => this.caverns.interiorVisible(placement),
       data: this.data,
       game: this.game,
@@ -460,7 +467,12 @@ export class ProceduralTerrain implements Terrain {
         heightAt: (x, z) => this.renderHeightAt(x, z),
         patchAt: (x, z, radius, out) => this.updateGroundPatch(x, z, radius, out),
       },
-    })
+    }
+    if (this.data.settings.look === LOOK_DESERT) {
+      context.desertCourts = yield* desertCourts(context)
+      this.singingDune = yield* duneSteps(context)
+    }
+    this.fauna = yield* castSteps(context)
     // The animals' own share of opening a world (#1113), in `miraStartup.phases` and as `mira:world animals`.
     recordStartupPhase('world animals', started, `look ${Math.round(this.data.settings.look)}`)
     // The leads can be planned again between two pieces. Nobody has seen these animals yet, so no veil.
@@ -3350,6 +3362,8 @@ export class ProceduralTerrain implements Terrain {
     const remove = (system: System | undefined) => { if (system) this.game.remove(system) }
     this.starBlooms?.dispose()
     this.fireFlora?.dispose()
+    this.singingDune?.dispose()
+    this.singingDune = undefined
     this.fauna?.dispose()
     this.fauna = undefined
     this.unsubscribe?.()

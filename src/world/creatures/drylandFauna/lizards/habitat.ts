@@ -38,9 +38,10 @@ export function circuit(angle: number) {
   return { u, v: (3.4+.95*Math.sin(u*.8))*Math.sin(angle) }
 }
 
-type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'>
+type Habitat = Pick<WorldFaunaContext,'data'|'sampler'|'clear'|'bare'|'stillWater'|'liquidHeightAt'|'desertCourts'>
 
 export function* territories(ctx: Habitat) {
+  if (ctx.desertCourts) return ctx.desertCourts
   const { data, sampler } = ctx
   const sites:Site[]=[]
   if (!desert(data)) return sites

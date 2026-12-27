@@ -5,7 +5,9 @@ import { roomSeconds } from '../../src/core/clock'
 import { duneGrains, grainFundamental, grainRate } from '../../src/audio/duneGrains'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setWorldVehicles } from '../../src/world/people'
-import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
+import { params } from '../../shared/params'
+import { faunaRange } from '../../shared/faunaParams'
+import { duneSteps } from '../../src/world/dunes'
 import { CREATURE_ASIDE, CREATURE_PLANS, DUNE_SECONDS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { duneTrack } from '../../src/world/dunes/track'
@@ -21,11 +23,8 @@ import { faunaGround } from '../../src/world/terrain/faunaGround'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { drain } from '../../src/core/sliced'
-import { surf } from '../../src/world/creatures/drylandFauna/lizards/surf'
-import { clearance, footprints, keepClear, makeRoom, stride, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
-import { type Move } from '../../src/world/creatures/drylandFauna/lizards/motion'
 
-const face:Face={x:0,z:0,y:10,dx:1,dz:0,foot:9,fall:7.3,span:Math.hypot(12,7.3)/4,seed:7,shelves:[],shore:false}
+const face:Face={x:0,z:0,y:10,dx:1,dz:0,foot:9,fall:7.3,span:Math.hypot(12,7.3)/4}
 const ground=(x:number)=>10-x*.61
 const car=(x:number,z=0)=>({id:8,x,y:ground(x)+.7,z,beam:1.37})
 
@@ -127,39 +126,7 @@ it('holds one patch for the room and reconstructs the same mode from the welcome
   expect(b(event.end,[])).toBeUndefined()
 })
 
-it('brings all three riders down on their stones and back to play, clear of a parked and a passing vehicle',()=>{
-  const tick=duneTrack(face,2048,ground)
-  tick(1,[car(0)])
-  tick(1.1,[car(1)])
-  const song=tick(1.2,[])!
-  const h=(m:Move)=>ground(m.u)+m.hop
-  const previous:Move[]=[]
-  const range=[0,1,2].map(()=>({min:Infinity,max:-Infinity}))
-  let least=Infinity, fastest=0
-  for (let frame=0;frame<=DUNE_SECONDS*30;frame++) {
-    const t=song.start+frame/30
-    const hulls=footprints(face,[{...car(2),long:2},{...car(5,(frame-260)*.2),id:4,vz:6}],2048)
-    for (let i=0;i<3;i++) {
-      const {move:m,board}=surf(face,i,t,song)
-      if (board>.8) {
-        range[i].min=Math.min(range[i].min,m.u)
-        range[i].max=Math.max(range[i].max,m.u)
-      }
-      if (frame===DUNE_SECONDS*30) expect(m).toEqual(surf(face,i,t).move)
-      makeRoom(m,hulls)
-      if (previous[i]) stride(m,previous[i],1/30,hulls,h)
-      keepClear(m,hulls)
-      least=Math.min(least,...hulls.map(c=>clearance(c,m.u,m.v)))
-      fastest=Math.max(fastest,m.speed)
-      previous[i]=m
-    }
-  }
-  expect(least).toBeGreaterThan(.5)
-  expect(fastest).toBeLessThanOrEqual(topSpeed)
-  for (const r of range) { expect(r.min).toBeLessThan(0); expect(r.max).toBeGreaterThan(0) }
-})
-
-it('mounts a trio on an open bank, holds their ride during pause and drops their stones on leaving',()=>{
+it('keeps a bank singing with wildlife hidden and no courts, holds on pause and clears on leaving',()=>{
   // An isolated, dry bank with flat sand at both ends. No seed is obliged to have one.
   const desert=sharedTerrain(558900,settingsForRecipe(PLANETS.find(p=>p.id==='desert')!))
   const n=257,cell=4,size=(n-1)*cell
@@ -169,7 +136,9 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
   const sampler=new HeightSampler(data)
   const scene=new T.Scene(),camera=new T.PerspectiveCamera()
   const game={scene,camera,isPaused:false}
-  const ctx={game:game as Game,data,sampler,liquidHeightAt:()=>0}
+  const ctx={game:game as Game,data,sampler,liquidHeightAt:()=>0,bare:(_x:number,_z:number,r:number)=>r<4}
+  const desertCourts=drain(territories(ctx))
+  expect(desertCourts).toHaveLength(0)
   const site=drain(findFace(ctx))!
   expect(site).toBeDefined()
   expect(drain(findFace({...ctx,liquidHeightAt:()=>100}))).toBeUndefined()
@@ -178,11 +147,10 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
   setDayClock(()=>time)
   const driver={id:8,x:site.x,y:site.y+.6,z:site.z}
   setWorldVehicles(()=>[driver])
-  const system=drain(LIZARDS.create(ctx))
+  const prior=faunaRange.value
+  params.set(faunaRange.def.id,0)
+  const system=drain(duneSteps({...ctx,desertCourts}))!
   try {
-    const top=scene.getObjectByName('Desert Lizards')!
-    const {riders}=top.userData.fauna
-    expect(riders.animals).toHaveLength(3)
     const path=dunePath(data)!
     expect(path.overlaps(site.x+size,site.z,.12)).toBe(true)
     expect(path.overlaps(site.x,site.z+40,.12)).toBe(false)
@@ -191,25 +159,22 @@ it('mounts a trio on an open bank, holds their ride during pause and drops their
     system.update(time+=.1)
     driver.x+=60
     system.update(time+=8)
-    const stones=scene.getObjectByName('Skimming stones') as T.InstancedMesh
-    expect(stones.visible).toBe(true)
-    expect(stones.count).toBe(3)
+    expect(system.sound.strength).toBeGreaterThan(0)
+    expect(system.sound.hz).toBeGreaterThan(0)
     expect(dunePath(data)).toBe(path)
-    const before=stones.instanceMatrix.array.slice()
-    expect(before.every(Number.isFinite)).toBe(true)
+    const before={...system.sound}
     game.isPaused=true
     system.update(time+=35)
-    expect(stones.instanceMatrix.array).toEqual(before)
+    expect(system.sound).toEqual(before)
     game.isPaused=false
     system.update(time+=1)
-    expect(stones.visible).toBe(false)
-    console.info('Riders',riders.batch.triangles,'stones',stones.geometry.index!.count*stones.count/3,'triangles')
+    expect(system.sound.strength).toBe(0)
   } finally {
-    system.dispose()
+    system?.dispose()
+    params.set(faunaRange.def.id,prior)
     setWorldVehicles(()=>[])
     setDayClock(roomSeconds)
   }
-  expect(scene.getObjectByName('Skimming stones')).toBeUndefined()
   expect(dunePath(data)).toBeUndefined()
 })
 
@@ -224,6 +189,7 @@ it.each([558900,856324,540219])('selects only dry accessible faces on Desert %i'
   if (!site) return
   expect(drain(findFace(ctx,courts))).toEqual(site)
   const {x,z,dx,dz,foot}=site
+  for (const court of courts) expect(Math.hypot(court.x-x,court.z-z)).toBeGreaterThanOrEqual(45)
   expect(site.fall).toBeGreaterThan(0)
   for (let u=-6;u<=foot+2;u++) {
     const a=x+dx*u,b=z+dz*u
