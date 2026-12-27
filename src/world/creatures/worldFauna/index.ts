@@ -55,7 +55,7 @@ import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
 import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
-  newAquaticPose, otterLoop, resolveFreshwaterHabitat,
+  newAquaticPose, OTTERS, otterLoop, resolveFreshwaterHabitat,
   type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
@@ -541,6 +541,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
     const lodgePose = newAquaticPose(), prior = newAquaticPose()
+    const crossing = { x: 0, z: 0, yaw: 0, leaving: false }
     let previousDepth=0
     const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
     const patrol = {
@@ -573,11 +574,18 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const pace = Math.min(1,pose.speed/cruise)
       patrol.tunnelStep=0
       if (lodge && interior) {
-        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
+        if (depth > 0 && (previousDepth === 0 || (previousDepth === 1 && depth < 1))) {
+          // Turn around only inside the lodge. A car may have held her outside.
+          crossing.leaving = patrol.inside()
+          crossing.x = pose.x
+          crossing.z = pose.z
+          crossing.yaw = pose.yaw
+        }
+        evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose, crossing)
         // Sample the two phases at the same patrol point. A changing route
         // or a suddenly clear way home cannot add to the timed dive.
         if (previousDepth!==depth) {
-          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior)
+          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior, crossing)
           patrol.tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
         }
         previousDepth=depth
@@ -616,8 +624,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const otterHome = freshwater.otterHome
     const otterLog = freshwater.sunkenLogs[0]
     const otterSpecs = [
-      ['River otter', 1.0, 0, 0x710a3],
-      ['Young river otter', 0.84, 15.5, 0x710b9],
+      ['River otter', OTTERS[0].scale, OTTERS[0].phase, 0x710a3],
+      ['Young river otter', OTTERS[1].scale, OTTERS[1].phase, 0x710b9],
     ] as const
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
