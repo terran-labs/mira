@@ -9,6 +9,12 @@
  * A tap on another world, or a setting that reshapes this one, replaces the build: the worker's
  * request is ended, what was made is taken back, and the world that was asked for is built as the
  * first one. Nothing of a dropped build can reach the next: each has a request of its own.
+ *
+ * A page that starts play by itself (a reload into a saved world, ?autoplay=1) has nobody in its
+ * lobby to keep it moving for. There the ground is made here, in one go once the renderer is up,
+ * and the rest follows without a pause: a phone's worker takes half as long again for the same
+ * ground (Pixel 11 Pro, 25 December 2026: Alpine 2.1 s against 1.35 s). The lobby behind stands
+ * still for that long, as it did before #866.
  */
 import type { Game } from '../../core/Game'
 import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
@@ -50,10 +56,10 @@ async function afterFrame(): Promise<void> {
 
 export class FirstWorld {
   private key = keyNow()
-  private boot: BootTerrain | null = startBootTerrain(worldSeed.value)
+  private boot: BootTerrain | null
   /** Counts the builds begun; a build whose number has passed is dropped. */
   private turn = 0
-  private waiting = false
+  private waiting: boolean
   private built = false
   private settling?: ReturnType<typeof setTimeout>
   /** The world settings from before the first tap, for a tap that changes its mind. */
@@ -65,6 +71,12 @@ export class FirstWorld {
     clearTimeout(this.settling)
     this.settling = setTimeout(() => this.follow(), SETTLE_MS)
   })
+
+  /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
+  constructor(private readonly selfStart = false) {
+    this.waiting = selfStart
+    this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
+  }
 
   /** Somebody waits to enter: finish fast. */
   hurry(): void { this.waiting = true }
@@ -129,6 +141,7 @@ export class FirstWorld {
     if (this.built || key === this.key) return
     this.key = key
     this.turn++
+    if (this.selfStart) return
     const worker = this.boot?.release()
     // Null: a worker cannot run on this page, and the next world must be told so too.
     if (this.boot && worker === null) this.boot = { ...this.boot, key, result: Promise.resolve(null) }
@@ -154,9 +167,9 @@ export class FirstWorld {
     const slowest: Step[] = []
     try {
       for (;;) {
-        await afterFrame()
+        if (!this.selfStart) await afterFrame()
         if (turn !== this.turn) return undefined
-        const start = performance.now(), budget = this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        const start = performance.now(), budget = this.selfStart ? Infinity : this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
         let spent: number
         pieces++
         do {

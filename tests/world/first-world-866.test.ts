@@ -154,6 +154,16 @@ describe('an entry before the first world is ready', () => {
     expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: undefined })
   })
 
+  it('a page that starts play by itself makes the world it is set to, and leaves the worker to later ones', async () => {
+    vi.stubGlobal('Worker', FakeWorker)
+    applyPlanet('archipelago', 31337, { nameSeed: 9, source: 'preset' })
+    const first = new FirstWorld(true), { log, steps } = builder()
+    params.set(worldSeed.def.id, 555)
+    expect(await first.build({} as Game, steps)).toEqual({ planet: 'archipelago', seed: 555, groundFor: undefined, worker: undefined })
+    expect(log.begun).toHaveLength(1)
+    expect(FakeWorker.made).toHaveLength(0)
+  })
+
   it('no worker at all still gives a world, and a tap still chooses it', async () => {
     const first = (vi.stubGlobal('Worker', undefined), applyPlanet('volcanic', 4711, { source: 'preset' }), new FirstWorld())
     const { steps } = builder()

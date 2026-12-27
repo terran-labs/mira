@@ -235,7 +235,9 @@ async function main(): Promise<void> {
   const firstVisit = source === 'fresh' && !query.has('forge') && isDefaultRoom(roomFromQuery(query)) ? new FirstVisit() : undefined
   // The world to open is known: have the terrain worker generate its ground while the renderer and
   // physics start, and build the rest behind the lobby a piece at a time (#866).
-  const firstWorld = new FirstWorld()
+  // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
+  const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
+  const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)
@@ -427,8 +429,7 @@ async function main(): Promise<void> {
       ? loadGlass().catch(error => { console.warn('Glass shader unavailable, using CSS', error) })
       : null
 
-    // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
-    if (saved || recoveredRoom || query.has('autoplay')) firstWorld.hurry()
+    if (straightIn) firstWorld.hurry()
     terrain = await firstWorld.build(game, terrainSteps)
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
