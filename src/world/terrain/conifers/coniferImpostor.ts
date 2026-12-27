@@ -323,7 +323,17 @@ export function bakeImpostors(renderer: THREE.WebGPURenderer, geometries: THREE.
 export function frameBasis(d: THREE.Vector3): { right: THREE.Vector3; up: THREE.Vector3 } {
   const ref = Math.abs(d.y) > 0.999 ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0)
   const right = new THREE.Vector3().crossVectors(ref, d).normalize()
-  const up = new THREE.Vector3().crossVectors(d, right).normalize()
+  const up = d.y < 0 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3().crossVectors(d, right).normalize()
+  return { right, up }
+}
+
+/** Shader counterpart of frameBasis. Below the centre we sample the horizon view.
+ * Keep that picture upright too, or the top leans towards the eye and grows on a slope. */
+export function impostorBasis(toCam: THREE.Node<'vec3'>) {
+  const view = normalize(toCam)
+  const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
+  const right = normalize(cross(ref, view))
+  const up = view.y.lessThan(0).select(vec3(0, 1, 0), normalize(cross(view, right)))
   return { right, up }
 }
 
@@ -498,11 +508,7 @@ export function impostorMaterial(atlas: ImpostorAtlas, uniforms: ImpostorUniform
     const wA = upper.select(f.x.add(f.y).sub(1), float(1).sub(f.x).sub(f.y))
     const wB = upper.select(float(1).sub(f.y), f.x)
     const wC = upper.select(float(1).sub(f.x), f.y)
-    // The billboard faces the camera, upright, stretched with the instance.
-    const view = normalize(toCam)
-    const ref = abs(view.y).greaterThan(0.999).select(vec3(0, 0, -1), vec3(0, 1, 0))
-    const right = normalize(cross(ref, view))
-    const up = normalize(cross(view, right))
+    const { right, up } = impostorBasis(toCam)
     const corner = positionLocal.xy
     // Inside the mesh reach and past the draw distance nothing of the quad shows: collapse it to
     // its centre so it costs no fragments (it used to cover the screen near the camera, all discarded).

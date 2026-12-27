@@ -12,11 +12,13 @@ import {
   type PlantedConifer,
 } from '../../src/world/terrain/conifers/coniferForest'
 import {
+  frameBasis,
   impostorGeometry,
   impostorMaterial,
   type ImpostorAtlas,
   type TwigEdges,
 } from '../../src/world/terrain/conifers/coniferImpostor'
+import { growVariant } from '../../src/world/terrain/conifers/coniferVariants'
 import { coniferMaterial } from '../../src/world/terrain/conifers/coniferMaterial'
 import { pixelInputs } from '../lib/pixelInputs'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -49,6 +51,34 @@ const twigs: TwigEdges = {
 }
 
 describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (#1256)', () => {
+  it('keeps the foot and top at their projected heights when looking up at a distant tree', () => {
+    const heights = pictured.map(def => {
+      const { base, detail, far } = growVariant(def, false)
+      base.computeBoundingBox()
+      const { min, max } = base.boundingBox!
+      const height = max.y - min.y
+      base.dispose()
+      detail?.dispose()
+      far?.dispose()
+      return height
+    })
+    const camera = new THREE.PerspectiveCamera(70, 1, 0.1, 1000)
+    const center = new THREE.Vector3()
+    for (const height of [Math.min(...heights), Math.max(...heights)]) {
+      for (const below of [0, 10, 20]) {
+        camera.position.set(30, -below, 40)
+        camera.lookAt(center)
+        camera.updateMatrixWorld()
+        const { up } = frameBasis(camera.position.clone().normalize())
+        for (const y of [-height / 2, height / 2]) {
+          const trunk = new THREE.Vector3(0, y, 0).project(camera)
+          const card = up.clone().multiplyScalar(y).project(camera)
+          expect(card.y).toBeCloseTo(trunk.y, 6)
+        }
+      }
+    }
+  })
+
   it('marks every pictured conifer variant as late-leaving and leaves mesh-only variants untouched', () => {
     const trees: PlantedConifer[] = CONIFER_VARIANTS.map((_, variant) => ({
       x: variant * 25, y: 0, z: 0, yaw: 0, girth: 1, height: 1, tint: 1, variant,
