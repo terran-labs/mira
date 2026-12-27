@@ -211,6 +211,12 @@ const OFFER_CUSTOM_PLANET: boolean = false
 const CAPTION_SHOW_HOLD_MS = 450
 /** Allow the .35 s fade in shell.css to finish before relocating the button. */
 const CAPTION_FADE_MS = 400
+/**
+ * Time after which a 0.35 s ease-in-out/ease-out fade-out is strictly below 0.5 opacity (#1349).
+ * Once past this mark, a fading box stops blocking neighbours so they can fade in cleanly without
+ * two names ever overlapping at >= 0.5 opacity.
+ */
+const CAPTION_BLOCK_MS = 220
 /** A planet that moves further than this in one layout has leapt, px: orbits move a few px a frame. */
 const CAPTION_TELEPORT_PX = 40
 /** A clamped or fallback anchor can jump even when its globe barely moves. */
@@ -5138,10 +5144,10 @@ export class Shell implements System {
         box.left >= CAPTION_INSET - 0.5 && box.top >= CAPTION_INSET - 0.5 &&
         box.right <= viewW - CAPTION_INSET + 0.5 && box.bottom <= viewH - CAPTION_INSET + 0.5
       const ordered = preferPrevious(candidates, this.captionKeys)
-      let layout = captionLayout(ordered, reserved)
+      let layout = captionLayout(ordered, undefined, reserved)
       // Any currently-visible caption about to leave or switch anchors keeps its old drawn box
-      // reserved while it fades out, so no neighbour claims that spot on the same frame and forces
-      // an instant opacity-0 snap.
+      // in soft `reserved` while it fades out, so neighbours avoid it whenever another slot exists
+      // without ever forcing an unnamed cascade (#1349).
       for (let pass = 0; pass < 2; pass++) {
         let added = false
         for (const [id, chip] of chips) {
@@ -5159,9 +5165,13 @@ export class Shell implements System {
           if (box && oldSafe(box)) { reserved.set(id, box); added = true }
         }
         if (!added) break
-        layout = captionLayout(ordered, reserved)
+        layout = captionLayout(ordered, undefined, reserved)
       }
       const canChoose = !chosen && !this.dropping && !this.overlay.inert && this.element.classList.contains('galaxy-open')
+      const hitsReservedFade = (id: string, box: ScreenBox): boolean => {
+        for (const [other, rbox] of reserved) if (other !== id && captionBlocked(box, [rbox], 0)) return true
+        return this.hitsBlockingReservation(id, box, now, 0)
+      }
       const placedChips: { box: ScreenBox }[] = []
       for (const [id, chip] of chips) {
         let placement = layout.get(id)
@@ -5178,18 +5188,21 @@ export class Shell implements System {
               ? compactCaptionReturn(id, candidate.options, layout, box => this.captionOccupied(id, box, undefined, 0))
               : undefined
             if (placement) layout.set(id, placement)
-          } else if (this.captionOccupied(id, placement.box, layout)) {
+          } else if (this.captionOccupied(id, placement.box, layout) || hitsReservedFade(id, placement.box)) {
             // A neighbour may still be fading at its old anchor.
             placement = undefined
           }
+        } else if (placement && chip.hidden && hitsReservedFade(id, placement.box)) {
+          placement = undefined
         } else if (!placement) this.captionFree.delete(id)
         const suppressed = !placement
         const own = byId.get(id)
         // Leaving: its drawn box stays reserved while it fades, so nothing lands on it.
         if (suppressed && !chip.classList.contains('is-suppressed') && !chip.hidden) {
           const box = this.drawnBox(id, chip)
-          if (box && oldSafe(box) && !this.captionOccupied(id, box, layout, 0, false, short)) {
-            this.captionReserve.set(id, { box, until: this.captionReserve.get(id)?.until ?? now + CAPTION_FADE_MS })
+          if (box && oldSafe(box) && !this.captionOccupied(id, box, undefined, 0, false, short)) {
+            const prev = this.captionReserve.get(id)
+            this.captionReserve.set(id, { box, until: prev?.until ?? now + CAPTION_FADE_MS, blockUntil: prev?.blockUntil ?? now + CAPTION_BLOCK_MS })
           } else if (box) chip.classList.add('is-reanchoring')
           chip.classList.remove('is-reflowing')
           chip.classList.remove('is-caption-arriving')
@@ -5223,7 +5236,23 @@ export class Shell implements System {
         const drawn = this.chipDrawn.get(chip), step = this.planetDrawn.get(id)
         const shifted = drawn && step && Math.hypot(anchor.x - drawn.x - step.dx, anchor.y - drawn.y - step.dy) > CAPTION_LOCAL_STEP
         const jumped = leapt.has(id) || !!shifted || captionNeedsSnap(false, drawn, anchor, short)
-        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped, oldSafe, layout, short)) {
+        // If this already-visible caption stayed on its anchor via held-box fallback and its new
+        // orbital step would physically enter a still-visible (>= 0.5 opacity) fading neighbour,
+        // hold its current clear drawn box until the neighbour fades below half opacity (or fade
+        // out cleanly if it cannot stay clear), preventing any >= 0.5 opacity overlap (#1349).
+        const hitsBlockingFade = !returning && !fromOpening && !chip.classList.contains('is-reflowing') &&
+          hitsReservedFade(id, box)
+        if (hitsBlockingFade) {
+          const currentDrawn = this.drawnBox(id, chip)
+          if (currentDrawn && oldSafe(currentDrawn) && !hitsReservedFade(id, currentDrawn) &&
+            !this.captionOccupied(id, currentDrawn, layout, 0, false, short) &&
+            !jumped && this.captionKeys.get(id) === captionKey(placement)) {
+            placedChips.push({ box: currentDrawn })
+            scene?.refreshCaptions()
+            continue
+          }
+        }
+        if (this.holdCaption(id, chip, placement, now, returning || fromOpening, jumped || hitsBlockingFade, oldSafe, layout, short)) {
           const held = this.captionReserve.get(id)
           if (held) placedChips.push(held)
           scene?.refreshCaptions()
@@ -5449,14 +5478,17 @@ export class Shell implements System {
     const fading = chip.classList.contains('is-reflowing')
     if (returning || jumped || fading || this.captionKeys.get(id) !== key) {
       const from = returning ? undefined : this.drawnBox(id, chip)
-      // Hidden captions already wait for the old name to vacate their target; only physical overlap
-      // with another shown caption cuts the 350 ms fade short.
-      const safe = !!from && oldSafe(from) && !this.captionOccupied(id, from, layout, 0, false, short)
-      const until = this.captionReserve.get(id)?.until
+      // Hidden captions already wait for the old name to vacate their target, and neighbours
+      // entering this box via soft-held fallback are deferred by hitsReservedFade until blockUntil.
+      // Only a currently-drawn caption already sitting on `from` while >= 0.5 opacity cuts the fade short.
+      const reserve = this.captionReserve.get(id)
+      const pastHalfFade = fading && reserve !== undefined && reserve.blockUntil <= now
+      const safe = !!from && oldSafe(from) && (pastHalfFade || !this.captionOccupied(id, from, undefined, 0, false, short))
+      const until = reserve?.until
       const move = captionMove(!!from, safe, fading ? (until ?? now) - now : undefined)
       if (move === 'fade' && from) {
         if (!fading) {
-          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS })
+          this.captionReserve.set(id, { box: from, until: now + CAPTION_FADE_MS, blockUntil: now + CAPTION_BLOCK_MS })
           chip.classList.remove('is-caption-arriving')
           chip.classList.add('is-reflowing')
         }
@@ -5476,8 +5508,8 @@ export class Shell implements System {
   private readonly lastPlacement = new Map<string, CaptionOption>()
   /** Each planet's screen position on the last layout, to tell an orbit from a leap. */
   private readonly planetDrawn = new Map<string, { x: number; y: number; dx: number; dy: number }>()
-  /** Drawn boxes held for names that are fading out or waiting to move, until a time. */
-  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number }>()
+  /** Drawn boxes held for names that are fading out or waiting to move, until fade and half-opacity deadlines. */
+  private readonly captionReserve = new Map<string, { box: ScreenBox; until: number; blockUntil: number }>()
   /** A name's box where it is drawn now: its last placement's size at its drawn position. */
   private drawnBox(id: string, chip: HTMLButtonElement): ScreenBox | undefined {
     const placement = this.lastPlacement.get(id), at = this.chipDrawn.get(chip)
@@ -5485,11 +5517,21 @@ export class Shell implements System {
     const half = (placement.box.right - placement.box.left) / 2
     return { left: at.x - half, right: at.x + half, top: at.y, bottom: at.y + placement.box.bottom - placement.box.top }
   }
-  /** Boxes no other name may take while a caption is fading out. */
+  /** Boxes no other name should take while a caption is still visibly fading out (>= 0.5 opacity). */
   private drawnReservations(now: number): Map<string, ScreenBox> {
     const out = new Map<string, ScreenBox>()
-    for (const [id, held] of this.captionReserve) { if (held.until > now) out.set(id, held.box); else this.captionReserve.delete(id) }
+    for (const [id, held] of this.captionReserve) {
+      if (held.until <= now) this.captionReserve.delete(id)
+      else if (held.blockUntil > now) out.set(id, held.box)
+    }
     return out
+  }
+  /** True when `box` overlaps another caption's still-visible (>= 0.5 opacity) fading reservation. */
+  private hitsBlockingReservation(id: string, box: ScreenBox, now: number, margin = 0): boolean {
+    for (const [other, held] of this.captionReserve) {
+      if (other !== id && held.blockUntil > now && captionBlocked(box, [held.box], margin)) return true
+    }
+    return false
   }
   /** The fade must leave room for both drawn and planned captions. */
   private captionOccupied(id: string, box: ScreenBox, layout?: ReadonlyMap<string, CaptionOption>, margin = 2, hiddenTargets = true, short = 0): boolean {
@@ -5500,7 +5542,7 @@ export class Shell implements System {
       if (other === id) continue
       const shown = !chip.hidden && !chip.classList.contains('is-suppressed')
       const reflowing = chip.classList.contains('is-reflowing')
-      const reflowDone = reflowing && (this.captionReserve.get(other)?.until ?? 0) <= now
+      const reflowDone = reflowing && (this.captionReserve.get(other)?.blockUntil ?? 0) <= now
       const drawn = shown && !reflowDone ? this.drawnBox(other, chip) : undefined
       const planned = shown || hiddenTargets ? layout?.get(other) : undefined
       // A neighbour changing anchor, shifting past the local step, or mid-fade stays at its old
@@ -5520,7 +5562,7 @@ export class Shell implements System {
       const target = moving ? undefined : planned?.box
       if ((drawn && captionBlocked(box, [drawn], margin)) || (target && captionBlocked(box, [target], margin))) return true
     }
-    for (const [other, held] of this.captionReserve) if (other !== id && held.until > now && captionBlocked(box, [held.box], margin)) return true
+    for (const [other, held] of this.captionReserve) if (other !== id && held.blockUntil > now && captionBlocked(box, [held.box], margin)) return true
     return false
   }
   /** The galaxy's world captions, by world id. */
