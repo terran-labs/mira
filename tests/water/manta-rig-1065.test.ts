@@ -69,35 +69,79 @@ describe('the manta in open water', () => {
     }
   })
 
-  it.each([0, .05])('swims round a hull drifting at %s m/s and returns to its circuit', speed => {
-    const field = new AbyssalField({
-      heightAt: () => -35, liquidKindAt: () => 'water', liquidLevelAt: () => 0, liquidHeightAt: () => 0,
-    }, 880)
-    // A known course crosses the hull centre at t = 0, travelling along Z.
-    const ray = { cx: 0, cz: 0, y: -14, a: 16, b: 14, ct: 1, st: 0, turn: 0, rate: .15,
-      scale: 2.5, phase: 0, rank: 0, heave: 0, hue: 0, ox: 0, oy: 0, oz: 0, flare: 0 }
-    field.cellAt(10, 10).mantas.unshift(ray)
-    const hull = { x: ray.a, y: ray.y, z: 0, radius: 2.2, vx: speed, vy: 0, vz: 0, beam: 0, fx: 0, fy: 0, fz: -1 }
-    let last: T.Vector3 | undefined
-    const sweep = new T.Line3(), centre = new T.Vector3(), closest = new T.Vector3()
-    let nearest = Infinity, largestStep = 0
-    for (let j = -360; j <= 360; j++) {
-      hull.x = ray.a + speed * j / 60
-      field.step(1 / 60, hull, [hull], 1, 880, j / 60)
-      const row = field.mantaPose.findIndex((v, k) => k % 4 === 2 && k < field.mantaCount * 4 && v === 0)
-      if (row < 0) throw Error('Manta disappeared during the pass')
-      const point = new T.Vector3().fromArray(field.mantaAt, row - 2).sub(new T.Vector3(hull.x, hull.y, hull.z))
-      if (last) {
-        sweep.set(last, point).closestPointToPoint(centre, true, closest)
-        nearest = Math.min(nearest, closest.length())
-        largestStep = Math.max(largestStep, point.distanceTo(last))
+  it('keeps the same clear pass for both viewers and returns within the ray’s own speed', () => {
+    const rig = new MantaRig(1)
+    rig.shapeJob.now()
+    const mesh = new T.SkinnedMesh(rig.geometry)
+    mesh.bind(rig.skin.skeleton, new T.Matrix4())
+    const pos = rig.geometry.attributes.position
+    const vertex = new T.Vector3(), eye = { x: 16, y: -14, z: 18 }
+    const water = { heightAt: () => -35, liquidKindAt: () => 'water' as const, liquidLevelAt: () => 0, liquidHeightAt: () => 0 }
+    const run = (xs: number[], view: 'early' | 'join' | 'cull', action: 'park' | 'drift' | 'stop' | 'land' = 'park') => {
+      const field = new AbyssalField(water, 880)
+      // At zero the free circuit crosses the parked hull, heading along Z.
+      const ray = { cx: 0, cz: 0, y: eye.y, a: 16, b: 14, ct: 1, st: 0, turn: 0, rate: .15,
+        scale: 2.5, phase: 0, rank: 0, heave: 0, hue: 0, ox: 0, oy: 0, oz: 0, flare: 0 }
+      field.cellAt(10, 10).mantas.unshift(ray)
+      const hulls = xs.map(x => ({ x, y: ray.y, z: 0, radius: 2.2, vx: 0, vy: 0, vz: 0, beam: 0, fx: 0, fy: 0, fz: -1 }))
+      const h = hulls[0], dt = 1 / 60, maxStep = ray.a * Math.abs(ray.rate) * dt
+      const bounds = new T.Box3(), now = new T.Box3(), swept = new T.Box3()
+      const last = hulls.map(() => new T.Box3()), origin = new T.Vector3()
+      const path: number[] = [], previous = new T.Vector3(), point = new T.Vector3()
+      let seen = false, peak = 0, gap = Infinity
+      for (let j = view === 'join' ? 0 : -360; j <= 1800; j++) {
+        const t = j * dt, hidden = view === 'cull' && j >= -133 && j < 0
+        const distance = Math.max(-2 - t, 0, t - 1), direction = t < -2 ? -1 : t > 1 ? 1 : 0
+        if (action === 'drift') { h.x = ray.a + .05 * t; h.vx = .05 }
+        if (action === 'stop') { h.x = ray.a + 1.5 * distance; h.vx = 1.5 * direction }
+        if (action === 'land') { h.y = ray.y + 2.5 * distance; h.vy = 2.5 * direction }
+        field.step(dt, hidden ? { ...eye, x: -230 } : eye, j <= 360 ? hulls : [], 1, 880, t)
+        if (hidden) { seen = false; continue }
+        const k = field.mantaPose.findIndex((v, i) => i % 4 === 2 && i < field.mantaCount * 4 && v === 0) - 2
+        if (k < 0) throw Error('Manta disappeared on approach')
+        // Measure in metres before the world coordinates round to float on upload.
+        point.set(ray.a * Math.cos(t * ray.rate) + ray.ox, ray.y + ray.oy, ray.b * Math.sin(t * ray.rate) + ray.oz)
+        if (seen) peak = Math.max(peak, previous.distanceTo(point))
+        previous.copy(point)
+        seen = true
+        if (j > 360) continue
+        const yaw = field.mantaPose[k], bank = field.mantaPose[k + 1]
+        if (j >= 0) path.push(field.mantaAt[k], field.mantaAt[k + 1], field.mantaAt[k + 2], yaw, bank)
+        if (view !== 'early') continue
+        rig.pose(0, t, 0, bank)
+        // A box around both endpoints in the hull's frame contains every
+        // triangle swept between them, even while the wings are folding.
+        const c = Math.cos(yaw), s = Math.sin(yaw)
+        bounds.makeEmpty()
+        for (let i = 0; i < pos.count; i++) {
+          mesh.applyBoneTransform(i, vertex.fromBufferAttribute(pos, i))
+          vertex.set(vertex.x * c + vertex.z * s, vertex.y, vertex.z * c - vertex.x * s)
+          bounds.expandByPoint(vertex.multiplyScalar(ray.scale))
+        }
+        for (const [i, hull] of hulls.entries()) {
+          now.copy(bounds).translate(vertex.set(field.mantaAt[k] - hull.x, field.mantaAt[k + 1] - hull.y, field.mantaAt[k + 2] - hull.z))
+          gap = Math.min(gap, swept.copy(last[i]).union(now).distanceToPoint(origin) - hull.radius)
+          last[i].copy(now)
+        }
       }
-      last = point
+      expect(peak).toBeLessThanOrEqual(maxStep + 1e-12)
+      if (view === 'early') expect(gap).toBeGreaterThan(0)
+      expect(Math.hypot(ray.ox, ray.oy, ray.oz)).toBeLessThan(.001)
+      return path
     }
-    expect(nearest).toBeGreaterThan(hull.radius)
-    expect(largestStep).toBeLessThan(hull.radius / 4)
-    for (let j = 1; j <= 240; j++) field.step(.1, hull, [], 1, 880, 6 + j * .1)
-    expect(Math.hypot(ray.ox, ray.oy, ray.oz)).toBeLessThan(.001)
+    try {
+      for (const xs of [[13.5, 19], [13.6, 18.1], [16.25]]) {
+        const early = run(xs, 'early')
+        expect(run(xs, 'join')).toEqual(early)
+        expect(run(xs, 'cull')).toEqual(early)
+        if (xs.length > 1) expect(run(xs.reverse(), 'join')).toEqual(early)
+      }
+      for (const action of ['drift', 'stop', 'land'] as const) run([16], 'early', action)
+    } finally {
+      ;(mesh.material as T.Material).dispose()
+      rig.geometry.dispose()
+      rig.dispose()
+    }
   })
 
   it('keeps every triangle facing out as the wings roll and the head fins open', () => {

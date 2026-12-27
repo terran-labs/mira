@@ -983,7 +983,7 @@ export class AbyssalField {
     let px = x, py = y, pz = z
     // Keep the camera out of the wings without treating a distant lens as a hull.
     for (const s of stimuli) {
-      if (s.presence !== 0 || !(s.radius > 0)) continue
+      if (s.presence !== 0 || !(s.radius > 0) || !Number.isFinite(s.radius)) continue
       const dx = x - s.x, dy = y - s.y, dz = z - s.z
       const d2 = dx * dx + dy * dy + dz * dz, clear = s.radius + m.scale
       if (!(d2 < clear * clear)) continue
@@ -1024,13 +1024,15 @@ export class AbyssalField {
     // A moving or departing hull can change the chord faster than the ray
     // swims. Limit actual travel in the orbit's frame, even across the wrap.
     // On entry and after culling there is no previous visible step to bound.
-    if (m.lastTime === previous && (px !== x || py !== y || pz !== z || m.ox || m.oy || m.oz)) {
-      const dx = px - cx - m.lastX!, dy = py - m.lastY!, dz = pz - cz - m.lastZ!
-      const distance = Math.hypot(dx, dy, dz)
-      const limit = Math.hypot(Math.max(m.a, m.b) * m.rate, .13 * m.heave) * (this.time - previous)
-      if (limit >= 0 && distance > limit) {
-        const k = limit / distance
-        px = cx + m.lastX! + k * dx; py = m.lastY! + k * dy; pz = cz + m.lastZ! + k * dz
+    if (m.lastTime === previous && m.lastX !== undefined && m.lastY !== undefined && m.lastZ !== undefined) {
+      const dx = px - cx - m.lastX, dy = py - m.lastY, dz = pz - cz - m.lastZ
+      // Differentiate the ellipse and its vertical heave. Use the same
+      // bound right through the return, including at room-clock precision.
+      const dt = this.time - previous, step2 = dx * dx + dy * dy + dz * dz
+      const max2 = ((Math.max(m.a, m.b) * m.rate) ** 2 + (.13 * m.heave) ** 2) * dt * dt
+      if (dt >= 0 && step2 > max2) {
+        const k = Math.sqrt(max2 / step2)
+        px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
       }
     }
     m.lastX = px - cx; m.lastY = py; m.lastZ = pz - cz; m.lastTime = this.time
