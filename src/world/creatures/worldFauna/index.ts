@@ -57,7 +57,7 @@ import {
   type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
-import { divingLoon, pondTurtle, riverOtter, type FreshwaterLook } from './freshwater'
+import { divingLoon, pondTurtle, riverOtterSteps, type FreshwaterLook } from './freshwater'
 
 export {
   resolveFreshwaterHabitat,
@@ -230,6 +230,8 @@ function unwatch(animal: Watcher): void { animal.quietSince = animal.heed = anim
 interface Actor extends Watcher, Shielded {
   root: THREE.Group
   animate: Pose
+  /** Poses the shield survey can miss on an ordinary swimming round. */
+  furthest?: readonly (() => void)[]
   phase: number
   range: number
   radius: number
@@ -552,13 +554,14 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     for (const [name, scale, phaseOffset, salt] of otterSpecs) {
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
       const body = joint(root, `${name} pose`)
-      const drive = riverOtter({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      yield
+      const drive = yield* riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const guest = { x: 0, y: 0, z: 0, share: 0 }
       // Where it is shown, where its own round had it, and whether it is off that round.
       const round = newAquaticPose(), at = { x: 0, y: 0, z: 0, yaw: 0 }, was = { x: 0, y: 0, z: 0, yaw: 0 }
-      let away = false
+      let away = false, bend = 0, lastShown = NaN
       // Whom it goes along with, how far it has got with that, and when it was last asked.
       let friend: number | undefined, along = 0, asked = NaN
       const animate: Pose = (t, curiosity, turn, seconds, _depth, curPeople) => {
@@ -582,15 +585,35 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         const own = along ? evaluateRiverOtterPose(otterHome, otterLog, land, surface, shown, phaseOffset, scale, undefined, round) : aPose
         const { x, y, z, yaw } = own
         if (along || away) {
-          // Where a diver draws it hangs on how far off they are, and they drive off faster than any otter. So it swims
-          // there itself, no further in a frame than its own round takes it or SWIM does, and faces the way it goes.
+          // A departing diver can move the target behind the otter. Paddle round before
+          // advancing, even inside the last metre or when the target is a single step away.
           const most = Math.max(SWIM * dt, Math.hypot(x - was.x, y - was.y, z - was.z)), turns = Math.max(VEER * dt, Math.abs(angle(yaw - was.yaw)))
-          const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z, far = Math.hypot(dx, dy, dz), late = far > most
-          const veer = angle((late ? Math.atan2(-dz, dx) : aPose.yaw) - at.yaw)
-          away = late || Math.abs(veer) > turns
-          if (late) { aPose.x = at.x + dx * most / far; aPose.y = at.y + dy * most / far; aPose.z = at.z + dz * most / far }
-          aPose.yaw = at.yaw + Math.max(-turns, Math.min(turns, veer))
+          const dx = aPose.x - at.x, dy = aPose.y - at.y, dz = aPose.z - at.z
+          const far = Math.hypot(dx, dy, dz), flat = Math.hypot(dx, dz)
+          const bearing = flat > 1e-6 ? angle(Math.atan2(-dz, dx) - at.yaw) : 0
+          const steer = far > most || Math.abs(bearing) > Math.PI / 4
+          const veer = steer && flat > 1e-6 ? bearing : angle(aPose.yaw - at.yaw)
+          const turned = Math.max(-turns, Math.min(turns, veer))
+          away = steer || Math.abs(veer) > turns
+          aPose.yaw = at.yaw + turned
+          if (steer) {
+            const share = Math.min(1, most / far), remaining = bearing - turned
+            // Allow a small sideways correction near the target, fading it out
+            // through a tight turn. The horizontal and vertical steps share one budget.
+            const forward = Math.max(0, Math.cos(remaining))
+            const slip = remaining * forward * THREE.MathUtils.smoothstep(1.4 - far, 0, 1.1)
+            const run = flat * share * forward, course = aPose.yaw + slip
+            aPose.x = at.x + Math.cos(course) * run; aPose.y = at.y + dy * share; aPose.z = at.z - Math.sin(course) * run
+          }
         }
+        // Only the visit has steering history. Ignore a seek, a pause or a return from culling.
+        const elapsed = shown - lastShown
+        if (dt > 0 && dt < .25 && elapsed > 0 && elapsed < .25) {
+          const steering = along || away ? THREE.MathUtils.clamp(angle(aPose.yaw - at.yaw) / (VEER * dt), -1, 1) : 0
+          bend = calmly(bend, steering, 3 * dt)
+        } else bend = 0
+        lastShown = shown
+        look.bend = bend
         was.x = x; was.y = y; was.z = z; was.yaw = yaw
         at.x = aPose.x; at.y = aPose.y; at.z = aPose.z; at.yaw = aPose.yaw
         root.position.set(aPose.x, aPose.y, aPose.z)
@@ -603,11 +626,16 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.play = aPose.play
         look.curiosity = Math.max(curiosity, 0.85 * guest.share)
         look.turn = turn
-        drive(t, look)
+        drive(shown + phaseOffset, look)
         return aPose.submerged
       }
+      // Its body rolls right over as it swims up or down, and its long tail beats all the while.
+      const furthest = Array.from({ length: 16 }, (_, k) => () => {
+        body.rotation.set(k * Math.PI / 4, 0, k < 8 ? -.36 : .36)
+        drive(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64, bend: k % 2 ? 1 : -1 })
+      })
       actors.push({
-        root, animate, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
+        root, animate, furthest, phase: phaseOffset, range: mobile ? 46 : 82, swimmer: false, radius: 12,
         wildlifeId: 'alpine-river-otter', wildlifeLabel: 'river otters', wildlifeBuffer: 3.6,
         fallbackPos: { x: otterHome.x, y: lakeWaterY, z: otterHome.z },
         shieldState: createCreatureShieldState(),
@@ -1458,6 +1486,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const cur = i === 0 ? 1 : 0
       samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
     }
+    if (actor.furthest) samples.push(...actor.furthest)
     applyFittedShield(actor, actor.root, samples)
     yield
   }
