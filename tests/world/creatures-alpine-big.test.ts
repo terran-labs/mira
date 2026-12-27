@@ -548,15 +548,19 @@ it('keeps every elk within its gait and clear of cars, including across a room r
           if (checks.has(k)) {
             // A welcome contains the whole chain while its last record
             // is live. It has no car history or expired, unextended trips.
-            const welcome = records.filter(e => e.end > t || records.some(next => next.after === e.start &&
-              next.member === e.member && next.end > t))
+            const welcome: CreatureEvent[] = []
+            for (const e of records.slice().reverse()) {
+              if (e.end > t || welcome.some(next => next.after === e.start && next.member === e.member)) welcome.unshift(e)
+            }
             driverHere = false
             for (const other of [observer(), returning]) {
               resetCreatureEvents(welcome)
               draw(other, t, cars)
               other.frames.forEach(({ body: p }, i) => {
                 const q = lead.frames[i].body
-                expect.soft([p.x,p.z,p.yaw,p.feet], label + ' rejoin ' + [i,hz,t]).toEqual([q.x,q.z,q.yaw,q.feet])
+                if (p.x !== q.x || p.z !== q.z || p.yaw !== q.yaw || JSON.stringify(p.feet) !== JSON.stringify(q.feet)) {
+                  if (failures.size < 8) failures.add('rejoin ' + [label, i, hz, t, p.x, q.x])
+                }
               })
               shared++
             }
@@ -602,7 +606,10 @@ it('keeps every elk within its gait and clear of cars, including across a room r
           if (label === 'brake' && t === 81) expect.soft(lead.frames.map(f => f.body.drink > 0)).toEqual([true,true,true,true])
           previous = cars
         }
-        if (detour) expect(records.some(e => e.after === records[0].start)).toBe(true)
+        if (detour) {
+          console.info('Elk agreed steps', JSON.stringify(records))
+          expect.soft(records.some(e => e.after === records[0].start)).toBe(true)
+        }
         for (const [i, m] of group.members.entries()) {
           const p = lead.frames[i].body
           expect.soft(Math.hypot(p.x-m.x,p.z-m.z), label + ' home ' + i).toBeLessThan(1e-5)

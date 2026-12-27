@@ -112,12 +112,16 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
   // keeps the whole chain, including the step that took it off the trail.
   function extend(trip: CreatureVisit, t: number, vehicles: readonly WorldPerson[]) {
     const i = trip.member, back = asideUntil(trip)
-    if (t < back - trip.hold || t >= back || t < next[i]) return
+    if (t < back - trip.hold || t + CREATURE_EVENT_LEAD >= trip.end || t < next[i]) return
+    if (trip.prior && t < back - 2) return
     const room = creatureRoom()
     if (!room) return
     for (const v of vehicles) {
-      if (!parked(v) || !room.speaksFor(v.id) || !blocked(trip, back, trip.end, [v])) continue
-      const start = Math.min(back - 1/64, Math.ceil((t+CREATURE_EVENT_LEAD)*2)/2)
+      if (!parked(v) || !room.speaksFor(v.id) || !blocked(trip, Math.max(t, back), trip.end, [v])) continue
+      // If the bull has already stepped off, finish that stride. The
+      // shared halt planner reproduces the same landing from the prior trip.
+      const start = Math.ceil((t+CREATURE_EVENT_LEAD)*2)/2
+      if (start >= trip.end) continue
       const since = creatureKept(key, 0, i, v.id, t, start)
       if (since === undefined) continue
       next[i] = t + 1
@@ -158,7 +162,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
     }
     if (t < trip.start) return
     const back = asideUntil(trip)
-    const first = t >= back - trip.hold ? back - trip.hold : trip.start
+    const first = t > back ? t : t >= back - trip.hold ? back - trip.hold : trip.start
     const previous = Number.isFinite(play.time) ? play.time : first
     let time = Math.min(t - play.delay, trip.end)
     // At the far stop, check the whole way home before lifting a hoof.
