@@ -1,4 +1,8 @@
 # Shared by nexus-suite.sh and nexus-capture.sh. Everything lives in our own home folder.
+# A job works with the real path of that folder, also when the folder is a link to another disk. Node knows a script by its real path. So
+# one that asks whether it was started itself (`process.argv[1]`, as thirty of our tools do) does nothing when it is called through a link,
+# and ends with 0 as if all were well.
+real="$(cd "$HOME" && pwd -P)" && export HOME="$real"
 NODE_HOME="$HOME/toolchains/node-v24.18.0-darwin-arm64"
 [ -d "$NODE_HOME" ] || NODE_HOME="$HOME/.nvm/versions/node/v24.18.0"  # another Mac that lends a hand (nexus-away.py)
 RUNNER="$HOME/mira-runner"

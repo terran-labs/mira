@@ -520,8 +520,10 @@ Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue
 home folder with stand-in scripts and touch nothing real. Our real home folder on Nexus moves to a disk of its own on
 27 December 2026, and its old path is a link from then on. `NEXUS_TEST_LINK=1` before a test gives it such a home: run
 `tidy`, `thin`, `keep`, `space` and `pair` both ways when a script compares paths or looks through the home folder,
-because `find` does not go into a link and a real path does not begin with the link's name. On Nexus, from a checkout
-of the commit:
+because `find` does not go into a link and a real path does not begin with the link's name. A job's own `$HOME` is
+the real path (`nexus-lib.sh`). Outside a job, call a script by its real path or from its own folder: a Node script that
+asks whether it was started itself does nothing when it is called through a link, and ends with 0. On Nexus, from a
+checkout of the commit:
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
