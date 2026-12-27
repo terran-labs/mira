@@ -120,11 +120,25 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         lensDistance: (aspect: number) => aspect < 1 ? 16.5 : 13.5,
         lensUp: 0.4,
         aside: SHARK_ASIDE,
-        lensCost: (way: number) => {
-          const dot = Math.max(-1, Math.min(1, Math.sin(way) * hx + Math.cos(way) * hz))
+        lensCost: (way: number, back: number, looks) => {
+          const ox = Math.sin(way) * back, oz = Math.cos(way) * back
+          const dot = Math.max(-1, Math.min(1, (ox * hx + oz * hz) / Math.max(1e-4, back)))
           const off = Math.acos(dot)
           // Prefer a ~57 deg front-3/4 flank view so the 6.5 m nose never rushes behind phone touch buttons.
-          return Math.abs(off - 1.0) * 6 + (off < 0.65 ? 20 : 0)
+          let cost = Math.abs(off - 1.0) * 6 + (off < 0.65 ? 20 : 0)
+          // Keep the lens on the open outer flank of the pod so a 13 m wingman never clips the foreground corner.
+          const invBack2 = 1 / Math.max(1, back * back)
+          for (const lk of looks) {
+            for (const one of lk.herd ?? herd) {
+              const dx = wrapCoord(one.x - lk.x, size), dz = wrapCoord(one.z - lk.z, size)
+              const k = Math.min(1, Math.max(0, (dx * ox + dz * oz) * invBack2))
+              if (Math.hypot(ox - dx, oz - dz) < 13 || (k > 0.15 && Math.hypot(dx - ox * k, dz - oz * k) < 7)) {
+                cost += 35
+                break
+              }
+            }
+          }
+          return cost
         },
         roaming: true,
         underwater: true,
