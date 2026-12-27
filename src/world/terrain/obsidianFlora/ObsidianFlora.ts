@@ -29,7 +29,7 @@ export class ObsidianFlora implements System {
   /** The world the plants stand on, or are being loaded for. */
   private built?: TerrainData
   /** The world whose grottos are known. */
-  private laid?: TerrainData
+  private laid: TerrainData
   /** The plants being planned and built now, a piece at a time. */
   private job?: Generator<SliceStep, void>
   /** What the build takes of a frame. More as soon as somebody waits for it behind the loading screen, whoever began it. */
@@ -41,7 +41,10 @@ export class ObsidianFlora implements System {
     private scene: Scene, private sampler: HeightSampler, private camera: Camera,
     private entered: () => boolean, private grottos: () => readonly GrottoSite[],
     private ground?: () => FireGround,
-  ) { this.laid = sampler.data }
+  ) {
+    this.laid = sampler.data
+    this.prefetchGrove()
+  }
 
   /** Triangles, draw calls and shadow draws of the plants now drawn. */
   stats() { return this.grove?.stats() ?? { triangles: 0, draws: 0, shadows: 0 } }
@@ -49,6 +52,13 @@ export class ObsidianFlora implements System {
   rebuild() {
     this.clear()
     this.laid = this.sampler.data
+    this.prefetchGrove()
+  }
+
+  // The first world draw can outrun a dynamic import started at entry. Fetch
+  // only the code with the terrain. Site planning still waits for entry.
+  private prefetchGrove() {
+    if (this.glassy(this.laid)) void import('./grove').catch(() => { /* startLoad retries and reports failures. */ })
   }
 
   private clear() {
