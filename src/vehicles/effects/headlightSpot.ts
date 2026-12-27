@@ -1,19 +1,24 @@
 import * as T from 'three/webgpu'
 import {
-  Fn, If, diffuseColor, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, mix,
-  normalView, positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
+  Fn, If, diffuseColor, dot, exp, float, getDistanceAttenuation, inverseSqrt, lightTargetDirection, max, min, mix,
+  normalView, positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround } from './lampDarkGround'
 import { cameraInWaterNode } from '../../world/water/daylight'
 import { waterSight } from '../../world/water/sight'
 import { RIDE_HULL_LAYER } from './rideOverlayState'
-import { RIDE_LAMP_OFF } from './rideLamp'
+import {
+  RIDE_FAR_SPAN_MIN, RIDE_FAR_SPAN_MULT, RIDE_GRAZE_REF_NEAR, RIDE_GRAZE_SPAN_MIN, RIDE_GRAZE_SPAN_MULT,
+  RIDE_GRAZE_START_MULT, RIDE_LAMP_OFF,
+} from './rideLamp'
 
 /** Forward optics on the player's existing spots. No extra light, shadow map or render pass. */
 export class HeadlightSpot extends T.SpotLight {
   readonly waterRange = new T.Vector3(1, 0, 1) // range multiplier, source water level, wet source gain
   /** Metres from the lamp where its light starts and where it is full (rideLamp.ts). Negative: no fade. */
   readonly rideNear = new T.Vector2(RIDE_LAMP_OFF.near0, RIDE_LAMP_OFF.near1)
+  /** Ride-camera far-beam ratio and rough-ground grazing lift (rideLamp.ts, #912). (1, 0) outside Ride. */
+  readonly rideFar = new T.Vector2(RIDE_LAMP_OFF.farRatio, RIDE_LAMP_OFF.graze)
   constructor(
     color?: T.ColorRepresentation,
     intensity?: number,
@@ -41,10 +46,10 @@ export function grazingGain(distance: T.Node<'float'>, scale: T.Node<'float'>) {
 
 // Pure typed helper shared by both headlights in every lit shader (one compiled WGSL/GLSL
 // function instead of two inlined copies). Returns vec4(lightColor.rgb, invDist).
-const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos, spotDir, range, worldY, camWater, ext, near]: [
+const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos, spotDir, range, worldY, camWater, ext, near, farRatio]: [
   T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
   T.Node<'float'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>, T.Node<'float'>, T.Node<'float'>,
-  T.Node<'vec2'>,
+  T.Node<'vec2'>, T.Node<'float'>,
 ]) => {
   const out = vec4(0, 0, 0, 0).toVar()
   const invD = inverseSqrt(max(d2, 1e-12)).toVar()
@@ -56,9 +61,13 @@ const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos,
       cutoffDistance: cutoff,
       decayExponent: decay,
     })
-    // From the Ride camera the driver's own lamp eases in over its first metres (#858, rideLamp.ts):
-    // both edges are negative everywhere else, which is 1 at every distance.
-    const lc = c.mul(spotAtten).mul(distAtten).mul(smoothstep(near.x, near.y, lightDist)).toVar()
+    // From the Ride camera the driver's own lamp eases in over its first metres (#858) and recovers
+    // full driving power down the road beyond near.y (#912). Outside Ride near.y < 0 -> exact 1.
+    const nearFade = smoothstep(near.x, near.y, lightDist)
+    const farSpan = max(near.y.mul(RIDE_FAR_SPAN_MULT), float(RIDE_FAR_SPAN_MIN))
+    const farRamp = smoothstep(near.y, near.y.add(farSpan), lightDist)
+    const rideEnv = select(near.y.greaterThan(0), nearFade.mul(mix(float(1), farRatio, farRamp)), float(1))
+    const lc = c.mul(spotAtten).mul(distAtten).mul(rideEnv).toVar()
     If(range.x.greaterThan(1).and(lc.x.add(lc.y).add(lc.z).greaterThan(1e-6)), () => {
       const far = smoothstep(3, 12, lightDist).toVar()
       // Re-aiming wet spots picks up the underwater source gain. Reserve that gain
@@ -82,7 +91,7 @@ const evalHeadlightSpotFn = Fn(([c, lv, d2, cutoff, decay, coneCos, penumbraCos,
 }, {
   c: 'vec3', lv: 'vec3', d2: 'float', cutoff: 'float', decay: 'float', coneCos: 'float',
   penumbraCos: 'float', spotDir: 'vec3', range: 'vec3', worldY: 'float', camWater: 'float', ext: 'float',
-  near: 'vec2',
+  near: 'vec2', farRatio: 'float',
   return: 'vec4',
 })
 
@@ -110,19 +119,27 @@ export function grazingHeadlightNormalFactor(geomNL: number, bumpNL: number): nu
 // while preserving 100% of bump relief on hills, cliffs and walls facing the beam.
 // Returns vec4(effLightDir.xyz, colorScale) so PhysicalLightingModel's
 // clamp(dot(normalView, effLightDir), 0, 1) * (lightColor * colorScale) === effNL * lightColor.
-const stabilizeHeadlightGrazingFn = Fn(([rawDir, nBump, nGeom]: [
-  T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'vec3'>,
+const stabilizeHeadlightGrazingFn = Fn(([rawDir, nBump, nGeom, grazeWeight]: [
+  T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'vec3'>, T.Node<'float'>,
 ]) => {
   const gNL = dot(nGeom, rawDir).toVar()
   const bNL = dot(nBump, rawDir).toVar()
   const reliefShare = smoothstep(float(0), float(HEADLIGHT_GRAZING_RELIEF_END), gNL)
-  const effNL = max(mix(gNL, bNL, reliefShare), float(0)).toVar()
+  const baseNL = max(mix(gNL, bNL, reliefShare), float(0)).toVar()
+  // Ride-camera rough-ground grazing lift (#912): lifts shallow front-facing road angles toward
+  // sqrt(gNL) past the near foreground; 0 on backfaces (gNL <= 0) and 0 outside Ride (grazeWeight === 0).
+  const liftedNL = select(gNL.greaterThan(0), min(gNL, float(1)).sqrt(), float(0))
+  const effNL = select(
+    grazeWeight.greaterThan(0).and(gNL.greaterThan(0)),
+    mix(baseNL, max(baseNL, liftedNL), grazeWeight),
+    baseNL,
+  ).toVar()
   const lift = max(float(HEADLIGHT_GRAZING_DOT_FLOOR).sub(bNL), float(0))
   const effDir = rawDir.add(nBump.mul(lift)).normalize().toVar()
   const effDot = max(dot(nBump, effDir), float(1e-4))
   return vec4(effDir, effNL.div(effDot))
 }, {
-  rawDir: 'vec3', nBump: 'vec3', nGeom: 'vec3',
+  rawDir: 'vec3', nBump: 'vec3', nGeom: 'vec3', grazeWeight: 'float',
   return: 'vec4',
 })
 
@@ -139,6 +156,7 @@ class HeadlightSpotNode extends T.SpotLightNode {
     }
     const range = uniform(spot.waterRange).setGroup(renderGroup)
     const near = uniform(spot.rideNear).setGroup(renderGroup)
+    const rideFar = uniform(spot.rideFar).setGroup(renderGroup)
     if ((spot as unknown as { colorNode?: unknown }).colorNode || spot.map) {
       return super.setupDirect(builder)!
     }
@@ -157,7 +175,7 @@ class HeadlightSpotNode extends T.SpotLightNode {
         If(cutoff.lessThanEqual(0).or(d2.lessThan(cutoff.mul(cutoff))), () => {
           out.assign(evalHeadlightSpotFn(
             c, lv, d2, cutoff, decayExponentNode, coneCosNode, penumbraCosNode,
-            lightTargetDirection(spot), range, positionWorld.y, cameraInWaterNode, extinction, near,
+            lightTargetDirection(spot), range, positionWorld.y, cameraInWaterNode, extinction, near, rideFar.x,
           ))
         })
       })
@@ -179,7 +197,15 @@ class HeadlightSpotNode extends T.SpotLightNode {
     const stabilized = Fn(() => {
       const out = vec4(rawDir, float(1)).toVar()
       If(packed.w.greaterThan(0), () => {
-        out.assign(stabilizeHeadlightGrazingFn(rawDir, normalView, baseNormal.normalize()))
+        const refNear = select(near.y.greaterThan(0), near.y, float(RIDE_GRAZE_REF_NEAR))
+        const gStart = refNear.mul(RIDE_GRAZE_START_MULT)
+        const gSpan = max(refNear.mul(RIDE_GRAZE_SPAN_MULT), float(RIDE_GRAZE_SPAN_MIN))
+        const grazeWeight = select(
+          rideFar.y.greaterThan(0),
+          rideFar.y.mul(smoothstep(gStart, gStart.add(gSpan), packed.w.reciprocal())),
+          float(0),
+        )
+        out.assign(stabilizeHeadlightGrazingFn(rawDir, normalView, baseNormal.normalize(), grazeWeight))
       })
       return out
     })().toVar()
