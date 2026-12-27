@@ -144,9 +144,8 @@ describe('who may build', () => {
     const host = join('Host', true, '', undefined, '', alpine)
     room.disconnect(host.peer)
     for (let t = 0; t < 400; t++) { clock += 1000; room.tick() }
-    const next = join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
-    expect(next.welcome.params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3 })
-    expect(next.welcome.params[buildEveryone.def.id] ?? false).toBe(false)
+    join('Next', true, '', undefined, '', { ...alpine, 'world.seed': 7, 'world.gravity': 3, [buildEveryone.def.id]: true })
+    expect(room.snapshot().params).toMatchObject({ 'world.seed': 4242, 'world.gravity': 3, [buildEveryone.def.id]: false })
   })
 
   it('waits after a deploy for whoever started the world, then goes to the host until they come or something stands', () => {
