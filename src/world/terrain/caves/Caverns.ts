@@ -23,7 +23,7 @@ import { longFrames } from '../../../core/longFrames'
 import { drain, type SliceStep } from '../../../core/sliced'
 import type { RAPIER } from '../../../core/physics'
 import { registerPrePassSkip } from '../../../core/prePassSkip'
-import { resolvedQualityProfile } from '../../../core/quality'
+import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { horizonState, markStaticCurveTree } from '../../curve'
 import { wrapDelta } from '../../../../shared/wrap'
@@ -36,7 +36,7 @@ import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
-import { createCaveFindMaterial } from './caveFinds'
+import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
 import { terrainCavityAO, terrainClipmap } from '../../../../shared/previewParams'
@@ -107,6 +107,11 @@ function reaches(normal: THREE.Vector2, box: THREE.Box3, dx: number, dz: number)
   const z = dz + (normal.y < 0 ? box.min.z : box.max.z)
   return normal.x * x + normal.y * z >= -12
 }
+
+function hasMinerals(c: CavernPlacement): boolean {
+  return Boolean(c.hasCrystals && !c.yetiSanctuary && !c.volcanicGlow && !c.magmaPool)
+}
+
 /** Maximum simultaneously built 1 m near-meshes and Rapier trimesh colliders in lazy mode (#705). */
 export const NEAR_LRU_CAP = 4
 
@@ -1006,10 +1011,13 @@ export class Caverns implements System {
       near.rock.userData.caveMouthSky = mouthSky
     }
     let wonders: CavernWondersObject | null = null
-    if (wondersPlan?.speleothems.length) {
+    const c = entry.placement
+    const finds = hasMinerals(c)
+      ? planCaveFinds(this.sampler.data, c, volume) : []
+    if (wondersPlan && (wondersPlan.speleothems.length || finds.length || c.mineralPool)) {
       if (!this.findMat) this.findMat = createCaveFindMaterial()
-      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear)
-      if (builtWonders.triangles > 0) {
+      const builtWonders = new CavernWondersObject(wondersPlan, this.findMat, wx, wz, !this.lazyNear, undefined, finds, volume)
+      if (builtWonders.drawCalls > 0) {
         wonders = builtWonders
       } else {
         builtWonders.dispose()
@@ -1772,6 +1780,11 @@ export class Caverns implements System {
             entry.wonders.updateMatrix()
             entry.wonders.updateMatrixWorld(true)
           }
+          const pool = c.mineralPool
+          if (entry.wonders.spring && pool) {
+            const px = dx + pool.x - c.centreX, pz = dz + pool.z - c.centreZ
+            entry.wonders.spring.visible = rockOn && px * px + pz * pz < 110 * 110
+          }
           if (entry.wonders.visible !== rockOn) entry.wonders.visible = rockOn
         }
       }
@@ -1801,8 +1814,12 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
+    // On lower mobile tiers, defer this separate pipeline until the first
+    // nearby gallery. The remote rock and its culling need no minerals.
+    if (resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
     const planned = this.sampler.data.caverns ?? []
-    if (planned.length && caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0) yield this.findWarmMesh()
+    const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
+    if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()
   }
 
   private findWarm: THREE.Mesh | null = null

@@ -48,8 +48,8 @@ describe('cave finds are prewarmed with the other cave materials (#724)', () => 
     camera.position.set(spawn.x, 500, spawn.z)
     try {
       const caverns = new Caverns(scene, physics, new HeightSampler(data), camera, look, rock, true, true)
-      expect([...caverns.precompileMeshes()].some(m => m.name === 'cave-finds-warm')).toBe(false)
-      params.set(caveDripstoneDensity.def.id, 1)
+      // A player can turn off dripstone and still drive past a mineral seam.
+      params.set(caveDripstoneDensity.def.id, 0)
       const warm = [...caverns.precompileMeshes()].find(m => m.name === 'cave-finds-warm')
       expect(warm, 'finds warm mesh yielded before the crystal cave is built').toBeDefined()
       expect(warm!.geometry.index, 'warm geometry indexed like the finds').not.toBeNull()
