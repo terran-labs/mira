@@ -1905,6 +1905,9 @@ export const ridgeSmoothPass: TerrainPass = {
             if (roadDist[idx] <= 12) continue
           }
           const gh = g.heights[gRow + dx]
+          // A late road can raise an uncarved cell above the ridge snapshot.
+          // If the patch already matches the final grade, restoring it must keep that grade.
+          if (gh === heights[idx]) continue
           const smoothed = isRoadMod ? roadSrc![sRow + ixp] : src[sRow + ixp]
           const ref = isRoadMod ? postRoad![idx] : b
           if ((heights[idx] === smoothed && gh === ref) || smoothed < gh) {
