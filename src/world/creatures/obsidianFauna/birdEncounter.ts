@@ -60,8 +60,8 @@ function listen(part: ChimePart, x:number, z:number, hx:number, hz:number, size:
   return MathUtils.clamp(Math.atan2(hx*dz-hz*dx,hx*dx+hz*dz),-1.1,1.1)
 }
 
-/** Sample the ordinary round first. A hop carries both soles by the same amount and rejoins the
- * exact round, even when the bird would otherwise have started walking while the car passed. */
+/** Follow the shared round under the sidestep. A passing vehicle must
+ * not trigger a jump that takes the ground shield away at contact. */
 export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:number, ground:CreatureGround,
   frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty,
   cool?:CoolGround, elapsed?:number) {
@@ -86,9 +86,6 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
     const ox = body.x, oy = body.y, oz = body.z
     emberlingPose(pack,i,t,ground,body,frame)
     const into = Math.min(ago-i*.055,duration-ago-i*.055)
-    // Leave enough time for the smallest bird's return before the
-    // invitation ends, including the height of the hop.
-    const u = ease(into/1.65), distance = side*1.55*u
     const look = frame.look
     if (song && hear && (i===1 || i===3)) {
       const attention = hear*(1-look.sleep)
@@ -97,22 +94,40 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       look.crest += (.95-look.crest)*attention
     }
     if (into>0) {
-      const rise = .32*Math.sin(Math.PI*u)
+      const u = ease(into/1.65), length = 1.55, distance = side*length*u
+      const { scale, species: { walk } } = member.spec
       const dx = bank.hx*distance, dz = bank.hz*distance
       const step = ground(body.x+dx,body.z+dz)-ground(body.x,body.z)
       const wake = ease(into/.26)
-      body.y += step+rise+.285*frames.walkers[i].member.spec.scale*Math.max(frame.bath,frame.nap)*wake
+      body.y += step+.285*scale*Math.max(frame.bath,frame.nap)*wake
       body.x += dx
       body.z += dz
       look.sleep *= 1-wake
       look.curl *= 1-wake
       look.tailWrap *= 1-wake
-      look.arms = Math.max(look.arms,2.7*rise)
-      for (const foot of body.feet) {
-        foot.y += ground(foot.x+dx,foot.z+dz)-ground(foot.x,foot.z)+rise
-        foot.x += dx
-        foot.z += dz
-        if (rise>.001) { foot.stance = 0; foot.swing = .5; foot.lift += rise }
+      look.arms = Math.max(look.arms,.86*Math.sin(Math.PI*u))
+      // Alternate the two feet while stepping off a resting spot. The
+      // last half stride brings them level. Retrace the prints on return.
+      // An ongoing walk or a lookout hop already supplies its footfalls.
+      const steps = 2*Math.ceil(length/(walk.stride*scale))
+      const phase = (steps+1)*u
+      for (let j=0;j<body.feet.length;j++) {
+        const foot = body.feet[j]
+        let travel = distance, lift = 0
+        if (!body.moving && !frame.hop) {
+          const beat = 2*Math.floor((phase-j)/2)+j
+          const from = Math.max(0,beat-1), to = Math.min(steps,beat+1)
+          const swing = Math.min(1,(phase-beat)/(2*(1-walk.duty)))
+          travel = side*length*(from+(to-from)*ease(swing))/steps
+          if (from!==to && swing>0 && swing<1) {
+            lift = walk.lift*scale*Math.sin(Math.PI*swing)
+            foot.stance = 0; foot.swing = swing; foot.lift = lift
+          }
+        }
+        const fx = bank.hx*travel, fz = bank.hz*travel
+        foot.y += ground(foot.x+fx,foot.z+fz)-ground(foot.x,foot.z)+lift
+        foot.x += fx
+        foot.z += fz
       }
     }
     const speed = member.spec.species.fast.speed*member.spec.scale

@@ -65,6 +65,9 @@ export function atBank(ctx:WorldFaunaContext, bank:GlassBank, cool?:CoolGround) 
     present = dry()
     if (fresh || dt>0) {
       held = dayNow()
+      // The link can ask for a position before the room's vehicles arrive.
+      // Start play from the current room, without walking from that preview.
+      if (fresh) frames.sampled = NaN
       sampleBirds(bank,plan,data.size,held,land,frames,encounter(held,vehicles),chimeStage.part,vehicles,cool,dt)
     }
     if (present) skins.draw(held,dt,seconds,vehicles)

@@ -108,6 +108,9 @@ export function walkClear(bank:GlassBank, body:CreaturePose, ground:CreatureGrou
   cars:readonly WorldPerson[], size:number, ox:number,oy:number,oz:number, budget:number, lane:number, cool?:CoolGround) {
   const initial = !Number.isFinite(budget)
   const planX = body.x, planZ = body.z
+  // The first search must have the same bearing for a reused frame and
+  // a new one. Only subsequent strides start from a previous print.
+  if (initial) { ox=planX; oz=planZ }
   waitAt(bank,body,cars,size,lane<0 ? -1 : 1)
   const targetX = body.x, targetZ = body.z
   body.x=planX; body.z=planZ
@@ -127,14 +130,14 @@ export function walkClear(bank:GlassBank, body:CreaturePose, ground:CreatureGrou
       const distance = initial ? k*.5 : budget
       for (let i=0;i<24;i++) {
         const a = heading+i*Math.PI/12
-        const px = (initial ? body.x : ox)+distance*Math.cos(a)
-        const pz = (initial ? body.z : oz)+distance*Math.sin(a)
+        const px = ox+distance*Math.cos(a)
+        const pz = oz+distance*Math.sin(a)
         const score = (targetX-px)**2+(targetZ-pz)**2
         if (score>=best || !allowed(px,pz,body,initial?px:ox,initial?pz:oz,cars,size,cool)) continue
         best=score; x=px; z=pz
       }
     }
-    if (best===Infinity) { x=initial?body.x:ox; z=initial?body.z:oz }
+    if (best===Infinity) { x=ox; z=oz }
   }
   let y = x===body.x && z===body.z ? body.y : ground(x,z)+height
   if (!initial) {
