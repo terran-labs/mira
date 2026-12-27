@@ -117,10 +117,10 @@ async function atLake(seed: number) {
   expect(visits, `the fawn can still visit on ${seed}`).toBeGreaterThan(0)
 }
 
-it('keeps solid bodies apart for a whole day on ice and at the lake, including visits to parked cars', async () => {
-  onIce(526290)
-  onIce(31871)
-  onIce(42) // A narrow loop once left this whole world without foxes.
-  await atLake(373048)
-  await atLake(31871)
-}, 10_000)
+// A test for each world. Walking its whole day takes a tenth of a second; making the world takes most of the rest, and
+// five of them in one test ran out of time on a busy machine.
+it.each([526290, 31871, 42 /* A narrow loop once left this whole world without foxes. */])(
+  'keeps solid bodies apart for a whole day on the ice of world %i', seed => { onIce(seed) }, 10_000)
+
+it.each([373048, 31871])('keeps solid bodies apart for a whole day at the lake of world %i, including visits to parked cars',
+  seed => atLake(seed), 10_000)
