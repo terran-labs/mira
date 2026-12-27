@@ -179,7 +179,8 @@ it('opens a legacy vehicle link from the standalone shell and returns to a clean
     body: new Element(),
   }))
   await import('../../src/dev/theLab/shell')
-  await vi.waitFor(() => expect(get('main').dataset.ready).toBe('true'))
+  await vi.dynamicImportSettled()
+  expect(get('main').dataset.ready).toBe('true')
   expect(url.pathname).toBe('/forge')
   expect(url.searchParams.get('section')).toBe('vehicles')
   expect(url.searchParams.has('room')).toBe(false)

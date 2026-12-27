@@ -114,11 +114,10 @@ function overlaps(v: Comer, at: CreaturePose, scale: number, x: number, z: numbe
 }
 
 let canopy: Surface | undefined
+const roofSoles: number[] = []
 /** Use the surface under each hoof, not the top of the box around the entire vehicle.
  * The Buggy's glass arches outside the solid ridge. Sample the same generated dome there. */
-function roofUnder(v: Comer, at: CreaturePose, delta: (from: number, to: number) => number, soles: number[]): number {
-  const body = v.chassis
-  if (!body) { soles.fill(0); return v.y + v.top }
+function roofUnder(v: Comer, body: NonNullable<Comer['chassis']>, at: CreaturePose, delta: (from: number, to: number) => number, soles: number[]): number {
   const height = v.long + v.beam + v.top + v.under, down = new RAPIER.Ray({ x: 0, y: v.y + height, z: 0 }, { x: 0, y: -1, z: 0 })
   const inverse = new Quaternion().copy(body.rotation()).invert(), dir = new Vector3(0, -1, 0).applyQuaternion(inverse)
   let highest = -Infinity
@@ -178,7 +177,12 @@ function comes(v: Comer, at: CreaturePose, scale: number, ahead: number, mine: b
     const beside = Math.max(there + (flies ? 0 : gap), falls) + lean - ground
     // Out of its reach only if it is so level as well as leaning: on the lip of a slope it is on its way from one to the other.
     const reaches = beside - Math.min(0, lean) + v.under + v.top + ROOM >= 0 && beside - Math.max(0, lean) <= BODY.high * scale + ROOM
-    if (parked) return reaches ? { soon: 0, roof: v.y + v.top - at.y, parked: true } : undefined
+    if (parked) {
+      // With only a rectangular footprint, the uphill end rises with the road.
+      // A solid body gives us the actual slope. A spherical shield cannot lean.
+      const rise = v.chassis || v.long === v.beam ? 0 : Math.max(0, lean)
+      return reaches ? { soon: 0, roof: v.y + v.top + rise - at.y, parked: true } : undefined
+    }
     const room = BODY.side * scale + ROOM + (mine && !stopped ? ROOM : 0) + Math.min(DOUBTS, DOUBT * speed * t), wide = v.beam + room, long = v.long + room
     for (const end of [BODY.ahead * scale, 0, -BODY.behind * scale]) {
       const ex = gx + (at.hx * gc - at.hz * gs) * end, ez = gz + (at.hx * gs + at.hz * gc) * end
@@ -214,7 +218,7 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
   if (Math.abs(delta(ride.px, at.x)) + Math.abs(delta(ride.pz, at.z)) > 1.5 + 4 * dt) Object.assign(ride, newFieldLift(), { id: undefined })
   ride.px = at.x; ride.pz = at.z
   if (!(dt > 0) || !Number.isFinite(at.x + at.y + at.z)) return ride.lift > 0 || ride.x !== 0 || ride.z !== 0 || ride.turn !== 0
-  let soon = Infinity, to = 0, asked = false, roof: Comer | undefined
+  let soon = Infinity, to = 0, asked = false, parked = false
   // On its way home it is seen somewhere else than its place, and a vehicle must go through neither.
   const c = Math.cos(ride.turn), s = Math.sin(ride.turn)
   const seen = ride.x !== 0 || ride.z !== 0 ? { ...at, x: at.x + ride.x, z: at.z + ride.z, hx: at.hx * c - at.hz * s, hz: at.hx * s + at.hz * c } : undefined
@@ -230,11 +234,13 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
     for (const it of [comes(v, at, scale, ahead, mine, delta, land), seen && comes(v, seen, scale, ahead, mine, delta, land)]) {
       if (!it) continue
       if (it.soon < soon) { soon = it.soon; ride.id = v.id }
-      const rest = it.parked && !seen, need = it.roof + (rest ? 0 : OVER)
-      if (need > to) { to = need; roof = rest ? v : undefined }
+      const rest = !!it.parked && !seen
+      const need = rest && v.chassis ? roofUnder(v, v.chassis, at, delta, roofSoles) - at.y : it.roof + (rest ? 0 : OVER)
+      if (need <= to) continue
+      to = need; parked = rest
+      if (rest) for (let i = 0; i < at.feet.length; i++) ride.soles[i] = v.chassis ? roofSoles[i] : 0
     }
   }
-  if (roof) to = Math.max(0, roofUnder(roof, at, delta, ride.soles) - at.y)
   if (to > 0) { ride.rest = 0; ride.to = to } else { ride.rest += dt; if (ride.rest > HOLD) ride.to = 0 }
   // Off its place it goes there just over the ground: never dragging its hooves.
   const off = Math.hypot(ride.x, ride.z)
@@ -257,7 +263,7 @@ export function stepFieldLift(ride: FieldLift, at: CreaturePose, scale: number, 
   // Too high already, for a roof that comes out lower than it looked: it stops within a hand or two.
   } else ride.rises += Math.max(-dt * (ride.rises > 0 ? Math.max(4 * SOFT, ride.rises ** 2) : SOFT), Math.min(HARD * dt, -Math.min(SINKS, brakes(-left, SOFT, dt)) - ride.rises))
   ride.lift = Math.max(0, ride.lift + ride.rises * dt)
-  const landing = roof && to > 0 && Math.abs(ride.lift - to) < .25
+  const landing = parked && Math.abs(ride.lift - to) < .25
   ride.planted = Math.max(0, Math.min(1, ride.planted + (landing ? 1 : -1) * dt / HOLD))
   if (ride.to === 0 && ride.lift < NIL) ride.lift = ride.rises = 0
   if (ride.lift === 0 && ride.rest > WATCHES) ride.id = undefined
@@ -290,6 +296,6 @@ export function applyFieldLift(ride: FieldLift, member: CreatureMember, land: Cr
     foot.y += ride.lift
     foot.y += (pose.y + up - foot.y) * hang + (pose.y + (ride.soles[i] ?? 0) - foot.y) * plant
     foot.swing += (.22 - foot.swing) * hang
-    if (ride.lift > .02) foot.stance = plant
+    if (ride.lift > .02) foot.stance = ride.planted === 1 ? 1 : 0
   }
 }

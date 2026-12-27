@@ -83,21 +83,27 @@ function together(travels: number, lasts: number, drive: (car: WorldPerson, bill
   }
   const driver = join('Ann', ann, billy.x - 12, billy.z + 2.5), friend = join('Ben', ben, billy.x + 4, billy.z + 16), track: WorldPerson[] = []
   ann.people.setWorldVehicles(() => [driver.car, friend.car])
-  ben.people.setWorldVehicles(() => [friend.car, track[Math.max(0, track.length - 1 - Math.round((travels + .1) / FRAME))]])
+  const delayed = () => track[Math.max(0, track.length - 1 - Math.round((travels + .1) / FRAME))]
+  ben.people.setWorldVehicles(() => [friend.car, delayed()])
   friend.car.y = ben.ground(friend.car.x, friend.car.z) + .6
   const from = clock, apart = GOATS.map(() => 0), long = GOATS.map(() => 0), were: ({ x: number; z: number } | undefined)[] = []
   const { car } = driver
-  for (let k = 0; clock < from + lasts; k++) {
+  // After the drive, let both screens see the same stop for several seconds.
+  for (let k = 0; clock < from + lasts + 6; k++) {
     clock += FRAME; seconds += FRAME
     for (let n = 0; n < post.length;) if (post[n].at <= clock) post.splice(n, 1)[0].read(); else n++
-    [car.vx, car.vz] = drive(car, billy)
+    [car.vx, car.vz] = clock < from + lasts ? drive(car, billy) : [0, 0]
     car.x += car.vx * FRAME; car.z += car.vz * FRAME; car.y = ann.ground(car.x, car.z) + .6
     track.push({ ...car })
     if (k % 2) { driver.report(); friend.report() }
     ann.fauna.update(seconds); ben.fauna.update(seconds)
+    // In motion each field clears the car as drawn here. Once the delayed car
+    // has reached the stop too, the two players must also agree on height.
+    const sameCar = car.x === delayed().x && car.z === delayed().z
     for (const [m, goat] of ann.goats.entries()) {
       if (goat.y - ann.ground(goat.x, goat.z) > 1.5) lifted++
-      const off = goat.distanceTo(ben.goats[m])
+      const other = ben.goats[m]
+      const off = sameCar ? goat.distanceTo(other) : Math.hypot(goat.x - other.x, goat.z - other.z)
       long[m] = off > 1 ? long[m] + FRAME : 0
       apart[m] = Math.max(apart[m], long[m])
       for (const [n, at] of [goat, ben.goats[m]].entries()) {

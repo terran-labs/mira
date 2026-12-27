@@ -27,8 +27,8 @@ export const alpineGeomorphPass: TerrainPass = {
 const SHELF_PAD_CLEAR = 90
 
 /**
- * Carve granite shelves (#820) before the forest so trees keep clear of the treads. Roads, rivers,
- * lakes, caves and structures are all in place. Ridge smoothing preserves the shelves.
+ * Cut granite shelves (#820) into the finished ridge. Smoothing after this cut would move
+ * the rock the tread joins. Trees on the new treads are culled without changing their neighbours.
  * Every revision 2 Alpine world, saved or new: better ground carries no link
  * row (#1054). terrain.alpineShelves defaults on and is kept only to turn the pass off while tuning.
  *

@@ -25,8 +25,10 @@ it("the ground Fire's herds plan on refuses the Chime's plates and her paths", (
   expect(paths.length, 'paths on the public world').toBe(2)
   const terrain = Object.assign(Object.create(ProceduralTerrain.prototype), {
     data, sampler: new HeightSampler(data), marsRocks: { obstacles: () => [] }, grottos: { layout: () => [] }, leads: { plan: null }, firePlants: function* () { return [] },
-  }) as { refreshFauna(): void; faunaClear(x: number, z: number, r: number): boolean }
+    volcanics: { banks: [] },
+  }) as { refreshFauna(): void; fireRefresh: { now(): void }; faunaClear(x: number, z: number, r: number): boolean }
   terrain.refreshFauna()
+  terrain.fireRefresh.now()
   const { clear } = handed[0] as WorldFaunaContext
   for (const { x, z } of [...plates, ...paths]) {
     // Nothing else stands there in this bare world, so it is the Chime's own ground that is refused.
