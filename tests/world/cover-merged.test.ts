@@ -93,7 +93,7 @@ describe('merged ground cover draw', () => {
   // the end of the rebuild planted everything a second time (#542).
   it('waits for the ground when the grottos move, and keeps its mesh and material', () => {
     const camera = new THREE.PerspectiveCamera()
-    camera.position.set(pad.x - pad.dirZ * 45, 0, pad.z + pad.dirX * 45)
+    camera.position.set(start.x, 0, start.z)
     let footprints = new SceneryOccupancy(data.size), rebuilding = false
     const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, () => footprints, true)
     try {
