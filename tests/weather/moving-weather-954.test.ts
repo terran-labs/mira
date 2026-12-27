@@ -30,7 +30,7 @@ import { adoptSystemSpeed, weatherCapCloud, weatherOrographic, weatherDrying, we
 import { runSteps } from '../../src/world/weather/steps'
 import { SYNOPTIC, placeSystems, sampleSystems } from '../../src/world/weather/synoptic'
 import { WEATHER_MAP_COARSE_CELLS, WEATHER_PICTURE_READERS, createWeatherMap, weatherLayerSteps } from '../../src/world/weather/weatherMap'
-import { CARRY_STEPS, type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
+import { CARRY_STEPS, type Carry, type WeatherFields, carriedTo, columnSteps, mixCell, mixNumbers, mixWeather, slotsOf, systemsAt } from '../../src/world/weather/weatherMix'
 import { createWeatherPass } from '../../src/world/weather/weatherPass'
 import { sampleWeatherMap } from '../../src/world/weather/weatherSample'
 import { type Arithmetic, NUMBERS, mapRain, weatherColumn } from '../../src/world/weather/weatherState'
@@ -101,6 +101,17 @@ describe('travelling systems', () => {
         const card = [t.coverage, t.kind, t.moisture, t.lift].map(v => Math.round(v * 255)), wrong = card.findIndex((v, k) => !(Math.abs(v - cpu[k]) <= 1))
         if (wrong >= 0) throw new Error(`look ${look}, storm ${storm}, cell ${ix} ${iz}: the card draws ${card}, the CPU ${cpu}`)
       }
+    }
+  })
+
+  it('are worked out in plain numbers as the formula has them, to the bit', () => {
+    let r = 7
+    const next = () => (r = Math.imul(r, 48271) >>> 0 & 0x7fffffff) / 0x7fffffff, some = () => next() < 0.15 ? 0 : next() > 0.9 ? 1 : next()
+    const out = { coverage: 0, kind: 0, moisture: 0, lift: 0 }
+    for (let i = 0; i < 4000; i++) {
+      const land = { between: some(), field: some(), up: some(), windward: some(), shadow: some(), kind: some(), moisture: some(), feed: some(), plumeCover: some(), plumeTower: some() }
+      const systems = { cover: some(), clear: some(), tower: some() }, plume = some(), storm = some()
+      expect(mixNumbers(land, systems, plume, storm, out)).toEqual(mixWeather(NUMBERS, land, systems, plume, storm))
     }
   })
 

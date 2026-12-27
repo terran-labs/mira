@@ -9,14 +9,14 @@
  *
  * ONE FORMULA. mixWeather and systemsAt are written once over plain arithmetic, as `column` is (weatherState.ts).
  * weatherPass.ts draws them into the texture the clouds read; mixCell answers for one cell on the CPU, from the same
- * bytes. weatherMap.ts compose and synoptic.ts sampleSystems are the same weather for a map laid out whole, with
+ * bytes, by mixNumbers, which is mixWeather written out. weatherMap.ts compose and synoptic.ts sampleSystems are the same weather for a map laid out whole, with
  * nothing rounded on the way: a test holds the two within two steps of a byte, wherever the systems have got to. So
  * weather that travels looks like weather that stands.
  *
  * No renderer imports.
  */
 import { MOST_SYSTEMS, type SynopticSystems, sampleSystems } from './synoptic'
-import { type Arithmetic, NUMBERS, plus, times } from './weatherState'
+import { type Arithmetic, plus, times } from './weatherState'
 
 /** Cover and moisture a full fog bank adds to the weather over it, and how far it flattens the cloud's kind toward a sheet. */
 export const FEED_COVER = 0.3, FEED_MOISTURE = 0.45, FEED_SHEET = 0.55
@@ -73,6 +73,28 @@ export function mixWeather<T>(m: Arithmetic<T>, l: LandHere<T>, s: SystemsHere<T
   out.kind = kindUnder(m, l, cover, tower)
   out.moisture = moistureUnder(m, l, tower)
   out.lift = liftOf(m, l, m.mul(m.mul(storm, s.cover), m.sub(one, times(m, s.clear, 0.6))))
+  return out
+}
+
+// THE SAME IN PLAIN NUMBERS, for the loops over every cell of a map. A browser compiles a call it has only ever seen go one
+// way into the arithmetic itself. Once a shader has been built through the functions above, theirs go two ways and are calls
+// for good: a Pixel 11 Pro then took four times as long to lay weather out (26 December 2026). A test holds each equal to
+// the one above it, to the bit: change both.
+const kindOf = (l: LandHere<number>, cover: number, tower: number): number =>
+  Math.min(1, Math.max(Math.max(l.kind * (1 - cover * 0.45), tower * 0.95), l.kind * 0.5 + tower * 0.5) + l.windward * 0.24) * (1 - l.feed * FEED_SHEET)
+const moistureOf = (l: LandHere<number>, tower: number): number =>
+  Math.min(1, (l.moisture * 0.45 + tower * 0.45 + (l.up * 0.42 + l.windward * 0.40)) * Math.max(0.12, 1 - l.shadow * 0.72) + l.feed * FEED_MOISTURE)
+const raisedOf = (l: LandHere<number>, storm: number): number => Math.min(1, l.up + l.windward * 0.55 + storm)
+/** mixWeather(NUMBERS, ...). */
+export function mixNumbers(l: LandHere<number>, s: SystemsHere<number>, plume: number, storm: number, out: Texel<number>): Texel<number> {
+  const cover = Math.max(s.cover, l.plumeCover), tower = Math.max(s.tower, l.plumeTower)
+  const dry = Math.max(0.08, 1 - l.shadow * 0.82 * (1 - Math.min(1, cover * plume) * 0.75))
+  const laid = Math.min(1, Math.max(cover * (l.field * 0.6 + 0.7), l.between) * dry * (1 - l.up * 0.35)
+    + l.up * 0.6 * (1 - s.clear * 0.6) + l.windward * 0.5 * (1 - s.clear * 0.45))
+  out.coverage = Math.min(1, laid * Math.max(1 - s.clear, l.up * 0.4) + l.feed * FEED_COVER)
+  out.kind = kindOf(l, cover, tower)
+  out.moisture = moistureOf(l, tower)
+  out.lift = raisedOf(l, storm * s.cover * (1 - s.clear * 0.6))
   return out
 }
 
@@ -175,12 +197,12 @@ function landOf(f: WeatherFields, o: number, fed: boolean): LandHere<number> {
 export function mixCell(f: WeatherFields, ix: number, iz: number, carry: Carry, out: Uint8Array, o: number, fed = true): void {
   const n = f.cells
   sampleSystems(f.systems, (ix + 0.5) / n, (iz + 0.5) / n, _systems, carry.x, carry.z)
-  const t = mixWeather(NUMBERS, landOf(f, (iz * n + ix) * 4, fed), _systems, f.strength, f.storm, _texel)
+  const t = mixNumbers(landOf(f, (iz * n + ix) * 4, fed), _systems, f.strength, f.storm, _texel)
   out[o] = Math.round(255 * t.coverage); out[o + 1] = Math.round(255 * t.kind); out[o + 2] = Math.round(255 * t.moisture); out[o + 3] = Math.round(255 * t.lift)
 }
 
 /** The lift of the cell at `o` that is the land's alone, a byte. */
-export const landLift = (f: WeatherFields, o: number): number => Math.round(255 * liftOf(NUMBERS, landOf(f, o, false), 0))
+export const landLift = (f: WeatherFields, o: number): number => Math.round(255 * raisedOf(landOf(f, o, false), 0))
 
 /**
  * Which columns of cloud a sky can hold, for whoever has to bound them (cloudStrata.ts): the least and most
@@ -212,14 +234,14 @@ export function* columnSteps(f: WeatherFields): Generator<void, ColumnTable> {
   }
   const floor = (v: number) => Math.floor(255 * v), ceil = (v: number) => Math.min(255, Math.ceil(255 * v))
   for (let o = 0; o < f.landA.length; o += 4) {
-    const l = landOf(f, o, true), low = Math.round(255 * liftOf(NUMBERS, l, 0)), high = Math.round(255 * liftOf(NUMBERS, l, f.storm * cover))
+    const l = landOf(f, o, true), low = Math.round(255 * raisedOf(l, 0)), high = Math.round(255 * raisedOf(l, f.storm * cover))
     const deepest = Math.max(l.plumeCover, cover), tallest = Math.max(l.plumeTower, tower)
-    let sheet = floor(kindUnder(NUMBERS, l, deepest, l.plumeTower)), dry = floor(moistureUnder(NUMBERS, l, l.plumeTower))
+    let sheet = floor(kindOf(l, deepest, l.plumeTower)), dry = floor(moistureOf(l, l.plumeTower))
     for (let i = 1; i <= TOWER_PARTS; i++) {
       const t = l.plumeTower + (tallest - l.plumeTower) * i / TOWER_PARTS
-      const heaped = ceil(kindUnder(NUMBERS, l, l.plumeCover, t)), moisture = moistureUnder(NUMBERS, l, t), wet = ceil(moisture)
+      const heaped = ceil(kindOf(l, l.plumeCover, t)), moisture = moistureOf(l, t), wet = ceil(moisture)
       mark(sheet, wet, low, high); mark(heaped, wet, low, high); mark(heaped, dry, low, high)
-      sheet = floor(kindUnder(NUMBERS, l, deepest, t)); dry = floor(moisture)
+      sheet = floor(kindOf(l, deepest, t)); dry = floor(moisture)
     }
     if ((o >> 2) % TABLE_SLICE === TABLE_SLICE - 1) yield
   }
