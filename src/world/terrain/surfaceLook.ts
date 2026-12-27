@@ -20,6 +20,7 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, diffuseColor, float, mix, normalView, positionViewDirection, renderGroup, uniform, vec3 } from 'three/tsl'
 import { terrainSubsurfaceLook, terrainWetShores } from '../../../shared/previewParams'
+import { addPoolHeadlightDiffuse } from '../../vehicles/effects/poolLight'
 
 type N = any // TSL node
 
@@ -124,10 +125,16 @@ export function lightLeaf(physical: (input: DirectInput) => void, input: DirectI
 
 /** The standard lighting with only that filter, for a plant that lets daylight through by a rule of its own. */
 class LeafLighting extends THREE.PhysicalLightingModel {
+  readonly hasPoolHeadlight = true
   constructor(private readonly weight: N) { super() }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     lightLeaf((leaf) => super.direct(leaf, builder), input, this.weight)
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    addPoolHeadlightDiffuse(builder)
   }
 }
 
@@ -139,12 +146,17 @@ export function useLeafLighting(material: THREE.MeshStandardNodeMaterial, weight
 
 /** The standard lighting plus the look above. `weight` is the surface's share as a node. */
 export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
+  /** Foliage (grazing = false) samples the shared phone headlight pool; terrain snow and sea ice (grazing = true) already have GroundPools. */
+  readonly hasPoolHeadlight: boolean
   constructor(
     private readonly weight: N,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
     private readonly highlights?: 'needles',
-  ) { super() }
+  ) {
+    super()
+    this.hasPoolHeadlight = !grazing
+  }
 
   override direct(input: DirectInput, builder: THREE.NodeBuilder): void {
     const { lightDirection, lightColor, reflectedLight } = input
@@ -171,6 +183,11 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
       return out
     })()
     reflectedLight.directDiffuse.addAssign(extra)
+  }
+
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    if (!this.grazing) addPoolHeadlightDiffuse(builder)
   }
 }
 
