@@ -160,22 +160,29 @@ const BROAD_POSES = 250
 const BROAD_YAWS = Array.from({ length: 24 }, (_, i) => i * Math.PI / 12)
 /** How far (m) the ground may rise or fall along a lane off one of the base's ramps. */
 const LANE_RISE = 10
+/** The least width (m) of a lane's shoulder and the bank beyond it (siteGrading.ts), which must miss roads and water too. */
+const LANE_BANK = 8.5
 /** How far (m) the ground may rise above the base under a road. Roads stand on tall columns, but cannot run through a hill. */
 const ROAD_RISE = 20
 
+/** The middles of the lanes off the base's own ramps, and with `wide` their banks too, in the base's frame. */
+const lanesOf = (core: SpaceBasePlan, wide = false) => groundFeatures(core).ramps.flatMap(({ toe, dir, halfWidth }) =>
+  [4, 14, 24].flatMap(d => (wide ? [-1, 0, 1] : [0]).map(side => side * (halfWidth + LANE_BANK))
+    .map(w => [toe[0] + dir[0] * d - dir[1] * w, toe[1] + dir[1] * d + dir[0] * w])))
+/** Where a district's raised roads, ramps and stations stand, in the base's frame. */
+const roadsOf = (core: SpaceBasePlan, design: FeaturedDesign) => layDistrict(core, design).district.flatMap(p =>
+  p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
+    : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
+
 /**
- * Poses that keep the ground under the whole district nearest the base's own level: its roads, its
- * stations, and the lanes that lead off the base's own ramps. Best first. Like the shelves it favours uplands: the
+ * Poses that keep the ground nearest the base's own level under the lanes that lead off its ramps and, for a whole
+ * district, under its roads and stations. Best first. Like the shelves it favours uplands: the
  * flat floor of a dry lunar basin, 60 m down, would beat every one of them.
  */
-function broadPoses(
-  sampler: HeightSampler, core: SpaceBasePlan, design: FeaturedDesign, shelves: readonly { x: number; z: number }[],
+function gentlePoses(
+  sampler: HeightSampler, lanes: readonly number[][], roads: readonly number[][], shelves: readonly { x: number; z: number }[],
   clear: (x: number, z: number) => boolean, reach: (x: number, z: number) => boolean, working?: () => void,
 ) {
-  const lanes = groundFeatures(core).ramps.flatMap(({ toe, dir }) => [4, 14, 24].map(d => [toe[0] + dir[0] * d, toe[1] + dir[1] * d]))
-  const roads = layDistrict(core, design).district.flatMap(p =>
-    p.kind === 'overpass' ? p.points.filter((_, i) => i % 6 === 0).map(q => [q[0], q[2]])
-      : p.kind === 'ramp' ? [[p.points[0][0], p.points[0][2]]] : p.kind === 'deck' ? [[p.x, p.z]] : [])
   const poses: { x: number; z: number; yaw: number; score: number }[] = []
   for (const [i, { x, z }] of shelves.entries()) {
     if (i % 64 === 0) working?.()
@@ -317,14 +324,15 @@ export function fitFeaturedSite(
   let best: { rank: number; args: Parameters<typeof seat> } | undefined, last = Infinity
   const offer = (open: boolean | undefined, whole: boolean, ...args: Parameters<typeof seat>) => {
     const rank = (whole ? 2 : 0) + (open ? 1 : 0)
-    if (best && rank <= best.rank) return
+    // Any base wheels can reach is better than every one they cannot.
+    if (best && rank <= best.rank && (best.args[3] || !args[3])) return
     // Only a better seat moves the end of the search. A core with an open landing waits for a whole base no longer than any core does.
     last = Math.max(DISTRICT_SHELVES, open ? shelves : shelves + OPEN_SHELVES)
     best = { rank, args }
   }
   const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
-  for (const { x, z, grade, reachable, joined = false } of positions()) {
+  search: for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (shelves >= last) break
     shelves++
     working?.()
@@ -339,8 +347,10 @@ export function fitFeaturedSite(
       const placed = planDistrictSite(sampler, core, expand, x, z, y, yaw, plinth, clear, reachable, opens)
       // With a whole base in hand only an open landing is better, and `joins` copies the ground to ask.
       if (placed && (placed.open || !best || best.rank < 2) && (!available || placed.grade.lanes.length) && coreFree() && (!joined || joins(placed))) {
-        if (!available || !joined || placed.open) return seat(core, placed, yaw, joined)
-        offer(false, true, core, placed, yaw, joined)
+        if (!available || (joined && placed.open)) return seat(core, placed, yaw, joined)
+        offer(placed.open, true, core, placed, yaw, joined)
+        // The first whole base out of reach will do as well as the next, should the searches below find none within it.
+        if (!joined) break search
       }
       // A narrow island may fit the observatory and all of its entrances
       // without the outer district. Keep those roads on the same grade checks.
@@ -353,10 +363,10 @@ export function fitFeaturedSite(
   // The shelves above are level under the base and say nothing of the ground its roads would cross. Before settling for
   // the base alone, or for none (#542), take the poses with the gentlest ground under the whole district. A line design
   // seeks a long view, not level ground.
-  if ((!best || best.rank < 2) && !line) {
+  if ((!best || best.rank < 2 || !best.args[3]) && !line) {
     const reach = reachHere(), flat = regularCore ?? gradedCourt(buildArrivalCourtPlan(look, seed, () => 0))
     let past = -1
-    for (const { x, z, yaw } of broadPoses(sampler, flat, design, shelvesHere(), clear, reach, working)) {
+    for (const { x, z, yaw } of gentlePoses(sampler, lanesOf(flat), roadsOf(flat, design), shelvesHere(), clear, reach, working)) {
       if (past >= 0 && ++past > OPEN_SHELVES) break
       working?.()
       const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
@@ -367,6 +377,23 @@ export function fitFeaturedSite(
       past = Math.max(past, 0)
       // A district is not worth an open landing the base alone already has, unless nobody can drive to that one.
       if (!best?.rank || !best.args[3]) offer(false, true, core, placed, yaw, true)
+    }
+    // Nothing that wheels can reach. On a steep planet the level shelves are the valley floors, which its own roads and
+    // water fill: of 55 Alpine worlds 9 had no base and 7 one that nobody could drive to (27 December 2026). So look
+    // once more for the base alone, by the ground its ways in need and not by how level it is underneath.
+    if (standsAlone && !best?.args[3]) {
+      let alone: Parameters<typeof seat> | undefined, more = OPEN_SHELVES
+      for (const { x, z, yaw } of gentlePoses(sampler, lanesOf(flat, true), [], shelvesHere(), clear, reach, working)) {
+        if (alone && !more--) break
+        working?.()
+        const y = sampler.heightAt(x, z), { core, plinth } = coreAt(x, z, y, yaw, arrival)
+        if (!planSiteGrade(sampler, core, x, z, y, yaw, plinth, clear)) continue
+        const placed = planDistrictSite(sampler, core, base => base, x, z, y, yaw, plinth, clear, reach, opens)
+        if (!placed?.grade.lanes.length || !clearOf(core, x, z, yaw) || !joins(placed)) continue
+        if (placed.open) return seat(core, placed, yaw, true)
+        alone ??= [core, placed, yaw, true]
+      }
+      if (alone) return seat(...alone)
     }
   }
   return best ? seat(...best.args) : null
