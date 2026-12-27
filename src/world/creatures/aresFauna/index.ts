@@ -19,6 +19,7 @@ import { Arrival } from '../arrival'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
 import { faunaDetail, faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
+import { CREATURE_EVENT_LEAD, ESCORT_SECONDS } from '../../../../shared/creatureEvents'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { markStaticCurveTree } from '../../curve'
 import { DISTURBANCE_LASER, forEachActiveShot, onDisturbance } from '../../disturbance'
@@ -416,7 +417,10 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       gazing = Boolean(guest)
       if (guest) { gaze.x = lead.x + dxW(lead.x, guest.x); gaze.z = lead.z + dxW(lead.z, guest.z) }
 
-      escort = alongside(shown, simTime, seen, skimmers, initialized && nightShare(hour) === 0 && hour < 17.6)
+      // Leave time to get back before the sunset glide, even on a shortened day.
+      const daylight = initialized && nightShare(hour) === 0 &&
+        nightShare(hourWhere(site.x, wrapSize, shown + CREATURE_EVENT_LEAD + ESCORT_SECONDS)) === 0
+      escort = alongside(shown, simTime, seen, skimmers, daylight)
     }
     // Low close detail shortens the nearest range. Keep the middle skin with the
     // eyes and the pale wing rings until the animal really is in the distance.

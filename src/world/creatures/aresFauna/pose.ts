@@ -228,7 +228,7 @@ function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: t
   out.x = fx + (me.ringX - fx) * home
   out.z = fz + (me.ringZ - fz) * home
   out.draft = draft * (1 - home)
-  return ride ? alongside(out, plan.site, t - ride.start, ride) : Infinity
+  if (ride) alongside(out, plan.site, t - ride.start, ride)
 }
 
 /** Try both sides of a straight dust trail. A straight blend through the
@@ -246,15 +246,26 @@ export function escortArc(plan: AresPlan, start: number, who: number, v: Driver)
     if (Math.hypot(spot.x - v.x - v.vx * ESCORT_SECONDS, spot.z - v.z - v.vz * ESCORT_SECONDS) < 9) continue
     for (const side of [-1, 1]) {
       const ride = { ...v, by: j, who, start, sideX: -side * v.vz / speed, sideZ: side * v.vx / speed }
-      let x = 0, z = 0, peak = 0, closest = Infinity
+      let x = 0, z = 0, peak = 0, closest = Infinity, change = 0, vx = 0, vz = 0
       for (let k = 0; k <= 4 * ESCORT_SECONDS; k++) {
-        const gap = skimmerSpot(plan, j, start + k / 4, 0, spot, ride)
-        closest = min(closest, gap)
-        if (k) peak = max(peak, 4 * Math.hypot(spot.x - x, spot.z - z))
-        x = spot.x; z = spot.z
+        const age = k / 4
+        skimmerSpot(plan, j, start + age, 0, spot, ride)
+        // Sweep each chord in the driver's frame, allowing for the wire's
+        // quarter metres. Reject a tight pass instead of clipping its speed.
+        const px = spot.x - v.x - age * v.vx, pz = spot.z - v.z - age * v.vz
+        if (k) {
+          const dx = px - x, dz = pz - z, length2 = dx * dx + dz * dz
+          const u = length2 ? clamp01(-(x * dx + z * dz) / length2) : 0
+          closest = min(closest, Math.hypot(x + u * dx, z + u * dz))
+          const nextX = 4 * dx + v.vx, nextZ = 4 * dz + v.vz
+          if (k > 1) change = max(change, Math.hypot(nextX - vx, nextZ - vz))
+          vx = nextX; vz = nextZ
+          peak = max(peak, Math.hypot(vx, vz))
+        }
+        x = px; z = pz
       }
-      if (closest < 4 || peak > max(28, speed + 5)) continue
-      const price = from + peak
+      if (closest < 8.5 || peak > 28) continue
+      const price = from + peak + 2 * change
       if (price < cost) { best = ride; cost = price }
     }
   }

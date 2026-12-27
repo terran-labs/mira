@@ -391,7 +391,19 @@ it('bots give every resident room except the skimmer currently escorting the car
     expect(escort.position.distanceTo(camera.position)).toBeGreaterThanOrEqual(8 - 1e-6)
     const { x, y, z } = escort.position
     expect(wildlifeClearanceRay(x - 5, y, z, 1, 0, 0, 5)).toBe(false)
-    clock.now += 10
+    const origin = clock.now, start = camera.position.x
+    const last = escort.position.clone()
+    for (let k = 1; k <= 9 * 60; k++) {
+      const elapsed = k / 60
+      camera.position.x = start + 10 * elapsed
+      clock.now = origin + elapsed
+      fauna.update(2.1 + elapsed)
+      const p = escort.position
+      if (Math.hypot(p.x - last.x, p.z - last.z) > 1) throw Error('The skimmer jumped around the nose of a car')
+      if (Math.hypot(p.x - camera.position.x, p.z - camera.position.z) < 8) throw Error('The escort cut into the car’s path')
+      last.copy(p)
+    }
+    clock.now = origin + 10
     fauna.update(12.1)
     expect(group.userData.escort).toBeUndefined()
     check()

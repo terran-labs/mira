@@ -202,23 +202,27 @@ function smooth(u: number) {
 /** Ease alongside the driver's dust, then peel off before leaving open country.
  * Evaluate this at the two tangent samples too, so the nose leads the curved path. */
 export function alongside(p: Point, site: AresPlan['site'], age: number, ride: Escort) {
-  if (age <= 0 || age >= ESCORT_SECONDS) return Infinity
+  if (age <= 0 || age >= ESCORT_SECONDS) return
   const x = ride.x + age * ride.vx, z = ride.z + age * ride.vz
   const gapToFlight = hypot(x - p.x, z - p.z)
   // A fast car can cross the whole playground in four seconds. Let the
   // skimmer fall away with distance rather than racing back from the edge.
   const edge = site.radius - hypot(x - site.x, z - site.z)
-  const share = smooth(age / 3) * smooth((ESCORT_SECONDS - age) / 3) * smooth((68 - gapToFlight) / 58) * smooth((edge - 10) / 32)
+  const speed = hypot(ride.vx, ride.vz)
+  const share = smooth(age / 3) * smooth((ESCORT_SECONDS - age) / 3) * smooth((68 - gapToFlight) / 58) *
+    smooth((edge - 10) / 32) * min(1, 14 / speed)
   const along = 3 * Math.sin(age * .8)
-  let dx = (p.x - x) * (1 - share) + (9 * ride.sideX - along * ride.sideZ) * share
-  let dz = (p.z - z) * (1 - share) + (9 * ride.sideZ + along * ride.sideX) * share
-  // Keep the approach and the return clear too. Allow for a quarter-metre wire coordinate.
-  const gap = hypot(dx, dz)
-  if (gap < 9.5) {
-    const r = 8.5 + .25 * (max(0, gap - 7.5) ** 2)
-    dx = r * (gap ? dx / gap : ride.sideX)
-    dz = r * (gap ? dz / gap : ride.sideZ)
-  }
-  p.x = x + dx; p.z = z + dz
-  return gap
+  const dx = (p.x - x) * (1 - share) + (9 * ride.sideX - along * ride.sideZ) * share
+  const dz = (p.z - z) * (1 - share) + (9 * ride.sideZ + along * ride.sideX) * share
+
+  // Make a lane beside the car, rather than turning tightly round its nose.
+  // Blend the lateral clearance over six metres and start the move sooner
+  // for a faster car. Leave the two ends on the original flight and tangent.
+  const ahead = abs(dx * ride.sideZ - dz * ride.sideX)
+  const across = dx * ride.sideX + dz * ride.sideZ
+  const room = across < 6 ? 9 - across : max(0, 12 - across) ** 2 / 12
+  const move = room * smooth(age / 1.2) * smooth((ESCORT_SECONDS - age) / 1.2) *
+    (1 - smooth((ahead - 9) / max(18, 1.5 * speed)))
+  p.x = x + dx + move * ride.sideX
+  p.z = z + dz + move * ride.sideZ
 }
