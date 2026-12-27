@@ -1326,7 +1326,6 @@ async function main(): Promise<void> {
     landVehicles[idx].nose = stand?.nose
     landVehicles[idx].tail = stand?.tail
     landVehicles[idx].driving = Math.abs(v.input.x) > .03 || Math.abs(v.input.y) > .03
-    landVehicles[idx].wheelEffects = v.zorb.active ? undefined : v.getWheelEffects?.()
     landVehicles[idx].chassis = v.zorb.active ? undefined : v.body
   }
   setWorldVehicles(() => {

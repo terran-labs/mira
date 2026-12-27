@@ -22,7 +22,7 @@ import {
 import {
   CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_EVENT_WINDOW, ESCORT_SECONDS, VISIT_FAR, VISIT_STILL_SPEED, toQuarters, CREATURE_LIVE_PER_PERSON, CREATURE_PLAN_SHAPES, CREATURE_PLANS, CREATURE_REVISIT_COOLDOWN, CREATURE_TRIP_LIMITS, CREATURE_TRIP_MAX,
   BIGFOOT_ASIDE_SECONDS, CREATURE_VISIT, agreedCreatureEvent, CREATURE_CHAIN_MOST, CREATURE_CHAIN_SECONDS, GOAT_ASIDE_FAR, GOAT_ASIDE_WALK,
-  creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, DUNE_SECONDS, type CreatureEvent,
+  creatureCooldown, creatureTripReach, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
 } from '../../shared/creatureEvents'
 import { BOT_ID_BASE, MAX_JSON_BYTES, PROTOCOL_VERSION, type ServerMessage, encodeState } from '../../shared/protocol'
 
@@ -106,22 +106,6 @@ const heard = (peer: FakePeer) => peer.all('creature').map(m => decodeCreatureEv
 
 describe('creature records in the room', () => {
   beforeEach(() => { clock = 1_800_000_000_000; room = new Room('test', { now: () => clock }) })
-
-  it('relays just the first track across the dune, including to a visitor arriving during the song', () => {
-    const a = join('Driver'), b = join('Other driver')
-    place(a.peer, HERE, [8, 0, 0])
-    place(b.peer, HERE, [0, 0, 7])
-    const start = now() + CREATURE_EVENT_LEAD
-    const wave = trip(a.id, { plan: CREATURE_PLANS.singingDunes, kind: CREATURE_ASIDE, member: 0,
-      x: toQuarters(HERE[0]), z: toQuarters(HERE[2]), dune: [80, 0, 2, 227], start, end: start + DUNE_SECONDS })
-    offer(a.peer, wave)
-    offer(b.peer, { ...wave, who: b.id, dune: [0, 70, 1, 181] })
-    for (const { peer } of [a, b]) expect(heard(peer)).toEqual([wave])
-    clock += 8000
-    expect(join('Arriving').peer.all('welcome')[0]!.creatures!.map(decodeCreatureEvent)).toEqual([wave])
-    clock += DUNE_SECONDS * 1000
-    expect(join('Afterwards').peer.all('welcome')[0]!.creatures).toEqual([])
-  })
 
   it('gives the Mars flock one course and replays it and the parked detour to a newcomer', () => {
     const a = join('Driver'), b = join('Parked')

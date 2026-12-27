@@ -6,7 +6,7 @@ import type { WorldFaunaContext } from '../../worldFauna'
 import { world, type Site } from './habitat'
 import { TAU } from './motion'
 
-type Land = Pick<WorldFaunaContext,'data'|'sampler'|'liquidHeightAt'|'stillWater'|'desertPlants'|'desertStrip'|'bare'|'clear'|'grove'>
+type Land = Pick<WorldFaunaContext,'data'|'sampler'|'liquidHeightAt'|'stillWater'|'desertPlants'|'bare'|'clear'|'grove'>
 export type Point = { u:number; v:number }
 export type Fan = {
   x:number; z:number; direction:number; seed:number; age:number
@@ -43,7 +43,7 @@ export function* paddleStands(ctx:Land, homes:Site[]) {
   const ground=(x:number,z:number)=>sampler.heightAt(x,z)
   function free(x:number,z:number,r:number,root=false) {
     if (Math.max(Math.abs(x),Math.abs(z))+r>=data.size/2 || taken.overlaps(x,z,r) ||
-        ctx.desertStrip?.overlaps(x,z,r) || (clear && !clear(x,z,r))) return false
+        (clear && !clear(x,z,r))) return false
     const y=ground(x,z)
     if (!Number.isFinite(y) || !(y>water(x,z)+.09)) return false
     if (ctx.grove?.grottos.some(g=>(g.x-x)**2+(g.z-z)**2<(r+12)**2)) return false
