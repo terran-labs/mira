@@ -37,6 +37,7 @@ import { mediumHere, undersideVisibility, useLensSeaVertex, waterlineProbe } fro
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
+import { songLight } from '../creatures/seaFauna/songRings'
 import { ICE_WAVE_BLEND } from '../terrain/alpineIce'
 import { enableF16, useShaderF16 } from '../../core/shaderF16'
 import type { WaterMode, WaterSurface, WaveSource } from './surface'
@@ -841,7 +842,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const out = prevOutput.call(this, builder, output)
+    const out = songLight(prevOutput.call(this, builder, output) as THREE.Node<'vec4'>, uIsSea)
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }
 

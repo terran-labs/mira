@@ -56,6 +56,7 @@ import { midPassCopyAllowed } from '../../core/midPassCopy'
 import { ABSORB_SPREAD, CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterLakeStreaks, waterOpticalLook, weatherCloudShadows } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
+import { songLight } from '../creatures/seaFauna/songRings'
 import { useWaterLighting, WaterLightingModel } from './headlightGlint'
 import { daylightAt } from '../sky/terminatorNodes'
 import { caveSkyAccess } from '../terrain/caves/skyAccessNodes'
@@ -2123,7 +2124,7 @@ export function createWaterSurface(mode: WaterMode, alpineAscentLake = false, ca
   const matOut = material as unknown as { setupOutput: OutputSetup }
   const prevOutput = matOut.setupOutput ?? Object.getPrototypeOf(material).setupOutput
   matOut.setupOutput = function probeOutput(builder, output) {
-    const out = prevOutput.call(this, builder, output)
+    const out = songLight(prevOutput.call(this, builder, output) as THREE.Node<'vec4'>, uIsSea)
     // Last of all, the dry inside of the player's cockpit: those fragments are not drawn (vehicleCutout.ts).
     return cutCockpit(select(probeCut, vec4(0, 2.2, 0, 1), out), positionWorld)
   }

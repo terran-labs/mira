@@ -27,6 +27,8 @@ import { findWhaleSite, findWhaleSiteSteps, WHALE_REACH, type WhaleSite } from '
 import { WhaleVisitor } from './whaleVisitor'
 import { WHALE_NOTICE, WhaleSky, WhaleWatch, watchClock } from './whaleWatch'
 import { WhaleBreath } from './whaleBreath'
+import { WhaleSong } from './whaleSong'
+import { illuminateSong, prepareSongRings, quietSea } from './songRings'
 import type { SeaCast, SeaStage } from './family'
 import type { TropicSeaPlan } from './world'
 
@@ -80,6 +82,7 @@ function familySteps(data: TerrainData, top: THREE.Group, mobile: boolean, water
     const length = tropicWhaleLength.value
     const site = yield* findWhaleSiteSteps(data, water, length)
     yield
+    yield* prepareSongRings()
     const sun = uniform(new THREE.Vector3())
     const mist = new WhaleBreath(top, mobile, subSeed(data.seed, 10894), true)
     const skins: WhaleSkin[] = []
@@ -104,6 +107,8 @@ export class GreatWhales {
   /** Their bodies. Sculpting three of them takes a phone a tenth of a second, so it is done while the entry's shaders compile (#1113). */
   readonly bodies: LateJob
   private sky = new WhaleSky()
+  private readonly phrase = new WhaleSong()
+  song: WhaleSong | null = null
   private readonly sun
   private readonly mist: WhaleBreath
   private readonly head = new THREE.Vector3()
@@ -169,6 +174,8 @@ export class GreatWhales {
 
   hide() {
     this.planned = false
+    this.song = null
+    if (activeTropicWhales() === this) quietSea()
     this.mist.clear()
     for (const a of this.family) { a.root.visible = false; a.batch.sync() }
   }
@@ -185,6 +192,12 @@ export class GreatWhales {
     this.planned = true
     this.mist.clear()
     const sea = water.sea, sky = this.sky.at(site, size, t)
+    this.song = this.phrase.at(site, size, t)
+    if (this.song) this.song.y = sea
+    if (activeTropicWhales() === this) {
+      if (this.song) illuminateSong(this.song, eye, sea, size, vehicles)
+      else quietSea()
+    }
     this.sun.value.fromArray(this.sky.sun)
     for (const a of this.family) {
       const { root, model, watch, batch, voice, aim, runoff } = a
@@ -312,12 +325,14 @@ export class GreatWhales {
     }
   }
 
-  voices(emit: (voice: WhaleVoice) => void) {
-    for (const a of this.family) if (a.root.visible) emit(a.voice)
+  voices(emit: (voice: WhaleVoice, member: number) => void) {
+    for (const a of this.family) if (a.root.visible) emit(a.voice, a.watch.index)
   }
 
   dispose() {
     this.planned = false
+    this.song = null
+    if (activeTropicWhales() === this) quietSea()
     this.bodies.drop()
     this.mist.dispose()
     for (const a of this.skins) { a.batch.dispose(); a.palette.dispose() }
@@ -331,6 +346,7 @@ export function* greatWhales(stage: SeaStage, plan: TropicSeaPlan): Generator<Sl
   const built = yield* familySteps(stage.data, stage.group, stage.mobile, plan.sea)
   const family = new GreatWhales(stage.data, stage.group, stage.mobile, plan.sea, stage.game, built)
   const eye = new THREE.Vector3()
+  quietSea()
   setActiveTropicWhales(family)
   return {
     update({ t, dt, view, vehicles }, current) {

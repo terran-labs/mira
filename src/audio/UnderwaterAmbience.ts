@@ -1,9 +1,19 @@
 import { depthRamp } from '../world/water/waterEffectsMath'
+import { nearestImage } from '../../shared/wrap'
+import { whaleSongVolume } from '../../shared/skyFloorParams'
+import type { WhaleSong } from '../world/creatures/seaFauna/whaleSong'
 import { clampAudioHz } from './nyquist'
 
 export interface UnderwaterLayerLevels { shrimp: number; whale: number; creak: number }
 
+type Point = { x: number; y: number; z: number }
+type Song = Pick<WhaleSong, 'singer' | 'x' | 'y' | 'z' | 'hz' | 'amplitude' | 'duration' | 'seconds'>
+
 export interface UnderwaterAcousticExtras {
+  song?: Song | null
+  mouth?: Point
+  listener?: Point
+  size?: number
   /** Proximity [0..1] to the nearest open-ocean hydrothermal vent (#694). */
   ventProximity?: number
   /** Enclosure [0..1] inside an underwater coral/crystal sea cave (#694). */
@@ -50,6 +60,8 @@ export class UnderwaterAmbience {
   private gain = -1
   private shrimpAt = 0
   private whaleAt = Infinity
+  private call?: { source: OscillatorNode; filter: BiquadFilterNode; envelope: GainNode; trim: GainNode; panner?: PannerNode }
+  private harmonics?: PeriodicWave
   private creakAt = 0
   private bubbleAt = 0
   private shimmerAt = 0
@@ -66,7 +78,7 @@ export class UnderwaterAmbience {
   private disposed = false
   private readonly layerScratch: UnderwaterLayerLevels = { shrimp: 0, whale: 0, creak: 0 }
 
-  constructor(private ctx: AudioContext, output: AudioNode, private noise: AudioBuffer, private seed: number) {
+  constructor(private ctx: BaseAudioContext, private output: AudioNode, private noise: AudioBuffer, private seed: number) {
     this.bus = ctx.createGain()
     this.bus.gain.value = 0
     this.bus.connect(output)
@@ -138,6 +150,8 @@ export class UnderwaterAmbience {
     const safeDepth = Number.isFinite(depth) && depth > 0 ? depth : 0
     const safeClearance = Number.isFinite(clearance) ? clearance : 20
     const safeVolume = Number.isFinite(volume) && volume > 0 ? Math.min(4, volume) : 0
+    // The singer can be heard from the deck even when the reef bus sleeps.
+    if (extras?.song || this.call?.panner) this.followWhale(safeDepth, safeVolume, extras)
     const target = safeDepth > 0 && safeVolume > 0 ? depthRamp(safeDepth, 0, .5) * safeVolume : 0
     const ventProx = target > 0 ? clampUnit(extras?.ventProximity) : 0
     const seaCave = target > 0 ? clampUnit(extras?.seaCaveEnclosure) : 0
@@ -193,7 +207,7 @@ export class UnderwaterAmbience {
       const rr = this.random()
       this.shrimpAt = now + (.09 + rr * rr * 1.2) / Math.max(.2, layer.shrimp)
     }
-    if (!layer.whale) this.whaleAt = Infinity
+    if (!layer.whale || extras?.song) this.whaleAt = Infinity
     else if (!Number.isFinite(this.whaleAt)) this.whaleAt = now + 6 + this.random() * 22
     else if (now >= this.whaleAt) {
       this.note('whale', 82 + this.random() * 66, 2.5 + this.random() * 2, .09 * layer.whale, now)
@@ -220,10 +234,45 @@ export class UnderwaterAmbience {
     }
   }
 
-  private note(kind: 'shrimp' | 'whale' | 'creak' | 'bubble' | 'crystal', hz: number, duration: number, gain: number, t: number) {
+  /** The room clock controls the note, even for a listener arriving halfway
+   * through. Audio time only smooths the steps between frames. */
+  private followWhale(depth: number, volume: number, extras?: UnderwaterAcousticExtras) {
+    const song = extras?.song, listener = extras?.listener, size = extras?.size ?? 0
+    const now = this.ctx.currentTime
+    let level = 0, x = 0, y = 0, z = 0
+    if (song && listener && song.seconds < song.duration) {
+      const at = extras?.mouth ?? song
+      x = size > 0 ? nearestImage(at.x, listener.x, size) : at.x
+      y = at.y
+      z = size > 0 ? nearestImage(at.z, listener.z, size) : at.z
+      const d = Math.hypot(x - listener.x, y - listener.y, z - listener.z)
+      const range = (1 - depthRamp(d, 200, 340)) / (1 + (d / 75) ** 2)
+      level = volume * whaleSongVolume.value * range * (.074 + .138 * depthRamp(depth, 0, 2))
+    }
+    if (this.call && (!this.call.panner || !(level > 0))) {
+      // Retire a distant call, including its echo, before the first attack.
+      const { source, trim } = this.call
+      this.call = undefined
+      trim.gain.setTargetAtTime(0, now, .006)
+      source.stop(now + .045)
+    }
+    if (!song || !(level > 0)) return
+    if (!this.call) this.note('whale', song.hz, song.duration, 0, now, true)
+    const call = this.call!
+    const pan = call.panner!
+    pan.positionX.setTargetAtTime(x, now, .025)
+    pan.positionY.setTargetAtTime(y, now, .025)
+    pan.positionZ.setTargetAtTime(z, now, .025)
+    call.source.frequency.setValueAtTime(song.hz, now)
+    const colour = 3 * (1.7 / 3) ** (song.seconds / song.duration)
+    call.filter.frequency.setTargetAtTime(clampAudioHz(this.ctx, song.hz * colour, 1), now, .04)
+    call.envelope.gain.setTargetAtTime(level * song.amplitude, now, .025)
+  }
+
+  private note(kind: 'shrimp' | 'whale' | 'creak' | 'bubble' | 'crystal', hz: number, duration: number, gain: number, t: number, singing = false) {
     const ctx = this.ctx
     const filter = ctx.createBiquadFilter(), envelope = ctx.createGain()
-    let source: AudioScheduledSourceNode
+    let source: AudioScheduledSourceNode, panner: PannerNode | undefined, trim: GainNode | undefined
     if (kind === 'shrimp') {
       const click = ctx.createBufferSource()
       click.buffer = this.noise
@@ -244,8 +293,22 @@ export class UnderwaterAmbience {
       const voice = ctx.createOscillator()
       voice.type = kind === 'whale' ? 'triangle' : 'sawtooth'
       voice.frequency.setValueAtTime(hz, t)
-      voice.frequency.exponentialRampToValueAtTime(hz * (kind === 'whale' ? 1.48 : .61), t + duration * .6)
-      voice.frequency.exponentialRampToValueAtTime(hz * .88, t + duration)
+      if (singing) {
+        // The third and fourth partials carry the call on a phone speaker.
+        this.harmonics ??= ctx.createPeriodicWave(new Float32Array(7), Float32Array.of(0, 1, .14, .33, .14, .08, .03))
+        voice.setPeriodicWave(this.harmonics)
+        panner = ctx.createPanner()
+        panner.rolloffFactor = 0 // attenuation above uses the wrapped distance
+        panner.connect(this.output)
+      } else {
+        voice.frequency.exponentialRampToValueAtTime(hz * (kind === 'whale' ? 1.48 : .61), t + duration * .6)
+        voice.frequency.exponentialRampToValueAtTime(hz * .88, t + duration)
+      }
+      if (kind === 'whale') {
+        trim = ctx.createGain()
+        trim.connect(panner ?? this.bus)
+        this.call = { source: voice, filter, envelope, trim, panner }
+      }
       source = voice
     }
     source.connect(filter)
@@ -259,10 +322,11 @@ export class UnderwaterAmbience {
       filter.Q.value = 4.5
     } else {
       filter.frequency.setValueAtTime(clampAudioHz(ctx, kind === 'shrimp' ? hz : hz * 3, 1), t)
-      filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 1.7, 1), t + duration)
+      if (!singing) filter.frequency.exponentialRampToValueAtTime(clampAudioHz(ctx, hz * 1.7, 1), t + duration)
       filter.Q.value = kind === 'creak' ? 4 : .75
     }
-    filter.connect(envelope).connect(this.bus)
+    const destination = trim ?? this.bus
+    filter.connect(envelope).connect(destination)
     let tail = 0
     let delay: DelayNode | null = null
     let feedback: GainNode | null = null
@@ -271,15 +335,17 @@ export class UnderwaterAmbience {
       delay.delayTime.value = kind === 'whale' ? .37 : .29
       feedback.gain.value = kind === 'whale' ? .35 : .42
       envelope.connect(delay).connect(feedback).connect(delay)
-      feedback.connect(this.bus)
+      feedback.connect(destination)
       tail = kind === 'whale' ? 2.6 : 1.4
     }
     envelope.gain.setValueAtTime(0, t)
-    const attack = kind === 'crystal' ? duration * .24 : duration * .17
-    const peakGain = Math.max(1e-5, Number.isFinite(gain) ? gain : 0)
-    envelope.gain.linearRampToValueAtTime(peakGain, t + attack)
-    envelope.gain.exponentialRampToValueAtTime(.000001, t + duration)
-    envelope.gain.linearRampToValueAtTime(0, t + duration + .002)
+    if (!singing) {
+      const attack = kind === 'crystal' ? duration * .24 : duration * .17
+      const peakGain = Math.max(1e-5, Number.isFinite(gain) ? gain : 0)
+      envelope.gain.linearRampToValueAtTime(peakGain, t + attack)
+      envelope.gain.exponentialRampToValueAtTime(.000001, t + duration)
+      envelope.gain.linearRampToValueAtTime(0, t + duration + .002)
+    }
     const cleanup = () => {
       source.onended = null
       source.disconnect()
@@ -287,12 +353,15 @@ export class UnderwaterAmbience {
       envelope.disconnect()
       if (delay) delay.disconnect()
       if (feedback) feedback.disconnect()
+      if (this.call?.source === source) this.call = undefined
+      trim?.disconnect()
+      panner?.disconnect()
       this.voices.delete(source)
     }
     this.voices.set(source, cleanup)
     source.onended = cleanup
     source.start(t)
-    source.stop(t + duration + tail + .003)
+    if (!singing) source.stop(t + duration + tail + .003)
   }
 
   dispose() {
