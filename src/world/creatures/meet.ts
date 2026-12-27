@@ -1177,7 +1177,7 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   // Where others stand about it, the first of the nearer places whose picture has none of them before the animal.
   // One with none of them nearer the lens than the animal, at the edge of the picture either, goes before that.
   let open: Seat | undefined
-  if (met.among) for (const car of places.slice(0, 8)) {
+  if (met.among) for (const car of places) {
     const { pose: lens } = pictured(car), price = lens ? amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) : Infinity
     if (price < AMONG_BEFORE) open ??= car
     if (price < AMONG_LARGER) { open = car; break }

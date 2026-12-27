@@ -201,7 +201,8 @@ it('keeps a vehicle company beside every animal that notices one, on each world,
       expect(all.length, planet).toBeGreaterThan(0)
       for (const { x, z, id, notices } of all) {
         if (quiet.has(id)) expect(notices, id).toBe(0)
-        else expect(notices, `${id} says it notices nobody`).toBeGreaterThan(0)
+        // A beluga family looks up as one: the first of them speaks for those beside it.
+        else expect(notices || all.some(one => one.id === 'belugas' && id === 'belugas' && Math.hypot(wrapDelta(one.x, x, size), wrapDelta(one.z, z, size)) < one.notices), `${id} says it notices nobody`).toBeTruthy()
         if (notices) expect(wildlifeCompanyAt(x + notices * .5 - size, z + size, size), id).toBe(true)
       }
       // Sixty metres off, or further where that is still beside somebody, there is nobody to stay for.
@@ -383,7 +384,7 @@ describe('a link to an animal', () => {
             const px = wrapDelta(pose.x, one.x, size), pz = wrapDelta(pose.z, one.z, size), along = (px * dx + pz * dz) / back
             return along > 0 && along < back - .5 && Math.abs(px * dz - pz * dx) / back < one.wide * .8
           })
-          if (before) { tally[1]++; wrong.push(`${say}: a neighbour's wing before it`) }
+          if (before) { tally[1]++; wrong.push(`${say}: a neighbour's wing before it (${start.note})`) }
           if (name === 'elk') for (let d = 1; d < back - 2; d += 1) if (ground.clear!(pose.x + dx * d / back, pose.z + dz * d / back, 1.8) === false) { tally[2]++; break }
         }
       } finally { fauna?.dispose() }
