@@ -24,7 +24,7 @@ import { seaLevel } from '../world/seaLevel'
 import { atmosphereValue } from '../world/weather/params'
 import { BUGGY_EYE } from '../core/chaseStand'
 import type { Game } from '../core/Game'
-import { GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
+import { GROUP_TERRAIN, GROUP_VEHICLE, GROUP_WHEEL, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import {
   buggyBumpStop, buggyCG, buggyCoastDrag, buggyDownforce, buggyFin, buggyFinAir, buggyFlightAgility, buggyFlightDrag, buggyFlightLooPower, buggyFlightModel, buggyFlightSlip, buggyFrontBrakeBias, buggyGrip,
@@ -1899,7 +1899,7 @@ export class MiraBuggy extends Vehicle {
     const from = this.v2.set(pos.x, pos.y + HULL_CUT, pos.z)
     const reach = nose + Math.max(WHEEL_RADIUS, speed * 2 * dt)
     const hit = this.rays.cast(world, from, dir, reach, true,
-      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_VEHICLE, GROUP_TERRAIN), this.body, 3)
+      RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, groups(GROUP_WHEEL, GROUP_TERRAIN), this.body, 3)
     if (!hit || Math.abs(hit.normal.y) >= WALL_NORMAL_Y || hit.collider.parent()?.isDynamic()) return false
     const n = hit.normal
     const facing = -(dir.x * n.x + dir.z * n.z)
