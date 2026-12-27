@@ -48,9 +48,9 @@ import type { Arrival } from '../arrival'
 import type { Whereabouts } from '../meet'
 import { GLACIAL_RESIDENTS_RECIPE } from '../glacialFauna'
 export { worldFaunaCover } from './cover'
-import { bankBeaver, beaver, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
+import { beaverBody, chipmunk, cottontail, type SmallAnimal, type SmallLook } from './small'
 import { beaverSteps, besideDeer, besideOtters } from './lakeTraffic'
-import { lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
+import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } from './speciesSmall'
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
   newAquaticPose, resolveFreshwaterHabitat,
@@ -450,7 +450,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.scale.setScalar(member.spec.scale)
       const shaped = {...ctx,random:randomStream(seed ^ salt)}
       const legs = member.spec.species.legs, hips = trunkHeight(member)
-      const animal = kind === 'beaver' ? bankBeaver(shaped,root,legs,hips)
+      const animal = kind === 'beaver' ? (yield* beaverBody(shaped,root,false))
         : kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
           : cottontail(shaped,root,kind === 'kit',legs,hips)
       const patch = new THREE.Mesh(shade,shadeMaterial)
@@ -495,7 +495,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
     const swimmer = joint(root,'Swimming pose',0,-.293,0)
     swimmer.rotation.z = .19
-    const swim = beaver(ctx,swimmer)
+    const beaver = yield* beaverBody(ctx,swimmer,true)
+    const swim = (t: number, alert: number, turn: number, pace: number) => {
+      swimmer.position.y -= BEAVER_RISE
+      beaver.animate(t,{ alert,turn,pace,feed:0,rest:0,stride:0 })
+      beaver.paddle(t,pace,1)
+    }
     const trail = wake(root,mobile)
     ripples.push(trail)
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
@@ -520,7 +525,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         swimmer.rotation.x = .05 * Math.sin(t * 3.68) * (.4 + .6 * lodgePose.pace)
         trail.scale.z = .97 + .075 * Math.sin(t * 3.17)
         trail.material.opacity = (1 - lodgePose.submerged) * (1 - depth) * (.3 + .7 * pace)
-        swim(t, glance, turn)
+        swim(t, glance, turn, pace)
         return lodgePose.submerged
       }
       root.position.set(pose.x,pose.y,pose.z)
@@ -532,7 +537,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
       trail.scale.z = .97 + .075*Math.sin(t*3.17)
       trail.material.opacity = (1-depth)*(.3+.7*pace)
-      swim(t,glance,turn)
+      swim(t,glance,turn,pace)
       return depth
     }
     actors.push({
@@ -1206,7 +1211,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       applyCreaturePose(animal.rig,member,pose)
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
-      animal.animate(shown%3600+phase,look)
+      const t = shown%3600+phase
+      animal.animate(t,look)
+      applyCreatureLegs(animal.rig,member,pose)
+      if (animal.paddle) {
+        const depth = surface(pose.x,pose.z) - pose.y
+        animal.paddle(t,look.pace,THREE.MathUtils.smoothstep(depth,.045,.26))
+      }
     }
     for (const actor of actors) {
       const { root, radius, range, phase, animate } = actor
@@ -1462,11 +1473,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   }
   for (const animal of small) {
     savedPos.copy(animal.root.position)
+    if (animal.paddle) animal.rig.tread = flatGround
     const poseFor = (look: SmallLook) => {
       creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
       animal.posture(animal.pose, animal.member, look)
       applyCreaturePose(animal.rig, animal.member, animal.pose)
       animal.animate(0, look)
+      applyCreatureLegs(animal.rig, animal.member, animal.pose)
     }
     applyFittedShield(animal, animal.root, [
       () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
@@ -1474,7 +1487,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
       () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 0, pace: 1, stride: .25, play: 0 }),
+      () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 1, pace: 0, stride: 0, play: 0 }),
     ])
+    if (animal.paddle) animal.rig.tread = land
     animal.root.position.copy(savedPos)
     yield
   }
