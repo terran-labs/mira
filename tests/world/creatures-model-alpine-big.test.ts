@@ -256,7 +256,7 @@ function calfMarkings(skin: THREE.BufferGeometry) {
     for (const j of around[i]) {
       const q = new THREE.Vector3().fromBufferAttribute(position,j)
       // A spoke must stop well before the next row of spots.
-      expect(p.distanceTo(q), 'stretched spot on calf').toBeLessThan(.075)
+      expect(p.distanceTo(q), 'stretched spot from ' + p.toArray() + ' to ' + q.toArray()).toBeLessThan(.075)
     }
     centres.push(p)
   }
@@ -277,7 +277,7 @@ for (const kind of ['bull','cow','calf'] as const) {
       const coat = parts.find(([anchor]) => anchor === model.rig.root)![2]
       const near = calfMarkings(coat[0]!), middle = calfMarkings(coat[1]!)
       for (const [a,b] of [[near,middle],[middle,near]]) for (const p of a) {
-        expect(b.some(q => q.z*p.z > 0 && Math.hypot(q.x-p.x,q.y-p.y) < .01), 'moving calf spot').toBe(true)
+        expect(b.some(q => q.z*p.z > 0 && Math.hypot(q.x-p.x,q.y-p.y) < .01), 'moving spot at ' + p.toArray()).toBe(true)
       }
     }
     const rest = { graze:0, listen:0, bugle:0, lie:0, chew:0, yaw:0, blink:0 }

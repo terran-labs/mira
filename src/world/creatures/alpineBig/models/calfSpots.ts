@@ -8,10 +8,14 @@ import { growFrom } from '../../worldFauna/skin'
 export function calfSpots(random: () => number, cream: THREE.Color) {
   const marks: { x: number; y: number; side: number; radius: number; strength: number; rise: number }[] = []
   for (const side of sides) {
-    for (const [row, count] of [9, 7, 5].entries()) {
+    // Below the ribs the coat splits into the leg sockets. Leave room
+    // for the whole rim on the flank, even on its broadest triangles.
+    for (const [row, count] of [9, 7, 4].entries()) {
       for (let i = 0; i < count; i++) {
-        const x = -.54 + row * .064 + (.86 - row * .132) * (i + (random() - .5) * .39) / (count - 1)
-        const y = 1.34 + .061 * smooth(x, -.08, .32) - .115 * row + (random() - .5) * (.038 + row * .015)
+        const t = (i + (random() - .5) * .32) / (count - 1)
+        const x = row === 2 ? -.184 + .35 * t : -.54 + row * .064 + (.86 - row * .132) * t
+        const y = row === 2 ? 1.108 + .048 * (random() - .5)
+          : 1.348 + .056 * smooth(x, -.08, .32) - .106 * row + (random() - .5) * .042
         const fade = smooth(x, -.62, -.36) * (1 - smooth(x, .14, .4))
         const radius = (.033 + .011 * random()) * (.78 + .22 * fade)
         marks.push({ x, y, side, radius, strength: .52 + .48 * fade, rise: row ? .94 : .76 })
