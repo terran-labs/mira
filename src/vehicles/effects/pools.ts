@@ -384,10 +384,15 @@ export class GroundPools {
             const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
-            // far-beam power down dry roads (#912); submerged bed vertices lit from dry air keep
-            // 1x farRatio so far-shore underwater beds do not glow under grazing reflections (#912).
-            const vFarRatio = isUnder && submerged === 0 ? 1 : farRatio
-            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, vFarRatio) : there
+            // far-beam power down dry roads (#912). Keep full dry strength across both sides of a
+            // shoreline triangle so dry land right above the waterline never dips, and pack the
+            // plain-to-dry ratio (<= 1) into SLOPE+2 so submerged fragments damp back to 1x per
+            // fragment without glowing under far-shore water (#912).
+            const distV = near1 > 0 ? Math.hypot(x - lx, y - ly, z - lz) : 0
+            const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
+            const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
+            d[o + STRENGTH] = there * dryEnv
+            d[o + SLOPE + 2] = submerged === 0 && dryEnv > 1e-6 ? Math.min(1, plainEnv / dryEnv) : scale
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
             d[o + BENEATH] = isUnder ? 1 : 0
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
@@ -444,7 +449,6 @@ export class GroundPools {
               d[o + SLOPE] = (d[east + POS + 1] - d[west + POS + 1]) * (hasW && hasE ? inv2Pitch : invPitch)
               d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
             }
-            d[o + SLOPE + 2] = scale
             // Dry vertices touching a submerged vertex carry signed depth below that neighbor's
             // water surface (<= 0) so shoreline triangles split cleanly at waterY per fragment (#912).
             if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
@@ -477,10 +481,11 @@ export class GroundPools {
                 d[o + WATER_DELTA] = Math.min(-0.001, bestWater - (d[o + POS + 1] - patchLift))
               }
             }
-            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing dry ground
-            // angles past the near foreground in exact parity with HeadlightSpot, with strictly zero
-            // effect on backfaces, submerged beds, Orbit, or remote vehicles.
-            if (graze > 0 && d[o + BENEATH] < 0.5 && d[o + STRENGTH] > 0) {
+            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing ground
+            // angles past the near foreground in exact parity with HeadlightSpot, while dividing
+            // SLOPE+2 by the same gain so submerged fragments still evaluate at 1x plain strength
+            // and dry shoreline triangles stay dip-free right down to the waterline (#912).
+            if (graze > 0 && d[o + STRENGTH] > 0) {
               const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
               const dist = Math.hypot(dx, dy, dz)
               if (dist > 1e-4) {
@@ -493,6 +498,7 @@ export class GroundPools {
                   const crestFade = geomNL < 0.015 ? geomNL * (1 / 0.015) : 1
                   const gain = 1 + (Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL) - 1) * crestFade
                   d[o + STRENGTH] *= gain
+                  if (submerged === 0) d[o + SLOPE + 2] /= gain
                 }
               }
             }
@@ -601,8 +607,12 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     const under = clamp(vWaterDelta.mul(25).add(0.5), 0, 1).toVar() as N
     const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
     const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
+    // For dry-air Ride pools, slope.z packs plain/dry attenuation (<= 1); apply it only to
+    // submerged fragments so dry land stays dip-free right to the waterline while far-shore
+    // underwater beds stay at 1x (#912). Submerged lamps have slope.z >= 1, so min is 1.
+    const wetAtten = mix(float(1), min(slope.z, float(1)), under)
     // Nothing past the edge of the ice (#1233): 1 wherever there is no edge near.
-    const st = vPoolParams.x.mul(halfWeight).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
+    const st = vPoolParams.x.mul(halfWeight).mul(wetAtten).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.

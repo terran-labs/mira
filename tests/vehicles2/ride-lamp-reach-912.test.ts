@@ -537,12 +537,13 @@ describe('Ride camera night road reach (#912)', () => {
       expect(pools.drawn).toBe(1)
 
       const posAttr = pools.mesh.geometry.getAttribute('position')
+      const slopeAttr = pools.mesh.geometry.getAttribute('poolSlope')
       const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
       const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
       const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
       const idxAttr = pools.mesh.geometry.getIndex()!
       const drawCount = pools.mesh.geometry.drawRange.count
-      let shoreDryCount = 0, wetCount = 0
+      let shoreDryCount = 0, wetCount = 0, farShoreWetCount = 0
       const seen = new Set<number>()
       for (let k = 0; k < drawCount; k++) {
         const i = idxAttr.getX(k)
@@ -552,13 +553,24 @@ describe('Ride camera night road reach (#912)', () => {
         const g = groundAt(x, z)
         const beneath = beneathAttr.getX(i)
         const delta = deltaAttr.getX(i)
+        const wetScale = slopeAttr.getZ(i)
         if (g < -0.01) {
           wetCount++
           expect(beneath).toBe(1)
           // Submerged vertex carries exact positive water depth (waterY - groundY = 0 - g).
           expect(delta).toBeCloseTo(-g, 3)
-          // Dry-air lamp must NOT stack dry farRatio/graze onto submerged far-shore seabed vertices.
-          expect(strAttr.getX(i)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+          // Vertex poolStrength preserves full dry farRatio (no dry-side dip above the waterline),
+          // while per-fragment attenuation poolStrength * min(poolSlope.z, 1) damps submerged
+          // fragments back to 1x plain strength (<= 0.125 * view.gain) with zero dry grazing boost.
+          expect(wetScale).toBeGreaterThan(0)
+          expect(wetScale).toBeLessThanOrEqual(1 + 1e-5)
+          expect(strAttr.getX(i) * Math.min(wetScale, 1)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+          if (Math.abs(z - -36) <= 4.1) {
+            farShoreWetCount++
+            // Beyond near1, vertex poolStrength stays at full boosted dry farRatio (>= 2x plain)
+            // so the dry half of straddling shoreline triangles never dips toward 1x above water.
+            expect(strAttr.getX(i)).toBeGreaterThanOrEqual(0.125 * view.gain * 2.0)
+          }
         } else {
           expect(beneath).toBe(0)
           expect(delta).toBeLessThan(0)
@@ -573,6 +585,7 @@ describe('Ride camera night road reach (#912)', () => {
         }
       }
       expect(wetCount).toBeGreaterThan(0)
+      expect(farShoreWetCount).toBeGreaterThan(0)
       expect(shoreDryCount).toBeGreaterThan(0)
 
       // Pool material with per-fragment vWaterDelta compiles cleanly in WGSL and GLSL.
