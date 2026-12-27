@@ -382,8 +382,8 @@ describe('nobody jumps', () => {
         const [a, was] = prev[i] as [IceBody, FoxPose], [b, pose] = now[i] as [IceBody, FoxPose], where = `fox ${i} at ${t.toFixed(2)} s (${b.act})`
         const dx = b.x - a.x, dz = b.z - a.z, ahead = dx * Math.cos(b.yaw) - dz * Math.sin(b.yaw), aside = Math.abs(dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw))
         expect(ahead, `${where} goes backwards`).toBeGreaterThan(-.5 * step)
-        // Behind the penguins it keeps beside the line they walk, at their slow pace, also round a corner.
-        if (b.act !== 'trail') expect(aside, `${where} goes sideways`).toBeLessThan(ahead / 3 + .1 * step)
+        // Behind the penguins it keeps beside the line they walk, at their slow pace, also round a corner and until it sets off on its own.
+        if (a.act !== 'trail' && b.act !== 'trail') expect(aside, `${where} goes sideways`).toBeLessThan(ahead / 3 + .1 * step)
         const stride = b.act === 'trot' ? .55 : b.act === 'play' ? .587 : 0 // metres, models/fox.ts
         if (a.act !== b.act || !stride) continue
         expect((pose.stride - was.stride) * stride, `${where} slides`).toBeCloseTo(ahead, 2)
