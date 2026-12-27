@@ -21,7 +21,7 @@ const node = (extra: object = {}) => ({ connect() {}, disconnect() {}, ...extra 
 /** attachSpeech on a bare GameAudio with a running context whose analyser always reads loud speech. */
 function speech() {
   vi.stubGlobal('Audio', class { muted = false; srcObject: unknown = null; play() { return Promise.resolve() } pause() {} })
-  const panner = node({ panningModel: 'equalpower', rolloffFactor: 1, positionX: param(), positionY: param(), positionZ: param() })
+  const panner = { ...node(), panningModel: 'equalpower', rolloffFactor: 1, positionX: param(), positionY: param(), positionZ: param() }
   const context = {
     currentTime: 1,
     state: 'running' as AudioContextState,
