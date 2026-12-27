@@ -3,7 +3,7 @@ import { headlightLevel } from '../world/headlightDaylight'
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
 import type { Terrain } from '../world/Terrain'
-import { reactAt, supportingVehicle, vehicleLoad, wheelSupport } from './chassis/VehicleContact'
+import { reactAt, supportingVehicle, vehicleLoad, wheelSupportFor } from './chassis/VehicleContact'
 import { RAPIER, WHEEL_ANY_GROUPS } from '../core/physics'
 import { defineParam } from '../../shared/params'
 import { defaultPreset, definePresets } from '../../shared/presets'
@@ -227,6 +227,7 @@ export class Tank extends Vehicle {
     const power=tankPower.value,maxSpeed=tankSpeed.value,invMaxSpeed=1/maxSpeed,gripHeight=tankGrip.value
     const mx=0.8*dt,motorDecay=1/(1+mx+.48*mx*mx+.235*mx*mx*mx)
     this.groundedTracks=0
+    const wheelSupport=wheelSupportFor(this.body)
     let sumFx=0,sumFy=0,sumFz=0,sumTx=0,sumTy=0,sumTz=0
     for(let i=0;i<6;i++){
       const lx=(i&1)?2:-2,lz=((i>>1)-1)*2.5

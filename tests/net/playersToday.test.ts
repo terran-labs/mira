@@ -291,17 +291,20 @@ describe('two hosts sharing one counter', () => {
   it('takes over a host\'s earlier visitors with their own expiries, without extending them', async () => {
     let now = Date.UTC(2026, 11, 16, 20)
     vi.spyOn(Date, 'now').mockImplementation(() => now)
-    // Release N: the beta host counts alone; a visitor comes and goes.
+    // Before the shared binding a beta visitor comes and goes.
     const database = new DatabaseSync(':memory:')
     const alone = registry(undefined, database)
     await alone.report('beta-room', [digest(1)])
     await alone.report('beta-room', [])
     expect(await alone.population()).toEqual({ online: 0, today: 1 })
-    // Release N+1, six hours later: the same storage, now bound to the shared counter.
+    // Six hours later a lobby read arrives before any room reports on beta.
     const visitAt = now
     now += 6 * 3600_000
     const { ns } = counterNamespace()
     const joined = registry(ns, database)
+    expect(await joined.population()).toEqual({ online: 0, today: 1 })
+    expect(await registry(ns).population()).toEqual({ online: 0, today: 1 })
+    now += 2000
     await joined.report('beta-room', [digest(2)])
     expect(await joined.population()).toEqual({ online: 1, today: 2 })
     // The earlier visitor ends when their own day does, not six hours later.
