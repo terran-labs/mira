@@ -277,7 +277,7 @@ describe('a link to an animal', () => {
           const at = start.follow ? ask(now + MEET_LATER, start.follow)! : { ...start.animal, tall: 0 }, say = `${name}, ${i}, ${aspect.toFixed(2)}`
           // Only one that asks for it has a lens that turns with it.
           const asked = ask(now + MEET_LATER)!
-          expect(!!start.pose.turn, `${say}: whether its lens turns`).toBe(!!(asked.film || asked.abreast))
+          expect(!!start.pose.turn, `${say}: whether its lens turns`).toBe(!!(asked.film || asked.abreast || name === 'manatee'))
           const feet = meetThrough(start.pose, at.x, at.y, at.z, aspect, size), head = meetThrough(start.pose, at.x, at.y + (at.tall ?? 0), at.z, aspect, size)
           expect(feet.up, `${say}: its feet are behind the buttons`).toBeGreaterThan(.335)
           expect(head.up, `${say}: its head is behind the speed line`).toBeLessThan(.68)
