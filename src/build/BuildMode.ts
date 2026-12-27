@@ -653,6 +653,9 @@ export class BuildMode {
     let first = false, arrived = false
     if (live) {
       const builder = room!.isBuilder
+      // Welcomed into a room where this world is not theirs: a deploy brings everybody back to a new one, and a friend
+      // may be first. What this browser keeps of the world stays as it is, and is never written over with that room's.
+      if (this.keeps && !builder && (room!.heldWorld !== key || room!.othersWorld)) { this.keepTheirs(); this.keeps = false }
       const bringing = builder && room!.heldWorld !== key
       if (bringing) { this.bring(); this.keeps = true; this.arrivedFor = room!.epoch }
       // Until every part has come, a build already on show stays as it is: no deck goes from under a vehicle.

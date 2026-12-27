@@ -728,8 +728,10 @@ export type ClientMessage =
    * `creator`: the creator key this device holds (src/core/creatorKey.ts), sent so the room can
    * grant the creator role. Never relayed, stored or logged; a wrong one is treated as absent.
    * `claim`: the short-lived proof for the first join of a generated public world.
+   * `startedWorld`: after a dropped connection only, whether the room it dropped from had this player down as who
+   * started its world (GameState.builder). A deploy brings everybody back to a new room, in no order (#542).
    */
-  | { type: 'hello'; v: number; buildSync?: 1; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; resume?: string; claim?: string; page?: string; drop?: DropReport; play?: boolean
+  | { type: 'hello'; v: number; buildSync?: 1; largeWelcome?: true; sparseWorld?: true; modes?: 2; alpineRelief4?: true; terrainRevision?: number; name: string; params?: Record<string, ParamWireValue>; kind?: string; vcfg?: number; colors?: [string, string]; trim?: string; skin?: string; resume?: string; claim?: string; startedWorld?: boolean; page?: string; drop?: DropReport; play?: boolean
       /** A named Alpine world proposal. Only a room with no established world may adopt it. */
       alpineCreation?: Record<string, ParamWireValue>
       /** Show my region and country to others (default true); my device (shared/device.ts), display only. */
