@@ -184,9 +184,10 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       const k = there ? there.path.n-1 : 0
       if (k >= out.path.n-1 || (room && creatureKept(key, 0, i, car.id, t, start) === undefined)) return
       const x = toQuarters(out.path.x[k]), z = toQuarters(out.path.z[k])
-      // Keep the lead pair in single file. The calves already stand
-      // several metres apart behind them at the meadow.
-      const delay = i === 1 ? Math.max(0, out.start - phase) : 0
+      // The cow and both calves start together, in the same order as
+      // their meadow prints. A calf leaving first overtakes the cow.
+      const cow = members[1]
+      const delay = i ? Math.max(0, cow.legs[cow.legs.length-2].start - phase) : 0
       const walk = portion(m, out, k, out.path.n-k)
       const end = Math.ceil((start + 10 + delay + span(walk))*64)/64
       const e: CreatureEvent = { plan: key, group: 0, member: i, kind: CREATURE_ASIDE,
@@ -248,7 +249,9 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
           phase >= first.start && phase < first.start + span(first)) {
         reserve(t, phase, changed, cars[0])
       }
-      stopped = changed
+      // The refuge is a place to open a world. A herd already on the
+      // trail must stop on its own prints, even with both ends blocked.
+      if (cold || !changed || changed.members.some(m => m.legs.length)) stopped = changed
       dirty = true
       signature = key
     }

@@ -592,9 +592,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
             for (let j = 0; j < i; j++) {
               const b = lead.frames[j].body
               if (bodiesOverlap(p.x,p.z,p.hx,p.hz,s.reach/Math.hypot(1,.32),
-                b.x,b.z,b.hx,b.hz,stats[j].reach/Math.hypot(1,.32))) {
-                if (failures.size < 5) failures.add('overlap ' + [label,i,j,hz,t])
-              }
+                b.x,b.z,b.hx,b.hz,stats[j].reach/Math.hypot(1,.32))) failures.add('overlap ' + [label,i,j,hz])
             }
           })
           if (detour && k === Math.floor(leave*hz)) {

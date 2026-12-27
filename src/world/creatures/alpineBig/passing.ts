@@ -207,7 +207,9 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
         if (Math.hypot(p.x-last.x, p.z-last.z) > step) return false
         for (const v of vehicles) {
           if (!parked(v) || Math.abs(v.y - p.y) > 4) continue
-          if (crosses(v, size, radius[i] + .05, last.x+(v.vx ?? 0)*dt, last.z+(v.vz ?? 0)*dt, p.x, p.z)) return false
+          // Include the corners of the turned body, not only its nose.
+          const reach = Math.hypot(radius[i], .32 * radius[i]) + .05
+          if (crosses(v, size, reach, last.x+(v.vx ?? 0)*dt, last.z+(v.vz ?? 0)*dt, p.x, p.z)) return false
         }
         return true
       }
