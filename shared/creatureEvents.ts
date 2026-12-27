@@ -39,6 +39,7 @@ export const CREATURE_PLANS = {
   mireWaft: 6,
   tropicWhales: 7,
   fireChime: 8,
+  seaAngels: 17,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -64,6 +65,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.mireWaft]: [1],
   // Only the two adults stand watch. The calf stays below.
   [CREATURE_PLANS.tropicWhales]: [2],
+  // One invitation moves a whole group towards a parked vehicle's lamps.
+  [CREATURE_PLANS.seaAngels]: [1, 1],
 }
 
 /** How far ahead of the room clock a sender starts a trip, seconds, so it reaches everyone first. */

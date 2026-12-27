@@ -48,6 +48,7 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { sealTrail } from './sealTrail'
+import { smallLife } from './smallLife'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
 import { LEAD_FILES, crossingPenguinAt, planLeadCrossings, type LeadCrossing } from './leadPenguins'
@@ -404,6 +405,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       else shown += dt * (1 + Math.max(-0.5, Math.min(0.5, (room - shown - dt) * 0.5)))
     }
     const reach = faunaRange.value
+    small.update(shown, dt, eye, reach)
     mist.clear()
     if (!(reach > 0)) { hideAll(); return }
     const size = data.size
@@ -546,6 +548,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   const unregisterWildlife = registerWildlifeSource(visit => {
     if (!(faunaRange.value > 0)) return
     const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
+    small.visit(t, visit)
     for (let f = 0; f < p.files.length; f++) for (let m = 0; m < p.files[f].members.length; m++) {
       const a = penguins[f][m]
       if (!ready) penguinAt(p.files[f], m, world, t, a.body, a.pose)
@@ -644,6 +647,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     })),
     dispose(): void {
       if (active === handle) active = null
+      small.dispose()
       disposed = true
       unregisterWildlife()
       unregisterMarks()
@@ -664,6 +668,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       scene.remove(group)
     },
   }
+  const small = smallLife(ctx, group, handle, () => leadsNow, () => pod)
   active = handle
   return handle
 }

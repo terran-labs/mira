@@ -75,6 +75,8 @@ const ALSO: readonly (readonly [RegExp, string])[] = [
   [/\bseal/, 'sealion pinniped pup'], [/\bwalrus/, 'seal tusk pinniped'], [/\bpenguin/, 'bird waddle colony'],
   [/\borca/, 'killer whale dolphin pod'], [/\bnarwhal/, 'whale unicorn tusk pod'], [/\bdolphin/, 'porpoise pod'],
   [/^great whale$/, 'giant stargazer constellation sky watcher'],
+  [/^sea angel$/, 'clione winged snail polar arctic ice lead amber glow'],
+  [/^silver cod$/, 'arctic polar boreogadus fish school shoal ice lead'],
   [/\bmurmur/, 'the flock birds bird swarm murmuration starling'],
   [/\bwhale shark/, 'fish'], [/\bmanta/, 'ray stingray'], [/\bjelly(fish)?/, 'jellyfish jellies glowing'],
   [/\boctopus/, 'squid tentacle cephalopod'], [/\bpuffer(fish)?/, 'fish blowfish'],
