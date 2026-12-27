@@ -1,3 +1,4 @@
+import { clearsWater } from '../rockWater'
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { homeIn, multiLakeFaunaFrame, SIERRA_DEER_FAMILY } from '../../creatures/worldFauna/species'
 import { SIERRA_SMALL_GROUPS } from '../../creatures/worldFauna/speciesSmall'
@@ -64,6 +65,8 @@ function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPl
   // Pieces the ground does not back. They keep their places while the layout is planned and are left
   // out of the result. Filling a gap would shift every piece planned after it, and put rock over open
   // ground where someone in a saved world may be parked: a world can lose a cliff here, never gain one.
+  // Reject after planning so an unsafe seat cannot shuffle the remaining walls or their talus.
+  const visible = (it: TerrainOutcropping) => !unbacked.has(it) && clearsWater(data, it.x, it.z, it.radius)
   const unbacked = new Set<TerrainOutcropping>()
 
   // The minimum over every grid vertex in the padded footprint also bounds every
@@ -131,7 +134,7 @@ function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPl
         planned.push({ ...knob, sx: it.sx, sz: it.sz })
       }
     }
-    return { standing: out.filter(it => !unbacked.has(it)), planned }
+    return { standing: out.filter(visible), planned }
   }
   for (const it of anchors) if (it.sy >= 58 && out.length < 18) seat({ ...it, sy: it.sy * 0.81 })
 
@@ -230,5 +233,5 @@ function layBands(sampler: HeightSampler, anchors: TerrainOutcropping[]): BandPl
     if (it.archetype < 2 || out.some(o => distance(it.x, it.z, o) < it.radius + o.radius)) continue
     out.push(seatKnob(sampler, it))
   }
-  return { standing: out.filter(it => !unbacked.has(it)), planned: out }
+  return { standing: out.filter(visible), planned: out }
 }

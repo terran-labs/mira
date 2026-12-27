@@ -29,7 +29,6 @@ import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { createTerrainMaterial } from '../../src/world/terrain/material'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
-import { SpringCaves } from '../../src/world/terrain/SpringCaves'
 import { Trees } from '../../src/world/terrain/trees'
 import { Volcanics } from '../../src/world/terrain/volcanics'
 
@@ -95,10 +94,6 @@ const SYSTEMS: Record<string, Make> = {
     // A cavern whose ground moved is made again a few milliseconds a frame.
     const settle = () => { do caverns.update(0); while (caverns.remaking) }
     return { rebuild: changed => { settle(); caverns.rebuild(changed); settle() }, dispose: () => caverns.dispose() }
-  },
-  'spring caves': (s, w, g) => {
-    const look = createTerrainMaterial(), caves = new SpringCaves(s, w, g, undefined, look, createCaveRock(look))
-    return { rebuild: changed => caves.rebuild(changed), dispose: () => caves.dispose() }
   },
 }
 

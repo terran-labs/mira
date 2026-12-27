@@ -10,8 +10,8 @@ import * as THREE from 'three/webgpu'
 import { audioContext } from '../../audio/unlock'
 import type { Exhibit, Model } from '../../dev/theLab/types'
 import { MAX_NOTES, pitchOf, plateTuning, type PlateNote } from './figure'
-import { PLATE_HALF, buildPlateGeometry, createChimeLook, type ChimeLook } from './look'
-import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone, chimePlateTilt } from './params'
+import { PLATE_HALF, buildPlateGeometry, createChimeLook } from './look'
+import { chimeAshGrains, chimeGlow, chimeLabChord, chimeLabNote, chimeLabTone } from './params'
 import { AshPlate } from './plate'
 
 /** Semitones above the note that each chord setting adds. */
@@ -82,40 +82,21 @@ class GlassTone {
 function build(): Model {
   const object = new THREE.Group()
   const tone = new GlassTone()
-  let look: ChimeLook | null = null
-  let geometries: { near: THREE.BufferGeometry; far: THREE.BufferGeometry } | null = null
-  let plate: AshPlate | null = null
-  let builtTilt = NaN
+  const look = createChimeLook(false)
+  const geometries = { near: buildPlateGeometry('near'), far: buildPlateGeometry('far') }
+  const plate = new AshPlate(look, plateTuning(1), geometries, 0)
+  object.add(plate.group)
   let time = 0
-  const drop = (): void => {
-    plate?.dispose()
-    geometries?.near.dispose()
-    geometries?.far.dispose()
-    look?.dispose()
-    plate = null; geometries = null; look = null
-  }
-  const raise = (): void => {
-    drop()
-    builtTilt = Number(chimePlateTilt.value)
-    const tilt = (Math.min(45, Math.max(0, builtTilt || 0)) * Math.PI) / 180
-    look = createChimeLook(false)
-    geometries = { near: buildPlateGeometry('near', tilt), far: buildPlateGeometry('far', tilt) }
-    plate = new AshPlate(look, plateTuning(1), geometries, tilt, 0)
-    object.add(plate.group)
-  }
   const update = (dt: number): void => {
     time += Number.isFinite(dt) && dt > 0 ? dt : 0
-    if (Number(chimePlateTilt.value) !== builtTilt) raise()
-    if (!plate || !look) return
     const notes = labNotes()
     plate.setNotes(notes, time)
     look.setFrame(Number(chimeGlow.value), time)
     plate.update({ now: time, grains: Number(chimeAshGrains.value) || 0, fade: 1, near: true })
     tone.set(chimeLabTone.value ? notes : [])
   }
-  raise()
   update(0)
-  return { object, radius: PLATE_HALF * 1.6, update, dispose() { tone.stop(); drop() } }
+  return { object, radius: PLATE_HALF * 1.6, update, dispose() { tone.stop(); plate.dispose(); geometries.near.dispose(); geometries.far.dispose(); look.dispose() } }
 }
 
 export const exhibits: Exhibit[] = [{
@@ -124,7 +105,7 @@ export const exhibits: Exhibit[] = [{
   category: 'Structures',
   parameters: [
     chimeLabNote.def.id, chimeLabChord.def.id, chimeLabTone.def.id,
-    chimePlateTilt.def.id, chimeGlow.def.id, chimeAshGrains.def.id,
+    chimeGlow.def.id, chimeAshGrains.def.id,
   ],
   build,
 }]

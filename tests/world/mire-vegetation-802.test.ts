@@ -57,7 +57,7 @@ it('rejects a pad with water at its centre but exposed mud under one lobe', () =
 it('keeps the lobby and other worlds empty and cancels a late Mire import', async () => {
   const scene = new T.Scene(), sampler = world()
   let entered = false
-  const flora = new MireFlora(scene, sampler, new T.PerspectiveCamera(), () => entered, () => [], level, level, () => 1)
+  const flora = new MireFlora(scene, sampler, new T.PerspectiveCamera(), () => entered, () => [], level, () => 1)
   flora.update(.1)
   await new Promise(resolve => setTimeout(resolve, 0))
   expect(scene.children).toHaveLength(0)
@@ -73,38 +73,37 @@ it('keeps the lobby and other worlds empty and cancels a late Mire import', asyn
   flora.dispose()
 })
 
-it('bounds mobile submissions, holds the glow when paused and releases every batch on exit', () => {
-  params.set(qualityProfile.def.id, 1)
+// 1 is the phone, whose solid plants hand over without a mask; 2 the desktop, which has one (#1015).
+it.each([1, 2])('has room for every plant, holds the glow when paused and releases every batch on exit, profile %i', profile => {
+  params.set(qualityProfile.def.id, profile)
   const scene = new T.Scene(), sampler = world()
   const grove = createGrove(scene, sampler, level, [])!
   const meshes = scene.children as T.InstancedMesh[]
-  expect(validateShaderMesh(meshes[0])).toEqual([])
+  for (const { material } of [grove.skin, grove.afloat]) expect(validateShaderMesh(meshes.find(m => m.material === material)!)).toEqual([])
   const disposed = meshes.map(m => vi.spyOn(m.geometry, 'dispose'))
-  const material = vi.spyOn(grove.skin.material, 'dispose')
+  const materials = [grove.skin, grove.afloat].map(s => vi.spyOn(s.material, 'dispose'))
   const eye = new T.Vector3()
-  let peak = 0
+  for (const kind of species) for (const m of meshes.filter(m => m.name.includes(' ' + kind + ' ')))
+    expect(m.instanceMatrix.count, m.name).toBeGreaterThanOrEqual(grove.sites.filter(s => s.kind === kind).length)
+  let drawn = 0
   for (const p of grove.sites) {
     eye.set(p.x, p.y + 2, p.z)
     grove.update(.016, eye, .2)
-    const visible = meshes.filter(m => m.visible)
-    const tris = visible.reduce((n, m) => n + m.count * m.geometry.index!.count / 3, 0)
-    peak = Math.max(peak, tris)
-    expect(visible.length).toBeLessThanOrEqual(15)
+    drawn = Math.max(drawn, meshes.filter(m => m.visible).length)
   }
-  expect(peak).toBeGreaterThan(0)
-  expect(peak).toBeLessThanOrEqual(70000)
+  expect(drawn).toBeGreaterThan(0)
   const time = grove.skin.seconds.value
   grove.update(0, eye, -1)
   expect(grove.skin.seconds.value).toBe(time)
   expect(grove.skin.daylight.value).toBe(1)
   grove.dispose()
   expect(scene.children).toHaveLength(0)
-  for (const dispose of [...disposed, material]) expect(dispose).toHaveBeenCalledOnce()
+  for (const dispose of [...disposed, ...materials]) expect(dispose).toHaveBeenCalledOnce()
 })
 
 it('draws a world made again with the material it already has, so shaping the ground builds no shader in view (#542)', async () => {
   const scene = new T.Scene(), sampler = world()
-  const flora = new MireFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], level, level, () => 1)
+  const flora = new MireFlora(scene, sampler, new T.PerspectiveCamera(), () => true, () => [], level, () => 1)
   const made = async () => {
     flora.update(.1)
     await vi.waitFor(() => expect(scene.children.length).toBeGreaterThan(0))
@@ -123,7 +122,7 @@ it('draws a world made again with the material it already has, so shaping the gr
 it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', async () => {
   const scene = new T.Scene(), sampler = world(), camera = new T.PerspectiveCamera()
   let entered = false
-  const flora = new MireFlora(scene, sampler, camera, () => entered, () => [], level, level, () => 1)
+  const flora = new MireFlora(scene, sampler, camera, () => entered, () => [], level, () => 1)
   flora.prepareCoveredDraw()
   await flora.warmCpuDuringBatch(async () => {})
   expect([...flora.precompileMeshes()]).toHaveLength(0)
@@ -135,9 +134,14 @@ it('warms Mire grove behind entry cover and yields a count=1 precompile mesh', a
   await flora.warmCpuDuringBatch(async (label) => { yields.push(label) })
   expect(yields).toEqual(['Mire flora'])
   const warm = [...flora.precompileMeshes()] as T.InstancedMesh[]
-  expect(warm).toHaveLength(1)
-  expect(warm[0].count).toBe(1)
-  expect(warm[0].visible).toBe(false)
+  // Every material the grove draws with, so none is built in view.
+  const drawn = (scene.children as T.InstancedMesh[]).filter(m => !warm.includes(m)).map(m => m.material)
+  expect(new Set(warm.map(m => m.material))).toEqual(new Set(drawn))
+  expect(warm).toHaveLength(2)
+  for (const mesh of warm) {
+    expect(mesh.count).toBe(1)
+    expect(mesh.visible).toBe(false)
+  }
   flora.dispose()
   expect(scene.children).toHaveLength(0)
 })

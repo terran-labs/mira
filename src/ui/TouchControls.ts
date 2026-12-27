@@ -629,6 +629,8 @@ export class TouchControls {
   }
   private config = 0
   private airLiftReady = false
+  /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
+  private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
@@ -648,14 +650,14 @@ export class TouchControls {
   private syncModeButtons(): void {
     const kind = this.kind
     const isOmega = kind === 'omega'
-    const isCyberRoll = this.isCyberThrusters
-    const hasTrim = kind === 'jet' || isOmega || isCyberRoll || this.hoverSubEnabled
+    const isCyberYaw = this.isCyberThrusters
+    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberRoll && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -671,9 +673,9 @@ export class TouchControls {
       } else if (isOmega) {
         label.textContent = up ? 'CRAB R' : 'CRAB L'
         btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
-      } else if (isCyberRoll) {
-        label.textContent = up ? 'ROLL R' : 'ROLL L'
-        btn.setAttribute('aria-label', up ? 'Air barrel roll right' : 'Air barrel roll left')
+      } else if (isCyberYaw) {
+        label.textContent = up ? 'YAW R' : 'YAW L'
+        btn.setAttribute('aria-label', up ? 'Yaw right' : 'Yaw left')
       } else {
         label.textContent = up ? 'THR +' : 'THR −'
         btn.removeAttribute('aria-label')
@@ -688,8 +690,11 @@ export class TouchControls {
     if (!button) return
     const label = button.querySelector('.glass-press-label') ?? button
     const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
-    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    const launch = this.launchArmed && !airLift && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
+    button.classList.toggle('launch-armed', launch)
     if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
@@ -710,7 +715,7 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
-      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas boost or vertical pop')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
@@ -813,6 +818,12 @@ export class TouchControls {
       this.brakesButton.hidden = ready !== null
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
+  }
+  /** BRAKE reads LAUNCH while a truck is armed by a double tap and hold (#922). The button does not move or resize. */
+  setLaunchArmed(armed: boolean): void {
+    if (armed === this.launchArmed || !this.available) return
+    this.launchArmed = armed
+    this.syncBrakesLabel()
   }
   /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {

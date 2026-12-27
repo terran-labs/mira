@@ -16,30 +16,36 @@ import { ASIDE_NEAR, ASIDE_SPEED, BEAR_GROUPS, CREATURE_ASIDE, CREATURE_PLANS, C
 import { wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { creatureRoom, followCreatureTrip, proposeCreatureTrip, type CreatureTripState } from '../events'
-import { buildGrid, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
+import { buildGridSteps, type CreatureActivity, type CreatureGroup, type CreatureMember, type CreaturePlan, type GroupSpec } from '../plan'
 import { creaturePose, creatureStanding, newCreaturePose, type CreatureGround, type CreaturePose } from '../pose'
 import { planStepAside, planVisit, visitPlay, visitPose } from '../visit'
 import type { WorldPerson } from '../../people'
 import type { TerrainData } from '../../terrain/generate'
-import { planGlacialFlora } from '../../terrain/glacialFlora/glacialPlacement'
+import { glacialFloraPlanSteps } from '../../terrain/glacialFlora/glacialPlacement'
+import { clearCampViews } from '../../flora/campViews'
+import { campPlantings, glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import { sameValue } from '../../terrain/groundTiles'
-import { glacialFootprint } from '../../terrain/glacialFlora/plantFootprints'
 import type { WorldPlant } from '../plantClearance'
 import type { HeightSampler } from '../../terrain/sampler'
 import type { LeadPlan } from '../../terrain/seaLeads'
 import { bearGroup, BEAR_FAMILIES } from './bearFamily'
-import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidents, yetiHomeSteps, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
+import { BEAR_FROM_YETI, RESIDENT_PAD_CLEAR, bearHomeSteps, fishingHole, iceOrLand, reachable, surveyResidentSteps, yetiHomeSteps, type EarlierRounds, type FoundRounds, type ResidentHome, type ResidentSurvey } from './habitat'
+import { yetiHallAccess } from '../../yetiCamp/cave/access'
+import type { Hall, HallTrip } from './yetiHallWalk'
 import { campRoundSteps, localRound } from './yetiRound'
-import { campPassage } from './yetiPassage'
-import { atFire, gatheringSites, nearbySites, type YetiGathering, type YetiPoint } from './yetiLife'
+import { campPassage, reserveSeats, seatFamily } from './yetiPassage'
+import { yetiCrowd } from './yetiCrowd'
+import { atFire, type YetiGathering, type YetiPoint } from './yetiLife'
+import { YETI_BASE_MIN_EDGE } from './yetiVista'
 import { yetiGroup } from './yetiSpecies'
-import { campClearing } from '../../yetiCamp/life/site'
+import { campClearing, gatheringSiteSteps, nearbySiteSteps } from '../../yetiCamp/life/site'
 
 export interface ResidentPlans {
   /** The family's home, and each bear group's, where the ground allowed one. */
   yeti?: ResidentHome
   /** The camp, chosen once for the whole cast and the family. */
   gathering?: YetiGathering
+  hall?: { access: Hall; trip: HallTrip }
   /** Whole-family rest in the group clock, including a stopped evening. */
   campRest?: { arrive: number; leave: number }
   syncCamp?: () => void
@@ -65,10 +71,12 @@ export function planResidents(...args: Parameters<typeof residentPlanSteps>): Re
 /** `planResidents`, a piece at a time (#866). */
 export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, linger = 1,
   clear?: (x: number, z: number, radius: number) => boolean, bare?: typeof clear,
-  plants: readonly WorldPlant[] = planGlacialFlora(sampler).map(glacialFootprint), leads?: LeadPlan | null,
+  plants?: readonly WorldPlant[], leads?: LeadPlan | null,
   earlier?: { plans: Pick<ResidentPlans, 'found'>; untouched: EarlierRounds['untouched'] }): Generator<SliceStep, ResidentPlans> {
   const known = earlier?.plans.found.linger === linger ? { rounds: earlier.plans.found.rounds, untouched: earlier.untouched } : undefined
-  const survey = surveyResidents(data, sampler, clear, plants, leads, known)
+  plants ??= (yield* glacialFloraPlanSteps(sampler)).map(glacialFootprint)
+  const planting = campPlantings.get(plants[0])?.survey ?? plants
+  const survey = yield* surveyResidentSteps(data, sampler, clear, planting, leads, known)
   yield
   const yeti = yield* yetiHomeSteps(data, sampler, survey, (x, z) => yetiGroup({ x, z }, linger))
   yield
@@ -76,11 +84,21 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
   yield
   const world = survey.worldAt(false)
   if (bare) world.clear = (x, z, r) => survey.free(x, z, r) && bare(x, z, r)
+  let hall: ResidentPlans['hall']
   let gathering: YetiGathering | undefined, round: ReturnType<typeof localRound> | undefined
   if (yeti) {
-    const clearSite = campClearing(data.size, plants, survey.trunks)
+    // The old walk decides whether a site fits. Clearing its view earlier
+    // could make a previously rejected site win and move the camp.
+    const before = { ...yeti.group, members: yeti.group.members.map(m => ({ ...m })), stops: yeti.group.stops.slice() }
+    const meadow = { plants: planting, seed: data.seed, ground: world.ground, clear }
+    const clearPlants = campClearing(data.size, planting, survey.trunks)
+    // An open walking approach may require a different meadow. Preserve
+    // the space base setback on alternate sites, including the local round.
+    const clearSite = (site: YetiGathering) => clearPlants(site) && !(data.spaceBases ?? []).some(base =>
+      survey.apart(site.hearth.x, site.hearth.z, base.x, base.z) <
+        YETI_BASE_MIN_EDGE + Math.max(base.footprintRadius, base.gradeRadius ?? 0))
     const accessible = (s: YetiGathering) => reachable(survey.reach, data.size, s.parking.x, s.parking.z)
-    let local: YetiGathering | undefined, original = true
+    let local: YetiGathering | undefined, partial: YetiGathering | undefined, original = true
     // If a plant displaces the old camp, every alternative must pass
     // the extra car access and footpath checks, even at the same stop.
     const accept = (site: YetiGathering) => {
@@ -88,31 +106,45 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
       original = false
       return false
     }
-    for (const site of gatheringSites(data.seed, yeti, world, data, accept)) {
+    for (const site of gatheringSiteSteps(data.seed, yeti, world, data, accept)) {
       yield
+      if (!site) continue
       const reachableByCar = accessible(site)
       if (!original && !reachableByCar) continue
-      round = yield* campRoundSteps(yeti, site, data.size, undefined, original ? undefined : world.ground)
+      seatFamily(site, world.ground)
+      round = yield* campRoundSteps(yeti, site, data.size, undefined, meadow)
       if (round) { gathering = site; break }
-      if (reachableByCar) local = site
+      if (reachableByCar) { local = site; partial ??= site }
       original = false
     }
     if (!round) {
       let attempts = 0
       // A route search plans ten walkers. Bound the extra work at entry.
-      for (const { site, clearRound } of nearbySites(data.seed, yeti, world, data)) {
+      for (const candidate of nearbySiteSteps(data.seed, yeti, world, data)) {
         yield
+        if (!candidate) continue
+        const { site, clearRound } = candidate
         if (!clearSite(site) || !accessible(site)) continue
         local ??= site
         if (!clearRound) continue
-        round = yield* campRoundSteps(yeti, site, data.size, undefined, world.ground)
+        seatFamily(site, world.ground)
+        round = yield* campRoundSteps(yeti, site, data.size, undefined, meadow)
         if (round) { gathering = site; break }
+        partial ??= site
         if (++attempts === 2) break
+      }
+      // Prefer a site that fits every walker. If none does, leave only
+      // the blocked walkers at the fire, with their seats still reserved.
+      if (!round && partial) {
+        round = yield* campRoundSteps(yeti, partial, data.size, undefined, meadow, true)
+        if (round) gathering = partial
       }
       if (!round && !local) {
         const pad = data.layout.spawns[0] ?? { x: 0, z: 0 }
-        for (const { site } of nearbySites(data.seed, yeti, world, data, 'outer')) {
+        for (const candidate of nearbySiteSteps(data.seed, yeti, world, data, 'outer')) {
           yield
+          if (!candidate) continue
+          const { site } = candidate
           const { x, z } = site.hearth
           if (!clearSite(site) || !accessible(site) || !reachable(survey.reach, data.size, x, z)) continue
           if (survey.apart(x, z, pad.x, pad.z) <= RESIDENT_PAD_CLEAR ||
@@ -123,19 +155,42 @@ export function* residentPlanSteps(data: TerrainData, sampler: HeightSampler, li
           yeti.z = z
           yeti.kind = 'open'
           yeti.spec = yetiGroup(site.hearth, linger)
-          yeti.group.grid = buildGrid(world, { ...yeti.spec, home: { x, z, radius: 10 } })
+          yeti.group.grid = yield* buildGridSteps(world, { ...yeti.spec, home: { x, z, radius: 10 } })
           local = site
           break
         }
       }
       if (!round && local) {
         gathering = { ...local, local: true }
+        seatFamily(gathering, world.ground)
         round = localRound(yeti, gathering, data.size)
       }
     }
+    if (gathering) {
+      yield
+      const moved = yield* clearCampViews(gathering, sampler, plants)
+      yield
+      if (moved && !gathering.local) {
+        yeti.group = before
+        round = yield* campRoundSteps(yeti, gathering, data.size, undefined, { ...meadow, plants }, true)
+        if (!round) {
+          gathering.local = true
+          round = localRound(yeti, gathering, data.size)
+        }
+      }
+    }
+    if (gathering && round) {
+      yield
+      const access = yetiHallAccess(data, sampler)
+      if (access) {
+        const trip = yield* round.connect(gathering, { ...meadow, plants }, access)
+        if (trip) hall = { access, trip }
+      }
+    }
   }
+  if (gathering && yeti) reserveSeats(gathering, yeti.group)
   return {
-    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, campRest: round?.rest, syncCamp: round?.sync,
+    yeti, bears, shores: survey.shores, found: { rounds: survey.rounds, linger }, gathering, hall, campRest: round?.rest, syncCamp: round?.sync,
     yetiPlan: { groups: [yeti?.group ?? nobody(yetiGroup({ x: 0, z: 0 }, linger))] },
     bearPlan: { groups: bears.map((home, g) => home?.group ?? nobody(bearGroup(g, { x: 0, z: 0 }, linger))) },
     holes: bears.map(home => home && fishingHole(sampler, home.group)),
@@ -192,6 +247,7 @@ export interface Resident extends CreatureTripState {
   crossingMouth?: boolean
   /** Where this walker is seated while a vehicle occupies the usual place. */
   spareSeat?: YetiPoint
+  yielding?: boolean
 }
 
 /** How fast each vehicle is going and how long it has been unhurried, by id. */
@@ -203,6 +259,7 @@ export class Residents {
   readonly bears: Resident[] = []
   private readonly calm = new Map<number, Calm>()
   private readonly passage?: ReturnType<typeof campPassage>
+  private readonly separate: ReturnType<typeof yetiCrowd>
   private readonly standing = { x: 0, z: 0, hx: 1, hz: 0 }
 
   constructor(readonly plans: ResidentPlans, sampler: HeightSampler, private readonly wrapSize = 0) {
@@ -218,8 +275,13 @@ export class Residents {
         ;(kind === 'yeti' ? this.yeti : this.bears).push(one)
       }
     }
-    // The child who walks fourth in the file is the curious one; among the bears, the first cub.
-    add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 3)
+    // The first adolescent visits while the small children stay with the elder.
+    add('yeti', plans.yetiPlan, CREATURE_PLANS.glacialYeti, 0, land, 2)
+    const hall = plans.hall
+    if (hall) for (const one of this.yeti) {
+      if (hall.trip.includes(one.index)) one.ground = (x, z) => hall.trip.active ? hall.access.floorAt(x, z) : land(x, z)
+    }
+    this.separate = yetiCrowd(this.yeti, plans.gathering)
     if (plans.gathering) this.passage = campPassage(plans.gathering, this.yeti, wrapSize)
     for (let g = 0; g < plans.bearPlan.groups.length; g++) add('bear', plans.bearPlan, CREATURE_PLANS.glacialBears, g, ice, g === 0 ? 1 : -1)
     if (plans.yetiPlan.groups[0].members.length > YETI_WALKERS || plans.bearPlan.groups.some((group, g) => group.members.length > (BEAR_GROUPS[g] ?? 0))) {
@@ -255,9 +317,15 @@ export class Residents {
    * one is due. `now` is the clock `watch` was given. With `frozen` nothing new is decided.
    */
   advance(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen = false): void {
+    this.sample(one, shown, now, people, vehicles, frozen)
+    if (one.kind === 'yeti') this.separate(one, shown)
+  }
+
+  private sample(one: Resident, shown: number, now: number, people: readonly WorldPerson[], vehicles: readonly WorldPerson[], frozen: boolean) {
     const { plan, planKey, group, index, pose, ground } = one
     one.activity = creaturePose(plan, group, index, shown, ground, pose)
     one.spareSeat = undefined
+    one.yielding = false
     const byFire = one.kind === 'yeti' && atFire(this.plans.gathering, index, pose.x, pose.z)
     if (one.kind === 'yeti') this.passage?.approach(one, byFire, frozen)
     if (byFire && !one.member.legs.length) {
@@ -267,6 +335,10 @@ export class Residents {
       pose.graze = pose.look = 0
     }
     one.visiting = -1; one.play = 0
+    // The hall seats and the walk through the entrance are reserved.
+    // The outdoor visit grid describes the mountain above the hall.
+    if (one.kind === 'yeti' && this.plans.hall?.trip.active && this.plans.hall.trip.includes(index) &&
+      this.plans.hall.access.inside(pose.x, pose.z)) return
     if (!frozen) followCreatureTrip(plan, planKey, group, index, shown, one)
     const agreeing = creatureRoom(), herd = plan.groups[group], standing = this.standing
     // A resident starts sitting down on return, even if its scheduled rest
@@ -277,7 +349,10 @@ export class Residents {
       pose.since = shown - returned
       pose[one.activity] *= Math.min(1, pose.since / 1.6)
     }
-    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) return
+    if (byFire && !one.trip && !pose.moving && this.passage?.yieldSeat(one, frozen)) {
+      one.yielding = true
+      return
+    }
     if (one.trip) {
       const { start, out } = one.trip
       const seated = pose[one.activity]
@@ -329,6 +404,10 @@ export class Residents {
         // Played here even if the room refuses it, so the animal still makes room for this vehicle.
         if (agreeing) one.pending = proposeCreatureTrip(plan, planKey, group, index, CREATURE_ASIDE, shown, vx, vz, person.id)
         else one.trip = planStepAside(herd, index, standing, Math.ceil(shown * 2) / 2, vx, vz, spare)
+        // A circling driver can put the escape point inside a windbreak.
+        // If no walk was booked, try again at the next half-second instead
+        // of ignoring the car for an entire lap.
+        if (byFire && !one.trip && !one.pending) one.aside = shown + .5
       }
       one.visitor = undefined
       break

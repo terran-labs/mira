@@ -21,6 +21,7 @@
  *  - automated browsers (navigator.webdriver), so checks never wait on a tap. ?tap=1 holds
  *    them too, for checking this; ?tap=0 never holds.
  */
+import { directMeet } from '../world/meetLinks'
 import { audioContext, audioContextAge } from '../audio/unlock'
 import { pickTapMessage } from './data/tapMessages'
 import { introMode, openingCue, POP_SECONDS } from './galaxy/opening'
@@ -60,7 +61,7 @@ export function mayHold(search: string, automated: boolean): boolean {
   const asked = query.get('tap')
   if (asked === '0') return false
   if (asked === '1') return true
-  if (automated) return false
+  if (automated || directMeet(query)) return false
   for (let i = 0; i < ENTERING.length; i++) if (query.has(ENTERING[i])) return false
   return true
 }

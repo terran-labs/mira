@@ -123,6 +123,7 @@ const ALL_KINDS: readonly LandmarkKind[] = [
   'base',
   'sanctuary',
   'shipwreck',
+  'skyfloor',
   'monument',
   'grove',
   'cavern',
@@ -136,6 +137,7 @@ describe('minimap landmark classification and rim visibility (#557)', () => {
     expect(landmarkTier('base')).toBe(1)
     expect(landmarkTier('sanctuary')).toBe(1)
     expect(landmarkTier('shipwreck')).toBe(2)
+    expect(landmarkTier('skyfloor')).toBe(2)
     expect(landmarkTier('monument')).toBe(2)
     expect(landmarkTier('grove')).toBe(2)
     expect(landmarkTier('cavern')).toBe(2)
@@ -237,6 +239,21 @@ describe('minimap landmark classification and rim visibility (#557)', () => {
     } finally {
       cleanup()
     }
+  })
+
+  it('leaves nothing of the sky floor mark under the guide marker, and brings it back after (#1089)', () => {
+    const { minimap, marksOps, cleanup } = createMinimapHarness(1000)
+    try {
+      let now = 1000
+      const drawn = (entities: MapEntity[]) => { marksOps.length = 0; minimap.setEntities(entities); minimap.update(now += 200); return marksOps.slice() }
+      const mark: MapEntity = { x: 60, z: -40, heading: 0, color: LANDMARK_DEFAULT_COLORS.skyfloor, kind: 'landmark', landmark: 'skyfloor' }
+      minimap.setGuide({ x: 60, z: -40 })
+      const guideAlone = drawn([])
+      expect(drawn([mark])).toEqual(guideAlone)
+      expect(drawn([{ ...mark, x: 90 }]).length).toBeGreaterThan(guideAlone.length)
+      minimap.setGuide(null)
+      expect(drawn([mark]).length).toBeGreaterThan(drawn([]).length)
+    } finally { cleanup() }
   })
 
   it('keeps non-vehicles out of rim drawing and layout while respecting vehicle preferences', () => {

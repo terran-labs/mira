@@ -44,7 +44,7 @@ export interface CockpitVolume {
  * the tub's bounds. Each stays within about 2 cm of the inside of its canopy's glass; below the
  * canopy's rim it may reach into the hull, which is opaque and hides it.
  *
- *  - Buggy: tub x 0.43, y 0.42 to 0.84, z -0.67 to 0.71; canopy x 0.51, y 0.67 to 1.05,
+ *  - Buggy: tub x 0.43, y 0.202 to 0.84, z -0.67 to 0.71; canopy x 0.51, y 0.67 to 1.05,
  *    z -0.83 to 0.98, raked in to z -0.53 at the top of the screen. Eye at (0, 0.94, 0).
  *  - Jet: canopy x 0.27, y -0.03 to 0.61, z -2.50 to -0.60, tapering to the nose. Eye at
  *    (0, 0.36, -1.38).
@@ -58,7 +58,9 @@ export interface CockpitVolume {
  *
  * The tank has no open cockpit to keep dry and is not listed.
  */
-const BUGGY: CockpitVolume = { centre: [0, 0.71, 0.11], half: [0.39, 0.30, 0.68], radius: 0.30 }
+// Keep the top and the rounding at the windscreen. Lower the bottom so the
+// rounded front edge reaches both heels in the recessed footwell.
+const BUGGY: CockpitVolume = { centre: [0, 0.57, 0.11], half: [0.39, 0.44, 0.68], radius: 0.30 }
 export const COCKPIT_VOLUMES: Readonly<Record<string, CockpitVolume>> = {
   buggy: BUGGY,
   // The same generated body under its other name.

@@ -52,14 +52,10 @@ describe('the in-play sidebar cards', () => {
     expect(tree.flatMap(s => s.tree.flatMap(g => g.properties.map(p => p.id)))).toEqual(['gfx.kept'])
   })
 
-  it('opens the Me and Game sections for a new player', () => {
-    // Bug: a first visit finds the merged Game card with its two working sections folded shut.
+  it('shows vehicle and name controls even without registered settings', () => {
     const game = buildTree([])[0]
     expect(game.id).toBe('game')
-    const parts = SECTIONS[0].parts
-    expect(parts.slice(0, 2).map(p => [p.title, p.open])).toEqual([['Me', true], ['Game', true]])
-    // Me is there even with no registry rows: it holds the vehicle, colours and name.
-    expect(game.parts.map(p => p.title)).toContain('Me')
+    expect(game.parts.map(p => p.title)).toEqual(['Vehicle', 'Player & Audio'])
   })
 
   it('reads an old saved layout without error', () => {

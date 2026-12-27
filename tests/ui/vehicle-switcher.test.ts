@@ -1,10 +1,7 @@
-import { readFileSync } from 'node:fs'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { Shell } from '../../src/ui/Shell'
 import { TintTransition } from '../../src/vehicles/tints'
-
-const source = (path: string) => readFileSync(new URL('../../src/ui/' + path, import.meta.url), 'utf8')
 
 class KeyTarget {
   constructor(readonly tagName = 'CANVAS') {}
@@ -26,6 +23,33 @@ function awayFromPad() {
   const event = { code: 'KeyV', target: new KeyTarget(), preventDefault: vi.fn(), stopImmediatePropagation: vi.fn() }
   return { shell, event, net, document }
 }
+
+it('cancels a parked switch when the player picks the current vehicle again', async () => {
+  const { shell } = awayFromPad()
+  const pending = Promise.resolve(true)
+  Object.assign(shell, {
+    activeVehicleKind: 'buggy', activeVehicleConfig: 0, choice: { vehicleKind: 'buggy' },
+    vehiclePrepareTurn: 0, vehiclePrepare: vi.fn().mockReturnValueOnce(pending), vehicleSwap: vi.fn(),
+  })
+  shell.switchVehicle('jet', 0)
+  shell.switchVehicle('buggy', 0)
+  await pending
+  expect(shell.vehiclePrepare).toHaveBeenCalledOnce()
+  expect(shell.vehicleSwap).not.toHaveBeenCalled()
+})
+
+it('keeps the active vehicle when preparing another one fails', async () => {
+  const { shell } = awayFromPad()
+  const pending = Promise.resolve(false)
+  Object.assign(shell, {
+    activeVehicleKind: 'buggy', activeVehicleConfig: 0, choice: { vehicleKind: 'buggy' },
+    vehiclePrepareTurn: 0, vehiclePrepare: vi.fn().mockReturnValueOnce(pending), vehicleSwap: vi.fn(),
+  })
+  shell.switchVehicle('jet', 0)
+  await pending
+  expect(shell.vehicleSwap).not.toHaveBeenCalled()
+  expect(shell.activeVehicleKind).toBe('buggy')
+})
 
 it('opens away from the pad and consumes V before gear sees it', () => {
   const { shell, event } = awayFromPad()
@@ -75,6 +99,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
     setAttribute: (k: string, v: string) => void
     addEventListener: (k: string, fn: () => void) => void
     append: (...nodes: StubNode[]) => void
+    replaceChildren: (...nodes: StubNode[]) => void
     onclick: () => void
   }
   const makeNode = (tag = 'button'): StubNode => {
@@ -83,6 +108,7 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
       setAttribute(k, v) { n.attrs[k] = v },
       addEventListener(k, fn) { (n.listeners[k] ??= []).push(fn) },
       append(...nodes) { n.children.push(...nodes) },
+      replaceChildren(...nodes) { n.children = nodes },
       onclick: () => {},
     }
     return n
@@ -118,8 +144,12 @@ it('switches to the chosen vehicle in place and mounts config + palette controls
   const tintWrap = section.children.find(c => c.className === 'wi-tint')
   expect(tintWrap).toBeDefined()
   const swatches = tintWrap!.children.filter(c => c.className === 'wi-swatch')
-  expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent', 'Trim'])
-  expect(swatches.map(s => s.children[0]?.value)).toEqual([resumedTint.body, resumedTint.accent, resumedTint.trim])
+  expect(swatches.map(s => s.children[1]?.textContent)).toEqual(['Body', 'Accent', 'Trim', 'Skin Tone'])
+  expect(swatches.map(s => s.children[0]?.value)).toEqual([resumedTint.body, resumedTint.accent, resumedTint.trim, '#ef7719'])
+  const tones = tintWrap!.children.find(c => c.className === 'wi-skin-tones')!
+  expect(tones.children[0].attrs['aria-pressed']).toBe('true')
+  tones.children[1].listeners.click[0]()
+  expect(shell.setTint).toHaveBeenCalledWith('skin', '#e7b676')
   const actions = tintWrap!.children.find(c => c.className === 'wi-tint-actions')!
   expect(actions.children.map(c => c.className)).toEqual(['wi-randomize', 'wi-palette'])
   picker.children.find(button => button.dataset.segVehicle === 'jet')!.onclick()

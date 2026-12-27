@@ -22,14 +22,24 @@ import { drain, type SliceStep } from '../../core/sliced'
 import type { RAPIER } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { wrapDelta } from '../../../shared/wrap'
+import { faunaCelebration } from '../../../shared/faunaParams'
 import { horizonState, markStaticCurveTree } from '../curve'
 import { freezeMatrix } from '../staticMatrix'
 import { sameValue, type GroundTiles } from '../terrain/groundTiles'
+import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } from '../creatures/celebrations'
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { registerSunCover } from '../water/sunCover'
+import { onSeaSettled, seaLevel } from '../seaLevel'
+import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
+import {
+  applySpaceBaseHolidayPalette,
+  createSpaceBaseHolidayUniforms,
+  type SpaceBaseHolidayUniforms,
+} from './baseHolidayLamps'
 import { BEACON_KEY, BEACON_MIN_HEIGHT, basesNightLights, nightLevel } from './baseNight'
 import { ARRIVAL_KEY, buildArrival, buildArrivalGlow, buildArrivalSeconds, type ArrivalState } from './baseArrival'
 import { ARRIVAL_COURT_RADIUS, buildArrivalCourtPlan } from './arrivalCourt'
@@ -45,6 +55,7 @@ import { paletteForLook, type SpaceBasePlan } from './grammar'
 import {
   attachSpaceBaseCollider,
   removeSpaceBaseCollider,
+  solidParts,
   translateSpaceBaseCollider,
   buildGlassBuffer,
   buildMergedSolidBuffer,
@@ -58,6 +69,8 @@ import {
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
+import { buildSpaceBaseDdgiProxy } from './ddgiProxies'
+import type { DdgiSpaceBaseProxy } from '../../fx/gi/ToroidalDDGI'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -128,6 +141,9 @@ interface BaseEntry {
   readonly isArrival: boolean
   /** Built by a player in build mode (#542). Replaced on its own, without touching the world's bases. */
   readonly player: boolean
+  readonly plan: SpaceBasePlan
+  /** Its stand-in for the light probes (#1339). */
+  proxy: DdgiSpaceBaseProxy
   /** Where it hums (baseHum.ts), or null for a quiet one. */
   readonly hum: BaseHumSite | null
   readonly root: THREE.Group
@@ -173,6 +189,11 @@ export class SpaceBaseSystem implements System {
   private nightSky = 0
   /** Player bases whose newest piece is still arriving. */
   private readonly arriving: THREE.Group[] = []
+  // Modest celebration-palette holiday lamps on active calendar nights (#1282, #1088, #1264).
+  private readonly holiday: SpaceBaseHolidayUniforms = createSpaceBaseHolidayUniforms()
+  private lastCelebrationMode = Number.NaN
+  private lastCelebrationMinute = -1
+  private cachedCelebration: CelebrationCycle | null = null
   private readonly solidMaterial: THREE.MeshStandardNodeMaterial
   private readonly glassMaterial: THREE.MeshStandardNodeMaterial
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
@@ -182,8 +203,15 @@ export class SpaceBaseSystem implements System {
   private preview: THREE.Group | null = null
   /** Hidden stand-ins for the shared materials this world's own bases do not draw. Made on first need. */
   private warm: { group: THREE.Group; solid: THREE.Mesh; glass: THREE.Mesh; mist: THREE.Mesh; butterflies: THREE.Mesh } | null = null
+  /** Compact DDGI ray-tracing proxy volumes for every placed base (#1339): taken from what stands. */
+  private proxies: DdgiSpaceBaseProxy[] = []
   /** Where the bases hum, for the audio (baseHum.ts): taken from what stands. */
   private humSites: BaseHumSite[] = []
+  /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
+  private releaseCover: (() => void) | null = null
+  /** What that shade was drawn from, so a stroke that left it alone does not redraw it. */
+  private cover: ReturnType<typeof planCover> = []
+  private readonly unsubscribeSea: () => void
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -214,12 +242,15 @@ export class SpaceBaseSystem implements System {
   ) {
     this.group.name = 'space-bases'
     const arrival = { clock: this.clock, look: this.arrivalLook, seconds: this.arrivalSeconds, gain: this.arrivalGain, tint: this.glassTint }
-    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, arrival, this.night)
-    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, arrival, this.night)
+    this.solidMaterial = createSpaceBaseSolidMaterial(this.clock, this.glowGain, arrival, this.night, this.holiday)
+    this.glassMaterial = createGeodesicGlassMaterial(this.glassTint, this.clock, arrival, this.night, this.holiday)
     this.mistMaterial = createBiosphereMistMaterial(this.clock)
     this.butterflyMaterial = createBiosphereButterflyMaterial(this.clock)
+    this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
+    // A sea moved in play floods or dries what stands under a deck.
+    this.unsubscribeSea = onSeaSettled(() => this.shadeWater())
   }
 
   setDrawDistance(distance: number): void {
@@ -269,6 +300,60 @@ export class SpaceBaseSystem implements System {
     this.glowGain.value = 1.45 - d * 0.83
     this.nightSky = nightLevel(d)
     this.night.value = this.nightSky * basesNightLights.value
+    this.syncCelebration()
+  }
+
+  /**
+   * Sync modest space-base holiday lamps (#1282) from the global #1264 celebration calendar.
+   * Zero allocations on steady frames: only re-queries the calendar when `fauna.celebration`
+   * changes, once per minute in auto mode, or when an explicit `date` is passed by tests.
+   */
+  syncCelebration(date?: Date): CelebrationCycle | null {
+    if (date !== undefined) {
+      this.cachedCelebration = resolveActiveCelebration(date).primary
+      this.lastCelebrationMode = Math.round(faunaCelebration.value)
+      this.lastCelebrationMinute = -1
+    } else {
+      const mode = Math.round(faunaCelebration.value)
+      if (mode < 0) {
+        this.cachedCelebration = null
+        this.lastCelebrationMode = mode
+      } else if (mode > 0) {
+        if (mode !== this.lastCelebrationMode) {
+          this.cachedCelebration = resolveActiveCelebration().primary
+          this.lastCelebrationMode = mode
+        }
+      } else {
+        const minute = Math.floor(Date.now() / 60_000)
+        if (mode !== this.lastCelebrationMode || minute !== this.lastCelebrationMinute) {
+          this.cachedCelebration = resolveActiveCelebration(new Date()).primary
+          this.lastCelebrationMode = mode
+          this.lastCelebrationMinute = minute
+        }
+      }
+    }
+    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value,
+      paletteForLook(this.sampler.data.settings.look).id === 'moon')
+    return this.cachedCelebration
+  }
+
+  /** Read-only snapshot of the current holiday lamp uniform state (for tests and diagnostics). */
+  holidayLampState(): {
+    readonly activeId: CelebrationId | null
+    readonly strength: number
+    readonly primary: THREE.Color
+    readonly secondary: THREE.Color
+    readonly accent: THREE.Color
+    readonly glow: THREE.Color
+  } {
+    return {
+      activeId: this.holiday.activeId,
+      strength: this.holiday.strength.value,
+      primary: this.holiday.primary.value,
+      secondary: this.holiday.secondary.value,
+      accent: this.holiday.accent.value,
+      glow: this.holiday.glow.value,
+    }
   }
 
   /** Total active draw calls emitted by currently active space bases (at most 4 per station). */
@@ -293,6 +378,11 @@ export class SpaceBaseSystem implements System {
   /** How near the listener is to a base and whether they are under a dome (#850). Allocates nothing. */
   humAt(p: { x: number; y: number; z: number }, out: BaseHumSample): BaseHumSample {
     return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
+  }
+
+  /** Compact DDGI ray-tracing proxies for all placed Space Bases (#1339), a player's own among them. */
+  ddgiProxies(): readonly DdgiSpaceBaseProxy[] {
+    return this.proxies
   }
 
   private disposeEntry(entry: BaseEntry): void {
@@ -323,6 +413,7 @@ export class SpaceBaseSystem implements System {
   /** Call whenever what stands has changed. */
   private resetPlacementCache(): void {
     this.humSites = this.entries.flatMap(e => e.hum ?? [])
+    this.proxies = this.entries.map(e => e.proxy)
     this.syncX = Infinity
     this.syncZ = Infinity
     this.moverSyncTick = 0
@@ -349,14 +440,14 @@ export class SpaceBaseSystem implements System {
   /** The colliders of everything players built here, for asking what is solid (build/builtSolid.ts). */
   playerColliders(): RAPIER.Collider[] {
     const out: RAPIER.Collider[] = []
-    for (const e of this.entries) if (e.player && e.collider) out.push(e.collider)
+    for (const e of this.entries) if (e.player && e.collider) out.push(...solidParts(e.collider))
     return out
   }
 
   /** The colliders of everything built here that a vehicle can touch now: the planet's own bases and the player's. */
   builtColliders(): RAPIER.Collider[] {
     const out: RAPIER.Collider[] = []
-    for (const e of this.entries) if (e.collider) out.push(e.collider)
+    for (const e of this.entries) if (e.collider) out.push(...solidParts(e.collider))
     return out
   }
 
@@ -378,6 +469,7 @@ export class SpaceBaseSystem implements System {
     })
     this.group.visible = this.entries.length > 0
     this.resetPlacementCache()
+    this.shadeWater()
     markStaticCurveTree(this.group)
     this.place()
   }
@@ -581,6 +673,7 @@ export class SpaceBaseSystem implements System {
     if (placements.length === 0 && this.playerBases.length === 0) {
       for (const entry of old) this.disposeEntry(entry)
       this.group.visible = false
+      this.shadeWater()
       return
     }
     this.group.visible = true
@@ -615,6 +708,7 @@ export class SpaceBaseSystem implements System {
     // In the order they were asked for, as if all had been built now.
     this.entries.sort((a, b) => all.indexOf(a.placement) - all.indexOf(b.placement))
     this.resetPlacementCache()
+    this.shadeWater()
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
@@ -771,7 +865,7 @@ export class SpaceBaseSystem implements System {
 
     // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
     let butterflyMesh: THREE.Mesh | null = null
-    const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
+    const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes, plan.palette)
     if (butterflyGeom) {
       butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
       butterflyMesh.name = `${root.name}-butterflies`
@@ -807,6 +901,8 @@ export class SpaceBaseSystem implements System {
       glass: plan.palette.glass,
       isArrival,
       player,
+      plan,
+      proxy: buildSpaceBaseDdgiProxy(p, plan),
       // What a player builds hums once somebody could live in it: a ramp on its own has no machinery.
       hum: !player || hum?.domes.length ? hum : null,
       root,
@@ -836,6 +932,16 @@ export class SpaceBaseSystem implements System {
     const size = this.sampler.data.size
     const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
     return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
+  }
+
+  /** Give every deck, ramp and bridge with water under it now its shade in the caustics, in place of what had it before. */
+  private shadeWater(): void {
+    const sea = seaLevel()
+    const cover = this.entries.flatMap(e => planCover(e.placement, e.plan, (x, z) => this.sampler.heightAt(x, z) < sea))
+    if (sameValue(cover, this.cover)) return
+    this.cover = cover
+    this.releaseCover?.()
+    this.releaseCover = cover.length > 0 ? registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } }) : null
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
@@ -1161,11 +1267,15 @@ export class SpaceBaseSystem implements System {
     this.syncArrivalParams()
     this.night.value = this.nightSky * basesNightLights.value
     if (this.arriving.length) this.settleArrivals()
+    this.syncCelebration()
     this.place()
   }
 
   dispose(): void {
     this.setPreview(null)
+    this.unsubscribeSea()
+    this.releaseCover?.()
+    this.releaseCover = null
     this.clear()
     if (this.warm) {
       this.scene.remove(this.warm.group)

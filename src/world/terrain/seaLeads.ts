@@ -564,22 +564,33 @@ export function* iceTopGridSteps(data: TerrainData, plan: LeadPlan): Generator<S
     for (let ix = 0; ix < n; ix++) {
       const x = -half + ix * cell
       const i = iz * n + ix
-      out[i] = iceTopOver(plan, x, z, data.heights[i], cell)
+      out[i] = iceVertex(data, plan, i, x, z)
     }
   }
   return out
 }
 
-/** The ice top at one sample of the grid, over ground at height `bed`. */
-function iceTopOver(plan: LeadPlan, x: number, z: number, bed: number, cell: number): number {
-  // The drop starts one grid cell inside the drawn edge. The collider and the liquid queries are
-  // this grid, interpolated between samples; starting a cell in means no interpolated dip ever
-  // reaches outside the hole the ice is cut with (seaIce.ts), so wherever ice is drawn there is
-  // ice to stand on. Inside the hole's first cell the shelf mesh shows the ice just under the
-  // surface, which is where a vehicle stands.
-  const drop = shelfDrop(leadEdgeAt(plan, x, z) + cell, plan.shelf)
-  // Where the slope runs below the bed the bed is the bottom; the ice top is clamped a little under it.
-  return drop === 0 ? plan.sea : Math.max(bed - UNDER_BED, plan.sea - drop)
+// The shelf begins one whole grid cell inside the drawn edge. A tyre
+// standing on the ice cannot drop through a triangle crossing the rim.
+function iceVertex(data: TerrainData, plan: LeadPlan, i: number, x: number, z: number): number {
+  const drop = shelfDrop(leadEdgeAt(plan, x, z) + data.cell, plan.shelf)
+  return drop === 0 ? plan.sea : Math.max(data.heights[i] - UNDER_BED, plan.sea - drop)
+}
+
+/** A planner can ask for a few small patches before the whole collider
+ * is ready. Use exactly its vertex heights and triangle diagonals. */
+export function shelfSampler(data: TerrainData, plan: LeadPlan): (x: number, z: number) => number {
+  const { resolution: n, cell, size } = data
+  const seen = new Map<number, number>()
+  const at = (i: number) => {
+    const hit = seen.get(i)
+    if (hit !== undefined) return hit
+    const x = (i % n)*cell - size/2, z = Math.floor(i/n)*cell - size/2
+    const y = Math.fround(iceVertex(data, plan, i, x, z))
+    seen.set(i, y)
+    return y
+  }
+  return (x, z) => iceTopAt(data, at, x, z)
 }
 
 /**
@@ -594,13 +605,13 @@ export function reshapeIceTop(was: TerrainData, now: TerrainData, plan: LeadPlan
     const x = -half + (i % n) * cell, z = -half + Math.floor(i / n) * cell
     if (leadEdgeAt(plan, x, z) >= cell) continue
     out ??= tops.slice()
-    out[i] = iceTopOver(plan, x, z, now.heights[i], cell)
+    out[i] = iceVertex(now, plan, i, x, z)
   }
   return out
 }
 
 /** The ice top at (x, z), interpolated on the collider's own triangles over `grid`. */
-export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: number): number {
+export function iceTopAt(data: TerrainData, grid: Float32Array | ((i: number) => number), x: number, z: number): number {
   const n = data.resolution, cell = data.cell, half = data.size / 2, size = data.size
   const maxIdx = n - 2
   let wx = x, wz = z
@@ -612,6 +623,14 @@ export function iceTopAt(data: TerrainData, grid: Float32Array, x: number, z: nu
   const fx = gx <= 0 ? 0 : gx > maxIdx + 1 ? 1 : gx - ix
   const fz = gz <= 0 ? 0 : gz > maxIdx + 1 ? 1 : gz - iz
   const i = iz * n + ix
+  if (typeof grid === 'function') {
+    if (fx + fz <= 1) {
+      const y = grid(i)
+      return y + (grid(i + 1) - y) * fx + (grid(i + n) - y) * fz
+    }
+    const y = grid(i + n + 1)
+    return y + (grid(i + n) - y) * (1 - fx) + (grid(i + 1) - y) * (1 - fz)
+  }
   if (fx + fz <= 1) return grid[i] + (grid[i + 1] - grid[i]) * fx + (grid[i + n] - grid[i]) * fz
   const h11 = grid[i + n + 1]
   return h11 + (grid[i + n] - h11) * (1 - fx) + (grid[i + 1] - h11) * (1 - fz)

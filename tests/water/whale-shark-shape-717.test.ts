@@ -55,14 +55,40 @@ describe('whale shark bodies', () => {
 })
 
 describe('whale shark fins are solid, never paper', () => {
-  it('uses a section that is round at the leading edge, full in the middle and closed at the trailing edge', async () => {
-    const { finSection } = await import('../../src/world/water/whaleSharks/shape')
-    expect(finSection(0)).toBe(0)
-    // Round nose: already a fifth of full thickness one percent back from the edge.
-    expect(finSection(0.01)).toBeGreaterThan(0.1 * 0.5)
-    // Fullest about three tenths back.
-    expect(finSection(0.3)).toBeGreaterThan(0.48)
-    expect(Math.abs(finSection(1))).toBeLessThan(1e-3)
+  it('keeps the fins joined with no missing faces, including at the far switch', () => {
+    for (const level of SHARK_LODS.keys()) {
+      const g = buildSharkGeometry(level)
+      const { position: p, sharkSurf: s, skinWeight: w, skinIndex: b } = g.attributes
+      const indices = g.index!.array
+      const edges = new Set<number>()
+      let span = 0, top = 0
+      for (let i = 0; i < indices.length; i++) {
+        const a = indices[i], c = indices[i % 3 === 2 ? i - 2 : i + 1]
+        edges.add(a * p.count + c)
+      }
+      expect(edges.size).toBe(indices.length)
+      expect([...edges].every(e => edges.has((e % p.count) * p.count + Math.floor(e / p.count)))).toBe(true)
+      expect(p.count - edges.size / 2 + indices.length / 3).toBe(2)
+      const joints = new Set<number>()
+      let maxError = 0
+      for (let i = 0; i < p.count; i++) {
+        if (s.getZ(i) === 1) {
+          span = Math.max(span, Math.abs(p.getX(i)))
+          top = Math.max(top, p.getY(i))
+        }
+        let sum = 0
+        for (let j = 0; j < 4; j++) {
+          const share = w.getComponent(i, j)
+          sum += share
+          if (share > 0) joints.add(b.getComponent(i, j))
+        }
+        maxError = Math.max(maxError, Math.abs(1 - sum))
+      }
+      expect(maxError).toBeLessThan(1e-6)
+      expect(span).toBeGreaterThan(bodySection(.25, 0).w)
+      expect(top).toBeGreaterThan(bodySection(.45, 0).h)
+      expect(joints.size).toBeGreaterThan(1)
+    }
   })
 
   it('gives every fin real thickness at the near level of detail', () => {

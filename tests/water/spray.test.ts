@@ -24,6 +24,28 @@ const strips = (f: ReturnType<typeof foam>, kind: number) => {
 }
 
 describe('spray simulation', () => {
+  it('keeps the floating foam on the swell while spray beside it still lands', () => {
+    let height = 2
+    const mobile = sprayCapacity(1)
+    const sim = new SpraySim(mobile, { liquidHeightAt: () => height })
+    for (let i = 0; i < mobile.ripplets; i++) sim.bodyFoam(5, 2, 0, .9)
+    const patches = foam(sim).m
+    expect(patches).toBeGreaterThan(0)
+    height = 2.2
+    // Fill the remaining pool and roll through it with real landing drops.
+    for (let i = 0; i < mobile.ripplets * 2; i++) sim.fling(i, 2.23, 1, 0, -3, 0, .12, 1)
+    sim.step(.05)
+    sim.fling(-3, 2.23, 1, 0, -3, 0, .12, 1)
+    sim.step(.05)
+    const f = foam(sim)
+    expect(f.m).toBeGreaterThan(patches)
+    expect(f.A[1]).toBeCloseTo(height + WAKE_LIFT)
+    expect(Array.from(f.B).filter((v, i) => i % 4 === 3 && v === 3)).toHaveLength(patches)
+    expect(Array.from(f.A).some((v, i) => i % 4 === 0 && v === -3)).toBe(true)
+    for (let i = 0; i < 100; i++) sim.step(.1)
+    expect(foam(sim).m).toBe(0)
+  })
+
   it('emits nothing while dry', () => {
     const sim = new SpraySim(cap, sea)
     drive(sim, 300, 20, 0)

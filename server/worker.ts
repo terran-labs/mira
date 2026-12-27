@@ -1,7 +1,7 @@
 import { linkedWorld, invitePreview, type PreviewWorld } from './linkPreview'
 import { worldName } from '../src/world/worldName'
 import { recipeIdForLook } from '../shared/recipes'
-import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, type CreatedPublicWorld } from '../shared/publicRooms'
+import { createdPublicRoom, exactPublicBase, exactPublicRoom, isPublicWorldAttempt, MEET_ROOM_SOFT_CAP, type CreatedPublicWorld } from '../shared/publicRooms'
 import { PUBLIC_SEARCH_BODY_MAX, publicSearchQuery } from '../shared/publicSearch'
 import { allowPublicSearch, publicSearchResponse, readSearchQuery } from './publicSearch'
 import { legalPage } from './legalPages'
@@ -26,11 +26,11 @@ import {
 import { PresenceReporter } from './presenceReporter'
 import { LOBBY_POPULATION_DAY_MS, LobbyPopulationStore, type LobbyPopulation, type PopulationSql } from './lobbyPopulation'
 import {
-  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday, newPlayerId, playerCookie,
-  playersTodayDigest, readPlayerId, readPlayersTodayDigest,
+  PLAYERS_TODAY_HEADER, PLAYERS_TODAY_ID, PLAYERS_TODAY_PRESENCE_WAIT_MS, PLAYERS_TODAY_TIMEOUT_MS, SharedPlayersToday,
+  newPlayerId, playerCookie, playersTodayDigest, readPlayerId, readPlayersTodayDigest,
 } from './playersToday'
 export { PlayersTodayDO } from './playersToday'
-import { ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
+import { ATTACHMENT_HEARD_MS, ATTACHMENT_PAUSE_MS, BUILD_STORE_KEYS, CLOCK_MS, type Peer, Room, snapshotHoldDeadline, type RoomSnapshot } from './room'
 import { REJOIN_GRACE } from '../src/modes/params'
 import type { VoiceChannel } from '../shared/voice'
 import { CloudflareRealtime, voiceConfig } from './voiceProvider'
@@ -117,8 +117,8 @@ interface Env {
   /**
    * Public room overflow, deploy-time master switch (wrangler.toml [vars]). Anything but
    * "runtime" means the assignment code never runs: every public arrival goes to its base room
-   * and the registry is not asked. With "runtime", the registry's runtime flag decides
-   * (POST /overflow), and that flag is off until set.
+   * and the registry is not asked. With "runtime", overflow starts ON by default on cold boot
+   * and deploy (#1274), and POST /overflow {"on": false|true} acts as an emergency runtime switch.
    */
   PUBLIC_OVERFLOW?: string
   /** Bearer secret for POST /overflow (wrangler secret put OVERFLOW_TOKEN). Unset: no switch. */
@@ -158,6 +158,8 @@ interface Attachment {
   voiceChannel?: VoiceChannel
   /** Epoch ms the socket was accepted, for the close line's openMs. */
   at?: number
+  /** Epoch ms anything last arrived from this player, so a wake can close silent sockets (#997). */
+  heardAt?: number
   /** The browser's Players today digest (#759), from the Worker, kept for a wake. */
   pt?: string
   /** The page reported browser automation (#759), kept for a wake. */
@@ -175,6 +177,13 @@ interface Attachment {
   buildSync?: true
   /** The release this room object seats when it is not the deployment's own (releaseRoomId). */
   release?: string
+  /**
+   * Room.profileVersionOf as of the `info` kept here, and the client's driving word
+   * (Room.drivingOf). `info` is rewritten whenever the version moves, so a wake rebuilds the
+   * player as they last were, not as they said hello (#946).
+   */
+  pv?: number
+  driving?: boolean
   /** The release this socket's client said it runs, as the Worker passed it on (#836). */
   rel?: string
 }
@@ -364,7 +373,8 @@ async function route(req: Request, env: Env, url: URL): Promise<Response> {
     const name = roomName(asked)
     // Public room overflow: only clients that ask (assign=1) and only with the master switch at "runtime".
     if (isPublicBase(name) && url.searchParams.get('assign') === '1' && env.PUBLIC_OVERFLOW === 'runtime') {
-      const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'))
+      const softCap = url.searchParams.get('meet') === '1' ? MEET_ROOM_SOFT_CAP : undefined
+      const seat = await assignPublic(env, name, url.searchParams.get('prefer'), url.searchParams.get('full'), softCap)
       if (seat === null) return busy()
       if (seat !== name) {
         headers.set(PUBLIC_ROOM_HEADER, seat)
@@ -486,14 +496,14 @@ async function publicRoomInUse(env: Env, room: string): Promise<boolean | null> 
  * The public room this arrival should join (server/registry.ts PublicSeats), or null for
  * "close as busy".
  */
-async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null): Promise<string | null> {
+async function assignPublic(env: Env, base: string, prefer: string | null, full: string | null, softCap?: number): Promise<string | null> {
   const returning = isPublicRoom(prefer, base) && prefer !== base && prefer !== full ? prefer : null
   if (flag && !flag.on && Date.now() - flag.at < OFF_CACHE_MS && !returning && !full) return base
   let timer: ReturnType<typeof setTimeout> | undefined
   const started = Date.now()
   let outcome = 'ok'
   try {
-    const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS }
+    const body: AssignRequest = { base, prefer, full, cap: MAX_ROOM_PLAYERS, ...(softCap !== undefined ? { softCap } : {}) }
     const asked = env.ROOMS.get(env.ROOMS.idFromName(REGISTRY_ID))
       .fetch(new Request('https://registry/assign', { method: 'POST', body: JSON.stringify(body) }))
       .then(async (r) => {
@@ -1116,20 +1126,58 @@ export class RoomDO {
   private populationStoreFailed = false
   /** On the registry, where the shared counter is bound: what it gathers for it (#759). */
   private readonly sharedToday = new SharedPlayersToday()
-  private sharedBackfilled = false
+  private sharedTodayFlush: Promise<void> | null = null
 
-  /** Send what the shared counter is owed, in the background; never awaited by a room or the lobby. */
-  private flushSharedToday(now: number): void {
+  private loadPopulation(store: LobbyPopulationStore, now: number): LobbyPopulation {
+    const population = store.load(now)
+    // A quiet host may receive /presence before its first room report after a deploy.
+    // Carry over unexpired visits on either path, keeping each original deadline.
+    if (this.env.PLAYERS_TODAY) this.sharedToday.note(population.seenEntries(now), now)
+    return population
+  }
+
+  /**
+   * Send what the shared counter is owed (or read its total) in the background, coalescing
+   * concurrent callers onto one in-flight request. Never awaited by `/report`, `/assign`, or room paths.
+   */
+  private flushSharedToday(now: number): Promise<void> | null {
+    if (this.sharedTodayFlush) return this.sharedTodayFlush
     const counter = this.env.PLAYERS_TODAY
-    if (!counter || !this.sharedToday.due(now)) return
+    if (!counter || !this.sharedToday.due(now)) return null
     const stub = counter.get(counter.idFromName(PLAYERS_TODAY_ID))
-    this.state.waitUntil(this.sharedToday.flush(now, async entries => {
+    const flight = this.sharedToday.flush(now, async entries => {
       const res = await stub.fetch(entries
         ? new Request('https://players-today/report', { method: 'POST', body: JSON.stringify({ entries }), signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) })
         : new Request('https://players-today/count', { signal: AbortSignal.timeout(PLAYERS_TODAY_TIMEOUT_MS) }))
       if (!res.ok) throw new Error(`players today ${res.status}`)
       return (await res.json() as { today?: unknown }).today as number
-    }).catch(() => logEvent('error', { where: 'players_today' })))
+    }).catch(() => logEvent('error', { where: 'players_today' })).finally(() => {
+      if (this.sharedTodayFlush === flight) this.sharedTodayFlush = null
+    })
+    this.sharedTodayFlush = flight
+    this.state.waitUntil(flight)
+    return flight
+  }
+
+  /**
+   * Read the shared day total for `/presence` (#1314). Warm totals return immediately while any due
+   * refresh runs in the background; when cold or past `PLAYERS_TODAY_FRESH_MS`, await the coalesced
+   * flush up to `PLAYERS_TODAY_PRESENCE_WAIT_MS` before falling back to omitting `today`.
+   */
+  private async readSharedToday(now: number): Promise<number | null> {
+    const flight = this.flushSharedToday(now)
+    const warm = this.sharedToday.today(now)
+    if (warm !== null || !flight) return warm
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        flight,
+        new Promise<void>(resolve => { timer = setTimeout(resolve, PLAYERS_TODAY_PRESENCE_WAIT_MS) }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    return this.sharedToday.today(now)
   }
 
   private populationStore(): LobbyPopulationStore | null {
@@ -1158,15 +1206,12 @@ export class RoomDO {
     try {
       if (!this.population) {
         if (!store.exists()) storage.transactionSync(() => store.create())
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       }
       storage.transactionSync(() => store.report(roomKey, members, now))
       if (members) this.population.report(roomKey, members, now)
       else this.population.awaitReport(roomKey, now)
       if (this.env.PLAYERS_TODAY) {
-        // The first time, everything this host already counted, each with its own expiry, so the
-        // shared count takes it over without extending any visit.
-        if (!this.sharedBackfilled) { this.sharedToday.note(this.population.seenEntries(now), now); this.sharedBackfilled = true }
         if (members?.length) this.sharedToday.note(members.map(key => [key, now + LOBBY_POPULATION_DAY_MS] as const), now)
         this.flushSharedToday(now)
       }
@@ -1180,7 +1225,7 @@ export class RoomDO {
     }
   }
 
-  private populationSnapshot(now: number, hasKnownRooms: boolean) {
+  private async populationSnapshot(now: number, hasKnownRooms: boolean) {
     if (this.populationStoreFailed) return undefined
     if (!this.population) {
       try {
@@ -1191,11 +1236,10 @@ export class RoomDO {
           if (!this.env.PLAYERS_TODAY) return { online: 0, today: 0 }
           // An empty host bound to the shared counter: its live zero is exact, but the day is the
           // counter's (other hosts may have counted players today), so it is read, never assumed 0.
-          this.flushSharedToday(now)
-          const today = this.sharedToday.today(now)
+          const today = await this.readSharedToday(now)
           return today === null ? { online: 0 } : { online: 0, today }
         }
-        this.population = store.load(now)
+        this.population = this.loadPopulation(store, now)
       } catch {
         return undefined
       }
@@ -1209,14 +1253,17 @@ export class RoomDO {
     // Shared: the day's count is the counter's, or left out while it cannot be read. Never this
     // host's own smaller number in its place. The live count stays this host's. The read is kept
     // warm while rooms are still reporting, so the day's count is ready as soon as it can be.
-    this.flushSharedToday(now)
-    const today = this.sharedToday.today(now)
     // A live room whose players' keys are unknown never reached the counter either: its day would
-    // undercount, so it is withheld (still warmed) until fresh complete reports or the lease's end.
-    if (today === null || local.today === undefined) return local.online !== undefined ? online : undefined
+    // undercount, so it is withheld (still warmed in the background) until fresh complete reports or the lease's end.
+    if (local.today === undefined) {
+      this.flushSharedToday(now)
+      return local.online !== undefined ? online : undefined
+    }
+    const today = await this.readSharedToday(now)
+    if (today === null) return local.online !== undefined ? online : undefined
     return { ...online, today }
   }
-  /** Only on the registry instance: the overflow runtime flag (off unless set by /overflow). */
+  /** Only on the registry instance: the overflow runtime flag (ON by default unless killed via /overflow, #1274). */
   private overflowReady: Promise<boolean> | null = null
   /** Legacy snapshot entries need a tombstone until the old value expires. */
   private readonly legacyCounts = new Map<string, number>()
@@ -1344,7 +1391,9 @@ export class RoomDO {
   /** The registry instance's requests; see REGISTRY_ID. */
   private async registryFetch(req: Request, path: string): Promise<Response> {
     this.registryReady ??= this.loadRegistry()
-    this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on === true)
+    // Overflow starts ON by default on every cold boot/deploy (#1274);
+    // POST /overflow {"on": false} persists an explicit emergency kill switch.
+    this.overflowReady ??= this.state.storage.get<boolean>('overflow').then(on => on !== false)
     const registry = await this.registryReady
     if (path === '/public-worlds' || path === '/public-world-socket' || path === '/public-world-claim') {
       const worlds = await this.publicWorlds(registry)
@@ -1399,13 +1448,15 @@ export class RoomDO {
       return new Response(null, { status: isAnyPublicRoom(room) && registry.publicInUse(room, Date.now()) ? 204 : 404 })
     }
     if (path === '/assign' && req.method === 'POST') {
-      // Overflow off (the default): draining. New arrivals go to the base room and nothing is
-      // reserved; a returning player still goes back to an overflow room that exists.
+      // Overflow is ON by default; when switched off via POST /overflow {"on": false}, drain:
+      // new arrivals go to the base room and nothing is reserved, while returning players keep
+      // their existing overflow room.
       const open = await this.overflowReady
       const body = (await req.json().catch(() => null)) as Partial<AssignRequest> | null
       const base = isPublicBase(body?.base) ? body.base : PUBLIC_BASE
       const cap = typeof body?.cap === 'number' && Number.isInteger(body.cap) && body.cap > 0 ? body.cap : MAX_ROOM_PLAYERS
-      const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, open }, Date.now())
+      const softCap = typeof body?.softCap === 'number' && Number.isInteger(body.softCap) && body.softCap > 0 && body.softCap < cap ? body.softCap : undefined
+      const seat = registry.assign({ base, prefer: body?.prefer ?? null, full: body?.full ?? null, cap, ...(softCap !== undefined ? { softCap } : {}), open }, Date.now())
       return new Response(seat, { status: seat === null ? 503 : 200, headers: { 'x-overflow': open ? 'on' : 'off' } })
     }
     if (path === '/overflow') {
@@ -1440,9 +1491,10 @@ export class RoomDO {
     }
     const now = Date.now()
     const presence = path === '/presence' ? registry.presence(now) : null
-    return new Response(JSON.stringify(presence
-      ? { ...presence, population: this.populationSnapshot(now, presence.byRecipe.length > 0) }
-      : registry.totals(now)), {
+    const body = presence
+      ? { ...presence, population: await this.populationSnapshot(now, presence.byRecipe.length > 0) }
+      : registry.totals(now)
+    return new Response(JSON.stringify(body), {
       headers: { 'content-type': 'application/json', 'cache-control': 'no-store' },
     })
   }
@@ -1574,15 +1626,28 @@ export class RoomDO {
       if (!att.info) {
         const info = room.info(peer)
         if (info) {
+          const now = Date.now()
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const caps = room.capabilitiesOf(peer)
-          ws.serializeAttachment({ ...att, info, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}), ...(caps.buildSync ? { buildSync: true as const } : {}) } satisfies Attachment)
-          if (state) this.stateWrittenAt.set(ws, Date.now())
+          const driving = room.drivingOf(peer)
+          ws.serializeAttachment({ ...att, info, pv: room.profileVersionOf(peer), ...(driving !== undefined ? { driving } : {}), heardAt: now, token: room.token(peer), page: room.pageOf(peer), ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}), ...(room.automatedOf(peer) ? { auto: true as const } : {}), ...(caps.alpineRelief4 ? { alpineRelief4: true as const } : {}), ...(caps.terrainRevision ? { terrainRevision: caps.terrainRevision } : {}), ...(caps.buildSync ? { buildSync: true as const } : {}) } satisfies Attachment)
+          if (state) this.stateWrittenAt.set(ws, now)
         }
       } else {
         // Cheap checks first (a bit and a number); the session and base64 state are copied only when a rewrite is due.
         const now = Date.now()
+        // The player changed vehicle, name, colours or driving state (or was muted or renamed):
+        // keep the socket's copy current at once. These are rare and budgeted by the room, so
+        // there is no throttle; a state costs one number compared.
+        const pv = room.profileVersionOf(peer)
+        const info = pv >= 0 && pv !== att.pv ? room.info(peer) : null
+        if (info) {
+          const driving = room.drivingOf(peer)
+          const { driving: _d, ...rest } = att
+          att = { ...rest, info, pv, heardAt: now, ...(driving !== undefined ? { driving } : {}) }
+          ws.serializeAttachment(att satisfies Attachment)
+        }
         const version = room.sessionVersionOf(peer)
         const pauseOrSessionChanged = room.pausedOf(peer) !== Boolean(att.paused) || (version >= 0 && version !== att.sv)
         if (pauseOrSessionChanged && now - (this.pauseWrittenAt.get(ws) ?? 0) >= ATTACHMENT_PAUSE_MS) {
@@ -1592,7 +1657,7 @@ export class RoomDO {
           const state = room.stateOf(peer)
           const kept = room.sessionOf(peer)
           const { paused: _was, state: _st, session: _s, sv: _v, ...rest } = att
-          ws.serializeAttachment({ ...rest, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
+          ws.serializeAttachment({ ...rest, heardAt: now, ...(room.pausedOf(peer) ? { paused: true } : {}), ...(state ? { state } : {}), ...(kept ? { session: kept.session, sv: kept.version } : {}) } satisfies Attachment)
           this.pauseWrittenAt.set(ws, now)
           if (state) this.stateWrittenAt.set(ws, now)
         } else if (!att.state || now - (this.stateWrittenAt.get(ws) ?? 0) >= 5_000) {
@@ -1600,7 +1665,9 @@ export class RoomDO {
           const state = room.stateOf(peer)
           this.stateWrittenAt.set(ws, now)
           if (state && state !== att.state) {
-            ws.serializeAttachment({ ...att, state } satisfies Attachment)
+            ws.serializeAttachment({ ...att, state, heardAt: now } satisfies Attachment)
+          } else if (now - (att.heardAt ?? 0) >= ATTACHMENT_HEARD_MS) {
+            ws.serializeAttachment({ ...att, heardAt: now } satisfies Attachment)
           }
         }
       }
@@ -1826,7 +1893,7 @@ export class RoomDO {
       const att = ws.deserializeAttachment() as Attachment | null
       const socketChannel = attachmentChannel(att)
       if (att) room.setPlayersTodayKey(this.peer(ws), readPlayersTodayDigest(att.pt), att.auto === true)
-      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, buildSync: att.buildSync === true })
+      if (att?.info) room.adopt(this.peer(ws), att.info, att.token, att.paused === true, att.session, att.voiceReady === true, att.state, socketChannel, att.page, { alpineRelief4: att.alpineRelief4 === true, terrainRevision: att.terrainRevision, buildSync: att.buildSync === true, ...(att.heardAt !== undefined ? { heardAt: att.heardAt } : {}) }, att.driving, att.pv !== undefined)
       else room.connect(this.peer(ws), socketChannel)
     }
     this.room = room

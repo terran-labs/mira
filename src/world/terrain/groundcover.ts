@@ -49,11 +49,11 @@ import { defineParam, params, worldLavaAltitude } from '../../../shared/params'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { markStaticCurveTree } from '../curve'
-import { FLORA, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
+import { FLORA, floraForLook, type Ground, type LayerSpec, type Plant, type PlantShape, matchFarShape, setTint, unit } from './flora'
 import { lavaSurfaceAt, riverStripAt } from './lava'
 import { BANK_RISE, RIVER_MARGIN } from '../water/riverBed'
 import { bankAllowsPlant, bankMarginNow } from './lavaBanks'
-import { KIND_VOLCANIC, worldSeaKind } from './settings'
+import { KIND_VOLCANIC, LOOK_ALPINE, worldSeaKind } from './settings'
 import { RIVER_WIDEN, waterRiverLines } from '../water/falls'
 import { inlandWaterFor, terrainBlendWidth, type GroundNode, type TerrainMaterial } from './material'
 import { pbrRocksActive } from './pbrTerrainPacks'
@@ -67,7 +67,8 @@ import { terrainSnowHeight } from './alpineIce'
 import { outdoorMinimum } from './alpineCliffs/surface'
 import { cachedCavity, sampleCavity } from './cavity'
 import { alpineRevision } from './settings'
-import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { ALPINE_VALLEY_START, alpineAscentActive, alpineLandscapeEnabled, alpineValleyActive, alpineValleyCover } from './alpineValley'
+import { bakeCanopyCover } from './canopyCover'
 import { alpineCanopyLine } from './alpineCanopy'
 import { SIERRA_PLANT_HEIGHT, SIERRA_TREE_LINE, freshwaterLakesOf, isMultiLakeWorld, nearestFreshwaterLake, sierraBankCover, sierraForestActive, sierraPad, sierraZoneSite, type SierraZoneSite } from './forestLayout'
 import { sierraBasinFrame, type SierraBasinFrame } from './glacialBasinFrame'
@@ -79,6 +80,7 @@ import { distanceToPolylineCapped } from './raster'
 import { archPierPositions } from './archLayout'
 import { PAD_VEGETATION_CLEAR, PAD_VEGETATION_FEATHER } from './roadConstants'
 import type { HeightSampler } from './sampler'
+import { permitsRoot } from './surface'
 
 // Registered in settings.ts, which has no renderer imports, so planet recipes, tests and
 // the server can set it without loading this file.
@@ -95,6 +97,8 @@ import {
   CLUMP_SHADE, CLUMP_SHADE_AT, CLUMP_SHADE_TOP, PUDDLE_DEPTH, PUDDLE_REACH, ROOT_SHARPNESS, type PuddleField, blendU, clumpShadeNode, puddleShadeNode,
   puddles, rootMixNode, seatDropNode, syncVegBlend, useMattePlantLighting, useRoughPlantLighting,
 } from './vegBlend'
+import { MIRE_LOOK } from '../weather/mireSporeVeil'
+import { aboveLiquid, flyReeds, mireFlyMaterial } from './mireFireflies'
 import { FireflyScare, applyFireflyParams, fireflies, fireflyMaterial } from './fireflies'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
 import { onCaptureClock } from '../../core/clock'
@@ -125,7 +129,7 @@ export function plantTop(geometry: THREE.BufferGeometry): number {
  * the height cap, sampled over many cells. For tests and reports.
  */
 export function coverHeights(look: number, treeLine = 100): { top: number; tallest: number; capped: number }[] {
-  const layers = (FLORA[look] ?? FLORA[0]).layers(treeLine)
+  const layers = floraForLook(look).layers(treeLine)
   return layers.map((spec) => {
     // A layer of several shapes reports its tallest: each shape is capped by its own top.
     const tops = layerShapes(spec).map((shape) => plantTop(shape.geometry))
@@ -629,7 +633,7 @@ class Batch {
   private readonly origin: THREE.InstancedBufferAttribute
   private readonly param: THREE.InstancedBufferAttribute
   private readonly tint: THREE.InstancedBufferAttribute
-  private readonly ground: THREE.InstancedBufferAttribute
+  readonly ground: THREE.InstancedBufferAttribute
   readonly originArr: Float32Array
   readonly paramArr: Float32Array
   readonly tintArr: Float32Array
@@ -844,6 +848,7 @@ export class MergedCover {
   /** Rows written for the last draw, and the vertices it drew: for tests and the lab. */
   private rowCount = 0
   private drawn = 0
+  private disposed = false
   private readonly sortKey: Uint8Array
   private readonly counts = new Int32Array(KEYS)
   private readonly scratch: Float32Array
@@ -881,8 +886,8 @@ export class MergedCover {
     const rowsNode: any = uniformArray(this.rows, 'vec4')
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const reachNode: any = uniformArray(this.reachRows, 'vec4')
-    const plantNode = storage(this.plants, 'vec4', this.plants.count).toReadOnly()
-    const shapeNode = storage(this.shapes, 'vec4', this.shapes.count).toReadOnly()
+    const plantNode = storage(this.plants, 'vec4').toReadOnly()
+    const shapeNode = storage(this.shapes, 'vec4').toReadOnly()
     // Which row this vertex belongs to: the last row starting at or before it, by binary
     // search (row starts never decrease; row 0 starts at 0).
     const found = Fn(() => {
@@ -1129,7 +1134,9 @@ export class MergedCover {
   }
   get drawnVertices(): number { return this.drawn }
 
-  dispose(): void {
+  dispose(deferMaterial = false): void {
+    if (this.disposed) return
+    this.disposed = true
     for (const b of this.batches) b.merged = null
     this.mesh.onBeforeRender = () => {}
     // StorageBufferAttributes are bound via storage() nodes rather than BufferGeometry attributes,
@@ -1137,9 +1144,22 @@ export class MergedCover {
     ;(this.plants as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
     ;(this.shapes as THREE.StorageBufferAttribute & { dispose?: () => void }).dispose?.()
     this.geometry.dispose()
-    this.material.dispose()
+    if (deferMaterial) {
+      // Stop live param/biome listeners now, and let retire() free the material with the mesh
+      // once the replacement meadow has drawn and reused its pipeline (#1133).
+      ;(this.material.userData.stopCoverListeners as (() => void) | undefined)?.()
+      const onMeshDispose = () => {
+        this.mesh.removeEventListener('dispose', onMeshDispose)
+        this.material.dispose()
+      }
+      this.mesh.addEventListener('dispose', onMeshDispose)
+    } else {
+      this.material.dispose()
+    }
   }
 }
+
+type BurrowSites = readonly { x: number; z: number; radius: number }[]
 
 class Layer {
   /**
@@ -1236,6 +1256,7 @@ class Layer {
   private readonly halfSize: number
   private readonly invCell: number
   private readonly maxIdx: number
+  private readonly turf?: { cavity: Float32Array; canopy: Float32Array | null }
   private readonly maxRoadF: number
   private readonly invBlockSpacing: number
   private readonly halfN: number
@@ -1271,6 +1292,8 @@ class Layer {
     /** The coverage map's offset against world cells, shared by every layer (#784). */
     private readonly coverOff: CoverOffset = { x: 0, z: 0 },
     private readonly rockAt?: RockField,
+    /** Where the large plants' trunks stand, read at each cell: they can arrive after the cover is planted. */
+    private readonly feet?: () => SceneryOccupancy | undefined,
   ) {
     this.kind = cover ? 'grass' : spec.motes ? 'motes' : 'plants'
     const glacial = isFreshwaterWorld(sampler.data)
@@ -1314,6 +1337,9 @@ class Layer {
     this.activePos = new Int32Array(count)
     this.activePos.fill(-1)
     const data = sampler.data
+    if (data.settings.look === LOOK_ALPINE && data.settings.alpineRelief === 4 && alpineLandscapeEnabled(data)) {
+      this.turf = { cavity: cachedCavity(data).cavity, canopy: bakeCanopyCover(data) }
+    }
     this.cells = Math.round(data.size / spec.spacing)
     this.pc = Math.max(1, Math.round(data.size * 0.012))
     this.rc = Math.max(1, Math.round(data.size * 0.004))
@@ -1535,6 +1561,19 @@ class Layer {
     this.queued.fill(0)
   }
 
+  /** Take away what already grows where these stand. Everything else stays as it is, so nothing is seen to grow back. */
+  clearUnder(feet: SceneryOccupancy): void {
+    if (this.spec.motes) return
+    // From the end: taking a slot out moves the last one into its place.
+    for (let i = this.activeCount - 1; i >= 0; i--) {
+      const s = this.activeSlots[i]
+      if (!feet.overlaps(this.slotOrigin[s * 3], this.slotOrigin[s * 3 + 2], SceneryCatalog.grass.radius)) continue
+      this.setActive(s, false)
+      this.writeCover(s, 0)
+      this.dirty = true
+    }
+  }
+
   /** Plant whatever is still due at the next update, however long that takes, as a new layer does. */
   plantAtOnce(): void { if (this.fullLeft > 0 || this.qCount > 0) this.filled = false }
 
@@ -1577,8 +1616,40 @@ class Layer {
   /** Plants further than the drawn reach plus this, in metres, are not sent to the GPU. */
   private get margin(): number { return BLOCK * this.spec.spacing }
 
+  // A crab may dig under an existing tuft. Omit just the roots inside
+  // the opening, leaving the seeded planting intact for when it fills in.
+  private mouths: BurrowSites = []
+  private readonly buried = new Set<number>()
+
+  setBurrows(sites: BurrowSites): void {
+    if (this.kind !== 'grass') return
+    this.mouths = sites
+    const previous = [...this.buried]
+    this.findBuried()
+    if (previous.length !== this.buried.size || previous.some(slot => !this.buried.has(slot))) this.redraw()
+  }
+
+  private findBuried(): void {
+    const { n, spacing } = this.spec
+    this.buried.clear()
+    for (const { x, z, radius } of this.mouths) {
+      const r = radius + .12
+      for (let j = Math.floor((z - r) / spacing); j <= (z + r) / spacing; j++) {
+        const row = wrapIndex(j + this.slotOffZ, n) * n
+        for (let i = Math.floor((x - r) / spacing); i <= (x + r) / spacing; i++) {
+          const slot = row + wrapIndex(i + this.slotOffX, n)
+          if (this.activePos[slot] < 0) continue
+          const dx = this.slotOrigin[slot * 3] - x, dz = this.slotOrigin[slot * 3 + 2] - z
+          if (dx * dx + dz * dz < r * r) this.buried.add(slot)
+        }
+      }
+    }
+  }
+
   /** Copy the slots where something grows into the instance attributes, and draw only those. */
   private compact(camX: number, camZ: number): void {
+    if (this.mouths.length) this.findBuried()
+    const skip = this.buried.size ? this.buried : null
     this.drawnX = camX
     this.drawnZ = camZ
     const { batches, activeCount } = this
@@ -1624,6 +1695,7 @@ class Layer {
         let fk = 0
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
+          if (skip?.has(s)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           const d2 = dx * dx + dz * dz
@@ -1660,6 +1732,7 @@ class Layer {
       } else {
         for (let idx = 0; idx < activeCount; idx++) {
           const s = active[idx]
+          if (skip?.has(s)) continue
           const s3 = s * 3
           const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
           if (dx * dx + dz * dz > far2) continue
@@ -1680,6 +1753,7 @@ class Layer {
     for (let b = 0; b < batches.length; b++) { batches[b].near.begin(); batches[b].far?.begin() }
     for (let idx = 0; idx < activeCount; idx++) {
       const s = active[idx]
+      if (skip?.has(s)) continue
       const s3 = s * 3
       const dx = sO[s3] - camX, dz = sO[s3 + 2] - camZ
       const d2 = dx * dx + dz * dz
@@ -1754,6 +1828,15 @@ class Layer {
       const t = raw <= 0 ? 0 : raw >= 1 ? 1 : raw
       field.splat(x, z, P[s * 4 + 1], 1 - 0.8 * t * t * (3 - 2 * t))
     }
+  }
+
+  updateMireFlies(eye: THREE.Vector3, clock: number, height: (x: number, z: number) => number, surface: (x: number, z: number) => number): void {
+    const batch = this.batches[0].near
+    if (!batch.drawn) return
+    flyReeds(batch, eye, clock, 40 * reachScale.value, height, surface)
+    batch.ground.clearUpdateRanges()
+    batch.ground.addUpdateRange(0, batch.drawn * 4)
+    batch.ground.needsUpdate = true
   }
 
   set visible(on: boolean) {
@@ -1844,26 +1927,32 @@ class Layer {
     if (caves && caves.length) {
       for (let i = 0; i < caves.length; i++) {
         const c = caves[i]
-        const cr = treadRad + c.clearRadius
-        let dx = cx - c.x
+        // Bare only at the pool's own edge: nothing stands over a spring (#819), and a wider clearing
+        // drew a bald ring round it. The stream beyond is kept clear by its drawn water.
+        const clear = c.poolRadius + 1.5
+        const cr = treadRad + clear
+        let dx = cx - c.poolX
         if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
-        let dz = cz - c.z
+        let dz = cz - c.poolZ
         if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.x, z: c.z, r2: c.clearRadius * c.clearRadius })
+        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: c.poolX, z: c.poolZ, r2: clear * clear })
       }
     }
     const spaceBases = data.spaceBases
     if (spaceBases && spaceBases.length) {
       for (let i = 0; i < spaceBases.length; i++) {
-        const sb = spaceBases[i]
-        // No boulders on the pad or its graded approach lanes (#542).
-        const clearR = Math.max(sb.plinthRadius + 4, sb.gradeRadius ?? 0)
-        const cr = treadRad + clearR
-        let dx = cx - sb.x
-        if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
-        let dz = cz - sb.z
-        if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
-        if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x: sb.x, z: sb.z, r2: clearR * clearR })
+        // No boulders on the pad or its graded approach lanes (#542), or on a landing that stands apart (#1251).
+        const sb = spaceBases[i], apart = sb.featured?.terrace
+        for (let k = apart ? 1 : 0; k >= 0; k--) {
+          const { x, z } = k ? apart! : sb
+          const clearR = k ? apart!.r : Math.max(sb.plinthRadius + 4, sb.gradeRadius ?? 0)
+          const cr = treadRad + clearR
+          let dx = cx - x
+          if (dx > halfWorld) dx -= worldSize; else if (dx < -halfWorld) dx += worldSize
+          let dz = cz - z
+          if (dz > halfWorld) dz -= worldSize; else if (dz < -halfWorld) dz += worldSize
+          if (dx * dx + dz * dz <= cr * cr) nearCaves.push({ x, z, r2: clearR * clearR })
+        }
       }
     }
 
@@ -2175,7 +2264,8 @@ class Layer {
       roadScale = 0.55 + 0.45 * t
     }
     if (!this.spec.motes && (this.forestOcc.overlaps(wx, wz, SceneryCatalog.grass.radius)
-      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
+      || this.mushrooms?.overlaps(wx, wz, SceneryCatalog.grass.radius)
+      || this.feet?.()?.overlaps(wx, wz, SceneryCatalog.grass.radius))) return false
     const archs = this.nearArchs
     if (archs.length) {
       const archEdgeCut = unit(h, 19) * 3
@@ -2297,6 +2387,7 @@ class Layer {
       }
     }
     if (!(p.scale > 0)) return Math.round(rootCover)
+    if (!this.spec.motes && !permitsRoot(this.sampler, wx, wz)) return false
     if (apron) p.scale = Math.min(p.scale, 0.44)
     p.scale *= roadScale * rockScale
     const batch = this.batches[p.shape] ?? this.batches[0]
@@ -2320,6 +2411,13 @@ class Layer {
     T[s * 3] = p.r; T[s * 3 + 1] = p.g; T[s * 3 + 2] = p.b
     const G = this.slotGround
     G[s * 4] = UP.x; G[s * 4 + 1] = UP.y; G[s * 4 + 2] = UP.z; G[s * 4 + 3] = g.rock
+    if (this.turf && g.rock === 0) {
+      // The clipmap fields wrap at resolution - 1. Use the nonpositive
+      // (no basalt) half of the rock channel, even across live pack changes.
+      const k = (iz < this.maxIdx ? iz : 0) * this.maxIdx + (ix < this.maxIdx ? ix : 0)
+      const hollow = Math.max(0, this.turf.cavity[k])
+      G[s * 4 + 3] = -(Math.round(hollow * 255) + (this.turf.canopy?.[k] ?? 0) * 0.5)
+    }
     this.writeCover(s, Math.round(Math.max(rootCover, 180 * Math.min(1.4, p.scale))))
     return true
   }
@@ -2680,7 +2778,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
           // Where this vertex stands: its own place so a wide plant's roots follow ground colour across it.
           const at = vec3(origin.x.add(turned.x.mul(blendU.x)), origin.y, origin.z.add(turned.z.mul(blendU.x)))
           const surface = look
-            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts)
+            ? look.groundSurface(at, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
             : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
           const soilCol = vec3(surface.col).toVar()
           // The ground as the terrain draws it here, the shade plants leave on it included.
@@ -2757,7 +2855,7 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
         const sz = size.toVar()
         If(sz.greaterThan(0.001), () => {
           const surface = look
-            ? look.groundSurface(origin, groundAttr.y, groundAttr.w, biomeOpts)
+            ? look.groundSurface(origin, groundAttr.y, groundAttr.w, biomeOpts, groundAttr)
             : { col: fallbackSoil as GroundNode, roughness: float(0.9) as GroundNode }
           const soilCol = vec3(surface.col).toVar()
           const col = vec3(soilCol).toVar()
@@ -2805,10 +2903,15 @@ function coverMaterialFrom(inputs: CoverInputs, look: TerrainMaterial | null, co
     if (id === vegBlend.def.id) rebuildCoverGraph()
   })
   const stopBiome = look?.onGroundBiomeChange?.(rebuildCoverGraph)
-  material.addEventListener('dispose', () => {
+  let listenersStopped = false
+  const stopListeners = () => {
+    if (listenersStopped) return
+    listenersStopped = true
     stopVegParam()
     stopBiome?.()
-  })
+  }
+  material.userData.stopCoverListeners = stopListeners
+  material.addEventListener('dispose', stopListeners)
   // Glow only where the geometry asks for it (hearts and tips), in the plant's own colour.
   // Pulses in slow waves that travel across the ground, so a grove breathes together.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -2931,6 +3034,12 @@ export class GroundCover implements System {
    * Perlin, so the cover's snow mask reads the same field the ground draws (#807). Set by ProceduralTerrain.
    */
   snowF16: () => boolean = () => false
+  /**
+   * The ground the large plants' trunks cover, once they are there: nothing small grows out of a
+   * trunk (#568). They load after the cover is planted. Set by ProceduralTerrain.
+   */
+  feet: () => SceneryOccupancy | undefined = () => undefined
+  private clearedFeet?: SceneryOccupancy
   private readonly group = new THREE.Group()
   private layers: Layer[] = []
   private material: THREE.MeshStandardNodeMaterial[] = []
@@ -3040,6 +3149,7 @@ export class GroundCover implements System {
     private readonly mushroomFootprints?: () => SceneryOccupancy | undefined,
     /** Draw every plant layer in one call (MergedCover): on WebGPU where the vertex stage may read storage buffers (coverMergeSupported). */
     private readonly mergeDraws = false,
+    private readonly liquidAt: (x: number, z: number) => number = () => seaLevel(),
   ) {
     this.group.name = 'groundcover'
     scene.add(this.group)
@@ -3171,10 +3281,26 @@ export class GroundCover implements System {
    * draw, and give every kind that does not grow round here one plant of no size to draw.
    */
   prepareCoveredDraw(): void {
+    this.finishPlanting()
+    this.awaitingFirstDraw = true
+    for (const layer of this.layers) for (const batch of layer.allBatches) batch.prepareCovered()
+  }
+
+  private awaitingFirstDraw = false
+
+  // A late room placement can move the lens after the covered draw. GroundCover.update
+  // runs before ChaseCamera.update, so even a settled layer can still be at the pad.
+  // The first render update sees the actual lens. Leave later driving on its usual budget.
+  renderUpdate(): void {
+    if (!this.awaitingFirstDraw) return
+    this.awaitingFirstDraw = false
+    this.finishPlanting()
+  }
+
+  private finishPlanting(): void {
     const slice = this.sliceMs
     this.sliceMs = Infinity
     try { this.update(0) } finally { this.sliceMs = slice }
-    for (const layer of this.layers) for (const batch of layer.allBatches) batch.prepareCovered()
   }
 
   /** Take up the cover.* settings if any changed. */
@@ -3197,6 +3323,12 @@ export class GroundCover implements System {
     if (!bend) { for (const b of benders) b.value.w = 0; anyBender.value = 0; swishTop.value = 0; swishBend.value = 0 }
     if (replant) { if (!this.replant()) this.rebuild() }
     else for (const l of this.layers) l.redraw()
+  }
+
+  private mouths: BurrowSites = []
+  setBurrows(sites: BurrowSites): void {
+    this.mouths = sites
+    for (const layer of this.layers) layer.setBurrows(sites)
   }
 
   /**
@@ -3543,10 +3675,10 @@ export class GroundCover implements System {
     // New layers start with their slots at the map's own grid.
     this.coverOff.x = 0; this.coverOff.z = 0
     ;(coverShift.value as THREE.Vector2).set(0, 0)
-    this.disposeLayers()
+    this.disposeLayers(true)
     this.clearCover()
     const data = this.sampler.data
-    const flora = FLORA[data.settings.look] ?? { layers: () => [], shade: 0xffffff }
+    const flora = floraForLook(data.settings.look)
     const ascent = alpineAscentActive(data)
     const glacial = isFreshwaterWorld(data)
     const sierra = sierraForestActive(data)
@@ -3574,6 +3706,7 @@ export class GroundCover implements System {
     })
     const tracks = roadsAreTracks(data.settings.look)
     this.plantedMushrooms = this.mushroomFootprints?.()
+    this.clearedFeet = this.feet()
     // The plant seed reshuffles placement and colour picks; 0 is the planet's own.
     const seed = data.seed * 31 + 77 + Math.round(terrainFloraSeed.value) * 7919
     const valley = !sierra && (ascent || alpineValleyActive(data))
@@ -3700,7 +3833,7 @@ export class GroundCover implements System {
       // Layers on the same grid share a material: it depends only on the treadmill's reach.
       const reach = spec.n * spec.spacing * 0.5
       let m: THREE.Material | undefined = spec.motes
-        ? (this.flyLook ??= fireflyMaterial(reach, reachScale))
+        ? (this.flyLook ??= data.settings.look === MIRE_LOOK ? mireFlyMaterial() : fireflyMaterial(reach, reachScale))
         : this.material.find((x) => x.userData.reach === reach)
       if (!m) {
         const made = coverMaterial(reach, this.look, this.coverTex)
@@ -3856,8 +3989,16 @@ export class GroundCover implements System {
               if (spec.forestFloor === 'litter') {
                 if (shore.gravel > 0.3) return 0
                 // Shed needles, twigs and cones under the crowns, thickest by the trunks.
-                const under = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root) * floor.soil
-                if (unit(hash, 22) >= Math.min(0.8, 0.78 * under * underAmount)) return 0
+                // A pine skirt can only increase the shade weight, up to one.
+                // Only rolls between those two bounds need a trunk lookup.
+                const roll = unit(hash, 22)
+                if (roll >= Math.min(0.8, 0.78 * floor.soil * underAmount)) return 0
+                const shade = smoothstep(0.32, 0.72, floor.shelter) * (0.55 + 0.45 * floor.root)
+                if (roll >= 0.78 * (shade * floor.soil) * underAmount) {
+                  if (floor.grove > 0.02) return 0
+                  const skirt = forestFloor?.pineLitter(x, z) ?? 0
+                  if (roll >= 0.78 * (skirt * floor.soil) * underAmount) return 0
+                }
                 plant.scale = 0.8 + 0.6 * unit(hash, 2)
                 setTint(plant, floor.dry > 0.5 ? 0xf0e6d6 : 0xdcd4c8, 0.16, hash)
                 return 0
@@ -4093,7 +4234,8 @@ export class GroundCover implements System {
           spec.grow(ground, hash, plant)
         },
       }
-      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt)
+      const layer = new Layer(plantedSpec, this.sampler, (seed + i * 1013) | 0, m, shading ? this.cover : null, tracks, this.plantedMushrooms, shading ? this.coverDirtyTiles : null, growForestFloor, frame, this.coverOff, spec.motes || spec.growsOnRock ? undefined : spec.ownRockRule ? cliffAt : rockAt, () => this.feet())
+      if (this.mouths.length) layer.setBurrows(this.mouths)
       // Lights are transparent: drawn after the ground and the plants, and sorted against the
       // water like every other transparent thing in the world. They fly over dry ground only.
       if (spec.motes) for (const mesh of layer.meshes) { mesh.renderOrder = 2; mesh.name = 'fireflies'; registerAcrossWater(mesh, 'above') }
@@ -4253,6 +4395,11 @@ export class GroundCover implements System {
     // The grottos were laid out afresh. In a rebuild of the ground they come before the cover, which is replanted
     // last: answering here as well planted it twice a brush stroke, the first time with a program of its own (#542).
     else if (!this.replantComing?.() && this.plantedMushrooms !== this.mushroomFootprints?.()) this.rebuild(true)
+    const feet = this.feet()
+    if (feet !== this.clearedFeet) {
+      this.clearedFeet = feet
+      if (feet) for (const l of this.layers) l.clearUnder(feet)
+    }
     // At zero nothing is drawn at all.
     this.group.visible = this.amount > 0
     shadeStrength.value = this.amount > 0 ? groundCoverShade.value : 0
@@ -4320,6 +4467,13 @@ export class GroundCover implements System {
       const amount = kind === 'grass' ? this.amount * this.budget.density : kind === 'motes' ? nightLife
         : l.undergrowth ? flowers * this.plantedUndergrowth : flowers
       const lChanged = l.follow(p.x, p.z, amount, this.treeLine, deadline, sea, this.getRiversBound, this.compactBudget)
+      if (kind === 'motes' && this.sampler.data.settings.look !== 0 && this.sampler.data.settings.look !== 5) {
+        const dry = aboveLiquid(p, this.liquidAt)
+        l.visible = dry
+        if (dry && night > 0 && this.sampler.data.settings.look === MIRE_LOOK) {
+          l.updateMireFlies(p, this.clock, this.heightAtBound, this.liquidAt)
+        }
+      }
       // Only the shading grass layer writes to this.cover; skip coverTex upload + mipmap regen when only flowers/motes scrolled.
       if (kind === 'grass' && lChanged) shadeChanged = true
       if (kind !== 'motes' && lChanged) plantsChanged = true
@@ -4506,6 +4660,8 @@ export class GroundCover implements System {
       p.travelX = fx
       p.travelZ = fz
     }
+    // A Zorb or body can reuse a wheel's slot from the previous frame.
+    p.shoulder = p.part = p.turnRate = undefined
     p.x = x; p.z = z; p.px = px; p.pz = pz; p.fx = fx; p.fz = fz; p.halfLength = halfLength; p.halfWidth = halfWidth; p.w = w
     return 'printed'
   }
@@ -4542,8 +4698,8 @@ export class GroundCover implements System {
     return { bend: swish.bendAt(x, z), push: swish.pushAt(x, z) }
   }
 
-  private disposeLayers(): void {
-    if (this.merged) this.dropMerged(this.merged)
+  private disposeLayers(deferMergedMaterial = false): void {
+    if (this.merged) this.dropMerged(this.merged, deferMergedMaterial)
     this.merged = null
     for (const l of this.layers) {
       if (l.kind === 'motes') for (const mesh of l.meshes) unregisterAcrossWater(mesh)
@@ -4552,8 +4708,8 @@ export class GroundCover implements System {
     this.layers = []
   }
 
-  private dropMerged(merged: MergedCover): void {
-    this.group.remove(merged.mesh); retire(merged.mesh); merged.dispose()
+  private dropMerged(merged: MergedCover, deferMaterial = false): void {
+    this.group.remove(merged.mesh); merged.dispose(deferMaterial); retire(merged.mesh)
   }
 
   private resetTransientEffects(): void {

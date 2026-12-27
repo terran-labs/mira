@@ -54,7 +54,7 @@ function* madeHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, mount: bool
   const wants = [worldLavaAltitude.value, seaFrozen(), !!ctx.arrival, ctx.asMade?.plants ?? ctx.asMade?.grove]
   let home = homes.get(recipe.family)
   if ((own && mount) || !home || !sameValue(home.for, wants)) {
-    const clear = own ? ctx.clear : madeClear(made), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, clear)
+    const clear = own ? ctx.clear : ctx.asMade?.clear ?? madeClear(made), arrival = own && mount ? ctx.arrival : ctx.arrival && new Arrival(made, ground, clear)
     const plan = yield* finished(recipe.plan(own ? { ...ctx, arrival } : { ...ctx, ...ctx.asMade, data: made, sampler: ground, clear, arrival }))
     homes.set(recipe.family, home = { for: wants, plan, taken: arrival?.taken })
   }
@@ -91,8 +91,8 @@ const madeClear = (made: TerrainData) => {
   return (x: number, z: number, radius: number): boolean => !forest.overlaps(x, z, radius)
 }
 
-function untouchedIn({ data, sampler, clear }: WorldFaunaContext): Untouched {
-  const ground = madeGround(sampler), made = ground.data, before = madeClear(made)
+function untouchedIn({ data, sampler, clear, asMade }: WorldFaunaContext): Untouched {
+  const ground = madeGround(sampler), made = ground.data, before = asMade?.clear ?? madeClear(made)
   return (x, z, radius) => {
     const n = Math.ceil(radius / LOOK)
     for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) {

@@ -5,7 +5,6 @@
  * and the lake, pools and rivers. No renderer imports, so tests read it directly.
  */
 import { Vector3 } from 'three/webgpu'
-import { drain } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import { lavaSurfaceAt } from './lava'
 import { paletteFor, SEA_ICE } from './palettes'
@@ -41,21 +40,21 @@ const mixHex = (a: number, b: number, t: number): number => {
   )
 }
 
-/**
- * Bake the grid, row by row from the north-west corner (x and z from -size/2). About 65,000
- * height, slope and liquid reads: 15 to 40 ms on a desktop, once per world and seed.
- */
-export function bakeMapColours(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
+/** A new world needs its first picture immediately. */
+export function bakeMapColours(...args: Parameters<typeof mapColourSteps>): Uint32Array {
+  const steps = mapColourSteps(...args)
+  for (;;) {
+    const row = steps.next()
+    if (row.done) return row.value
+  }
+}
+
+/** Yield between rows so a settled sea can be painted over several frames. */
+export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>,
   /** `open`: on a frozen sea, true where an open lead leaves water (#892). */
   sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
   /** The river lines the water is drawn at (falls.ts waterRiverLines); planned lines if undefined. */
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Uint32Array {
-  return drain(mapColourSteps(data, sampler, sea, rivers, layers))
-}
-
-/** The same, a quarter of the grid a step: after a brush stroke it is baked while somebody plays (#542). */
-export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 'heightAt' | 'normalAt'>, sea: { sea: number; lava: boolean; frozen: boolean; snow: number; open?: (x: number, z: number) => boolean },
-  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<undefined, Uint32Array> {
+  rivers?: readonly (readonly { x: number; y: number; z: number }[])[], layers?: MapSurface): Generator<void, Uint32Array> {
   const n = MAP_GRID, invN = 1 / n, size = data.size, pal = paletteFor(data.settings.look), dry = data.settings.dry > 0
   const summit = Math.max(1, data.layout.summitHeight), invSummit = 1 / summit
   const out = new Uint32Array(n * n), normal = new Vector3()
@@ -157,6 +156,7 @@ export function* mapColourSteps(data: TerrainData, sampler: Pick<HeightSampler, 
       }
       out[rowOffset + ix] = c
     }
+    yield
   }
   return out
 }

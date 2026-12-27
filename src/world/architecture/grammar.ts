@@ -86,7 +86,24 @@ export interface ArchPalette {
   readonly ground: string
 }
 
-export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert' | 'volcanic', ArchPalette>> = {
+export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'desert' | 'volcanic' | 'moon', ArchPalette>> = {
+  moon: {
+    id: 'moon',
+    label: 'Lunar Silver',
+    shell: '#eaf2fc',
+    deck: '#bacce2',
+    glass: '#8fb6ef',
+    glow: '#91bcff',
+    trim: '#465670',
+    accent: '#b8d4f8',
+    foliage: '#7493be',
+    soil: '#434e62',
+    blossom: '#d6e6ff',
+    mist: '#a4c7fa',
+    skyTop: '#121925',
+    skyHorizon: '#415373',
+    ground: '#616b79',
+  },
   mire: {
     id: 'mire',
     label: 'Mire Bioluminescent Sanctuary',
@@ -177,6 +194,7 @@ export const ARCH_PALETTES: Readonly<Record<'mire' | 'utopian' | 'alpine' | 'des
 /** Pick an architectural palette harmonised with a Mira biome look index (0..9). */
 export function paletteForLook(look: number): ArchPalette {
   switch (Math.round(look)) {
+    case 7: return ARCH_PALETTES.moon
     case 8: return ARCH_PALETTES.mire
     case 2:
     case 4: return ARCH_PALETTES.alpine
@@ -378,6 +396,8 @@ export interface SpireSpec {
   readonly height: number
   readonly fins: number
   readonly haloRings: number
+  /** Scale of the orbital sculpture carried by a lunar mast, in metres. */
+  readonly orreryRadius?: number
   readonly leanX?: number
   readonly leanZ?: number
 }

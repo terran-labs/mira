@@ -23,7 +23,7 @@ import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
+import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src/world/terrain/fireFlora/layout'
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
@@ -66,10 +66,9 @@ function world(planet: string, seed: number) {
   const water = (x: number, z: number, of: TerrainData) => lavaSurfaceAt(of.lava, wrapCoord(x, of.size), wrapCoord(z, of.size), sea)
   /** `scene`: one of its own for another player. */
   const context = (scene = new THREE.Scene(), sampler = ground): WorldFaunaContext => {
-    const { data } = sampler, { lava, size } = data, forest = forestOccupancy(data)
-    const banks = { worldSize: size, strips: lava.rivers.map(r => ({ points: r.points, half: r.width * .5 })), discs: [...lava.pools, ...(lava.lake ? [lava.lake] : [])] }
-    const asMade = planet === 'volcanic' ? { plants: fireLaid(sampler, water, FIRE_BANK_MARGIN).map(fireFootprint) } : undefined
-    const flora = asMade ? { plants: data.made ? fireSites(sampler, water, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
+    const { data } = sampler, forest = forestOccupancy(data), { liquid, banks } = fireBaseGround(sampler)
+    const asMade = planet === 'volcanic' ? { plants: fireLaid(sampler).map(fireFootprint) } : undefined
+    const flora = asMade ? { plants: data.made ? fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN).map(fireFootprint) : asMade.plants, asMade }
       : planet === 'swamp' ? { grove: { waterAt: water, grottos: [], plants: mireSites(sampler, water, []) }, asMade: { grove: { waterAt: water, grottos: [], plants: mireLaid(sampler, water, []) } } } : {}
     const game = { scene, camera: new THREE.PerspectiveCamera(), isPaused: false, add() {}, remove() {} } as unknown as Game
     return {

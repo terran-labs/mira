@@ -60,11 +60,12 @@ describe('Alpine geomorphology (#807)', () => {
     }
   })
 
+  // Updated for #1157 steep-pit grading inside alpineGeomorph (pre-Sierra rev 0/1 and relief 0..3 stay unchanged).
   it.each([
-    [4, 2844475420],
-    [7, 181334164],
-    [373048, 825406717],
-  ] as const)('seed %i: bit-for-bit deterministic heightfield checksum matches #807 baseline', (seed, expected) => {
+    [4, 2603973941],
+    [7, 3975833640],
+    [373048, 2617344261],
+  ] as const)('seed %i: bit-for-bit deterministic heightfield checksum matches #807+#1157 baseline', (seed, expected) => {
     const settings = alpine(seed, 1)
     const data = generateTerrain(seed, settings, { passes: [shapePass, alpineGeomorphPass] })
     expect(terrainChecksum(data)).toBe(expected)

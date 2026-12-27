@@ -82,7 +82,8 @@ import { serveStable } from './serve-stable.mjs'
 
 /**
  * The scenes. A new biome or cast is one entry. heading is radians from the spawn pad; drive
- * scenes weave with the given steering amplitude at full throttle.
+ * scenes weave with the given steering amplitude at full throttle. `at` is [x, z] in metres for a
+ * scene that starts somewhere other than the pad.
  */
 export const SCENES = {
   'alpine-drive': { planet: 'alpine', seed: 4, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Alpine seed 4 from the first pad: throttle and a slow weave, no bots.' },
@@ -104,6 +105,8 @@ export const SCENES = {
   'glow-worm-sea-cave': { planet: 'archipelago', seed: 8526, vehicle: 'hovercraft', place: [455.7, 750.6, 1], motion: 'parked', bots: 0, heading: 5.105, timeOfDay: 23.7, note: 'Archipelago seed 8526, afloat in a sea cave under glow worms and over their reflections.' },
   'archipelago-drive': { planet: 'archipelago', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Archipelago seed 1: the drive scene over a water-heavy planet.' },
   'volcanic-drive': { planet: 'volcanic', seed: 1, motion: 'drive', bots: 0, heading: 0, timeOfDay: 16.5, note: 'Volcanic seed 1: lava, glow and particles.' },
+  // On the ice beside a basin, looking over its slabs (#1019): for --toggle floes.
+  'glacial-floes': { planet: 'ice', seed: 373048, motion: 'parked', bots: 0, place: [715.6, -51.2], heading: -2.618, timeOfDay: 12, note: 'Glacial seed 373048, parked on the ice 10 m from open water, facing 14 floes, the widest 74 m across and 211 m off.' },
 }
 
 export const TARGETS = new Set(['desktop', 'android-chrome', 'android-webview'])
@@ -121,6 +124,7 @@ const SETTLE_STEPS = 50, MEASURE_STEPS = 300, WEAVE = 0.35, WEAVE_PERIOD_STEPS =
 
 // Toggles: [turn off, turn back on]. `S` is window.mira; __base holds each param's value at the
 // start of the block pair, so "on" restores whatever the level set.
+// `check` (optional) is read after each state's blocks and ends the run when it returns a reason. `alone` refuses other toggles.
 const P = (id, v) => `S.params.set(${JSON.stringify(id)}, ${JSON.stringify(v)})`
 const RESTORE = id => `S.params.set(${JSON.stringify(id)}, window.__base[${JSON.stringify(id)}])`
 const param = (id, off) => ({ off: P(id, off), on: RESTORE(id), ids: [id] })
@@ -136,6 +140,8 @@ export const FEATURES = {
   bloom: param('post.bloom', 0), heat: param('post.heat', 0), temporal: param('post.temporal', false), ao: param('post.ao', 0), contact: param('post.contact', 0),
   clouds: param('post.clouds', 0), flare: param('post.flare', 0), motionBlur: param('post.motionBlur', 0), shafts: param('post.shafts', 0),
   fogBanks: param('gfx.fogBanks', 0), headlightCones: param('light.headlightCones', 0), groundPools: param('light.groundPools', 0), skyReflection: param('light.skyReflection', 0),
+  // No ice floes at all, drawn or solid: the world plans them again on the change, inside the block's settling second.
+  floes: multi([['sea.floes.perBasin', 0], ['sea.floes.perLead', 0]]),
   waterDetail: param('water.detail', false), waterRipples: param('water.ripples', false), caustics: param('water.caustics', 0), seabedLife: param('water.seabedLife', 0),
   terrainDetailNormal: param('terrain.detailNormal', 0), groundCover: param('cover.density', 0), vehicleShading: param('gfx.vehicleShading', 0), tyreMarks: param('gfx.tyreMarks.strength', 0),
   glowWorms: param('caves.glowWorms', false), glowSilk: param('gfx.glowWormSilk', 0),
@@ -156,6 +162,25 @@ export const FEATURES = {
   // Pixel ratio, set straight on the renderer and put back.
   '+dpr1.25': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.25)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
   '+dpr1.5': { off: 'window.__pr = S.game.renderer.getPixelRatio(); S.game.renderer.setPixelRatio(1.5)', on: 'S.game.renderer.setPixelRatio(window.__pr)' },
+  // The cloud and mist fade of a level change (post.cloudHandover, #824), held half way: "off" is the held state, with the
+  // painted sky and the marched clouds both drawn, as every frame of a real fade has them. No setting can stop a fade, so
+  // this writes a length far past the setting's own limit and puts both fades at their middle.
+  // Give the level that marches clouds first, then the one below it: --levels 3,2 on a desktop, 4,3 on a phone. The lower
+  // level then draws on the upper one's graph, as an automatic drop does. Another toggle in the same run would be
+  // measured on that kept graph too, so this one runs by itself.
+  cloudFade: {
+    alone: true, ids: ['post.cloudHandover'],
+    off: `const c = S.game.postChain; S.params.get('post.cloudHandover').value = 1e9
+      c.cloudHandover.progress = 0.5; c.mistHandover.progress = 0.5`,
+    on: `const c = S.game.postChain; c.isAutoDropEligible = () => true
+      S.params.get('post.cloudHandover').value = window.__base['post.cloudHandover']; c.skipHandovers()`,
+    // Read after every block. A held frame that drew only one of the two skies would report a fade that costs nothing.
+    check: `const c = S.game.postChain, cloud = c.cloudHandover, mist = c.mistHandover, half = f => Math.abs(f.share - 0.5) < 0.001
+      const marches = !!c.built?.clouds, volume = !!c.built?.froxelFog
+      if (state === 'off') return !marches ? 'no marched clouds were drawn: is the level that has them listed first?'
+        : !half(cloud) ? 'the clouds stand at ' + cloud.share + ', not half way' : volume && !half(mist) ? 'the mist stands at ' + mist.share + ', not half way' : ''
+      return cloud.fading || mist.fading ? 'a fade is still running' : S.params.get('post.clouds').value > 0 && !marches ? 'this level asks for marched clouds and none were drawn' : ''`,
+  },
   // Every CSS backdrop-filter (the frosted controls over the canvas) off.
   backdrop: { off: `if (!document.getElementById('__nobd')) { const st = document.createElement('style'); st.id = '__nobd'; st.textContent = '* { backdrop-filter: none !important; -webkit-backdrop-filter: none !important }'; document.head.append(st) }`, on: `document.getElementById('__nobd')?.remove()` },
   // CSS animations running in play paused.
@@ -316,6 +341,7 @@ export function parseArgs(argv) {
   const toggles = (single.get('toggle') ?? '').split(',').filter(Boolean)
   for (const t of toggles) if (!FEATURES[t]) throw new Error(`Unknown toggle ${t}; --list shows them`)
   if (toggles.length && arms.length > 1) throw new Error('--toggle runs within one arm; omit extra --arm entries')
+  if (toggles.length > 1) for (const t of toggles) if (FEATURES[t].alone) throw new Error(`--toggle ${t} runs by itself; leave the others out`)
 
   return {
     list: false,
@@ -694,13 +720,20 @@ function rigInstall(scene) {
   q.setAuto(false)
   q.manualChange = (_level, apply) => apply()
   const rig = window.__rig = { frames: [], gpu: null, pending: false, recording: false }
-  const timer = !!r.hasFeature?.('timestamp-query') && scene.gpuTimer
-  r.backend.trackTimestamp = timer
+  const timer = scene.gpuTimer && g.profiler.createGpuTimer(r)
+  let timing = false
   // Wrap, never replace: quality.frame also eases the post budget and writes late presets.
   const original = q.frame
   q.frame = function (m, judge) {
     if (rig.recording) rig.frames.push({ ms: m.frameMs, gpu: rig.gpu, calls: m.drawCalls, tris: m.triangles, phys: m.physicsMs })
-    if (timer && !rig.pending) { rig.pending = true; r.resolveTimestampsAsync().then(v => { rig.gpu = v }).catch(() => {}).finally(() => { rig.pending = false }) }
+    if (timer && !rig.pending) {
+      if (!timing) { timer.begin(); timing = true }
+      else {
+        timing = false
+        rig.pending = true
+        timer.end().then(v => { rig.gpu = v?.delta ?? null }).catch(() => { rig.gpu = null }).finally(() => { rig.pending = false })
+      }
+    }
     return original.call(this, m, judge)
   }
   // First in every physics step: the player's input from the plan, by step number.
@@ -714,7 +747,7 @@ function rigInstall(scene) {
     },
   }
   g.add(rig.driver, g.systems[0])
-  return { backend: g.backend, gpuTimer: timer, audioHz: S.audio?.context?.sampleRate ?? null, audioState: S.audio?.context?.state ?? 'none', dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], userAgent: navigator.userAgent }
+  return { backend: g.backend, gpuTimer: !!timer, audioHz: S.audio?.context?.sampleRate ?? null, audioState: S.audio?.context?.state ?? 'none', dpr: devicePixelRatio, viewport: [innerWidth, innerHeight], userAgent: navigator.userAgent }
 }
 
 /** Crowd scenes: wait for the bots, take their brains away and park them in view. */
@@ -1110,6 +1143,8 @@ async function main() {
                 loadedOrigin: info.loadedOrigin, buildId: info.buildId, buildVersion: info.buildVersion, buildCommit: info.buildCommit,
                 nativeVersion: info.nativeVersion, webviewPackage: info.webviewPackage,
               }))
+              const wrong = f.check && await page.evaluate(({ code, state }) => new Function('S', 'state', code)(window.mira, state), { code: f.check, state })
+              if (wrong) throw new Error(`${toggle} at level ${info.level}, ${state}: ${wrong}`)
             }
           }
         })

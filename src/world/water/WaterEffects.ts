@@ -101,7 +101,7 @@ export class WaterEffects implements System {
     })
     this.underwater=new Underwater(game,terrain);this.bubbles=new UnderwaterBubbles(game.scene,terrain,game.camera)
     this.motes=new Motes(game.scene);this.waterline=new Waterline(game.scene)
-    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera)
+    this.fauna=new AbyssalFauna(game.scene,terrain,game.camera,true)
     setActiveAbyssalFauna(this.fauna)
     this.unregen=terrain.onRegenerate?.(()=>this.resetForWorld())
     this.hideUnusedLiquidMeshes()
@@ -113,7 +113,18 @@ export class WaterEffects implements System {
     // A shot hitting the surface splashes through the same sprays (splash.ts).
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
-    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass))
+    setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
+      (at,radius)=>this.spray.bodyFoam(at,radius),
+      (at,yaw,side)=>{
+        // Small feet kick a fan backwards. A vehicle entry would throw a two metre crown.
+        this.ripples.splash(at.x,at.z,.26,.19)
+        const c=Math.cos(yaw), s=Math.sin(yaw)
+        for (let i=0;i<6;i++) {
+          const back=.44+.28*i, across=side*(.14+i*.16)
+          this.spray.tyreDrop(at,-back*c+across*s,1.24+.25*(i%3),back*s+across*c,.027+i*.003)
+        }
+        this.spray.bodyFoam(at,.21)
+      })
     // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
@@ -487,6 +498,10 @@ export class WaterEffects implements System {
     }
   }
   private sortedFrame=-1
+  warmCpuDuringBatch(yieldFrame:(label:string)=>Promise<void>){
+    return this.fauna.mantaRig.shapeJob.covered(yieldFrame,'manta wings')
+  }
+
   discoverCoveredHelpers(){if(this.hasWaterNow())this.ripples.prepareCovered(true);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1;this.prepareWorldDraw()}
   prepareCoveredDraw(){if(this.hasWaterNow())this.ripples.prepareCovered(false);this.prepareClimb();this.underwater.update(0,0);syncWaterHalves();this.sortedFrame=-1}
   // Spray draws only what it has (Spray.settleDrawn), decided here after every system has emitted.

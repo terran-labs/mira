@@ -535,6 +535,25 @@ export function evaluateBeaverLodgePose(
   return out
 }
 
+/** The log and its two ends give every client the same axis for a shorter
+ * swimming loop when a parked vehicle occupies part of the water. */
+export function otterLoop(home: { x:number; z:number; radius:number }, log: SunkenLogAnchor | undefined, scale:number) {
+  // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
+  let ax = 1, az = 0
+  let cx = home.x, cz = home.z
+  if (log) {
+    cx = (log.start.x + log.end.x) * 0.5
+    cz = (log.start.z + log.end.z) * 0.5
+    const dx = log.end.x - log.start.x, dz = log.end.z - log.start.z
+    const len = Math.hypot(dx, dz)
+    if (len > 0.2) { ax = dx / len; az = dz / len }
+  }
+  const reach = otterReach(home.radius), size = 0.85 + 0.15 * scale
+  const rx = reach.along * size
+  const rz = reach.across * 2 * size
+  return { cx,cz,ax,az,rx,rz,fraction:1 }
+}
+
 export interface CuriousUnderwaterGuest {
   readonly x: number
   readonly y: number
@@ -559,6 +578,7 @@ export function evaluateRiverOtterPose(
   scale: number,
   guest: CuriousUnderwaterGuest | undefined,
   out: AquaticPose,
+  loop?: ReturnType<typeof otterLoop>,
 ): AquaticPose {
   const safeT = Number.isFinite(t) ? t : 0
   const safePhase = Number.isFinite(phase) ? phase : 0
@@ -568,25 +588,14 @@ export function evaluateRiverOtterPose(
   // Back-floating calm spell from 25 s to 37 s; sinuous underwater corkscrew swim otherwise.
   const backFloat = smooth01((localT - 25) / 2.4) * (1 - smooth01((localT - 35.5) / 2.2))
 
-  // Lemniscate / figure-8 loop aligned with the sunken log axis when present.
-  let ax = 1, az = 0
-  let cx = home.x, cz = home.z
-  if (log) {
-    cx = (log.start.x + log.end.x) * 0.5
-    cz = (log.start.z + log.end.z) * 0.5
-    const dx = log.end.x - log.start.x, dz = log.end.z - log.start.z
-    const len = Math.hypot(dx, dz)
-    if (len > 0.2) { ax = dx / len; az = dz / len }
-  }
+  const {cx,cz,ax,az,rx,rz,fraction} = loop ?? otterLoop(home,log,safeScale)
   const px = -az, pz = ax
   const aSpeed = 0.24 * (1 - 0.82 * backFloat)
   const theta = (safeT + safePhase * 1.37) * 0.24
-  // Slow the angular progression visually during back-float by easing the sample angle.
-  const reach = otterReach(home.radius), size = 0.85 + 0.15 * safeScale
-  const rx = reach.along * size
-  const rz = reach.across * 2 * size
-  const u = Math.sin(theta) * rx
-  const v = Math.sin(2 * theta) * 0.5 * rz
+  const u = Math.sin(theta) * rx * fraction
+  const v = Math.sin(2 * theta) * 0.5 * rz * fraction
+  // A newly parked vehicle can shorten the track in one frame. Keep the
+  // same swimming pitch and heading while the animal steers into it.
   const du = Math.cos(theta) * rx * 0.24
   const dv = Math.cos(2 * theta) * rz * 0.24
 
@@ -605,7 +614,7 @@ export function evaluateRiverOtterPose(
   const safeSwimY = Math.max(fY + 0.38, Math.min(sY - 0.42, sY - swimDepth))
   const floatY = sY - 0.06
   let y = lerp(safeSwimY, floatY, backFloat)
-  let dy = Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
+  const dy = -Math.cos(theta * 2.0 + 0.8) * 0.55 * 0.48 * (1 - backFloat)
 
   // Curious underwater visit: if a patient player is underwater nearby, curve smoothly past them!
   let curiousBlend = 0

@@ -37,7 +37,6 @@ function makeDummyColor(): THREE.DataTexture {
 function makeDummyDepthTarget(): { target: THREE.RenderTarget; depth: THREE.DepthTexture } {
   const depth = new THREE.DepthTexture(1, 1)
   depth.name = 'ride-hull-dummy-depth'
-  depth.isRenderTargetTexture = true
   depth.wrapS = THREE.ClampToEdgeWrapping
   depth.wrapT = THREE.ClampToEdgeWrapping
   // Attach to a 1x1 single-sample RenderTarget (samples: 0) so WebGPU never infers
@@ -547,7 +546,6 @@ export class RideHullOverlayPass {
       const depthTex = new THREE.DepthTexture(w, h)
       depthTex.name = 'ride-hull-depth'
       depthTex.type = depthType
-      depthTex.isRenderTargetTexture = true
       depthTex.wrapS = THREE.ClampToEdgeWrapping
       depthTex.wrapT = THREE.ClampToEdgeWrapping
       stampSwappableTexture(rt.texture, false)
@@ -692,7 +690,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Warm the `?post=off` / Minimal direct-canvas fallback quad asynchronously behind cover at
+   * Warm the `?post=off` direct-canvas fallback quad asynchronously behind cover at
    * 1x1 viewport with dummy transparent textures (zero visible output, zero hull target allocation, #782).
    */
   warmFallback(renderer: THREE.WebGPURenderer): void {
@@ -725,7 +723,7 @@ export class RideHullOverlayPass {
   }
 
   /**
-   * Direct-canvas fallback composite when PostChain is off (?post=off, Minimal, or postChain === null).
+   * Direct-canvas fallback composite when PostChain is off (?post=off, or postChain === null).
    * Renders the isolated hull buffer, then blends a single fullscreen quad onto the canvas.
    */
   renderFallback(renderer: THREE.WebGPURenderer, scene: THREE.Scene, camera: THREE.Camera): void {

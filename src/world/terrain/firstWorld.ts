@@ -90,9 +90,9 @@ export class FirstWorld {
     if (!this.waiting) await afterFrame()
   }
 
-  /** Other work of the start, in pieces like the world's. */
-  async pieces(job: Generator<SliceStep, unknown>): Promise<void> {
-    await this.inPieces(job, this.turn)
+  /** Other work of the start, in pieces like the world's, and what it made. */
+  async pieces<T>(job: Generator<SliceStep, T>): Promise<T | undefined> {
+    return (await this.inPieces(job, this.turn))?.world
   }
 
   async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {

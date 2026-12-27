@@ -6,6 +6,7 @@ import { buildGrottoContactShape, GROTTO_HEIGHT } from '../../src/world/terrain/
 import { Grottos } from '../../src/world/terrain/Grottos'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
 import { SPECIES } from '../../src/world/terrain/forest'
 import { expect, it } from 'vitest'
@@ -54,17 +55,20 @@ async function crossMushroom(mushroom: MushroomContact, upgraded: boolean, copie
 it('a grounded buggy drives into a planted young cap, leaves the ground and clears the stand', async () => {
   const { bed, b } = await spawn(), world = bed.game.world
   const before = mushroomSpringUpgrade.value, previousQuality = qualityLevel.value
-  qualityLevel.value = 5 // Draw every young plant selected by the layout.
-  mushroomSpringUpgrade.value = 1
-  const data = sharedTerrain(1, currentTerrainSettings())
-  // Flat dry ground isolates the response from a terrain jump. Production Grottos
-  // still chooses the sites, plant ages, model variants, species and colliders.
-  const sampler = Object.assign(new HeightSampler(data), {
-    heightAt: () => 0, normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
-  })
-  const camera = new THREE.PerspectiveCamera()
-  const grottos = new Grottos(bed.game.scene, world, sampler, camera, () => -10, () => false)
+  const savedParams = params.snapshot('all')
+  let grottos: Grottos | undefined
   try {
+    qualityLevel.value = 5 // Draw every young plant selected by the layout.
+    mushroomSpringUpgrade.value = 1
+    applyPlanet('swamp', 1)
+    const data = sharedTerrain(1, currentTerrainSettings())
+    // Flat dry ground isolates the response from a terrain jump. Production Grottos
+    // still chooses the sites, plant ages, model variants, species and colliders.
+    const sampler = Object.assign(new HeightSampler(data), {
+      heightAt: () => 0, normalAt: (_x: number, _z: number, out: THREE.Vector3) => out.set(0, 1, 0),
+    })
+    const camera = new THREE.PerspectiveCamera()
+    grottos = new Grottos(bed.game.scene, world, sampler, camera, () => -10, () => false)
     const sites = grottos.layout()
     // Enter the stand from outside on its unobstructed side.
     const site = sites.find(s => s.plants.some(p => p.scale <= .9 && p.z === Math.max(...s.plants.map(p => p.z))))!
@@ -74,20 +78,27 @@ it('a grounded buggy drives into a planted young cap, leaves the ground and clea
     b.teleport(new THREE.Vector3(plant.x + .15, 1.5, plant.z + 9), 0)
     camera.position.set(plant.x, 3, plant.z + 6)
     grottos.update()
-    bed.run(1, () => grottos.interact(b.body, FIXED_DT))
+    bed.run(1, () => grottos!.interact(b.body, FIXED_DT))
     expect(grottos.drawn().plants.some(p => p.x === plant.x && p.z === plant.z)).toBe(true)
     expect(b.wheelsGrounded).toBe(4)
     let kick = false, airborne = false, cleared = false
     bed.game.input.state.y = 1
     bed.run(3, () => {
       const prior = b.body.linvel().y, z = b.body.translation().z
-      grottos.interact(b.body, FIXED_DT)
+      grottos!.interact(b.body, FIXED_DT)
       if (!cleared && b.body.linvel().y > prior + .01) kick = true
       if (kick && !b.wheelsGrounded) airborne = true
       if (z < plant.z - 2) cleared = true
     })
     expect({ kick, airborne, cleared }).toEqual({ kick: true, airborne: true, cleared: true })
-  } finally { grottos.dispose(); qualityLevel.value = previousQuality; mushroomSpringUpgrade.value = before; b.dispose(); world.free() }
+  } finally {
+    grottos?.dispose()
+    params.applySnapshot(savedParams)
+    qualityLevel.value = previousQuality
+    mushroomSpringUpgrade.value = before
+    b.dispose()
+    world.free()
+  }
 })
 
 it("a driven buggy flexes an elder less than a mature stem and stays upright", async () => {

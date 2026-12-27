@@ -28,7 +28,7 @@ import { FIXED_DT } from '../../core/physics'
 import type { Terrain } from '../../world/Terrain'
 import { atmosphereValue } from '../../world/weather/params'
 import { jetCruiseSpeed, jetTerrainClearance, jetTowClearance } from '../params'
-import type { DriveGoal, NavProfile, Pilot, PilotStatus } from './types'
+import type { DriveGoal, NavProfile, Pilot, PilotStatus, StandingThing } from './types'
 
 /** Tuning, shared by every jet pilot. Values a lead might put on sliders. */
 export const jetPilotTuning = {
@@ -136,6 +136,8 @@ function headingError(fx: number, fz: number, dx: number, dz: number): number {
   return Math.atan2(fx * dz - fz * dx, fx * dx + fz * dz)
 }
 
+const NOTHING_STANDING: readonly StandingThing[] = []
+
 export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
   const profile: NavProfile = {
     maxGrade: Infinity, liquid: 'ignored', flies: true, roadCost: 1, cruiseAltitude: jetPilotTuning.cruiseAltitude,
@@ -181,14 +183,53 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z) ? undefined : terrain.liquidHeightAt?.(x, z)
     return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
   }
+  /** What stands on the ground near the way (`DriveGoal.standing`), read by the look ahead only. */
+  let standing: readonly StandingThing[] = NOTHING_STANDING
+  /** How far off the place it is going to is (`DriveGoal.placeAt`). */
+  let placeAt = Infinity
+  /** How far on a hovering jet reads what stands there, m: no further than where it comes to rest, or than it needs to stop. */
+  let readTo = Infinity
   // Still-surface lookup for high-altitude terrain clearance lookahead: skips 10-sine ocean wave math 30x/step.
-  const stillSurface = (x: number, z: number) => {
+  const stillSurface = (x: number, z: number, past = false) => {
     const rawGround = terrain.heightAt(x, z)
     const ground = Number.isFinite(rawGround) ? rawGround : 0
     const liq = terrain.liquidKindAt && !terrain.liquidKindAt(x, z)
       ? undefined
       : (terrain.liquidLevelAt?.(x, z) ?? terrain.liquidHeightAt?.(x, z))
-    return liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    let top = liq !== undefined && Number.isFinite(liq) && liq > ground ? liq : ground
+    if (past) return top
+    for (let i = 0; i < standing.length; i++) {
+      const o = standing[i]
+      if (o.topY <= top) continue
+      const dx = x - o.x, dz = z - o.z
+      if (dx * dx + dz * dz < o.r * o.r) top = o.topY
+    }
+    return top
+  }
+
+  /**
+   * The top of the tallest standing thing along (hx, hz) that it is time to climb for, gaining `gradient` metres
+   * a metre on. They are known from much further off than the ground is scanned: begun in time, the climb
+   * carries the jet over a base without a stop in front of it. Not for what stands past its own place: a jet
+   * holding a hill beside a base would leave the hill.
+   */
+  function crestAhead(hx: number, hz: number, gradient: number, clearance: number): number {
+    let crest = -Infinity
+    // At its place already: no way ahead.
+    if (hx === 0 && hz === 0) return crest
+    for (let i = 0; i < standing.length; i++) {
+      const o = standing[i], rise = o.topY + clearance - pos.y
+      if (!o.far || rise <= 0 || o.topY <= crest) continue
+      const dx = o.x - pos.x, dz = o.z - pos.z, along = dx * hx + dz * hz, aside = dx * hz - dz * hx
+      const half = o.r * o.r - aside * aside
+      if (half < 0) continue
+      // Where the way enters and leaves the round thing. Its square would do in passing, but a jet at rest beside a wide
+      // base points any way at all, and read a corner of that square as a base standing over it.
+      const chord = Math.sqrt(half), enters = along - chord
+      if (along + chord < 0 || enters >= placeAt) continue
+      if (enters * gradient < rise * 1.5) crest = o.topY
+    }
+    return crest
   }
 
   /**
@@ -217,11 +258,13 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     const wideScan = speedSq >= 2.25
     const stepX = vx * dtStep, stepZ = vz * dtStep
     let x = pos.x, z = pos.z, t = 0
+    const readTime = readTo / Math.sqrt(speedSq)
     for (let i = 1; i <= 10; i++) {
       x += stepX; z += stepZ; t += dtStep
+      const past = t > readTime
       const h = wideScan
-        ? Math.max(stillSurface(x, z), stillSurface(x + sideX, z + sideZ), stillSurface(x - sideX, z - sideZ))
-        : stillSurface(x, z)
+        ? Math.max(stillSurface(x, z, past), stillSurface(x + sideX, z + sideZ, past), stillSurface(x - sideX, z - sideZ, past))
+        : stillSurface(x, z, past)
       // Height needed now so that climbing at 70 percent of the limit still clears h + floor at time t.
       const need = h + floor - climbRate * t
       if (need > target) target = need
@@ -258,6 +301,10 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     }
     if (!(cachedMass > 0)) cachedMass = body.mass()
 
+    standing = goal.standing ?? NOTHING_STANDING
+    placeAt = goal.placeAt ?? Infinity
+    // The distance to stop at 2.5 m/s^2, a little less than its braking lean gives, and 10 m to spare.
+    readTo = goal.rests ? Math.max(placeAt, 10 + (vel.x * vel.x + vel.z * vel.z) / 5) : Infinity
     const groundHere = surface(pos.x, pos.z)
     const height = pos.y - groundHere
     status.airborne = height > gearHeight + .4
@@ -390,7 +437,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
       let prev = 0
       for (let k = 1; k <= PATH_SAMPLES; k++) {
         const f = k / PATH_SAMPLES, d = look * f * Math.sqrt(f)
-        const h = stillSurface(pos.x + px * d, pos.z + pz * d), need = h + clearance
+        const h = stillSurface(pos.x + px * d, pos.z + pz * d, d > readTo), need = h + clearance
         const rise = need - pos.y
         // Only rising ground: a jet merely below its cruise height (taking off) climbs as it goes.
         if (rise > 0 && h > groundHere + 1) {
@@ -451,7 +498,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     ax = leanX; az = leanZ
 
     // Vertical plan: hold altitude above the highest surface ahead.
-    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget)
+    const target = rule?.floor === 'below' ? groundHere + rule.clearance : Math.max(targetHeight(altitude, groundHere), aheadSurface + altitude * .6, pathTarget, crestAhead(ux, uz, tune.maxClimb * tune.climbPlan / Math.max(hSpeed, 8), clearance) + clearance)
     let vyWant = clamp((target - pos.y) * tune.heightGain + clamp(surfaceRate, -tune.maxSink, tune.maxClimb), -tune.maxSink, tune.maxClimb)
     // Never sink fast near the surface.
     if (height < 5) vyWant = Math.max(vyWant, -1)
@@ -628,7 +675,7 @@ export function createJetPilot(vehicle: Vehicle, terrain: Terrain): Pilot {
     }
     const gamma = Math.asin(clamp(vel.y / speed, -1, 1))
     const floorY = rule ? ground + rule.clearance : ground + (goal.targetAltitudeY !== undefined ? Math.max(14, altitude * .5) : altitude)
-    const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY) + peerClimbBias
+    const wantY = Math.max(floorY, goal.targetAltitudeY ?? floorY, crestAhead(hx, hz, gradient, altitude) + altitude) + peerClimbBias
     const gammaWant = clamp((wantY - pos.y) * tune.flightHeightGain / speed, -.25, .35)
     const gammaError = gammaWant - gamma
     gammaIntegral = clamp(gammaIntegral + gammaError * dt * .5, -.1, .1)

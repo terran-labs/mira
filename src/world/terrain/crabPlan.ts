@@ -16,6 +16,8 @@
  *     one side), so speed varies leg to leg: an amble when the waypoints are close, a dash when far.
  *   - The waypoints come from a smooth noise along the route, so most legs stay near home and now
  *     and then a run of them carries the crab far down the beach and back (a journey).
+ *   - Neighbours leave a strip of sand between their walks (#1303). A crab can stop at the water's
+ *     edge for as long as it likes without another crab walking through it.
  *   - Colonies dance. In some dance windows (`DANCE_WINDOW_S`, seeded per colony), when every member
  *     is within `DANCE_GATHER_M` of the middle of them, the crabs gather there, dance one of the
  *     figures below for `DANCE_S` seconds on a shared beat, and go back to their walks. Gathering and
@@ -25,6 +27,7 @@
  * it sideways, and everything about vehicles and beams overrides it: a crab hides first and
  * rejoins its plan after.
  */
+import { nearestImage, wrapDelta } from '../../../shared/wrap'
 import { hash2 } from './noise'
 
 /** Seconds a leg of a crab's walk takes, rest included. */
@@ -53,8 +56,79 @@ export interface CrabRoute {
   seaZ: Float64Array
   /** Index of the colony's home on the route. */
   home: number
+  /** Room for each member, in the route's unwrapped coordinates. */
+  places?: CrabPlace[]
 }
 export const ROUTE_STEP = 3
+
+interface CrabHome { homeX: number; homeZ: number; scale: number; colony?: number }
+interface CrabPlace {
+  x: number
+  z: number
+  slot: number
+  edges: { nx: number; nz: number; limit: number }[]
+}
+
+/** The shell's radius at full size, also used by the wildlife registry. */
+export const CRAB_RADIUS = 0.45
+
+/**
+ * Reserve sand once, including between colonies that can meet round the world seam. Each crab
+ * keeps its shell and half a metre for turning on its side of the perpendicular bisector of
+ * the two homes. A route can approach an edge, bend along it and turn back.
+ */
+export function crabPlace(route: CrabRoute, home: CrabHome, homes: readonly CrabHome[], size: number): CrabPlace {
+  const x = nearestImage(home.homeX, route.xs[route.home], size)
+  const z = nearestImage(home.homeZ, route.zs[route.home], size)
+  const edges: CrabPlace['edges'] = []
+  let slot = 0
+  // The dance floor is an average of walks. Allow for the across-shore wander, the bend and
+  // the widest figure beyond either end of the route.
+  const reach = Math.max(route.home, route.xs.length - 1 - route.home) * ROUTE_STEP
+    + Math.hypot(x - route.xs[route.home], z - route.zs[route.home]) + BEND_MAX + 6
+  for (const other of homes) {
+    if (other === home) continue
+    const dx = wrapDelta(x, other.homeX, size), dz = wrapDelta(z, other.homeZ, size)
+    // Enter the dance in beach order so partners needn't trade sides to form a line.
+    if (other.colony === home.colony && dx * route.seaZ[route.home] - dz * route.seaX[route.home] < 0) slot++
+    const distance = Math.hypot(dx, dz)
+    const limit = distance / 2 - CRAB_RADIUS * home.scale - 0.5
+    if (limit < reach) edges.push({ nx: dx / distance, nz: dz / distance, limit })
+  }
+  return { x, z, slot, edges }
+}
+
+/** Shorten the reach from home as the crab approaches another's sand. The last metre
+ * eases into a wait so a dancer can reverse on the beat without a sudden stop. */
+function keepRoom(place: CrabPlace, p: { x: number; z: number }): void {
+  const dx = p.x - place.x, dz = p.z - place.z
+  let share = 1
+  for (const { nx, nz, limit } of place.edges) {
+    const along = dx * nx + dz * nz
+    const remaining = limit - along
+    if (remaining >= 0.5) continue
+    const ease = Math.max(0, 0.5 + remaining)
+    share = Math.min(share, (limit - 0.5 * ease * ease) / along)
+  }
+  p.x = place.x + share * dx
+  p.z = place.z + share * dz
+}
+
+/** The walker steers towards the plan plus velocity / FOLLOW_RATE. Leave it the same turning
+ * room at the end of that lead, including when the sand held it back on the last step. */
+export const FOLLOW_RATE = 1.5
+export function limitCrabLead(route: CrabRoute, member: number, p: CrabPlanPoint): void {
+  const place = route.places?.[member]
+  if (!place) return
+  const dx = p.x - place.x, dz = p.z - place.z
+  let share = 1
+  for (const { nx, nz, limit } of place.edges) {
+    const speed = p.vx * nx + p.vz * nz
+    if (speed > 1e-6) share = Math.min(share, Math.max(0, limit - dx * nx - dz * nz) * FOLLOW_RATE / speed)
+  }
+  p.vx *= share
+  p.vz *= share
+}
 
 /** Where a crab means to be and what it is doing, written into `out`. */
 export interface CrabPlanPoint {
@@ -132,15 +206,17 @@ function waypoint(route: CrabRoute, seed: number, k: number, slot: number, out: 
   const far = noise1(k * 0.11 + slot * 7.1, seed) * 0.85 * reach
   const near = noise1(k * 0.37 + 3.3, seed ^ 0x5bd1e995) * 3
   const at = Math.max(0, Math.min(n - 1, route.home + far + near))
-  const i = Math.min(n - 2, Math.floor(at)), f = n > 1 ? at - i : 0
+  const i = Math.floor(at), f = at - i
   const j = Math.min(n - 1, i + 1)
   const across = (unit(hash2(k, 3, seed)) - 0.5) * 1.4
   const sx = route.seaX[i] + (route.seaX[j] - route.seaX[i]) * f, sz = route.seaZ[i] + (route.seaZ[j] - route.seaZ[i]) * f
   out.x = route.xs[i] + (route.xs[j] - route.xs[i]) * f + sx * across
   out.z = route.zs[i] + (route.zs[j] - route.zs[i]) * f + sz * across
+  const place = route.places?.[slot]
+  if (place) keepRoom(place, out)
 }
 
-const wpA = { x: 0, z: 0 }, wpB = { x: 0, z: 0 }
+const wpA = { x: 0, z: 0 }, wpB = { x: 0, z: 0 }, control = { x: 0, z: 0 }
 
 /** Where a crab walking its legs means to be at room time `t` (no dance). */
 export function walkPlan(route: CrabRoute, seed: number, slot: number, t: number, out: CrabPlanPoint): void {
@@ -166,7 +242,12 @@ export function walkPlan(route: CrabRoute, seed: number, slot: number, t: number
   // Along a gentle bend to one side, eased in and out of the walk.
   const u = (into - rest) / walk, e = smooth(u), de = 6 * u * (1 - u) / walk
   const nx = -dz / dist, nz = dx / dist
-  const cx = (wpA.x + wpB.x) * 0.5 + nx * bend, cz = (wpA.z + wpB.z) * 0.5 + nz * bend
+  // The whole quadratic stays on the same side as its three control points.
+  control.x = (wpA.x + wpB.x) * 0.5 + nx * bend
+  control.z = (wpA.z + wpB.z) * 0.5 + nz * bend
+  const place = route.places?.[slot]
+  if (place) keepRoom(place, control)
+  const { x: cx, z: cz } = control
   const a = 1 - e
   out.x = a * a * wpA.x + 2 * a * e * cx + e * e * wpB.x
   out.z = a * a * wpA.z + 2 * a * e * cz + e * e * wpB.z
@@ -218,7 +299,7 @@ export function danceAt(colonySeed: number, members: number, t: number): { figur
 export function dancePose(
   figure: number, m: number, members: number, into: number,
   fx: number, fz: number, tx: number, tz: number, sx: number, sz: number,
-  out: CrabPlanPoint,
+  out: CrabPlanPoint, place?: CrabPlace,
 ): void {
   const pos = (time: number, o: { x: number; z: number }): number => {
     const beat = time / DANCE_BEAT_S
@@ -265,6 +346,7 @@ export function dancePose(
     }
     o.x = fx + tx * a + sx * b
     o.z = fz + tz * a + sz * b
+    if (place) keepRoom(place, o)
     return yawLocal + Math.atan2(sx, sz)
   }
   const now = { x: 0, z: 0 }, later = { x: 0, z: 0 }

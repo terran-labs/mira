@@ -8,7 +8,7 @@ import type { TropicSeaPlan } from './world'
 
 /** Sculpted an animal at a time (#866). */
 export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceStep, SeaCast<TropicSeaPlan>> {
-  const octopuses = yield* octopusSteps(stage.group, stage.coat)
+  const octopuses = yield* octopusSteps(stage.group, stage.coat, stage.later)
   const dwellers = new ReefDwellers(stage.group, stage.coat, stage.mobile, octopuses)
   yield
   const puffers = yield* sandCircles(stage)
@@ -31,7 +31,9 @@ export function* reef(stage: SeaStage, initial: TropicSeaPlan): Generator<SliceS
       dwellers.visit(visit, t, plan)
       puffers.visit(visit, t, plan)
     },
-    whereabouts: puffers.whereabouts,
+    whereabouts(animal, t, current) {
+      return dwellers.whereabouts(animal, t, current) ?? puffers.whereabouts(animal, t, current)
+    },
     hide() { dwellers.hide(); puffers.hide() },
     dispose() { dwellers.dispose() },
   }

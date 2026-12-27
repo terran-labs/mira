@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest'
 import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { KIND_VOLCANIC, currentTerrainSettings } from '../../src/world/terrain/settings'
+import { LOOK_BADLANDS } from '../../src/world/terrain/regionalGeology'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
@@ -24,7 +25,10 @@ import { buildSpaceCrabLayout } from '../../src/world/terrain/SpaceCrabs'
 import { fernSites } from '../../src/world/terrain/ArchipelagoFerns'
 import { mireSites } from '../../src/world/terrain/mireFlora/grove'
 import { bloomSites } from '../../src/world/terrain/starBloom/StarBlooms'
-import { fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { fireBaseGround, fireSites } from '../../src/world/terrain/fireFlora/layout'
+import { obsidianSites } from '../../src/world/terrain/obsidianFlora/grove'
+import { hasGlassCountry } from '../../src/world/terrain/obsidianFlora/country'
+import { badlandsPlantSites } from '../../src/world/terrain/badlandsFlora/sites'
 import { planGlacialFlora } from '../../src/world/terrain/glacialFlora/glacialPlacement'
 import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { plantGlacialErratics } from '../../src/world/terrain/MarsRocks'
@@ -60,7 +64,7 @@ function planted(data: TerrainData): Named {
   const tropic = buildTropicFloraLayout(data, sea)
   const erratics = plantGlacialErratics(data, s), outcrops = plantAlpineOutcroppings(data, s)
   const { standing: cliffs, planned } = outcrops.length ? planBands(s, outcrops) : { standing: [], planned: [] }
-  const lake = buildLakeFloorLayout(data, s), herds = faunaFrameOf(data, s)
+  const lake = buildLakeFloorLayout(data, s), herds = faunaFrameOf(data, s), hot = fireBaseGround(s)
   // The banks as volcanics.ts lists them: every river, then the pools.
   const cell = (v: number) => Math.min(data.resolution - 1, Math.max(0, Math.round((wrapCoord(v, data.size) + data.size / 2) / data.cell)))
   const road = (x: number, z: number) => data.roadDist[cell(z) * data.resolution + cell(x)]
@@ -73,7 +77,9 @@ function planted(data: TerrainData): Named {
     'mushroom grottos': grottos.flatMap(g => g.plants),
     'mire giants': mireSites(s, level, laid),
     'star blooms': bloomSites(s, level, laid),
-    'fire plants': fireSites(s, level, { worldSize: data.size, discs: [], strips: [] }),
+    'fire plants': fireSites(s, hot.liquid, hot.banks),
+    'glass plants': hasGlassCountry(data) ? obsidianSites(s, laid, hot) : [],
+    'badlands plants': Math.round(data.settings.look) === LOOK_BADLANDS ? badlandsPlantSites(data, s) : [],
     'ice plants': planGlacialFlora(s),
     'cascade ferns': fernSites(s).flat(),
     wrecks: buildSunkenLayout(data, sea),

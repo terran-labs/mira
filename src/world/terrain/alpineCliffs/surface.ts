@@ -1,6 +1,6 @@
 import { Fn, If, color, diffuseColor, dot, float, mix, positionView, positionViewDirection, smoothstep, vec3, vec4 } from 'three/tsl'
 import { fastFractalNoise3, fastNoise3 } from '../../../core/shaderF16'
-import { nightFaceLight, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
+import { nightFaceLight, nightGroundBounceTintU, nightUpU, openGroundMinimumRadiance, openGroundMinimumRise, openGroundMinimumShape } from '../caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../caves/skyAccessParams'
 import { dimReflectance } from '../../sky/dimLightNodes'
 import type { GroundNode } from '../material'
@@ -23,7 +23,7 @@ import type { GroundNode } from '../material'
  * `shown` is the luminance the surface shows already, for a caller whose lights are added up by then (bark, #1117).
  * Left out, it is worked out from the night's light on the face.
  */
-export function outdoorMinimum(viewNormal: GroundNode, albedo: GroundNode = diffuseColor.rgb, shown: GroundNode | null = null) {
+export function outdoorMinimum(viewNormal: GroundNode, albedo: GroundNode = diffuseColor.rgb, shown: GroundNode | null = null, groundBounce = 0) {
   const form = viewNormal.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE).toVar()
   const floor = Fn(() => {
     const out = vec3(0).toVar()
@@ -36,9 +36,13 @@ export function outdoorMinimum(viewNormal: GroundNode, albedo: GroundNode = diff
       const lit = (shown ?? dimReflectance(own).mul(light)).div(minLum.mul(form))
       const share = openGroundMinimumRise(reflectance, viewNormal, light).sub(lit).max(0)
       // Both hues at unit luminance, so the mix changes colour and not brightness. A near-black
-      // surface has no hue worth scaling up: it keeps the cool tint.
+      // surface has no hue worth scaling up: it keeps the ambient tint. Standing architecture and
+      // flora can blend in the biome's unit-luminance night ground-bounce tint (#1317).
       const cool = openGroundMinimumRadiance.div(minLum)
-      const hue = mix(cool, own.div(reflectance.max(1e-4)).min(vec3(3)), openGroundMinimumShape.x.mul(smoothstep(0.002, 0.012, reflectance)))
+      const ambientTint = groundBounce > 0
+        ? mix(cool, nightGroundBounceTintU, mix(float(0.35), float(1), dot(viewNormal, nightUpU).mul(-0.5).add(0.5)).mul(groundBounce).clamp(0, 1))
+        : cool
+      const hue = mix(ambientTint, own.div(reflectance.max(1e-4)).min(vec3(3)), openGroundMinimumShape.x.mul(smoothstep(0.002, 0.012, reflectance)))
       out.assign(hue.mul(minLum).mul(form).mul(share))
     })
     return out

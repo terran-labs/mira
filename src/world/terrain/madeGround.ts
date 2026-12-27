@@ -34,6 +34,9 @@ export function madeWorld(now: HeightSampler): HeightSampler {
   return sampler
 }
 
+/** What a planting that keeps off the mushrooms was laid round, for `laidOnce`'s name. `stands`: as the world was made with them (Grottos.laid). */
+export const roundStands = (stands: readonly { x: number; z: number }[] = []): string => stands.map(s => `${s.x},${s.z}`).join()
+
 const plantings = new WeakMap<TerrainData, Map<string, unknown>>()
 /**
  * A planting of the made world, worked out once for as long as a shaped world stands on it: every

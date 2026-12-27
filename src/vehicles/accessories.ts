@@ -139,7 +139,7 @@ export const FLIP: Accessory = {
 
 /** The horn (#847): a two-tone horn in the key of the music. Every vehicle has one. */
 export const HORN: Accessory = {
-  id: 'horn', name: 'Horn', cap: 'T', code: 'KeyT', quiet: true, title: 'Horn: two tones, in key with the music. It sounds while you hold T, or your finger on your vehicle.',
+  id: 'horn', name: 'Horn', cap: 'H', code: 'KeyH', quiet: true, title: 'Horn: two tones, in key with the music. It sounds while you hold H, or your finger on your vehicle.',
   read(_vehicle, _input, out) {
     out.on = false; out.value = 'Ready'; out.moving = -1; out.unavailable = ''
     return out
@@ -159,14 +159,10 @@ export const LIFT: Accessory = {
   shown: vehicle => Boolean(vehicle.canLift),
 }
 
-/**
- * Cold-gas thrusters on Cyber (Standard, Baja Knobby, Tracks; disabled on 6x6 Leviathan).
- * Shown only while equipped; E fires launch lift, Q trims in flight or boosts on ground,
- * and WASD steers the thrust vector.
- */
+/** Standard alone carries the cold-gas pack. */
 export const COLD_GAS: Accessory = {
   id: 'thrusters', name: 'Thrusters', cap: 'Space', code: 'Space',
-  title: 'Cold-gas thrusters: hold Space to pop up, W + Space to boost. In the air: Space nose boost, Shift belly lift, W / S pitch, A / D yaw, Q / E roll. The ring is the tank, refilling when nothing fires.',
+  title: 'Cold-gas thrusters: Space to lift, W + Space to boost, S + Space to brake in flight. In the air: Shift belly lift, W / S pitch, A / D roll, Q / E yaw. The ring is the tank, refilling when nothing fires.',
   read(vehicle, input, out) {
     const active = (vehicle.thrusterActive ?? 0) > 0 && !input.zorb
     const rawFuel = vehicle.thrusterFuel

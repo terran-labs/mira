@@ -27,6 +27,7 @@
  * setting and no old seat (the owner, 24 December 2026, #1054: better terrain reaches every
  * world). Where a wall took the anchor it stays a wall.
  */
+import { clearsWater } from '../rockWater'
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { nearCavern } from '../caves/cavernLayout'
@@ -393,7 +394,10 @@ function layAprons(data: TerrainData, sampler: HeightSampler, knobs: readonly Te
       const across = (random() - 0.5) * knob.sx * 1.3
       if (seat(knob.x - dx * back + dz * across, knob.z - dz * back - dx * across, r, 6, 0.34 + random() * 0.12, 0.55)) placed++
     }
-    for (let i = 0; i < apron.length; i++) if (apron[i].solid || rolls[i] < share) out.push(apron[i])
+    for (let i = 0; i < apron.length; i++) {
+      const stone = apron[i]
+      if ((stone.solid || rolls[i] < share) && clearsWater(data, stone.x, stone.z, stone.radius)) out.push(stone)
+    }
   }
   return out
 }

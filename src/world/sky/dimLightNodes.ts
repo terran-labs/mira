@@ -3,7 +3,7 @@
  * apply it, so every lit opaque world surface follows it without knowing about it.
  */
 import { Vector2, type Material, type NodeBuilder } from 'three/webgpu'
-import { Fn, If, diffuseColor, dot, float, max, min, normalView, pow, renderGroup, uniform, vec3 } from 'three/tsl'
+import { Fn, If, diffuseColor, dot, float, max, min, normalView, positionViewDirection, pow, renderGroup, uniform, vec3 } from 'three/tsl'
 import { nightFaceLight, nightGroundLightU, openGroundMinimumRadiance, openGroundMinimumRise, standingMinimumRadiance } from '../terrain/caves/skyAccessNodes'
 import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { DIM_GAIN_MAX, DIM_GAIN_MIN, DIM_GROUND_PART, DIM_LEAST, dimLight } from './dimLight'
@@ -53,7 +53,7 @@ const dimGainOf = (rgb: N, part = 1, most = DIM_GAIN_MAX): N => Fn(() => {
 export const dimReflectance = (rgb: N): N => dot(rgb, WEIGHTS).mul(dimGainOf(rgb, DIM_GROUND_PART))
 
 const gains = new WeakMap<NodeBuilder, N>()
-/** The light's multiplier for the surface being shaded, worked out once per shader. */
+/** The light's multiplier for the surface being shaded, worked out once per shader. A trunk's foot assigns its ground's to the variable this returns (vegBlend.ts, rootInGround, #1067). */
 export function dimGainHere(builder: NodeBuilder): N {
   const cached = gains.get(builder)
   if (cached) return cached
@@ -84,6 +84,7 @@ export function dimMinimumLight(material: Material, skyShare: N | null): N {
   }
   if (!skyShare) return null
   const open = nightFaceLight(normalView).toVar()
-  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(CAVE_MIN_EDGE).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
+  const form = normalView.dot(positionViewDirection).clamp(0, 1).mul(1 - CAVE_MIN_EDGE).add(CAVE_MIN_EDGE)
+  const need = dot(openGroundMinimumRadiance, WEIGHTS).mul(form).mul(openGroundMinimumRise(dot(diffuseColor.rgb, WEIGHTS), normalView, open)).div(dimReflectance(diffuseColor.rgb).max(DIM_LEAST)).toVar()
   return min(open, need).sub(min(nightFaceLight(normalView, skyShare), need)).mul(Math.PI)
 }

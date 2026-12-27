@@ -28,8 +28,8 @@
  *    pods circle each other.
  * 5. Events on top: an adult roams solo and rejoins, an adult breaches, an adult is curious.
  */
-import { drain } from '../../../core/sliced'
-import { wrapCoord } from '../../../../shared/wrap'
+import { drain, type SliceStep } from '../../../core/sliced'
+import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
 
 /**
@@ -158,6 +158,7 @@ export interface WhaleSharkPlan {
   cycle: number
   cruise: number
   families: WhaleSharkFamily[]
+  watch?: ReservedWater
   /** The safe-cell grid, kept for tests and for curious excursions to check their water. */
   grid: WhaleSharkGrid
 }
@@ -185,8 +186,8 @@ export const CURIOUS_SECONDS = 150
 export const MEET_SECONDS = 240
 /** Farthest a curious adult leaves its place in the family, metres. */
 export const CURIOUS_REACH = 90
-/** Pod stand-off between two meeting rings' centres, as a multiple of the larger ring's radius. */
-const MEET_SEPARATION = 2.4
+/** Leave time for the first formation to clear the stop before the next one gathers. */
+export const MEET_LAG = 4 * RING_BLEND
 
 const PLAN_STREAM = 717
 
@@ -207,7 +208,7 @@ export function emptyPlan(world: Pick<WhaleSharkWorld, 'seed' | 'size' | 'sea'>,
 /** The least depth in each cell of a world, kept with that world: every kind of swimmer plans over the same one. */
 const depths = new WeakMap<WhaleSharkWorld, Float32Array>()
 
-function* cellDepths(world: WhaleSharkWorld, n: number): Generator<undefined, Float32Array> {
+function* cellDepths(world: WhaleSharkWorld, n: number): Generator<SliceStep, Float32Array> {
   const known = depths.get(world)
   if (known) return known
   const depth = new Float32Array(n * n)
@@ -235,11 +236,11 @@ function* cellDepths(world: WhaleSharkWorld, n: number): Generator<undefined, Fl
 
 /** Build the ocean depth grid. */
 export function buildWhaleSharkGrid(world: WhaleSharkWorld, minDepth: number): WhaleSharkGrid {
-  return drain(buildWhaleSharkGridSteps(world, minDepth))
+  return drain(gridSteps(world, minDepth))
 }
 
 /** The same a row at a time. */
-export function* buildWhaleSharkGridSteps(world: WhaleSharkWorld, minDepth: number): Generator<undefined, WhaleSharkGrid> {
+export function* gridSteps(world: WhaleSharkWorld, minDepth: number): Generator<SliceStep, WhaleSharkGrid> {
   const n = Math.max(8, Math.round(world.size / CELL))
   const cell = world.size / n
   const depth = yield* cellDepths(world, n)
@@ -524,6 +525,20 @@ function snapSite(grid: WhaleSharkGrid, size: number, s: WhaleSite, reachCells: 
 
 interface Stop { x: number; z: number; kind: WhaleSiteKind; bed: number; cell: number }
 
+// Opposite bearings are distinct. They swap which pod takes the first exit.
+const bearings = [[1, 0], [0, 1], [-1, 0], [0, -1], [.707, .707], [-.707, .707], [-.707, -.707], [.707, -.707]]
+
+function distanceToRoute(path: Float64Array, stop: Stop, size: number): number {
+  let best = Infinity
+  for (let k = 2; k < path.length; k += 2) {
+    const dx = path[k] - path[k - 2], dz = path[k + 1] - path[k - 1]
+    const x = wrapCoord(stop.x - path[k - 2], size), z = wrapCoord(stop.z - path[k - 1], size)
+    const u = Math.min(1, Math.max(0, (x * dx + z * dz) / (dx * dx + dz * dz || 1)))
+    best = Math.min(best, Math.hypot(x - dx * u, z - dz * u))
+  }
+  return best
+}
+
 function pathLength(path: Float64Array, cum: Float64Array): number {
   cum[0] = 0
   for (let k = 1; k < path.length / 2; k++) {
@@ -552,15 +567,29 @@ function cruiseY(sea: number, bed: number, cruiseDepth: number, bodyHalf: number
 
 /** Plan every family for a world. Empty when its ocean cannot hold one. */
 export function planWhaleSharks(world: WhaleSharkWorld, o: WhaleSharkPlanOptions = DEFAULT_PLAN_OPTIONS): WhaleSharkPlan {
-  return drain(planWhaleSharksSteps(world, o))
+  return drain(planWhaleSharkSteps(world, o))
 }
 
-/** The same a grid row or a family at a time, for a plan made while the game is in play (mount.ts). */
-export function* planWhaleSharksSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOptions): Generator<undefined, WhaleSharkPlan> {
+export interface ReservedWater { x: number; z: number; radius: number }
+
+export function* planWhaleSharkSteps(world: WhaleSharkWorld, o: WhaleSharkPlanOptions, reserve?: ReservedWater): Generator<SliceStep, WhaleSharkPlan> {
   const plan = emptyPlan(world, o)
   if (!(o.families > 0) || !Number.isFinite(world.sea) || !(world.size > 0)) return plan
-  const grid = yield* buildWhaleSharkGridSteps(world, o.minDepth)
+  const grid = yield* gridSteps(world, o.minDepth)
   plan.grid = grid
+  // The great whales keep their entire orbit, including the calf's drift.
+  // Count the original water for population, but send routes and stops round it.
+  let reserved = 0
+  if (reserve) {
+    const reach = reserve.radius + 2 * o.adultLength + grid.cell * Math.SQRT1_2
+    for (let k = 0; k < grid.safe.length; k++) if (grid.safe[k]) {
+      const [x, z] = cellCentre(grid, world.size, k)
+      if (wrapDistance(x, z, reserve.x, reserve.z, world.size) >= reach) continue
+      grid.safe[k] = 0
+      reserved++
+    }
+    yield
+  }
   const { label, sizes } = components(grid)
   if (!sizes.length) return plan
   const size = world.size
@@ -587,7 +616,7 @@ export function* planWhaleSharksSteps(world: WhaleSharkWorld, o: WhaleSharkPlanO
     .sort((a, b) => b.count - a.count || a.id - b.id)
   if (!oceans.length) return plan
   const totalArea = oceans.reduce((sum, oc) => sum + oc.count * cellArea, 0)
-  const wanted = Math.min(6, Math.max(1, Math.round(totalArea / 350_000)))
+  const wanted = Math.min(6, Math.max(1, Math.round((totalArea + reserved * cellArea) / 350_000)))
   const familyCount = Math.min(12, Math.round(wanted * o.families))
   if (familyCount <= 0) return plan
 
@@ -647,25 +676,66 @@ export function* planWhaleSharksSteps(world: WhaleSharkWorld, o: WhaleSharkPlanO
     const vents = pool.filter(s => s.kind === 'vent')
     const from = vents.length ? vents : pool
     const stop = from[Math.floor(draw(seed, f, 5) * from.length)]
-    meetOf.set(f, { partner: f + 1, stop, side: 1 })
-    meetOf.set(f + 1, { partner: f, stop, side: -1 })
+    // The first family leaves while its partner is still circling. Check
+    // the actual exit, including turns around reefs. In a narrow inlet
+    // keep one family on the landmark and give the other the channel.
+    const r = Math.max(grid.cell * .75, o.adultLength * 1.75)
+    const offset = (dx: number, dz: number): Stop => {
+      const x = wrapCoord(stop.x + dx, size), z = wrapCoord(stop.z + dz, size)
+      const cell = cellOf(grid, size, x, z)
+      return { x, z, cell, kind: stop.kind, bed: sea - grid.depth[cell] }
+    }
+    let sides = [stop, stop], best = 0
+    // Try opposite sides first, then move the pair away from a bank.
+    search: for (const shift of [0, 1, -1]) for (const [u, v] of bearings) {
+      const a = offset((shift - 1) * r * u, (shift - 1) * r * v)
+      const b = offset((shift + 1) * r * u, (shift + 1) * r * v)
+      if (label[a.cell] !== oceanOf[f] || label[b.cell] !== oceanOf[f]) continue
+      const next = drafts[f].stops.find(s => s.cell !== a.cell && s.cell !== b.cell)
+      if (!next) continue
+      yield
+      const path = routeBetween(grid, size, a.x, a.z, next.x, next.z)
+      if (!path) continue
+      const room = distanceToRoute(path, b, size)
+      if (room > best) { sides = [a, b]; best = room }
+      if (room >= r * 1.5) break search
+    }
+    meetOf.set(f, { partner: f + 1, stop: sides[0], side: 1 })
+    meetOf.set(f + 1, { partner: f, stop: sides[1], side: -1 })
   }
-  // The meeting begins at the same moment of the cycle for both partners.
+  // The partners share the middle of the meeting. Only one family changes formation at a time.
   const meetAt = (f: number): number => draw(seed, Math.min(f, meetOf.get(f)?.partner ?? f), 6) * period
 
+  // Keep the paired itineraries separate elsewhere too. A lone pod
+  // can still visit a gathering, but should not become a third party.
+  const booked = new Map<number, number>()
+  for (const { stop } of meetOf.values()) booked.set(stop.cell, 2)
   for (const fam of families) {
     const f = fam.index
     const ext = { ...drafts[f], index: f, members: fam.members }
     const meet = meetOf.get(f)
-    let stops = ext.stops
+    const pool = stopsByOcean.get(oceanOf[f])!
+    const stops = ext.stops.filter(s => s.cell !== meet?.stop.cell)
+    for (let k = 0; k < stops.length; k++) {
+      const stop = stops[k]
+      if ((booked.get(stop.cell) ?? 0) >= (meet ? 1 : 2)) {
+        let best = Infinity
+        for (const other of pool) {
+          if (booked.has(other.cell) || stops.includes(other)) continue
+          const d = Math.hypot(wrapCoord(other.x - stop.x, size), wrapCoord(other.z - stop.z, size))
+          if (d < best) { best = d; stops[k] = other }
+        }
+      }
+      const cell = stops[k].cell
+      booked.set(cell, (booked.get(cell) ?? 0) + 1)
+    }
     if (meet) {
-      stops = stops.filter(s => s.cell !== meet.stop.cell)
       stops.unshift(meet.stop)
     }
-    const built = buildLegs(grid, size, sea, stops, ext, o, period, meet ? { ...meet, duration: MEET_SECONDS } : null)
+    const built = yield* buildLegs(grid, size, sea, stops, ext, o, period, meet ? { ...meet, duration: MEET_SECONDS } : null)
     fam.legs = built.legs
-    // Rotate the cycle so a meeting starts at the shared moment; otherwise a seeded phase.
-    fam.phase = meet ? ((meetAt(f) - built.meetStart) % period + period) % period : draw(seed, f, 7) * period
+    // The second family stays in its ring while the first swims away.
+    fam.phase = meet ? ((meetAt(f) - built.meetStart - (meet.side < 0 ? MEET_LAG : 0)) % period + period) % period : draw(seed, f, 7) * period
     fam.events = planEvents(seed, fam, o, period)
     yield
   }
@@ -723,11 +793,11 @@ function planMembers(seed: number, f: number, adultLength: number): WhaleSharkMe
 
 interface MeetSpec { partner: number; stop: Stop; side: number; duration: number }
 
-function buildLegs(
+function* buildLegs(
   grid: WhaleSharkGrid, size: number, sea: number, stopsIn: Stop[],
   ext: { cruiseDepth: number; bodyHalf: number; index: number; members: WhaleSharkMember[] },
   o: WhaleSharkPlanOptions, period: number, meet: MeetSpec | null,
-): { legs: WhaleSharkLeg[]; meetStart: number } {
+): Generator<SliceStep, { legs: WhaleSharkLeg[]; meetStart: number }> {
   let stops = stopsIn
   const f = ext.index
   // The outer ring holds the adults nose to tail with a third of a length between them; the
@@ -747,6 +817,7 @@ function buildLegs(
     if (stops.length > 1) {
       for (let k = 0; k < stops.length; k++) {
         const a = stops[k], b = stops[(k + 1) % stops.length]
+        yield
         const p = routeBetween(grid, size, a.x, a.z, b.x, b.z)
         if (!p) { ok = false; break }
         paths.push(p)
@@ -820,7 +891,7 @@ function assemble(
     t += legs[1].duration
   }
   // Stretch the legs so the cycle is exactly `period` long (rounding in the shares above). A
-  // meeting keeps its exact length so both partners arrive and leave together.
+  // meeting keeps its exact length so both rings turn at the same rate.
   const fixed = meet ? legs[0].duration : 0
   const scale = (period - fixed) / (t - fixed)
   let acc = 0

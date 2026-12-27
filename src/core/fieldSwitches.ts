@@ -35,7 +35,7 @@ import type { ParamValue } from '../../shared/params'
 
 export type SwitchKey = 'blank' | 'shadows0' | 'shadows1' | 'shading0' | 'postBase' | 'postOff' | 'samples1' | 'samples4' | 'lowRest' | 'freeze' | 'uiFlat' | 'webgl' | 'gpuTrace' | 'gfx' | 'diag'
   | 'hitchTrace' | 'frameCanary' | 'frameProbe' | 'canvasOpaque' | 'presentHold' | 'canvasBackdrop' | 'shadowCascades' | 'shadowMap512' | 'shadowMap1024' | 'shadowMap2048' | 'shadowColor0' | 'shadowHard' | 'shadowFade0'
-  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'capture' | 'meet'
+  | 'presentLate' | 'frameCap30' | 'shadowOnce' | 'shadowEvery2' | 'textures16' | 'airVolume0' | 'pbrRocks0' | 'tapPipes1' | 'tapPipes0' | 'ddgi0' | 'ddgi1' | 'gridStep2' | 'gridStep4' | 'capture' | 'meet'
 
 /** How the rows group the switches; a group is a sub-heading. */
 export type SwitchGroup = 'Graphics' | 'Sun shadows' | 'Renderer' | 'Interface' | 'Governor' | 'Recorder'
@@ -73,7 +73,7 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'lowRest', name: 'lowrest', value: '1', values: '`1`', label: 'Other Medium settings at Low', note: 'Hold the remaining Medium differences at their Low values: water ripple size, fog bank samples, ground cover and tyre mark life.', live: true, group: 'Graphics', row: true },
   { key: 'gfx', name: 'gfx', value: 'N', values: '`0` to `5`', label: 'Quality level for this visit', note: 'Pin the quality level for this visit, as choosing it by hand does: 0 Minimal, 1 Low, 2 Medium, 3 High, 4 Cinematic, 5 Ultra. Nothing is saved unless you change a setting. In play the card\'s level picker does the same.', live: false, group: 'Graphics', row: false },
   // A switch of the visit: read once at start, nothing when absent, kept in a copied link and named in the report.
-  { key: 'meet', name: 'meet', value: 'ANIMAL', values: '`yeti`, `polar-bear`, `tortoise`, `chime`, `capybara` or `waft`', label: 'Start beside an animal', note: 'Start this visit beside that animal on its own world, in place of the pad: Yetis and polar bears on Glacial, tortoises and the Chime on Fire, capybaras and the Waft garden on Mire. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so.', live: false, group: 'Interface', row: false },
+  { key: 'meet', name: 'meet', value: 'ANIMAL', values: '`yeti`, `polar-bear`, `tortoise`, `glasswing`, `emberling`, `chime`, `capybara`, `manatee`, `waft`, `garden-eel`, `octopus`, `pufferfish`, `whale-shark`, `bigfoot`, `elk`, `dust-skimmer`, `rust-tumbler` or `cyber`', label: 'Meet wildlife or drive on Mars', note: 'Open `?meet=cyber` to drive the Standard Cybertruck on public Mars with cold-gas thrusters. Animal links open a planet card and start beside the animal: Yetis and polar bears on Glacial, tortoises, Glasswings, Emberlings and the Chime on Fire, capybaras, manatees and the Waft garden on Mire, garden eels, day octopuses, pufferfish and whale sharks on Tropic, Bigfoot and elk on Alpine, and dust skimmers and rust tumblers on Mars. The Yeti family is met together at its fire where it sits at one, the Chime near enough for it to answer, and the garden from the start of the way in to it. For the manatees the vehicle stays on shore while the camera dives; for garden eels, day octopuses, pufferfish and whale sharks the vehicle parks on the sand beside them while the camera opens underwater. The first picture is theirs, and the view goes back to the vehicle at the first touch of the controls. It chooses the start and does nothing after it: a reload resumes where you drove to. Whoever opens the room has the hour set to daylight where they live; `&time=HH` asks for another hour there. Where none lives, the visit starts at the pad and the console says so.', live: false, group: 'Interface', row: false },
   // How sun shadows are drawn, not whether: with shadows off they change nothing, so their rows show
   // only while shadows are on. Build choices of the shadow node (world/Environment.ts, Game.ts),
   // read once at start: all after a reload.
@@ -105,6 +105,12 @@ export const FIELD_SWITCHES: readonly FieldSwitch[] = [
   { key: 'blank', name: 'blank', value: '1', values: '`1`', label: 'Blank frame counter on screen', note: 'Turn the blank-frame recorder on, with its counter on screen in play and a Test flash button that shows whether the recorder can see frames in this browser.', live: true, group: 'Recorder', row: true },
   { key: 'airVolume0', name: 'airVolume', value: '0', values: '`0`', label: 'Per-pixel air on small things', note: 'Vehicles, smoke, sparks and small props work out the distance haze, aerial light and fog banks in their own shaders, as the land does, instead of reading them from the shared air volume. Slower to prepare and to draw; for finding a fault in the volume.', live: false, group: 'Graphics', row: true },
   { key: 'pbrRocks0', name: 'pbrRocks', value: '0', values: '`0`', label: 'Procedural rock shaders (KTX2 PBR off)', note: 'Use the procedural granite, talus, lakebed and boulder shaders instead of the lazy-loaded KTX2 PBR terrain packs.', live: true, group: 'Graphics', row: true },
+  { key: 'tapPipes1', name: 'tapPipes', value: '1', values: '`1`', label: 'On', note: 'Keep each planet\'s shader requests on this device and hand them to the browser at the next tap on it, so they are built during the flight down. The first entry to a planet still builds them after it.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
+  { key: 'tapPipes0', name: 'tapPipes', value: '0', values: '`0`', label: 'Off', note: 'Never keep or hand over shader requests: every entry builds its shaders after the flight down.', live: false, group: 'Renderer', row: true, choice: 'World shaders built at the tap' },
+  { key: 'ddgi0', name: 'ddgi', value: '0', values: '`0`', label: 'Off', note: 'Disable 2-cascade toroidal DDGI outdoor global illumination at every level (zero DDGI shader code compiled).', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
+  { key: 'ddgi1', name: 'ddgi', value: '1', values: '`1`', label: 'On', note: 'Force 2-cascade toroidal DDGI outdoor global illumination on at every WebGPU level for this visit.', live: false, group: 'Graphics', row: true, choice: 'Outdoor GI (DDGI)' },
+  { key: 'gridStep2', name: 'gridStep', value: '2', values: '`2`', label: '2 m', note: 'Generate a 2 m physical heightfield, Rapier collider and terrain atlas (1025x1025 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
+  { key: 'gridStep4', name: 'gridStep', value: '4', values: '`4`', label: '4 m', note: 'Force the standard 4 m physical heightfield (513x513 on a 2048 m world) for this visit.', live: false, group: 'Graphics', row: true, choice: 'Heightfield grid step' },
   { key: 'frameCanary', name: 'frameCanary', value: '1', values: '`1`', label: 'Dropped frame counter on screen', note: 'Count WebGPU command buffers the browser accepted but never ran, which shows on screen as a black frame and which Safari reports nowhere, in the same on-screen counter as ?blank=1 and in the report. It starts with the renderer.', live: false, group: 'Recorder', row: true },
   { key: 'hitchTrace', name: 'hitchTrace', value: '1', values: '`1`', label: 'Detailed hitch tracing', note: 'Capture extra timing details for long frames. In Settings, open Diagnostics to copy the hitch log or download it as JSON.', live: false, group: 'Recorder', row: true },
   { key: 'frameProbe', name: 'frameProbe', value: '1', values: '`1`', label: 'Black frame probe on screen', note: 'Read a grid of pixels back from the scene image and from the picture handed to the screen after every frame in play, and count frames where either is black, transparent or not a number, and frames where the sun shadow or exposure values are not finite, in the same on-screen counter as ?blank=1 and in the report. WebGPU only; it starts with the renderer.', live: false, group: 'Recorder', row: true },
@@ -157,6 +163,10 @@ export function isOn(key: SwitchKey, s: FlashSwitches = flashSwitches): boolean 
     case 'shadowMap512': return s.shadowMap === 512
     case 'shadowMap1024': return s.shadowMap === 1024
     case 'shadowMap2048': return s.shadowMap === 2048
+    case 'tapPipes1': return s.tapPipes === 1
+    case 'tapPipes0': return s.tapPipes === 0
+    case 'gridStep2': return s.gridStep === 2
+    case 'gridStep4': return s.gridStep === 4
     default: return s[key]
   }
 }
@@ -209,11 +219,24 @@ export function setFieldSwitch(key: SwitchKey, on: boolean): void {
     // ?shadowUpdate=once and ?shadowUpdate=2 are one choice group: turning one on turns the other off.
     case 'shadowOnce': s.shadowOnce = on; if (on) s.shadowEvery2 = false; break
     case 'shadowEvery2': s.shadowEvery2 = on; if (on) s.shadowOnce = false; break
+    // ?ddgi=0 and ?ddgi=1 are one choice group: turning one on turns the other off.
+    case 'ddgi0': s.ddgi0 = on; if (on) s.ddgi1 = false; break
+    case 'ddgi1': s.ddgi1 = on; if (on) s.ddgi0 = false; break
     case 'gpuTrace': gpuTrace = on; break
     case 'shadowCascades': s.shadowCascades = on ? 1 : null; break
     case 'shadowMap512': case 'shadowMap1024': case 'shadowMap2048': {
       const size = Number(key.slice('shadowMap'.length)) as 512 | 1024 | 2048
       s.shadowMap = on ? size : s.shadowMap === size ? null : s.shadowMap
+      break
+    }
+    case 'tapPipes1': case 'tapPipes0': {
+      const value = key === 'tapPipes1' ? 1 : 0
+      s.tapPipes = on ? value : s.tapPipes === value ? null : s.tapPipes
+      break
+    }
+    case 'gridStep2': case 'gridStep4': {
+      const step = key === 'gridStep2' ? 2 : 4
+      s.gridStep = on ? step : s.gridStep === step ? null : s.gridStep
       break
     }
     default: s[key] = on

@@ -6,7 +6,7 @@ import { params, type ParamValue } from '../../../shared/params'
 import { RECIPE_IDS, type RecipeId } from '../../../shared/recipes'
 import { CLOUD_STRATA, type CloudStrata } from '../../fx/post/cloudLook'
 import { PLANETS, planetById, recipeKeys, type PlanetRecipe } from '../../world/planetRecipes'
-import type { RGB } from '../../world/sky/skyMath'
+import { DEFAULT_DAYLIGHT, type RGB } from '../../world/sky/skyMath'
 
 export const DEFAULT_ATMOSPHERE_PLANET: RecipeId = 'obsidian'
 
@@ -26,10 +26,11 @@ export const ATMOSPHERE_CAMERAS: readonly AtmosphereCameraSpec[] = [
   { id: 'orbit', label: 'Orbital Night-Limb', hint: 'High 700 m orbital rim framing the planetary glow' },
 ]
 
+const { sunrise, sunset } = DEFAULT_DAYLIGHT
 export const ATMOSPHERE_HOUR_PRESETS = [
-  { id: 'dawn', label: 'Dawn', hour: 5.75 },
+  { id: 'dawn', label: 'Dawn', hour: sunrise - .25 },
   { id: 'midday', label: 'Midday', hour: 13.0 },
-  { id: 'sunset', label: 'Sunset', hour: 17.4 },
+  { id: 'sunset', label: 'Sunset', hour: sunset - .6 },
   { id: 'night', label: 'Deep Night', hour: 0.5 },
 ] as const
 
@@ -177,7 +178,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         obsidian,
         'Shipped Karaith look with muted dark slate sky, ember clouds, and restrained ash haze.',
         ['#3a3c4a', '#db6133', '#27b87a'],
-        5.75,
+        sunrise - .25,
         'orbit',
       ),
       {
@@ -185,7 +186,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Jade Limb and Smoked Ember',
         rationale: 'Spotlights the cool emerald night rim against warm amber twilight and crisp volcanic air.',
         swatch: ['#6e2b24', '#f57a38', '#22d488'],
-        suggestedHour: 5.75,
+        suggestedHour: sunrise - .25,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 26, 'sky.rayleighG': 11, 'sky.rayleighB': 16, 'sky.rayleigh': 1.25,
@@ -204,7 +205,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Amethyst Caldera',
         rationale: 'Deep obsidian-violet sky harmonized with lava orange instead of pale washed haze.',
         swatch: ['#4c2875', '#f06b57', '#26c9a5'],
-        suggestedHour: 16.8,
+        suggestedHour: sunset - 1.2,
         suggestedCamera: 'ridge',
         params: {
           'sky.rayleighR': 18, 'sky.rayleighG': 5.5, 'sky.rayleighB': 36, 'sky.rayleigh': 1.35,
@@ -223,7 +224,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Copper Ash Sunset',
         rationale: 'Burnt copper and sienna sky with smoked ember clouds and razor-sharp basalt spires.',
         swatch: ['#9c4a26', '#ff8a33', '#38c77b'],
-        suggestedHour: 17.2,
+        suggestedHour: sunset - .8,
         suggestedCamera: 'ground',
         params: {
           'sky.rayleighR': 32, 'sky.rayleighG': 13.5, 'sky.rayleighB': 9, 'sky.rayleigh': 1.2,
@@ -242,7 +243,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Aurora Viridian',
         rationale: 'Luminous deep teal-green vault and emerald night rim cutting against glowing lava.',
         swatch: ['#156b5e', '#94f0b8', '#20e88c'],
-        suggestedHour: 5.9,
+        suggestedHour: sunrise - .1,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 6, 'sky.rayleighG': 26, 'sky.rayleighB': 24, 'sky.rayleigh': 1.3,
@@ -271,7 +272,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Jade Limb and Smoked Ember',
         rationale: 'Emerald night rim paired with smoked amber twilight over Kalraith obsidian glass fields and Martian rust.',
         swatch: ['#6e2b24', '#f57a38', '#22d488'],
-        suggestedHour: 5.75,
+        suggestedHour: sunrise - .25,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 26, 'sky.rayleighG': 11, 'sky.rayleighB': 16, 'sky.rayleigh': 1.25,
@@ -290,7 +291,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Obsidian Amethyst Rim',
         rationale: 'Deep violet-slate sky balancing dark Kalraith glass ridges and lava orange with a teal night limb.',
         swatch: ['#4c2875', '#f06b57', '#26c9a5'],
-        suggestedHour: 16.9,
+        suggestedHour: sunset - 1.1,
         suggestedCamera: 'ridge',
         params: {
           'sky.rayleighR': 18, 'sky.rayleighG': 5.5, 'sky.rayleighB': 36, 'sky.rayleigh': 1.35,
@@ -342,7 +343,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Magma Twilight',
         rationale: 'Dramatic blood-copper sunset vault with ember-lit cloud undersides and warm limb glow.',
         swatch: ['#8c2f1c', '#ff622e', '#e88b3a'],
-        suggestedHour: 17.6,
+        suggestedHour: sunset - .4,
         params: {
           'sky.rayleighR': 34, 'sky.rayleighG': 11, 'sky.rayleighB': 7, 'sky.rayleigh': 1.25,
           'sky.turbidity': 5.2, 'sky.mieCoefficient': 0.014, 'sky.mieDirectionalG': 0.84,
@@ -400,7 +401,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Copper Sirocco',
         rationale: 'Thick golden-ochre dust twilight casting warm bronze light across every dune ridge.',
         swatch: ['#b87d4b', '#e68443', '#d49a4a'],
-        suggestedHour: 17.3,
+        suggestedHour: sunset - .7,
         params: {
           'sky.rayleighR': 24, 'sky.rayleighG': 16, 'sky.rayleighB': 11, 'sky.rayleigh': 1.05,
           'sky.turbidity': 8.5, 'sky.mieCoefficient': 0.018, 'sky.mieDirectionalG': 0.84,
@@ -458,7 +459,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Alpenglow Dusk',
         rationale: 'Dramatic violet-amber mountain sunset turning cumulus peaks warm coral over indigo valleys.',
         swatch: ['#52488f', '#ff8c73', '#2fd4b5'],
-        suggestedHour: 17.6,
+        suggestedHour: sunset - .4,
         params: {
           'sky.rayleighR': 11, 'sky.rayleighG': 11, 'sky.rayleighB': 32, 'sky.rayleigh': 1.15,
           'sky.turbidity': 3.4, 'sky.mieCoefficient': 0.009, 'sky.mieDirectionalG': 0.84,
@@ -516,7 +517,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Coral Monsoon',
         rationale: 'Dramatic tropical sunset deck with rose-gold cumulus crowns over bruised indigo bases.',
         swatch: ['#694c8f', '#ff8c78', '#2ed6c6'],
-        suggestedHour: 17.8,
+        suggestedHour: sunset - .2,
         params: {
           'sky.rayleighR': 15, 'sky.rayleighG': 12, 'sky.rayleighB': 30, 'sky.rayleigh': 1.15,
           'sky.turbidity': 4.5, 'sky.mieCoefficient': 0.011, 'sky.mieDirectionalG': 0.83,
@@ -541,7 +542,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Boreal Prism',
         rationale: 'Deep arctic teal-indigo sky with bright auroras, aqua clouds, and emerald night rim.',
         swatch: ['#1f599e', '#8cf2ff', '#1ee898'],
-        suggestedHour: 17.2,
+        suggestedHour: sunset - .8,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 4.5, 'sky.rayleighG': 17, 'sky.rayleighB': 40, 'sky.rayleigh': 1.35,
@@ -575,7 +576,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Polar Amber',
         rationale: 'Low polar golden twilight skimming across ice plains with honey-rimmed sapphire clouds.',
         swatch: ['#757396', '#ffcf8f', '#52cfba'],
-        suggestedHour: 16.8,
+        suggestedHour: sunset - 1.2,
         params: {
           'sky.rayleighR': 13, 'sky.rayleighG': 14, 'sky.rayleighB': 28, 'sky.rayleigh': 1.1,
           'sky.turbidity': 6.4, 'sky.mieCoefficient': 0.015, 'sky.mieDirectionalG': 0.85,
@@ -633,7 +634,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Mesa Indigo',
         rationale: 'Dramatic desert-dusk plum and copper sky with warm amber limb glow over canyon shadows.',
         swatch: ['#6e3f78', '#f58262', '#eba044'],
-        suggestedHour: 17.5,
+        suggestedHour: sunset - .5,
         params: {
           'sky.rayleighR': 22, 'sky.rayleighG': 10, 'sky.rayleighB': 26, 'sky.rayleigh': 1.15,
           'sky.turbidity': 4.2, 'sky.mieCoefficient': 0.01, 'sky.mieDirectionalG': 0.82,
@@ -651,7 +652,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         swamp,
         'Shipped Mire green atmosphere with chartreuse-jade clouds and humid low wetland mist.',
         ['#3c8c4a', '#8fc73d', '#2ae078'],
-        15.0,
+        Number(swamp.values['sun.timeOfDay']),
       ),
       {
         id: 'bioluminescent-jade',
@@ -693,7 +694,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Bog Magenta',
         rationale: 'Alien magenta-amber wetland twilight pairing warm orchid cloud tops with dark olive mist.',
         swatch: ['#7d596b', '#eb96b5', '#b85ae0'],
-        suggestedHour: 17.4,
+        suggestedHour: sunset - .6,
         params: {
           'sky.rayleighR': 20, 'sky.rayleighG': 24, 'sky.rayleighB': 15, 'sky.rayleigh': 1.25,
           'sky.turbidity': 5.4, 'sky.mieCoefficient': 0.011, 'sky.mieDirectionalG': 0.82,
@@ -719,7 +720,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Cerulean Dusk',
         rationale: 'Showcases the cold ice-blue Martian sunset halo against deep rust dust and sapphire night rim.',
         swatch: ['#a65e38', '#99d4f5', '#42b8f5'],
-        suggestedHour: 17.5,
+        suggestedHour: sunset - .5,
         suggestedCamera: 'ground',
         params: {
           'sky.rayleighR': 30, 'sky.rayleighG': 16, 'sky.rayleighB': 5, 'sky.rayleigh': 1.05,
@@ -779,7 +780,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Exosphere Trace',
         rationale: 'Faint ionized jade exosphere rim visible from orbit while keeping pitch-black sky overhead.',
         swatch: ['#101820', '#70998d', '#24d990'],
-        suggestedHour: 5.75,
+        suggestedHour: sunrise - .25,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 4.5, 'sky.rayleighG': 14, 'sky.rayleighB': 22, 'sky.rayleigh': 0.08,
@@ -815,7 +816,7 @@ function buildStudies(): Record<RecipeId, readonly AtmosphereStylePreset[]> {
         name: 'Ice Halo Trace',
         rationale: 'Ultra-thin teal-indigo terminator wisp hinting at transient outgassing over crater rims.',
         swatch: ['#122230', '#70c4cc', '#28e0d4'],
-        suggestedHour: 5.9,
+        suggestedHour: sunrise - .1,
         suggestedCamera: 'orbit',
         params: {
           'sky.rayleighR': 4, 'sky.rayleighG': 14, 'sky.rayleighB': 32, 'sky.rayleigh': 0.14,

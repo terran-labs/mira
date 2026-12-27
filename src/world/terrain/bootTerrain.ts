@@ -17,7 +17,7 @@
  * on its next request. Only an error event, which proves a worker cannot run here, hands back
  * "never" for the visit.
  *
- * Only the ground is asked for, never the far chunks. Their level comes from the graphics level,
+ * The ground is asked for, and its caves after it (#904), never the far chunks. Their level comes from the graphics level,
  * whose preset reaches the registry during game.init (QualityController.initialize, after the
  * adapter probe), later than this request. Chunks asked for here would be built at the registry's
  * default, the finest and dearest level, and thrown away on every device that plays below it. The
@@ -84,7 +84,7 @@ export function startBootTerrain(seed: number, timeoutMs = WORKER_TIMEOUT_MS, id
     },
   }
   // A shaped world is asked for with the unshaped one, which its reshapes are measured against.
-  const answer = requestTerrain(worker, boot.key, seed, settings, timeoutMs, undefined, work.sculpt, work.paths, work.scatter, work.keepOut, true).then(result => {
+  const answer = requestTerrain(worker, boot.key, seed, settings, timeoutMs, undefined, true, { ...work, made: true }).then(result => {
     // Released: whatever became of the request, nobody is waiting for it.
     if (!open) return null
     open = false
