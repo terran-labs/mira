@@ -626,9 +626,12 @@ export class Jet extends Vehicle {
     this.gearCollider=this.game.world.createCollider(RAPIER.ColliderDesc.cuboid(1.75*size,.5*size,1.75*size).setTranslation(0,-.783*size,-.3*size).setDensity(0).setFriction(0.05).setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min).setCollisionGroups(Vehicle.chassisGroups()),this.body)
     this.gearCollider.setEnabled(false)
     // Mk2's raised cockpit, separate from the hull that slides under ice.
+    // Rapier takes the minimum CCD thickness across attached colliders, sensors included.
+    // Extend the probe into the hull so a thin canopy cannot change gear touchdown on slopes.
     addWheelSurface(game.world, this.body, new Float32Array([
       0, .25, -2.75, -.28, .42, -1.6, .28, .42, -1.6,
       -.16, .71, -1.6, .16, .71, -1.6, 0, .48, -.7,
+      0, -.4, -1.6,
     ]).map(v => v * size))
     this.model = new GameJet(this)
     this.object.add(this.model.object)
