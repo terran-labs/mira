@@ -17,7 +17,7 @@
  */
 import { RAPIER, WHEEL_GROUND_GROUPS } from '../core/physics'
 import { restoredOverlapFilter } from '../core/restoredOverlap'
-import { wheelSupport } from './chassis/VehicleContact'
+import { wheelSupportFor } from './chassis/VehicleContact'
 
 type Raw = RAPIER.World['broadPhase']['raw']
 type RawVector = ReturnType<typeof RAPIER.VectorOps.intoRaw>
@@ -60,6 +60,7 @@ export class RayCaster {
       return null
     }
     const wheel = groups === WHEEL_GROUND_GROUPS && flags === RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+    const wheelSupport = wheelSupportFor(exclude)
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
     if (!broad?.raw) {
       this.ray.origin = origin; this.ray.dir = dir
@@ -152,6 +153,7 @@ export class ShapeCaster {
     exclude: RAPIER.RigidBody | undefined,
   ): ShapeCastOutcome {
     const wheel = groups === WHEEL_GROUND_GROUPS && flags === RAPIER.QueryFilterFlags.EXCLUDE_SENSORS
+    const wheelSupport = wheelSupportFor(exclude)
     const broad = (world as Partial<RAPIER.World>).broadPhase as { raw?: Raw } | undefined
     const valid =
       Number.isFinite(pos.x + pos.y + pos.z + rot.x + rot.y + rot.z + rot.w + vel.x + vel.y + vel.z + maxToi) &&
