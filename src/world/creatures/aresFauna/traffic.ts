@@ -1,9 +1,11 @@
-import { nearestImage } from '../../../../shared/wrap'
+import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, ESCORT_SECONDS, toQuarters, type CreatureEvent } from '../../../../shared/creatureEvents'
+import { nearestImage, wrapCoord } from '../../../../shared/wrap'
+import { creatureKept, creatureRoom, takeCreatureEvent } from '../events'
 import type { WorldPerson } from '../../people'
 import { TUMBLERS, type AresPlan, type Segment } from './plan'
 
 interface Point { x: number; z: number }
-export interface Park extends Point { radius: number }
+export interface Park extends Point { radius: number; anchor: Point }
 const { abs, acos, atan2, ceil, cos, hypot, max, min, sin, sqrt } = Math
 
 /** All five tracks, including the climb and the short walk out of the heap. The same
@@ -27,18 +29,72 @@ function reach(v: WorldPerson) {
   return max(v.radius ?? v.hull ?? 0, hypot(v.beam ?? 0, v.long ?? 0)) || 2.6
 }
 
-export function parkedCars(out: Park[], vehicles: readonly WorldPerson[], site: AresPlan['site'], size: number,
-  ground: (x: number, z: number) => number, speed: (id: number) => number) {
-  let n = 0
-  for (const v of vehicles) {
-    if (!Number.isFinite(v.x + v.y + v.z) || hypot(v.vx ?? speed(v.id), v.vz ?? 0) > .45) continue
-    const x = nearestImage(v.x, site.x, size), z = nearestImage(v.z, site.z, size), radius = reach(v) + .85
-    if (hypot(x - site.x, z - site.z) > site.radius + radius || abs(v.y - ground(x, z)) > radius) continue
-    const car = out[n++] ??= { x, z, radius }
-    car.x = x; car.z = z; car.radius = radius
+/** One obstacle for the whole file. The first tumbler approaching a parked
+ * vehicle gives the room its position. A later arrival gets the same point,
+ * even if its copy of the car has yet to settle on the other side of the track. */
+export function parking(site: AresPlan['site'], size: number, ground: (x: number, z: number) => number) {
+  const key = CREATURE_PLANS.aresTumblers
+  const claims: (CreatureEvent | undefined)[] = []
+  const stops = new Map<number, Point & { retry: number; seen: number }>()
+  const cars: Park[] = []
+
+  return function update(now: number, vehicles: readonly WorldPerson[], file: readonly { state: Point }[], speed: (id: number) => number) {
+    const room = creatureRoom()
+    for (let i = 0; i < TUMBLERS; i++) {
+      const e = room && (takeCreatureEvent(key, 0, i, now) ?? claims[i])
+      claims[i] = e && e.end > now ? e : undefined
+    }
+    let n = 0
+    for (const v of vehicles) {
+      if (!Number.isFinite(v.x + v.y + v.z) || speed(v.id) > .45) continue
+      const x = nearestImage(v.x, site.x, size), z = nearestImage(v.z, site.z, size)
+      const radius = reach(v) + 1.6
+      if (hypot(x - site.x, z - site.z) > site.radius + radius || abs(v.y - ground(x, z)) > radius) continue
+      let stop = stops.get(v.id)
+      if (!stop) {
+        stop = { x, z, retry: -Infinity, seen: now }
+        stops.set(v.id, stop)
+      }
+      stop.seen = now
+      if (room) {
+        const agreed = claims.find(e => e?.who === v.id)
+        if (agreed) {
+          stop.x = nearestImage(agreed.x / 4, site.x, size)
+          stop.z = nearestImage(agreed.z / 4, site.z, size)
+        } else if (now >= stop.retry && room.speaksFor(v.id)) {
+          const start = now + CREATURE_EVENT_LEAD
+          let member = -1, best = radius + 16
+          for (let i = 0; i < file.length; i++) {
+            const p = file[i].state, d = hypot(x - p.x, z - p.z)
+            if (d < best && !claims[i] && creatureKept(key, 0, i, v.id, now, start) !== undefined) {
+              best = d; member = i
+            }
+          }
+          if (member >= 0) {
+            room.send({ plan: key, group: 0, member, who: v.id, kind: CREATURE_ASIDE, start, end: start + 20,
+              x: toQuarters(wrapCoord(x, size)), z: toQuarters(wrapCoord(z, size)) })
+            stop.retry = start + 2
+          }
+        }
+      }
+      // Keep the chosen side through a slow crossing. The extra metre covers
+      // drift and wire rounding. Beyond it carry the circle with the hull.
+      const d = hypot(x - stop.x, z - stop.z)
+      if (d > radius) { stop.x = x; stop.z = z }
+      const follow = d > 1 ? 1 - 1 / d : 0
+      const car = cars[n++] ??= { x, z, radius, anchor: stop }
+      car.x = stop.x + (x - stop.x) * follow
+      car.z = stop.z + (z - stop.z) * follow
+      car.anchor = stop; car.radius = radius
+    }
+    for (const [id, stop] of stops) if (stop.seen !== now) stops.delete(id)
+    cars.length = n
+    if (n > 1) mergeParks(cars)
+    return cars
   }
-  out.length = n
-  if (n < 2) return
+}
+
+function mergeParks(out: Park[]) {
   // Close neighbours can leave no passage. Take the outside of the pair in the
   // same order on every client, regardless of which car is local.
   out.sort((a, b) => a.x - b.x || a.z - b.z || a.radius - b.radius)
@@ -49,7 +105,7 @@ export function parkedCars(out: Park[], vehicles: readonly WorldPerson[], site: 
       if (d >= a.radius + b.radius) continue
       const r = max(a.radius, b.radius, (d + a.radius + b.radius) / 2)
       if (d > 0) { a.x += dx * (r - a.radius) / d; a.z += dz * (r - a.radius) / d }
-      a.radius = r
+      a.radius = r; a.anchor = a
       out.splice(j, 1)
       i = -1
       break
@@ -87,7 +143,10 @@ export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[
     const ax = a.x - car.x, az = a.z - car.z, bx = b.x - car.x, bz = b.z - car.z
     const cross = ax * bz - az * bx, dot = ax * bx + az * bz
     const alpha = acos(min(1, r / hypot(ax, az))), beta = acos(min(1, r / hypot(bx, bz)))
-    const angle = abs(atan2(cross, dot)) - alpha - beta
+    // A car creeping across the line must not reverse the arc midway.
+    const side = ux * (car.anchor.z - s.az[i]) - uz * (car.anchor.x - s.ax[i]) < 0 ? -1 : 1
+    const sweep = abs(atan2(cross, dot))
+    const angle = (side * cross < 0 ? 2 * Math.PI - sweep : sweep) - alpha - beta
     const u = (along - lo) / (hi - lo)
     if (angle <= 0) {
       p.x = a.x + (b.x - a.x) * u; p.z = a.z + (b.z - a.z) * u
@@ -95,7 +154,7 @@ export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[
     }
     const first = sqrt(max(0, ax * ax + az * az - r * r)), last = sqrt(max(0, bx * bx + bz * bz - r * r))
     const arc = r * angle, travel = u * (first + arc + last)
-    const theta = atan2(az, ax) + (cross < 0 ? -1 : 1) * (alpha + min(arc, max(0, travel - first)) / r)
+    const theta = atan2(az, ax) + side * (alpha + min(arc, max(0, travel - first)) / r)
     const x = car.x + r * cos(theta), z = car.z + r * sin(theta)
     const end = travel < first ? a : b
     const back = travel < first ? 1 - travel / first : travel > first + arc && last > 0 ? (travel - first - arc) / last : 0
@@ -125,8 +184,7 @@ export function overfly(p: Point & { y: number; settle: number; amplitude: numbe
   }
 }
 
-export const ESCORT_SECONDS = 9
-export interface Escort {
+export interface Escort extends Driver {
   by: number
   who: number
   start: number
@@ -143,8 +201,9 @@ function smooth(u: number) {
 
 /** Ease alongside the driver's dust, then peel off before leaving open country.
  * Evaluate this at the two tangent samples too, so the nose leads the curved path. */
-export function alongside(p: Point, site: AresPlan['site'], age: number, ride: Escort, v: Driver, dt: number) {
-  const x = v.x + dt * v.vx, z = v.z + dt * v.vz
+export function alongside(p: Point, site: AresPlan['site'], age: number, ride: Escort) {
+  if (age <= 0 || age >= ESCORT_SECONDS) return Infinity
+  const x = ride.x + age * ride.vx, z = ride.z + age * ride.vz
   const gapToFlight = hypot(x - p.x, z - p.z)
   // A fast car can cross the whole playground in four seconds. Let the
   // skimmer fall away with distance rather than racing back from the edge.
@@ -153,12 +212,13 @@ export function alongside(p: Point, site: AresPlan['site'], age: number, ride: E
   const along = 3 * Math.sin(age * .8)
   let dx = (p.x - x) * (1 - share) + (9 * ride.sideX - along * ride.sideZ) * share
   let dz = (p.z - z) * (1 - share) + (9 * ride.sideZ + along * ride.sideX) * share
-  // A turn by the driver can cut across the approach or the way home.
+  // Keep the approach and the return clear too. Allow for a quarter-metre wire coordinate.
   const gap = hypot(dx, dz)
-  if (gap < 9) {
-    const r = 8 + .25 * (max(0, gap - 7) ** 2)
+  if (gap < 9.5) {
+    const r = 8.5 + .25 * (max(0, gap - 7.5) ** 2)
     dx = r * (gap ? dx / gap : ride.sideX)
     dz = r * (gap ? dz / gap : ride.sideZ)
   }
   p.x = x + dx; p.z = z + dz
+  return gap
 }

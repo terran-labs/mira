@@ -10,9 +10,8 @@
  *
  * Tumblers roll around parked hulls. Anyone passing in a vehicle
  * gets a look: standing tumblers turn their heads, and balls at rest in the pile open enough to
- * peer out. And offline, the nearest skimmer swings out to fly one curious arc beside the
- * vehicle before it goes back to its own flying. The arc is not played in a room, where every
- * player must see the same animal in the same place.
+ * peer out. A skimmer may fly a short arc beside a passing car, following
+ * the dust trail the room agreed on.
  */
 import * as THREE from 'three/webgpu'
 import { drain, LateJob, type SliceStep } from '../../../core/sliced'
@@ -31,7 +30,7 @@ import type { TerrainData } from '../../terrain/generate'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { memberOf, type Whereabouts } from '../meet'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
-import { creatureRoom } from '../events'
+import { flockEscort } from './escort'
 import {
   absorbCreatureShieldLaser, absorbCreatureShieldShot, createCreatureShieldState, createShieldBounce, stepCreatureShield,
   type CreatureShieldState, type ShieldActor,
@@ -44,7 +43,7 @@ import { aresColour, dustSkimmer } from './models/dustSkimmer'
 import { rustTumbler } from './models/rustTumbler'
 import type { SkimmerModel, SkimmerPose, TumblerModel, TumblerPose } from './models/types'
 import { planAresSteps, SKIMMERS, TUMBLERS, type AresPlan, type AresWorld } from './plan'
-import { ESCORT_SECONDS, overfly, parkedCars, roundWay, type Driver, type Escort, type Park } from './traffic'
+import { overfly, parking, roundWay, type Driver, type Escort, type Park } from './traffic'
 import { newSkimmerState, newTumblerState, nightShare, skimmerPose, tumblerPose, type SkimmerState, type TumblerState } from './pose'
 
 /** How far from a pad, a road's edge, a base and a monolith the animals' ground must lie, metres. */
@@ -263,8 +262,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   }
   const warming = typeof game.add === 'function'
 
-  const seen = new Map<number, Driver & { speed: number; seen: number }>()
-  const parks: Park[] = []
+  const seen = new Map<number, Driver & { speed: number; seen: number; steady: number }>()
+  const parked = parking(site, wrapSize, land)
+  let parks: Park[] = []
   const moving: WorldPerson[] = []
   const self: WorldPerson = { id: 0, x: 0, y: 0, z: 0 }
   const alone = [self]
@@ -325,7 +325,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   // gap is too large to walk off.
   let shown = Number.NaN
   let selfReady = false, gazing = false
-  let escort: Escort | undefined, escortNext = 0
+  const alongside = flockEscort(plan, wrapSize)
+  let escort: Escort | undefined
 
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
@@ -387,18 +388,19 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         const x = nearestImage(person.x, site.x, wrapSize), z = nearestImage(person.z, site.z, wrapSize)
         let was = seen.get(person.id)
         if (!was) {
-          was = { x, z, vx: 0, vz: 0, speed: 0, seen: simTime }
+          was = { x, z, vx: 0, vz: 0, speed: 0, seen: simTime, steady: 0 }
           seen.set(person.id, was)
         }
         const track = dt > 0 && dt < .6 && !snapped
-        was.vx = person.vx ?? (track ? (x - was.x) / dt : 0)
-        was.vz = person.vz ?? (track ? (z - was.z) / dt : 0)
-        was.speed = Math.hypot(was.vx, was.vz)
+        const vx = person.vx ?? (track ? (x - was.x) / dt : 0)
+        const vz = person.vz ?? (track ? (z - was.z) / dt : 0)
+        was.steady = track && Math.hypot(vx - was.vx, vz - was.vz) < 3 * dt ? was.steady + dt : 0
+        was.vx = vx; was.vz = vz; was.speed = Math.hypot(vx, vz)
         was.x = x; was.z = z; was.seen = simTime
         // A parked car is an obstacle for the route, never a body for a shield to move.
         if (was.speed > .45) moving.push(person)
       }
-      parkedCars(parks, vehicles, site, wrapSize, land, fallbackSpeed)
+      parks = parked(shown, vehicles, tumblers, fallbackSpeed)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)
       if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = simTime; forEachActiveShot(scanShot) }
@@ -414,24 +416,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       gazing = Boolean(guest)
       if (guest) { gaze.x = lead.x + dxW(lead.x, guest.x); gaze.z = lead.z + dxW(lead.z, guest.z) }
 
-      if (escort && (shown >= escort.start + ESCORT_SECONDS || seen.get(escort.who)?.seen !== simTime || creatureRoom())) {
-        escort = undefined
-        escortNext = shown + 25
-      }
-      if (!escort && initialized && !creatureRoom() && shown > escortNext && nightShare(hour) < .05) {
-        let best = NOTICE * NOTICE
-        for (const person of vehicles) {
-          const v = seen.get(person.id)
-          if (!v || !(v.speed > 3 && v.speed < 45)) continue
-          for (let j = 0; j < skimmers.length; j++) {
-            const s = skimmers[j].state, x = s.x - v.x, z = s.z - v.z, d = x * x + z * z
-            if (d < 9 * 9 || d >= best) continue
-            const side = (z * v.vx - x * v.vz < 0 ? -1 : 1) / v.speed
-            escort = { who: person.id, by: j, start: shown, sideX: -side * v.vz, sideZ: side * v.vx }
-            best = d
-          }
-        }
-      }
+      escort = alongside(shown, simTime, seen, skimmers, initialized && nightShare(hour) === 0 && hour < 17.6)
     }
     // Low close detail shortens the nearest range. Keep the middle skin with the
     // eyes and the pale wing rings until the animal really is in the distance.
@@ -466,7 +451,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen) {
         const ride = escort?.by === j ? escort : undefined
         const landed = !snapped && state.settle === 1
-        skimmerPose(plan, j, shown, hour, land, state, ride, ride && seen.get(ride.who))
+        skimmerPose(plan, j, shown, hour, land, state, ride)
         if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
@@ -478,7 +463,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (state.settle < 1) hideShield(animal)
       else if (!frozen) syncShield(animal, state, dt, simTime, moving, mobile || distance > 50 * 50)
       drawn.ripple = state.ripple; drawn.amplitude = state.amplitude; drawn.bank = state.bank
-      // In a room only the eyes follow a passer-by. The arc stays on the shared clock.
+      // The eyes may also notice someone passing outside the arc.
       let look = state.look, best = NOTICE * NOTICE
       for (const person of people) {
         const dx = dxW(state.x, person.x), dz = dxW(state.z, person.z), d = dx * dx + dz * dz
@@ -505,8 +490,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     for (let i = 0; i < TUMBLERS + SKIMMERS; i++) {
       const j = i - TUMBLERS
       const at = j < 0
-        ? live ? tumblers[i].state : tumblerPose(plan, i, t, land, scratchTumbler)
-        : live ? skimmers[j].state : skimmerPose(plan, j, t, hour, land, scratchSkimmer)
+        ? live ? tumblers[i].state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
+        : live ? skimmers[j].state : skimmerPose(plan, j, t, hour, land, scratchSkimmer, escort?.by === j ? escort : undefined)
       mark.x = at.x
       mark.z = at.z
       mark.kind = j < 0 ? 'rust-tumbler' : 'dust-skimmer'
@@ -522,8 +507,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const hour = hourWhere(site.x, wrapSize, t)
     // A neighbour may take the picture in the leader's place, but only one of the same kind.
     const herd = Array.from({ length: gliding ? SKIMMERS : TUMBLERS }, (_, i) => {
-      const p = gliding ? skimmerPose(plan, i, t, hour, land, scratchSkimmer)
-        : tumblerPose(plan, i, t, land, scratchTumbler)
+      const p = gliding ? skimmerPose(plan, i, t, hour, land, scratchSkimmer, escort?.by === i ? escort : undefined)
+        : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
       return { x: p.x, y: p.y, z: p.z, hx: Math.cos(p.yaw), hz: -Math.sin(p.yaw) }
     })
     const [one] = herd.splice(which, 1)
@@ -543,12 +528,12 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
     const t = live ? shown : dayNow()
     for (let i = 0; i < TUMBLERS; i++) {
       const animal = tumblers[i]
-      const p = live ? animal.state : tumblerPose(plan, i, t, land, scratchTumbler)
+      const p = live ? animal.state : tumblerPose(plan, i, t, land, scratchTumbler, undefined, parks)
       visit(p.x, p.y + (animal?.shieldOffsetY ?? .25), p.z, animal?.shieldRadius ?? .6, 3.4, 'rust-tumbler', 'Rust tumblers', true, NOTICE)
     }
     for (let j = 0; j < SKIMMERS; j++) {
       const animal = skimmers[j]
-      const p = live ? animal.state : skimmerPose(plan, j, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer)
+      const p = live ? animal.state : skimmerPose(plan, j, t, hourWhere(site.x, wrapSize, t), land, scratchSkimmer, escort?.by === j ? escort : undefined)
       const escorting = live && escort?.by === j
       visit(p.x, p.y + (animal?.shieldOffsetY ?? .1), p.z, animal?.shieldRadius ?? 1, escorting ? 0 : 3.4, 'dust-skimmer', 'Dust skimmers', !escorting, NOTICE)
     }

@@ -14,6 +14,7 @@
  * rolls it drops in behind and weaves in its wake, and at dusk the three glide in to the middle
  * of their ground and settle in a ring, all facing in.
  */
+import { ESCORT_SECONDS } from '../../../../shared/creatureEvents'
 import { ARES, TUMBLERS, TUMBLER_RADIUS, type AresPlan, type Segment } from './plan'
 import { alongside, passParked, type Driver, type Escort, type Park } from './traffic'
 
@@ -206,7 +207,7 @@ export function nightShare(hour: number): number {
 const spot = { x: 0, z: 0, draft: 0 }
 
 /** Where skimmer `j` is over the ground, before the height is known. */
-function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: typeof spot, ride?: Escort, v?: Driver, dt = 0) {
+function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: typeof spot, ride?: Escort) {
   const index = segmentAt(plan, t), at = mod(t, plan.cycle)
   const seg = plan.segments[index], me = plan.skimmers[j]
   const anchor = flatState(plan, index, TUMBLERS, at, flat)
@@ -227,21 +228,50 @@ function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: t
   out.x = fx + (me.ringX - fx) * home
   out.z = fz + (me.ringZ - fz) * home
   out.draft = draft * (1 - home)
-  if (ride && v) alongside(out, plan.site, t - ride.start, ride, v, dt)
-  return out
+  return ride ? alongside(out, plan.site, t - ride.start, ride) : Infinity
+}
+
+/** Try both sides of a straight dust trail. A straight blend through the
+ * centre of a car could swing a skimmer through half a circle in a frame.
+ * Check the whole pass before leaving the flock, including the way back. */
+export function escortArc(plan: AresPlan, start: number, who: number, v: Driver): Escort | undefined {
+  const speed = Math.hypot(v.vx, v.vz)
+  if (!(speed > 0)) return
+  let best: Escort | undefined, cost = Infinity
+  for (let j = 0; j < plan.skimmers.length; j++) {
+    skimmerSpot(plan, j, start, 0, spot)
+    const from = Math.hypot(spot.x - v.x, spot.z - v.z)
+    if (from < 9 || from > 50) continue
+    skimmerSpot(plan, j, start + ESCORT_SECONDS, 0, spot)
+    if (Math.hypot(spot.x - v.x - v.vx * ESCORT_SECONDS, spot.z - v.z - v.vz * ESCORT_SECONDS) < 9) continue
+    for (const side of [-1, 1]) {
+      const ride = { ...v, by: j, who, start, sideX: -side * v.vz / speed, sideZ: side * v.vx / speed }
+      let x = 0, z = 0, peak = 0, closest = Infinity
+      for (let k = 0; k <= 4 * ESCORT_SECONDS; k++) {
+        const gap = skimmerSpot(plan, j, start + k / 4, 0, spot, ride)
+        closest = min(closest, gap)
+        if (k) peak = max(peak, 4 * Math.hypot(spot.x - x, spot.z - z))
+        x = spot.x; z = spot.z
+      }
+      if (closest < 4 || peak > max(28, speed + 5)) continue
+      const price = from + peak
+      if (price < cost) { best = ride; cost = price }
+    }
+  }
+  return best
 }
 
 /**
  * Skimmer at room time t, including any arc alongside a passing driver.
  */
-export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, ride?: Escort, driver?: Driver): SkimmerState {
+export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, ride?: Escort): SkimmerState {
   const night = nightShare(hour), me = plan.skimmers[j]
   const D = ride ? .02 : .3
-  skimmerSpot(plan, j, t - D, night, spot, ride, driver, -D)
+  skimmerSpot(plan, j, t - D, night, spot, ride)
   const x0 = spot.x, z0 = spot.z
-  skimmerSpot(plan, j, t + D, night, spot, ride, driver, D)
+  skimmerSpot(plan, j, t + D, night, spot, ride)
   const x2 = spot.x, z2 = spot.z
-  skimmerSpot(plan, j, t, night, spot, ride, driver)
+  skimmerSpot(plan, j, t, night, spot, ride)
   const x = spot.x, z = spot.z
   const v1x = spot.x - x0, v1z = spot.z - z0, v2x = x2 - spot.x, v2z = z2 - spot.z
   const speed = sqrt((x2 - x0) ** 2 + (z2 - z0) ** 2) / (2 * D)
