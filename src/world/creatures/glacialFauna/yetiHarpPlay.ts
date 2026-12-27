@@ -100,6 +100,11 @@ export class HarpTurn {
     return this.playing && t >= this.hushFrom && t < this.hushTo
   }
 
+  /** How far the others attend to the evening's piece, 0 to 1. One hears it a little `late`, seconds. */
+  heard(t: number, late: number): number {
+    return this.playing ? smooth(t, this.hushFrom + 1 + late, this.hushFrom + 3 + late) * (1 - smooth(t, this.hushTo - 3, this.hushTo - 1)) : 0
+  }
+
   /** The stroke sounding at `t`, or the last one before it. */
   strokeBefore(t: number): number {
     if (!this.playing) return -1

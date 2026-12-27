@@ -545,6 +545,12 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
         look.sit = Math.max(look.sit, cue.sit)
         turn = turn * warmth - cue.turn
         look.alert = Math.max(look.alert, cue.sit)
+        // Whoever has the harp before them or at their side looks over to it. Those with their backs to it only listen.
+        const heard = harp ? harp.heard(shown, (one.member.seed >>> 5) % 97 / 40) * cue.sit * (1 - warmth) : 0
+        if (heard > 0) {
+          const way = THREE.MathUtils.euclideanModulo(turnTo(b, harp!.harp.x, harp!.harp.z) + Math.PI, Math.PI * 2) - Math.PI
+          turn = THREE.MathUtils.lerp(turn, way, heard * (1 - smooth(Math.abs(way), 1.7, 2.1)))
+        }
       }
     }
     attend(look, turn, .7)
