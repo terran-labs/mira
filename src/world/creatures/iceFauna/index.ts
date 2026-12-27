@@ -68,7 +68,7 @@ import type { WorldPlant } from '../plantClearance'
 import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
-import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+import { FOX_OUT, foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
 
 /** How deep a beluga's body is, metres. */
 const BELUGA_TALL = 1.3
@@ -247,6 +247,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     holder.visible = false
     holder.add(root)
     group.add(holder)
+    model.fade?.turns.push(holder) // its pitch and roll change with the pose
     return { root: holder, model, pose, body: newBody(), shield: createCreatureShieldState(), pulse: 0, x: 0, z: 0, notice: newAttention() }
   }
   // Share a shape for a colony at several sizes. A fox's fur is its own, and a seal reads its own hide to lie on the ice.
@@ -613,6 +614,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       const a = foxes[i], round = p.foxes[i >> 1]
       if (!round) { hide(a); continue }
       foxAt(round, p.files[round.file], (i & 1) as 0 | 1, world, shown, a.body, a.pose)
+      // It walks, trots or bounds, and nothing between.
+      a.model.fade?.begin(shown, a.body.act, a.pose.gait, a.body.act === 'shake' ? FOX_OUT : undefined)
       if (!place(a, FOX_LEVELS, reach, size)) continue
       const calm = a.body.act === 'rest' || a.body.act === 'shake' || a.body.act === 'listen' || a.body.act === 'trail'
       const who = calm ? slowVisitor(people, a.x, a.z) : undefined

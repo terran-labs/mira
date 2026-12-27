@@ -1,6 +1,9 @@
 import { Group, Vector3, Vector4, type WebGPURenderer } from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { fireLightAt, fireLightFor } from '../../src/world/creatures/fireLight'
+import { GLIDE_SECONDS, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
+import { worldSeaKind } from '../../src/world/terrain/settings'
 import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
 import { seamShift } from '../../src/world/terrain/seamShift'
 import { LavaBankField } from '../../src/world/terrain/lavaBanks'
@@ -74,6 +77,58 @@ it('a stationary animal follows the banks drawn after a lava level change', () =
   idle.shift()!()
   expect(update(1).w).toBeLessThan(first / 10)
   expect(idle).toHaveLength(0)
+}))
+
+it('reflects a moving lava sea at a fixed perch, but not water or lava behind a ridge', () => atNight((field, idle) => {
+  const initialSea = worldLavaAltitude.value, initialKind = worldSeaKind.value
+  const settings = settingsForRecipe(PLANETS.find(p => p.id === 'volcanic')!)
+  const flat = new Float32Array(9)
+  const land = new HeightSampler({ settings, cell:64, resolution:3, size:128, heights:flat, roadDist:flat } as TerrainData)
+  const root = new Group()
+  new Group().add(root)
+  root.position.y = 1
+  field.setSources({worldSize:128, strips:[], discs:[]})
+  const update = fireLightFor(root,land,1,{} as WebGPURenderer,field,new Vector3())
+  let now = 0
+  const ground = vi.spyOn(land,'heightAt').mockImplementation(x => x > 5 ? -2 : 1)
+  const settle = () => {
+    update(.5)
+    expect(idle).toHaveLength(1)
+    idle.shift()!()
+    return update(10).w
+  }
+  try {
+    setSeaClock(() => now)
+    params.set(worldSeaKind.def.id,0,'local')
+    params.set(worldLavaAltitude.def.id,-4,'local')
+    snapSeaLevel()
+    update(0)
+    expect(ground).not.toHaveBeenCalled()
+    idle.shift()!()
+    expect(update(1).w).toBe(0)
+    params.set(worldLavaAltitude.def.id,0,'local')
+    expect(update(.5).w).toBe(0)
+    expect(idle).toHaveLength(0) // The drawn sea is still low.
+    now += GLIDE_SECONDS
+    expect(settle()).toBeGreaterThan(0)
+    expect(update(0).x).toBeGreaterThan(0)
+    params.set(worldLavaAltitude.def.id,-4,'local')
+    now += GLIDE_SECONDS
+    expect(settle()).toBeCloseTo(0)
+    params.set(worldLavaAltitude.def.id,0,'local')
+    now += GLIDE_SECONDS
+    expect(settle()).toBeGreaterThan(0)
+    params.set(worldSeaKind.def.id,1,'local')
+    expect(settle()).toBeCloseTo(0)
+    ground.mockImplementation(x => x > 5 ? -2 : x > 1 ? 4 : 1)
+    params.set(worldSeaKind.def.id,0,'local')
+    expect(settle()).toBeCloseTo(0)
+  } finally {
+    params.set(worldSeaKind.def.id,initialKind,'local')
+    params.set(worldLavaAltitude.def.id,initialSea,'local')
+    snapSeaLevel()
+    setSeaClock()
+  }
 }))
 
 it('follows the visible crack through a wrap even if the camera crosses before idle time', () => atNight((field, idle) => {

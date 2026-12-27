@@ -96,10 +96,14 @@ export function inspect(plan:Plan,match:Match,h:Guest,i:number,dry:(u:number,v:n
   // The ordinary outing can be on the far side of the pool. Stay near
   // the rocks while deciding, even if this lizard was due to race.
   const rest=h.settle ? walk(first,last,clock,end) : m
-  for (const key of ['u','v','speed','tilt','nod','look'] as const)
-    m[key]+=(approach[key]-m[key])*visit+(rest[key]-m[key])*h.settle
+  // The way it holds itself takes a moment to change as the visit begins and ends.
+  const held=ease(Math.min(clock,end-clock)/.6)
+  for (const key of ['u','v','speed','tilt','nod','look'] as const) {
+    const share=key==='u' || key==='v' || key==='speed' ? 1 : held
+    m[key]+=((approach[key]-m[key])*visit+(rest[key]-m[key])*h.settle)*share
+  }
   m.heading+=angleDiff(approach.heading-m.heading)*visit+angleDiff(rest.heading-m.heading)*h.settle
-  m.joy=0
+  m.joy*=(1-visit)*(1-h.settle)
   return visit>0
 }
 
@@ -184,6 +188,12 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
   }
   const moving=Math.hypot(m.u-previous.u,m.v-previous.v)
   m.speed=Math.min(topSpeed,moving/dt)
+  // A car can shove it off in one frame, and it arrives in one after a sprint. The legs take a few strides to follow.
+  const pace=previous.pace ?? previous.speed
+  // Over 4 m/s the stride is at its full length already, so that part is given up sooner.
+  m.pace=Math.min(pace+16*dt,Math.max(pace-(pace>4 ? 40 : 16)*dt,m.speed))
+  // They step no faster than it gets on: where it has stopped they come down into the stand, and do not run on the spot.
+  m.lag=m.pace>0 ? (previous.lag??0)+dt*Math.max(0,1-m.speed/m.pace) : 0
   const direction=gap>limit ? Math.atan2(m.v-previous.v,m.u-previous.u) : m.heading
   m.heading=previous.heading+Math.max(-5*dt,Math.min(5*dt,angleDiff(direction-previous.heading)))
 }
