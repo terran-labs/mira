@@ -1067,7 +1067,9 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   let kept: Seated | undefined
   if (mine) {
     // Off everybody as they stand, and off where they walk while it is looked at. Where they go a minute from now is no reason to move anybody.
-    const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && (met.roaming || off(mine, met) <= SEAT_REACH + WALKS_ON) && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
+    const y = firm(mine), distant = off(mine, met) > SEAT_REACH + WALKS_ON
+    const stays = Number.isFinite(y) && !taken(mine, APART - .5) && (!distant || free(mine))
+      && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
     // The others who came may have sent the best lens elsewhere. One this visitor would have by themselves is as good, while nobody is before it.
     if (kept && !kept.spot.pose) {

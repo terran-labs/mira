@@ -15,6 +15,7 @@
  * of their ground and settle in a ring, all facing in.
  */
 import { ARES, TUMBLERS, TUMBLER_RADIUS, type AresPlan, type Segment } from './plan'
+import { alongside, passParked, type Driver, type Escort, type Park } from './traffic'
 
 const { PI, sin, cos, atan2, atan, sqrt, abs, min, max, floor } = Math
 const TAU = PI * 2
@@ -130,19 +131,29 @@ function flatState(plan: AresPlan, index: number, i: number, at: number, out: Fl
  * by): a standing tumbler turns its head to it, and `peek` says a piled one may open enough to
  * peer out. Where it is never changes for a look.
  */
-export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground, out: TumblerState, gaze?: { x: number; z: number }): TumblerState {
+export function tumblerPose(plan: AresPlan, i: number, t: number, ground: Ground, out: TumblerState, gaze?: { x: number; z: number }, parked?: readonly Park[]): TumblerState {
   const index = segmentAt(plan, t), at = mod(t, plan.cycle)
   const now = flatState(plan, index, i, at, flat)
-  const x = now.x, z = now.z, yaw = now.yaw
+  const seg = plan.segments[index], originalX = now.x, originalZ = now.z
+  if (parked?.length) passParked(now, seg, i, parked)
+  const x = now.x, z = now.z
+  let yaw = now.yaw
   out.x = x; out.z = z; out.yaw = yaw
   out.curl = now.curl; out.roll = now.roll; out.stride = now.stride; out.trot = now.trot; out.stand = now.stand
   out.segment = index; out.piled = now.piled
   const look = now.look, local = now.local
   // Speed from a tenth of a second either side, inside the same step of the round.
-  const seg = plan.segments[index], lo = max(seg.start, at - .05), hi = min(seg.start + seg.duration, at + .05)
+  const lo = max(seg.start, at - .05), hi = min(seg.start + seg.duration, at + .05)
   flatState(plan, index, i, lo, flat)
+  if (parked?.length) passParked(flat, seg, i, parked)
   const bx = flat.x, bz = flat.z
   flatState(plan, index, i, hi, flat)
+  if (parked?.length) {
+    passParked(flat, seg, i, parked)
+    if ((abs(x - originalX) + abs(z - originalZ) > .00001) && (out.curl === 1 || out.trot > 0) && abs(flat.x - bx) + abs(flat.z - bz) > .0001) {
+      yaw = out.yaw = turnTo(yaw, heading(flat.x - bx, flat.z - bz), max(out.trot, out.curl))
+    }
+  }
   out.speed = hi > lo ? sqrt((flat.x - bx) ** 2 + (flat.z - bz) ** 2) / (hi - lo) : 0
   out.y = ground(x, z)
   const fx = cos(yaw), fz = -sin(yaw)
@@ -195,7 +206,7 @@ export function nightShare(hour: number): number {
 const spot = { x: 0, z: 0, draft: 0 }
 
 /** Where skimmer `j` is over the ground, before the height is known. */
-function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: { x: number; z: number; draft: number }) {
+function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: typeof spot, ride?: Escort, v?: Driver, dt = 0) {
   const index = segmentAt(plan, t), at = mod(t, plan.cycle)
   const seg = plan.segments[index], me = plan.skimmers[j]
   const anchor = flatState(plan, index, TUMBLERS, at, flat)
@@ -216,22 +227,22 @@ function skimmerSpot(plan: AresPlan, j: number, t: number, night: number, out: {
   out.x = fx + (me.ringX - fx) * home
   out.z = fz + (me.ringZ - fz) * home
   out.draft = draft * (1 - home)
+  if (ride && v) alongside(out, plan.site, t - ride.start, ride, v, dt)
   return out
 }
 
 /**
- * Skimmer `j` at room time `t`. `hour` is the planet's hour then (0 to 24). `nudgeX, nudgeZ`
- * move it bodily: the escort arc this client gives a passing vehicle, 0 for the shared animal.
+ * Skimmer at room time t, including any arc alongside a passing driver.
  */
-export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, nudgeX = 0, nudgeZ = 0): SkimmerState {
+export function skimmerPose(plan: AresPlan, j: number, t: number, hour: number, ground: Ground, out: SkimmerState, ride?: Escort, driver?: Driver): SkimmerState {
   const night = nightShare(hour), me = plan.skimmers[j]
-  const D = .3
-  skimmerSpot(plan, j, t - D, night, spot)
+  const D = ride ? .02 : .3
+  skimmerSpot(plan, j, t - D, night, spot, ride, driver, -D)
   const x0 = spot.x, z0 = spot.z
-  skimmerSpot(plan, j, t + D, night, spot)
+  skimmerSpot(plan, j, t + D, night, spot, ride, driver, D)
   const x2 = spot.x, z2 = spot.z
-  skimmerSpot(plan, j, t, night, spot)
-  const x = spot.x + nudgeX, z = spot.z + nudgeZ
+  skimmerSpot(plan, j, t, night, spot, ride, driver)
+  const x = spot.x, z = spot.z
   const v1x = spot.x - x0, v1z = spot.z - z0, v2x = x2 - spot.x, v2z = z2 - spot.z
   const speed = sqrt((x2 - x0) ** 2 + (z2 - z0) ** 2) / (2 * D)
   const settle = ease((night - .92) / .08)

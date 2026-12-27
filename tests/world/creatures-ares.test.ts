@@ -20,6 +20,7 @@ import { params } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
 import { effectiveDayLength, setDayClock } from '../../src/world/sky/dayCycle'
+import { setVehicleDeflector, setWorldVehicles } from '../../src/world/people'
 import { hourWhere } from '../../src/world/sky/hourWhere'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { disturbanceListeners } from '../../src/world/disturbance'
@@ -247,6 +248,43 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
         planMs: planned - begin, longestPlanMs: Math.max(longest, planned - before), bodiesMs: split - start, longestBodySliceMs: piece }))
     } finally { fauna.dispose() }
     expect(wildlifeMarkSourceCount()).toBe(marks)
+  }
+})
+
+it('rolls around a parked Buggy and flies over its roof without moving it', () => {
+  const { camera, clock, data, fauna, ground, roots } = build(canonicalSeed('ares'))
+  const plan = fauna.plan!, animals = roots()
+  const car = { id: 1, x: 0, y: 0, z: 0, vx: 0, vz: 0, beam: 1.37, long: 2.17 }
+  const roof = 1.072
+  let nudges = 0
+  setWorldVehicles(() => [car])
+  setVehicleDeflector(() => { nudges++; return true })
+  try {
+    const noon = clock.now + (12 - hourWhere(plan.site.x, data.size, clock.now)) * effectiveDayLength() / 24
+    const roll = plan.segments.find(s => s.kind === 'roll')!
+    const middle = (Math.floor(noon / plan.cycle) + 1) * plan.cycle + roll.start + roll.duration / 2
+    const wing = skimmerPose(plan, 0, noon, 12, ground, newSkimmerState())
+    let over = 0
+    for (const [t, x, z] of [[noon, wing.x, wing.z], [middle, (roll.ax[0] + roll.bx[0]) / 2, (roll.az[0] + roll.bz[0]) / 2]]) {
+      car.x = x; car.z = z; car.y = ground(x, z) + .7
+      camera.position.set(x, car.y + 3, z + 6)
+      for (let k = -80; k <= 80; k++) {
+        clock.now = t + k / 20
+        fauna.update(clock.now - noon + 10)
+        for (const animal of animals) {
+          const p = animal.position
+          if (Math.abs(p.x - x) > car.beam + .4 || Math.abs(p.z - z) > car.long + .4) continue
+          if (p.y < car.y + roof + .5) throw Error(animal.name + ' crossed the Buggy')
+          over++
+        }
+      }
+    }
+    expect(over).toBeGreaterThan(0)
+    expect(nudges).toBe(0)
+  } finally {
+    setVehicleDeflector(() => false)
+    setWorldVehicles(() => [])
+    fauna.dispose()
   }
 })
 
