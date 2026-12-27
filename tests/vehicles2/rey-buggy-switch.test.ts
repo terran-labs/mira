@@ -1,7 +1,7 @@
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import * as T from 'three/webgpu'
 import type { System } from '../../src/core/Game'
-import { initPhysics } from '../../src/core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
@@ -15,8 +15,15 @@ import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-async function park() {
-  const { game, world, terrain } = harness()
+async function park(incline = 0) {
+  const { game, world, terrain } = harness(9.81, false)
+  const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), incline)
+  const up = new T.Vector3(0, 1, 0).applyQuaternion(q)
+  terrain.heightAt = x => (x - 11) * Math.tan(incline)
+  terrain.normalAt = (_x, _z, out) => out.copy(up)
+  markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(100, .5, 100).setRotation(q)
+    .setTranslation(11 - up.x / 2, -up.y / 2, 5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+  world.step()
   const systems = new Set<System>()
   Object.assign(game, {
     add(system: System) { systems.add(system); return system },
@@ -28,6 +35,10 @@ async function park() {
   const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
   onTestFinished(() => { swapper.dispose(); slot.current.dispose(); world.free() })
   expect(await car.waitForCoveredBody()).toBe(true)
+  if (incline) {
+    car.snapPose(car.object.position, q)
+    car.object.quaternion.copy(q)
+  }
   car.wheelsGrounded = 4
   const begin = vi.fn()
   const presentation = { wasHeld: false, isHeld: () => false, permitted: () => true,
@@ -192,14 +203,7 @@ it.each(['wall', 'cave', 'occupied'] as const)('never climbs through a %s at the
 })
 
 it('returns to the same parked seat across a fifteen degree grade', async () => {
-  const { car, terrain, slot, swap, frame } = await park()
-  const incline = Math.PI / 12
-  const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), incline)
-  const p = car.object.position.clone()
-  terrain.heightAt = x => (x - p.x) * Math.tan(incline)
-  terrain.normalAt = (_x, _z, out) => out.set(0, 1, 0).applyQuaternion(q)
-  car.snapPose(p, q)
-  car.object.quaternion.copy(q)
+  const { car, terrain, slot, swap, frame } = await park(Math.PI / 12)
   const rest = snapshot(car)
   expect(swap()).toBe(true)
   const rey = slot.current as Rey

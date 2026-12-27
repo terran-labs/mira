@@ -26,7 +26,8 @@ export function buggyEntry(field: T.Group) {
     rightHand: buggyRim(-1, TUB.y + .35 * TUB.halfLen),
     // The raised inner face of the scallop is the only purchase below the deck.
     foot: pose(-.886, .1712, -.147, -1.44, .42),
-    seat: pose(0, TUB.floor + .116, TUB.y - .322, 0, .98),
+    seat: pose(0, TUB.floor + .168, TUB.y - .322, 0, 1.036),
+    heel: pose(.13, TUB.floor + .12, -.474, -.13, 1.23),
     // The detail switch owns the group. Only open the sheet inside it.
     open(open: boolean) {
       for (const mesh of field.children) mesh.visible = !open
