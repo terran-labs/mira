@@ -7,11 +7,11 @@ const bars = (v: number) => smooth(Math.cos(v), -.35, .66)
 
 export const peregrine = raptor({
   name: 'Peregrine', span: 1.05, length: .42,
-  tip: .118, eye: [.023, .016, .055], billDepth: .86,
+  tip: .118, eye: [.023, .016, .052], billDepth: .86,
   bill: .064, hook: .026, iris: 0xe9af3d, cere: 0xffc739, leg: 0xfeb830, throat: .012,
   breast: (p, top, side) => {
-    const bar = bars(p.x * 70 + side * side * 3) * (1 - smooth(p.x, .055, .14))
-    const breast = mix(throat, smoke, bar * .76)
+    const bar = bars(p.x * 50 - .25 + side * side * 2.6) * (1 - smooth(p.x, .074, .145))
+    const breast = mix(throat, smoke, bar * .86)
     return mix(breast, mix(navy, slate, .73 - .26 * bar), smooth(top, -.1, .21))
   },
   nape: (_, top) => mix(throat, navy, smooth(top, -.32, .14)),

@@ -6,13 +6,13 @@ const rust = color(0xc04e2a), quill = color(0x33262a)
 
 export const redTailedHawk = raptor({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
-  tip: .126, eye: [.025, .016, .054], billDepth: .95,
+  tip: .126, eye: [.025, .016, .052], billDepth: .95,
   bill: .072, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
   breast: (p, top, side) => {
     // The streaks stop above the pale feather trousers.
-    const band = (1 - smooth(Math.abs(p.x + .008), .038, .09)) * smooth(p.y, -.139, -.094)
-    const streak = .71 + .27 * Math.cos(side * 17 + 28 * p.x)
-    return mix(mix(buff, dark, band * streak), cinnamon, smooth(top, -.19, .17))
+    const band = (1 - smooth(Math.abs(p.x - .042), .026, .082)) * smooth(p.y, -.139, -.094)
+    const streak = .74 + .26 * Math.cos(side * 14 + 12 * p.x)
+    return mix(mix(buff, dark, band * streak), cinnamon, smooth(top, -.08, .19))
   },
   nape: (_, top) => mix(buff, cinnamon, smooth(top, -.64, .45)),
   face: (_, top, side) => mix(buff, mix(cinnamon, dark, .4 + .43 * Math.abs(side)), smooth(top, -.9, -.42)),

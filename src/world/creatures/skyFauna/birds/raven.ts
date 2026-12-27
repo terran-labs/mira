@@ -11,13 +11,16 @@ const mantle: Paint = (p, top, flank) => {
 
 export const raven = raptor({
   name: 'Raven', length: .62, span: 1.2,
-  tip: .158, eye: [.021, .017, .055], billDepth: 1.18, cant: .13,
+  tip: .161, eye: [.021, .017, .052], billDepth: 1.18, cant: .13,
   bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .028,
   breast: (p, top, side, t) => {
+    // The shorter wings start closer to the spine. Taper the mantle
+    // inside their roots so the rear edge of the socket stays concave.
+    p.z *= 1 - .1 * smooth(p.y, -.082, -.012) * (1 - smooth(p.x, .077, .18))
     // Draw the lower throat into pointed tufts on the neck skin itself.
-    const bib = smooth(p.x, .119, .168) * (1 - smooth(p.x, .18, .235)) * smooth(-top, .37, .9)
-    const tuft = bib * (.56 + .44 * Math.cos(side * 18))
-    p.y -= .022 * tuft
+    const bib = smooth(p.x, .15, .21) * (1 - smooth(p.x, .21, .26)) * smooth(-top, .28, .87)
+    const tuft = bib * (.55 + .45 * Math.cos(side * 12))
+    p.y -= .039 * tuft
     return mantle(p, top, side, t).multiplyScalar(1 - .29 * tuft)
   },
   nape: mantle, face: mantle,
