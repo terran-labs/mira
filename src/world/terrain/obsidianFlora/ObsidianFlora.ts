@@ -5,8 +5,10 @@ import { nextFrame, type SliceStep } from '../../../core/sliced'
 import type { TerrainData } from '../generate'
 import type { HeightSampler } from '../sampler'
 import { hasGlassCountry } from './country'
-import type { FireGround, createObsidianGrove, obsidianGroveSteps } from './grove'
+import type { FireGround, WarmGrove, createObsidianGrove, obsidianGroveSteps } from './grove'
 
+  // Start the lazy import before the first visible world draw.
+  prepareEntryMaterials() { this.prepareCoveredDraw() }
 /** Milliseconds of a frame the plants may take: behind the loading screen, and in play when the world changes. */
 const COVERED_MS = 30, IN_PLAY_MS = 4
 
@@ -22,7 +24,9 @@ const COVERED_MS = 30, IN_PLAY_MS = 4
  */
 export class ObsidianFlora implements System {
   private grove?: ReturnType<typeof createObsidianGrove>
-  private exposed = false
+  private staged?: WarmGrove
+  private staging?: Promise<void>
+  private primaryExposed = false
   private loading?: Promise<void>
   /** The world the plants stand on, or are being loaded for. */
   private built?: TerrainData
@@ -59,7 +63,9 @@ export class ObsidianFlora implements System {
     this.turnMs = IN_PLAY_MS
     this.grove?.dispose()
     this.grove = undefined
-    this.exposed = false
+    this.staged = undefined
+    this.staging = undefined
+    this.primaryExposed = false
   }
 
   private looked?: { data: TerrainData; glass: boolean }
@@ -77,12 +83,19 @@ export class ObsidianFlora implements System {
     if (!this.entered() || performance.now() < this.retryAt) return undefined
     this.built = data
     const revision = this.revision
-    const task = import('./grove').then(({ obsidianGroveSteps }) => {
+    this.staging = import('./grove').then(({ obsidianGroveSteps }) => {
       if (revision !== this.revision) return
-      this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.()), data)
-      return this.inTurns(this.job)
+      this.job = this.grow(obsidianGroveSteps(this.scene, this.sampler, this.grottos(), this.ground?.(),
+        grove => { this.staged = grove }), data)
+      // The first yield exposes the two hidden meshes. Planning stays sliced.
+      this.job.next()
+    })
+    const task = this.staging.then(() => {
+      if (revision === this.revision && this.job) return this.inTurns(this.job)
     }).catch(err => {
       if (revision === this.revision) {
+        this.staged = undefined
+        this.primaryExposed = false
         this.built = undefined
         this.retryAt = performance.now() + 5000
       }
@@ -102,7 +115,10 @@ export class ObsidianFlora implements System {
         if (step.done) { this.grove = step.value ?? undefined; return }
         yield step.value
       }
-    } finally { build.return(null) }
+    } finally {
+      build.return(null)
+      if (!this.grove) this.staged = undefined
+    }
   }
 
   /** `runSliced`, with a share of the frame that can change while the build is under way. */
@@ -122,9 +138,10 @@ export class ObsidianFlora implements System {
   // A sliced grove can miss the world sweep. Submit its real meshes while discovery still
   // accepts async pipelines, before the CPU warmup and the first confirmation draw.
   async warmCovered(warm: CoveredWarm): Promise<void> {
-    if (this.exposed) return
-    await this.warmCpuDuringBatch(warm.yieldFrame)
-    if (this.grove && !this.exposed) warm.draw()
+    if (this.primaryExposed) return
+    this.prepareCoveredDraw()
+    await this.staging
+    if (this.staged && !this.primaryExposed) warm.draw()
   }
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
@@ -135,13 +152,14 @@ export class ObsidianFlora implements System {
     await yieldFrame('Obsidian flora')
   }
 
-  *precompileMeshes(): Iterable<Mesh> {
-    if (!this.grove) return
-    yield* this.grove.precompileMeshes(this.camera)
-    this.exposed = true
+  *precompileMeshes(alternate = false): Iterable<Mesh> {
+    if (!this.staged) return
+    yield* this.staged.precompileMeshes(this.camera)
+    if (!alternate) this.primaryExposed = true
   }
 
-  precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
+  precompileLongestMeshes(): Iterable<Mesh> { return this.precompileMeshes() }
+  precompileQualityMeshes(): Iterable<Mesh> { return this.precompileMeshes(true) }
 
   update(dt: number) {
     this.startLoad()

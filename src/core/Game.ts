@@ -267,7 +267,7 @@ export interface System {
   /** Once per drawn world frame (skipped while covered or between frame-cap draws). */
   renderUpdate?(dt: number, alpha: number): void
   /** Existing hidden meshes that should participate in the covered precompile draw. */
-  precompileMeshes?(): Iterable<THREE.Mesh>
+  precompileMeshes?(alternate?: boolean): Iterable<THREE.Mesh>
   /** Dormant local effects needed on both the initial and reduced entry targets. */
   precompileFirstMeshes?(): Iterable<THREE.Mesh>
   /**
@@ -1922,7 +1922,7 @@ export class Game {
       check()
     }
     let helpersDiscovered = false
-    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
+    const draw = (vehicleKind?: string, view: 'all' | 'entry' | 'quality' | 'relief' | 'settled' = 'all', vehicleRoot?: THREE.Object3D, omit?: THREE.Object3D[]) => {
       check()
       const drawStart = longFrames.start()
       longFrames.event('Covered precompile')
@@ -1954,7 +1954,7 @@ export class Game {
         syncShowroomEnvironment()
       }
       const culled: THREE.Object3D[] = []
-      if (view === 'all' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
+      if (view === 'all' || view === 'relief' || view === 'entry') (vehicleRoot ?? this.scene).traverse(o => { if (o.frustumCulled) { o.frustumCulled = false; culled.push(o) } })
       const hidden: THREE.Object3D[] = []
       const drawRanges: SavedDrawRange[] = []
       const seenRanges = new Set<THREE.BufferGeometry>()
@@ -1974,10 +1974,10 @@ export class Game {
           // The world sweep covers hidden scenery. Only vehicle-specific fixtures (such as
           // the arrival silhouette registered when the buggy skin attaches) change with a pose.
           expose(vehicleRoot ? system.precompileVehicleMeshes?.(vehicleRoot)
-            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.())
+            : view === 'quality' ? system.precompileQualityMeshes?.() : system.precompileMeshes?.(view === 'relief'))
           if (view === 'entry') expose(system.precompileFirstMeshes?.())
         }
-        if (view === 'settled' && discover) for (const system of this.systems) {
+        if (view === 'settled' && discover && !vehicleRoot) for (const system of this.systems) {
           const longest = [...system.precompileLongestMeshes?.() ?? []]
           expose(longest)
           for (const mesh of longest) if (mesh.frustumCulled) { mesh.frustumCulled = false; culled.push(mesh) }
@@ -2129,7 +2129,7 @@ export class Game {
           // graph and Minimal's direct-to-canvas warm matches the exact tier kept at Minimal (#962, #151).
           const skipLowerShade = entryLevel >= 2 && shade < entryShade
           const existingPreview = entryLevel > 3 || (entryLevel < 3 && lower === entryLevel - 1)
-          const drawView = () => draw(undefined, existingPreview ? 'all' : 'quality')
+          const drawView = () => draw(undefined, existingPreview ? 'relief' : 'quality')
           const drawVariants = () => (!skipLowerShade && (shade === 0 || shade === 1 || shade === 2))
             ? drawCoveredShowroomVariant(this.scene, shade, drawView) : drawView()
           // Medium entry only warms parked Low models on WebGPU when shade = 0 is actually warmed.
