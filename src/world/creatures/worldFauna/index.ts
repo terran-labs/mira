@@ -4,7 +4,7 @@ import type { RAPIER } from '../../../core/physics'
 import type { GroundPatch } from '../../terrain/groundPatch'
 import { resolvedQualityProfile } from '../../../core/quality'
 import { retire } from '../../../core/retire'
-import { drain, type SliceStep } from '../../../core/sliced'
+import { drain, LateJob, type SliceStep } from '../../../core/sliced'
 import { worldSeed } from '../../../../shared/params'
 import { markStaticCurveTree } from '../../curve'
 import { freezeMatrix } from '../../staticMatrix'
@@ -147,7 +147,8 @@ interface Deer extends Watcher, Shielded, CreatureTripState {
 // In family order: the doe leads, her fawn follows, the buck brings up the rear.
 const DEER = [['Mule deer doe','doe',0x5eb82], ['Spotted fawn','fawn',0x31de4], ['Mule deer buck','buck',0xd5089]] as const
 
-interface Small extends Watcher, Shielded, SmallAnimal {
+interface Small extends Watcher, Shielded {
+  model(): SmallAnimal
   passage: ValleyPassage
   member: CreatureMember
   group: number
@@ -358,6 +359,14 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   yield
   // Every sculpted part of every animal goes into one shared draw per material.
   const batch = new FaunaBatch()
+  // Keep the plans and registry available during entry. Only construction
+  // and fitting wait for the covered shader work, or for play if it timed out.
+  const sculpts: Generator<SliceStep,void>[] = []
+  function later<T>(steps:Generator<SliceStep,T>) {
+    let result: T
+    sculpts.push((function* () { result = yield* steps })())
+    return () => result
+  }
   const ctx = { mobile, palette, batch, random:randomStream(seed ^ 0x72beaf) }
   const actors: Actor[] = []
   const poses = randomStream(seed ^ 0x7139)
@@ -453,9 +462,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.scale.setScalar(member.spec.scale)
       const shaped = {...ctx,random:randomStream(seed ^ salt)}
       const legs = member.spec.species.legs, hips = trunkHeight(member)
-      const animal = kind === 'beaver' ? (yield* beaverBody(shaped,root,false))
-        : kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
+      const model = later((function* () {
+        if (kind === 'beaver') return yield* beaverBody(shaped,root,false)
+        return kind === 'chipmunk' ? chipmunk(shaped,root,legs,hips)
           : cottontail(shaped,root,kind === 'kit',legs,hips)
+      })())
       const patch = new THREE.Mesh(shade,shadeMaterial)
       patch.name = `${name} shade`
       patch.position.y = .006
@@ -470,7 +481,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           ? [.20, .22, .18, .16, .11]
           : [.27 * s, .30 * s, .25 * s, .22 * s, .16 * s]
       small.push({
-        passage:new ValleyPassage(dxW),...animal,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
+        passage:new ValleyPassage(dxW),model,member,group:g,index:m,root,pose:newCreaturePose(legs.length),shade:patch,
         phase:poses()*36,range:Math.max(24,(mobile ? 86 : 156)*length),
         shieldState: createCreatureShieldState(),
         shieldRadius: sRad, shieldRx: sRx, shieldRy: sRy, shieldRz: sRz, shieldOffsetX: 0, shieldOffsetY: sOffY,
@@ -498,8 +509,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
     const swimmer = joint(root,'Swimming pose',0,-.293,0)
     swimmer.rotation.z = .19
-    const beaver = yield* beaverBody(ctx,swimmer,true)
+    const model = later(beaverBody(ctx,swimmer,true))
     const swim = (t: number, alert: number, turn: number, pace: number) => {
+      const beaver = model()
       swimmer.position.y -= BEAVER_RISE
       beaver.animate(t,{ alert,turn,pace,feed:0,rest:0,stride:0 })
       beaver.paddle(t,pace,1)
@@ -564,7 +576,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const root = joint(group, name, otterHome.x, lakeWaterY - 1.0, otterHome.z)
       const body = joint(root, `${name} pose`)
       yield
-      const drive = yield* riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      const drive = later(riverOtterSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.7, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const guest = { x: 0, y: 0, z: 0, share: 0 }
@@ -635,13 +647,13 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.play = aPose.play
         look.curiosity = Math.max(curiosity, 0.85 * guest.share)
         look.turn = turn
-        drive(shown + phaseOffset, look)
+        drive()(shown + phaseOffset, look)
         return aPose.submerged
       }
       // Its body rolls right over as it swims up or down, and its long tail beats all the while.
       const furthest = Array.from({ length: 16 }, (_, k) => () => {
         body.rotation.set(k * Math.PI / 4, 0, k < 8 ? -.36 : .36)
-        drive(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64, bend: k % 2 ? 1 : -1 })
+        drive()(k * .4, { ...look, pace: 1, submerged: 1, rest: 0, play: 1, curiosity: .85, turn: k % 2 ? .64 : -.64, bend: k % 2 ? 1 : -1 })
       })
       actors.push({
         passage:new ValleyPassage(dxW),
@@ -736,7 +748,19 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     })
   }
   yield
-  batch.build(group,palette.fur,palette.polished,!mobile)
+  // The buck sets the shared skeleton size for every coat, as it does in the completed batch.
+  const warming = typeof game.add === 'function'
+  if (warming) batch.standIn(group,palette.fur,palette.polished,!mobile,32)
+  group.visible = false
+  let ready = false
+  const bodies = new LateJob((function* (): Generator<SliceStep,void> {
+    for (const sculpt of sculpts) { yield; yield* sculpt }
+    sculpts.length = 0
+    yield* batch.buildSteps(group,palette.fur,palette.polished,!mobile)
+    yield* fitShields()
+    markStaticCurveTree(group)
+    ready = true
+  })())
   // Pre-seed a small pool of real CreatureShieldVisual meshes (up to 2 idle) and warm the primary
   // one behind entry cover so bumping any animal never triggers a live NodeBuilder build (#408).
   const MAX_POOLED_CREATURE_SHIELDS = 2
@@ -773,8 +797,14 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       yield warmShield.mesh
     }
   }
-  const warmUp = { precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes, dispose() {} }
-  const warming = typeof game.add === 'function'
+  const warmUp = {
+    precompileMeshes: warmWildlifeMeshes, precompileQualityMeshes: warmWildlifeMeshes,
+    async warmCpuDuringBatch(yieldFrame: (label:string)=>Promise<void>) {
+      await bodies.covered(yieldFrame,'Building valley wildlife')
+      update(last)
+    },
+    dispose() {},
+  }
   if (warming) game.add(warmUp,'Wildlife warm-up')
   markStaticCurveTree(group)
   const previous = camera.position.clone()
@@ -880,6 +910,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   let selfReady = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    if (!ready) {
+      if (game.worldInView) void bodies.sliced()
+      return
+    }
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
     // Park any pooled shield staged on `scene` by `warmWildlifeMeshes()` once covered precompile ends.
@@ -1135,6 +1169,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     if (!frozen) parkedHulls(parked,vehicles,fallbackSpeed)
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
+      const model = animal.model()
       // A whole group stays inside its home range: skip the pose for one far out of sight.
       const home = smallSpecs[animal.group].home
       if (dist2W(eye.x, eye.z, home.x, home.z) > (range+home.radius)**2) {
@@ -1215,23 +1250,23 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const toward = THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64)
       const cruise = member.spec.species.walk.speed*member.spec.scale
       const feed = animal.meal = calmly(animal.meal,Math.max(pose.graze,pose.drink),QUICK*dt)
-      const alert = animal.heed = calmly(animal.heed,Math.max(.75*pose.look,curiosity,animal.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),QUICK*dt)
+      const alert = animal.heed = calmly(animal.heed,Math.max(.75*pose.look,curiosity,model.lookout ? lookout(shown,member.seed,pose.since,pose.until) : 0),QUICK*dt)
       const rest = animal.ease = calmly(animal.ease,pose.rest,QUICK*dt)
       const turn = animal.way = calmly(animal.way,curiosity > .02 ? toward : .5*Math.sin(shown*.43+phase),TURN*dt)
       const look: SmallLook = {
         feed, alert, turn, rest,
         pace: Math.min(1,pose.speed/cruise), stride: pose.stride, play,
       }
-      animal.posture(pose,member,look)
-      applyCreaturePose(animal.rig,member,pose)
+      model.posture(pose,member,look)
+      applyCreaturePose(model.rig,member,pose)
       animal.shade.visible = root.userData.level < 2
       animal.shade.rotation.set(pose.roll,0,pose.pitch)
       const t = shown%3600+phase
-      animal.animate(t,look)
-      applyCreatureLegs(animal.rig,member,pose)
-      if (animal.paddle) {
+      model.animate(t,look)
+      applyCreatureLegs(model.rig,member,pose)
+      if (model.paddle) {
         const depth = surface(pose.x,pose.z) - pose.y
-        animal.paddle(t,look.pace,THREE.MathUtils.smoothstep(depth,.045,.26))
+        model.paddle(t,look.pace,THREE.MathUtils.smoothstep(depth,.045,.26))
       }
     }
     for (const actor of actors) {
@@ -1337,7 +1372,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       }
     }
     const live = group.visible && Number.isFinite(shown)
-    const t = Number.isFinite(shown) ? shown : dayNow()
+    const t = ready && Number.isFinite(shown) ? shown : dayNow()
     for (let i = 0; i < herd.length; i++) {
       const deer = herd[i]
       let px: number, py: number, pz: number
@@ -1411,6 +1446,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   function dispose() {
     if (disposed) return
     disposed = true
+    bodies.drop()
     shieldWarmPending = false
     unregisterMarks()
     unregisterWildlife()
@@ -1466,67 +1502,72 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     target.shieldRadius = fitted.radius
     root.userData.shieldBounds = fitted
   }
-  shown = 0
-  const savedPos = new THREE.Vector3()
-  for (let i = 0; i < herd.length; i++) {
-    const deer = herd[i]
-    savedPos.copy(deer.root.position)
-    creaturePose(plan, 0, i, 0, flatGround, deer.pose)
-    // Keep the level survey out of the hoof cache used on the real bank.
-    deer.rig.tread = flatGround
-    applyCreaturePose(deer.rig, deer.member, deer.pose)
-    const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
-    const samples: [Partial<DeerLook>, number?][] = [
-      [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
-      // The antlers reach furthest partway down, before the muzzle gets to the water.
-      [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
-      [{ feed: 1, drink: 1, waterY: -.15 }],
-    ]
-    applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
-      fitting = look.waterY ?? 0
-      deer.animate(time, { ...still, ...look })
-      applyCreatureLegs(deer.rig, deer.member, deer.pose)
-      fitting = undefined
-    }))
-    deer.rig.tread = deerGround
-    deer.root.position.copy(savedPos)
-    yield
-  }
-  for (const animal of small) {
-    savedPos.copy(animal.root.position)
-    if (animal.paddle) animal.rig.tread = flatGround
-    const poseFor = (look: SmallLook) => {
-      creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
-      animal.posture(animal.pose, animal.member, look)
-      applyCreaturePose(animal.rig, animal.member, animal.pose)
-      animal.animate(0, look)
-      applyCreatureLegs(animal.rig, animal.member, animal.pose)
+  function* fitShields(): Generator<SliceStep,void> {
+    shown = 0
+    const savedPos = new THREE.Vector3()
+    for (let i = 0; i < herd.length; i++) {
+      const deer = herd[i]
+      savedPos.copy(deer.root.position)
+      creaturePose(plan, 0, i, 0, flatGround, deer.pose)
+      // Keep the level survey out of the hoof cache used on the real bank.
+      deer.rig.tread = flatGround
+      applyCreaturePose(deer.rig, deer.member, deer.pose)
+      const still = { feed: 0, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }
+      const samples: [Partial<DeerLook>, number?][] = [
+        [{ alert: 1 }], [{ alert: 1, turn: .64 }], [{ alert: 1, turn: -.64 }],
+        // The antlers reach furthest partway down, before the muzzle gets to the water.
+        [{ feed: .5 }], [{ feed: .5 }, 5.7], [{ feed: .5 }, 11.5], [{ feed: 1 }],
+        [{ feed: 1, drink: 1, waterY: -.15 }],
+      ]
+      applyFittedShield(deer, deer.root, samples.map(([look, time = 0]) => () => {
+        fitting = look.waterY ?? 0
+        deer.animate(time, { ...still, ...look })
+        applyCreatureLegs(deer.rig, deer.member, deer.pose)
+        fitting = undefined
+      }))
+      deer.rig.tread = deerGround
+      deer.root.position.copy(savedPos)
+      yield
     }
-    applyFittedShield(animal, animal.root, [
-      () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
-      () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 0, pace: 1, stride: .25, play: 0 }),
-      () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 1, pace: 0, stride: 0, play: 0 }),
-    ])
-    if (animal.paddle) animal.rig.tread = land
-    animal.root.position.copy(savedPos)
-    yield
-  }
-  for (const actor of actors) {
-    const samples: Array<() => void> = []
-    for (let i = 0; i < 8; i++) {
-      const t = i * 6
-      const turn = i % 3 === 1 ? .64 : i % 3 === 2 ? -.64 : 0
-      const cur = i === 0 ? 1 : 0
-      samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
+    for (const animal of small) {
+      const model = animal.model()
+      savedPos.copy(animal.root.position)
+      if (model.paddle) model.rig.tread = flatGround
+      const poseFor = (look: SmallLook) => {
+        creaturePose(smallPlan, animal.group, animal.index, 0, flatGround, animal.pose)
+        model.posture(animal.pose, animal.member, look)
+        applyCreaturePose(model.rig, animal.member, animal.pose)
+        model.animate(0, look)
+        applyCreatureLegs(model.rig, animal.member, animal.pose)
+      }
+      applyFittedShield(animal, animal.root, [
+        () => poseFor({ feed: 0, alert: 1, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+        () => poseFor({ feed: 0, alert: 1, turn: .64, rest: 0, pace: 0, stride: 0, play: 0 }),
+        () => poseFor({ feed: 0, alert: 1, turn: -.64, rest: 0, pace: 0, stride: 0, play: 0 }),
+        () => poseFor({ feed: 1, alert: 0, turn: 0, rest: 0, pace: 0, stride: 0, play: 0 }),
+        () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 0, pace: 1, stride: .25, play: 0 }),
+        () => poseFor({ feed: 0, alert: 0, turn: 0, rest: 1, pace: 0, stride: 0, play: 0 }),
+      ])
+      if (model.paddle) model.rig.tread = land
+      animal.root.position.copy(savedPos)
+      yield
     }
-    if (actor.furthest) samples.push(...actor.furthest)
-    applyFittedShield(actor, actor.root, samples)
-    yield
+    for (const actor of actors) {
+      const samples: Array<() => void> = []
+      for (let i = 0; i < 8; i++) {
+        const t = i * 6
+        const turn = i % 3 === 1 ? .64 : i % 3 === 2 ? -.64 : 0
+        const cur = i === 0 ? 1 : 0
+        samples.push(() => { shown = t; actor.animate(t, cur, turn, t, 0) })
+      }
+      if (actor.furthest) samples.push(...actor.furthest)
+      applyFittedShield(actor, actor.root, samples)
+      yield
+    }
+    shown = Number.NaN
   }
-  shown = Number.NaN
+  // Tools without a loading cover expect to leave with fully posed animals.
+  if (!warming) yield* bodies.steps()
   update(0)
   return { update, dispose, creatures: plan, smallCreatures: smallPlan, freshwater }
 }
