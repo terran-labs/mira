@@ -140,6 +140,7 @@ export function reefPigments() {
 /** Work in strips so the first coat can be painted during shader warmup. */
 export function* paintReefFish(map: THREE.DataTexture) {
   const data = map.image.data
+  if (!data) throw new Error('Reef fish paint needs a pixel buffer')
   let i = 0
   for (let k = 0; k < REEF_FISH.length; k++) {
     for (let j = 0; j < height; j++) {
