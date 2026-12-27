@@ -2740,7 +2740,6 @@ export class SeabedLife implements System {
     this.kelpDetailBase = this.kelpForms.full
     this.seaweedBase = buildSeaweedBase()
     this.lanternBase = buildLanternPlumeBase()
-    if (!this.reefMap) this.fishBase = buildFishBase()
   }
   private readonly cobbleMat: THREE.MeshStandardNodeMaterial
   /** Single shared material across grass, kelp, seaweed, and lantern plumes (species params read per mesh). */
@@ -2748,9 +2747,11 @@ export class SeabedLife implements System {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private kelpFadeOpacity: any = null
   private kelpFadeActive = false
-  private readonly fishMat: THREE.MeshStandardNodeMaterial
-  private readonly reefMap?: THREE.DataTexture
-  private readonly paint?: Generator<void>
+  private readonly fishUniforms
+  private plainFishMat?: THREE.MeshStandardNodeMaterial
+  private reefFishMat?: THREE.MeshStandardNodeMaterial
+  private reefMap?: THREE.DataTexture
+  private paint?: Generator<void>
   private reefSchools: ReefSchools[] = []
   private readonly vehicleTravel = new THREE.Matrix3()
   private readonly vehicleVec = new THREE.Vector4(1e6, 1e6, 1e6, 0)
@@ -3158,6 +3159,30 @@ export class SeabedLife implements System {
 
     this.floraMat = createFloraMaterial()
     this.floraMat.name = 'seabed-flora'
+    this.fishUniforms = { worldSizeU, invWorldSizeU, kelpGlowU, vehiclePosU, invHermite }
+
+    scene.add(this.group)
+    if (deferInitialRebuild) {
+      this.worldSizeVal = sampler.data.size
+      this.group.visible = false
+    } else {
+      this.rebuild()
+    }
+  }
+
+  /** Before the layout is available, warm the variant its schools will use. */
+  private expectsReefFish(): boolean {
+    const { settings, layout } = this.sampler.data
+    const ctx = resolveBiomeContext({ settings, layout, sea: seaLevel(), seaKind: worldSeaKind.value, seaFrozen: seaFrozen() })
+    return isFeaturePermitted(ctx, 'fauna:tropic-sea')
+  }
+
+  // The seabed survives a world change. Only build a second shader if we visit
+  // both kinds of water. Reef schools use a different orbit and tint encoding.
+  private fishMaterial(reef: boolean): THREE.MeshStandardNodeMaterial {
+    const cached = reef ? this.reefFishMat : this.plainFishMat
+    if (cached) return cached
+    const { worldSizeU, invWorldSizeU, kelpGlowU, vehiclePosU, invHermite } = this.fishUniforms
 
     // Fish. A school swims a loop that is its own shape: every fish follows it at the school's
     // pace, surging and easing a little in its own time, and faces exactly where it is going
@@ -3177,7 +3202,6 @@ export class SeabedLife implements System {
     const clock = uniform(0).setGroup(renderGroup).onRenderUpdate(frame => (this.swimClock = frame.time))
     // Compute fish orbit position and its exact analytical tangent in one pass, saving 2 trig
     // calls and all duplicate phase arithmetic compared to finite-differencing swimAt(clock+0.08).
-    const reef = isFeaturePermitted(resolveBiomeContext({ settings: sampler.data.settings, seaKind: 1, seaFrozen: false }), 'fauna:tropic-sea')
     // On the reef the changes of speed and radius belong to the whole
     // school. Individual waves would carry neighbours through each other.
     const a1 = clock.mul(0.23).add(reef ? school : fOrbit.z.mul(3.1)).toVar()
@@ -3271,28 +3295,25 @@ export class SeabedLife implements System {
       color: fishTintV, tailward: fishSurfV.x, height: fishSurfV.y, fin: fishSurfV.z, turn: fishBio.x, flare: fishBio.y, scale: kelpGlowU,
     })
     applyCurve(fishMat)
-    this.fishMat = fishMat
-
-    scene.add(this.group)
-    if (deferInitialRebuild) {
-      this.worldSizeVal = sampler.data.size
-      this.group.visible = false
-    } else {
-      this.rebuild()
-    }
+    if (reef) this.reefFishMat = fishMat
+    else this.plainFishMat = fishMat
+    return fishMat
   }
 
   /** Overlap the deferred seabed layout, base geometry, and patch builds with entry shader compilation (#151). */
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     if (this.built) return
-    if (this.paint) {
+    if (this.expectsReefFish()) this.fishMaterial(true)
+    const paint = this.paint
+    if (paint) {
       let start = performance.now()
-      while (!this.paint.next().done) {
+      while (!paint.next().done) {
         if (performance.now() - start < 2) continue
         await yieldFrame('Reef fish')
         if (this.disposed) return
         start = performance.now()
       }
+      this.paint = undefined
     }
     this.rebuild()
     if (Number.isFinite(this.lastSyncX) && Number.isFinite(this.lastSyncZ)) {
@@ -3350,7 +3371,7 @@ export class SeabedLife implements System {
     fishGeom.setAttribute('fishOrbit', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 0, 0]), 4))
     fishGeom.setAttribute('fishTint', new THREE.InstancedBufferAttribute(new Float32Array([1, 1, 1, 1]), 4))
     fishGeom.setAttribute('fishSeparation', new THREE.InstancedBufferAttribute(new Float32Array(2), 2))
-    const fishMesh = new THREE.Mesh(fishGeom, this.fishMat)
+    const fishMesh = new THREE.Mesh(fishGeom, this.fishMaterial(this.expectsReefFish()))
     fishMesh.castShadow = false
     fishMesh.receiveShadow = receiveShadow
     fishMesh.visible = false
@@ -3694,7 +3715,6 @@ export class SeabedLife implements System {
     this.buildFloraPatches(lanternBuckets, this.lanternBase!, FLORA_SPECIES.lantern, 'seabed-lanterns', item => item.scaleXZ, 9)
 
     // 4. On the reef cull each school separately but draw each species once.
-    if (this.paint) drain(this.paint)
     const schools = REEF_FISH.map((): THREE.Mesh<THREE.InstancedBufferGeometry>[] => [])
     const fishBuckets = new Map<number | string, SeabedFishItem[]>()
     for (const f of layout.fish) {
@@ -3707,7 +3727,7 @@ export class SeabedLife implements System {
       const geom = new THREE.InstancedBufferGeometry()
       const species = list[0].species
       if (species === undefined) {
-        const fishBase = this.fishBase!
+        const fishBase = this.fishBase ??= buildFishBase()
         geom.setAttribute('position', new THREE.BufferAttribute(fishBase.pos, 3))
         geom.setAttribute('normal', new THREE.BufferAttribute(fishBase.nor, 3))
         geom.setAttribute('color', new THREE.BufferAttribute(fishBase.col, 3))
@@ -3744,7 +3764,7 @@ export class SeabedLife implements System {
       const sphere = box.getBoundingSphere(new THREE.Sphere())
       geom.boundingSphere = sphere
 
-      const mesh = new THREE.Mesh(geom, this.fishMat)
+      const mesh = new THREE.Mesh(geom, this.fishMaterial(species !== undefined))
       mesh.frustumCulled = true
       mesh.castShadow = false
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
@@ -3757,6 +3777,11 @@ export class SeabedLife implements System {
       this.shoalPatches.push(shoalEntry)
       if (species === undefined) this.group.add(mesh)
       else schools[species].push(mesh)
+    }
+    // A synchronous rebuild may be our first visit to Tropic, without a warmup.
+    if (this.paint) {
+      drain(this.paint)
+      this.paint = undefined
     }
     for (const [kind, members] of schools.entries()) {
       if (!members.length) continue
@@ -4341,7 +4366,8 @@ export class SeabedLife implements System {
     this.cobbleGeo?.dispose()
     this.cobbleMat.dispose()
     this.floraMat.dispose()
-    this.fishMat.dispose()
+    this.plainFishMat?.dispose()
+    this.reefFishMat?.dispose()
     if (this.reefMap) deferTextureDispose(this.reefMap)
   }
 }
