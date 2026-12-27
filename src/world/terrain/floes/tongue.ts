@@ -29,6 +29,8 @@ const OPEN = 0.13
  * it. Near the shore the tongue itself is only a few centimetres out of the water, and the rubble has to show.
  */
 const RUBBLE = [0.05, 0.11, 0.16], UNEVEN = 0.06
+/** The three shards in a notch: where along its mouth and how deep in it each lies, as shares of it, and its length in metres. */
+const SHARDS = [[0.12, 0.4, 1.35], [-0.95, 0.08, 0.7], [0.9, -0.12, 0.58]] as const
 /**
  * How the plates tilt off the plane they are driven on, metres per metre along and across: under 3 cm at a corner. Each
  * dips to seaward, so the lip of the next stands up behind the crack and a driver on the shore sees it.
@@ -73,11 +75,20 @@ export function tonguePieces(): TonguePiece[] {
     return piece(p, x / area / 3, z / area / 3, { crack, lower: 0, tiltX: TILTS[k][0], tiltZ: TILTS[k][1], tall: 1, seed: 16 * (k + 1) })
   })
   const random = rng(0x1019b0b), some = (most: number): number => (random() * 2 - 1) * most
-  const rubble = notches().flatMap(([from, inner, to], n) => [[0.42, 0, 0.34], [0.86, -0.5, 0.44], [0.8, 0.55, 0.38]].map(([out, aside, r], i) => {
-    const x = inner[0] + ((from[0] + to[0]) / 2 - inner[0]) * out + aside + some(0.1), z = inner[1] + ((from[1] + to[1]) / 2 - inner[1]) * out + some(0.1)
-    const turn = random(), p = Array.from({ length: 6 }, (_, c): Point => { const a = (c + turn + some(0.25)) * Math.PI / 3, d = r * (0.8 + random() * 0.35); return [x + Math.cos(a) * d, z + Math.sin(a) * d] })
-    return piece(p, x, z, { crack: p.map(() => false), lower: RUBBLE[n >> 1] + some(UNEVEN), tiltX: some(0.09), tiltZ: some(0.09), tall: 0.36, seed: 128 + 3 * n + i })
-  }))
+  // Shards, never cobbles: uneven corners, longer than wide, lying along the side they broke from, one of the three far the largest.
+  const rubble = notches().flatMap(([from, inner, to], n) => {
+    const side = n % 4 < 2 ? 1 : -1, half: Point = [(to[0] - from[0]) / 2, (to[1] - from[1]) / 2], mouth: Point = [from[0] + half[0], from[1] + half[1]], lie = Math.atan2(half[1], half[0])
+    return SHARDS.map(([along, deep, length], i) => {
+      const x = mouth[0] + half[0] * along * side + (inner[0] - mouth[0]) * deep, z = mouth[1] + half[1] * along * side + (inner[1] - mouth[1]) * deep
+      const steps = Array.from({ length: 5 + Math.floor(random() * 3) }, () => 0.45 + random()), round = steps.reduce((sum, step) => sum + step, 0)
+      let turn = random() * Math.PI
+      const p = steps.map((step): [number, number] => { turn += step / round * 2 * Math.PI; const d = 0.75 + random() * 0.4; return [Math.cos(turn) * d, Math.sin(turn) * d] })
+      const span = (axis: 0 | 1): number => Math.max(...p.map(c => c[axis])) - Math.min(...p.map(c => c[axis]))
+      const long = length * (1 + some(0.12)), kx = long / span(0), kz = long / (1.35 + random() * 0.45) / span(1), way = lie + some(0.35), c = Math.cos(way), q = Math.sin(way)
+      return piece(p.map(([px, pz]): Point => [x + px * kx * c - pz * kz * q, z + px * kx * q + pz * kz * c]), x, z,
+        { crack: p.map(() => false), lower: RUBBLE[n >> 1] + some(UNEVEN), tiltX: some(0.09), tiltZ: some(0.09), tall: 0.36, seed: 128 + 3 * n + i })
+    })
+  })
   return [...plates, ...rubble]
 }
 
