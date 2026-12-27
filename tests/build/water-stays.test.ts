@@ -3,7 +3,7 @@
  *
  * The bugs this catches: water that kept too much, drawn along its old bed or frozen where nobody can stand on it; and
  * water that kept too little. One stroke by one stream made every lake, stream and sheet of ice on Glacial again, which
- * stopped the picture for a seventh of a second.
+ * stopped the picture for a seventh of a second. On Kalraith it drew the whole map of the lava's banks again, for longer.
  */
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -17,6 +17,7 @@ import { generateTerrain, type TerrainData } from '../../src/world/terrain/gener
 import { changedGround } from '../../src/world/terrain/groundTiles'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { type PlayerPaths, traceCourse } from '../../src/world/terrain/playerPaths'
+import type { LavaBankField } from '../../src/world/terrain/lavaBanks'
 import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
 import { MIN_POND, pondRefusal, SCULPT, type SculptStamp } from '../../src/world/terrain/sculpt'
 import { setSeaLeads } from '../../src/world/terrain/seaIce'
@@ -57,6 +58,12 @@ const build = (data: TerrainData) => {
   return { physics, ground, water, done: () => { water.dispose(); physics.free() } }
 }
 
+/** The map of the lava's banks, as somebody at (x, z) sees it, and the texels that took. */
+function banksSeen(v: Volcanics, { x, z }: { x: number; z: number }): { texels: Buffer; written: number } {
+  const { banks } = v as unknown as { banks: LavaBankField }, written = banks.update(x, z, 1), data = banks.texture.image.data as Uint16Array
+  return { texels: Buffer.from(data.buffer, data.byteOffset, data.byteLength), written }
+}
+
 /** What the player has made by hand, and the picture quality they see it at. */
 interface Edit { sculpt?: SculptStamp[]; paths?: PlayerPaths; level?: number }
 /** Places round (x, z), nearest first. */
@@ -82,7 +89,7 @@ beforeAll(async () => { await initPhysics() })
 afterAll(() => { setSeaLeads(false, () => Infinity, null); params.applySnapshot(saved); applyPlanet('volcanic', 1); snapSeaLevel() })
 
 describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as const)('water on %s, seed %i', (planet, seed) => {
-  let made: TerrainData, edits: Edit[]
+  let made: TerrainData, edits: Edit[], dug: { x: number; z: number }
   const world = ({ sculpt = [], paths }: Edit): TerrainData => {
     const edited = sculpt.length > 0 || !!paths
     if (!edited && made) return made
@@ -99,6 +106,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
     expect(spots.length, 'a stream to dig at').toBeGreaterThan(0)
     const dig = (p: { x: number; z: number }): SculptStamp => ({ t: SCULPT.carve, x: p.x, z: p.z, r: 14, a: 3 })
     const [first, second = first] = spots, one = [dig(first)], two = [...one, { ...dig(second), t: SCULPT.raise }]
+    dug = first
     const pond = pondBeside(made)
     expect(pond, 'ground beside a stream that holds a pond').toBeDefined()
     let poured: PlayerPaths | undefined
@@ -126,6 +134,7 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
     const freed = new Map<THREE.BufferGeometry, number>()
     const watch = () => { for (const { mesh: { geometry } } of view.meshes) if (!freed.has(geometry)) { freed.set(geometry, 0); geometry.addEventListener('dispose', () => freed.set(geometry, freed.get(geometry)! + 1)) } }
     let now = made
+    banksSeen(mine.water, dug)
     for (const [step, edit] of edits.entries()) {
       if (edit.level !== undefined && edit.level !== qualityLevel.value) {
         watch()
@@ -141,6 +150,9 @@ describe.each([['ice', 6], ['swamp', 5], ['alpine', 6], ['volcanic', 7]] as cons
       for (const bed of beds) { expect(bed.mock.lastCall?.[0], `step ${step}: every surface lies over the new bed`).toBe(view.bed); bed.mockRestore() }
       const fresh = build(next)
       expect(standing(mine.water, mine.physics), `step ${step}`).toEqual(standing(fresh.water, fresh.physics))
+      const map = banksSeen(mine.water, dug)
+      expect(map.written, `step ${step}: texels of the lava's banks written away from the stroke`).toBe(0)
+      expect(map.texels.equals(banksSeen(fresh.water, dug).texels), `step ${step}: the map of the lava's banks`).toBe(true)
       // Where wheels stand on the ice, asked at the corners of everything drawn.
       for (const { mesh } of inside(fresh.water).meshes) {
         const p = mesh.geometry.getAttribute('position')
