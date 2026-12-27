@@ -723,6 +723,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   if (freshwater.turtleGlide) {
     const glide = freshwater.turtleGlide
     const bask = freshwater.turtleBask
+    const log = bask && freshwater.sunkenLogs.find(l => l.baskSpot?.x === bask.x && l.baskSpot.z === bask.z)
+    const slope = log ? Math.atan2(log.end.y - log.start.y, Math.hypot(log.end.x - log.start.x, log.end.z - log.start.z)) : 0
     const turtleSpecs = [
       ['Painted pond turtle', 1.0, 4.0, 0x821c1, true],
       ['Pond turtle', 0.86, 30.0, 0x821d7, false],
@@ -734,7 +736,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const drive = later(pondTurtleSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.5, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
-      const myBask = usesPrimaryBask ? bask : (bask ? {
+      // The turns on the log are half a round apart. Both fit on its
+      // crest in turn, while a broad bank has room for a second spot.
+      const myBask = usesPrimaryBask || log ? bask : (bask ? {
         ...bask,
         x: bask.x - bask.waterDirZ * 0.48,
         z: bask.z + bask.waterDirX * 0.48,
@@ -743,7 +747,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         evaluatePondTurtlePose(myBask, glide, land, surface, shown, phaseOffset, depth, aPose)
         root.position.set(aPose.x, aPose.y, aPose.z)
         root.rotation.y = aPose.yaw
-        body.rotation.z = aPose.pitch
+        body.rotation.z = log ? THREE.MathUtils.lerp(aPose.pitch, slope, aPose.rest) : aPose.pitch
         body.rotation.x = aPose.roll
         look.pace = aPose.pace
         look.submerged = aPose.submerged

@@ -257,8 +257,8 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
   const sheath = new Sculpt(ctx,root,'Painted shell',false,fixed(root,trunk))
   const dome = (r: number) => .056 + .05*Math.sqrt(Math.max(0,1-r*r))
   const section = (r: number, height = dome(r)) => [-.009,height,0,.168*r,.128*r]
-  const scales = [.992,.965,.91,.84,.72,.57,.39,.2,.02]
-  sheath.loft([section(.72,.039),section(.96,.044),section(1,.048),section(1.02,.053),
+  const scales = ctx.mobile ? [.992,.91,.84,.72,.57,.39,.2,.02] : [.992,.965,.91,.84,.72,.57,.39,.2,.02]
+  sheath.loft([section(.96,.044),section(1,.048),section(1.02,.053),
     section(1,.056),...scales.map(r=>section(r))],(p,top,side)=>{
     const a=Math.atan2(side,top), bars=Math.cos(22*a)
     if(p.y < .063) return mix(slate,rim,.31+.69*smooth(bars,-.8,.61))
@@ -276,6 +276,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
   // the costals on either side. The outer ring carries eleven bars a side.
   const edges=[-.89,-.54,-.18,.18,.54,.89]
   for(const x of edges.slice(1,-1)) seam([-.22,-.11,0,.11,.22].map(z=>[x,z]))
+  const arcs = ctx.mobile ? 22 : 32
   for(const s of sides) {
     const ridge:number[][]=[]
     for(let j=0; j<5; j++){
@@ -287,7 +288,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
       const end=Math.sqrt(.89**2-(x*1.24)**2)
       seam([0,.2,.4,.6,.8,1].map(t=>[x*(1+.24*t),s*(.342+(end-.342)*t)]))
     }
-    seam(Array.from({length:33},(_,i)=>[.89*Math.cos(i*Math.PI/32),s*.89*Math.sin(i*Math.PI/32)]))
+    seam(Array.from({length:arcs+1},(_,i)=>[.89*Math.cos(i*Math.PI/arcs),s*.89*Math.sin(i*Math.PI/arcs)]))
   }
   yield
   sheath.loft([[0,.001,0,.06,.045],[0,.006,0,.112,.079],[0,.019,0,.132,.09],[0,.044,0,.141,.098]],
@@ -332,6 +333,7 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     flesh.loft([[.216,.035,.028*s,.0016],[.232,.035,.03*s,.0032],[.249,.035,.027*s,.0026],[.267,.034,.018*s,.0013]],amber,{rings:5,steps:1,near:'only'})
   }
   yield* face.finishSteps()
+  const claw = color(0xf4ce73)
   const limbs: { s: number; fore: boolean; shoulder: T.Group; elbow: T.Group; wrist: T.Group }[] = []
   for(const socket of sockets){
     const {s,end}=socket, fore=end>0
@@ -356,9 +358,11 @@ export function* pondTurtleSteps(ctx: Coat, root: T.Group, scale = 1): Generator
     },{rings:14,nearRings:12,farRings:6,steps:2,fixedUp:up})
     for(let j=-2;j<=2;j++){
       const x=.202-.004*Math.abs(j), w=j*(fore?.008:.011), z=.141
-      flesh.loft([[end*.17,.007,(z+.74*w)*s,.0033],[end*.186,.006,(z+w)*s,.0036],
-        [end*(x-.003),.004,(z+w*1.18)*s,.0022],[end*x,.001,(z+w*1.25)*s,.0003]],
-      (p,top,side,t)=>mix(olive,color(0xf4ce73),.85*smooth(t,.32,.91)),{rings:5,steps:1,near:'only'})
+      const toe = [[end*.186,.006,(z+w)*s,.0036],[end*(x-.003),.004,(z+w*1.18)*s,.0022],
+        [end*x,.001,(z+w*1.25)*s,.0003]]
+      // The toe is buried in the web up to the last knuckle.
+      if (!ctx.mobile) toe.unshift([end*.17,.007,(z+.74*w)*s,.0033])
+      flesh.loft(toe,(_p,_top,_side,t)=>mix(olive,claw,.85*smooth(t,.32,.91)),{rings:5,steps:1,near:'only'})
     }
     limbs.push({s,fore,shoulder,elbow,wrist})
     yield
