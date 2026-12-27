@@ -8,7 +8,7 @@ import { SEA_LEVEL } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { bankAt, bankMarginNow, clearOfBanks, type BankSources } from '../lavaBanks'
 import type { TerrainData } from '../generate'
-import { laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
+import { keepPlants, laidOnceSteps, madeGround, roundStands, standing } from '../madeGround'
 import { rng, subSeed } from '../noise'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
@@ -96,6 +96,8 @@ export function firePlantStack(p: FireSite) {
   return plantStack(kindProfile(id), id, {
     x: p.x, y: p.y - .08 * p.scale, z: p.z, yaw: p.yaw, girth: p.scale, height: p.scale,
   })
+  stood.set(banks, { data: now.data, key, sites })
+  return sites
 }
 
 const growsFire = ({ settings }: TerrainData): boolean => isFeaturePermitted(resolveBiomeContext({ settings }), 'flora:fire-flora')
@@ -125,9 +127,10 @@ export function* fireSiteSteps(now: HeightSampler, _liquid: (x: number, z: numbe
   const laid = yield* fireLaidSteps(now, options), made = madeGround(now), planned = channels(now.data)
   // A player's wider bank hides plants only after everyone has planned the same forest.
   const sees = (left: FireSite[]) => margin > FIRE_BANK_MARGIN ? clearOfBanks(left, wide, margin, banks, planned) : left
+  keepPlants(now.data, 'fire', laid, p => FIRE_BANK_MARGIN + wide(p))
   if (made === now) return sees(laid)
   const here = fireBaseGround(now), before = fireBaseGround(made)
-  return sees(standing(now, (x, z, world) => (world === now.data ? here : before).liquid(x, z), clearOfBanks(laid, wide, FIRE_BANK_MARGIN, here.banks, planned), p => ({
+  return sees(standing(now, 'fire', (x, z, world) => (world === now.data ? here : before).liquid(x, z), clearOfBanks(laid, wide, FIRE_BANK_MARGIN, here.banks, planned), p => ({
     radius: FIRE_BANK_MARGIN + wide(p), up: tallPlant(p.kind) ? 0.85 : 0.93, dry: FIRE_SEA_CLEARANCE, road: ROAD_FLAT_HALF + wide(p) + Math.max(3, now.data.cell * 0.75),
   })))
 }

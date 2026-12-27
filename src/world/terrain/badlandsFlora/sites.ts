@@ -128,7 +128,7 @@ export function* badlandsSiteSteps(data: TerrainData, now: HeightSampler, keepOu
   const made = madeGround(now), own = made === now
   const laid = yield* laidOnceSteps(now, `badlands plants ${keepOut.map(d => `${d.x},${d.z},${d.radius}`).join()}`, () => lay(own ? data : made.data, made, keepOut))
   if (own) return { sites: laid, laid }
-  const sites = standing(now, (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid, p => ({
+  const sites = standing(now, 'badlands', (x, z, world) => lavaSurfaceAt(world.lava, x, z, SEA_LEVEL), laid, p => ({
     radius: p.radius + WATER_CLEAR, up: SHAPE[p.kind].level, dry: DRY_HEIGHT, road: ROAD_FLAT_HALF + p.radius + data.cell + (SHAPE[p.kind].tall ? 3 : .5),
   }))
   // One that was carried stands on another slope: its foot is cut again.

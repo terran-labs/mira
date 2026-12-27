@@ -18,7 +18,7 @@ import { nearEnclosurePlan } from '../caves/enclosurePlan'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
-import { carried, laidOnce, madeGround, roundStands, standing, type WaterIn } from '../madeGround'
+import { builtOn, carried, keepPlants, laidOnce, madeGround, roundStands, standing, type WaterIn } from '../madeGround'
 import { ROAD_FLAT_HALF } from '../roadConstants'
 import { SceneryOccupancy, structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
@@ -67,16 +67,17 @@ export function mireLaid(now: HeightSampler, water: WaterIn, grottos: readonly S
 export function mireSites(now: HeightSampler, water: WaterIn, grottos: readonly Site[], unfiltered = false) {
   const made = madeGround(now)
   if (unfiltered) return layGiants(made, (x, z) => water(x, z, made.data), grottos, true)
-  const laid = mireLaid(now, water, grottos)
+  const laid = mireLaid(now, water, grottos), girth = (p: Plant) => (p.floating ? 1.73 : p.kind === 'lantern' ? 2.5 : 4.3) * p.scale
+  keepPlants(now.data, 'mire', laid, girth)
   if (now === made) return laid
   const level: Water = (x, z) => water(x, z, now.data)
   return laid.flatMap(p => {
     // What floats needs its pool, what is rooted its dry bank.
     if (p.floating) {
       const y = level(p.x, p.z)
-      return poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
+      return !builtOn(now.data, p.x, p.z, girth(p)) && poolFits(now, level, p.x, p.z, y, p.scale) ? [y === p.y ? p : { ...p, y }] : []
     }
-    const radius = (p.kind === 'lantern' ? 2.5 : 4.3) * p.scale
+    const radius = girth(p)
     const rise = carried(now, water, p.x, p.z, { radius, up: .964, dry: 1.9, road: ROAD_FLAT_HALF + radius + 2, trees: 0 })
     return rise === null ? [] : [rise === 0 ? p : { ...p, y: p.y + rise }]
   })
@@ -87,7 +88,7 @@ export function mireLobes(now: HeightSampler, water: WaterIn, grottos: readonly 
   const made = madeGround(now), level: Water = (x, z) => water(x, z, made.data)
   if (now === made) return lobeSites(now, level, grottos, giants ?? mireSites(now, water, grottos))
   const laid = laidOnce(now, `mire cups ${roundStands(grottos)}`, () => lobeSites(made, level, grottos, mireLaid(now, water, grottos)))
-  return standing(now, water, laid, p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 }))
+  return standing(now, 'mire cups', water, laid, p => ({ radius: p.radius, up: .985, dry: 2, road: ROAD_FLAT_HALF + p.radius + 2, trees: 2 }))
 }
 
 export function mirePlantStack(p: Plant) {
