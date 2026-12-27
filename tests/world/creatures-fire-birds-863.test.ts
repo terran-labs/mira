@@ -44,11 +44,12 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const herd = planVolcanic(data,ground,0,clear,arrival,plants)
   const start = performance.now()
   const survey = glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt},herd)
-  let longest = 0, steps = 0
+  let longest = 0, steps = 0, slowest = 0
   const next = () => {
     const then = performance.now(), step = survey.next()
-    longest = Math.max(longest,performance.now()-then)
+    const elapsed = performance.now()-then
     steps++
+    if (elapsed>longest) { longest = elapsed; slowest = steps }
     return step
   }
   let result = next()
@@ -77,7 +78,7 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
       for (const d of [-1.55,0,1.55]) check(foot.x+d*at.hx,foot.z+d*at.hz)
     }
   }
-  console.info('Fire bank',at,'survey ms',elapsed,'steps',steps,'longest ms',longest,'singer',singer.x,singer.z,'singer metres',gap,
+  console.info('Fire bank',at,'survey ms',elapsed,'steps',steps,'longest ms',longest,'at step',slowest,'singer',singer.x,singer.z,'singer metres',gap,
     'lava metres',shore,'max exposed glass',exposed,'lowest dry margin',nearest)
   expect(nearest).toBeGreaterThan(0)
   // The terrain shader draws fractures only above this exposed share.

@@ -1,6 +1,6 @@
 import { wrapDistance } from '../../../../shared/wrap'
 import type { SliceStep } from '../../../core/sliced'
-import { plateClearings, singerClearings, singerPlace } from '../../chime/sites'
+import { chimeSearchSteps, plateClearings, singerClearings, singerPlace } from '../../chime/sites'
 import { fireBaseGround } from '../../terrain/fireFlora/layout'
 import { obsidianCountry } from '../../terrain/regionalGeology'
 import { sampleGrid, volcanicSoilShareAt } from '../../terrain/surface'
@@ -38,8 +38,12 @@ export function perchOf(bank: GlassBank, i: number) {
 export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: CreaturePlan): Generator<SliceStep, GlassBank | undefined> {
   const { data, sampler, arrival } = ctx
   const { size, seed, lava, settings } = data
+  // Usually cached by the terrain. A standalone cast must not drain the court survey here.
+  yield* chimeSearchSteps(data)
   const singer = singerPlace(data)
+  yield
   const {liquid} = fireBaseGround(sampler)
+  yield
   const keep = [...plateClearings(data), ...singerClearings(data)]
   if (herd) {
     const [a,b] = herd.groups[0].stops
@@ -50,25 +54,12 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
   if (ctx.plants) for (let i=0;i<ctx.plants.length;i++) {
     const p = ctx.plants[i]
     if (p.reach>0) plants.register({x:p.x,z:p.z,radius:p.reach,clearance:0,category:'plant'})
-    if (i%64===63) yield
+    if (i%32===31) yield
   }
   yield
   const bare = ctx.bare ?? ctx.clear
   const normal = { x:0, y:1, z:0 }
   const distance = (a: Point, b: Point) => wrapDistance(a.x,a.z,b.x,b.z,size)
-  const sources = [...lava.pools, ...(lava.lake ? [lava.lake] : [])].map(p => ({x:p.x,z:p.z,r:p.radius}))
-  for (const river of lava.rivers) {
-    for (let n=1; n<river.points.length; n+=3) {
-      const {x,z} = river.points[n]
-      sources.push({x,z,r:river.width/2})
-    }
-  }
-  const near = singer ?? arrival
-  if (near) sources.sort((a,b) => distance(a,near)-distance(b,near))
-  // A dry vent is a second choice only on a world with no suitable river or pool bank.
-  const firstVent = sources.length
-  for (const {x,z} of data.vents) sources.push({x,z,r:0})
-  yield
   const dryGlass = (x: number, z: number) => {
     const obsidianZone = obsidianCountry(settings.look,x,z,size)
     if (obsidianZone <= .55) return false
@@ -80,10 +71,12 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     const {x,z} = bank
     if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z) ||
         obsidianCountry(settings.look,x,z,size)<=INSIDE) return false
+    yield
     if (arrival && !arrival.open(x,z,7)) return false
     if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
     if (bare?.(x,z,6) === false || plants.overlaps(x,z,6)) return false
     for (const i of ROOSTS.keys()) {
+      yield
       const at = perchOf(bank,i)
       if (!dryGlass(at.x,at.z) || bare?.(at.x,at.z,2.1) === false || plants.overlaps(at.x,at.z,2.1)) return false
     }
@@ -146,6 +139,28 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     }
     if (best) return yield* withShore(best,nearest)
   }
+  // Most worlds already have a bank near the singer. Only index the rivers
+  // on a miss, and measure each source once instead of twice per comparison.
+  yield
+  const near = singer ?? arrival
+  const sources: {x:number;z:number;r:number;distance:number}[] = []
+  function add(p: Point,r:number) {
+    sources.push({x:p.x,z:p.z,r,distance:near ? distance(p,near) : 0})
+  }
+  for (const p of lava.pools) add(p,p.radius)
+  if (lava.lake) add(lava.lake,lava.lake.radius)
+  for (const river of lava.rivers) {
+    for (let n=1;n<river.points.length;n+=3) {
+      add(river.points[n],river.width/2)
+      if (sources.length%64===0) yield
+    }
+  }
+  yield
+  if (near) sources.sort((a,b)=>a.distance-b.distance)
+  yield
+  // A dry vent is a second choice only on a world with no suitable river or pool bank.
+  const firstVent = sources.length
+  for (const vent of data.vents) add(vent,0)
   for (let i=0;i<sources.length;i++) {
     const source = sources[i]
     for (const gap of [8, 12, 18, 26, 36]) {
