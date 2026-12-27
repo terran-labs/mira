@@ -55,7 +55,7 @@ import { BEAVER_RISE, lookout, smallGroupsIn, swimHome, swimmingBeaverGroup } fr
 import {
   evaluateBeaverLodgePose, evaluateDivingLoonPose, evaluatePondTurtlePose, evaluateRiverOtterPose,
   newAquaticPose, otterLoop, resolveFreshwaterHabitat,
-  type AquaticPose, type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
+  type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
 import { divingLoon, pondTurtle, riverOtterSteps, type FreshwaterLook } from './freshwater'
@@ -240,6 +240,8 @@ interface Actor extends Traveller {
   root: THREE.Group
   animate: Pose
   patrol?: CreatureMember
+  tunnelStep?: () => number
+  perch?: Vec2XZ
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
   phase: number
@@ -514,12 +516,11 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   if (lane && swimPlan) {
     const name = 'Swimming beaver'
     const root = joint(group,name,lane.x,lakeWaterY,lane.z)
-    const swimmer = joint(root,'Swimming pose',0,-.293,0)
+    const swimmer = joint(root,'Swimming pose',0,-.293-BEAVER_RISE,0)
     swimmer.rotation.z = .19
     const model = later(beaverBody(ctx,swimmer,true))
     const swim = (t: number, alert: number, turn: number, pace: number) => {
       const beaver = model()
-      swimmer.position.y -= BEAVER_RISE
       beaver.animate(t,{ alert,turn,pace,feed:0,rest:0,stride:0 })
       beaver.paddle(t,pace,1)
     }
@@ -527,7 +528,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     ripples.push(trail)
     const pose = newCreaturePose(0), member = swimPlan.groups[0].members[0]
     const cruise = member.spec.species.walk.speed*member.spec.scale
-    const lodgePose: AquaticPose = newAquaticPose()
+    const lodgePose = newAquaticPose(), prior = newAquaticPose()
+    let previousDepth=0, tunnelStep=0
     const lodge = freshwater.beaverLodge, interior = freshwater.lodgeInterior
     const animate: Pose = (t,curiosity,turn,_seconds,depth) => {
       creaturePose(swimPlan,0,0,shown,surface,pose)
@@ -536,12 +538,22 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         return 0
       }
       const pace = Math.min(1,pose.speed/cruise)
+      tunnelStep=0
       if (lodge && interior) {
         evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, depth, lodgePose)
+        // Sample the two phases at the same patrol point. A changing route
+        // or a suddenly clear way home cannot add to the timed dive.
+        if (previousDepth!==depth) {
+          evaluateBeaverLodgePose(lodge, interior, pose.x, pose.z, pose.yaw, pace, land, pose.y, shown, previousDepth, prior)
+          tunnelStep=Math.hypot(prior.x-lodgePose.x,prior.y-lodgePose.y,prior.z-lodgePose.z)
+        }
+        previousDepth=depth
         root.position.set(lodgePose.x, lodgePose.y, lodgePose.z)
         root.rotation.y = lodgePose.yaw
         const glance = curiosity * (1 - pace) * (1 - lodgePose.submerged)
-        swimmer.position.y = -.293 + .007 * Math.sin(3.17 * t) + glance * .018
+        const lift = .007 * Math.sin(3.17 * t) + glance * .018
+        root.position.y += lift
+        trail.position.y = -lift
         swimmer.rotation.z = .19 + lodgePose.pitch
         swimmer.visible = lodgePose.visible && depth < 1
         swimmer.rotation.x = .05 * Math.sin(t * 3.68) * (.4 + .6 * lodgePose.pace)
@@ -553,7 +565,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.position.set(pose.x,pose.y,pose.z)
       root.rotation.y = pose.yaw
       const glance = curiosity*(1-pace)
-      swimmer.position.y = -.293 + .007*Math.sin(3.17*t) + glance*.018 - .27*depth
+      const lift = .007*Math.sin(3.17*t) + glance*.018 - .27*depth
+      root.position.y += lift
+      trail.position.y = -lift
       swimmer.rotation.z = .19 - .14*Math.sin(depth*Math.PI)
       swimmer.visible = depth < 1
       swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
@@ -564,7 +578,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     }
     actors.push({
       passage:new ValleyPassage(dxW,cruise), clearance:1.2,
-      root,animate,patrol:member,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
+      root,animate,patrol:member,tunnelStep:()=>tunnelStep,phase:0,range:mobile ? 42 : 75,swimmer:true,radius:10,
       wildlifeId: 'sierra-beaver-swim', wildlifeLabel: 'a swimming beaver', wildlifeBuffer: 3.8,
       shieldState: createCreatureShieldState(),
       shieldRadius: .50, shieldRx: .56, shieldRy: .30, shieldRz: .34, shieldOffsetX: 0, shieldOffsetY: .10,
@@ -714,7 +728,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         return aPose.submerged
       }
       actors.push({
-        passage:new ValleyPassage(dxW), clearance:.51*scale,
+        passage:new ValleyPassage(dxW), clearance:.51*scale, perch:myBask,
         root, animate, phase: phaseOffset, range: mobile ? 36 : 68, swimmer: true, radius: 8,
         wildlifeId: 'alpine-pond-turtle', wildlifeLabel: 'pond turtles', wildlifeBuffer: 3.4,
         fallbackPos: { x: glide.x, y: lakeWaterY, z: glide.z },
@@ -848,6 +862,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const patrolWater = waterLane(.5,.28,.45)
   const otterWater = waterLane(.42,.38,.22)
   const shallow = waterLane(.1,.06,.16)
+  // The turtle can step off its log before it has swimming depth. Only
+  // allow this on the perch, above the bed and clear of obstructions.
+  const bask=freshwater.turtleBask
+  const byLog = (x:number,z:number,y:number) => shallow(x,z,y) ||
+    (!!bask && dist2W(x,z,bask.x,bask.z)<1 && y>=surface(x,z)-.04 &&
+      land(x,z)<=y-.02 && (clear?.(x,z,.16) ?? true))
   const fallbackSpeed = (id: number) => calm.get(id)?.speed ?? 0
   const hideShield = (s: Shielded) => {
     if (!s.shieldVisual) return
@@ -875,7 +895,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     if (stepCreatureShield(target.shieldState, shieldActor, vehicles, seconds, faunaShieldBounce.value, bounceOut, fallbackSpeed, shieldVehicleCooldowns, wrapSize)) {
       // The animal steps off a parked hull. Its shield can still light up,
       // but only a moving vehicle should receive a deflection.
-      if (!('passage' in target) || !parked.some(h=>h.id===bounceOut.vehicleId))
+      if (!('passage' in target) || !parked.some(h=>h.id===bounceOut.vehicleId && !h.drifting))
         deflectVehicle(bounceOut.vehicleId, bounceOut.vx, bounceOut.vy, bounceOut.vz, bounceOut.wx, bounceOut.wy, bounceOut.wz)
     }
     const newPulse = target.shieldState.pulseSeq > (target.lastShieldPulseSeq ?? 0)
@@ -1350,9 +1370,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       const submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
-      const wet = actor.patrol ? patrolWater : actor.swimmer ? shallow : otterWater
+      const wet = actor.patrol ? patrolWater : actor.perch ? byLog : actor.swimmer ? shallow : otterWater
       if (!actor.passage.swim(shown,parked,actor.clearance,root.position,
-          lakeWaterY,wet,root.rotation,depth>0 ? undefined : actor.patrol,dt,!!actor.patrol && depth>0)) {
+          lakeWaterY,wet,root.rotation,depth>0 ? undefined : actor.patrol,dt,actor.tunnelStep?.())) {
         root.visible=false
         actor.posed=false
         hideShield(actor)

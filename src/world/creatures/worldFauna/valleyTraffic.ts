@@ -5,7 +5,7 @@ import { pathSeat, roundRests, settlePose, standPose, walkPose, type CreatureGro
 import { arriveFacing } from '../visit'
 
 interface Point { x: number; z: number }
-export interface Parked extends Point { id:number; y: number; c: number; s: number; half: number; beam: number; high: number }
+export interface Parked extends Point { id:number; drifting:boolean; y: number; c: number; s: number; half: number; beam: number; high: number }
 
 /** Use the same heading and nose, tail and wheel extents as the driver.
  * A camera without a vehicle can watch from anywhere. Moving cars meet the shield. */
@@ -13,12 +13,13 @@ export function parkedHulls(out: Parked[], vehicles: readonly WorldPerson[], spe
   out.length = 0
   for (const v of vehicles) {
     const radius = v.hull || v.radius || v.beam
-    if (!radius || v.driving || !Number.isFinite(v.x+v.y+v.z) ||
-      (v.vx == null ? speed(v.id) : Math.hypot(v.vx,v.vz ?? 0)) > .14) continue
+    if (!radius || v.driving || !Number.isFinite(v.x+v.y+v.z)) continue
+    const drift = v.vx == null ? speed(v.id) : Math.hypot(v.vx,v.vz ?? 0)
+    if (drift > .14) continue
     const c = Math.cos(v.heading ?? 0), s = Math.sin(v.heading ?? 0)
     const front = v.nose || v.long || radius, rear = v.tail || v.long || radius
     const shift = (rear-front)/2
-    out.push({ id:v.id,x:v.x+s*shift, z:v.z+c*shift, y:v.y, c,s, half:(front+rear)/2, beam:v.beam || radius,
+    out.push({ id:v.id,drifting:drift>.08,x:v.x+s*shift, z:v.z+c*shift, y:v.y, c,s, half:(front+rear)/2, beam:v.beam || radius,
       high:v.beam ? Math.max(1.1,v.beam) : radius })
   }
   return out
@@ -84,13 +85,13 @@ export class ValleyPassage {
 
   /** The roll, lift and drop of the trunk all spend the same travel as the
    * forward stride. Keep the foot targets in world space for the leg solver. */
-  limitStep(from:Point & {y:number}, to:Point & {y:number}, distance:number) {
-    const dx=this.delta(from.x,to.x), dy=to.y-from.y, dz=this.delta(from.z,to.z)
+  limitStep(from:Point & {y:number}, to:Point & {y?:number}, distance:number, level=from.y) {
+    const dx=this.delta(from.x,to.x), dy=(to.y ?? level)-from.y, dz=this.delta(from.z,to.z)
     const step=Math.hypot(dx,dy,dz)
     if (step<=distance) return
     const share=distance/step
     to.x=from.x+share*dx
-    to.y=from.y+share*dy
+    if (to.y!==undefined) to.y=from.y+share*dy
     to.z=from.z+share*dz
   }
 
@@ -331,7 +332,7 @@ export class ValleyPassage {
   /** Steer in the animal's copy of the lake. Test the whole stroke at the
    * depth actually shown, including a rise into the bottom of a hull. */
   swim(t:number,cars:readonly Parked[],room:number,p:Point & {y?:number},level:number,usable:Patch,
-    heading?:{y:number},patrol?:CreatureMember,elapsed=Infinity,lodge=false) {
+    heading?:{y:number},patrol?:CreatureMember,elapsed=Infinity,tunnelStep=0) {
     const dt=Math.min(elapsed,this.begin(t,cars,room)), a=this.at, y=p.y ?? level
     const travel=this.swimSpeed*dt
     const fresh=!Number.isFinite(this.last)
@@ -386,14 +387,10 @@ export class ValleyPassage {
       this.held ||= Math.hypot(this.delta(x,p.x),this.delta(z,p.z),end-y)>1e-6
       p.x=x; p.z=z
       if (p.y!==undefined) p.y=end
-    } else if (!lodge) {
-      // The normal stroke can outrun the same limit during a rise to a
-      // basking log. Keep the scheduled heading as it catches up. The
-      // lodge tunnel has its own timed dive, separate from the patrol.
-      const point={x:p.x,y,z:p.z}
-      this.limitStep(a,point,travel)
-      p.x=point.x; p.z=point.z
-      if (p.y!==undefined) p.y=point.y
+    } else {
+      // Keep the scheduled heading while catching up. Only the unobstructed
+      // route gets the extra motion of the lodge dive, never a detour.
+      this.limitStep(a,p,travel+tunnelStep,level)
     }
     this.held ||= this.cut
     this.last=t
