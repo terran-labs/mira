@@ -19,7 +19,7 @@ import { terrainCaves } from '../../shared/previewParams'
 import { RAPIER, createWorld, initPhysics } from '../../src/core/physics'
 import '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
-import { Caverns, HELD_CAP, NEAR_LRU_CAP } from '../../src/world/terrain/caves/Caverns'
+import { Caverns, HELD_CAP, NEAR_LRU_CAP, NON_URGENT_SLICE_BUDGET_MS } from '../../src/world/terrain/caves/Caverns'
 import type { CavernPlacement } from '../../src/world/terrain/caves/cavernShape'
 import type { WorkerCaves } from '../../src/world/terrain/caves/caveWorkerClient'
 import { COARSE_TILE, SURFACE_TILE, type SurfaceMesh, cutSurfaceSteps } from '../../src/world/terrain/caves/caveSurface'
@@ -110,6 +110,44 @@ describe('making it', () => {
     expect(w.close()).toBe(0)
   })
 
+  it('stops after a costly tile across physics substeps, but finishes the surface immediately on approach (#1413)', () => {
+    const w = open(), away = w.c.centreX + w.c.clearRadius + 200
+    const create = w.world.createCollider.bind(w.world)
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const made = vi.spyOn(w.world, 'createCollider').mockImplementation((...args) => {
+      now += NON_URGENT_SLICE_BUDGET_MS
+      return create(...args)
+    })
+    try {
+      for (let frame = 0; frame < 2; frame++) {
+        w.caverns.update()
+        for (let tick = 0; tick < 4; tick++) w.caverns.syncColliders(away, w.z)
+      }
+      expect(made).toHaveBeenCalledTimes(1)
+      expect(w.solid()).toBe(0)
+      w.caverns.syncColliders(w.x, w.z)
+      expect(w.solid()).toBe(coarse)
+      expect(w.world.colliders.len()).toBe(coarse)
+    } finally {
+      clock.mockRestore()
+      made.mockRestore()
+      w.close()
+    }
+  })
+
+  it('protects a moving bot on the very next step while the player is parked (#1413)', () => {
+    const w = open(), away = w.c.centreX + data.size / 2
+    try {
+      const bot = w.world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(away, 0, w.z))
+      w.caverns.syncColliders(away, w.z, [bot])
+      expect(w.solid()).toBe(0)
+      bot.setTranslation({ x: w.x, y: 0, z: w.z }, true)
+      w.caverns.syncColliders(away, w.z, [bot])
+      expect(w.solid()).toBe(coarse)
+    } finally { w.close() }
+  })
+
   it('makes the coarse surface on the way and only switches it on at the mouth', () => {
     const w = open(), away = w.c.centreX + w.c.clearRadius + 200
     let turns = 0
@@ -176,7 +214,7 @@ describe('making it', () => {
 
 describe('with a worker that answers at once', () => {
   /** The cave, and others like it this far from it, of this radius if one is given. */
-  function open(others: { x: number; z?: number; r?: number }[] = []) {
+  function open(others: { x: number; z?: number; r?: number }[] = [], clipmap = false) {
     const c = data.caverns![0], caves: CavernPlacement[] = [c, ...others.map(({ x, z = 0, r = c.clearRadius }) => ({ ...c, x: c.x + x, z: c.z + z, centreX: c.centreX + x, centreZ: c.centreZ + z, clearRadius: r }))]
     const volumes = [1, 2].map(voxel => buildCavernVolume(data, c, voxel as 1 | 2)), here = new Set<CavernPlacement>()
     const worker = {
@@ -186,7 +224,8 @@ describe('with a worker that answers at once', () => {
       takeFull: (_: TerrainData, w: CavernPlacement) => here.delete(w) ? volumes[0] : undefined,
     }
     const scene = new THREE.Scene(), world = createWorld(9.81), look = createTerrainMaterial(), rock = createCaveRock(look)
-    const caverns = new Caverns(scene, world, new HeightSampler({ ...data, caverns: caves }), new THREE.PerspectiveCamera(), look, rock, true, false, undefined, true)
+    const sampler = new HeightSampler({ ...data, caverns: caves })
+    const caverns = new Caverns(scene, world, sampler, new THREE.PerspectiveCamera(), look, rock, true, false, () => clipmap ? look.material : null, true)
     caverns.fromWorker = worker as unknown as WorkerCaves
     caverns.rebuild()
     const colliders = (cave: number) => { let n = 0; world.colliders.forEach(k => { if (Math.hypot(k.translation().x - caves[cave].centreX, k.translation().z - caves[cave].centreZ) < 1) n++ }); return n }
@@ -194,8 +233,33 @@ describe('with a worker that answers at once', () => {
     const at = (out: number, turns = 1) => { for (let i = 0; i < turns; i++) caverns.syncColliders(c.centreX + c.clearRadius + out, c.centreZ) }
     const solid = () => { let n = 0; world.colliders.forEach(k => { if (k.isEnabled()) n++ }); return n }
     const whole = () => (caverns as unknown as { entries: { placement: CavernPlacement; near: unknown }[] }).entries.filter(e => e.near).map(e => caves.indexOf(e.placement)).sort()
-    return { c, caverns, world, at, colliders, solid, whole, close() { caverns.dispose(); const left = world.colliders.len(); rock.dispose(); look.dispose(); world.free(); return left } }
+    return { c, caverns, sampler, world, at, colliders, solid, whole, close() { caverns.dispose(); const left = world.colliders.len(); rock.dispose(); look.dispose(); world.free(); return left } }
   }
+
+  it('spreads expensive terrain sampling across frames even when the worker returns the entire mesh (#1413)', () => {
+    const w = open([], true)
+    const height = w.sampler.heightAt.bind(w.sampler)
+    let now = 0, samplingFrames = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const samples = vi.spyOn(w.sampler, 'heightAt').mockImplementation((...args) => {
+      now += NON_URGENT_SLICE_BUDGET_MS
+      return height(...args)
+    })
+    try {
+      for (let frame = 0; frame < 400 && !w.caverns.nearBuiltCount; frame++) {
+        w.caverns.update()
+        samples.mockClear()
+        w.at(100, 4)
+        if (samples.mock.calls.length) samplingFrames++
+      }
+      expect(samplingFrames).toBeGreaterThan(1)
+      expect(w.solid()).toBe(tiles.length)
+    } finally {
+      clock.mockRestore()
+      samples.mockRestore()
+      w.close()
+    }
+  })
 
   it('starts when the worker has answered, and is all there but off when the vehicle comes into the ring', () => {
     const w = open()

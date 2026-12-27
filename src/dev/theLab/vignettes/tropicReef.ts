@@ -7,8 +7,8 @@ import { ReefDwellers } from '../../../world/creatures/seaFauna/dwellers'
 import type { SeaFrame } from '../../../world/creatures/seaFauna/family'
 import { sandCircles } from '../../../world/creatures/seaFauna/puffers'
 import { seaSkin } from '../../../world/creatures/seaFauna/skin'
-import type { TropicSeaPlan } from '../../../world/creatures/seaFauna/world'
-import { closedPath, type Dweller, type DwellerPlan, type SwimSea } from '../../../world/creatures/swim/plan'
+import { DOLPHIN_POD, type TropicSeaPlan } from '../../../world/creatures/seaFauna/world'
+import { closedPath, emptyPod, type Dweller, type DwellerPlan, type SwimSea } from '../../../world/creatures/swim/plan'
 import { FaunaBatch } from '../../../world/creatures/worldFauna/batch'
 import { randomStream } from '../../../world/creatures/worldFauna/sculpt'
 import type { VignetteSet } from './set'
@@ -59,6 +59,7 @@ export default {
     const bed = { seed: 1065, size: SIZE, sea: SEA, oceanDepthAt: (x: number, z: number) => SEA - ground(x, z) } as unknown as SwimSea
     const sea: TropicSeaPlan = {
       sea: bed, bed, corals: [[{ x: 1.75, z: -1.15, radius: .6 }], []],
+      dolphins: emptyPod(bed, DOLPHIN_POD), turtles: [],
       octopuses: plan(settled(11, -.62, .55)), eels: plan(settled(23, .5, -4.3)), puffers: plan(settled(7, 1.12, .32)),
     }
     return (seconds, dt) => {

@@ -20,7 +20,7 @@ import { planetHourFor } from '../../src/world/linkStart'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { planetById } from '../../src/world/planetRecipes'
-import { hourWhere } from '../../src/world/sky/hourWhere'
+import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { forestOccupancy, SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { CREATURE_SOURCES, trackCreature } from '../../src/world/guide/creatures'
@@ -107,6 +107,7 @@ describe('Alpine tree line without redwoods', () => {
     const speed = member.spec.species.walk.speed
     const pose = newCreaturePose(2)
     expect(hourWhere(line.x, data.size, start)).toBeCloseTo(dusk)
+    expect(Math.abs(dusk - daylightWhere(line.z, data.size, start).sunset)).toBeLessThan(.5)
     expect(planBigfoot(ctx)?.member.legs).toEqual(member.legs)
     const walker = bigfootWalker(trail, data.size)
     const car = { ...parking, id: 1, y: world.ground(parking.x, parking.z) }

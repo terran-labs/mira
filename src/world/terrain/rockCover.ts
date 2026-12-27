@@ -95,20 +95,10 @@ export type RockField = (x: number, y: number, z: number, sea: number) => number
 // As in snowCover, allow headroom above unit noise when ruling out whole bands.
 const PEAK = 1.25
 
-/** Built once per planting pass; no allocation per point, and noise only inside the band where it can matter. */
-export function terrainRockField(data: TerrainData, opts: RockOptions): RockField {
-  const { blend, useF16, shift, lakes, talus = 0, basalt: dark = true } = opts
-  const ascent = alpineLandscapeEnabled(data)
-  const relief = ascent ? data.settings.alpineRelief : 0
-  const granitic = relief === 4
-  const sierra = granitic || relief === 3
-  const pbr = granitic && opts.pbr
-  // A quarter of the way to the thinning share the apron alone can already reach it.
-  const ignoreBelow = (opts.ignoreBelow ?? 0) * (pbr ? 0.25 : 1)
-  const zoned = sierra && alpineRevision(data.settings) >= 1
-  const top = Math.max(20, zoned ? zoneTop(data) : data.layout.summitHeight)
-  const cavity = pbr && opts.cavityOn ? cachedCavity(data) : null
-
+/** Interpolate the terrain inputs used by the renderer. The returned reader reuses
+ * its result object, so consume the values before sampling the next triangle. */
+export function terrainTriangle(data: TerrainData, dark = true, cavity: ReturnType<typeof cachedCavity> | null = null) {
+  const sample = { slope: 0, basalt: 0, hollow: 0 }
   // The shaded slope, basalt mask and cavity, from the corners of the point's grid triangle: the same
   // triangle, weights and vertex normals as clipmapField.ts gives the shader.
   const n = data.resolution - 1, row = data.resolution, invCell = 1 / data.cell, half = data.size / 2
@@ -125,8 +115,7 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     if (dark) rm += volcanic[r + ix] * w
     if (cavity) hollow += cavity.cavity[iz * n + ix] * w
   }
-  /** Reads the point's triangle into rm and hollow, and returns its slope (1 less the normal's y). */
-  function read(x: number, z: number): number {
+  return function read(x: number, z: number) {
     const gx = (wrapCoord(x, data.size) + half) * invCell, gz = (wrapCoord(z, data.size) + half) * invCell
     const ix = Math.floor(gx), iz = Math.floor(gz), fx = gx - ix, fz = gz - iz
     nx = ny = nz = rm = hollow = 0
@@ -135,9 +124,28 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
     } else {
       corner(ix + 1, iz + 1, fx + fz - 1); corner(ix + 1, iz, 1 - fz); corner(ix, iz + 1, 1 - fx)
     }
-    return 1 - ny / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    sample.slope = 1 - ny / Math.sqrt(nx * nx + ny * ny + nz * nz)
+    sample.basalt = rm
+    sample.hollow = hollow
+    return sample
   }
+}
 
+/** Built once per planting pass; no allocation per point, and noise only inside the band where it can matter. */
+export function terrainRockField(data: TerrainData, opts: RockOptions): RockField {
+  const { blend, useF16, shift, lakes, talus = 0, basalt: dark = true } = opts
+  const ascent = alpineLandscapeEnabled(data)
+  const relief = ascent ? data.settings.alpineRelief : 0
+  const granitic = relief === 4
+  const sierra = granitic || relief === 3
+  const pbr = granitic && opts.pbr
+  // A quarter of the way to the thinning share the apron alone can already reach it.
+  const ignoreBelow = (opts.ignoreBelow ?? 0) * (pbr ? 0.25 : 1)
+  const zoned = sierra && alpineRevision(data.settings) >= 1
+  const top = Math.max(20, zoned ? zoneTop(data) : data.layout.summitHeight)
+  const cavity = pbr && opts.cavityOn ? cachedCavity(data) : null
+
+  const read = terrainTriangle(data, dark, cavity)
   const lo = cliffStart(blend), hi = lo + cliffSpan(blend)
   const midGain = CLIFF.mid + CLIFF.midBlend * blend
   const wander = (CLIFF.huge + CLIFF.broad + CLIFF.fine) * blend * PEAK
@@ -166,11 +174,12 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
   }
 
   // What the last sierraRock call found on the way, for the stone laid over it.
-  let lastSlope = 0, lastLand = 0, lastFace = 0, lastHighSlope = 0
+  let lastSlope = 0, lastLand = 0, lastFace = 0, lastHighSlope = 0, hollow = 0
   const sierraRock: RockField = (x, y, z, sea) => {
     // One answer for a point and its copy a world width away (#784): the noise is read at the wrapped place.
     x = wrapCoord(x, data.size); z = wrapCoord(z, data.size)
-    const slope = read(x, z), px = x + shift.x, pz = z + shift.y
+    const sample = read(x, z), slope = sample.slope, px = x + shift.x, pz = z + shift.y
+    hollow = sample.hollow
     const h = HIGH_ROCK, s = SIERRA_ROCK, p = PBR_ROCK
     const highSlope = zoned ? smoothstep(h.slopeLo, h.slopeHi, slope) : 1
     const highPossible = highSlope > 0 && y + h.wander * PEAK > top * h.lo
@@ -251,7 +260,7 @@ export function terrainRockField(data: TerrainData, opts: RockOptions): RockFiel
   return (x, y, z, sea) => {
     // One answer for a point and its copy a world width away (#784): the noise is read at the wrapped place.
     x = wrapCoord(x, data.size); z = wrapCoord(z, data.size)
-    const slope = read(x, z), px = x + shift.x, pz = z + shift.y
+    const { slope, basalt: rm } = read(x, z), px = x + shift.x, pz = z + shift.y
     const c = CLIFF, b = BASALT
     const sh = smoothstep(c.slopeLo, c.slopeHi, slope)
     const range = wander * sh

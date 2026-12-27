@@ -7,6 +7,36 @@ import { SkyEnvironmentMap } from '../../src/world/sky/SkyEnvironmentMap'
 import { Ripples } from '../../src/world/water/ripples'
 import { tracksLobbyLook } from '../../src/core/lobbyWarm'
 
+it('warms only the hidden mesh without losing a live frame or revealing siblings', async () => {
+  const scene = new Scene(), court = new Group(), drum = new Mesh(), sibling = new Mesh(), live = new Mesh()
+  scene.add(court, live)
+  court.add(drum, sibling)
+  court.visible = false
+  const submit = vi.fn()
+  const create = vi.fn((_object: object, pending: Promise<void>[] | null) => pending?.push(Promise.resolve()))
+  const backend = { device: {}, createRenderPipeline: create, draw: submit }
+  const clock = { frameId: 5 }
+  const renderer = { backend, _nodes: { nodeFrame: clock } } as unknown as WebGPURenderer
+  const batch = CoveredPipelines.forRenderer(renderer, scene)!
+  const visible = { scene, object: live }, hidden = { scene, object: drum }
+  batch.discoverHidden(drum, () => {
+    expect([court.visible, sibling.visible, drum.frustumCulled]).toEqual([true, false, false])
+    for (const item of [visible, hidden]) {
+      backend.createRenderPipeline(item, null)
+      backend.draw(item)
+    }
+  })
+  expect(create).toHaveBeenCalledWith(visible, null)
+  expect(create).toHaveBeenCalledWith(hidden, expect.any(Array))
+  expect(await batch.ready()).toBe(true)
+  expect(submit.mock.calls).toEqual([[visible]])
+  expect(clock.frameId).toBe(5)
+  expect(() => batch.discoverHidden(drum, () => { throw new Error('lost frame') })).toThrow('lost frame')
+  expect([court.visible, sibling.visible, drum.frustumCulled]).toEqual([false, true, true])
+  expect(backend.draw).toBe(submit)
+  expect(backend.createRenderPipeline).toBe(create)
+})
+
 it('requires the selected material to submit geometry before reusing a vehicle look', () => {
   const scene = {}, root = new Group(), body = new Mesh(), unrelated = new Mesh()
   root.add(body)
@@ -130,6 +160,34 @@ it.each(['WebGL', 'WebGPU'])('finishes only transient WebGL wire links before re
   expect(linked).toEqual(retired ? [wire] : [])
   expect(await batch.ready()).toBe(true)
   expect(linked).toEqual([wire, surface])
+})
+
+it('keeps retired WebGL programs alive until their parallel link checks finish', async () => {
+  const scene = {}, world = { pipeline: {}, scene }, helper = { pipeline: {} }, unrelated = {}
+  const finish: (() => void)[] = []
+  const destroy = vi.fn()
+  const backend = {
+    parallel: true, draw: vi.fn(), destroyPipeline: destroy,
+    createRenderPipeline(_object: object, requests: Promise<void>[] | null) {
+      requests!.push(new Promise<void>(resolve => finish.push(resolve)))
+    },
+  }
+  const renderer = { backend, _nodes: { nodeFrame: { frameId: 0 } } } as unknown as WebGPURenderer
+  const first = CoveredPipelines.forRenderer(renderer, scene)!
+  const second = CoveredPipelines.forRenderer(renderer, scene)!
+  first.run(true, () => backend.createRenderPipeline(world, null))
+  second.runHelpers(() => backend.createRenderPipeline(helper, null))
+  backend.destroyPipeline(world.pipeline)
+  backend.destroyPipeline(unrelated)
+  expect(destroy.mock.calls).toEqual([[unrelated]])
+  finish[0]()
+  expect(await first.ready()).toBe(true)
+  backend.destroyPipeline(helper.pipeline)
+  expect(destroy.mock.calls).toEqual([[unrelated], [world.pipeline]])
+  finish[1]()
+  expect(await second.ready()).toBe(true)
+  expect(destroy.mock.calls).toEqual([[unrelated], [world.pipeline], [helper.pipeline]])
+  expect(backend.destroyPipeline).toBe(destroy)
 })
 
 it('reuses only previously submitted geometry and pipelines on the same backend', () => {

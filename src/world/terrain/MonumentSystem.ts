@@ -12,7 +12,7 @@ import type { System } from '../../core/Game'
 import { enableF16, fastNoise3 as mx_noise_float, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
-import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { GROUP_ALL, GROUP_TERRAIN, RAMP_DECK_GROUPS, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
 import { params } from '../../../shared/params'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
@@ -540,7 +540,8 @@ export function monumentColliderDesc(
   } else {
     desc = RAPIER.ColliderDesc.cuboid(hx * s, hy * s, hz * s)
   }
-  desc.setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.8)
+  desc.setCollisionGroups(spec.rampDeck ? RAMP_DECK_GROUPS : groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(spec.friction ?? 0.8)
+  if (spec.friction !== undefined) desc.setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
   // The yaw about +Y, then the spec's own turn.
   const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2)
   const q = spec.q ?? [0, 0, 0, 1]

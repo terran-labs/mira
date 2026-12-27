@@ -7,10 +7,12 @@
  */
 
 export type WildlifeMarkKind = 'deer' | 'goat' | 'bear' | 'elk' | 'seal' | 'yeti' | 'capybara'
+  | 'dolphin'
   | 'chime'
   | 'waft'
   | 'bigfoot'
   | 'murmur'
+  | 'beluga'
 
 export interface WildlifeMark {
   x: number

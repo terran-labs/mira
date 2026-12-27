@@ -18,6 +18,7 @@ import { alpineShelves } from '../../shared/previewParams'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { generateTerrain, shapePass, terrainChecksum, type TerrainData } from '../../src/world/terrain/generate'
 import { alpineGeomorphPass, graniteShelvesPass } from '../../src/world/terrain/alpineGeo/pass'
+import { nearWeldedRock } from '../../src/world/terrain/caves/cavernLayout'
 import { TREE_STRIDE } from '../../src/world/terrain/forest'
 import { defaultPasses } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -33,7 +34,6 @@ afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 /** The Buggy's tested climb (buggy-shared-chassis-570.test.ts), as rise over run. */
 const TESTED_CLIMB = Math.tan(14 * Math.PI / 180)
-/** The owner's world in #820, and two more. */
 /** The owner's world in #820, two more, and the review's repro worlds (42: a later approach cut an
  * earlier shelf by 2.2 m and the pass lowered ground beside a road; 4242: talus on a shelf; 2024: a
  * finished shelf is cut off and given up, so the rest are carved again). */
@@ -132,15 +132,19 @@ describe('granite shelves (#820)', () => {
   // meets one the pass left alone, the step between them may not exceed what the hill already had
   // there or the pass's own limit (SHELVES.maxStep, the wall's rise across one and a half cells),
   // whichever is greater.
-  it('leaves no new step against untouched ground', () => {
+  it('leaves no new step against untouched ground and keeps the rock joined at cave mouths', () => {
     const limit = SHELVES.maxStep + 0.01
-    for (const seed of SEEDS) {
+    for (const seed of [...SEEDS, 373048]) {
       const on = world(seed), off = generateTerrain(seed, alpine(seed, 0))
       const n = on.resolution, m = n - 1, a = on.heights, b = off.heights
       expect(on.cell).toBe(4)
       const at = (h: Float32Array, i: number, j: number) => h[((j % m) + m) % m * n + ((i % m) + m) % m]
-      let worst = 0, where = ''
+      let worst = 0, where = '', moved = 0
       for (let j = 0; j < m; j++) for (let i = 0; i < m; i++) {
+        if (a[j * n + i] === b[j * n + i]) continue
+        // A cave is cut and joined to the mountain before the shelves. Moving a cell
+        // beneath the join opens a crack or leaves a step across the entrance.
+        if (nearWeldedRock(off, i * on.cell - on.size / 2, j * on.cell - on.size / 2)) moved++
         if (Math.abs(at(a, i, j) - at(b, i, j)) < 0.01) continue
         for (const [di, dj] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           if (Math.abs(at(a, i + di, j + dj) - at(b, i + di, j + dj)) >= 0.01) continue
@@ -150,6 +154,7 @@ describe('granite shelves (#820)', () => {
           if (over > worst) { worst = over; where = `cell (${i}, ${j}): ${step.toFixed(1)} m, was ${before.toFixed(1)} m` }
         }
       }
+      expect(moved, `seed ${seed} cells moved at a cave mouth`).toBe(0)
       expect(worst, `seed ${seed} ${where}`).toBe(0)
     }
   })

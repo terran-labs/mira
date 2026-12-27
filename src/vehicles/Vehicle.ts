@@ -33,7 +33,7 @@ import { localBox } from '../world/water/vehicleWaterFx'
 import { setPadAir } from '../world/terrain/padMovers'
 import type { Game, System } from '../core/Game'
 import { type InputState, emptyInput } from '../core/Input'
-import { FIXED_DT, TIMBER_GROUPS, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAPIER, groups } from '../core/physics'
+import { FIXED_DT, TIMBER_GROUPS, GROUP_ALL, GROUP_TERRAIN, GROUP_VEHICLE, RAMP_DECK_GROUPS, RAMP_PROBE_GROUPS, RAPIER, groups } from '../core/physics'
 import type { Terrain } from '../world/Terrain'
 import type { AirGyroState } from './chassis/BrushDrivetrain'
 import { graphicsLevel, levelNumber } from '../core/quality'
@@ -751,6 +751,7 @@ export abstract class Vehicle implements System {
     this.liquidState.preV.set(entryVelocity.x,entryVelocity.y,entryVelocity.z)
     if(!this.zorbed){const w=this.state.angvel();this.liquidState.preW.set(w.x,w.y,w.z)}
     if (!entryPos) entryPos = this.state.translation()
+    if (!kinematic && evHorizSq > 10 * 10) this.prepareRampStep(entryPos, entryVelocity, dt)
     if (!entryRot) entryRot = this.state.rotation()
     this.stepPos.x = entryPos.x; this.stepPos.y = entryPos.y; this.stepPos.z = entryPos.z
     this.stepRot.x = entryRot.x; this.stepRot.y = entryRot.y; this.stepRot.z = entryRot.z; this.stepRot.w = entryRot.w
@@ -817,6 +818,35 @@ export abstract class Vehicle implements System {
    */
   spawnSlot = 0
   private readonly safetyRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+
+  private readonly rampRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 })
+  private previousCcdSteps: number | undefined
+
+  // A fast skid plate grazing a curved deck can lose the rest of the tick at first contact.
+  // Rapier sets the CCD budget per world. Only the first vehicle to raise it restores it
+  // after the shared step, so ordinary landings and collisions keep their usual response.
+  private prepareRampStep(p: RAPIER.Vector, v: RAPIER.Vector, dt: number): void {
+    const world = this.game.world
+    const origin = this.rampRay.origin
+    // Sample the next position from 1 m above the body to 3 m below it. A bridge
+    // overhead must not change how a vehicle driving through the underpass collides.
+    origin.x = p.x + v.x * dt
+    origin.y = p.y + 1
+    origin.z = p.z + v.z * dt
+    const hit = world.castRay(this.rampRay, 4, false, RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, RAMP_PROBE_GROUPS)
+    if (hit?.collider.collisionGroups() !== RAMP_DECK_GROUPS) return
+    const params = world.integrationParameters
+    const previous = params.maxCcdSubsteps
+    if (previous >= 3) return
+    this.previousCcdSteps = previous
+    params.maxCcdSubsteps = 3
+  }
+
+  private restoreRampStep(): void {
+    if (this.previousCcdSteps === undefined) return
+    this.game.world.integrationParameters.maxCcdSubsteps = this.previousCcdSteps
+    this.previousCcdSteps = undefined
+  }
 
   /**
    * Owner-side safety nets, run only for the vehicle this client simulates:
@@ -963,7 +993,7 @@ export abstract class Vehicle implements System {
       // A terrain that cannot name its liquid has one wherever its surface is above the ground.
       if (this.terrain.liquidKindAt && !this.terrain.liquidKindAt(x, z)) continue
       const surface = this.terrain.liquidHeightAt?.(x, z) ?? -Infinity
-      if (!Number.isFinite(surface) || surface <= this.terrain.heightAt(x, z)) continue
+      if (!Number.isFinite(surface) || surface <= this.groundUnder(x, t.y, z)) continue
       if (t.y <= surface + Vehicle.LIQUID_UPRIGHT_MARGIN) return true
     }
     return false
@@ -1239,6 +1269,7 @@ export abstract class Vehicle implements System {
   }
 
   postPhysics(dt: number): void {
+    this.restoreRampStep()
     // The first reads after the step, through the snapshot (bodyState.ts), so the frame's later
     // readers (bots, audio, effects, net) are answered from it. A ground guard that moves the
     // body marks it stale, and the second read below goes back to Rapier.
@@ -1686,6 +1717,7 @@ export abstract class Vehicle implements System {
    */
   detach(): void {
     if (this.detached) return
+    this.restoreRampStep()
     clearMushroomTrip(this.body.handle)
     this.sanctuaryPainted = false
     clearCockpit(this.body.handle)
@@ -1697,6 +1729,7 @@ export abstract class Vehicle implements System {
   }
 
   dispose(): void {
+    this.restoreRampStep()
     for (const { done } of this.unseenWork.splice(0)) done(false)
     activeVehicles.delete(this)
     clearMushroomTrip(this.body.handle)

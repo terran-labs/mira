@@ -2,7 +2,7 @@
 import { BIGFOOT_ASIDE_SECONDS, GOAT_ASIDE_WALK, toQuarters } from '../../../shared/creatureEvents'
 import { wrapDelta } from '../../../shared/wrap'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
-import { hourWhere } from '../sky/hourWhere'
+import { dailyLightAt, hourWhere } from '../sky/hourWhere'
 import { cloudCoverage, sunDayEpoch, sunNightShare, sunTimeOfDay } from '../sky/skyParams'
 import { groveShade, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { freshwaterLakesOf } from '../terrain/forestLayout'
@@ -153,22 +153,24 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
       }
     }
     if (!cover && tried.length < 6) continue
-    const trips: { pair: readonly [CreatureLeg, CreatureLeg]; hour: number }[] = []
+    const trips: { pair: readonly [CreatureLeg, CreatureLeg]; hour: number | 'dusk' }[] = []
     for (const kind of ['graze','drink','look'] as const) {
       const pair = yield* route(kind)
-      if (pair) trips.push({ pair, hour: kind === 'drink' ? 17.8 : kind === 'look' ? 22 : 13 })
+      if (pair) trips.push({ pair, hour: kind === 'drink' ? 'dusk' : kind === 'look' ? 22 : 13 })
     }
     if (!trips.length) trips.push({ pair: patrol, hour: 13 })
     // Give each outing its own day. Reserve enough complete solar days for
     // both walks and the stop to occupy at most 15% even on a fast clock.
     const minimum = Math.max(420, ...trips.map(({ pair }) => (span(pair[0])+span(pair[1])+24)/.15))
-    let priorDay = NaN, priorHour = NaN, priorShare = NaN, priorSky = false
+    let priorDay = NaN, priorHour = NaN, priorSunset = NaN, priorShare = NaN, priorSky = false
     const sync = () => {
       const day = effectiveDayLength(), epoch = sunDayEpoch.value, anchor = sunTimeOfDay.value
       const local = hourWhere(x,size,epoch), offset = local-anchor
       const clearSky = cloudCoverage.value < .72
-      const changed = priorDay !== day || priorHour !== local || priorShare !== sunNightShare.value || clearSky !== priorSky
+      const { sunrise, sunset } = dailyLightAt(home, size)
+      const changed = priorSunset !== sunset || priorDay !== day || priorHour !== local || priorShare !== sunNightShare.value || clearSky !== priorSky
       if (changed) {
+        priorSunset = sunset
         priorDay = day
         priorHour = local
         priorShare = sunNightShare.value
@@ -177,17 +179,17 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
         // suit that hour. Even at night, no stargazing under cloud cover.
         const schedule = trips.filter(({ pair }) => {
           const kind = stops[pair[0].to].activity
-          if (kind === 'look') return clearSky && (day || local >= 20 || local < 5)
+          if (kind === 'look') return clearSky && (day || local >= sunset + 1 || local < sunrise - 1)
           if (day) return true
-          if (kind === 'drink') return Math.abs(local-6) < 2 || Math.abs(local-18) < 2
-          return local > 7 && local < 17
+          if (kind === 'drink') return Math.abs(local-sunrise) < 2 || Math.abs(local-sunset) < 2
+          return local > sunrise + 1 && local < sunset - 1
         })
         if (!schedule.length) schedule.push({ pair: patrol, hour: 13 })
         const period = day ? Math.ceil(minimum/day)*day : minimum
         group.cycle = period*schedule.length
-        const centre = cyclePhaseFromSolarHour(17-offset)
+        const centre = cyclePhaseFromSolarHour(sunset - 1 - offset)
         const arrivals = schedule.map(({hour},i) => i*period + (day
-          ? (centre + mod(cyclePhaseFromSolarHour(hour-offset)-centre+.5,1)-.5)*day : period/3))
+          ? (centre + mod(cyclePhaseFromSolarHour((hour === 'dusk' ? sunset - .2 : hour) - offset)-centre+.5,1)-.5)*day : period/3))
         legs.length = 0
         for (const [i,{pair:[out,back]}] of schedule.entries()) {
           const arrival = arrivals[i]

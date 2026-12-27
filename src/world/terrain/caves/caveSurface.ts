@@ -72,15 +72,19 @@ export class CaveSurface {
 
   /** Go on for one turn: sort for about `budgetMs`, or make the next few tiles. True once all are made. */
   step(budgetMs: number): boolean {
+    const until = performance.now() + budgetMs
     if (this.cutting) {
-      const until = performance.now() + budgetMs
       do {
         const turn = this.cutting.next()
         if (turn.done) { this.left = turn.value; this.cutting = null }
       } while (this.cutting && performance.now() < until)
       return false
     }
-    for (let n = 0; n < TILES_PER_TURN && this.left.length; n++) this.make(this.left.pop()!)
+    // Rapier builds a tile atomically. A dense first tile can spend the whole turn.
+    for (let n = 0; n < TILES_PER_TURN && this.left.length; n++) {
+      this.make(this.left.pop()!)
+      if (performance.now() >= until) break
+    }
     return this.whole
   }
 

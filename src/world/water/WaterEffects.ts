@@ -114,7 +114,17 @@ export class WaterEffects implements System {
     setSplash(game,(at,kind,speed)=>(kind==='lava'?this.lavaSpray:this.spray).impact(at,speed))
     // A breaching whale shark (#717) splashes as a vehicle of its mass and beam would.
     setBodySplash(game,(at,vel,beam,mass)=>this.spray.bodyEntry(at,vel,beam,mass),
-      (at,radius)=>this.spray.bodyFoam(at,radius))
+      (at,radius)=>this.spray.bodyFoam(at,radius),
+      (at,yaw,side)=>{
+        // Small feet kick a fan backwards. A vehicle entry would throw a two metre crown.
+        this.ripples.splash(at.x,at.z,.26,.19)
+        const c=Math.cos(yaw), s=Math.sin(yaw)
+        for (let i=0;i<6;i++) {
+          const back=.44+.28*i, across=side*(.14+i*.16)
+          this.spray.tyreDrop(at,-back*c+across*s,1.24+.25*(i%3),back*s+across*c,.027+i*.003)
+        }
+        this.spray.bodyFoam(at,.21)
+      })
     // Underwater laser/plasma entries and impacts excite both deep-sea fauna and seabed bioluminescence (#188).
     this.unwatchDisturbance=onDisturbance((x,y,z,radius)=>{
       if(!this.hasWaterNow())return
