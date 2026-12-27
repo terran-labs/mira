@@ -43,8 +43,9 @@ it('lets silt settle in deep pools and exposes cobbles on scoured banks and bars
 })
 
 it('keeps loose stones on a bank and off an upright wall, where they smeared into stripes (#1383)', () => {
-  const lies = (slope: number) => Number(bedLies(scalar(slope)))
-  expect(lies(0)).toBe(1)
-  expect(lies(0.23)).toBe(1) // 40 degrees, about as steep as loose stone lies
-  expect(lies(1)).toBe(0)
+  const lies = (slope: number, rock: number) => Number(bedLies(scalar(slope), scalar(rock)))
+  expect(lies(0, 1)).toBe(1)
+  expect(lies(0.23, 1)).toBe(1) // 40 degrees, about as steep as loose stone lies
+  expect(lies(1, 1)).toBe(0)
+  expect(lies(0.6, 0)).toBe(1) // no rock to show there: lawn stood green under the water
 })
