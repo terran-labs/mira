@@ -1173,6 +1173,7 @@ export const CANON_CAST_FEATURES: Readonly<Record<string, FaunaFeatureId>> = {
   'drylands-cast': 'fauna:drylands-cast',
   'desert-lizards': 'fauna:drylands-cast',
   'mire-cast': 'fauna:mire-cast',
+  manatees: 'fauna:mire-cast',
   chime: 'fauna:chime',
   waft: 'fauna:waft',
   'tropic-sea': 'fauna:tropic-sea',

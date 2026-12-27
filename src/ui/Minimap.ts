@@ -496,6 +496,9 @@ export class Minimap {
     'L-5.6 4.2 L-3.7 .8 L-2.6 -3.3 L-4.6 -1.7 L-7 2.5 Q-10 4 -9 .9 L-6.3 -4.1 Q-3.6 -7 .2 -7Z')
   private readonly bearHead = typeof Path2D === 'undefined' ? null : new Path2D(
     'M-5.2 -3.6 A2.3 2.3 0 1 1 -1.8 -5.4 Q0 -6.0 1.8 -5.4 A2.3 2.3 0 1 1 5.2 -3.6 Q6.8 -.8 5.6 2.6 Q4.0 6.2 0 6.8 Q-4.0 6.2 -5.6 2.6 Q-6.8 -.8 -5.2 -3.6Z')
+  // A broad nose, one flipper and a single rounded paddle.
+  private readonly manatee = typeof Path2D === 'undefined' ? null : new Path2D(
+    'M-5 1 C-4 -4 2 -5 6 -3 Q9 -1 7.5 1.6 Q6.5 3 4 2 Q2 5 1 4 L1 2.4 Q-2 2 -4.4 2.5 C-9 6 -10 -1 -5 1 Z')
   // A dolphin mid-leap, seen from the side: beak, swept dorsal fin, flukes (#863).
   private readonly dolphin = typeof Path2D === 'undefined' ? null : new Path2D(
     'M7.5 2.6 L5.6 1.2 Q4.6 -2.2 1.2 -3.4 L.2 -6.2 Q-.6 -4.4 -1.6 -3.4 Q-4.8 -2.6 -6.2 1 L-8.4 2.2 L-6.6 3 L-7.2 5.2 L-5 2.6 Q-2.6 -.4 .4 .2 L.6 2.8 L2.4 .6 Q4.4 1.4 5.2 2.4Z')
@@ -1466,15 +1469,16 @@ export class Minimap {
     ctx.globalAlpha = fade
     ctx.lineJoin = 'round'
     ctx.lineCap = 'round'
-    if (kind === 'dolphin') {
-      if (this.dolphin) {
+    if (kind === 'dolphin' || kind === 'manatee') {
+      const icon = kind === 'manatee' ? this.manatee : this.dolphin
+      if (icon) {
         const scale = .9 * m
         ctx.scale(scale, scale)
         ctx.strokeStyle = 'rgba(8, 38, 58, .86)'
         ctx.lineWidth = 2.2
-        ctx.stroke(this.dolphin)
+        ctx.stroke(icon)
         ctx.fillStyle = '#bfeeff'
-        ctx.fill(this.dolphin)
+        ctx.fill(icon)
       }
       ctx.restore()
       return

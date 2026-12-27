@@ -18,6 +18,7 @@ const visits = {
   tortoise: ['Fire Tortoises', 'Catch up with the slowest locals on Fire.'],
   chime: ['The Chime', 'Listen for a reply from the singing Chime on Fire.'],
   capybara: ['Capybaras', 'Join the capybaras in the wetlands of Mire.'],
+  manatee: ['Mire Manatees', 'Look under the water for a calf tucked beneath its mother’s flipper.'],
   waft: ['The Waft Garden', 'Watch two Wafts tend their garden on Mire.'],
 } satisfies Record<typeof MEET_LINKS[number], [string, string]>
 

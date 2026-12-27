@@ -155,8 +155,11 @@ async function main(): Promise<void> {
     // No room for one more beside it: the first answer's picture goes, and the visit begins as any other does.
     if (start === null) { camera.releaseArm(); linkHold = linkFollows = undefined; bots.daydream.waitsForDriver = false; return null }
     if (!start) return undefined
+    const lens = start.pose
+    const submerged = start.follow === 'manatee' && lens &&
+      lens.y < (terrain.liquidHeightAt?.(lens.x, lens.z) ?? -Infinity) && lens.y > terrain.heightAt(lens.x, lens.z)
     linkHold = linkCameraHold(camera, () => terrain.wrapSize ?? 0, {
-      ground: (x, z) => Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
+      ground: (x, z) => submerged ? terrain.heightAt(x, z) : Math.max(terrain.heightAt(x, z), terrain.liquidHeightAt?.(x, z) ?? -Infinity),
       clear: (x, z, r) => terrain.meetClear?.(x, z, r) ?? true,
       still: () => matchMedia('(prefers-reduced-motion: reduce)').matches,
     })

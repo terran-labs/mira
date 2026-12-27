@@ -101,6 +101,8 @@ export interface MeetAbout {
   /** Where the family walks in the next while (`planWay`): no start is put on it. */
   way: readonly { x: number; z: number }[]
   camp?: MeetCamp
+  /** A fixed centre for dry parking even while the swimmers move. */
+  pool?: { x: number; z: number; water: number }
   /** Fixed obstacles known before the terrain finishes placing plants. */
   solids?: readonly { x: number; z: number; radius: number }[]
   /** A place chosen for looking at it: where the vehicle is put, where the lens stands and what it looks at. */
@@ -1185,6 +1187,26 @@ function forestLens(ground: MeetGround, spot: MeetSpot, at: Whereabouts, path: r
   }
 }
 
+// Everyone uses the same seats around the pool, even if they see the
+// family at opposite ends of its circuit or arrive on different screens.
+function* shorePlaces(pool: NonNullable<MeetAbout['pool']>, ground: MeetGround) {
+  const seats: Place[] = []
+  const near = (d: number) => ground.size ? wrapCoord(d, ground.size) : d
+  for (let r = 18; r <= LINK_POSE_FAR + 12 && seats.length < SEATS * 2; r += 2) {
+    const count = Math.ceil(2 * Math.PI * r / 1.6)
+    for (let i = 0; i < count; i++) {
+      if (i % 24 === 0) yield
+      const angle = i * 2 * Math.PI / count
+      const x = near(pool.x + r * Math.cos(angle)), z = near(pool.z + r * Math.sin(angle))
+      if (ground.heightAt(x, z) <= pool.water + .2 ||
+          seats.some(p => Math.hypot(near(p.x - x), near(p.z - z)) < APART)) continue
+      const y = footing(ground, x, z, EASY, MEET_BERTH)
+      if (Number.isFinite(y)) seats.push({ x, y, z })
+    }
+  }
+  return seats
+}
+
 /** `meetReply`, a piece at a time: a long look for a place, under the arrival's cover, that holds up no frame. */
 export function* meetSteps(animal: string, ask: (t: number, name?: string) => Whereabouts | undefined, now: number, ground: MeetGround, aspect?: number, others: readonly Place[] = [], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
   const number = slot !== undefined && Number.isInteger(slot) && slot >= 0 ? numberOf(slot) : undefined
@@ -1248,6 +1270,41 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       .sort((a, b) => off(a, chosen) - off(b, chosen))
       .map(({ x, z }) => ({ x, z }))
     return reply(camp.hearth, chosen, 'the family at its fire', undefined, about, backup)
+  }
+  if (animal === 'manatee' && about?.pool) {
+    // The first plan has to allow time to enter. Once the Buggy is
+    // placed the cover asks again. Frame the middle of the first four
+    // seconds of swimming so a fixed lens also sees the pair arrive.
+    const first = ask(mine ? arrival + 2 : now + MEET_LATER) ?? here
+    const seats = yield* shorePlaces(about.pool, ground)
+    const free = (p: Place) => others.every(other => off(p, other) >= APART)
+    const index = number ?? 0, reserved = seats[index]
+    const keep = mine && seats.find(p => off(p, mine) < .5 && free(p))
+    const park = keep || (reserved && free(reserved) ? reserved : seats.slice(SEATS).find(free) ?? seats.find(free))
+    if (!park) return
+    const heading = Math.atan2(near(park.x - first.x), near(park.z - first.z))
+    const spot: MeetSpot = { ...park, heading, look: heading, distance: off(park, first), seen: false }
+    const portrait = (aspect ?? MEET_ASPECT) < 1
+    const back = portrait ? 6.1 : 2.95
+    const aim = first.y + (first.tall ?? 1) * .5
+    // Look in from the calf's side first. Test the whole line to the
+    // swimmer and keep the lens over the bed, clear of rocks and hulls.
+    for (const angle of [portrait ? .9 : 1.3, portrait ? 1.3 : .94, 1.8, -.95, -1.5, .4, -2.3, 2.5, 0, Math.PI]) {
+      const yaw = Math.atan2(first.hx, first.hz) + angle
+      const x = near(first.x + back * Math.sin(yaw)), z = near(first.z + back * Math.cos(yaw))
+      const surface = ground.liquidHeightAt(x, z)
+      const y = Math.max(ground.heightAt(x, z) + LINK_POSE_CLEAR + .22, aim - .08)
+      const eye = { x, y, z }
+      if (!Number.isFinite(surface + y) || y > surface - .2 || ground.lavaAt(x, z) ||
+          off(park, eye) > LINK_POSE_FAR || off(park, eye) < CROWD_LENS ||
+          others.some(p => off(p, eye) < CROWD_LENS) || ground.clear?.(x, z, LINK_POSE_GIRTH) === false ||
+          !sight(ground, eye, first, aim - first.y, LINK_POSE_GIRTH)) continue
+      spot.pose = { ...eye, yaw, pitch: Math.atan2(aim - y, back), near: NEAR, still: 1 }
+      spot.seen = true
+      break
+    }
+    const beside = seats.filter(p => off(p, park) >= APART && free(p)).slice(0, 6).map(({ x, z }) => ({ x, z }))
+    return reply(first, spot, spot.pose ? 'underwater beside the manatees' : 'on the bank by the manatees', animal, about, beside)
   }
   const settle = settler(ground), first = ask(now + MEET_LATER) ?? here, names = [animal, ...first.instead ?? []]
   // Two who tend one place are seen together from where the way to it begins, so neither is met in the other's stead.

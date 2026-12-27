@@ -24,12 +24,13 @@ import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
 import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
+import { manateeSteps } from './mireFauna/manatees'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
 import { ALPINE_SKY_FAMILY } from './skyFauna/alpineSky'
 import { TROPIC_SHORE_BIRDS } from './tropicBirds'
 import { VOLCANIC_CAST } from './volcanicFauna'
-import { gardenerSteps } from './waft/garden'
+import { gardenerSteps, type Gardeners } from './waft/garden'
 import { ALPINE_FAUNA_RECIPE, type WorldFaunaContext, type WorldFaunaHandle } from './worldFauna'
 
 export interface CastMember {
@@ -48,12 +49,16 @@ export interface CastFamily {
   readonly arrival?: number
 }
 
+const WAFT = { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps }
+const MANATEES = { id: 'manatees', matches: MIRE_CAST.matches, create: manateeSteps }
+
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
   ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
   CHIME_CAST,
-  { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
+  WAFT,
+  MANATEES,
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
   BIGFOOT_CAST,
@@ -138,7 +143,8 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
         const habitat = family === BIGFOOT_CAST && alpine
           ? { ...here, clear: besideValley(here, [...alpine.creatures.groups, ...alpine.smallCreatures.groups]) }
           : here
-        const made = family.create(habitat), member = Symbol.iterator in made ? yield* made : made
+        const made = family === MANATEES ? manateeSteps(habitat, mounted.get(WAFT) as Gardeners | undefined) : family.create(habitat)
+        const member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
         if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)
