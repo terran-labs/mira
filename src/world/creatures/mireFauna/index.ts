@@ -202,6 +202,7 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
     const eye = camera.position
     const initial = !Number.isFinite(last)
     const frozen = !initial && (game.isPaused || seconds<=last)
+    if (frozen) for (const f of frogs) f.forgetLift()
     if (!frozen) {
       dt = initial ? 0 : seconds-last
       last = seconds
@@ -223,7 +224,10 @@ function* build(made: { drop: () => void }, ctx: WorldFaunaContext): Generator<S
         const slot = i>=padStart ? pads?.[i-padStart] : undefined
         const pad = slot===undefined ? undefined : cups?.[slot]
         residents[i].active = i<padStart || !!pad
-        if (!residents[i].active) continue
+        if (!residents[i].active) {
+          frogs[i-family.length-birds.length].forgetLift()
+          continue
+        }
         animals[i].pose(frame,pad)
         const {root,actor,bounds,open} = residents[i]
         open?.()

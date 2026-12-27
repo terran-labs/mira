@@ -362,8 +362,7 @@ const vertical = new Vector3(), inverse = new Quaternion()
 const arc = new Vector3(), face = new Vector3()
 const down = new RAPIER.Ray({x:0,y:0,z:0},{x:0,y:-1,z:0})
 
-// Probe the same flight from launch to landing at every frame. A steady
-// car has the same swept path even for a viewer arriving halfway through.
+// Probe the whole flight at launch, or at first sight for a late arrival.
 function overCar(frame: Moment, a: Vector3, b: Vector3, from: Vector3, to: Vector3, age: number, back: boolean) {
   let lift = 0
   for (const v of frame.vehicles ?? []) {
@@ -409,8 +408,7 @@ function overCar(frame: Moment, a: Vector3, b: Vector3, from: Vector3, to: Vecto
   }
   // Keep both contact points. An impossible climb fades back to the
   // ordinary jump, leaving a covered landing to the soft shield.
-  const s = age/FLIGHT
-  return lift*(1-rise(lift,1.8,2))*4*s*(1-s)
+  return lift*(1-rise(lift,1.8,2))
 }
 
 export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
@@ -453,6 +451,8 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     ahead.set(-.970505,-.047061,.236444).applyAxisAngle(world,p.yaw).applyQuaternion(swing)
   }
   const p: TreeFrogPose = { leap:0,crouch:0,cling:0,call:0,blink:0,headYaw:0,headPitch:0 }
+  let lift: number | undefined, lastAge = -1, lastNow = -Infinity
+  function forgetLift() { lift = undefined }
   function pose(frame: Moment, pad?: MireCup) {
     const round = mod(frame.t+3*i+(plant?.kind==='crown' ? 1 : 0),20)
     const t = pad && hop ? hop.clock(frame.now,round) : round
@@ -497,7 +497,13 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     // The two contact faces and spring trigger stay fixed on the plant.
     const height = HOP_HEIGHT*4*u*(1-u)
     root.position.addScaledVector(up,(model.stand+height)*FROG_SCALE)
-    if (height>0 && frame.vehicles?.length && (bank || pad)) {
+    // A car's physics can stand still for two pictures, or it can fall.
+    // Once the toes leave, the arc is fixed until contact or a clock cut.
+    const age = t-(back>0 ? 13 : 3)
+    if (!(height>0) || age<lastAge || age-lastAge>.5 || frame.now<=lastNow || frame.now-lastNow>.5) forgetLift()
+    lastAge = age
+    lastNow = frame.now
+    if (height>0 && lift===undefined && (bank || pad)) {
       const a = bank?.start ?? rippleRest(pad!,0,touch)
       const b = bank?.end ?? rippleRest(pad!,1,normal)
       if (bank) { from.copy(bank.faceStart); to.copy(bank.faceEnd) }
@@ -505,7 +511,11 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
         from.copy(frogSeats.ripple[0].tilt).applyQuaternion(pad.leaves[2].rest)
         to.copy(frogSeats.ripple[1].tilt).applyQuaternion(pad.leaves[3].rest)
       }
-      root.position.y += overCar(frame,a,b,from,to,t-(back>0 ? 13 : 3),back>0)
+      lift = overCar(frame,a,b,from,to,age,back>0)
+    }
+    if (lift) {
+      const s = age/FLIGHT
+      root.position.y += lift*4*s*(1-s)
     }
     root.userData.contact = 1-rise(height,0,.018)
     p.leap = back>0 ? back : out
@@ -519,5 +529,5 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
     p.blink = blink(frame.now+i)
     model.pose(p,frame.now)
   }
-  return {root,pose,pivot,throat}
+  return {root,pose,pivot,throat,forgetLift}
 }

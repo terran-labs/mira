@@ -441,15 +441,17 @@ it('clears a parked Buggy without moving either lip or delaying a hop', async ()
     pose(frame,item)
     expect(root.position).toEqual(apex)
     console.log('Mire above lift limit, change from ordinary hop in metres',root.position.distanceTo(apex))
-    const free = new THREE.Vector3(), lifted = new THREE.Vector3()
+    // Each replay needs a separate frog. The height belongs to that launch.
+    const plain = frog(ctx,undefined,0), friend = frog(ctx,undefined,0)
+    const free = new THREE.Vector3()
     for (const fps of [20,30,60]) {
       let before = 0, through = 0, slip = 0
       for (let j=0;j<ROUND*fps;j++) {
         frame.t = j/fps
         frame.now = 1_800_000_000+frame.t
         frame.vehicles = []
-        pose(frame,item)
-        free.copy(root.position)
+        plain.pose(frame,item)
+        free.copy(plain.root.position)
         if (chassisGap(chassis,free)<0) before++
         frame.vehicles = cars
         pose(frame,item)
@@ -461,41 +463,45 @@ it('clears a parked Buggy without moving either lip or delaying a hop', async ()
       expect(through).toBe(0)
       expect(slip).toBe(0)
     }
-    for (const fps of [30,60]) {
-      const last = [free.clone(),free.clone(),free.clone()]
-      const step = [0,0,0]
-      let difference = 0, rise = 0, airborne = 0
+    for (const fps of [30,60,120]) for (const falling of [false,true]) {
+      const previous = new THREE.Vector3(), previousFree = new THREE.Vector3()
+      let difference = 0, ordinary = 0, step = 0, lift: number | undefined, deviation = 0
       for (let j=0;j<=fps;j++) {
         frame.t = 2.8+j/fps
         frame.now = 1_800_000_000+frame.t
-        const at = {x:apex.x+20*(frame.t-3.285),y:car.y,z:apex.z}
-        for (const mode of [0,1,2]) {
-          // Same vehicle and velocity in the two views, one dynamic,
-          // the other kinematic as for a distant player's replica.
-          if (mode===2) at.y += 1
-          chassis.setTranslation(at,true)
-          replica.setTranslation(at,true)
-          world.propagateModifiedBodyPositionsToColliders()
-          const vehicle = {...cars[0],...at,vx:20}
-          frame.vehicles = mode ? [vehicle] : []
-          pose(frame,item)
-          if (j) step[mode] = Math.max(step[mode],last[mode].distanceTo(root.position))
-          last[mode].copy(root.position)
-          if (!mode) { free.copy(root.position); continue }
-          if (mode===2) airborne = Math.max(airborne,free.distanceTo(root.position))
-          else rise = Math.max(rise,root.position.y-free.y)
-          lifted.copy(root.position)
-          frame.vehicles = [{...vehicle,...remote.standingPlan(),chassis:replica}]
-          pose(frame,item)
-          difference = Math.max(difference,lifted.distanceTo(root.position))
+        // The room keeps time between physics steps. At 120 Hz the
+        // vehicle holds its last pose for two different pictures.
+        const time = Math.floor(j*60/fps)/60-.2
+        const at = {x:apex.x+20*(time-.285),y:car.y+(falling ? .85-4.905*time*time : 0),z:apex.z}
+        chassis.setTranslation(at,true)
+        replica.setTranslation(at,true)
+        world.propagateModifiedBodyPositionsToColliders()
+        const vehicle = {...cars[0],...at,vx:20,vy:falling ? -9.81*time : 0}
+        frame.vehicles = []
+        plain.pose(frame,item)
+        free.copy(plain.root.position)
+        frame.vehicles = [vehicle]
+        pose(frame,item)
+        frame.vehicles = [{...vehicle,...remote.standingPlan(),chassis:replica}]
+        friend.pose(frame,item)
+        difference = Math.max(difference,friend.root.position.distanceTo(root.position))
+        if (j) {
+          ordinary = Math.max(ordinary,previousFree.distanceTo(free))
+          step = Math.max(step,previous.distanceTo(root.position))
         }
+        previous.copy(root.position)
+        previousFree.copy(free)
+        const s = THREE.MathUtils.clamp((frame.t-3)/.57,0,1), share = 4*s*(1-s)
+        if (share>.001) lift ??= (root.position.y-free.y)/share
+        deviation = Math.max(deviation,Math.abs(root.position.y-free.y-(lift??0)*share))
       }
-      console.log('Mire metres per frame',fps,'fps ordinary',step[0],'20 m/s',step[1],'overhead',step[2],'replica gap',difference)
-      expect(rise).toBeGreaterThan(0)
+      console.log('Mire metres per frame',fps,'fps ordinary',ordinary,falling ? 'falling' : '20 m/s',step,
+        'replica gap',difference,'lift',lift,'arc error',deviation)
+      if (falling) expect(lift).toBe(0) // Clear overhead at launch. A later fall meets the shield.
+      else expect(lift).toBeGreaterThan(0)
       expect(difference).toBe(0)
-      expect(airborne).toBe(0)
-      // The steepest possible added slope is at either end of a 2 m parabola.
-      expect(step[1]).toBeLessThanOrEqual(step[0]+4*2/(.57*fps))
+      expect(deviation).toBeLessThan(.000001)
+      expect(step).toBeLessThanOrEqual(ordinary+4*lift!/(.57*fps)+.000001)
     }
   } finally {
     grove.dispose()
