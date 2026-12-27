@@ -28,6 +28,7 @@ import {
 } from './generate'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
 import { nearCavern } from './caves/cavernLayout'
+import { CAVERN_REACH } from './caves/cavernShape'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -1753,6 +1754,19 @@ export function baselineTerrainOf(data: TerrainData): BaselineTerrainSnapshot | 
   return data.baselineFlora ?? baselineTerrainMap.get(data)
 }
 
+/** A saved cavern patch extends well beyond the cut. Keep its uncarved cells
+ * in step with the road so restoring the hillside cannot undo the grade. */
+function setRoadHeight(data: TerrainData, ix: number, iz: number, nextH: number): void {
+  const idx = iz * data.resolution + ix
+  const prevH = data.heights[idx]
+  data.heights[idx] = nextH
+  for (const { ground: g } of data.caverns ?? []) {
+    if (ix < g.ix0 || ix >= g.ix0 + g.nx || iz < g.iz0 || iz >= g.iz0 + g.nz) continue
+    const gi = (iz - g.iz0) * g.nx + (ix - g.ix0)
+    if (Math.abs(g.heights[gi] - prevH) < 1e-4) g.heights[gi] = nextH
+  }
+}
+
 /** Grade newly added closure loops onto data.heights/roadDist without disturbing existing
  * roads, space bases, caverns, or lakes/oceans. */
 function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach = 0): void {
@@ -1769,18 +1783,25 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
   const caverns = data.caverns ?? []
   const dryOrMars = data.settings.dry > 0 || hasMarsOceans(data.settings)
 
-  const cellBlocked = (x: number, z: number, roadY: number): boolean => {
+  const summit = bankReach > 0
+  const apex = roads[0].points[0]
+  const cellBlocked = (ix: number, iz: number, roadY: number): boolean => {
+    const x = -half + ix * c, z = -half + iz * c
     for (let i = 0; i < spaceBases.length; i++) {
       const sb = spaceBases[i]
       const lim = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 6
       if (sq(x - sb.x) + sq(z - sb.z) < lim * lim) return true
     }
-    const ix = (x + half) / c, iz = (z + half) / c
     for (let i = 0; i < caverns.length; i++) {
       const cv = caverns[i]
-      // Never overwrite a bored cavern heightfield footprint (its roof lives in a separate mesh).
-      if (ix >= cv.ground.ix0 - 1 && ix <= cv.ground.ix0 + cv.ground.nx &&
-          iz >= cv.ground.iz0 - 1 && iz <= cv.ground.iz0 + cv.ground.nz) return true
+      const g = cv.ground
+      if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) {
+        // A summit return can start inside this rectangle. Protect the actual
+        // excavation and its weld, and never write through a modified cell.
+        if (!summit || nearCavern(data, x, z, CAVERN_REACH + c)) return true
+        if (ix >= g.ix0 && ix < g.ix0 + g.nx && iz >= g.iz0 && iz < g.iz0 + g.nz &&
+            g.heights[(iz - g.iz0) * g.nx + ix - g.ix0] !== heights[iz * n + ix]) return true
+      }
       if (Math.abs(roadY - cv.y) > 35) continue
       const lim = cv.clearRadius + 6
       if (sq(x - cv.centreX) + sq(z - cv.centreZ) < lim * lim) return true
@@ -1824,12 +1845,12 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
     for (const idx of touched) {
       if (roadDist[idx] <= ROAD_FLAT_HALF + 1) continue
       const ix = idx % n, iz = (idx - ix) / n
-      if (cellBlocked(-half + ix * c, -half + iz * c, bankGrade[idx])) continue
+      if (cellBlocked(ix, iz, bankGrade[idx])) continue
       const b = bankBest[idx]
       const bankH = Math.max(0, b - ROAD_FLAT_HALF) * 0.78
       const h = heights[idx]
       const target = Math.max(bankGrade[idx] - bankH, Math.min(bankGrade[idx] + bankH, h))
-      heights[idx] = h + (target - h) * smoothstep(bankReach, bankReach * 0.6, b)
+      setRoadHeight(data, ix, iz, h + (target - h) * smoothstep(bankReach, bankReach * 0.6, b))
     }
   }
 
@@ -1861,15 +1882,18 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
   }
   for (const [idx, { d, y }] of best) {
     const ix = idx % n, iz = (idx - ix) / n
-    if (cellBlocked(-half + ix * c, -half + iz * c, y)) continue
+    if (cellBlocked(ix, iz, y)) continue
     if (heights[idx] < (dryOrMars ? -63.5 : 1)) continue
     const oldD = roadDist[idx]
-    if (oldD <= ROAD_FLAT_HALF) continue
+    // The old rim ended in a flat disc. Where the extension is nearer,
+    // continue its slope through that cap without regrading the approach.
+    if (oldD <= ROAD_FLAT_HALF && (!summit || d >= oldD ||
+        Math.abs(Math.hypot(ix * c - half - apex.x, iz * c - half - apex.z) - oldD) > 1e-4)) continue
     const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, d)
     // Grade the new loop's own flat carriageway to full height whenever outside an existing
     // road's driving surface, and blend shoulders cleanly where the two shoulders overlap.
     const oldWeight = d <= ROAD_FLAT_HALF ? 1 : d < oldD ? 1 : smoothstep(ROAD_FLAT_HALF, reach, oldD)
-    heights[idx] += (y - heights[idx]) * stripWeight * oldWeight
+    setRoadHeight(data, ix, iz, heights[idx] + (y - heights[idx]) * stripWeight * oldWeight)
     roadDist[idx] = Math.min(oldD, d)
   }
 }
@@ -1946,15 +1970,6 @@ export function finalizeRoads(data: TerrainData): void {
     const survivingBoxes = surviving.map(makeRoadBox)
     const heights = data.heights
     const roadDist = data.roadDist
-    const caverns = data.caverns ?? []
-    const syncCavernGround = (ix: number, iz: number, prevH: number, nextH: number) => {
-      for (let ci = 0; ci < caverns.length; ci++) {
-        const g = caverns[ci].ground
-        if (ix < g.ix0 || ix >= g.ix0 + g.nx || iz < g.iz0 || iz >= g.iz0 + g.nz) continue
-        const gi = (iz - g.iz0) * g.nx + (ix - g.ix0)
-        if (Math.abs(g.heights[gi] - prevH) < 1e-4) g.heights[gi] = nextH
-      }
-    }
     for (const idx of dirtyCells) {
       // Never undo cells modified by later passes (lava, monument, spaceBases, caverns, seaCaves).
       if (Math.abs(heights[idx] - postHeights[idx]) >= 1e-4) continue
@@ -1979,7 +1994,6 @@ export function finalizeRoads(data: TerrainData): void {
           }
         }
       }
-      const prevH = heights[idx]
       let nextH: number
       if (bestD2 < r2) {
         const d = Math.sqrt(bestD2)
@@ -1990,8 +2004,7 @@ export function finalizeRoads(data: TerrainData): void {
         roadDist[idx] = ROAD_DIST_CAP
         nextH = preHeights[idx]
       }
-      heights[idx] = nextH
-      if (caverns.length > 0) syncCavernGround(ix, iz, prevH, nextH)
+      setRoadHeight(data, ix, iz, nextH)
     }
   }
 
