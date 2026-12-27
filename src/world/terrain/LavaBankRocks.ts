@@ -11,7 +11,7 @@
  *
  * A look only: no collider, and the ground under them is untouched.
  *
- * Every stone is planted once for a world. Each has a rank in 0..1 and draws while that is under
+ * Every stone is planted once for a world; a brush stroke plants the banks it reached again. Each has a rank in 0..1 and draws while that is under
  * the look's share times lava.bankRocks, so the three looks and the quality levels differ by a
  * number and build nothing. A stone out of view, past its reach or over the share is not
  * submitted at all. Near and far stones are two shapes, chosen stone by stone for its own size on
@@ -23,6 +23,7 @@ import { fastNoise3 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { qualityBudget, resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
+import { drain, type SliceStep } from '../../core/sliced'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import { lavaBankRocks } from '../../../shared/previewParams'
 import { nearestImage } from '../../../shared/wrap'
@@ -31,7 +32,8 @@ import { lodDitherKeep } from '../lod/lodFadeNode'
 import { lodLevelMesh, type LodLevelMesh, placeLod, uploadLod } from '../lod/lodInstances'
 import { lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../lod/lodTransitions'
 import { hash2 } from './noise'
-import { BANK_LOOKS, type BankSources, bankGround, bankStyleNow } from './lavaBanks'
+import { type GroundTiles, sameValue } from './groundTiles'
+import { BANK_LOOKS, type BankDisc, type BankSources, type BankStrip, bankGround, bankStyleNow } from './lavaBanks'
 import { freezeMatrix } from '../staticMatrix'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 
@@ -102,6 +104,28 @@ const laneAt = (x: number, z: number, side: number): number => hash2(Math.round(
  * it (#542): a hollow dug at one river must not turn over the stones of every other.
  */
 export function plantBankStones(sources: BankSources, ground: BankGround, seed: number, out: BankStone[] = []): BankStone[] {
+  for (const bank of [...sources.strips, ...sources.discs]) drain(plantBank(bank, ground, seed, out))
+  return out
+}
+
+/** A river's banks or a pool's. */
+type Bank = BankStrip | BankDisc
+
+/** How far a bank's stones, and the ground that places them, reach past the edge of its lava, metres. */
+const BANK_REACH = 8
+
+/** True where the ground under this bank's stones may have moved. */
+function bankMoved(bank: Bank, moved: GroundTiles): boolean {
+  if ('radius' in bank) return moved.touches(bank.x, bank.z, bank.radius + BANK_REACH)
+  const { points } = bank, reach = bank.half + BANK_REACH
+  return points.some((a, i) => {
+    const b = points[Math.min(i + 1, points.length - 1)]
+    return moved.touchesBox(Math.min(a.x, b.x) - reach, Math.min(a.z, b.z) - reach, Math.max(a.x, b.x) + reach, Math.max(a.z, b.z) + reach)
+  })
+}
+
+/** The stones of one river or pool, a few steps along it at a time. */
+function* plantBank(bank: Bank, ground: BankGround, seed: number, out: BankStone[]): Generator<SliceStep, void> {
   const place = (x: number, z: number, nx: number, nz: number, surface: number, start: number, reach: number, along: number, nth: number, lane: number, edge: number) => {
     let contact = bankContact(ground, x, z, nx, nz, surface, start, reach)
     if (contact < 0) {
@@ -152,9 +176,9 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
       })
     }
   }
-  for (const strip of sources.strips) {
-    const pts = strip.points
-    if (!pts.length) continue
+  if ('points' in bank) {
+    const strip = bank, pts = strip.points
+    if (!pts.length) return
     // Both banks, each its own lane of hashes so they do not mirror one another.
     const left = laneAt(pts[0].x, pts[0].z, 0), right = laneAt(pts[0].x, pts[0].z, 1)
     let along = 0, carry = 0, nth = 0
@@ -174,21 +198,22 @@ export function plantBankStones(sources: BankSources, ground: BankGround, seed: 
         const t = s * invLen, x = a.x + dx * t, z = a.z + dz * t, y = a.y + (c.y - a.y) * t
         place(x, z, -uz, ux, y, 0, strip.half + 3.5, along + s, nth, left, strip.half)
         place(x, z, uz, -ux, y, 0, strip.half + 3.5, along + s, nth, right, strip.half)
+        if (nth % 16 === 15) yield
       }
       carry = (carry + Math.ceil((len - carry) / STEP) * STEP) - len
       along += len
     }
-  }
-  for (const disc of sources.discs) {
+  } else {
+    const disc = bank
     const steps = Math.max(8, Math.floor(disc.radius * 2 * Math.PI / STEP))
     const stepA = (Math.PI * 2) / steps
     const fromD = Math.max(0, disc.radius - 4), reachD = disc.radius + 3.5, lane = laneAt(disc.x, disc.z, 2)
     for (let i = 0; i < steps; i++) {
       const a = i * stepA, nx = Math.cos(a), nz = Math.sin(a)
       place(disc.x, disc.z, nx, nz, disc.surface, fromD, reachD, i * STEP, i, lane, disc.radius)
+      if (i % 32 === 31) yield
     }
   }
-  return out
 }
 
 /** A smooth welded blob: an icosphere pushed about by a few broad lumps, flat underneath. */
@@ -234,6 +259,11 @@ export class LavaBankRocks {
   private levels: LodLevelMesh[] = []
   private field = new LodField(LAVA_STONE_LOD, 0)
   private blocks: Block[] = []
+  /** Every bank with its own stones, so a brush stroke plants only the banks it reached again. */
+  private banks: { bank: Bank; stones: BankStone[] }[] = []
+  /** The two shapes of a stone, and how many stones their meshes hold. */
+  private shapes?: THREE.BufferGeometry[]
+  private room = 0
   /** Every stone, block by block, and its pose in the world. */
   private stones: BankStone[] = []
   private poses = new Float32Array(0)
@@ -308,10 +338,23 @@ export class LavaBankRocks {
   /** Throw away the stones and plant them for a world. */
   rebuild(sources: BankSources, ground: BankGround, seed: number): void {
     this.clear()
-    this.size = ground.size
-    const planted = plantBankStones(sources, ground, seed)
-    this.planted = planted.length
-    if (!planted.length) return
+    drain(this.rebuildSteps(sources, ground, seed, null))
+  }
+
+  /**
+   * The same in the same world, a piece at a time while the old stones stand, for ground that moved only where `moved`
+   * says. The banks elsewhere keep their stones. One stroke anywhere planted every bank in the world again, 0.6 s of
+   * one frame on a phone (#542).
+   */
+  *rebuildSteps(sources: BankSources, ground: BankGround, seed: number, moved: GroundTiles | null): Generator<SliceStep, void> {
+    const banks: typeof this.banks = [], planted: BankStone[] = []
+    for (const bank of [...sources.strips, ...sources.discs]) {
+      let now = moved && !bankMoved(bank, moved) ? this.banks.find(b => sameValue(b.bank, bank)) : undefined
+      if (!now) yield* plantBank(bank, ground, seed, (now = { bank, stones: [] }).stones)
+      banks.push(now)
+      for (const stone of now.stones) planted.push(stone)
+      yield
+    }
     const byBlock = new Map<number, { bx: number; bz: number; list: BankStone[] }>()
     for (const s of planted) {
       const bx = Math.floor(s.x * INV_ROCK_BLOCK), bz = Math.floor(s.z * INV_ROCK_BLOCK)
@@ -321,26 +364,43 @@ export class LavaBankRocks {
       bucket.list.push(s)
     }
     const m = this.matrix, q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3()
-    this.poses = new Float32Array(planted.length * 16)
+    const poses = new Float32Array(planted.length * 16), blocks: Block[] = [], stones: BankStone[] = []
+    yield
     for (const { bx, bz, list } of byBlock.values()) {
-      const first = this.stones.length
+      const first = stones.length
       let low = Infinity, high = -Infinity, widest = 0
       for (const s of list) {
         q.setFromEuler(e.set(s.tilt, s.yaw, s.tilt * 0.6, 'YXZ'))
-        m.compose(v.set(s.x, s.y, s.z), q, sc.set(s.sx, s.sy, s.sz)).toArray(this.poses, this.stones.length * 16)
-        this.stones.push(s)
+        m.compose(v.set(s.x, s.y, s.z), q, sc.set(s.sx, s.sy, s.sz)).toArray(poses, stones.length * 16)
+        stones.push(s)
         low = Math.min(low, s.y)
         high = Math.max(high, s.y)
         widest = Math.max(widest, stoneRadius(s))
       }
-      this.blocks.push({
+      blocks.push({
         x: (bx + 0.5) * ROCK_BLOCK, y: (low + high) / 2, z: (bz + 0.5) * ROCK_BLOCK, first, count: list.length,
         radius: Math.hypot(ROCK_BLOCK * Math.SQRT1_2, (high - low) / 2) + widest * ROCK_BOUND,
       })
+      yield
     }
+    if (planted.length > this.room) this.shapes ??= [3, 1].map(bankStoneGeometry)
+    yield
+    // From here on in one piece: the stones drawn are all the old ones or all the new.
+    if (!planted.length || planted.length > this.room) this.clear()
+    this.size = ground.size
+    this.banks = banks
+    this.blocks = blocks
+    this.stones = stones
+    this.poses = poses
+    this.planted = planted.length
+    this.lastShare = -1
+    if (!planted.length) return
     this.field = new LodField(LAVA_STONE_LOD, planted.length)
-    this.levels = [3, 1].map((detail, k) =>
-      lodLevelMesh(bankStoneGeometry(detail), this.material, planted.length, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: this.masked }))
+    if (this.levels.length) return
+    // Some to spare, so a river somebody pours or a bank they shape does not make the meshes again.
+    this.room = Math.ceil(planted.length * 1.1) + 64
+    this.levels = this.shapes!.map((shape, k) =>
+      lodLevelMesh(shape.clone(), this.material, this.room, `Lava bank stones ${LAVA_STONE_LOD.levels[k]}`, { tinted: false, masked: this.masked }))
     for (const { mesh } of this.levels) {
       mesh.receiveShadow = resolvedQualityProfile() !== 'mobile'
       freezeMatrix(mesh)
@@ -422,6 +482,8 @@ export class LavaBankRocks {
       retire(mesh)
     }
     this.levels = []
+    this.room = 0
+    this.banks = []
     this.blocks = []
     this.stones = []
     this.lastShare = -1
@@ -431,6 +493,7 @@ export class LavaBankRocks {
 
   dispose(): void {
     this.clear()
+    for (const shape of this.shapes ?? []) shape.dispose()
     this.material.dispose()
     this.group.parent?.remove(this.group)
   }

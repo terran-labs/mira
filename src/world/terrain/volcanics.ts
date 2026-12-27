@@ -20,7 +20,7 @@ import { createSoftDepthTexture, particleLightingNodes, softParticleDepthFactor 
 import { worldGravity } from '../../../shared/params'
 import { setRiverBed } from '../water/riverBed'
 import { seaLevel, seaSettled } from '../seaLevel'
-import { type GroundTiles, movedShore, movedWater, sameValue } from './groundTiles'
+import { GroundTiles, movedShore, movedWater, sameValue } from './groundTiles'
 import { nearestImage, wrapCoord } from '../../../shared/wrap'
 import type { System } from '../../core/Game'
 import { Emitters } from '../../fx/Emitters'
@@ -575,15 +575,27 @@ export class Volcanics implements System {
   private bankEmbers: LavaBankEmbers | null = null
   /** The world the stones were planted for (its terrain data), so a rebuilt world replants. */
   private stonesFor: TerrainData | null = null
-  private makeBankDress(): void {
+  /** Where the ground moved since the stones were planted. Null: another world, plant them all at once. */
+  private stonesMoved: GroundTiles | null = null
+  private stonesJob: LateJob | null = null
+  /** The stones on the banks. `inPlay`: what a brush stroke moved is planted a slice a frame while the old ones stand (#542). */
+  private makeBankDress(inPlay = false): void {
     if (!this.banksWanted) return
     this.bankRocks ??= new LavaBankRocks(this.group)
     this.bankEmbers ??= new LavaBankEmbers(this.group)
     const data = this.sampler.data
-    if (this.stonesFor === data) return
-    this.stonesFor = data
+    if (this.stonesFor !== data) {
+      this.stonesFor = data
+      this.stonesJob?.drop()
+      this.stonesJob = new LateJob(this.plantStones(this.bankRocks, data))
+    }
+    if (inPlay && this.stonesMoved) void this.stonesJob?.sliced()
+    else this.stonesJob?.now()
+  }
+
+  private *plantStones(rocks: LavaBankRocks, data: TerrainData): Generator<SliceStep, void> {
     const res = data.resolution, half = data.size / 2, inv = 1 / data.cell
-    this.bankRocks.rebuild(this.banks.current, {
+    yield* rocks.rebuildSteps(this.banks.current, {
       size: data.size,
       heightAt: (x, z) => this.sampler.heightAt(x, z),
       roadDistanceAt: (x, z) => {
@@ -593,7 +605,9 @@ export class Volcanics implements System {
       },
       // No clinker lobe in a spring outlet's or a lava cave's mouth or lane (#705).
       blocked: (x, z) => nearCavern(data, x, z, 4),
-    }, data.seed)
+    }, data.seed, this.stonesMoved)
+    // Ground that moved while these were planted is still to come.
+    if (this.sampler.data === data) this.stonesMoved = new GroundTiles(data.size)
   }
   /** True once this world has lava banks and lava.bankStyle has been on: the ground's shader then carries them. */
   get banksWanted(): boolean {
@@ -971,6 +985,7 @@ export class Volcanics implements System {
    */
   rebuild(changed: GroundTiles | null = null): boolean {
     const data = this.sampler.data, was = this.laid, water = waterPlan(data), iceLine = alpineIceLine(data)
+    this.stonesMoved = changed && this.stonesMoved?.size === data.size ? this.stonesMoved.add(changed) : null
     const standing = changed && was && this.bed && !this.pendingInland && !this.replacement && was.gravity === worldGravity.value && was.speed === waterRiverMaxSpeed.value
       && was.level === Math.round(qualityLevel.value) && Object.is(was.sea, seaLevel()) && seaSettled() && was.iceLine === iceLine
       ? was.water : null
@@ -990,7 +1005,7 @@ export class Volcanics implements System {
   }
 
   /** All of it, a piece at a time: a new world. */
-  rebuildSteps(): Generator<SliceStep, void> { return this.surfaceSteps(false) }
+  rebuildSteps(): Generator<SliceStep, void> { this.stonesMoved = null; return this.surfaceSteps(false) }
 
   /** The sea and its leads stood while the ground under them was shaped. */
   private reground(changed: GroundTiles): void {
@@ -1389,6 +1404,7 @@ export class Volcanics implements System {
       if (!this.replacement) {
         this.banks.setSources({ strips: [], discs: [], worldSize: data.size })
         this.stonesFor = null
+        this.stonesJob?.drop()
         this.bankRocks?.rebuild(this.banks.current, { size: data.size, heightAt: () => 0, roadDistanceAt: () => 1e6 }, data.seed)
       }
       // Receiving water for a river's mouth: the lake, a pool or the sea, never a river.
@@ -1730,7 +1746,7 @@ export class Volcanics implements System {
         }
       }
     } else {
-      this.makeBankDress()
+      this.makeBankDress(true)
     }
     if (this.replacement) return
     this.placedVents = []
@@ -2201,7 +2217,7 @@ export class Volcanics implements System {
     if (cam && (this.ambient.on || flowsAreLava)) windDrift(cam.x, cam.y, cam.z, this.wind)
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
-      this.makeBankDress()
+      this.makeBankDress(true)
       if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }
@@ -2322,6 +2338,7 @@ export class Volcanics implements System {
     this.emitters.dispose()
     this.ambient.dispose()
     this.banks.dispose()
+    this.stonesJob?.drop()
     this.bankRocks?.dispose()
     this.bankEmbers?.dispose()
     this.scene.remove(this.group)

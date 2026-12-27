@@ -3004,7 +3004,7 @@ export class ProceduralTerrain implements Terrain {
 
   materializationPoint(): SpawnPoint {
     const s = materializationPointOf(this.sampler)
-    return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+    return { position: new THREE.Vector3(s.x, s.y, s.z), get heading() { return s.heading } }
   }
 
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
