@@ -67,7 +67,8 @@ describe.each([['alpine', 'phone', 1, 3], ['alpine', 'desktop', 2, 3], ['archipe
     expect(own.replace(NUMBER, '#')).toBe(text.fragment.replace(NUMBER, '#'))
     expect(exact(own)).toEqual(exact(text.fragment))
     const different = (t: string): number => new Set(numbers(t).map(bits)).size
-    expect(different(own), 'more numbers of their own').toBeGreaterThan(different(text.fragment) + 250)
+    // Not a count to tune: under half as many again means three writes its text another way and the rule no longer reaches it.
+    expect(different(own), 'the rule reaches the text').toBeGreaterThan(different(text.fragment) * 1.5)
   })
 
   it('moves none by more than a centimetre of pattern at the edge of the world, and leaves every edge on its side of the other', () => {
