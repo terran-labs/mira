@@ -70,7 +70,7 @@ import { publicPlanetIdentity } from '../../shared/publicPlanetNames'
 import { nextTwinControl, twinWorldCode, type TwinAction } from './galaxy/twinActions'
 import { lobbyTwinsEnabled } from '../core/twinPreview'
 import { wordmarkSvg } from './brand/logo'
-import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
+import { Galaxy, GALAXY_MAX, compactLandscapeSky, pickLobbyTarget, shortLandscapeLayout, utcSolarHour, type GalaxyOptions, type GalaxyWorld, type LobbyFailure } from './galaxy/Galaxy'
 import { lobbyQualityPolicy } from './galaxy/lobbyQuality'
 import { deviceClassSync } from '../core/device'
 import { onThermal, setNativeGameState, thermalStatus } from '../core/thermal'
@@ -4337,6 +4337,7 @@ export class Shell implements System {
   private biomeEntryPending?: AbortController
   private openingPublicWorld = false
   private refreshOpenBiomeBanner?: () => void
+  private syncLandscapeLayout?: () => void
 
   /** `tapped`: a pointer tap on the globe itself, whose first card reveal may wait for the globe to clear the card (#747). */
   private activateGalaxyWorld(world: GalaxyWorld, opener?: HTMLElement, tapped = false): void {
@@ -4348,8 +4349,8 @@ export class Shell implements System {
         this.biomeEntryPending = undefined
         this.selectedBiome = { recipe, proposal: proposeNewWorld(world) }
       }
-      this.galaxy?.selectBiome(recipe)
       this.trackBiomeSelection()
+      this.galaxy?.selectBiome(recipe)
       const galaxy = this.galaxy
       this.biomeBanner.show(recipe, opener, this.selectedBiome.proposal.name,
         tapped && galaxy ? release => galaxy.holdFirstReveal(release) : undefined)
@@ -4381,6 +4382,7 @@ export class Shell implements System {
   private trackBiomeSelection(): void {
     const selected = this.selectedBiome?.recipe
     this.element.classList.toggle('biome-banner-open', selected !== undefined)
+    this.syncLandscapeLayout?.()
     if (selected) {
       for (const control of this.overlay.querySelectorAll<HTMLElement>(BIOME_LOWER_CONTROLS)) {
         if (control.inert) continue
@@ -4826,8 +4828,8 @@ export class Shell implements System {
         this.biomeEntryPending?.abort()
         this.biomeEntryPending = undefined
         this.selectedBiome = undefined
-        this.galaxy?.selectBiome(undefined)
         this.trackBiomeSelection()
+        this.galaxy?.selectBiome(undefined)
         redrawClosedBanner?.()
       },
     })
@@ -4870,8 +4872,32 @@ export class Shell implements System {
     let settings: HTMLElement | null = null, measureFrame = 0
     let space: CaptionSpace | undefined, overviewDock: ScreenBox | undefined
     let bannerTop: number | undefined
+    let compactLandscape: ReturnType<typeof compactLandscapeSky>
     let landscapeSky: ReturnType<typeof compactLandscapeSky>
+    let landscapeMetrics: { width: number; height: number; scale: number } | undefined
     let wordmarkAnchor: number | undefined
+    let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
+    const applyLandscapeLayout = () => {
+      if (this.mqShortLandscape.matches && landscapeMetrics) {
+        const next = shortLandscapeLayout(
+          landscapeMetrics.width,
+          landscapeMetrics.height,
+          landscapeMetrics.scale,
+          compactLandscape,
+          Boolean(this.selectedBiome || banner.open),
+        )
+        landscapeSky = next.sky
+        if (next.skyCenterPx !== undefined) this.overlay.style.setProperty('--lobby-landscape-sky-x', `${next.skyCenterPx}px`)
+        else this.overlay.style.removeProperty('--lobby-landscape-sky-x')
+        this.galaxyFrame = next.frame
+      } else {
+        landscapeSky = undefined
+        this.overlay.style.removeProperty('--lobby-landscape-sky-x')
+        this.galaxyFrame = undefined
+      }
+      cachedLogoBox = null
+    }
+    this.syncLandscapeLayout = applyLandscapeLayout
     // The open card sits centred in the free band below the scene (#747). The lift is held while
     // the card stays open: it is set when the lobby reports where its scene ends, never from the
     // card's own size changing, so new rows grow the card in place instead of moving it.
@@ -4913,8 +4939,8 @@ export class Shell implements System {
         const layer = labels.getBoundingClientRect()
         if (!layer.width || !layer.height) { space = overviewDock = undefined; bannerTop = undefined; return }
         const edges = safeArea()
-        landscapeSky = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
-        if (landscapeSky) {
+        compactLandscape = compactLandscapeSky(layer.width, layer.height, coarsePointer.matches, edges.top, edges.right)
+        if (compactLandscape) {
           const clearTop = Math.max(safeTop() + 10, this.updateBand())
           this.element.style.setProperty('--lobby-compact-clear-top', `${clearTop}px`)
         } else this.element.style.removeProperty('--lobby-compact-clear-top')
@@ -4960,23 +4986,14 @@ export class Shell implements System {
           this.linksTop = innerHeight - 8
           const top = this.brandBottom + 4
           const scale = 1.5 * (this.linksTop - top) / innerHeight
-          if (landscapeSky) {
-            const skyWidth = landscapeSky.width
-            const skyCenter = skyWidth / 2
-            this.overlay.style.setProperty('--lobby-landscape-sky-x', `${skyCenter}px`)
-            this.galaxyFrame = [skyCenter / layer.width, 0.5, Math.min(scale, skyWidth / layer.height * 0.85)]
-          } else {
-            this.overlay.style.removeProperty('--lobby-landscape-sky-x')
-            this.galaxyFrame = [0.5, 0.5, scale]
-          }
+          landscapeMetrics = { width: layer.width, height: layer.height, scale }
         } else {
           const navTop = nav.getBoundingClientRect().top
-          this.overlay.style.removeProperty('--lobby-landscape-sky-x')
-          this.galaxyFrame = undefined
+          landscapeMetrics = undefined
           this.linksTop = navTop > innerHeight / 2 ? navTop - 24 : innerHeight - 152
         }
+        applyLandscapeLayout()
         this.element.style.setProperty('--lobby-footer-space', `${innerHeight - this.linksTop}px`)
-        cachedLogoBox = null
         this.galaxy?.refreshCaptions()
       }
       if (immediate) {
@@ -4997,9 +5014,9 @@ export class Shell implements System {
     this.refreshOpenBiomeBanner = () => {
       const galaxy = reducedBannerGalaxy()
       if (!galaxy) { measure(); return }
-      const previousTop = bannerTop
+      const previousTop = bannerTop, previousSky = landscapeSky
       measure(true)
-      if (bannerTop === previousTop) return
+      if (bannerTop === previousTop && landscapeSky === previousSky) return
       const frames = galaxy.frames
       // If the controller opened the card inside a draw, that draw already sees the new
       // banner top. Otherwise publish the fitted sky and its hit targets before paint.
@@ -5008,7 +5025,6 @@ export class Shell implements System {
       })
     }
     const logoMark = this.element.querySelector<SVGElement>('.shell-logo')!
-    let cachedLogoBox: { x: number; y: number; width: number; height: number } | null = null
     const readLogoBox = () => {
       if (!cachedLogoBox) {
         const box = logoMark.getBoundingClientRect(), host = this.overlay.getBoundingClientRect()
@@ -5048,6 +5064,7 @@ export class Shell implements System {
     coarsePointer.addEventListener('change', () => measure(), { signal: this.abort.signal })
     this.abort.signal.addEventListener('abort', () => {
       cancelAnimationFrame(measureFrame); captionSpace.disconnect(); captionControls.disconnect(); dockVisibility.disconnect()
+      this.syncLandscapeLayout = undefined
     }, { once: true })
     measure()
     type WorldPlaces = Parameters<NonNullable<GalaxyOptions['onLayout']>>[0]
@@ -5343,8 +5360,8 @@ export class Shell implements System {
       safeTop,
       bannerTop: () => bannerTop,
       bannerDrawnTop: () => bannerTop === undefined ? undefined : bannerTop - cardLift,
-      measureOpenBannerOnResize: () => {
-        if (!banner.open) return false
+      measureOpenBannerOnResize: (rotated = false) => {
+        if (!banner.open && !rotated) return false
         safeEdges = undefined
         measure(true)
         return true
