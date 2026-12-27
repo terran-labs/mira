@@ -2624,11 +2624,15 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
           // for nothing would put a step, drawn as a row of dots, along every parting between the two.
           if (foot) nose = mix(float(0.4).sub(edge.mul(stateIn.w).mul(0.4)), nose, bedFade)
           if (jointIn && foot) nose = nose.sub(jointIn.mul(0.6).mul(invHermite(foot, JOINT_PIXELS.cut, 1 / (JOINT_PIXELS.dark - JOINT_PIXELS.cut))))
+          // What is left still dips at every open parting, and glass mirrors that groove as a string of beads. There the
+          // whole relief leaves for one flat height, by a measure all beds share, so no step stands between two of them.
+          const whole: GroundNode = foot && glassWorld() ? invHermite(foot.div(bedWidth), 0.045, 1 / 0.1).toVar() : float(1)
+          if (foot && glassWorld()) nose = mix(float(0.4), nose, whole)
           // On gentler slopes where hard beds protrude as ribs (bedIn.z > rockBase), bedIn.z jumps across bed
           // boundaries from hard to soft beds. Keep the non-zero healed plateau on continuous rockBase only, while
           // the rib-only relief returns to 0 at x = +-1 so dFdx/dFdy never sees a step across a healed parting (#898).
           const ribExtra = bedIn.z.sub(rockBase).max(0)
-          out.assign(nose.mul(rockBase).add(ribNose.mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
+          out.assign(nose.mul(rockBase).add(ribNose.mul(whole).mul(ribExtra)).mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y))
         } else {
           out.assign(nose.mul(NOSE_HEIGHT).mul(bedWidth).mul(bedIn.y).mul(bedIn.z))
         }
