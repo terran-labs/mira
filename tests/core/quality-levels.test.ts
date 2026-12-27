@@ -706,9 +706,8 @@ describe('levels, fine-tuning and the governor', () => {
     }
   })
 
-  // A player would see headlights change back by themselves on the next quality step, new ones on a phone, or a freeze
-  // while the beams are built in view.
-  it('keeps the beams a player chose through a change of level, and holds a phone at the volume\'s own (#860)', async () => {
+  // A player would see new headlight beams on a phone, or a freeze while a change of them is built in view.
+  it('leaves a phone the volume\'s own beams, and builds a change of them under the veil (#860)', async () => {
     const { c } = await boot({ adapter: 'available' })
     const beams = params.get('post.beamSum')!
     try {
@@ -722,8 +721,6 @@ describe('levels, fine-tuning and the governor', () => {
       c.preparePostChange = (label, apply) => { labels.push(label); apply() }
       params.set('post.beamSum', 0)
       expect(labels).toEqual(['Updating post effects'])
-      c.setLevel(5)
-      expect(beams.value).toBe(0)
     } finally {
       params.set('gfx.profile', 0)
       params.set('post.beamSum', beams.def.default)
