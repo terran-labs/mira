@@ -214,10 +214,12 @@ export function createAlpineBig(ctx: WorldFaunaContext) {
         return { x, y, z, hx, hz, tall: (i ? .56 : 1.14) * (1 + .64 * frame.bear.stand) }
       })
       if (!family[bear]) return
+      // The family walks and a cub can be the one in front. Leave visitor
+      // numbers on the ground grid. A ring of hearing places would turn
+      // with the chosen animal and give two arrivals the same parking spot.
       return {
         ...family[bear], herd: family.filter((_, i) => i !== bear),
         keep: MEET_BIG, long: bear ? .95 : 1.95, company: 2,
-        within: curiosity.value > MEET_BIG ? curiosity.value : undefined,
         about: () => ({ home: valley.sites.bears!.x, way: planWay(plan, bears, time, ground) }),
       }
     }
