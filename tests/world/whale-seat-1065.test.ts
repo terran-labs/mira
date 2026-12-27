@@ -63,7 +63,9 @@ it('has a great whale up before its visitor in seconds at night, in the picture 
       expect(wrapDistance(x, z, eyes[first].x, eyes[first].z, SIZE), `${say}: the hull is not beside her`).toBeLessThan(WHALE_NOTICE - 9)
       for (const eye of eyes.slice(first, first + 60).filter(one => one.y > .3)) {
         const shown = meetThrough(pose, eye.x, eye.y, eye.z, aspect, SIZE)
-        expect(shown.ahead > 5 && shown.at > .15 && shown.at < .85 && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
+        // Two metres of her on either side of it: a phone cut her off at its right edge.
+        const side = aspect < 1 ? .2 : .15
+        expect(shown.ahead > 5 && shown.at > side && shown.at < 1 - side && shown.up > .335 && shown.up < .7, `${say}: she is out of the picture`).toBe(true)
       }
     }
   })

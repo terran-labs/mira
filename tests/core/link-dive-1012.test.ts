@@ -8,7 +8,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
-import { ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
+import { arrivalPath, ARRIVAL_START_HEIGHT } from '../../src/core/arrival'
+import { camClearance, camDistance, camFov, camHeight, camOffset, ChaseCamera, type CameraVehicle } from '../../src/core/ChaseCamera'
 import type { Game } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { linkCameraHold } from '../../src/core/linkCamera'
@@ -146,6 +147,21 @@ describe('the fall into a world without such a link', () => {
     expect(Math.abs(last.at.x)).toBeLessThan(.05)
     expect(last.at.z).toBeGreaterThan(7)
     expect(Math.abs(new THREE.Vector3(0, 0, -1).applyQuaternion(last.turn).x)).toBeLessThan(.01)
+    end()
+  })
+
+  // What a link asks of the fall is for a link alone: the camera of an ordinary visit trails it as it always has, over a sea too.
+  it.each([[2.4, undefined], [1.7, undefined], [1.7, 6]])('is frame by frame the fall it was (%s s, a sea at %s)', (seconds, sea) => {
+    const { fall, end } = visit(false, 0, sea), floor = sea === undefined ? 0 : -8, shots = fall(seconds)
+    const path = arrivalPath({ x: 0, z: 0, heading: 0, floor, altitude: .6, arm: camOffset.value + camDistance.value, heightRatio: camHeight.value, fov: camFov.value })
+    expect(path.top.y).toBe(floor + ARRIVAL_START_HEIGHT)
+    const at = path.top.clone(), wanted = new THREE.Vector3(), look = new THREE.Vector3(), trail = 1 - Math.exp(-DT * 2)
+    for (const [i, shot] of shots.entries()) {
+      path.pose((i + 1) / shots.length, wanted, look)
+      wanted.y = Math.max(wanted.y, floor + camClearance.value + 1)
+      at.lerp(wanted, trail)
+      expect(shot.at.distanceTo(at), `frame ${i}`).toBeLessThan(1e-6)
+    }
     end()
   })
 })

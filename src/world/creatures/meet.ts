@@ -1393,8 +1393,8 @@ function lensAlong(path: readonly Whereabouts[], back: number, sides: readonly n
   return best
 }
 
-/** A lens over the water: how far from the face, how far over the calm sea, and the least water under a hull, metres. */
-const SEAT_BACK = 12, SEAT_UP = 2.2, SEAT_DEEP = 3
+/** A lens over the water: how far from the face, and on a tall screen, which cut her side off at that; how far over the calm sea, and the least water under a hull, metres. */
+const SEAT_BACK = 12, SEAT_BACK_TALL = 18, SEAT_UP = 2.2, SEAT_DEEP = 3
 /**
  * The start on the water beside an animal that comes up: a hull at rest, its nose to where the face shows, and a lens between them that
  * waits there and never moves. Undefined where there is no water for one.
@@ -1406,9 +1406,11 @@ function seatAfloat(place: { x: number; z: number }, aim: Place, ground: MeetGro
   if (!(y - ground.heightAt(x, z) > SEAT_DEEP) || ground.lavaAt(x, z) || ground.clear?.(x, z, HULL + HULL_ROOM) === false) return undefined
   if (others.some(one => Math.hypot(near(one.x - x), near(one.z - z)) < APART)) return undefined
   const dx = near(x - aim.x), dz = near(z - aim.z), distance = Math.hypot(dx, dz), way = Math.atan2(dx, dz)
-  const eye = { x: near(aim.x + Math.sin(way) * SEAT_BACK), y: y + SEAT_UP, z: near(aim.z + Math.cos(way) * SEAT_BACK) }
+  // As far as the vehicle leaves room for: it stays behind the lens.
+  const back = aspect < 1 ? Math.max(SEAT_BACK, Math.min(SEAT_BACK_TALL, distance - HULL - HULL_ROOM)) : SEAT_BACK
+  const eye = { x: near(aim.x + Math.sin(way) * back), y: y + SEAT_UP, z: near(aim.z + Math.cos(way) * back) }
   if (distance < SEAT_BACK + HULL + HULL_ROOM || distance > SEAT_BACK + LINK_POSE_FAR - 3 || !(ground.liquidHeightAt(eye.x, eye.z) > ground.heightAt(eye.x, eye.z))) return undefined
-  const pitch = Math.atan2(aim.y - eye.y, SEAT_BACK * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
+  const pitch = Math.atan2(aim.y - eye.y, back * Math.cos(turned)) - Math.atan((VIEW_UP - .5) * 2 * MEET_LENS)
   return { x, y, z, heading: way, look: way - asideAt(distance, aspect), distance, seen: true, pose: { ...eye, yaw: way - turned, pitch, near: NEAR, still: 1 } }
 }
 
