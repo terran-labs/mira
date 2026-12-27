@@ -671,4 +671,70 @@ describe('Ride camera night road reach (#912)', () => {
       pools.dispose()
     }
   })
+
+  it('tints rock and grass per vertex inside the cone so turning 2 deg off grass never dims or yellows a rock wall (#912)', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(2)
+    try {
+      // Flat grass apron in front of the car (z > -14) meeting a rising rock wall at z <= -14.
+      // A small narrow patch of dark grass sits right at the 8 m probe (x in [-1.2, 1.2], z in [-11, -5])
+      // so turning yaw by 0.04 rad (~2.3 deg) moves the 8 m probe onto or off grass while the rock wall
+      // ahead stays rock.
+      const groundAt = (_x: number, z: number) => (z <= -14 ? (-14 - z) * 0.85 : 0)
+      const rockColor = { r: 0.42, g: 0.42, b: 0.44 }
+      const grassColor = { r: 0.09, g: 0.14, b: 0.05 }
+      const tintAt = (x: number, z: number, out: { r: number; g: number; b: number }) => {
+        const isRock = z <= -14 || (z > -14 && Math.abs(x) > 1.2)
+        const c = isRock ? rockColor : grassColor
+        out.r = c.r; out.g = c.g; out.b = c.b
+      }
+      const obj = new T.Object3D()
+      const sampleRockAndGrass = (yaw: number) => {
+        obj.position.set(0, pose.restHeight - pose.y, 0)
+        obj.rotation.set(0, yaw, 0)
+        obj.updateMatrixWorld(true)
+        const src: PoolSource = {
+          object: obj, pose: aimed, size: 1, strength: 0.125 * view.gain,
+          near0: view.near0, near1: view.near1, farRatio: view.farRatio, graze: view.graze, local: true,
+        }
+        pools.update([src], new T.Vector3(0, 2, 4), groundAt, tintAt, 4, 0, groundAt)
+        const posAttr = pools.mesh.geometry.getAttribute('position')
+        const tintAttr = pools.mesh.geometry.getAttribute('poolTint')
+        const idxAttr = pools.mesh.geometry.getIndex()!
+        let rockVerts = 0, grassVerts = 0
+        let minRockB = Infinity, maxRockR = 0, maxGrassB = 0
+        const seen = new Set<number>()
+        for (let k = 0; k < pools.mesh.geometry.drawRange.count; k++) {
+          const i = idxAttr.getX(k)
+          if (seen.has(i)) continue
+          seen.add(i)
+          const x = posAttr.getX(i), z = posAttr.getZ(i)
+          if (Math.abs(x) <= 6 && z <= -16 && z >= -28) {
+            rockVerts++
+            minRockB = Math.min(minRockB, tintAttr.getZ(i))
+            maxRockR = Math.max(maxRockR, tintAttr.getX(i))
+          } else if (Math.abs(x) <= 1.0 && z <= -6 && z >= -10) {
+            grassVerts++
+            maxGrassB = Math.max(maxGrassB, tintAttr.getZ(i))
+          }
+        }
+        return { rockVerts, grassVerts, minRockB, maxRockR, maxGrassB }
+      }
+
+      // yaw = 0 puts the 8 m probe squarely on dark grass; yaw = 0.25 puts it on rock.
+      const onGrassProbe = sampleRockAndGrass(0)
+      const onRockProbe = sampleRockAndGrass(0.25)
+      expect(onGrassProbe.rockVerts).toBeGreaterThan(0)
+      expect(onGrassProbe.grassVerts).toBeGreaterThan(0)
+      // Rock wall stays neutral bright rock (blue ~0.44) even when the 8 m probe lands on dark grass!
+      expect(onGrassProbe.minRockB).toBeGreaterThan(0.35)
+      expect(onGrassProbe.minRockB).toBeCloseTo(onRockProbe.minRockB, 3)
+      // Foreground grass vertex simultaneously keeps its dark grass tint (low blue channel).
+      expect(onGrassProbe.maxGrassB).toBeLessThan(0.2)
+    } finally {
+      pools.dispose()
+    }
+  })
 })

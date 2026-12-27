@@ -366,13 +366,21 @@ export class GroundPools {
         const left = origin + pitch * Math.floor((minX - origin) * invPitch)
         const back = origin + pitch * Math.floor((minZ - origin) * invPitch)
         const cols = Math.ceil((maxX - left) * invPitch) + 1, rows = Math.ceil((maxZ - back) * invPitch) + 1
+        const darkGround = headlightDarkGround.value
         const tx = lx + alongX * 8, tz = lz + alongZ * 8
         const onIce = ice !== null && !onFloor
         tintAt(tx, tz, this.tint, !onFloor && hasGroundAt && surfaceAt(tx, tz) < heightAt(tx, tz) - 0.01, onFloor, onIce && ice.edgeAt(tx, tz) < 0)
         const first = vertexCount
         // Dark ground returns a visible pool too (#715, lampDarkGround.ts): the lamps see it at least this bright.
-        const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, headlightDarkGround.value)
-        const tr = this.tint.r * lift, tg = this.tint.g * lift, tb = this.tint.b * lift
+        const baseLift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+        const baseTr = this.tint.r * baseLift, baseTg = this.tint.g * baseLift, baseTb = this.tint.b * baseLift
+        // Evaluate ground tint per vertex inside a conservative margin around the cone (#912) so
+        // rock, grass, sand, and snow each keep their own tone instead of snapping the whole patch
+        // when the single 8 m probe crosses a surface boundary. Extra +4 m margin covers steep cliffs.
+        const pad = pitch * 1.5 + 4
+        const reachPad = reach + pad
+        const reachPadSq = reachPad * reachPad
+        const conePad = pad * (1 + Math.max(0, cosSpread))
         for (let j = 0; j < rows; j++) {
           const z = back + j * pitch
           for (let i = 0; i < cols; i++) {
@@ -388,7 +396,10 @@ export class GroundPools {
             // shoreline triangle so dry land right above the waterline never dips, and pack the
             // plain-to-dry ratio (<= 1) into SLOPE+2 so submerged fragments damp back to 1x per
             // fragment without glowing under far-shore water (#912).
-            const distV = near1 > 0 ? Math.hypot(x - lx, y - ly, z - lz) : 0
+            const dvx = x - lx, dvy = y - ly, dvz = z - lz
+            const dvSq = dvx * dvx + dvy * dvy + dvz * dvz
+            const inReach = !onFloor && dvSq <= reachPadSq
+            const distV = near1 > 0 || inReach ? Math.sqrt(dvSq) : 0
             const dryEnv = near1 > 0 ? rideDistanceEnvelope(distV, near0, near1, farRatio) : 1
             const plainEnv = near1 > 0 && submerged === 0 && farRatio > 1 ? rideDistanceEnvelope(distV, near0, near1, 1) : dryEnv
             d[o + STRENGTH] = there * dryEnv
@@ -396,10 +407,17 @@ export class GroundPools {
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
             d[o + BENEATH] = isUnder ? 1 : 0
             d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
+            const iceEdge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            let tr = baseTr, tg = baseTg, tb = baseTb
+            if (inReach && (dvx * ax + dvy * ay + dvz * az) + conePad >= distV * cosSpread) {
+              tintAt(x, z, this.tint, isUnder, false, onIce && iceEdge < 0)
+              const lift = lampGroundGain(0.2126 * this.tint.r + 0.7152 * this.tint.g + 0.0722 * this.tint.b, darkGround)
+              tr = this.tint.r * lift; tg = this.tint.g * lift; tb = this.tint.b * lift
+            }
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
-            let edge = onIce ? ice.edgeAt(x, z) : ICE_EDGE_FAR
+            let edge = iceEdge
             if (caveEdgeAt !== null) {
               const ce = caveEdgeAt(x, z)
               const mapped = ce < ICE_EDGE_FAR
