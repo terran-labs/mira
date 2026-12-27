@@ -1825,6 +1825,22 @@ export const ridgeSmoothPass: TerrainPass = {
         protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
       }
     }
+    // Preserve grid cells beneath pre-planted Mars rock footprints (#486, #1383 carveMarsNetworks)
+    // so crater boulders and float rocks never float or get buried by ridge smoothing.
+    for (const rock of data.marsRocks ?? []) {
+      const gx = (rock.x + half) / cell, gz = (rock.z + half) / cell
+      const rCells = rock.radius / cell
+      const x0 = Math.max(0, Math.floor(gx - rCells)), x1 = Math.min(n - 1, Math.ceil(gx + rCells))
+      const z0 = Math.max(0, Math.floor(gz - rCells)), z1 = Math.min(n - 1, Math.ceil(gz + rCells))
+      for (let iz = z0; iz <= z1; iz++) {
+        const izp = iz === period ? 0 : iz
+        const row = izp * period
+        for (let ix = x0; ix <= x1; ix++) {
+          const ixp = ix === period ? 0 : ix
+          writeProtected[row + ixp] = 1
+        }
+      }
+    }
 
     const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
