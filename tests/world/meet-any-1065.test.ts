@@ -3,7 +3,7 @@
  * offered for an animal nobody in its world answers to, so its visitor lands at the pad; a small animal that opens as a
  * speck, behind the ground, or with the vehicle before it; and any animal behind the buttons of a phone.
  */
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
@@ -44,6 +44,9 @@ import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
+import { leadEdgeAt, iceTopAt } from '../../src/world/terrain/seaLeads'
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
@@ -59,6 +62,7 @@ import { plantGround, plantGrottos } from '../../tools/lib/plantGround'
 
 const T = 1_800_000_000
 afterAll(() => setDayClock(roomSeconds))
+afterEach(() => setSeaLeads(false, () => Infinity, null))
 
 /** The physics a car meets the plants of the last world by, made as the game's planters make them. The world of bodies stays empty: nobody drives here. */
 let plants: AstraFloraPhysics | undefined
@@ -130,13 +134,20 @@ function worldOf(planet: RecipeId) {
   if (planet === 'ares') for (const r of plantMarsRocks(data, sampler)) if (r.solid) {
     trees.register({ x: r.x, z: r.z, radius: r.radius + .45, clearance: 0, category: 'rock' })
   }
-  // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
+  // The ice family needs the same leads and sloping shelf the vehicle will drive on.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
+  const keeper = new LeadKeeper()
+  if (planet === 'ice' && ice === sea) {
+    keeper.sync(data, 1, true)
+    setSeaLeads(true, (x, z) => leadEdgeAt(keeper.plan, x, z), null, keeper.plan)
+  }
+  const shelfAt = (x: number, z: number) => keeper.tops ? iceTopAt(data, keeper.tops, x, z) : ice
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
   const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), level = ice === sea ? -Infinity : sea
   // The rivers as they are drawn, and the pools of the springs and caverns (ProceduralTerrain restLevelAt).
   const rivers = waterRiverLines(data, sampler, sea), seated = Boolean(data.settings.riverSeating) && !data.settings.waterwaysV2
   const liquidHeightAt = (x: number, z: number) => {
+    if (keeper.tops && shelfAt(x, z) < sea - .01) return sea
     const y = springCavePoolSurfaceAt(data.caves ?? [], x, z, lavaSurfaceAt(data.lava, x, z, level, rivers, seated ? sampler.heightAt(x, z) : undefined))
     return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
   }
@@ -155,7 +166,7 @@ function worldOf(planet: RecipeId) {
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
   const ground: MeetGround = {
-    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
+    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), shelfAt(x, z)), liquidHeightAt, lavaAt: () => false,
     upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, size: data.size,
     // The game's own question (ProceduralTerrain meetClear), after the plants are set out.
     clear: (x, z, r) => open(x, z, r) && !plantedSolidWithin(x, z, r) && !(grottos && grottoWithin(grottos, data, x, z, r)), sunAt: (x, z) => sunWhere(x, z, data.size),

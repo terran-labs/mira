@@ -1,0 +1,197 @@
+import { expect, it } from 'vitest'
+import { Group, MeshStandardMaterial, PerspectiveCamera, Scene, SkinnedMesh } from 'three/webgpu'
+import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { wrapDistance } from '../../shared/wrap'
+import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { glance, walrusVisitor } from '../../src/world/creatures/iceFauna/walrus/visitor'
+import { drain } from '../../src/core/sliced'
+import type { Game } from '../../src/core/Game'
+import { createIceFauna } from '../../src/world/creatures/iceFauna'
+import { walrusSkeleton, walrusBody, sizes, tusk } from '../../src/world/creatures/iceFauna/walrus/body'
+import { place, walrusAt, walrusClock, ROUND } from '../../src/world/creatures/iceFauna/walrus/day'
+import { LANE, MARGIN, type HaulOut } from '../../src/world/creatures/iceFauna/walrus/site'
+import { walrusMotion } from '../../src/world/creatures/iceFauna/walrus/pose'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { HeightSampler } from '../../src/world/terrain/sampler'
+import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
+import { applyPlanet } from '../../src/world/planets'
+import { snapSeaLevel } from '../../src/world/seaLevel'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { sharedTerrain } from './sharedTerrain'
+
+const bank: HaulOut = { x: 0, z: 0, nx: 1, nz: 0, sea: 0, size: 2048, phase: 0, floor: (x) => Math.min(0, (x + 1) * 0.26) }
+
+it('keeps the high and low detail skins on the same joints through a climb', () => {
+  const material = new MeshStandardMaterial()
+  try {
+    for (const mobile of [false, true]) {
+      const batch = new FaunaBatch(),
+        group = new Group(),
+        m = walrusSkeleton(0)
+      group.add(m.root)
+      try {
+        drain(walrusBody(batch, m, mobile))
+        const animate = drain(walrusMotion(m))
+        batch.build(group, material, material, false)
+        const bodies = group.children.filter((c): c is SkinnedMesh => c instanceof SkinnedMesh)
+        expect(bodies).toHaveLength(3)
+        for (const body of bodies) {
+          const { skinIndex, skinWeight } = body.geometry.attributes
+          expect(body.skeleton.bones.length).toBeLessThanOrEqual(32)
+          expect(body.skeleton.bones).toContain(m.ids.neck)
+          for (let i = 0; i < skinWeight.count; i++) {
+            const sum = skinWeight.getX(i) + skinWeight.getY(i) + skinWeight.getZ(i) + skinWeight.getW(i)
+            if (!(Math.abs(1 - sum) < 1e-5)) throw Error('Loose walrus skin at ' + i)
+            for (let k = 0; k < 4; k++) if (!body.skeleton.bones[skinIndex.getComponent(i, k)]) throw Error('Lost walrus joint')
+          }
+        }
+        for (let t = 70; t <= 112; t += 0.25) {
+          const p = walrusAt(bank, 0, t, place())
+          m.root.position.set(p.x, p.y, p.z)
+          m.root.rotation.y = p.yaw
+          animate(p, t, 0.22, bank)
+          m.root.updateMatrixWorld(true)
+          if (t === 82) {
+            const tip = tusk(m, 0, 1).sub(m.ids.head.userData.p).applyMatrix4(m.ids.head.matrixWorld)
+            expect(Math.abs(tip.y - bank.floor(tip.x, tip.z))).toBeLessThan(0.04)
+          }
+          for (const bone of m.bones)
+            if (!bone.matrixWorld.elements.every(Number.isFinite)) throw Error('Lost ' + bone.name + ' at ' + t)
+        }
+      } finally {
+        batch.dispose()
+      }
+    }
+  } finally {
+    material.dispose()
+  }
+})
+
+it('makes room for a returning swimmer, keeps the calf above its mother and rests shoulder to shoulder', () => {
+  const group = sizes.map(() => place())
+  const rest = sizes.map(() => 0)
+  let ride = false,
+    catches = 0
+  const previous = sizes.map(() => place())
+  // Broadest part of the rib cage in metres, after scaling each body.
+  const radius = [0.6, 0.45, 0.45, 0.224]
+  for (let frame = 0; frame <= ROUND * 24; frame++) {
+    const t = frame / 24
+    for (let i = 0; i < group.length; i++) {
+      const p = walrusAt(bank, i, t, group[i])
+      const q = previous[i]
+      if (p.act === 'rest') rest[i] += 1 / 24
+      if ((i === 0 || i === 2) && p.act === 'haul out' && q.act !== 'haul out') catches++
+      if (frame && !(Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 0.5 + 1.5 / 24)) throw Error('Walrus jumped at ' + t)
+      Object.assign(q, p)
+      for (let j = 0; j < i; j++) {
+        const b = group[j]
+        const gap = Math.hypot(p.x - b.x, p.z - b.z, p.y - b.y) - radius[i] - radius[j]
+        if (gap < -0.06) throw Error('Bodies cross at ' + t + ' for ' + i + ' and ' + j)
+        if (i === j + 1 && p.rest === 1 && b.rest === 1 && gap > 0.1) throw Error('The heap is apart at ' + t)
+      }
+    }
+    if (group[3].ride > 0.999) {
+      ride = true
+      if (group[3].y <= group[2].y || Math.hypot(group[2].x - group[3].x, group[2].z - group[3].z) > 0.3)
+        throw Error('Lost rider at ' + t)
+    }
+  }
+  expect(ride).toBe(true)
+  expect(catches).toBe(2)
+  expect(Math.min(...rest)).toBeGreaterThanOrEqual(150)
+})
+
+it('stops the return in the water for a parked hull, then finishes without jumping', () => {
+  const clock = walrusClock()
+  const car = { id: 7, x: 1, z: -LANE, y: 0, hull: 2.6 }
+  const p = place()
+  let x = -Infinity,
+    waited = false,
+    last = -Infinity
+  for (let frame = 0; frame <= 120 * 30; frame++) {
+    const now = 50 + frame / 30,
+      parked = now < 117
+    const t = clock(bank, now, parked ? [car] : [])
+    walrusAt(bank, 0, t, p)
+    if (parked && !(Math.hypot(p.x - car.x, p.z - car.z) > car.hull + 1.8)) throw Error('Hull entry at ' + now)
+    if (parked && now > 99 && t - last < 0.001) waited = true
+    if (frame && Math.abs(p.x - x) > 0.5 + 1.5 / 30) throw Error('Return jumped at ' + now)
+    last = t
+    x = p.x
+  }
+  expect(waited).toBe(true)
+  expect(p.act).toBe('rest')
+})
+
+it('waits for the room before looking over and repeats the gesture for a late visitor', () => {
+  const sent: CreatureEvent[] = []
+  const visitor = { id: 3, x: 4, y: 0.9, z: 13 }
+  const ask = walrusVisitor()
+  setCreatureRoom({ active: () => true, speaksFor: (id) => id === 3, send: (e) => sent.push(e) })
+  try {
+    const now = 1_800_000_000
+    expect(ask(bank, now, [visitor])).toBeUndefined()
+    expect(sent).toHaveLength(1)
+    const accepted = decodeCreatureEvent(encodeCreatureEvent(sent[0]))!
+    expect(accepted).toBeTruthy()
+    resetCreatureEvents([accepted])
+    const arrival = accepted.start + 5
+    const earlier = ask(bank, arrival, [visitor])
+    const later = walrusVisitor()(bank, arrival, [])
+    const cow = walrusAt(bank, 1, arrival, place())
+    expect(glance(cow, bank.size, 1, arrival, later)).toBeGreaterThan(0)
+    expect(glance(cow, bank.size, 1, arrival, earlier)).toBe(glance(cow, bank.size, 1, arrival, later))
+    expect(glance(cow, bank.size, 1, accepted.end, later)).toBe(0)
+    resetCreatureEvents([])
+    expect(ask(bank, arrival, [])).toBeUndefined()
+  } finally {
+    setCreatureRoom(undefined)
+    resetCreatureEvents([])
+  }
+})
+
+it('puts the public link and the map beside open water and clears both when the lead closes', () => {
+  const seed = 526290
+  applyPlanet('ice', seed)
+  snapSeaLevel()
+  const data = sharedTerrain(seed, currentTerrainSettings()),
+    keeper = new LeadKeeper()
+  keeper.sync(data, 1, true)
+  const leads = keeper.plan
+  const game = { scene: new Scene(), camera: new PerspectiveCamera(), add() {}, remove() {} } as unknown as Game
+  setSeaLeads(true, (x, z) => leadEdgeAt(leads, x, z), null, leads)
+  const fauna = createIceFauna({ data, game, sampler: new HeightSampler(data) })
+  try {
+    const h = fauna.walrusHome()
+    if (!h) throw Error('No open lead for the public walrus link')
+    const marks = () => {
+      let count = 0
+      forEachWildlifeMark((m) => {
+        if (m.kind === 'walrus') count++
+      })
+      return count
+    }
+    expect(marks()).toBe(1)
+    const here = fauna.whereabouts('walrus', 1800000000)!
+    expect(leadEdgeAt(leads, here.x, here.z)).toBeGreaterThan(0)
+    expect(here.herd).toHaveLength(3)
+    for (let t = 0; t < ROUND; t += 0.5) {
+      const p = walrusAt(h, 0, t - h.phase, place())
+      if (p.water > 0.99 && h.floor(p.x, p.z) > -0.6) throw Error('Swimming on ice at ' + t)
+      for (const s of fauna.plan().seals)
+        for (const [x, z] of [s.a, s.b]) if (wrapDistance(x, z, p.x, p.z, h.size) < MARGIN) throw Error('Walrus in the seal lane')
+    }
+    setSeaLeads(false, () => Infinity, null)
+    expect(fauna.whereabouts('walrus', 1800000000)).toBeUndefined()
+    expect(marks()).toBe(0)
+  } finally {
+    fauna.dispose()
+    setSeaLeads(false, () => Infinity, null)
+    applyPlanet('volcanic', 1)
+    snapSeaLevel()
+  }
+})

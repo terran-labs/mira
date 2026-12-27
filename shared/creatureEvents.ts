@@ -45,6 +45,7 @@ export const CREATURE_PLANS = {
   aresFauna: 15, aresTumblers: 16,
   seaAngels: 17,
   mireManatees: 18,
+  glacialWalruses: 21,
 } as const
 /** Glacial's residents (#1012): the Yeti who walk in the family's file, and the bears of each group. */
 export const YETI_WALKERS = 10
@@ -75,6 +76,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.tropicWhales]: [2],
   // The adult without a calf swims over to inspect a quiet vehicle.
   [CREATURE_PLANS.mireManatees]: [1],
+  // The heap shares one look towards a stopped visitor.
+  [CREATURE_PLANS.glacialWalruses]: [1],
   // A single reservation for all three skimmers. They choose a wing from the agreed track.
   [CREATURE_PLANS.aresFauna]: [1],
   [CREATURE_PLANS.aresTumblers]: [5],

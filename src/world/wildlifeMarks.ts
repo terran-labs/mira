@@ -15,6 +15,7 @@ export type WildlifeMarkKind = 'deer' | 'bear' | 'elk' | 'seal' | 'yeti' | 'capy
   | 'bigfoot'
   | 'murmur'
   | 'beluga'
+  | 'walrus'
   | 'dust-skimmer' | 'rust-tumbler'
 
 export interface WildlifeMark {

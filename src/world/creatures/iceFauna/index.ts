@@ -48,6 +48,8 @@ import { CreatureShieldVisual } from '../shieldVisual'
 import { FaunaBatch } from '../worldFauna/batch'
 import { materials, randomStream, type Coat } from '../worldFauna/sculpt'
 import { sealTrail } from './sealTrail'
+import { meetWalrus, walrusLife, type IceShield } from './walrus'
+import { walrusSiteSteps, type HaulOut } from './walrus/site'
 import { smallLife } from './smallLife'
 import { approach, forget, glance, newAttention, type Attention } from './attention'
 import { iceSkin } from './skin'
@@ -90,6 +92,7 @@ export interface IceFaunaHandle {
   whereabouts(animal: string, t: number): Whereabouts | undefined
   /** Open water and the bank facing the spyhop, where they fit. */
   belugaHome(): Readonly<BelugaHome> | null
+  walrusHome(): Readonly<HaulOut> | null
   /** Where and when the pod next crosses tusks, even outside the camera's draw range. */
   nextNarwhalMeeting(now: number): ReturnType<typeof nextNarwhalMeeting>
   /** Triangles in the batched animals at the near, middle and far levels. */
@@ -194,11 +197,13 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   let crossings: LeadCrossing[] = []
   let pod: NarwhalPod | null = null
   let family: BelugaHome | null = null
+  let haul: HaulOut | null = null
   let slabs: FloeHomes | undefined
   let leadsNow: LeadPlan | null = null
   function* findBank(): Generator<SliceStep, void> {
     slabs = leadsNow?.count ? yield* floeHomesSteps(leadsNow, data.seed, data, pod) : undefined
     family = yield* planBelugaSteps(data, world, leadsNow, pod, slabs?.plan, ctx.arrival)
+    haul = yield* walrusSiteSteps(data, world, plan, crossings, pod, slabs?.plan, family)
   }
   const settled = () => (seaFrozen() ? (currentSeaLeads()?.sea ?? worldLavaAltitude.value) : -Infinity)
   function* replan(): Generator<SliceStep, void> {
@@ -317,7 +322,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   fieldPool[0].resetForPool()
   let fieldWarming = false
   let disposed = false
-  const releaseField = (a: Animal<unknown>): void => {
+  const releaseField = (a: IceShield): void => {
     if (!a.field) return
     if (fieldPool.length < MAX_POOLED_FIELDS) { a.field.resetForPool(); fieldPool.push(a.field) }
     else a.field.dispose()
@@ -326,7 +331,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: 1, naturalEscape: false }
   const bounce = createShieldBounce()
   const cooldowns = new Map<number, number>()
-  const syncField = (a: Animal<unknown>, fit: { radius: number; rx: number; ry: number; rz: number }, y: number,
+  const syncField = (a: IceShield, fit: { radius: number; rx: number; ry: number; rz: number }, y: number,
     dt: number, now: number, vehicles: readonly WorldPerson[], cheap: boolean): void => {
     if (!(faunaShield.value > 0)) { releaseField(a); return }
     actor.x = a.x; actor.y = y; actor.z = a.z; actor.radius = fit.radius
@@ -448,6 +453,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     }
     const reach = faunaRange.value
     small.update(shown, dt, eye, reach)
+    walruses.update(shown, dt, last, eye, reach, lift)
     mist.clear()
     rings.hide()
     if (!(reach > 0)) { hideAll(); return }
@@ -642,6 +648,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     if (!(faunaRange.value > 0)) return
     const p = current(), ready = placedPlan === p, t = Number.isFinite(shown) ? shown : dayNow()
     small.visit(t, visit)
+    walruses.visit(t, visit)
     for (let f = 0; f < p.files.length; f++) for (let m = 0; m < p.files[f].members.length; m++) {
       const a = penguins[f][m]
       if (!ready) penguinAt(p.files[f], m, world, t, a.body, a.pose)
@@ -675,6 +682,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
   // The seals on the minimap, where they were last drawn or, out of range, where the plan has them.
   const mark: WildlifeMark = { x: 0, z: 0, heading: 0, kind: 'seal', groupId: 0x1ce }
   const whiteWhale: WildlifeMark = { x: 0, z: 0, kind: 'beluga', groupId: 1298 }
+  const tusks: WildlifeMark = { x: 0, z: 0, kind: 'walrus', groupId: 0x1298 }
   const markBody = newBody(), markPose = newSealPose()
   const unregisterMarks = registerWildlifeMarkSource(emit => {
     if (!(faunaRange.value > 0)) return
@@ -685,6 +693,8 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       else { sealAt(p.seals[i], i, world, t, markBody, markPose); mark.x = markBody.x; mark.z = markBody.z; mark.heading = markBody.yaw }
       emit(mark)
     }
+    const cow = walruses.mark(t)
+    if (cow) { tusks.x = cow.x; tusks.z = cow.z; emit(tusks) }
     const at = belugaMark()
     if (at) { whiteWhale.x = at.x; whiteWhale.z = at.z; whiteWhale.heading = at.yaw; emit(whiteWhale) }
   })
@@ -693,9 +703,11 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     update,
     plan: current,
     belugaHome() { current(); return family },
+    walrusHome() { current(); return haul },
     // The first of each kind, placed by the same pose functions that draw it, at any room time.
     whereabouts(animal, t) {
       const p = current(), body = newBody(), file = p.files[0]
+      if (animal.startsWith('walrus')) return meetWalrus(haul, animal, t)
       // `penguin` is the leader, and `penguin:1` the next in its file: a link may meet one that stands before another.
       const bird = animal === 'penguin' ? 0 : animal.startsWith('penguin:') ? Number(animal.slice(8)) : -1
       if (file?.members[bird]) {
@@ -743,15 +755,17 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
       current()
       return nextNarwhalMeeting(pod, data.size, now)
     },
-    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + small.triangles(i) + (i < 2 ? track.geometry.index!.count / 3 : 0)),
+    triangles: () => smoothBatch.triangles.map((t, i) => t + furBatch.triangles[i] + small.triangles(i)
+      + walruses.triangles(i) + (i < 2 ? track.geometry.index!.count / 3 : 0)),
     // The stand needs a separate name for sleep. In the world both sitting and sleeping are rest.
     animals: () => [...penguins.flat(), ...crossers.flat(), ...narwhals, ...belugas, ...seals, ...foxes].map(a => ({
       name: a.root.name, act: 'curl' in a.pose && a.pose.curl > 0.95 ? 'curl' : a.body.act,
       x: a.x, y: a.body.y, z: a.z, shown: a.root.visible,
-    })).concat(small.animals()),
+    })).concat(small.animals(), walruses.animals()),
     dispose(): void {
       if (active === handle) active = null
       small.dispose()
+      walruses.dispose()
       disposed = true
       unregisterWildlife()
       unregisterMarks()
@@ -774,6 +788,7 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
     },
   }
   const small = smallLife(ctx, group, () => leadsNow, () => pod, () => family)
+  const walruses = walrusLife(ctx, group, () => haul, mobile, SEAL_LEVELS, syncField, releaseField)
   active = handle
   return handle
 }
