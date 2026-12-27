@@ -95,8 +95,8 @@ export function newEmberlingFrame(): EmberlingFrame {
   }
 }
 
-/** Seconds between the pack's shared head tilts, and between one member's hops. */
-const TILT_EVERY = 5.2, HOP_EVERY = 7.3
+/** The pack's shared head tilts and its hops in one round. Whole numbers, or the last is cut short as the round starts over. */
+const TILTS = 18, HOPS = 13
 const TAU = Math.PI * 2
 
 
@@ -106,8 +106,11 @@ export function emberlingPose(plan: CreaturePlan, index: number, t: number, grou
   const look = frame.look, safe = t, clock = mod(t+group.phase, group.cycle)
   creaturePose(plan,0,index,t,ground,pose)
   const napping = pose.rest > 0 ? ease(Math.min(pose.since-1,pose.until-1.5)/2.4) : 0
-  const standing = pose.moving ? 0 : 1
   const pace = clamp01(pose.speed / (EMBERLING.fast.speed * scale))
+  // What it does standing fades in once it has stopped and is gone before it steps off. What goes with its steps
+  // comes and goes with its speed: a round on the spot has footfalls but gets nowhere, so no bob belongs to it (#1148).
+  const standing = pose.moving ? 0 : ease(Math.min(pose.since, pose.until) / .35)
+  const going = ease(pace / .17)
   const own = (member.seed >>> 0) % 628 / 100
   const lookout = pose.look, bathing = pose.graze
 
@@ -115,17 +118,17 @@ export function emberlingPose(plan: CreaturePlan, index: number, t: number, grou
   // At a run the bob goes and the neck reaches out.
   const step = mod(2 * pose.stride + .2, 1)
   const hold = step < .68 ? .5 - step / .68 : -.5 + ease((step - .68) / .32)
-  const bobbing = (1 - standing) * (1 - ease((pace - .45) / .4))
+  const bobbing = going * (1 - ease((pace - .45) / .4))
   look.pace = pace
   look.thrust = .1 * scale * hold * bobbing
-  look.neck = .45 + .3 * pace * (1 - standing)
+  look.neck = .45 + .3 * pace
   look.headPitch = .05 * pace
   look.headYaw = 0
   look.tilt = 0
   look.dip = 0
   look.jaw = 0
   // The tail swings against the legs, wider the faster it goes, and rides higher at a run.
-  look.tailYaw = (1 - standing) * (.12 + .3 * pace) * Math.sin(TAU * pose.stride + Math.PI)
+  look.tailYaw = going * (.12 + .3 * pace) * Math.sin(TAU * pose.stride + Math.PI)
   look.tailPitch = .08 + .2 * pace + .05 * standing * Math.sin(safe * .9 + own)
   look.tailWrap = 0
   look.curl = 0
@@ -148,18 +151,19 @@ export function emberlingPose(plan: CreaturePlan, index: number, t: number, grou
     look.crest = Math.max(look.crest, .35 * lookout)
     const seed = group.members[0].seed
     const facing = .72*Math.sin(.58*safe)
-    const beat = Math.floor(clock / TILT_EVERY), into = clock - beat * TILT_EVERY
+    const every = group.cycle / TILTS, beat = Math.floor(clock / every), into = clock - beat * every
     const tilting = unit(beat, 9, seed) < .72 ? ease(Math.min(into - .2, 2.6 - into) / .22) : 0
     const side = unit(beat, 13, seed) < .5 ? -1 : 1
     // Between tilts each scans a little on its own; for a tilt all five face the same way.
-    look.headYaw = lookout * (facing * (.55 + .45 * tilting) + (1 - tilting) * .45 * Math.sin(safe * .6 + own))
+    look.headYaw += (facing * (.55 + .45 * tilting) + (1 - tilting) * .45 * Math.sin(safe * .6 + own) - look.headYaw) * lookout
     // All five hold the question for a beat, then try the other ear.
     const reverse = ease((into - 1.16) / .24)
     look.tilt = lookout * tilting * side * .61 * (1 - 2 * reverse)
     look.crest = Math.max(look.crest, lookout * tilting * .9)
     // One of them hops for a better view: a crouch, a spring, arms out, a soft landing.
-    const turn = Math.floor(clock / HOP_EVERY), air = clock - turn * HOP_EVERY - 1.2
-    if (hash2(turn, 21, seed) % group.members.length === index && pose.since > 2 && pose.until > 3) {
+    const apart = group.cycle / HOPS, turn = Math.floor(clock / apart), air = clock - turn * apart - 1.2
+    // Judged as it was when the crouch began, so that no hop is broken off in the air.
+    if (hash2(turn, 21, seed) % group.members.length === index && pose.since - air > 2.3 && pose.until + air > 3.6) {
       if (air > -.3 && air < 0) pose.y -= .05 * scale * Math.sin(Math.PI * (air + .3) / .3) * lookout
       else if (air >= 0 && air < .5) hop = Math.sin(Math.PI * air / .5) * lookout
       look.arms = Math.max(look.arms, ease((air + .15) / .2) * ease((.6 - air) / .2) * lookout)
