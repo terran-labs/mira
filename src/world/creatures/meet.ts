@@ -165,6 +165,8 @@ export interface MeetSeat {
   /** Where its face shows, and in how many seconds. */
   aim: Place
   up: number
+  /** How much of it stands out of the water then, metres: how large it is in the picture. */
+  shows: number
 }
 
 /** A creature's height from its own skeleton: on four legs the head is carried a little above the shoulder, on two the body stands on the hips. */
@@ -1584,7 +1586,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       ?? seat.places.slice(SEATS).concat(number === undefined ? seat.places : []).map(place => seatAfloat(place, seat.aim, ground, shape, others)).find(Boolean)
     if (!best) return { animal: { x: here.x, y: here.y, z: here.z }, home, hour }
     const beside = seat.places.filter(p => off(p, best) >= APART && others.every(other => off(p, other) >= APART)).slice(0, 6).map(({ x, z }) => ({ x: near(x), z: near(z) }))
-    return reply(seat.aim, best, `afloat, ${best.distance.toFixed(0)} m from number ${seat.who + 1}, ${seat.up > 0 ? `up in ${seat.up.toFixed(0)} s` : 'who is up'}`, undefined, about, beside)
+    return reply(seat.aim, best, `afloat, ${best.distance.toFixed(0)} m from number ${seat.who + 1}, ${seat.up > 0 ? `up in ${seat.up.toFixed(0)} s` : 'who is up'}, ${seat.shows.toFixed(1)} m of it out of the water`, undefined, about, beside)
   }
   // A second look under the lifting cover is already at the animal. Looking ten seconds
   // further ahead again can put a fast skimmer sixty metres beyond a perfectly good lens.
