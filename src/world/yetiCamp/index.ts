@@ -61,11 +61,11 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // and defer distant caves (e.g. 807 m away on Glacial 526290) into warmCpuDuringBatch
   // (overlapping async GPU shader compilation) with a synchronous proximity fallback (#1424).
   const initialEye = game.camera?.position
-  const pad = data.layout.spawns[0]
+  const pad = data.layout?.spawns?.[0]
   const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
   const refZ = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.z : (pad?.z ?? 0)
   const nearInitial = !sanctuary || typeof game.add !== 'function' || !Number.isFinite(refX + refZ)
-    || Math.hypot(nearestImage(sanctuary.hearthX, refX, size) - refX, nearestImage(sanctuary.hearthZ, refZ, size) - refZ) < (mobile ? 480 : 850) * faunaRange.value
+    || Math.hypot(nearestImage(sanctuary.hearthX, refX, size) - refX, nearestImage(sanctuary.hearthZ, refZ, size) - refZ) < 320 * faunaRange.value
   let caveVillage: YetiCaveVillageHandle | null = nearInitial ? yield* caveVillageSteps(ctx, family) : null
   let caveVillageWork: Generator<SliceStep, YetiCaveVillageHandle | null> | null = nearInitial || !sanctuary ? null : caveVillageSteps(ctx, family)
   let releaseHiddenWarm: (() => void) | null = null

@@ -31,7 +31,12 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const top = new THREE.Group()
     const batch = new FaunaBatch()
     const palette = materials(true, true)
-    const makeGeo = () => new THREE.BoxGeometry(0.4, 0.4, 0.4).toNonIndexed()
+    const makeGeo = () => {
+      const g = new THREE.BoxGeometry(0.4, 0.4, 0.4)
+      const count = g.attributes.position.count
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(0.5), 3))
+      return g
+    }
 
     const hiddenRoot = joint(top, 'Hidden animal')
     hiddenRoot.visible = false
