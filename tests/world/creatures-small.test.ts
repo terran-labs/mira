@@ -1,11 +1,59 @@
 import * as THREE from 'three/webgpu'
 import { expect, it } from 'vitest'
-import { CREATURE_ACTIVITIES, planCreatures } from '../../src/world/creatures/plan'
-import { REACH, legReach, creatureHip, creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { applyCreaturePose, type CreatureRig } from '../../src/world/creatures/rig'
-import { lookout, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { CREATURE_ACTIVITIES, planCreatures, type CreatureMember } from '../../src/world/creatures/plan'
+import { REACH, legReach, creatureHip, creaturePose, newCreaturePose, settlePose, standPose } from '../../src/world/creatures/pose'
+import { applyCreatureLegs, applyCreaturePose, trunkHeight, type CreatureRig } from '../../src/world/creatures/rig'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { valleyHopper } from '../../src/world/creatures/worldFauna/rabbitChipmunk'
+import { materials, randomStream } from '../../src/world/creatures/worldFauna/sculpt'
+import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
+import { lookout, SIERRA_CHIPMUNK, SIERRA_COTTONTAILS, sitUp, smallGroupsIn, swimHome, swimmingBeaverGroup } from '../../src/world/creatures/worldFauna/speciesSmall'
 import { worldFaunaCover } from '../../src/world/creatures/worldFauna/cover'
 import { WATER, sierraWorld } from './sierraWorlds'
+
+it.each([false,true])('keeps the hind soles on the ground as the small animals sit up, phone %s', mobile => {
+  for (const kind of ['cottontail','kit','chipmunk'] as const) {
+    const spec = kind === 'chipmunk' ? SIERRA_CHIPMUNK.members[0] : SIERRA_COTTONTAILS.members[Number(kind === 'kit')]
+    const member: CreatureMember = { spec, legs:[], x:0, z:0, hx:1, hz:0, seed:373048 }
+    const { legs } = spec.species
+    const top = new THREE.Group(), root = new THREE.Group()
+    root.name = kind
+    root.scale.setScalar(spec.scale)
+    top.add(root)
+    const batch = new FaunaBatch(), palette = materials(mobile)
+    try {
+      const body = valleyHopper({ mobile, batch, palette, random:randomStream(member.seed) },root,kind,legs,trunkHeight(member))
+      batch.build(top,palette.fur,palette.polished,false)
+      const flat = () => 0, pose = newCreaturePose(legs.length), point = new THREE.Vector3()
+      for (const alert of [0,.5,1]) {
+        standPose(member,member,flat,pose)
+        settlePose(member,flat,pose)
+        const look = { alert, turn:0, pace:0, stride:0, feed:0, rest:0 }
+        body.posture(pose,member,look)
+        applyCreaturePose(body.rig,member,pose)
+        body.animate(.5,look)
+        applyCreatureLegs(body.rig,member,pose)
+        top.updateMatrixWorld(true)
+        // Test the visible skin. A planted bone alone can hide a floating or missing paw.
+        for (const level of ['near','middle','far']) {
+          const mesh = top.getObjectByName(kind + ', ' + level + ' coat') as THREE.SkinnedMesh
+          const at = skinPlacer(mesh,new THREE.Matrix4())
+          const { skinIndex, skinWeight } = mesh.geometry.attributes
+          legs.forEach((leg,j) => {
+            if (leg.fore) return
+            const foot = body.rig.legs[j].foot
+            let lowest = Infinity
+            for (let i=0; i<skinIndex.count; i++) {
+              if (mesh.skeleton.bones[skinIndex.getX(i)] === foot && skinWeight.getX(i) > .5)
+                lowest = Math.min(lowest,at(i,point).y)
+            }
+            expect(Math.abs(lowest),kind+' '+level+' '+foot.name).toBeLessThan(leg.ankle*spec.scale/2)
+          })
+        }
+      }
+    } finally { batch.dispose(); palette.dispose() }
+  }
+})
 
 // What a player would see as a bug in Alpine's small animals (#762): one that stands on its
 // spot forever, a paw that skates or a leg that cannot reach it, a body or paw that jumps, an
