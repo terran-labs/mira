@@ -271,7 +271,7 @@ export function createVehicleSwapper(
       const vehicle = createVehicle(game, terrain, kind, player.object.position, 0, config)
       vehicle.setParked(true)
       vehicle.isLocal = true
-      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim)
+      vehicle.setColors(player.colors.body, player.colors.accent, player.colors.trim, player.colors.skin)
       cache.set(key, vehicle)
       return vehicle
     } catch (error) {
@@ -417,7 +417,7 @@ export function createVehicleSwapper(
         next.id = previous.id
         next.name = previous.name
         next.spawnSlot = previous.spawnSlot
-        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim)
+        next.setColors(previous.colors.body, previous.colors.accent, previous.colors.trim, previous.colors.skin)
         next.wind.copy(previous.wind)
         Object.assign(next.input, previous.input)
         if (baseKind !== prevBaseKind || baseKind === 'cyber') {

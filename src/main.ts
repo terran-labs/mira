@@ -447,8 +447,8 @@ async function main(): Promise<void> {
     if (kind === 'buggy' || kind === 'buggy-syn3h') await firstWorld.pieces(buggyTemplateSteps())
     player = createVehicle(game, terrain, kind, spawn.position, spawn.heading, initialConfig)
     player.isLocal = true
-    const tint = tintFor(choice, player.kind)
-    player.setColors?.(tint.body, tint.accent, tint.trim)
+    const tint = { ...tintFor(choice, player.kind), skin: choice.skinColor }
+    player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     game.add(player, 'Player vehicle')
     // Everything that follows the player reads it from this slot, so the vehicle can be changed
     // in place without rebuilding those systems. `player` is only the vehicle spawned first.
@@ -941,8 +941,8 @@ async function main(): Promise<void> {
     }
     const name = shell.playerName
     player.name = name
-    const tint = shell.entryTint()
-    player.setColors?.(tint.body, tint.accent, tint.trim)
+    const tint = { ...shell.entryTint(), skin: shell.skinColor }
+    player.setColors?.(tint.body, tint.accent, tint.trim, tint.skin)
     let chat: ChatCard | undefined
     const pendingVoice: { current: { body: HTMLElement; summary: () => string } | null } = { current: null }
     let notifyVoice: (() => void) | undefined

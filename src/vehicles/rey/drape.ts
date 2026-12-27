@@ -1,9 +1,9 @@
+import { DEFAULT_SKIN } from '../../../shared/protocol'
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import type { ReyPoseInput, ReyRig } from './ReyRig'
 
 const LINEN = '#eee0c8'
-const SKIN = '#f2982c'
 const COLLAR = { y: 0.451, z: 0.005, radiusX: 0.119, radiusZ: 0.113, halfArc: 2.13 }
 const DETAIL = [
   { width: 26, shoulder: 6, drop: 11, rings: 11, sides: 10 },
@@ -126,17 +126,17 @@ export class ReyDrape {
     this.object.name = 'rey-drape'
     this.object.castShadow = true
     this.object.receiveShadow = true
-    this.setColors(LINEN, SKIN)
+    this.setColors(LINEN, DEFAULT_SKIN)
     this.update({
       dt: 0, speed: 0, forwardSpeed: 0, lateralSpeed: 0, verticalSpeed: 0,
       grounded: true, steer: 0, boardBlend: 0, bankRad: 0, glideBlend: 0, towed: false, crouch: 0,
     })
   }
 
-  setColors(body: string, accent: string, trim?: string): void {
+  setColors(body: string, skinHex: string, trim?: string): void {
     const linen = new T.Color(LINEN).lerp(new T.Color(body), 0.24)
     const binding = linen.clone().lerp(new T.Color(trim ?? 0xbea27c), 0.22)
-    const skin = new T.Color(accent)
+    const skin = new T.Color(skinHex)
     const sample = new T.Color()
     const { width, shoulder, drop, sides } = this.detail
     for (let i = 0; i < this.tailStart; i++) {

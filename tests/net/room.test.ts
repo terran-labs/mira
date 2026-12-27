@@ -5,7 +5,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
-import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
 import { knownPlayers } from './known-players'
@@ -389,6 +389,22 @@ describe('Room identity', () => {
     // An unknown kind is rejected; jet, hovercraft and tank are real kinds now.
     send(b.peer, { type: 'profile', kind: 'submarine' })
     expect(a.peer.all('profile').length).toBe(1)
+  })
+
+  it('relays skin independently and clears a custom tone when orange is selected', () => {
+    const a = join('A', {}, { colors: ['#112233', '#445566'], trim: '#123456', skin: '#AABBCC' })
+    const b = join('B')
+    const c = join('C', {}, { skin: 'invalid', largeWelcome: true })
+    const players = c.peer.last('welcome')!.players
+    expect(players[0].skin).toBe('#aabbcc')
+    expect(players[1].skin).toBeUndefined()
+    expect(players[2].skin).toBeUndefined()
+    send(a.peer, { type: 'profile', skin: '#21bfad' })
+    expect(b.peer.last('profile')!.player).toMatchObject({ colors: ['#112233', '#445566'], trim: '#123456', skin: '#21bfad' })
+    send(a.peer, { type: 'profile', trim: '#445577' })
+    expect(b.peer.last('profile')!.player.skin).toBe('#21bfad')
+    send(a.peer, { type: 'profile', skin: DEFAULT_SKIN })
+    expect(b.peer.last('profile')!.player.skin).toBeUndefined()
   })
 
   it('carries the trim colour beside the pair, absent for gloss black and for older clients (issue 529)', () => {

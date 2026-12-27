@@ -1,3 +1,4 @@
+import { readVehicleChoice } from '../../ui/VehicleChoice'
 import { GeckoDriver } from '../../vehicles/drivers/GeckoDriver'
 import { OMEGA_SEAT, OMEGA_WHEEL } from '../../vehicles/omega/omegaBody'
 import { waitForLabRelease } from './lifetime'
@@ -53,7 +54,7 @@ export async function mountNpcs(panel: HTMLElement, query: URLSearchParams, sign
       build: () => {
         const [sx, sy, sz] = OMEGA_SEAT
         const [wx, wy, wz] = OMEGA_WHEEL
-        const pilot = new GeckoDriver({ wheel: [wx - sx, wy - sy, wz - sz] })
+        const pilot = new GeckoDriver({ skin: readVehicleChoice().skinColor, wheel: [wx - sx, wy - sy, wz - sz] })
         pilot.object.rotation.y = Math.PI // Face the studio's opening camera.
         return {
           object: pilot.object,
