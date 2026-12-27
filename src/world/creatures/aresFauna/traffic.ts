@@ -1,8 +1,8 @@
-import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, ESCORT_SECONDS, toQuarters, type CreatureEvent } from '../../../../shared/creatureEvents'
+import { CREATURE_ASIDE, CREATURE_EVENT_LEAD, CREATURE_PLANS, ESCORT_SECONDS, creatureKey, toQuarters, type CreatureEvent } from '../../../../shared/creatureEvents'
 import { nearestImage, wrapCoord } from '../../../../shared/wrap'
-import { creatureKept, creatureRoom, takeCreatureEvent } from '../events'
+import { creatureKept, creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../events'
 import type { WorldPerson } from '../../people'
-import { TUMBLERS, type AresPlan, type Segment } from './plan'
+import { ARES, TUMBLERS, type AresPlan, type Segment } from './plan'
 
 interface Point { x: number; z: number }
 export interface Park extends Point { radius: number; anchor: Point }
@@ -34,58 +34,77 @@ function reach(v: WorldPerson) {
  * even if its copy of the car has yet to settle on the other side of the track. */
 export function parking(site: AresPlan['site'], size: number, ground: (x: number, z: number) => number) {
   const key = CREATURE_PLANS.aresTumblers
+  const slots = Array.from({ length: TUMBLERS }, (_, member) => creatureKey({ plan: key, group: 0, member }))
   const claims: (CreatureEvent | undefined)[] = []
   const stops = new Map<number, Point & { retry: number; seen: number }>()
   const cars: Park[] = []
+  let epoch = -1, welcomed = -Infinity
+  const arrived = new Set<number>()
 
-  return function update(now: number, vehicles: readonly WorldPerson[], file: readonly { state: Point }[], speed: (id: number) => number) {
+  return function update(now: number, vehicles: readonly WorldPerson[], file?: readonly { state: Point }[],
+    tracks?: ReadonlyMap<number, Driver & { speed: number; braking: number }>) {
     const room = creatureRoom()
-    for (let i = 0; i < TUMBLERS; i++) {
-      const e = room && (takeCreatureEvent(key, 0, i, now) ?? claims[i])
-      claims[i] = e && e.end > now ? e : undefined
+    if (epoch !== creatureRoomEpoch) {
+      epoch = creatureRoomEpoch; welcomed = now
+      stops.clear(); arrived.clear()
     }
+    for (let i = 0; i < slots.length; i++) claims[i] = room && currentCreatureEvent(slots[i], now)
     let n = 0
     for (const v of vehicles) {
-      if (!Number.isFinite(v.x + v.y + v.z) || speed(v.id) > .45) continue
+      if (!Number.isFinite(v.x + v.y + v.z)) continue
       const x = nearestImage(v.x, site.x, size), z = nearestImage(v.z, site.z, size)
-      const radius = reach(v) + 1.6
-      if (hypot(x - site.x, z - site.z) > site.radius + radius || abs(v.y - ground(x, z)) > radius) continue
+      const radius = max(4.2, reach(v) + 1.6)
+      if (hypot(x - site.x, z - site.z) > site.radius + radius + 10 || abs(v.y - ground(x, z)) > radius) continue
+      const track = tracks?.get(v.id), speed = track?.speed ?? hypot(v.vx ?? 0, v.vz ?? 0)
+      const agreed = room && claims.find(e => e?.who === v.id)
+      if (room) arrived.add(v.id)
       let stop = stops.get(v.id)
+      const slow = speed < .65
+      // Anticipate a braking driver's stopping point while there is time to
+      // turn. A car accelerating out of the way leaves the detour in place
+      // until the back wheels have cleared it.
+      const predict = track && speed < 8 && track.braking > 2 ? speed / (2 * track.braking) : 0
+      if (!stop && !slow && !agreed && !predict) continue
       if (!stop) {
-        stop = { x, z, retry: -Infinity, seen: now }
+        stop = { x: x + (track?.vx ?? 0) * predict, z: z + (track?.vz ?? 0) * predict, retry: -Infinity, seen: now }
         stops.set(v.id, stop)
       }
-      stop.seen = now
-      if (room) {
-        const agreed = claims.find(e => e?.who === v.id)
-        if (agreed) {
-          stop.x = nearestImage(agreed.x / 4, site.x, size)
-          stop.z = nearestImage(agreed.z / 4, site.z, size)
-        } else if (now >= stop.retry && room.speaksFor(v.id)) {
-          const start = now + CREATURE_EVENT_LEAD
-          let member = -1, best = radius + 16
-          for (let i = 0; i < file.length; i++) {
-            const p = file[i].state, d = hypot(x - p.x, z - p.z)
-            if (d < best && !claims[i] && creatureKept(key, 0, i, v.id, now, start) !== undefined) {
-              best = d; member = i
-            }
-          }
-          if (member >= 0) {
-            room.send({ plan: key, group: 0, member, who: v.id, kind: CREATURE_ASIDE, start, end: start + 20,
-              x: toQuarters(wrapCoord(x, size)), z: toQuarters(wrapCoord(z, size)) })
-            stop.retry = start + 2
+      if (agreed) {
+        stop.x = nearestImage(agreed.x / 4, site.x, size)
+        stop.z = nearestImage(agreed.z / 4, site.z, size)
+      } else if (room && slow && file && now >= stop.retry && room.speaksFor(v.id)) {
+        const start = now + CREATURE_EVENT_LEAD
+        let member = -1, best = radius + 16
+        for (let i = 0; i < file.length; i++) {
+          const p = file[i].state, d = hypot(x - p.x, z - p.z)
+          if (d < best && !claims[i] && creatureKept(key, 0, i, v.id, now, start) !== undefined) {
+            best = d; member = i
           }
         }
+        if (member >= 0) {
+          room.send({ plan: key, group: 0, member, who: v.id, kind: CREATURE_ASIDE, start, end: start + 20,
+            x: toQuarters(wrapCoord(x, size)), z: toQuarters(wrapCoord(z, size)) })
+          stop.retry = start + 2
+        }
       }
-      // Keep the chosen side through a slow crossing. The extra metre covers
-      // drift and wire rounding. Beyond it carry the circle with the hull.
       const d = hypot(x - stop.x, z - stop.z)
-      if (d > radius) { stop.x = x; stop.z = z }
-      const follow = d > 1 ? 1 - 1 / d : 0
+      if (!slow && !predict && d > radius + 2) continue
+      if (slow && d > radius * 3) { stop.x = x; stop.z = z }
+      stop.seen = now
+      // Keep the side chosen on arrival even if the car creeps right through
+      // the centre line. The last metre of the margin covers interpolation.
+      const follow = slow && d > 1 ? 1 - 1 / d : 0
       const car = cars[n++] ??= { x, z, radius, anchor: stop }
       car.x = stop.x + (x - stop.x) * follow
       car.z = stop.z + (z - stop.z) * follow
       car.anchor = stop; car.radius = radius
+    }
+    // The welcome can precede the first vehicle state. The record supplies
+    // the same nominal Buggy clearance until the actual hull is available.
+    if (room && now - welcomed < 1) for (const e of claims) {
+      if (!e || arrived.has(e.who)) continue
+      const x = nearestImage(e.x / 4, site.x, size), z = nearestImage(e.z / 4, site.z, size)
+      cars[n++] = { x, z, radius: 4.2, anchor: { x, z } }
     }
     for (const [id, stop] of stops) if (stop.seen !== now) stops.delete(id)
     cars.length = n
@@ -102,7 +121,8 @@ function mergeParks(out: Park[]) {
     const a = out[i]
     for (let j = i + 1; j < out.length; j++) {
       const b = out[j], dx = b.x - a.x, dz = b.z - a.z, d = hypot(dx, dz)
-      if (d >= a.radius + b.radius) continue
+      // A gap narrower than a standing tumbler is not a passage either.
+      if (d >= a.radius + b.radius + 1.08) continue
       const r = max(a.radius, b.radius, (d + a.radius + b.radius) / 2)
       if (d > 0) { a.x += dx * (r - a.radius) / d; a.z += dz * (r - a.radius) / d }
       a.radius = r; a.anchor = a
@@ -144,7 +164,7 @@ export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[
     const cross = ax * bz - az * bx, dot = ax * bx + az * bz
     const alpha = acos(min(1, r / hypot(ax, az))), beta = acos(min(1, r / hypot(bx, bz)))
     // A car creeping across the line must not reverse the arc midway.
-    const side = ux * (car.anchor.z - s.az[i]) - uz * (car.anchor.x - s.ax[i]) < 0 ? -1 : 1
+    const side = ux * (car.anchor.z - s.az[i]) - uz * (car.anchor.x - s.ax[i]) < -.25 ? -1 : 1
     const sweep = abs(atan2(cross, dot))
     const angle = (side * cross < 0 ? 2 * Math.PI - sweep : sweep) - alpha - beta
     const u = (along - lo) / (hi - lo)
@@ -162,20 +182,59 @@ export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[
   }
 }
 
+type Position = Point & { y: number }
+
+/** If the driver brakes halfway through a roll, reach the new arc over
+ * several frames. Spend the same travel budget uphill as on flat ground.
+ * Roll round the edge instead of cutting a chord through a parked car. */
+export function joinRoll(p: Position & { yaw: number; speed: number }, from: Position, cars: readonly Park[],
+  dt: number, ground: (x: number, z: number) => number) {
+  const step = dt * ARES.tumbleLimit
+  let dx = p.x - from.x, dz = p.z - from.z
+  if (hypot(dx, dz, p.y - from.y) <= step) return
+  for (const car of cars) {
+    const x = from.x - car.x, z = from.z - car.z, d = hypot(x, z)
+    const radius = car.radius - .1
+    if (d < 1e-6 || d > car.radius + step || dx * x + dz * z >= 0) continue
+    const f = min(1, step / hypot(dx, dz))
+    if (hypot(x + f * dx, z + f * dz) >= radius) continue
+    const side = x * dz - z * dx < 0 ? -1 : 1
+    dx = -side * z; dz = side * x
+  }
+  let scale = min(1, step / hypot(dx, dz))
+  for (let k = 0; k < 4; k++) {
+    const x = from.x + dx * scale, z = from.z + dz * scale, y = ground(x, z)
+    const d = hypot(x - from.x, z - from.z, y - from.y)
+    if (d <= step + 1e-9) {
+      p.x = x; p.y = y; p.z = z
+      p.yaw = atan2(-dz, dx); p.speed = d / dt
+      return
+    }
+    scale *= .995 * step / d
+  }
+  p.x = from.x; p.y = from.y; p.z = from.z; p.speed = 0
+}
+
 /** Only climb. Keep the plan view on the shared path, including the final glide
  * down to the night ring. A blocked landing place stays airborne until clear. */
-export function overfly(p: Point & { y: number; settle: number; amplitude: number }, vehicles: readonly WorldPerson[], size: number) {
+export function overfly(p: Position & { settle: number; amplitude: number }, vehicles: readonly WorldPerson[], size: number, dt: number, previous?: Position) {
   const low = p.y
   for (const v of vehicles) {
     if (!Number.isFinite(v.x + v.y + v.z)) continue
     const dx = nearestImage(v.x, p.x, size) - p.x, dz = nearestImage(v.z, p.z, size) - p.z
-    const r = reach(v), climb = 9 + .35 * hypot(v.vx ?? 0, v.vz ?? 0)
-    const gap = hypot(dx, dz) - r - 1.5
-    if (gap >= climb || abs(v.y - low) > r + 2) continue
-    const share = min(1, 1 - gap / climb)
+    const r = reach(v), climb = (9 + .35 * hypot(v.vx ?? 0, v.vz ?? 0)) * (1 - p.settle)
+    const gap = hypot(dx, dz) - r - 1.05
+    if (gap >= climb) continue
+    const vertical = 1 - smooth((abs(v.y - low) - r - 1) / 4)
+    const share = vertical * (gap < 0 ? 1 : 1 - gap / climb)
     // Even the lowered wing clears the roof. A Zorb's top is a full radius up.
     const height = v.y + max(1.5, r) + .85
     p.y = max(p.y, low + (height - low) * share * share * (3 - 2 * share))
+  }
+  if (previous) {
+    // Only altitude is local. Leave the shared horizontal flight intact.
+    const vertical = sqrt(max(0, (dt * ARES.flightLimit) ** 2 - (p.x - previous.x) ** 2 - (p.z - previous.z) ** 2))
+    p.y = max(previous.y - min(vertical, 10 * dt), min(previous.y + min(vertical, 18 * dt), p.y))
   }
   if (p.y > low && p.settle > 0) {
     const up = min(1, (p.y - low) / .17)

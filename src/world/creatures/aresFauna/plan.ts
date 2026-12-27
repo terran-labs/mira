@@ -37,6 +37,10 @@ export const TUMBLER_RADIUS = .25
 export const ARES = {
   /** Curling up, and opening again. */
   furl: 1.1,
+  // The original maximum steps on a tenth-second sample are 1 and 3 metres.
+  // Hold them at other frame rates as well, including a vehicle detour.
+  tumbleLimit: 10,
+  flightLimit: 30,
   /** Mean speed of a roll and of the trot back up the dune, m/s. */
   rollSpeed: 4.6,
   trotSpeed: 1.7,
