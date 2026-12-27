@@ -617,15 +617,17 @@ html .mira-shell .join-view > .join-actions.join-actions > button.panel-action:f
 .lobby-recovery { grid-column: 1 / -1; display: grid; justify-items: center; gap: 14px; margin-bottom: 6px; }
 .lobby-recovery p { margin: 0; font: 500 16px/1.4 system-ui, sans-serif; text-wrap: balance; }
 .lobby-recovery span { color: var(--s3-dim); font-size: 14px; }
-.mira-shell.exploration-ui .lobby-recovery button.panel-action {
-  min-height: 48px; width: 100%; border-radius: var(--glass-control-radius);
+html[data-glass-material] .mira-shell.exploration-ui .lobby-recovery button.panel-action.is-primary {
+  height: 48px; width: 100%; border-radius: var(--glass-control-radius);
   font-size: 15px; font-weight: 600; color: var(--s3-accent); background-color: var(--glass-body-on);
+  border-color: var(--holo-edge-active, var(--s3-line));
 }
 .mira-shell.galaxy-flat .galaxy-labels button:is(.galaxy-label, .galaxy-private-caption):not(#galaxy-caption) {
   position: static; transform: none; will-change: auto; opacity: 1; align-content: center;
   min-height: 44px; padding: 4px; border: 1px solid var(--s3-line-quiet); border-radius: var(--glass-control-radius);
   background: var(--glass-body); touch-action: pan-y; white-space: normal;
 }
+.mira-shell.galaxy-flat.biome-banner-open .galaxy-labels,
 .mira-shell.galaxy-flat .saved-moons, .mira-shell.galaxy-flat .galaxy-world-focus-ring { display: none; }
 .mira-shell.galaxy-flat:not(.lobby-twins) .galaxy-label:nth-child(3n + 1 of .galaxy-label):nth-last-child(1 of .galaxy-label) { grid-column: 2; }
 /* Override even a previous frame's inline projection during a mid-session outage. */

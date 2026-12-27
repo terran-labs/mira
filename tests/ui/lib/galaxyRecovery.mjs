@@ -38,6 +38,14 @@ export async function verifyLobbyRecovery(browser, base, out) {
       assert.equal(await page.locator('.recovery-sky').count(), 1)
       await page.screenshot({ path: out + '/' + view + '-outage.png' })
       for (const label of await page.locator('.galaxy-label').all()) await label.click({ trial: true, timeout: 4000 })
+      const desert = page.locator('.galaxy-label[data-world="desert"]')
+      if (touch) await desert.tap()
+      else await desert.click()
+      const close = page.getByRole('button', { name: 'Close biome details' })
+      await close.waitFor({ timeout: 8000 })
+      if (touch) await close.tap()
+      else await close.click()
+      await retry.waitFor()
       const attempts = await page.evaluate(() => { window.refuse = false; return window.attempts })
       console.log(view, 'outage after', attempts, 'attempts')
       if (view === 'tablet') await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
@@ -58,6 +66,12 @@ export async function verifyLobbyRecovery(browser, base, out) {
       await page.waitForFunction(() => window.mira.shell.galaxy.painted >= window.mira.planets.lobbyOrbitPlanets().length, null, { timeout: 45000 })
       assert.equal(await page.evaluate(() => !!window.sawFallback), false)
       assert.ok(await page.evaluate(() => window.attempts > 1))
+      // Let the opening wordmark finish fading in before the review frame.
+      const fade = await page.evaluate(async () => (await import('/src/ui/galaxy/opening.ts')).WORDMARK_FADE_SECONDS)
+      await page.waitForFunction(seconds => {
+        const g = window.mira.shell.galaxy
+        return g.settled && (g.markStart === null || g.present.now - g.markStart >= 1000 * seconds)
+      }, fade)
       await page.screenshot({ path: out + '/' + view + '-recovered.png' })
       console.log(view, 'automatic recovery', await page.evaluate(() => window.mira.shell.graphics))
 
