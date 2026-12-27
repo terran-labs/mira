@@ -70,9 +70,9 @@ describe('Alpine lake-bed underwater GroundPools (#1372)', () => {
     snapSeaLevel()
     const data = sharedTerrain(373048, currentTerrainSettings())
     const sampler = new HeightSampler(data)
-    const lake = data.inlandLakes.find(l => Math.hypot(l.x - 864, l.z + 727) <= l.radius)
+    const lake = data.inlandLakes?.find(l => Math.hypot(l.x - 864, l.z + 727) <= l.radius)
     expect(lake, 'Alpine 373048 deepest inland lake containing (864, -727)').toBeDefined()
-    const lakeLevel = lake!.level
+    const lakeLevel = lake!.surface
     const bedAt = (x: number, z: number) => sampler.heightAt(x, z)
     const waterTopAt = (x: number, z: number) => Math.max(bedAt(x, z), lakeLevel)
 
