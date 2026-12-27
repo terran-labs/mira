@@ -203,7 +203,7 @@ describe('crash and health reports', () => {
     expect(beaconMock).not.toHaveBeenCalled()
   })
 
-  it('sends only bounded first-entry facts without the player, campaign, room, cookies or referral URL (#1134)', () => {
+  it.each([[15_000, 15], [15_001, 16]])('sends only bounded first-entry facts at %i ms without identity, room or cookies (#1134)', (ms, seconds) => {
     const post = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }))
     vi.stubGlobal('navigator', { webdriver: false, userAgent: 'Chrome', maxTouchPoints: 0 })
     vi.stubGlobal('fetch', post)
@@ -211,7 +211,7 @@ describe('crash and health reports', () => {
     setReportTransport(defaultReportTransport)
     try {
       expect(post).not.toHaveBeenCalled()
-      reportEntry('done', 15_001, 'webgpu')
+      reportEntry('done', ms, 'webgpu')
       reportEntry('giveup', 32_000, 'webgl')
       expect(post).toHaveBeenCalledOnce()
       const [url, init] = post.mock.calls[0]
@@ -220,7 +220,7 @@ describe('crash and health reports', () => {
       const raw = String(init?.body)
       expect(new TextEncoder().encode(raw).length).toBeLessThan(160)
       expect(JSON.parse(raw)).toEqual({
-        type: 'event', kind: 'entry_done', attempt: 16, backend: 'webgpu', device: 'desktop', build: expect.any(String),
+        type: 'event', kind: 'entry_done', attempt: seconds, backend: 'webgpu', device: 'desktop', build: expect.any(String),
       })
     } finally { setReportContext(() => ({})) }
   })

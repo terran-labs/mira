@@ -382,9 +382,13 @@ it('opens play after preparation stalls and prevents a late system from drawing'
     async warmCovered(warm: CoveredWarm) { await waiting; warm.draw() },
   }], async () => {})
   shell.game.backend = 'webgpu'
+  // The stall deadline restarts on progress. Elapsed time also includes the work before the stall.
+  const start = performance.now()
+  const elapsed = entering.then(() => performance.now() - start)
   await vi.advanceTimersByTimeAsync(16_000)
-  await entering
-  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', attempt: 15 })])
+  const duration = await elapsed
+  expect(duration).toBeGreaterThanOrEqual(15_000)
+  expect(sent).toEqual([expect.objectContaining({ kind: 'entry_giveup', attempt: Math.ceil(duration / 1000) })])
   expect(shell.game.holdDraws).toBe(false)
   expect(shell.closeMenu).toHaveBeenCalledOnce()
   const calls = render.mock.calls.length
