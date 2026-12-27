@@ -3,7 +3,7 @@ import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { Ground } from '../worldFauna/sculpt'
 import { CHEST, lengths, type Manatee } from './manateeBody'
-import type { ManateePool } from './manateeSite'
+import { POOL_RADIUS, type ManateePool } from './manateeSite'
 
 const { sin, cos, atan2, PI, hypot, min, max } = Math
 const { smoothstep, lerp } = MathUtils
@@ -20,7 +20,7 @@ export interface Visit {
 
 export function swimmer() {
   return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0,
-    last: -Infinity, previousX: 0, previousZ: 0 }
+    last: -Infinity, previousX: 0, previousZ: 0, clear: true }
 }
 type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
@@ -43,6 +43,45 @@ export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[],
   }
   if (traffic.length > 1) traffic.sort(byId)
   return traffic
+}
+
+// A radial correction against a second boat can put the calf right back
+// inside the first. The nearest free point lies on a circle, or where two
+// circles meet. Include the edge of the surveyed bed in that search.
+function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], reach: number) {
+  const limit = POOL_RADIUS - reach
+  const circles = [{ x: 0, z: 0, r: limit }]
+  for (const v of boats) {
+    if (v.y > home.water + 3) continue
+    circles.push({ x: wrapDelta(home.x, v.x, home.size), z: wrapDelta(home.z, v.z, home.size),
+      r: hull(v) + reach + .04 })
+  }
+  const x = p.x, z = p.z
+  let best = Infinity
+  function tryPoint(a: number, b: number) {
+    const distance = (a - x) ** 2 + (b - z) ** 2
+    if (distance >= best || hypot(a, b) > limit + 1e-6) return
+    for (let i = 1; i < circles.length; i++) {
+      const c = circles[i]
+      if (hypot(a - c.x, b - c.z) < c.r - 1e-6) return
+    }
+    best = distance
+    p.x = a
+    p.z = b
+  }
+  for (let i = 0; i < circles.length; i++) {
+    const a = circles[i], angle = atan2(z - a.z, x - a.x)
+    tryPoint(a.x + a.r * cos(angle), a.z + a.r * sin(angle))
+    for (let j = 0; j < i; j++) {
+      const b = circles[j], dx = b.x - a.x, dz = b.z - a.z, d = hypot(dx, dz)
+      if (!d || d > a.r + b.r || d < Math.abs(a.r - b.r)) continue
+      const u = (d * d + a.r * a.r - b.r * b.r) / (2 * d)
+      const v = Math.sqrt(max(0, a.r * a.r - u * u))
+      tryPoint(a.x + (dx * u - dz * v) / d, a.z + (dz * u + dx * v) / d)
+      tryPoint(a.x + (dx * u + dz * v) / d, a.z + (dz * u - dx * v) / d)
+    }
+  }
+  return Number.isFinite(best)
 }
 
 /** Take the inshore arc on every client, including one that just joined.
@@ -74,19 +113,17 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], re
       p.z = lerp(p.previousZ, p.z, dt * 1.35 / step)
     }
   }
-  for (let i = 0; i < 8; i++) {
-    let clear = true
-    for (const v of vehicles) {
-      if (v.y > home.water + 3) continue
-      const dx = p.x - wrapDelta(home.x, v.x, home.size), dz = p.z - wrapDelta(home.z, v.z, home.size)
-      const gap = hypot(dx, dz), keep = hull(v) + reach + .04
-      if (gap >= keep - .00001) continue
-      p.x += (gap ? dx / gap : cos(p.beat)) * (keep - gap)
-      p.z += (gap ? dz / gap : sin(p.beat)) * (keep - gap)
-      clear = false
-    }
-    if (clear) break
+  p.clear = hypot(p.x, p.z) <= POOL_RADIUS - reach
+  for (const v of vehicles) {
+    if (v.y > home.water + 3) continue
+    const dx = p.x - wrapDelta(home.x, v.x, home.size), dz = p.z - wrapDelta(home.z, v.z, home.size)
+    if (hypot(dx, dz) < hull(v) + reach + .04) { p.clear = false; break }
   }
+  if (!p.clear && !freeEdge(p, home, vehicles, reach)) {
+    p.last = -Infinity
+    return
+  }
+  p.clear = true
   p.previousX = p.x
   p.previousZ = p.z
   p.last = now
@@ -188,7 +225,10 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
 
   const x = home.x + p.x, z = home.z + p.z
   const nose = landmark(m, b.skull, .087, .034, 0)
-  const air = water(x + nose.x, z + nose.z) + .012 * k - nose.y
+  const surface = water(x + nose.x, z + nose.z)
+  // A dry cell returns negative infinity. Even a zero blend with it is NaN.
+  if (!Number.isFinite(surface)) return false
+  const air = surface + .012 * k - nose.y
   const chin = landmark(m, b.jaw, .135, -.28, 0)
   let bed = ground(x + chin.x, z + chin.z) - chin.y + .065 * k
   for (const side of [-1, 1]) {
@@ -198,5 +238,7 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
   const below = max(ground(x, z) + .64 * k, bed)
   const idle = home.water - 1.18 + .08 * sin(beat * .5) + look * .49
   const depth = lerp(lerp(idle, below, graze), air, breath)
+  if (!Number.isFinite(depth)) return false
   root.position.set(p.x, max(below, depth - (calf ? .68 * p.shelter : 0)), p.z)
+  return true
 }

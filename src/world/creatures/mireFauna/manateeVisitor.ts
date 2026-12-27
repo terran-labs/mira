@@ -14,7 +14,8 @@ export function manateeVisitor() {
   const plan = CREATURE_PLANS.mireManatees
   const key = creatureKey({ plan, group: 0, member: 0 })
   let trip: Visit | undefined, retry = -Infinity, epoch = creatureRoomEpoch
-  return (home: ManateePool, x: number, z: number, now: number, vehicles: readonly WorldPerson[]) => {
+  return (home: ManateePool, x: number, z: number, now: number, vehicles: readonly WorldPerson[],
+    liquid?: (x: number, z: number) => boolean) => {
     const room = creatureRoom()
     if (epoch !== creatureRoomEpoch) {
       trip = undefined
@@ -35,6 +36,7 @@ export function manateeVisitor() {
     let guest: WorldPerson | undefined
     for (const v of vehicles) {
       if (isBotId(v.id) || v.driving || Math.abs(v.y - home.water) > 2) continue
+      if (liquid && !liquid(v.x, v.z)) continue
       if (Math.hypot(v.vx ?? 0, v.vz ?? 0) > Math.min(.45, VISIT_STILL_SPEED)) continue
       if (wrapDistance(x, z, v.x, v.z, home.size) > NOTICE ||
           wrapDistance(home.x, home.z, v.x, v.z, home.size) > 13) continue

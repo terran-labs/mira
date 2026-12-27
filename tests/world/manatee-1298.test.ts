@@ -1,4 +1,8 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+import * as curve from '../../src/world/curve'
+import { roomSeconds } from '../../src/core/clock'
+import { setDayClock } from '../../src/world/sky/dayCycle'
+import { setSeaClock, snapSeaLevel, GLIDE_SECONDS } from '../../src/world/seaLevel'
 import * as T from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
 import type { Game, System } from '../../src/core/Game'
@@ -8,7 +12,7 @@ import { manateeSteps } from '../../src/world/creatures/mireFauna/manatees'
 import { manateeVisitor } from '../../src/world/creatures/mireFauna/manateeVisitor'
 import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { worldSeaKind } from '../../src/world/terrain/settings'
-import { params } from '../../shared/params'
+import { params, worldLavaAltitude } from '../../shared/params'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
 import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer } from '../../src/world/creatures/mireFauna/manateeRound'
@@ -226,13 +230,14 @@ it('keeps the whole family clear through every interval, including a drifting hu
   const car = (x: number, z: number, id = 1) => ({ x, z, y: 0, id, hull: 2.6 })
   const traffic: WorldPerson[] = []
   const hz = 30, frames = hz * CIRCUIT
-  for (const mode of ['parked', 'drifting', 'pair'] as const) {
+  for (const mode of ['parked', 'drifting', 'pair', 'overlap'] as const) {
     let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
     const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
     for (const at of starts) {
       const poses = lengths.map(swimmer), reversed = lengths.map(swimmer)
       const path = swim(swimmer(), home, 0, at, [])
-      const cars = mode === 'pair' ? [car(7, 0), car(0, 7, 2)] : [car(path.x, path.z)]
+      const cars = mode === 'pair' ? [car(7, 0), car(0, 7, 2)] :
+        mode === 'overlap' ? [car(5.5, 0), car(0, 0, 2)] : [car(path.x, path.z)]
       const initial = structuredClone(cars)
       const prev = poses.map(() => cars.map(() => ({ x: 0, z: 0 })))
       const visitor = manateeVisitor()
@@ -244,6 +249,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
         for (const [age, pose] of poses.entries()) {
           const oldX = pose.x, oldZ = pose.z
           swim(pose, home, age, t, traffic, trip)
+          if (!pose.clear) throw Error('No safe lane through the boats')
           if (f) step = Math.max(step, Math.hypot(pose.x - oldX, pose.z - oldZ))
           for (const [j, v] of cars.entries()) {
             const dx = pose.x - v.x, dz = pose.z - v.z
@@ -262,7 +268,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
             last.z = dz
           }
         }
-        if (mode === 'pair') {
+        if (cars.length > 1) {
           poolTraffic(home, [cars[1], cars[0]], traffic)
           reversed.forEach((p, i) => {
             swim(p, home, i, t, traffic, trip)
@@ -295,5 +301,114 @@ it('gives a late visitor the same side of a slow detour', () => {
       const arrival = swim(swimmer(), home, 0, t, visitors)
       expect(Math.hypot(arrival.x - veteran.x, arrival.z - veteran.z)).toBeLessThan(.001)
     }
+  }
+})
+
+it('returns from behind the horizon on the same side as a fresh swimmer while the hull drifts through five metres', () => {
+  const home = { x: 0, z: 0, size: 2048, water: 0, phase: 0 }
+  const poses = lengths.map(swimmer)
+  for (let i = 0; i <= 15; i++) {
+    const t = 95.75 + i / 60
+    const hull = [{ id: 1, x: 4.8 + .2 * i / 15, y: 0, z: 0, hull: 2.6 }]
+    for (const age of [0, 3]) {
+      const old = swim(poses[age], home, age, t, hull)
+      const late = swim(swimmer(), home, age, t, hull)
+      expect(Math.hypot(old.x - late.x, old.z - late.z)).toBeLessThan(.001)
+    }
+  }
+})
+
+it('cancels a local visit on an empty welcome and refuses a visitor on dry ground', () => {
+  const visitor = manateeVisitor(), home = { x: 0, z: 0, size: 2048, water: 0, phase: 0 }
+  const guests = [{ id: 1, x: -10, y: 0, z: 4 }]
+  expect(visitor(home, -4, 7, 959, guests, () => false)).toBeUndefined()
+  expect(visitor(home, -4, 7, 960, guests, () => true)).toBeDefined()
+  resetCreatureEvents()
+  expect(visitor(home, -4, 7, 961, [])).toBeUndefined()
+})
+
+it('keeps the far skin together across a tile seam and holds a paused visitor through a garden survey', async () => {
+  const { ctx, waft, ground } = marsh(562949)
+  if (!waft) throw Error('Missing garden')
+  const gardeners = { route: waft, update() {}, dispose() {} }
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const game = { scene, camera, worldInView: false, isPaused: false }
+  ctx.game = game as unknown as Game
+  const kind = worldSeaKind.value, altitude = worldLavaAltitude.value
+  let t = 960 - 85, clock = 0, frozen = false
+  ctx.liquidHeightAt = () => frozen ? -Infinity : worldLavaAltitude.value
+  params.set(worldSeaKind.def.id, 1)
+  setDayClock(() => t)
+  setSeaClock(() => clock)
+  snapSeaLevel()
+  const calls: CreatureEvent[] = []
+  setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => calls.push(e) })
+  const family = drain(manateeSteps(ctx, gardeners))
+  const horizon = vi.spyOn(curve, 'overHorizon')
+  try {
+    const home = family.home!, root = family.roots[1]
+    const top = root.parent!
+    family.bodies.now()
+    const v = { id: 1, x: home.x - 8, y: 0, z: home.z + 4 }
+    manateeVisitor()(home, home.x - 4, home.z + 7, t, [v])
+    const event = calls[0]
+    receiveCreatureEvent(event)
+    t = event.start + 14
+    camera.position.set(home.x + 45, -1, home.z)
+    family.update(1)
+    scene.updateMatrixWorld(true)
+    const held = root.position.clone()
+    const expected = manateeSkeleton(1)
+    const trip = { ...event, x: event.x / 4, z: event.z / 4 }
+    animateManatee(expected, swim(swimmer(), home, 1, t, [], trip), home, ground, ctx.liquidHeightAt)
+    expect(held.distanceTo(expected.root.position)).toBeLessThan(.001)
+    takeCreatureEvent(event.plan, 0, 0, t)
+    game.isPaused = true
+    camera.position.x += home.size
+    horizon.mockImplementation((x, z) => x !== top.position.x || z !== top.position.z)
+    family.update(2)
+    scene.updateMatrixWorld(true)
+    const far = top.children.find((m): m is T.SkinnedMesh => m instanceof T.SkinnedMesh && m.visible)!
+    for (const bone of far.skeleton.bones) {
+      const p = new T.Vector3().setFromMatrixPosition(bone.matrixWorld)
+      expect(p.distanceTo(top.position)).toBeLessThan(14)
+    }
+    horizon.mockReturnValue(false)
+    t += 1
+    gardeners.route = { ...waft }
+    family.update(3)
+    await vi.waitFor(() => expect(family.home).toBeDefined())
+    family.update(4)
+    expect(root.position.equals(held)).toBe(true)
+    expect(calls).toHaveLength(1)
+    game.isPaused = false
+    family.update(5)
+    animateManatee(expected, swim(swimmer(), home, 1, t, [], trip), home, ground, ctx.liquidHeightAt)
+    expect(root.position.distanceTo(expected.root.position)).toBeLessThan(.001)
+    frozen = true
+    family.update(6)
+    expect(top.visible).toBe(false)
+    expect(animateManatee(expected, swimmer(), home, ground, ctx.liquidHeightAt)).toBe(false)
+    expect(expected.root.position.toArray().every(Number.isFinite)).toBe(true)
+    frozen = false
+    clock = 1
+    params.set(worldLavaAltitude.def.id, altitude + 1, 'remote')
+    family.update(7)
+    expect(top.visible).toBe(false)
+    clock += GLIDE_SECONDS + .1
+    family.update(8)
+    await vi.waitFor(() => expect(family.home?.water).toBe(altitude + 1))
+    family.update(9)
+    expect(family.roots.every(m => m.position.toArray().every(Number.isFinite))).toBe(true)
+  } finally {
+    horizon.mockRestore()
+    family.dispose()
+    setCreatureRoom(undefined)
+    resetCreatureEvents()
+    setDayClock(roomSeconds)
+    params.set(worldLavaAltitude.def.id, altitude, 'local')
+    snapSeaLevel()
+    setSeaClock()
+    params.set(worldSeaKind.def.id, kind)
   }
 })

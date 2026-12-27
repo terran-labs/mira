@@ -10,6 +10,7 @@ import { markStaticCurveTree } from '../../curve'
 import { worldVehicles, type WorldPerson } from '../../people'
 import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
+import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import type { Gardeners } from '../waft/garden'
@@ -48,7 +49,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   const roots = animals.map(m => m.root)
   const poses = lengths.map(swimmer)
   const traffic: WorldPerson[] = []
-  let visit = manateeVisitor()
+  const visit = manateeVisitor()
   top.add(far, ...roots)
   scene.add(top)
   batch.standIn(top, skin, skin, false, FAMILY_BONES)
@@ -59,13 +60,14 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     markStaticCurveTree(top)
   }
 
-  let disposed = false, shown = NaN, last = -Infinity
+  let disposed = false, shown = NaN, last = -Infinity, afloat = false
+  const liquid = (x: number, z: number) => Number.isFinite(ctx.liquidHeightAt(x, z))
   const warm = () => batch.warmMeshes(camera)
   const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Mire manatees')
   const unregister = registerWildlifeSource(emit => {
-    if (!home || !top.visible) return
+    if (!home || !afloat) return
     for (const m of animals) {
       const p = m.root.position
       emit(home.x + p.x, p.y, home.z + p.z, lengths[m.age] * .6, 4, 'manatee', 'Mire manatee', true, NOTICE)
@@ -90,7 +92,6 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     const grove = ctx.grove && ctx.garden ? { ...ctx.grove, grottos: ctx.garden.layout() } : ctx.grove
     pending = new LateJob((function* () {
       home = yield* poolSteps({ ...ctx, grove }, next)
-      visit = manateeVisitor()
       last = -Infinity
       for (const pose of poses) pose.last = -Infinity
     })())
@@ -100,23 +101,32 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
     refresh()
-    top.visible = !!home && worldSeaKind.value === 1 && faunaRange.value > 0
-    if (!home || !top.visible) return
+    top.visible = afloat = false
+    if (!home || worldSeaKind.value !== 1 || seaFrozen() || !seaSettled() ||
+        home.water !== worldLavaAltitude.value || !liquid(home.x, home.z) || faunaRange.value <= 0) return
+    // A survey can finish on a paused frame. Leave it covered until the
+    // room clock can be sampled again, without booking a visit on a redraw.
+    if (game.isPaused && Number.isFinite(shown) && !Number.isFinite(last)) return
     if (!bodies.done && game.worldInView) void bodies.sliced(1.5)
     const eye = camera.position
     top.position.set(nearestImage(home.x, eye.x, data.size), 0, nearestImage(home.z, eye.z, data.size))
     if (!Number.isFinite(last) || (!game.isPaused && seconds > last)) {
+      const guest = roots[1].position
+      if (!liquid(home.x + guest.x, home.z + guest.z)) return
       last = seconds
       shown = dayNow()
       night.value = chorus(shown, home.x, home.size)
       poolTraffic(home, worldVehicles(), traffic)
-      const guest = roots[1].position
-      const trip = visit(home, home.x + guest.x, home.z + guest.z, shown, traffic)
+      const trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
       for (const m of animals) {
         const p = swim(poses[m.age], home, m.age, shown, traffic, trip)
-        animateManatee(m, p, home, ground, ctx.liquidHeightAt)
+        if (!p.clear || !animateManatee(m, p, home, ground, ctx.liquidHeightAt)) {
+          last = -Infinity
+          return
+        }
       }
     }
+    afloat = true
     if (!bodies.done) return
     const range = faunaRange.value
     const distance = Math.hypot(top.position.x - eye.x, top.position.z - eye.z, home.water - eye.y)
@@ -130,6 +140,10 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       root.userData.level = far.visible ? 2 : close ? 0 : 1
     }
     batch.sync()
+    // The distant draw borrows all four skeletons. Batch.sync culls
+    // individual roots behind the horizon, skipping their world matrices.
+    // Keep those bones live whenever the family mesh itself is visible.
+    if (far.visible) for (const root of roots) root.visible = true
   }
 
   function dispose() {
