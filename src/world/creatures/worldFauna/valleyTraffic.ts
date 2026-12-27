@@ -8,18 +8,20 @@ interface Point { x: number; z: number }
 export interface Parked extends Point { id:number; drifting:boolean; y: number; c: number; s: number; half: number; beam: number; high: number }
 
 /** Use the same heading and nose, tail and wheel extents as the driver.
- * A camera without a vehicle can watch from anywhere. Moving cars meet the shield. */
-export function parkedHulls(out: Parked[], vehicles: readonly WorldPerson[], speed: (id:number)=>number) {
+ * Keep passing vehicles out of the parked survey of the whole route. */
+export function parkedHulls(out: Parked[], vehicles: readonly WorldPerson[], speed: (id:number)=>number, passing?: Parked[]) {
   out.length = 0
+  if (passing) passing.length = 0
   for (const v of vehicles) {
     const radius = v.hull || v.radius || v.beam
-    if (!radius || v.driving || !Number.isFinite(v.x+v.y+v.z)) continue
+    if (!radius || !Number.isFinite(v.x+v.y+v.z)) continue
     const drift = v.vx == null ? speed(v.id) : Math.hypot(v.vx,v.vz ?? 0)
-    if (drift > .14) continue
+    const hulls = v.driving || drift > .14 ? passing : out
+    if (!hulls) continue
     const c = Math.cos(v.heading ?? 0), s = Math.sin(v.heading ?? 0)
     const front = v.nose || v.long || radius, rear = v.tail || v.long || radius
     const shift = (rear-front)/2
-    out.push({ id:v.id,drifting:drift>.08,x:v.x+s*shift, z:v.z+c*shift, y:v.y, c,s, half:(front+rear)/2, beam:v.beam || radius,
+    hulls.push({ id:v.id,drifting:drift>.08,x:v.x+s*shift, z:v.z+c*shift, y:v.y, c,s, half:(front+rear)/2, beam:v.beam || radius,
       high:v.beam ? Math.max(1.1,v.beam) : radius })
   }
   return out
@@ -104,6 +106,25 @@ export class ValleyPassage {
       if (Math.min(from,to) >= h.y+clearance || Math.max(from,to) <= h.y-clearance) continue
       if (exiting && Math.abs(from-h.y)<clearance && crosses(h,a,a,this.room,this.delta)) continue
       if (crosses(h,a,b,this.room,this.delta)) return true
+    }
+    return false
+  }
+
+  // Compare both ends of the beaver's step against the same car pose.
+  // The shield handles the car's motion. Leave a way out if it covers the beaver.
+  private walksInto(p: CreaturePose, passing: readonly Parked[]) {
+    const a=this.at, dx=this.delta(a.x,p.x), dz=this.delta(a.z,p.z)
+    if (!dx && !dz) return false
+    for (const h of passing) {
+      const clearance=h.high+this.room
+      if (Math.min(a.y,p.y)>=h.y+clearance || Math.max(a.y,p.y)<=h.y-clearance) continue
+      if (!crosses(h,a,p,this.room,this.delta)) continue
+      // From the nearest point on the hull to the beaver, in vehicle axes.
+      const x=this.delta(h.x,a.x), z=this.delta(h.z,a.z)
+      const u=x*h.c-z*h.s, v=x*h.s+z*h.c
+      const side=u-Math.max(-h.beam,Math.min(h.beam,u))
+      const end=v-Math.max(-h.half,Math.min(h.half,v))
+      if (side*(dx*h.c-dz*h.s)+end*(dx*h.s+dz*h.c)<0) return true
     }
     return false
   }
@@ -245,7 +266,7 @@ export class ValleyPassage {
   }
 
   walk(t:number,cars:readonly Parked[],room:number,p:CreaturePose,group:CreatureGroup,index:number,
-    ground:CreatureGround,usable:Patch) {
+    ground:CreatureGround,usable:Patch,passing?:readonly Parked[]) {
     this.begin(t,cars,room)
     const member=group.members[index], a=this.at
     const fresh=!Number.isFinite(this.last)
@@ -282,7 +303,8 @@ export class ValleyPassage {
     }
     // When a second car appears on top of an animal, it can walk out of
     // the existing overlap but must not cross any of the other vehicles.
-    if ((!this.held || this.back && t>=this.back.start) && this.blocked(a,p,a.y,p.y,covered)) {
+    if ((!this.held || this.back && t>=this.back.start) &&
+        (this.blocked(a,p,a.y,p.y,covered) || passing && this.walksInto(p,passing))) {
       this.held=true
       this.back=undefined
     }

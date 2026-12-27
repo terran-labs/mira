@@ -872,6 +872,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   // a doe and fawn walking side by side) can never ping-pong a vehicle on consecutive frames.
   const shieldVehicleCooldowns = new Map<number, number>()
   const parked: Parked[] = []
+  const passing: Parked[] = []
   const dry = (x:number,z:number) => land(x,z) > lakeWaterY && smallWorld.clear(x,z,.24)
   const waterLane = (depth:number,belly:number,radius:number) => (x:number,z:number,y:number) => {
     const floor=land(x,z)
@@ -1231,7 +1232,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       })
       applyCreatureLegs(deer.rig, member, pose)
     }
-    if (!frozen) parkedHulls(parked,vehicles,fallbackSpeed)
+    if (!frozen) parkedHulls(parked,vehicles,fallbackSpeed,passing)
     for (const animal of small) {
       const { member, root, pose, phase, range } = animal
       const model = animal.model()
@@ -1281,8 +1282,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           }
         }
       }
+      const family = smallPlan.groups[animal.group]
       if (!animal.passage.walk(shown,parked,animal.clearance,pose,
-        smallPlan.groups[animal.group],animal.index,land,dry)) {
+        family,animal.index,land,dry,family === bank.group ? passing : undefined)) {
         root.visible=false
         hideShield(animal)
         continue
