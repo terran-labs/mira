@@ -73,6 +73,29 @@ describe('switching vehicles keeps the camera where it was looking', () => {
     expect(camera.position.distanceTo(hover.object.position)).toBeGreaterThan(arm + 1)
   })
 
+  it('follows travel immediately during an offset swap and drops the offset on teleport (#1418)', () => {
+    const { camera, chase } = harness()
+    const velocity = new Vector3(0, 0, -60)
+    const buggy = vehicle('buggy', 3, 0, new Vector3(0, 1, 0), velocity)
+    const hover = vehicle('hovercraft', 3, 0, new Vector3(1.5, 1, 0), velocity)
+    chase.setVehicle(buggy)
+    chase.update(DT)
+    const start = camera.position.z
+    chase.setVehicle(hover)
+    hover.object.position.addScaledVector(velocity, DT)
+    chase.update(DT)
+    expect(camera.position.x).toBeLessThan(0.5)
+    expect(camera.position.z - start).toBeCloseTo(velocity.z * DT, 1)
+    const before = camera.position.z
+    hover.object.position.addScaledVector(velocity, DT)
+    chase.update(DT)
+    expect(camera.position.z - before).toBeCloseTo(velocity.z * DT, 1)
+    hover.object.position.x = 200
+    chase.update(DT)
+    expect(camera.position.x).toBeCloseTo(200, 5)
+    chase.dispose()
+  })
+
   it('still starts again behind after a teleport', () => {
     const { camera, chase } = harness()
     const buggy = vehicle('buggy', 3, 0, new Vector3(0, 1, 0))

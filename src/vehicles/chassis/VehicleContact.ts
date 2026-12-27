@@ -2,9 +2,49 @@ import { GROUP_VEHICLE, GROUP_WHEEL, RAPIER, groups } from '../../core/physics'
 
 const WHEEL_SURFACE = groups(GROUP_VEHICLE, GROUP_WHEEL)
 
+// A wheel query has its own collision groups, independent of its chassis mask.
+const held = new WeakSet<RAPIER.RigidBody>()
+
+export function holdWheelContacts(body: RAPIER.RigidBody, active: boolean): void {
+  if (active) held.add(body)
+  else held.delete(body)
+}
+
+class SpillContacts {
+  readonly peers = new Set<RAPIER.RigidBody>()
+  readonly supports = (collider: RAPIER.Collider): boolean => {
+    if (!wheelSupport(collider)) return false
+    const parent = collider.parent()
+    return !parent || !this.peers.has(parent)
+  }
+}
+
+const spilling = new WeakMap<RAPIER.RigidBody, SpillContacts>()
+
+/** A parked vehicle can have several arrivals spilling off it at once. */
+export function spillWheelContacts(a: RAPIER.RigidBody, b: RAPIER.RigidBody, active: boolean): void {
+  for (const [body, other] of [[a, b], [b, a]]) {
+    let contacts = spilling.get(body)
+    if (active) {
+      if (!contacts) spilling.set(body, contacts = new SpillContacts())
+      contacts.peers.add(other)
+    } else if (contacts?.peers.delete(other) && !contacts.peers.size) spilling.delete(body)
+  }
+}
+
 /** Probes may stand on the canopy sensors, never on a trigger or a plant's pressure field. */
 export function wheelSupport(collider: RAPIER.Collider): boolean {
   return !collider.isSensor() || collider.collisionGroups() === WHEEL_SURFACE
+}
+
+function groundOnly(collider: RAPIER.Collider): boolean {
+  return !collider.isSensor() && !(collider.collisionGroups() >>> 16 & GROUP_VEHICLE)
+}
+
+export function wheelSupportFor(body: RAPIER.RigidBody | undefined): typeof wheelSupport {
+  if (!body) return wheelSupport
+  if (held.has(body)) return groundOnly
+  return spilling.get(body)?.supports ?? wheelSupport
 }
 
 /** A probe surface must not enter physical chassis sweeps, guard contacts or CCD. */
