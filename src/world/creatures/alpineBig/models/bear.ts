@@ -42,39 +42,57 @@ function* mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end:
   const poll = at(b.head, root), size = b.head.scale.x
   const face = (x: number, y: number, h: number, w: number) =>
     [poll.x + x * size, poll.y + y * size, 0, h * size, w * size]
+  if (!cub) {
+    // Shrink the opening with the eye so the lid still covers it.
+    for (const eye of eyes) {
+      eye.radius *= .78
+      eye.unit *= .78
+      eye.along *= .78
+      eye.across *= .78
+    }
+  }
+  // Keep the brow and bridge on the sections that survive at distance.
+  // The cub keeps its shorter, steeper forehead.
+  const profile = cub ? [
+    face(-.064,-.045,.176,.157),face(.002,-.009,.155,.15),face(.055,.001,.139,.139),
+    face(.106,-.007,.114,.116),face(.139,-.017,.091,.101),
+    face(end*.68,-.044,.076,.089),face(end*.84,-.051,.073,.082),
+    face(end*.96,-.054,.064,.068),face(end,-.054,.047,.048),
+  ] : [
+    face(-.064,-.045,.176,.157),face(.002,-.012,.159,.153),face(.056,-.005,.137,.138),
+    face(.106,-.015,.12,.117),face(.146,-.024,.103,.101),
+    face(.199,-.035,.082,.081),face(.251,-.046,.062,.067),
+    face(.284,-.056,.046,.053),face(.301,-.058,.023,.026),
+  ]
   // The rump stands above the blades. The cub's deeper flank rounds into its cheek.
   body.loft([
     [-.662,.69,0,.067,.076],[-.645,.689,0,.13,.134],[-.622,.686,0,.18,.18],
     [-.577,.681,0,.235,.222],[-.52,.678,0,.282,.25],[-.454,.678,0,.313,.263],
     [-.369,.679,0,.325,.27],[-.249,.667,0,.334,.277],[-.06,.651,0,cub ? .344 : .331,cub ? .301 : .267],
     [.105,.651,0,.329,.251],[.269,.67,0,.325,.249],[.407,.672,0,.29,.223],[.52,.698,0,.197,.172],
-    face(-.064,-.045,.176,.157),face(.002,-.009,.155,.15),face(.055,.001,.139,.139),
-    face(.106,-.007,.114,.116),face(.139,-.017,.091,.101),
-    face(end*.68,-.044,.076,.089),face(end*.84,-.051,.073,.082),
-    face(end*.96,-.054,.064,.068),face(end,-.054,.047,.048),
+    ...profile,
   ], (p,h,f) => {
     const x = (p.x - poll.x) / size
     const warm = .28 + .18 * h + .12 * Math.cos(p.x * 9 + p.y * 14)
     const wool = mix(mix(fur, umber, warm), dark, .48 * smooth(-h, .15, .99))
     const mask = mix(wool, dark, smooth(x, -.05, .098) * .5)
     const throat = smooth(p.x,.31,.457) * (1 - smooth(Math.abs(p.x - .503 + .42 * Math.abs(p.z)), .015, .084)) * smooth(-h, .42, .99)
-    const bridge = smooth(x, .093 + .044 * h, .185 + .039 * h)
+    const bridge = cub ? smooth(x, .093 + .044 * h, .185 + .039 * h)
+      : smooth(x - .046*h, .046, .248) * (.91 - .47*smooth(h,.17,.98))
     return mix(mix(mask, cinnamon, .43 * throat), mix(umber,cinnamon,.67 - .31 * h), bridge)
   }, {rings:14, nearRings:20, steps:2, fixedUp:[0,1,0], sockets:[...hide.legs.map(l => l.socket), ...eyes]})
   const blink = lids(ctx, body, b, eyes, fur)
-  if (cub) {
-    // A dark rim surrounds the glossy pupil up close. At middle distance
-    // the pupil drops out, so close the rim over the iris on the same bone.
-    body.over(fixed(root, b.gaze))
-    for (const eye of eyes) {
-      const { at, way, up, unit } = eye
-      const rim = (depth: number, radius: number) =>
-        [...at.clone().addScaledVector(way, depth * unit).toArray(), .9 * radius * unit, 1.13 * radius * unit]
-      body.loft([rim(.08, .91), rim(.25, .76)], 0x090707, {
-        middlePoints: [rim(.18, .77), rim(.44, .66), rim(.54, .005)],
-        near: true, nearRings: 10, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
-      })
-    }
+  // A dark rim surrounds the glossy pupil up close. At middle distance
+  // the pupil drops out, so close the rim over the iris on the same bone.
+  body.over(fixed(root, b.gaze))
+  for (const eye of eyes) {
+    const { at, way, up, unit } = eye
+    const rim = (depth: number, radius: number) =>
+      [...at.clone().addScaledVector(way, depth * unit).toArray(), .9 * radius * unit, 1.13 * radius * unit]
+    body.loft([rim(.08, .91), rim(.25, .76)], 0x090707, {
+      middlePoints: [rim(.18, .77), rim(.44, .66), rim(.54, .005)],
+      near: true, nearRings: 10, rings: 13, steps: 1, fixedUp: [up.x, up.y, up.z],
+    })
   }
   hide.legs.forEach(({ socket, skin, elbow, wrist, pad: sole }, i) => {
     const { footX:x, footZ:z, fore } = bearLegs[i]
@@ -166,28 +184,55 @@ function* mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end:
   return blink
 }
 
-function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color) {
+function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, cub: boolean) {
   const { head, jaw, ears, rig:{ root } } = b
   const nose = joint(head, 'Nose tip', end+.022, -.041)
   const leather = new Sculpt(ctx, head, 'Nose pad', true, fixed(root,head))
-  leather.loft([[end-.046,-.042,0,.031,.051],[end-.009,-.039,0,.038,.059],
-    [end+.016,-.04,0,.026,.047],[end+.022,-.042,0,.014,.028]],0x1b1516,{rings:8,nearRings:12})
-  for (const side of sides) leather.oval([end+.016,-.036,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
+  if (cub) {
+    leather.loft([[end-.046,-.042,0,.031,.051],[end-.009,-.039,0,.038,.059],
+      [end+.016,-.04,0,.026,.047],[end+.022,-.042,0,.014,.028]],0x1b1516,{rings:8,nearRings:12})
+    for (const side of sides) leather.oval([end+.016,-.036,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
+  } else {
+    leather.loft([[.252,-.019,0,.023,.042],[.271,-.023,0,.029,.052],
+      [.29,-.03,0,.036,.056],[.306,-.037,0,.033,.049],
+      [.319,-.041,0,.021,.031],[.324,-.041,0,.005,.009]],0x1b1516,
+      {rings:8,nearRings:12,fixedUp:[0,1,0]})
+    for (const side of sides) leather.oval([.309,-.041,side*.035],[.01,.009,.009],0x080607,.42,6,'only')
+  }
   leather.finish()
   const chin = new Sculpt(ctx, head, 'Lower lip', false, strand(root, head, [
     {bone:jaw, at:at(jaw,root), way:V(.48,-1), soft:.05},
   ]))
-  chin.loft([[.037,-.072,0,.051,.076],[.114,-.10,0,.049,.092],[end*.7,-.12,0,.041,.077],
-    [end*.91,-.127,0,.031,.063],[end*.96,-.112,0,.016,.045]],
-    (p,h,f,t) => mix(mix(fur,cinnamon,.73*t),dark,smooth(h,.06,.56)), {rings:8,nearRings:12,near:true})
+  // Nest the shorter jaw under the cheek. The adult keeps its chin in
+  // the distant silhouette and the chewing hinge stays where it was.
+  const lip = cub ? [
+    [.037,-.072,0,.051,.076],[.114,-.10,0,.049,.092],[end*.7,-.12,0,.041,.077],
+    [end*.91,-.127,0,.031,.063],[end*.96,-.112,0,.016,.045],
+  ] : [
+    [.056,-.083,0,.046,.051],[.114,-.092,0,.047,.063],[.156,-.098,0,.041,.063],
+    [.214,-.101,0,.032,.053],[.254,-.099,0,.025,.041],[.273,-.096,0,.009,.019],
+  ]
+  chin.loft(lip, (p,h,f,t) => cub ? mix(mix(fur,cinnamon,.73*t),dark,smooth(h,.06,.56))
+    : mix(mix(fur,cinnamon,.69*smooth(t,.13,.87)),dark,smooth(h,-.22,.16)*smooth(t,.17,.64)),
+    {rings:8,nearRings:12,near:cub,fixedUp:cub ? undefined : [0,1,0]})
   chin.finish()
   ears.forEach((ear,i) => {
     const s = sides[i]
     const rim = new Sculpt(ctx,ear,'Round ear',false,fixed(root,ear))
-    rim.loft([[0,-.019,0,.023,.038],[0,.033,s*.008,.029,.054],
-      [.003,.069,s*.013,.025,.052],[.006,.094,s*.015,.017,.035],[.006,.104,s*.016,.005,.009]],
+    const cup = cub ? [
+      [0,-.019,0,.023,.038],[0,.033,s*.008,.029,.054],
+      [.003,.069,s*.013,.025,.052],[.006,.094,s*.015,.017,.035],[.006,.104,s*.016,.005,.009],
+    ] : [
+      [0,-.032,0,.03,.035],[-.005,.01,s*.012,.04,.054],
+      [-.012,.049,s*.027,.038,.055],[-.016,.079,s*.032,.026,.036],[-.017,.09,s*.033,.006,.009],
+    ]
+    rim.loft(cup,
       (p,h,f,t) => {
         const hollow = smooth(h,.36,.96) * (1-smooth(t,.61,.92))
+        if (!cub) {
+          p.x -= .57*s*p.z + .023*hollow
+          return mix(mix(fur,umber,.75*t),dark,hollow)
+        }
         p.x -= .014*hollow
         return mix(mix(fur,umber,.55*t),dark,hollow)
       }, {rings:8,nearRings:13, fixedUp:[1,0,0]})
@@ -209,7 +254,7 @@ export function* bearSteps(ctx: Coat, root: THREE.Group, kind: BearKind) {
   yield
   const blink = yield* mantle(ctx,b,cub,fur,end)
   yield
-  const nose = features(ctx,b,end,fur)
+  const nose = features(ctx,b,end,fur,cub)
   tailFur(ctx,b,fur,dark)
 
   const aim = new THREE.Quaternion(), turn = new THREE.Euler()
