@@ -450,10 +450,9 @@ asked for this to replace the panel lobby on 14 November 2026.
   shadows and frost on glass; noise octaves and night lights; then render scale 0.86, 0.73,
   0.6. It has no imports, so the game's renderer can call it and share the one state.
 - There is no other lobby (the owner's choice, 14 November). At `gfx.level` 0, and with
-  reduced motion, the galaxy is held still and draws only while something moves. Without
-  WebGL 2 the index says the browser cannot run Mira; the game cannot draw there either.
-  If WebGL 2 exists but the galaxy's shader will not start, its world names stay as a row
-  of buttons (`.galaxy-flat`) so a visitor can still choose and play.
+  reduced motion, the galaxy is held still and draws only while something moves. A refused
+  context or shader link triggers two automatic retries. If both fail, the lobby offers
+  a manual retry and direct world entry. Returning to the tab also retries graphics.
 
 Known gaps: no keyboard way to swing the view (the labels and links are all reachable by
 keyboard); frame cost unmeasured on real devices; the game measures its own frame rate
