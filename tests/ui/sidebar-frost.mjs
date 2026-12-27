@@ -89,12 +89,14 @@ for (const mode of ['desktop', 'phone']) {
     return {
      card: filter(card),
      cardButtons: [...shell.querySelectorAll('.wi-card button')].map(filter),
-     flatControls: [...document.querySelectorAll('.touch-controls .liquid-glass, .hud-navigation .liquid-glass, aside.world-inspector .rail-command > button, aside.world-inspector .rail-command > input')].map(filter),
+     thumbControls: [...document.querySelectorAll('.touch-actions .liquid-glass, .has-touch .hud-navigation .liquid-glass')].map(filter),
+     flatControls: [...document.querySelectorAll('.mira-shell:not(.has-touch) .hud-navigation .liquid-glass, aside.world-inspector .rail-command > button, aside.world-inspector .rail-command > input')].map(filter),
      shed: toggle(shell, 'data-ui-frost', 'off'),
      driveShed: toggle(root, 'data-drive-glass', 'shed'),
     }
    })
    assert.equal(filters.card, 'blur(18px) saturate(1.35)')
+   assert.ok(filters.thumbControls.every(value => value === filters.card), `${mode}: thumb controls use the open panel's frost`)
    assert.ok(filters.cardButtons.every(value => value === 'none'), `${mode}: Flat buttons inside cards have no nested filter`)
    assert.ok(filters.flatControls.every(value => value === 'blur(14px) saturate(1.25)'), `${mode}: Flat standalone controls use light frost`)
    assert.deepEqual([filters.shed, filters.driveShed], ['none', 'none'])

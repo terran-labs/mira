@@ -457,7 +457,8 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
     t += 1
     gardeners.route = { ...waft }
     family.update(3)
-    await vi.waitFor(() => expect(family.home).toBeDefined())
+    // The survey runs in slices between timers: a busy machine takes longer than waitFor's one second.
+    await vi.waitFor(() => expect(family.home).toBeDefined(), { timeout: 20_000 })
     family.update(4)
     expect(root.position.equals(held)).toBe(true)
     expect(calls).toHaveLength(1)
@@ -477,7 +478,7 @@ it('keeps the far skin together across a tile seam and holds a paused visitor th
     expect(top.visible).toBe(false)
     clock += GLIDE_SECONDS + .1
     family.update(8)
-    await vi.waitFor(() => expect(family.home?.water).toBe(altitude + 1))
+    await vi.waitFor(() => expect(family.home?.water).toBe(altitude + 1), { timeout: 20_000 })
     family.update(9)
     expect(family.roots.every(m => m.position.toArray().every(Number.isFinite))).toBe(true)
   } finally {

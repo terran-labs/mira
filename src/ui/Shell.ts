@@ -154,7 +154,7 @@ import { PlayHints, type Hint } from './PlayHints'
 import type { VehicleKind } from '../vehicles'
 import { mountScrollBoundaryFades } from './scrollBoundaryFade'
 import './label-plate.css'
-import { PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
+import { CARD_MARGIN, PlanetTooltip, cardCovers } from './galaxy/PlanetTooltip'
 import { SkyPlanetTooltip, type SkyPlanetTooltipFrame } from './SkyPlanetTooltip'
 import type { Environment } from '../world/Environment'
 import { nameplateMode } from './nameplates/preferences'
@@ -529,11 +529,12 @@ export class Shell implements System {
   private planetCardEntry?: { id: string; recipe: string; name: string; enter: () => void; opener?: HTMLElement }
   private lastWorldBiome = ''
 
-  /** Keep the shell's biome palette tokens in sync with the active world for in-world modals (#774). */
+  /** Touch controls mount beside the shell, so neither root inherits the other's palette. */
   private syncWorldBiome(recipe = currentPlanet().id): void {
     if (recipe === this.lastWorldBiome) return
     this.lastWorldBiome = recipe
     applyWorldBiomePalette(this.element, recipe)
+    if (this.touch?.element) applyWorldBiomePalette(this.touch.element, recipe)
   }
   onNewWorldForMe?: ReturnType<typeof createNewWorldForMe>
 
@@ -683,7 +684,6 @@ export class Shell implements System {
     <div class="shell-toast" role="status" aria-live="polite" hidden></div>`
     // Rewrite only the two guide disclosures, never invite or networking links.
     pinLicenses(this.element.querySelector('.in-play-about')!)
-    this.syncWorldBiome()
     document.body.append(this.element); document.body.classList.add('has-game-shell')
     this.fpsMeter = new FpsMeter(this.element, game.performance, game.profiler)
     this.invite = new InviteView(this.element, () => this.closeJoin(), () => { void this.copyInvite() })
@@ -738,6 +738,7 @@ export class Shell implements System {
     })
     this.abort.signal.addEventListener('abort', persistGatewayGun(), { once: true })
     this.touch = new TouchControls(game.input); this.element.classList.toggle('has-touch', this.touch.layout)
+    this.syncWorldBiome()
     // TAG reads the gear in hand: Plasma Tag streams while held, other gear sends on the lift,
     // and Cancel drops a charge or carry the way the in-play guide does (src/ui/tagStick.ts).
     this.touch.tag = {
@@ -5330,6 +5331,24 @@ export class Shell implements System {
         if (!dock || dock.hidden) return undefined
         const d = dock.getBoundingClientRect(), o = this.overlay.getBoundingClientRect()
         return d.width > 0 && d.height > 0 ? { x: d.left - o.left, y: d.top - o.top, width: d.width, height: d.height } : undefined
+      },
+      // Clear top banners (home screen prompt, update notice, safe area). Reserves the mobile
+      // prompt's band while pending so an open pinned card never jumps when the 15 s prompt fades in (#1069).
+      topInset: () => {
+        const o = this.overlay.getBoundingClientRect()
+        const safe = safeTop()
+        let top = Math.max(CARD_MARGIN, safe + CARD_MARGIN)
+        const band = this.updateBand()
+        if (band > top) top = band
+        const nudge = this.mobileNudge.element
+        const nudgeReserve = Math.ceil(Math.max(CARD_MARGIN, safe) + 64 + CARD_MARGIN)
+        if (!nudge.hidden) {
+          const r = nudge.getBoundingClientRect()
+          if (r.height > 0) top = Math.max(top, Math.ceil(r.bottom - o.top) + CARD_MARGIN, nudgeReserve)
+        } else if (this.mobileNudge.pending) {
+          top = Math.max(top, nudgeReserve)
+        }
+        return top
       },
       onCover: covering => { this.element.classList.toggle('card-over-dock', covering) },
       onCardRect: rect => {

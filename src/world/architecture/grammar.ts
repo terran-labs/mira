@@ -21,6 +21,15 @@ export const LEVIATHAN_ENVELOPE = {
   height: 3.1,
 } as const
 
+/**
+ * The lane (m) a glasshouse leaves to the rail of the deck it stands on: longer than the longest truck (7.0 m). At 5.4 m,
+ * a truck that slid along the rail could turn across the lane with its nose on the glass and its tail on the rail, and
+ * neither reverse nor steering moved it (#1115). The owner, 25 December 2026, chose narrower glass over the same glass
+ * raised on a foot (#1172). The decks keep their size, and the gardens keep every plant. Alpine's two were fitted by hand
+ * (arrivalCourt.ts).
+ */
+export const DOME_LANE = 7.4
+
 export type ArchMaterialRole =
   | 'shell'
   | 'deck'

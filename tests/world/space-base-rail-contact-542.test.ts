@@ -6,6 +6,8 @@ import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+import { featured } from '../../src/world/architecture/featuredBase'
+import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
 import type { ArchPrimitive, DeckSpec, DomeSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan, SpireSpec } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { guardChains } from '../../src/world/architecture/guardChains'
@@ -191,6 +193,25 @@ describe('Space-base guardrails (#542)', () => {
     for (const x of [-lane - 1, lane + 1]) expect(railAcross(marked, x), `beside x=${x}`).toBe(true)
     // An unmarked road that close is only passing over: the plaza keeps its rail.
     expect(railAcross(plaza, 0), 'unmarked').toBe(true)
+  })
+
+  // The bug this catches: a 7 m truck across a 5.4 m lane, nose on the glass and tail on the rail, that neither reverse nor steering moves (#1172).
+  it('leaves a truck room to turn between every glasshouse and the rail of its deck', () => {
+    const designs = [...new Set(Object.values(featured)), ...BASE_ARCHETYPE_IDS], tight: string[] = []
+    let asked = 0
+    for (const design of designs) for (const seed of [1, 7, 42, 101, 207, 1337]) {
+      const plan = design === 'arrival-court' ? buildArrivalCourtPlan(0, seed, () => 0) : generateWorldSpaceBase(design, 1, seed)
+      const decks = plan.primitives.filter((p): p is DeckSpec => p.kind === 'deck' && !!p.guardRails && !p.innerRadius)
+      for (const dome of plan.primitives) if (dome.kind === 'dome') {
+        const deck = decks.find(d => Math.hypot(d.x - dome.x, d.z - dome.z) < 1 && Math.abs(d.y - dome.y) < 1)
+        if (!deck) continue
+        asked++
+        // Nothing stuck in the 6.6 m that Alpine's larger deck leaves (#1115).
+        if (deck.radius - dome.radius < 6.5) tight.push(`${design}, seed ${seed}: ${(deck.radius - dome.radius).toFixed(1)} m`)
+      }
+    }
+    expect(asked, 'glasshouses on railed decks').toBeGreaterThan(60)
+    expect(tight).toEqual([])
   })
 
   it('lets a truck that rammed the rail round either Alpine glasshouse drive out of the lane', () => {

@@ -21,7 +21,7 @@ import {
 } from '../../../../shared/whaleSharkParams'
 import { BENTHIC_STRIDE, worldReefLayoutSteps } from '../../terrain/benthic'
 import type { TerrainData } from '../../terrain/generate'
-import { changedGround, movedShore, sameValue } from '../../terrain/groundTiles'
+import { changedGroundSteps, movedShore, sameValue } from '../../terrain/groundTiles'
 import { HeightSampler } from '../../terrain/sampler'
 import { hasMarsOceans } from '../../terrain/settings'
 import { hasMarineEcosystem } from '../../terrain/worldTraits'
@@ -267,7 +267,7 @@ export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o
  * shore or sea bed moved, or while the families would swim the same routes.
  */
 export function* replanWhaleSharksSteps(plan: WhaleSharkPlan, from: TerrainData, data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
-  const moved = changedGround(from, data)
+  const moved = yield* changedGroundSteps(from, data)
   yield
   if (moved && !movedShore(moved, data, s.sea + 1)) {
     yield* chartPassages(data, plan)

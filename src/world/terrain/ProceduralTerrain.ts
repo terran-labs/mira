@@ -35,7 +35,7 @@ import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMol
 import type { FloraPick, SpawnPoint, Terrain, TerrainLandmark, TerrainRenderQuality, TerrainRoadPath, TerrainStaticObstacle, TerrainSummit, TerrainVent } from '../Terrain'
 import { BUILT_BASE_COLOR, LANDMARK_DEFAULT_COLORS } from '../../../shared/mapParams'
 import { DESERT_SANCTUARY_IDS } from '../architecture/grammar'
-import { GroundTiles, NotingSampler, changedGround, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
+import { GroundTiles, NotingSampler, changedGround, changedGroundSteps, movedShore, movedThings, movedWater, sameValue } from './groundTiles'
 import { LampCaves, type LampCave } from './caves/lampCave'
 import { LampIces, type LampIce } from './lampIce'
 import { createTerrainColliders, recenterTerrainColliders, reshapeTerrainColliders, terrainColliderSteps } from './collider'
@@ -1942,12 +1942,22 @@ export class ProceduralTerrain implements Terrain {
     const old = this.data
     const ready = this.prepared.get(key)
     const asked = token !== 0 && token === this.reshapeToken
+    let compared: { tiles: GroundTiles | null } | null = null
     if (asked && ready && !realHoleTrial() && this.clip && old.seed === ready.data.seed && old.size === ready.data.size && old.resolution === ready.data.resolution) {
       // The drawn ground is packed before it is stood on, so both change in the same frame (#542).
       if (ready.realHoles) adoptRealHoleState(ready.data, ready.realHoles)
       // With the light as it now is, or the shade is worked out twice, the second time between the new colliders and the drawn ground.
       takeSkySettings()
       for (const _ of this.clip.field.prepareSteps(ready.data)) { yield; if (superseded()) return }
+      // And compared with the ground it replaces, unless its openings are still to be cut on this thread.
+      if (ready.realHoles || !ready.data.caverns?.length) {
+        const job = changedGroundSteps(old, ready.data)
+        for (let step = job.next(); ; step = job.next()) {
+          if (step.done) { compared = { tiles: step.value }; break }
+          yield
+          if (superseded()) return
+        }
+      }
       yield
       if (superseded()) return
       mark = performance.now()
@@ -2019,7 +2029,7 @@ export class ProceduralTerrain implements Terrain {
     this.byReshape = reshaping
     this.before = reshaping ? new HeightSampler(old) : null
     // What stands on this ground from here on compares itself with everything that moved since all of it last did.
-    const moved = this.movedNow = reshaping ? changedGround(old, this.data) : null
+    const moved = this.movedNow = reshaping ? compared ? compared.tiles : changedGround(old, this.data) : null
     const changed = this.owed = this.owed === undefined ? moved : moved && this.owed ? moved.add(this.owed) : null
     const listenersStart = longFrames.start()
     // The local and room listeners can seat the same body. Keep just one check, local to
@@ -3011,7 +3021,7 @@ export class ProceduralTerrain implements Terrain {
 
   materializationPoint(): SpawnPoint {
     const s = materializationPointOf(this.sampler)
-    return { position: new THREE.Vector3(s.x, s.y, s.z), heading: s.heading }
+    return { position: new THREE.Vector3(s.x, s.y, s.z), get heading() { return s.heading } }
   }
 
   arrivalPlaces() { return arrivalPlacesOf(this.sampler) }
