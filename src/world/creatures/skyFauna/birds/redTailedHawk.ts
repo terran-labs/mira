@@ -1,25 +1,28 @@
 import { color, mix, smooth } from '../../worldFauna/sculpt'
-import { bird } from './bird'
+import { raptor } from './raptor'
 
 const dark = color(0x402725), cinnamon = color(0x996044), buff = color(0xf4dfb9)
 const rust = color(0xc04e2a), quill = color(0x33262a)
 
-export const redTailedHawk = bird({
+export const redTailedHawk = raptor({
   name: 'Red-tailed hawk', length: .52, span: 1.25,
+  tip: .126, eye: [.025, .016, .054], billDepth: .95,
   bill: .072, hook: .027, iris: 0x8e4c2a, cere: 0xf6ba38, leg: 0xeaa637, throat: .021,
   breast: (p, top, side) => {
-    const band = 1 - smooth(Math.abs(p.x + .008), .038, .09)
-    const streak = .86 + .14 * Math.cos(side * 17 + 28 * p.x)
+    // The streaks stop above the pale feather trousers.
+    const band = (1 - smooth(Math.abs(p.x + .008), .038, .09)) * smooth(p.y, -.139, -.094)
+    const streak = .71 + .27 * Math.cos(side * 17 + 28 * p.x)
     return mix(mix(buff, dark, band * streak), cinnamon, smooth(top, -.19, .17))
   },
   nape: (_, top) => mix(buff, cinnamon, smooth(top, -.64, .45)),
   face: (_, top, side) => mix(buff, mix(cinnamon, dark, .4 + .43 * Math.abs(side)), smooth(top, -.9, -.42)),
-  fan: .24, wedge: .069, train: .365, neck: 0,
+  fan: .24, wedge: .069, neck: 0, wristLead: 1.78, wristLag: .31,
   tail: (p, top) => {
-    const band = 1 - smooth(Math.abs(p.x + .285), .012, .04)
+    // The subterminal band curves with the ends of the rust feathers.
+    const band = 1 - smooth(Math.abs(p.x + .377 - .25 * Math.abs(p.z)), .012, .036)
     return mix(mix(color(0xf5b879), rust, top + .81), dark, band * .9)
   },
-  outline: [[.154, -.155], [.159, -.264], [.223, -.178], [.109, -.187]],
+  outline: [[.154, -.155], [.122, -.337], [.25, -.205], [.109, -.187]],
   split: .812,
   tips: [[.156, .905, .034], [.084, .974, .042], [-.012, 1, .046],
     [-.112, .973, .038], [-.197, .894, .027]],

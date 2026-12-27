@@ -1,5 +1,5 @@
 import { color, mix, smooth, type Paint } from '../../worldFauna/sculpt'
-import { bird } from './bird'
+import { raptor } from './raptor'
 
 // Black first. The violet and blue are a sheen on it: any stronger, and under a blue sky the whole bird turns navy.
 const coal = color(0x121318), ink = color(0x282b32)
@@ -9,13 +9,21 @@ const mantle: Paint = (p, top, flank) => {
   return mix(mix(coal, ink, .86 - .34 * band), mix(indigo, blue, band), smooth(top, -.28, .98) * .5)
 }
 
-export const raven = bird({
+export const raven = raptor({
   name: 'Raven', length: .62, span: 1.2,
-  bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .021,
-  breast: mantle, nape: mantle, face: mantle,
+  tip: .158, eye: [.021, .017, .055], billDepth: 1.18, cant: .13,
+  bill: .128, hook: .003, iris: 0x554039, cere: 0x242436, leg: 0x363646, throat: .028,
+  breast: (p, top, side, t) => {
+    // Draw the lower throat into pointed tufts on the neck skin itself.
+    const bib = smooth(p.x, .119, .168) * (1 - smooth(p.x, .18, .235)) * smooth(-top, .37, .9)
+    const tuft = bib * (.56 + .44 * Math.cos(side * 18))
+    p.y -= .022 * tuft
+    return mantle(p, top, side, t).multiplyScalar(1 - .29 * tuft)
+  },
+  nape: mantle, face: mantle,
   tail: (p, top) => mix(coal, ink, .63 + .22 * Math.cos(47 * p.z) - .13 * top),
-  fan: .154, wedge: .179, train: .45, neck: .041,
-  outline: [[.13, -.108], [.094, -.159], [.165, -.102], [.058, -.142]],
+  fan: .154, wedge: .179, neck: .041, wristLead: 1.63, wristLag: .34,
+  outline: [[.13, -.108], [.066, -.226], [.217, -.127], [.058, -.142]],
   split: .85,
   tips: [[.082, .932, .011], [.036, .984, .026], [-.03, 1, .034],
     [-.096, .978, .021], [-.16, .918, .014]],
