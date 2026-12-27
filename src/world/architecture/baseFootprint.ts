@@ -11,10 +11,10 @@
  */
 import type { ArchPrimitive, SpaceBasePlan } from './grammar'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
-import { skybridgeCenterline } from './roadRibbon'
+import { columnEvery, skybridgeCenterline } from './roadRibbon'
 
-/** `top` is the world height (m) of what stands on it. */
-export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number }
+/** `top` is the world height (m) of what stands on it. `road`: the height of the road it is a piece of. */
+export interface BaseDisc { readonly x: number; readonly z: number; readonly r: number; readonly top: number; readonly road?: number }
 
 type Point = readonly [number, number, number]
 
@@ -72,6 +72,21 @@ function solid(p: ArchPrimitive): number | undefined {
 }
 
 /**
+ * How wide a foot or a column is to a driver, at least (m). A bot reads the ground every 4 m, and a smaller
+ * circle can lie between four of its samples unseen.
+ */
+const FOOT = 3
+
+/** The two feet of a part that is driven through, as [x, z, r], or nothing for one that is not. */
+function feet(p: ArchPrimitive): readonly (readonly [number, number, number])[] | undefined {
+  if (p.kind !== 'arch' && p.kind !== 'ogee-arch') return undefined
+  const [out, r] = p.kind === 'arch'
+    ? [p.halfSpan + p.thickness * 0.5, p.thickness + 1]
+    : [p.halfSpan + p.frameWidth * 0.5, Math.hypot(p.frameWidth, p.depth) * 0.5 + 1]
+  return [-out, out].map(at => [p.x + at * Math.cos(p.yaw), p.z - at * Math.sin(p.yaw), Math.max(FOOT, r)])
+}
+
+/**
  * What a part holds out over ground it does not stand on, in slices by height: [x, z, r, how high the slice ends].
  * Wheels pass under it, and a jet does not (#1208): the tip of a tall blade is 16 m from its foot.
  */
@@ -92,6 +107,8 @@ function overhang(p: ArchPrimitive): readonly (readonly [number, number, number,
       return [p.x + dx * middle, p.z + dz * middle, Math.hypot((to - from) * 0.5, p.belly), p.y + high((i + 1) / n) + (i ? 0 : p.reach * 0.14)]
     })
   }
+  // An arch is open to wheels between its feet, and all of a piece to a jet.
+  if (p.kind === 'arch' || p.kind === 'ogee-arch') return [[p.x, p.z, solid(p)!, top(p)]]
   // An onion dome swells past its drum, ribs and all, and is back inside it by half its height (meshBuilder.ts).
   if (p.kind === 'onion-dome') return [[p.x, p.z, p.radius * ((p.swell ?? 1.18) + 0.05), p.y + p.drumHeight + p.domeHeight * 0.5]]
   return []
@@ -154,14 +171,18 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   const c = Math.cos(base.yaw), s = Math.sin(base.yaw)
   const discs: BaseDisc[] = [], hard: BaseDisc[] = [], hardSteer: BaseDisc[] = []
   // `high`: how far what stands there reaches above the base's own ground. `open`: ground kept clear that a vehicle may still stand on.
-  const add = (lx: number, lz: number, r: number, high: number, open = false, steerR = r) => {
-    const wx = base.x + lx * c + lz * s, wz = base.z - lx * s + lz * c
-    const disc = { x: wx, z: wz, r, top: base.y + high }
+  const add = (lx: number, lz: number, r: number, high: number, open = false, steerR = r, road?: number) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high, ...(road === undefined ? {} : { road: base.y + road }) }
     discs.push(disc)
     if (!open) {
       hard.push(disc)
-      hardSteer.push(steerR === r ? disc : { x: wx, z: wz, r: steerR, top: base.y + high })
+      hardSteer.push(steerR === r ? disc : { ...disc, r: steerR })
     }
+  }
+  // Something that stands inside ground already listed above, for what drives under or through the rest of it.
+  const stands = (lx: number, lz: number, r: number, high: number) => {
+    const disc = { x: base.x + lx * c + lz * s, z: base.z - lx * s + lz * c, r, top: base.y + high }
+    hard.push(disc); hardSteer.push(disc)
   }
   const ribbon = (points: readonly Point[], halfWidth: number, closed: boolean, open = false) => {
     const r = halfWidth + 2
@@ -173,19 +194,27 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
       const n = Math.max(1, Math.ceil(length / step))
       for (let k = 0; k < n; k++) {
         const t = k / n
-        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open, halfWidth)
+        add(a[0] + (b[0] - a[0]) * t, a[2] + (b[2] - a[2]) * t, r, Math.max(a[1], b[1]) + 2, open, halfWidth, a[1] + (b[1] - a[1]) * t)
       }
     }
     const last = points[closed ? 0 : points.length - 1]
-    add(last[0], last[2], r, last[1] + 2, open, halfWidth)
+    add(last[0], last[2], r, last[1] + 2, open, halfWidth, last[1])
   }
   for (const p of plan.primitives) {
     const r = solid(p)
-    if (r !== undefined && 'x' in p && 'z' in p) { add(p.x, p.z, r, top(p)); continue }
-    if (p.kind === 'skybridge') { ribbon(skybridgeCenterline(p.from, p.to, p.halfWidth), p.halfWidth, false); continue }
-    if (p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
-    if (p.points.length < 2) continue
-    ribbon(p.points, p.halfWidth, p.kind === 'overpass' && !!p.closed, p.kind === 'avenue')
+    if (r !== undefined && 'x' in p && 'z' in p) {
+      const on = feet(p)
+      add(p.x, p.z, r, top(p), on !== undefined)
+      on?.forEach(([x, z, wide]) => stands(x, z, wide, top(p)))
+      continue
+    }
+    if (p.kind !== 'skybridge' && p.kind !== 'ramp' && p.kind !== 'overpass' && p.kind !== 'avenue') continue
+    const points = p.kind === 'skybridge' ? skybridgeCenterline(p.from, p.to, p.halfWidth) : p.points
+    if (points.length < 2) continue
+    const closed = p.kind === 'overpass' && !!p.closed
+    ribbon(points, p.halfWidth, closed, p.kind === 'avenue')
+    // Its columns, where meshBuilder.ts first tries to stand them, for whoever finds the road high enough to drive under.
+    if (p.kind !== 'avenue') for (let every = columnEvery(p, points.length), i = every; every > 0 && i < points.length - (closed ? 0 : 1); i += every) stands(points[i][0], points[i][2], FOOT, points[i][1])
     if (p.kind !== 'ramp' || p.openTip) continue
     const [toe, uphill] = p.points
     if (!p.groundEntry && !p.terrainSeated && toe[1] > 1.5) continue
@@ -206,7 +235,7 @@ export function spaceBaseDiscs(base: SpaceBasePlacement): readonly BaseDisc[] {
   ]
   const trimOpen = (list: readonly BaseDisc[]) => list.flatMap(d => {
     const r = open.reduce((least, o) => Math.min(least, Math.hypot(d.x - o.x, d.z - o.z) - o.r), d.r)
-    return r > 1 ? [{ x: d.x, z: d.z, r, top: d.top }] : []
+    return r > 1 ? [{ ...d, r }] : []
   })
   solids.set(base, trimOpen(hard))
   steerSolids.set(base, trimOpen(hardSteer))
