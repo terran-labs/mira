@@ -83,7 +83,7 @@ function trackEnvelope(hubX: number, bump: number) {
 
 it.each(OMEGA_BUILDS)('$name liners clear the wheel sweep at full compression and steering lock', build => {
   const parts = new StockParts()
-  innerBody(parts, shape(build.id))
+  innerBody(parts, shape(build.id), true)
   const body = parts.build()
   const hub = OMEGA.track + build.outset
   const bump = stockSpec.restHub - build.lift - omegaSuspensionLift.def.min! + build.travel / 2

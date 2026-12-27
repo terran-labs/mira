@@ -39,7 +39,7 @@ export function fixedRoofZ(spec: OmegaShapeSpec, x: number, y: number) {
 
 /** Closed inner wings in the same frame as the arch profiles. Each end flares
  * back out past the tyre shoulder to close the view behind the bumper. */
-export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
+export function innerBody(parts: StockParts, spec: OmegaShapeSpec, hybrid: boolean) {
   const tracks = OMEGA_BUILDS[spec.build].gear === 'tracks'
   const tail = spec.axles[spec.axles.length - 1]
   const nose = spec.axles[0]
@@ -61,9 +61,12 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
       const fore = frontWell ? mix(2.436, 2.382, smooth(z, -0.26, 0.05)) : -0.66
       const rear = frontWell || tracks ? shoulder : Math.min(0.84, x + 0.155)
       const front = frontWell ? Math.min(0.49, tracks ? x : x + 0.16) : shoulder
+      // Keep the six-wheeler's front liner inside its steering sweep. The
+      // returns at the bumper and firewall still need their full width.
+      const waist = frontWell && spec.build === 3 && z <= spec.archHeight(nose) ? Math.min(x, spec.wellDepth(true)) : x
       return [
-        [-rear, aft, z], [rear, aft, z], [x, first - 0.38, z], [x, last + 0.38, z],
-        [front, fore, z], [-front, fore, z], [-x, last + 0.38, z], [-x, first - 0.38, z],
+        [-rear, aft, z], [rear, aft, z], [waist, first - 0.38, z], [waist, last + 0.38, z],
+        [front, fore, z], [-front, fore, z], [-waist, last + 0.38, z], [-waist, first - 0.38, z],
       ]
     }), 32)
   }
@@ -80,6 +83,7 @@ export function innerBody(parts: StockParts, spec: OmegaShapeSpec) {
   // Two closed channels run through both wells. The lower stamping rises
   // from the rails into the back of the existing silver recovery plate.
   const rail = tracks ? 0.245 : 0.107
+  if (hybrid && spec.build === 3) frontDriveHousing(parts, spec, rail)
   for (const side of [-1, 1]) {
     parts.box('gloss', [0.078, 2.28 - back, 0.122], [side * (rail - 0.039), (back + 2.28) / 2, -0.46], 0, [0, 0, 0], 30)
   }
@@ -665,26 +669,28 @@ function fixedGlassAndLinks(parts: StockParts, spec: OmegaShapeSpec, side: numbe
   cargoSail(parts, spec, side)
 }
 
-/** Close the sight line through the front wheel wells on the six-wheel shell.
- * The drive housing stops inside the full steering sweep on both sides. */
-function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec) {
+/** Taper the housing to the rails where a fully turned tyre reaches
+ * furthest inward. Keep the whole side profile behind the front wheel. */
+function frontDriveHousing(parts: StockParts, spec: OmegaShapeSpec, rail: number) {
   const x = spec.wellDepth(true)
   const axle = spec.axles[0], r = spec.wheelRadius
-  const top = spec.archHeight(axle) + 0.04, base = spec.restHub
-  parts.rings('matte', [-x, x].map(side => [
-    [side, axle - r, top], [side, axle + r, top],
-    [side, axle + r, base + 0.15], [side, axle + r - 0.15, base - 0.08],
-    [side, axle - r + 0.12, base - 0.08], [side, axle - r, base + 0.05],
-  ]), 28)
+  const top = spec.archHeight(axle) + 0.04, base = spec.restHub, bottom = base - 0.08
+  const profile: Section = [
+    [axle - r, top], [axle + r, top],
+    [axle + r, base + 0.15], [axle + r - 0.15, bottom],
+    [axle - r + 0.12, bottom], [axle - r, base + 0.05],
+  ]
+  parts.rings('matte', [-1, 1].map(side => profile.map(([y, z]): Point =>
+    [side * mix(rail, x, (z - bottom) / (top - bottom)), y, z],
+  )), 28)
 }
 
 export function buildStockTrim(spec: OmegaShapeSpec = stockSpec, hybrid = false) {
   const parts = new StockParts()
-  innerBody(parts, spec)
+  innerBody(parts, spec, hybrid)
   fixedRoof(parts, spec)
   if (hybrid) {
     // The mounted hybrid already has control arms that follow each wheel hub.
-    if (spec.build === 3) frontDriveHousing(parts, spec)
     for (const side of [-1, 1]) cargoSail(parts, spec, side)
   } else {
     runningGear(parts, spec)
