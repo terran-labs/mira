@@ -235,13 +235,16 @@ it.each(LATE)('leaves those of %s %i who look for a home in play (%s) where they
   expect(other).toEqual(found(createCast(context())!))
 }, 120_000)
 
-it('plans the homes on the Tropic sea bed again when the bed moves, with the bodies they have', () => {
+it('plans the homes on the Tropic sea bed again when the bed moves, between frames and with the bodies they have', async () => {
   const { context, stroke } = world('archipelago', 5), scene = new THREE.Scene(), cast = createCast(context(scene))!
   const sea = (of: CastHandle) => of.living.find(one => one.family.id === 'tropic-sea')!.member as unknown as { plan(): TropicSeaPlan }
   const homes = (of: CastHandle) => { const { octopuses, corals, eels, puffers } = sea(of).plan(); return { corals, dens: [octopuses, eels, puffers].map(plan => plan.dwellers) } }
   const before = homes(cast), den = before.dens.flat()[0], bodies = meshes(scene)
   expect(den, 'an animal with a home on the bed').toBeDefined()
   const moved = stroke(SCULPT.raise, den, 20, 5), next = reshapeCast(cast, context(scene), asked => !moved.meets(asked))!, joined = createCast(context())!
+  // Made in the stroke's own frame, the plan held the picture for a tenth of a second: they live on by the old one until it is ready.
+  expect(homes(next)).toEqual(before)
+  for (const last = sea(next).plan(); sea(next).plan() === last;) await new Promise(done => setTimeout(done, 16))
   expect(homes(next)).not.toEqual(before)
   expect(homes(next)).toEqual(homes(joined))
   expect(meshes(scene).filter(mesh => !bodies.includes(mesh)).map(mesh => `${mesh.parent?.name}: ${mesh.name}`), 'made again').toEqual([])

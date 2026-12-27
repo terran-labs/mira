@@ -16,7 +16,7 @@ import { worldLavaAltitude } from '../../../../shared/params'
 import { faunaRange, faunaShield, faunaShieldBounce } from '../../../../shared/faunaParams'
 import { resolvedQualityProfile } from '../../../core/quality'
 import type { Game } from '../../../core/Game'
-import { drain, LateJob, orTakenBack, type SliceStep } from '../../../core/sliced'
+import { drain, LateJob, orTakenBack, runSliced, type SliceStep } from '../../../core/sliced'
 import { deflectVehicle, worldPeople, worldVehicles, type WorldPerson } from '../../people'
 import { markStaticCurveTree } from '../../curve'
 import { dayNow } from '../../sky/dayCycle'
@@ -246,8 +246,33 @@ function* mount<P>(
     key = keyOf(s)
   }
   const current = (): P => {
-    if (keyOf(seaNow()) !== key) drain(planSteps())
+    if (keyOf(seaNow()) !== key) {
+      replanning = undefined
+      drain(planSteps())
+    }
     return plan
+  }
+  // A brush stroke moves the bed under the same sea (#542). The animals live on by the plan they have while the next
+  // one is made between frames, as the whale sharks do: in one go it held a frame for a tenth of a second and more.
+  let replanning: object | undefined
+  const replan = (): void => {
+    // Strokes made meanwhile are taken together when it is done.
+    if (replanning) return
+    const mine = replanning = {}, on = data, s = seaNow()
+    const job = function* (): Generator<SliceStep, void> {
+      const making = planOf(on, s)
+      for (let step = making.next(); replanning === mine; step = making.next()) {
+        if (step.done) { plan = step.value; return }
+        yield step.value
+      }
+    }
+    void runSliced(job(), 3)
+      .catch(error => console.warn(`[cast] ${name}: its animals keep their old homes`, error))
+      .finally(() => {
+        if (replanning !== mine) return
+        replanning = undefined
+        if (!sameBed(on, data, s.sea)) replan()
+      })
   }
   yield* planSteps()
   yield
@@ -371,15 +396,17 @@ function* mount<P>(
     whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
     triangles: () => batch.triangles,
     stays({ data: now }): true {
-      if (!sameBed(data, now, worldLavaAltitude.value)) key = ''
+      const moved = !sameBed(data, now, worldLavaAltitude.value)
       data = now
       current()
+      if (moved) replan()
       return true
     },
     dispose(): void {
       if (disposed) return
       if (active === entry) active = null
       disposed = true
+      replanning = undefined
       unregister()
       if (registered) game.remove(warmUp)
       coats.drop()
