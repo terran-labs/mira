@@ -451,34 +451,41 @@ export class GroundPools {
             }
             // Dry vertices touching a submerged vertex carry signed depth below that neighbor's
             // water surface (<= 0) so shoreline triangles split cleanly at waterY per fragment (#912).
+            // Prefer submerged neighbors whose water surface is <= this vertex's elevation (true
+            // horizontal waterline); if every submerged neighbor is an elevated sloping river above
+            // a dry canyon bank, mirror the river depth so the split stays at the bank midpoint
+            // instead of pinning to -0.001 on dry rock (#912).
             if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
-              let bestWater = -Infinity
+              const vy = d[o + POS + 1] - patchLift
+              let bestDelta = -Infinity, fallbackDepth = 0
               if (hasW && d[o - STRIDE + BENEATH] > 0.5) {
-                const w = (d[o - STRIDE + POS + 1] - patchLift) + d[o - STRIDE + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o - STRIDE + WATER_DELTA], dl = (d[o - STRIDE + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasE && d[o + STRIDE + BENEATH] > 0.5) {
-                const w = (d[o + STRIDE + POS + 1] - patchLift) + d[o + STRIDE + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + STRIDE + WATER_DELTA], dl = (d[o + STRIDE + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasN && d[o + north + BENEATH] > 0.5) {
-                const w = (d[o + north + POS + 1] - patchLift) + d[o + north + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + north + WATER_DELTA], dl = (d[o + north + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasS && d[o + south + BENEATH] > 0.5) {
-                const w = (d[o + south + POS + 1] - patchLift) + d[o + south + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + south + WATER_DELTA], dl = (d[o + south + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasE && hasN && d[o + STRIDE + north + BENEATH] > 0.5) {
-                const w = (d[o + STRIDE + north + POS + 1] - patchLift) + d[o + STRIDE + north + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o + STRIDE + north + WATER_DELTA], dl = (d[o + STRIDE + north + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
               if (hasW && hasS && d[o - STRIDE + south + BENEATH] > 0.5) {
-                const w = (d[o - STRIDE + south + POS + 1] - patchLift) + d[o - STRIDE + south + WATER_DELTA]
-                if (w > bestWater) bestWater = w
+                const nd = d[o - STRIDE + south + WATER_DELTA], dl = (d[o - STRIDE + south + POS + 1] - patchLift) + nd - vy
+                if (dl <= 0) { if (dl > bestDelta) bestDelta = dl } else if (nd > fallbackDepth) fallbackDepth = nd
               }
-              if (bestWater > -Infinity) {
-                d[o + WATER_DELTA] = Math.min(-0.001, bestWater - (d[o + POS + 1] - patchLift))
+              if (bestDelta > -Infinity) {
+                d[o + WATER_DELTA] = Math.min(-0.001, bestDelta)
+              } else if (fallbackDepth > 0) {
+                d[o + WATER_DELTA] = -Math.max(0.5, fallbackDepth)
               }
             }
             // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing ground
@@ -604,13 +611,15 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
     const out = vec3(0).toVar()
     // Sub-pixel shoreline split (#912): interpolate signed water depth (waterY - groundY) per
     // fragment so above-water pools stop cleanly at the waterline with zero sawtooth triangles.
-    const under = clamp(vWaterDelta.mul(25).add(0.5), 0, 1).toVar() as N
+    // Strictly 0 for all dry fragments (vWaterDelta <= 0) so dry vertices right beside water or an
+    // elevated sloping river never evaluate partial submersion.
+    const under = clamp(vWaterDelta.mul(50), 0, 1).toVar() as N
     const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
     const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
-    // For dry-air Ride pools, slope.z packs plain/dry attenuation (<= 1); apply it only to
-    // submerged fragments so dry land stays dip-free right to the waterline while far-shore
-    // underwater beds stay at 1x (#912). Submerged lamps have slope.z >= 1, so min is 1.
-    const wetAtten = mix(float(1), min(slope.z, float(1)), under)
+    // For dry-air Ride pools, slope.z packs plain/dry attenuation (<= 1); ease it in smoothly
+    // over 0..40 cm below the waterline so dry land stays dip-free right to the waterline, steep
+    // canyon banks beside rivers never get a hard step, and far-shore underwater beds stay at 1x (#912).
+    const wetAtten = mix(float(1), min(slope.z, float(1)), clamp(vWaterDelta.mul(2.5), 0, 1))
     // Nothing past the edge of the ice (#1233): 1 wherever there is no edge near.
     const st = vPoolParams.x.mul(halfWeight).mul(wetAtten).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
     If(st.greaterThan(0.001), () => {

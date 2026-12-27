@@ -597,4 +597,65 @@ describe('Ride camera night road reach (#912)', () => {
       pools.dispose()
     }
   })
+
+  it('keeps dry canyon rock vertices beside an elevated sloping river strictly dry (no -0.001 clamp or mid-rock light cut)', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(2)
+    try {
+      // Steep rock wall on x <= 2 rising up to y = 195 m, beside an elevated sloping Alpine river
+      // channel at x > 2 whose surface sits up to 5 m higher than adjacent dry rock vertices.
+      const groundAt = (x: number, z: number) => 170 + Math.max(0, -(z + 10) * 0.9) + Math.max(0, 2 - x) * 1.2
+      const waterTopAt = (x: number, z: number) => {
+        const g = groundAt(x, z)
+        // River channel occupies x in [4, 14] with a sloping elevated water surface above dry bank at x = 2.
+        if (x >= 4 && x <= 14 && z <= -12 && z >= -44) return g + 5.0
+        return g
+      }
+      const obj = new T.Object3D()
+      obj.position.set(0, groundAt(0, 0) + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const src: PoolSource = {
+        object: obj,
+        pose: aimed,
+        size: 1,
+        strength: 0.125 * view.gain,
+        near0: view.near0,
+        near1: view.near1,
+        farRatio: view.farRatio,
+        graze: view.graze,
+        local: true,
+      }
+      pools.update([src], new T.Vector3(0, groundAt(0, 0) + 2, 4), waterTopAt, (_x, _z, out) => { out.r = 0.2; out.g = 0.2; out.b = 0.2 }, 4, 0, groundAt)
+      expect(pools.drawn).toBe(1)
+
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
+      const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      let adjacentDryRockCount = 0
+      const seen = new Set<number>()
+      for (let k = 0; k < drawCount; k++) {
+        const i = idxAttr.getX(k)
+        if (seen.has(i)) continue
+        seen.add(i)
+        const x = posAttr.getX(i), z = posAttr.getZ(i)
+        const beneath = beneathAttr.getX(i)
+        const delta = deltaAttr.getX(i)
+        if (beneath < 0.5 && x < 4 && x >= 0 && z <= -12 && z >= -44) {
+          // Dry bank vertices touching the elevated river must stay strictly negative (<= -0.5),
+          // never pinned to -0.001 where under/wetAtten would cut a straight line across the rock.
+          if (delta > -50) {
+            adjacentDryRockCount++
+            expect(delta, `dry rock bank at (${x}, ${z})`).toBeLessThanOrEqual(-0.5)
+          }
+        }
+      }
+      expect(adjacentDryRockCount).toBeGreaterThan(0)
+    } finally {
+      pools.dispose()
+    }
+  })
 })
