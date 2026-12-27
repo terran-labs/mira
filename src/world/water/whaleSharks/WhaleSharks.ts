@@ -21,8 +21,8 @@
  */
 import * as THREE from 'three/webgpu'
 import {
-  abs, attribute, cameraViewMatrix, cos, dot, float, floor, fract, length, max, mix, normalize, positionLocal,
-  sin, smoothstep, time, uniform, vec2, vec3, vec4,
+  abs, attribute, cameraViewMatrix, cos, dot, float, floor, fract, fwidth, length, max, mix, normalize, positionLocal,
+  sin, smoothstep, step, time, uniform, vec2, vec3, vec4,
 } from 'three/tsl'
 import {
   whaleSharkBubbles, whaleSharkBuild, whaleSharkDrawn, whaleSharkFar, whaleSharkGlow, whaleSharkHue,
@@ -42,7 +42,10 @@ import {
   WhaleSharkClock, activeCurious, anchorOf, bodyPointOf, curiousPick, familyPositions, newPose, whaleSharkPose,
   type WhaleSharkInterest, type WhaleSharkPose,
 } from './pose'
-import { SHARK_LODS, buildSharkGeometry } from './shape'
+import { LateJob, type SliceStep } from '../../../core/sliced'
+import { InstanceSkin } from '../../creatures/instanceSkin'
+import { atVent, sharkRig } from './rig'
+import { SHARK_LODS, sharkSteps } from './shape'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
@@ -111,7 +114,11 @@ export class WhaleSharks {
   readonly bubbles: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshBasicNodeMaterial>
   readonly clock = new WhaleSharkClock()
   private readonly lods: THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial>[] = []
-  private readonly buf: { at: Float32Array; pose: Float32Array; swim: Float32Array; glow: Float32Array; flex: Float32Array }[] = []
+  private readonly buf: ReturnType<typeof instanceData>[] = []
+  private readonly rig = sharkRig()
+  readonly skin = new InstanceSkin(this.rig.root, this.rig.bones, PALETTE_ROWS)
+  private readonly shapes: THREE.BufferGeometry[][] = []
+  readonly shapeJob = new LateJob(this.prepareShapes())
   private readonly bubbleBuf: Float32Array
   private readonly bodies: WhaleSharkBodies | null
   private readonly pose = newPose()
@@ -137,18 +144,17 @@ export class WhaleSharks {
   private readonly hooked = new Map<string, number>()
   private lastPlan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
 
-  constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null) {
+  constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null, covered = false) {
     const material = this.material()
     for (let l = 0; l < SHARK_LODS.length; l++) {
-      const at = new Float32Array(CAPACITY * 4), pose = new Float32Array(CAPACITY * 4)
-      const swim = new Float32Array(CAPACITY * 4), glow = new Float32Array(CAPACITY * 4)
-      const flex = new Float32Array(CAPACITY * 4)
-      this.buf.push({ at, pose, swim, glow, flex })
-      const mesh = batch(buildSharkGeometry(l, this.build), { at, pose, swim, glow, flex }, material, `whale-sharks-lod${l}`)
+      const data = instanceData()
+      this.buf.push(data)
+      const mesh = batch(data, material, `whale-sharks-lod${l}`)
       this.lods.push(mesh)
       this.meshes.push(mesh)
       scene.add(mesh)
     }
+    if (!covered) this.shapeJob.now()
     this.bubbleBuf = new Float32Array(RING_CAPACITY * BUBBLES_PER_RING * 4)
     this.bubbles = bubbleBatch(this.bubbleBuf)
     this.meshes.push(this.bubbles)
@@ -162,12 +168,10 @@ export class WhaleSharks {
     mat.name = 'whale-sharks'
     mat.userData.leanFog = 'underwater'
     const at: N = attribute('sharkAt', 'vec4') // x y z length
-    const pose: N = attribute('sharkPose', 'vec4') // yaw pitch bank tail
-    const swim: N = attribute('sharkSwim', 'vec4') // speed 0..1, turn, gaze, spot seed 0..1
-    const glow: N = attribute('sharkGlow', 'vec4') // glow seed 0..1, hook flare, stroke size, activity 0..1.5
-    const flex: N = attribute('sharkFlex', 'vec4') // arch -1..1, nod -1..1, tailFlick -1..1, inviteGlow 0..1
-    const surf: N = attribute('sharkSurf', 'vec4') // along, around, part, span
-    const a: N = surf.x
+    const pose: N = attribute('sharkPose', 'vec4') // yaw, pitch, bank, palette row
+    const glow: N = attribute('sharkGlow', 'vec4') // spot seed, glow seed, hook flare, activity
+    const surf: N = attribute('sharkSurf', 'vec4')
+    const skin = this.skin.nodes(pose.w)
     // Body frame, the same as pose.ts anchorOf and bodies.ts rotationOf.
     const cy = cos(pose.x), sy = sin(pose.x), cp = cos(pose.y), sp = sin(pose.y), cb = cos(pose.z), sb = sin(pose.z)
     const fwd: N = vec3(sy.mul(cp), sp, cy.mul(cp)).toVar()
@@ -175,72 +179,80 @@ export class WhaleSharks {
     const u0: N = vec3(sy.negate().mul(sp), cp, cy.negate().mul(sp))
     const xb: N = x0.mul(cb).add(u0.mul(sb)).toVar()
     const ub: N = u0.mul(cb).sub(x0.mul(sb)).toVar()
-    // The swimming wave: a slow beat travelling head to tail, growing toward the tail, larger
-    // the faster the shark swims; the body curves into a turn; the head turns toward a gaze.
-    const envelope = smoothstep(0.22, 1.0, a).mul(smoothstep(0.22, 1.0, a))
-    // Its own stroke size (glow.z), wider the faster it swims.
-    const stroke = float(0.05).add(swim.x.mul(0.035)).mul(glow.z)
-    const wave = sin(pose.w.sub(a.mul(5.0))).mul(envelope).mul(stroke)
-    const curve = swim.y.mul(0.6).mul(a.sub(0.3).mul(a.sub(0.3))).mul(smoothstep(0.3, 0.6, a).add(0.2))
-    const gaze = swim.z.mul(0.09).mul(smoothstep(0.26, 0.0, a))
-    // #1150: inviting lateral tail flick, welcoming head nod, and fluid parabolic whale-breach spine arch.
-    const tailEnv = smoothstep(0.5, 1.0, a).mul(smoothstep(0.5, 1.0, a))
-    const tailFlick = flex.z.mul(0.16).mul(tailEnv)
-    const archOffset = a.sub(0.38)
-    // Convex rainbow whale arch: mid-body bows proudly skyward (+y) while nose and tail curve gracefully downward (-y).
-    const spineArch = flex.x.mul(float(0.048).sub(archOffset.mul(archOffset).mul(0.24)))
-    const headNod = flex.y.mul(0.095).mul(smoothstep(0.32, 0.0, a))
-    // Pectorals lift and settle slowly; fins trail the wave a little.
-    const finPart = smoothstep(0.5, 1.5, surf.z).mul(float(1).sub(smoothstep(1.5, 2.5, surf.z)))
-    const finLift = sin(pose.w.mul(0.5).add(1.3)).mul(0.012).mul(surf.w).mul(finPart)
-    const lx = positionLocal.x.add(wave).add(curve).add(gaze).add(tailFlick)
-    const ly = positionLocal.y.add(finLift).add(spineArch).add(headNod)
-    const lz = positionLocal.z
-    const len: N = at.w
-    mat.positionNode = vec3(at.x, at.y, at.z).add(xb.mul(lx.mul(len))).add(ub.mul(ly.mul(len))).add(fwd.mul(lz.mul(len)))
-    const n: N = attribute('normal', 'vec3')
+    const local: N = skin.position
+    mat.positionNode = at.xyz.add(xb.mul(local.x).add(ub.mul(local.y)).add(fwd.mul(local.z)).mul(at.w))
+    const n: N = skin.normal
     mat.normalNode = normalize(cameraViewMatrix.mul(vec4(xb.mul(n.x).add(ub.mul(n.y)).add(fwd.mul(n.z)), 0)).xyz.toVarying('vSharkNormal'))
 
-    // Fragment: countershading, the spot pattern, and the spots as the glow.
+    // Signed turns put the wrap under the belly. Carry the absolute
+    // latitude separately so a triangle across that seam stays pale.
     const sv: N = surf.toVarying('vSharkSurf')
-    // Spot seed, glow seed, hook flare, and young (from length: the young are under 9 m).
-    const seeds: N = vec4(swim.w, glow.x, glow.y, smoothstep(10, 8, at.w)).toVarying('vSharkSeeds')
+    const seeds: N = vec4(glow.xyz, float(1).sub(smoothstep(8, 10, at.w))).toVarying('vSharkSeeds')
     const activity: N = glow.w.toVarying('vSharkActivity')
-    const inviteGlow: N = flex.w.toVarying('vSharkInvite')
-    const along: N = sv.x, around: N = sv.y
-    const top: N = cos(around.mul(Math.PI * 2)) // 1 on the back, -1 on the belly
-    const finTop = smoothstep(0.5, 1.0, sv.z)
-    const back = vec3(0.07, 0.12, 0.19), belly = vec3(0.74, 0.77, 0.8)
-    const base: N = mix(belly, back, max(smoothstep(-0.35, 0.25, top), finTop))
-    // Spots in rows between pale bars; finer on the head. Cells are as wide as they are tall on
-    // the skin, and each spot sits wholly inside its cell, so no neighbour search is needed.
+    const inviteGlow: N = attribute('sharkInvite', 'float').toVarying('vSharkInvite')
+    const along: N = sv.x, lat = abs(surf.y)
+    const fin = smoothstep(0, .55, sv.z)
+    const shoulder = smoothstep(.214, .255, surf.x).mul(float(1).sub(smoothstep(.316, .37, surf.x)))
+      .mul(smoothstep(.20, .31, lat)).mul(float(1).sub(smoothstep(.316, .385, lat)))
+    const dark = max(shoulder, max(smoothstep(.825, .963, surf.x), smoothstep(0, .8, surf.z)))
+    const top = mix(cos(surf.y.mul(2 * Math.PI)), .75, dark)
+    const tail = attribute('position', 'vec3').y.mul(1.25).add(.195)
+    const turn = mix(surf.y, tail, step(.91, surf.x))
+    const uv: N = vec3(turn, lat, top).toVarying('vSharkUV')
+    const around: N = uv.x
+    const back = vec3(.07, .12, .19), belly = vec3(.74, .77, .8).mul(smoothstep(-1, -.32, uv.z).mul(.19).add(.81))
+    const base = mix(belly, back, max(smoothstep(-.35, .25, uv.z), fin))
+
+    // Integrate the spot frequency instead of multiplying length by a
+    // varying scale. The old product reversed direction above the gills.
     const density: N = this.spotsU
-    const headFine = mix(float(1.7), float(1), smoothstep(0.12, 0.3, along))
-    const u = along.mul(44).mul(density).mul(headFine)
-    const v = around.mul(26).mul(density).mul(headFine)
+    const q = along.sub(.12).div(.18).clamp()
+    const integral = q.mul(q).mul(q).mul(float(1).sub(q.mul(.5))).sub(q).add(.5).mul(.18)
+    const u = along.sub(max(0, float(.12).sub(along)).add(integral).mul(.7)).mul(44).mul(density)
+    const v = around.mul(30).mul(density)
     const cell = floor(vec2(u, v))
     const h1 = fract(sin(dot(cell, vec2(127.1, 311.7)).add(seeds.x.mul(937.1))).mul(43758.5453))
     const h2 = fract(sin(dot(cell, vec2(269.5, 183.3)).add(seeds.x.mul(613.7))).mul(43758.5453))
     const h3 = fract(sin(dot(cell, vec2(419.2, 371.9)).add(seeds.x.mul(211.3))).mul(43758.5453))
-    const centre = vec2(h1.mul(0.4).add(0.3), h2.mul(0.4).add(0.3))
-    const radius = h3.mul(0.09).add(0.14)
+    const centre = vec2(h1.mul(.4).add(.3), h2.mul(.4).add(.3))
+    const radius = h3.mul(.09).add(.14).mul(smoothstep(.12, .30, along).mul(.32).add(.68))
     const d = length(fract(vec2(u, v)).sub(centre))
-    const present = smoothstep(0.18, 0.3, h3) // a few cells hold no spot
-    const spot: N = float(1).sub(smoothstep(radius.mul(0.7), radius, d)).mul(present)
-    const barU = abs(fract(along.mul(13).mul(density)).sub(0.5))
-    // Bars are the body's; fins (part 1 and 2) carry spots only.
-    const bar: N = float(1).sub(smoothstep(0.03, 0.07, barU)).mul(smoothstep(0.25, 0.32, along)).mul(float(1).sub(smoothstep(0.82, 0.9, along))).mul(float(1).sub(smoothstep(0.5, 1.0, sv.z)))
-    const skin: N = smoothstep(-0.5, -0.1, top).mul(float(1).sub(finTop.mul(0.4)))
-    // Fins carry fainter spots and no bars.
-    const mark: N = max(spot.mul(mix(float(1), float(0.45), finTop.max(smoothstep(0.5, 1.0, sv.z)))), bar.mul(0.55)).mul(skin)
-    mat.colorNode = mix(base, vec3(0.86, 0.9, 0.93), mark.mul(0.85))
-    // Glow: a calm rest, an occasional slow swell travelling nose to tail (each animal its own
-    // rhythm, #188), a single ripple outward from a hook. Brighter at night.
-    // The light lives: a slow breathing swell of its own (#188), a little brighter the busier the
-    // animal (speed, turning, a breach climb), and when busy a ripple running nose to tail at a
-    // pace that follows it. Never a flat constant.
-    const swell: N = bioSwell(seeds.y, along.mul(0.8))
-    const busyRipple = smoothstep(0.55, 1.0, sin(along.mul(9).sub(time.mul(activity.mul(2.2).add(1.1))).add(seeds.y.mul(6.283))).mul(0.5).add(0.5))
+    const width = fwidth(u).add(fwidth(v)).mul(.24).clamp(.02, .4)
+    const spot = float(1).sub(smoothstep(radius.sub(width), radius.add(width), d))
+      .mul(smoothstep(.18, .3, h3)).mul(smoothstep(-.33, 0, sv.w))
+      .mul(float(1).sub(smoothstep(.848, .89, along)).add(smoothstep(.928, .963, along)))
+    const stripe = along.mul(13).mul(density)
+    const offset = fract(floor(stripe).mul(.618034).add(seeds.x))
+    const wave = offset.mul(2 * Math.PI)
+    const barU = abs(fract(stripe).sub(.5).add(sin(around.mul(4 * Math.PI).add(wave)).mul(.057))
+      .add(sin(around.mul(10 * Math.PI).sub(wave.mul(2))).mul(.021)))
+    const gap = abs(fract(around.mul(2.85).add(offset)).sub(.5))
+    const bar = float(1).sub(smoothstep(.03, .07, barU)).mul(smoothstep(.025, .075, gap))
+      .mul(smoothstep(.25, .32, along)).mul(float(1).sub(smoothstep(.82, .9, along))).mul(float(1).sub(fin))
+    const body = max(smoothstep(-.5, -.1, uv.z), fin).mul(float(1).sub(fin.mul(.4)))
+    const mark = max(spot.mul(float(1).sub(fin.mul(.55))), bar.mul(.55)).mul(body).mul(smoothstep(.003, .021, along))
+
+    // Three pale crests, a little darker underneath. Fade the relief
+    // as a ridge falls below a pixel. No extra geometry or sampler.
+    const ridge = sin(uv.y.mul(2 * Math.PI / .07))
+      .mul(smoothstep(.045, .067, uv.y)).mul(float(1).sub(smoothstep(.216, .25, uv.y)))
+      .mul(smoothstep(.15, .26, along)).mul(float(1).sub(smoothstep(.74, .88, along)))
+      .mul(float(1).sub(smoothstep(.012, .046, fwidth(uv.y)))).mul(float(1).sub(fin))
+    const coat = mix(base.mul(ridge.mul(.085).add(1)), vec3(.86, .9, .93), mark.mul(.85))
+    const face = mix(coat, vec3(.008, .012, .018), sv.w.negate().clamp())
+    const eye = vec2(float(.045).sub(along).div(.0094), float(.245).sub(uv.y).div(.022))
+    const radiusEye = length(eye)
+    const iris = mix(vec3(.004, .007, .011), vec3(.068, .057, .037), smoothstep(.47, .64, radiusEye))
+    const rim = float(1).sub(smoothstep(.022, .084, abs(radiusEye.sub(.89))))
+    const glint = float(1).sub(smoothstep(.048, .115, length(eye.sub(vec2(.18, .24)))))
+    const detail = float(1).sub(smoothstep(.14, .8, fwidth(radiusEye)))
+    const visible = float(1).sub(smoothstep(1.03, 1.45, radiusEye)).mul(step(-.01, sv.w))
+    const pupil = mix(iris, vec3(.24, .286, .29), rim.mul(detail)).add(glint.mul(detail).mul(.86))
+    mat.colorNode = mix(face, pupil, visible)
+    mat.roughnessNode = float(.42).add(smoothstep(.55, 1, sv.w.negate()).mul(.5)).sub(visible.mul(.20))
+    // Activity changes the strength of the ripple, never its phase.
+    const swell: N = bioSwell(seeds.y, along.mul(.8))
+    const busyRipple = smoothstep(.55, 1, sin(along.mul(9).sub(time.mul(2.2)).add(seeds.y.mul(6.283))).mul(.5).add(.5))
     // Its own breath, unlike the jellies' pulse: a slow nine to fourteen second rise and fall
     // that travels from the head to the tail, so the spot rows light in sequence.
     const breathRate = float(6.283185).div(seeds.y.mul(5).add(9))
@@ -371,22 +383,24 @@ export class WhaleSharks {
    * The Lab and captures: draw the given animals at the near level of detail, as given, with
    * the glow of planet `look`'s sea. Nothing else is drawn until `update` is called again.
    */
-  stage(animals: readonly { x: number; y: number; z: number; length: number; yaw: number; tail: number; speed?: number; activity?: number; spotSeed: number; glowSeed: number }[], look = 3): void {
+  stage(animals: readonly { x: number; y: number; z: number; length: number; yaw: number; tail: number; speed?: number; feeding?: number; activity?: number; spotSeed: number; glowSeed: number }[], look = 3): void {
+    this.shapeJob.now()
     const b = this.buf[0]
     const hue = seaTint(look)
     this.hueU.value.set(hue[0], hue[1], hue[2])
-    animals.forEach((a, k) => {
-      b.at.set([a.x, a.y, a.z, a.length], k * 4)
-      b.pose.set([a.yaw, 0, 0, a.tail], k * 4)
-      b.swim.set([a.speed ?? 0.5, 0, 0, unit01(a.spotSeed)], k * 4)
-      b.glow.set([unit01(a.glowSeed), 0, 1, a.activity ?? 0.2], k * 4)
-      b.flex.set([0, 0, 0, 0], k * 4)
-    })
-    for (let l = 0; l < this.lods.length; l++) this.lods[l].geometry.instanceCount = l === 0 ? animals.length : 0
-    const g = this.lods[0].geometry
-    for (const name of ['sharkAt', 'sharkPose', 'sharkSwim', 'sharkGlow', 'sharkFlex']) {
-      const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
-      attr.clearUpdateRanges(); attr.addUpdateRange(0, animals.length * 4); attr.needsUpdate = true
+    const count = Math.min(animals.length, CAPACITY)
+    for (let k = 0; k < count; k++) {
+      const a = animals[k]
+      b.at.setXYZW(k, a.x, a.y, a.z, a.length)
+      b.pose.setXYZW(k, a.yaw, 0, 0, k)
+      b.paint(k, a.spotSeed, a.glowSeed, 0, a.activity ?? .2, 0)
+      this.rig.pose(a.tail, a.speed ?? .5, 1, 0, 0, a.feeding ?? 0, 0, 0, 0)
+      this.skin.write(k)
+    }
+    for (let l = 0; l < this.lods.length; l++) this.lods[l].geometry.instanceCount = l === 0 ? count : 0
+    if (count) {
+      b.upload(count)
+      this.skin.upload()
     }
     this.bubbles.geometry.instanceCount = 0
   }
@@ -400,7 +414,8 @@ export class WhaleSharks {
   update(dt: number): void {
     if ((this.hooks.game as { isPaused?: boolean })?.isPaused) return
     const plan = this.hooks.plan()
-    if (whaleSharkBuild.value !== this.build) this.rebuildShape(whaleSharkBuild.value)
+    if (!this.shapeJob.done) void this.shapeJob.sliced()
+    if (this.shapeJob.done && whaleSharkBuild.value !== this.build) this.selectShape(whaleSharkBuild.value)
     if (plan !== this.lastPlan) {
       this.lastPlan = plan
       this.curiousAt.clear()
@@ -428,6 +443,7 @@ export class WhaleSharks {
       const dx = wrapDelta(eye.x, this.pose.x, plan.size), dz = wrapDelta(eye.z, this.pose.z, plan.size)
       return { fi, d: Math.hypot(dx, dz), fam }
     }).sort((p, q) => p.d - q.d || p.fi - q.fi).slice(0, families)
+    let row = 0
     const counts = [0, 0, 0]
     const people = this.hooks.people()
     // Flush interaction tail-flick splashes and high-speed tow wake foam in the eye's wrapped frame.
@@ -444,8 +460,9 @@ export class WhaleSharks {
     }
     this.pendingEvents.length = 0
     for (const { fi } of order) {
-      const interest = this.curiousFor(plan, fi, t, dt, people)
+      this.curiousFor(plan, fi, t, dt, people)
       const fam = plan.families[fi]
+      const feeding = atVent(plan, fam, t)
       for (let mi = 0; mi < fam.members.length; mi++) {
         const m = fam.members[mi]
         const p = this.livePose(plan, fi, mi, t, this.pose, this.flexScratch)
@@ -454,38 +471,37 @@ export class WhaleSharks {
         if (dist > far) continue
         const lod = dist < near ? 0 : dist < mid ? 1 : 2
         const k = counts[lod]
-        if (k >= CAPACITY) continue
+        if (k >= CAPACITY || row >= this.skin.capacity) continue
         counts[lod]++
         const b = this.buf[lod]
         // Drawn at the eye's image of the shark, so it shows across the world's seam.
-        b.at.set([eye.x + dx, p.y, eye.z + dz, m.length], k * 4)
-        b.pose.set([p.yaw, p.pitch, p.bank, p.tail], k * 4)
+        b.at.setXYZW(k, eye.x + dx, p.y, eye.z + dz, m.length)
+        b.pose.setXYZW(k, p.yaw, p.pitch, p.bank, row)
         // Gaze toward a player close by: drawn only, never steering the body.
         let gaze = 0
         if (dist < GAZE_REACH) {
           const side = Math.sin(p.yaw) * -dz + Math.cos(p.yaw) * dx
           gaze = Math.max(-1, Math.min(1, -side / Math.max(4, dist))) * (1 - dist / GAZE_REACH)
         }
-        b.swim.set([Math.min(1, p.speed / Math.max(1, plan.cruise)), Math.max(-1, Math.min(1, p.turn)), gaze, unit01(m.spotSeed)], k * 4)
+        const speed = Math.min(1, p.speed / Math.max(1, plan.cruise))
+        const turn = Math.max(-1, Math.min(1, p.turn))
+        const flex = this.flexScratch
+        this.rig.pose(p.tail, speed, m.stroke ?? 1, turn, gaze, p.mood === 'gathering' ? feeding : 0,
+          flex.arch, flex.nod, flex.tailFlick)
+        this.skin.write(row++)
         const since = t - (this.hooked.get(`${fi}:${mi}`) ?? -Infinity)
         const flare = since >= 0 && since < 5 ? Math.sin(Math.PI * since / 5) : 0
         // How busy it is: speed against cruise, turning, climbing or diving hard, a fresh hook.
         const activity = Math.min(1.5, 0.35 * Math.min(2, p.speed / Math.max(1, plan.cruise)) + 1.2 * Math.min(1, Math.abs(p.turn)) + Math.min(1, Math.abs(p.vy) / 6) + flare + this.flexScratch.inviteGlow * 0.45)
-        b.glow.set([unit01(m.glowSeed), flare, m.stroke ?? 1, activity], k * 4)
-        b.flex.set([this.flexScratch.arch, this.flexScratch.nod, this.flexScratch.tailFlick, this.flexScratch.inviteGlow], k * 4)
+        b.paint(k, m.spotSeed, m.glowSeed, flare, activity, flex.inviteGlow)
         this.breachSplash(plan, fi, mi, p, t, eye, dt)
       }
       this.bubbleRings(plan, fi, t, eye)
     }
+    if (row) this.skin.upload()
     for (let l = 0; l < this.lods.length; l++) {
-      const g = this.lods[l].geometry
-      g.instanceCount = counts[l]
-      for (const name of ['sharkAt', 'sharkPose', 'sharkSwim', 'sharkGlow', 'sharkFlex']) {
-        const attr = g.getAttribute(name) as THREE.InstancedBufferAttribute
-        attr.clearUpdateRanges()
-        attr.addUpdateRange(0, counts[l] * 4)
-        attr.needsUpdate = true
-      }
+      this.lods[l].geometry.instanceCount = this.shapeJob.done ? counts[l] : 0
+      if (counts[l]) this.buf[l].upload(counts[l])
     }
   }
 
@@ -541,16 +557,37 @@ export class WhaleSharks {
     bodies.end()
   }
 
-  /** Swap every level's shape for another build. Geometry only: the material and its pipeline stay. */
-  private rebuildShape(build: number): void {
+  /** All three proportions have the same topology. Prepare the selector's
+   * alternatives here too, so changing it never builds a body in view. */
+  private *prepareShapes(): Generator<SliceStep, void> {
+    for (const build of [0, 1, 2]) {
+      const levels: THREE.BufferGeometry[] = []
+      for (let l = 0; l < SHARK_LODS.length; l++) {
+        levels.push(yield* sharkSteps(l, build, this.rig))
+        yield
+      }
+      this.shapes.push(levels)
+    }
+    this.selectShape(this.build, true)
+  }
+
+  private selectShape(build: number, first = false): void {
     this.build = build
     for (let l = 0; l < this.lods.length; l++) {
       const g = this.lods[l].geometry
-      const base = buildSharkGeometry(l, build)
-      g.setAttribute('position', base.getAttribute('position'))
-      g.setAttribute('normal', base.getAttribute('normal'))
-      g.setAttribute('sharkSurf', base.getAttribute('sharkSurf'))
-      g.setIndex(base.getIndex())
+      const shape = this.shapes[build][l]
+      if (first) {
+        g.dispose()
+        g.setIndex(shape.index)
+      }
+      for (const [name, source] of Object.entries(shape.attributes)) {
+        if (first) g.setAttribute(name, source.clone())
+        else {
+          const attr = g.getAttribute(name)
+          attr.array.set(source.array)
+          attr.needsUpdate = true
+        }
+      }
     }
   }
 
@@ -701,6 +738,8 @@ export class WhaleSharks {
   }
 
   dispose(): void {
+    this.shapeJob.drop()
+    this.skin.dispose()
     unregisterAcrossWater(this.bubbles)
     for (const mesh of this.meshes) {
       this.scene.remove(mesh)
@@ -714,21 +753,45 @@ export class WhaleSharks {
 
 const unit01 = (h: number): number => ((h >>> 0) % 100003) / 100003
 
-function batch(
-  base: THREE.BufferGeometry,
-  b: { at: Float32Array; pose: Float32Array; swim: Float32Array; glow: Float32Array; flex: Float32Array },
-  material: THREE.MeshStandardNodeMaterial, name: string,
-): THREE.Mesh<THREE.InstancedBufferGeometry, THREE.MeshStandardNodeMaterial> {
+// At most 12 families of 7. The existing limit on each distance stays at 64.
+const PALETTE_ROWS = 12 * 7
+
+/** Five vertex streams plus three instance streams fit the WebGPU minimum.
+ * The extra invitation pulse shares a buffer with the two pattern seeds. */
+function instanceData() {
+  const at = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.StreamDrawUsage)
+  const pose = new THREE.InstancedBufferAttribute(new Float32Array(CAPACITY * 4), 4).setUsage(THREE.StreamDrawUsage)
+  const glow = new THREE.InstancedInterleavedBuffer(new Float32Array(CAPACITY * 5), 5).setUsage(THREE.StreamDrawUsage)
+  const attrs = { sharkAt: at, sharkPose: pose, sharkGlow: new THREE.InterleavedBufferAttribute(glow, 4, 0),
+    sharkInvite: new THREE.InterleavedBufferAttribute(glow, 1, 4) }
+  const streams = [at, pose, glow]
+  return {
+    attrs, at, pose,
+    paint(k: number, spot: number, seed: number, flare: number, activity: number, invite: number) {
+      attrs.sharkGlow.setXYZW(k, unit01(spot), unit01(seed), flare, activity)
+      attrs.sharkInvite.setX(k, invite)
+    },
+    upload(count: number) {
+      for (const attr of streams) {
+        attr.clearUpdateRanges()
+        attr.addUpdateRange(0, count * (attr === glow ? 5 : 4))
+        attr.needsUpdate = true
+      }
+    },
+  }
+}
+
+function batch(data: ReturnType<typeof instanceData>, material: THREE.MeshStandardNodeMaterial, name: string) {
+  // An empty, indexed draw with the final vertex layout for pipeline
+  // discovery. No procedural body is needed to prepare the material.
   const g = new THREE.InstancedBufferGeometry()
-  g.setAttribute('position', base.getAttribute('position'))
-  g.setAttribute('normal', base.getAttribute('normal'))
-  g.setAttribute('sharkSurf', base.getAttribute('sharkSurf'))
-  g.setIndex(base.getIndex())
-  g.setAttribute('sharkAt', new THREE.InstancedBufferAttribute(b.at, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkPose', new THREE.InstancedBufferAttribute(b.pose, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkSwim', new THREE.InstancedBufferAttribute(b.swim, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkGlow', new THREE.InstancedBufferAttribute(b.glow, 4).setUsage(THREE.StreamDrawUsage))
-  g.setAttribute('sharkFlex', new THREE.InstancedBufferAttribute(b.flex, 4).setUsage(THREE.StreamDrawUsage))
+  g.setAttribute('position', new THREE.Float32BufferAttribute(9, 3))
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(9, 3))
+  g.setAttribute('sharkSurf', new THREE.Float32BufferAttribute(12, 4))
+  g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(12, 4))
+  g.setAttribute('skinWeight', new THREE.Float32BufferAttribute([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0], 4))
+  g.setIndex([0, 1, 2])
+  for (const [key, attr] of Object.entries(data.attrs)) g.setAttribute(key, attr)
   g.instanceCount = 0
   const mesh = new THREE.Mesh(g, material)
   mesh.name = name
