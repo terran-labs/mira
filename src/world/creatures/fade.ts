@@ -20,11 +20,17 @@ import * as THREE from 'three/webgpu'
 /** Out of the picture for longer than this, seconds, and the last drawn pose no longer counts. A clock that is put
  * right by less than this, either way, is no reason to let go of a fade. */
 const GAP = .25
+/** How long a change takes unless its animal asks otherwise, seconds, and how much of the last pose is left a share `u` of the way through. */
+export const CHANGE = .3
+export const leftAt = (u: number) => u < 1 ? 1 - u * u * (3 - 2 * u) : 0
 /** How high a foot is lifted on its way to another place, against how far it has to go. */
 const STEP = .3
 
-/** Where a sole is to go. With `swing`, how far it is through its step, 0 to 1, as the leg solver folds it. */
-export interface FootAt { x: number; y: number; z: number; swing?: number }
+/**
+ * Where a sole is to go. With `swing`, how far it is through its step, 0 to 1, as the leg solver folds it. With `hx`
+ * and `hz`, the way its toes point, of length 1.
+ */
+export interface FootAt { x: number; y: number; z: number; swing?: number; hx?: number; hz?: number }
 
 const turn = new THREE.Quaternion()
 /** How far off the ground a step has a foot: the solver folds a leg as much before the middle as after it. */
@@ -36,6 +42,9 @@ export class PoseFade {
   /** Place and fold of each foot as last drawn, and how far that is from where it has to go. */
   private readonly stood: THREE.Vector4[]
   private readonly feetBy: THREE.Vector4[]
+  /** The way its toes pointed, and how far round that is from where they have to point, radians. */
+  private readonly toes: THREE.Vector2[]
+  private readonly toesBy: number[]
   private act: unknown
   private manner = 0
   private nextAct: unknown
@@ -53,11 +62,13 @@ export class PoseFade {
    * stood stays there; one that has to stand elsewhere takes a short step.
    */
   constructor(readonly turns: THREE.Object3D[], private readonly places: readonly THREE.Vector3[] = [],
-    private readonly feet: readonly FootAt[] = [], private readonly seconds = .3) {
+    private readonly feet: readonly FootAt[] = [], private readonly seconds = CHANGE) {
     this.turnsBy = turns.map(() => new THREE.Quaternion())
     this.placesBy = places.map(() => new THREE.Vector3())
     this.stood = feet.map(() => new THREE.Vector4())
     this.feetBy = feet.map(() => new THREE.Vector4())
+    this.toes = feet.map(() => new THREE.Vector2(1, 0))
+    this.toesBy = feet.map(() => 0)
   }
 
   /**
@@ -84,14 +95,18 @@ export class PoseFade {
     this.act = this.nextAct; this.manner = this.nextManner; this.last = this.now
     const u = Math.max(0, (this.now - this.from) / this.lasts)
     if (u < 1) this.lay(u)
-    const { feet, stood } = this
-    for (let i = 0; i < feet.length; i++) stood[i].set(feet[i].x, feet[i].y, feet[i].z, folded(feet[i]))
+    const { feet, stood, toes } = this
+    for (let i = 0; i < feet.length; i++) {
+      const foot = feet[i]
+      stood[i].set(foot.x, foot.y, foot.z, folded(foot))
+      if (foot.hx !== undefined && foot.hz !== undefined) toes[i].set(foot.hx, foot.hz)
+    }
   }
 
   private lay(u: number): void {
-    const { turns, places, feet, turnsBy, placesBy, feetBy, changed } = this
+    const { turns, places, feet, turnsBy, placesBy, feetBy, toes, toesBy, changed } = this
     this.changed = false
-    const left = 1 - u * u * (3 - 2 * u)
+    const left = leftAt(u)
     for (let i = 0; i < turns.length; i++) {
       const by = turnsBy[i], to = turns[i].quaternion
       if (changed) by.premultiply(turn.copy(to).invert())
@@ -108,6 +123,12 @@ export class PoseFade {
       to.x += by.x * left; to.z += by.z * left
       to.y += by.y * left + STEP * Math.hypot(by.x, by.z) * 4 * left * (1 - left)
       if (to.swing !== undefined) to.swing = Math.min(.5, Math.max(0, fold + by.w * left))
+      if (to.hx === undefined || to.hz === undefined) continue
+      const { x, y } = toes[i]
+      if (changed) toesBy[i] = Math.atan2(to.hx * y - to.hz * x, to.hx * x + to.hz * y)
+      if (!toesBy[i]) continue
+      const way = Math.atan2(to.hz, to.hx) + toesBy[i] * left
+      to.hx = Math.cos(way); to.hz = Math.sin(way)
     }
   }
 }

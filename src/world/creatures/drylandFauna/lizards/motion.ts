@@ -33,6 +33,8 @@ export type Pose = ReturnType<typeof newPose>
 export interface Move {
   u:number; v:number; heading:number; speed:number; hop:number
   lean?:number; joy:number; tilt:number; nod:number; look:number
+  /** The speed its legs show, where that may not change as suddenly as its own. */
+  pace?:number
 }
 export type Strike = (x:number,y:number,z:number,side:number,yaw:number)=>void
 
@@ -40,14 +42,14 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   const {x,z} = world(site,move.u,move.v)
   const heading = Math.atan2(site.dz,site.dx)+move.heading
   const dx=Math.cos(heading), dz=Math.sin(heading)
-  const h=ground(x,z), w=water(x,z)
+  const h=ground(x,z), w=water(x,z), pace=move.pace??move.speed
   p.x=x; p.z=z; p.y=Math.max(h+baskHeight(site,move.u,move.v),w)+move.hop
   p.yaw=-heading
   p.speed=move.speed
   p.wet=h<=w && move.speed>0
   p.slopeX=p.wet ? 0 : (ground(x+.22*dx,z+.22*dz)-ground(x-.22*dx,z-.22*dz))/.44
   p.slopeZ=p.wet ? 0 : (ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
-  p.run=clamp(move.speed/4)
+  p.run=clamp(pace/4)
   p.joy=move.joy
   const beat=t*12
   p.phase=beat*Math.PI
@@ -56,8 +58,8 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   // Sample both sides of the current stride so a late join sees the
   // same rise as a continuous run. A foot only splashes on actual water.
   let rise=p.wet ? 1 : 0
-  if (!p.wet && move.speed>0) for (const direction of [-1,1]) {
-    const reach=direction*Math.min(3,.24*move.speed)
+  if (!p.wet && pace>0) for (const direction of [-1,1]) {
+    const reach=direction*Math.min(3,.24*pace)
     const wetAt=(f:number)=>water(x+dx*f*reach,z+dz*f*reach)>=ground(x+dx*f*reach,z+dz*f*reach)
     if (!wetAt(1)) continue
     let lo=0,hi=1
