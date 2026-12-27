@@ -2,6 +2,7 @@
 // changed in place has none, so every tree to the horizon stayed a whole tree for the rest of the visit.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { Game } from '../../src/core/Game'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -31,20 +32,25 @@ beforeAll(async () => {
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
 /** The trees of `first`, and a renderer that only notes which target each draw goes to. */
-function stand(first: TerrainData, inView: boolean) {
+function stand(first: TerrainData, inView: boolean, card?: ReturnType<typeof slowCard>) {
   let target: unknown = null
   const painted: unknown[] = []
   const renderer = {
     autoClear: true, getRenderTarget: () => target, setRenderTarget(to: unknown) { target = to }, getClearColor: (c: THREE.Color) => c.setHex(0),
-    getClearAlpha: () => 1, setClearColor() {}, render() { painted.push(target) },
+    getClearAlpha: () => 1, setClearColor() {}, render(scene: THREE.Object3D) { if (!card || card.render(scene, target !== null)) painted.push(target) },
+    ...card && { backend: card.backend, _nodes: { nodeFrame: { frameId: 0 } } },
   } as unknown as THREE.WebGPURenderer
-  const sampler = new HeightSampler(first), camera = new THREE.PerspectiveCamera(70, 1.6, 0.1, 4000)
-  const trees = new Trees(new THREE.Scene(), sampler, camera, createWorld(9.81))
-  trees.setRenderer(() => renderer, () => inView)
+  const sampler = new HeightSampler(first), camera = new THREE.PerspectiveCamera(70, 1.6, 0.1, 4000), scene = new THREE.Scene()
+  const trees = new Trees(scene, sampler, camera, createWorld(9.81))
+  // The game's own frame, with nothing in it but the trees and the world's draw.
+  const game = Object.assign(Object.create(Game.prototype), { renderer, scene, camera, distantMeshes: new Map() }) as
+    Pick<Game, 'warmHiddenMeshes'> & { drawPresentedWorld(ms: number): void }
+  trees.setRenderer(() => renderer, () => inView, card && ((meshes, ready) => game.warmHiddenMeshes(meshes, ready)))
   const forest = () => (trees as unknown as { conifers?: ConiferForest }).conifers
   const pictures = () => forest()?.group.getObjectByName('Conifer impostors') as THREE.Mesh<THREE.InstancedBufferGeometry> | undefined
   return {
     trees, camera, painted, forest, pictures,
+    frame() { trees.update(); game.drawPresentedWorld(16) },
     change(to: TerrainData) { sampler.data = to; trees.rebuild() },
     /** Every picture stands where `world` has a tree. */
     standIn(world: TerrainData) {
@@ -52,6 +58,39 @@ function stand(first: TerrainData, inView: boolean) {
       for (let i = 0; i < world.trees.length; i += TREE_STRIDE) standing.add(`${world.trees[i]} ${world.trees[i + 2]}`)
       for (let i = 0; i < pictures()!.geometry.instanceCount; i++) if (!standing.has(`${places.getX(i)} ${places.getZ(i)}`)) return false
       return true
+    },
+  }
+}
+
+/** A graphics card that needs a while for every shader, and stands still for the one asked for in the middle of a draw. */
+function slowCard() {
+  const known = new Map<unknown, boolean>(), waiting: (() => void)[] = [], late: string[] = []
+  let drew = 0
+  const backend = {
+    device: {},
+    createRenderPipeline({ material }: { material: THREE.Material }, ahead: Promise<unknown>[] | null) {
+      known.set(material, !ahead)
+      ahead?.push(new Promise<void>(done => waiting.push(() => { known.set(material, true); done() })))
+    },
+    draw(_: object) { drew++ },
+  }
+  return {
+    backend, late,
+    async finish() { for (const done of waiting.splice(0)) done(); await new Promise(next => setTimeout(next)) },
+    /** As three does it: a new material's pipeline is made at its first draw, and one still being built is passed over. */
+    render(scene: THREE.Object3D, painting: boolean): boolean {
+      const before = drew
+      scene.traverseVisible(o => {
+        const mesh = o as THREE.Mesh, material = mesh.material as THREE.Material
+        if (!mesh.isMesh || !(painting || mesh.name === 'Conifer impostors')) return
+        const asked = { object: mesh, material, scene, geometry: mesh.geometry, pipeline: material }
+        if (!known.has(material)) {
+          backend.createRenderPipeline(asked, null)
+          if (known.get(material)) late.push(material.name || mesh.name || material.type)
+        }
+        if (known.get(material)) backend.draw(asked)
+      })
+      return drew > before
     },
   }
 }
@@ -117,6 +156,24 @@ describe('the forest of a world changed in play', () => {
       const done = painted.length
       for (let frame = 0; frame < 5; frame++) trees.update()
       expect(painted).toHaveLength(done)
+    } finally { trees.dispose() }
+  }, 60_000)
+
+  it('has every shader of its pictures built ahead, and no frame waits for one', async () => {
+    const card = slowCard(), { trees, painted, forest, pictures, change, frame } = stand(fire, true, card)
+    try {
+      change(alpine)
+      for (let i = 0; i < 200 && !forest()!.baked; i++) {
+        frame()
+        if (!forest()!.baked) expect(pictures()?.visible ?? false, 'the far trees were shown before they could be drawn').toBe(false)
+        if (i % 4 === 3) await card.finish()
+      }
+      expect(forest()!.baked, SLOW).toBe(true)
+      frame()
+      expect(pictures()!.visible).toBe(true)
+      expect(card.late, 'shaders built in the middle of a frame, which stands still for them').toEqual([])
+      // Every kind's colour and shape and the four passes along their edges: what is drawn before its shader stands is lost.
+      expect(painted.filter(Boolean)).toHaveLength(CONIFER_VARIANTS.filter(kind => !kind.meshOnly).length * 2 + 4)
     } finally { trees.dispose() }
   }, 60_000)
 

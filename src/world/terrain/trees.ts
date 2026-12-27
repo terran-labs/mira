@@ -53,7 +53,7 @@ import { conifersPrepPending, conifersPrepTiming, takePreparedAtlas } from './co
 import { riparianKindFor, willowLeanYaw } from './conifers/riparianPlanting'
 import { plantedConiferVariant } from './conifers/coniferVariants'
 export { riparianKindFor } from './conifers/riparianPlanting'
-import { ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
+import { type WarmHidden, ConiferForest, coniferVariantSteps, coniferHandoverBand, coniferImpostorFar, coniferShadowReach, coniferImpostorsReceiveShadow, coniferDeepCrowns, coniferImpostorViews, coniferHeroCount, coniferHeroReach, coniferMidReach, coniferVariant, coniferVariants, type ConiferKind, type PlantedConifer } from './conifers/coniferForest'
 import { coniferAtlas, coniferAtlasLevels, replaceAtlasLevels, type AtlasLevels } from './conifers/coniferAtlas'
 import { BARK_RELIEF, coniferMaterial, trunkFoot } from './conifers/coniferMaterial'
 import { willowShrub } from './conifers/broadleafTree'
@@ -693,6 +693,7 @@ export class Trees implements System {
   private shrubMaterial?: THREE.MeshStandardNodeMaterial
   private renderer?: () => THREE.WebGPURenderer | undefined
   private inView: () => boolean = () => false
+  private warmHidden?: WarmHidden
   /** The far conifers' pictures being painted in view, a kind a frame (paintConifers). */
   private painting?: Generator<void, void>
   private disposed = false
@@ -783,11 +784,13 @@ export class Trees implements System {
 
   /**
    * The renderer the far conifers' impostors are baked with, behind the loading cover, and whether the
-   * player can see the world: a forest that comes to stand then is baked in view, a kind a frame.
+   * player can see the world: a forest that comes to stand then is baked in view, a kind a frame, and `warm`
+   * has the shaders of its far draw built before it is shown.
    */
-  setRenderer(renderer: () => THREE.WebGPURenderer | undefined, inView: () => boolean = () => false): void {
+  setRenderer(renderer: () => THREE.WebGPURenderer | undefined, inView: () => boolean = () => false, warm?: WarmHidden): void {
     this.renderer = renderer
     this.inView = inView
+    this.warmHidden = warm
   }
 
   *precompileMeshes(): Iterable<THREE.Mesh> {
@@ -1202,7 +1205,7 @@ export class Trees implements System {
     const forest = this.conifers, renderer = this.renderer?.()
     if (!forest || forest.baked || !renderer || !this.inView()) return
     // Once for a forest: a painter that failed is spent, and is not started again every frame.
-    this.painting ??= forest.bakeSteps(renderer, ...this.pictures())
+    this.painting ??= forest.bakeSteps(renderer, ...this.pictures(), true, this.warmHidden)
     if (!this.painting.next().done || !forest.baked) return
     console.info(`[conifers] impostors painted in view, ${Math.round(forest.bakeMs)} ms of work a kind a frame`)
     this.cullDirty = true

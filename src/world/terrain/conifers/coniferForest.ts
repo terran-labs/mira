@@ -213,6 +213,15 @@ export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]>
   return made
 }
 
+/** Game.warmHiddenMeshes: builds what these hidden meshes need to be drawn, off the main thread, then calls back. */
+export type WarmHidden = (meshes: THREE.Mesh[], ready: () => void) => () => void
+
+function discard(impostor: THREE.Mesh): void {
+  impostor.removeFromParent()
+  impostor.geometry.dispose()
+  retire(impostor)
+}
+
 export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Built[], sprays: THREE.Texture,
   frame: number, upright?: readonly boolean[]): ImpostorAtlas {
   return drain(forestPictureSteps(renderer, pictured, sprays, frame, upright, false))
@@ -249,7 +258,7 @@ function* forestPictureSteps(renderer: THREE.WebGPURenderer, pictured: Built[], 
 // One forest exists at a time. Its uniforms and the impostor material are shared by every
 // forest of the session so a rebuilt world reuses compiled pipelines.
 const UNIFORMS: ImpostorUniforms = { near: { value: 140 }, band: { value: 15 }, worldSize: { value: 0 }, far: { value: 2000 } }
-let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial } | undefined
+let impostorCache: { key: string; atlas: ImpostorAtlas; material?: THREE.MeshStandardNodeMaterial; shown?: boolean } | undefined
 
 const CELL = 32
 /** Detail fade band, metres, and how far the near radius may move per update. */
@@ -424,17 +433,20 @@ export class ConiferForest {
     return `${frame}:${sprays.uuid}:${sprays.version}:${this.deep ? 'deep' : 'plain'}:${views}:${this.variants.length}`
   }
 
-  /** True when the pictures this forest needs are painted already: `bake` then only places its trees. */
-  picturesReady(frame: number, views: 2 | 3): boolean { return impostorCache?.key === this.pictureKey(frame, views) }
+  /** True when the pictures this forest needs are painted and have been drawn: `bake` then only places its trees. */
+  picturesReady(frame: number, views: 2 | 3): boolean { return impostorCache?.key === this.pictureKey(frame, views) && !!impostorCache.shown }
 
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover, unless `picturesReady`. */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
     drain(this.bakeSteps(renderer, frame, prepare, views, receiveShadow, false))
   }
 
-  /** The same for a forest already in view: one kind's pictures to a step. The whole trees stay until the last is done. */
+  /**
+   * The same for a forest already in view: one kind's pictures to a step. The whole trees stay until the last is done and
+   * `warm` has had the far draw's own shaders built, so the frame that changes over builds nothing.
+   */
   *bakeSteps(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true,
-    oneByOne = true): Generator<void, void> {
+    oneByOne = true, warm?: WarmHidden): Generator<void, void> {
     if (this.impostor) return
     const sprays = this.material.map!
     const key = this.pictureKey(frame, views)
@@ -467,23 +479,33 @@ export class ConiferForest {
       impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }
-    const material = impostorCache.material
-    this.impostor = new THREE.Mesh(geometry, material)
-    this.impostor.name = 'Conifer impostors'
-    this.impostor.frustumCulled = false
-    this.impostor.receiveShadow = receiveShadow
-    this.group.add(this.impostor)
+    const impostor = new THREE.Mesh(geometry, impostorCache.material)
+    impostor.name = 'Conifer impostors'
+    impostor.frustumCulled = false
+    impostor.receiveShadow = receiveShadow
+    this.group.add(impostor)
+    if (warm) {
+      let ready = false
+      impostor.visible = false
+      const cancel = warm([impostor], () => { ready = true })
+      try { while (!ready) yield } finally {
+        if (!ready) {
+          cancel()
+          discard(impostor)
+        }
+      }
+      impostor.visible = true
+    }
+    this.impostor = impostor
+    impostorCache.shown = true
     this.stats.impostors = pictures
   }
 
   /** Drop the impostors so the next bake draws them again (after the atlas changed). */
   unbake(): void {
     if (!this.impostor) return
-    const impostor = this.impostor
+    discard(this.impostor)
     this.impostor = undefined
-    impostor.removeFromParent()
-    impostor.geometry.dispose()
-    retire(impostor)
   }
 
   get bakeMs(): number { return impostorCache?.atlas.bakeMs ?? 0 }
