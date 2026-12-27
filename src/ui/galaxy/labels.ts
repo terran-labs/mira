@@ -877,6 +877,17 @@ export function captionLayout(
         if (moon && found.some(option => boxesOverlap(option.box, moon.box, MOON_CLEARANCE))) out.delete(id)
       }
     }
+    // If keeping earlier held-avoiding placements still hit the search work limit and left a
+    // planet unnamed, fall back to the natural unheld layout (respecting hard `reserved`) so
+    // fading held boxes can never reduce the number of named planets (#1349).
+    let outPlanets = 0
+    for (let ci = 0; ci < planetCount; ci++) if (out.has(sorted[ci].id)) outPlanets++
+    if (outPlanets < planetCount) {
+      const unheld = captionLayout(captions, reserved)
+      let unheldPlanets = 0
+      for (let ci = 0; ci < planetCount; ci++) if (unheld.has(sorted[ci].id)) unheldPlanets++
+      if (unheldPlanets > outPlanets) return unheld
+    }
   }
   return out
 }
