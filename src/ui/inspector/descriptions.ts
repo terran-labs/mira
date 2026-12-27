@@ -168,6 +168,8 @@ export const DESCRIPTIONS: Record<string, string> = {
   'weather.orographic': 'Coarse planet-scale terrain weather: moisture builds lower, denser cloud banks on windward mountain slopes and clears dry rain shadows in leeward valleys. 0 turns terrain modulation off.',
   // The planet seen from high up (issue 607).
   'terrain.limbEase': 'How much the land near the planet\'s edge is rounded off when you see the whole planet from high up, so the outline is smooth instead of a ring of crags. 0 off, 1 full. Nothing changes near the ground or in physics.',
+  'terrain.flightRadius': 'How large the planet looks from high above. Set it to 1 to keep the driving view’s radius all the way up.',
+  'terrain.flightFanout': 'How much height widens a distant mountain in flight. At 1 the sides spread with the sphere. At 0 the summit stays as wide as its base.',
   'terrain.limbEaseStart': 'How far in from the planet\'s edge, in degrees round the planet, the rounding begins. Larger rounds more of the land you see at an angle; smaller keeps more of it but leaves more crags on the outline.',
   'sky.orbitGlow': 'How bright the planet\'s air glows when you are high up or in orbit. 1 is the normal look. The sky seen from the ground does not change.',
   'sky.nightGlow': 'A faint glow in the air on the planet\'s night side, seen from high up or in orbit, strongest at the edge: the upper air\'s own glow, starlight scattered by the air, and light from neighbouring worlds. It fades into the day side\'s glow without a seam. 0 turns it off. The night sky from the ground does not change.',

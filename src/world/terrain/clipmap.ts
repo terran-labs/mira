@@ -3,7 +3,7 @@ import { adaptiveTerrainDetail, terrainLodRadius, terrainLodBias, terrainLodMaxS
 import { nearestImage } from '../../../shared/wrap'
 import { clipmapSpacing, microDisplacement, microDisplacementScale, terrainCavityAO, terrainLimbEase, terrainLimbEaseStart } from '../../../shared/previewParams'
 import { curveFactor, setLimbEase } from '../curve'
-import { limbEase, localTerrainCeiling, updateGroundClearance, type GroundClearanceState, type LimbEase } from './limbEase'
+import { limbEase, type LimbEase } from './limbEase'
 import { seaLevel } from '../seaLevel'
 import { MICRO_FLAG, MICRO_HEIGHT, MICRO_FADE_START } from './clipmapMicro'
 import { bicubicElevation } from './bicubic'
@@ -85,9 +85,7 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
   }
   let lastCell = -1, lastSpacing = -1, finest = data.cell
   const limb: LimbEase = { gain: 0, from: 0, to: 0 }
-  const groundClearance: GroundClearanceState = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
-  const sampleHeight = (x: number, z: number) => sampler.heightAt(x, z)
-  const updateLod = (camera: T.Vector3) => {
+  const updateLod = (camera: T.Vector3, groundHeight = 0) => {
     const cx = camera.x, cz = camera.z
     if (!Number.isFinite(cx) || !Number.isFinite(camera.y) || !Number.isFinite(cz)) return
     field.eye.value.set(cx, cz)
@@ -120,8 +118,6 @@ export function createClipmap(data: TerrainData, material: T.Material, field: Cl
     // or skimming within LIMB_EASE_AGL_START m of local terrain, so mountain roads & elevated lakes
     // never squash distant peaks. Broad footprint + exponential filter prevents cliff-edge snaps.
     const invR = curveFactor()
-    const rawGroundY = localTerrainCeiling(sampleHeight, cx, cz)
-    const groundHeight = updateGroundClearance(groundClearance, cx, cz, rawGroundY, clock())
     limbEase({
       radius: invR > 0 ? 1 / invR : Infinity, height: camera.y, halfTile: data.size * 0.5,
       relief: field.relief, strength: Number(terrainLimbEase.value), startDegrees: Number(terrainLimbEaseStart.value),

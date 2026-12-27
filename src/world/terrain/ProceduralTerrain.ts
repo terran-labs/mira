@@ -27,6 +27,7 @@ import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
 import { updateGroundPatch, type GroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
+import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
@@ -762,19 +763,26 @@ export class ProceduralTerrain implements Terrain {
         }
       },
     }, 'Terrain and collider')
+    const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
+    const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
     this.followCamera = () => {
       {
         // Curved horizon. Every material in the scene must take the same bend or its objects
         // float against the ground, so while the curve is on, the scene is walked every frame
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
-        updateCurve(game.camera.position, this.size)
+        // Filter once for both terrain renderers, before any horizon culling.
+        // A cliff below the camera must not change the radius in one frame.
+        const eye = game.camera.position
+        const ceiling = localTerrainCeiling(sampleHeight, eye.x, eye.z)
+        const groundHeight = updateGroundClearance(clearance, eye.x, eye.z, ceiling, performance.now())
+        updateCurve(eye, this.size, groundHeight)
         // The open leads nearest the camera, for the ice's look (#892).
         { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
-        this.meshes.updateLod(game.camera.position)
+        this.meshes.updateLod(eye, groundHeight)
         this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
         // Lava banks (issue 401) go into the ground's shader once, on a world that has them.
         if (this.volcanics?.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
