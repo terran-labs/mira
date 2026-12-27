@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest'
 import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { drain } from '../../src/core/sliced'
+import { bigfootHomeSite } from '../../src/world/creatures/bigfootHomeSite'
 import { planBigfoot } from '../../src/world/creatures/bigfootTrail'
 import { bigfootWalker } from '../../src/world/creatures/bigfootWalker'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -61,6 +63,23 @@ it.each([856324,373048,894493,4242])('keeps Bigfoot under real redwood cover bet
     expect(next.path.x.at(-1)).toBeCloseTo(member.x)
     expect(next.path.z.at(-1)).toBeCloseTo(member.z)
   }
+})
+
+it('keeps the home off his feet on every outing, including the night walk', () => {
+  const { trail } = valley(373048)
+  const site = drain(bigfootHomeSite(trail))
+  if (!site?.hollow || !site.pond || !site.plants.length) throw Error('Missing Sierra home')
+  expect(trail.redwoods).toContain(site.hollow.tree)
+  const { world, member } = trail
+  for (const p of site.solids) {
+    expect(world.clear!(p.x,p.z,p.radius)).toBe(true)
+    for (const path of trail.paths) for (let i=0; i<path.n; i++) {
+      if (Math.hypot(path.x[i]-p.x,path.z[i]-p.z) < member.spec.species.radius+p.radius)
+        throw Error('The trail crosses a fixture')
+    }
+  }
+  for (const p of [site.log, site.stand, ...site.plants])
+    expect(p.y).toBeCloseTo(world.ground(p.x,p.z))
 })
 
 it('stops on dry ground within reach of lake water at twilight', () => {

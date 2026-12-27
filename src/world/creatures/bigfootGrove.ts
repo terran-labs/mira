@@ -218,6 +218,9 @@ export function* redwoodWalk(data: WorldFaunaContext['data'], ground: CreatureWo
     }
     sync()
     yield* prepareReturns(group,0)
-    return { redwoods, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
+    // Furnish the grove clear of every outing, even on days when the
+    // weather keeps the stargazing walk off the timetable.
+    const paths = [...new Set([...patrol, ...trips.flatMap(t => t.pair)].map(l => l.path))]
+    return { redwoods, paths, group, plan: { groups: [group] }, world, member, line: { x,z }, sync, visitHour: () => 15 }
   }
 }

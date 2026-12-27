@@ -12,6 +12,7 @@ import { dayNow } from '../sky/dayCycle'
 import { freezeMatrix } from '../staticMatrix'
 import { hasAlpineFaunaHabitat } from '../terrain/worldTraits'
 import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
+import { bigfootHomeSite, type BigfootHomeSite } from './bigfootHomeSite'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
@@ -36,6 +37,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   let started = !ctx.game.worldInView && meetAnimal(flashSwitches.meet) === 'bigfoot'
   let introduced = false, disposed = false
   let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
+  let home: BigfootHomeSite | undefined
   const { game, data } = ctx, { scene, camera } = game
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
@@ -68,8 +70,19 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     while (!disposed) {
       const step = steps.next()
       if (step.done) {
-        trail = step.value
-        if (trail) walker = bigfootWalker(trail, size)
+        const found = step.value
+        if (!found) return
+        const site = bigfootHomeSite(found)
+        while (!disposed && ctx.sampler.data === data) {
+          const next = site.next()
+          if (next.done) {
+            home = next.value
+            trail = found
+            walker = bigfootWalker(found, size)
+            break
+          }
+          yield
+        }
         return
       }
       yield
@@ -102,7 +115,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     }
     return {
       ...at, keep: 25, lensDistance: aspect => aspect < 1 ? 7.55 : 5.4, lensCost: forestView(data, at),
-      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground) }),
+      about: () => ({ home: line.x, hour: visitHour(), way: planWay(plan, 0, t, world.ground), solids: home?.solids }),
     }
   }
 
@@ -172,6 +185,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     top.clear()
   }
   const handle = {
+    get home() { return home },
     get trail() { return trail },
     get walker() { return walker },
     root, update, whereabouts, dispose, triangles: batch.triangles,
