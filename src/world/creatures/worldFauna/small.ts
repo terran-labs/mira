@@ -1,10 +1,15 @@
-import type * as THREE from 'three/webgpu'
+import * as THREE from 'three/webgpu'
 import type { LegSpec, CreatureMember } from '../plan'
 import type { CreaturePose } from '../pose'
-import type { CreatureRig, LegJoints } from '../rig'
+import type { SliceStep } from '../../../core/sliced'
+import { placeOf } from '../chain'
+import { solveLimb, type CreatureRig, type LegJoints } from '../rig'
+import { groom } from './groom'
+import { fixed, strand } from './skin'
+import { cut, foldLeg, smallLegs } from './smallSkeleton'
 import type { Coat, Paint } from './sculpt'
 import { Sculpt, color, joint, mix, sides, smooth } from './sculpt'
-import { BEAVER_RISE, sitUp, waddle } from './speciesSmall'
+import { BEAVER, BEAVER_RISE, sitUp, waddle } from './speciesSmall'
 
 const ivory = color(0xede0c7)
 const dark = color(0x37251d)
@@ -66,6 +71,8 @@ export interface SmallAnimal {
   animate(t: number, look: SmallLook): void
   /** Rises now and then to look about while it lingers, on the room clock (`lookout`). */
   lookout?: boolean
+  /** After terrain IK, take the weight off the paws as the belly floats. */
+  paddle?(t: number, pace: number, afloat: number): void
 }
 
 interface LimbShape {
@@ -220,19 +227,67 @@ const beaverFur = (seal: THREE.Color) => (p: THREE.Vector3, h: number) => {
   return mix(mix(seal,dark,.64*smooth(h,.5,1)),cinnamon,.33*(1-smooth(h,-.75,.09))+highlight)
 }
 
-// Broad, flattened tail with scaly crosshatching and a furred root.
-const beaverTail = (seal: THREE.Color): Paint => (p,h,f,t) => {
-  const scales = Math.sin((p.x+p.z)*145)*Math.sin((p.x-p.z)*145)
-  return mix(color(0x342822),seal,(t<.72 ? .18+.17*scales : .56))
-}
-
-function beaverHead(ctx: Coat, parent: THREE.Group, fur: (p: THREE.Vector3, h: number) => THREE.Color, swimming: boolean) {
-  const head = joint(parent,'Beaver head',.224,.272)
-  const face = new Sculpt(ctx,head,'Beaver muzzle')
-  const wet = new Sculpt(ctx,head,'Beaver eyes and rhinarium',true)
-  face.loft([[-.103,-.018,0,.077,.085],[-.035,.003,0,.126,.124],[.055,.011,0,.121,.132],
-    [.123,-.004,0,.091,.116],[.18,-.016,0,.065,.09],[.218,-.022,0,.033,.054]],
-    fur,{rings:26,steps:4,coat:.009,grain:2})
+/** The same spine and four webbed limbs in the cove and on the bank.
+ * The swimmer carries a sprig and wears darker wet fur. */
+export function* beaverBody(ctx: Coat, root: THREE.Group, swimming: boolean):
+  Generator<SliceStep, SmallAnimal & Required<Pick<SmallAnimal, 'paddle'>>> {
+  const height = .155 + BEAVER_RISE
+  const trunk = joint(root,'Beaver trunk',0,height)
+  const hips = joint(trunk,'Beaver hips',-.19,.005)
+  const chest = joint(hips,'Beaver chest',.32,-.01)
+  const head = joint(chest,'Beaver head',.094,.122)
+  const tail = joint(hips,'Beaver paddle',-.17,-.035)
+  const flex = joint(tail,'Paddle fan',-.125,-.044)
+  const back = strand(root, flex, [cut(tail,-.485,.085),cut(hips,-.36,.068),
+    cut(chest,-.035,.155),cut(head,.211,.081)])
+  const { skin, legs, sockets, joints } = smallLegs(back, BEAVER.legs, chest, hips)
+  const body = new Sculpt(ctx,root,'Beaver coat and paddle',false,skin)
+  const seal = color(swimming ? 0x493227 : 0x674737), scales = color(0x342822)
+  const fur = beaverFur(seal)
+  // Keep the nape, rump and flat tail on one surface, with the grain of the
+  // paddle fading into the pelt just before the haunches.
+  body.loft([[-.692,.022,0,.007,.016],[-.652,.025,0,.018,.064],[-.555,.029,0,.025,.093],
+    [-.475,.046,0,.029,.088],[-.416,.079,0,.041,.067],[-.385,.129,0,.078,.097],
+    [-.35,.178,0,.132,.148],[-.256,.196,0,.176,.198],[-.18,.195,0,.19,.21],
+    [-.105,.208,0,.196,.204],[.02,.208,0,.181,.187],[.115,.214,0,.159,.16],
+    [.173,.238,0,.141,.142],[.222,.264,0,.133,.13],[.279,.283,0,.121,.132],
+    [.347,.268,0,.091,.116],[.404,.256,0,.065,.09],[.442,.25,0,.033,.054]]
+    .map(([x,y,z,h,w])=>[x,y+BEAVER_RISE,z,h,w]), (p,top) => {
+      const shade = fur(p,top)
+      if (p.x > -.35) return shade
+      const grain = Math.sin((p.x+p.z)*145)*Math.sin((p.x-p.z)*145)
+      return mix(mix(scales,seal,.18+.17*grain),shade,smooth(p.x,-.43,-.35))
+    },{rings:20,nearRings:26,farRings:8,steps:3,grain:1.5,sockets,fixedUp:[0,1,0]})
+  yield
+  const hand = color(0x382b26)
+  for (const leg of legs) {
+    foldLeg(body,leg,(_p,_h,_f,t)=>mix(seal,dark,.16+.66*t))
+    const { footX:x, footZ:z, fore } = leg.spec
+    body.over(fixed(root,leg.limb.foot))
+    if (fore) {
+      body.loft([[x-.01,.018,z,.016,.018],[x+.015,.012,z,.014,.022],[x+.035,.008,z,.008,.016]],seal,{rings:8})
+    } else {
+      body.oval([x+.06,.014,z],[.085,.016,.05],0x43332a,0,11)
+    }
+    for (let k = -2; k <= 2; k++) {
+      body.loft(fore ? [[x+.03,.01,z+k*.007,.005],[x+.048,.005,z+k*.008,.004],
+        [x+.058-.003*Math.abs(k),.002,z+k*.009,.001]]
+        : [[x+.12,.012,z+k*.016,.007],[x+.15,.006,z+k*.02,.005],
+          [x+.162-.004*Math.abs(k),.002,z+k*.022,.001]],hand,{rings:5,near:'only'})
+    }
+  }
+  const comb = groom(ctx,{
+    hairs: swimming ? [340,80,0,0] : [740,160,0,0], length: swimming ? .005 : .013, root:.94, tip:1.08,
+    thick: p => smooth(p.x,-.42,-.36)*(1-smooth(p.x,.27,.4))*smooth(p.y,.03,.11),
+    lie(p,n,random,along) {
+      along.set(-1,-.22-.5*random(),.15*n.z).normalize()
+      return (swimming ? .005 : .013)*(.65+.6*random())*smooth(p.y,.012,.14)
+    },
+  })
+  yield* body.finishSteps(false, (surface,level)=>{ comb(surface,level) })
+  const skull = fixed(root,head)
+  const face = new Sculpt(ctx,head,'Beaver muzzle',false,skull)
+  const wet = new Sculpt(ctx,head,'Beaver eyes and rhinarium',true,skull)
   for (const s of sides) {
     face.oval([-.012,.095,s*.092],[.027,.034,.021],0x573a2b,.2,13)
     face.oval([-.004,.098,s*.103],[.018,.023,.013],0x2e211c,.18,10)
@@ -245,29 +300,63 @@ function beaverHead(ctx: Coat, parent: THREE.Group, fur: (p: THREE.Vector3, h: n
   face.oval([.161,-.068,0],[.048,.025,.062],0xa67b53,0,12)
   whiskers(face,.196,-.032,.078,.119,true)
   if (swimming) willow(face)
-  face.finish()
-  wet.finish()
-  return head
-}
+  yield* face.finishSteps()
+  yield* wet.finishSteps()
 
-/** The swimming beaver, posed by its lane in index.ts. */
-export function beaver(ctx: Coat, root: THREE.Group) {
-  const body = new Sculpt(ctx,root,'Beaver coat and paddle')
-  const seal = color(0x493227)
-  const fur = beaverFur(seal)
-  body.loft([[-.415,.152,0,.045,.049],[-.359,.181,0,.136,.145],[-.246,.206,0,.187,.195],
-    [-.105,.215,0,.204,.204],[.02,.209,0,.18,.187],[.162,.208,0,.162,.142],
-    [.244,.238,0,.137,.12],[.296,.269,0,.069,.08]],fur,
-    {rings:28,steps:4,coat:.005,grain:1.5})
-  const tailY = .065
-  body.loft([[-.692,tailY+.022,0,.007,.016],[-.652,tailY+.025,0,.018,.064],
-    [-.555,tailY+.029,0,.025,.093],[-.475,tailY+.046,0,.029,.088],
-    [-.396,.099,0,.043,.064],[-.329,.148,0,.067,.088]],beaverTail(seal),{rings:24,steps:6,grain:2})
-  body.finish()
-  const head = beaverHead(ctx,root,fur,true)
-  return (t: number,curiosity=0,turn=0) => {
-    head.rotation.y = .12*Math.sin(t*.86)*(1-curiosity) + .63*turn*curiosity
-    head.rotation.z = .09 + .045*Math.sin(t*1.72) + .02*Math.sin(t*4) + .26*curiosity
+  const at = new THREE.Vector3(), pole = new THREE.Vector3(), step = new THREE.Vector3()
+  const pad = new THREE.Quaternion(), turn = new THREE.Quaternion(), swing = new THREE.Euler()
+  return {
+    rig:{ root,trunk,legs:joints,fold:[.5,.3] },
+    // Up on its tail to groom, fore paws working at its face.
+    posture(pose, member, look) {
+      waddle(pose,.07,look.pace)
+      sitUp(pose,member,.95*look.rest,look.rest,[.3,.26+BEAVER_RISE])
+    },
+    animate(t, look) {
+      const { feed, alert, turn, rest, pace } = look
+      const dip = feed*(1-alert)
+      head.rotation.y = .12*Math.sin(t*.86)*(1-alert)*(1-dip) + .63*turn*alert + .2*rest*Math.sin(t*2.3)
+      head.rotation.x = .16*alert*(1-pace)*Math.sin(t*1.9)
+      head.rotation.z = -.07 + .045*Math.sin(t*1.72) + .02*Math.sin(t*4) + .26*alert
+        - (.42 + .05*Math.sin(t*7))*dip + .18*rest*Math.sin(t*3.1)
+      hips.rotation.y = .042*pace*Math.sin(2*Math.PI*look.stride)
+      chest.rotation.y = -.7*hips.rotation.y + .06*turn*alert
+      chest.rotation.z = -.065*dip + .041*rest
+      tail.rotation.y = .1*pace*Math.sin(2*Math.PI*look.stride) + .04*Math.sin(t*.4)
+      tail.rotation.z = .15 - .04*pace
+      flex.rotation.z = -.11 - .04*rest
+      flex.rotation.y = -.03*pace*Math.cos(2*Math.PI*look.stride)
+    },
+    paddle(t,pace,afloat) {
+      if (afloat <= 0) return
+      const wave = .3+.7*pace, beat = 4.2*t
+      hips.rotation.y += afloat*(.095*wave*Math.sin(beat) - hips.rotation.y)
+      chest.rotation.y += afloat*(-.7*hips.rotation.y - chest.rotation.y)
+      head.rotation.z += afloat*.16
+      tail.rotation.z += afloat*(-.19+.08*wave*Math.sin(beat-.84) - tail.rotation.z)
+      flex.rotation.z += afloat*(.09*wave*Math.sin(beat-1.52) - flex.rotation.z)
+      flex.rotation.y += afloat*(.084*wave*Math.sin(beat-1.2) - flex.rotation.y)
+      // Hands tucked to the breast. The broad hind webs spread on the
+      // power stroke and feather on the way forward.
+      for (const { limb,spec } of legs) {
+        const side = Math.sign(spec.hipZ), push = side*wave*Math.sin(beat), lift = side*wave*Math.cos(beat)
+        if (spec.fore) {
+          at.set(.17+.018*push,.093+.009*lift,.123*side)
+          swing.set(0,.33*side,-.71+.19*push)
+        } else {
+          at.set(-.314+.056*push,.106+.036*lift,(.179+.032*lift)*side)
+          swing.set(.4*side*push,.31*side,-2.28+.41*push)
+        }
+        turn.setFromEuler(swing)
+        if (afloat < 1) {
+          placeOf(limb.foot,root,step,pad)
+          at.lerp(step,1-afloat)
+          turn.slerp(pad,1-afloat)
+        }
+        pole.set(spec.fore ? -1 : 1,0,.22*side)
+        solveLimb(limb,root,spec,{at,turn,pole,walk:1-afloat})
+      }
+    },
   }
 }
 
@@ -353,78 +442,6 @@ export function chipmunk(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[],
       tail.rotation.z = -.55*pace + .1*pace*Math.sin(2*Math.PI*look.stride)
       tail.rotation.y = .52*play*Math.sin(t*9.2)
       tail.rotation.x = .16*Math.sin(.82*t)*(1-pace) + .53*flick - .62*alert*(1-pace)
-    },
-  }
-}
-
-/** The beaver of the bank on four jointed legs: a low waddle, up on its tail to groom. */
-export function bankBeaver(ctx: Coat, root: THREE.Group, legs: readonly LegSpec[], hipHeight: number): SmallAnimal {
-  const trunk = joint(root,'Beaver trunk',0,hipHeight)
-  // The sculpt sits on the ground; the torso carries it up by BEAVER_RISE with the hips.
-  const torso = joint(trunk,'Beaver torso',0,BEAVER_RISE-hipHeight)
-  const body = new Sculpt(ctx,torso,'Beaver coat')
-  const seal = color(0x674737)
-  const fur = beaverFur(seal)
-  body.loft([[-.415,.152,0,.045,.049],[-.359,.181,0,.136,.145],[-.246,.206,0,.187,.195],
-    [-.105,.215,0,.204,.204],[.02,.209,0,.18,.187],[.162,.208,0,.162,.142],
-    [.244,.238,0,.137,.12],[.296,.269,0,.069,.08]],fur,{rings:28,steps:4,coat:.016,grain:1.5})
-  for (const s of sides) {
-    const z = s*.128
-    body.oval([-.19,.14,z],[.153,.114,.082],0x5b3926,.22,16)
-    // The shoulder; the forearm below it is the leg.
-    body.loft([[.063,.275,z*.48,.044],[.08,.21,z*.73,.06],[.11,.155,z*.85,.042]],
-      (p,h,f,t)=>mix(seal,dark,.3*t),{rings:14,steps:3,coat:.008,direction:1})
-  }
-  body.finish()
-  const tail = joint(torso,'Beaver paddle',-.36,.125)
-  const paddle = new Sculpt(ctx,tail,'Beaver paddle')
-  paddle.loft([[-.332,-.103,0,.007,.016],[-.292,-.1,0,.018,.064],
-    [-.195,-.096,0,.025,.093],[-.115,-.079,0,.029,.088],
-    [-.036,-.026,0,.043,.064],[.031,.023,0,.067,.088]],beaverTail(seal),{rings:24,steps:6,grain:2})
-  paddle.finish()
-  const head = beaverHead(ctx,torso,fur,false)
-  const hand = color(0x382b26)
-  const joints = legs.map(spec => limb(ctx,root,spec.fore ? 'Beaver foreleg' : 'Beaver hind leg', spec.fore ? {
-    lower: [[0,.015,0,.042,.037],[0,-.055,0,.033,.03],[0,-.125,0,.023,.023],[0,-.135,0,.017,.017]],
-    cannon: [[0,.008,0,.02],[0,-.03,0,.017],[0,-.038,0,.013]],
-    paw: paw => {
-      paw.loft([[-.01,.018,0,.016,.018],[.015,.012,0,.014,.022],[.035,.008,0,.008,.016]],seal,{rings:8,steps:2})
-      for (let k = -2; k <= 2; k++) {
-        paw.tube([[.03,.01,k*.007,.005],[.048,.005,k*.008,.004],[.058-.003*Math.abs(k),.002,k*.009,.001]],hand,6)
-      }
-    },
-    paint: (p,h,f,t) => mix(seal,dark,.3+.5*t),
-  } : {
-    lower: [[0,.02,0,.055,.048],[0,-.065,0,.042,.037],[0,-.13,0,.028,.028],[0,-.14,0,.02,.02]],
-    cannon: [[0,.01,0,.024],[0,-.045,0,.021],[0,-.055,0,.016]],
-    // The great webbed hind foot reaches forward of the heel.
-    paw: paw => {
-      paw.oval([.06,.014,0],[.085,.016,.05],0x43332a,0,12)
-      for (let k = -2; k <= 2; k++) {
-        paw.tube([[.12,.012,k*.016,.007],[.15,.006,k*.02,.005],[.162-.004*Math.abs(k),.002,k*.022,.001]],hand,6)
-      }
-    },
-    paint: (p,h,f,t) => mix(seal,dark,.35+.5*t),
-  }))
-  const rig: CreatureRig = { root, trunk, legs: joints, fold: [.5,.3] }
-  return {
-    rig,
-    // Up on its tail to groom, fore paws working at its face.
-    posture(pose, member, look) {
-      waddle(pose,.07,look.pace)
-      sitUp(pose,member,.95*look.rest,look.rest,[.3,.26+BEAVER_RISE])
-    },
-    animate(t, look) {
-      const { feed, alert, turn, rest, pace } = look
-      const dip = feed*(1-alert)
-      head.rotation.y = .12*Math.sin(t*.86)*(1-alert)*(1-dip) + .63*turn*alert + .2*rest*Math.sin(t*2.3)
-      head.rotation.x = .16*alert*(1-pace)*Math.sin(t*1.9)
-      head.rotation.z = -.07 + .045*Math.sin(t*1.72) + .02*Math.sin(t*4) + .26*alert
-        - (.42 + .05*Math.sin(t*7))*dip + .18*rest*Math.sin(t*3.1)
-      // The paddle sways with the waddle and drags: angled down by the body's rise so its
-      // tip stays on the ground, lifted a touch at a walk.
-      tail.rotation.y = .1*pace*Math.sin(2*Math.PI*look.stride) + .04*Math.sin(t*.4)
-      tail.rotation.z = .15 - .04*pace
     },
   }
 }
