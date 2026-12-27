@@ -62,7 +62,7 @@ import {
   KALRAITH_GLASS_COVER, KALRAITH_OBSIDIAN_COLORS, KALRAITH_OBSIDIAN_GLOSS, KALRAITH_SOIL_ROAD_COLORS, LOOK_BADLANDS, LOOK_KALRAITH,
 } from './regionalGeology'
 import {
-  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, RIB_FROM, RIB_FULL,
+  BED_CAST, BED_HARD, BED_UNEVEN, BED_WAVE, GEOLOGY_FADE, GEOLOGY_REACH, GRAIN_ALBEDO, GRAIN_ROUGHNESS, NOSE_HEIGHT, NOSE_ROUND, RIB_FROM, RIB_FULL,
   ROUGHNESS_MAX, ROUGHNESS_MIN, geologyStyle, geologyTier,
 } from './cliffGeology'
 import {
@@ -1120,7 +1120,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   ).toVarying()
   // Share one 0.09/m noise across terrain ground(), shoreWet, roads, cliffs, and geology after rebuild().
   // The glass worlds mirror their relief, and in half precision its steps are wider than a pixel: rows of white dots (#898).
-  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid), undefined, () => biomeKalraith || biomeSeam).toVar()
+  const glassWorld = (): boolean => biomeKalraith || biomeSeam
+  const terrainMid = mx_noise_float(pN.mul(ROCK_NOISE.mid), undefined, glassWorld).toVar()
 
   const U = (hex: number) => uniform(new THREE.Color(hex))
   const pal = {
@@ -2607,7 +2608,9 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       If(bedIn.y.mul(bedIn.z).greaterThan(0.002), () => {
         const x = bedIn.x.fract().mul(2).sub(1).toVar(), x2 = x.mul(x).toVar()
         const tall = bedIn.w.mul(0.55).add(0.45)
-        let nose: GroundNode = float(1).sub(x2.mul(x2)).mul(tall)
+        // Glass mirrors the crease under a ledge as a string of beads, so there the nose rounds off as its lip nears a pixel (#898).
+        const curve: GroundNode = glassWorld() ? mix(x2.mul(x2), x2, smoothstep(NOSE_ROUND[0], NOSE_ROUND[1], worldFoot.div(bedWidth))) : x2.mul(x2)
+        let nose: GroundNode = float(1).sub(curve).mul(tall)
         // A thin bed stands out less. Where a parting has healed, the two beds meet at one height whatever their
         // thickness, so no groove or step runs on past it. A joint is a cut.
         if (stateIn && rockBase) {
@@ -3772,7 +3775,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         if (biomeAlpine) If(granite.greaterThan(0.5), () => { cliffH.mulAssign(graniteStructure().x.mul(0.76)) })
         const rCrag = resolved(0.68).toVar()
         If(rCrag.greaterThan(0.001), () => {
-          cliffH.addAssign(mx_noise_float(vec3(pN.x.mul(0.32), p.y.mul(0.68), pN.z.mul(0.32)).add(19)).mul(0.32).mul(rCrag))
+          cliffH.addAssign(mx_noise_float(vec3(pN.x.mul(0.32), p.y.mul(0.68), pN.z.mul(0.32)).add(19), undefined, glassWorld).mul(0.32).mul(rCrag))
           if (!isLeanMobile) {
             const rGrit = resolved(1.8).toVar()
             If(rGrit.greaterThan(0.001), () => {

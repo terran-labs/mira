@@ -39,6 +39,8 @@ export const BED_UNEVEN = { k: 1.7, p: 0.6, a: 0.27 } as const
 export const BED_HARD = { k: 2.39, p: 0.7 } as const, BED_CAST = { k: 1.3, p: 2.1 } as const
 /** A bed's nose stands this share of the bed's thickness proud of its partings. */
 export const NOSE_HEIGHT = 0.07
+/** On glass, the share of a bed's thickness a pixel spans where a nose starts to round off, and where it is round (#898). */
+export const NOSE_ROUND: readonly [number, number] = [0.003, 0.015]
 /** Slope (1 - the normal's height) from which hard beds break through as ribs, and by which they are fully out: about 18 and 30 degrees. */
 export const RIB_FROM = 0.05, RIB_FULL = 0.135
 /** The close grain's weight in colour and in roughness (issue 448: the normal's own three octaves, reused). */

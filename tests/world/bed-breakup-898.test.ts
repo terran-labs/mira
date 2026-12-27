@@ -283,16 +283,16 @@ describe('bed breakup (#898)', () => {
       [1.0, 0.6, 0.35, 0.8],   // medium-range cliff where thin beds fade before massive beds
       [1.0, 0.6, 0.75, 0],     // farther cliff near the thin/massive pixel fade crossover
     ] as const) {
-      for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
-        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+      for (const glass of [false, true]) for (const [x, z] of [[200, -305], [-140, 220], [52, -77]] as const) {
+        let last = bedLedgeHeight(0, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
         let worst = 0
         for (let b = db; b <= 30; b += db) {
-          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw)
+          const now = bedLedgeHeight(b, x, z, seed, bedWidth, foot, cliff, ribBand, 1, jointRaw, glass)
           expect(Number.isFinite(now)).toBe(true)
           worst = Math.max(worst, Math.abs(now - last))
           last = now
         }
-        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} at (${x},${z})`).toBeLessThan(maxStep)
+        expect(worst, `cliff=${cliff} rib=${ribBand} foot=${foot} joint=${jointRaw} glass=${glass} at (${x},${z})`).toBeLessThan(maxStep)
       }
     }
   })
