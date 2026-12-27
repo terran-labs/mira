@@ -10,10 +10,10 @@
  * its shield or its own steps have to keep it out of the car. A link with `meet=` decides who comes first.
  *
  * It reports what a player would call a fault, and nothing else:
- *   an animal's body inside the car by more than a brush, an animal or the car that jumps over half a metre in one frame, the car moved
- *   while it is parked, an error of the page, and a drive that met nobody.
- * Writes drive.json and four pictures of each animal into OUT, the last as the car meets it, and one more as the first of
- * its bones enters the car.
+ *   an animal's body inside the car by more than a brush, an animal or the car that jumps over half a metre in one frame,
+ *   the car moved while it is parked, an error of the page, and a drive that met nobody.
+ * Writes drive.json and four pictures of each animal into OUT, the last as the car meets it, one more as the first of its
+ * bones enters the car, and one as it is first in deeper than a brush.
  * Open the pictures: a clean line says nothing about how it looked. Ends in DRIVE CLEAN (exit 0) or DRIVE FAULTS (exit 1).
  * A review tool, not a blocking check. On a shared machine run it as one job of its queue.
  */
@@ -47,10 +47,10 @@ page.on('console', m => { if (m.type() === 'error') errors.push({ at: at(), text
 setTimeout(() => { console.log('DRIVE FAULTS the eight minutes are up'); process.exit(2) }, 480_000).unref()
 
 /** In the page, as play begins. On every frame it looks at whoever is near the car, by the bones they are drawn over. */
-function watch(JUMP) {
+function watch([JUMP, BRUSH]) {
   const m = window.mira, t = m.terrain, scene = m.game.scene, V = m.game.camera.position.constructor
   const size = t.wrapSize ?? 0, short = v => size ? v - size * Math.round(v / size) : v
-  const drive = window.drive = { faults: [], bodies: new Map(), nearest: {}, frames: 0, slowest: 0, parked: null, news: null, aim: null }
+  const drive = window.drive = { faults: [], bodies: new Map(), nearest: {}, frames: 0, slowest: 0, parked: null, news: [], aim: null }
   /** How deep the water or lava is here. `heightAt` counts sea ice as ground, as a car does. */
   const depth = (x, z) => (t.liquidHeightAt?.(x, z) ?? -Infinity) - t.heightAt(x, z)
   const begun = performance.now(), told = new Map()
@@ -131,8 +131,7 @@ function watch(JUMP) {
       if (open(c.x, c.z, Math.sin(a), Math.cos(a), Math.min(off, 13), free)) { best = a; break }
     }
     const ax = Math.sin(best), az = Math.cos(best)
-    const { news } = drive
-    drive.news = null
+    const news = drive.news.splice(0)
     const { aim } = drive, past = !!aim && aim.near < 6 && off > aim.near + 4
     return { ...c, off, news, past, aside: Math.sin(best - straight), angle: Math.atan2(ax * c.fz - az * c.fx, ax * c.fx + az * c.fz) }
   }
@@ -183,7 +182,7 @@ function watch(JUMP) {
       const aim = drive.aim?.who === body.who ? drive.aim : null
       if (aim) {
         // Asked for a moment early: the car is a metre or two further by the time the picture is taken.
-        if (!aim.seen && off < 3 + .12 * Math.abs(c.speed)) { aim.seen = true; drive.news = { who: body.who, meets: true } }
+        if (!aim.seen && off < 3 + .12 * Math.abs(c.speed)) { aim.seen = true; drive.news.push({ who: body.who, meets: true }) }
         if (off < aim.near) { aim.near = off; aim.speed = Math.abs(c.speed) }
       }
       if (off > 9) continue
@@ -202,7 +201,13 @@ function watch(JUMP) {
         const on = nearTo.clone().applyMatrix4(root.matrixWorld.clone().invert()).multiplyScalar(root.scale.x)
         where = { deep: cm(deep), joint: `${bone.name || 'joint'} ${cm(on.x)} m along and ${cm(on.y)} m up its body`, aside: cm(dz * c.fx - dx * c.fz), up: cm(p.y - c.y), ahead: cm(dx * c.fx + dz * c.fz), speed: +Math.hypot(v.x, v.y, v.z).toFixed(1), frame: Math.round(dt * 1000) }
       }
-      if (inside) { if (!told.has('is inside the car, bones' + body.who)) drive.news ??= { who: body.who }; if (aim) aim.inside++; fault('is inside the car, bones', body.who, inside, where) }
+      if (inside) {
+        // One picture as it first goes in, and one as it is first more than a brush.
+        const known = told.get('is inside the car, bones' + body.who), deep = where.deep > BRUSH
+        if (!known || (deep && !known.times.some(one => one.deep > BRUSH))) drive.news.push({ who: body.who, deep })
+        if (aim) aim.inside++
+        fault('is inside the car, bones', body.who, inside, where)
+      }
     }
     requestAnimationFrame(frame)
   }
@@ -228,7 +233,7 @@ async function go(place, speed, reach, limit, steady = false) {
     const goal = await place()
     if (!goal) return false
     const c = await page.evaluate(([goal, last]) => window.drive.turn(goal, last), [goal, aside])
-    if (c.news) await show(c.news)
+    for (const one of c.news) await show(one)
     if (c.off < reach || (steady && c.past)) return true
     if (Math.abs(c.aside) > .1) aside = c.aside
     const ahead = c.angle + (c.angle - before) * 2 // where the nose will point by the time a key is felt
@@ -243,12 +248,11 @@ async function go(place, speed, reach, limit, steady = false) {
   }
   return false
 }
-const show = ({ who, meets }) => picture(`${meets ? 'meets' : 'in-the-car'}-${who.toLowerCase().replace(/[^a-z]+$/, '').replace(/[^a-z]+/g, '-')}`)
+const show = ({ who, meets, deep }) => picture(`${meets ? 'meets' : deep ? 'deep-in-the-car' : 'in-the-car'}-${who.toLowerCase().replace(/[^a-z]+$/, '').replace(/[^a-z]+/g, '-')}`)
 /** Waits, and still takes the picture the moment an animal is in the car: braking is when it happens. */
 async function wait(ms) {
   for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(50)) {
-    const news = await page.evaluate(() => { const { news } = window.drive; window.drive.news = null; return news })
-    if (news) await show(news)
+    for (const one of await page.evaluate(() => window.drive.news.splice(0))) await show(one)
   }
 }
 /** Brakes, lets go of everything as a player who looks on would, and says how far the car was moved after that. */
@@ -267,7 +271,7 @@ let start, seen = { faults: [], nearest: {}, slowest: 0 }
 try {
   await page.goto(link.href, { timeout: 120_000 })
   await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && document.documentElement.dataset.boot === 'done' && window.mira.terrain.fauna, null, { timeout: 240_000, polling: 'raf' })
-  start = await page.evaluate(watch, JUMP)
+  start = await page.evaluate(watch, [JUMP, BRUSH])
   zero = Date.now()
   note(`${start.planet}, seed ${start.seed}, ${start.vehicle}, ${start.webgpu ? 'WebGPU' : 'WebGL'}`)
   await page.waitForTimeout(2500)
