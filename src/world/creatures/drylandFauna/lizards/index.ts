@@ -241,7 +241,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       last=dayNow()
       if (track) {
         song=track(last,worldVehicles())
-        sound.strength=song ? song.strength*humEnvelope(last-song.start) : 0
+        sound.strength=song ? song.strength*humEnvelope(last-song.start,song.strength) : 0
         if (song && (sound.hz!==song.mode.frequency || sound.x!==song.x || sound.z!==song.z)) {
           sound.x=song.x; sound.z=song.z; sound.y=ground(song.x,song.z)
           sound.hz=song.mode.frequency

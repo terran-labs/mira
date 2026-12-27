@@ -1,8 +1,8 @@
 import { wrapDelta } from '../../shared/wrap'
 import { duneVolume } from '../world/dunes/params'
+import { duneGrains, grainFundamental, grainGain, grainRate } from './duneGrains'
 
-/** One source for the current Desert, published on its paused clock.
- * A faint second and third harmonic keep the low hum audible on a phone. */
+/** One source for the current Desert, published on its paused clock. */
 export interface Resonance { x:number; y:number; z:number; hz:number; strength:number }
 let source:Resonance|undefined
 let prepare:(()=>void)|undefined
@@ -37,8 +37,11 @@ export function duneHum(ctx:AudioContext,bus:AudioNode) {
 }
 
 function makeVoice(ctx:AudioContext,bus:AudioNode) {
-  const voice=ctx.createOscillator(), gain=ctx.createGain()
-  voice.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(4),new Float32Array([0,1,.22,.12])))
+  const voice=ctx.createBufferSource(), gain=ctx.createGain()
+  const wave=duneGrains()
+  voice.buffer=ctx.createBuffer(1,wave.length,grainRate)
+  voice.buffer.copyToChannel(wave,0)
+  voice.loop=true
   gain.gain.value=0
   voice.connect(gain).connect(bus)
   voice.start()
@@ -48,8 +51,11 @@ function makeVoice(ctx:AudioContext,bus:AudioNode) {
     if (volume>0 && source && source.strength>0) {
       const d=Math.hypot(wrapDelta(at.x,source.x,size),source.y-at.y,wrapDelta(at.z,source.z,size))
       if (d<70) {
-        if (frequency!==source.hz) voice.frequency.setValueAtTime(frequency=source.hz,now)
-        next=.105*volume*duneVolume.value*source.strength*(1-d/70)**2
+        if (frequency!==source.hz) {
+          frequency=source.hz
+          voice.playbackRate.setValueAtTime(frequency/grainFundamental,now)
+        }
+        next=grainGain*volume*duneVolume.value*source.strength*(1-d/70)**2
       }
     }
     if (next!==level) gain.gain.setTargetAtTime(level=next,now,.045)

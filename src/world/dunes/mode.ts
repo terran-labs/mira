@@ -52,6 +52,9 @@ export type Song = NonNullable<ReturnType<typeof songAt>>
 export function sandEnvelope(age:number) {
   return ease(age/.65)*ease((DUNE_SECONDS-age)/9)
 }
-export function humEnvelope(age:number) {
-  return ease(age/.55)*ease((13-age)/10)
+export function humEnvelope(age:number,slip=1) {
+  // The tyre impulse, then the slower banks of moving sand that follow.
+  const flow=age*(.68+.32*slip)
+  const swell=.77+.15*Math.sin(flow*3.6)+.08*Math.sin(flow*1.45)
+  return ease(age/.55)*ease((16-age)/12)*swell
 }

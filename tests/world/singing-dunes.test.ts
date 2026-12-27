@@ -2,6 +2,7 @@ import { afterEach, expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import type { Game } from '../../src/core/Game'
 import { roomSeconds } from '../../src/core/clock'
+import { duneGrains, grainFundamental, grainRate } from '../../src/audio/duneGrains'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { setWorldVehicles } from '../../src/world/people'
 import { LIZARDS } from '../../src/world/creatures/drylandFauna/lizards'
@@ -49,6 +50,23 @@ it('leaves sand along the nodes of the very wave the driver hears',()=>{
     expect(envelope(3)).toBeGreaterThan(0)
     expect(envelope(DUNE_SECONDS)).toBe(0)
   }
+})
+
+it('leaves an audible body above the fundamental for speakers that lose the bass',()=>{
+  const sound=duneGrains(), period=grainRate/grainFundamental
+  let power=0, overtones=0
+  for (let i=0;i<sound.length;i+=period) {
+    let s=0,c=0,energy=0
+    for (let j=0;j<period;j++) {
+      const x=sound[i+j],a=2*Math.PI*j/period
+      s+=x*Math.sin(a); c+=x*Math.cos(a); energy+=x*x
+    }
+    power+=energy
+    overtones+=energy-2*(s*s+c*c)/period
+  }
+  expect(Number.isFinite(power)).toBe(true)
+  expect(overtones).toBeGreaterThan(power*.01)
+  expect(power-overtones).toBeGreaterThan(overtones)
 })
 
 it('accepts downhill or traverse prints, and ignores climbing, stopped and airborne vehicles',()=>{
