@@ -362,6 +362,8 @@ export interface Terrain {
    * only while the listeners run; 0 otherwise.
    */
   groundRiseAt?(x: number, z: number): number
+  /** Whether that reshape moved ground within `reach` metres of (x, z). True for all of it while nobody is being told of one. */
+  groundMovedNear?(x: number, z: number, reach: number): boolean
   /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
   afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
