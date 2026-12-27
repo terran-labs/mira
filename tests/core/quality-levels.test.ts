@@ -688,24 +688,48 @@ describe('levels, fine-tuning and the governor', () => {
     c.dispose()
   })
 
-  it.each([['who draws the mist (#954)', 'post.mistMatch', 1, 2], ['which headlight beams are built (#860)', 'post.beamSum', 0.5, 1]] as const)(
-    'prepares a new choice of %s behind the veil, and only when it needs a build', async (_, id, first, second) => {
-      const { c } = await boot({ adapter: 'available' })
+  it('prepares a new choice of who draws the mist behind the veil, and only when it needs a build (#954)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const labels: string[] = []
+    let cold = true
+    c.needsPostWarm = () => cold
+    c.preparePostChange = (label, apply) => { labels.push(label); apply() }
+    try {
+      params.set('post.mistMatch', 1)
+      expect(labels).toEqual(['Updating post effects'])
+      cold = false
+      params.set('post.mistMatch', 2)
+      expect(labels).toHaveLength(1)
+    } finally {
+      params.set('post.mistMatch', 0)
+      c.dispose()
+    }
+  })
+
+  // A player would see headlights change back by themselves on the next quality step, new ones on a phone, or a freeze
+  // while the beams are built in view.
+  it('keeps the beams a player chose through a change of level, and holds a phone at the volume\'s own (#860)', async () => {
+    const { c } = await boot({ adapter: 'available' })
+    const beams = params.get('post.beamSum')!
+    try {
+      params.set('gfx.profile', 1)
+      for (const level of [3, 4, 5] as const) { c.setLevel(level); expect(beams.value, `level ${level}`).toBe(0) }
+      params.set('gfx.profile', 2)
+      c.setLevel(4)
+      expect(beams.value).toBe(beams.def.default)
       const labels: string[] = []
-      let cold = true
-      c.needsPostWarm = () => cold
+      c.needsPostWarm = () => true
       c.preparePostChange = (label, apply) => { labels.push(label); apply() }
-      try {
-        params.set(id, first)
-        expect(labels).toEqual(['Updating post effects'])
-        cold = false
-        params.set(id, second)
-        expect(labels).toHaveLength(1)
-      } finally {
-        params.set(id, 0)
-        c.dispose()
-      }
-    })
+      params.set('post.beamSum', 0)
+      expect(labels).toEqual(['Updating post effects'])
+      c.setLevel(5)
+      expect(beams.value).toBe(0)
+    } finally {
+      params.set('gfx.profile', 0)
+      params.set('post.beamSum', beams.def.default)
+      c.dispose()
+    }
+  })
 
   it('reports the measured display rate (#105)', async () => {
     const { c } = await boot({ adapter: 'available' })

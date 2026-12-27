@@ -9,6 +9,7 @@ import { addFroxelLamp, beginFroxelLamps, froxelBeamKeep } from '../../src/fx/po
 import * as P from '../../src/fx/post/params'
 import { CLEAR_AIR_CONE_DUST, CONE_DENSITY_SCALE, CONE_GAIN } from '../../src/vehicles/effects/cones'
 import { curveOffset, updateCurve } from '../../src/world/curve'
+import { cameraInWater } from '../../src/world/water/daylight'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 
 // Headlight beams summed along the line of sight (#860). What a player would see if these broke: a beam
@@ -52,7 +53,7 @@ const off = (degrees: number): V => { const a = degrees * Math.PI / 180; return 
 const peak = Math.max(...[0.5, 1, 1.5, 2].map(x => seen(SIDE, [x, 0.8, 0])))
 
 const saved = [P.postBeamSum, P.postFroxelFog, P.postFroxelSun, P.postFroxelSlices, P.postFroxelLampGain, P.postFroxelBeamKeep].map(p => [p.def.id, p.value] as const)
-afterEach(() => { for (const [id, value] of saved) params.set(id, value); updateCurve(new THREE.Vector3(), 0); vi.restoreAllMocks() })
+afterEach(() => { for (const [id, value] of saved) params.set(id, value); updateCurve(new THREE.Vector3(), 0); cameraInWater.value = 0; vi.restoreAllMocks() })
 
 describe('the sum of one beam (#860)', () => {
   it('is the light found by walking the line of sight', () => {
@@ -156,6 +157,11 @@ describe('the beams in the picture (#860)', () => {
     expect(on.key).not.toBe(off.key)
     // The strength is live: moving it builds nothing.
     expect(drawn(1).key).toBe(on.key)
+  })
+
+  it('shows a camera under water no beam that shines in the air above (#1336)', () => {
+    cameraInWater.value = 1
+    expect(drawn(0.5)).toMatchObject({ cells: 0, sum: 0 })
   })
 
   it('leaves no part of a painted cone on top of a summed beam', () => {

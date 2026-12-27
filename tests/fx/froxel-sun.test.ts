@@ -3,10 +3,12 @@ import { Color, DataTexture, GLSLNodeBuilder, Matrix4, PerspectiveCamera, QuadMe
 import { float, texture, uniform } from 'three/tsl'
 import { FroxelFogNode } from '../../src/fx/post/froxelFog'
 import { froxelGrid } from '../../src/fx/post/froxelGrid'
-import { FroxelSun, froxelTurnCut, sunGreenFloor, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
+import { FroxelSun, froxelTurnCut, sunGreenFloor, sunGreenShare, weatherExtinctionSlope, type FroxelSunInputs } from '../../src/fx/post/froxelSun'
 import { cloudShade } from '../../src/world/weather/cloudShadow'
 import { henyeyGreenstein, FOG_HAZE_GLOW, fogSunShaftShare } from '../../src/fx/post/volumetricFog'
 import type { TerrainShade } from '../../src/world/weather/terrainShade'
+import { terrainLook } from '../../src/world/terrain/settings'
+import { RECIPE_IDS } from '../../shared/recipes'
 
 function sunlight(): FroxelSunInputs {
   return {
@@ -42,6 +44,21 @@ it('fills only a sun with less green than both its red and its blue (#860)', () 
   const half = sunGreenFloor(new Vector3(...mire), 0.5)
   expect(half.y).toBeGreaterThan(0.24)
   expect(half.y).toBeLessThan(0.8)
+})
+
+// The low suns of Volcanic and the Badlands dip in green as well. The owner chose the Mire's fog, not theirs.
+it('recolours the sun of the Mire and of no other world (#860)', () => {
+  for (const look of [-1, Number.NaN, RECIPE_IDS.length]) expect(sunGreenShare(1, look)).toBe(0)
+  const inputs = sunlight(), look = terrainLook.value, model = new FroxelSun({ ...inputs, source: { ...inputs.source, sunColor: new Color(1, 0.5, 0.8) } })
+  try {
+    for (const [index, world] of RECIPE_IDS.entries()) {
+      terrainLook.value = index
+      model.update(1)
+      const { x, y, z } = model['sunlight'].value
+      if (world === 'swamp') expect(y / Math.min(x, z), world).toBeCloseTo(1, 6)
+      else expect(y / x, world).toBeCloseTo(0.5, 6)
+    }
+  } finally { terrainLook.value = look }
 })
 
 it('matches fogSunShaftShare across night, twilight and daylight while preserving night mist and vacuum suppression', () => {
