@@ -3,7 +3,7 @@ import { parkedHulls, ValleyPassage } from '../../src/world/creatures/worldFauna
 
 import type { CreatureGroup } from '../../src/world/creatures/plan'
 import { creaturePose, newCreaturePose } from '../../src/world/creatures/pose'
-import { SIERRA_BANK_BEAVER } from '../../src/world/creatures/worldFauna/speciesSmall'
+import { SIERRA_BANK_BEAVER, SWIMMING_BEAVER } from '../../src/world/creatures/worldFauna/speciesSmall'
 
 const delta = (a:number,b:number)=>b-a
 const buggy = { id:7,x:0,z:0,y:0,beam:1.37,tail:2.17,nose:2.05,heading:0 }
@@ -105,4 +105,22 @@ it('steers back across a wrapping seam by the short way',()=>{
   const next={x:-49.8,z:0}
   path.swim(.1,[],0,next,0,open)
   expect(next.x).toBeGreaterThan(at.x)
+})
+
+it('spends one swimming stroke on the whole exit, including the change in depth',()=>{
+  const speed=SWIMMING_BEAVER.fast.speed
+  const path=new ValleyPassage(delta,speed)
+  const start={x:0,y:0,z:0}
+  path.swim(0,[],.45,start,0,open)
+  let previous=start
+  for (let frame=1;frame<=300;frame++) {
+    const point={x:0,y:-.6,z:0}
+    const cars=frame<=150 ? parked : []
+    path.swim(frame/20,cars,.45,point,0,open)
+    expect(Math.hypot(point.x-previous.x,point.y-previous.y,point.z-previous.z)).toBeLessThanOrEqual(speed/20+1e-9)
+    if (frame===150) expect(Math.abs(point.x)).toBeGreaterThan(buggy.beam)
+    previous=point
+  }
+  expect(previous.x).toBeCloseTo(0)
+  expect(previous.y).toBeCloseTo(-.6)
 })

@@ -1,6 +1,8 @@
 import * as THREE from 'three/webgpu'
 import { expect, it, vi } from 'vitest'
 import type { Game, System } from '../../src/core/Game'
+import { params } from '../../shared/params'
+import { qualityProfile } from '../../src/core/quality'
 import { createAlpineFauna } from '../../src/world/creatures/worldFauna'
 import { forEachWildlife } from '../../src/world/wildlifeRegistry'
 import { setWorldVehicles } from '../../src/world/people'
@@ -87,10 +89,14 @@ it('keeps the same webbed stroke on a late join and across the hour',async()=>{
   }
 })
 
-it('finds the same side of the log after a late join and a camera trip away from the lake',async()=>{
+it('keeps the same side of a parked car across profiles, a late join and a camera trip away',async()=>{
   let room=1800000000
   setDayClock(()=>room)
-  const a=valley(), b=valley()
+  const previous=qualityProfile.value
+  params.set(qualityProfile.def.id,2)
+  const a=valley()
+  params.set(qualityProfile.def.id,1)
+  const b=valley()
   try {
     const watch=async(v:ReturnType<typeof valley>)=>{
       await v.warm.warmCpuDuringBatch!(async()=>{})
@@ -123,6 +129,7 @@ it('finds the same side of the log after a late join and a camera trip away from
   } finally {
     a.animals.dispose()
     b.animals.dispose()
+    params.set(qualityProfile.def.id,previous)
     setWorldVehicles(()=>[])
     setDayClock(()=>Date.now()/1000)
   }

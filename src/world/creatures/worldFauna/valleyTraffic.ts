@@ -80,7 +80,19 @@ export class ValleyPassage {
   private short = false
   private changed = false
 
-  constructor(private readonly delta: (a:number,b:number)=>number) {}
+  constructor(private readonly delta: (a:number,b:number)=>number, private readonly swimSpeed=2) {}
+
+  /** The roll, lift and drop of the trunk all spend the same travel as the
+   * forward stride. Keep the foot targets in world space for the leg solver. */
+  limitStep(from:Point & {y:number}, to:Point & {y:number}, distance:number) {
+    const dx=this.delta(from.x,to.x), dy=to.y-from.y, dz=this.delta(from.z,to.z)
+    const step=Math.hypot(dx,dy,dz)
+    if (step<=distance) return
+    const share=distance/step
+    to.x=from.x+share*dx
+    to.y=from.y+share*dy
+    to.z=from.z+share*dz
+  }
 
   get waiting() { return this.held }
 
@@ -108,7 +120,7 @@ export class ValleyPassage {
       if (!this.held || !cars.length || dt < 0) this.last = NaN
     }
     if (!Number.isFinite(this.last)) { this.held=false; this.next=0; this.exit=undefined }
-    return Math.max(0,Math.min(dt,.25))
+    return Math.max(0,dt)
   }
 
   private clearLine(a:Point, b:Point, y:number, end:number, usable:Patch) {
@@ -319,8 +331,9 @@ export class ValleyPassage {
   /** Steer in the animal's copy of the lake. Test the whole stroke at the
    * depth actually shown, including a rise into the bottom of a hull. */
   swim(t:number,cars:readonly Parked[],room:number,p:Point & {y?:number},level:number,usable:Patch,
-    heading?:{y:number},patrol?:CreatureMember) {
-    const dt=this.begin(t,cars,room), a=this.at, y=p.y ?? level
+    heading?:{y:number},patrol?:CreatureMember,elapsed=Infinity,lodge=false) {
+    const dt=Math.min(elapsed,this.begin(t,cars,room)), a=this.at, y=p.y ?? level
+    const travel=this.swimSpeed*dt
     const fresh=!Number.isFinite(this.last)
     let goal:Point=p, yaw=heading?.y ?? 0
     if (patrol) {
@@ -338,14 +351,14 @@ export class ValleyPassage {
       p.x=goal.x; p.z=goal.z
       if (heading) heading.y=yaw
     } else if (this.held || this.cut || this.changed || this.blocked(a,p,a.y,y) ||
-        (this.short && (Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))>2*dt ||
+        (this.short && (Math.hypot(this.delta(a.x,p.x),this.delta(a.z,p.z))>travel ||
           !this.clearLine(a,p,a.y,y,usable)))) {
       const covered=this.blocked(a,a,a.y)
       if (covered) goal=this.escape(usable) ?? a
       else this.exit=undefined
       const dx=this.delta(a.x,goal.x), dz=this.delta(a.z,goal.z)
       const distance=Math.hypot(dx,dz)
-      const share=Math.min(1,2*dt/Math.max(1e-9,Math.hypot(distance,y-a.y)))
+      const share=Math.min(1,travel/Math.max(1e-9,Math.hypot(distance,y-a.y)))
       const run=distance*share, depth=a.y+(y-a.y)*share
       const bearing=Math.atan2(dz,dx)
       let x=a.x, z=a.z, end=a.y
@@ -373,6 +386,14 @@ export class ValleyPassage {
       this.held ||= Math.hypot(this.delta(x,p.x),this.delta(z,p.z),end-y)>1e-6
       p.x=x; p.z=z
       if (p.y!==undefined) p.y=end
+    } else if (!lodge) {
+      // The normal stroke can outrun the same limit during a rise to a
+      // basking log. Keep the scheduled heading as it catches up. The
+      // lodge tunnel has its own timed dive, separate from the patrol.
+      const point={x:p.x,y,z:p.z}
+      this.limitStep(a,point,travel)
+      p.x=point.x; p.z=point.z
+      if (p.y!==undefined) p.y=point.y
     }
     this.held ||= this.cut
     this.last=t
