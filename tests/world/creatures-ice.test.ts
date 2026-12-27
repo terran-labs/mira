@@ -132,11 +132,14 @@ it('a penguin keeps looking over the edge as it leans into a slide or a dive', (
       crossingPenguinAt(lead, m, flat, t, body, pose)
       return show(t)
     }, angle)
-    // It preens at home, from its last step to its next first one.
-    continuous('home', lead.half - lead.mill - 3, lead.half + 1, t => {
-      crossingPenguinAt(lead, m, flat, t, body, pose)
-      return show(t)
-    }, angle)
+    // At home it preens in some rounds and not in others, from its last step to its next first one.
+    for (let round = 0; round < 6; round++) {
+      const next = (2 * round + 1) * lead.half
+      continuous('home', next - lead.mill - 20, next + 1, t => {
+        crossingPenguinAt(lead, m, flat, t, body, pose)
+        return show(t)
+      }, angle)
+    }
   }
   bird.dispose()
 })
