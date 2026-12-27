@@ -70,6 +70,9 @@ export {
 // walk planned rounds (species.ts, speciesSmall.ts, world/creatures). The swimming beaver's
 // round is planned on the lake and rides its surface.
 
+/** Maximum rise or fall from the waterline during the surface stroke, in metres. */
+export const BEAVER_SWIM_BOB = .007
+
 function wake(root: THREE.Group, mobile: boolean) {
   const points: number[] = [], indices: number[] = [], colors: number[] = []
   for (const side of [-1,1]) {
@@ -577,7 +580,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         root.rotation.y = lodgePose.yaw
         const glance = curiosity * (1 - pace) * (1 - lodgePose.submerged)
         // A glance belongs to the neck. Only the shared clock lifts the body.
-        root.position.y += .007 * Math.sin(3.17 * t)
+        root.position.y += BEAVER_SWIM_BOB * Math.sin(3.17 * t)
         swimmer.rotation.z = .19 + lodgePose.pitch
         swimmer.rotation.x = .05 * Math.sin(t * 3.68) * (.4 + .6 * lodgePose.pace)
         trail.scale.z = .97 + .075 * Math.sin(t * 3.17)
@@ -587,7 +590,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.position.set(pose.x,pose.y,pose.z)
       root.rotation.y = pose.yaw
       const glance = curiosity*(1-pace)
-      root.position.y += .007*Math.sin(3.17*t) - .27*depth
+      root.position.y += BEAVER_SWIM_BOB * Math.sin(3.17 * t) - .27*depth
       swimmer.rotation.z = .19 - .14*Math.sin(depth*Math.PI)
       swimmer.rotation.x = .05*Math.sin(t*3.68)*(.4+.6*pace)
       trail.scale.z = .97 + .075*Math.sin(t*3.17)
@@ -972,17 +975,17 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   let selfReady = false
   function update(seconds: number) {
     if (disposed || !Number.isFinite(seconds)) return
+    // Precompile can finish before the animals do. Active shields have left the pool.
+    if (shieldWarmPending) {
+      shieldWarmPending = false
+      for (const pooled of shieldPool) pooled.resetForPool()
+    }
     if (!ready) {
       if (game.worldInView) void bodies.sliced()
       return
     }
     const eye = camera.position
     if (!Number.isFinite(eye.x + eye.y + eye.z)) return
-    // Park any pooled shield staged on `scene` by `warmWildlifeMeshes()` once covered precompile ends.
-    if (shieldWarmPending) {
-      shieldWarmPending = false
-      for (const pooled of shieldPool) pooled.resetForPool()
-    }
     const initialized = Number.isFinite(shown)
     const rawDt = seconds - last
     const paused = Boolean(game.isPaused)
