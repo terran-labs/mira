@@ -324,7 +324,7 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
 function distant(name: string, stations: number, sides: number, spec: OmegaShapeSpec, silhouette = false) {
   const p = new StockParts(),
     points: Point[] = [],
-    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], matte: [], accent: [], silver: [], head: [], tail: [] }
+    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], matte: [], accent: [], silver: [], head: [], farlens: [] }
   const tail = -2.415 - spec.stretch
   const [front, back] = spec.arches
   const sillFront = front[0][0], sillBack = back[back.length - 1][0]
@@ -389,11 +389,10 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     if (j < 3 || j > 8) return []
     if (j !== 3 && j !== 7) return [id]
     const [a, b] = lensEnds(rear, j, 0.079, 0.429)
-    // Keep the full lamp opening. Only its outer guide is lit.
+    // The whole opening is lit, and dimmed by its own material (FAR_LAMPS). A bright
+    // thin edge has the same light on paper, but a phone draws none of it.
     const innerA = inset(a, 0.1), innerB = inset(b, 0.1)
-    const edgeA = inset(a, 0.00625), edgeB = inset(b, 0.00625)
-    facesByRole.tail.push([a, b, edgeB, edgeA])
-    facesByRole.gloss.push([edgeA, edgeB, innerB, innerA])
+    facesByRole.farlens.push([a, b, innerB, innerA])
     return [id, a, innerA, innerB, b]
   })
   const nose = rings[0]
@@ -490,12 +489,13 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   })
   p.polygon('gloss', [...panes[0]].reverse())
   p.polygon('gloss', panes[panes.length - 1])
-  // Each strip spans the full row. Keep its projected area close to the
-  // individual markers combined, including the brake light at the rear.
+  // Group each row of roof markers into one strip. Wrap the rear light
+  // from the markers on the crown to the brake light below the lip.
+  // Wider than the markers and dimmer by as much (FAR_LAMPS).
   const spoiler = spec.rear + 0.345, z = spec.crown(spoiler)
-  const lip = spoiler - 0.031, ridge = spoiler + 0.016
-  p.polygon('tail', [[0.26, lip, z - 0.039], [0.26, ridge, z - 0.006], [-0.26, ridge, z - 0.006], [-0.26, lip, z - 0.039]])
-  p.polygon('amber', [[0.26, 0.727, 0.915], [-0.26, 0.727, 0.915], [-0.26, 0.709, 0.935], [0.26, 0.709, 0.935]])
+  const lip = spoiler - 0.055, ridge = spoiler + 0.04
+  p.polygon('farbar', [[0.26, lip, z - 0.055], [0.26, ridge, z + 0.01], [-0.26, ridge, z + 0.01], [-0.26, lip, z - 0.055]])
+  p.polygon('faramber', [[0.26, 0.746, 0.895], [-0.26, 0.746, 0.895], [-0.26, 0.69, 0.955], [0.26, 0.69, 0.955]])
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
     p.polygon(role, [a[0], a[1], b[1], b[0]])

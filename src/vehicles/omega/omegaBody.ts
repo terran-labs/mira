@@ -91,6 +91,12 @@ const AMBER_MARKER = OMEGA_LAMP_EMISSIVE.amberMarker
 const TAIL_GUIDE_GLOW = 0xff160f
 const TAIL_GUIDE_IDLE = 3.2
 const TAIL_GUIDE_BRAKE = 7.2
+/**
+ * The two distant bodies draw their lamps larger than they are, so that a phone still hits them at
+ * 200 m, and dimmer by as much. Each number is the share of the near lamp's live light, so the brake
+ * brightens them too. Set from the light on the screen, phone and desktop, day and night (#1015).
+ */
+export const FAR_LAMPS = { lens: 0.5, bar: 0.5, amber: 0.33 } as const
 
 /** Where the axles are along the body, metres (-Z forward): two for the 4x4, three for the 6x6 (synced to omega-*.glb v4). */
 export function omegaAxles(is6x6 = false): number[] {
@@ -458,12 +464,17 @@ export class OmegaBody {
       const ruby = craftMaterial('trim', 0x580b15, { roughness: 0.25, metalness: 0.12 }); ruby.name = 'ruby'
       const tailguide = craftMaterial('lamp', 0x33090e, { roughness: 0.24, glow: TAIL_GUIDE_GLOW, glowStrength: 1 }); tailguide.name = 'tailguide'
       tailguide.emissive.multiplyScalar(this.tailGuideLevel)
+      const farlens = craftMaterial('lamp', 0x580b15, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); farlens.name = 'farlens'
+      farlens.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.lens)
+      const farbar = craftMaterial('lamp', 0x580b15, { glow: OMEGA_COLOURS.tail, glowStrength: 1 }); farbar.name = 'farbar'
+      farbar.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.bar)
+      const faramber = craftMaterial('lamp', 0x562204, { glow: 0xff7808, glowStrength: AMBER_MARKER * FAR_LAMPS.amber }); faramber.name = 'faramber'
       // A door mirror's face: bright, reflective metal.
       const mirror = craftMaterial('frame', 0xc8d0d8, { roughness: 0.05, metalness: 1 }); mirror.name = 'mirror'
       this.palette = {
         paint: this.paint, accent: this.hook, gloss, matte, silver: this.steel, glass: this.glass,
         head: this.head, fog: this.head, amber, tail: this.tail, cabin, seat: this.seat, tyre: this.tyre, lodTyre: this.lodTyre, wheel,
-        trimlight, bronze, screen, mirror, ruby, tailguide,
+        trimlight, bronze, screen, mirror, ruby, tailguide, farlens, farbar, faramber,
       }
       this.applyTrim()
     }
@@ -518,7 +529,8 @@ export class OmegaBody {
       if (hybrid && name === 'accent') return this.glbMaterial('matte')!
       return map(name)
     }
-    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide])
+    const unlit = new Set<T.Material>([this.glass, this.head, this.tail, this.palette!.amber, this.palette!.tailguide,
+      this.palette!.farlens, this.palette!.farbar, this.palette!.faramber])
     const shade = (root: T.Object3D, on: boolean) => root.traverse(o => {
       if (o instanceof T.Mesh) {
         const lit = !unlit.has(o.material as T.Material)
@@ -841,6 +853,9 @@ export class OmegaBody {
     if (this.palette) {
       this.palette.amber.emissive.setHex(0xff7808).multiplyScalar(headlights ? AMBER_MARKER * (0.3 + 0.7 * dark) : 0)
       this.palette.tailguide.emissive.setHex(TAIL_GUIDE_GLOW).multiplyScalar(this.tailGuideLevel)
+      this.palette.farlens.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.lens)
+      this.palette.farbar.emissive.copy(this.tail.emissive).multiplyScalar(FAR_LAMPS.bar)
+      this.palette.faramber.emissive.copy(this.palette.amber.emissive).multiplyScalar(FAR_LAMPS.amber)
     }
   }
 
