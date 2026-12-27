@@ -303,7 +303,8 @@ it('bots give every resident room except the skimmer currently escorting the car
         expect(guard.hasWithin(.001), animal.name).toBe(animal !== escort)
       }
     }
-    // Offline the camera stands in for the car. Drive past in daylight, then stop.
+    // Give the animal a real vehicle to follow. A free camera casts no dust.
+    setWorldVehicles(() => [{ id: 1, ...camera.position }])
     camera.position.set(site.x, 0, site.z)
     fauna.update(1)
     check()
@@ -317,13 +318,14 @@ it('bots give every resident room except the skimmer currently escorting the car
     expect(group.userData.escort).toBeDefined()
     const escort = animals[TUMBLERS + group.userData.escort.by]
     check(escort)
+    expect(escort.position.distanceTo(camera.position)).toBeGreaterThanOrEqual(8 - 1e-6)
     const { x, y, z } = escort.position
     expect(wildlifeClearanceRay(x - 5, y, z, 1, 0, 0, 5)).toBe(false)
     clock.now += 10
     fauna.update(12.1)
     expect(group.userData.escort).toBeUndefined()
     check()
-  } finally { fauna.dispose() }
+  } finally { setWorldVehicles(() => []); fauna.dispose() }
 })
 
 describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
@@ -397,7 +399,8 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
     const world = build(seed)
     try {
       const plan = world.fauna.plan!, site = plan.site
-      // A vehicle crossing the playground at 8 m/s, which the camera stands in for.
+      // A vehicle crossing the playground at 8 m/s.
+      setWorldVehicles(() => [{ id: 1, ...world.camera.position, vx: 8, vz: 0 }])
       let seconds = 1
       const state = newTumblerState()
       for (let i = 0; i < 300; i++) {
@@ -417,6 +420,6 @@ describe.each(SEEDS)('the Ares residents drawn on seed %i', seed => {
           if (p.y < world.ground(p.x, p.z) - 1e-6) throw Error(`Escorting skimmer ${j} under the sand, seed ${seed}`)
         }
       }
-    } finally { world.fauna.dispose() }
+    } finally { setWorldVehicles(() => []); world.fauna.dispose() }
   })
 })

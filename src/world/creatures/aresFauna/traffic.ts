@@ -72,11 +72,15 @@ export function passParked(p: Point, s: Segment, i: number, cars: readonly Park[
     const r = car.radius
     if (abs(p.x - car.x) > 4 * r || abs(p.z - car.z) > 4 * r) continue
     const dx = s.bx[i] - s.ax[i], dz = s.bz[i] - s.az[i], length = hypot(dx, dz)
-    if (!length) { Object.assign(p, outside(s.ax[i], s.az[i], car)); continue }
+    if (!length) { Object.assign(p, outside(p.x, p.z, car)); continue }
     const ux = dx / length, uz = dz / length
     const centre = (car.x - s.ax[i]) * ux + (car.z - s.az[i]) * uz
+    const nearest = max(0, min(length, centre))
+    if (hypot(s.ax[i] + nearest * ux - car.x, s.az[i] + nearest * uz - car.z) >= r) continue
     const lo = max(0, centre - 3 * r), hi = min(length, centre + 3 * r)
-    const along = (p.x - s.ax[i]) * ux + (p.z - s.az[i]) * uz
+    // A last shove, or roundoff at the end of a segment, can be just past the
+    // endpoint. It still belongs at the same stop as the following segment.
+    const along = min(length, max(0, (p.x - s.ax[i]) * ux + (p.z - s.az[i]) * uz))
     if (along < lo || along > hi || hi <= lo) continue
     const a = outside(s.ax[i] + ux * lo, s.az[i] + uz * lo, car)
     const b = outside(s.ax[i] + ux * hi, s.az[i] + uz * hi, car)
@@ -141,8 +145,11 @@ function smooth(u: number) {
  * Evaluate this at the two tangent samples too, so the nose leads the curved path. */
 export function alongside(p: Point, site: AresPlan['site'], age: number, ride: Escort, v: Driver, dt: number) {
   const x = v.x + dt * v.vx, z = v.z + dt * v.vz
+  const gapToFlight = hypot(x - p.x, z - p.z)
+  // A fast car can cross the whole playground in four seconds. Let the
+  // skimmer fall away with distance rather than racing back from the edge.
   const edge = site.radius - hypot(x - site.x, z - site.z)
-  const share = smooth(age / 3) * smooth((ESCORT_SECONDS - age) / 3) * smooth((edge - 9) / 40)
+  const share = smooth(age / 3) * smooth((ESCORT_SECONDS - age) / 3) * smooth((68 - gapToFlight) / 58) * smooth((edge - 10) / 32)
   const along = 3 * Math.sin(age * .8)
   let dx = (p.x - x) * (1 - share) + (9 * ride.sideX - along * ride.sideZ) * share
   let dz = (p.z - z) * (1 - share) + (9 * ride.sideZ + along * ride.sideX) * share

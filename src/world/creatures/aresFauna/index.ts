@@ -378,7 +378,8 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       if (!frozen || !selfReady) { self.x = eye.x; self.y = eye.y; self.z = eye.z; selfReady = true }
       people = alone
     }
-    const hulls = worldVehicles(), vehicles = hulls.length ? hulls : people
+    // A free camera may attract a glance. It has no hull or dust to follow.
+    const vehicles = worldVehicles()
     if (!frozen) {
       moving.length = 0
       for (const person of vehicles) {
@@ -395,9 +396,9 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         was.speed = Math.hypot(was.vx, was.vz)
         was.x = x; was.z = z; was.seen = simTime
         // A parked car is an obstacle for the route, never a body for a shield to move.
-        if (hulls.length && was.speed > .45) moving.push(person)
+        if (was.speed > .45) moving.push(person)
       }
-      parkedCars(parks, hulls, site, wrapSize, land, fallbackSpeed)
+      parkedCars(parks, vehicles, site, wrapSize, land, fallbackSpeed)
       if (seen.size > vehicles.length + 16) for (const [id, entry] of seen) if (simTime - entry.seen > 30) seen.delete(id)
       if (cooldowns.size > 32) for (const [id, at] of cooldowns) if (simTime - at > 10) cooldowns.delete(id)
       if (dt > 0 && faunaShield.value > 0) { shotDt = dt; shotNow = simTime; forEachActiveShot(scanShot) }
@@ -466,7 +467,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         const ride = escort?.by === j ? escort : undefined
         const landed = !snapped && state.settle === 1
         skimmerPose(plan, j, shown, hour, land, state, ride, ride && seen.get(ride.who))
-        if (!landed || state.settle < 1) overfly(state, hulls, wrapSize)
+        if (!landed || state.settle < 1) overfly(state, vehicles, wrapSize)
       }
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * 1.5 * reach) ** 2
