@@ -24,6 +24,7 @@
  * explicit cavern selection, stacked-crossing test fixtures, or opt-out in tests.
  */
 import type { TerrainData } from '../generate'
+import { type SliceStep, drain } from '../../../core/sliced'
 import { wrapDelta } from '../../../../shared/wrap'
 import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
@@ -494,7 +495,10 @@ function capturePatch(data: TerrainData, c: CavernPlacement, reach: number): voi
  * and build disjoint cell ownership and locked 1 m bisected skins for each real-hole cavern.
  * Idempotent per `TerrainData` instance; returns null when no caverns qualify or override disables it.
  */
-export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
+export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null { return drain(realHoleOpeningSteps(data)) }
+
+/** The same a cavern at a time, for a page that makes its own ground (ownGround.ts, #1435). */
+export function* realHoleOpeningSteps(data: TerrainData): Generator<SliceStep, RealHoleState | null> {
   const existing = states.get(data)
   if (existing) return existing
   if (!data.caverns?.length) return null
@@ -579,15 +583,18 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
     const ix0 = Math.max(0, g.ix0), iz0 = Math.max(0, g.iz0)
     const ix1 = Math.min(cells - 1, g.ix0 + g.nx - 2), iz1 = Math.min(cells - 1, g.iz0 + g.nz - 2)
     let minX = cells, minZ = cells, maxX = -1, maxZ = -1
-    for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
-      if (!cellChanged(data, c, ix, iz, sample, yLo, yHi)) continue
-      const idx = iz * cells + ix
-      globalChanged[idx] = 1
-      if (owner[idx] < 0) owner[idx] = ci
-      if (ix < minX) minX = ix
-      if (ix > maxX) maxX = ix
-      if (iz < minZ) minZ = iz
-      if (iz > maxZ) maxZ = iz
+    for (let iz = iz0; iz <= iz1; iz++) {
+      if ((iz - iz0) % 8 === 0) yield
+      for (let ix = ix0; ix <= ix1; ix++) {
+        if (!cellChanged(data, c, ix, iz, sample, yLo, yHi)) continue
+        const idx = iz * cells + ix
+        globalChanged[idx] = 1
+        if (owner[idx] < 0) owner[idx] = ci
+        if (ix < minX) minX = ix
+        if (ix > maxX) maxX = ix
+        if (iz < minZ) minZ = iz
+        if (iz > maxZ) maxZ = iz
+      }
     }
     if (maxX >= minX) {
       for (let iz = minZ; iz <= maxZ; iz++) for (let ix = minX; ix <= maxX; ix++) {
@@ -625,6 +632,7 @@ export function applyRealHoleOpenings(data: TerrainData): RealHoleState | null {
   const skins = new Map<number, HoleSkin>()
   const activeCaverns: number[] = []
   for (let k = 0; k < chosen.length; k++) {
+    yield
     const ci = chosen[k], c = caverns[k]
     const [bx0, bz0, bx1, bz1] = bboxes[k]
     if (bx1 < bx0) {

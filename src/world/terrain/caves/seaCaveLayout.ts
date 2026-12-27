@@ -19,7 +19,9 @@
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
 import { shapedGround } from '../../architecture/baseFootprint'
-import { SEA_LEVEL, type TerrainData, type TerrainPass, rimRadius } from '../generate'
+import { type SliceStep, drain } from '../../../core/sliced'
+import { SEA_LEVEL, type TerrainData, rimRadius } from '../generate'
+import { slicedPass } from '../slicedPass'
 import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -1105,6 +1107,10 @@ function attachSubmarineBranches(
  * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
 export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {
+  return drain(excavatedSeaCaveSteps(data, sea))
+}
+
+function* excavatedSeaCaveSteps(data: TerrainData, sea: number): Generator<SliceStep, SeaCavernPlacement[]> {
   if (
     isLandlocked(data.settings)
     && isFreshwaterWorld(data)
@@ -1124,6 +1130,7 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
     const byDepth = [...lakes].sort((a, b) => (b.depth - a.depth) || (b.radius - a.radius))
     const TARGET_LAKE_CAVES = 2
     for (let i = 0; i < byDepth.length && added.length < TARGET_LAKE_CAVES; i++) {
+      yield
       const lk = byDepth[i]
       // At most 1 cave per lake first so discoveries spread across distinct lakes, allowing 2 if only 1 deep lake qualifies.
       const remaining = TARGET_LAKE_CAVES - added.length
@@ -1136,6 +1143,7 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
       }
       const found = findUnderwaterLakeCaves(data, basin, placed, perLakeMax)
       for (const lc of found) {
+        yield
         carveCavern(data, lc)
         placed.push(lc)
         added.push(lc)
@@ -1154,12 +1162,14 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
   const sOcean = new HeightSampler(data)
   const preSierra = isPreSierraSavedAlpine(data.settings)
   for (const sc of seaCaves) {
+    yield
     if (!preSierra) attachSubmarineBranches(data, sOcean, sc, placed, sea)
     carveCavern(data, sc)
     placed.push(sc)
     added.push(sc)
   }
 
+  yield
   const grotto = findCoastalGrotto(data, placed, sea)
   if (grotto) {
     carveCavern(data, grotto)
@@ -1172,9 +1182,4 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
 }
 
 /** Terrain pass running right after `cavernPass` to carve submarine sea caves and coastal grottos. */
-export const seaCavesPass: TerrainPass = {
-  name: 'seaCaves',
-  run(data: TerrainData): void {
-    placeExcavatedSeaCaves(data, SEA_LEVEL)
-  },
-}
+export const seaCavesPass = slicedPass('seaCaves', function* (data) { yield* excavatedSeaCaveSteps(data, SEA_LEVEL) })

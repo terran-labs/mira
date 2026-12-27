@@ -16,6 +16,7 @@
  */
 import type { HeightSampler } from '../terrain/sampler'
 import { CHASE_STAND } from '../../core/chaseStand'
+import { type SliceStep, drain } from '../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { curveParam } from '../curveParam'
 import { PAD_DECK_RADIUS } from '../terrain/roadConstants'
@@ -322,10 +323,13 @@ function spotNormalOk(ground: Ground, x: number, z: number): boolean {
  * structures and the old pad, `joins` asks whether wheels can get from here to the rest of the world. Null when no
  * place shows enough sea: the landing on the base's own lane stays.
  */
-export function planShoreLanding(
+export function planShoreLanding(...asked: Parameters<typeof planShoreLandingSteps>) { return drain(planShoreLandingSteps(...asked)) }
+
+/** The same a ring of country or a close look at a time (TerrainPass.steps). */
+export function* planShoreLandingSteps(
   world: HeightSampler, court: { x: number; z: number }, standing: readonly Standing[], sea: number,
   free: (x: number, z: number) => boolean, joins: (landing: ShoreLanding) => boolean, working?: () => void,
-): ShoreLanding | null {
+): Generator<SliceStep, ShoreLanding | null> {
   const bend = curveParam.def.default * Math.sqrt(Math.PI) / world.data.size
   const cell = world.data.cell
   const snap = (v: number) => Math.round(v / cell) * cell
@@ -357,6 +361,7 @@ export function planShoreLanding(
     const seen = new Set<string>()
     const places: { cx: number; cz: number; y: number; way: number; sea: number; slope: number; cut: number }[] = []
     for (let out = pass.from; out <= pass.to; out += pass.step) {
+      yield
       working?.()
       const around = Math.round(2 * Math.PI * out / pass.arcStep)
       for (let k = 0; k < around; k++) {
@@ -444,6 +449,7 @@ export function planShoreLanding(
     let checked = 0, floods = 0
     for (const p of places) {
       if (checked >= CLOSE_LOOKS || floods >= FLOODS) break
+      yield
       working?.()
       const { cx, cz, y, way } = p, { dx, dz } = ways[way]
       for (const layout of WING_LAYOUTS) {

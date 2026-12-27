@@ -11,9 +11,10 @@
 import { recipeIdForLook, type RecipeId } from '../../../shared/recipes'
 import { canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { featured, type FeaturedDesign } from './featuredBase'
-import { fitFeaturedSite } from './fitFeaturedSite'
+import { fitFeaturedSiteSteps } from './fitFeaturedSite'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { SPAWN_BLEND_RADIUS, type TerrainData, type TerrainPass } from '../terrain/generate'
+import { slicedPass } from '../terrain/slicedPass'
 import { poolLayoutDiscs } from '../terrain/lava'
 import { hash2, rng, smoothstep, subSeed } from '../terrain/noise'
 import { normalize2, withinPolyline } from '../terrain/raster'
@@ -212,7 +213,7 @@ export const spaceBasesPass = createSpaceBasesPass()
 
 /** The optional expansion runs against each candidate terrain and leaves ordinary worlds unchanged. */
 export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
-  return { name: 'spaceBases', run(data, working) {
+  return slicedPass('spaceBases', function* (data, working) {
     if (!(data.settings.spaceBases && data.settings.spaceBases >= 1)) {
       data.spaceBases = []
       return
@@ -246,7 +247,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
       const seed = data.seed === canonicalSeed(biome) ? 42 : data.seed
       const available = (x: number, z: number) => groundFree(x, z) && L.spawns.every(p =>
         Math.hypot(wrapDelta(x, p.x, size), wrapDelta(z, p.z, size)) > SPAWN_BLEND_RADIUS)
-      const site = fitFeaturedSite(data, design, dry ? -Infinity : 0, seed, available, working)
+      const site = yield* fitFeaturedSiteSteps(data, design, dry ? -Infinity : 0, seed, available, working)
       if (!site) return
       const { x, y, z, yaw, plan, grade, spots, joined, terrace } = site
       const landing = grade.landing
@@ -323,6 +324,7 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
 
       for (const tier of tiers) {
         for (let ci = 0; ci < candidates.length; ci++) {
+          if (ci % 32 === 0) yield
           const [cx, cz] = candidates[ci]
           const y = s.heightAt(cx, cz)
           if (!dry && y < tier.minY) continue
@@ -467,5 +469,5 @@ export function createSpaceBasesPass(expand?: ExpandSpaceBase): TerrainPass {
     }
 
     data.spaceBases = placed
-  } }
+  })
 }

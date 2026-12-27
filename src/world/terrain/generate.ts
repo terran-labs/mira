@@ -38,7 +38,7 @@ import type { CavernPlacement } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
 import type { MarsRock } from './marsRockLayout'
-import { cavernPass, carveCavern, surveyCavernSites } from './caves/cavernLayout'
+import { cavernPass, carveCavern, surveyCavernSitesSteps } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
@@ -49,8 +49,10 @@ import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, h
 import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
+import { slicedPass } from './slicedPass'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
 import { tileSize } from '../../../shared/protocol'
+import { type SliceStep, drain } from '../../core/sliced'
 import { type Isle, type Peak, isleMask, peaksHeight, peaksVolcanic, placeIsles, placePeaks, wrapDelta } from './landforms'
 
 /** Tile sides in metres for the old planet sizes 0 (small), 1 (medium) and 2 (large); see tileSize. */
@@ -386,6 +388,13 @@ export interface TerrainPass {
   name: string
   /** `working` may be called during a long pass: it counts as word from the worker, as the end of a pass does. */
   run(data: TerrainData, working?: () => void): void
+  /**
+   * A long pass's work in pieces, for the page that must make its own ground and still draw the lobby
+   * (#1435). `run` is these same pieces without a pause (`slicedPass`), so the two cannot differ.
+   * Between two pieces anything else on the page may run: a piece keeps nothing in module scratch
+   * across a yield.
+   */
+  steps?(data: TerrainData, working?: () => void): Generator<SliceStep, void>
 }
 
 export interface GenerateOptions {
@@ -1455,88 +1464,89 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   return h
 }
 
-export const shapePass: TerrainPass = {
-  name: 'shape',
-  run(data) {
-    if (cachedTile !== TILE) syncTileCache()
-    const { resolution: n, cell, heights, volcanic, layout, settings } = data
-    const half = data.size / 2
-    const worldSize = layout.half * 2
-    const S = layout.seeds
-    const F = layout.fields
-    const fMax = F.n - 1.001
-    const alongX = layout.windX * layout.windX > layout.windZ * layout.windZ
-    const needDuneRow = settings.duneHeight > 0 && alongX
-    const needCraters = settings.craters > 0
-    const isKalraith = settings.look === LOOK_KALRAITH
-    const fIxArr = new Int32Array(n)
-    const fXArr = new Float64Array(n)
-    for (let ix = 0; ix < n; ix++) {
-      let gx = (-half + ix * cell + F.half) / F.step
-      gx = gx < 0 ? 0 : gx > fMax ? fMax : gx
-      const fi = Math.floor(gx)
-      fIxArr[ix] = fi
-      fXArr[ix] = gx - fi
-    }
-    const ctx: ShapeRowCtx = {
-      n,
-      half,
-      cell,
-      worldSize,
-      z: 0,
-      localZ: 0,
-      localZ2: 0,
-      fRowBase: 0,
-      fIxArr,
-      fXArr,
-      alongX,
-      detailRow: new Float64Array(n),
-      detailReady: false,
-      cragMaskRow: new Float64Array(n),
-      cragMaskReady: false,
-      rowDune: createPperlinRow(),
-      spawnDz: new Float64Array(layout.spawns.length),
-      massifT0: getCellularTable(S.crag, cMassif0),
-      massifT1: getCellularTable(S.crag + 1, cMassif1),
-      massifT2: getCellularTable(S.crag + 2, cMassif2),
-      hasObsShard: isKalraith,
-      obsShardT0: isKalraith ? getCellularTable(S.spire + 53, cObsShard) : EMPTY_F64,
-      obsShardT1: isKalraith ? getCellularTable(S.spire + 43, cObsShard) : EMPTY_F64,
-      hasSpire: settings.spireHeight > 0,
-      spireT: settings.spireHeight > 0 ? getSpireTable(S.spire, cSpire) : EMPTY_SPIRE,
-      hasCraters: needCraters,
-      craterT0: needCraters ? getCraterTable(S.spire + 77, cCrater0) : EMPTY_CRATER,
-      craterT1: needCraters ? getCraterTable(S.spire + 78, cCrater1) : EMPTY_CRATER,
-      craterT2: needCraters ? getCraterTable(S.spire + 79, cCrater2) : EMPTY_CRATER,
-    }
-    const spawns = layout.spawns
-    const spawnCount = spawns.length
-    const spawnDz = ctx.spawnDz
-    const vZ = layout.volcano.z
+/** Rows of the height field in one piece of the shape pass: a few milliseconds on a desktop. */
+const SHAPE_ROWS = 16
+
+export const shapePass = slicedPass('shape', function* (data) {
+  if (cachedTile !== TILE) syncTileCache()
+  const { resolution: n, cell, heights, volcanic, layout, settings } = data
+  const half = data.size / 2
+  const worldSize = layout.half * 2
+  const S = layout.seeds
+  const F = layout.fields
+  const fMax = F.n - 1.001
+  const alongX = layout.windX * layout.windX > layout.windZ * layout.windZ
+  const needDuneRow = settings.duneHeight > 0 && alongX
+  const needCraters = settings.craters > 0
+  const isKalraith = settings.look === LOOK_KALRAITH
+  const fIxArr = new Int32Array(n)
+  const fXArr = new Float64Array(n)
+  for (let ix = 0; ix < n; ix++) {
+    let gx = (-half + ix * cell + F.half) / F.step
+    gx = gx < 0 ? 0 : gx > fMax ? fMax : gx
+    const fi = Math.floor(gx)
+    fIxArr[ix] = fi
+    fXArr[ix] = gx - fi
+  }
+  const ctx: ShapeRowCtx = {
+    n,
+    half,
+    cell,
+    worldSize,
+    z: 0,
+    localZ: 0,
+    localZ2: 0,
+    fRowBase: 0,
+    fIxArr,
+    fXArr,
+    alongX,
+    detailRow: new Float64Array(n),
+    detailReady: false,
+    cragMaskRow: new Float64Array(n),
+    cragMaskReady: false,
+    rowDune: createPperlinRow(),
+    spawnDz: new Float64Array(layout.spawns.length),
+    massifT0: getCellularTable(S.crag, cMassif0),
+    massifT1: getCellularTable(S.crag + 1, cMassif1),
+    massifT2: getCellularTable(S.crag + 2, cMassif2),
+    hasObsShard: isKalraith,
+    obsShardT0: isKalraith ? getCellularTable(S.spire + 53, cObsShard) : EMPTY_F64,
+    obsShardT1: isKalraith ? getCellularTable(S.spire + 43, cObsShard) : EMPTY_F64,
+    hasSpire: settings.spireHeight > 0,
+    spireT: settings.spireHeight > 0 ? getSpireTable(S.spire, cSpire) : EMPTY_SPIRE,
+    hasCraters: needCraters,
+    craterT0: needCraters ? getCraterTable(S.spire + 77, cCrater0) : EMPTY_CRATER,
+    craterT1: needCraters ? getCraterTable(S.spire + 78, cCrater1) : EMPTY_CRATER,
+    craterT2: needCraters ? getCraterTable(S.spire + 79, cCrater2) : EMPTY_CRATER,
+  }
+  const spawns = layout.spawns
+  const spawnCount = spawns.length
+  const spawnDz = ctx.spawnDz
+  const vZ = layout.volcano.z
+  for (let iz = 0; iz < n; iz++) {
+    if (iz && iz % SHAPE_ROWS === 0) yield
     fN = F.n
-    for (let iz = 0; iz < n; iz++) {
-      const z = -half + iz * cell
-      const row = iz * n
-      const localZ = wrapDelta(z, vZ, worldSize)
-      ctx.z = z
-      ctx.localZ = localZ
-      ctx.localZ2 = localZ * localZ
-      let gz = (z + F.half) / F.step
-      gz = gz < 0 ? 0 : gz > fMax ? fMax : gz
-      const fIz = Math.floor(gz)
-      fZ = gz - fIz
-      ctx.fRowBase = fIz * F.n
-      ctx.detailReady = false
-      ctx.cragMaskReady = false
-      if (needDuneRow) preparePperlinRow((z * cDuneW) / TILE, S.dune, cDuneW, ctx.rowDune)
-      for (let i = 0; i < spawnCount; i++) spawnDz[i] = wrapDelta(z, spawns[i].z, worldSize)
-      for (let ix = 0; ix < n; ix++) {
-        heights[row + ix] = evalShapeHeight(layout, settings, -half + ix * cell, z, ctx, ix)
-        volcanic[row + ix] = shapeVolcanic
-      }
+    const z = -half + iz * cell
+    const row = iz * n
+    const localZ = wrapDelta(z, vZ, worldSize)
+    ctx.z = z
+    ctx.localZ = localZ
+    ctx.localZ2 = localZ * localZ
+    let gz = (z + F.half) / F.step
+    gz = gz < 0 ? 0 : gz > fMax ? fMax : gz
+    const fIz = Math.floor(gz)
+    fZ = gz - fIz
+    ctx.fRowBase = fIz * F.n
+    ctx.detailReady = false
+    ctx.cragMaskReady = false
+    if (needDuneRow) preparePperlinRow((z * cDuneW) / TILE, S.dune, cDuneW, ctx.rowDune)
+    for (let i = 0; i < spawnCount; i++) spawnDz[i] = wrapDelta(z, spawns[i].z, worldSize)
+    for (let ix = 0; ix < n; ix++) {
+      heights[row + ix] = evalShapeHeight(layout, settings, -half + ix * cell, z, ctx, ix)
+      volcanic[row + ix] = shapeVolcanic
     }
-  },
-}
+  }
+})
 
 /**
  * Phase 1 physical heightfield Nyquist and ridge smoothing (#1352).
@@ -1578,403 +1588,407 @@ export const ridgeSmoothPostRoadSnapshotPass: TerrainPass = {
   },
 }
 
-export const ridgeSmoothPass: TerrainPass = {
-  name: 'ridgeSmooth',
-  run(data) {
-    const snap = preFeatureSnapshots.get(data)
-    preFeatureSnapshots.delete(data)
-    const s = data.settings
-    if ((s.ridgeSmooth ?? 1) <= 0) return
-    // Keep saved pre-Sierra Alpine Ascent worlds (alpine-saved-versions.test.ts) bit-for-bit identical.
-    if (s.kind === KIND_ALPINE && s.look === LOOK_ALPINE && (s.alpineAscent ?? 0) === 1 && (s.alpineRelief ?? 0) < 4) return
-    const n = data.resolution
-    const period = n - 1
-    if (period < 4) return
-    const cell = data.cell
-    const invCell = 1 / cell
-    const half = data.size * 0.5
-    const heights = data.heights
-    const roadDist = data.roadDist
-    const base = snap?.preRoad ?? heights
-    const postRoad = snap?.postRoad ?? null
-    const postRoadDist = snap?.postRoadDist ?? roadDist
+export const ridgeSmoothPass = slicedPass('ridgeSmooth', function* (data) {
+  const snap = preFeatureSnapshots.get(data)
+  preFeatureSnapshots.delete(data)
+  const s = data.settings
+  if ((s.ridgeSmooth ?? 1) <= 0) return
+  // Keep saved pre-Sierra Alpine Ascent worlds (alpine-saved-versions.test.ts) bit-for-bit identical.
+  if (s.kind === KIND_ALPINE && s.look === LOOK_ALPINE && (s.alpineAscent ?? 0) === 1 && (s.alpineRelief ?? 0) < 4) return
+  const n = data.resolution
+  const period = n - 1
+  if (period < 4) return
+  const cell = data.cell
+  const invCell = 1 / cell
+  const half = data.size * 0.5
+  const heights = data.heights
+  const roadDist = data.roadDist
+  const base = snap?.preRoad ?? heights
+  const postRoad = snap?.postRoad ?? null
+  const postRoadDist = snap?.postRoadDist ?? roadDist
 
-    // Precompute spawn-pad protection guard (1 = free to smooth, 0 = strictly protected).
-    // Computing the smoothing field strictly from the pre-feature landform heights (`base`)
-    // makes ridge smoothing 100% independent of downstream passes (roads, lava, hot springs,
-    // spring caves, caverns, architecture, turnouts, space bases), while applying it right
-    // before forestPass preserves all landmark/sanctuary surveys on the original landform.
-    const guard = new Float32Array(period * period).fill(1)
-    const protectDisk = (wx0: number, wz0: number, inner: number, outer: number) => {
-      const outer2 = outer * outer
-      const reachCells = Math.ceil(outer / cell) + 1
-      const cx = Math.round((wx0 + half) / cell)
-      const cz = Math.round((wz0 + half) / cell)
-      for (let dz = -reachCells; dz <= reachCells; dz++) {
-        const iz = ((cz + dz) % period + period) % period
-        const wz = -half + iz * cell
-        const dWorldZ = wrapDelta(wz, wz0, data.size)
-        const dWorldZ2 = dWorldZ * dWorldZ
-        if (dWorldZ2 >= outer2) continue
-        const row = iz * period
-        for (let dx = -reachCells; dx <= reachCells; dx++) {
-          const ix = ((cx + dx) % period + period) % period
-          const wx = -half + ix * cell
-          const dWorldX = wrapDelta(wx, wx0, data.size)
-          const d2 = dWorldX * dWorldX + dWorldZ2
-          if (d2 >= outer2) continue
-          const g = smoothstep(inner, outer, Math.sqrt(d2))
-          if (g < guard[row + ix]) guard[row + ix] = g
+  // Precompute spawn-pad protection guard (1 = free to smooth, 0 = strictly protected).
+  // Computing the smoothing field strictly from the pre-feature landform heights (`base`)
+  // makes ridge smoothing 100% independent of downstream passes (roads, lava, hot springs,
+  // spring caves, caverns, architecture, turnouts, space bases), while applying it right
+  // before forestPass preserves all landmark/sanctuary surveys on the original landform.
+  const guard = new Float32Array(period * period).fill(1)
+  const protectDisk = (wx0: number, wz0: number, inner: number, outer: number) => {
+    const outer2 = outer * outer
+    const reachCells = Math.ceil(outer / cell) + 1
+    const cx = Math.round((wx0 + half) / cell)
+    const cz = Math.round((wz0 + half) / cell)
+    for (let dz = -reachCells; dz <= reachCells; dz++) {
+      const iz = ((cz + dz) % period + period) % period
+      const wz = -half + iz * cell
+      const dWorldZ = wrapDelta(wz, wz0, data.size)
+      const dWorldZ2 = dWorldZ * dWorldZ
+      if (dWorldZ2 >= outer2) continue
+      const row = iz * period
+      for (let dx = -reachCells; dx <= reachCells; dx++) {
+        const ix = ((cx + dx) % period + period) % period
+        const wx = -half + ix * cell
+        const dWorldX = wrapDelta(wx, wx0, data.size)
+        const d2 = dWorldX * dWorldX + dWorldZ2
+        if (d2 >= outer2) continue
+        const g = smoothstep(inner, outer, Math.sqrt(d2))
+        if (g < guard[row + ix]) guard[row + ix] = g
+      }
+    }
+  }
+  for (const sp of data.layout.spawns) protectDisk(sp.x, sp.z, SPAWN_FLAT_RADIUS + 4, SPAWN_FLAT_RADIUS + 16)
+
+  yield
+  const src = new Float32Array(period * period)
+  const dst = new Float32Array(period * period)
+  for (let iz = 0; iz < period; iz++) {
+    const hRow = iz * n
+    const sRow = iz * period
+    for (let ix = 0; ix < period; ix++) src[sRow + ix] = base[hRow + ix]
+  }
+
+  // Two conservative passes: removes Nyquist 2*cell sawtooth on steep ridges/cliffs while
+  // leaving gentle drivable slopes (<= 32 deg), moderate lookout crests, and macro peaks intact.
+  const passes = 2
+  for (let pass = 0; pass < passes; pass++) {
+    yield
+    const input = pass === 0 ? src : dst
+    const output = pass === 0 ? dst : src
+    const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+  for (let iz = 0; iz < period; iz++) {
+      const zm = iz === 0 ? period - 1 : iz - 1
+      const zp = iz === period - 1 ? 0 : iz + 1
+      const rowM = zm * period
+      const rowC = iz * period
+      const rowP = zp * period
+      for (let ix = 0; ix < period; ix++) {
+        const hC = input[rowC + ix]
+        // Preserve shorelines and submerged beds strictly.
+        if (hC <= SEA_LEVEL + 1.5) { output[rowC + ix] = hC; continue }
+        const pGuard = guard[rowC + ix]
+        if (pGuard <= 0) { output[rowC + ix] = hC; continue }
+        const xm = ix === 0 ? period - 1 : ix - 1
+        const xp = ix === period - 1 ? 0 : ix + 1
+        const hL = input[rowC + xm], hR = input[rowC + xp]
+        const hD = input[rowM + ix], hU = input[rowP + ix]
+        // Require steepness on both opposite sides of at least one cardinal axis
+        // (`max(min(dL, dR), min(dD, dU))`). This fires on every steep mountain face,
+        // diagonal wall, and sharp ridge crest while leaving flat plateau edges,
+        // 90-degree plateau corners, and drivable approaches strictly untouched (#1352).
+        const dL = Math.abs(hC - hL), dR = Math.abs(hC - hR)
+        const dD = Math.abs(hC - hD), dU = Math.abs(hC - hU)
+        const minX = dL < dR ? dL : dR
+        const minZ = dD < dU ? dD : dU
+        const maxSlope = (minX > minZ ? minX : minZ) * invCell
+        if (maxSlope <= 0.78) { output[rowC + ix] = hC; continue }
+        const avg4 = 0.25 * (hL + hR + hD + hU)
+        const lap = Math.abs(avg4 - hC)
+        const creaseX = 0.5 * Math.abs(hL + hR - 2 * hC)
+        const creaseZ = 0.5 * Math.abs(hD + hU - 2 * hC)
+        const crease = lap > creaseX ? (lap > creaseZ ? lap : creaseZ) : (creaseX > creaseZ ? creaseX : creaseZ)
+        const flatGuard = smoothstep(0.78, 1.08, maxSlope)
+        const slopeW = smoothstep(0.85, 1.55, maxSlope)
+        const creaseW = smoothstep(0.75, 2.25, crease)
+        const seaGuard = smoothstep(SEA_LEVEL + 1.5, SEA_LEVEL + 6.0, hC)
+        const w = flatGuard * seaGuard * pGuard * Math.min(0.92, 0.45 * slopeW + 0.65 * creaseW)
+        if (w <= 1e-5) { output[rowC + ix] = hC; continue }
+        const hDL = input[rowM + xm], hDR = input[rowM + xp]
+        const hUL = input[rowP + xm], hUR = input[rowP + xp]
+        const blur = (4 * hC + 2 * (hL + hR + hD + hU) + (hDL + hDR + hUL + hUR)) * 0.0625
+        // Cap per-pass displacement to Nyquist sawtooth scale so sheer 50+ m granite/ice walls
+        // keep their dramatic vertical cliffs and cliff-foot geometry intact (#1352).
+        const rawDelta = blur - hC
+        const clamped = rawDelta > 2.2 ? 2.2 : rawDelta < -2.2 ? -2.2 : rawDelta
+        output[rowC + ix] = hC + w * clamped
+      }
+    }
+  }
+
+  // Targeted steep road cut-bank smoother: diagonal road cuts across the 4 m grid create
+  // > 45 deg sawtooth accordion walls beside road verges (e.g. Glacial Seed 827566). Smooth
+  // them purely from the post-roadsPass snapshot so road decks (<= 10 m) and all downstream
+  // features (caves, caverns, architecture, turnouts, fauna lookouts) remain untouched.
+  let roadSrc: Float32Array | null = null
+  let roadZone: Uint8Array | null = null
+  yield
+  if (postRoad) {
+    roadSrc = new Float32Array(period * period)
+    const roadDst = new Float32Array(period * period)
+    roadZone = new Uint8Array(period * period)
+    const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+  for (let iz = 0; iz < period; iz++) {
+      const hRow = iz * n
+      const sRow = iz * period
+      for (let ix = 0; ix < period; ix++) {
+        const idx = hRow + ix
+        // Feed already-smoothed natural cliff heights outside road cuts so cut-bank joins stay seamless.
+        const changed = postRoad[idx] !== base[idx]
+        roadSrc[sRow + ix] = changed ? postRoad[idx] : src[sRow + ix]
+        if (changed) {
+          for (let dz = -2; dz <= 2; dz++) {
+            const jz = ((iz + dz) % period + period) % period
+            const jRow = jz * period
+            for (let dx = -2; dx <= 2; dx++) {
+              const jx = ((ix + dx) % period + period) % period
+              roadZone[jRow + jx] = 1
+            }
+          }
         }
       }
     }
-    for (const sp of data.layout.spawns) protectDisk(sp.x, sp.z, SPAWN_FLAT_RADIUS + 4, SPAWN_FLAT_RADIUS + 16)
-
-    const src = new Float32Array(period * period)
-    const dst = new Float32Array(period * period)
-    for (let iz = 0; iz < period; iz++) {
-      const hRow = iz * n
-      const sRow = iz * period
-      for (let ix = 0; ix < period; ix++) src[sRow + ix] = base[hRow + ix]
-    }
-
-    // Two conservative passes: removes Nyquist 2*cell sawtooth on steep ridges/cliffs while
-    // leaving gentle drivable slopes (<= 32 deg), moderate lookout crests, and macro peaks intact.
-    const passes = 2
-    for (let pass = 0; pass < passes; pass++) {
-      const input = pass === 0 ? src : dst
-      const output = pass === 0 ? dst : src
+    for (let pass = 0; pass < 2; pass++) {
+      yield
+      const input = pass === 0 ? roadSrc : roadDst
+      const output = pass === 0 ? roadDst : roadSrc
       const preSmooth = data.trees.length > 0 ? heights.slice() : null
 
-    for (let iz = 0; iz < period; iz++) {
+  for (let iz = 0; iz < period; iz++) {
         const zm = iz === 0 ? period - 1 : iz - 1
         const zp = iz === period - 1 ? 0 : iz + 1
-        const rowM = zm * period
-        const rowC = iz * period
-        const rowP = zp * period
+        const rowM = zm * period, rowC = iz * period, rowP = zp * period
+        const hRow = iz * n
         for (let ix = 0; ix < period; ix++) {
           const hC = input[rowC + ix]
-          // Preserve shorelines and submerged beds strictly.
-          if (hC <= SEA_LEVEL + 1.5) { output[rowC + ix] = hC; continue }
-          const pGuard = guard[rowC + ix]
-          if (pGuard <= 0) { output[rowC + ix] = hC; continue }
+          const idx = hRow + ix
+          const rd = postRoadDist[idx]
+          if (!roadZone[rowC + ix] || hC <= SEA_LEVEL + 1.5 || rd <= 10 || guard[rowC + ix] <= 0) { output[rowC + ix] = hC; continue }
           const xm = ix === 0 ? period - 1 : ix - 1
           const xp = ix === period - 1 ? 0 : ix + 1
           const hL = input[rowC + xm], hR = input[rowC + xp]
           const hD = input[rowM + ix], hU = input[rowP + ix]
-          // Require steepness on both opposite sides of at least one cardinal axis
-          // (`max(min(dL, dR), min(dD, dU))`). This fires on every steep mountain face,
-          // diagonal wall, and sharp ridge crest while leaving flat plateau edges,
-          // 90-degree plateau corners, and drivable approaches strictly untouched (#1352).
           const dL = Math.abs(hC - hL), dR = Math.abs(hC - hR)
           const dD = Math.abs(hC - hD), dU = Math.abs(hC - hU)
-          const minX = dL < dR ? dL : dR
-          const minZ = dD < dU ? dD : dU
-          const maxSlope = (minX > minZ ? minX : minZ) * invCell
-          if (maxSlope <= 0.78) { output[rowC + ix] = hC; continue }
+          const maxSlope = (dL > dR ? (dL > dD ? (dL > dU ? dL : dU) : (dD > dU ? dD : dU))
+            : (dR > dD ? (dR > dU ? dR : dU) : (dD > dU ? dD : dU))) * invCell
+          if (maxSlope <= 1.05) { output[rowC + ix] = hC; continue }
           const avg4 = 0.25 * (hL + hR + hD + hU)
           const lap = Math.abs(avg4 - hC)
           const creaseX = 0.5 * Math.abs(hL + hR - 2 * hC)
           const creaseZ = 0.5 * Math.abs(hD + hU - 2 * hC)
           const crease = lap > creaseX ? (lap > creaseZ ? lap : creaseZ) : (creaseX > creaseZ ? creaseX : creaseZ)
-          const flatGuard = smoothstep(0.78, 1.08, maxSlope)
-          const slopeW = smoothstep(0.85, 1.55, maxSlope)
-          const creaseW = smoothstep(0.75, 2.25, crease)
+          if (crease <= 0.85) { output[rowC + ix] = hC; continue }
+          const rdGuard = smoothstep(10, 14, rd)
+          const slopeW = smoothstep(1.05, 1.65, maxSlope)
+          const creaseW = smoothstep(0.85, 2.20, crease)
           const seaGuard = smoothstep(SEA_LEVEL + 1.5, SEA_LEVEL + 6.0, hC)
-          const w = flatGuard * seaGuard * pGuard * Math.min(0.92, 0.45 * slopeW + 0.65 * creaseW)
+          const w = rdGuard * seaGuard * guard[rowC + ix] * Math.min(0.92, 0.55 * slopeW + 0.55 * creaseW)
           if (w <= 1e-5) { output[rowC + ix] = hC; continue }
           const hDL = input[rowM + xm], hDR = input[rowM + xp]
           const hUL = input[rowP + xm], hUR = input[rowP + xp]
           const blur = (4 * hC + 2 * (hL + hR + hD + hU) + (hDL + hDR + hUL + hUR)) * 0.0625
-          // Cap per-pass displacement to Nyquist sawtooth scale so sheer 50+ m granite/ice walls
-          // keep their dramatic vertical cliffs and cliff-foot geometry intact (#1352).
+          // Cap upward fill at road cut-bank toes (+1.5 m per pass) so flight landing
+          // clearances (e.g. Alpine Golden eagle perches) stay open while convex sawtooth
+          // cut-bank teeth smooth freely downward (-5.5 m per pass).
           const rawDelta = blur - hC
-          const clamped = rawDelta > 2.2 ? 2.2 : rawDelta < -2.2 ? -2.2 : rawDelta
+          const clamped = rawDelta > 1.5 ? 1.5 : rawDelta < -5.5 ? -5.5 : rawDelta
           output[rowC + ix] = hC + w * clamped
         }
       }
     }
+  }
 
-    // Targeted steep road cut-bank smoother: diagonal road cuts across the 4 m grid create
-    // > 45 deg sawtooth accordion walls beside road verges (e.g. Glacial Seed 827566). Smooth
-    // them purely from the post-roadsPass snapshot so road decks (<= 10 m) and all downstream
-    // features (caves, caverns, architecture, turnouts, fauna lookouts) remain untouched.
-    let roadSrc: Float32Array | null = null
-    let roadZone: Uint8Array | null = null
-    if (postRoad) {
-      roadSrc = new Float32Array(period * period)
-      const roadDst = new Float32Array(period * period)
-      roadZone = new Uint8Array(period * period)
-      const preSmooth = data.trees.length > 0 ? heights.slice() : null
+  // Write final pass back onto untouched off-road landform cells (leaving road decks,
+  // launch-ramp runways, rivers/lakes, non-hot-spring pools, Yeti Sanctuaries, and Alpine
+  // cliff shelters untouched, and keeping carved off-road cave cells strictly <= smoothed
+  // landform so cave/cavern carve invariants hold identically), then seal seams.
+  yield
+  const caverns = data.caverns ?? []
+  const writeProtected = new Uint8Array(period * period)
+  const protectWriteDisk = (wx0: number, wz0: number, radius: number) => {
+    const r2 = radius * radius
+    const reachCells = Math.ceil(radius / cell) + 1
+    const cx = Math.round((wx0 + half) / cell)
+    const cz = Math.round((wz0 + half) / cell)
+    for (let dz = -reachCells; dz <= reachCells; dz++) {
+      const iz = ((cz + dz) % period + period) % period
+      const wz = -half + iz * cell
+      const dWorldZ = wrapDelta(wz, wz0, data.size)
+      const dWorldZ2 = dWorldZ * dWorldZ
+      if (dWorldZ2 >= r2) continue
+      const row = iz * period
+      for (let dx = -reachCells; dx <= reachCells; dx++) {
+        const ix = ((cx + dx) % period + period) % period
+        const wx = -half + ix * cell
+        const dWorldX = wrapDelta(wx, wx0, data.size)
+        if (dWorldX * dWorldX + dWorldZ2 < r2) writeProtected[row + ix] = 1
+      }
+    }
+  }
+  for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
+  if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
+  for (const p of data.lava.pools) {
+    if (p.hotSpring) continue
+    protectWriteDisk(p.x, p.z, p.radius + 10)
+  }
+  for (const rv of data.lava.rivers) {
+    const rw = rv.width * 0.5 + 10
+    for (const pt of rv.points) protectWriteDisk(pt.x, pt.z, rw)
+    if (rv.pool) protectWriteDisk(rv.pool.x, rv.pool.z, rv.pool.radius + 10)
+    if (rv.source) protectWriteDisk(rv.source.x, rv.source.z, rv.source.radius + 10)
+  }
+  for (const c of caverns) {
+    if (c.yetiSanctuary) {
+      protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 40)
+      const a = c.yetiSanctuary
+      protectWriteDisk(a.terraceX, a.terraceZ, 64)
+      for (let along = -24; along <= 56; along += 8) {
+        protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
+      }
+    } else if (c.shelter || c.outletPilot !== undefined) {
+      protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
+    }
+  }
+  // Preserve grid cells beneath pre-planted Mars rock footprints (#486, #1383 carveMarsNetworks)
+  // so crater boulders and float rocks never float or get buried by ridge smoothing.
+  for (const rock of data.marsRocks ?? []) {
+    const gx = (rock.x + half) / cell, gz = (rock.z + half) / cell
+    const rCells = rock.radius / cell
+    const x0 = Math.max(0, Math.floor(gx - rCells)), x1 = Math.min(n - 1, Math.ceil(gx + rCells))
+    const z0 = Math.max(0, Math.floor(gz - rCells)), z1 = Math.min(n - 1, Math.ceil(gz + rCells))
+    for (let iz = z0; iz <= z1; iz++) {
+      const izp = iz === period ? 0 : iz
+      const row = izp * period
+      for (let ix = x0; ix <= x1; ix++) {
+        const ixp = ix === period ? 0 : ix
+        writeProtected[row + ixp] = 1
+      }
+    }
+  }
 
-    for (let iz = 0; iz < period; iz++) {
-        const hRow = iz * n
-        const sRow = iz * period
-        for (let ix = 0; ix < period; ix++) {
-          const idx = hRow + ix
-          // Feed already-smoothed natural cliff heights outside road cuts so cut-bank joins stay seamless.
-          const changed = postRoad[idx] !== base[idx]
-          roadSrc[sRow + ix] = changed ? postRoad[idx] : src[sRow + ix]
-          if (changed) {
-            for (let dz = -2; dz <= 2; dz++) {
-              const jz = ((iz + dz) % period + period) % period
-              const jRow = jz * period
-              for (let dx = -2; dx <= 2; dx++) {
-                const jx = ((ix + dx) % period + period) % period
-                roadZone[jRow + jx] = 1
-              }
-            }
+  const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+  for (let iz = 0; iz < period; iz++) {
+    const hRow = iz * n
+    const sRow = iz * period
+    for (let ix = 0; ix < period; ix++) {
+      if (writeProtected[sRow + ix]) continue
+      const idx = hRow + ix
+      const cur = heights[idx]
+      const b = base[idx]
+      if (postRoad && roadSrc && roadZone && roadZone[sRow + ix]) {
+        if (postRoadDist[idx] > 10 && roadDist[idx] > 10) {
+          const rs = roadSrc[sRow + ix]
+          const ref = postRoad[idx]
+          if (cur === ref) {
+            heights[idx] = rs
+          } else if (cur < ref && rs < cur) {
+            heights[idx] = rs
           }
         }
+        continue
       }
-      for (let pass = 0; pass < 2; pass++) {
-        const input = pass === 0 ? roadSrc : roadDst
-        const output = pass === 0 ? roadDst : roadSrc
-        const preSmooth = data.trees.length > 0 ? heights.slice() : null
+      if (roadDist[idx] <= 12) continue
+      const smoothed = src[sRow + ix]
+      if (cur === b) {
+        heights[idx] = smoothed
+      } else if (cur < b && smoothed < cur) {
+        heights[idx] = smoothed
+      }
+    }
+    heights[hRow + period] = heights[hRow]
+  }
+  yield
+  const lastRow = period * n
+  for (let ix = 0; ix < n; ix++) heights[lastRow + ix] = heights[ix]
 
-    for (let iz = 0; iz < period; iz++) {
-          const zm = iz === 0 ? period - 1 : iz - 1
-          const zp = iz === period - 1 ? 0 : iz + 1
-          const rowM = zm * period, rowC = iz * period, rowP = zp * period
-          const hRow = iz * n
-          for (let ix = 0; ix < period; ix++) {
-            const hC = input[rowC + ix]
-            const idx = hRow + ix
-            const rd = postRoadDist[idx]
-            if (!roadZone[rowC + ix] || hC <= SEA_LEVEL + 1.5 || rd <= 10 || guard[rowC + ix] <= 0) { output[rowC + ix] = hC; continue }
-            const xm = ix === 0 ? period - 1 : ix - 1
-            const xp = ix === period - 1 ? 0 : ix + 1
-            const hL = input[rowC + xm], hR = input[rowC + xp]
-            const hD = input[rowM + ix], hU = input[rowP + ix]
-            const dL = Math.abs(hC - hL), dR = Math.abs(hC - hR)
-            const dD = Math.abs(hC - hD), dU = Math.abs(hC - hU)
-            const maxSlope = (dL > dR ? (dL > dD ? (dL > dU ? dL : dU) : (dD > dU ? dD : dU))
-              : (dR > dD ? (dR > dU ? dR : dU) : (dD > dU ? dD : dU))) * invCell
-            if (maxSlope <= 1.05) { output[rowC + ix] = hC; continue }
-            const avg4 = 0.25 * (hL + hR + hD + hU)
-            const lap = Math.abs(avg4 - hC)
-            const creaseX = 0.5 * Math.abs(hL + hR - 2 * hC)
-            const creaseZ = 0.5 * Math.abs(hD + hU - 2 * hC)
-            const crease = lap > creaseX ? (lap > creaseZ ? lap : creaseZ) : (creaseX > creaseZ ? creaseX : creaseZ)
-            if (crease <= 0.85) { output[rowC + ix] = hC; continue }
-            const rdGuard = smoothstep(10, 14, rd)
-            const slopeW = smoothstep(1.05, 1.65, maxSlope)
-            const creaseW = smoothstep(0.85, 2.20, crease)
-            const seaGuard = smoothstep(SEA_LEVEL + 1.5, SEA_LEVEL + 6.0, hC)
-            const w = rdGuard * seaGuard * guard[rowC + ix] * Math.min(0.92, 0.55 * slopeW + 0.55 * creaseW)
-            if (w <= 1e-5) { output[rowC + ix] = hC; continue }
-            const hDL = input[rowM + xm], hDR = input[rowM + xp]
-            const hUL = input[rowP + xm], hUR = input[rowP + xp]
-            const blur = (4 * hC + 2 * (hL + hR + hD + hU) + (hDL + hDR + hUL + hUR)) * 0.0625
-            // Cap upward fill at road cut-bank toes (+1.5 m per pass) so flight landing
-            // clearances (e.g. Alpine Golden eagle perches) stay open while convex sawtooth
-            // cut-bank teeth smooth freely downward (-5.5 m per pass).
-            const rawDelta = blur - hC
-            const clamped = rawDelta > 1.5 ? 1.5 : rawDelta < -5.5 ? -5.5 : rawDelta
-            output[rowC + ix] = hC + w * clamped
-          }
-        }
-      }
-    }
-
-    // Write final pass back onto untouched off-road landform cells (leaving road decks,
-    // launch-ramp runways, rivers/lakes, non-hot-spring pools, Yeti Sanctuaries, and Alpine
-    // cliff shelters untouched, and keeping carved off-road cave cells strictly <= smoothed
-    // landform so cave/cavern carve invariants hold identically), then seal seams.
-    const caverns = data.caverns ?? []
-    const writeProtected = new Uint8Array(period * period)
-    const protectWriteDisk = (wx0: number, wz0: number, radius: number) => {
-      const r2 = radius * radius
-      const reachCells = Math.ceil(radius / cell) + 1
-      const cx = Math.round((wx0 + half) / cell)
-      const cz = Math.round((wz0 + half) / cell)
-      for (let dz = -reachCells; dz <= reachCells; dz++) {
-        const iz = ((cz + dz) % period + period) % period
-        const wz = -half + iz * cell
-        const dWorldZ = wrapDelta(wz, wz0, data.size)
-        const dWorldZ2 = dWorldZ * dWorldZ
-        if (dWorldZ2 >= r2) continue
-        const row = iz * period
-        for (let dx = -reachCells; dx <= reachCells; dx++) {
-          const ix = ((cx + dx) % period + period) % period
-          const wx = -half + ix * cell
-          const dWorldX = wrapDelta(wx, wx0, data.size)
-          if (dWorldX * dWorldX + dWorldZ2 < r2) writeProtected[row + ix] = 1
-        }
-      }
-    }
-    for (const l of data.inlandLakes ?? []) protectWriteDisk(l.x, l.z, l.radius + 12)
-    if (data.lava.lake) protectWriteDisk(data.lava.lake.x, data.lava.lake.z, data.lava.lake.radius + 12)
-    for (const p of data.lava.pools) {
-      if (p.hotSpring) continue
-      protectWriteDisk(p.x, p.z, p.radius + 10)
-    }
-    for (const rv of data.lava.rivers) {
-      const rw = rv.width * 0.5 + 10
-      for (const pt of rv.points) protectWriteDisk(pt.x, pt.z, rw)
-      if (rv.pool) protectWriteDisk(rv.pool.x, rv.pool.z, rv.pool.radius + 10)
-      if (rv.source) protectWriteDisk(rv.source.x, rv.source.z, rv.source.radius + 10)
-    }
-    for (const c of caverns) {
-      if (c.yetiSanctuary) {
-        protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 40)
-        const a = c.yetiSanctuary
-        protectWriteDisk(a.terraceX, a.terraceZ, 64)
-        for (let along = -24; along <= 56; along += 8) {
-          protectWriteDisk(a.terraceX + along * a.outX, a.terraceZ + along * a.outZ, 20)
-        }
-      } else if (c.shelter || c.outletPilot !== undefined) {
-        protectWriteDisk(c.centreX, c.centreZ, c.clearRadius + 28)
-      }
-    }
-    // Preserve grid cells beneath pre-planted Mars rock footprints (#486, #1383 carveMarsNetworks)
-    // so crater boulders and float rocks never float or get buried by ridge smoothing.
-    for (const rock of data.marsRocks ?? []) {
-      const gx = (rock.x + half) / cell, gz = (rock.z + half) / cell
-      const rCells = rock.radius / cell
-      const x0 = Math.max(0, Math.floor(gx - rCells)), x1 = Math.min(n - 1, Math.ceil(gx + rCells))
-      const z0 = Math.max(0, Math.floor(gz - rCells)), z1 = Math.min(n - 1, Math.ceil(gz + rCells))
-      for (let iz = z0; iz <= z1; iz++) {
-        const izp = iz === period ? 0 : iz
-        const row = izp * period
-        for (let ix = x0; ix <= x1; ix++) {
-          const ixp = ix === period ? 0 : ix
-          writeProtected[row + ixp] = 1
-        }
-      }
-    }
-
-    const preSmooth = data.trees.length > 0 ? heights.slice() : null
-
-    for (let iz = 0; iz < period; iz++) {
+  // Keep cavern restored-hill snapshots (`c.ground`) synchronized with smoothed off-road landform
+  // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
+  // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
+  for (const c of caverns) {
+    if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
+    const g = c.ground
+    if (!g) continue
+    for (let dz = 0; dz < g.nz; dz++) {
+      const iz = g.iz0 + dz
+      const izp = iz === period ? 0 : iz
       const hRow = iz * n
-      const sRow = iz * period
-      for (let ix = 0; ix < period; ix++) {
-        if (writeProtected[sRow + ix]) continue
+      const sRow = izp * period
+      const gRow = dz * g.nx
+      for (let dx = 0; dx < g.nx; dx++) {
+        const ix = g.ix0 + dx
+        const ixp = ix === period ? 0 : ix
+        if (writeProtected[sRow + ixp]) continue
         const idx = hRow + ix
-        const cur = heights[idx]
         const b = base[idx]
-        if (postRoad && roadSrc && roadZone && roadZone[sRow + ix]) {
-          if (postRoadDist[idx] > 10 && roadDist[idx] > 10) {
-            const rs = roadSrc[sRow + ix]
-            const ref = postRoad[idx]
-            if (cur === ref) {
-              heights[idx] = rs
-            } else if (cur < ref && rs < cur) {
-              heights[idx] = rs
-            }
-          }
-          continue
+        const isRoadMod = !!(postRoad && roadSrc && roadZone && roadZone[sRow + ixp])
+        if (isRoadMod) {
+          if (postRoadDist[idx] <= 10 || roadDist[idx] <= 10) continue
+        } else {
+          if (roadDist[idx] <= 12) continue
         }
-        if (roadDist[idx] <= 12) continue
-        const smoothed = src[sRow + ix]
-        if (cur === b) {
-          heights[idx] = smoothed
-        } else if (cur < b && smoothed < cur) {
-          heights[idx] = smoothed
+        const gh = g.heights[gRow + dx]
+        // A late road can raise an uncarved cell above the ridge snapshot.
+        // If the patch already matches the final grade, restoring it must keep that grade.
+        if (gh === heights[idx]) continue
+        const smoothed = isRoadMod ? roadSrc![sRow + ixp] : src[sRow + ixp]
+        const ref = isRoadMod ? postRoad![idx] : b
+        if ((heights[idx] === smoothed && gh === ref) || smoothed < gh) {
+          g.heights[gRow + dx] = smoothed
         }
       }
-      heights[hRow + period] = heights[hRow]
     }
-    const lastRow = period * n
-    for (let ix = 0; ix < n; ix++) heights[lastRow + ix] = heights[ix]
+  }
 
-    // Keep cavern restored-hill snapshots (`c.ground`) synchronized with smoothed off-road landform
-    // cells using the exact same writeback predicate so cavern roofs weld flush beneath smoothed
-    // slopes and real-hole pre-carve restoration stays bit-exact against uncarved neighbours.
-    for (const c of caverns) {
-      if (c.yetiSanctuary || c.shelter || c.outletPilot !== undefined) continue
-      const g = c.ground
-      if (!g) continue
-      for (let dz = 0; dz < g.nz; dz++) {
-        const iz = g.iz0 + dz
-        const izp = iz === period ? 0 : iz
-        const hRow = iz * n
-        const sRow = izp * period
-        const gRow = dz * g.nx
-        for (let dx = 0; dx < g.nx; dx++) {
-          const ix = g.ix0 + dx
-          const ixp = ix === period ? 0 : ix
-          if (writeProtected[sRow + ixp]) continue
-          const idx = hRow + ix
-          const b = base[idx]
-          const isRoadMod = !!(postRoad && roadSrc && roadZone && roadZone[sRow + ixp])
-          if (isRoadMod) {
-            if (postRoadDist[idx] <= 10 || roadDist[idx] <= 10) continue
-          } else {
-            if (roadDist[idx] <= 12) continue
-          }
-          const gh = g.heights[gRow + dx]
-          // A late road can raise an uncarved cell above the ridge snapshot.
-          // If the patch already matches the final grade, restoring it must keep that grade.
-          if (gh === heights[idx]) continue
-          const smoothed = isRoadMod ? roadSrc![sRow + ixp] : src[sRow + ixp]
-          const ref = isRoadMod ? postRoad![idx] : b
-          if ((heights[idx] === smoothed && gh === ref) || smoothed < gh) {
-            g.heights[gRow + dx] = smoothed
-          }
-        }
-      }
+  // Re-apply the #917 cliff-face cull against smoothed heights without making `heights`
+  // depend on `treeCover` or mutating `data.treePlan`, keeping every surviving tree off
+  // cliff faces and seated on any smoothed height delta (#1383) while preserving original
+  // slots and planner occupancy verbatim.
+  if (data.trees.length > 0) {
+    const trees = data.trees
+    const count = trees.length / TREE_STRIDE
+    const slots = data.treeOriginalSlots
+    const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
+      let gx = (wx + half) / cell, gz = (wz + half) / cell
+      gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
+      gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
+      const ix = Math.floor(gx), iz = Math.floor(gz)
+      const fx = gx - ix, fz = gz - iz
+      const r0 = iz * n, r1 = (iz + 1) * n
+      const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
+      const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
+      return fx + fz <= 1
+        ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
+        : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
     }
-
-    // Re-apply the #917 cliff-face cull against smoothed heights without making `heights`
-    // depend on `treeCover` or mutating `data.treePlan`, keeping every surviving tree off
-    // cliff faces and seated on any smoothed height delta (#1383) while preserving original
-    // slots and planner occupancy verbatim.
-    if (data.trees.length > 0) {
-      const trees = data.trees
-      const count = trees.length / TREE_STRIDE
-      const slots = data.treeOriginalSlots
-      const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
-        let gx = (wx + half) / cell, gz = (wz + half) / cell
-        gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
-        gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
-        const ix = Math.floor(gx), iz = Math.floor(gz)
-        const fx = gx - ix, fz = gz - iz
-        const r0 = iz * n, r1 = (iz + 1) * n
-        const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
-        const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
-        return fx + fz <= 1
-          ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
-          : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
-      }
-      const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
-      const plan = data.treePlan
-      const keepIdx = new Uint16Array(count)
-      let kept = 0
-      for (let i = 0; i < count; i++) {
-        const at = i * TREE_STRIDE
-        const x = trees[at], z = trees[at + 2]
-        const dh = preSmooth ? sampleFrom(heights, x, z) - sampleFrom(preSmooth, x, z) : 0
-        const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
-        if (onCliffFace(sampleAt, x, nextY, z)) continue
-        if (dh !== 0) {
-          trees[at + 1] = nextY
-          if (plan) {
-            const origSlot = slots ? slots[i] : i
-            const planAt = origSlot * TREE_STRIDE
-            if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
-          }
+    const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
+    const plan = data.treePlan
+    const keepIdx = new Uint16Array(count)
+    let kept = 0
+    for (let i = 0; i < count; i++) {
+      if (i % 1024 === 0) yield
+      const at = i * TREE_STRIDE
+      const x = trees[at], z = trees[at + 2]
+      const dh = preSmooth ? sampleFrom(heights, x, z) - sampleFrom(preSmooth, x, z) : 0
+      const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
+      if (onCliffFace(sampleAt, x, nextY, z)) continue
+      if (dh !== 0) {
+        trees[at + 1] = nextY
+        if (plan) {
+          const origSlot = slots ? slots[i] : i
+          const planAt = origSlot * TREE_STRIDE
+          if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
         }
-        keepIdx[kept++] = i
       }
-      if (kept < count) {
-        if (!data.treePlan) data.treePlan = trees.slice()
-        const nextTrees = new Float32Array(kept * TREE_STRIDE)
-        const nextSlots = new Uint16Array(kept)
-        for (let i = 0; i < kept; i++) {
-          const srcIdx = keepIdx[i]
-          const srcAt = srcIdx * TREE_STRIDE
-          const dstAt = i * TREE_STRIDE
-          for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
-          nextSlots[i] = slots ? slots[srcIdx] : srcIdx
-        }
-        data.trees = nextTrees
-        data.treeOriginalSlots = nextSlots
-      }
+      keepIdx[kept++] = i
     }
-  },
-}
+    if (kept < count) {
+      if (!data.treePlan) data.treePlan = trees.slice()
+      const nextTrees = new Float32Array(kept * TREE_STRIDE)
+      const nextSlots = new Uint16Array(kept)
+      for (let i = 0; i < kept; i++) {
+        const srcIdx = keepIdx[i]
+        const srcAt = srcIdx * TREE_STRIDE
+        const dstAt = i * TREE_STRIDE
+        for (let k = 0; k < TREE_STRIDE; k++) nextTrees[dstAt + k] = trees[srcAt + k]
+        nextSlots[i] = slots ? slots[srcIdx] : srcIdx
+      }
+      data.trees = nextTrees
+      data.treeOriginalSlots = nextSlots
+    }
+  }
+})
 
 /**
  * The standard pass order. A function rather than a constant because the pass modules
@@ -2002,7 +2016,16 @@ function now(): number {
   return performance.now()
 }
 
+/** The whole world at once: what the worker, the tools and the tests call. */
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
+  return drain(generateTerrainSteps(seed, settings, options))
+}
+
+/**
+ * The same world a piece at a time (#1435): a page whose worker went quiet makes the ground itself,
+ * with a frame of the lobby between the pieces. `generateTerrain` is this without the pauses.
+ */
+export function* generateTerrainSteps(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): Generator<SliceStep, TerrainData> {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
   // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
   const size = options.size ?? tileSize(settings.planetSize)
@@ -2010,7 +2033,7 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   const targetCell = terrainCellStep(terrainSettings)
   const resolution = options.resolution ?? Math.round(size / targetCell) + 1
   const timings: Record<string, number> = {}
-  let t = now()
+  const t = now()
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
@@ -2029,33 +2052,56 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
   const passes = options.passes ?? passesForWorld(data)
-  let forestGround: TerrainData | undefined
+  const ground: { forest?: TerrainData } = {}
   for (const pass of passes) {
-    t = now()
-    // The multi-lake forest seeds its groves on the original lake banks.
-    // Keep the planning surface local to generation, out of the worker result.
-    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
-        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
-      forestGround = surveyCavernSites(data)
-      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
-      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
-      forestGround.roadDist = data.roadDist.slice()
-      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
-      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
-      if (cliff) {
-        carveCavern(forestGround, cliff)
-        forestGround.caverns!.push(cliff)
-      }
-      seaCavesPass.run(forestGround)
+    yield
+    const job = passSteps(pass, data, ground, options.onPass && (() => options.onPass!(pass.name)))
+    let spent = 0
+    for (;;) {
+      // The tile is this module's, and another world may have been measured since the last piece.
+      const theirs = TILE
+      TILE = size
+      syncTileCache()
+      const from = now()
+      const step = job.next()
+      spent += now() - from
+      if (step.done) break
+      TILE = theirs
+      yield step.value
     }
-    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
-    else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
-    timings[pass.name] = now() - t
+    timings[pass.name] = spent
     options.onPass?.(pass.name)
   }
   // The sea renderer, maps and vehicle effects use the world's actual dry setting.
   data.settings.dry = settings.dry
   return data
+}
+
+/** One pass of a world, with what the cavern pass leaves for the forest's. */
+function* passSteps(pass: TerrainPass, data: TerrainData, ground: { forest?: TerrainData }, working?: () => void): Generator<SliceStep, void> {
+  const { settings } = data
+  // The multi-lake forest seeds its groves on the original lake banks.
+  // Keep the planning surface local to generation, out of the worker result.
+  if (pass === cavernPass && settings.caves && settings.treeCover > 0 &&
+      alpineRevision(settings) >= 2 && forestKindsPlanted(data)) {
+    const forest = ground.forest = yield* surveyCavernSitesSteps(data)
+    // Snapshot pre-finalization roads/roadDist onto the forest's ground so connectRampRoadsPass does not
+    // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+    forest.roadDist = data.roadDist.slice()
+    forest.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+    yield
+    const cliff = findMultiLakeCliffShelter(forest, forest.inlandLakes ?? [])
+    if (cliff) {
+      carveCavern(forest, cliff)
+      forest.caverns!.push(cliff)
+    }
+    yield
+    yield* seaCavesPass.steps(forest)
+    yield
+  }
+  if (pass === forestPass && ground.forest) yield* forestPass.plantSteps(ground.forest, data)
+  else if (pass.steps) yield* pass.steps(data, working)
+  else pass.run(data, working)
 }
 
 /** Order-sensitive checksum of the heights, handy for comparing worlds across machines. */

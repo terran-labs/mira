@@ -3,6 +3,7 @@ import { districtFootprintClear, planDistrictSite, type Opens } from './siteFoot
 import { gradeRefusals, sampleSiteGrade } from './siteGrading'
 import { buildTropicHarbour, HARBOUR_PAD_RADIUS } from './tropicHarbour'
 import type { HeightSampler } from '../terrain/sampler'
+import { drain } from '../../core/sliced'
 
 /** Largest crescent first: a beach that cannot take the full sweep gets a tighter one. */
 export const HARBOUR_SCALES = [1, 0.85, 0.72] as const
@@ -126,7 +127,10 @@ const STRIDE = 61
  * has claimed, wet or dry. Only sites that `reachable` accepts, and whose landing still `joins` the rest of the world
  * once the ground is graded, are taken.
  */
-export function fitHarbourSite(
+export function fitHarbourSite(...asked: Parameters<typeof fitHarbourSiteSteps>) { return drain(fitHarbourSiteSteps(...asked)) }
+
+/** The same a row of beach or a pose at a time (TerrainPass.steps). */
+export function* fitHarbourSiteSteps(
   sampler: HeightSampler, seed: number, sea: number, free: (x: number, z: number) => boolean,
   reachable: (x: number, z: number) => boolean = () => true,
   joins: (placed: NonNullable<ReturnType<typeof planDistrictSite>>) => boolean = () => true,
@@ -161,6 +165,7 @@ export function fitHarbourSite(
     const asked = Array.from({ length: STRIDE }, (_, i) => footprint.filter((_, j) => j % STRIDE === i)).flat()
     const sites: { x: number; z: number; yaw: number; score: number }[] = []
     for (let x = -limit; x <= limit; x += 16) {
+      yield
       working?.()
       for (let z = -limit; z <= limit; z += 16) {
         const h = sampler.heightAt(x, z) - sea
@@ -192,6 +197,7 @@ export function fitHarbourSite(
     }
     sites.sort((a, b) => a.score - b.score)
     for (const { x, z, yaw } of audit ? sites : sites.slice(0, FULL_CHECKS)) {
+      yield
       working?.()
       const c = Math.cos(yaw), s = Math.sin(yaw)
       const world = (u: number, v: number): [number, number] => [x + u * c + v * s, z - u * s + v * c]

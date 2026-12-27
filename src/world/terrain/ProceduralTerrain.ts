@@ -86,7 +86,8 @@ import { seaWaves, setWaterClock } from '../water/seaWaves'
 import { configureLiquidWaves, liquidWaveOffset, liquidWaveSlope, liquidWaveSpeed, type LiquidBody } from '../water/liquidWaves'
 import { ARCHIPELAGO_LOOK, getActiveSurfBreaks, placeSurfBreaks, setActiveSurfBreaks, shouldResyncSurfBreaks, surfBreaksActive, type SurfBreak } from '../../../shared/water/surfBreaks'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
-import { type TerrainData, generateTerrain } from './generate'
+import type { TerrainData } from './generate'
+import { ownGroundSteps } from './ownGround'
 import { type GlacialFieldPhases, LOOK_GLACIAL, glacialFieldPhases, sampleGlacialField } from './glacialFields'
 import { type SliceStep, drain, LateJob, runSliced } from '../../core/sliced'
 import type { TerrainSettings } from './settings'
@@ -98,7 +99,7 @@ import { attachTerrainPbrRenderer } from './pbrTerrainPacks'
 import { LOD_FAR, LOD_NEAR, type TerrainMeshes, type TriangleStats, createTerrainMeshes } from './mesh'
 import { rimRoadRadius } from './roads'
 import { alpineAscentActive, alpineAscentRoute, alpineLandscapeEnabled, alpineValleyActive, alpineValleyRoute } from './alpineValley'
-import { HeightSampler, sealSeam } from './sampler'
+import { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSettings, isLandlocked, terrainRoadStyle, worldSeaKind } from './settings'
 
 /** The sea of a world that has none, metres: under any ground or carve. */
@@ -594,20 +595,14 @@ export class ProceduralTerrain implements Terrain {
     // Keep the boot worker for later worlds. After a boot timeout there is none yet (undefined) and
     // one is made on the next request; it is null only after an error event (bootTerrain.ts).
     if (boot) this.worker = boot.worker
-    const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : null
-    if (ready) {
-      this.data = ready.data
-      // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
-      // asks for them on its first rebuild, at the level the graphics level has set by then.
-      this.adoptWorkerGround(ready)
-    } else {
-      this.data = this.generate()
-      this.useWorkerCaves(null)
-      applyRealHoleOpenings(this.data)
-    }
+    const ready = boot?.result && boot.key === ProceduralTerrain.key(seed, currentTerrainSettings()) ? boot.result : this.generate()
+    this.data = ready.data
+    // The ground only: a boot request carries no far chunks (bootTerrain.ts), so the far terrain
+    // asks for them on its first rebuild, at the level the graphics level has set by then.
+    this.adoptWorkerGround(ready)
     // Fire replaces the old snags and crystal props, including their tree colliders.
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }
-    recordInitialTerrainGeneration(this.lastGenerateMs, ready ? 'worker' : 'main')
+    recordInitialTerrainGeneration(this.lastGenerateMs, ready.by ?? 'worker')
     this.sampler = new HeightSampler(this.data)
     ObsidianFlora.prefetch(this.data)
     takeSkySettings()
@@ -1133,19 +1128,12 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  private generate(): TerrainData {
+  /** This world's ground made here, all at once: tests, tools and a rebuild that cannot wait a frame. */
+  private generate(): TerrainResult {
     const spanStart = longFrames.start()
     try {
       longFrames.event('terrain.generate')
-      const t = performance.now()
-      const data = generateTerrain(this.seed, currentTerrainSettings())
-      configureWorldWater(data.size, this.seed)
-      this.syncSurfBreaks(data)
-      // The far row and column are the image of the first: make them identical so the
-      // height field, mesh and collider are exactly periodic.
-      this.lastSeamCorrection = sealSeam(data)
-      this.lastGenerateMs = performance.now() - t
-      return data
+      return drain(ownGroundSteps(this.seed, currentTerrainSettings()))
     } finally {
       longFrames.end('terrain.generate', spanStart)
     }
@@ -1615,7 +1603,7 @@ export class ProceduralTerrain implements Terrain {
   }
 
   /**
-   * Take a world the terrain worker generated as this terrain's ground. The one place this is done,
+   * Take a world the terrain worker generated, or this page itself (ownGround.ts), as this terrain's ground. The one place this is done,
    * for the first world (the constructor, #866) and every later one (rebuildSteps), so the two
    * cannot come to disagree about a world's water, seam or openings.
    * Returns the far chunks built with these heights when they may be used, else null: the worker
@@ -1801,9 +1789,20 @@ export class ProceduralTerrain implements Terrain {
     let mark = performance.now()
     const stage = (name: string) => { const now = performance.now(); try { performance.measure(`mira:terrain ${name}`, { start: mark, end: now }) } catch { /* Older engines. */ } mark = now }
     const settings = currentTerrainSettings(), key = ProceduralTerrain.key(this.seed, settings)
+    let own: TerrainResult | undefined
     if (token !== 0 && !this.prepared.has(key)) {
       yield this.prepare(this.seed, settings)
       if (superseded()) return
+      // The worker did not: made here in pieces, on the old ground, as the first world's is (#1435).
+      if (!this.prepared.has(key)) {
+        longFrames.event('terrain.generate')
+        for (const job = ownGroundSteps(this.seed, settings); !own;) {
+          const step = job.next()
+          if (step.done) { own = step.value; break }
+          yield 'task'
+          if (superseded()) return
+        }
+      }
       mark = performance.now()
     }
     // New ground under the sea: no glide across it, the sea simply stands at the setting.
@@ -1821,11 +1820,7 @@ export class ProceduralTerrain implements Terrain {
       } finally {
         longFrames.end('terrain.worker.adopt', spanStart)
       }
-    } else {
-      this.data = this.generate()
-      this.useWorkerCaves(null)
-      applyRealHoleOpenings(this.data)
-    }
+    } else this.adoptWorkerGround(own ?? this.generate())
     this.fireFlora?.dispose()
     this.fireFlora = null
     if (this.data.settings.look === 0) { this.data.trees = new Float32Array(0); delete this.data.treePlan }

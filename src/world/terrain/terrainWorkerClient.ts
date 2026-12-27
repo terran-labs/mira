@@ -18,6 +18,8 @@ export interface TerrainResult {
   rtin?: RtinBuild | null
   realHoles?: SerializedRealHoleState | null
   caves?: WorkerCaves
+  /** Set when the page made this ground itself (ownGround.ts). */
+  by?: 'main'
 }
 /** What the worker is to this module: something to post to and hear from. */
 export interface TerrainWorkerLike {

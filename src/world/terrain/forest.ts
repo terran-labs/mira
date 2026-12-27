@@ -21,6 +21,7 @@
  * Every plant is on dry ground above the sea, on a slope gentle enough to hold it, and
  * clear of roads, spawn pads, rivers, pools and the lake. `treeCover` scales how much grows.
  */
+import { type SliceStep, drain } from '../../core/sliced'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { CAVERN_REACH } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
@@ -473,13 +474,20 @@ export function desertCactusShare(data: TerrainData, x: number, z: number, half:
 /** Nothing is planted over a cavern's carved pit: its ground there is the cavern's floor, under the hill. */
 const CAVERN_PLANT_CLEAR = 17
 
+/** Rows of the planting lattice in one piece of the pass. */
+const FOREST_ROWS = 4
+
 export const forestPass = {
   name: 'forest',
   run(data: TerrainData) {
     forestPass.plant(data)
   },
-  /** Plan on the original survey, then clear new cave openings on the finished terrain. */
+  steps: (data: TerrainData) => forestPass.plantSteps(data),
   plant(data: TerrainData, target = data) {
+    drain(forestPass.plantSteps(data, target))
+  },
+  /** Plan on the original survey, then clear new cave openings on the finished terrain. In pieces (TerrainPass.steps). */
+  *plantSteps(data: TerrainData, target = data): Generator<SliceStep, void> {
     if (target.treeOriginalSlots) delete target.treeOriginalSlots
     if (target.treePlan) delete target.treePlan
     const cover = data.settings.treeCover
@@ -759,10 +767,12 @@ export const forestPass = {
         return trees
       }
       /** Plan the redwoods of the groves in rwKinds.groves: the avenue, rings, giants, then young trees. */
-      const plan = (young: boolean) => {
+      const plan = function* (young: boolean): Generator<SliceStep, void> {
         stood.length = 0; stumps.length = 0
         for (const tree of avenue()) place(tree)
+        yield
         const giants = redwoodCandidates(rwKinds, 'giants')
+        yield
         const inRing = giants.rings.map(() => 0)
         for (const tree of giants.ringed) if (place(tree)) inRing[tree.ring]++
         giants.rings.forEach((ring, k) => {
@@ -775,11 +785,13 @@ export const forestPass = {
           }
           if (kindSiteClearOn(rwData, rwS, rwOccupancy, x, rwS.heightAt(x, z), z, STUMP_RADIUS, STUMP_RADIUS, 0.9)) stumps.push({ x, z, radius: STUMP_RADIUS })
         })
+        yield
         for (const tree of giants.singles) place(tree)
+        yield
         if (young) for (const tree of redwoodCandidates(rwKinds, 'young').singles) place(tree)
       }
       // Giants, rings and the avenue in every prospect decide which groves the world keeps.
-      plan(false)
+      yield* plan(false)
       const held = rwKinds.groves.map(() => 0)
       for (const tree of stood) held[tree.site]++
       const keep = new Set<number>()
@@ -809,7 +821,8 @@ export const forestPass = {
         return keep.has(k)
       })
       // Plan again in the groves that were kept, now with the forest at its size and the young trees.
-      plan(true)
+      yield* plan(true)
+      yield
       const countIn = (groves: KindPatch[]) => {
         for (const g of groves) g.trees = 0
         for (const tree of stood) groves[tree.site].trees = (groves[tree.site].trees ?? 0) + 1
@@ -827,7 +840,9 @@ export const forestPass = {
         countIn(rwKinds.groves)
       }
       fillTo(rwKinds.groves.find(g => g.pad), PAD_GROVE_LEAST_TREES)
+      yield
       fillTo(rwKinds.groves.find(g => g.forest), FOREST_LEAST_TREES)
+      yield
       if (rwData !== data) {
         // Post-filter against final roads and re-seat roots onto final ground so zero surviving
         // redwoods move and zero redwoods stand on newly connected roads or steep road cuts (#1325).
@@ -862,11 +877,12 @@ export const forestPass = {
       const standing: number[] = []
       for (const tree of stood) standing.push(tree.x, tree.y, tree.z, tree.scale, tree.young ? SPECIES.redwoodYoung : SPECIES.redwood)
       const baseBerths = rawSpaceBases.map(sb => ({ x: sb.x, z: sb.z, r: Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + REDWOOD_LOG_SITE.baseBerth }))
-      kinds.groves.forEach((g, k) => {
+      for (const [k, g] of kinds.groves.entries()) {
         let want = 1 + (hash2(k, 3, logSeed) & 1)
         const reach = g.radius * 0.6
         const sites: { x: number; y: number; z: number; scale: number; cover: number; along: { x: number; z: number; radius: number }[] }[] = []
         for (let n = 0; n < REDWOOD_LOG_SITE.tries; n++) {
+          if (n % 100 === 0) yield
           const h = hash2(n, k, logSeed), h2 = hash2(k, n, logSeed + 1)
           // Whole metres: the heading is read back from the place (logHeading).
           const x = wrapCoord(Math.round(g.x + ((h & 1023) / 511.5 - 1) * reach), worldSize)
@@ -933,7 +949,7 @@ export const forestPass = {
           }
           want--
         }
-      })
+      }
       kinds.logs = logs.length / TREE_STRIDE
       // The rings' old stumps, hollow and broken, each where its ring's trees left room for it.
       for (const stump of stumps) logs.push(stump.x, s.heightAt(stump.x, stump.z), stump.z, 1, SPECIES.redwoodStump)
@@ -965,7 +981,9 @@ export const forestPass = {
         }
         return wood && open
       }
+      yield
       kinds.clones = kinds.clones.filter(clone => atWoodEdge(clone))
+      yield
       kinds.tally.clonesAtEdge = kinds.clones.length
       type Stem = { x: number; y: number; z: number; scale: number; site: number }
       /** Stand the stems the clones in kinds.clones hold, at the radius each has now. */
@@ -1011,9 +1029,11 @@ export const forestPass = {
         staying = best >= 0 ? [best] : []
       }
       budget = Math.max(budget, CLONE_LEAST_STEMS)
+      yield
       kinds.clones = staying.map(k => kinds.clones[k])
       aspen = standAspens()
       for (let round = 0; round < 5 && kinds.clones.length; round++) {
+        yield
         const total = aspen.tried.length
         if (total >= budget * 0.97 && !aspen.stemsIn.some(count => count < CLONE_LEAST_STEMS)) break
         // Stems go as the square of the radius. All grow towards the budget; a clone still short of
@@ -1067,6 +1087,7 @@ export const forestPass = {
         }
         return { parked, inPark }
       }
+      yield
       const surveyed = standPines([], undefined, PARK_MOST_PINES)
       const inPark = surveyed.inPark
       const parks = new Set<number>()
@@ -1089,6 +1110,7 @@ export const forestPass = {
         for (const k of small) if (!growing.has(k)) parks.delete(k)
         const settled = parked.filter(tree => parks.has(tree.site) && !growing.has(tree.site))
         for (let round = 0; round < 7; round++) {
+          yield
           const grown = standPines(settled, growing, each)
           parked = grown.parked
           let short = false
@@ -1125,6 +1147,7 @@ export const forestPass = {
           return dx * dx + dz * dz < r * r
         }
         for (let k = 0; k < FIR_WOODS; k++) {
+          yield
           let best = -1, bestScore = 0.05
           for (let c = 0; c < kinds.wood.length; c++) {
             if (kinds.wood[c] <= bestScore) continue
@@ -1147,6 +1170,7 @@ export const forestPass = {
           const planted = (density: number) => { const d = 1.7 * density * cover; return 1 - 1 / (1 + d + 0.5 * d * d) }
           let before = 0
           for (let c = 0; c < count; c++) {
+            if (c % 1024 === 0) yield
             const x = cellX(c), z = cellZ(c), y = s.heightAt(x, z)
             if (y < SIERRA_PLANT_HEIGHT || y > treeLine) continue
             forestKindWeights(kinds, x, z, tw)
@@ -1166,6 +1190,7 @@ export const forestPass = {
           if (after(0) > before) {
             let lo = 0, hi = 0.8
             for (let round = 0; round < 12; round++) {
+              yield
               const mid = (lo + hi) * 0.5
               if (after(mid) > before) lo = mid; else hi = mid
             }
@@ -1186,6 +1211,7 @@ export const forestPass = {
     }
     const woodMax = FIR_WOOD_STAND * FIR_PULL_MOST * cover
     for (let row = firstRow; row < endRow && out.length < MAX_TREES * TREE_STRIDE; row++) {
+      if (row % FOREST_ROWS === 0) yield
       // The new shore firs take only remaining slots after ordinary v4 trees are seated.
       const headland = row === cells
       if (headland) plantedShoreSlot = -1
@@ -1481,6 +1507,7 @@ export const forestPass = {
         if (out.length >= MAX_TREES * TREE_STRIDE) break
       }
     }
+    yield
     // The clones' and groves' trees follow the wood's in the array.
     for (let i = 0; i < aspens.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(aspens[i])
     for (let i = 0; i < pines.length && out.length < MAX_TREES * TREE_STRIDE; i++) out.push(pines[i])
@@ -1532,6 +1559,7 @@ export const forestPass = {
     let kept = 0
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
+      if (i % 1024 === 0) yield
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
       if (finished) {
         const x = out[at], z = out[at + 2], scale = out[at + 3], sp = out[at + 4]

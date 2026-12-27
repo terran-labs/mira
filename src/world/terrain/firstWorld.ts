@@ -9,6 +9,9 @@
  * A tap on another world, or a setting that reshapes this one, replaces the build: the worker's
  * request is ended, what was made is taken back, and the world that was asked for is built as the
  * first one. Nothing of a dropped build can reach the next: each has a request of its own.
+ *
+ * A worker that fails or goes quiet leaves the ground to this page, and that comes in pieces too
+ * (ownGround.ts, #1435).
  */
 import type { Game } from '../../core/Game'
 import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
@@ -16,10 +19,17 @@ import { type SliceStep, nextFrame } from '../../core/sliced'
 import { params, worldSeed } from '../../../shared/params'
 import { type BootGround, type BootTerrain, startBootTerrain, terrainKey } from './bootTerrain'
 import { TERRAIN_PARAM_IDS, currentTerrainSettings } from './settings'
+import type { TerrainResult } from './terrainWorkerClient'
 
 /** Main thread time a frame of the idle lobby gives to the world behind it, and what it gives once a player waits. */
 const IDLE_BUDGET_MS = 10
 const WAITING_BUDGET_MS = 100
+/**
+ * What a frame gives to ground the page must make itself while a player waits. A piece ends only
+ * after its budget is spent, so this leaves room for the last step: no stop of 100 ms on a browser
+ * slowed four times (#1435).
+ */
+const OWN_GROUND_BUDGET_MS = 50
 /** A setting may change many times in a row (a slider); wait for it to rest before starting again. */
 const SETTLE_MS = 150
 /** With the engine up, a worker that has not said one word in this long is not waited for. */
@@ -27,6 +37,8 @@ const FIRST_WORD_MS = 2000
 
 /** Builds a world piece by piece. Closed early, it takes back what it had made. */
 export type WorldSteps<T> = (game: Game, seed: number, ground?: BootGround) => Generator<SliceStep, T>
+/** Makes the ground of the world the settings now describe, on this thread, piece by piece. */
+export type GroundSteps = (seed: number) => Generator<SliceStep, TerrainResult>
 
 const keyNow = () => terrainKey(worldSeed.value, currentTerrainSettings())
 
@@ -95,16 +107,25 @@ export class FirstWorld {
     return (await this.inPieces(job, this.turn))?.world
   }
 
-  async build<T>(game: Game, steps: WorldSteps<T>): Promise<T> {
+  async build<T>(game: Game, steps: WorldSteps<T>, ownGround?: GroundSteps): Promise<T> {
     const start = performance.now()
     let dropped = 0
     try {
       for (;;) {
         this.follow()
         const turn = this.turn
-        const ground = await this.ground()
+        let ground = await this.ground()
         // A setting changed while this ground was on its way: ask again, do not generate it here.
         this.follow()
+        if (ownGround && !ground?.result && turn === this.turn) {
+          const key = this.key, own = await this.inPieces(ownGround(worldSeed.value), turn, OWN_GROUND_BUDGET_MS)
+          if (own) {
+            ground = { key, worker: ground?.worker, result: own.world }
+            recordStartupPhase('ground made by the page', own.start,
+              `${own.pieces} pieces, longest ${own.longest.toFixed(1)} ms`)
+          }
+          this.follow()
+        }
         if (turn === this.turn) {
           const made = await this.inPieces(steps(game, worldSeed.value, ground), turn)
           if (made) {
@@ -149,14 +170,15 @@ export class FirstWorld {
     } finally { clearTimeout(silence) }
   }
 
-  private async inPieces<T>(job: Generator<SliceStep, T>, turn: number): Promise<{ world: T; pieces: number; longest: number; slowest: Step[] } | undefined> {
+  private async inPieces<T>(job: Generator<SliceStep, T>, turn: number, waitingBudget = WAITING_BUDGET_MS): Promise<{ world: T; start: number; pieces: number; longest: number; slowest: Step[] } | undefined> {
+    const begun = performance.now()
     let pieces = 0, longest = 0
     const slowest: Step[] = []
     try {
       for (;;) {
         await afterFrame()
         if (turn !== this.turn) return undefined
-        const start = performance.now(), budget = this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        const start = performance.now(), budget = this.waiting ? waitingBudget : IDLE_BUDGET_MS
         let spent: number
         pieces++
         do {
@@ -168,7 +190,7 @@ export class FirstWorld {
           slowest.sort((a, b) => b.ms - a.ms)
           slowest.length = Math.min(slowest.length, 5)
           if (spent > longest) longest = spent
-          if (step.done) return { world: step.value, pieces, longest, slowest }
+          if (step.done) return { world: step.value, start: begun, pieces, longest, slowest }
         } while (spent < budget)
       }
     } finally {

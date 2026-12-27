@@ -30,6 +30,7 @@
  * Deterministic across engines: arithmetic, square roots and fixed iteration orders only, no
  * Math.pow, no sorts. Periodic on the tile, so the wrap seam stays exact. No renderer imports.
  */
+import { type SliceStep, drain } from '../../../core/sliced'
 import { pperlin, smoothstep, subSeed } from '../noise'
 
 /** What the pass needs from the terrain: plain data, so tests and tools can call it directly. */
@@ -546,10 +547,10 @@ function evolveTalus(
  * term above the snowline, and talus relaxation, for `steps` steps. `h` is updated in place;
  * `floor` is the base it never cuts below; `fixed` marks base-level cells.
  */
-function evolve(
+function* evolve(
   h: Float64Array, floor: Float64Array, uplift: Float64Array, talusLimit: Float64Array, fixed: Uint8Array,
   n: number, cell: number, steps: number, T: Tuning, snowY: number, seed: number,
-) {
+): Generator<SliceStep, void> {
   const count = n * n
 
   // Compact row-grouped list of non-fixed (active) cells in exact ascending k order so every
@@ -606,6 +607,7 @@ function evolve(
   }
 
   for (let step = 0; step < steps; step++) {
+    yield
     // 1. Receivers
     evolveReceivers(h, wobble, active, activeI, rowStart, rec, recDiag, donorCount, n, step)
 
@@ -732,12 +734,17 @@ function dilateGradientMask(src: Uint8Array, n: number): Uint8Array {
   return out
 }
 
+/** Rows of the erosion filter, and cells of the pit flood, done in one piece. */
+const EROSION_ROWS = 64
+const FLOOD_CELLS = 16384
+
 /** Single-octave 3 x 3 erosion kernel pass, kept small so JIT register allocation stays spill-free. */
 function erosionPass(
   relief: Float64Array, gx: Float64Array, gz: Float64Array,
   active: Uint8Array, rowHas: Uint8Array,
   pAbs: Float64Array, padStride: number,
   n: number, cell: number, spacing: number, gullyDepth: number,
+  fromRow: number, toRow: number,
 ) {
   const reach = 1.5 * spacing, reach2 = reach * reach, inv = 1 / spacing
   const depthScale = gullyDepth * spacing
@@ -747,7 +754,7 @@ function erosionPass(
   const cellShift = pow2Cell ? Math.clz32(1) - Math.clz32(perCell) : 0
   const stride2 = padStride << 1
 
-  for (let j = 0; j < n; j++) {
+  for (let j = fromRow; j < toRow; j++) {
     if (!rowHas[j]) continue
     const row = j * n, z = j * cell
     const cj = pow2Cell ? (j >>> cellShift) : Math.floor(z * inv)
@@ -807,10 +814,10 @@ function erosionPass(
  * cut them. Octaves run coarse to fine, each reading the slope the last one left, so finer gullies
  * branch off the ribs of coarser ones. `relief` is updated in place; arithmetic only.
  */
-function erosionFilter(
+function* erosionFilter(
   relief: Float64Array, n: number, cell: number, size: number, seed: number,
   T: Tuning, spacings: readonly number[], finalNeedMask?: Uint8Array | null,
-) {
+): Generator<SliceStep, void> {
   const validSpacings: number[] = []
   for (const spacing of spacings) {
     const cells = Math.round(size / spacing)
@@ -836,6 +843,7 @@ function erosionFilter(
   const invStep = 1 / (4 * cell)
 
   for (let sIdx = 0; sIdx < validSpacings.length; sIdx++) {
+    yield
     const spacing = validSpacings[sIdx]
     const cells = Math.round(size / spacing)
     const { padStride, pAbs } = buildErosionPads(cells, spacing, seed + spacing * 131)
@@ -864,7 +872,11 @@ function erosionFilter(
       rowHas[j] = any
     }
 
-    erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth)
+    // Every cell reads only its own height and the slopes taken above, so bands of rows are the whole.
+    for (let j = 0; j < n; j += EROSION_ROWS) {
+      yield
+      erosionPass(relief, gx, gz, active, rowHas, pAbs, padStride, n, cell, spacing, T.gullyDepth, j, Math.min(n, j + EROSION_ROWS))
+    }
   }
 }
 
@@ -937,20 +949,21 @@ function apronField(relief: Float64Array, n: number, cell: number, seed: number,
  * directly out of a single-cell bottom (#1157). Leaves monotonic cliffs, ridges, peaks,
  * gentle valleys and all seed cells (pads, central horn, valley floor) untouched.
  */
-function softenVPinches(
+function* softenVPinches(
   heights: Float32Array,
   resolution: number,
   cell: number,
   seedMask: Uint8Array,
   pinchSlope: number,
   passes: number,
-) {
+): Generator<SliceStep, void> {
   const span = resolution - 1
   const orthDrop = pinchSlope * cell
   const diagDrop = pinchSlope * cell * SQRT2
   const next = new Float32Array(span * span)
   for (let p = 0; p < passes; p++) {
     let changed = 0
+    yield
     for (let j = 0; j < span; j++) {
       const row = j * resolution
       const up = (j === 0 ? span - 1 : j - 1) * resolution
@@ -999,19 +1012,20 @@ function softenVPinches(
  *    climbing steeper than `maxSlope` to reach (`F(u) = max(h(u), min_v(F(v) - maxSlope * cell))`).
  *    Every modified cell is guaranteed a cycle-free 4-connected escape path of grade <= `maxSlope`.
  */
-function gradeSteepPits(
+function* gradeSteepPits(
   heights: Float32Array,
   resolution: number,
   cell: number,
   seedMask: Uint8Array,
   maxSlope: number,
   pinchSlope: number,
-) {
+): Generator<SliceStep, void> {
   const span = resolution - 1
   const total = span * span
 
-  if (pinchSlope > 0) softenVPinches(heights, resolution, cell, seedMask, pinchSlope, 3)
+  if (pinchSlope > 0) yield* softenVPinches(heights, resolution, cell, seedMask, pinchSlope, 3)
 
+  yield
   const closed = new Uint8Array(total)
   const popped = new Uint8Array(total)
   const heapIdx = new Int32Array(total)
@@ -1067,7 +1081,8 @@ function gradeSteepPits(
   }
 
   const dropStep = maxSlope * cell
-  while (heapLen > 0) {
+  for (let flooded = 1; heapLen > 0; flooded++) {
+    if (flooded % FLOOD_CELLS === 0) yield
     const s = heapIdx[0]
     const spillVal = heapVal[0]
     const lastIdx = heapIdx[--heapLen]
@@ -1124,6 +1139,11 @@ function gradeSteepPits(
 
 /** Reshape the mountains of `grid` in place. Returns the coarse lattice for tools. */
 export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tuning: Partial<Tuning> = {}) {
+  return drain(alpineGeomorphSteps(grid, options, tuning))
+}
+
+/** The same in pieces. With pauses between them, its timings count the pauses too. */
+export function* alpineGeomorphSteps(grid: GeomorphGrid, options: GeomorphOptions, tuning: Partial<Tuning> = {}): Generator<SliceStep, { fineN: number; floor: Float64Array; relief: Float64Array } | null> {
   const T: Tuning = { ...GEOMORPH, ...tuning }
   const { resolution, cell, size, heights } = grid
   const timings = options.timings
@@ -1189,6 +1209,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   const footprint = blur(inside, fineN, Math.max(1, Math.round(T.footprintReach / fineCell)), 2, fineScratch)
   for (let k = 0; k < fineCount; k++) target[k] = broad[k] * gain * smoothstep(0.04, 0.5, footprint[k])
   lap('uplift')
+  yield
 
   // Rock hardness: banded with height, so hard strata stand as cliff bands between scree ledges,
   // broken along the strike by a periodic noise. Computed only on non-fixed cells.
@@ -1260,7 +1281,9 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
         }
       }
     }
-    evolve(h, lFloor, uplift, talus(n, c, h, fixed), fixed, n, c, steps, T, relSnow(lFloor), seed + level)
+    yield
+    const talusLimit = talus(n, c, h, fixed)
+    yield* evolve(h, lFloor, uplift, talusLimit, fixed, n, c, steps, T, relSnow(lFloor), seed + level)
     relief = new Float64Array(n * n)
     for (let k = 0; k < h.length; k++) relief[k] = h[k] - lFloor[k]
     fH = h
@@ -1284,16 +1307,20 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     const v = r + T.sharpen * (r - smoothRelief[k]) * smoothstep(10, 80, r)
     newRelief[k] = v > 0 ? v : 0
   }
+  yield
   const apron = apronField(newRelief, fineN, fineCell, seed + 211, T, fineScratch)
   for (let k = 0; k < fineCount; k++) if (apron[k] > newRelief[k]) newRelief[k] = apron[k]
   lap('apron')
+  yield
 
   // Compute footprint/apron blend masks and pad/keep exclusions before the fine 4 m erosion
   // octaves so erosionFilter skips cells that compose leaves untouched (exact bit-for-bit parity).
   const apronMask = fineScratch
   for (let k = 0; k < fineCount; k++) apronMask[k] = smoothstep(0.5, 3, apron[k])
   const apronUp = upsampleToSpan(apronMask)
+  yield
   const footprintUp = upsampleToSpan(footprint)
+  yield
 
   const padClear = options.padClear
   const clear2 = padClear * padClear
@@ -1366,14 +1393,19 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
   }
 
   // The erosion filter's broadest octave on the 8 m lattice; the finer ones on the target grid.
-  erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
+  yield* erosionFilter(newRelief, fineN, fineCell, size, seed + 101, T, T.gullySpacings.slice(0, 1))
+  yield
   const reliefUp = upsampleToSpan(newRelief)
-  erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1), composeNeed)
+  yield* erosionFilter(reliefUp, span, cell, size, seed + 101, T, T.gullySpacings.slice(1), composeNeed)
   lap('erosionFilter')
+  yield
 
   const floorUp = upsampleToSpan(floor)
+  yield
   const sourceUp = upsampleToSpan(source)
+  yield
   const excessUp = upsampleToSpan(excess)
+  yield
   // Seed mask for steep-pit grading: 1 on untouched valley/pad/keep/sea cells, 0 on modified mountains.
   const pitSeedMask = new Uint8Array(span * span)
   pitSeedMask.fill(1)
@@ -1443,7 +1475,7 @@ export function alpineGeomorph(grid: GeomorphGrid, options: GeomorphOptions, tun
     }
   }
   lap('compose')
-  gradeSteepPits(heights, resolution, cell, pitSeedMask, T.pitEscapeSlope, T.pitPinchSlope)
+  yield* gradeSteepPits(heights, resolution, cell, pitSeedMask, T.pitEscapeSlope, T.pitPinchSlope)
   for (let j = 0; j < resolution; j++) heights[j * resolution + span] = heights[j * resolution]
   for (let i = 0; i < resolution; i++) heights[span * resolution + i] = heights[i]
   lap('pitGrade')

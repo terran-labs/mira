@@ -89,7 +89,7 @@ import { onZorbPulse, warmZorbShields } from './vehicles/zorb'
 import type { Vehicle } from './vehicles/Vehicle'
 import { createEnvironment } from './world/Environment'
 import { PostChain } from './fx/post/PostChain'
-import { type createTerrain, terrainSteps } from './world'
+import { type createTerrain, groundSteps, terrainSteps } from './world'
 import { FirstWorld } from './world/terrain/firstWorld'
 import { EntryWorld } from './core/entryWorld'
 import { FirstVisit } from './core/firstVisit'
@@ -429,7 +429,7 @@ async function main(): Promise<void> {
 
     // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
     if (saved || recoveredRoom || query.has('autoplay')) firstWorld.hurry()
-    terrain = await firstWorld.build(game, terrainSteps)
+    terrain = await firstWorld.build(game, terrainSteps, groundSteps)
     await firstWorld.gap()
     // Graphics levels thin out distant terrain on weaker devices.
     game.quality.attachTerrain(terrain)

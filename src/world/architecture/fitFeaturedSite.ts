@@ -1,12 +1,13 @@
 import { buildArrivalCourtPlan } from './arrivalCourt'
-import { fitHarbourSite } from './harbourSite'
+import { fitHarbourSiteSteps } from './harbourSite'
 import { generateWorldSpaceBase } from './archetypes'
 import { fitSpaceBaseDistrict, layDistrict } from './districtLayout'
 import type { FeaturedDesign } from './featuredBase'
 import type { SpaceBasePlan } from './grammar'
 import { districtFootprintClear, givesLanding, planDistrictSite, standingParts, type Opens } from './siteFootprint'
-import { planShoreLanding } from './shoreLanding'
+import { planShoreLandingSteps } from './shoreLanding'
 import { applySiteGrade, gradeAt, planSiteGrade, type SiteGrade } from './siteGrading'
+import { type SliceStep, drain } from '../../core/sliced'
 import { isRoadFord } from '../../bots/nav/fords'
 import { opensOnCountry } from '../terrain/arrivalView'
 import type { TerrainData } from '../terrain/generate'
@@ -150,7 +151,10 @@ const DISTRICT_SHELVES = 16
 const OPEN_SHELVES = 24
 
 /** Apply the first successful grade only. The Lab passes a copy, normal generation owns its heightfield. */
-export function fitFeaturedSite(
+export function fitFeaturedSite(...asked: Parameters<typeof fitFeaturedSiteSteps>) { return drain(fitFeaturedSiteSteps(...asked)) }
+
+/** The same a shelf at a time, for a page that makes its own ground (TerrainPass.steps). */
+export function* fitFeaturedSiteSteps(
   data: TerrainData, design: FeaturedDesign, sea: number, seed = data.seed,
   available?: (x: number, z: number) => boolean,
   /** Told at every shelf: this search is the longest quiet stretch of making a world, and the page gives up on a quiet worker (#840). */
@@ -173,12 +177,14 @@ export function fitFeaturedSite(
       candidates.push({ x: pad.x + radius * Math.cos(angle), z: pad.z + radius * Math.sin(angle) })
     }
   }
+  /** The shelves of the world and the ground wheels reach, both surveyed before the search among them. */
+  let country: { shelves: ReturnType<typeof worldShelves>; reach: ReturnType<typeof groundFromPad> } | undefined
   // A terrain-seated apron can straddle a heightfield edge. Refine the coarse search
   // by one cell around each Arrival Court candidate while retaining the same clearance checks.
   const positions = function* (): Generator<{ x: number; z: number; grade: boolean; reachable?: (x: number, z: number) => boolean; joined?: boolean }> {
     if (available) {
       // Land beyond wheels' reach only when no joined shelf takes the base. Nobody arrives at a base there.
-      const shelves = worldShelves(sampler, clear, line), reach = groundFromPad(data, sea)
+      const { shelves, reach } = country!
       for (const p of shelves.filter(p => reach(p.x, p.z)).slice(0, 480)) yield { ...p, grade: arrival, reachable: reach, joined: true }
       if (best) return
       for (const p of shelves.filter(p => !reach(p.x, p.z)).slice(0, 160)) yield { ...p, grade: arrival, reachable: () => true }
@@ -211,7 +217,7 @@ export function fitFeaturedSite(
     return { data, sampler, core, plan, x, y, z, yaw, grade: placed.grade, spots: placed.spots, joined, terrace: undefined as { x: number; z: number; r: number } | undefined }
   }
   /** The same base, with its landing on a terrace of its own that looks out to sea, where one is to be had (#1251). */
-  const facingSea = (seated: ReturnType<typeof seat>): ReturnType<typeof seat> => {
+  const facingSea = function* (seated: ReturnType<typeof seat>): Generator<SliceStep, ReturnType<typeof seat>> {
     const { grade, plan, x, y, z, yaw } = seated, cos = Math.cos(yaw), sin = Math.sin(yaw)
     const standing = standingParts(plan, (u, v) => [x + u * cos + v * sin, z - u * sin + v * cos], y)
     // Not the ground the base itself shaped, nor any under its roads or water. Allowing the outer
@@ -222,7 +228,7 @@ export function fitFeaturedSite(
       && sampler.heightAt(u, v) > sea - 0.5 && (!available || available(u, v))
       && gradeAt(grade, u, v).w === 0 && !(lane && Math.hypot(u - lane.x, v - lane.z) < lane.radius + 10)
       && !standing.some(p => Math.abs(p.x - u) < 7 && Math.abs(p.z - v) < 7)
-    const landing = planShoreLanding(sampler, { x, z }, standing, sea, free, at => joins({ grade: at.grade, at }), working)
+    const landing = yield* planShoreLandingSteps(sampler, { x, z }, standing, sea, free, at => joins({ grade: at.grade, at }), working)
     if (!landing) return seated
     applySiteGrade(data, landing.grade)
     return {
@@ -233,9 +239,9 @@ export function fitFeaturedSite(
   const opens: Opens = (height, at, standing) => opensOnCountry(height, (x, z) => lavaSurfaceAt(data.lava, x, z, sea) > height(x, z), at, standing, data.size)
   if (design === 'tropic-harbour') {
     const open = (x: number, z: number) => Math.abs(x) < half && Math.abs(z) < half && (!available || available(x, z))
-    const found = available && fitHarbourSite(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working)
-    if (found) return facingSea(seat(found.core, found.placed, found.yaw, true))
-    const isle = fitHarbourSite(sampler, seed, sea, open, undefined, undefined, undefined, working)
+    const found = available && (yield* fitHarbourSiteSteps(sampler, seed, sea, open, groundFromPad(data, sea), joins, opens, working))
+    if (found) return yield* facingSea(seat(found.core, found.placed, found.yaw, true))
+    const isle = yield* fitHarbourSiteSteps(sampler, seed, sea, open, undefined, undefined, undefined, working)
     return isle && seat(isle.core, isle.placed, isle.yaw, false)
   }
   // The best seat so far: the whole base before its core alone, then an open landing, since every way off the others
@@ -250,6 +256,12 @@ export function fitFeaturedSite(
   }
   const standsAlone = !regularCore || givesLanding(regularCore)
   let shelves = 0
+  if (available) {
+    yield
+    const ranked = worldShelves(sampler, clear, line)
+    yield
+    country = { shelves: ranked, reach: groundFromPad(data, sea) }
+  }
   for (const { x, z, grade, reachable, joined = false } of positions()) {
     if (shelves >= last) break
     shelves++
@@ -257,6 +269,7 @@ export function fitFeaturedSite(
     if (Math.max(Math.abs(x), Math.abs(z)) + 65 >= half || !clear(x, z)) continue
     const y = sampler.heightAt(x, z)
     for (const yaw of line ? broadsideYaws(sampler, x, z, y) : YAWS) {
+      yield
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       const localGroundY = (lx: number, lz: number) =>
         sampler.heightAt(x + lx * cos + lz * sin, z - lx * sin + lz * cos) - y
