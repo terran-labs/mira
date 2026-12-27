@@ -94,7 +94,15 @@ const SMOKE_QUALITY = { level: 1, auto: false, pinned: true, overrides: {} }
 const SMOKE_VIEWPORT = { width: 960, height: 540 }
 const errors = []
 const handlerErrors = []
-async function open(name, extra = '') {
+
+function clientAddress(name, extra = '') {
+  // Teleports and shots don't reset the idle timer. On a slow join Daydream drove Bob off his mark (#1425).
+  const url = new URL(`${base}?room=${room}&name=${name}&autoplay=1${extra}`)
+  if (!url.searchParams.has('daydream')) url.searchParams.set('daydream', '0')
+  return url.href
+}
+
+async function open(name, extra) {
   const browser = await launch(name)
   browsers.push(browser)
   const ctx = await browser.newContext({ viewport: SMOKE_VIEWPORT })
@@ -148,7 +156,7 @@ async function open(name, extra = '') {
   page.on('requestfailed', (r) => console.log(`REQUEST FAILED ${r.url()} ${r.failure()?.errorText}`))
   // A transport error, or a 5xx or 429 for the page itself, is retried twice (after 1 s, then
   // 3 s) and logged with its URL; any other answer is tested as it is.
-  const address = `${base}?room=${room}&name=${name}&autoplay=1${extra}`
+  const address = clientAddress(name, extra)
   for (const [attempt, delay] of [1000, 3000, null].entries()) {
     let problem = null
     try {
@@ -680,7 +688,9 @@ try {
     const { body } = window.mira.player, p = body.translation(), q = body.rotation(), v = body.linvel()
     return { put, at: p, moved: +Math.hypot(p.x - put.x, p.z - put.z).toFixed(2), fell: +(put.y - p.y).toFixed(2), up: +(1 - 2 * (q.x * q.x + q.z * q.z)).toFixed(3), speed: +Math.hypot(v.x, v.y, v.z).toFixed(2) }
   }, parkedB), (r) => r.fell > 0.3 && r.speed < 0.1)).value
-  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95, rest)
+  const [idleA, idleB] = await both(() => window.mira.params.get('daydream.seconds')?.value)
+  check('B stands level where it was put, on open ground', rest.fell > 0.3 && rest.speed < 0.1 && rest.moved < 0.4 && rest.up > 0.95,
+    { ...rest, daydreamSeconds: { Alice: idleA, Bob: idleB } })
   })
 
   // 8. Hidden tab heartbeat.

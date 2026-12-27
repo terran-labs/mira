@@ -387,7 +387,9 @@ export const openGroundMinimumRadiance: N = uniform(openMinValue).setGroup(rende
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const target = openGroundTarget(nightGroundMinimum.value, caveMinimum.value)
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
-  const k = night * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
+  const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
+  const floor = dusk > night ? dusk : night
+  const k = floor * exposedForShown(target, liveGrade, liveTone.map) / (CAVE_MIN_EDGE * exposure)
   return openMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
@@ -406,7 +408,9 @@ export const standingMinimumRadiance: N = uniform(standingMinValue).setGroup(ren
   const rawExp = (frame.renderer as { toneMappingExposure?: number } | null)?.toneMappingExposure
   const exposure = Number.isFinite(rawExp) && rawExp! > 0.02 ? rawExp! : 0.02
   const night = Number.isFinite(skyAccessLight.night) ? Math.max(0, Math.min(1, skyAccessLight.night)) : 0
-  const k = night > 0 ? night * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value), liveGrade, liveTone.map) / exposure : 0
+  const dusk = Number.isFinite(skyAccessLight.duskFloor) ? Math.max(0, skyAccessLight.duskFloor) : 0
+  const floor = dusk > night ? dusk : night
+  const k = floor > 0 ? floor * exposedForShown(openGroundTarget(nightGroundMinimum.value, caveMinimum.value), liveGrade, liveTone.map) / exposure : 0
   return standingMinValue.set(CAVE_MIN_TINT[0] * k, CAVE_MIN_TINT[1] * k, CAVE_MIN_TINT[2] * k)
 })
 
@@ -420,7 +424,7 @@ export const caveInside = (access: N): N => float(1).sub(access).mul(10).clamp(0
  * Whether the directional light is the night's starlight key (sky light, darkened in caves) rather
  * than the sun (which keeps its own shadowing). Environment.ts sets it once a frame.
  */
-export const skyAccessLight = { keyIsSky: 0, night: 0, nightLevel: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
+export const skyAccessLight = { keyIsSky: 0, night: 0, duskFloor: 0, nightLevel: 1, groundLight: 0, sky: 0, bounce: 0, key: 0, keyDir: new Vector3(0, 1, 0), groundTint: new Vector3(...CAVE_MIN_TINT) }
 /**
  * Night ambient level (`Environment.ts` `nightLevelNow`, 1 by day, `sky.starlightBrightness` at
  * full night) for diffuse environment `iblIrradiance` on terrain, rocks, and foliage (#1322).
