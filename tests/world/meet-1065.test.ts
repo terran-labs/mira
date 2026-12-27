@@ -295,6 +295,8 @@ describe('on Glacial', () => {
     for (const at of worlds) for (const animal of MEET_ANIMALS) for (const aspect of [DESKTOP, PHONE]) {
       if (MEET[animal].planet !== 'ice') continue
       if (animal === 'polar-bear' && !at.family.residents.bears.length) continue
+      // These worlds have a closed sheet of ice. The belugas' open lead is in meet-any-1065.test.ts.
+      if (animal === 'beluga') continue
       const start = visit(at, animal, aspect, 10)
       expect(start, `no start beside the ${animal} of ${at.seed}`).toBeDefined()
       expect(wrapDistance(start!.animal.x, start!.animal.z, start!.position.x, start!.position.z, at.size)).toBeGreaterThanOrEqual(MEET_BIG - .01)

@@ -44,6 +44,9 @@ import { plantChain, plantChainReach } from '../../src/world/terrain/plantChain'
 import { plantedSolidWithin } from '../../src/world/terrain/plantedSolids'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
+import { setSeaLeads } from '../../src/world/terrain/seaIce'
+import { iceTopAt, leadEdgeAt, LEAD_WATER_EPS } from '../../src/world/terrain/seaLeads'
 import { springCavePoolSurfaceAt } from '../../src/world/terrain/springCaveLayout'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
 import { tropicFloraAt } from '../../src/world/terrain/tropicFlora/tropicLayout'
@@ -134,12 +137,21 @@ function worldOf(planet: RecipeId) {
   }
   // As the game has it (ProceduralTerrain heightAt, liquidHeightAt): the ice of a frozen sea is ground, and no liquid.
   const sea = worldLavaAltitude.value, ice = params.get('world.seaFrozen')?.value === true ? sea : -Infinity
+  // With its open leads, which the belugas live in (ProceduralTerrain handOverLeads, iceTopHere).
+  const keeper = ice === sea ? new LeadKeeper() : undefined
+  keeper?.sync(data, 1, true)
+  const leads = keeper?.plan
+  setSeaLeads(Boolean(keeper?.tops), (x, z) => leads ? leadEdgeAt(leads, x, z) : Infinity, null, leads)
+  const iceAt = (x: number, z: number) => {
+    const top = keeper?.tops ? iceTopAt(data, keeper.tops, x, z) + keeper.lift : ice
+    return top < ice - LEAD_WATER_EPS ? top : ice
+  }
   // The Chime's glass plates are solid too, as the game's start has them (ProceduralTerrain meetClear).
-  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), level = ice === sea ? -Infinity : sea
+  const plates = chimeObstacles(data, 'steer'), clear = (x: number, z: number, r: number) => !trees.overlaps(x, z, r) && plates.every(p => wrapDistance(x, z, p.x, p.z, data.size) >= r + p.radius), levelAt = (x: number, z: number) => ice === sea && iceAt(x, z) === ice ? -Infinity : sea
   // The rivers as they are drawn, and the pools of the springs and caverns (ProceduralTerrain restLevelAt).
   const rivers = waterRiverLines(data, sampler, sea), seated = Boolean(data.settings.riverSeating) && !data.settings.waterwaysV2
   const liquidHeightAt = (x: number, z: number) => {
-    const y = springCavePoolSurfaceAt(data.caves ?? [], x, z, lavaSurfaceAt(data.lava, x, z, level, rivers, seated ? sampler.heightAt(x, z) : undefined))
+    const y = springCavePoolSurfaceAt(data.caves ?? [], x, z, lavaSurfaceAt(data.lava, x, z, levelAt(x, z), rivers, seated ? sampler.heightAt(x, z) : undefined))
     return data.caverns?.length ? cavernMagmaPoolSurfaceAt(data.caverns, x, z, y) : y
   }
   const systems: System[] = []
@@ -153,12 +165,12 @@ function worldOf(planet: RecipeId) {
   const solids = plantOut(planet, sampler, liquidHeightAt, grottos)
   // The animals of Fire and Glacial plan their homes clear of these, as the game tells them to (ProceduralTerrain refreshFauna).
   const footprints = planet === 'volcanic' ? firePlants(sampler, worldLavaAltitude.value) : planet === 'ice' ? planGlacialFlora(sampler, { grottos }).map(glacialFootprint) : []
-  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, ...garden } as unknown as WorldFaunaContext)
+  const fauna = createCast({ game, data, sampler, liquidHeightAt, clear, plants: footprints, leads, ...garden } as unknown as WorldFaunaContext)
   // The Yeti camp's hearth, sleds, racks and shelter.
   const camp = fauna?.glacial?.campObstacles?.() ?? [], open = (x: number, z: number, r: number) => clear(x, z, r) && camp.every(o => wrapDistance(x, z, o.x, o.z, data.size) >= r + o.radius)
   const ground: MeetGround = {
-    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), ice), liquidHeightAt, lavaAt: () => false,
-    upAt: (x, z) => sampler.heightAt(x, z) < ice ? 1 : sampler.normalAt(x, z, up).y, size: data.size,
+    heightAt: (x, z) => Math.max(sampler.heightAt(x, z), iceAt(x, z)), liquidHeightAt, lavaAt: () => false,
+    upAt: (x, z) => sampler.heightAt(x, z) < iceAt(x, z) ? 1 : sampler.normalAt(x, z, up).y, size: data.size,
     // The game's own question (ProceduralTerrain meetClear), after the plants are set out.
     clear: (x, z, r) => open(x, z, r) && !plantedSolidWithin(x, z, r) && !(grottos && grottoWithin(grottos, data, x, z, r)), sunAt: (x, z) => sunWhere(x, z, data.size),
   }

@@ -1166,7 +1166,12 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     }
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
   }
-  const first = places[0] && seated(places[0], kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
+  // Where others stand about it, the first of the nearer places whose picture has none of them before the animal.
+  const open = met.among && places.slice(0, 8).find(car => {
+    const { pose: lens } = pictured(car)
+    return lens && amongCost(met, Math.atan2(near(lens.x - met.x), near(lens.z - met.z)), off(lens, met), aspect, size) < AMONG_BEFORE
+  }), best = open ?? places[0]
+  const first = best && seated(best, kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
   const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])
