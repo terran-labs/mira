@@ -164,7 +164,7 @@ interface VariantAudit {
   fs: string
 }
 
-function groundVariants(prof: 1 | 2, level: QualityLevel, f16 = false): VariantAudit[] {
+function groundVariants(prof: 1 | 2, level: QualityLevel, f16 = false, looks = LOOKS): VariantAudit[] {
   params.set(qualityProfile.def.id, prof); params.set(qualityLevel.def.id, level)
   // presetFor resolves a level's default cells; presetCell leaves them undefined, which kept the last level's value.
   for (const [id, v] of Object.entries(presetFor(level))) params.set(id, v)
@@ -172,7 +172,7 @@ function groundVariants(prof: 1 | 2, level: QualityLevel, f16 = false): VariantA
   const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
   const out: VariantAudit[] = []
   try {
-    for (const spec of LOOKS) for (const kind of ['clipmap', 'mesh'] as const) {
+    for (const spec of looks) for (const kind of ['clipmap', 'mesh'] as const) {
       const { look, ascent = false, relief = 0, label } = spec
       const field = new ClipmapField(); field.setMicroGain(level >= 4 ? 1 : 0)
       const ground = kind === 'clipmap' ? createTerrainMaterial(field.nodes()) : createTerrainMaterial()
@@ -279,6 +279,24 @@ describe('ground sampled textures and samplers (#772, #1262)', () => {
       }
     }
   }, 180_000) // The slow one: a real lit-scene shader build for each variant (10 level and profile pairs, 11 looks, 2 ground kinds, and the grants that change something).
+
+  it('takes the photographs off Fire before anything breaks, and only then (#926)', () => {
+    // The bug this catches: a computer short of one texture draws no ground on Fire, or loses the photographs it had room for.
+    const fire = LOOKS.filter(x => x.look === 0)
+    let withPhotographs = 0
+    for (const limit of [GROUND_SAMPLED_TEXTURES, GROUND_SAMPLED_TEXTURES - 1, BASELINE_SAMPLED_TEXTURES]) {
+      grant(limit, 'desktop')
+      for (const v of groundVariants(2, 5, false, fire)) {
+        const total = v.beside + LIVE_ONLY_TEXTURES + v.depth
+        expect(total, why(v, 'desktop', limit)).toBeLessThanOrEqual(limit)
+        expect(v.samplers.length + LIVE_ONLY_SAMPLERS, tooManySamplers(v)).toBeLessThanOrEqual(SAMPLERS_PER_SHADER)
+        expect(v.photographs, `${v.tag}: photographs on a computer granted ${limit}`).toBe(limit >= GROUND_SAMPLED_TEXTURES)
+        if (v.photographs) withPhotographs = Math.max(withPhotographs, total)
+      }
+    }
+    // One texture fewer really is too few for them at Ultra, so nobody loses the photographs for nothing.
+    expect(withPhotographs, 'textures Fire needs with its photographs at Ultra').toBe(GROUND_SAMPLED_TEXTURES)
+  }, 60_000)
 
   it('keeps a ground on a phone granted 16 when the desktop profile is forced on it (#926)', () => {
     // The bug this catches: a limit judged by the chosen profile gives that phone three cascades beside Fire's photographs, 17 in all.
