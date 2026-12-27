@@ -1,3 +1,4 @@
+import type { WebGPURenderer } from 'three/webgpu'
 import { systemReportLines, type DiagnosticRenderSize } from './diagnosticSystem'
 import { shaderReportLines } from './diagnosticShaders'
 import { startupReportLines } from './diagnostics'
@@ -36,4 +37,14 @@ export function diagnosticReport(snapshot: PerformanceSnapshot, vehicle: Vehicle
     '', network ?? 'Room connection: not joined, drops 0, rejoins 0, RTT unavailable',
     ...(music ? [music] : []),
   ].join('\n')
+}
+
+/** Read only when copying diagnostics. Keep resource names and call stacks out of shared reports. */
+export function gpuResourceLine(info: WebGPURenderer['info']): string {
+  const bytes = new Map<string, number>()
+  for (const { type, size } of info.resources) bytes.set(type, (bytes.get(type) ?? 0) + size)
+  const mib = (size: number) => (size / 1048576).toFixed(2) + ' MiB'
+  const groups = [...bytes].filter(([, size]) => size > 0).sort((a, b) => b[1] - a[1])
+  return ['GPU resources (estimated): ' + info.resources.size + ', ' + mib(info.memory.total),
+    ...groups.map(([type, size]) => type + ' ' + mib(size))].join(', ')
 }

@@ -20,6 +20,7 @@ it('defaults orbital stars and Milky Way on in both production and beta', () => 
 
 it('follows the camera out of the air, respects darkness and restores the original field in place', () => {
   const saved = params.snapshot('all')
+  applyPlanet('desert', 4, { timeOfDay: 12 })
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
   const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
   const env = createEnvironment(game as unknown as Game, terrain)
@@ -32,7 +33,6 @@ it('follows the camera out of the air, respects darkness and restores the origin
     return { clarity: sky.spaceClarity.value, radius: sky.starCellRadius.value, twinkle: sky.starTwinkle.value }
   }
   try {
-    applyPlanet('desert', 4, { timeOfDay: 12 })
     params.applySnapshot({ 'sun.dayLength': 0, 'sky.lobbyCelestial': 0, 'sky.planetaryAtmo': 1,
       'world.atmosphere': 1, 'sky.orbitalStars': 1, 'sky.milkyWay': 1, 'sky.orbitalStarBoost': skyOrbitalStarBoost.def.default })
     let previous = sample(2)

@@ -32,7 +32,8 @@ function makeWarmGeometry(): T.BufferGeometry {
   geo.setAttribute('position', new T.Float32BufferAttribute([0, 0, 0, 0.01, 0, 0, 0, 0.01, 0], 3))
   geo.setAttribute('normal', new T.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3))
   geo.setAttribute('color', new T.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 1, 1, 1], 3))
-  geo.setAttribute('sap', new T.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3))
+  // Match desertSpecies exactly. A vec3 here leaves the real plants' vec4 pipeline cold.
+  geo.setAttribute('sap', new T.Float32BufferAttribute(new Float32Array(3 * 4), 4))
   geo.setAttribute('uv', new T.Float32BufferAttribute([0, 0, 1, 0, 0, 1], 2))
   geo.setAttribute('lodFade', new T.InstancedBufferAttribute(new Float32Array([LOD_FADE_SHOWN]), 1))
   geo.computeBoundingSphere()

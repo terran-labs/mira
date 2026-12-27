@@ -47,6 +47,20 @@
  */
 export const LIMB_EASE_CLEAR = 150
 
+/** Preserve the chase view even on high passes. Once clear, climb on a fixed
+ * height ramp so the planet doesn't pulsate with the valleys underneath. */
+export function flightBlend(height: number, ground: number): number {
+  return smoothstep(100, 900, height) * smoothstep(100, LIMB_EASE_AGL_FULL, height - Math.max(0, ground))
+}
+
+/** The projected height contributes less sideways beyond the chase ring.
+ * Use squared distance in both the CPU and vertex paths. */
+export const FAN_START_SQ = LIMB_EASE_CLEAR ** 2
+export const FAN_END_SQ = (3 * LIMB_EASE_CLEAR) ** 2
+export function fanWeight(distanceSq: number): number {
+  return smoothstep(FAN_START_SQ, FAN_END_SQ, distanceSq)
+}
+
 /**
  * Altitude above local ground (m) below which limb ease stays strictly 0 (#762).
  * Tall mountain biomes (500-700 m peaks) lower the bare-sphere derived floor to ~40-65 m,

@@ -5,6 +5,7 @@
 import { sunSpatialScale, worldSeed } from '../../../shared/params'
 import { deckThickness, strataFor } from '../../fx/post/cloudLook'
 import { postCloudBase, postCloudBaseSpread, postCloudBillow, postCloudDepth, postCloudWeather } from '../../fx/post/params'
+import { daylightWhere } from '../sky/hourWhere'
 import { currentHour } from '../sky/dayCycle'
 import { solarCoordinates } from '../sky/skyMath'
 import { sunTilt } from '../sky/skyParams'
@@ -47,6 +48,7 @@ export function createWorldWeather({ terrain, clouds, weatherMap, fog }: Weather
   const frame: WeatherFrame = {
     map: weatherMap.map, fog: null, deck, air: 0, wind, banks,
     // A place's own hour (#651): the planet's, moved by how far round it the place stands.
+    sunriseAt: (t, z) => daylightWhere(z, clouds.worldSize, t).sunrise,
     hourAt(t, x, z) {
       solarCoordinates(x, z, clouds.worldSize, sunSpatialScale.value, sunTilt.value, place)
       return currentHour(t) + place.longitude * HOURS_PER_RADIAN
