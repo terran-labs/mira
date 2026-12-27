@@ -63,10 +63,12 @@ export function floeLoadMass(mass: number, t: FloeTuning): number {
 const MOORED_SLOW = 1.6
 /**
  * How far a moored slab leans across the way out to sea, as a share of how far the same load leans it along that way.
- * It is held on its shore side and turns about it. Its tongue lies level from side to side, so this lean is the step a
- * wheel meets where the two join: this share holds that step to 15 cm, 4 m off the middle, with two cars at one side.
+ * It is held on its shore side and turns about it. Its tongue lies level from side to side, so this lean is a sheer step
+ * where the two join. With a Buggy and an Omega at one side rim this share makes it about 3 cm, 3 m off the middle. At a
+ * fifth it was 10: the Jet's gear is a hard box 4.5 cm off the ice, and struck it. At 8 m/s that threw the Jet 65 cm up.
+ * A lip over the step is no way out: under a car at the far rim the joint bends by 0.23, and a gentler lip would stand proud.
  */
-const ACROSS = 0.2
+const ACROSS = 0.06
 
 /** Each floe's spring, worked out once from the tuning: tilt and heave stiffness, inertia and damping. */
 export interface FloeSprings {

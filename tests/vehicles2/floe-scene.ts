@@ -155,6 +155,61 @@ export function mooredScene(kind: VehicleKind, back = 20, plan = mooredPlan()) {
   put(s.v, -back)
   return { ...s, m, along, spot, put, drive, heading }
 }
+/** What a vehicle went through in one pass over the joint of tongue and slab, and on the firm ice before it. */
+export interface Pass { over: boolean; plain: number; jolt: number; fast: number; slow: number; tip: number; lift: number; sunk: number; lean: number }
+/**
+ * Drive over the joint at `pace` m/s along a line `side` metres off the middle, out to sea or back (`way` -1), with the
+ * `parked` ones beside. Jolts in m/s² and only going out also on the firm ice; tip and lean in degrees; how far the body
+ * rises over and sinks under where it rode before the joint, metres.
+ */
+export function crossJoint(s: ReturnType<typeof mooredScene>, pace: number, side: number, way: 1 | -1 = 1, parked: Vehicle[] = []): Pass {
+  const { v, m } = s, middle = 28 + Math.hypot(m.jointX, m.jointZ), up = new THREE.Vector3(), nose = new THREE.Vector3()
+  const step = (): void => { for (const p of parked) p.fixedUpdate(FIXED_DT); s.step(); for (const p of parked) p.postPhysics(FIXED_DT) }
+  const top = (out: number, aside: number): number => { const p = s.spot(out, aside); return Math.max(shelfAt(p.x, p.z), s.floes.topAt(p.x, p.z)) }
+  const start = way > 0 ? -36 : middle + 8, from = s.spot(start, side)
+  v.teleport(new THREE.Vector3(from.x, top(start, side) + v.restHeight() + 0.05, from.z), s.heading + (way > 0 ? 0 : Math.PI))
+  Object.assign(s.input.state, { x: 0, y: 0, z: 0, w: 0, brakes: true })
+  for (let i = 0; i < 3 / FIXED_DT; i++) step()
+  const pass: Pass = { over: false, plain: 0, jolt: 0, fast: 0, slow: Infinity, tip: 0, lift: -Infinity, sunk: -Infinity, lean: 0 }
+  const height = (): number => { const p = v.body.translation(); return p.y - Math.max(shelfAt(p.x, p.z), s.floes.topAt(p.x, p.z)) }
+  let vy = 0, ride = 0, rode = 0
+  for (let t = 0; t < 40 && !pass.over; t += FIXED_DT) {
+    const l = v.body.linvel(), at = s.along(), now = (l.x * m.x + l.z * m.z) * way
+    nose.set(0, 0, -1).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion)
+    const turn = Math.max(-1, Math.min(1, -(nose.x * -m.z + nose.z * m.x + (at.side - side) * 0.08) * 1.5 * way))
+    if (v.kind === 'jet') Object.assign(s.input.state, { special: true, z: Math.max(0, Math.min(0.35, (pace - now) * 0.2)), w: turn, brakes: now > pace * 1.5 })
+    else Object.assign(s.input.state, { y: Math.max(-0.3, Math.min(1, (pace - now) * 0.5 + 0.1)), x: turn, brakes: false })
+    step()
+    const after = v.body.linvel(), jolt = Math.abs(after.y - vy) / FIXED_DT, near = (at.out - 28) * way
+    vy = after.y
+    if (way > 0 && at.out > -14 && at.out < -4) pass.plain = Math.max(pass.plain, jolt)
+    if (near > -14 && near < -8) { ride += height(); rode++ }
+    if (near > -6 && near < 8) {
+      const over = height() - ride / Math.max(1, rode), speed = Math.hypot(after.x, after.z)
+      pass.jolt = Math.max(pass.jolt, jolt); pass.fast = Math.max(pass.fast, speed); pass.slow = Math.min(pass.slow, speed)
+      pass.lift = Math.max(pass.lift, over); pass.sunk = Math.max(pass.sunk, -over)
+      pass.tip = Math.max(pass.tip, up.set(0, 1, 0).applyQuaternion(v.body.rotation() as unknown as THREE.Quaternion).angleTo(UP) * 180 / Math.PI)
+      for (const out of [24, 31]) pass.lean = Math.max(pass.lean, Math.atan(Math.hypot(top(out + 1, 0) - top(out, 0), top(out, 1) - top(out, 0))) * 180 / Math.PI)
+    }
+    pass.over = near > 10
+  }
+  return pass
+}
+const UP = new THREE.Vector3(0, 1, 0)
+/** A Buggy and an Omega with their brakes on at the slab's side rim, abreast of its middle, and the slab settled under them. */
+export function parkAtSide(s: ReturnType<typeof mooredScene>, way: 1 | -1): Vehicle[] {
+  const middle = 28 + Math.hypot(s.m.jointX, s.m.jointZ)
+  let rim = 0
+  for (;;) { const p = s.spot(middle, way * (rim + 2.5)); if (s.floes.topAt(p.x, p.z) === -Infinity) break; rim += 0.25 }
+  const parked = (['buggy', 'omega'] as const).map((kind, i) => {
+    const v = createVehicle(s.h.game, s.h.terrain, kind, new THREE.Vector3(0, 90, 0))
+    v.isLocal = false; (v as unknown as { input: { brakes: boolean } }).input.brakes = true
+    s.riders.push({ vehicle: v, simulated: true }); s.put(v, middle - 3 + 6 * i, way * rim)
+    return v
+  })
+  for (let i = 0; i < 10 / FIXED_DT; i++) { for (const p of parked) p.fixedUpdate(FIXED_DT); s.step(); for (const p of parked) p.postPhysics(FIXED_DT) }
+  return parked
+}
 /** How far the floe's outline reaches along +x, metres. */
 export function reach(plan: FloePlan): number { let x = 0; while (overFloe(plan, 0, { x: 0, z: 0, yaw: 0 }, x + 0.25, 0)) x += 0.25; return x }
 export const leanDeg = (floes: Floes): number => Math.atan(Math.hypot(floes.state[1], floes.state[2])) * 180 / Math.PI

@@ -28,7 +28,7 @@ export const seaFloeMoored = defineParam({ ...P, id: 'sea.floes.moored', label: 
 export const seaFloeTipAtRim = defineParam({ ...P, id: 'sea.floes.tipAtRim', label: 'Giant floe lean at the rim (deg)', default: 8, min: 0, max: 14, step: 0.5 })
 /** The same for the smallest floes, which tip hard; sizes between lean between the two. */
 export const seaFloeTipSmall = defineParam({ ...P, id: 'sea.floes.tipSmall', label: 'Small floe lean at the rim (deg)', default: 13, min: 0, max: 20, step: 0.5 })
-/** The same for a moored slab's far rim. It is slow and heavy: a Buggy and an Omega together lean it nearly twice as far. To the sides it leans a fifth of this (floes/tilt.ts). */
+/** The same for a moored slab's far rim. It is slow and heavy: a Buggy and an Omega together lean it nearly twice as far. To the sides it hardly leans (ACROSS, floes/tilt.ts). */
 export const seaFloeTipMoored = defineParam({ ...P, id: 'sea.floes.tipMoored', label: 'Moored slab lean at the rim (deg)', default: 5, min: 0, max: 14, step: 0.5 })
 /**
  * The vehicle mass these leans are stated for, in the game's own mass units: the Buggy's body.
