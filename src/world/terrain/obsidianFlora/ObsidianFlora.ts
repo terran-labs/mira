@@ -7,8 +7,6 @@ import type { HeightSampler } from '../sampler'
 import { hasGlassCountry } from './country'
 import type { FireGround, WarmGrove, createObsidianGrove, obsidianGroveSteps } from './grove'
 
-  // Start the lazy import before the first visible world draw.
-  prepareEntryMaterials() { this.prepareCoveredDraw() }
 /** Milliseconds of a frame the plants may take: behind the loading screen, and in play when the world changes. */
 const COVERED_MS = 30, IN_PLAY_MS = 4
 
@@ -130,6 +128,9 @@ export class ObsidianFlora implements System {
       while (performance.now() - began < this.turnMs)
     }
   }
+
+  // Start the lazy import before the first visible world draw.
+  prepareEntryMaterials() { this.prepareCoveredDraw() }
 
   prepareCoveredDraw() {
     if (this.startLoad()) this.turnMs = COVERED_MS
