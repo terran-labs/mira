@@ -748,7 +748,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         root.rotation.y = aPose.yaw
         body.rotation.z = aPose.pitch
         body.rotation.x = aPose.roll
-        look.pace = aPose.pace
+        // Its pace stays as it is: the stroke is the clock times the pace, and that clock is a big number (#1148).
         look.submerged = aPose.submerged
         look.rest = aPose.rest
         look.play = aPose.play
