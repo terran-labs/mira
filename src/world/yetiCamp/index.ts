@@ -3,6 +3,8 @@ import * as THREE from 'three/webgpu'
 import { faunaRange, residentMid, residentNear, residentsOn } from '../../../shared/faunaParams'
 import { defineParam, sunSpatialScale } from '../../../shared/params'
 import { nearestImage } from '../../../shared/wrap'
+import { flashSwitches } from '../../core/flashSwitches'
+import { meetAnimal } from '../meetLinks'
 import { resolvedQualityProfile } from '../../core/quality'
 import { retire } from '../../core/retire'
 import { drain, type SliceStep } from '../../core/sliced'
@@ -70,7 +72,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const caveLight = sanctuary ? fireLight(new THREE.Group(), size) : undefined
   let caveVillageWork = sanctuary ? caveVillageSteps(ctx, caveLight) : null
   let caveVillage: YetiCaveVillageHandle | null = null
-  if (caveVillageWork && (!game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
+  // Link placement can move the camera only as the cover lifts.
+  const meeting = !game.worldInView && meetAnimal(flashSwitches.meet) === 'yeti'
+  if (caveVillageWork && (meeting || !game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
     caveVillage = yield* caveVillageWork
     caveVillageWork = null
   }
@@ -149,8 +153,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       placed = true
     }
     if (caveVillageWork && residentsOn.value > 0) {
-      // A meet link can move the camera before play. Otherwise build one
-      // slice per update in play, then discover hidden surfaces across frames.
+      // Handle a close arrival immediately. Otherwise build one slice per
+      // update in play, then discover hidden surfaces across frames.
       const close = nearHall(eye.x, eye.z)
       if (close || (game.worldInView && seconds > 0)) {
         let next = caveVillageWork.next()

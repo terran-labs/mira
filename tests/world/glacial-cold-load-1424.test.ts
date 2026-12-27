@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { createWorld, initPhysics } from '../../src/core/physics'
+import { flashSwitches } from '../../src/core/flashSwitches'
 import { drain } from '../../src/core/sliced'
 import '../../src/world/terrain/settings'
 import { applyPlanet } from '../../src/world/planets'
@@ -22,9 +23,11 @@ import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna
 import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
 import type { Game, System } from '../../src/core/Game'
 
+const initialMeet = flashSwitches.meet
 beforeAll(initPhysics)
 
 afterEach(() => {
+  flashSwitches.meet = initialMeet
   setCelebrationOverride('auto')
   applyPlanet('volcanic', 1, { nameSeed: 0 })
 })
@@ -143,7 +146,8 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(narwhalWater(data, leads)?.length ?? 0).toBe(narwhalWater(data, leadsClone)?.length ?? 0)
   })
 
-  it.each(['approach', 'background'])('keeps the distant village out of confirmation and preserves warmed skins on %s', async mode => {
+  it.each(['approach', 'background', 'meet'])('prepares the village at the right time and preserves warmed skins on %s', async mode => {
+    if (mode === 'meet') flashSwitches.meet = 'Yeti'
     setCelebrationOverride('winter-solstice')
     applyPlanet('ice', 526290, { nameSeed: 1 })
     const data = generateTerrain(526290, currentTerrainSettings())
@@ -190,6 +194,12 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
         })
       }
       assertWarmed()
+      if (mode === 'meet') {
+        expect(village()).toBeTruthy()
+        const discovery = systems.flatMap(sys => [...sys.precompileMeshes?.() ?? []])
+        expect(discovery.some(mesh => (mesh.material as THREE.Material).name === 'Yeti approach lanterns')).toBe(true)
+        return
+      }
       for (const sys of systems) await sys.warmCpuDuringBatch?.(async () => {})
       family.update(1)
       expect(village()).toBeUndefined()
