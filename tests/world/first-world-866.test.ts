@@ -10,6 +10,7 @@ import { applyPlanet, currentPlanet } from '../../src/world/planets'
 import { createTerrain, terrainSteps } from '../../src/world'
 import type { BootGround } from '../../src/world/terrain/bootTerrain'
 import { FirstWorld } from '../../src/world/terrain/firstWorld'
+import type { TerrainResult } from '../../src/world/terrain/terrainWorkerClient'
 
 /**
  * The first world is built in pieces behind a lobby that can already be used (#866). What a player
@@ -160,6 +161,67 @@ describe('an entry before the first world is ready', () => {
     const world = first.build({} as Game, steps)
     first.choose(tap('archipelago'))
     expect(await world).toMatchObject({ planet: 'archipelago', groundFor: undefined })
+  })
+})
+
+describe('ground the page must make itself (#1435)', () => {
+  /** Ten steps of 11 ms, each longer than an idle frame is given, and a record of the grounds begun and dropped. */
+  function pageGround() {
+    const log = { begun: [] as number[], dropped: [] as number[], tasks: new Set<number>() }
+    let task = 0
+    const clock = setInterval(() => { task++ }, 0)
+    const steps = function* (seed: number): Generator<SliceStep, TerrainResult> {
+      log.begun.push(seed)
+      let whole = false
+      try {
+        for (let i = 0; i < 10; i++) { const until = performance.now() + 11; while (performance.now() < until); log.tasks.add(task); yield }
+        whole = true
+        return { data: { madeFor: seed }, seam: 0, ms: 1, by: 'main' } as unknown as TerrainResult
+      } finally { if (!whole) log.dropped.push(seed) }
+    }
+    return { log, steps, stop: () => clearInterval(clock) }
+  }
+  function open() {
+    vi.stubGlobal('Worker', FakeWorker)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    applyPlanet('volcanic', 4711, { nameSeed: 9, source: 'preset' })
+    return new FirstWorld()
+  }
+
+  it.each([['fails', (w: FakeWorker) => w.fail()], ['never says a word', () => {}]])('comes in pieces, with the page alive between them, when the worker %s', async (_how, act) => {
+    const first = open(), { log, steps } = builder(), own = pageGround()
+    const world = first.build({} as Game, steps, own.steps)
+    act(latest())
+    expect(await world).toMatchObject({ planet: 'volcanic', seed: 4711, groundFor: 4711 })
+    own.stop()
+    expect(own.log.begun).toEqual([4711])
+    expect(log.begun).toHaveLength(1)
+    // Other tasks of the page ran in the middle of it: a click, a key, a frame of the lobby.
+    expect(own.log.tasks.size).toBeGreaterThan(5)
+  })
+
+  it('is not made while the worker answers', async () => {
+    const first = open(), { steps } = builder(), own = pageGround()
+    const world = first.build({} as Game, steps, own.steps)
+    latest().answer()
+    expect(await world).toMatchObject({ groundFor: 4711 })
+    own.stop()
+    expect(own.log.begun).toEqual([])
+  })
+
+  it('is dropped halfway by a tap on another world, which gets ground of its own', async () => {
+    const first = open(), { log, steps } = builder(), own = pageGround()
+    const world = first.build({} as Game, steps, own.steps)
+    latest().fail()
+    await vi.waitFor(() => expect(own.log.begun).toEqual([4711]))
+    const before = latest()
+    first.choose(tap('archipelago'))
+    await vi.waitFor(() => expect(own.log.dropped).toEqual([4711]))
+    // Where the tap got a new worker, that one makes it.
+    if (latest() !== before) latest().answer()
+    expect(await world).toMatchObject({ planet: 'archipelago', groundFor: canonicalSeed('archipelago') })
+    own.stop()
+    expect(log.begun).toHaveLength(1)
   })
 })
 
