@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ResumeSession, type ResumeSnapshot } from '../../src/core/resume'
+import type { LateJob, SliceStep } from '../../src/core/sliced'
 import { ProceduralTerrain } from '../../src/world/terrain/ProceduralTerrain'
 
 /**
@@ -26,6 +27,50 @@ describe('a staged terrain rebuild', () => {
       await expect(t.whenReady()).resolves.toBeUndefined()
       expect(warn).toHaveBeenCalledOnce()
     } finally { warn.mockRestore() }
+  })
+})
+
+describe('Fire animal setup', () => {
+  function fire() {
+    const terrain = Object.create(ProceduralTerrain.prototype) as {
+      staged: boolean
+      rebuildFaunaSteps(): Generator<SliceStep>
+      refreshFauna(): void
+      fireRefresh?: LateJob
+    }
+    return Object.assign(terrain, { data: { settings: { look: 0 } }, building: 1 })
+  }
+
+  it('resumes between paints only while the world switch is covered and preserves worker waits', () => {
+    const wait = Promise.resolve()
+    const terrain = Object.assign(fire(), { *faunaSteps() { yield; yield wait; yield } })
+    terrain.staged = true
+    const steps = terrain.rebuildFaunaSteps()
+    expect(steps.next().value).toBe('task')
+    expect(steps.next().value).toBe(wait)
+    terrain.staged = false
+    expect(steps.next()).toEqual({ done: false, value: undefined })
+  })
+
+  it('spreads a grotto change during play across frames', async () => {
+    let frame = 0
+    const seen: number[] = []
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => seen.length * 10)
+    vi.stubGlobal('requestAnimationFrame', (paint: FrameRequestCallback) => {
+      queueMicrotask(() => paint(performance.now()))
+      return ++frame
+    })
+    try {
+      const terrain = Object.assign(fire(), { *faunaSteps() { seen.push(frame); yield; seen.push(frame) } })
+      terrain.refreshFauna()
+      expect(seen).toEqual([])
+      expect(frame).toBe(1)
+      await terrain.fireRefresh?.sliced()
+      expect(seen).toEqual([1, 2])
+    } finally {
+      clock.mockRestore()
+      vi.unstubAllGlobals()
+    }
   })
 })
 

@@ -398,6 +398,14 @@ export class ProceduralTerrain implements Terrain {
   }
 
   private fireRefresh?: LateJob
+
+  private *rebuildFaunaSteps(village?: boolean): Generator<SliceStep, void> {
+    if (!village && this.data.settings.look !== 0) return this.refreshFauna()
+    this.fireRefresh?.drop()
+    // Only the covered world switch can run several Fire or Glacial slices between paints.
+    for (const step of this.faunaSteps()) yield step ?? (this.staged ? 'task' : undefined)
+  }
+
   private refreshFauna(): void {
     this.fireRefresh?.drop()
     if (this.data.settings.look !== 0) return drain(this.faunaSteps())
@@ -1971,18 +1979,13 @@ export class ProceduralTerrain implements Terrain {
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
       this.fireFlora = undefined
-      if (village || this.data.settings.look === 0) {
-        this.fireRefresh?.drop()
-        for (const step of this.faunaSteps()) {
-          longFrames.end('terrain.rebuild.trees', treesStart)
-          treesStart = undefined
-          // The galaxy covers Glacial during entry. Keep the short slices for input and
-          // cancellation without spending a refresh on each piece of the Yeti family.
-          yield step ?? (village && this.staged ? 'task' : undefined)
-          if (superseded()) return
-          treesStart = longFrames.start()
-        }
-      } else this.refreshFauna()
+      for (const step of this.rebuildFaunaSteps(village)) {
+        longFrames.end('terrain.rebuild.trees', treesStart)
+        treesStart = undefined
+        yield step
+        if (superseded()) return
+        treesStart = longFrames.start()
+      }
       this.marsPebbles.rebuild()
     } finally {
       if (treesStart !== undefined) longFrames.end('terrain.rebuild.trees', treesStart)
