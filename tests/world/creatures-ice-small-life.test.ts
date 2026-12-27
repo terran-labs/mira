@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from 'vitest'
 import { Group, PerspectiveCamera, Scene, Vector3 } from 'three/webgpu'
 import { decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
-import { wrapDistance } from '../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
@@ -9,7 +9,7 @@ import { createIceFauna, iceWorldOf } from '../../src/world/creatures/iceFauna'
 import { planNarwhals } from '../../src/world/creatures/iceFauna/narwhals'
 import { PolarDraw } from '../../src/world/creatures/iceFauna/smallLife/draw'
 import { SmallSwim } from '../../src/world/creatures/iceFauna/smallLife/motion'
-import { planNursery, type Nursery } from '../../src/world/creatures/iceFauna/smallLife/nursery'
+import { MARGIN, planNursery, type Nursery } from '../../src/world/creatures/iceFauna/smallLife/nursery'
 import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -114,6 +114,40 @@ it.each([0,2])('parts without jumping and closes behind a vehicle crossing %i m 
   expect(open).toBe(true)
   b.place(now+3,[],null)
   expect(a.school).toEqual(b.school)
+})
+
+it.each([526290,1,373048])('swims around a parked hull even between frames on Glacial %i', seed => {
+  const {data,leads,pod,arrival} = glacial(seed)
+  const h = planNursery(data,leads,arrival,pod)!
+  const free = new SmallSwim(h)
+  free.place(now+2,[],null)
+  // Park a hovercraft in the middle, then directly across four paths.
+  const centre = {x:h.x,y:h.sea-1.95,z:h.z}
+  for (const {x,y,z} of [centre,free.angels[1],free.angels[12],free.school[2],free.school[28]]) {
+    const boat = { id:3,x,y,z,radius:1.4671,long:2.0375,nose:2.0375,heading:Math.atan2(x-h.x,z-h.z) }
+    const life = new SmallSwim(h)
+    const swimmers = [...life.angels,...life.school]
+    const last = swimmers.map(()=>new Vector3())
+    const p = new Vector3(), step = new Vector3()
+    let least = Infinity, jump = 0
+    for (let frame=0; frame<45*60; frame++) {
+      life.place(now+frame/60,[boat],null)
+      for (const [i,a] of swimmers.entries()) {
+        if (!a.visible) throw new Error('A swimmer disappeared beside a parked hull')
+        p.set(wrapDelta(boat.x,a.x,h.size),a.y-boat.y,wrapDelta(boat.z,a.z,h.size))
+        if (frame) {
+          // Both ends can be clear while the segment crosses the hull.
+          step.subVectors(p,last[i])
+          jump = Math.max(jump,step.length()/a.length)
+          const u = Math.max(0,Math.min(1,-last[i].dot(step)/(step.lengthSq() || 1)))
+          least = Math.min(least,step.multiplyScalar(u).add(last[i]).length())
+        }
+        last[i].copy(p)
+      }
+    }
+    expect(least).toBeGreaterThan(Math.hypot(boat.long,boat.radius)+MARGIN)
+    expect(jump).toBeLessThan(1)
+  }
 })
 
 it('keeps both skins attached while the nearest members exchange places and detail', () => {

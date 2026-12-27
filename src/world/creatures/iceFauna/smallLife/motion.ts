@@ -154,11 +154,28 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
     const r = keep(p), d = hypot(dx,dy,dz)
     if (d > r+PART) continue
     const vx = p.vx ?? 0, vz = p.vz ?? 0, speed = hypot(vx,vz)
-    if (speed > .05) {
+    const moving = smoothstep(.05,.8,speed)
+    const level = 1-smoothstep(r,r+1,Math.abs(dy))
+    if (moving < 1 && level > 0) {
+      // A radial push flips at the centre of a parked hull. Bend the whole
+      // path towards open water instead, using the bow if parked centrally.
+      // At lateral offset s the parabola R - s²/(2R) stays outside the
+      // circle of radius R, with a smooth approach and no choice of side.
+      const offset = hypot(px,pz)
+      const nx = offset > .1 ? -px/offset : -sin(p.heading ?? 0)
+      const nz = offset > .1 ? -pz/offset : -cos(p.heading ?? 0)
+      const across = dx*nz-dz*nx
+      const gap = r - across*across/(2*r) - (dx*nx+dz*nz)
+      const bend = .5*(gap+Math.sqrt(gap*gap+1.44))*smoothstep(-1.5,0,gap)
+      const shift = bend*(1-moving)*level
+      a.x += nx*shift
+      a.z += nz*shift
+    }
+    if (moving > 0) {
       const sx = -vz/speed, sz = vx/speed
       const along = (vx*dx+vz*dz)/speed, across = sx*dx+sz*dz
-      const open = smoothstep(.05,.8,speed)*(1-smoothstep(r+1,r+PART,d))*smoothstep(-r-PART,-r,along)*
-        (1-smoothstep(r,r+min(PART,speed*1.6+2),along))*(1-smoothstep(r,r+1,Math.abs(dy)))
+      const open = moving*level*(1-smoothstep(r+1,r+PART,d))*smoothstep(-r-PART,-r,along)*
+        (1-smoothstep(r,r+min(PART,speed*1.6+2),along))
       // Split the ranks by the track through the nursery. Using the sign of
       // the swimming fish's offset here lets it switch sides in one frame.
       const track = px*sx+pz*sz
@@ -167,7 +184,7 @@ function part(a: Swimmer, h: Nursery, i: number, boats: readonly WorldPerson[], 
       const side = lane > track || (lane === track && i%2) ? 1 : -1
       const gap = min(h.radius-side*track,r+.12+.6*Math.abs(lane))
       const shift = side*max(0,gap-side*across)*open
-      const cross = track+across+shift
+      const cross = a.x*sx+a.z*sz+shift
       // Shorten the arc at the outer edge instead of clipping it back into the hull.
       const limit = Math.sqrt(max(0,h.radius*h.radius-cross*cross))
       const forward = sz*a.x-sx*a.z
