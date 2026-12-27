@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { Group, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, PerspectiveCamera, Scene, error as rendererError } from 'three/webgpu'
+import { applyShowroom, setRole } from '../../src/vehicles/skins/showroom'
 import { coverPose } from '../../src/core/coveredFleet'
 import { guardDevice } from '../../src/core/deviceLoss'
 import { params } from '../../shared/params'
@@ -431,6 +432,7 @@ it('keeps a slow WebGL discovery and confirmation covered while both advance', a
   vi.useFakeTimers()
   const pause = () => new Promise<void>(resolve => setTimeout(resolve, 8_000))
   const game = Object.assign(Object.create(Game.prototype), {
+    systems: [],
     backend: 'webgl', renderer: {}, quality: { governor: { level: 3 } },
     warmEntry: async (_signal: AbortSignal, _deadline: () => number, progress: (label: string) => void) => {
       for (let i = 0; i < 6; i++) {
@@ -518,6 +520,7 @@ it('prepares the entry preset again before revealing a manual return to an unfin
   vi.useFakeTimers()
   const level = 2
   const game = Object.assign(Object.create(Game.prototype), {
+    systems: [],
     renderer: {},
     quality: { governor: { level }, getQualityState: () => ({ level, overrides: {}, rung: 0, easing: null }) },
     warmEntry: () => new Promise<void>(() => {}),
@@ -1136,6 +1139,103 @@ it('skips unused shade=0 Low fleet warming during Medium+ cold entry while keepi
   }
 })
 
+it('keeps Desktop High relief warming on entry shading so Auto High->Medium->Minimal never switches to unwarmed tier 1 (#962)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const prevShade = vehicleShading.value
+  const scene = new Scene()
+  const vehicle = new Group()
+  const body = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x3366aa }), 'paint'))
+  body.name = 'body'
+  const canopy = new Mesh(new BoxGeometry(), setRole(new MeshStandardMaterial({ color: 0x22ccff }), 'canopy'))
+  canopy.name = 'Canopy'
+  vehicle.add(body, canopy)
+  scene.add(vehicle)
+  params.set(vehicleShading.def.id, 2) // Desktop High entry shading
+  const disposeShowroom = applyShowroom(vehicle, () => {})
+  try {
+    const tier2BodyMat = body.material
+    const tier2CanopyMat = canopy.material
+    const warmedLevels: number[] = []
+    const markedShades: number[] = []
+    const materialsByLevel = new Map<number, { body: unknown; canopy: unknown }[]>()
+    let activePresetLevel: number | null = null
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => {
+        if (activePresetLevel !== null && body.layers.mask !== 0) {
+          const seen = materialsByLevel.get(activePresetLevel) ?? []
+          seen.push({ body: body.material, canopy: canopy.material })
+          materialsByLevel.set(activePresetLevel, seen)
+        }
+        backend.createRenderPipeline({ object: body, scene, pipeline: {}, geometry: body.geometry }, null)
+      }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? 'off' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        warmedLevels.push(preset.level)
+        activePresetLevel = preset.level
+        try {
+          await warm.yieldFrame('Preparing relief')
+          warm.draw()
+        } finally {
+          activePresetLevel = null
+        }
+      },
+    }
+    const desktopShading = [0, 0, 1, 2, 3, 3]
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [],
+      scene,
+      backend: 'webgpu',
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => desktopShading[level] }),
+        markVehicleShadingWarmed: (tier: number) => { markedShades.push(tier) },
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+
+    // Relief PostChain and Minimal direct-to-canvas targets still warm.
+    expect(warmedLevels).toContain(2)
+    expect(warmedLevels).toContain(1)
+    expect(warmedLevels).toContain(0)
+    // Every relief level draw (Medium, Low, Minimal, both discovery and confirmation) uses the exact tier-2 entry materials.
+    for (const lvl of [2, 1, 0]) {
+      const seen = materialsByLevel.get(lvl) ?? []
+      expect(seen.length).toBeGreaterThan(0)
+      for (const entry of seen) {
+        expect(entry.body).toBe(tier2BodyMat)
+        expect(entry.canopy).toBe(tier2CanopyMat)
+      }
+    }
+    // Only entry shading (tier 2) is marked warmed; tier 1 (Medium) and tier 0 (Low/Minimal) are NOT
+    // marked warmed under Medium's unclouded graph so Auto drops never trigger tier-1 glass/paint rebuilds.
+    expect(markedShades).toContain(2)
+    expect(markedShades).not.toContain(1)
+    expect(markedShades).not.toContain(0)
+  } finally {
+    disposeShowroom()
+    body.geometry.dispose()
+    canopy.geometry.dispose()
+    params.set(vehicleShading.def.id, prevShade)
+  }
+})
+
 it('dispatches WebGPU relief PostChain discovery ahead of small systems and distant fleet poses (LJF #151)', async () => {
   vi.useFakeTimers()
   vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
@@ -1376,4 +1476,64 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   expect(events.slice(0, idxNear)).toContain('post:1:f')
   expect(idxFar).toBeGreaterThan(idxNear)
   expect(idxCpu).toBeGreaterThan(idxFar)
+})
+
+it('skips full-fleet Minimal relief sweep when Minimal shares the base PostChain target (#1252)', async () => {
+  vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const runCase = async (minimalKey: string) => {
+    const scene = new Scene()
+    const calls: Array<{ level: number; allLooks: boolean }> = []
+    let activeLevel = -1
+    const backend = {
+      device: { queue: { onSubmittedWorkDone: async () => {} } },
+      createRenderPipeline(_obj: unknown, promises: Promise<unknown>[] | null) {
+        promises?.push(Promise.resolve())
+      },
+      draw: vi.fn(),
+    }
+    const postChain = {
+      render: vi.fn(() => { backend.createRenderPipeline({ object: {}, scene, pipeline: {}, geometry: {} }, null) }),
+      coveredVariantKey: (preset: { level: number; shed?: boolean }) =>
+        preset.level === 0 ? minimalKey : preset.level === 1 ? 'base' : `${preset.level}:${preset.shed ? 's' : 'f'}`,
+      warmCovered: async (warm: CoveredWarm, preset: { level: number }) => {
+        activeLevel = preset.level
+        await warm.yieldFrame('Preparing relief')
+        warm.draw()
+      },
+    }
+    const game = Object.assign(Object.create(Game.prototype), {
+      systems: [{
+        drawReliefFleet(allLooks: boolean, submit: (roots: readonly unknown[]) => void) {
+          if (activeLevel >= 0) calls.push({ level: activeLevel, allLooks })
+          submit([])
+        },
+      }],
+      scene,
+      backend: 'webgpu',
+      postChain,
+      quality: {
+        governor: { level: 3, auto: true, levelPinned: false },
+        renderPreset: (level: number) => ({ level, value: () => (level <= 1 ? 0 : 2) }),
+        markVehicleShadingWarmed: vi.fn(),
+      },
+      renderer: {
+        render: vi.fn(),
+        _nodes: { nodeFrame: { frameId: 0 } },
+        backend,
+      },
+    })
+    const run = game.precompile()
+    await vi.runAllTimersAsync()
+    await run
+    return calls.filter(c => c.level === 0)
+  }
+
+  const sharedBase = await runCase('base')
+  expect(sharedBase.length).toBeGreaterThan(0)
+  expect(sharedBase.every(c => c.allLooks === false)).toBe(true)
+
+  const directOff = await runCase('off')
+  expect(directOff.length).toBeGreaterThan(0)
+  expect(directOff.every(c => c.allLooks === true)).toBe(true)
 })

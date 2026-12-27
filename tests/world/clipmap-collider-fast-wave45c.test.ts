@@ -15,10 +15,12 @@ import { MICRO_FLAG, reliefExclusions } from '../../src/world/terrain/clipmapMic
 import { COLLIDER_MARGIN, createTerrainCollider, heightfieldDesc } from '../../src/world/terrain/collider'
 import { MAX_TREES, MIN_PLANT_HEIGHT, ROAD_CLEARANCE, SPECIES, TREE_STRIDE, desertCactusShare, forestPass, onCliffFace } from '../../src/world/terrain/forest'
 import { SPAWN_BLEND_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { crownReach, hasGlassCrown } from '../../src/world/terrain/massif'
 import { fbm, hash2, smoothstep, subSeed } from '../../src/world/terrain/noise'
 import { distanceToPolylineCapped } from '../../src/world/terrain/raster'
 import { PAD_VEGETATION_CLEAR } from '../../src/world/terrain/roadConstants'
 import { HeightSampler } from '../../src/world/terrain/sampler'
+import { permitsRoot } from '../../src/world/terrain/surface'
 import { SceneryCatalog } from '../../src/world/terrain/sceneryCatalog'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
 import { KIND_ALPINE, KIND_DESERT, currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -85,6 +87,8 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const canopy = bakeCanopyCover(data)
   const twoCell = 2 * data.cell, rangeM1 = 1023, halfOffset = 0.5 * rangeM1
+  const v = data.layout.volcano
+  const rim = hasGlassCrown(data.layout, data.settings) ? crownReach(v) + twoCell : -1
   for (let z = 0; z < n; z++) {
     const zRow = z * row
     const zmRow = (z === 0 ? n - 1 : z - 1) * row
@@ -101,7 +105,8 @@ function referencePackClipmapNoCavity(data: TerrainData): { rgba: Float32Array; 
       const nz = heights[zmRow + x] - heights[zpRow + x]
       const norm = Math.abs(nx) + twoCell + Math.abs(nz)
       const halfScale = (0.5 / norm) * rangeM1
-      const smooth = roadDist[i] > 20
+      const radius = Math.hypot(x * data.cell - data.size / 2 - v.x, z * data.cell - data.size / 2 - v.z)
+      const smooth = roadDist[i] > 20 && radius > rim
       rgba[k + 3] = Math.round(halfOffset + nx * halfScale) + 1024 * Math.round(halfOffset + nz * halfScale) + (smooth ? SMOOTH_FLAG : 0)
       if (!smooth) {
         for (let j = -1; j <= 1; j++) {
@@ -268,6 +273,7 @@ function referenceForestPass(data: TerrainData): Float32Array {
       const i = Math.round((z + half) * invCell) * data.resolution + Math.round((x + half) * invCell)
       if (data.roadDist[i] < ROAD_CLEARANCE) continue
       if (respectVolcanic && data.volcanic[i] > 0.75) continue
+      if (species !== SPECIES.crystal && !permitsRoot(s, x, z)) continue
       if (lake && y < lakeSurfacePad && (x - lake.x) ** 2 + (z - lake.z) ** 2 < lakeEdgeR2) continue
       let clear = true
       for (let si = 0; si < spawns.length; si++) {
@@ -404,7 +410,7 @@ describe('Wave 45C/46D clipmap, collider, and forest bit-exact acceleration (#15
   })
 
   it('matches pre-45C referenceForestPass bit-for-bit across Alpine, Desert, and Volcanic biomes', () => {
-    for (const planet of ['archipelago', 'desert', 'volcanic', 'obsidian'] as const) {
+    for (const planet of ['alpine', 'desert', 'volcanic', 'obsidian'] as const) {
       applyPlanet(planet, 4)
       const data = generateTerrain(4, { ...currentTerrainSettings(), treeCover: 0.5 }, { resolution: 129 })
       const expected = referenceForestPass(data)

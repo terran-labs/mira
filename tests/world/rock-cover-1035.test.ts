@@ -15,6 +15,8 @@ import { terrainRockField, type RockField } from '../../src/world/terrain/rockCo
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
 import { wrapCoord } from '../../shared/wrap'
+import { ROOT_SOIL } from '../../src/world/terrain/regionalGeology'
+import { volcanicSoilShareAt } from '../../src/world/terrain/surface'
 import { sharedTerrain } from './sharedTerrain'
 
 interface PlantedLayer {
@@ -119,9 +121,39 @@ function gentleDarkGround(data: TerrainData, least: number): (x: number, z: numb
   }
 }
 
-// The bug this catches (#1035): the ground beside lava, and Desert's massif, counted as bare rock, so the belt of
-// plants the lava feeds was cleared 6 to 10 m back from every bank, and Desert's rosettes thinned out.
-it.each([['volcanic', 0.9], ['obsidian', 0.9], ['desert', 0.4]] as const)('the rock rule leaves the plants that live on dark volcanic ground alone: %s', (id, least) => {
+it.each([['volcanic', 805284], ['obsidian', 805284], ['volcanic', 853714], ['obsidian', 853714]] as const)(
+  'keeps actual groundcover roots on volcanic soil even with the optional cliff filter off, %s seed %i', (id, seed) => {
+    applyPlanet(id, seed)
+    snapSeaLevel()
+    params.set('cover.rockThreshold', 1)
+    const data = sharedTerrain(seed, currentTerrainSettings(), { resolution: 257 })
+    const sampler = new HeightSampler(data), camera = new THREE.PerspectiveCamera()
+    const cover = new GroundCover(new THREE.Scene(), sampler, camera, () => 1, null, undefined, false)
+    let count = 0, bare = 0
+    try {
+      cover.setLevel(3)
+      cover.sliceMs = Infinity
+      const rivers = data.lava.rivers.slice(0, 3).map(r => r.points[r.points.length >> 1])
+      for (const { x, z } of [...data.layout.spawns, ...rivers]) {
+        camera.position.set(x, sampler.heightAt(x, z) + 2, z)
+        cover.update()
+        for (const { spec, activeSlots, activeCount, slotOrigin } of (cover as unknown as { layers: PlantedLayer[] }).layers) {
+          if (spec.motes) continue
+          count += activeCount
+          for (let i = 0; i < activeCount; i++) {
+            const j = activeSlots[i] * 3
+            if (!(volcanicSoilShareAt(sampler, slotOrigin[j], slotOrigin[j + 2]) >= ROOT_SOIL)) bare++
+          }
+        }
+      }
+    } finally { cover.dispose() }
+    expect(count).toBeGreaterThan(0)
+    expect(bare, 'roots in rock or mixed scree').toBe(0)
+  },
+)
+
+// Desert rosettes still grow on the massif. The two volcanic looks now require ash.
+it.each([['desert', 0.4]] as const)('the rock rule leaves the rosettes on the massif alone: %s', (id, least) => {
   const seed = 853714
   applyPlanet(id, seed)
   snapSeaLevel()

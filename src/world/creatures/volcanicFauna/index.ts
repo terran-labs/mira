@@ -11,6 +11,7 @@ import { dayNow } from '../../sky/dayCycle'
 import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { creatureRoom } from '../events'
 import { memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
 import type { CreatureMember, CreaturePlan } from '../plan'
@@ -223,7 +224,8 @@ const volcanicFaunaSteps = (ctx: WorldFaunaContext) => orTakenBack(made => build
 
 export const VOLCANIC_CAST = {
   id: 'volcanic-cast',
-  matches: ({ settings }: Pick<TerrainData, 'settings'>) => settings.look === 0 && settings.kind === 0 && !settings.dry,
+  matches: ({ settings }: Pick<TerrainData, 'settings'>) =>
+    isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:volcanic-cast'),
   create: volcanicFaunaSteps,
   arrival: TORTOISE_SIZE,
 } as const

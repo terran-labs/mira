@@ -80,7 +80,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
     setDayClock(roomSeconds)
   })
 
-  const setLocalHour = (at: typeof worlds[number], localHour: number) => {
+  const setLocalHour = (at: typeof worlds[number], localHour = at.family.whereabouts!('yeti', T)!.about!().hour!) => {
     sunTimeOfDay.value = planetHourFor(at.family.plans.yeti!.x, at.size, localHour, T)
     sunDayEpoch.value = T
   }
@@ -93,7 +93,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
   it('builds at least 12 distinct, clear, non-overlapping >= 3x approach slots with Slot 0 at meetCampApproach hero', () => {
     for (const at of worlds) {
       if (!at.family.plans.gathering) continue
-      setLocalHour(at, 17.1)
+      setLocalHour(at)
       const here = at.family.whereabouts!('yeti', T)!
       const about = here.about!()
       const hero = meetCampApproach(about.camp!, at.ground)!
@@ -121,7 +121,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
   it('gives 12 simultaneous arrivals (others=[]) distinct >= 36 m campfire-facing chase starts on desktop and phone with 0% pad fallback', () => {
     const pub = worlds[0]
     expect(pub.family.plans.gathering).toBeDefined()
-    setLocalHour(pub, 17.1)
+    setLocalHour(pub)
     const { hearth, parking } = pub.family.plans.gathering!
     const parkDist = wrapDistance(parking.x, parking.z, hearth.x, hearth.z, pub.size)
     const minDist = Math.max(CAMP_APPROACH_MIN, parkDist * CAMP_APPROACH_MULT)
@@ -163,7 +163,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
   it('gives 12 sequential arrivals and chaotic crowd arrivals 0% pad fallback, 0% overlap, and >= 36 m chase starts', () => {
     for (const at of worlds) {
       if (!at.family.plans.gathering) continue
-      setLocalHour(at, 17.1)
+      setLocalHour(at)
       const { hearth, parking } = at.family.plans.gathering
       const minDist = Math.max(CAMP_APPROACH_MIN, wrapDistance(parking.x, parking.z, hearth.x, hearth.z, at.size) * CAMP_APPROACH_MULT)
       const cars: { x: number; y: number; z: number }[] = []
@@ -183,7 +183,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
 
     // Chaos test on public seed: 11 players parked across the approach lane and inner crescent.
     const pub = worlds[0]
-    setLocalHour(pub, 17.1)
+    setLocalHour(pub)
     const about = pub.family.whereabouts!('yeti', T)!.about!()
     const g = about.camp!
     const hero = meetCampApproach(g, pub.ground)!
@@ -232,7 +232,7 @@ describe('Glacial Yeti camp crowd capacity (#1274)', () => {
 
   it('scales campArrivalSlots generically around a 3x farther arrival distance (#1275 composition)', () => {
     const pub = worlds[0]
-    setLocalHour(pub, 17.1)
+    setLocalHour(pub)
     const about = pub.family.whereabouts!('yeti', T)!.about!()
     const baseCamp = about.camp!
     // Simulate #1275 pulling the hero arrival 3x further back (~36 m from hearth along approach).

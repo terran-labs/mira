@@ -51,8 +51,8 @@ export const PLANET_WEATHER: Record<string, Record<string, ParamValue>> = {
   obsidian: { ...haze(0.00035, 55, [0.48, 0.36, 0.38], 0.45), ...banks(0, 18, 0, 0), ...air(0.14, 0.14) },
   /** Ochre dust. */
   badlands: { ...haze(0.002, 45, [1, 0.7, 0.45], 0.45), ...banks(0.15, 20, 0.5, 0.8), ...air() },
-  /** The Mire's warm green mist, thick and low over the water, there all day. */
-  swamp: { ...haze(0.00095, 30, [0.7, 0.9, 0.5], 0.5), ...banks(0.12, 15, 1, 1, 0.25), ...air(0.18, 0.9) },
+  /** The Mire's emerald-teal Bioluminescent Spore-Veil mist, low over the marshes and valleys all day (#1321). */
+  swamp: { ...haze(0.00082, 20, [0.16, 0.76, 0.62], 0.72), ...banks(0.28, 18, 1.0, 1.15, 0.72), ...air(0.22, 0.68) },
   /**
    * Ares IV: fine ochre dust hung high in thin air, so far ground is rust, not blue. Hardly any fog:
    * a little frost mist in the canyons before dawn.

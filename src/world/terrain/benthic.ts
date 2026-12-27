@@ -18,6 +18,7 @@ import { reefCatalog } from './sceneryCatalog'
 import { nearCavern } from './caves/cavernLayout'
 import { hasMarsOceans } from './settings'
 import { isFreshwaterWorld } from './worldTraits'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** The formations, drawn by reefShapes.ts. Kinds below `tableCoral` are rock. */
 export const BENTHIC_KIND = REEF_KIND
@@ -52,27 +53,27 @@ export interface BenthicLayout {
   look: number
 }
 
-const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; layout: BenthicLayout }>()
+const worldReefs = new WeakMap<TerrainData, { sea: number; chimneyContact: boolean; seaFrozen: boolean; layout: BenthicLayout }>()
 
 /** Both visual passes use the same placements for this terrain generation and water level. */
-export function worldReefLayout(data: TerrainData, sea: number): BenthicLayout {
-  return drain(worldReefLayoutSteps(data, sea))
+export function worldReefLayout(data: TerrainData, sea: number, seaFrozen = false): BenthicLayout {
+  return drain(worldReefLayoutSteps(data, sea, seaFrozen))
 }
 
 /** `worldReefLayout`, a few rows of the sea at a time. */
-export function* worldReefLayoutSteps(data: TerrainData, sea: number): Generator<SliceStep, BenthicLayout> {
+export function* worldReefLayoutSteps(data: TerrainData, sea: number, seaFrozen = false): Generator<SliceStep, BenthicLayout> {
   const chimneyContact = waterChimneyContact.value > 0
   const known = () => {
     const prior = worldReefs.get(data)
-    return prior?.sea === sea && prior.chimneyContact === chimneyContact ? prior.layout : undefined
+    return prior?.sea === sea && prior.chimneyContact === chimneyContact && prior.seaFrozen === seaFrozen ? prior.layout : undefined
   }
   const prior = known()
   if (prior) return prior
-  const layout = yield* buildBenthicLayoutSteps(data, sea)
+  const layout = yield* buildBenthicLayoutSteps(data, sea, 1, seaFrozen)
   // Somebody who could not wait may have made it meanwhile: there is one layout a world.
   const meanwhile = known()
   if (meanwhile) return meanwhile
-  worldReefs.set(data, { sea, chimneyContact, layout })
+  worldReefs.set(data, { sea, chimneyContact, seaFrozen, layout })
   return layout
 }
 
@@ -191,14 +192,18 @@ export function buildBenthicLayout(
   data: TerrainData,
   sea: number,
   densityScale = 1,
+  seaFrozen = false,
 ): BenthicLayout {
-  return drain(buildBenthicLayoutSteps(data, sea, densityScale))
+  return drain(buildBenthicLayoutSteps(data, sea, densityScale, seaFrozen))
 }
 
-function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale = 1): Generator<SliceStep, BenthicLayout> {
+function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale = 1, seaFrozen = false): Generator<SliceStep, BenthicLayout> {
   const shapeSeed = subSeed(data.seed, 88)
   const look = Math.max(0, Math.min(8, Math.round(data.settings.look)))
-  if (data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
+  const ctx = resolveBiomeContext({ settings: data.settings, layout: data.layout, sea, seaKind: 1, seaFrozen })
+  const allowCoral = isFeaturePermitted(ctx, 'geology:benthic-coral')
+  const allowRock = isFeaturePermitted(ctx, 'geology:benthic-rock')
+  if ((!allowCoral && !allowRock) || data.settings.dry > 0 || hasMarsOceans(data.settings) || !(densityScale > 0) || !Number.isFinite(sea)) {
     return { instances: new Float32Array(0), colliders: [], shapeSeed, look }
   }
   const s = new HeightSampler(data)
@@ -209,7 +214,6 @@ function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale =
   const cells = Math.floor(data.size / spacing)
   const maxCount = Math.max(0, Math.min(MAX_BENTHIC_INSTANCES, Math.round(MAX_BENTHIC_INSTANCES * densityScale)))
   const freshWater = isFreshwaterWorld(data)
-  const iceBiome = look === 4
   const n = { x: 0, y: 0, z: 0 }
   const wrecks = buildSunkenLayout(data, sea)
   const occupancy = structuralOccupancy(data, wrecks)
@@ -255,7 +259,7 @@ function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale =
 
       let kind = -1
       let scale = 1
-      if (!iceBiome && !freshWater) {
+      if (allowCoral) {
         // Groves are thickest in the lit shallows and thin out, but do not stop, in the deep.
         const reefNoise = fbm(x * 0.0085, z * 0.0085, reefSeed, 2)
         const groveChance = smoothstep(-0.08, 0.28, reefNoise) * 0.9 * densityScale * (1 - 0.5 * smoothstep(28, 58, depth))
@@ -269,12 +273,12 @@ function* buildBenthicLayoutSteps(data: TerrainData, sea: number, densityScale =
         }
       }
 
-      if (kind < 0 && depth >= 11) {
+      if (allowRock && kind < 0 && depth >= 11) {
         const rockChance = (0.2 + 0.6 * smoothstep(0.02, 0.42, rockNoise)) * densityScale * smoothstep(11, 20, depth)
         if (roll < rockChance && (!freshWater || boulderPick)) {
-          // Out in the deep, chimneys and crystal clusters dot rocky fissures; Ice seas keep strictly to rock.
-          kind = pick < 0.05 && archFits && !iceBiome ? BENTHIC_KIND.coralArch
-            : !iceBiome && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
+          // Out in the deep, chimneys and crystal clusters dot rocky fissures; cold/frozen seas keep strictly to rock (#1296 P1).
+          kind = pick < 0.05 && archFits && allowCoral ? BENTHIC_KIND.coralArch
+            : allowCoral && pick < 0.14 ? (look === 2 || look === 5 ? BENTHIC_KIND.crystalCluster : BENTHIC_KIND.hydroChimney)
             : !boulderPick ? BENTHIC_KIND.rockSpire
             : BENTHIC_KIND.boulderCluster
           scale = kind === BENTHIC_KIND.coralArch ? 0.9 + sizeRoll * 0.6

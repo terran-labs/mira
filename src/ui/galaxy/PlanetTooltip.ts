@@ -298,7 +298,7 @@ interface CardSlot {
   readonly close: HTMLButtonElement
 }
 
-const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><span class="biome-heading"><span class="biome-heading-glyph" aria-hidden="true"></span><strong class="pc-name"></strong></span><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" style="width:100%;margin-top:8px" hidden>New World for Me</button>`
+const CARD_MARKUP = `<span class="pc-tail" aria-hidden="true"><span class="pc-tail-fill"></span><svg class="pc-tail-rim" viewBox="0 0 10 18" aria-hidden="true"><path d="M9.5 1 1.5 9 9.5 17"/></svg></span><span class="pc-sheen" aria-hidden="true"></span><header class="pc-head"><span class="biome-heading"><span class="biome-heading-glyph" aria-hidden="true"></span><strong class="pc-name"></strong></span><span class="pc-type"></span></header><button class="card-close" type="button" aria-label="Close planet details" hidden>${CARD_CLOSE}</button><div class="pc-body"><p class="pc-history"></p><dl class="pc-facts"></dl></div><button class="pc-enter" type="button" tabindex="-1">Enter World</button><button class="panel-action pc-new-world" type="button" hidden>New World for Me</button>`
 
 export class PlanetTooltip {
   readonly element: HTMLElement

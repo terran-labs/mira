@@ -111,7 +111,7 @@ describe('vehicle shaders #678 (Omega metallic clearcoat + Buggy hex scales)', (
         for (const [lang, Builder] of [['wgsl', T.WGSLNodeBuilder], ['glsl', T.GLSLNodeBuilder]] as const) {
           const { vertex, fragment } = buildStages(omegaMesh, Builder)
           expect(shaderScopeErrors(vertex, fragment, lang), `merged16|p env (${lang})`).toEqual([])
-          // Per-slot METALLIC_ENV_GAIN - 1 (0.65) multiplier must scale radiance, iblIrradiance, and clearcoatRadiance.
+          // Per-slot METALLIC_ENV_GAIN - 1 (0.65) multiplier must scale radiance, sky irradiance, and clearcoatRadiance.
           expect(fragment).toContain('0.65')
           expect(fragment).toMatch(/radiance\s*=\s*\(\s*radiance\s*\*/)
           expect(fragment).toMatch(/clearcoatRadiance\s*=\s*\(\s*clearcoatRadiance\s*\*/)

@@ -35,7 +35,7 @@ export const CREATURE_ASIDE = 2
 /** Plan keys. A world's fauna names its plan here so other worlds can share the record. */
 export const CREATURE_PLANS = {
   sierraDeer: 1, alpineGoats: 2, glacialYeti: 3, glacialBears: 4,
-  // 5 belongs to Bigfoot in the Alpine treeline.
+  alpineBigfoot: 5,
   mireWaft: 6,
   tropicWhales: 7,
   fireChime: 8,
@@ -57,6 +57,7 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.glacialYeti]: [YETI_WALKERS],
   // Glacial's polar bears (#1012): a mother with two cubs, and a lone bear.
   [CREATURE_PLANS.glacialBears]: BEAR_GROUPS,
+  [CREATURE_PLANS.alpineBigfoot]: [1],
   // One singer at one of Fire's ash words.
   [CREATURE_PLANS.fireChime]: [1],
   // Only the first gardener leaves its mushroom to welcome a visitor.
@@ -79,11 +80,18 @@ export const CREATURE_TRIP_MAX = 60
  * time the vehicle has gone, forty metres off and more.
  */
 export const GOAT_TRIP_MAX = 90
+/** Bigfoot can have the whole meadow still to cross after giving way. */
+export const BIGFOOT_ASIDE_SECONDS = 150
 /**
  * A goat stands aside until the vehicle has gone, however long that takes, and may be asked again by
  * another: this many trips may follow one another, for this many seconds in all.
  */
 export const CREATURE_CHAIN_MOST = 6, CREATURE_CHAIN_SECONDS = 180
+/** Only the latest trip in a bounded chain can be interrupted, by a record naming its start. */
+export const creatureFollows = (chain: readonly Pick<CreatureEvent, 'start' | 'end'>[], e: Pick<CreatureEvent, 'start' | 'end' | 'after'>): boolean => {
+  const last = chain[chain.length - 1]
+  return last !== undefined && e.after === last.start && e.start < last.end && chain.length < CREATURE_CHAIN_MOST && e.end - chain[0].start <= CREATURE_CHAIN_SECONDS
+}
 /**
  * Live trips one person or bot may hold at once. More than one because a vehicle passing a
  * family close and fast makes each of them step aside (three deer in the Sierra, and up to six of
@@ -152,7 +160,7 @@ export const CREATURE_TRIP_LIMITS: Readonly<Record<number, { least: number; most
  */
 export function creatureTripReach(e: Pick<CreatureEvent, 'plan' | 'kind'>, speed: number): number {
   const { reach, reachSeconds } = CREATURE_TRIP_LIMITS[e.kind]
-  if (e.plan !== CREATURE_PLANS.alpineGoats || e.kind !== CREATURE_ASIDE) return reach + speed * reachSeconds
+  if (!saysFrom(e.plan, e.kind)) return reach + speed * reachSeconds
   return Math.min(GOAT_ASIDE_FAR, GOAT_ASIDE_MAX + speed * GOAT_AHEAD_MAX) + GOAT_ASIDE_WALK + REACH_SLACK + speed * reachSeconds
 }
 /**
@@ -170,7 +178,7 @@ export function creatureTripFits(e: Pick<CreatureEvent, 'kind' | 'start' | 'end'
   if (!Number.isFinite(e.start) || !Number.isFinite(e.end) || !Number.isFinite(now)) return false
   const limits = CREATURE_TRIP_LIMITS[e.kind]
   const length = e.end - e.start
-  const most = e.plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : limits.most
+  const most = tripLimit(e.plan, e.kind, limits.most)
   return length >= limits.least && length <= most && e.end - now >= limits.least
 }
 
@@ -193,15 +201,22 @@ export interface CreatureEvent {
   who: number
   /** For a Chime, the vehicle the room saw at acceptance. Never part of a proposal. */
   chimeVehicle?: WireVehicleKind
-  /** A goat's step aside: where it sets off from in whole quarter metres, and the start of the trip it breaks off, or 0. */
+  /** Where a moving animal sets off from in whole quarter metres and the start of the trip it breaks off, or 0. */
   from?: readonly [number, number]
   after?: number
 }
 
 export type CreatureEventWire = [number, number, number, number, number, number, number, number, number, number?, number?, number?]
 
-/** Whether a record is one that says where its animal sets off from. */
-const saysFrom = (plan: number, kind: number) => plan === CREATURE_PLANS.alpineGoats && kind === CREATURE_ASIDE
+/** Bigfoot uses the same moving departure and return as the goats. */
+const saysFrom = (plan: number, kind: number) => kind === CREATURE_ASIDE &&
+  (plan === CREATURE_PLANS.alpineGoats || plan === CREATURE_PLANS.alpineBigfoot)
+
+function tripLimit(plan: number | undefined, kind: number, ordinary: number): number {
+  if (plan === CREATURE_PLANS.alpineGoats) return GOAT_TRIP_MAX
+  if (plan === CREATURE_PLANS.alpineBigfoot && kind === CREATURE_ASIDE) return BIGFOOT_ASIDE_SECONDS
+  return ordinary
+}
 
 /** One animal, across plans: what the room holds at most one live record for. */
 export const creatureKey = (e: Pick<CreatureEvent, 'plan' | 'group' | 'member'>) => e.plan * 65536 + e.group * 256 + e.member
@@ -226,7 +241,7 @@ export function decodeCreatureEvent(raw: unknown): CreatureEvent | null {
   const shape = CREATURE_PLAN_SHAPES[plan]
   if (!shape || group >= shape.length || member >= shape[group]) return null
   if (typeof start !== 'number' || typeof end !== 'number' || !Number.isFinite(start) || !Number.isFinite(end)) return null
-  if (!(end > start) || end - start > (plan === CREATURE_PLANS.alpineGoats ? GOAT_TRIP_MAX : CREATURE_TRIP_MAX)) return null
+  if (!(end > start) || end - start > tripLimit(plan, kind, CREATURE_TRIP_MAX)) return null
   if (!Number.isInteger(x) || !Number.isInteger(z) || Math.abs(x as number) > QUARTER_LIMIT || Math.abs(z as number) > QUARTER_LIMIT) return null
   if (!Number.isInteger(who) || (who as number) <= 0 || (who as number) > 0xffff) return null
   const e: CreatureEvent = { plan, group, member, kind, start, end, x: x as number, z: z as number, who: who as number }

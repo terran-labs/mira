@@ -123,25 +123,34 @@ export function buildAeroWheel(radius: number, halfWidth: number, side: number, 
   tyreMesh.castShadow = tyreMesh.receiveShadow = true
   spinner.add(tyreMesh)
 
-  // Deep stepped dark-satin alloy barrel + machined outer bead lip.
+  // Deep stepped dark-satin alloy inner barrel + solid hub backing plate (#1280).
+  // revolveX produces normal [-dr, +dx, 0]: running from +X -> -X gives dx < 0 (radially inward
+  // inner barrel visible through spokes and from under-body) with outward-facing lips on both ends.
   const outX = side * w * 0.80
   const inX = -side * w * 0.78
   const barrelProfile: [number, number][] = side > 0
     ? [
-      [inX, rimR * 0.99], [inX, rimR * 0.88], [outX * 0.45, rimR * 0.84],
-      [outX * 0.92, rimR * 0.91], [outX, rimR * 0.99], [outX * 0.94, rimR * 1.02],
-      [inX * 0.95, rimR * 1.01],
+      [outX, rimR * 0.99], [outX * 0.92, rimR * 0.91], [outX * 0.45, rimR * 0.84],
+      [inX, rimR * 0.88], [inX, rimR * 0.99],
     ]
     : [
-      [outX * 0.94, rimR * 1.02], [outX, rimR * 0.99], [outX * 0.92, rimR * 0.91],
-      [outX * 0.45, rimR * 0.84], [inX, rimR * 0.88], [inX, rimR * 0.99],
-      [inX * 0.95, rimR * 1.01],
+      [inX, rimR * 0.99], [inX, rimR * 0.88], [outX * 0.45, rimR * 0.84],
+      [outX * 0.92, rimR * 0.91], [outX, rimR * 0.99],
     ]
-  const barrelGeo = revolveX(barrelProfile, 24)
+  const barrelGeo = revolveX(barrelProfile, 18)
   owned.push(barrelGeo)
   const barrelMesh = new T.Mesh(barrelGeo, mats.darkAlloy)
   barrelMesh.castShadow = barrelMesh.receiveShadow = true
   spinner.add(barrelMesh)
+
+  // Solid hub backing plate closing the inner barrel from both outboard and under-body angles (#1280).
+  const backGeo = new T.CylinderGeometry(rimR * 0.87, rimR * 0.87, w * 0.08, 16)
+  backGeo.rotateZ(Math.PI / 2)
+  backGeo.translate(side * w * 0.34, 0, 0)
+  owned.push(backGeo)
+  const backMesh = new T.Mesh(backGeo, mats.frame)
+  backMesh.receiveShadow = true
+  spinner.add(backMesh)
 
   // Thin machined brushed-steel outer rim ring for crisp specular catchlight.
   const lipGeo = new T.TorusGeometry(rimR * 0.95, radius * 0.014, 6, 24)
@@ -259,17 +268,31 @@ export function buildBajaWheel(radius: number, halfWidth: number, side: number, 
     }
   }
 
-  // Deep-dish gunmetal alloy barrel + 6 sculpted star spokes.
+  // Deep-dish inward-wound gunmetal alloy barrel + solid backing plate + 6 sculpted star spokes (#1280).
   const outX = side * w * 0.76
   const inX = -side * w * 0.76
   const dish = revolveX(side > 0
-    ? [[inX, rimR], [inX, rimR * 0.86], [outX * 0.25, rimR * 0.80], [outX, rimR * 0.95], [outX, rimR * 1.02]]
-    : [[outX, rimR * 1.02], [outX, rimR * 0.95], [outX * 0.25, rimR * 0.80], [inX, rimR * 0.86], [inX, rimR]],
-    24)
+    ? [
+      [outX, rimR * 1.02], [outX, rimR * 0.95], [outX * 0.25, rimR * 0.80],
+      [inX, rimR * 0.86], [inX, rimR],
+    ]
+    : [
+      [inX, rimR], [inX, rimR * 0.86], [outX * 0.25, rimR * 0.80],
+      [outX, rimR * 0.95], [outX, rimR * 1.02],
+    ],
+    16)
   owned.push(dish)
   const dishMesh = new T.Mesh(dish, mats.darkAlloy)
   dishMesh.castShadow = dishMesh.receiveShadow = true
   spinner.add(dishMesh)
+
+  const dishBackGeo = new T.CylinderGeometry(rimR * 0.86, rimR * 0.86, w * 0.08, 16)
+  dishBackGeo.rotateZ(Math.PI / 2)
+  dishBackGeo.translate(side * w * 0.24, 0, 0)
+  owned.push(dishBackGeo)
+  const dishBackMesh = new T.Mesh(dishBackGeo, mats.frame)
+  dishBackMesh.receiveShadow = true
+  spinner.add(dishBackMesh)
 
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2

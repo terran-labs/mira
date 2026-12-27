@@ -35,7 +35,7 @@ import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurfa
 import { setWaterSplitBed } from '../water/sideOfSurface'
 import type { TerrainData } from './generate'
 import { sampleMagmaGeyser, type MagmaGeyserState } from './geysers'
-import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, SEA_ICE_FRICTION } from './seaIce'
+import { LEAD_SHELF_MESH, createLeadEdgeMaterial, createSeaIceMaterial, currentSeaLeads, seaFrozen, seaLeadEdgeAt, seaLeadEdgeHere, seaLeadIceDepth, leadLipDepth, seaLeadRevision, seaLeadShelf, seaLeadWalls, seaLeadsPresent, INLAND_ICE_FRICTION } from './seaIce'
 import { openWaterInSight, WALL_LIP_MAX, WALL_RANGE, wallTileImage, type ShelfTile, type WallTile } from './seaLeads'
 import { bakeIceShore } from './iceShore'
 import { AlpineIceGround, alpineIceLine, liquidFallSheetAtIceLine, splitWaterAtIceLine, tuckStreamIce } from './alpineIce'
@@ -44,7 +44,6 @@ import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, markTerrainFloor } from '../.
 import type { HeightSampler } from './sampler'
 import { KIND_VOLCANIC, isLandlocked, worldSeaKind } from './settings'
 import { type RiverDrop, lavaSurfaceAt, riverSpeed } from './lava'
-import { isSpringOutlet } from './caves/cavernShape'
 import { nearCavern } from './caves/cavernLayout'
 import { waterRiverMaxSpeed, waterSeaFrozen } from '../water/params'
 import { hasMountainLakeWater } from './worldTraits'
@@ -926,15 +925,16 @@ export class Volcanics implements System {
           minY: p.seaLevel,
           alongSurface: true,
           bankTucked: true,
+          lavaBanks: { cell: p.data.cell },
           skirt: 1.25,
-          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt),
+          halfWidths: computeContainedHalfWidths(p.ground, riverLine, r.width * 0.5, stillAt, true, true),
         })
         : buildRiverSurface(p.ground, riverLine, r.width + 1.5, () => 0, p.riverStep, {
           seat: seatLevel(r, stillAt),
           minY: p.seaLevel,
           alongSurface: true,
         })
-      clearCascadeBed(ribbon, p.v2, r.width * 0.5)
+      if (!p.v2) clearCascadeBed(ribbon, false, r.width * 0.5)
       this.addMesh(ribbon, this.lavaRiver.material, false, p.riverStep, 0, true)
       this.hasRiverMesh = true
       return
@@ -1041,7 +1041,7 @@ export class Volcanics implements System {
     this.newSea.setWaveSource(() => { SEA_BODY.frozen = waterSeaFrozen.value; return liquidWaves(SEA_BODY) })
     this.newRiver.setWaveSource(() => liquidWaves(INLAND_BODY))
     const seaMaterial = this.seaMaterial()
-    // A dry world (the Moon) drains its sea below every valley: draw none of it. Nor a landlocked
+    // A dry world (the Moon) has no sea, however deep its craters: draw none of it. Nor a landlocked
     // one (#762), whose sea lies below all its ground: nothing would rasterise under the planet.
     if (!data.settings.dry && !isLandlocked(data.settings)) {
       this.clipLevel = Math.round(qualityLevel.value)
@@ -1137,7 +1137,7 @@ export class Volcanics implements System {
         const collider = bodies.world?.createCollider(
           RAPIER.ColliderDesc.trimesh(Float32Array.from(positions.array), indices, RAPIER.TriMeshFlags.FIX_INTERNAL_EDGES)
             .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))
-            .setFriction(SEA_ICE_FRICTION),
+            .setFriction(INLAND_ICE_FRICTION),
         )
         if (collider) markTerrainFloor(collider)
         bodies.addMesh(ice, worldUv ? bodies.seaIce : bodies.riverIce, false, spacing, 0, hot, collider)
@@ -1222,12 +1222,15 @@ export class Volcanics implements System {
       const caves = data.caves ?? []
       for (const c of caves) {
         if (c.poolRadius > 0 && aboveSea(c.surfaceY)) {
-          // Spring cave pools sit inside the carved rock chamber; omitting `lip` keeps the
-          // entire interior surface flat at `c.surfaceY` to match `springCavePoolSurfaceAt` (#629).
-          // Under waterwaysV2 (#569), tuck the disc 0.85 m into the rising interior stone ramp
-          // and mark `calm = true` so sheltered cave pools stay glassy calm.
+          // Tuck the flat disc into the bank. Alpine springs reflect the cliff with the
+          // same still-water material as the tarns they feed.
           const discR = v2 ? c.poolRadius + 0.85 : c.poolRadius
-          yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          if (calmLakes) {
+            yield* add(buildStillSurface(ground, c.poolX, c.surfaceY, c.poolZ, discR, stillSpacing, undefined, false, seaLevel), calmLake(), true)
+            this.hasStillMesh = true
+          } else {
+            yield* queueStill(c.poolX, c.surfaceY, c.poolZ, discR, false, v2)
+          }
           yield
         }
       }
@@ -1259,7 +1262,6 @@ export class Volcanics implements System {
       const beds: Parameters<typeof setRiverBed>[1][number][] = []
       // The drape physics floats on (ProceduralTerrain.waterRivers): one line for both.
       const lines = drapedRivers(lava, this.sampler, seaLevel, seated)
-      const outlets = (data.caverns ?? []).filter(isSpringOutlet)
       yield
       for (const [ri, r] of lava.rivers.entries()) {
         if (r.points.length < 2) continue
@@ -1282,7 +1284,7 @@ export class Volcanics implements System {
         if (riverLine.length < 2) continue
         // Carved cliff spring outlet sides are real cliff banks. Raising the water vertices
         // to their height makes spikes above the waterline at the carved throat (#572, #705).
-        const carvedHead = !!(r.source && outlets.some(o => Math.hypot(r.source!.x - o.centreX, r.source!.z - o.centreZ) < o.clearRadius))
+        const carvedHead = r.headwater?.kind === 'portal' || r.headwater?.kind === 'cleft'
         const item = { river: r, riverLine, riverBlendAt: v2 ? riverBlendAt : blendAt, spacing, carvedHead,
           halfWidths: v2 ? computeContainedHalfWidths(ground, riverLine, r.width * 0.5, riverBlendAt, true) : undefined }
         if (defer) {
@@ -1303,6 +1305,18 @@ export class Volcanics implements System {
           if (liquidSheet !== sheet) sheet.dispose()
         }
         drawn.push({ ...pieces, width: r.width })
+        // The ribbon fades out in still water, which also ends its gravel field. Carry
+        // the stones through the submerged first reach so turf cannot show in the pool.
+        if (r.source && r.headwater && r.headwater.kind !== 'portal' && aboveSea(r.source.surface)) {
+          const { x, z, surface: y, radius } = r.source
+          const { mouth, dirX, dirZ } = r.headwater
+          const run = Math.min(radius, Math.hypot(mouth.x - x, mouth.z - z))
+          if (run > 0) beds.push({
+            points: [{ x, y, z }, { x: x + dirX * run, y, z: z + dirZ * run }],
+            width: r.width,
+            halves: [{ left: radius, right: radius }, { left: r.width / 2, right: r.width / 2 }],
+          })
+        }
         beds.push(item.halfWidths ? { points: riverLine, width: r.width, halves: item.halfWidths } : { points: pieces.points, width: r.width })
         yield
       }
@@ -1412,11 +1426,12 @@ export class Volcanics implements System {
             minY: hotSeaLevel,
             alongSurface: true,
             bankTucked: true,
+            lavaBanks: { cell: data.cell },
             skirt: 1.25,
-            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt),
+            halfWidths: computeContainedHalfWidths(ground, riverLine, r.width * 0.5, stillAt, true, true),
           })
           : buildRiverSurface(ground, riverLine, r.width + 1.5, () => 0, riverStep, { seat: seatLevel(r, stillAt), minY: hotSeaLevel, alongSurface: true })
-        clearCascadeBed(ribbon, v2, r.width * 0.5)
+        if (!v2) clearCascadeBed(ribbon, false, r.width * 0.5)
         // Unlit lava material does not use vertex normals; omitting them matches buildStillSurface
         // so lava rivers and lava pools share one GPUShaderModule and render pipeline.
         yield* add(ribbon, this.lavaRiver.material, false, riverStep)
@@ -1929,7 +1944,7 @@ export class Volcanics implements System {
     if (this.banksWanted) {
       // A setting turned on in play (the first time): plant then.
       this.makeBankDress()
-      if (cam) this.bankRocks?.update(cam.x, cam.z)
+      if (this.camera) this.bankRocks?.update(dt, this.camera)
       if (this.camera) this.bankEmbers?.update(dt, this.banks.current, this.camera, dim, bankLightNow(), this.wind)
     }
     this.ambient.update(dt, level, dim, this.wind, lavaSeaLive ? liquidWaves(LAVA_BODY) : null, lavaSeaLive)

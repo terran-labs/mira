@@ -6,6 +6,7 @@ import { nearCavern } from '../caves/cavernLayout'
 import { SEA_LEVEL, SPAWN_BLEND_RADIUS, type TerrainData } from '../generate'
 import { archPierPositions } from '../archLayout'
 import { glacialFieldPhases, LOOK_GLACIAL, sampleGlacialField } from '../glacialFields'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { glacialPlantingSurvey, lavaSurfaceAt } from '../lava'
 import { fbm, hash2, rng, lerp, smoothstep, subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
@@ -130,7 +131,7 @@ export function planGlacialFlora(ground: HeightSampler, options: PlanOptions = {
 
 /** `planGlacialFlora`, a few rows at a time (#866). */
 export function* glacialFloraPlanSteps(ground: HeightSampler, options: PlanOptions = {}): Generator<SliceStep, PlacedGlacialPlant[]> {
-  if (!isGlacialWorld(ground.data)) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: ground.data.settings }), 'flora:glacial-flora')) return []
   // Read once: a room's setting may arrive between two pieces, and half a plan of each is neither.
   const groves = glacialGroves.value >= 0.5
   const survey = glacialPlantingSurvey(ground)

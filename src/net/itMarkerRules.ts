@@ -64,14 +64,12 @@ export function itMarkerTarget<V>(tagMode: boolean, it: number, vehicleOf: (id: 
 export const CLEAR_LIFT_MAX = 40
 /** Clearance kept above the circle, as a share of its radius; the fade runs across it. */
 export const CLEAR_MARGIN = 0.5
-/** How far below and above the marker's centre its lowest and highest points are, metres (the gem's points, the bob, the halo). */
+/** How far below and above the marker's centre its lowest and highest points are, metres (conservative defaults). */
 export const MARKER_BOTTOM = 1.7
 export const MARKER_TOP = 1.0
-/** How far a marker over your own vehicle reaches below and above its middle, metres. The gem's, unless told. */
+/** How far a marker over your own vehicle reaches below and above its middle, metres.  */
 export interface MarkerSpan { bottom: number; top: number }
-const GEM_SPAN: MarkerSpan = { bottom: MARKER_BOTTOM, top: MARKER_TOP }
-/** Your own gem's lift this frame, or NaN while it is not over you: the guide arrow (#1155) floats above it. */
-export const ownGem = { lift: NaN }
+const DEFAULT_SPAN: MarkerSpan = { bottom: MARKER_BOTTOM, top: MARKER_TOP }
 
 /**
  * How far the whole marker at `lift` is clear of the circle: the lesser of its lowest and
@@ -79,7 +77,7 @@ export const ownGem = { lift: NaN }
  * highest). `screenOf(height)` is where a point that high over the vehicle's origin lands on
  * screen ([x, y] from the centre, as shares of the screen's height), or null behind the camera.
  */
-export function markerGap(lift: number, radius: number, screenOf: (height: number) => readonly [number, number] | null, span: MarkerSpan = GEM_SPAN): number {
+export function markerGap(lift: number, radius: number, screenOf: (height: number) => readonly [number, number] | null, span: MarkerSpan = DEFAULT_SPAN): number {
   let gap = Infinity
   const p0 = screenOf(lift - span.bottom)
   if (p0) {
@@ -95,7 +93,7 @@ export function markerGap(lift: number, radius: number, screenOf: (height: numbe
 }
 
 /**
- * How much of the marker's beam shows: its light rises from the gem, so with the gem under the
+ * How much of the marker's beam shows: its light rises from the emblem, so with the emblem under the
  * circle and within its width it would cross the middle of the view. Full above the circle and
  * well to its sides, none under it, eased across the sides.
  */
@@ -122,7 +120,7 @@ export function clearance(x: number, y: number, radius: number): number {
  * screen. Where even CLEAR_LIFT_MAX is not enough, it stays there and fades by its clearance,
  * to nothing at the circle's edge: it may sit dimly at the circle's rim, never over the centre.
  */
-export function clearOfCentre(base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, span: MarkerSpan = GEM_SPAN): { lift: number; opacity: number } {
+export function clearOfCentre(base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, span: MarkerSpan = DEFAULT_SPAN): { lift: number; opacity: number } {
   if (!(radius > 0)) return { lift: base, opacity: 1 }
   const want = radius * CLEAR_MARGIN
   if (markerGap(base, radius, screenOf, span) >= want) return { lift: base, opacity: 1 }
@@ -154,7 +152,7 @@ export interface OwnMarker { lift: number; opacity: number; fade: number; beam: 
  * unseen, and fades back in at its new place. How much shows is also measured where it is
  * drawn, so it is never seen inside the circle. `last` is last frame's result, or null.
  */
-export function stepOwnMarker(last: OwnMarker | null, base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, dt: number, span: MarkerSpan = GEM_SPAN): OwnMarker {
+export function stepOwnMarker(last: OwnMarker | null, base: number, radius: number, screenOf: (lift: number) => readonly [number, number] | null, dt: number, span: MarkerSpan = DEFAULT_SPAN): OwnMarker {
   const clear = clearOfCentre(base, radius, screenOf, span)
   const target = clear.lift
   if (!last) return { lift: target, fade: 1, opacity: clear.opacity, beam: beamShows(target, radius, screenOf) }

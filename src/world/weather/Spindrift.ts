@@ -25,7 +25,7 @@ const mod = T.MathUtils.euclideanModulo
 const forward = new T.Vector3()
 const toPlayer = new T.Vector3()
 type Ground = Pick<Terrain, 'heightAt' | 'renderHeightAt' | 'surfaceAt' | 'liquidHeightAt' | 'lookIndex' | 'onRegenerate'>
-type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'>
+type Sky = Pick<Environment, 'sunColor' | 'lightDirection' | 'horizonColor'> & { sunDirection?: T.Vector3 }
 
 /** Keep the stretch from the chase camera to the player clear. Ease back to
  * the usual foreground when framing a landscape or looking away from the car. */
@@ -183,6 +183,7 @@ export class Spindrift implements System {
   private readonly floor = uniform(0)
   private readonly unlisten?: () => void
   private readonly snow = uniform(0)
+
   private disposed = false
 
   constructor(private readonly game: Pick<Game, 'scene' | 'camera'>, private readonly ground: Ground, private readonly sky: Sky) {
@@ -241,7 +242,7 @@ export class Spindrift implements System {
     const span = vec3(26, 13, 26)
     // World-fixed volume. The last two metres on every face fade before recycling.
     const flutter = sin(this.clock.mul(1.6).add(seed.x.mul(70)))
-    const local = seed.xyz.add(this.drift.sub(cameraPosition).add(vec3(flutter.mul(.27), 0, flutter.mul(.19))).div(span))
+    const local = seed.xyz.add(this.drift.sub(cameraPosition).add(vec3(flutter.mul(.27), 0, flutter.mul(.189))).div(span))
       .add(.5).fract().sub(.5)
     const delta = local.mul(span), centre = cameraPosition.add(delta)
     const distance = delta.length()
@@ -258,12 +259,14 @@ export class Spindrift implements System {
 
   private eligible() {
     const look = this.ground.lookIndex?.()
-    return !this.disposed && spindrift.value > 0 && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
+    if (this.disposed) return false
+    return spindrift.value > 0 && (look === LOOK_GLACIAL || look === LOOK_ALPINE)
   }
 
   update(dt: number) {
     const eye = this.game.camera.position
-    const alpine = this.ground.lookIndex?.() === LOOK_ALPINE
+    const look = this.ground.lookIndex?.()
+    const alpine = look === LOOK_ALPINE
     const enabled = this.eligible() && Number.isFinite(eye.x + eye.y + eye.z)
     const height = enabled ? this.ground.heightAt(eye.x, eye.z) : NaN
     const water = enabled ? this.ground.liquidHeightAt?.(eye.x, eye.z) ?? -Infinity : -Infinity

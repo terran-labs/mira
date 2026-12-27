@@ -25,7 +25,7 @@
  */
 import type { TerrainData } from '../generate'
 import { wrapDelta } from '../../../../shared/wrap'
-import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
+import { CAVERN_REACH, FLOOR_LIFT, type CavernPlacement, type RockSample, springBed, floorAt, isSpringOutlet, planDistance, rockField, toLocal } from './cavernShape'
 import { isSeaCavern } from './seaCaveLayout'
 import type { InsetCells } from './cavernVolume'
 
@@ -85,6 +85,7 @@ export function realHoleTransfers(serialized: SerializedRealHoleState): Transfer
       skin.indices.buffer,
       skin.boundaryVertices.buffer,
       skin.loopEdges.buffer,
+      skin.rimEdges.buffer,
       skin.insetCells.cells.buffer,
     )
   }
@@ -172,6 +173,8 @@ function combinedSurfaceField(data: TerrainData, caverns: readonly CavernPlaceme
 }
 
 const LATTICE = 4
+/** Sub-cell lattice divisions keeping a 1 m cave-lip bisection spacing across 4 m (4) and 2 m (2) cells. */
+const latticeFor = (cell: number): number => Math.max(2, Math.min(LATTICE, Math.round(cell)))
 /** How far above and below the surface a cell is probed for rock that stands proud or air that opens it. */
 const PROBE = 0.05
 /**
@@ -199,8 +202,9 @@ function cellChanged(
   const local = { s: 0, t: 0 }
   toLocal(c, x0 + cell / 2, z0 + cell / 2, local)
   if (planDistance(c, local.s, local.t) > 14) return false
-  for (let j = 0; j <= LATTICE; j++) for (let i = 0; i <= LATTICE; i++) {
-    const x = x0 + i * cell / LATTICE, z = z0 + j * cell / LATTICE
+  const lattice = latticeFor(cell)
+  for (let j = 0; j <= lattice; j++) for (let i = 0; i <= lattice; i++) {
+    const x = x0 + i * cell / lattice, z = z0 + j * cell / lattice
     if (surfaceField(data, c, x, z, -PROBE, sample) < 0) return true // air under the surface: an opening
     if (surfaceField(data, c, x, z, PROBE, sample) > 0) return true // rock over the surface: a collar
   }
@@ -231,6 +235,8 @@ export interface HoleSkin {
   ringCells: number
   /** The loop: grid vertex index pairs of every edge this skin's cells share with unowned terrain. */
   loopEdges: Uint32Array
+  /** Oriented cut edges, indexed into positions. The visible lip starts on these exact vertices. */
+  rimEdges: Uint32Array
   /** Bounding cell mask for terrainInsets.ts (insetHoleCells / insetSinkLevels / RTIN / mesh fallback). */
   insetCells: InsetCells
 }
@@ -267,7 +273,7 @@ function assembleSkinForCells(
   if (ix1 < ix0 || iz1 < iz0) {
     return {
       positions: new Float32Array(0), normals: new Float32Array(0), indices: new Uint32Array(0),
-      boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0),
+      boundaryVertices: new Uint8Array(0), changedCells: 0, ringCells: 0, loopEdges: new Uint32Array(0), rimEdges: new Uint32Array(0),
       insetCells: { ix0: 0, iz0: 0, cellsX: 0, cellsZ: 0, cells: new Uint8Array(0) },
     }
   }
@@ -301,6 +307,7 @@ function assembleSkinForCells(
     return v
   }
   const fieldAt = new Map<number, number>()
+  const rim: number[] = []
   const evalField = (x: number, z: number) => cutCaverns.length === 1
     ? surfaceField(data, cutCaverns[0], x, z, 0, sample)
     : combinedSurfaceField(data, cutCaverns, x, z, 0, sample)
@@ -346,17 +353,18 @@ function assembleSkinForCells(
     const odd = count === 1 ? ins.indexOf(true) : ins.indexOf(false)
     const p = tri[odd], q = tri[(odd + 1) % 3], r = tri[(odd + 2) % 3]
     const pq = cross(p, q), pr = cross(p, r)
-    if (count === 1) idx.push(p, pq, pr)
-    else { idx.push(pq, q, r); idx.push(pq, r, pr) }
+    if (count === 1) { idx.push(p, pq, pr); rim.push(pq, pr) }
+    else { idx.push(pq, q, r); idx.push(pq, r, pr); rim.push(pr, pq) }
   }
 
+  const lattice = latticeFor(cell)
   for (let iz = iz0; iz <= iz1; iz++) for (let ix = ix0; ix <= ix1; ix++) {
     const ci = iz * cells + ix
     if (!isMine(ci)) continue
     const x0 = -half + ix * cell, z0 = -half + iz * cell
     if (globalChanged[ci]) {
-      const step = cell / LATTICE
-      for (let j = 0; j < LATTICE; j++) for (let i = 0; i < LATTICE; i++) {
+      const step = cell / lattice
+      for (let j = 0; j < lattice; j++) for (let i = 0; i < lattice; i++) {
         const a = vertex(x0 + i * step, z0 + j * step), b = vertex(x0 + (i + 1) * step, z0 + j * step)
         const d = vertex(x0 + i * step, z0 + (j + 1) * step), e = vertex(x0 + (i + 1) * step, z0 + (j + 1) * step)
         // The terrain's split of a cell (mesh.ts, sampler.ts): (a, d, b) and (b, d, e).
@@ -364,11 +372,11 @@ function assembleSkinForCells(
       }
     } else if (globalRing1[ci]) {
       // Inner ring cell: fan from its centre so it shares 1 m lattice vertices with any changed
-      // neighbour and only the 4 m corners with outer ring cells (zero T-junctions).
+      // neighbour and only the cell corners with outer ring cells (zero T-junctions).
       const ring: number[] = []
       const edge = (fx0: number, fz0: number, fx1: number, fz1: number, nx: number, nz: number) => {
         const neighbourChanged = nx >= 0 && nz >= 0 && nx < cells && nz < cells && globalChanged[nz * cells + nx] === 1
-        const steps = neighbourChanged ? LATTICE : 1
+        const steps = neighbourChanged ? lattice : 1
         for (let k = 0; k < steps; k++) {
           const t = k / steps
           ring.push(vertex(x0 + (fx0 + (fx1 - fx0) * t) * cell, z0 + (fz0 + (fz1 - fz0) * t) * cell))
@@ -404,6 +412,7 @@ function assembleSkinForCells(
   return {
     positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx),
     boundaryVertices: Uint8Array.from(bnd), changedCells, ringCells, loopEdges: Uint32Array.from(loop),
+    rimEdges: Uint32Array.from(rim),
     insetCells: { ix0, iz0, cellsX, cellsZ, cells: boxCells },
   }
 }
@@ -459,7 +468,8 @@ export function crossingFixture(data: TerrainData, base: CavernPlacement, floor:
     ...base, x, z, y: floor, exitY: floor, dirX, dirZ, length, bend: 0,
     portal: 3, exitPortal: length - 5.5, apron: 10, exitApron: 10,
     centreX: cx, centreZ: cz, clearRadius: length / 2 + 12,
-    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, hasCrystals: false, chamberS: length,
+    seed: (base.seed ^ 0x5a5a5a) >>> 0, branches: undefined, loops: undefined, subBranches: undefined, chambers: undefined,
+    mineralPool: undefined, skylights: undefined, hasCrystals: false, chamberS: length,
   }
   return out
 }
@@ -727,7 +737,7 @@ export function supportBelowAt(data: TerrainData, x: number, y: number, z: numbe
     toLocal(c, wx, wz, supportLocal)
     const pd = planDistance(c, supportLocal.s, supportLocal.t)
     if (pd > c.clearRadius) continue
-    const floor = floorAt(c, supportLocal.s) + FLOOR_LIFT
+    const floor = springBed(c, wx, wz, floorAt(c, supportLocal.s) + FLOOR_LIFT)
     let inCavity = pd <= 0
     if (!inCavity && pd <= CAVITY_WALL_REACH && floor <= h + 0.15) {
       const maxCrown = floor + Math.max(c.tunnelHeight, c.chamberHeight) + 2.5

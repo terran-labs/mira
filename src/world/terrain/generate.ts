@@ -24,10 +24,10 @@
  */
 import { createPfbmRow, createPperlinRow, fillPperlinRow, hash2, perlin, pfbm, pfbmAtX, phash2, pperlin, pperlinAtX, preparePfbmRow, preparePperlinRow, pridged, ridged, rng, smoothstep, subSeed, type PperlinRow } from './noise'
 import { type LavaFeatures, type Vent, summitLakeDepth, LAKE_DEPTH, lavaPass, ventsPass } from './lava'
-import { forestPass, onCliffFace, TREE_STRIDE } from './forest'
+import { forestKindsPlanted, forestPass, onCliffFace, TREE_STRIDE } from './forest'
 import { sierraBasinPass } from './glacialBasin'
 import { usesGlacialBasinPasses } from './worldTraits'
-import { cliffShelterPass } from './caves/cliffShelter'
+import { cliffShelterPass, findMultiLakeCliffShelter } from './caves/cliffShelter'
 import { type MonumentPlacement, monumentPass } from './monumentLayout'
 import { type ArchPlacement, archPass } from './archLayout'
 import { type ArchitecturePlacement, architecturePass } from './architectureLayout'
@@ -37,15 +37,16 @@ import { archipelagoCascadesPass } from './archipelagoCascades'
 import type { CavernPlacement } from './caves/cavernShape'
 import type { WaterBody } from '../water/waterBody'
 import { type InlandLake, inlandLakesPass } from './inlandLakes'
-import { cavernPass } from './caves/cavernLayout'
+import type { MarsRock } from './marsRockLayout'
+import { cavernPass, carveCavern, surveyCavernSites } from './caves/cavernLayout'
 import { seaCavesPass } from './caves/seaCaveLayout'
 import { alpineTurnoutPass } from './alpineTurnout'
 import { alpineAscentPass, type AlpineAscentRegion } from './alpineAscent'
 import { alpineLandformPass } from './alpineLandform'
 import { alpineGeomorphPass } from './alpineGeo/pass'
 import { type Road, roadsPass } from './roads'
-import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, type TerrainSettings } from './settings'
-import { massifRelief } from './massif'
+import { KIND_ALPINE, KIND_DESERT, KIND_VOLCANIC, LOOK_ALPINE, alpineRevision, hasMarsOceans, isLandlocked, massifArchetype, terrainCellStep, type TerrainSettings } from './settings'
+import { crownHeight, crownReach, hasGlassCrown, massifRelief } from './massif'
 import { graniteBench } from './alpineGranite'
 import type { FireHistory } from './fireHistory'
 import { LOOK_BADLANDS, LOOK_KALRAITH, badlandsProvinces, kalraithObsidianGeology, obsidianCleavageProfile, type BadlandsProvinces, type KalraithObsidianGeology } from './regionalGeology'
@@ -346,10 +347,14 @@ export interface TerrainData {
   treePlan?: Float32Array
   /** One seed-driven landmark placement for this world, if placed. See monument.ts. */
   monument?: MonumentPlacement | null
-  /** Seed-driven mountain spring caves placed at non-overflow river sources. See springCaves.ts. */
+  /** Open spring footprints for liquid queries and scatter clearance. Real outlets live in caverns. */
   caves?: SpringCavePlacement[]
   /** The prototype cavern cut into a hillside, with the ground it replaced. See caves/cavernLayout.ts. */
   caverns?: CavernPlacement[]
+  /** Original exclusion shapes for the seeded Fire groves. No terrain buffers. */
+  firePlantingSites?: CavernPlacement[]
+  /** Rock transforms on the original Martian surface, shared by drawing and collision. */
+  marsRocks?: MarsRock[]
   /**
    * The world's bodies of water, listed outright by a pass that makes them (the inland lakes).
    * Absent on worlds whose bodies are derived from their sea, lake and pools (water/waterBody.ts).
@@ -1413,6 +1418,9 @@ function evalShapeHeight(L: TerrainLayout, s: TerrainSettings, x: number, z: num
   if ((L.massif && !s.dry && r < rc * 1.35) || (!L.massif && r < rho * 2.2)) {
     h = evalSummit(L, s, v, S, ux, uz, r, gentle, rc, rho, h)
   }
+  if (L.massif === 1 && r < crownReach(v) && hasGlassCrown(L, s)) {
+    h = crownHeight(L, ux, uz, r, s.roughness, h)
+  }
 
   // --- Spawn pads: flat ground near the coast --------------------------------------------
   // Every pad is on the spawn ring, so only samples near that ring need the search.
@@ -1634,7 +1642,9 @@ export const ridgeSmoothPass: TerrainPass = {
     for (let pass = 0; pass < passes; pass++) {
       const input = pass === 0 ? src : dst
       const output = pass === 0 ? dst : src
-      for (let iz = 0; iz < period; iz++) {
+      const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+    for (let iz = 0; iz < period; iz++) {
         const zm = iz === 0 ? period - 1 : iz - 1
         const zp = iz === period - 1 ? 0 : iz + 1
         const rowM = zm * period
@@ -1693,7 +1703,9 @@ export const ridgeSmoothPass: TerrainPass = {
       roadSrc = new Float32Array(period * period)
       const roadDst = new Float32Array(period * period)
       roadZone = new Uint8Array(period * period)
-      for (let iz = 0; iz < period; iz++) {
+      const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+    for (let iz = 0; iz < period; iz++) {
         const hRow = iz * n
         const sRow = iz * period
         for (let ix = 0; ix < period; ix++) {
@@ -1716,7 +1728,9 @@ export const ridgeSmoothPass: TerrainPass = {
       for (let pass = 0; pass < 2; pass++) {
         const input = pass === 0 ? roadSrc : roadDst
         const output = pass === 0 ? roadDst : roadSrc
-        for (let iz = 0; iz < period; iz++) {
+        const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
+    for (let iz = 0; iz < period; iz++) {
           const zm = iz === 0 ? period - 1 : iz - 1
           const zp = iz === period - 1 ? 0 : iz + 1
           const rowM = zm * period, rowC = iz * period, rowP = zp * period
@@ -1812,6 +1826,8 @@ export const ridgeSmoothPass: TerrainPass = {
       }
     }
 
+    const preSmooth = data.trees.length > 0 ? heights.slice() : null
+
     for (let iz = 0; iz < period; iz++) {
       const hRow = iz * n
       const sRow = iz * period
@@ -1882,29 +1898,43 @@ export const ridgeSmoothPass: TerrainPass = {
 
     // Re-apply the #917 cliff-face cull against smoothed heights without making `heights`
     // depend on `treeCover` or mutating `data.treePlan`, keeping every surviving tree off
-    // cliff faces while preserving original slots and planner occupancy verbatim.
+    // cliff faces and seated on any smoothed height delta (#1383) while preserving original
+    // slots and planner occupancy verbatim.
     if (data.trees.length > 0) {
       const trees = data.trees
       const count = trees.length / TREE_STRIDE
       const slots = data.treeOriginalSlots
-      const sampleAt = (wx: number, wz: number): number => {
+      const sampleFrom = (grid: Float32Array, wx: number, wz: number): number => {
         let gx = (wx + half) / cell, gz = (wz + half) / cell
         gx = gx < 0 ? 0 : gx > period - 0.0001 ? period - 0.0001 : gx
         gz = gz < 0 ? 0 : gz > period - 0.0001 ? period - 0.0001 : gz
         const ix = Math.floor(gx), iz = Math.floor(gz)
         const fx = gx - ix, fz = gz - iz
         const r0 = iz * n, r1 = (iz + 1) * n
-        const h00 = heights[r0 + ix], h10 = heights[r0 + ix + 1]
-        const h01 = heights[r1 + ix], h11 = heights[r1 + ix + 1]
+        const h00 = grid[r0 + ix], h10 = grid[r0 + ix + 1]
+        const h01 = grid[r1 + ix], h11 = grid[r1 + ix + 1]
         return fx + fz <= 1
           ? h00 + (h10 - h00) * fx + (h01 - h00) * fz
           : h11 + (h01 - h11) * (1 - fx) + (h10 - h11) * (1 - fz)
       }
+      const sampleAt = (wx: number, wz: number): number => sampleFrom(heights, wx, wz)
+      const plan = data.treePlan
       const keepIdx = new Uint16Array(count)
       let kept = 0
       for (let i = 0; i < count; i++) {
         const at = i * TREE_STRIDE
-        if (onCliffFace(sampleAt, trees[at], trees[at + 1], trees[at + 2])) continue
+        const x = trees[at], z = trees[at + 2]
+        const dh = preSmooth ? sampleFrom(heights, x, z) - sampleFrom(preSmooth, x, z) : 0
+        const nextY = dh !== 0 ? trees[at + 1] + dh : trees[at + 1]
+        if (onCliffFace(sampleAt, x, nextY, z)) continue
+        if (dh !== 0) {
+          trees[at + 1] = nextY
+          if (plan) {
+            const origSlot = slots ? slots[i] : i
+            const planAt = origSlot * TREE_STRIDE
+            if (planAt + 1 < plan.length) plan[planAt + 1] = nextY
+          }
+        }
         keepIdx[kept++] = i
       }
       if (kept < count) {
@@ -1953,12 +1983,13 @@ function now(): number {
 
 export function generateTerrain(seed: number, settings: TerrainSettings, options: GenerateOptions = {}): TerrainData {
   // The planet size setting picks the tile, 1024 to 4096 m in 256 m steps (shared/protocol.ts
-  // tileSize, which the room server uses too), always at 4 m cells.
+  // tileSize, which the room server uses too), at 4 m (default) or 2 m cells (terrain.gridStep).
   const size = options.size ?? tileSize(settings.planetSize)
-  const resolution = options.resolution ?? Math.round(size / 4) + 1
+  const terrainSettings = { ...terrainGenerationSettings(settings) }
+  const targetCell = terrainCellStep(terrainSettings)
+  const resolution = options.resolution ?? Math.round(size / targetCell) + 1
   const timings: Record<string, number> = {}
   let t = now()
-  const terrainSettings = { ...terrainGenerationSettings(settings) }
   const layout = computeLayout(seed | 0, terrainSettings, size)
   timings.layout = now() - t
   const data: TerrainData = {
@@ -1977,9 +2008,23 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
   }
   // Composed through `passesForWorld(data)` from core world traits (rev 0 & rev 1 identical).
   const passes = options.passes ?? passesForWorld(data)
+  let forestGround: TerrainData | undefined
   for (const pass of passes) {
     t = now()
-    pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
+    // The multi-lake forest seeds its groves on the original lake banks.
+    // Keep the planning surface local to generation, out of the worker result.
+    if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
+        alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
+      forestGround = surveyCavernSites(data)
+      const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
+      if (cliff) {
+        carveCavern(forestGround, cliff)
+        forestGround.caverns!.push(cliff)
+      }
+      seaCavesPass.run(forestGround)
+    }
+    if (pass === forestPass && forestGround) forestPass.plant(forestGround, data)
+    else pass.run(data, options.onPass && (() => options.onPass!(pass.name)))
     timings[pass.name] = now() - t
     options.onPass?.(pass.name)
   }

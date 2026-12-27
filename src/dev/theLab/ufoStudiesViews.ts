@@ -60,9 +60,13 @@ export class UfoViews {
   sharedDraws = 3
   /** Last measured CPU time of the frame's draws, ms. */
   frameMs = 0
+  gpuMs = 0
+  private readonly gpuTimer?: THREE.GPUTimer
+  private nextSample = 0
 
-  constructor(forceWebGL: boolean, signal: AbortSignal, trackTimestamp = false) {
-    this.renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL, trackTimestamp })
+  constructor(forceWebGL: boolean, signal: AbortSignal, gpuTiming = false) {
+    this.renderer = new THREE.WebGPURenderer({ antialias: true, forceWebGL })
+    if (gpuTiming) this.gpuTimer = new THREE.GPUTimer(this.renderer)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     this.renderer.toneMappingExposure = 0.9
     this.renderer.shadowMap.enabled = false
@@ -224,7 +228,18 @@ export class UfoViews {
       const depth = this.opaqueDepth.get(v)
       if (depth) this.drawOpaqueDepth(v, depth, w, h)
       this.renderer.setViewport(0, 0, w, h)
-      this.renderer.render(v.scene, v.camera)
+      const timer = now >= this.nextSample && this.sharedDraws === 0 ? this.gpuTimer : undefined
+      timer?.begin()
+      try { this.renderer.render(v.scene, v.camera) }
+      finally {
+        if (timer) {
+          this.nextSample = Infinity
+          void timer.end().then(sample => {
+            if (!this.disposed && sample) this.gpuMs = sample.delta
+          }).catch(() => { /* Timing is optional in the lab. */ })
+            .finally(() => { this.nextSample = performance.now() + 250 })
+        }
+      }
       v.surface.drawImage(backing, 0, 0, w, h, 0, 0, w, h)
       if (!v.canvas.dataset.drawn) v.canvas.dataset.drawn = 'true'
     }

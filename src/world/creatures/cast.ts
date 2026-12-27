@@ -12,12 +12,17 @@
  */
 import { wrapDelta } from '../../../shared/wrap'
 import { drain, type SliceStep } from '../../core/sliced'
+import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
+import { CANON_CAST_FEATURES, isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { Arrival } from './arrival'
+import { BIGFOOT_CAST } from './bigfootAlpine'
 import { DRYLANDS_CAST } from './drylandFauna'
+import { LIZARDS } from './drylandFauna/lizards'
 import { GLACIAL_RESIDENTS_RECIPE, type GlacialResidentsHandle } from './glacialFauna'
 import { ICE_FAMILY } from './iceFauna'
 import type { Whereabouts } from './meet'
+import type { CreatureGroup } from './plan'
 import { MIRE_CAST } from './mireFauna'
 import { CHIME_CAST } from './obsidianFauna/chimeSite'
 import { TROPIC_SEA_FAMILY } from './seaFauna'
@@ -46,11 +51,12 @@ export interface CastFamily {
 /** Every family, in mount order. A new family adds its import above and one entry here. The ice animals come after the Yeti
  * and the bears, whose homes they keep off. */
 export const CAST: readonly CastFamily[] = [
-  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, MIRE_CAST,
+  ALPINE_FAUNA_RECIPE, GLACIAL_RESIDENTS_RECIPE, ICE_FAMILY, VOLCANIC_CAST, DRYLANDS_CAST, LIZARDS, MIRE_CAST,
   CHIME_CAST,
   { id: 'waft', matches: MIRE_CAST.matches, create: gardenerSteps },
   TROPIC_SEA_FAMILY, TROPIC_SHORE_BIRDS,
   ALPINE_SKY_FAMILY,
+  BIGFOOT_CAST,
 ]
 
 export interface CastHandle extends CastMember {
@@ -65,9 +71,16 @@ export interface CastHandle extends CastMember {
   whereabouts(animal: string, t: number): Whereabouts | undefined
 }
 
+/** Check both Biome Canon permission and the family's own habitat predicate (#1296). */
+function familyPermitted(family: CastFamily, data: Pick<TerrainData, 'settings'>): boolean {
+  const feature = CANON_CAST_FEATURES[family.id]
+  if (feature && !isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), feature)) return false
+  return family.matches(data)
+}
+
 /** True when any family suits this world. */
 export function hasCast(data: Pick<TerrainData, 'settings'>, cast: readonly CastFamily[] = CAST): boolean {
-  for (let i = 0; i < cast.length; i++) if (cast[i].matches(data)) return true
+  for (let i = 0; i < cast.length; i++) if (familyPermitted(cast[i], data)) return true
   return false
 }
 
@@ -79,6 +92,22 @@ export function besideResidents(ctx: WorldFaunaContext, { plans }: GlacialReside
     clear: (x, z, r) => (ctx.clear?.(x, z, r) ?? true)
       && !homes.some(home => home && Math.hypot(wrapDelta(x, home.x, size), wrapDelta(z, home.z, size)) < home.spec.home.radius + r),
   }
+}
+
+/** Keep the forest walk, including detours, outside the valley animals' walking
+ * grounds. Their visits use the same grids. Current poses depend on arrival time. */
+export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, groups: CreatureGroup[]): NonNullable<WorldFaunaContext['clear']> {
+  const { data } = ctx
+  const clear = ctx.clear ?? ((x, z, r) => !forestOccupancy(data).overlaps(x, z, r))
+  const homes = groups.flatMap(({ grid, members }) => {
+    // Include the reach of a lowered muzzle beyond the body centre.
+    const reach = (m: typeof members[number]) => 1.15 * m.spec.scale
+    if (!grid) return members.map(m => ({ x: m.x, z: m.z, radius: reach(m) }))
+    const half = grid.n * grid.cell / 2
+    return [{ x: grid.corner[0] + half, z: grid.corner[1] + half, radius: half + Math.max(...members.map(reach)) }]
+  })
+  return (x, z, r) => clear(x, z, r) && !homes.some(h =>
+    Math.hypot(wrapDelta(x, h.x, data.size), wrapDelta(z, h.z, data.size)) < h.radius + r)
 }
 
 /**
@@ -95,7 +124,7 @@ export function createCast(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
 
 /** `createCast`, a piece at a time (#866). Closed early, it takes back the families it had mounted. */
 export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] = CAST): Generator<SliceStep, CastHandle | undefined> {
-  const suited = cast.filter(family => family.matches(ctx.data))
+  const suited = cast.filter(family => familyPermitted(family, ctx.data))
   if (!suited.length) return undefined
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let here: WorldFaunaContext = { ...ctx, arrival }
@@ -106,7 +135,10 @@ export function* castSteps(ctx: WorldFaunaContext, cast: readonly CastFamily[] =
     for (const family of suited.slice().sort((a, b) => turn(b) - turn(a))) {
       yield
       try {
-        const made = family.create(here), member = Symbol.iterator in made ? yield* made : made
+        const habitat = family === BIGFOOT_CAST && alpine
+          ? { ...here, clear: besideValley(here, [...alpine.creatures.groups, ...alpine.smallCreatures.groups]) }
+          : here
+        const made = family.create(habitat), member = Symbol.iterator in made ? yield* made : made
         mounted.set(family, member)
         if (family === ALPINE_FAUNA_RECIPE) alpine = member as WorldFaunaHandle
         if (family === GLACIAL_RESIDENTS_RECIPE) here = besideResidents(here, glacial = member as GlacialResidentsHandle)

@@ -84,7 +84,12 @@ export function createGrove(scene: THREE.Scene, sampler: HeightSampler, keepOut:
   }
 
   const physics = new AstraFloraPhysics(world, size)
-  physics.setSites(size, sites.filter(p => p.trunkRadius > 0).map(p => ({ x: p.x, y: p.y, z: p.z, radius: p.trunkRadius, height: p.trunkHeight })), [])
+  physics.setSites(size, sites.filter(p => p.trunkRadius > 0).map(p => {
+    const close = batches[KINDS.indexOf(p.kind)][0].mesh.geometry
+    if (!close.boundingBox) close.computeBoundingBox()
+    const crownTop = close.boundingBox!.max.y * p.scale
+    return { x: p.x, y: p.y, z: p.z, radius: p.trunkRadius, height: Math.min(crownTop, Math.max(1.55, p.trunkHeight)), crownTop }
+  }), [])
 
   const order: Item[] = [], warm: THREE.InstancedMesh[] = []
   const matrix = new THREE.Matrix4(), frustum = new THREE.Frustum(), view = new THREE.Matrix4(), ball = new THREE.Sphere(), ahead = new THREE.Vector3()

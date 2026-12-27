@@ -135,7 +135,10 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
   return spot
 }
 
-function makeFish({ group, coat, later }: SeaStage, i: number): Puffer {
+/** The parts of the stage a circle needs. SolarForge draws one without the rest (vignettes/tropicReef.ts). */
+type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'>
+
+function makeFish({ group, coat, later }: CircleStage, i: number): Puffer {
   const nest = new THREE.Group()
   nest.name = `Pufferfish circle ${i}`
   nest.visible = false
@@ -174,7 +177,7 @@ function hide(f: Puffer) {
   f.hover.setScalar(0)
 }
 
-export function* sandCircles(stage: SeaStage) {
+export function* sandCircles(stage: CircleStage) {
   const fish: ReturnType<typeof makeFish>[] = []
   for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
   const asked = new THREE.Vector3()

@@ -1,6 +1,7 @@
 import * as T from 'three/webgpu'
 import { retire } from '../../core/retire'
 import { DEFAULT_TRIM } from '../../../shared/protocol'
+import { SIGNATURE_TINTS } from '../tints'
 import type { ReyDetail } from './detail'
 import { ReyDrape } from './drape'
 import { ReyMotion, type ReyMotionInput } from './motion'
@@ -146,8 +147,11 @@ export class ReyRig {
   }
 
   setColors(body: string, accent: string, trim?: string): string {
-    // The fleet starts blue. Keep the stored palette intact when switching vehicles.
-    const standard = body === '#1768b4' && accent === '#49e6ff'
+    // Both factory palettes mean stock Rey. Omega's black accent is for its
+    // fittings, but a player can still choose a dark skin with a custom pair.
+    const omega = SIGNATURE_TINTS.omega
+    const standard = (body === '#1768b4' && accent === '#49e6ff')
+      || (body === omega.body && accent === omega.accent)
     const armor = standard ? '#f2e5cf' : body
     const skin = standard ? '#ef7719' : accent
     const boot = !trim || trim === DEFAULT_TRIM ? '#b1a89a' : trim

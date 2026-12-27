@@ -160,7 +160,7 @@ export class CloudTemporal extends Node {
   private readonly targets = [new RenderTarget(), new RenderTarget()]
   private readonly material = new NodeMaterial()
   private readonly quad = new QuadMesh(this.material)
-  private readonly size = new Vector2()
+  private readonly bufferSize = new Vector2()
   private readonly valid = uniform(0)
   private readonly weight = uniform(0)
   private readonly gamma = uniform(1)
@@ -182,7 +182,7 @@ export class CloudTemporal extends Node {
 
   constructor(
     private readonly current: N,
-    private readonly depth: N,
+    private readonly sceneDepth: N,
     private readonly camera: CameraNodes,
     private readonly scale: number,
     private readonly clouds: CloudInputs,
@@ -206,8 +206,8 @@ export class CloudTemporal extends Node {
   updateBefore(frame: N): undefined {
     if (!this.enabled) return
     const renderer = frame.renderer
-    renderer.getDrawingBufferSize(this.size)
-    const w = Math.max(1, Math.floor(this.size.x * this.scale)), h = Math.max(1, Math.floor(this.size.y * this.scale))
+    renderer.getDrawingBufferSize(this.bufferSize)
+    const w = Math.max(1, Math.floor(this.bufferSize.x * this.scale)), h = Math.max(1, Math.floor(this.bufferSize.y * this.scale))
     const previous = this.targets[this.read], next = this.targets[1 - this.read]
     // invSize is the texel of this frame's march, which the neighbourhood taps step by. The history is
     // read by screen position, never by texel, so its own size does not enter the shader.
@@ -249,7 +249,7 @@ export class CloudTemporal extends Node {
 
   setup(builder: N): N {
     this.current.build(builder)
-    this.depth.build(builder)
+    this.sceneDepth.build(builder)
     const webgpuDepth = builder.renderer.coordinateSystem === WebGPUCoordinateSystem || builder.renderer.reversedDepthBuffer === true
     const linearDepth = (rawDepth: N): N => {
       const cz = webgpuDepth ? rawDepth : rawDepth.mul(2).sub(1)
@@ -264,7 +264,7 @@ export class CloudTemporal extends Node {
       const value = channels(c)
       return value.mul(value)
     }
-    const sampleDepthFn = (at: N) => this.depth.sample(at).level(0).r
+    const sampleDepthFn = (at: N) => this.sceneDepth.sample(at).level(0).r
     // Keep depthNode and fragmentNode self-contained (never call .toVar() in outer Node.setup()):
     // outer .toVar() statements attach to the caller's RenderPipeline flow and leak dead full-res
     // depth textureLoad + linearDepth work onto every screen pixel of the composite pass.

@@ -5,7 +5,8 @@
 set -eu
 SHA="$(git -C "$HOME/mira" rev-parse -q --verify "$1^{commit}")" || { echo "$1 is not on Nexus; ship it first" >&2; exit 2; }
 DEST="$HOME/mira-builds/${SHA:0:9}"
-[ ! -f "$DEST/dist/build.json" ] || { echo "$DEST"; exit 0; }
+# The touch says that it is wanted again: nexus-tidy.py removes a build two hours after it was made or last asked for.
+[ ! -f "$DEST/dist/build.json" ] || { touch "$DEST"; echo "$DEST"; exit 0; }
 if [ -z "${NEXUS_INNER:-}${NEXUS_NESTED:-}" ]; then
   . "$HOME/mira-runner/nexus-lanes.sh"
   queue_only run "$1" "build-${SHA:0:9}" -- "~/mira-runner/nexus-build.sh $1"

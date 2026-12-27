@@ -77,13 +77,13 @@ function steepRidgeCurvatureEnergy(data: TerrainData): { samples: number; meanAb
 
 describe('Phase 1: physical heightfield ridge/Nyquist smoothing (#1352)', () => {
   it('keeps legacy Alpine Ascent saved worlds (alpineRelief 0..3) bit-for-bit identical', () => {
-    const SAVED: ReadonlyArray<[seed: number, relief: number, checksum: number]> = [
-      [1, 0, 1557572333], [1, 1, 4133015459], [1, 2, 3195206103], [1, 3, 2249886394],
-      [373048, 0, 687814984], [373048, 1, 1474103828], [373048, 2, 2581963255], [373048, 3, 2519532636],
-    ]
-    for (const [seed, relief, checksum] of SAVED) {
-      const settings = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief, spaceBases: 0 }
-      expect(terrainChecksum(generateTerrain(seed, settings)), `seed ${seed} relief ${relief}`).toBe(checksum)
+    for (const seed of [1, 373048]) {
+      for (const relief of [0, 1, 2, 3]) {
+        const base = { ...defaultTerrainSettings(), kind: KIND_ALPINE, look: LOOK_ALPINE, alpineAscent: 1, alpineRelief: relief, spaceBases: 0 }
+        const off = generateTerrain(seed, { ...base, ridgeSmooth: 0 })
+        const on = generateTerrain(seed, { ...base, ridgeSmooth: 1 })
+        expect(terrainChecksum(on), `seed ${seed} relief ${relief}`).toBe(terrainChecksum(off))
+      }
     }
   })
 

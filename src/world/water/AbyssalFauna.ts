@@ -125,6 +125,7 @@ import { paletteFor } from '../terrain/palettes'
 import { hasMarsOceans, terrainMarsOceans } from '../terrain/settings'
 import { cameraInWaterNode, liquidDaylight } from './daylight'
 import { coldOceanLook, newWaterProperties } from './waterProperties'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 
 /** How many creatures live in the deep: 0 none, 1 the default, 2 every one the world holds. */
 export const waterAbyssalFauna = defineParam({
@@ -657,14 +658,23 @@ export class AbyssalField {
   private emptyJ0 = NaN
   private emptyJ1 = NaN
 
-  constructor(private readonly water: FaunaWater, size: number, private look = 0) {
-    this.weights = hueWeights(look)
+  private look: number
+  private canonLook: number | undefined
+
+  constructor(private readonly water: FaunaWater, size: number, look?: number) {
+    this.look = look ?? 0
+    this.canonLook = look
+    this.weights = hueWeights(this.look)
     this.resize(size)
   }
 
   /** Forget every laid-out cell: the world, its sea or its look changed. */
-  clear(look = this.look): void {
-    this.look = look; this.weights = hueWeights(look)
+  clear(look?: number): void {
+    if (look !== undefined) {
+      this.look = look
+      this.canonLook = look
+    }
+    this.weights = hueWeights(this.look)
     this.cells.clear(); this.jellyCount = 0; this.mantaCount = 0
     this.homes.mantas.length = 0; this.homes.swarms.length = 0; this.surveyed = 0
     this.emptyI0 = NaN; this.emptyI1 = NaN; this.emptyJ0 = NaN; this.emptyJ1 = NaN
@@ -729,7 +739,14 @@ export class AbyssalField {
 
   private layOut(i: number, j: number): FaunaCell {
     // Both Search and drawing can ask for cells while the water field is still pending.
-    if (coldOceanLook(this.look)) return { jellies: [], mantas: [] }
+    // Synthetic water-only callers that omit `look` resolve as marine ocean (3); explicit world looks use their canon row.
+    const checkLook = this.canonLook ?? 3
+    if (
+      coldOceanLook(checkLook) ||
+      !isFeaturePermitted(resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }), 'fauna:abyssal-fauna')
+    ) {
+      return { jellies: [], mantas: [] }
+    }
     const key = j * this.perSide + i
     const ceiling = this.passages ? this.passages.sea - this.passages.depth[key] : Infinity
     return layoutCell(this.water, -this.size / 2 + i * this.cell, -this.size / 2 + j * this.cell, this.cell, Math.imul(key + 1, 0x85ebca6b) ^ this.look, this.weights, ceiling)
@@ -1174,10 +1191,10 @@ export class AbyssalFauna {
   private sinceKey = 0
 
   constructor(private readonly scene: T.Scene, private readonly terrain: FaunaTerrain, private readonly camera: T.Camera) {
-    this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.() ?? 0)
+    this.field = new AbyssalField(terrain, terrain.wrapSize ?? terrain.size ?? 2048, terrain.lookIndex?.())
     this.lastMapKey = terrain.mapColourKey?.() ?? ''
     this.lastLookIdx = terrain.lookIndex?.() ?? 0
-    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.() ?? 0) })
+    this.unsubscribe = terrain.onRegenerate?.(() => { clearFaunaFlashes(); this.field.clear(terrain.lookIndex?.()) })
 
     // Precompute frame-constant night smoothstep, base emission, -1/range, and daylight factor on CPU.
     const envVec = new T.Vector3(0.055, -1 / 14, 0.94)
@@ -1515,9 +1532,14 @@ export class AbyssalFauna {
 
   /** True when deep-sea fauna will actually run this frame and need vehicle stimuli. */
   needsStimuli(): boolean {
-    if (this.terrain.isFreshwaterSea?.() || coldOceanLook(this.lastLookIdx)) return false
+    const checkLook = this.terrain.lookIndex ? this.lastLookIdx : 3
+    if (
+      this.terrain.isFreshwaterSea?.() ||
+      coldOceanLook(checkLook) ||
+      !isFeaturePermitted(resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }), 'fauna:abyssal-fauna')
+    ) return false
     if (!(this.sinceKey <= 0 && waterAbyssalFauna.value > 0 && FAUNA_QUALITY[levelNumber(qualityLevel.value)] > 0)) return false
-    if (hasMarsOceans({ look: this.lastLookIdx, marsOceans: terrainMarsOceans.value })) return false
+    if (hasMarsOceans({ look: checkLook, marsOceans: terrainMarsOceans.value })) return false
     return !this.field.isWindowKnownEmpty(this.camera.position, this.terrain.wrapSize ?? this.terrain.size ?? 2048)
   }
 
@@ -1525,14 +1547,20 @@ export class AbyssalFauna {
   update(dt: number, stimuli: readonly FaunaStimulus[], knownWaterLevel?: number): void {
     // A slider moving the sea changes the key every frame: lay out again once it has settled.
     const mapKey = this.terrain.mapColourKey?.() ?? ''
-    const lookIdx = this.terrain.lookIndex?.() ?? 0
+    const explicitLook = this.terrain.lookIndex?.()
+    const lookIdx = explicitLook ?? 0
+    const checkLook = explicitLook ?? 3
     const freshWater = !!this.terrain.isFreshwaterSea?.()
     if (mapKey !== this.lastMapKey || lookIdx !== this.lastLookIdx || freshWater !== this.freshWater) {
       this.lastMapKey = mapKey; this.lastLookIdx = lookIdx
-      this.sinceKey = 0.4; this.field.clear(lookIdx)
+      this.sinceKey = 0.4; this.field.clear(explicitLook)
       this.freshWater = freshWater
     }
-    if (freshWater || coldOceanLook(lookIdx)) {
+    const canonAllowed = isFeaturePermitted(
+      resolveBiomeContext({ settings: { look: checkLook }, seaKind: 1, seaFrozen: false }),
+      'fauna:abyssal-fauna',
+    )
+    if (freshWater || coldOceanLook(checkLook) || !canonAllowed) {
       this.share = 0
       for (const mesh of this.meshList) {
         mesh.geometry.instanceCount = 0

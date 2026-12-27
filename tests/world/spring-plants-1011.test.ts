@@ -102,7 +102,9 @@ it('forest trunks present upright sides that cannot act as ramps', () => {
   kinds.forEach((species, i) => { trees[i * TREE_STRIDE + 3] = 1; trees[i * TREE_STRIDE + 4] = species })
   for (const i of kinds.keys()) {
     const out = [{}, {}] as unknown as NonNullable<Parameters<typeof treeSolidsOf>[5]>
-    expect(treeSolidsOf({ trees, treeOriginalSlots: undefined, seed: 1 }, i, 0, 0, false, out)).toBe(1)
+    const count = treeSolidsOf({ trees, treeOriginalSlots: undefined, seed: 1 }, i, 0, 0, false, out)
+    expect(count).toBeGreaterThan(0)
+    for (const piece of out.slice(1, count)) expect(piece.y - piece.half).toBeGreaterThanOrEqual(1.55 - 1e-6)
     expect(out[0].shape).toBe('cylinder')
   }
 })

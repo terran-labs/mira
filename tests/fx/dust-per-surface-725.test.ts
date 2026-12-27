@@ -108,6 +108,7 @@ function standIn(kind: string) {
     prevPos: new T.Vector3(), currPos: new T.Vector3(),
     input: { x: 0, y: 1, z: 1, brakes: false, special: false }, colors: { accent: '#40c0ff' },
     wheelsGrounded: hovers ? 0 : 4, wingsOpen: false, landedThisStep: false, landingImpact: 0,
+    liquidAir: () => (kind === 'hovercraft' ? 'cushion' : kind === 'jet' ? 'downwash' : null),
     ...(hovers ? {} : { getWheelEffects() { contacts.forEach((c, i) => c.point.set(object.position.x + offsets[i][0], 0, object.position.z + offsets[i][1])); return contacts } }),
     drive(dt: number) { x += speed * dt; object.position.set(x, y, z) },
   }

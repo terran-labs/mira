@@ -81,7 +81,7 @@ test('summarizePairedRounds cancels load swings between rounds and emits clean r
   const notes = [
     '## Mira v26.11.2908', '', 'Deck line.', '', 'Public release at 12:37pm Pacific on 29 November 2026, live at https://mira.cc/.', '',
     '### The story so far', '', 'Story.', '', '### Features', '', '- Feature.', '', '### Fixes', '', '- Fix.', '',
-    '### Play', '', 'Open https://mira.cc/.', '', '### Known issues', '', '- None.',
+    '### Handling', '', '- Unchanged.', '', '### Play', '', 'Open https://mira.cc/.', '', '### Known issues', '', '- None.',
   ].join('\n')
   const updated = upsertPerformanceSection(notes, md)
   const rendered = renderNotes(updated, row)

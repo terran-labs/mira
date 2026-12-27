@@ -78,6 +78,10 @@ export function groundFeatures(plan: SpaceBasePlan): {
       const a = p.points[0], b = p.points[1]
       const l = Math.hypot(a[0] - b[0], a[2] - b[2]) || 1
       ramps.push({ toe: [a[0], a[2]], dir: [(a[0] - b[0]) / l, (a[2] - b[2]) / l], halfWidth: p.halfWidth, toeHeight: p.groundEntry ? a[1] : undefined, pts: p.points })
+    } else if (p.kind === 'spire' && p.y === 0 && plan.palette.id === 'moon') {
+      // The freestanding lunar masts are outside the central plinth. Grade the full
+      // fin footprint and refuse a shelf that would leave either on a cliff edge.
+      terraces.push({ x: p.x, z: p.z, r: p.baseRadius * 1.5 })
     } else if ((p.kind === 'deck' || p.kind === 'plinth' || p.kind === 'dome') && p.y < 1.5 && Math.hypot(p.x, p.z) > 1) {
       const r = p.kind === 'plinth' ? p.topRadius : p.radius
       terraces.push({ x: p.x, z: p.z, r })

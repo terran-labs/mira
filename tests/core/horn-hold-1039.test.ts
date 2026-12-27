@@ -12,10 +12,18 @@ describe('holding the horn', () => {
   })
   afterEach(() => { vi.unstubAllGlobals() })
 
-  it('lasts from the press to the release, however often the key repeats', () => {
-    key('keydown', 'KeyT'); key('keydown', 'KeyT', { repeat: true }); key('keydown', 'KeyW'); key('keyup', 'KeyW')
+  it('ignores the scope key T, including while H is held', () => {
+    key('keydown', 'KeyT'); key('keyup', 'KeyT')
+    expect(said).toEqual([])
+    key('keydown', 'KeyH'); key('keydown', 'KeyT'); key('keyup', 'KeyT')
     expect(said).toEqual(['on'])
-    key('keyup', 'KeyT')
+    key('keyup', 'KeyH')
+    expect(said).toEqual(['on', 'off'])
+  })
+  it('lasts from the press to the release, however often the key repeats', () => {
+    key('keydown', 'KeyH'); key('keydown', 'KeyH', { repeat: true }); key('keydown', 'KeyW'); key('keyup', 'KeyW')
+    expect(said).toEqual(['on'])
+    key('keyup', 'KeyH')
     expect(said).toEqual(['on', 'off'])
   })
   // Bug caught: a horn left on because the key came up where the game could not see it.
@@ -29,21 +37,21 @@ describe('holding the horn', () => {
     ]
     for (const end of ends) {
       said.length = 0
-      key('keydown', 'KeyT'); end()
+      key('keydown', 'KeyH'); end()
       expect(said).toEqual(['on', 'off'])
-      key('keyup', 'KeyT')
+      key('keyup', 'KeyH')
       expect(said).toHaveLength(2)
     }
-    input.suspended = true; said.length = 0; key('keydown', 'KeyT')
+    input.suspended = true; said.length = 0; key('keydown', 'KeyH')
     expect(said).toEqual([])
   })
   it('starts again on a press whose last release was lost', () => {
-    key('keydown', 'KeyT'); key('keydown', 'KeyT')
+    key('keydown', 'KeyH'); key('keydown', 'KeyH')
     expect(said).toEqual(['on', 'off', 'on'])
   })
   // Bug caught: one of two hands letting go cutting the other's horn.
   it('goes on while anything still holds it', () => {
-    key('keydown', 'KeyT'); input.pressHorn('touch'); key('keyup', 'KeyT')
+    key('keydown', 'KeyH'); input.pressHorn('touch'); key('keyup', 'KeyH')
     expect(said).toEqual(['on'])
     input.releaseHorn('touch')
     expect(said).toEqual(['on', 'off'])

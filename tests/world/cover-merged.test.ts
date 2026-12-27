@@ -4,6 +4,7 @@
 // drawing twice; the merge changing what is planted.
 import * as THREE from 'three/webgpu'
 import { describe, expect, it } from 'vitest'
+import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired, retiredCounts } from '../../src/core/retire'
 import { COVER_LEVELS, GroundCover, MergedCover } from '../../src/world/terrain/groundcover'
 import { generateTerrain } from '../../src/world/terrain/generate'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -398,5 +399,75 @@ describe('merged ground cover draw', () => {
       cover.uploadCover(renderer)
       assertExactMips()
     } finally { cover.dispose() }
+  })
+
+  // #1133: GroundCover.disposeLayers() retired the old merged mesh and then immediately called
+  // merged.dispose(), which disposed the merged material synchronously. Three's onMaterialDispose
+  // freed the render object and its pipeline before the replacement meadow could draw and reuse it.
+  it('holds the merged grass material until retire() frees the old mesh, then disposes every retired material (#1133)', () => {
+    clearRetired()
+    const { cover } = coverAt(true)
+    try {
+      const oldMesh = cover.mergedDraw!.mesh
+      const oldMaterial = oldMesh.material as THREE.Material
+      let meshDisposed = 0
+      let matDisposed = 0
+      oldMesh.addEventListener('dispose', () => { meshDisposed++ })
+      oldMaterial.addEventListener('dispose', () => { matDisposed++ })
+
+      // Simulate Three holding a RenderObject whose pipeline currently has only oldMesh as a user.
+      const pipeline = { usedTimes: 1 }
+      const ro = { object: oldMesh }
+      const renderObjects = new Set([ro])
+      const pipelines = new Map([[ro, { pipeline }]])
+      const renderer: RetireRenderer = {
+        _objects: { _renderObjects: renderObjects },
+        _pipelines: { has: (o: object) => pipelines.has(o as typeof ro), get: (o: object) => pipelines.get(o as typeof ro)! },
+      }
+
+      cover.rebuild()
+      expect(cover.mergedDraw!.mesh).not.toBe(oldMesh)
+      expect(oldMesh.parent).toBeNull()
+      // Neither the retired mesh nor its material may be disposed before the replacement has drawn.
+      expect(meshDisposed, 'retired merged mesh disposed synchronously on rebuild').toBe(0)
+      expect(matDisposed, 'retired merged material disposed synchronously on rebuild').toBe(0)
+
+      // While oldMesh is still the sole user of its pipeline, retire() keeps both mesh and material alive.
+      for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
+      expect(retiredCounts().kept).toBe(1)
+      expect(meshDisposed).toBe(0)
+      expect(matDisposed).toBe(0)
+
+      // Once the replacement merged mesh draws and takes a reference to the shared pipeline,
+      // retire() frees the old mesh and its material on the next sweep.
+      pipeline.usedTimes = 2
+      for (let i = 0; i < KEPT_SWEEP_FRAMES; i++) freeRetired(renderer)
+      expect(meshDisposed).toBe(1)
+      expect(matDisposed).toBe(1)
+      expect(retiredCounts()).toEqual({ pending: 0, kept: 0 })
+
+      // Over several consecutive replantings with no exclusive pipeline holder, every retired
+      // mesh and material is freed after RETIRE_FRAMES with zero leaks.
+      let freedMats = 0
+      for (let step = 0; step < 5; step++) {
+        const prevMat = cover.mergedDraw!.mesh.material as THREE.Material
+        prevMat.addEventListener('dispose', () => { freedMats++ })
+        cover.rebuild()
+        expect(freedMats).toBe(step)
+        for (let f = 0; f < RETIRE_FRAMES; f++) freeRetired({})
+        expect(freedMats).toBe(step + 1)
+      }
+      expect(retiredCounts()).toEqual({ pending: 0, kept: 0 })
+
+      // Full GroundCover teardown disposes the live merged material immediately.
+      const finalMat = cover.mergedDraw!.mesh.material as THREE.Material
+      let finalDisposed = 0
+      finalMat.addEventListener('dispose', () => { finalDisposed++ })
+      cover.dispose()
+      expect(finalDisposed).toBe(1)
+    } finally {
+      cover.dispose()
+      clearRetired()
+    }
   })
 })

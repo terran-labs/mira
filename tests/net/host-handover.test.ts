@@ -210,13 +210,24 @@ describe('Room host handover while the host is away', () => {
 
   it('never hands host to a guest still in the lobby (not playing)', () => {
     const a = join('A', { 'game.rejoin': false })
-    const lobby = join('Lobby', {}, { play: false })
+    const lobby = join('Lobby')
+    send(lobby.peer, { type: 'race-ready', driving: false })
     const b = join('B')
     run(1000, [[a, 'play'], [lobby, 'play'], [b, 'play']])
     // Lobby joined before B, so it would be first in join order if it counted.
     run(5000, [[a, 'park'], [lobby, 'play'], [b, 'play']])
     expect(b.peer.hosts()).toEqual([b.id])
     expect(hostNow()).toBe(b.id)
+  })
+
+  it('hands host to a playing guest who said no to bots (#944: that switch is not absence)', () => {
+    const a = join('A', { 'game.rejoin': false })
+    const shy = join('Shy', {}, { play: false })
+    const b = join('B')
+    run(1000, [[a, 'play'], [shy, 'play'], [b, 'play']])
+    // Shy joined before B and is driving: first in join order, so host is theirs.
+    run(5000, [[a, 'park'], [shy, 'play'], [b, 'play']])
+    expect(hostNow()).toBe(shy.id)
   })
 
   it('does not hand host over on the first states after a wake from hibernation', () => {
@@ -269,7 +280,8 @@ describe('Room host handover while the host is away', () => {
   it('on host leave, passes host and lock to an active player over a held, paused, or lobby guest', () => {
     const a = join('A', { 'game.rejoin': true })
     const held = join('Held', {}, { resume: 'h'.repeat(32) })
-    const lobby = join('Lobby', {}, { play: false })
+    const lobby = join('Lobby')
+    send(lobby.peer, { type: 'race-ready', driving: false })
     const paused = join('Paused')
     const active = join('Active')
     send(a.peer, { type: 'lock', locked: true })

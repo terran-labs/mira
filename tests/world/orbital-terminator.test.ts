@@ -308,6 +308,7 @@ describe.each(['alpine', 'volcanic', 'archipelago'])('the light across %s from o
       const sun: Vec3 = [w.env.sunDirection.x, w.env.sunDirection.y, w.env.sunDirection.z]
       expect(sun[1]).toBeLessThan(SUN_SET_HEIGHT)
       // The furthest ground in view toward the sun: the planet's edge, as far round as the camera sees.
+      const R = 1 / curveFactor()
       const reach = horizonDip(R, ORBIT) * R * 0.98, bearing = Math.hypot(sun[0], sun[2])
       const there = localSunHeight(sun[0] / bearing * reach, sun[2] / bearing * reach, curveFactor(), sun)
       expect(there).toBeGreaterThan(0)

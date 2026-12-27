@@ -118,7 +118,8 @@ describe('bot cavern exploration, periodic hangouts & intriguing chatter (#516)'
     const terrain = {
       size: 512,
       wrapSize: 0,
-      heightAt: () => 18,
+      // The hill the cave runs into.
+      heightAt: (x: number) => x > 45 ? 40 : 18,
       data: { caverns: [cavern] },
     } as unknown as BotTerrain
 
