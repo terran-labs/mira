@@ -177,6 +177,19 @@ describe('players can hold or drive off', () => {
     expect(Math.abs(s.v.body.translation().x - x)).toBeLessThan(1)
   }, 60_000)
 
+  it.each([6, 8])('a small slab, %s m in radius, drops a buggy that stops at its very rim and keeps one that stops half way out', radius => {
+    // The owner asked for slabs that "tilt and players can slide off of", then found them too slippery. The bugs: a rim to park on, and ice that sheds whoever brakes.
+    const stays = (share: number): boolean => {
+      const s = scene('buggy', new THREE.Vector3(0, TOP + 1.6, 0), radius)
+      s.v.teleport(new THREE.Vector3(reach(s.plan) * share, TOP + s.v.restHeight() + 0.05, 0), -Math.PI / 2)
+      Object.assign(s.input.state, { brakes: true })
+      for (let t = 0; t < 12 && s.onFloe(); t += FIXED_DT) s.step()
+      return s.onFloe()
+    }
+    expect(stays(0.95), 'at the rim').toBe(false)
+    expect(stays(0.5), 'half way out').toBe(true)
+  }, 60_000)
+
   it.each(KINDS)('%s started where the link starts it stands on the widest slab, facing its nearest rim', kind => {
     // The bug: a start with no floor under it, or one that throws the vehicle off before anyone has touched the controls.
     const s = scene(kind, new THREE.Vector3(0, TOP + 5, 0), seaFloeGiant.value / 2)

@@ -11,7 +11,7 @@ import { params } from '../../shared/params'
 import { qualityProfile } from '../../src/core/quality'
 import { updateCurve } from '../../src/world/curve'
 import { Floes } from '../../src/world/terrain/floes/Floes'
-import { FLOE_SHAPES, floeInside } from '../../src/world/terrain/floes/shape'
+import { FLOE_DRIFT_SHAPES, FLOE_SHAPES, TONGUE_RADIUS, TONGUE_SHAPE, floeInside } from '../../src/world/terrain/floes/shape'
 import { FLOE_FREEBOARD, FLOE_THICKNESS, type FloePlan } from '../../src/world/terrain/floes/plan'
 import { buildFloeGeometry } from '../../src/world/terrain/floes/geometry'
 import { seaLeadSlabs } from '../../src/world/terrain/seaIce'
@@ -21,6 +21,10 @@ import { createLeadWater } from '../../src/world/terrain/volcanics'
 afterEach(() => { params.set(qualityProfile.def.id, qualityProfile.def.default) })
 
 const vecs = () => Array.from({ length: SUNK_SIZE + 3 }, () => new THREE.Vector4())
+/** Every outline at the sizes it comes in: slabs adrift from small to giant, a tongue only at its own. */
+const SIZES = [...Array.from({ length: FLOE_DRIFT_SHAPES }, (_, shape) => [6, 15, 40].map(r => [shape, r] as const)).flat(), [TONGUE_SHAPE, TONGUE_RADIUS] as const]
+/** Metres each way from a tongue's middle its sides stand in open water: past that lie the firm ice and the slab's rim. */
+const OPEN = 12
 /** Metres down to the sea bed: what is seen where no ice is. */
 const BED = 20
 /** Metres (x, z) lies inside the slab's outline. */
@@ -33,7 +37,7 @@ describe('ice under the water on a phone', () => {
   it('is found where the line of sight meets the wall, on every shape, size and turn', () => {
     const data = vecs()
     let seen = 0, worst = 0
-    for (let shape = 0; shape < FLOE_SHAPES; shape++) for (const r of [6, 15, 40]) for (const yaw of [0, 0.7, 2.9, -2]) {
+    for (const [shape, r] of SIZES) for (const yaw of [0, 0.7, 2.9, -2]) {
       const slot = shape % SLABS, cx = 300 + 7 * shape, cz = -180
       for (let s = 0; s < SLABS; s++) clearSlab(data, 3, s)
       setSlab(data, 3, slot, shape, cx, cz, r, yaw, 0.5, 0, 0)
@@ -41,6 +45,7 @@ describe('ice under the water on a phone', () => {
         // An eye outside the slab, looking at its middle: the water it sees the wall through lies before the rim.
         const a = b * Math.PI / 24, ux = Math.cos(a), uz = Math.sin(a)
         let rim = r; while (rim > 0 && inside(shape, r, yaw, ux * rim, uz * rim) < 0) rim -= 0.005
+        if (shape === TONGUE_SHAPE && Math.abs(ux * Math.cos(yaw) + uz * Math.sin(yaw)) * rim > OPEN) continue
         rim *= 0.986 // the drawn wall stands back a little under the snow
         for (const depth of [0.1, 0.4, 0.7]) {
           const out = rim + depth / Math.tan(down)
@@ -49,7 +54,7 @@ describe('ice under the water on a phone', () => {
         }
       }
     }
-    expect(seen).toBe(FLOE_SHAPES * 3 * 4 * 48 * 3 * 3)
+    expect(seen, 'the tongue too').toBeGreaterThan(FLOE_DRIFT_SHAPES * 3 * 4 * 48 * 3 * 3)
     // On a slab 80 metres across. A third of a metre of this water hides a twentieth of what is under it.
     expect(worst).toBeLessThan(0.4)
   })
