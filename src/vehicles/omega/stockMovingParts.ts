@@ -491,7 +491,7 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   p.polygon('gloss', panes[panes.length - 1])
   // Group each row of roof markers into one strip. Wrap the rear light
   // from the markers on the crown to the brake light below the lip.
-  // Wider than the markers and dimmer by as much (FAR_LAMPS).
+  // Wider than the markers, and dimmed to their light (FAR_LAMPS).
   const spoiler = spec.rear + 0.345, z = spec.crown(spoiler)
   const lip = spoiler - 0.055, ridge = spoiler + 0.04
   p.polygon('farbar', [[0.26, lip, z - 0.055], [0.26, ridge, z + 0.01], [-0.26, ridge, z + 0.01], [-0.26, lip, z - 0.055]])
