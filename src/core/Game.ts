@@ -7,6 +7,7 @@ import { flashSwitches, rendererAntialias } from './flashSwitches'
 import { installPresentLate } from './presentLate'
 import { BlankFrameRecorder } from './blankFrames'
 import { LossRecorder } from './lossRecord'
+import { depthCopiesDrawnBy } from './midPassCopy'
 import { FrameCanary } from './frameCanary'
 import { FrameProbe } from './frameProbe'
 import { refractionState } from '../world/water/refraction'
@@ -499,6 +500,7 @@ export class Game {
       return this.renderer
     }, { forceWebGL, deadlineMs: gpuDeadlineMs(location.search), probe, skipWebGPU: probe === 'timeout' ? 'the WebGPU adapter probe stalled; started WebGL 2' : undefined }))
     this.renderer = started.renderer
+    depthCopiesDrawnBy(this.renderer)
     if (started.fallbackReason) { startupTiming.fallbackReason = started.fallbackReason; console.warn(`Mira: ${started.fallbackReason}`) }
     this.backend = (this.renderer.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend ? 'webgpu' : 'webgl'
     // What the device actually granted: the sun's cascades fit within it (world/Environment.ts).

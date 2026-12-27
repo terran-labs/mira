@@ -118,6 +118,28 @@ function currentRenderReference(renderer: THREE.Renderer): THREE.RenderTarget | 
   return (renderer as unknown as { getCanvasTarget?(): THREE.RenderTarget | null }).getCanvasTarget?.() ?? null
 }
 
+/**
+ * How many samples the frame has decides how a shader declares its depth: `texture_depth_2d` for one,
+ * `texture_depth_multisampled_2d` for more. With the post effects on, the scene is drawn into a target of one
+ * sample; with them off, into three's own of four. three keeps a material's shader text under a key that leaves
+ * the samples out, so the text written for one was used again for four, the GPU refused the pipeline, and lamp
+ * beams, lamp glare and sprites were gone until the effects came back (#1446). So a depth copy adds the samples
+ * to its materials' key, and takes the copy of the target being drawn before the text is written.
+ */
+let drawing: THREE.Renderer | undefined
+/** Set by the first frame of many samples. Until then, as on every phone, a closed gate leaves its texture alone. */
+let manyMet = false
+/** The game's renderer, once it exists: a cache key is asked for without one. */
+export function depthCopiesDrawnBy(renderer: THREE.Renderer | undefined): void {
+  drawing = renderer
+  manyMet = false
+}
+function manySamples(renderer: THREE.Renderer | undefined): boolean {
+  const many = (renderer?.currentSamples ?? 0) > 1
+  if (many) manyMet = true
+  return many
+}
+
 /** The frame's colour, copied at most once per (render target, renderId) when `gate` says so. */
 export class GatedViewportTexture extends THREE.ViewportTextureNode {
   gate: Gate = allowed
@@ -160,6 +182,21 @@ export class GatedViewportTexture extends THREE.ViewportTextureNode {
 export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
   gate: Gate = allowed
 
+  override customCacheKey(): number {
+    return super.customCacheKey() + (manySamples(drawing) ? 1 : 0)
+  }
+
+  override setup(builder: THREE.NodeBuilder): THREE.Node | null | undefined {
+    manySamples(builder.renderer)
+    this.follow(builder.renderer)
+    return super.setup(builder)
+  }
+
+  /** Read the copy that belongs to the target being drawn. */
+  private follow(renderer: THREE.Renderer): void {
+    if (manyMet || this.gate(renderer)) this.value = this.getTextureForReference(currentRenderReference(renderer))
+  }
+
   override getTextureForReference(reference: THREE.RenderTarget | null = null): THREE.Texture {
     if (reference === null) return super.getTextureForReference(null)
     let tex = sharedDepthTextures.get(reference)
@@ -173,7 +210,10 @@ export class GatedViewportDepthTexture extends THREE.ViewportDepthTextureNode {
 
   override updateBefore(frame: THREE.NodeFrame): boolean | undefined {
     const renderer = frame.renderer!
-    if (!this.gate(renderer)) return undefined
+    if (!this.gate(renderer)) {
+      if (manyMet) this.follow(renderer)
+      return undefined
+    }
     const reference = currentRenderReference(renderer)
     const key: object = reference ?? renderer
     if (typeof frame.renderId === 'number') {
