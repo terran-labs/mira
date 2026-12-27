@@ -5,7 +5,7 @@ import { isBotId } from '../../../../shared/protocol'
 import { wrapCoord, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import { creatureKept, creatureRoom, creatureRoomEpoch, currentCreatureEvent } from '../events'
-import { CIRCUIT, NOTICE, type Visit } from './manateeRound'
+import { CIRCUIT, VISIT_RANGE, type Visit } from './manateeRound'
 import type { ManateePool } from './manateeSite'
 
 /** The solitary adult visits. Its destination is a place agreed at the
@@ -38,7 +38,7 @@ export function manateeVisitor() {
       if (isBotId(v.id) || v.driving || Math.abs(v.y - home.water) > 2) continue
       if (liquid && !liquid(v.x, v.z)) continue
       if (Math.hypot(v.vx ?? 0, v.vz ?? 0) > Math.min(.45, VISIT_STILL_SPEED)) continue
-      if (wrapDistance(x, z, v.x, v.z, home.size) > NOTICE ||
+      if (wrapDistance(x, z, v.x, v.z, home.size) > VISIT_RANGE ||
           wrapDistance(home.x, home.z, v.x, v.z, home.size) > 13) continue
       if (!guest || v.id < guest.id) guest = v
     }

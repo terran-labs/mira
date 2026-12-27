@@ -9,7 +9,12 @@ const { sin, cos, atan2, PI, hypot, min, max } = Math
 const { smoothstep, lerp } = MathUtils
 const tau = 2 * PI
 export const CIRCUIT = 96
-export const NOTICE = 12
+/** Metres per second at the chest, including a turn around a visitor. */
+export const SWIM_SPEED = 1.35
+// A silhouette on the bank can draw a glance. Only a neighbour in
+// the water, much closer, invites the adult to swim over.
+export const NOTICE = 36
+export const VISIT_RANGE = 12
 export interface Visit {
   x: number
   z: number
@@ -20,7 +25,7 @@ export interface Visit {
 
 export function swimmer() {
   return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0,
-    last: -Infinity, previousX: 0, previousZ: 0, clear: true }
+    last: -Infinity, previousX: 0, previousZ: 0, clear: true, glance: 0 }
 }
 type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
@@ -39,7 +44,7 @@ const byId = (a: WorldPerson, b: WorldPerson) => a.id - b.id
 export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[], traffic: WorldPerson[]) {
   traffic.length = 0
   for (const v of vehicles) {
-    if (wrapDistance(home.x, home.z, v.x, v.z, home.size) < 26 && v.y <= home.water + 3) traffic.push(v)
+    if (wrapDistance(home.x, home.z, v.x, v.z, home.size) < NOTICE + POOL_RADIUS) traffic.push(v)
   }
   if (traffic.length > 1) traffic.sort(byId)
   return traffic
@@ -89,10 +94,13 @@ function freeEdge(p: Stroke, home: ManateePool, boats: readonly WorldPerson[], r
  * outside the entire disc. That gives the detour a rounded shoulder and
  * avoids choosing a different side when the vehicle has drifted a little.
  * Mother and calf take the same arc around their combined outline. */
-function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], reach: number, now: number) {
+function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], pair: boolean, reach: number, now: number) {
   const dt = now - p.last
   for (const v of vehicles) {
-    if (v.y > home.water + 3) continue
+    // Make room while an approaching hull is still overhead. At three
+    // metres the whole lane must already be clear for landing.
+    const weight = 1 - smoothstep(v.y - home.water, 3, 18)
+    if (!weight) continue
     const x = wrapDelta(home.x, v.x, home.size), z = wrapDelta(home.z, v.z, home.size)
     const keep = hull(v) + reach + .08
     const d = hypot(x, z)
@@ -100,7 +108,7 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], re
     const nx = d ? x / d : 1, nz = d ? z / d : 0
     const along = p.x * nx + p.z * nz - d
     const across = p.z * nx - p.x * nz
-    const move = excess(along + keep - across * across / (2 * keep))
+    const move = weight * excess(along + keep - across * across / (2 * keep))
     p.x -= move * nx
     p.z -= move * nz
   }
@@ -108,9 +116,14 @@ function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], re
   // edge instead of snapping to the other side of either obstacle.
   if (dt > 0 && dt < 1) {
     const step = hypot(p.x - p.previousX, p.z - p.previousZ)
-    if (step > dt * 1.35) {
-      p.x = lerp(p.previousX, p.x, dt * 1.35 / step)
-      p.z = lerp(p.previousZ, p.z, dt * 1.35 / step)
+    // Reserve part of the stroke for rising. In the pair's frame the
+    // calf also slips 0.97 m in six seconds (peak 0.243 m/s), rotates
+    // 1.39 m about the centre and moves fore and aft. Both swimmers
+    // must use the same allowance before applying their offsets.
+    const budget = dt * (.9 * SWIM_SPEED - (pair ? .35 : 0))
+    if (step > budget) {
+      p.x = lerp(p.previousX, p.x, budget / step)
+      p.z = lerp(p.previousZ, p.z, budget / step)
     }
   }
   p.clear = hypot(p.x, p.z) <= POOL_RADIUS - reach
@@ -174,11 +187,18 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
     p.breath *= 1 - w
     // The animal finishes rolling before an invitation is made.
   }
-  pass(p, home, vehicles, pair ? 2.19 : 1.91 * lengths[age] / lengths[0], now)
+  pass(p, home, vehicles, pair, pair ? 2.19 : 1.91 * lengths[age] / lengths[0], now)
   if (pair) {
     p.x += (side - .25) * c - forward * s
     p.z += (side - .25) * s + forward * c
   }
+  let turn = 0
+  for (const v of vehicles) {
+    const dx = wrapDelta(home.x + p.x, v.x, home.size), dz = wrapDelta(home.z + p.z, v.z, home.size)
+    const d = hypot(dx, dz, v.y - home.water)
+    if (d < NOTICE) turn += (dx * p.hz - dz * p.hx) / max(d, 1) * (1 - smoothstep(d, 12, NOTICE))
+  }
+  p.glance = .18 * Math.tanh(turn) * (1 - p.graze) * (1 - p.look)
   return p
 }
 
@@ -202,7 +222,7 @@ export function animateManatee(m: Manatee, p: Stroke, home: ManateePool, ground:
   b.trunk.rotation.y = .027 * sin(beat - .2)
   b.chest.rotation.set(0, .03 * sin(beat), -.19 * breath + .08 * graze)
   b.shoulder.rotation.z = -.23 * breath + .053 * graze
-  b.neck.rotation.set(.04 * cos(beat), .046 * sin(beat * .5) + .12 * look, -.32 * breath + .245 * graze - .07 * look)
+  b.neck.rotation.set(.04 * cos(beat), .046 * sin(beat * .5) + .12 * look + p.glance, -.32 * breath + .245 * graze - .07 * look)
   b.skull.rotation.z = -.17 * breath + .085 * graze + .038 * graze * sin(2 * beat)
   b.jaw.rotation.z = .12 * graze * (.5 + .5 * sin(2 * beat))
   b.back.rotation.set(.03 * cos(beat), -.043, .065 * beatSize * sin(beat - .6))

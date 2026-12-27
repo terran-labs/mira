@@ -12,12 +12,14 @@ import { seaSettled } from '../../seaLevel'
 import { dayNow } from '../../sky/dayCycle'
 import { seaFrozen } from '../../terrain/seaIce'
 import { worldSeaKind } from '../../terrain/settings'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
 import type { WorldFaunaContext } from '../worldFauna'
 import { FaunaBatch } from '../worldFauna/batch'
 import { FAMILY_BONES, lengths, manateeBody, manateeSkeleton } from './manateeBody'
-import { animateManatee, NOTICE, poolTraffic, swim, swimmer } from './manateeRound'
+import { animateManatee, NOTICE, poolTraffic, swim, swimmer, type Visit } from './manateeRound'
 import { poolSteps } from './manateeSite'
 import { manateeVisitor } from './manateeVisitor'
 import { chorus } from './motion'
@@ -50,6 +52,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   const poses = lengths.map(swimmer)
   const traffic: WorldPerson[] = []
   const visit = manateeVisitor()
+  let trip: Visit | undefined
   top.add(far, ...roots)
   scene.add(top)
   batch.standIn(top, skin, skin, false, FAMILY_BONES)
@@ -61,16 +64,36 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
   }
 
   let disposed = false, shown = NaN, last = -Infinity, afloat = false
-  const liquid = (x: number, z: number) => Number.isFinite(ctx.liquidHeightAt(x, z))
+  function liquid(x: number, z: number) {
+    const surface = ctx.liquidHeightAt(x, z)
+    return Number.isFinite(surface) && surface > ground(x, z)
+  }
   const warm = () => batch.warmMeshes(camera)
   const warmUp = { precompileMeshes: warm, precompileQualityMeshes: warm, dispose() {} }
   const registered = typeof game.add === 'function'
   if (registered) game.add(warmUp, 'Mire manatees')
+  const mark: WildlifeMark = { kind: 'manatee', x: 0, z: 0, groupId: data.seed }
+  const mother = { x: 0, y: 0, z: 0 }
+  function familyMark() {
+    if (!home || !afloat || disposed) return
+    const p = roots[0].position
+    mother.x = home.x + p.x
+    mother.y = p.y
+    mother.z = home.z + p.z
+    return mother
+  }
+  const unmark = registerWildlifeMarkSource(emit => {
+    const p = familyMark()
+    if (!p) return
+    mark.x = p.x
+    mark.z = p.z
+    emit(mark)
+  })
   const unregister = registerWildlifeSource(emit => {
     if (!home || !afloat) return
     for (const m of animals) {
       const p = m.root.position
-      emit(home.x + p.x, p.y, home.z + p.z, lengths[m.age] * .6, 4, 'manatee', 'Mire manatee', true, NOTICE)
+      emit(home.x + p.x, p.y, home.z + p.z, lengths[m.age] * .6, 4, 'manatee', 'Mire manatee', true, NOTICE, familyMark)
     }
   })
 
@@ -117,7 +140,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
       shown = dayNow()
       night.value = chorus(shown, home.x, home.size)
       poolTraffic(home, worldVehicles(), traffic)
-      const trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
+      trip = game.isPaused ? undefined : visit(home, home.x + guest.x, home.z + guest.z, shown, traffic, liquid)
       for (const m of animals) {
         const p = swim(poses[m.age], home, m.age, shown, traffic, trip)
         if (!p.clear || !animateManatee(m, p, home, ground, ctx.liquidHeightAt)) {
@@ -146,12 +169,35 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     if (far.visible) for (const root of roots) root.visible = true
   }
 
+  // The link needs the mother's height before the skin has finished,
+  // including when she bends up for air. Sample on separate joints so
+  // looking ahead cannot advance her swim or consume a room event.
+  const forecast: ReturnType<typeof manateeSkeleton>[] = []
+  function whereabouts(name: string, t: number): Whereabouts | undefined {
+    const pool = home, age = memberOf(name, 'manatee')
+    if (!pool || !afloat || disposed || age === undefined || age >= lengths.length) return
+    const family = animals.map(m => {
+      const i = m.age
+      const live = t === shown || game.isPaused
+      const model = live ? m : (forecast[i] ??= manateeSkeleton(i))
+      const p = live ? poses[i] : swim(swimmer(), pool, i, t, traffic, trip)
+      if (!live && (!p.clear || !animateManatee(model, p, pool, ground, ctx.liquidHeightAt))) return
+      const tall = .96 * model.root.scale.x
+      return { x: pool.x + p.x, z: pool.z + p.z, y: model.root.position.y - tall / 2, tall, hx: p.hx, hz: p.hz }
+    })
+    const at = family[age]
+    if (!at) return
+    const herd = family.filter((p, i): p is NonNullable<typeof p> => !!p && i !== age)
+    return { ...at, long: lengths[age], herd, about: () => ({ home: pool.x, hour: 12, way: [], pool }) }
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
     bodies.drop()
     pending?.drop()
     unregister()
+    unmark()
     if (registered) game.remove(warmUp)
     batch.dispose()
     top.removeFromParent()
@@ -159,7 +205,7 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     palette.dispose()
   }
   made.drop = dispose
-  const handle = { update, dispose, roots, bodies, triangles: batch.triangles, get home() { return home } }
+  const handle = { update, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
   top.userData.fauna = handle
   update(0)
   return handle

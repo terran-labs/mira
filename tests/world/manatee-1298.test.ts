@@ -10,12 +10,14 @@ import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type Creature
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom, takeCreatureEvent } from '../../src/world/creatures/events'
 import { manateeSteps } from '../../src/world/creatures/mireFauna/manatees'
 import { manateeVisitor } from '../../src/world/creatures/mireFauna/manateeVisitor'
-import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { forEachWildlifeMark } from '../../src/world/wildlifeMarks'
+import { creatureFinds } from '../../src/world/guide/worldIndex'
 import { worldSeaKind } from '../../src/world/terrain/settings'
 import { params, worldLavaAltitude } from '../../shared/params'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
-import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer } from '../../src/world/creatures/mireFauna/manateeRound'
+import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer, SWIM_SPEED } from '../../src/world/creatures/mireFauna/manateeRound'
 import type { WorldPerson } from '../../src/world/people'
 import { poolSteps } from '../../src/world/creatures/mireFauna/manateeSite'
 import { plantBedSteps } from '../../src/world/creatures/waft/plant'
@@ -203,6 +205,15 @@ it('warms the skin before play, builds after entry, and releases the whole famil
       steps++
     }
     const { x, z } = family.home!
+    const names = creatureFinds([forEachWildlife], { x, z }, ctx.data.size).filter(f => f.live === 'manatee')
+    expect(names).toHaveLength(1)
+    expect(names[0].words).toContain('sea cow')
+    const marks: number[] = []
+    forEachWildlifeMark(mark => {
+      if (mark.kind === 'manatee') marks.push(wrapDistance(mark.x, mark.z, names[0].x, names[0].z, ctx.data.size))
+    })
+    expect(marks).toHaveLength(1)
+    expect(marks[0]).toBeLessThan(.001)
     for (const distance of [0, 50]) {
       camera.position.set(x + distance, -1, z)
       family.update(1)
@@ -228,9 +239,14 @@ it('warms the skin before play, builds after entry, and releases the whole famil
 it('keeps the whole family clear through every interval, including a drifting hull and two arrivals in either order', () => {
   const home = { x: 0, z: 0, size: 2048, water: 0, phase: 0 }
   const car = (x: number, z: number, id = 1) => ({ x, z, y: 0, id, hull: 2.6 })
+  const { ctx, ground, waft } = marsh(562949)
+  const site = drain(poolSteps(ctx, waft))!
+  const bed = (x: number, z: number) => ground(site.x + x, site.z + z)
+  const models = lengths.map((_, i) => manateeSkeleton(i))
   const traffic: WorldPerson[] = []
   const hz = 30, frames = hz * CIRCUIT
-  for (const mode of ['parked', 'drifting', 'pair', 'overlap'] as const) {
+  const peaks = lengths.map(() => 0), faults: string[] = []
+  for (const mode of ['parked', 'drifting', 'pair', 'overlap', 'stop', 'landing'] as const) {
     let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
     const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
     for (const at of starts) {
@@ -238,27 +254,44 @@ it('keeps the whole family clear through every interval, including a drifting hu
       const path = swim(swimmer(), home, 0, at, [])
       const cars = mode === 'pair' ? [car(7, 0), car(0, 7, 2)] :
         mode === 'overlap' ? [car(5.5, 0), car(0, 0, 2)] : [car(path.x, path.z)]
-      const initial = structuredClone(cars)
-      const prev = poses.map(() => cars.map(() => ({ x: 0, z: 0 })))
+      const fixed = structuredClone(cars)
+      const prev = poses.map(() => cars.map(() => ({ x: 0, z: 0, active: false })))
       const visitor = manateeVisitor()
       for (let f = 0; f <= frames; f++) {
         const t = f / hz
         if (mode === 'drifting') cars[0].x = 3.5 + .7 * Math.sin(2 * Math.PI * (t - .02) / 12)
+        if (mode === 'stop') {
+          cars[0].x = 0
+          cars[0].z = 6 + Math.max(0, 18 - t, t - 48) * .65
+        }
+        if (mode === 'landing') {
+          cars[0].x = 0
+          cars[0].z = 7
+          cars[0].y = Math.min(20, Math.max(0, 21 - t, t - 52))
+        }
+        const before = cars.map(v => [v.x, v.y, v.z])
         const trip = visitor(home, poses[1].x, poses[1].z, t, cars)
         poolTraffic(home, cars, traffic)
         for (const [age, pose] of poses.entries()) {
-          const oldX = pose.x, oldZ = pose.z
+          const root = models[age].root, previous = root.position.clone()
           swim(pose, home, age, t, traffic, trip)
           if (!pose.clear) throw Error('No safe lane through the boats')
-          if (f) step = Math.max(step, Math.hypot(pose.x - oldX, pose.z - oldZ))
+          if (!animateManatee(models[age], pose, home, bed, ctx.liquidHeightAt)) throw Error('Invalid swim')
+          if (f) {
+            const travel = root.position.distanceTo(previous)
+            step = Math.max(step, travel)
+            peaks[age] = Math.max(peaks[age], travel)
+            if (travel > SWIM_SPEED / hz + 1e-7) faults.push(mode + ' ' + age + ' at ' + t + ': ' + travel * hz)
+          }
           for (const [j, v] of cars.entries()) {
+            const last = prev[age][j]
+            if (v.y > 3) { last.active = false; continue }
             const dx = pose.x - v.x, dz = pose.z - v.z
             // Circumscribe the bent body, including the very tip of its paddle.
             const keep = v.hull + .60 * lengths[age]
             checks++
             if (Math.hypot(dx, dz) < keep) entries++
-            const last = prev[age][j]
-            if (f) {
+            if (last.active) {
               const u = dx - last.x, w = dz - last.z
               const k = T.MathUtils.clamp(-(last.x * u + last.z * w) / (u * u + w * w || 1), 0, 1)
               swept++
@@ -266,6 +299,7 @@ it('keeps the whole family clear through every interval, including a drifting hu
             }
             last.x = dx
             last.z = dz
+            last.active = true
           }
         }
         if (cars.length > 1) {
@@ -277,14 +311,16 @@ it('keeps the whole family clear through every interval, including a drifting hu
         }
         const dx = poses[3].x - poses[0].x, dz = poses[3].z - poses[0].z
         if (dx * poses[0].hz - dz * poses[0].hx < .58) throw Error('calf pressed into adult')
+        if (cars.some((v,i) => v.x !== before[i][0] || v.y !== before[i][1] || v.z !== before[i][2])) throw Error('Vehicle moved')
       }
-      if (mode !== 'drifting') expect(cars).toEqual(initial)
+      if (mode === 'parked' || mode === 'pair' || mode === 'overlap') expect(cars).toEqual(fixed)
     }
     console.info('Manatee passage', { mode, entries, checks, crossed, swept, step, familyError })
     expect(entries + crossed).toBe(0)
     expect(familyError).toBe(0)
-    expect(step).toBeLessThan(.06)
   }
+  console.info('Manatee speed', { hz, peaks, limit: SWIM_SPEED, violations: faults.length })
+  expect(faults.slice(0, 5)).toEqual([])
 })
 
 it('gives a late visitor the same side of a slow detour', () => {
