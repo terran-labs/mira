@@ -600,7 +600,8 @@ it('asks for no cover when they are made again in the coat that was drawn', () =
   const first = make()
   expect(requests,'never drawn: they wait for a cover').toBe(1)
   expect(first.skins.top.visible).toBe(false)
-  const pane = [...warm!.precompileMeshes()].find(m=>!Array.isArray(m.material) && m.material.transparent)!
+  // The glass is a skin; the shade on the ground is see-through too.
+  const pane = [...warm!.precompileMeshes()].find(m=>m instanceof T.SkinnedMesh && !Array.isArray(m.material) && m.material.transparent)!
   Reflect.apply(pane.onAfterRender,pane,[])
   first.update(.1)
   expect(first.skins.top.visible).toBe(true)
