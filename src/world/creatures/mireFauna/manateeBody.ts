@@ -53,7 +53,10 @@ export function manateeSkeleton(age: number) {
     bone('elbow'+s, 'arm'+s, .762, -.338, s*.457)
     bone('palm'+s, 'elbow'+s, .935, -.492, s*.535)
   }
-  return { root, bones, ids, age }
+  // The clock can already be running by the time the late job sculpts
+  // this body. Bind to neutral bones, never to the first displayed pose.
+  const rests = bones.map(b => restOf(b, root))
+  return { root, bones, ids, age, rests }
 }
 export type Manatee = ReturnType<typeof manateeSkeleton>
 
@@ -328,14 +331,14 @@ function* skin(age: number, lod: number, names: string[]): Generator<SliceStep, 
 }
 
 export function* manateeBody(batch: FaunaBatch, far: T.Group, model: Manatee, mobile: boolean) {
-  const { root, bones, ids, age } = model
+  const { root, bones, ids, age, rests } = model
   const names = bones.map(b => b.name)
   const frame = new T.Matrix4()
   const levels = []
   for (const lod of [mobile ? 1 : 0, 2]) levels.push(yield* skin(age, lod, names))
-  batch.add(root, false, levels, {root, frame, bones, rests:bones.map(b => restOf(b, root))})
+  batch.add(root, false, levels, {root, frame, bones, rests})
   const distant = parts.map(n => ids[n])
   batch.add(far, false, [undefined, undefined, yield* skin(age, 3, names)], {
-    root:far, frame, bones:distant, rests:distant.map(b => restOf(b, root)),
+    root:far, frame, bones:distant, rests:distant.map(b => rests[bones.indexOf(b)]),
   })
 }

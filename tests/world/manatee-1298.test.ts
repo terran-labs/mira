@@ -1,10 +1,18 @@
 import { expect, it } from 'vitest'
 import * as T from 'three/webgpu'
 import { wrapDistance } from '../../shared/wrap'
-import type { Game } from '../../src/core/Game'
+import type { Game, System } from '../../src/core/Game'
+import { CREATURE_PLANS, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent } from '../../shared/creatureEvents'
+import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
+import { manateeSteps } from '../../src/world/creatures/mireFauna/manatees'
+import { manateeVisitor } from '../../src/world/creatures/mireFauna/manateeVisitor'
+import { wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
+import { worldSeaKind } from '../../src/world/terrain/settings'
+import { params } from '../../shared/params'
 import { Arrival } from '../../src/world/creatures/arrival'
 import { planMire } from '../../src/world/creatures/mireFauna/bank'
-import { animateManatee, CIRCUIT, swim, swimmer } from '../../src/world/creatures/mireFauna/manateeRound'
+import { animateManatee, CIRCUIT, poolTraffic, swim, swimmer } from '../../src/world/creatures/mireFauna/manateeRound'
+import type { WorldPerson } from '../../src/world/people'
 import { poolSteps } from '../../src/world/creatures/mireFauna/manateeSite'
 import { plantBedSteps } from '../../src/world/creatures/waft/plant'
 import { planGarden } from '../../src/world/creatures/waft/route'
@@ -138,4 +146,131 @@ it('keeps the calf below its mother’s moving flipper and opens the valves at t
     expect(top).toBeGreaterThan(0)
     expect(top).toBeLessThan(.09)
   } finally { family.dispose() }
+})
+
+it('waits for the room before swimming over and gives a late arrival the same destination', () => {
+  const calls: CreatureEvent[] = []
+  setCreatureRoom({ active: () => true, speaksFor: () => true, send: e => calls.push(e) })
+  const home = { x: 0, z: 0, size: 2048, phase: 0, water: 0 }
+  const visitor = manateeVisitor()
+  const guests = [{ id: 1, x: -10, y: 0, z: 4 }]
+  try {
+    expect(visitor(home, -4, 7, 960, guests)).toBeUndefined()
+    expect(calls).toHaveLength(1)
+    expect(calls[0].plan).toBe(CREATURE_PLANS.mireManatees)
+    const echoed = decodeCreatureEvent(encodeCreatureEvent(calls[0]))!
+    receiveCreatureEvent(echoed)
+    const visit = visitor(home, -4, 7, 963, guests)
+    expect(visit).toBeDefined()
+    resetCreatureEvents([echoed])
+    expect(manateeVisitor()(home, -4, 7, 978, guests)).toEqual(visit)
+  } finally { setCreatureRoom(undefined); resetCreatureEvents() }
+})
+
+it('warms the skin before play, builds after entry, and releases the whole family on departure', () => {
+  const { ctx, waft } = marsh(562949)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const warm = new Set<System>()
+  const game = { scene, camera, worldInView: false, isPaused: false, add: (s: System) => warm.add(s), remove: (s: System) => warm.delete(s) }
+  ctx.game = game as unknown as Game
+  const before = wildlifeSourceCount(), sea = worldSeaKind.value
+  params.set(worldSeaKind.def.id, 1)
+  const start = performance.now()
+  const family = drain(manateeSteps(ctx, { route: waft, update() {}, dispose() {} }))
+  try {
+    const opening = performance.now() - start
+    expect(family.bodies.done).toBe(false)
+    expect(wildlifeSourceCount()).toBe(before + 1)
+    const warmed = [...warm].flatMap(w => [...w.precompileMeshes!()])
+    const ready = new Set(warmed.flatMap(mesh => mesh instanceof T.Mesh ? [mesh.material] : []))
+    expect(ready.size).toBe(1)
+    const build = family.bodies.steps()
+    let longest = 0, steps = 0
+    while (!family.bodies.done) {
+      const t = performance.now()
+      build.next()
+      longest = Math.max(longest, performance.now() - t)
+      steps++
+    }
+    const { x, z } = family.home!
+    for (const distance of [0, 50]) {
+      camera.position.set(x + distance, -1, z)
+      family.update(1)
+      let draws = 0
+      scene.traverseVisible(m => {
+        if (m instanceof T.SkinnedMesh) {
+          expect(ready.has(m.material)).toBe(true)
+          draws++
+        }
+      })
+      expect(draws).toBe(distance ? 1 : 4)
+    }
+    console.info('Mire mounting on test host', { opening, longest, steps })
+  } finally {
+    family.dispose()
+    params.set(worldSeaKind.def.id, sea)
+  }
+  expect(wildlifeSourceCount()).toBe(before)
+  expect(warm.size).toBe(0)
+  expect(scene.children).toHaveLength(0)
+})
+
+it('keeps the whole family clear through every interval, including a drifting hull and two arrivals in either order', () => {
+  const home = { x: 0, z: 0, size: 2048, water: 0, phase: 0 }
+  const car = (x: number, z: number, id = 1) => ({ x, z, y: 0, id, hull: 2.6 })
+  const traffic: WorldPerson[] = []
+  const hz = 30, frames = hz * CIRCUIT
+  for (const mode of ['parked', 'drifting', 'pair'] as const) {
+    let checks = 0, entries = 0, swept = 0, crossed = 0, step = 0, familyError = 0
+    const starts = mode === 'parked' ? [0, 24, 48, 72] : [0]
+    for (const at of starts) {
+      const poses = lengths.map(swimmer), reversed = lengths.map(swimmer)
+      const path = swim(swimmer(), home, 0, at, [])
+      const cars = mode === 'pair' ? [car(7, 0), car(0, 7, 2)] : [car(path.x, path.z)]
+      const initial = structuredClone(cars)
+      const prev = poses.map(() => cars.map(() => ({ x: 0, z: 0 })))
+      const visitor = manateeVisitor()
+      for (let f = 0; f <= frames; f++) {
+        const t = f / hz
+        if (mode === 'drifting') cars[0].x = 3.5 + .7 * Math.sin(2 * Math.PI * (t - .02) / 12)
+        const trip = visitor(home, poses[1].x, poses[1].z, t, cars)
+        poolTraffic(home, cars, traffic)
+        for (const [age, pose] of poses.entries()) {
+          const oldX = pose.x, oldZ = pose.z
+          swim(pose, home, age, t, traffic, trip)
+          if (f) step = Math.max(step, Math.hypot(pose.x - oldX, pose.z - oldZ))
+          for (const [j, v] of cars.entries()) {
+            const dx = pose.x - v.x, dz = pose.z - v.z
+            // Circumscribe the bent body, including the very tip of its paddle.
+            const keep = v.hull + .60 * lengths[age]
+            checks++
+            if (Math.hypot(dx, dz) < keep) entries++
+            const last = prev[age][j]
+            if (f) {
+              const u = dx - last.x, w = dz - last.z
+              const k = T.MathUtils.clamp(-(last.x * u + last.z * w) / (u * u + w * w || 1), 0, 1)
+              swept++
+              if (Math.hypot(last.x + k * u, last.z + k * w) < keep) crossed++
+            }
+            last.x = dx
+            last.z = dz
+          }
+        }
+        if (mode === 'pair') {
+          poolTraffic(home, [cars[1], cars[0]], traffic)
+          reversed.forEach((p, i) => {
+            swim(p, home, i, t, traffic, trip)
+            familyError = Math.max(familyError, Math.hypot(poses[i].x - p.x, poses[i].z - p.z))
+          })
+        }
+        const dx = poses[3].x - poses[0].x, dz = poses[3].z - poses[0].z
+        if (dx * poses[0].hz - dz * poses[0].hx < .58) throw Error('calf pressed into adult')
+      }
+      if (mode !== 'drifting') expect(cars).toEqual(initial)
+    }
+    console.info('Manatee passage', { mode, entries, checks, crossed, swept, step, familyError })
+    expect(entries + crossed).toBe(0)
+    expect(familyError).toBe(0)
+    expect(step).toBeLessThan(.06)
+  }
 })

@@ -1,5 +1,5 @@
 import { MathUtils, Vector3, type Object3D } from 'three/webgpu'
-import { wrapDelta } from '../../../../shared/wrap'
+import { wrapDelta, wrapDistance } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { Ground } from '../worldFauna/sculpt'
 import { CHEST, lengths, type Manatee } from './manateeBody'
@@ -19,7 +19,8 @@ export interface Visit {
 }
 
 export function swimmer() {
-  return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0 }
+  return { x: 0, z: 0, hx: 0, hz: 0, graze: 0, breath: 0, roll: 0, shelter: 0, look: 0, beat: 0,
+    last: -Infinity, previousX: 0, previousZ: 0, outside: new Map<number, boolean>() }
 }
 type Stroke = ReturnType<typeof swimmer>
 const bout = (t: number, a: number, b: number, ramp: number) =>
@@ -34,30 +35,70 @@ export function hull(v: WorldPerson) {
   return max(v.hull ?? v.radius ?? 2.6, hypot(v.beam ?? 0, v.long ?? 0))
 }
 
-/** Bend the lane in plan, before choosing depth. The vehicle never
- * receives a force. A car parked on the course takes a bite out of the
- * circle. Pass on the inside, keeping the order of swimmers on the lane. */
-function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], reach: number) {
+const byId = (a: WorldPerson, b: WorldPerson) => a.id - b.id
+export function poolTraffic(home: ManateePool, vehicles: readonly WorldPerson[], traffic: WorldPerson[]) {
+  traffic.length = 0
+  for (const v of vehicles) {
+    if (wrapDistance(home.x, home.z, v.x, v.z, home.size) < 26 && v.y <= home.water + 3) traffic.push(v)
+  }
+  if (traffic.length > 1) traffic.sort(byId)
+  return traffic
+}
+
+/** Choose a side when the vehicle comes within reach and keep it until
+ * the swimmer is clear. A drifting hull cannot flip a detour mid-stroke.
+ * The mother and calf take the same detour around their combined outline. */
+function pass(p: Stroke, home: ManateePool, vehicles: readonly WorldPerson[], reach: number, now: number) {
+  const dt = now - p.last
+  if (dt < 0 || dt > 1) p.outside.clear()
   for (const v of vehicles) {
     if (v.y > home.water + 3) continue
     const x = wrapDelta(home.x, v.x, home.size), z = wrapDelta(home.z, v.z, home.size)
-    const keep = hull(v) + reach + .04
+    const keep = hull(v) + reach + .08
     const d = hypot(x, z)
-    if (d > 11 + keep) continue
+    if (d > 11 + keep) { p.outside.delete(v.id); continue }
     const dx = p.x - x, dz = p.z - z
     const gap = hypot(dx, dz)
-    if (d < 3.5) {
-      // A visitor inside the loop is already on the other side of the lane.
+    const inward = d ? (dx * x + dz * z) / d + keep : -Infinity
+    if (gap > keep + 1 && inward < -1) { p.outside.delete(v.id); continue }
+    const outer = p.outside.get(v.id) ?? (d + keep < 9.7)
+    p.outside.set(v.id, outer)
+    if (outer || !d) {
       const grow = excess(keep - gap) / max(.001, gap)
       p.x += grow * dx
       p.z += grow * dz
     } else {
-      const nx = x / d, nz = z / d
-      const move = excess(dx * nx + dz * nz + keep)
-      p.x -= move * nx
-      p.z -= move * nz
+      const move = excess(inward)
+      p.x -= move * x / d
+      p.z -= move * z / d
     }
   }
+  // If a second vehicle narrows the lane, follow the nearest free
+  // edge instead of snapping to the other side of either obstacle.
+  if (dt > 0 && dt < 1) {
+    const step = hypot(p.x - p.previousX, p.z - p.previousZ)
+    if (step > dt * 1.35) {
+      p.x = lerp(p.previousX, p.x, dt * 1.35 / step)
+      p.z = lerp(p.previousZ, p.z, dt * 1.35 / step)
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    let clear = true
+    for (const v of vehicles) {
+      if (v.y > home.water + 3) continue
+      const dx = p.x - wrapDelta(home.x, v.x, home.size), dz = p.z - wrapDelta(home.z, v.z, home.size)
+      const gap = hypot(dx, dz), keep = hull(v) + reach + .04
+      if (gap >= keep - .00001) continue
+      p.x += (gap ? dx / gap : cos(p.beat)) * (keep - gap)
+      p.z += (gap ? dz / gap : sin(p.beat)) * (keep - gap)
+      clear = false
+    }
+    if (clear) break
+  }
+  if (!vehicles.length) p.outside.clear()
+  p.previousX = p.x
+  p.previousZ = p.z
+  p.last = now
 }
 
 /** All clocks are room seconds. The mother makes room before the calf
@@ -71,9 +112,9 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
   const sheltered = bout(t, 3, 37, 6)
   const side = calf ? lerp(1.56, .59, sheltered) : 0
   const forward = calf ? .36 + .08 * sin(2 * a) : 0
-  const r = 7 + .35 * cos(2 * a) + side
-  p.x = r * c - forward * s
-  p.z = r * s + forward * c
+  const r = 7 + .35 * cos(2 * a) + (pair ? .25 : 0)
+  p.x = r * c
+  p.z = r * s
   p.hx = -s
   p.hz = c
   p.beat = tau * ((now + home.phase) % CIRCUIT) / CIRCUIT * (calf ? 28 : 20) + age
@@ -105,7 +146,11 @@ export function swim(p: Stroke, home: ManateePool, age: number, now: number,
     p.breath *= 1 - w
     // The animal finishes rolling before an invitation is made.
   }
-  pass(p, home, vehicles, 1.91 * lengths[age] / lengths[0])
+  pass(p, home, vehicles, pair ? 2.19 : 1.91 * lengths[age] / lengths[0], now)
+  if (pair) {
+    p.x += (side - .25) * c - forward * s
+    p.z += (side - .25) * s + forward * c
+  }
   return p
 }
 
