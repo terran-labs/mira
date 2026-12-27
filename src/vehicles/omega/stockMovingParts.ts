@@ -391,7 +391,7 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     const [a, b] = lensEnds(rear, j, 0.079, 0.429)
     // Keep the full lamp opening. Only its outer guide is lit.
     const innerA = inset(a, 0.1), innerB = inset(b, 0.1)
-    const edgeA = inset(a, 0.025), edgeB = inset(b, 0.025)
+    const edgeA = inset(a, 0.00625), edgeB = inset(b, 0.00625)
     facesByRole.tail.push([a, b, edgeB, edgeA])
     facesByRole.gloss.push([edgeA, edgeB, innerB, innerA])
     return [id, a, innerA, innerB, b]
@@ -490,12 +490,12 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   })
   p.polygon('gloss', [...panes[0]].reverse())
   p.polygon('gloss', panes[panes.length - 1])
-  // Group each row of roof markers into one strip. Wrap the rear light
-  // from the markers on the crown to the brake light below the lip.
+  // Each strip spans the full row. Keep its projected area close to the
+  // individual markers combined, including the brake light at the rear.
   const spoiler = spec.rear + 0.345, z = spec.crown(spoiler)
-  const lip = spoiler - 0.055, ridge = spoiler + 0.04
-  p.polygon('tail', [[0.26, lip, z - 0.055], [0.26, ridge, z + 0.01], [-0.26, ridge, z + 0.01], [-0.26, lip, z - 0.055]])
-  p.polygon('amber', [[0.26, 0.746, 0.895], [-0.26, 0.746, 0.895], [-0.26, 0.69, 0.955], [0.26, 0.69, 0.955]])
+  const lip = spoiler - 0.031, ridge = spoiler + 0.016
+  p.polygon('tail', [[0.26, lip, z - 0.039], [0.26, ridge, z - 0.006], [-0.26, ridge, z - 0.006], [-0.26, lip, z - 0.039]])
+  p.polygon('amber', [[0.26, 0.727, 0.915], [-0.26, 0.727, 0.915], [-0.26, 0.709, 0.935], [0.26, 0.709, 0.935]])
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
     p.polygon(role, [a[0], a[1], b[1], b[0]])
