@@ -329,6 +329,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
     wardrobeTargets,
     keystoneCelebrationFor('glacial-yeti'),
     mobile,
+    true,
   )
 
   // Shields, as every protected animal has (creatures/shield.ts): one pooled visual, warmed under cover.
@@ -870,6 +871,10 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
 
   partial.drop = dispose
+  yield
+  // Finish the first set in small pieces before the camp lights the family.
+  // A change of celebration after entry uses the same pieces in play.
+  yield* celebrationWardrobe.preparation.steps()
   yield
 
   // Fit each one's shield to its whole posed outline: standing, turned, seated and arm raised, at every part of its
