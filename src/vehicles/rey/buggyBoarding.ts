@@ -91,26 +91,29 @@ const APPROACH_GROUPS = groups(GROUP_WALKER | GROUP_VEHICLE, GROUP_TERRAIN | GRO
 export class ParkedBuggy {
   private readonly boundary: RAPIER.Collider[]
 
-  constructor(readonly car: MiraBuggy, private readonly world: RAPIER.World) {
+  constructor(readonly car: MiraBuggy, private readonly world: RAPIER.World, private readonly rey: Rey,
+    readonly supported: () => boolean) {
     // All three shapes are authored at the chassis origin. Their world
     // transforms can still be one physics step behind a newly placed car.
     const p = car.body.translation(), q = car.body.rotation()
     this.boundary = [car.hull, car.roof, car.skid].map(part =>
       world.createCollider(new RAPIER.ColliderDesc(part.shape)
         .setTranslation(p.x, p.y, p.z).setRotation(q).setCollisionGroups(WALKER_ONLY_GROUPS)))
+    rey.parkedSupport = this.boundary
   }
 
-  clearLeg(rey: Rey, a: T.Vector3, b: T.Vector3): boolean {
+  clearLeg(a: T.Vector3, b: T.Vector3, stepIn: boolean): boolean {
+    const { rey } = this
     const from = this.car.object.localToWorld(a.clone())
     const delta = this.car.object.localToWorld(b.clone()).sub(from)
-    // Sweep his whole capsule to the sill. Ignore the supporting floor
-    // and the parked surfaces he needs to reach.
+    // Only the step inward between the tyres can cross the parked hull.
     return !this.world.castShape(from, rey.body.rotation(), delta, rey.body.collider(0).shape, 0, 1, true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, APPROACH_GROUPS, undefined, rey.body,
-      c => !isTerrainFloor(c) && !this.boundary.includes(c))
+      c => !isTerrainFloor(c) && !(stepIn && this.boundary.includes(c)))
   }
 
   dispose() {
+    this.rey.parkedSupport = undefined
     for (const part of this.boundary) this.world.removeCollider(part, false)
     this.car.object.removeFromParent()
   }
@@ -170,15 +173,26 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
     const start = car.object.worldToLocal(new T.Vector3().copy(pose.position))
     if (Math.hypot(start.x, start.z) > 3) return
     route.push(start)
-    // Approach the driver's side around the nearer end, never through the tub.
-    if (start.x > -.9) {
-      const end = start.z < 0 ? -2.28 : 2.28
-      if (Math.abs(start.z) < 2.1) route.push(new T.Vector3(1.32, 0, end))
-      route.push(new T.Vector3(-1.34, 0, end))
-    }
-    route.push(new T.Vector3(-.997, .866 + (left + right) / 2, .013))
-    const point = new T.Vector3()
+    // The standing footprint includes the current tyre width and axle spacing.
+    // Allow for the upright capsule on a bank and avoid grazing the hull
+    // with a tangent sweep. Walk parallel to the tyres until opposite the sill.
     const radius = capsule.radius()
+    const { beam, nose, tail } = car.standingPlan()
+    const sill = new T.Vector3(-.997, .866 + (left + right) / 2, .013)
+    const longitudinal = new T.Vector3(0, 0, 1).applyQuaternion(car.object.quaternion).y
+    const width = beam + radius + Math.abs(inward) * capsule.halfHeight() + .01
+    const depth = radius + Math.abs(longitudinal) * capsule.halfHeight() + .01
+    const end = start.z < 0 ? -nose - depth : tail + depth
+    const beyond = Math.abs(start.z) >= Math.abs(end)
+    if (start.x >= 0 || (beyond && start.x > -width)) {
+      if (!beyond) route.push(new T.Vector3(width, 0, end))
+      route.push(new T.Vector3(-width, 0, end))
+    }
+    if (route.length > 1 || Math.abs(start.z - sill.z) > radius) {
+      route.push(new T.Vector3(-width, 0, sill.z))
+    }
+    route.push(sill)
+    const point = new T.Vector3()
     let previous = start.y - REY_REST_HEIGHT
     for (let i = 1; i < route.length; i++) {
       const a = route[i - 1], b = route[i]
@@ -192,7 +206,7 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
         previous = y
       }
       if (i < route.length - 1) b.y = previous + REY_REST_HEIGHT
-      if (!parked.clearLeg(rey, a, b)) return
+      if (!parked.clearLeg(a, b, i === route.length - 1)) return
     }
   }
   const at = entering ? car.object.position.clone() : outlet
@@ -205,8 +219,9 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
     const h = boardingGround(terrain, probe.x, probe.y + REY_REST_HEIGHT, probe.z)
     return Math.abs(h - probe.y) <= .15
   }
-  const supported = (approach?: T.Vector3) => supportedAt(0, origin, 0)
+  const carSupported = () => supportedAt(0, origin, 0)
+  const supported = (approach?: T.Vector3) => carSupported()
     && supportedAt(leftX, left, leftZ) && supportedAt(rightX, right, rightZ)
     && (!approach || supportedAt(approach.x, approach.y - REY_REST_HEIGHT, approach.z))
-  return { entering, car, rey, entry, ground, exitX, at, facing, route, supported }
+  return { entering, car, rey, entry, ground, exitX, at, facing, route, supported, carSupported }
 }

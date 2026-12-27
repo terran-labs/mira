@@ -485,7 +485,7 @@ export function createVehicleSwapper(
         }
         if (boarding && presentation) {
           if (!boarding.entering) {
-            parked = new ParkedBuggy(boarding.car, game.world)
+            parked = new ParkedBuggy(boarding.car, game.world, boarding.rey, boarding.carSupported)
             game.scene.add(parked.car.object)
           }
           transfer = { look: new BuggyTransfer(boarding), presentation }
@@ -532,7 +532,11 @@ export function createVehicleSwapper(
       buggyRest.sample(active.kind === 'buggy' || (parked && active instanceof Rey) ? active : undefined)
     },
     update(dt) {
-      if (!transfer) return
+      if (!transfer) {
+        // Terrain can be rebuilt or flooded in place without a world reset.
+        if (parked && !game.isPaused && !parked.supported()) clearBoarding()
+        return
+      }
       const { look, presentation } = transfer
       if (look instanceof BuggyTransfer) {
         if (game.isPaused) return

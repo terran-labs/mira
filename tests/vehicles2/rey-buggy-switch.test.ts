@@ -1,13 +1,17 @@
 import { beforeAll, expect, it, onTestFinished, vi } from 'vitest'
 import * as T from 'three/webgpu'
+import { params } from '../../shared/params'
+import { buggyTyreSize } from '../../src/vehicles/buggyParams'
 import type { System } from '../../src/core/Game'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, groups, initPhysics, markTerrainFloor, RAPIER } from '../../src/core/physics'
+import { castWheelGround } from '../../src/vehicles/chassis/WheelContact'
+import { RayCaster } from '../../src/vehicles/rayCast'
 import { MiraBuggy } from '../../src/vehicles/MiraBuggy'
 import { MiraBuggySkin } from '../../src/vehicles/skins/MiraBuggySkin'
 import { PlayerSlot } from '../../src/vehicles/PlayerSlot'
 import { drawPlayerVehicleWarm } from '../../src/vehicles/PlayerVehicleWarm'
 import type { Rey } from '../../src/vehicles/rey/Rey'
-import { REY_REST_HEIGHT } from '../../src/vehicles/rey/params'
+import { REY_REST_HEIGHT, reyJumpSpeed } from '../../src/vehicles/rey/params'
 import { BUGGY_EXIT_SECONDS } from '../../src/vehicles/rey/buggyExit'
 import { BUGGY_ENTRY_SECONDS } from '../../src/vehicles/rey/buggyClimb'
 import { capturePlayerSwap, createVehicleSwapper } from '../../src/vehicles/swap'
@@ -328,6 +332,65 @@ it('keeps the parked car and Rey when every return is blocked, then lets him ret
   terrain.meetClear = () => true
   expect(swap()).toBe(true)
   expect(slot.current).toBe(car)
+})
+
+it('lets Rey land and jump again from his own parked roof without a wheel seeing the roof', async () => {
+  const { car, game, rey, world, step } = await besideBuggy()
+  const p = car.object.localToWorld(new T.Vector3(0, 1.5 + REY_REST_HEIGHT, 0))
+  rey.teleport(p)
+  step(rey, 60)
+  const onRoof = rey.body.translation()
+  expect(onRoof.y - REY_REST_HEIGHT).toBeGreaterThan(car.object.position.y)
+  const floor = castWheelGround(new RayCaster(), world, onRoof, { x: 0, y: -1, z: 0 }, 5, rey.body)
+  expect(floor?.timeOfImpact).toBeCloseTo(onRoof.y)
+  expect.soft(rey.wheelsGrounded).toBe(2)
+  game.input.state.brakes = true
+  step(rey)
+  expect(rey.body.translation().y).toBeGreaterThan(onRoof.y)
+  expect(rey.body.linvel().y).toBeGreaterThan(reyJumpSpeed.value / 2)
+})
+
+it.each([[1, 1], [-1, 1], [1, 1.25], [-1, 1.25]])('clears both tyres via end %s at scale %s', async (end, scale) => {
+  const old = buggyTyreSize.value
+  onTestFinished(() => { params.set(buggyTyreSize.def.id, old) })
+  params.set(buggyTyreSize.def.id, scale)
+  const { car, rey, frame, step, swap } = await besideBuggy()
+  step(rey)
+  rey.teleport(car.object.localToWorld(new T.Vector3(2.5, 0, end * .4)).setY(REY_REST_HEIGHT))
+  rey.wheelsGrounded = 2
+  const radius = rey.body.collider(0).radius()
+  const tyres = car.getWaterWheels().filter(w => end * w.z > 0)
+  expect(swap()).toBe(true)
+  const passed = new Set<number>()
+  let gap = Infinity
+  const seat = car.getEntryPoints()!.seat.position
+  for (let i = 0; i < 600; i++) {
+    frame()
+    const p = rey.rig.object.position
+    if (p.distanceTo(seat) < .001) break
+    for (const w of tyres) {
+      if (Math.sign(p.x) !== Math.sign(w.x) || Math.abs(p.z - w.z) > w.radius) continue
+      passed.add(Math.sign(w.x))
+      gap = Math.min(gap, Math.abs(p.x) - Math.abs(w.x) - w.width / 2 - radius)
+    }
+  }
+  expect(passed.size).toBe(2)
+  expect.soft(gap).toBeGreaterThanOrEqual(-1e-6)
+  expect(rey.rig.object.position.distanceTo(seat)).toBeLessThan(.001)
+})
+
+it.each(['water', 'missing ground'])('retires the parked car and its surfaces after a completed exit on %s', async hazard => {
+  const { car, rey, world, frame, sample, terrain, slot } = await besideBuggy()
+  const before = snapshot(rey), count = world.colliders.len()
+  if (hazard === 'water') terrain.liquidHeightAt = () => 1
+  else terrain.heightAt = () => -4
+  sample()
+  frame()
+  expect(snapshot(rey)).toEqual(before)
+  expect(slot.current).toBe(rey)
+  expect(rey.parkedSupport).toBeUndefined()
+  expect.soft(car.object.parent === null).toBe(true)
+  expect(world.colliders.len()).toBeLessThan(count)
 })
 
 it.each([true, false])('checks the passenger detour around the rear (post present %s)', async blocked => {
