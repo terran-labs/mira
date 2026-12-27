@@ -24,8 +24,13 @@ import { BANISH_MS, BanishList, isBanishChoice, type Banish } from './banish'
 import '../shared/previewParams'
 import '../shared/mapParams'
 import '../shared/omegaParams'
+import '../shared/launchParams'
 import '../shared/whaleSharkParams'
+import '../shared/livingArrivalParams'
+import '../shared/obsidianFloraParams'
 import '../shared/seaLeadParams'
+import '../shared/seaFloeParams'
+import { BIN_FLOE_STATE, FLOE_BYTES, FLOE_CLAIM_MS, FLOE_CLOCK_OFF_MS, FLOE_STATES_PER_PLAYER, FLOE_STATES_PER_SECOND, decodeFloe, encodeFloe } from '../shared/protocol'
 import '../shared/skyFloorParams'
 import '../src/vehicles/cyber/params'
 import '../src/vehicles/effects/materializeHoldParam'
@@ -34,7 +39,7 @@ import '../src/world/chime/params'
 import type { Channel } from '../shared/channel'
 import { defaultForChannel, type ParamDef, params as registry, sanitize, worldGravity } from '../shared/params'
 import {
-  BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotTraits,
+  BOT_TRAITS, CLOSE_EJECTED, type BanishChoice, type BotPlayState, type BotTraits,
   type ClientMessage,
   type GameState,
   type ParamWireValue,
@@ -57,15 +62,17 @@ import {
   MODE_TAG,
   MAX_NAME_LENGTH,
   RENAME_INTERVAL_MS,
-  CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
+  CLOSE_BUSY, CLOSE_ROOM_UNAVAILABLE, MAX_PLAYER_ID, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES,
   PROTOCOL_VERSION,
   STATE_BYTES,
   type WireState,
   cleanColor,
+  cleanSkin,
   cleanTrim,
   cleanKind,
   cleanVehicleConfig,
   cleanBotKind,
+  shiftBotOverrides,
   cleanZone,
   inZone,
   decodeState,
@@ -77,7 +84,7 @@ import {
   tileSize,
   MAX_BOTS, type BotVehicleKind, type WireVehicleKind,
   CLOSE_REPLACED,
-  cleanDropReport,
+  cleanDropReport, MAX_PARAM_BATCH,
   cleanHornHz,
   cleanHornMs,
   HORN_HOLD_MS,
@@ -110,8 +117,10 @@ import {
 } from '../shared/chat'
 import { CHARGE_OFF, cleanChargeAim } from '../shared/chargeAim'
 import {
+  ASIDE_BUDGET, ASIDE_WINDOW, CREATURE_ASIDE,
   CREATURE_EVENT_WINDOW, CREATURE_LIVE_PER_PERSON, CREATURE_TRIP_LIMITS, CREATURE_VISIT, VISIT_STILL_SPEED,
-  creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent, type CreatureEvent,
+  CREATURE_PLANS, agreedCreatureEvent, creatureKey, creatureTripFits, decodeCreatureEvent, encodeCreatureEvent,
+  creatureCooldown, creatureFollows, creatureTripReach, type CreatureEvent, type CreatureEventWire,
 } from '../shared/creatureEvents'
 import { decodeHornTune, encodeHornTune, TUNE_ROOM_GAP, TUNE_WINDOW } from '../shared/botTune'
 import { DEFAULT_VOICE_CHANNEL, type VoiceChannel, voiceOn } from '../shared/voice'
@@ -146,6 +155,8 @@ export interface RoomOptions {
   analytics?: (event: EventName, common: Common, extra?: Extra) => void
   /** SHA-256 (hex) of the creator key, the CREATOR_KEY_SHA256 secret; unset turns the role off. */
   creatorKeySha256?: string
+  /** Local server only. Even a malformed configured hash disables this fallback. */
+  devOpenPortalCreator?: boolean
   /** Names only the creator may take, comma separated (CREATOR_RESERVED_NAMES); only while the hash is set. */
   reservedNames?: string
   /** This world's banishes (server/banish.ts), kept apart from the snapshot, and where to save them. */
@@ -165,8 +176,23 @@ export interface RoomOptions {
   reportPlayer?: ReportSender | null
 }
 
+const CHIME_KEY = creatureKey({ plan: CREATURE_PLANS.fireChime, group: 0, member: 0 })
+const BOT_PLAY_COOLDOWN_S = 600
+const BOT_PLAY_MAX_BREAKS = 10
+const BOT_PLAY_MAX_ENTRIES = 64
+
+interface StoredBotPlay {
+  stopped?: true
+  /** Server epoch seconds (`this.now() / 1000`) when the play cooldown expires. */
+  cooldownUntil?: number
+  played?: true
+  breaks?: number
+}
+
 /** What a Durable Object stores to survive hibernation. */
 export interface RoomSnapshot {
+  /** A driver can change vehicles while the Chime is still answering the first one. */
+  chime?: { e: CreatureEventWire; vehicle: WireVehicleKind; blocking: boolean }
   /** Defaults for the current world, even if a socket joins through a different hostname. */
   channel?: Channel
   createdWorld?: CreatedPublicWorld
@@ -174,6 +200,8 @@ export interface RoomSnapshot {
   botTraits?: Record<number, BotTraits>
   /** Bots' vehicle overrides by bot id (onBotKindChange). */
   botKinds?: Record<number, BotVehicleKind>
+  /** Per-player playful-bot consent and cooldown expiry, by player id (#978). */
+  botPlay?: Record<number, StoredBotPlay>
   params: Record<string, ParamWireValue>
   it: number
   scores: Record<number, number>
@@ -228,6 +256,20 @@ interface Player {
   shareLocation?: boolean
   /** Explicit local driving state, independent of hidden-tab heartbeats. */
   raceDriving: boolean
+  /**
+   * The client said it is not driving (race-ready, driving false): the person is in the lobby
+   * with the world still running behind it. Such a player cannot hold the hill, keep "it" or be
+   * preferred as host (#944). False until told, so a client that never says counts as playing.
+   * This is presence in play and nothing else: `info.play` is the bots preference, a separate fact.
+   */
+  inLobby: boolean
+  /**
+   * Counts every change to what a wake must not forget: `info` as the player set it (vehicle,
+   * configuration, colours, trim, name, bots preference, location, role, mute) and the driving
+   * word above. A transport compares it per message and rewrites what it keeps with the socket
+   * (profileVersionOf, #946). A cheap number, so the check costs nothing on a state.
+   */
+  profileVersion: number
   /** Launch analytics: this player's session (server/analytics.ts), or null for none. */
   session?: SessionRecord | null
   /** Bumped when the session's pause or vehicle changes, for a transport keeping a copy. */
@@ -309,6 +351,14 @@ const FORBIDDEN_PARAM_IDS = new Set(['__proto__', 'constructor', 'prototype'])
 
 const MAX_STATES_PER_SECOND = 70
 const MAX_JSON_PER_SECOND = 40
+/**
+ * A `params` message counts against MAX_JSON_PER_SECOND as one message for every this many
+ * settings it carries. Each accepted setting is still one broadcast to every player, so the
+ * charge keeps what one sender can cause near 200 settings a second (40 x 5): a full batch of
+ * MAX_PARAM_BATCH costs 20, and a pasted world of 80 settings costs 16 where it used to need
+ * 80 messages and lose half (#967).
+ */
+const PARAM_BATCH_PER_JSON = 5
 /** A player whose state is older than this cannot ram or be rammed (the original's isResponding). */
 const RESPONDING_MS = 1500
 /** The least time between two relayed charge aims from one vehicle (the sender paces itself at 150 ms). */
@@ -386,7 +436,7 @@ const IT_ABSENT_MS = 8000
  * that is truly gone, without its socket ever closing, goes this quiet. It would otherwise
  * hold a place in the room and a line in everyone's player list. If it comes back, it rejoins.
  */
-const SILENT_MS = 180_000
+export const SILENT_MS = 180_000
 /** Grace for a newly upgraded socket to finish client startup/precompile and send hello, ms. */
 const PENDING_HELLO_MS = 60_000
 /** No carry lasts longer than this, whatever the sliders say, ms. */
@@ -466,6 +516,13 @@ export const PAUSE_PERSIST_MS = 10_000
  * silence, is kept stale until the socket's next message or its close as silent.
  */
 export const ATTACHMENT_PAUSE_MS = 1000
+/**
+ * A transport refreshes a socket's kept last-heard timestamp (server/worker.ts Attachment.heardAt)
+ * at most this often when no pose or pause write already carried it, ms (#997). Well below
+ * SILENT_MS so hidden-tab heartbeats and lobby pings stay current across hibernation wakes
+ * without adding attachment churn.
+ */
+export const ATTACHMENT_HEARD_MS = 15_000
 
 export class Room {
   readonly name: string
@@ -483,6 +540,8 @@ export class Room {
   private readonly onBanishes?: (list: Banish[]) => void
   /** Bots' personality overrides by bot id (shared/protocol.ts BOT_TRAITS), kept across host changes. */
   private readonly botTraits = new Map<number, BotTraits>()
+  /** Per-player playful-bot consent and cooldown expiry by player id, kept across host changes (#978). */
+  private readonly botPlay = new Map<number, StoredBotPlay>()
   /** Why the host is leaving right now, for the host event (set only during an eject). */
   private leaving: 'ejected' | null = null
   private readonly maxPlayers: number
@@ -509,17 +568,14 @@ export class Room {
   /**
    * Animal trips the room accepted (shared/creatureEvents.ts), by animal, until their end. A
    * trip whose person left stops `blocking` new ones for its animal at once, but is still
-   * handed to newcomers until it ends, since every client present is still playing it.
+   * handed to newcomers until it ends, since every client present is still playing it. `chain` is
+   * the trips the walker interrupted to get to this one, itself last: at most
+   * CREATURE_CHAIN_MOST, and all sent to a newcomer, who needs them to know where the walker is.
    */
-  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean }>()
-  /**
-   * Per animal, whose trip it last took and the room second until which that person may not
-   * claim it again (CREATURE_TRIP_LIMITS cooldown). One entry per real animal at most, since a
-   * record names only animals in CREATURE_PLAN_SHAPES; expired ones are swept at most once a
-   * second (`cooledAt`, room seconds) and read as absent until then.
-   */
-  private readonly cooldowns = new Map<number, { who: number; until: number }>()
-  private cooledAt = -Infinity
+  private readonly creatures = new Map<number, { e: CreatureEvent; blocking: boolean; chain: CreatureEvent[] }>()
+  /** Last claim and recent step reservations per animal. A step lasts at least one second. */
+  private readonly cooldowns = new Map<number, { who: number; kind: number; until: number }>()
+  private readonly asides = new Map<number, { who: number; start: number; end: number }[]>()
   private readonly values = new Map<string, ParamWireValue>()
   private unknownCount = 0
   private it = 0
@@ -553,6 +609,7 @@ export class Room {
   private readonly createdWorld?: CreatedPublicWorld
   /** See RoomOptions.creatorKeySha256 and server/creator.ts. */
   private readonly creatorHash: string | null
+  private readonly devOpenPortalCreator: boolean
   private readonly reserved: string[]
   private readonly keyFailures = new KeyFailures()
 
@@ -567,12 +624,14 @@ export class Room {
     this.onBanishes = opts.onBanishes
     this.analytics = opts.analytics
     this.trackTask = opts.track
-    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg))
+    this.voice = new RoomVoice(opts.voice ?? null, () => this.paramBool(voiceOn.def), this.now, this.tag, opts.track, msg => this.broadcast(msg),
+      (a, b) => this.voiceDistance(a as Player, b as Player))
     this.reportSender = opts.reportPlayer ?? null
     this.reportRoomBucket = new ChatBucket(REPORT_ROOM_BURST, REPORT_ROOM_REFILL_S, this.now())
     this.maxPlayers = opts.maxPlayers ?? MAX_ROOM_PLAYERS
     this.onPersist = opts.onPersist
     this.creatorHash = cleanKeyHash(opts.creatorKeySha256)
+    this.devOpenPortalCreator = opts.devOpenPortalCreator === true && opts.creatorKeySha256 === undefined
     this.reserved = this.creatorHash ? parseReservedNames(opts.reservedNames) : []
     this.setDefaults()
     this.activeAt = this.now()
@@ -714,7 +773,7 @@ export class Room {
   connect(peer: Peer, channel = this.worldChannel): void {
     const cap = Math.max(32, this.maxPlayers * 2)
     if (this.pending.size >= cap) {
-      peer.close(4001, 'busy')
+      peer.close(CLOSE_BUSY, 'busy')
       return
     }
     this.peerChannels.set(peer, channel)
@@ -731,7 +790,10 @@ export class Room {
     if (typeof data !== 'string') {
       const bytes = data instanceof Uint8Array ? data : new Uint8Array(data)
       const player = this.players.get(peer)
-      if (player && !this.onState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
+      // By first byte: an ice floe's record (#1019), or a vehicle's or bot's state.
+      if (player && bytes.byteLength > 0 && bytes[0] === BIN_FLOE_STATE) {
+        if (!this.onFloeState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
+      } else if (player && !this.onState(player, bytes)) this.malformed(peer, 'state', bytes.byteLength)
       else if (isPending) {
         this.pending.delete(peer)
         peer.close(4002, 'expected hello')
@@ -786,6 +848,30 @@ export class Room {
       this.voice.setMic(player, msg.open)
       return
     }
+    // Nor whom this player wants to hear: a lost unmute or a lost wider range would keep someone
+    // silent. Voice has its own limit on changes, and a repeat changes nothing.
+    if (msg.type === 'voice-mutes') {
+      this.voice.setMutes(player, msg.ids)
+      return
+    }
+    if (msg.type === 'voice-range') {
+      this.voice.setRange(player, msg.m)
+      return
+    }
+    // A busy frame must never swallow sign-out. New proofs use the normal JSON budget.
+    if (msg.type === 'creator-key') {
+      if (!this.budget(player, 'json') && (msg.creator !== undefined || !player.info.role)) return
+      const role = this.roleFor(msg.creator)
+      if (this.updateCreator(player, role)) {
+        player.profileVersion++
+        this.broadcast({ type: 'profile', player: player.info }, peer)
+        this.persist()
+      }
+      if (Number.isSafeInteger(msg.request)) {
+        this.sendTo(peer, { type: 'profile', player: player.info, creatorRequest: msg.request })
+      }
+      return
+    }
     if (!this.budget(player, 'json')) return
     switch (msg.type) {
       case 'ping':
@@ -793,7 +879,9 @@ export class Room {
         break
       case 'race-ready':
         if (typeof msg.driving === 'boolean') {
+          if (player.raceDriving !== msg.driving || player.inLobby === msg.driving) player.profileVersion++
           player.raceDriving = msg.driving
+          player.inLobby = !msg.driving
           if (!msg.driving) this.withdrawRace(player.info.id)
         }
         break
@@ -810,6 +898,9 @@ export class Room {
       case 'param':
         this.onParam(player, msg.id, msg.value)
         break
+      case 'params':
+        this.onParams(player, msg.values)
+        break
       case 'fire': {
         const actor = this.gearActor(player, msg.bot)
         if (actor) this.onFire(peer, actor, msg.shot)
@@ -822,7 +913,7 @@ export class Room {
         this.onDetonate(player, msg.shooter, msg.shot, msg.at, msg.cause, msg.victim)
         break
       case 'profile':
-        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim)
+        this.onProfile(player, msg.kind, msg.colors, msg.name, msg.play, msg.vcfg, msg.trim, msg.skin)
         if (typeof msg.shareLocation === 'boolean') this.onShareLocation(peer, player, msg.shareLocation)
         break
       case 'mute':
@@ -839,6 +930,9 @@ export class Room {
         break
       case 'bot-kind':
         this.onBotKindChange(player, msg.bot, msg.kind)
+        break
+      case 'bot-play':
+        this.onBotPlay(player, msg.player, msg)
         break
       case 'banishes':
         if (this.mayModerateHere(player)) this.sendTo(peer, { type: 'banishes', list: this.banished.list() })
@@ -881,8 +975,7 @@ export class Room {
         if (!this.locked || player.info.id === this.host) this.resetWorld('host', player.info.id)
         break
       case 'bot':
-        this.onBotKind(player, msg.id, msg.kind)
-        this.onBotBase(player, msg.id, msg.traits)
+        this.onBot(player, msg.id, msg.kind, msg.traits)
         break
       case 'bot-leave':
         this.onBotLeave(player, msg.bot)
@@ -909,17 +1002,16 @@ export class Room {
       case 'horn':
         this.onHorn(peer, player, msg)
         break
-      case 'creature':
-        this.onCreature(player, msg.e)
+      case 'creature': {
+        const e = decodeCreatureEvent(msg.e)
+        if (e && !this.acceptCreature(player, e)) this.sendTo(peer, { type: 'creature-refused', e: encodeCreatureEvent(e) })
         break
+      }
       case 'tune':
         this.onTune(player, msg.e)
         break
       case 'voice-ice':
         this.voice.refreshIce(player, msg.gen)
-        break
-      case 'voice-mutes':
-        this.voice.setMutes(player, msg.ids)
         break
       case 'voice-channel':
         this.voice.setChannel(peer, player, msg.channel)
@@ -938,8 +1030,11 @@ export class Room {
         }
         break
       case 'freed':
-        if (this.koth.out[player.info.id]) logEvent('lava_freed', { room: this.tag, player: player.info.id })
-        delete this.koth.out[player.info.id]
+        if (this.koth.out[player.info.id]) {
+          logEvent('lava_freed', { room: this.tag, player: player.info.id })
+          delete this.koth.out[player.info.id]
+          this.broadcastGame(undefined)
+        }
         break
       case 'rescued': {
         // Always a bug: a vehicle left the world or its position stopped being a number.
@@ -1108,6 +1203,7 @@ export class Room {
   }
 
   private leave(peer: Peer, player: Player): void {
+    this.dropFloeClaims(player.info.id)
     this.endSession(player)
     this.voice.leave(player)
     if (player.info.id === this.host) this.cancelRace('Host disconnected')
@@ -1129,6 +1225,7 @@ export class Room {
     delete this.koth.out[id]
     this.holdFrac.delete(id)
     this.lastContact.delete(id)
+    this.botPlay.delete(id)
     for (const other of this.players.values()) {
       other.shoved.delete(id)
       other.gusted.delete(id)
@@ -1137,6 +1234,7 @@ export class Room {
       this.roomMuted.clear()
       this.holdFrac.clear()
       this.lastContact.clear()
+      this.botPlay.clear()
       this.koth.out = {}
     }
     this.broadcast({ type: 'leave', id })
@@ -1168,11 +1266,16 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   snapshot(): RoomSnapshot {
+    const chime = this.creatures.get(CHIME_KEY)
+    const botPlay = this.persistedBotPlay()
     return {
+      ...(chime?.e.chimeVehicle && chime.e.end > this.now() / 1000 ? {
+        chime: { e: encodeCreatureEvent(chime.e), vehicle: chime.e.chimeVehicle, blocking: chime.blocking },
+      } : {}),
       channel: this.worldChannel,
       ...(this.createdWorld ? { createdWorld: this.createdWorld } : {}),
       params: Object.fromEntries(this.values), it: this.it, scores: { ...this.scores }, nextId: this.nextId,
-      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
+      host: this.host, locked: this.locked, ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}), ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}), ...(botPlay ? { botPlay } : {}), zone: this.koth.zone, activeAt: this.activeAt, vacant: this.vacant, modes: 2, days: 2, tag: this.tag,
       ...(this.rejoinOn() ? { roster: this.roster() } : {}),
       race: { state: this.race, deadline: this.raceDeadline, cooldownUntil: this.raceCooldownUntil, lastId: this.lastRaceId },
     }
@@ -1269,6 +1372,19 @@ export class Room {
     return p ? this.isPaused(p) : false
   }
 
+  /**
+   * What a transport keeps with the socket beside `info` so a wake forgets nothing the player
+   * changed since hello (#946): a version that moves whenever `info` or the driving word does,
+   * and that word itself (undefined until the client has said either way). -1 for no player.
+   */
+  profileVersionOf(peer: Peer): number {
+    return this.players.get(peer)?.profileVersion ?? -1
+  }
+  drivingOf(peer: Peer): boolean | undefined {
+    const p = this.players.get(peer)
+    return !p ? undefined : p.raceDriving ? true : p.inLobby ? false : undefined
+  }
+
   /** Base64-encoded last binary vehicle state for hibernation recovery (adopt). */
   stateOf(peer: Peer): string | undefined {
     const p = this.players.get(peer)
@@ -1289,6 +1405,15 @@ export class Room {
     this.establishedWorld = true
     if (s.channel === 'beta' || s.channel === 'production') this.worldChannel = s.channel
     this.resetParamValues()
+    if (s.chime) {
+      const e = agreedCreatureEvent(s.chime.e, s.chime.vehicle)
+      const now = this.now() / 1000
+      // The final syllable still belongs to the same visit even if too short for a new one.
+      if (e?.chimeVehicle && !isBotId(e.who) && e.end > now && e.start <= now + CREATURE_EVENT_WINDOW && creatureTripFits(e)) {
+        this.creatures.set(CHIME_KEY, { e, chain: [e], blocking: s.chime.blocking === true })
+        this.cooldowns.set(CHIME_KEY, { who: e.who, kind: e.kind, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
+      }
+    }
     // Bots' trait and vehicle overrides live in the room, so they outlast a host change and hibernation.
     for (const [id, traits] of Object.entries(s.botTraits ?? {})) {
       const botId = Number(id)
@@ -1300,6 +1425,29 @@ export class Room {
     for (const [id, rawKind] of Object.entries(s.botKinds ?? {})) {
       const botId = Number(id), kind = cleanBotKind(rawKind)
       if (Number.isInteger(botId) && isBotId(botId) && botId < BOT_ID_BASE + MAX_BOTS && kind) this.botKindOverrides.set(botId, kind)
+    }
+    this.botPlay.clear()
+    if (s.botPlay && typeof s.botPlay === 'object') {
+      const nowSec = this.now() / 1000
+      for (const [rawId, rawEntry] of Object.entries(s.botPlay)) {
+        if (this.botPlay.size >= BOT_PLAY_MAX_ENTRIES) break
+        const id = Number(rawId)
+        if (!Number.isInteger(id) || id <= 0 || isBotId(id) || !rawEntry || typeof rawEntry !== 'object') continue
+        const entry = rawEntry as Partial<StoredBotPlay>
+        const stopped = entry.stopped === true
+        const played = entry.played === true
+        const breaks = typeof entry.breaks === 'number' && Number.isInteger(entry.breaks) ? Math.max(0, Math.min(BOT_PLAY_MAX_BREAKS, entry.breaks)) : 0
+        const cooldownUntil = typeof entry.cooldownUntil === 'number' && Number.isFinite(entry.cooldownUntil) && entry.cooldownUntil > nowSec
+          ? Math.min(nowSec + BOT_PLAY_COOLDOWN_S, entry.cooldownUntil)
+          : undefined
+        if (!stopped && !played && !breaks && cooldownUntil === undefined) continue
+        this.botPlay.set(id, {
+          ...(stopped ? { stopped: true as const } : {}),
+          ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+          ...(played ? { played: true as const } : {}),
+          ...(breaks > 0 ? { breaks } : {}),
+        })
+      }
     }
     if (s.params && typeof s.params === 'object') {
       for (const id in s.params) {
@@ -1359,6 +1507,7 @@ export class Room {
           ...vcfgOf(entry.info.vcfg),
           kind: cleanKind(entry.info.kind) ?? 'buggy', colors: cleanColors(entry.info.colors) ?? [...DEFAULT_COLORS],
           trim: cleanTrim(entry.info.trim),
+          skin: cleanSkin(entry.info.skin),
         })
         player.token = entry.token
         player.joinedAt = 0
@@ -1395,8 +1544,12 @@ export class Room {
   /** Re-attach a peer that was already joined before the process hibernated. No broadcast. */
   adopt(peer: Peer, info: PlayerInfo, token?: string | null, paused?: boolean, session?: unknown,
     wasInVoice = false, state?: string | null, channel = this.worldChannel, page?: string | null,
-    caps?: { alpineRelief4?: boolean; terrainRevision?: number }): void {
+    caps?: { alpineRelief4?: boolean; terrainRevision?: number; heardAt?: number }, driving?: boolean, infoCurrent = false): void {
     this.peerChannels.set(peer, channel)
+    const now = this.now()
+    // Restore the real last-heard time kept with the socket (#997), falling back to `now` for
+    // sockets attached before this release so rolling upgrades never close live connections.
+    const heardAt = typeof caps?.heardAt === 'number' && Number.isFinite(caps.heardAt) ? Math.min(now, caps.heardAt) : now
     // After hibernation the room is restored from storage first, which holds a place for
     // everyone on its roster, and then the sockets that are still connected are adopted. A
     // connected player is not absent: it takes its held place, it is not added beside it.
@@ -1405,7 +1558,7 @@ export class Room {
       if (!held.heldUntil || held.info.id !== info.id) continue
       this.rekey(key, peer, held)
       held.heldUntil = 0
-      held.lastHeardAt = this.now()
+      held.lastHeardAt = heardAt
       this.voice.restoreState(peer, held, wasInVoice)
       if (isToken(token)) held.token = token
       held.page = isToken(page) ? page : null
@@ -1414,12 +1567,30 @@ export class Room {
       if (paused !== undefined) held.pausedBefore = paused
       if (adoptedState && (!held.lastState || adoptedState.t >= held.lastState.t)) {
         held.lastState = adoptedState
-        held.lastStateAt = this.now()
+        held.lastStateAt = heardAt
       }
       held.droppedAt = undefined
+      // The socket's copy is written with the very message that changed it; the roster only at
+      // the room's next save. What the player set themselves comes from the socket (#946), but
+      // only from a socket known to be kept current (`infoCurrent`: its attachment carries a
+      // profile version). One written before that was kept is as old as the hello, and must
+      // not undo a vehicle swap the roster saved.
+      if (infoCurrent) {
+        held.info.kind = cleanKind(info.kind) ?? held.info.kind
+        const heldVcfg = vcfgOf(info.vcfg).vcfg
+        if (heldVcfg) held.info.vcfg = heldVcfg; else delete held.info.vcfg
+        held.info.colors = cleanColors(info.colors) ?? held.info.colors
+        const heldSkin = cleanSkin(info.skin)
+        if (heldSkin) held.info.skin = heldSkin; else delete held.info.skin
+        const heldTrim = cleanTrim(info.trim)
+        if (heldTrim) held.info.trim = heldTrim; else delete held.info.trim
+        if (this.nameAllowed(info.name, held.info.role)) held.info.name = info.name
+        if (info.play === false) held.info.play = false; else delete held.info.play
+      }
+      if (driving !== undefined) { held.raceDriving = driving; held.inLobby = !driving }
       const kept = cleanSession(session)
       if (kept) held.session = kept
-      else if (held.session) sessionPaused(held.session, this.now(), this.isPaused(held))
+      else if (held.session) sessionPaused(held.session, now, this.isPaused(held))
       return
     }
     const full: PlayerInfo = {
@@ -1427,19 +1598,23 @@ export class Room {
       ...vcfgOf(info.vcfg),
       kind: cleanKind(info.kind) ?? 'buggy', colors: cleanColors(info.colors) ?? [...DEFAULT_COLORS],
       trim: cleanTrim(info.trim),
+      skin: cleanSkin(info.skin),
     }
     const player = this.newPlayer(full)
     // Not a new arrival: waking from hibernation must not make a parked room look active.
     player.joinedAt = 0
+    player.lastHeardAt = heardAt
     if (caps?.alpineRelief4) player.alpineRelief4 = true
     if (caps?.terrainRevision !== undefined) player.terrainRevision = cleanRevision(caps.terrainRevision)
     this.voice.restoreState(peer, player, wasInVoice)
     player.token = isToken(token) ? token : null
     player.page = isToken(page) ? page : null
     player.pausedBefore = paused === true
+    // Said before the sleep and kept with the socket: the client says it again only on a change.
+    if (driving !== undefined) { player.raceDriving = driving; player.inLobby = !driving }
     if (adoptedState) {
       player.lastState = adoptedState
-      player.lastStateAt = this.now()
+      player.lastStateAt = heardAt
     }
     // The session kept with the socket (a hibernation wake); none from an older attachment.
     player.session = cleanSession(session)
@@ -1573,11 +1748,9 @@ export class Room {
       }
       if (msg.play === false) player.info.play = false
       else delete player.info.play
+      player.profileVersion++
       player.page = page
-      if (role !== player.info.role || !this.nameAllowed(player.info.name, role)) {
-        player.info.role = role
-        if (!role) delete player.info.role
-        player.info.name = this.uniqueName(this.allowedName(player.info.name, player.info.id, role), player)
+      if (this.updateCreator(player, role)) {
         this.broadcast({ type: 'profile', player: player.info }, peer)
       }
       player.lastHeardAt = this.now()
@@ -1634,6 +1807,52 @@ export class Room {
       }
       this.vacant = false
       if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+    } else if (bringsWorld && incoming && !namedSierra && this.establishedWorld && currentVersion > 0) {
+      // A versioned Alpine room keeps its own ground, so the block above is skipped whole. But
+      // the first player into it still brings everything that is not ground, as on every other
+      // planet: an idle reset put gravity, sea, sky, weather and game settings at their defaults,
+      // and a host returning from a slow reload offers theirs back (#973). The seed, the
+      // terrain settings and the name stay the room's.
+      const prevValues = this.players.size > 0 ? new Map(this.values) : null
+      let changed = false
+      const accepts = (id: string) => {
+        const identity = id === 'world.seed' || id === 'world.nameSeed' || recipeKeys.has(id)
+        return !(this.createdWorld && (identity || id === 'terrain.look'))
+          && !(wrongPlanet && identity)
+          && !(alpine && (!this.vacant || wrongPlanet) && Object.hasOwn(alpine, id))
+      }
+      if (sparse && this.vacant && !this.createdWorld && !wrongPlanet && supplied('terrain.kind') === KIND_ALPINE) {
+        for (const p of registry.all()) {
+          const id = p.def.id
+          if (p.def.scope !== 'world' || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !accepts(id)) continue
+          if (id === voiceOn.def.id && this.players.size > 0) continue
+          if (id === gameMode.def.id && msg.modes !== 2) continue
+          if (Object.hasOwn(incoming, id)) continue
+          const fallback = defaultForChannel(p.def, this.worldChannel)
+          if (this.values.get(id) !== fallback) {
+            this.values.set(id, fallback)
+            changed = true
+          }
+        }
+      }
+      for (const id in incoming) {
+        if (!Object.hasOwn(incoming, id) || TERRAIN_PARAM_IDS.has(id) || id === 'world.nameSeed' || !accepts(id)) continue
+        if (id === voiceOn.def.id && this.players.size > 0) continue
+        const value = incoming[id]
+        if (id === gameMode.def.id && msg.modes !== 2 && value === MODE_TAG) continue
+        const before = this.values.get(id)
+        this.storeParam(id, value)
+        if (this.values.get(id) !== before) changed = true
+      }
+      if (changed) {
+        const mode = this.paramNumber(gameMode.def)
+        if (mode !== this.mode) {
+          this.mode = mode
+          this.resetRound()
+          logEvent('mode', { room: this.tag, mode, by: 0, via: 'join' })
+        }
+        if (this.players.size > 0) this.broadcastReset('join', 0, prevValues)
+      }
     }
     if (keepTerrain) this.vacant = false
     this.establishedWorld = true
@@ -1649,6 +1868,7 @@ export class Room {
       ...vcfgOf(msg.vcfg),
       colors: cleanColors(msg.colors) ?? [...DEFAULT_COLORS],
       // The trim colour only when chosen (issue 529): absent is gloss black, for every client.
+      ...(cleanSkin(msg.skin) ? { skin: cleanSkin(msg.skin) } : {}),
       ...(cleanTrim(msg.trim) ? { trim: cleanTrim(msg.trim) } : {}),
       // Only a deliberate no is carried: absent means the bots may play.
       ...(msg.play === false ? { play: false } : {}),
@@ -1712,14 +1932,19 @@ export class Room {
       race: this.raceView(),
       botRams: true,
       chargeAim: true,
+      paramBatch: true,
+      creatorSync: this.devOpenPortalCreator ? 'local' : 'strict',
       horn: true,
       tunes: true,
       creatures: this.liveCreatures(),
+      chimeVehicle: this.creatures.get(CHIME_KEY)?.e.chimeVehicle,
       portalSync: true,
       portals: this.livePortals(),
+      floes: true,
       roomKind: this.kind(),
       ...(this.botTraits.size ? { botTraits: Object.fromEntries(this.botTraits) } : {}),
       ...(this.botKindOverrides.size ? { botKinds: Object.fromEntries(this.botKindOverrides) } : {}),
+      botPlay: this.liveBotPlay(),
       ...(this.voice.configured ? { voice: true as const } : {}),
       ...(this.reportSender ? { canReport: true as const } : {}),
     }
@@ -1731,7 +1956,9 @@ export class Room {
       // Only current clients read animals' trips, and they all take the large welcome.
       const savedPortals = welcome.portals ?? []
       delete welcome.creatures
+      delete welcome.chimeVehicle
       delete welcome.portals
+      delete welcome.botPlay
       const others = welcome.players.filter(p => p.id !== welcome.id)
       welcome.players = [player.info]
       const settings = welcome.params
@@ -1754,6 +1981,79 @@ export class Room {
     for (const bot of this.bots.values()) {
       if (bot.lastState) peer.send(encodeStored(bot))
     }
+    // And how every floe somebody is standing on rides and leans (#1019).
+    for (const bytes of this.liveFloes()) peer.send(bytes)
+  }
+
+  // -------------------------------------------------------------------------------------
+  // Ice floes (#1019)
+  // -------------------------------------------------------------------------------------
+  //
+  // A loaded floe is simulated by one client, its claimant: the first to send its record. The
+  // room relays the claimant's records to everyone else and drops anyone else's, so two clients
+  // can never both drive one floe. A claim ends when its claimant leaves, drops (a held place
+  // counts as gone), says nothing for FLOE_CLAIM_MS, or sends the floe level and still. The next
+  // client with a vehicle on that floe then claims it and carries on from the state everyone
+  // already holds, so nothing jumps. The room keeps no terrain and judges no physics: it clamps
+  // (decodeFloe), limits the rate, and remembers the latest record for late joiners.
+
+  /** Live claims by floe: who simulates it, when it last spoke, its latest record, and its rate window. */
+  private readonly floeClaims = new Map<number, { by: number; at: number; bytes: Uint8Array; windowStart: number; count: number }>()
+  /** Records taken from each player this second, across all floes. */
+  private readonly floeBudgets = new Map<number, { windowStart: number; count: number }>()
+
+  /** True while `id` is a present, connected player: a held place cannot hold a floe. */
+  private floeClaimantPresent(id: number): boolean {
+    for (const p of this.players.values()) if (p.info.id === id) return !p.heldUntil
+    return false
+  }
+
+  /** False only for a record the room cannot read. */
+  private onFloeState(player: Player, bytes: Uint8Array): boolean {
+    if (bytes.byteLength !== FLOE_BYTES) return false
+    const record = decodeFloe(bytes)
+    if (!record) return false
+    if (player.heldUntil) return true
+    const now = this.now(), id = player.info.id
+    // One player's share of the room's work, whatever floes it names.
+    let budget = this.floeBudgets.get(id)
+    if (!budget) this.floeBudgets.set(id, budget = { windowStart: now, count: 0 })
+    if (now - budget.windowStart >= 1000) { budget.windowStart = now; budget.count = 0 }
+    if (++budget.count > FLOE_STATES_PER_PLAYER) return true
+    if (Math.abs(record.t * 1000 - now) > FLOE_CLOCK_OFF_MS) return true
+    let claim = this.floeClaims.get(record.floe)
+    if (claim && claim.by !== id && now - claim.at < FLOE_CLAIM_MS && this.floeClaimantPresent(claim.by)) return true
+    if (!claim || claim.by !== id) {
+      claim = { by: id, at: now, bytes: new Uint8Array(FLOE_BYTES), windowStart: now, count: 0 }
+      this.floeClaims.set(record.floe, claim)
+    }
+    if (now - claim.windowStart >= 1000) { claim.windowStart = now; claim.count = 0 }
+    if (++claim.count > FLOE_STATES_PER_SECOND) return true
+    claim.at = now
+    // Re-encoded from the cleaned record with the sender's id: what is relayed is what was clamped.
+    record.id = id
+    encodeFloe(record, claim.bytes)
+    const out = claim.bytes.slice()
+    for (const [peer, other] of this.players) if (other !== player) peer.send(out)
+    // Level and still: the floe is let go, and nobody new needs to be told about it.
+    if (record.s.every(v => Math.abs(v) < 1e-3)) this.floeClaims.delete(record.floe)
+    return true
+  }
+
+  /** Forget every floe `id` was simulating (it left, or its place is only held). */
+  private dropFloeClaims(id: number): void {
+    for (const [floe, claim] of this.floeClaims) if (claim.by === id) this.floeClaims.delete(floe)
+    this.floeBudgets.delete(id)
+  }
+
+  /** The latest record of every floe with a live claim, for a newcomer. Stale claims are dropped here. */
+  private liveFloes(): Uint8Array[] {
+    const now = this.now(), out: Uint8Array[] = []
+    for (const [floe, claim] of this.floeClaims) {
+      if (now - claim.at >= FLOE_CLAIM_MS || !this.floeClaimantPresent(claim.by)) this.floeClaims.delete(floe)
+      else out.push(claim.bytes.slice())
+    }
+    return out
   }
 
   /** False only for a state the room cannot read (wrong size, undecodable). */
@@ -1770,6 +2070,7 @@ export class Room {
     const wasPaused = this.isPaused(player)
     player.lastState = state
     player.lastStateAt = this.now()
+    this.voice.moved()
     // Pausing or resuming is kept with the room's roster, so a rebuilt room counts this player
     // right before their next state (see pausedOf); written lazily, see PAUSE_PERSIST_MS.
     if (Boolean(state.paused) !== wasPaused && player.token && this.rejoinOn()) this.pauseUnsaved = true
@@ -1842,17 +2143,29 @@ export class Room {
   /** Persistent host vehicle overrides per bot id; kept across host changes and hibernation. */
   private readonly botKindOverrides = new Map<number, BotVehicleKind>()
 
-  /** The host says which vehicle a bot is. Guests are told when it changes for a bot they see. */
-  private onBotKind(sender: Player, id: unknown, kind: unknown): void {
+  /**
+   * The host announces a bot's vehicle kind and personality nature. Updates `botKinds` / `botBase`
+   * and, when a live roster entry already exists at `id`, atomically syncs its effective kind,
+   * traits, and nature in a single `profile` broadcast (so shifted slots after an eject converge
+   * cleanly without intermediate mismatched profiles, #976).
+   */
+  private onBot(sender: Player, id: unknown, kind: unknown, rawTraits: unknown): void {
     if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS) return
     const clean = cleanKind(kind)
-    if (!clean || clean === 'rey' || this.botKinds.get(id) === clean) return
-    this.botKinds.set(id, clean)
-    const effective = this.botKindOverrides.get(id) ?? clean
+    if (clean && clean !== 'rey') this.botKinds.set(id, clean)
+    if (rawTraits && typeof rawTraits === 'object' && !Array.isArray(rawTraits)) this.botBase.set(id, cleanTraits(rawTraits))
     const bot = this.bots.get(id)
-    if (!bot || bot.info.kind === effective) return
-    bot.info.kind = effective
-    this.broadcast({ type: 'profile', player: bot.info })
+    if (!bot) return
+    let changed = false
+    const effectiveKind = this.botKindOverrides.get(id) ?? this.botKinds.get(id) ?? 'buggy'
+    if (bot.info.kind !== effectiveKind) { bot.info.kind = effectiveKind; changed = true }
+    const { traits: next, nature } = this.effectiveTraits(id)
+    if (JSON.stringify([next, nature]) !== JSON.stringify([bot.info.traits, bot.info.nature])) {
+      if (next) bot.info.traits = next; else delete bot.info.traits
+      if (nature) bot.info.nature = nature; else delete bot.info.nature
+      changed = true
+    }
+    if (changed) this.broadcast({ type: 'profile', player: bot.info })
   }
 
   /**
@@ -1974,7 +2287,7 @@ export class Room {
     return bot
   }
 
-  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown): void {
+  private onProfile(player: Player, kind: unknown, colors: unknown, name: unknown, play?: unknown, vcfg?: unknown, trim?: unknown, skin?: unknown): void {
     const k = kind === undefined ? player.info.kind : this.allowedKind(cleanKind(kind), player.info.role)
     // A configuration belongs to its kind: a new kind sent without one starts at the standard build.
     const config = vcfg === undefined ? (k === player.info.kind ? player.info.vcfg ?? 0 : 0) : cleanVehicleConfig(vcfg)
@@ -1983,8 +2296,9 @@ export class Room {
     const n = name === undefined ? player.info.name : this.rename(player, name)
     const mayPlay = play === undefined ? player.info.play !== false : play !== false
     // A profile without `trim` (an older client) keeps the trim it has; one with it sets it, the default clearing it.
+    const tone = skin === undefined ? player.info.skin : cleanSkin(skin)
     const t = trim === undefined ? player.info.trim : cleanTrim(trim)
-    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && n === player.info.name && mayPlay === (player.info.play !== false)) return
+    if (k === player.info.kind && config === (player.info.vcfg ?? 0) && c[0] === player.info.colors[0] && c[1] === player.info.colors[1] && t === player.info.trim && tone === player.info.skin && n === player.info.name && mayPlay === (player.info.play !== false)) return
     if (k !== player.info.kind && player.session) {
       sessionKind(player.session, this.now(), k)
       player.sessionVersion = (player.sessionVersion ?? 0) + 1
@@ -1995,10 +2309,31 @@ export class Room {
     player.info.colors = c
     if (t) player.info.trim = t
     else delete player.info.trim
+    if (tone) player.info.skin = tone
+    else delete player.info.skin
     player.info.name = n
+    const wasPlayOff = player.info.play === false
     if (mayPlay) delete player.info.play
     else player.info.play = false
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
+    // Toggling "Bots may play with me" off and back on clears any session stop, even across host gaps (#978).
+    if (wasPlayOff && mayPlay) {
+      const existing = this.botPlay.get(player.info.id)
+      if (existing && (existing.stopped || existing.breaks)) {
+        const nowSec = this.now() / 1000
+        const cooldownUntil = existing.cooldownUntil !== undefined && existing.cooldownUntil > nowSec ? existing.cooldownUntil : undefined
+        const next: StoredBotPlay = {
+          ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+          ...(existing.played ? { played: true as const } : {}),
+        }
+        const wire = this.wireBotPlay(next, nowSec)
+        if (wire) this.botPlay.set(player.info.id, next)
+        else this.botPlay.delete(player.info.id)
+        this.broadcast({ type: 'bot-play', player: player.info.id, state: wire })
+        this.persist()
+      }
+    }
   }
 
   /**
@@ -2021,6 +2356,25 @@ export class Room {
     // A race in progress shows the new name too.
     for (const p of this.race?.participants ?? []) if (p.id === player.info.id) p.name = name
     return name
+  }
+
+  /**
+   * Several settings from one action, each handled exactly as a `param` and in order: the
+   * same checks, the same snap back for one that is refused, the same broadcast. The room is
+   * saved once at the end, not once per setting. Anything past MAX_PARAM_BATCH is not taken;
+   * a current client never sends more in one message.
+   */
+  private onParams(player: Player, values: unknown): void {
+    if (!values || typeof values !== 'object' || Array.isArray(values)) return
+    const entries = Object.entries(values as Record<string, unknown>).slice(0, MAX_PARAM_BATCH)
+    player.jsonCount += Math.floor(Math.max(0, entries.length - 1) / PARAM_BATCH_PER_JSON)
+    this.persistHeld = true
+    try {
+      for (const [id, raw] of entries) this.onParam(player, id, raw)
+    } finally {
+      this.persistHeld = false
+      if (this.persistDue) this.persist()
+    }
   }
 
   private onParam(player: Player, id: unknown, raw: unknown): void {
@@ -2161,7 +2515,7 @@ export class Room {
       const st = p.lastState
       const fresh = now - p.lastStateAt <= (p.info.bot ? BOT_EXPIRY_MS : HILL_FRESH_MS)
       const counts = !p.info.bot || (st !== null && Math.hypot(...st.v) > BOT_CONTEST_SPEED)
-      if (!p.heldUntil && p.info.play !== false && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
+      if (!p.heldUntil && !p.inLobby && st && fresh && !st.paused && !k.out[p.info.id] && inZone(zone, st.p, this.wrapSize()) && counts) inside.push(p)
     }
     const holder = inside.length === 1 && !inside[0].info.bot ? inside[0].info.id : 0
     const contested = inside.length >= 2
@@ -2604,61 +2958,73 @@ export class Room {
    * An animal's trip (shared/creatureEvents.ts). Accepted only from the client of the person it
    * concerns, or from the host for a bot it drives, while that person or bot is here, with a
    * start near the room's clock and the animal free; then relayed to everyone, the sender
-   * included, which is the sender's signal to play it. Anything else is dropped without a word:
-   * a refused trip is simply never seen.
+   * included. A refusal goes only to the sender.
    */
-  private onCreature(player: Player, raw: unknown): void {
-    const e = decodeCreatureEvent(raw)
-    if (!e || player.heldUntil) return
-    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return
+  private acceptCreature(player: Player, e: CreatureEvent): boolean {
+    if (player.heldUntil) return false
+    if (isBotId(e.who) ? player.info.id !== this.host || !this.bots.has(e.who) : e.who !== player.info.id) return false
     const now = this.now() / 1000
-    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return
-    if (!this.creatureWithin(e)) return
+    if (Math.abs(e.start - now) > CREATURE_EVENT_WINDOW || !creatureTripFits(e, now)) return false
+    if (!this.creatureWithin(e)) return false
     for (const [key, live] of this.creatures) if (live.e.end <= now) this.creatures.delete(key)
-    if (now - this.cooledAt >= 1) {
-      this.cooledAt = now
-      for (const [key, held] of this.cooldowns) if (held.until <= now) this.cooldowns.delete(key)
-    }
     const key = creatureKey(e)
-    if (this.creatures.get(key)?.blocking) return
-    // Every map here holds at most one entry per real animal. Bounds per person: a few trips
-    // at once, and no claiming the same animal again straight after its last trip for you.
+    const previous = this.creatures.get(key)
+    const chain = e.after ? previous?.chain : undefined
+    if (e.after ? !creatureFollows(chain ?? [], e) : previous?.blocking) return false
     let mine = 0
-    for (const live of this.creatures.values()) if (live.blocking && live.e.who === e.who) mine++
-    if (mine >= CREATURE_LIVE_PER_PERSON) return
+    for (const live of this.creatures.values()) if (live !== previous && live.blocking && live.e.who === e.who) mine++
+    if (mine >= CREATURE_LIVE_PER_PERSON) return false
     const held = this.cooldowns.get(key)
-    if (held && held.who === e.who && held.until > now) return
-    this.creatures.set(key, { e, blocking: true })
-    this.cooldowns.set(key, { who: e.who, until: e.end + CREATURE_TRIP_LIMITS[e.kind].cooldown })
-    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e) })
+    // Bypass the rest only between steps. Switching to a visit could otherwise
+    // keep the same animal unavailable to another player for two full trips.
+    // A moving detour includes the whole walk home. Its chain has a separate
+    // time and length bound, and a fresh chain must respect the rest.
+    if (!chain && held && held.who === e.who && held.until > now &&
+      (e.from || held.kind !== CREATURE_ASIDE || e.kind !== CREATURE_ASIDE)) return false
+    if (e.kind === CREATURE_ASIDE && !e.from) {
+      // The room reserves the animal now, including the lead before it moves. Occupancy
+      // can only increase during this reservation, so check the window ending at its end.
+      const recent = (this.asides.get(key) ?? []).filter(step => step.end > now - ASIDE_WINDOW)
+      const since = e.end - ASIDE_WINDOW
+      let used = e.end - now
+      for (const step of recent) {
+        if (step.who === e.who && step.end > since) used += step.end - Math.max(since, step.start)
+      }
+      if (used > ASIDE_BUDGET) return false
+      recent.push({ who: e.who, start: now, end: e.end })
+      this.asides.set(key, recent)
+    }
+    // Read the room's vehicle now, never a claimed kind or the driver's next vehicle.
+    if (key === CHIME_KEY && e.kind === CREATURE_VISIT) e.chimeVehicle = player.info.kind
+    this.cooldowns.set(key, { who: e.who, kind: e.kind, until: e.end + creatureCooldown(e) })
+    this.creatures.set(key, { e, blocking: true, chain: [...chain ?? [], e] })
+    if (e.chimeVehicle || previous?.e.chimeVehicle) this.persist()
+    this.broadcast({ type: 'creature', e: encodeCreatureEvent(e), chimeVehicle: e.chimeVehicle })
+    return true
   }
 
   /**
    * The person or bot a trip concerns is reporting now, from where a trip to this target could
-   * have started (CREATURE_TRIP_LIMITS reach); a visitor is waiting quietly, and a bot is never a
+   * have started (`creatureTripReach`); a visitor is waiting quietly, and a bot is never a
    * visitor. This refuses claims whose target is far from the claimant.
    *
    * Known limit: position and speed are the claimant's own report, and the room compares the
    * trip's target with the claimant, never with the animal, whose seat the room does not know.
    * So a player anywhere can mark a deer busy by naming a target beside itself. Clients will not
    * play such a trip (it does not rebuild from the animal's real seat), but the deer is blocked
-   * for synced trips for up to one trip length, and one player can keep the three deer from
-   * others a little over half the time (two colluders, all the time). Others then see no synced
-   * visits and still get their own unsynced step aside. The real defence is the bound: at most
-   * one entry per real animal, so no memory, CPU or relay growth and no lock-out of the room.
-   * Closing the rest needs the room to know animal seats.
+   * for synced trips for up to one trip length, and each driver's ordinary steps aside for that animal are bounded by
+   * ASIDE_BUDGET in ASIDE_WINDOW. Closing the rest needs the room to know animal seats.
    */
   private creatureWithin(e: CreatureEvent): boolean {
     const actor = isBotId(e.who) ? this.bots.get(e.who) : this.byId(e.who)
     const st = actor?.lastState
     if (!actor || !st || st.paused || this.now() - actor.lastStateAt > RESPONDING_MS) return false
-    const limits = CREATURE_TRIP_LIMITS[e.kind]
     // Self-reported, so held to the room's trusted speed: a huge one must not stretch the reach.
     const speed = Math.min(TRUSTED_SPEED, Math.hypot(st.v[0], st.v[2]))
     if (e.kind === CREATURE_VISIT && (isBotId(e.who) || speed > VISIT_STILL_SPEED)) return false
     const size = this.wrapSize(), x = e.x / 4, z = e.z / 4
     const gap = size > 0 ? wrapDistance(st.p[0], st.p[2], x, z, size) : Math.hypot(x - st.p[0], z - st.p[2])
-    return gap <= limits.reach + speed * limits.reachSeconds
+    return gap <= creatureTripReach(e, speed)
   }
 
   /** Trips still playing, for a newcomer's welcome. */
@@ -2667,7 +3033,7 @@ export class Room {
     const out = []
     for (const [key, live] of this.creatures) {
       if (live.e.end <= now) this.creatures.delete(key)
-      else out.push(encodeCreatureEvent(live.e))
+      else out.push(...live.chain.map(encodeCreatureEvent))
     }
     return out
   }
@@ -2831,6 +3197,14 @@ export class Room {
     return tileSize(this.values.get('terrain.planetSize') ?? 1)
   }
 
+  /** Metres between two players for voice earshot (server/voice.ts), or null when either has sent no usable position yet. */
+  private voiceDistance(a: Player, b: Player): number | null {
+    const pa = a.lastState?.p, pb = b.lastState?.p
+    if (!pa || !pb) return null
+    const metres = this.dist(pa, pb)
+    return Number.isFinite(metres) ? metres : null
+  }
+
   /** Distance between two positions, the short way round on a wrapping world. */
   private dist(a: readonly number[], b: readonly number[]): number {
     if (!isWorldVec3(a) || !isWorldVec3(b)) return Infinity
@@ -2899,6 +3273,7 @@ export class Room {
     player.shareLocation = share
     delete player.info.country; delete player.info.region
     if (share) Object.assign(player.info, locationOf(this.geo.get(peer)))
+    player.profileVersion++
     this.broadcast({ type: 'profile', player: player.info })
     this.persist()
   }
@@ -2920,6 +3295,7 @@ export class Room {
     if (!target || typeof muted !== 'boolean' || !canModerate(this.moderator(actor), this.moderator(target), this.kind()).ok) return
     if (Boolean(target.info.muted) === muted) return
     if (muted) target.info.muted = true; else delete target.info.muted
+    target.profileVersion++
     for (const key of this.mutedKeys(target)) {
       if (muted) {
         this.roomMuted.delete(key)
@@ -2947,14 +3323,18 @@ export class Room {
     this.noteCreator('eject', actor)
     if (target.info.bot) {
       // A bot: gone from the room, one fewer asked for (so the host does not refill it), and the
-      // host's simulation drops that very bot when it sees the event (src/net/index.ts).
+      // host's simulation drops that very bot when it sees the event (src/net/index.ts). Every
+      // later bot shifts down one wire id, so shift the override/kind/base tables in step now;
+      // leave live higher-id entries in `this.bots` untouched until the host's next `sendBots()`
+      // drops the vacated top slot and re-announces the shifted slots atomically (#976).
       const botId = target.info.id
-      this.botTraits.delete(botId)
-      this.botKindOverrides.delete(botId)
-      this.botBase.delete(botId)
+      shiftBotOverrides(this.botTraits, botId)
+      shiftBotOverrides(this.botKindOverrides, botId)
+      shiftBotOverrides(this.botBase, botId)
+      shiftBotOverrides(this.botKinds, botId)
       this.broadcastGame('eject', actor.info.id, botId)
       const gone = this.bots.get(botId)
-      if (gone) { this.removeBot(botId, gone); this.botKinds.delete(botId) }
+      if (gone) this.removeBot(botId, gone)
       const count = this.values.get('bots.count')
       if (typeof count === 'number' && count > 0) { this.storeParam('bots.count', count - 1); this.broadcast({ type: 'param', id: 'bots.count', value: count - 1, from: actor.info.id }) }
       this.persist()
@@ -3056,11 +3436,6 @@ export class Room {
 
   /** The host's own values for a bot's personality, as it announces the bot (each 0..1). */
   private readonly botBase = new Map<number, BotTraits>()
-  private onBotBase(sender: Player, id: unknown, raw: unknown): void {
-    if (sender.info.id !== this.host || typeof id !== 'number' || !Number.isInteger(id) || !isBotId(id) || id >= BOT_ID_BASE + MAX_BOTS || !raw || typeof raw !== 'object') return
-    this.botBase.set(id, cleanTraits(raw))
-    this.refreshBotTraits(id)
-  }
   private effectiveTraits(id: number): { traits?: BotTraits; nature?: BotTraits } {
     const nature = this.botBase.get(id), t = { ...nature, ...this.botTraits.get(id) }
     return { ...(Object.keys(t).length ? { traits: t } : {}), ...(nature && Object.keys(nature).length ? { nature } : {}) }
@@ -3102,6 +3477,76 @@ export class Room {
     this.broadcast({ type: 'bot-kind', bot: bot.info.id, kind: clean })
     this.broadcast({ type: 'profile', player: bot.info })
     this.persist()
+  }
+
+  private onBotPlay(actor: Player, targetId: unknown, raw: { stopped?: unknown; cooldown?: unknown; played?: unknown; breaks?: unknown }): void {
+    if (actor.info.id !== this.host || actor.heldUntil) return
+    if (typeof targetId !== 'number' || !Number.isInteger(targetId) || targetId <= 0 || isBotId(targetId)) return
+    const target = this.byId(targetId)
+    if (!target || target.info.bot) return
+    const nowSec = this.now() / 1000
+    const stopped = raw.stopped === true
+    const played = raw.played === true
+    const breaks = typeof raw.breaks === 'number' && Number.isInteger(raw.breaks) ? Math.max(0, Math.min(BOT_PLAY_MAX_BREAKS, raw.breaks)) : 0
+    const cooldown = typeof raw.cooldown === 'number' && Number.isFinite(raw.cooldown) ? Math.max(0, Math.min(BOT_PLAY_COOLDOWN_S, raw.cooldown)) : 0
+    const cooldownUntil = cooldown > 0 ? nowSec + cooldown : undefined
+    const entry: StoredBotPlay = {
+      ...(stopped ? { stopped: true as const } : {}),
+      ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+      ...(played ? { played: true as const } : {}),
+      ...(breaks > 0 ? { breaks } : {}),
+    }
+    const wire = this.wireBotPlay(entry, nowSec)
+    if (wire) this.botPlay.set(targetId, entry)
+    else this.botPlay.delete(targetId)
+    this.broadcast({ type: 'bot-play', player: targetId, state: wire })
+    this.persist()
+  }
+
+  private wireBotPlay(entry: StoredBotPlay, nowSec: number): BotPlayState | null {
+    const cooldown = entry.cooldownUntil !== undefined && entry.cooldownUntil > nowSec
+      ? Math.max(0, Math.round((entry.cooldownUntil - nowSec) * 10) / 10)
+      : 0
+    const state: BotPlayState = {
+      ...(entry.stopped ? { stopped: true } : {}),
+      ...(cooldown > 0 ? { cooldown } : {}),
+      ...(entry.played ? { played: true } : {}),
+      ...(entry.breaks && entry.breaks > 0 ? { breaks: entry.breaks } : {}),
+    }
+    return state.stopped || state.cooldown || state.played || state.breaks ? state : null
+  }
+
+  private liveBotPlay(): Record<number, BotPlayState> {
+    const nowSec = this.now() / 1000
+    const out: Record<number, BotPlayState> = {}
+    for (const [id, entry] of [...this.botPlay]) {
+      const target = this.byId(id)
+      if (!target || target.info.bot) continue
+      const wire = this.wireBotPlay(entry, nowSec)
+      if (wire) out[id] = wire
+      else this.botPlay.delete(id)
+    }
+    return out
+  }
+
+  private persistedBotPlay(): Record<number, StoredBotPlay> | undefined {
+    const nowSec = this.now() / 1000
+    const out: Record<number, StoredBotPlay> = {}
+    let count = 0
+    for (const [id, entry] of this.botPlay) {
+      const target = this.byId(id)
+      if (!target || target.info.bot) continue
+      const cooldownUntil = entry.cooldownUntil !== undefined && entry.cooldownUntil > nowSec ? entry.cooldownUntil : undefined
+      if (!entry.stopped && !entry.played && !(entry.breaks && entry.breaks > 0) && cooldownUntil === undefined) continue
+      out[id] = {
+        ...(entry.stopped ? { stopped: true as const } : {}),
+        ...(cooldownUntil !== undefined ? { cooldownUntil } : {}),
+        ...(entry.played ? { played: true as const } : {}),
+        ...(entry.breaks && entry.breaks > 0 ? { breaks: entry.breaks } : {}),
+      }
+      count++
+    }
+    return count > 0 ? out : undefined
   }
 
   private broadcastGame(event: TagEvent | undefined, actor?: number, target?: number, extra: { from?: number; reason?: 'left' | 'away' | 'ejected'; muted?: boolean } = {}): void {
@@ -3166,7 +3611,7 @@ export class Room {
     const now = this.now()
     return {
       info, lastState: null, lastStateAt: 0, lastHeardAt: now, fast: 0, fastAt: 0, shoved: new Map(), cordOn: false, cordTo: null, carry: null, yoinkAt: -Infinity, portals: [null, null], lastPortalAt: -Infinity, gusted: new Map(), token: null, page: null, heldUntil: 0, lastFireAt: -Infinity, lastRedAt: -Infinity, pesters: new Map(), pesterTargets: new Map(), lastPesterAt: -Infinity, shots: new Map(), reds: new Map(), lastTag: now,
-      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
+      windowStart: now, stateCount: 0, jsonCount: 0, joinedAt: now, raceDriving: false, inLobby: false, profileVersion: 0, chat: null, voiceChannel: DEFAULT_VOICE_CHANNEL, voiceBudget: null,
     }
   }
 
@@ -3175,24 +3620,34 @@ export class Room {
   // -------------------------------------------------------------------------------------
 
   private nextHost(now: number): Player | undefined {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p
     for (const p of this.players.values()) if (!p.heldUntil) return p
     return this.players.values().next().value as Player | undefined
   }
 
   private nextItHolder(now: number): number {
-    for (const p of this.players.values()) if (this.isActive(p, now)) return p.info.id
-    for (const p of this.players.values()) if (!p.heldUntil && p.info.play !== false) return p.info.id
+    for (const p of this.players.values()) if (this.inPlay(p, now)) return p.info.id
+    for (const p of this.players.values()) if (!p.heldUntil && !p.inLobby) return p.info.id
     const first = this.players.values().next().value as Player | undefined
     return first ? first.info.id : 0
   }
 
+  /**
+   * Connected, not paused and heard from lately. This is what keeps a room's world alive
+   * (tickIdle): a person in the lobby of a running world still counts, and so does one who
+   * told the bots to leave them alone (#944: `info.play` is never read as absence).
+   */
   private isActive(p: Player, now: number): boolean {
-    if (p.heldUntil || p.info.play === false) return false
+    if (p.heldUntil) return false
     if (p.lastState?.paused) return false
     if (now - p.joinedAt < JOIN_GRACE_MS) return true
     return Boolean(p.lastState && now - p.lastStateAt < ACTIVE_STATE_MS)
+  }
+
+  /** Active and driving, not in the lobby: who may keep "it" and is preferred as host. */
+  private inPlay(p: Player, now: number): boolean {
+    return !p.inLobby && this.isActive(p, now)
   }
 
   private anyActive(now: number): boolean {
@@ -3200,11 +3655,31 @@ export class Room {
     return false
   }
 
+  /** A rejoin and a live sign-out must release the same reserved names and vehicles. */
+  private updateCreator(player: Player, role: PlayerInfo['role']): boolean {
+    const info = player.info
+    const loseRey = info.kind === 'rey' && !role
+    if (role === info.role && !loseRey && this.nameAllowed(info.name, role)) return false
+    if (role) info.role = role
+    else delete info.role
+    info.name = this.uniqueName(this.allowedName(info.name, info.id, role), player)
+    if (loseRey) {
+      info.kind = 'buggy'
+      delete info.vcfg
+      if (player.session) {
+        sessionKind(player.session, this.now(), info.kind)
+        player.sessionVersion = (player.sessionVersion ?? 0) + 1
+      }
+    }
+    return true
+  }
+
   /**
-   * The role a hello's `creator` key proves, or undefined. A wrong, absent or malformed key
+   * The role the submitted `creator` key proves, or undefined. A wrong, absent or malformed key
    * reads as no key: the player joins as anyone does. See KeyFailures for the flood line.
    */
   private roleFor(key: unknown): PlayerInfo['role'] {
+    if (this.devOpenPortalCreator) return typeof key === 'string' && key.trim() ? 'creator' : undefined
     if (!this.creatorHash || key === undefined || key === null || key === '') return undefined
     if (keyMatches(key, this.creatorHash)) return 'creator'
     // Counts only, never the key.
@@ -3255,7 +3730,10 @@ export class Room {
       // A held place has no connection to close; it expires on its own clock.
       if (p.heldUntil || now - p.lastHeardAt <= SILENT_MS) continue
       peer.close(4002, 'silent')
-      this.disconnect(peer)
+      // Already silent past SILENT_MS (far beyond REJOIN_GRACE): remove outright rather than
+      // opening a fresh rejoin hold that would keep a stale private world alive for a visitor (#997).
+      this.leave(peer, p)
+      if (this.players.size === 0) this.activeLeft = true
     }
   }
 
@@ -3304,7 +3782,7 @@ export class Room {
     if (now - since <= (st.paused && st.userPaused ? HOST_USER_PAUSE_MS : HOST_AWAY_MS)) return
     let next: Player | undefined
     for (const p of this.players.values()) {
-      if (p === host || p.heldUntil || p.info.bot || p.info.play === false) continue
+      if (p === host || p.heldUntil || p.info.bot || p.inLobby) continue
       if (p.lastState && !p.lastState.paused && now - p.lastStateAt <= RESPONDING_MS) { next = p; break }
     }
     if (!next) return
@@ -3333,7 +3811,7 @@ export class Room {
       if (nextIt) this.setIt(nextIt, 'leave')
       return
     }
-    if (holder.info.bot || this.isActive(holder, now)) {
+    if (holder.info.bot || this.inPlay(holder, now)) {
       this.itAwaySince = 0
       return
     }
@@ -3341,7 +3819,7 @@ export class Room {
     if (now - this.itAwaySince < IT_ABSENT_MS) return
     // Players are kept in join order: the longest present active player takes over.
     for (const p of this.players.values()) {
-      if (p === holder || !this.isActive(p, now)) continue
+      if (p === holder || !this.inPlay(p, now)) continue
       this.itAwaySince = 0
       p.lastTag = now
       this.setIt(p.info.id, 'leave')
@@ -3349,8 +3827,22 @@ export class Room {
     }
   }
 
+  /**
+   * A private room with a person connected to it, however quiet: paused, in a background tab
+   * or in the lobby. The owner, 23 December 2026, asked whether a room should ever reset its
+   * world while a person is still connected: "Never in private rooms" (#965). A held place is
+   * not a connection, and a public room keeps its idle reset.
+   */
+  private privatelyOccupied(): boolean {
+    if (this.kind() === 'public') return false
+    for (const p of this.players.values()) if (!p.heldUntil) return true
+    return false
+  }
+
   private tickIdle(now: number): void {
-    if (this.anyActive(now)) {
+    // A connected person in a private room keeps its world exactly as an active player does,
+    // so the idle limit runs from when the last of them disconnects, never under them.
+    if (this.anyActive(now) || this.privatelyOccupied()) {
       this.activeAt = now
       this.activeLeft = false
       this.vacant = false
@@ -3359,6 +3851,11 @@ export class Room {
       return
     }
     if (this.vacant || this.createdWorld) return
+    // A place is still held for someone whose connection dropped. A hello that takes a held
+    // place back never brings a world (onHello returns before that), so resetting now would
+    // seat them in a default world they did not leave: the 15 s left reset used to run out
+    // inside the 30 s hold (#995). Wait for the holds; the reset follows once they are gone.
+    if (this.heldCount > 0) return
     const limit = this.activeLeft ? LEFT_RESET_MS : IDLE_RESET_MS
     if (now - this.activeAt >= limit) this.resetWorld('idle', 0)
   }
@@ -3456,8 +3953,10 @@ export class Room {
     this.resetRound()
     // A new world has other animals on other routes: no trip from the old one carries over.
     this.creatures.clear()
+    this.floeClaims.clear()
     this.clearAllPortals(false)
     this.cooldowns.clear()
+    this.asides.clear()
     this.koth.zone = null
     this.locked = false
     this.activeLeft = false
@@ -3703,7 +4202,13 @@ export class Room {
   /** A pause or resume not yet in storage: see PAUSE_PERSIST_MS. */
   private pauseUnsaved = false
 
+  /** While a batch of settings is applied (onParams), saves wait and happen once at its end. */
+  private persistHeld = false
+  private persistDue = false
+
   private persist(): void {
+    if (this.persistHeld) { this.persistDue = true; return }
+    this.persistDue = false
     this.activePersistedAt = this.now()
     this.pauseUnsaved = false
     this.onPersist?.(this.snapshot())

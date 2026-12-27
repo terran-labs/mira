@@ -25,8 +25,10 @@ import {
   mix,
   normalLocal,
   normalView,
+  normalWorld,
   positionLocal,
   positionViewDirection,
+  positionWorld,
   pow,
   sin,
   smoothstep,
@@ -34,13 +36,23 @@ import {
   vec3,
 } from 'three/tsl'
 import type { BiosphereDomeAnchor } from './meshBuilder'
-import { archRng, range } from './grammar'
+import { archRng, range, type ArchPalette } from './grammar'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { resolvedQualityProfile } from '../../core/quality'
 import { useAdaptiveRoughEnvironment } from '../terrain/vegBlend'
 import { SPACE_BASE_FINISH } from './meshBuilder'
 import { spaceBaseFinish } from './spaceBaseFinish'
+import { applySpaceBaseNightFloor } from './spaceBaseNightFloor'
 import { WINDOW_WARMTH, nightGlassWarmth, nightSolidGlow } from './baseNight'
+import {
+  archLampMask,
+  holidaySolidColor,
+  holidaySolidEmissive,
+  type SpaceBaseHolidayUniforms,
+} from './baseHolidayLamps'
+import { sampleDdgiNode } from '../../fx/gi/ddgiNodes'
+import { ddgiCompiledEnabled, gfxDdgi } from '../../fx/gi/ddgiParams'
+import { params } from '../../../shared/params'
 
 const _sampleFloatUniform = () => uniform(0)
 const _sampleColorUniform = () => uniform(new THREE.Color())
@@ -57,6 +69,7 @@ export function createSpaceBaseSolidMaterial(
   clock: UniformFloat,
   emissiveScale?: UniformFloat,
   night?: UniformFloat,
+  holiday?: SpaceBaseHolidayUniforms,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     side: THREE.DoubleSide,
@@ -79,13 +92,30 @@ export function createSpaceBaseSolidMaterial(
   const weathered = mix(baseCol, mineral, mineralWeight).mul(finish.x.add(1))
   const pulse = sin(clock.mul(1.45)).mul(surfAttr.w).add(1.0)
   const gain = emissiveScale ?? float(1.0)
-  mat.colorNode = skipInNormalsPrePass(weathered, vec3(0.5))
+  const isLamp = holiday ? archLampMask(surfAttr) : null
+  const finalColor = holiday ? holidaySolidColor(weathered, isLamp, clock, holiday) : weathered
+  mat.colorNode = skipInNormalsPrePass(finalColor, vec3(0.5))
   const roughness = surfAttr.x.sub(concrete.select(0.07, 0.0)).add(finish.y)
   mat.roughnessNode = skipInNormalsPrePass(clamp(roughness, 0.24, 0.96), float(0.5))
-  mat.metalnessNode = skipInNormalsPrePass(clamp(surfAttr.y, 0.0, 0.92), float(0.0))
-  const own = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
+  const metalness = clamp(surfAttr.y, 0.0, 0.92)
+  mat.metalnessNode = skipInNormalsPrePass(metalness, float(0.0))
+  const baseOwn = baseCol.mul(surfAttr.z).mul(pulse).mul(gain)
+  const own = holiday ? holidaySolidEmissive(baseOwn, baseCol, isLamp, surfAttr.z, pulse, gain, clock, holiday) : baseOwn
+  const baseEmissive = night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z, holiday)) : own
+  // 2-cascade toroidal DDGI diffuse bounce & spatial overhang occlusion (#1339).
+  // Compile-time no-op when gfx.ddgi is off (Mobile Medium/Low/Minimal, ?ddgi=0) or on WebGL 2.
+  const ddgi = sampleDdgiNode(positionWorld, normalWorld).toVar()
+  const ddgiBounce = finalColor.mul(float(1.0).sub(metalness)).mul(ddgi.xyz)
+  mat.aoNode = skipInNormalsPrePass(ddgi.w, float(1.0))
   // After dusk: landing lights along the glow inlays and the beacon (baseNight.ts). Nothing by day.
-  mat.emissiveNode = skipInNormalsPrePass(night ? own.add(nightSolidGlow(clock, night, baseCol, surfAttr.z)) : own, vec3(0.0))
+  mat.emissiveNode = skipInNormalsPrePass(baseEmissive.add(ddgiBounce), vec3(0.0))
+  applySpaceBaseNightFloor(mat, finalColor)
+  mat.customProgramCacheKey = () => `space-base-solid:ddgi${ddgiCompiledEnabled() ? 1 : 0}`
+  const stopDdgi = params.onChange(id => {
+    if (id === gfxDdgi.def.id) mat.needsUpdate = true
+  })
+  const origDispose = mat.dispose.bind(mat)
+  mat.dispose = () => { stopDdgi(); origDispose() }
   return mat
 }
 
@@ -99,6 +129,7 @@ export function createGeodesicGlassMaterial(
   glassTint: UniformColor,
   clock?: UniformFloat,
   night?: UniformFloat,
+  holiday?: SpaceBaseHolidayUniforms,
 ): THREE.MeshStandardNodeMaterial {
   const mat = new THREE.MeshStandardNodeMaterial({
     transparent: true,
@@ -118,16 +149,17 @@ export function createGeodesicGlassMaterial(
 
   // Glass lit from inside after dusk: 0 by day, so the day look is untouched.
   const warmth = night ? nightGlassWarmth(night, poolMask) : null
+  const windowTone = holiday?.window ?? WINDOW_WARMTH
   const cool = mix(
     glassTint.mul(0.85),
     vec3(0.95, 0.99, 1.0),
     clamp(fresnel.mul(0.35).add(poolShimmer.mul(0.25)), 0.0, 1.0),
   )
-  mat.colorNode = warmth ? mix(cool, WINDOW_WARMTH, warmth.mul(0.5)) : cool
+  mat.colorNode = warmth ? mix(cool, windowTone, warmth.mul(0.5)) : cool
   mat.roughnessNode = mix(float(0.20), float(0.12), poolMask)
   mat.metalnessNode = float(0.0)
   const coolGlow = glassTint.mul(fresnel.mul(0.16).add(0.035).add(poolShimmer.mul(0.16)))
-  mat.emissiveNode = warmth ? coolGlow.add(WINDOW_WARMTH.mul(warmth.mul(0.55))) : coolGlow
+  mat.emissiveNode = warmth ? coolGlow.add(windowTone.mul(warmth.mul(0.55))) : coolGlow
   const dayOpacity = clamp(fresnel.mul(0.46).add(0.14).add(poolMask.mul(0.32)), 0.12, 0.78)
   mat.opacityNode = warmth ? dayOpacity.add(warmth.mul(0.12)) : dayOpacity
   return mat
@@ -308,11 +340,12 @@ const BUTTERFLY_HUES: readonly string[] = [
  * Build one static `InstancedBufferGeometry` containing sculpted twin-wing butterflies for
  * every biosphere dome in a station (1 draw call, zero DynamicDrawUsage).
  */
-export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnchor[]): THREE.InstancedBufferGeometry | null {
+export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnchor[], palette?: ArchPalette): THREE.InstancedBufferGeometry | null {
   let totalCount = 0
   for (const d of domes) totalCount += Math.max(0, d.butterflies)
   if (totalCount === 0) return null
 
+  const colors = palette?.id === 'moon' ? [palette.glow, palette.blossom, palette.glass] : BUTTERFLY_HUES
   // Sculpted 4-triangle butterfly wingspan (~0.52 m so clearly visible from outside the glass dome!)
   const wingPositions = new Float32Array([
     // Right forewing
@@ -373,7 +406,7 @@ export function buildBiosphereButterflyGeometry(domes: readonly BiosphereDomeAnc
       motions[cursor * 4 + 2] = baseAlt
       motions[cursor * 4 + 3] = flapRate
 
-      tmpCol.set(BUTTERFLY_HUES[Math.floor(next() * BUTTERFLY_HUES.length) % BUTTERFLY_HUES.length])
+      tmpCol.set(colors[Math.floor(next() * colors.length) % colors.length])
       hues[cursor * 3] = tmpCol.r
       hues[cursor * 3 + 1] = tmpCol.g
       hues[cursor * 3 + 2] = tmpCol.b

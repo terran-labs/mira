@@ -1,9 +1,4 @@
-/**
- * Blocking invariants for #778: Option A Rocket League Split airborne thruster controls on
- * Cyber Standard (Space nose boost, Shift belly VTOL lift, W/S air-armed pitch, A/D pure yaw,
- * Q/E + Mouse 4/5 barrel roll, cheap RCS burn, continuous SAS air rate damping, vertical-pop
- * latch, and TouchControls parity).
- */
+/** Cyber Standard air arming, thrust direction, coast and input parity (#778, #1406). */
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { FIXED_DT, GROUP_ALL, GROUP_TERRAIN, RAPIER, groups, initPhysics } from '../../src/core/physics'
@@ -84,7 +79,7 @@ function bodyAxes(v: Cyber) {
   return { right, up, forward: back.negate() }
 }
 
-describe('#778 Cyber Standard Option A airborne thruster controls', () => {
+describe('#778 Cyber Standard airborne thruster controls', () => {
   it('holds W + Space seamlessly off a ramp into uninterrupted nose-aligned air boost without unwanted nose-dive', () => {
     // Flat run-up to z = -25, climbing ramp to z = -42 (peak y = 6 m), then drop-off to y = -25 m.
     const rampCliff = (_x: number, z: number) => {
@@ -119,6 +114,7 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
 
     // Releasing W and pressing S arms pitch immediately and pulls the nose up cleanly while still high in the air.
     const pitchBefore = bodyAxes(v).forward.y
+    input.state.special = false
     input.state.y = -1
     h.step(v, 25)
     expect(bodyAxes(v).forward.y).toBeGreaterThan(pitchBefore + 0.15)
@@ -151,60 +147,91 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     v.dispose()
   })
 
-  it('vertical-pop latch holds belly lift from standing Space takeoff until Space is released, then Space switches to nose boost', () => {
+  it('can lift again in midair, switch to boost, brake without reversing and lift again', () => {
     const { h, v, input } = spawnCyber()
     h.step(v, 90)
     input.state.special = true
-    h.step(v, 45)
+    h.step(v, 55)
     expect(v.thrusterAirborne).toBe(true)
-    expect(v.thrusterPopLatched).toBe(true)
-    expect(v.thrusterMode).toBe('lift')
-    const vzLatched = v.body.linvel().z
-
-    // Release Space briefly, then hold Space again in the air: now fires rear nose-aligned boost.
     input.state.special = false
     h.step(v, 4)
-    expect(v.thrusterPopLatched).toBe(false)
+    expect(v.thrusterMode).toBe('off')
+    const vy = v.body.linvel().y
     input.state.special = true
+    h.step(v, 12)
+    expect(v.thrusterMode).toBe('lift')
+    expect(v.body.linvel().y).toBeGreaterThan(vy)
+    input.state.y = 1
     h.step(v, 25)
     expect(v.thrusterMode).toBe('boost')
-    expect(v.body.linvel().z).toBeLessThan(vzLatched - 2)
+    const speed = -v.body.linvel().z
+    expect(speed).toBeGreaterThan(0)
+    input.state.y = -1
+    h.step(v, 15)
+    expect(v.thrusterMode).toBe('retro')
+    expect(-v.body.linvel().z).toBeLessThan(speed)
+    h.step(v, 60)
+    expect(-v.body.linvel().z).toBeGreaterThanOrEqual(-0.01)
+    expect(Math.abs(v.body.angvel().x)).toBeLessThan(0.05)
+    input.state.y = 0
+    h.step(v, 1)
+    expect(v.thrusterMode).toBe('lift')
     v.dispose()
   })
 
-  it('gives pure orthogonal yaw on A/D (zero roll bleed), simultaneous Space + Shift both-mode, and continuous SAS damping after key release', () => {
+  it.each([['x','z'], ['y','x'], ['w','y']] as const)('coasts after releasing %s without spending fuel', (key, axis) => {
+    for (const sign of [-1, 1]) {
+      const { h, v, input } = spawnCyber()
+      v.teleport(new THREE.Vector3(0, 140, 0), 0)
+      h.step(v, 30)
+      input.state[key] = sign
+      h.step(v, 20)
+      const rate = v.body.angvel()[axis]
+      expect(rate * sign).toBeLessThan(0)
+      if (key === 'w') expect(Math.abs(bodyAxes(v).right.y)).toBeLessThan(0.05)
+      input.state[key] = 0
+      const fuel = v.thrusterFuel
+      h.step(v, Math.round(0.5 / FIXED_DT))
+      expect(v.thrusterMode).toBe('off')
+      expect(v.thrusterFuel).toBeGreaterThanOrEqual(fuel)
+      const kept = v.body.angvel()[axis] / rate
+      expect(kept).toBeGreaterThan(0.85)
+      expect(kept).toBeLessThan(1)
+      v.dispose()
+    }
+  })
+
+  it('adds lift on a low descending approach only with Space held', () => {
+    function change(height: number, vy: number, held: boolean) {
+      const { h, v, input } = spawnCyber()
+      v.teleport(new THREE.Vector3(0, height, 0), 0)
+      v.body.setLinvel({ x: 0, y: vy, z: 0 }, true)
+      input.state.special = held
+      h.step(v, 2)
+      const delta = v.body.linvel().y - vy
+      v.dispose()
+      return delta
+    }
+    expect(change(5, -10, true)).toBeGreaterThan(change(50, -10, true))
+    expect(change(5, 10, true)).toBeCloseTo(change(50, 10, true))
+    expect(change(5, -10, false)).toBeCloseTo(change(50, -10, false))
+  })
+
+  it('shares a six second full burn with the world and preserves tank fraction on a live edit', () => {
+    const burn = params.get('cyber.thrusterBurn')!
+    expect(burn.def).toMatchObject({ scope: 'world', default: 6 })
     const { h, v, input } = spawnCyber()
-    v.teleport(new THREE.Vector3(0, 140, 0), 0)
-    h.step(v, 30)
-    expect(v.thrusterAirborne).toBe(true)
-
-    // Pure yaw on D: nose swings right (+X) with essentially zero roll bleed (right.y near 0).
-    input.state.x = 1
-    h.step(v, 25)
-    const axYaw = bodyAxes(v)
-    expect(axYaw.forward.x).toBeGreaterThan(0.2)
-    expect(Math.abs(axYaw.right.y)).toBeLessThan(0.05)
-
-    // Release D: SAS rate damping slows yaw angular velocity smoothly without draining fuel.
-    const yawRateAtRelease = Math.abs(v.body.angvel().y)
-    expect(yawRateAtRelease).toBeGreaterThan(0.5)
-    input.state.x = 0
-    const fuelAtRelease = v.thrusterFuel
-    h.step(v, 45)
-    expect(v.thrusterMode).toBe('off')
-    expect(Math.abs(v.body.angvel().y)).toBeLessThan(yawRateAtRelease * 0.35)
-    // Fuel never dropped further during passive SAS damping and begins refilling after rechargeDelay.
-    expect(v.thrusterFuel).toBeGreaterThanOrEqual(fuelAtRelease - 1e-6)
-
-    // Simultaneous Space + Shift fires both rear boost and belly VTOL lift.
+    h.step(v, 90)
     input.state.special = true
-    input.state.brakes = true
-    h.step(v, 10)
-    expect(v.thrusterMode).toBe('both')
+    h.step(v, Math.round(3 / FIXED_DT))
+    expect(v.thrusterFuel).toBeCloseTo(0.5)
+    params.set(burn.def.id, 2)
+    h.step(v, Math.round(1 / FIXED_DT) + 1)
+    expect(v.thrusterFuel).toBe(0)
     v.dispose()
   })
 
-  it('supports optional Mouse 4 and Mouse 5 side thumb buttons for directional roll without side effects when suspended', () => {
+  it('supports optional Mouse 4 and Mouse 5 side thumb buttons for directional yaw without side effects when suspended', () => {
     const target = new EventTarget() as unknown as Window
     const input = new Input(target)
     const dispatch = (type: string, button: number) => {
@@ -229,7 +256,7 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     expect(menuDown.defaultPrevented).toBe(false)
   })
 
-  it('gives Cyber Standard touch controls 3-column ROLL L/R and morphs BRAKE to LIFT while airborne', () => {
+  it('gives Cyber Standard touch controls 3-column YAW L/R and morphs BRAKE to LIFT while airborne', () => {
     const makeBtn = (action: string, text: string) => {
       const attrs = new Map<string, string>()
       const classes = new Set<string>()
@@ -288,19 +315,19 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
         reset: vi.fn(),
       }) as TouchControls
 
-      // Cyber Standard (config 0): 3-column ROLL R / ROLL L + THRUST + BRAKE (grounded).
+      // Cyber Standard (config 0): 3-column YAW R / YAW L + THRUST + BRAKE (grounded).
       controls.setVehicleKind('cyber', CYBER_CONFIG.standard)
       expect(docProps.get('--thumb-columns')).toBe('3')
       expect(elementAttrs.has('data-trim')).toBe(true)
       expect(up.hidden).toBe(false)
       expect(down.hidden).toBe(false)
-      expect(up.label.textContent).toBe('ROLL R')
-      expect(down.label.textContent).toBe('ROLL L')
+      expect(up.label.textContent).toBe('YAW R')
+      expect(down.label.textContent).toBe('YAW L')
       expect(special.hidden).toBe(false)
       expect(special.label.textContent).toBe('THRUST')
       expect(brakes.label.textContent).toBe('BRAKE')
 
-      // Pressing ROLL R / ROLL L writes external.w (not external.z).
+      // Pressing YAW R / YAW L writes external.w (not external.z).
       ;(controls as unknown as { thrust: Set<string> }).thrust.add('throttleUp')
       ;(controls as unknown as { syncThrust(): void }).syncThrust()
       expect(input.external.w).toBe(1)
@@ -313,7 +340,7 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
       controls.setAirLiftReady(false)
       expect(brakes.label.textContent).toBe('BRAKE')
 
-      // Non-thruster Cyber config (Leviathan 6x6): back to 2-column grid, no ROLL L/R or LIFT.
+      // Non-thruster Cyber config (Leviathan 6x6): back to 2-column grid, no YAW L/R or LIFT.
       controls.setVehicleKind('cyber', CYBER_CONFIG.leviathan)
       expect(docProps.get('--thumb-columns')).toBe('2')
       expect(up.hidden).toBe(true)
@@ -326,15 +353,15 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     }
   })
 
-  it('documents Space nose boost, Shift belly lift, Q/E roll, and touch LIFT + ROLL L/R accurately', () => {
+  it('documents Space: lift, Shift belly lift, Q/E yaw, and touch LIFT + YAW L/R accurately', () => {
     const help = vehicleHelp('cyber').join(' ')
-    expect(help).toContain('Space nose boost')
+    expect(help).toContain('air lift')
     expect(help).toContain('Shift belly lift')
-    expect(help).toContain('Q / E roll')
-    expect(quickHelp('cyber').join(' ')).toContain('Space nose boost')
+    expect(help).toContain('Q / E yaw')
+    expect(quickHelp('cyber').join(' ')).toContain('Space: lift')
     expect(touchHelp('cyber')).toContain('LIFT')
-    expect(touchHelp('cyber')).toContain('ROLL L / ROLL R')
-    expect(COLD_GAS.title).toContain('Space nose boost')
+    expect(touchHelp('cyber')).toContain('YAW L / YAW R')
+    expect(COLD_GAS.title).toContain('Space to lift')
     expect(COLD_GAS.title).toContain('Shift belly lift')
   })
 
@@ -349,10 +376,9 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     expect(v.thrusterAirborne).toBe(true)
     expect(v.thrusterMode).toBe('lift')
 
-    // Release Space briefly to clear pop latch, still near 0 m/s horizontal speed.
+    // Release Space briefly, still near 0 m/s horizontal speed.
     input.state.special = false
     h.step(v, 4)
-    expect(v.thrusterPopLatched).toBe(false)
 
     // Hold Shift (belly lift) + S (pitch up) without Space: ground creep must NOT suppress air thrusters.
     const pitchBefore = bodyAxes(v).forward.y
@@ -363,11 +389,6 @@ describe('#778 Cyber Standard Option A airborne thruster controls', () => {
     expect(v.thrusterMode).toBe('lift')
     expect(bodyAxes(v).forward.y).toBeGreaterThan(pitchBefore + 0.1)
 
-    // Add Space while still holding Shift + S at low horizontal speed: fires simultaneous both-mode.
-    input.state.special = true
-    h.step(v, 10)
-    expect(v.creeping).toBe(false)
-    expect(v.thrusterMode).toBe('both')
     v.dispose()
   })
 })

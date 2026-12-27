@@ -24,9 +24,11 @@ import {
   attribute, color, cos, float, mix, normalWorld, positionLocal, positionWorld, sin, smoothstep as nodeSmoothstep, time, vec3,
 } from 'three/tsl'
 import type { System } from '../../core/Game'
+import { drain, type SliceStep } from '../../core/sliced'
 import { resolvedQualityProfile } from '../../core/quality'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
 import { retire } from '../../core/retire'
+import { isFeaturePermitted, resolveBiomeContext } from '../biomeCanon'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { fastNoise3 } from '../../core/shaderF16'
 import { wrapDelta } from '../../../shared/wrap'
@@ -45,7 +47,7 @@ import { sierraBasinFrame } from './glacialBasinFrame'
 import { hash2, smoothstep, subSeed } from './noise'
 import type { HeightSampler } from './sampler'
 import { alpineRevision, isLandlocked } from './settings'
-import { plantShoreBoulders } from './shoreBoulderLayout'
+import { shoreBoulderSteps } from './shoreBoulderLayout'
 import { waterBodiesOf } from '../water/waterBody'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { isFreshwaterWorld } from './worldTraits'
@@ -123,6 +125,7 @@ const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > 
 /** Resolve freshwater lake basins from terrain data (single glacial basin on rev 1; multi-lake waterBodies on rev >= 2). */
 export function resolveLakeBasins(data: TerrainData): readonly LakeBasinDescriptor[] {
   if (data.settings.dry > 0) return []
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:lake-floor-scenery')) return []
   if (!isFreshwaterWorld(data) || alpineRevision(data.settings) < 1) return []
   if (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings)) {
     const pad = data.layout.spawns[0]
@@ -366,6 +369,15 @@ export function buildLakeFloorLayout(
   sampler: HeightSampler,
   basins: readonly LakeBasinDescriptor[] = resolveLakeBasins(data),
 ): LakeFloorLayout {
+  return drain(lakeFloorLayoutSteps(data, sampler, basins))
+}
+
+/** `buildLakeFloorLayout`, the shore's boulders and then one lake at a time (#866). */
+function* lakeFloorLayoutSteps(
+  data: TerrainData,
+  sampler: HeightSampler,
+  basins: readonly LakeBasinDescriptor[],
+): Generator<SliceStep, LakeFloorLayout> {
   if (!basins.length) {
     return { waterY: 0, logs: [], lodges: [], bubbles: [], habitat: {} }
   }
@@ -382,11 +394,12 @@ export function buildLakeFloorLayout(
   const defaultSwim = defaultFrame ? swimHome(land, defaultFrame) : undefined
   const isMultiLake = basins.length > 1 || (alpineRevision(data.settings) >= 2 && isLandlocked(data.settings))
   const shoreBoulders = isMultiLake
-    ? plantShoreBoulders(data, sampler).filter(s => s.kind === 0 && s.radius >= 0.65)
+    ? (yield* shoreBoulderSteps(data, sampler)).filter(s => s.kind === 0 && s.radius >= 0.65)
     : []
   let globalOtterPlaced = false
 
   for (let bi = 0; bi < basins.length; bi++) {
+    yield
     const basin = basins[bi]
     const waterY = basin.waterY
     const bSeed = subSeed(seedBase, bi * 97 + 11)
@@ -1138,7 +1151,7 @@ export function buildBeaverLodgeGeometry(
   return g
 }
 
-/** Shared procedural wet timber, driftwood, moss, and underwater caustic material (zero extra textures). */
+/** Shared procedural wet timber, driftwood and moss material (zero extra textures). */
 export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMaterial {
   void waterY
   const mat = new THREE.MeshStandardNodeMaterial({
@@ -1163,18 +1176,10 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const relY = p.y.sub(waterYNode)
   const dryTop = nodeSmoothstep(0.08, 0.34, relY).mul(nodeSmoothstep(0.35, 0.85, ny))
   const dampBand = float(1).sub(nodeSmoothstep(0.02, 0.34, relY))
-  const submerged = float(1).sub(nodeSmoothstep(-0.14, 0.02, relY))
 
   // Subtle emerald-olive aquatic moss on upward-facing submerged & damp timber.
   const mossNoise = nodeSmoothstep(0.36, 0.72, grain)
   const mossMask = mossNoise.mul(nodeSmoothstep(0.32, 0.82, ny)).mul(dampBand).mul(0.52)
-
-  // Gentle animated sunlit caustic bands dancing over shallow-to-mid submerged wood.
-  const depthFade = float(1).sub(nodeSmoothstep(1.8, 12.0, relY.negate()))
-  const causticWave = sin(p.x.mul(1.35).add(p.z.mul(0.65)).add(time.mul(1.25)))
-    .mul(sin(p.z.mul(1.55).sub(p.x.mul(0.55)).sub(time.mul(0.95))))
-    .mul(0.5).add(0.5)
-  const caustic = nodeSmoothstep(0.50, 0.94, causticWave).mul(submerged).mul(depthFade).mul(nodeSmoothstep(0.08, 0.72, ny)).mul(0.46)
 
   // Apply vertex color (bark / chewed tips / dark lodge throat / mud dome) with calibrated daylight/underwater brightness.
   const baseCol = color(0xffffff)
@@ -1183,7 +1188,7 @@ export function createLakeWoodMaterial(waterY = 0): THREE.MeshStandardNodeMateri
   const bleached = mix(textured, color(0xbab1a2), dryTop.mul(0.40))
   const wetWood = bleached.mul(float(1).sub(dampBand.mul(0.22)))
   const mossy = mix(wetWood, color(0x3a6434), mossMask)
-  const finalCol = mossy.add(color(0x9ce2d8).mul(caustic)).mul(baseCol)
+  const finalCol = mossy.mul(baseCol)
 
   mat.colorNode = skipInNormalsPrePass(finalCol, vec3(0.5))
   mat.roughnessNode = skipInNormalsPrePass(
@@ -1248,11 +1253,12 @@ export class LakeFloorScenery implements System {
     private readonly world: RAPIER.World,
     private readonly sampler: HeightSampler,
     private readonly camera?: THREE.Camera,
+    deferBuild = false,
   ) {
     this.group.name = 'Lake floor scenery'
     freezeMatrix(this.group)
     this.scene.add(this.group)
-    this.rebuild()
+    if (!deferBuild) this.rebuild()
   }
 
   get active(): boolean {
@@ -1336,12 +1342,18 @@ export class LakeFloorScenery implements System {
   }
 
   rebuild(customBasins?: readonly LakeBasinDescriptor[]): void {
+    drain(this.rebuildSteps(customBasins))
+  }
+
+  /** `rebuild`, a piece at a time (#866). */
+  *rebuildSteps(customBasins?: readonly LakeBasinDescriptor[]): Generator<SliceStep, void> {
     if (this.disposed) return
     this.clear()
     const data = this.sampler.data
     const mobile = resolvedQualityProfile() === 'mobile'
     const resolvedBasins = customBasins ?? resolveLakeBasins(data)
-    this.layout = buildLakeFloorLayout(data, this.sampler, resolvedBasins)
+    this.layout = yield* lakeFloorLayoutSteps(data, this.sampler, resolvedBasins)
+    yield
     if (!this.active) {
       this.group.visible = false
       return
@@ -1411,6 +1423,7 @@ export class LakeFloorScenery implements System {
     // 2. Woven stick beaver lodge + curved dam (1 merged mesh per lodge sharing the exact same woodMat).
     for (let i = 0; i < this.layout.lodges.length; i++) {
       const lodge = this.layout.lodges[i]
+      yield
       const geo = buildBeaverLodgeGeometry(lodge, this.sampler, mobile)
       const mesh = new THREE.Mesh(geo, this.woodMat)
       mesh.name = i === 0 ? 'Beaver lodge and dam' : `Beaver lodge and dam ${i + 1}`

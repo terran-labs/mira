@@ -72,6 +72,8 @@ export interface Footprint {
   /** Half its length along the heading (centre to nose) and half its width. */
   travelX?: number; travelZ?: number
   halfLength: number; halfWidth: number
+  /** Wheels press the entire patch and fade over this extra distance outside it. */
+  shoulder?: number
   /** How firmly it touches, 0..1. */
   w: number
   /**
@@ -378,13 +380,15 @@ export class SwishField {
     const invCell = INV_SWISH_CELL
     const steps = sweep ? Math.min(128, Math.max(1, Math.ceil(moved * invCell))) : 1
     const invSteps = 1 / steps
-    const r = p.halfWidth, reach = Math.max(0, p.halfLength - r)
+    const reach = Math.max(0, p.halfLength - p.halfWidth)
+    const r = p.halfWidth + (p.shoulder ?? 0)
+    const core = p.shoulder === undefined ? r * 0.5 : p.halfWidth
     const moving = sweep && moved > 0.06
     const tx = p.travelX ?? (moving ? mx / moved : p.fx)
     const tz = p.travelZ ?? (moving ? mz / moved : p.fz)
     const part = p.part === undefined ? 1 : Math.max(0, Math.min(1, p.part))
     const gentle = p.turnRate !== undefined, gentleTurn = gentle ? Math.max(0, p.turnRate!) * Math.max(0, dt) : 0
-    const r2 = r * r, rHalf = r * 0.5, rHalf2 = rHalf * rHalf, invR = 1 / Math.max(r, 0.1), invBand = r > 0 ? 2 / r : 0, invTop255 = 255 / top
+    const r2 = r * r, core2 = core * core, invR = 1 / Math.max(r, 0.1), invBand = r > core ? 1 / (r - core) : 0, invTop255 = 255 / top
     const sx = p.fx * (2 * reach), sz = p.fz * (2 * reach), len2 = sx * sx + sz * sz, invLen2 = len2 > 0 ? 1 / len2 : 0
     const oxMin = this.ox, oxMax = oxMin + SWISH_N - 1, ozMin = this.oz, ozMax = ozMin + SWISH_N - 1
     const reachFx = p.fx * reach, reachFz = p.fz * reach
@@ -420,9 +424,9 @@ export class SwishField {
           const lx = x - (ax + sx * u), lz = z - (az + sz * u)
           const d2 = lx * lx + lz * lz
           if (d2 < r2) {
-            // Core cells (d2 <= (r*0.5)^2) have smooth(r, r*0.5, d) == 1 without taking sqrt.
+            // Only the soft edge needs a square root.
             let fade = 1
-            if (d2 > rHalf2) {
+            if (d2 > core2) {
               const t = (r - Math.sqrt(d2)) * invBand
               fade = t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t)
             }

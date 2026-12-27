@@ -118,3 +118,52 @@
     transition: none;
   }
 }
+
+/* The apart notice (#902): the one toast a player must be able to read whole and act on. One
+   compact row: the words, the one action, the shared bare X. Selectors name the shell so they
+   outrank its large default button (shell.css) and the phone rule that clips a toast to one line. */
+.toast-stack .toast-line[data-toast-key="apart"] { white-space: normal; text-align: left; padding: 5px 4px 5px 14px; }
+.toast-stack .toast-line[data-toast-key="apart"] .toast-content { display: flex; align-items: center; gap: 8px; overflow: visible; }
+.toast-stack .toast-apart-text { flex: 1 1 auto; min-width: 0; }
+.toast-stack .toast-apart-version { font-size: .82em; opacity: .62; white-space: nowrap; }
+.mira-shell .toast-stack button.toast-action {
+  pointer-events: auto;
+  flex: none;
+  min-height: 0;
+  margin: 0;
+  padding: 5px 14px;
+  border: 1px solid rgb(255 255 255 / .55);
+  border-radius: 999px;
+  background: rgb(255 255 255 / .1);
+  box-shadow: none;
+  color: #fff;
+  font: 600 1em/1.3 system-ui, sans-serif;
+  cursor: pointer;
+}
+.mira-shell .toast-stack button.toast-action:is(:hover, :focus-visible) { background: rgb(255 255 255 / .2); }
+html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close { --card-close-size: 34px; pointer-events: auto; }
+html .mira-shell.exploration-ui .toast-stack button.card-close.toast-close svg { width: 14px; height: 14px; }
+
+/* On a phone toasts show one at a time: this one stays while later ones wait, or a "joined"
+   message would hide the only word the player gets. */
+.mira-shell.has-touch > .shell-toast.toast-stack .toast-line.toast-line[data-toast-key="apart"] { display: block; }
+.mira-shell.has-touch > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) .toast-line:not([data-toast-key="apart"]) { display: none; }
+
+/* With the side panel open a phone hides toasts (exploration.css): then its buttons take no tap either. */
+.mira-shell.exploration-ui.has-touch.has-inspector .toast-stack .toast-line button { pointer-events: none; }
+
+@media (orientation: portrait) {
+  /* Portrait phones: the free band under the tool list and above the speed and altitude readouts,
+     never the middle of the view, which is the road ahead (the coordinator's review, 23 December
+     2026). The stack is centred from left: 50%, which shrinks an unsized box to half the screen,
+     so it is given its width. A match's panel owns that band, so a match keeps the ordinary place.
+     It hangs from the readouts' top, not from the tool list's foot: the control tips start at
+     that foot (hud-column.css), and the first frames of this hid "Switch vehicle", a tip the
+     player taps at a pad. Nothing is faded or moved to make room. */
+  html .mira-shell.exploration-ui.has-touch.is-playing:not(.has-match, .has-landmark-race) > .shell-toast.toast-stack:has(.toast-line[data-toast-key="apart"]) {
+    top: auto;
+    bottom: calc(100% - var(--readouts-top, 227px) + 10px);
+    width: min(calc(100vw - 24px), 400px);
+    max-width: none;
+  }
+}

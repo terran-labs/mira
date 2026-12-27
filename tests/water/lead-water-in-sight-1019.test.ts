@@ -5,6 +5,7 @@
  * water drawn over solid ice everywhere, which copies the whole picture twice in every frame; and the walls,
  * the shelf or the water left out of the covered draw, or out of the one a climb in quality makes in play, so
  * their shaders are built in view at the first crack.
+ * The first water of a visit built in open play, by a host who freezes the sea: its shader stops the game for everyone.
  * And a camera low over solid ice taken for one at the water's surface: the open sea's swell, which a frozen
  * sea does not have and nobody draws, rose over the lens and turned the whole sky the green of deep water.
  */
@@ -133,6 +134,32 @@ describe('the water in the open leads', () => {
       expect(rings()).toContain(first[0])
       expect(names()).toBe('') // handed over as it is: the covered draw shows it and puts it away again
     } finally { volcanics.dispose() }
+  })
+
+  it('is first built behind the veil when the sea freezes in play, by the rebuild or the next frame, and once', () => {
+    const { data, volcanics, plan } = glacial()
+    volcanics.dispose()
+    const freeze = () => setSeaLeads(true, (x, z) => leadEdgeAt(plan, x, z), null, plan, [])
+    for (const how of ['rebuild', 'frame'] as const) {
+      setSeaLeads(false, () => Infinity, null)
+      const water = new Volcanics(new THREE.Scene(), new HeightSampler(data), () => 1, () => 1, new THREE.PerspectiveCamera())
+      const inside = water as unknown as { leadClip: unknown; syncLeadWater(): void }, covered: (() => void)[] = []
+      try {
+        expect(inside.leadClip).toBeNull()
+        water.veil = (_label, apply) => { covered.push(apply) }
+        freeze()
+        if (how === 'rebuild') water.rebuild()
+        else inside.syncLeadWater()
+        inside.syncLeadWater()
+        expect(inside.leadClip, `${how}: built in view`).toBeNull()
+        expect(covered, how).toHaveLength(1)
+        covered[0]()
+        expect(inside.leadClip, how).not.toBeNull()
+        // The shaders are there: leads planned again are swapped at once.
+        freeze(); inside.syncLeadWater()
+        expect(covered, how).toHaveLength(1)
+      } finally { water.dispose() }
+    }
   })
 
   it('is prepared with them when the quality climbs in play, though none is in sight', () => {

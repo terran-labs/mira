@@ -175,7 +175,6 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
     const env = createEnvironment(game as unknown as Game, terrain)
     const sky = game.scene.children.find((o): o is AlienSkyMesh => o instanceof AlienSkyMesh)!
     const material = sky.material as Material
-    const version = material.version
 
     const updateAt = (hour: number) => {
       params.set('sun.timeOfDay', hour)
@@ -185,6 +184,7 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
     try {
       // Volcanic at natural default (0.5): zero Sun Dogs even with cirrus clouds active.
       applyPlanet('volcanic', 7, { timeOfDay: 7.0 })
+      const volcanicVersion = material.version
       params.applySnapshot({
         'sky.sunLook': 4, 'sky.sunDisc': true, 'sun.dayLength': 0, 'sun.spatialScale': 0,
         'post.cloudLook': 2, 'post.clouds': 1, 'post.cloudCirrus': 1, 'weather.cloudCoverage': 0.5, 'weather.cloudDensity': 0.5,
@@ -200,9 +200,13 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
       updateAt(7.0)
       expect(sky.sunPhysC.value.x).toBeGreaterThan(0.3)
       expect(sky.sunPhysA.value.w).toBeGreaterThan(0.3)
+      expect(material.version).toBe(volcanicVersion)
 
       // Live override to 0 turns Sun Dogs completely off on Ice moon.
       applyPlanet('ice', 7, { timeOfDay: 7.0 })
+      // Leaving Fire selects the ordinary shader. The frequency slider must
+      // leave each world's shader alone, including after travel to the Moon.
+      const ordinaryVersion = material.version
       params.set('weather.sunDogFrequency', 0)
       updateAt(7.0)
       expect(sky.sunPhysC.value.x).toBe(0)
@@ -215,9 +219,8 @@ describe('Sun Dog per-world rarity and occurrence gate (#671)', () => {
       expect(sky.sunPhysC.value.x).toBe(0)
       expect(sky.sunPhysA.value.w).toBe(0)
 
-      // Zero shader/material rebuilds across all transitions.
       expect(sky.material).toBe(material)
-      expect(material.version).toBe(version)
+      expect(material.version).toBe(ordinaryVersion)
     } finally {
       env.dispose?.()
       params.applySnapshot(saved)

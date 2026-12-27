@@ -15,6 +15,7 @@
  * Mute disables the microphone track: the sender keeps the publication alive with silence and
  * no microphone audio leaves the device.
  */
+import { withOpusDtx } from './dtx'
 import { beginMicrophoneSession } from '../audio/audioSession'
 import { failureName, type CaptureFailure } from './captureFailure'
 import type { ClientMessage, ServerMessage } from '../../shared/protocol'
@@ -47,6 +48,8 @@ export interface VoiceSessionOptions {
   muted?: boolean
   /** Field diagnostic (?voicerelay=1): only TURN relay candidates, to prove the relay path. */
   relayOnly?: boolean
+  /** False (?voicedtx=0) keeps a packet every 20 ms through silence. Left out, silence is nearly free (#857). */
+  dtx?: boolean
   send(message: ClientMessage): void
   onRemoteAudio(peerId: number, stream: MediaStream | null): void
   onState(state: VoiceState): void
@@ -97,6 +100,9 @@ export class VoiceSession {
   private connection?: RTCPeerConnection
   /** The room's generation for this join, from voice-session. */
   private gen = 0
+  /** The room applies earshot and takes this listener's voice range (#856). An older room does not know the message. */
+  private takesRange = false
+  get earshot(): boolean { return this.takesRange }
   private queue: Promise<void> = Promise.resolve()
   /** Subscription mids and whose speech each carries. */
   private readonly mids = new Map<string, number>()
@@ -195,8 +201,22 @@ export class VoiceSession {
     }
   }
   private switching = false
-  /** A microphone just opened and not yet in use: leaving voice stops it too. */
-  private incoming?: MediaStream
+  /** Settles a microphone handover under way (handTo). */
+  private abandon?: () => void
+
+  /**
+   * Hand the sender another microphone. A browser may never settle this once the connection is
+   * closed, so dropConnection() does: whoever waits then finds the sender replaced, and stops
+   * the microphone it was bringing.
+   */
+  private handTo(sender: RTCRtpSender | undefined, track: MediaStreamTrack): Promise<void> {
+    if (!sender) return Promise.resolve()
+    return new Promise((resolve, reject) => {
+      this.abandon = () => resolve()
+      sender.replaceTrack(track).then(resolve, reject)
+    })
+  }
+
 
   private async switchInput(deviceId: string, generation: number): Promise<boolean> {
     let next: MediaStream
@@ -210,16 +230,11 @@ export class VoiceSession {
     if (generation !== this.generation || !track) { stop(); return false }
     track.enabled = !this.current.muted
     const sender = this.sender
-    // A connection closed in this moment may never settle the handover, so nothing after it can be
-    // relied on to stop the new microphone (reset does).
-    this.incoming = next
     try {
-      await sender?.replaceTrack(track)
+      await this.handTo(sender, track)
     } catch {
       stop()
       return false
-    } finally {
-      if (this.incoming === next) this.incoming = undefined
     }
     // Voice ended, or its connection was replaced and carries the microphone before.
     if (generation !== this.generation || sender !== this.sender) { stop(); return false }
@@ -228,7 +243,7 @@ export class VoiceSession {
     // was watching it yet. Put the one before back, so voice is never live and silent.
     if (track.readyState !== 'live') {
       const before = old?.getAudioTracks().find(t => t.readyState === 'live')
-      if (before) await this.sender?.replaceTrack(before).catch(() => {})
+      if (before) await this.handTo(sender, before).catch(() => {})
       stop()
       return false
     }
@@ -356,6 +371,7 @@ export class VoiceSession {
       // to a join this browser had given up, and nothing published on it would be heard: start over.
       if (this.gen) this.dropConnection()
       this.gen = msg.gen
+      this.takesRange = msg.earshot === true
       this.awaitRoom()
     } else if (msg.gen !== this.gen) return Promise.resolve()
     const generation = this.generation, gen = this.gen
@@ -370,6 +386,9 @@ export class VoiceSession {
     })
     return this.queue
   }
+
+  /** A description from the relay, as this browser should read it. */
+  private remote(sdp: string): string { return this.options.dtx === false ? sdp : withOpusDtx(sdp) }
 
   private async step(msg: VoiceServerMessage): Promise<void> {
     switch (msg.type) {
@@ -392,7 +411,7 @@ export class VoiceSession {
         const connection = this.connection
         if (!connection) return
         if (connection.signalingState === 'have-local-offer') {
-          await connection.setRemoteDescription({ type: 'answer', sdp: msg.sdp })
+          await connection.setRemoteDescription({ type: 'answer', sdp: this.remote(msg.sdp) })
           if (!this.isCurrent(connection)) return
         }
         this.answered()
@@ -407,7 +426,7 @@ export class VoiceSession {
           await connection.setLocalDescription({ type: 'rollback' })
           if (!this.isCurrent(connection)) return
         }
-        await connection.setRemoteDescription({ type: 'offer', sdp: msg.sdp })
+        await connection.setRemoteDescription({ type: 'offer', sdp: this.remote(msg.sdp) })
         if (!this.isCurrent(connection)) return
         const answer = await connection.createAnswer()
         if (!this.isCurrent(connection)) return
@@ -557,12 +576,12 @@ export class VoiceSession {
     this.joined = false
     this.pending = undefined
     this.gen = 0
+    this.takesRange = false
     clearTimeout(this.answerDue)
     this.answerDue = undefined
     const stream = this.stream
     this.stream = undefined
-    for (const track of [...stream?.getTracks() ?? [], ...this.incoming?.getTracks() ?? []]) track.stop()
-    this.incoming = undefined
+    for (const track of stream?.getTracks() ?? []) track.stop()
     this.releaseAudioSession?.()
     this.releaseAudioSession = undefined
     this.stopMeter?.()
@@ -578,6 +597,8 @@ export class VoiceSession {
     clearTimeout(this.refresh)
     this.refresh = undefined
     this.sender = undefined
+    this.abandon?.()
+    this.abandon = undefined
     this.answerSize = 0
     const connection = this.connection
     this.connection = undefined

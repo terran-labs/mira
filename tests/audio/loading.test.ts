@@ -90,7 +90,8 @@ describe('loading audio', () => {
     } finally { audio.dispose() }
   })
 
-  // Bug caught: the campfire fade sets the music's gain every frame and lifts it back over a friend who is talking (#854).
+  // Bugs caught: the campfire fade sets the music's gain every frame and lifts it back over a friend who is
+  // talking (#854), or adds its dip to the speech one so the music all but disappears.
   it('keeps the music down for heard speech while it fades at the fire', () => {
     const { audio } = mix()
     const gain = { ...param(), setTargetAtTime: vi.fn() }
@@ -99,14 +100,17 @@ describe('loading audio', () => {
     const atFire = (t: number) => { audio['followFireSong'](t, true); return gain.setTargetAtTime.mock.lastCall![0] as number }
     try {
       audio['followFireSong'](0, true)
-      const quiet = atFire(1)
+      const sung = atFire(2)
+      expect(sung).toBeLessThan(musicVolume.value)
       audio['resetFireMix']()
       audio.setSpeechPresence(1)
-      expect(audio['duck']()).toBeLessThan(1)
-      audio['followFireSong'](2, true)
-      expect(atFire(3)).toBeCloseTo(quiet * audio['duck']())
+      const spoken = musicVolume.value * audio['duck']()
+      expect(spoken).toBeLessThan(musicVolume.value)
+      audio['followFireSong'](3, true)
+      for (let t = 3.1; t < 5; t += .1) expect(atFire(t)).toBeLessThanOrEqual(spoken + 1e-9)
+      expect(atFire(6)).toBeCloseTo(Math.min(sung, spoken))
       audio.setSpeechPresence(0)
-      expect(audio['musicLevel']()).toBeCloseTo(quiet)
+      expect(audio['musicLevel']()).toBeCloseTo(sung)
     } finally { audio.dispose() }
   })
 

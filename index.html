@@ -237,7 +237,11 @@
       html[data-boot-retry] .boot-veil { animation: none; }
       /* Given up: the seconds and megabytes no longer mean anything, and the longer message takes their place. */
       html[data-boot-retry="failed"] .boot-still { visibility: hidden; }
-      .boot-retry { grid-row: 6; align-self: start; margin-top: 20px; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--theme-text-primary) 40%, transparent); background: color-mix(in srgb, var(--theme-text-primary) 10%, transparent); color: var(--theme-text-primary); font: 500 16px/1.2 system-ui, sans-serif; cursor: pointer; animation: boot-retry-in 0.4s ease both; }
+      .boot-retry { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; grid-row: 6; align-self: start; margin-top: 20px; padding: 10px 22px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--theme-text-primary) 40%, transparent); background: color-mix(in srgb, var(--theme-text-primary) 10%, transparent); color: var(--theme-text-primary); font: 500 16px/1.2 system-ui, sans-serif; cursor: pointer; animation: boot-retry-in 0.4s ease both; }
+      .boot-retry:hover, .boot-retry:focus-visible { background-color: rgb(255 255 255 / .18); border-color: rgb(255 255 255 / .6); box-shadow: 0 0 12px rgb(255 255 255 / .18); }
+      @media (prefers-reduced-motion: no-preference) {
+        .boot-retry { transition: background-color 180ms cubic-bezier(.22, 1, .36, 1), box-shadow 180ms cubic-bezier(.22, 1, .36, 1); }
+      }
       .boot-retry:focus-visible { outline: 2px solid var(--theme-heading-accent); outline-offset: 3px; }
       html[data-intro] .boot-retry { position: fixed; left: 50%; top: calc(var(--boot-under) + 5.6em); translate: -50% 0; margin: 0; }
       @keyframes boot-retry-in { from { opacity: 0; } }
@@ -331,6 +335,7 @@
       .tap-gate.is-leaving .tap-gate-line { opacity: 0; animation: none; transition: opacity 0.25s ease; }
       /* Focus is put on it for the keyboard, but the ring shows only once Tab is used: WebKit counts
          that first, programmatic focus as visible and drew a ring round the line at rest. */
+      .tap-gate:hover .tap-gate-line { text-shadow: 0 0 12px currentColor; }
       .tap-gate.is-keyed:focus-visible .tap-gate-line { outline: 2px solid #b6b6b6; outline-offset: 4px; }
       @keyframes tap-gate-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
       @media (prefers-reduced-motion: reduce) { .tap-gate.is-shown .tap-gate-line { animation: none; } }
@@ -440,7 +445,7 @@
           line.textContent = text; line.setAttribute("role", gaveUp ? "alert" : "status"); line.removeAttribute("aria-hidden");
           if (!gaveUp) return;
           var button = document.createElement("button");
-          button.type = "button"; button.className = "boot-retry"; button.textContent = "Reload";
+          button.type = "button"; button.className = "boot-retry"; button.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.3 7"/></svg>Reload';
           button.addEventListener("click", function() { location.reload(); });
           document.querySelector(".boot-veil").appendChild(button);
           button.focus({ preventScroll: true });
@@ -635,7 +640,7 @@
                   if (Date.now() - since > 45000 && !document.getElementById("move-reload")) {
                     s.textContent = "This is taking a while.";
                     var reload = document.createElement("button");
-                    reload.id = "move-reload"; reload.type = "button"; reload.className = "boot-retry"; reload.textContent = "Reload";
+                    reload.id = "move-reload"; reload.type = "button"; reload.className = "boot-retry"; reload.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1.3 7"/></svg>Reload';
                     reload.addEventListener("click", function () { location.reload(); });
                     s.parentNode.appendChild(reload);
                   }

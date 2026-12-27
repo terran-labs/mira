@@ -9,12 +9,16 @@
  */
 import * as THREE from 'three/webgpu'
 import type { Game } from '../core/Game'
+import type { SliceStep } from '../core/sliced'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../core/physics'
 import type { SpringCavePlacement } from './terrain/springCaveLayout'
 import type { CavernKind, CavernPlacement } from './terrain/caves/cavernShape'
 import type { MapSurface } from './terrain/mapColours'
 import type { SurfaceKind } from './terrain/surface'
 import type { SurfBreak } from '../../shared/water/surfBreaks'
+import type { FloeView } from './terrain/floes/Floes'
+import type { IcePlace, IcePose, IceSeat, Quat, Vec3 } from './terrain/floes/place'
+import type { Vehicle } from '../vehicles/Vehicle'
 import type { LandmarkKind, LandmarkTier } from '../../shared/mapParams'
 import type { LiquidBody } from './water/liquidWaves'
 import type { LeadPlan } from './terrain/seaLeads'
@@ -31,7 +35,9 @@ export interface TerrainLandmark {
   /** Landmark subtype for 3-tier iconography and layer filtering. Defaults to 'monument' (Tier 2). */
   kind?: LandmarkKind
   /** Personal map layer for places sharing a host category and icon. */
-  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | 'spring-cave' | Exclude<CavernKind, 'cavern'>
+  feature?: 'arch' | 'inland' | 'sea' | 'grotto' | Exclude<CavernKind, 'cavern'>
+  /** Search distinguishes the alien court while both bases share the map layer. */
+  baseKind?: 'alien'
   /** Local references only. The map reads the same plans that carved these entrances. */
   passage?: CavernPlacement | SpringCavePlacement
   /** Optional world heading (radians about +Y, 0 facing -Z) for directional features such as launch ramps. */
@@ -52,6 +58,8 @@ export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
+  /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
+  fixed?: boolean
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */
@@ -127,7 +135,7 @@ export interface TerrainStaticObstacle {
   radius: number
   topY: number
   airOnly?: boolean
-  /** Only wheels keep clear of it: aircraft have a wider mark for the whole. */
+  /** One part of the `airOnly` mark listed before it, at its own height. Wheels keep clear of it; aircraft read the whole, or its parts once they go in among them. With `airOnly` too, a part held out over open ground: wheels pass under it. */
   groundOnly?: boolean
 }
 
@@ -163,6 +171,18 @@ export interface Terrain {
    * real holes (the #705 trial, caves/realHoles.ts), where a tunnel's floor under its roof counts.
    */
   supportBelow?(x: number, y: number, z: number): number
+  /**
+   * The cave a lamp at (x, y, z) is in, or whose mouth it is by or faces along (dirX, dirZ) within `reach` metres
+   * (caves/lampCave.ts, #1227): the floor its light falls on, which `heightAt` cannot name under a whole
+   * hill. Null for every other lamp. Reused: good until the next call.
+   */
+  lampCave?(x: number, y: number, z: number, dirX: number, dirZ: number, reach: number): import('./terrain/caves/lampCave').LampCave | null
+  /**
+   * The ice of a frozen sea for a lamp at (x, y, z) that is under it or has an edge of it within `reach` metres
+   * (terrain/lampIce.ts, #1233): what its light falls on and where that ends at open water. Null for every other
+   * lamp. Reused: good until the next call.
+   */
+  lampIce?(x: number, y: number, z: number, reach: number): import('./terrain/lampIce').LampIce | null
   /** True inside a roofed cavern, including where the hillside wraps across a world seam. */
   isInsideCavernAt?(x: number, y: number, z: number): boolean
   /** The water at (x, z) and what it can hold (#563 water/waterProperties.ts), written into `out`; null where none or not yet known. */
@@ -173,20 +193,30 @@ export interface Terrain {
   normalAt(x: number, z: number, out: THREE.Vector3): THREE.Vector3
   /** True when the current world can contain lava anywhere (volcanic planet or lava sea). */
   hasLava?(): boolean
+  /** Compact Space Base proxy boxes for 2-cascade toroidal DDGI (#1339). */
+  ddgiSpaceBases?(): readonly import('../fx/gi/ToroidalDDGI').DdgiSpaceBaseProxy[]
+  /** Biome look index (`0..9`) and whether the ocean is molten lava, for DDGI proxy tracing (#1339). */
+  ddgiLook?(): number
+  ddgiLavaSea?(): boolean
   /** The planet's single designated entry/materialization point (Pad 0). */
   materializationPoint?(): SpawnPoint
   /** The clear places round that point, nearest first, where a base stands beside it. */
   arrivalPlaces?(): readonly { readonly x: number; readonly z: number }[] | undefined
   /** Brightest active arrival on the deck, zero when the deck is idle. */
   setPadArrivalGlow?(strength: number): void
+  /** Make the ground solid at the final link, save or pad position before revealing it. */
+  prepareArrivalColliders?(x: number, z: number): void
   /** A safe place to spawn player `index`. Deterministic for a given seed. */
   spawnPoint(index: number): SpawnPoint
   /**
    * A start beside one of the world's animals, facing it (`?meet=`, creatures/meet.ts). Undefined when none lives here, and
    * without a position when one does and nowhere near it will do. `aspect` is the screen's width over its height;
-   * `others` are the people who stand somewhere already.
+   * `others` are the people who stand somewhere already, `slot` the visitor's own number in the room, and `mine` where their
+   * vehicle stands when it is asked once more: it stays there while the place is clear.
    */
-  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[]): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  meetStart?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetStart | (MeetAnswer & { position?: undefined }) | undefined
+  /** The same, a view at a time, so that no frame waits for it. */
+  meetSteps?(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Iterator<SliceStep, MeetStart | (MeetAnswer & { position?: undefined }) | undefined>
   /** Where that animal is now, by the plan that draws it: for a lens that goes with it. Moves nothing. */
   meetWhere?(animal: string): { x: number; y: number; z: number } | undefined
   /** False where a trunk, a rock or a pier stands within `r` metres of the place: for the same lens. */
@@ -214,10 +244,27 @@ export interface Terrain {
    */
   mapColourAt?(x: number, z: number, layers?: MapSurface): number
   /**
-   * What mapColourAt's picture depends on, as a string: it changes exactly when that picture
-   * would (a new world or seed, the sea level, the sea's kind, a freeze). Cheap, never bakes.
+   * The ice floes adrift in a frozen sea's open water (#1019), as this client shows them now, for
+   * maps: pooled arrays in a stable order, nothing allocated on a read. Null with none. Outlines are
+   * `floeOutline(shape)` in terrain/floes/shape.ts, scaled by radius and turned by heading.
    */
+  seaFloes?(): FloeView | null
+  /** The top of the ice floe over (x, z) as it lies now, or -Infinity: solid footing that `heightAt` does not count. */
+  floeTopAt?(x: number, z: number): number
+  /** Where on an ice floe a vehicle rests, or null when it rests on none: a spot that outlasts a pause or a reload, since a floe drifts on (floes/place.ts). */
+  icePlace?(vehicle: Vehicle): IcePlace | null
+  /** Where such a place is now, or null when its slab is not in this world. `room`: as a paused game tells it to the room (WireState.onIce). */
+  icePose?(place: IcePlace, room?: boolean): IcePose | null
+  /** Where the ice has a vehicle now whose paused game gave this pose on it at room time `t` (WireState.onIce), or null when its slab is not in this world. */
+  iceSince?(p: Vec3, q: Quat, t: number): IcePose | null
+  /** The seat on the ice of a vehicle that player `who` had in this pose at room time `t`, standing `rest` high, or null when it was on none (Floes.seatOf). */
+  iceSeat?(who: number, pose: IcePose, rest: number, t: number, last?: IceSeat | null): IceSeat | null
+  /** A vehicle in that seat as the ice lies now, `carried` seconds after the last word of it; `pose` is where it would be shown off the ice. Null: there. */
+  iceShown?(seat: IceSeat, pose: IcePose, carried: number): IcePose | null
+  /** Live terrain and water state. Animals must react even while the sea is moving. */
   mapColourKey?(): string
+  /** The last complete map, held while the water moves. Falls back to mapColourKey on simpler terrain. */
+  mapPictureKey?(): string
   /** Horizontal water velocity in metres per second; writes into out. */
   liquidFlowAt?(x: number, z: number, out: { x: number; z: number }): { x: number; z: number }
   /**
@@ -232,7 +279,7 @@ export interface Terrain {
   seaLeadRevision?(): number
   /**
    * The liquid body at (x, z), distinguishing open-ocean water ('sea') from inland lakes,
-   * summit tarns, oases, rivers, and spring cavern pools ('inland'), or null on dry ground.
+   * summit tarns, oases, rivers, and spring pools ('inland'), or null on dry ground.
    */
   liquidBodyAt?(x: number, z: number): LiquidBody | null
   /** A lake can use the ocean wave surface without supporting marine life. */
@@ -245,11 +292,20 @@ export interface Terrain {
   surfaceAt?(x: number, z: number): SurfaceKind
   /**
    * What the ground is made of at a point with its height (#724): 'rock' inside any cave (cavern of
-   * every kind, spring hood), where the heightfield alone would name the hill's ground; otherwise
+   * every kind), where the heightfield alone would name the hill's ground; otherwise
    * `surfaceAt`. For tyre marks, sound, grip, impacts and dust.
    */
   groundAt?(x: number, y: number, z: number): SurfaceKind
-  /** True inside any enclosed space at (x, y, z): a cavern of any kind or a spring hood (#724). */
+  /**
+   * Tyre grip on a drifting ice slab (#1019) at a contact, as a share of level slab grip (`surface.grip.iceSlab`):
+   * 1 on a level slab, less at extreme lean, and 0 where no slab is under the point.
+   */
+  slabGripAt?(x: number, y: number, z: number): number
+  /**
+   * True on the fixed frozen sea at contact height, excluding land ice and drifting slabs.
+   */
+  isSeaIceAt?(x: number, z: number, y?: number): boolean
+  /** True inside any enclosed space at (x, y, z): a cavern of any kind (#724). */
   isInsideEnclosureAt?(x: number, y: number, z: number): boolean
   /**
    * Index of this world's look into the ground palettes (terrain/palettes.ts), so wheel
@@ -262,6 +318,8 @@ export interface Terrain {
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
   onRegenerate?(listener: () => void): () => void
+  /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
+  afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.
@@ -293,6 +351,8 @@ export interface Terrain {
    * Each entry carries an optional subtype (`kind`) and `#rrggbb` tint for 3-tier minimap rendering.
    */
   landmarks?(): readonly TerrainLandmark[]
+  /** Where the whales' sky floor has its centre stone (#1089), or null for a world without one. `landmarks()` lists it, for the map and Search. */
+  setSkyFloor?(at: { x: number; z: number } | null): void
   /** Named mountains, lakes, islands and falls (#1155), the same on every client. Cached until regeneration. */
   geography?(): readonly GeographyPlace[]
   /** Exact chamber landmark, queried only for a room-confirmed creator. */
@@ -308,7 +368,7 @@ export interface Terrain {
     x: number,
     z: number,
     queryRadius: number,
-    visit: (ox: number, oz: number, radius: number) => void,
+    visit: (ox: number, oz: number, radius: number, core?: number) => void,
   ): void
   /**
    * Every solid a tree within `reach` of (x, z) puts in the physics world (trunks, a giant's foot,
@@ -317,6 +377,12 @@ export interface Terrain {
    * saved spot at entry (terrain/treeClearance.ts), not for each frame.
    */
   forEachTreeSolidNear?(x: number, z: number, reach: number, visit: (solid: Readonly<import('./terrain/trees').TreeSolid>) => void): void
+  /**
+   * Every solid granite rock with stone within `reach` of (x, z) (cliffs, meadow rocks and their
+   * loose blocks), able to say what its own surface holds. For a saved spot at entry
+   * (terrain/rockClearance.ts), not for each frame.
+   */
+  rocksNear?(x: number, z: number, reach: number): readonly import('./terrain/graniteBoulders/rockShell').RockShell[]
   /** Reduce or restore render detail (level of detail distances). Visual only. */
   setRenderQuality?(quality: TerrainRenderQuality): void
   /**

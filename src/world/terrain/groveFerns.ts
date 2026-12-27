@@ -16,7 +16,7 @@ import { retire } from '../../core/retire'
 import { applyCurve, batchCurvePivot } from '../curve'
 import { stationaryHistory } from './chainSlots'
 import { ditherThreshold } from './conifers/coniferImpostor'
-import { addPartingPlants, landPartKey, landPartPatch, landPartingPosition, type PartingPlant } from './landParting'
+import { addPartingPlants, clearLandLeanStates, landPartKey, landPartPatch, landPartingPosition, syncLandPartPlants, type PartingPlant } from './landParting'
 import { FERN_STRIDE, GROVE_FERN } from './groveFernSites'
 import { fernSurface, largeFern } from './redwoods/largeFern'
 import { LEAF_TINT, useSubsurfaceLighting } from './surfaceLook'
@@ -188,10 +188,13 @@ export class GroveFerns {
           const slot = mesh.count++
           mesh.setMatrixAt(slot, this.m)
           mesh.setColorAt(slot, this.c)
-          if (this.patches[k] >= 0) this.partList.push({ x: d[o], y: y - 0.04, z: d[o + 2], key: landPartKey(this.patches[k], slot), reach: GROVE_FERN.reach * scale })
+          if (this.patches[k] >= 0) this.partList.push({ x, y: y - 0.04, z, key: landPartKey(this.patches[k], slot), reach: GROVE_FERN.reach * scale, id: i, lean: true })
         }
       }
     }
+    // Repacking `near` and `mid` shifts instance indices whenever the camera moves; sync
+    // landParting's GPU uniform slots right now so every drawn instance matches its own root (#1334).
+    syncLandPartPlants()
     let triangles = 0
     this.meshes.forEach((mesh, k) => {
       this.stats[LEVELS[k]] = mesh.count
@@ -211,6 +214,7 @@ export class GroveFerns {
   dispose(): void {
     this.stopParting()
     this.partList = []
+    clearLandLeanStates()
     for (const mesh of this.meshes) {
       this.group.remove(mesh)
       mesh.geometry.dispose()

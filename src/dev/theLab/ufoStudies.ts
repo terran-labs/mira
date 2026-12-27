@@ -353,7 +353,6 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
   const aimBench = benchCam.presets($('.ufo-bench-views'), () => hullAngle(bench.classId, benchCraft?.form))
   const benchExtras = new THREE.Group()
   benchScene.scene.add(benchExtras)
-  let gpuMs = 0
   const benchView = views.add(benchCanvas, benchScene.scene, benchCamera, true, dt => {
     benchCraft?.update(dt)
     benchCam.step()
@@ -661,22 +660,8 @@ export async function mountUfoStudies(panel: HTMLElement, query: URLSearchParams
     views.sharedDraws = 0
     mistView.live = false
     const exposed = window as unknown as { __ufoFrame?: () => { cpuMs: number; gpuMs: number; triangles: number; variant: string } }
-    exposed.__ufoFrame = () => ({ cpuMs: views.frameMs, gpuMs, triangles: benchCraft?.triangles ?? 0, variant: benchCraft?.variant ?? '' })
+    exposed.__ufoFrame = () => ({ cpuMs: views.frameMs, gpuMs: views.gpuMs, triangles: benchCraft?.triangles ?? 0, variant: benchCraft?.variant ?? '' })
     signal.addEventListener('abort', () => { delete exposed.__ufoFrame }, { once: true })
-    const r = views.renderer as unknown as { resolveTimestampsAsync?: (t: string) => Promise<number | undefined>; info: { render: { timestamp?: number } } }
-    const poll = async () => {
-      while (!signal.aborted) {
-        await new Promise(res => setTimeout(res, 250))
-        if (signal.aborted) break
-        try {
-          const ms = await r.resolveTimestampsAsync?.('render')
-          if (!signal.aborted && typeof ms === 'number') gpuMs = ms
-        } catch {
-          break
-        }
-      }
-    }
-    void poll()
   }
 }
 

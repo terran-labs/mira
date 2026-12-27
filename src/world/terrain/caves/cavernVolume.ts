@@ -20,13 +20,15 @@
  */
 import type { TerrainData } from '../generate'
 import { ROAD_DIST_CAP } from '../generate'
-import { AO_LEAST, CAVITY_FULL_SLOPE, CAVITY_RADII } from '../cavity'
+import { AO_LEAST, CAVITY_FULL_SLOPE, cavityRadiiFor } from '../cavity'
 import { smoothstep } from '../noise'
+import type { SliceStep } from '../../../core/sliced'
 import {
   CAVERN_REACH, FLOOR_LIFT, VOLUME_HEADROOM, type CavernPlacement, type RockSample,
-  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
+  centreline, floorAt, hasChamber, hasLiftedRockFloor, isSpringOutlet, isVolcanoChamber, magmaBasinDrop, springBed, openGroundSink, planDistance, rockField, rockFieldColumn, samplePatch, toLocal, toWorld, tunnelEndS,
 } from './cavernShape'
 import { noise3 } from './field'
+import { wrapDelta } from '../../../../shared/wrap'
 import { createSurfaceNetsStepper, fieldGradient, type NetMesh, type SurfaceNetsStepper } from './surfaceNets'
 import { realHoleOwnSurface, realHoleSkinFor } from './realHoles'
 
@@ -67,6 +69,44 @@ export interface CavernRockMesh {
   indices: Uint32Array
 }
 
+/**
+ * Turn the cut back into solid rock (#1364). Surface Nets samples a different
+ * lattice at each LOD, so its last row cannot double as the terrain's cut.
+ * Both triangles of the return share the actual cut indices and a single
+ * recessed row. Never put this overlap in the driving or collision mesh.
+ */
+function closeMouth(ground: CavernGroundMesh, rim: Uint32Array, row: ReadonlyMap<number, number>): void {
+  const { positions: p, normals: n, indices } = ground
+  let j = indices.length - rim.length * 3
+  for (let e = 0; e < rim.length; e += 2) {
+    const a = rim[e], b = rim[e + 1], u = row.get(a)!, v = row.get(b)!
+    indices[j++] = b; indices[j++] = a; indices[j++] = u
+    indices[j++] = b; indices[j++] = u; indices[j++] = v
+    // Sum both incident tangents before turning the normal into the opening.
+    for (let k = 0; k < 3; k++) {
+      const d = p[b * 3 + k] - p[a * 3 + k]
+      n[u * 3 + k] += d
+      n[v * 3 + k] += d
+    }
+  }
+  for (const [a, b] of row) {
+    const i = a * 3, k = b * 3
+    const tx = n[k], ty = n[k + 1], tz = n[k + 2]
+    const x = ty * n[i + 2] - tz * n[i + 1]
+    const y = tz * n[i] - tx * n[i + 2]
+    const z = tx * n[i + 1] - ty * n[i]
+    const len = Math.hypot(x, y, z)
+    if (len > 1e-6) {
+      n[k] = x / len; n[k + 1] = y / len; n[k + 2] = z / len
+    } else n.set(n.subarray(i, i + 3), k)
+    // The lip turns away from the tunnel and ends behind the coarser
+    // two metre shell. Keep the same profile when its LOD changes.
+    for (let d = 0; d < 3; d++) p[k + d] = p[i + d] - 1.65 * n[i + d] - 0.65 * n[k + d]
+    ground.ao[b] = ground.ao[a]
+    ground.volcanic[b] = ground.volcanic[a]
+  }
+}
+
 export interface CavernVolume {
   ground: CavernGroundMesh
   rock: CavernRockMesh
@@ -94,7 +134,8 @@ function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Flo
   const ao = new Float32Array(gNx * gNz)
   const row = data.resolution, n = row - 1
   const maxR = (n - 1) >> 1
-  const pad = Math.min(12, maxR)
+  const radii = cavityRadiiFor(data.cell)
+  const pad = Math.min(radii[radii.length - 1][0], maxR)
   if (pad < 1 || gNx <= 0 || gNz <= 0) return ao.fill(1)
   const w = gNx + pad * 2, h = gNz + pad * 2
   const stride = w + 1
@@ -122,7 +163,7 @@ function bakePatchCavityAo(data: TerrainData, g: CavernPlacement['ground']): Flo
     }
   }
   const occluded = new Float32Array(gNx * gNz)
-  for (const [r, share] of CAVITY_RADII) {
+  for (const [r, share] of radii) {
     const radius = Math.min(r, pad)
     if (radius < 1) continue
     const span = 2 * radius + 1
@@ -232,6 +273,13 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
     if (ch.t + padT > t1) t1 = ch.t + padT
     if (ch.height > maxCavityH) maxCavityH = ch.height
   }
+  for (const sk of c.skylights ?? []) {
+    const pad = sk.radius * 1.5 + VOLUME_MARGIN
+    if (sk.s - pad < s0) s0 = sk.s - pad
+    if (sk.s + pad > s1) s1 = sk.s + pad
+    if (sk.t - pad < t0) t0 = sk.t - pad
+    if (sk.t + pad > t1) t1 = sk.t + pad
+  }
   const minFloorY = c.through && c.exitY !== undefined ? Math.min(c.y, c.exitY) : floorAt(c, c.length)
   const maxFloorY = c.through && c.exitY !== undefined ? Math.max(c.y, c.exitY) : c.y
   const y0 = minFloorY - 2.5
@@ -318,9 +366,9 @@ export function cavernGroundPlan(data: TerrainData, c: CavernPlacement): CavernG
   }
   const nonSkyYTopLim = yTop - 1
   if (skylights && skylights.length > 0) {
-    const skyMaxY = Math.max(yTop, baseYTop + 34)
+    const skyMaxY = Math.max(yTop, baseYTop + (c.yetiSanctuary ? 74 : 34))
     for (let si = 0; si < skylights.length; si++) {
-      const needY = skylights[si].rimY + 4
+      const needY = skylights[si].rimY + (c.yetiSanctuary ? 6 : 4)
       if (needY > yTop) yTop = needY < skyMaxY ? needY : skyMaxY
     }
   }
@@ -592,18 +640,31 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // Out of the rock, turned from the cavern's frame into the world's.
           let nX = -(grad.x * c.dirX - grad.z * c.dirZ), nY = -grad.y, nZ = -(grad.x * c.dirZ + grad.z * c.dirX)
           let vx = world.x, vz = world.z
-          if (hillSkin > 0 || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
+          if (hillSkin > 0 || (c.yetiSanctuary && y > original - 6) || (isOutlet && !onFloor && !underFloor && y > original - 1.8)) {
             normalBefore(world.x, world.z, nb)
             const nbInv = 1 / (Math.sqrt(nb.x * nb.x + nb.y * nb.y + nb.z * nb.z) || 1)
             const nbx = nb.x * nbInv, nby = nb.y * nbInv, nbz = nb.z * nbInv
             const aligned = nX * nbx + nY * nby + nZ * nbz
-            const surfaceFade = isOutlet && !onFloor && !underFloor
-              ? (1 - smoothstep(0.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
-              : 0
+            const home = c.yetiSanctuary
+            let surfaceFade = 0, snowCap = 0
+            if (home && !onFloor && !underFloor) {
+              const atVent = y > home.hearthY + 12 &&
+                Math.hypot(s - home.hearthS, t - home.hearthT) < home.chimneyRadius + 6
+              // The steep entrance has more vertical cover than the ridge.
+              // Roll the snow down the first metres of the flue, carrying
+              // the bank normal across the thin, steep cut at its crest.
+              const depth = Math.abs(y - original)
+              if (atVent) snowCap = 1 - smoothstep(1.7, 5.5, depth)
+              surfaceFade = atVent ? 1 - smoothstep(.6, 2.1, depth) : 1 - smoothstep(1.45, 5.5, depth)
+            } else if (isOutlet && !onFloor && !underFloor) {
+              surfaceFade = (1 - smoothstep(.08, 1.8, Math.abs(y - original))) * (1 - smoothstep(c.portal, c.portal + 7, s))
+            }
             // At the opening's exterior, rock keeps the cliff's band and snow colour even where
             // the lip bends sharply enough for its own normal to be visible.
-            skin = Math.max(skin, surfaceFade)
-            const normalBlend = Math.max(hillSkin, surfaceFade * smoothstep(-0.05, 0.7, aligned))
+            // A full skin value transfers the triangle to HoleSkin. Keep
+            // the bevel in the rock mesh even when it has pure snow colour.
+            skin = Math.max(skin, c.yetiSanctuary ? .95 * surfaceFade : surfaceFade)
+            const normalBlend = Math.max(hillSkin, snowCap, surfaceFade * smoothstep(-0.05, 0.7, aligned))
             nX += (nbx - nX) * normalBlend; nY += (nby - nY) * normalBlend; nZ += (nbz - nZ) * normalBlend
             const invL = 1 / (Math.sqrt(nX * nX + nY * nY + nZ * nZ) || 1)
             nX *= invL; nY *= invL; nZ *= invL
@@ -640,6 +701,7 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             // alternating dotted patches of grass and bare rock.
             skin = Math.max(skin, 0.95 * (1 - smoothstep(0.08, 0.65, Math.abs(y - original))))
           }
+          if (onFloor && c.mineralPool) y = springBed(c, world.x, world.z, y)
           if (onFloor && c.magmaPool) {
             y -= magmaBasinDrop(c, world.x, world.z)
           }
@@ -659,6 +721,11 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // From the skin as stored (float32): a skin that reads as 1, the hill's own surface, gets none at
           // all, not a float64 remainder such as 2.4e-8 (#705 phase 4 branches put such skins near a mouth).
           const skin32 = Math.fround(skin)
+          if (c.mineralPool && skin < 0.5) {
+            const p = c.mineralPool
+            const shore = 1 - smoothstep(p.radius * 0.72, p.radius + 2, Math.hypot(world.x - p.x, world.z - p.z))
+            occ *= 1 - 0.36 * shore * (1 - smoothstep(p.surface, p.surface + 1.8, y))
+          }
           vFill[v] = smoothstep(-3, 2, distIn) * (onFloor ? 1 : 1 - skin32)
           // Keep mouth-sky tinting focused on the recessed portal throat and inner lip rather
           // than staining the sunlit exterior hillside collar (#644, #662, #705).
@@ -683,6 +750,50 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           }
           vOcc[v] = occ
           vMouth[v] = mouthVal
+          // The signed glow channel interpolates continuously between ice
+          // and the fire. No colour threshold around the hearth.
+          const yeti = c.yetiSanctuary
+          if (yeti && skin < 0.72) {
+            const dsH = s - yeti.hearthS
+            const dtH = t - yeti.hearthT
+            const dyH = y - (yeti.hearthY + 1.8)
+            const distH = Math.hypot(dsH, dtH, dyH * 0.85)
+            const rockMask = 1 - smoothstep(.02, .63, skin)
+            // Modulate hearth bounce with rock facing + gentle surface variation so walls keep depth.
+            const facingHearth = Math.max(0.28, Math.min(1, (-dsH * (nX * c.dirX + nZ * c.dirZ) - dtH * (-nX * c.dirZ + nZ * c.dirX) - dyH * nY) / Math.max(1.5, distH) * 0.55 + 0.55))
+            const wall = 1 - smoothstep(.52, .94, Math.abs(nY))
+            const grain = noise3(s * .43, y * .55, t * .43, c.seed + 1272)
+            // The draft lifts heat into the funnel. Snow light catches only
+            // the rock high in the flue, leaving a dark throat between them.
+            const rise = y - yeti.hearthY
+            const radial = Math.hypot(dsH, dtH)
+            const shaft = smoothstep(19, 30, rise) *
+              (1 - smoothstep(yeti.chimneyRadius, yeti.chimneyRadius + 5, radial))
+            const snow = smoothstep(yeti.chimneyRimY - 19, yeti.chimneyRimY - 3, y)
+            const vault = smoothstep(.4, 4, rise) * smoothstep(4, 15, distIn)
+            const hallGlow = (.195 + .02 * grain) * facingHearth / (1 + .026 * distH * distH)
+            let ice = (.037 + wall * (.013 + .012 * grain)) * (1 - .91 * vault)
+              + shaft * (.012 + .14 * snow)
+            for (const b of c.branches ?? []) {
+              const step = b.length * .64
+              const r = Math.hypot(s - b.startS - step * b.dirS, t - b.startT - step * b.dirT, y - floorY - 2)
+              ice += .05 * (1 - smoothstep(1, 14, r))
+            }
+            // Lanterns at the jambs, with a broad pool extending down the ramp.
+            const throat = Math.abs(t - centreline(c, Math.max(0, s)))
+            const jamb = Math.hypot(s - c.portal, throat - c.tunnelHalf * .76, y - c.y - 3)
+            const low = 1 - smoothstep(2, 7.5, y - floorY)
+            const lamp = (.2 + .14 * low) / (1 + .042 * jamb * jamb) * (1 - smoothstep(7, 18, jamb))
+            const recess = smoothstep(-.6, 2.2, distIn) * smoothstep(1, 5, original - y)
+            const spill = .105 * low * (1 - smoothstep(4, 19, Math.abs(s - c.portal - 3)))
+              * (1 - smoothstep(c.tunnelHalf * .85, c.tunnelHalf * 2.3, throat))
+            const reflected = vault * facingHearth * (.078 + .018 * grain) *
+              (1 - smoothstep(4, 24, radial)) * (1 - smoothstep(15, 24, rise))
+            const heat = hallGlow * (1 - shaft) + reflected + lamp + spill
+            vGlow[v] = (heat - ice * smoothstep(1, 9, distIn)) * rockMask * recess
+            const hallOccLift = 0.24 * (1 - smoothstep(14, 48, distH)) * rockMask
+            if (hallOccLift > 0) vOcc[v] = Math.min(1, vOcc[v] + (1 - vOcc[v]) * hallOccLift)
+          }
           if (volcanicGlow > 0 && skin < 0.5) {
             const depthFactor = smoothstep(c.portal + 4, c.portal + 24, s) * (1 - skin)
             if (depthFactor > 0.001) {
@@ -833,14 +944,18 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
           // coords, drawn through the clipmap's own ground material. Physics uses the chunked terrain
           // trimesh for the skin + this cavern's rock collider (floor included).
           const skin = realHoleSkinFor(data, c)
-          const vCount = skin ? skin.positions.length / 3 : 0
+          const surfaceCount = skin ? skin.positions.length / 3 : 0
+          const rim = skin?.rimEdges
+          const row = new Map<number, number>()
+          if (rim) for (const i of rim) if (!row.has(i)) row.set(i, surfaceCount + row.size)
+          const vCount = surfaceCount + row.size
           const skinPos = new Float32Array(vCount * 3)
           const skinNor = new Float32Array(vCount * 3)
           const skinVol = new Float32Array(vCount)
           const skinAo = new Float32Array(vCount)
           const skinRoad = new Float32Array(vCount).fill(ROAD_DIST_CAP)
           if (skin && vCount > 0) {
-            for (let i = 0; i < vCount; i++) {
+            for (let i = 0; i < surfaceCount; i++) {
               const i3 = i * 3
               const wx = skin.positions[i3], wy = skin.positions[i3 + 1], wz = skin.positions[i3 + 2]
               // Lock outer canonical loop vertices to exact 0.000 m terrain height; give interior skin
@@ -863,8 +978,10 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
             volcanic: skinVol,
             road: skinRoad,
             ao: skinAo,
-            indices: skin ? skin.indices.slice() : new Uint32Array(0),
+            indices: new Uint32Array((skin?.indices.length ?? 0) + (rim?.length ?? 0) * 3),
           }
+          if (skin) realGround.indices.set(skin.indices)
+          if (rim?.length) closeMouth(realGround, rim, row)
           assertFiniteArrays(realGround.positions, realGround.normals, rock.positions, rock.normals, rock.glow)
           stage = 5
           result = {
@@ -898,6 +1015,32 @@ export function createCavernVolumeStepper(data: TerrainData, c: CavernPlacement,
   return {
     step,
     finish: () => step(Infinity)!,
+  }
+}
+
+/** The cavern nearest the start, by its index in `data.caverns`: the one that is built first. -1 without any. */
+export function nearestCavern(data: TerrainData): number {
+  const start = data.layout.spawns?.[0], x = start ? start.x : 0, z = start ? start.z : 0
+  let nearest = -1, best = Infinity
+  data.caverns?.forEach((c, i) => {
+    const dx = wrapDelta(c.centreX, x, data.size), dz = wrapDelta(c.centreZ, z, data.size), d2 = dx * dx + dz * dz
+    if (d2 < best) { best = d2; nearest = i }
+  })
+  return nearest
+}
+
+/** Keep the enlarged Yeti hall's rendered and solid surfaces identical on the worker and the page. */
+export function nearVoxel(c: CavernPlacement): number {
+  return c.yetiSanctuary ? 1.6 : 1
+}
+
+/** The same volume in pieces of about `sliceMs`. */
+export function* cavernVolumeSteps(data: TerrainData, c: CavernPlacement, voxel = 1, sliceMs = 8): Generator<SliceStep, CavernVolume> {
+  const stepper = createCavernVolumeStepper(data, c, voxel)
+  for (;;) {
+    const volume = stepper.step(sliceMs)
+    if (volume) return volume
+    yield
   }
 }
 

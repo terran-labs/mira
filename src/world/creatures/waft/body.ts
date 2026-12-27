@@ -1,5 +1,6 @@
 import { IrradianceNode, MeshStandardNodeMaterial, SkinnedMesh, Vector3 } from 'three/webgpu'
 import { atan, attribute, dot, float, normalView, positionGeometry, positionViewDirection, sin, smoothstep, uniform, uv, vec3 } from 'three/tsl'
+import { drain, type SliceStep } from '../../../core/sliced'
 import { lampsAsPainted } from '../../../vehicles/effects/lampDarkGround'
 import { applyCurve } from '../../curve'
 import { nightVisNode } from '../../terrain/bioGlow'
@@ -11,12 +12,18 @@ export const AMBER = vec3(1, .465, .14)
 
 /** One skeleton and two surfaces. Switching distance changes only the two
  * geometry references. A stand only needs its selected distance. */
-export function createBody(seed: number, levels: readonly Detail[], stand = false,
+export function createBody(...args: Parameters<typeof bodySteps>) {
+  return drain(bodySteps(...args))
+}
+
+/** `createBody`, one distance's shape at a time (#866). Nothing outside it is touched until the last. */
+export function* bodySteps(seed: number, levels: readonly Detail[], stand = false,
   shared?: readonly ReturnType<typeof waftShape>[]) {
   const rig = createRig(seed)
   const { root, skeleton } = rig
   root.name = 'Waft'
-  const shapes = shared ?? levels.map(detail => waftShape(rig, detail))
+  const made: ReturnType<typeof waftShape>[] = [], shapes = shared ?? made
+  if (!shared) for (const detail of levels) { made.push(waftShape(rig, detail)); yield undefined as SliceStep }
   const dusk = uniform(0), pulse = uniform(0)
   const night = stand ? dusk : nightVisNode
   const light = AMBER.mul(pulse).mul(night.mul(.76).add(.028))

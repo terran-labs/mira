@@ -4,6 +4,7 @@ import * as THREE from 'three/webgpu'
 import { wrapCoord } from '../../../../shared/wrap'
 import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
+import { memberOf, type Whereabouts } from '../meet'
 import { draw, type Dweller, type SwimSea } from '../swim/plan'
 import { Sculpt, color, mix } from '../worldFauna/sculpt'
 import { fromEye2, levelAt, nearX, nearZ, type SeaFrame, type SeaStage } from './family'
@@ -13,8 +14,8 @@ import { PUFFER_NESTS, type TropicSeaPlan } from './world'
 const { lerp } = THREE.MathUtils
 const TAU = Math.PI * 2
 const smooth = (u: number): number => { const c = u < 0 ? 0 : u > 1 ? 1 : u; return c * c * (3 - 2 * c) }
-const PUFFER_NEAR = 4, PUFFER_MID = 12, PUFFER_FAR = 60
-const NOTICE = 6
+const PUFFER_NEAR = 5, PUFFER_MID = 12, PUFFER_FAR = 60
+const NOTICE = 6, PUFFER_NOTICE = 11
 /** The pufferfish's circle: spokes, rim and hub radii (metres), seconds a spoke takes. */
 const SPOKES = 22
 const NEST_RIM = 0.95, NEST_HUB = 0.2, SPOKE_SECONDS = 9
@@ -135,11 +136,26 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
   return spot
 }
 
-function makeFish({ group, coat }: SeaStage, i: number): Puffer {
+/** The parts of the stage a circle needs. SolarForge draws one without the rest (vignettes/tropicReef.ts). */
+type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'>
+
+function makeFish({ group, coat, later }: CircleStage, i: number): Puffer {
   const nest = new THREE.Group()
   nest.name = `Pufferfish circle ${i}`
   nest.visible = false
   group.add(nest)
+  later(() => sandCircle(coat, nest, i))
+
+  const root = new THREE.Group()
+  root.name = `Pufferfish ${i}`
+  root.visible = false
+  group.add(root)
+  const joints = pufferJoints(root, PUFFER_SCALE)
+  later(() => pufferSkin(coat, joints))
+  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
+}
+
+function sandCircle(coat: SeaStage['coat'], nest: THREE.Group, i: number) {
   const sand = new Sculpt(coat, nest, 'Sand circle')
   // Low ridges from the hub to the rim, each a little different, and a raised hub.
   const seed = 0x863 + i * 97
@@ -154,14 +170,6 @@ function makeFish({ group, coat }: SeaStage, i: number): Puffer {
   }
   sand.oval([0, 0, 0], [NEST_HUB * 1.1, 0.02, NEST_HUB * 1.1], SAND, 0, 14)
   sand.finish()
-
-  const root = new THREE.Group()
-  root.name = `Pufferfish ${i}`
-  root.visible = false
-  group.add(root)
-  const joints = pufferJoints(root, PUFFER_SCALE)
-  pufferSkin(coat, joints)
-  return { root, nest, joints, company: 0, hover: new THREE.Vector3(), flutter: 0 }
 }
 
 function hide(f: Puffer) {
@@ -170,8 +178,9 @@ function hide(f: Puffer) {
   f.hover.setScalar(0)
 }
 
-export function sandCircles(stage: SeaStage) {
-  const fish = Array.from({ length: PUFFER_NESTS.count }, (_, i) => makeFish(stage, i))
+export function* sandCircles(stage: CircleStage) {
+  const fish: ReturnType<typeof makeFish>[] = []
+  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
   const asked = new THREE.Vector3()
 
   function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]) {
@@ -220,15 +229,35 @@ export function sandCircles(stage: SeaStage) {
       const root = fish[i].root
       if (!root.visible) place(d, plan.bed, t, asked)
       const p = root.visible ? root.position : asked
-      report(p.x, p.y, p.z, .2, 2, 'pufferfish', 'a pufferfish at its sand circle', true, NOTICE)
+      report(p.x, p.y, p.z, .2, 2, 'pufferfish', 'a pufferfish at its sand circle', true, PUFFER_NOTICE)
     }
   }
 
-  function whereabouts(animal: string, t: number, plan: TropicSeaPlan) {
-    const d = plan.puffers.dwellers[0]
-    if (animal !== 'pufferfish' || !d) return undefined
+  function whereabouts(animal: string, t: number, plan: TropicSeaPlan): Whereabouts | undefined {
+    const which = memberOf(animal, 'pufferfish')
+    if (which === undefined) return undefined
+    const d = plan.puffers.dwellers[which]
+    if (!d) return undefined
     const { yaw } = place(d, plan.bed, t, asked)
-    return { x: asked.x, y: asked.y, z: asked.z, hx: Math.cos(yaw), hz: -Math.sin(yaw) }
+    const base = {
+      x: asked.x,
+      y: asked.y,
+      z: asked.z,
+      hx: Math.cos(yaw),
+      hz: -Math.sin(yaw),
+      tall: 0.45,
+      long: 2.05,
+      keep: 7.2,
+      lensUp: 1.8,
+      fixedLens: true,
+      underwater: true,
+      about: () => ({ home: d.x, hour: 12, way: [{ x: d.x, z: d.z }] }),
+    }
+    if (which === 0 && plan.puffers.dwellers.length > 1) {
+      const instead = plan.puffers.dwellers.slice(1).map((_, i) => `pufferfish:${i + 1}`)
+      return { ...base, instead, lives: { x: d.x, z: d.z } }
+    }
+    return base
   }
 
   return { update, visit, whereabouts, hide() { fish.forEach(hide) } }

@@ -14,7 +14,9 @@ import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
 import { reachableMouthFloor } from './mouthApproach'
 import { KIND_ALPINE, KIND_VOLCANIC, LOOK_ALPINE } from '../settings'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { wrapDelta } from '../../../../shared/wrap'
+import { shapedGround } from '../../architecture/baseFootprint'
 import {
   CAVERN_REACH, type CavernKind, type CavernPlacement,
   besideTurnRoom, centreline, deriveOpeningParams, floorAt, outsidePlanReach, planDistance, planReachBoxes, planReachWindow, toLocal, toWorld,
@@ -212,7 +214,7 @@ function clearOfVolcanoHazards(
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 54)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 54)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 54)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 28)) return false
   return true
 }
@@ -315,9 +317,8 @@ function findSingleVolcanoChamber(
   const clearRadius = (spec.length + spec.chamberLong + spec.apron) / 2 + spec.bendMag + Math.max(spec.chamberWide, spec.tunnelHalf * 1.25)
 
   const opening = deriveOpeningParams(seed, spec.kind, data.settings.look)
-  const isHotVolcano = data.settings.kind === KIND_VOLCANIC && !dry
-  // A cold world's chamber has no heat to show and no glow (#724: on Alpine its baked glow lit a
-  // whole chamber orange from nothing); on a hot world the light comes from its fissures and pool.
+  const isHotVolcano = !dry && isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:volcano-chambers-hot')
+  // A cold world's chamber has no heat to show and no glow (#724, #1296 P1: Moon/Mars shape 0 are cold).
   const volcanicGlow = isHotVolcano ? (spec.kind === 'volcano-chamber' ? 1.0 : 0.85) : 0
 
   const cand: CavernPlacement = {

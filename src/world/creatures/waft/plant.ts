@@ -4,9 +4,9 @@ import type { GrottoSite } from '../../terrain/Grottos'
 import { GROTTO_HEIGHT } from '../../terrain/grottoShapes'
 import { grottoSpeciesFor } from '../../terrain/grottoSpecies'
 import { rng } from '../../terrain/noise'
-import { mireHome } from '../mireFauna/bank'
+import { mireHomeSteps } from '../mireFauna/bank'
 import type { WorldFaunaContext } from '../worldFauna'
-import { planGarden } from './route'
+import { planGardenSteps } from './route'
 
 // Across the opening, back into the bed, and height in metres. The pair
 // brush the two ends of the crescent. Leave the hollow between them bare.
@@ -17,8 +17,9 @@ const bed = [
 ]
 
 /** Try the sheltered side of the first hills before looking for a wild
- * home. Only the last step writes anything into the mushroom stands. */
-export function plantBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
+ * home, one clearing at a time (#866). Only the last step writes anything
+ * into the mushroom stands. */
+export function* plantBedSteps(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
   const { data, sampler, garden, arrival, grove } = ctx
   if (!garden?.plantGarden || !arrival || !grove || !wild.length) return
   const { seed, size, settings: { look } } = data
@@ -30,7 +31,7 @@ export function plantBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
   const kind = (s: GrottoSite) => grottoSpeciesFor(s.species, look)
   const native = wild.reduce((a, b) => kind(b).marking.ribs > kind(a).marking.ribs ? b : a)
   const height = GROTTO_HEIGHT * kind(native).tall
-  const { free } = mireHome(ctx)
+  const { free } = yield* mireHomeSteps(ctx)
   const ground = (x: number, z: number) => sampler.heightAt(x, z)
   const clear = (x: number, z: number, r: number) => free(x, z, r + 2) && arrival.open(x, z, r)
   const water = grove.waterAt
@@ -47,6 +48,7 @@ export function plantBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
   }
   const turn = random() * Math.PI * 2
   for (let i = 0; i < 128; i++) {
+    yield
     const angle = turn + i * 2.39996323, distance = 156 + 1.45 * i
     const dx = Math.sin(angle), dz = Math.cos(angle)
     const x = wrapCoord(arrival.x + dx * distance, size), z = wrapCoord(arrival.z + dz * distance, size)
@@ -64,7 +66,7 @@ export function plantBed(ctx: WorldFaunaContext, wild: readonly GrottoSite[]) {
     })
     if (plants.some(p => !(p.y > water(p.x, p.z) + 2.5) || Math.abs(p.y - floor) > .95 || arrival.sees(p.x, p.z, 6))) continue
     const site = { x, z, style: ring.style, species: native.species, plants }
-    const plan = planGarden(seed, look, [site], ground, water, clear)
+    const plan = yield* planGardenSteps(seed, look, [site], ground, water, clear)
     if (!plan || plan.plants[0] !== plants[0] || plan.plants[1] !== plants[1]) continue
     if (!canPark(plan.entry.x, plan.entry.z)) continue
     if (garden.plantGarden(site)) return plan

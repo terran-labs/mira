@@ -1,3 +1,4 @@
+import { carveSockets, type ReyEyes } from './eyes'
 import * as T from 'three/webgpu'
 import { frontOf, frontPatch, inlay, loft, oval, piping, plate, plateDepth, splitPlate, type Point, type Section } from './sculptGeometry'
 
@@ -117,8 +118,9 @@ function scales(angle: number, y: number): number {
 
 /** Shade the existing skin vertices at build time, with no added surface thickness. */
 function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): void {
-  const sides = near ? 32 : 12
+  const sides = near ? 28 : 12
   const geometry = loft(profile, sides, near ? scales : undefined)
+  if (near) carveSockets(geometry)
   const { position, normal } = geometry.attributes
   const n = new T.Vector3()
   for (let i = 0; near && i < position.count; i++) {
@@ -149,12 +151,12 @@ function shadeSkin(add: AddForm, profile: readonly Section[], near: boolean): vo
   })
 }
 
-export function headForms(add: AddForm, level: SculptLevel): void {
+export function headForms(add: AddForm, level: SculptLevel, eyes?: ReyEyes): void {
   if (level === 2) {
     add('skin', loft([skull[0], skull[2], skull[4], skull[7], skull[11], skull[13], skull[16]], 6))
     return
   }
-  const dense = skull.flatMap((section, i) => i < 4 || i > 14 ? [section] : [
+  const dense = skull.flatMap((section, i) => i < 7 || i > 13 ? [section] : [
     interpolateHead(skull[i - 1], section, .5), section,
   ])
   const medium = [skull[0], skull[2], skull[4], skull[6], skull[8], skull[10], skull[12], skull[14], skull[16]]
@@ -166,25 +168,19 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     level === 0 ? .0029 : .004, 4, level === 0 ? 16 : 6))
 
   for (const side of [-1, 1]) {
-    const near = level === 0
-    const sides = near ? 16 : 10
+    if (eyes) {
+      eyes.build(add, side)
+      const nx = side * .043, ny = .216
+      add('mouth', oval([nx, ny, frontOf(skull, nx, ny)], [.007, .0048, .0035], 8, 5, -side * .49))
+      continue
+    }
+    const sides = 10
     const center = [side * .083, .264] as const
     const face = (x: number, y: number) => frontOf(profile, x, y)
     const eyeBand = (rings: readonly (readonly [number, number, number])[]) =>
       frontPatch(center, rings, face, sides)
     // Contiguous bands share the face curvature. A shallow roll of skin wraps the sclera.
     const lid = eyeBand([[.050, .053, 0], [.047, .050, .007], [.042, .044, .004]])
-    if (near) {
-      const normals = lid.getAttribute('normal')
-      const n = new T.Vector3()
-      // Tip the upper inner lip away from overhead light while leaving the outline intact.
-      for (let i = 2 * sides; i < 3 * sides; i++) {
-        n.fromBufferAttribute(normals, i)
-        n.y -= .28 * Math.max(0, Math.sin((i % sides) * 2 * Math.PI / sides))
-        n.normalize()
-        normals.setXYZ(i, n.x, n.y, n.z)
-      }
-    }
     add('skin', lid)
     add('sclera', eyeBand([[.042, .044, .004], [.030, .035, .0055]]))
     add('irisRim', eyeBand([[.030, .035, .0055], [.027, .032, .006]]))
@@ -193,10 +189,7 @@ export function headForms(add: AddForm, level: SculptLevel): void {
     add('iris', eyeBand([[.027, .032, .006], [.015, .021, .007]]), undefined, irisShade)
     add('pupil', eyeBand([[.015, .021, .007], [0, 0, .007]]))
     add('sclera', frontPatch([center[0] - .007, center[1] + .013],
-      [[.0065, .007, .008], [0, 0, .0085]], face, near ? 8 : 6))
-    if (!near) continue
-    const nx = side * .043, ny = .216
-    add('mouth', oval([nx, ny, frontOf(skull, nx, ny)], [.007, .0048, .0035], 8, 5, -side * .49))
+      [[.0065, .007, .008], [0, 0, .0085]], face, 6))
   }
 }
 

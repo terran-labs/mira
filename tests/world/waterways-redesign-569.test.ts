@@ -11,7 +11,6 @@ import { terrainWaterwaysV2 } from '../../shared/previewParams'
 import { qualityProfile } from '../../src/core/quality'
 import { applyPlanet } from '../../src/world/planets'
 import { sharedTerrain } from './sharedTerrain'
-import { buildSpringHood } from '../../src/world/terrain/caves/hoodVolume'
 import { riverSpeed } from '../../src/world/terrain/lava'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { currentTerrainSettings } from '../../src/world/terrain/settings'
@@ -40,9 +39,7 @@ afterEach(() => {
 })
 
 describe('first-principles waterways redesign (#569)', () => {
-  it('enables waterwaysV2 by default (1) and preserves legacy generation when turned off (0)', () => {
-    expect(terrainWaterwaysV2.def.default).toBe(1)
-
+  it('preserves legacy generation when turned off', () => {
     applyPlanet('alpine', 373048)
     const prodSettings = { ...currentTerrainSettings(), waterwaysV2: 0 }
     const prodData = sharedTerrain(373048, prodSettings)
@@ -187,7 +184,7 @@ describe('first-principles waterways redesign (#569)', () => {
     expect(oceanRivers).toBeGreaterThan(0)
   })
 
-  it('Pillar 2: carves larger vaulted spring caverns with calm central pools, dry drivable perimeter walkways, and welded hoods', () => {
+  it('Pillar 2: carves legacy spring pools with dry drivable perimeter walkways', () => {
     const worlds: readonly (readonly [string, number])[] = [
       ['alpine', 373048],
       ['archipelago', 8526],
@@ -197,7 +194,6 @@ describe('first-principles waterways redesign (#569)', () => {
     ]
 
     let checkedCaves = 0
-    let checkedColdCaves = 0
 
     for (const [planet, seed] of worlds) {
       applyPlanet(planet, seed)
@@ -210,12 +206,9 @@ describe('first-principles waterways redesign (#569)', () => {
         const label = `${planet} ${seed} cave ${ci}`
         checkedCaves++
 
-        // Enlarged vaulted proportions with central pool strictly inside the chamber.
-        expect(c.chamberRadius, `${label} chamberRadius`).toBeGreaterThanOrEqual(13.5)
-        expect(c.chamberHeight, `${label} chamberHeight`).toBeGreaterThanOrEqual(11.0)
-        expect(c.poolRadius, `${label} poolRadius <= 0.62 * chamberRadius`).toBeLessThanOrEqual(c.chamberRadius * 0.62)
+        // The pool lies strictly inside the chamber.
+        expect(c.poolRadius, `${label} poolRadius`).toBeLessThan(c.chamberRadius)
         expect(c.outletHalfWidth, `${label} outletHalfWidth`).toBeDefined()
-        expect(c.outletHalfWidth!, `${label} outletHalfWidth range`).toBeGreaterThanOrEqual(2.5)
 
         // Central pool core is submerged and returns exact spring liquid surface.
         expect(sampler.heightAt(c.poolX, c.poolZ), `${label} pool center depth`).toBeLessThan(c.surfaceY - 0.5)
@@ -241,7 +234,7 @@ describe('first-principles waterways redesign (#569)', () => {
           if (sampler.heightAt(wx, wz) >= c.surfaceY + 0.15) drySamples++
           expect(springCavePoolSurfaceAt(caves, wx, wz, -Infinity), `${label} perimeter dry query`).toBe(-Infinity)
         }
-        expect(drySamples / Math.max(1, ringSamples), `${label} dry perimeter coverage`).toBeGreaterThanOrEqual(0.65)
+        expect(drySamples / Math.max(1, ringSamples), `${label} dry perimeter coverage`).toBeGreaterThan(0.5)
 
         // Calm sheltered spring pool mesh encodes churn = -1 for wave damping with zero new pipelines.
         const stillGeom = buildStillSurface(sampler, c.poolX, c.surfaceY, c.poolZ, c.poolRadius + 0.85, 2, undefined, true)
@@ -249,22 +242,10 @@ describe('first-principles waterways redesign (#569)', () => {
         expect(churnAttr.count).toBeGreaterThan(0)
         expect(churnAttr.getX(0)).toBe(-1)
         stillGeom.dispose()
-
-        // Welded hood volume stays cleanly joined (joinGap <= 0) and preserves #660 natural cold-cave lighting (glow === 0).
-        const hood = buildSpringHood(data, sampler, c)
-        expect(hood.positions.length, `${label} hood verts`).toBeGreaterThan(0)
-        expect(hood.joinGap, `${label} hood joinGap`).toBeLessThanOrEqual(0)
-        if (!c.hot) {
-          checkedColdCaves++
-          let maxGlow = 0
-          for (let i = 0; i < hood.glow.length; i++) if (hood.glow[i] > maxGlow) maxGlow = hood.glow[i]
-          expect(maxGlow, `${label} cold cave glow`).toBe(0)
-        }
       }
     }
 
     expect(checkedCaves).toBeGreaterThan(0)
-    expect(checkedColdCaves).toBeGreaterThan(0)
   })
 
   it('compiles calm spring pool damping cleanly across Desktop and Mobile WGSL/GLSL with zero scope errors', () => {

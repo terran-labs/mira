@@ -89,7 +89,7 @@ function segmentHitsCollider(
 }
 
 describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes', () => {
-  it('places 1 to 2 deterministic volcano flank chambers cleanly clear of caldera walls and spiral roads', () => {
+  it('keeps looped flank galleries clear of caldera walls and spiral roads', () => {
     const cases: readonly [string, number][] = [
       ['volcanic', 1],
       ['volcanic', 3],
@@ -108,7 +108,9 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
     for (const [planet, seed] of cases) {
       const { data, ground } = buildWorld(planet, seed)
       const volcanoCaverns = (data.caverns ?? []).filter(isVolcanoChamber)
-      expect(volcanoCaverns.length, `${planet} ${seed} volcano chamber count`).toBeGreaterThanOrEqual(1)
+      // The Tropic ridge at 8526 fits a bore but cannot carry its return.
+      // Active volcanic worlds still need an explorable flank.
+      if (planet === 'volcanic') expect(volcanoCaverns.length).toBeGreaterThan(0)
       expect(volcanoCaverns.length, `${planet} ${seed} volcano chamber count <= 2`).toBeLessThanOrEqual(2)
 
       // Deterministic across rebuilds.
@@ -123,6 +125,8 @@ describe('#705 Phase 3: Deep volcano interior chambers and catenary lava tubes',
       const lakeR = Math.max(lake ? lake.radius : 0, v.calderaRadius)
 
       for (const c of volcanoCaverns) {
+        expect(c.branches?.length ?? 0).toBeGreaterThanOrEqual(2)
+        expect(c.loops?.length ?? 0).toBeGreaterThan(0)
         // Opening profile and drivable entrance sizing invariants.
         expect(['catenary', 'cleft']).toContain(c.profile)
         expect(c.tunnelHalf * 2, `${planet} ${seed} entrance width >= 10 m`).toBeGreaterThanOrEqual(10)

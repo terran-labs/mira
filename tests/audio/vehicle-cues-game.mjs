@@ -9,9 +9,9 @@ try {
   await page.waitForFunction(() => window.mira?.game.tick > 15, null, { timeout: 120000 })
   // Autoplay has no trusted gesture. Let its unsuccessful unlock finish, then use a
   // real key: the first canvas click is consumed by cursor capture before window handlers.
-  await page.waitForFunction(() => !mira.audio.unlocking, null, { timeout: 30000 })
+  await page.waitForFunction(() => mira.audio.context || !mira.audio.unlocking, null, { timeout: 30000 })
   await page.mouse.click(10, 10)
-  await page.keyboard.press('KeyH')
+  await page.keyboard.press('Shift')
   await page.waitForFunction(() => mira.audio.state === 'running', null, { timeout: 30000 }).catch(async error => {
     console.log('Unlock failure', await page.evaluate(() => ({ state: mira.audio.state, paused: mira.audio.isPaused, enabled: mira.audio.enabled, pending: mira.audio.pending?.state, errors: mira.audio.errors, cost: mira.audio.unlockCost, tick: mira.game.tick })))
     throw error

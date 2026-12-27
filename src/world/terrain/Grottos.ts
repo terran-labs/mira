@@ -1,19 +1,24 @@
 import { SpringFlora, mushroomShapes, type FloraWheels } from './springFlora'
 import { nearCavern } from './caves/cavernLayout'
 import { mushroomSpringUpgrade, scenerySpringPhysics } from '../../../shared/previewParams'
+import { smallMushroom } from './mushroomContact'
 import { applyContact, vehicleContact, newLean, recover, type Lean } from './sceneryContact'
 import { mushroomBendNode } from './mushroomBendNode'
 import { forestOccupancy } from './forest'
 import { structuralOccupancy, SceneryOccupancy, type Footprint } from './sceneryOccupancy'
 import { SceneryCatalog } from './sceneryCatalog'
+import { mushroomStack, seatFamilySteps, type PlantSpace } from './plantSpace'
+import { drain, type SliceStep } from '../../core/sliced'
+import { canopySpace } from './plantOrder'
+import { grottoVariantFor, resolveBiomeContext } from '../biomeCanon'
 /**
  * Mushroom grottos on land (#37; the owner, 3 December 2026: keep the procedural mushroom
  * designs for above-ground grottos, strictly on land).
  *
  * A grotto is a find, not ground cover: a handful of seeded stands a world, each a dozen or
  * so large mushrooms on flat dry ground away from the roads and the landmark. By day they
- * are matte, earthy forms; after dark their gills breathe light (`fungalGlow`, the light the
- * sea mushrooms had), each cap on its own clock.
+ * are earthy, or frosted on Glacial. After dark their gills breathe light,
+ * each cap on its own clock.
  *
  * A treatment of zero disables grottos. Fresh glacial lakes exclude them even if
  * a host carries a mushroom setting from another biome.
@@ -45,12 +50,13 @@ import { SceneryCatalog } from './sceneryCatalog'
 import { worldGrottos } from '../../../shared/previewParams'
 import * as THREE from 'three/webgpu'
 import {
-  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
+  Fn, If, abs, atan, attribute, float, instanceIndex, max, mix, normalViewGeometry, normalWorld, positionGeometry, positionLocal, renderGroup, sin, smoothstep,
   time, uniform, vec2, vec3, vec4, wgslFn, positionWorld,
 } from 'three/tsl'
 import { enableF16, fastNoise3, useShaderF16 } from '../../core/shaderF16'
 import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { defineParam } from '../../../shared/params'
+import { wrapDelta } from '../../../shared/wrap'
 import { effectiveSubsystemCeiling } from '../../core/captureLimits'
 import type { System } from '../../core/Game'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
@@ -59,10 +65,12 @@ import { retire } from '../../core/retire'
 import { applyCurve, horizonState, markStaticCurveTree } from '../curve'
 import { seaLevel, seaSettled } from '../seaLevel'
 import { solidGeometry } from './BenthicReef'
+import { glacialFieldPhases, sampleGlacialField } from './glacialFields'
+import { glacialGroundColour } from './glacialGround'
+import { iceGills, iceSurface } from './grottoFrost'
 import { nightVisNode } from './bioGlow'
 import type { TerrainData } from './generate'
-import { hasMarineEcosystem } from './worldTraits'
-import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, type GrottoContactProfile } from './grottoShapes'
+import { GROTTO_BUILD, GROTTO_HEIGHT, GROTTO_LODS, GROTTO_STYLES, GROTTO_VARIANTS, buildGrottoShroom, buildGrottoContactShape, grottoStemRadius, type GrottoContactProfile } from './grottoShapes'
 import { GROTTO_SPECIES, grottoSpeciesFor, shuffled } from './grottoSpecies'
 import { hash2 } from './noise'
 import type { HeightSampler } from './sampler'
@@ -91,9 +99,18 @@ const fall = (lo: number, hi: number, x: N): N => float(1).sub(hermite(x, lo, 1 
 /** Metres a grotto's middle keeps from each thing that has its own ground. */
 export const GROTTO_CLEAR = { architectures: 110, arches: 70, caves: 70, spawns: 70, routeAnchors: 50, monument: 90, road: 16 } as const
 
-export interface GrottoPlant { x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number }
+export interface GrottoPlant {
+  x: number; y: number; z: number; scale: number; yaw: number; variant: number; tone: number
+  /** A young mushroom's place among its stand's young as planted, before any removal (issue 1016). Absent on the grown. */
+  youngRank?: number
+}
 /** `style` is the formation (0 elder grove, 1 fairy ring, 2 table stand); `species` an index into GROTTO_SPECIES. */
-export interface GrottoSite { x: number; z: number; style: number; species: number; plants: GrottoPlant[] }
+export interface GrottoSite {
+  x: number; z: number; style: number; species: number; plants: GrottoPlant[]
+  /** Mushrooms and young mushrooms the layout planted here, before any was removed for cutting through another kind (issue 1016). */
+  planned?: number
+  youngPlanned?: number
+}
 
 /** The formation every site is held to at `world.grottos` 2 to 4; at 1 they are mixed. */
 const FORMATION_OF_TREATMENT: Record<number, number> = { 2: 1, 3: 2, 4: 0 }
@@ -109,16 +126,21 @@ const TABLE_SCALES = [2.5, 1.9, 1.5] as const
  * and `wet(x, z)` whether liquid lies there: no mushroom is planted in liquid or within
  * 1.2 m above its line.
  */
-export function buildGrottoLayout(
+export function buildGrottoLayout(...args: Parameters<typeof grottoLayoutSteps>): GrottoSite[] {
+  return drain(grottoLayoutSteps(...args))
+}
+
+export function* grottoLayoutSteps(
   data: TerrainData, heightAt: (x: number, z: number) => number, slopeAt: (x: number, z: number) => number,
   liquidTop: (x: number, z: number) => number, wet: (x: number, z: number) => boolean,
   treatment: number, seed: number, density: number,
-): GrottoSite[] {
+  /** A mushroom that cuts through a taller plant first looks for room within its stand. */
+  higher?: PlantSpace,
+): Generator<SliceStep, GrottoSite[]> {
   const sites: GrottoSite[] = []
-  if (!(treatment >= 1) || !hasMarineEcosystem(data)) return sites
-  // Airless Moon (look 7, #478) and barren Mars (look 9, #485): never spawn mushroom grottos.
-  const look = Math.round(data.settings.look)
-  if (look === 7 || look === 9) return sites
+  if (!(treatment >= 1)) return sites
+  // Biome Canon (#1296): frost-crystal ice fungi on Glacial; woodland stands on Mire, Tropic & legacy Alpine only.
+  if (grottoVariantFor(resolveBiomeContext({ settings: data.settings })) === 'none') return sites
   const structures = structuralOccupancy(data)
   const trees = forestOccupancy(data)
   const want = Math.round(2 + 10 * Math.max(0, Math.min(1, density)))
@@ -136,6 +158,7 @@ export function buildGrottoLayout(
     return data.roadDist[iz * data.resolution + ix]
   }
   for (let k = 0; k < 900 && sites.length < want; k++) {
+    if (k % 48 === 0) yield
     const h = hash2(k, 61, base), g = hash2(k, 67, base)
     const x = (unit(h, 0) - 0.5) * data.size * 0.96, z = (unit(h, 11) - 0.5) * data.size * 0.96
     const y = heightAt(x, z)
@@ -221,7 +244,34 @@ export function buildGrottoLayout(
       const small = 4 + Math.round(2 * r(1))
       for (let i = 0; i < small; i++) { const a = r(30 + i) * Math.PI * 2, d = 5 + 4.5 * r(30 + i, 11); put(x + Math.cos(a) * d, z + Math.sin(a) * d, 0.4 + 0.5 * r(40 + i), 10 + i) }
     }
-    if (plants.length >= 4) sites.push({ x, z, style, species: kind, plants })
+    if (plants.length >= 4) {
+      let young = 0
+      for (const p of plants) if (p.scale < SOLID_SCALE) p.youngRank = young++
+      sites.push({ x, z, style, species: kind, plants, planned: plants.length, youngPlanned: young })
+    }
+  }
+  // Resolve clashes after planting so the stand count, species and original rolls stay fixed.
+  if (higher?.count) {
+    for (const site of sites) {
+      const build = GROTTO_SPECIES[site.species], planted = site.plants
+      const stackOf = (p: GrottoPlant) => mushroomStack(site.style, p, data.seed, build.girth, build.tall)
+      let extent = 0
+      for (const p of planted) extent = Math.max(extent, Math.hypot(wrap(p.x - site.x), wrap(p.z - site.z)))
+      site.plants = yield* seatFamilySteps(planted, higher, stackOf,
+        (plant, px, pz) => {
+          const py = heightAt(px, pz)
+          if (!dry(px, pz, py) || Math.hypot(wrap(px - site.x), wrap(pz - site.z)) > extent) return null
+          const radius = SceneryCatalog.mushroom.radius * plant.scale * build.girth
+          if (trees.overlaps(px, pz, radius, SceneryCatalog.mushroom.clearance) || structures.overlaps(px, pz, radius)) return null
+          return { ...plant, x: px, y: py, z: pz }
+        },
+        // `put`'s own distance between two stems.
+        (plant, px, pz, other) => {
+          const dx = wrap(other.x - px), dz = wrap(other.z - pz), minR = 0.5 * (other.scale + plant.scale) * build.girth + 0.4
+          return dx * dx + dz * dz < minR * minR
+        },
+        2 * extent)
+    }
   }
   return sites
 }
@@ -271,6 +321,7 @@ interface StandLook {
 interface Stand {
   site: GrottoSite
   standLook: StandLook
+  roots?: { colour: THREE.Color; normal: THREE.Vector3 }[]
   /** How much wider and taller its species stands than the shapes as modelled. */
   girth: number
   tall: number
@@ -341,9 +392,33 @@ fn grottoGillTermF16(outIn: f32, wavyIn: f32) -> f32 {
 }
 `)
 
+/** Whether the stem of a mushroom grown enough to stand against a car is within `r` metres of the place, level. */
+export function grottoWithin(sites: readonly GrottoSite[], world: { size: number; seed: number }, x: number, z: number, r: number): boolean {
+  for (const site of sites) {
+    const girth = GROTTO_SPECIES[site.species].girth
+    for (const plant of site.plants) {
+      if (smallMushroom(plant)) continue
+      // No build's stem is a metre wide at size 1, so most are out of reach without working theirs out.
+      const off = Math.hypot(wrapDelta(x, plant.x, world.size), wrapDelta(z, plant.z, world.size)), wide = plant.scale * girth
+      if (off < r + wide && off < r + wide * grottoStemRadius(site.style, plant.variant, world.seed)) return true
+    }
+  }
+  return false
+}
+
+interface StaticMushroom {
+  collider?: RAPIER.Collider
+  brush?: { shapes: RAPIER.ColliderDesc[]; visible: () => boolean }
+  x: number; y: number; z: number; wx: number; wz: number
+  scale: number; radius: number; halfHeight: number
+  touching: Set<number>
+}
+
 export class Grottos implements System {
   private readonly group = new THREE.Group()
   private readonly material = new THREE.MeshStandardNodeMaterial({ vertexColors: true, roughness: 0.66, metalness: 0.02 })
+  private readonly setFinish: (ice: boolean) => void
+  private icy = false
   private readonly lanterns = [uniform(new THREE.Vector4(0, 0, 0, 0)), uniform(new THREE.Vector4(0, 0, 0, 0))]
   private tended: readonly GrottoPlant[] = []
   private planted?: GrottoSite
@@ -382,7 +457,8 @@ export class Grottos implements System {
   private readonly geometries = new Map<number, THREE.BufferGeometry>()
   private readonly profiles = new Map<number, GrottoContactProfile>()
   private stands: Stand[] = []
-  private colliders: { collider: RAPIER.Collider; x: number; y: number; z: number; wx: number; wz: number; radius: number; halfHeight: number; touching: Set<number> }[] = []
+  private colliders: StaticMushroom[] = []
+  private planetMaxScale = 0
   private springs?: SpringFlora
   private readonly springTilt = new Map<GrottoPlant, THREE.Quaternion>()
   private contacts?: SceneryOccupancy<Footprint & { plant: GrottoPlant }>
@@ -397,6 +473,8 @@ export class Grottos implements System {
   footprints?: SceneryOccupancy
   /** Placed grotto stand positions for minimap exploration markers (#557). */
   grottoSites(): readonly GrottoSite[] { return this.sites }
+  /** Whether a mushroom's stem stands within `r` metres of the place, level. A stand gets its colliders only when somebody is near it, so its plan is asked. */
+  solidWithin(x: number, z: number, r: number): boolean { return grottoWithin(this.sites, this.sampler.data, x, z, r) }
   private builtUpgrade = NaN
   private builtSpring = NaN
   private builtTreatment = NaN
@@ -425,6 +503,8 @@ export class Grottos implements System {
     private readonly liquidTop: (x: number, z: number) => number,
     private readonly wet: (x: number, z: number) => boolean,
     private readonly lazyStands = false,
+    private readonly canopy?: () => PlantSpace | undefined,
+    defer = false,
   ) {
     this.group.name = 'grottos'
     this.material.name = 'grotto-mushrooms'
@@ -576,7 +656,6 @@ export class Grottos implements System {
       }
       return paint.mul(mottle.add(fibre).add(streak).add(onRim.mul(0.1))).mul(float(1).sub(onRim.mul(nightVisNode).mul(0.72)))
     })() as THREE.Node<'vec3'>
-    this.material.colorNode = skipInNormalsPrePass(grottoColor, vec3(0.5))
 
     // The light after dark: embers under ash, not a sign. The whole underside glows faintly,
     // pooled round the stalk and fading to the rim; the gills are a low ripple in it, fine,
@@ -587,12 +666,13 @@ export class Grottos implements System {
     // guarded by nightScaleV > 0.001 so daytime mushroom vertices skip sin(), fract(), and colour mix.
     const grottoGlowU = uniform(1).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, Math.min(3, grottoGlow.value)))
     const nightScaleV = nightVisNode.mul(grottoGlowU)
-    const vGrottoEmber = Fn(() => {
+    const emberFor = (ice: boolean) => Fn(() => {
       const res = vec4(0, 0, 0, 0).toVar()
       const ns = nightScaleV.toVar()
       If(ns.greaterThan(0.001), () => {
         const grottoBreathV = sin(time.mul(0.42).add(float(instanceIndex).mul(0.6180339887).fract().mul(Math.PI * 2))).mul(0.14).add(0.86)
-        const emberColV = mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
+        const emberColV = ice ? mix(glowC, vec3(0.3, 0.94, 1), 0.72)
+          : mix(glowC, vec3(glowC.x.add(glowC.y).add(glowC.z).mul(1 / 3)).mul(vec3(1.0, 0.86, 0.66)), 0.5).mul(0.8)
         res.assign(vec4(emberColV.mul(ns), grottoBreathV))
       })
       return res
@@ -611,7 +691,8 @@ export class Grottos implements System {
       })
       return glow
     })().toVarying('vWaftLight')
-    this.material.emissiveNode = skipInNormalsPrePass(Fn((_: unknown[], builder: THREE.NodeBuilder) => {
+    const vGrottoEmber = emberFor(false)
+    const woodlandLight = Fn((_: unknown[], builder: THREE.NodeBuilder) => {
       const useF16 = useShaderF16(builder)
       if (useF16) enableF16(builder)
       const res = vec3(0, 0, 0).toVar()
@@ -673,13 +754,26 @@ export class Grottos implements System {
       })
       // The dark ribs in the dome paint absorb lamplight too.
       return res.add(vec3(.72, .335, .101).mul(borrowed).mul(marked.mul(.7).oneMinus()))
-    })(), vec3(0))
+    })()
 
+    // Select once under the world cover. Ice replaces the woodland paint and
+    // lanterns so the phone never compiles both finishes into the same shader.
     this.material.positionNode = mushroomBendNode(bio, pattern.w)
+    this.setFinish = ice => {
+      const frost = ice ? iceSurface(bio, pattern, stemC, capC, rimC, gillC, markC) : null
+      // Ice has no baked woodland shade. Leave the white vertex buffer unbound.
+      this.material.vertexColors = !ice
+      this.material.colorNode = skipInNormalsPrePass(frost?.color ?? grottoColor, vec3(0.5))
+      this.material.emissiveNode = skipInNormalsPrePass(ice ? iceGills(bio, emberFor(true), nightScaleV) : woodlandLight, vec3(0))
+      this.material.roughnessNode = frost ? skipInNormalsPrePass(frost.roughness, float(1)) : null
+      this.material.normalNode = frost ? skipInNormalsPrePass(frost.normal, normalViewGeometry) : null
+      this.material.needsUpdate = true
+    }
+
     Object.assign(this.material, { stationaryPositionHistory: pattern.w.greaterThan(0) })
     applyCurve(this.material, 'instance')
     scene.add(this.group)
-    this.rebuild()
+    if (!defer) this.rebuild()
   }
 
   setDrawDistance(metres: number): void { this.drawDistance = Math.max(200, Math.min(effectiveSubsystemCeiling(900), metres)) }
@@ -687,13 +781,15 @@ export class Grottos implements System {
   /** What is planted now, for capture tools and tests. */
   layout(): readonly GrottoSite[] { return this.sites }
 
-  private settingsChanged(): boolean {
+  /** A dependent planting can put the whole change behind the loading veil. */
+  onLayoutChange?: (replant: () => boolean) => void
+  private layoutPending = false
+
+  private layoutChanged(): boolean {
     if (seaSettled()) this.seaQ = Math.round(seaLevel() * 10)
     const treatment = Math.round(worldGrottos.value)
     const seaKey = treatment > 0 ? this.seaQ : -1e9
-    return mushroomSpringUpgrade.value !== this.builtUpgrade
-      || scenerySpringPhysics.value !== this.builtSpring
-      || treatment !== this.builtTreatment
+    return treatment !== this.builtTreatment
       || Math.round(worldGrottoSeed.value) !== this.builtGrottoSeed
       || worldGrottoDensity.value !== this.builtDensity
       // Object.is: until the sea has first come to rest both are NaN, and NaN !== NaN is always true.
@@ -720,8 +816,9 @@ export class Grottos implements System {
     this.contactTouching.clear()
     this.lean.clear()
     this.slots.clear()
-    for (const c of this.colliders) if (c.collider.isValid()) this.world.removeCollider(c.collider, true)
+    for (const c of this.colliders) if (c.collider?.isValid()) this.world.removeCollider(c.collider, true)
     this.colliders = []
+    this.planetMaxScale = 0
     for (const s of this.stands) for (const mesh of s.allMeshes) { this.group.remove(mesh); retire(mesh) }
     this.stands = []
     this.sites = []
@@ -740,7 +837,7 @@ export class Grottos implements System {
     const id = (style * GROTTO_VARIANTS + plant.variant) * GROTTO_LODS
     let profile = this.profiles.get(id)
     if (!profile) {
-      const contact = buildGrottoContactShape(style, plant.variant, seed)
+      const contact = buildGrottoContactShape(style, plant.variant, seed, this.icy)
       profile = contact.profile
       this.profiles.set(id, profile)
       // The contact samples come from the finest level, so its mesh is the one made with them.
@@ -761,11 +858,17 @@ export class Grottos implements System {
    * that is not a number, issue 419) had the two call each other until the stack ran out.
    */
   private rebuilding = false
+  /** As SeabedLife.holdRebuild: no replant in update() while the terrain's staged rebuild runs (#904). */
+  holdRebuild: (() => boolean) | null = null
   /** The terrain or a grotto setting changed: plant for the world as it is now. */
   rebuild(): void {
+    drain(this.rebuildSteps())
+  }
+
+  *rebuildSteps(): Generator<SliceStep, void> {
     if (this.rebuilding) return
     this.rebuilding = true
-    try { this.plant() } finally { this.rebuilding = false }
+    try { yield* this.plant() } finally { this.rebuilding = false }
   }
 
   /** Lazily build InstancedMesh LODs `builtMaxLod + 1 .. targetMaxLod` for one stand (#151). */
@@ -782,14 +885,18 @@ export class Grottos implements System {
         const id = (style * GROTTO_VARIANTS + variant) * GROTTO_LODS + lod
         let geometry = this.geometries.get(id)
         if (!geometry) {
-          geometry = solidGeometry(buildGrottoShroom(style, variant, seed, lod), true)
+          geometry = solidGeometry(buildGrottoShroom(style, variant, seed, lod, this.icy), true)
           this.geometries.set(id, geometry)
         }
         const mesh = new THREE.InstancedMesh(geometry, this.material, room)
-        // The colour buffer exists from the start: a mesh that gained one later would be a different pipeline.
+        // Bind ground data to the mesh, since different stands share the same geometry.
+        if (s.roots) {
+          mesh.userData.iceGround = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+          mesh.userData.iceNormal = new THREE.InstancedBufferAttribute(new Float32Array(room * 3), 3)
+        }
         for (let k = 0; k < room; k++) {
           mesh.setMatrixAt(k, this.hiddenMatrix)
-          mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
+          if (!s.roots) mesh.setColorAt(k, this.tint.setRGB(1, 1, 1))
         }
         mesh.count = 0
         mesh.visible = false
@@ -814,6 +921,10 @@ export class Grottos implements System {
     if (added) markStaticCurveTree(this.group)
   }
 
+  private startTrip(handle: number, scale: number): void {
+    triggerMushroomTrip(handle, scale / this.planetMaxScale)
+  }
+
   /** Lazily register SpringFlora / contact / Rapier stem capsules for one stand (#151). */
   private ensureStandPhysics(s: Stand): void {
     if (s.physicsBuilt) return
@@ -830,7 +941,7 @@ export class Grottos implements System {
         const mushroom = flex ? this.contactShape(style, plant, data.seed, s.girth, s.tall) : undefined
         this.springs.register({
           ...plant, mushroom, radius: height + cap, visible: () => this.slots.has(plant),
-          onContact: plant.scale >= SOLID_SCALE ? body => triggerMushroomTrip(body.handle) : undefined,
+          onContact: body => this.startTrip(body.handle, plant.scale),
           shapes: () => mushroomShapes(height, stem, cap),
           draw: tilt => {
             const q = this.springTilt.get(plant) ?? new THREE.Quaternion()
@@ -856,21 +967,36 @@ export class Grottos implements System {
     // The elder's inner core catches fast chassis after the spring has begun to bend.
     const size = data.size, halfSize = size * 0.5, invSize = 1 / size
     const hasSync = Number.isFinite(this.syncX) && Number.isFinite(this.syncZ)
-    for (const pl of s.site.plants) {
+    for (const [index, pl] of s.site.plants.entries()) {
       const coreShare = this.contacts ? Math.min(0.6, (pl.scale - 2) * 0.6) : 0.9
-      if (pl.scale < SOLID_SCALE || coreShare <= 0) continue
-      const radius = GROTTO_BUILD[style].stem * pl.scale * s.girth * coreShare
-      const halfHeight = GROTTO_HEIGHT * pl.scale * s.tall * 0.36
+      if (coreShare <= 0) continue
+      const stem = GROTTO_BUILD[style].stem * pl.scale * s.girth
+      const height = GROTTO_HEIGHT * pl.scale * s.tall
+      const halfHeight = height * 0.36
       let wx = pl.x, wz = pl.z
       if (hasSync) {
         const dcx = pl.x - this.syncX, dcz = pl.z - this.syncZ
         wx = dcx > halfSize || dcx < -halfSize ? pl.x - size * Math.round(dcx * invSize) : pl.x
         wz = dcz > halfSize || dcz < -halfSize ? pl.z - size * Math.round(dcz * invSize) : pl.z
       }
-      const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
-        .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
-        .setTranslation(wx, pl.y + halfHeight, wz)
-      this.colliders.push({ collider: this.world.createCollider(desc), x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz, radius, halfHeight, touching: new Set() })
+      const radius = stem * coreShare
+      const c: StaticMushroom = { x: pl.x, y: pl.y + halfHeight, z: pl.z, wx, wz, radius, halfHeight, scale: pl.scale, touching: new Set() }
+      if (pl.scale >= SOLID_SCALE) {
+        const desc = RAPIER.ColliderDesc.capsule(halfHeight, radius)
+          .setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)).setFriction(0.6)
+          .setTranslation(wx, c.y, wz)
+        c.collider = this.world.createCollider(desc)
+      }
+      if (!this.springs) {
+        // No springs means no young stems or caps in Rapier. Query their resting
+        // shapes directly so a brush never adds a solid or hits a hidden plant.
+        const cap = GROTTO_BUILD[style].cap * pl.scale * s.girth
+        const shapes = mushroomShapes(height, stem, cap)
+        if (c.collider) shapes.shift() // The solid stem already detects contact.
+        c.brush = { shapes, visible: () => s.level[index] >= 0 }
+        c.radius = cap
+      }
+      this.colliders.push(c)
     }
   }
 
@@ -884,11 +1010,20 @@ export class Grottos implements System {
       // Each stand's marks fall in their own part of the noise, so two stands of one species are not marked alike.
       pattern: new THREE.Vector4(unit(hash2(index, 89, data.seed), 0) * 40, kind.bandRate, kind.ribCount, 0),
     }
+    // Read each root's colour and slope once, without a terrain texture.
+    const phases = this.icy ? glacialFieldPhases(data.seed) : null
+    const roots = phases ? site.plants.map(({ x, z }) => {
+      const normal = this.sampler.normalAt(x, z, new THREE.Vector3())
+      const cover = sampleGlacialField(x, z, data.size, phases)
+      return { normal, colour: tone(glacialGroundColour(cover, 1 - normal.y, [0, 0, 0])) }
+    }) : undefined
     const variantRooms = new Array<number>(GROTTO_VARIANTS).fill(0)
     let youngTotal = 0
     const groundY = this.sampler.heightAt(site.x, site.z)
     let minY = groundY, maxY = groundY + 4, boundRadius = 4
     for (const plant of site.plants) {
+      // Count every planted stand, including distant ones with no physics yet.
+      this.planetMaxScale = Math.max(this.planetMaxScale, plant.scale)
       const footprint = { x: plant.x, z: plant.z, radius: plant.scale * kind.girth * SceneryCatalog.mushroom.radius, clearance: 0, category: 'mushroom' }
       this.footprints!.register(footprint)
       variantRooms[plant.variant]++
@@ -903,7 +1038,7 @@ export class Grottos implements System {
     }
     const meshes: THREE.InstancedMesh[][] = Array.from({ length: GROTTO_VARIANTS }, () => [])
     this.stands.push({
-      site, standLook, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
+      site, standLook, roots, girth: kind.girth, tall: kind.tall, variantRooms, meshes, allMeshes: [],
       builtMaxLod: -1, physicsBuilt: false,
       level: new Int8Array(site.plants.length).fill(-1),
       x: site.x, z: site.z, groundY, minY, maxY, boundRadius, youngTotal,
@@ -912,20 +1047,34 @@ export class Grottos implements System {
     this.unbuiltPhysicsCount++
   }
 
-  private plant(): void {
+  private *plant(): Generator<SliceStep, void> {
     this.clear()
     this.recordBuiltSettings()
     this.syncX = this.syncZ = NaN
     const treatment = Math.round(worldGrottos.value)
     if (treatment < 1) { this.group.visible = false; return }
     const data = this.sampler.data
-    // The shapes are the seed's; their paint is not in them, so a change of planet alone keeps them.
-    if (data.seed !== this.builtSeed) { for (const g of this.geometries.values()) g.dispose(); this.geometries.clear(); this.profiles.clear(); this.builtSeed = data.seed }
+    const variant = grottoVariantFor(resolveBiomeContext({ settings: data.settings }))
+    if (variant === 'none') { this.group.visible = false; return }
+    const ice = variant === 'frost-crystal'
+    // A change of planet can keep the seed. Discard frosted shades on the way out too.
+    if (data.seed !== this.builtSeed || ice !== this.icy) {
+      for (const g of this.geometries.values()) g.dispose()
+      this.geometries.clear()
+      if (data.seed !== this.builtSeed) this.profiles.clear()
+      this.builtSeed = data.seed
+    }
+    if (!this.material.emissiveNode || ice !== this.icy) {
+      this.icy = ice
+      this.setFinish(ice)
+    }
     const n = new THREE.Vector3()
-    this.sites = buildGrottoLayout(
+    this.sites = yield* grottoLayoutSteps(
       data, (x, z) => this.sampler.heightAt(x, z), (x, z) => 1 - this.sampler.normalAt(x, z, n).y,
       this.liquidTop, this.wet, treatment, worldGrottoSeed.value, worldGrottoDensity.value,
+      this.canopy?.() ?? canopySpace(data, seaLevel(), { sampler: this.sampler, liquid: this.liquidTop, wet: this.wet }),
     )
+    yield
     if (!this.sites.length) { this.group.visible = false; return }
     this.footprints = new SceneryOccupancy(data.size)
     const flex = scenerySpringPhysics.value > 0 && this.builtUpgrade > 0
@@ -1065,14 +1214,11 @@ export class Grottos implements System {
       const wz = dcz > halfSize || dcz < -halfSize ? c.z - size * Math.round(dcz * invSize) : c.z
       if (wx === c.wx && wz === c.wz) continue
       c.wx = wx; c.wz = wz
-      if (c.collider.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
+      if (c.collider?.isValid()) { pos.x = wx; pos.y = c.y; pos.z = wz; c.collider.setTranslation(pos) }
     }
   }
 
-  /**
-   * Detect physical contact between vehicles and static solid mushroom stem colliders (used when
-   * spring flex is disabled or for elder inner cores). Fast-exits when no solid colliders exist.
-   */
+  /** Static stems, elder cores and the passable shapes used with springs off. */
   checkColliderContacts(body: RAPIER.RigidBody, extraBodies?: readonly RAPIER.RigidBody[]): void {
     const cols = this.colliders
     if (cols.length === 0) return
@@ -1089,20 +1235,33 @@ export class Grottos implements System {
         const reach = c.radius + 6
         const dx = bp.x - c.wx, dz = bp.z - c.wz
         let touching = false
-        if (dx * dx + dz * dz < reach * reach && Math.abs(bp.y - c.y) < c.halfHeight + 6 && c.collider.isValid()) {
+        if (dx * dx + dz * dz < reach * reach && Math.abs(bp.y - c.y) < c.halfHeight + 6) {
+          const solid = c.collider?.isValid() ? c.collider : undefined
+          const brush = c.brush?.visible() ? c.brush.shapes : undefined
           for (let j = 0; j < numCol; j++) {
             const chassis = b.collider(j)
             if (chassis.isSensor()) continue
-            if (chassis.contactCollider(c.collider, 0.12, this.contactHit)) {
+            if (solid && chassis.contactCollider(solid, 0.12, this.contactHit)) {
               touching = true
               break
             }
+            if (!brush) continue
+            const pos = this.colPos
+            pos.x = c.wx; pos.z = c.wz
+            for (const part of brush) {
+              pos.y = c.y - c.halfHeight + part.translation.y
+              if (chassis.contactShape(part.shape, pos, part.rotation, 0.12, this.contactHit)) {
+                touching = true
+                break
+              }
+            }
+            if (touching) break
           }
         }
         if (touching) {
           if (!wasTouching) {
             c.touching.add(handle)
-            triggerMushroomTrip(handle)
+            this.startTrip(handle, c.scale)
           }
         } else if (wasTouching) {
           c.touching.delete(handle)
@@ -1144,14 +1303,12 @@ export class Grottos implements System {
             lean.vz += force.bendZ
             this.lean.set(pl, lean)
           }
-          if (pl.scale >= SOLID_SCALE) {
-            this.hitPlantsScratch.add(pl)
-            let set = this.contactTouching.get(pl)
-            if (!set) { set = new Set(); this.contactTouching.set(pl, set) }
-            if (!set.has(handle)) {
-              set.add(handle)
-              triggerMushroomTrip(handle)
-            }
+          this.hitPlantsScratch.add(pl)
+          let set = this.contactTouching.get(pl)
+          if (!set) { set = new Set(); this.contactTouching.set(pl, set) }
+          if (!set.has(handle)) {
+            set.add(handle)
+            this.startTrip(handle, pl.scale)
           }
         }
         if (this.contactTouching.size > 0) {
@@ -1233,7 +1390,25 @@ export class Grottos implements System {
   private readonly cullSphere = new THREE.Sphere()
 
   update(): void {
-    if (!this.rebuilding && this.settingsChanged()) { this.rebuild(); return }
+    if (!this.rebuilding && !this.layoutPending && !this.holdRebuild?.()) {
+      if (this.layoutChanged()) {
+        if (!this.onLayoutChange) { this.rebuild(); return }
+        const data = this.sampler.data
+        this.layoutPending = true
+        this.onLayoutChange(() => {
+          this.layoutPending = false
+          // The slider may have returned or the terrain already rebuilt while the veil rose.
+          if (this.sampler.data !== data || !this.layoutChanged()) return false
+          this.rebuild()
+          return true
+        })
+        return
+      }
+      if (mushroomSpringUpgrade.value !== this.builtUpgrade || scenerySpringPhysics.value !== this.builtSpring) {
+        this.rebuild()
+        return
+      }
+    }
     if (!this.stands.length) return
     const graphics = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
     const cam = this.camera
@@ -1323,7 +1498,9 @@ export class Grottos implements System {
         // The young are thinned for a weaker device; the grown, which can be hit, are always drawn.
         let young = 0
         let maxWant = -1
-        const youngShown = Math.round(s.youngTotal * qualityShare)
+        // By the stand as planted, and each young mushroom by its planted place among the young
+        // (issue 1016): removing one never changes which of the others a weaker device draws.
+        const youngShown = Math.round((s.site.youngPlanned ?? s.youngTotal) * qualityShare)
         const plants = s.site.plants
         const bed = s.site === this.planted
         const offX = x - s.x - camX, offZ = z - s.z - camZ
@@ -1331,7 +1508,7 @@ export class Grottos implements System {
         for (let i = 0; i < plants.length; i++) {
           const pl = plants[i]
           let want = -1
-          if (bed || pl.scale >= SOLID_SCALE || young++ < youngShown || this.tended.includes(pl)) {
+          if (bed || pl.scale >= SOLID_SCALE || (pl.youngRank ?? young++) < youngShown || this.tended.includes(pl)) {
             // Distance for its size: a mushroom twice as tall holds each level twice as far.
             const now = s.level[i] < 0 ? -1 : s.level[i]
             if (c) {
@@ -1417,6 +1594,12 @@ export class Grottos implements System {
       if (this.springs) this.slots.set(pl, { mesh, slot, stand: s })
       this.matrix(pl, s)
       mesh.setMatrixAt(slot, this.m)
+      if (s.roots) {
+        const { colour, normal } = s.roots[i]
+        mesh.userData.iceGround.setXYZ(slot, colour.r, colour.g, colour.b)
+        mesh.userData.iceNormal.setXYZ(slot, normal.x, normal.y, normal.z)
+        continue
+      }
       // Its age, from its size: the young pale and a little yellow, as fresh growth is; the
       // elders deeper and duller. And each a shade of its own.
       const young = 1 - Math.max(0, Math.min(1, (pl.scale - 0.35) / 2.2)), shade = (0.86 + 0.24 * young) * (0.9 + 0.2 * pl.tone)
@@ -1427,6 +1610,10 @@ export class Grottos implements System {
       mesh.visible = mesh.count > 0
       if (!mesh.visible) continue
       mesh.instanceMatrix.needsUpdate = true
+      if (s.roots) {
+        mesh.userData.iceGround.needsUpdate = true
+        mesh.userData.iceNormal.needsUpdate = true
+      }
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
     }
   }
