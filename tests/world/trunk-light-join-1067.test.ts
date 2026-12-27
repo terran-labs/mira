@@ -24,7 +24,8 @@ function trunkOf(geometry: BufferGeometry) {
   for (let step = 3; step <= 64; step++) for (let first = 0; first + step < at.count; first++) {
     if (at.getY(first) > .35 || !same(first, first + step) || same(first, first + 1)) continue
     let rings = 0
-    while (first + rings * (step + 1) + step < at.count && same(first + rings * (step + 1), first + rings * (step + 1) + step)) rings++
+    // It ends before a ring drawn to a point: that is the tip of whatever hangs from it, and no edge runs through one.
+    for (let i = first; i + step < at.count && same(i, i + step) && !same(i, i + 1); i += step + 1) rings++
     const height = rings < 3 ? 0 : at.getY(first + (rings - 1) * (step + 1)) - at.getY(first)
     if (height > best.height + 1e-3) best = { first, step, rings, height }
   }
