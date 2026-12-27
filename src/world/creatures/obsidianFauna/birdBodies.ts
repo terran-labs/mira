@@ -90,7 +90,10 @@ function birdCoats(mobile: boolean, shoreLit: boolean) {
     palette.fur.emissiveNode = vec3(tips).add(light.coat)
   }
   const glass = glassFilm(mobile,light)
-  return { palette,glass,source,dispose() { glass.dispose(); palette.dispose() } }
+  return { palette,glass,source,
+    /** Drawn under a cover once, so its shaders are there: also for the birds made again on a world somebody has shaped (#542). */
+    drawn:false,
+    dispose() { glass.dispose(); palette.dispose() } }
 }
 
 /** Only three specks and a ground shade go into the covered entry. The full birds wait for play. */
@@ -120,8 +123,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   top.add(pane)
   registerAcrossWater(pane,'above')
   game.scene.add(top)
-  let covered = false
-  pane.onAfterRender = () => { covered = true }
+  pane.onAfterRender = () => { coats.drawn = true }
   function* warm() {
     yield* batch.warmMeshes(camera)
     yield pane
@@ -130,7 +132,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   game.add(cover,'Fire glass bird warm-up')
   let requested = false
   // Shell can run just the apply callback during a transition. Only an
-  // actual draw sets covered. Until then another quality pass may be needed.
+  // actual draw sets `drawn`. Until then another quality pass may be needed.
   const applied = () => { requested = false }
   const bodies = new LateJob(build())
   function* build(): Generator<SliceStep,void> {
@@ -205,7 +207,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
   function draw(time:number,dt:number,seconds:number,vehicles:readonly WorldPerson[]) {
     // A layout change can finish after the entry sweep. Keep the group hidden
     // until the new glass has been drawn by the quality pass as well.
-    if (!covered && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
+    if (!coats.drawn && game.worldInView && !game.isApplyingQuality && !game.quality.isUltraCapturing && !requested) {
       requested = true
       game.quality.preparePostChange('Preparing glass wings',applied)
     }
@@ -213,7 +215,7 @@ export function birdBodies(ctx: WorldFaunaContext, bank: GlassBank, frames: Retu
       if (game.worldInView) void bodies.sliced()
       return
     }
-    if (!guards || !covered) return
+    if (!guards || !coats.drawn) return
     const eye = camera.position
     top.position.set(nearestImage(bank.x,eye.x,data.size)-bank.x,0,nearestImage(bank.z,eye.z,data.size)-bank.z)
     source.copy(lava).add(top.position)
