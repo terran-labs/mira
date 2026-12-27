@@ -6,6 +6,9 @@ import type { Game, System } from '../../src/core/Game'
 import { emptyInput } from '../../src/core/Input'
 import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { composeTiltedMatrix } from '../../src/world/terrain/astraFloraPhysics'
+import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
+import { danceFloorRadius } from '../../src/world/terrain/mireFlora/geckoSites'
+import { ROUND } from '../../src/world/creatures/mireFauna/motion'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { applyPlanet } from '../../src/world/planets'
 import { seaLevel, seaSettled, setSeaClock, snapSeaLevel } from '../../src/world/seaLevel'
@@ -45,7 +48,27 @@ async function planted({ terrain, systems }: ReturnType<typeof build>) {
   for (const s of systems) (s as { prepareCoveredDraw?: () => void }).prepareCoveredDraw?.()
   const flora = terrain['mireFlora']
   await vi.waitUntil(() => flora['grove'], { timeout: 20_000 })
-  const grove = flora['grove']!, blooms = terrain['starBlooms']!
+  const grove = flora['grove']!, blooms = terrain['starBlooms']
+  const {size,seed} = terrain.data
+  const structures = structuralOccupancy(terrain.data)
+  const bands = grove.geckos.sites
+  for (const site of bands) {
+    if (site.kind === 'reef') expect(structures.overlaps(site.x,site.z,danceFloorRadius)).toBe(false)
+  }
+  // Check the capybaras' whole walk, even if the family is asleep this frame.
+  const fauna = terrain['fauna'], lawn = fauna?.arrival.taken
+  const gap = (p: {x:number; z:number}) => Math.min(...bands.map(b =>
+    wrapDistance(b.x,b.z,p.x,p.z,size)-danceFloorRadius))
+  const lawnGap = lawn?.family === 'capybaras' ? gap(lawn)-lawn.room : undefined
+  if (lawnGap !== undefined) expect(lawnGap).toBeGreaterThan(0)
+  if (!seaLevel()) {
+    let closest = Infinity
+    for (let t=0;t<ROUND;t++) {
+      const adult = fauna?.whereabouts('capybara',t)
+      if (adult) for (const p of [adult,...(adult.herd ?? [])]) closest = Math.min(closest,gap(p))
+    }
+    console.log('Mire seed',seed,'lawn clearance',lawnGap ?? 'no lawn','nearest capybara centre',closest)
+  }
   const plants = grove.sites.map(({ kind, scale, yaw, floating, ...p }) => ({ kind, scale, yaw, floating, at: at(p) }))
   return {
     trees: plants.filter(p => !p.floating),
@@ -89,6 +112,13 @@ it('keeps every tree of the Mire where it stands, and gives a player who was the
   host.terrain.dispose()
 }, 120_000)
 
+it.each([2,3])('keeps the capybara lawn and roads clear of bands on Mire seed %i', async seed => {
+  applyPlanet('swamp',seed)
+  snapSeaLevel()
+  const world = build()
+  try { await planted(world) } finally { world.terrain.dispose() }
+},60_000)
+
 // A camera-dependent height once sent two friends to different concerts.
 it('shares the public Mire floors across cameras and keeps the music clear of plants as water settles', async () => {
   setSeaClock(() => clock)
@@ -127,7 +157,7 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
           expect(site.y).toBe(terrain['sampler'].heightAt(site.x,site.z))
           const nearest = Math.min(...obstacles.map(p =>
             wrapDistance(site.x,site.z,p.x,p.z,terrain.data.size)-p.radius))
-          expect(nearest).toBeGreaterThan(0)
+          expect(nearest).toBeGreaterThanOrEqual(danceFloorRadius)
         }
         for (const {host,perch} of climbs) {
           const transform = new T.Matrix4()
@@ -140,7 +170,10 @@ it('shares the public Mire floors across cameras and keeps the music clear of pl
             expect(p.y).toBeGreaterThan(terrain['plantWaterAt'](p.x,p.z))
           }
         }
-        results.push(sites.map(s => [s.kind,...at(s),s.score.name]))
+        results.push({
+          floors: sites.map(s => [s.kind,...at(s),s.score.name]),
+          climbers: climbs.map(({host,perch,phase}) => [host?.p.kind,...at(host?.p ?? perch.start),phase]),
+        })
       }
     } finally { terrain.dispose() }
     return results

@@ -276,8 +276,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }
     }
     seat()
-    function followGround() {
-      if (site.kind !== 'reef' || !players.some(p => Math.abs(floor(p.x,p.z)-p.y) > .1)) return
+    function followGround(distance: number) {
+      const gap = distance < 20 ? .02 : .1
+      if (site.kind !== 'reef' || !players.some(p => Math.abs(floor(p.x,p.z)-p.y) > gap)) return
       seat()
       moss.seat(index)
     }
@@ -333,7 +334,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }
       const beat = pulse(seconds, cheering, stage?.site.score)
       if (stage) {
-        if (!game?.isPaused) stage.followGround()
+        if (!game?.isPaused) stage.followGround(nearest)
         mossWave(beat, moss.wave.value)
         const {site,pads,players} = stage, {x,z} = pads.position
         const fade = 1-T.MathUtils.smoothstep(nearest,reach*.8,reach)

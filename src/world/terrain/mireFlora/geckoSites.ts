@@ -5,10 +5,12 @@ import { LOOK_MIRE } from '../SucculentGroves'
 import { centreline, chamberCentreS, floorAt, groundBefore, hasChamber, hasLiftedRockFloor, rockField, toLocal, toWorld } from '../caves/cavernShape'
 import { isSubmergedCavern } from '../caves/seaCaveLayout'
 import type { HeightSampler } from '../sampler'
-import { SceneryOccupancy } from '../sceneryOccupancy'
+import { structuralOccupancy } from '../sceneryOccupancy'
 import { stem, type Plant, type Water } from './sites'
 import type { LobeSite } from './lobeSites'
 import type { Perch } from './flora'
+
+export const danceFloorRadius = 2.6
 
 export interface Circle {
   kind: 'reef' | 'cave'
@@ -22,7 +24,7 @@ export function dryPath(start: Vector3, end: Vector3, water: Water) {
   const p = new Vector3()
   for (let i=0;i<=4;i++) {
     p.lerpVectors(start,end,i/4)
-    if (!(p.y > water(p.x,p.z))) return false
+    if (!(p.y > water(p.x,p.z)+.3)) return false
   }
   return true
 }
@@ -119,14 +121,13 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
   // Only contact with the visible surface may depend on the camera. Search,
   // order and score all use the same full-resolution terrain for every player.
   const ground = drawn ?? ((x: number, z: number) => sampler.heightAt(x, z))
-  const occupied = new SceneryOccupancy(size)
+  const occupied = structuralOccupancy(data)
   function reserve({x,z}: {x:number; z:number}, radius: number) {
     occupied.register({x,z,radius,category:'Mire plants',clearance:0})
   }
   for (const p of plants) reserve(p,stem(p.kind,p.scale))
   for (const p of lobes) reserve(p,p.radius)
   for (const p of blooms) reserve(p,1.4)
-  const floorRadius = 2.6
   let reefs = 0
   // Follow a lily pool up onto its bank, checking the entire dance floor.
   for (const p of plants) {
@@ -139,10 +140,10 @@ export function* circleSteps(sampler: HeightSampler, water: Water, plants: reado
       const x = p.x + r * Math.cos(a), z = p.z + r * Math.sin(a)
       const y = sampler.heightAt(x, z), height = y - water(x, z)
       if (!(height > .38 && height < 1.6) || sampler.normalAt(x, z, normal).y < .97) continue
-      if (occupied.overlaps(x,z,floorRadius)) continue
+      if (occupied.overlaps(x,z,danceFloorRadius)) continue
       let clear = true
       for (let j = 0; j < 12; j++) {
-        const px = x + floorRadius * Math.cos(j * Math.PI / 6), pz = z + floorRadius * Math.sin(j * Math.PI / 6)
+        const px = x + danceFloorRadius * Math.cos(j * Math.PI / 6), pz = z + danceFloorRadius * Math.sin(j * Math.PI / 6)
         const h = sampler.heightAt(px,pz)
         if (!(h > water(px, pz) + .12) || Math.abs(h - y) > .68) { clear = false; break }
       }

@@ -174,13 +174,16 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
   const {cast,stages,concert} = grove.geckos
   const stage = stages[0]
   // A finer triangle arrives after the band was planted. Only its visible contacts move.
-  lift = .25
+  lift = .06
   grove.geckos.update(1/30,stage.site,true)
   expect(stage.site.y).toBe(0)
   const pad = new T.Matrix4()
   stage.pads.getMatrixAt(0,pad)
   const centre = new T.Vector3().setFromMatrixPosition(pad)
-  expect(Math.abs(centre.y-ground(centre.x,centre.z))).toBeLessThan(.1)
+  expect(Math.abs(centre.y-ground(centre.x,centre.z))).toBeLessThan(.03)
+  const version = stage.pads.instanceMatrix.version
+  grove.geckos.update(1/30,stage.site,true)
+  expect(stage.pads.instanceMatrix.version).toBe(version)
   let seconds = 0
   concert.clock = () => ({seconds,cheering:false})
   try {
