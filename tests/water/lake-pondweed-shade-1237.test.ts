@@ -124,7 +124,14 @@ describe('#1237 pondweed under Alpine lakes takes the water\'s light', () => {
       // lookup the shader holds is three's own lighting table, read by roughness and view angle.
       const samples = [...wgsl.fragment.matchAll(/textureSample\w*\(\s*\w+\s*,\s*\w+\s*,\s*([^\n]*)/g)].map(m => m[1])
       expect(samples.length).toBeLessThanOrEqual(1)
-      for (const coords of samples) expect(coords).toMatch(/^vec2<f32>\(\s*Roughness\b/)
+      for (const coords of samples) {
+        // Three r188 can bind the lookup coordinates to a WGSL let before sampling.
+        const name = /^(\w+)\s*[,)]/.exec(coords)?.[1]
+        const expression = name
+          ? wgsl.fragment.match(new RegExp('\\blet\\s+' + name + '\\s*=\\s*([^;]+);'))?.[1]
+          : coords
+        expect(expression).toMatch(/^vec2<f32>\(\s*Roughness\b/)
+      }
       const glsl = buildStages(mesh!, THREE.GLSLNodeBuilder)
       expect(shaderScopeErrors(glsl.vertex, glsl.fragment, 'glsl')).toEqual([])
     } finally {
