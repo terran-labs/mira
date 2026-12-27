@@ -190,7 +190,10 @@ export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],heig
   m.speed=Math.min(topSpeed,moving/dt)
   // A car can shove it off in one frame, and it arrives in one after a sprint. The legs take a few strides to follow.
   const pace=previous.pace ?? previous.speed
-  m.pace=Math.min(pace+16*dt,Math.max(pace-16*dt,m.speed))
+  // Over 4 m/s the stride is at its full length already, so that part is given up sooner.
+  m.pace=Math.min(pace+16*dt,Math.max(pace-(pace>4 ? 40 : 16)*dt,m.speed))
+  // They step no faster than it gets on: where it has stopped they come down into the stand, and do not run on the spot.
+  m.lag=m.pace>0 ? (previous.lag??0)+dt*Math.max(0,1-m.speed/m.pace) : 0
   const direction=gap>limit ? Math.atan2(m.v-previous.v,m.u-previous.u) : m.heading
   m.heading=previous.heading+Math.max(-5*dt,Math.min(5*dt,angleDiff(direction-previous.heading)))
 }
