@@ -549,7 +549,9 @@ export const PUBLIC_ROOM_HEADER = 'x-mira-public-room'
  * current release across deployments. A build from before this rule sends no release; it is on
  * some older release, so it is seated under UNNAMED_RELEASE with the others like it, never with
  * the current release. An off-release room starts empty and seeds its world from its first arrival, as any new room.
- * Public overflow is not offered there; the release's base room is its only public room.
+ * New arrivals are not offered public overflow there. Players already on a numbered or made planet
+ * keep that same planet, under their own release (#1443): the room keeps its full name, so a tab
+ * left open across a release is welcomed back to the address it asked for.
  *
  * The Worker tells the room object in RELEASE_HEADER ("<theirs> <current>"), which it strips
  * from every incoming request, and the object tells the client the current release.
@@ -560,6 +562,8 @@ export const UNNAMED_RELEASE = '0.0.0'
 export function releaseRoomId(name: string, release: string): string { return `${name}@${release}` }
 /** True for a key made by releaseRoomId. A room name never holds an @ (roomName, server/util.ts). */
 export function isReleaseRoom(room: string): boolean { return room.includes('@') }
+/** The room's own name, without the release releaseRoomId put after it. */
+export function plainRoomName(room: string): string { return room.split('@', 1)[0] }
 /** A seat handed out is held for its arrival this long, ms. */
 export const RESERVE_MS = 10_000
 /** Counts older than this are not trusted for seating, ms (rooms with traffic refresh every 30 s). */

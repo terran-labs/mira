@@ -9,6 +9,9 @@ import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { convertV4MiniflareOptions, Miniflare } from 'miniflare'
 import { createRequire } from 'node:module'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import WebSocket from 'ws'
 
@@ -417,5 +420,89 @@ test('workerd shards 60 simultaneous ?meet=yeti WebSockets at cap=12 out of the 
   } finally {
     for (const socket of sockets) socket.terminate()
     await mf.dispose()
+  }
+})
+
+// #1443: a player was told "This public planet is no longer available" while driving. A deploy put every
+// open tab on another release than the server's, and the reconnect was seated in a room of another name.
+test('workerd keeps two friends on the planet one of them made, through a deploy, an empty spell and an update', async () => {
+  const out = await build({
+    entryPoints: [`${root}server/worker.ts`],
+    bundle: true, format: 'esm', platform: 'neutral', target: 'es2022', write: false,
+    external: ['cloudflare:*'],
+    conditions: ['workerd', 'worker', 'browser'], logLevel: 'silent',
+  })
+  const before = '26.12.2517', after = '26.12.2801'
+  const kept = mkdtempSync(join(tmpdir(), 'mira-1443-'))
+  const deployment = version => convertV4MiniflareOptions({
+    modules: true,
+    script: out.outputFiles[0].text,
+    compatibilityDate: '2026-11-01',
+    durableObjects: { ROOMS: { className: 'RoomDO', useSQLite: true } },
+    durableObjectsPersist: kept,
+    bindings: { PUBLIC_OVERFLOW: 'runtime' },
+    serviceBindings: {
+      ASSETS: req => new URL(req.url).pathname === '/build.json' ? Response.json({ version: `v${version}` }) : new Response('not found', { status: 404 }),
+    },
+  })
+  let mf = new Miniflare(deployment(before))
+  const sockets = []
+  const enter = async (room, rel, extra = {}) => {
+    const url = new URL('/ws', await mf.ready)
+    url.protocol = 'ws:'
+    url.searchParams.set('room', room)
+    url.searchParams.set('rel', rel)
+    const socket = new WebSocket(url)
+    sockets.push(socket)
+    return new Promise((resolve, reject) => {
+      const deadline = setTimeout(() => reject(new Error('No answer')), 10_000)
+      const answer = value => { clearTimeout(deadline); resolve(value) }
+      socket.on('open', () => socket.send(JSON.stringify({
+        type: 'hello', v: 2, modes: 2, sparseWorld: true, largeWelcome: true, alpineRelief4: true, terrainRevision: 2, name: 'Driver', params: {}, ...extra,
+      })))
+      socket.on('message', (data, binary) => {
+        const message = binary ? null : JSON.parse(data.toString())
+        if (message?.type === 'welcome') answer({ room: message.room, people: message.players.length, seed: message.params['world.seed'], relief: message.params['terrain.alpineRelief'] })
+      })
+      socket.on('close', code => answer({ code }))
+      socket.on('error', error => { clearTimeout(deadline); reject(error) })
+    })
+  }
+  const listed = async () => (await (await mf.dispatchFetch('http://localhost/public-rooms?recipe=alpine&order=recommended')).json()).total
+  const until = async (what, wanted) => {
+    let seen
+    for (let i = 0; i < 100; i++) { seen = await what(); if (seen === wanted) return; await new Promise(resolve => setTimeout(resolve, 50)) }
+    assert.equal(seen, wanted)
+  }
+  try {
+    const attempt = '9808ab44-ad88-46ac-a408-000000000001'
+    const { room } = await (await mf.dispatchFetch('http://localhost/public-worlds', {
+      method: 'POST', body: JSON.stringify({ recipeId: 'alpine', seed: 42318, nameSeed: 88432, attempt }),
+    })).json()
+    const maker = await enter(room, before, { claim: attempt })
+    assert.deepEqual(maker, { room, people: 1, seed: 42318, relief: 4 })
+    assert.equal((await enter(room, before)).people, 2)
+    await until(listed, 1)
+
+    // The deploy: the runtime restarts on the new release, storage stays, every socket is gone.
+    await mf.dispose()
+    mf = new Miniflare(deployment(after))
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, before), { ...maker, people })
+
+    // Both away past any held place, then back.
+    for (const socket of sockets) socket.close()
+    await until(listed, 0)
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, before), { ...maker, people })
+
+    // And after taking the update, the same planet on the new release, listed again.
+    for (const people of [1, 2]) assert.deepEqual(await enter(room, after), { ...maker, people })
+    await until(listed, 1)
+
+    // An address the server never gave out is refused on either release.
+    for (const rel of [before, after]) assert.deepEqual(await enter('public-alpine#1026~9808ab44-ad88-46ac-a408-000000000009', rel), { code: 4007 })
+  } finally {
+    for (const socket of sockets) socket.terminate()
+    await mf.dispose()
+    rmSync(kept, { recursive: true, force: true })
   }
 })
