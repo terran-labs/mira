@@ -83,11 +83,22 @@ RULES = """(version 1)
 """
 
 
+# Where Node lies on a Mac of ours, from the home folder: the two places of nexus-lib.sh, which puts one of them on PATH. A run may read and start
+# everything in Node's folder, so it gets one of these two and nothing broader, and by its real path, because the sandbox compares those.
+NODES = 'toolchains/node-v24.18.0-darwin-arm64', '.nvm/versions/node/v24.18.0'
+
+
+def node(home):
+    """Shell words that set NODE to that folder, or end the run before the sandbox starts; it is then done on Nexus. `home` is a real path."""
+    return ('NODE="$(command -v node)"; NODE="$(cd "${NODE%/bin/node}/" && pwd -P)"; case "$NODE" in '
+            + '|'.join(shlex.quote(f'{home}/{place}') for place in NODES) + ') ;; *) echo "not a folder of Node that a run may have: ${NODE:-none}"; exit 1 ;; esac; ')
+
+
 def held(parts, home, own):
     """One shell line that runs these commands inside RULES. `own` is a folder the worker made for this job alone.
     The checkout is the folder the line is run in, $NEXUS_OUT is set by nexus-capture.sh, and Node is found on PATH."""
     line = ' && '.join(shlex.join(part) for part in parts)
     settings = {'HOME': own, 'TMPDIR': own, 'npm_config_cache': f'{own}/npm', 'npm_config_update_notifier': 'false'}
-    return ('NODE="$(dirname "$(dirname "$(command -v node)")")" && exec env ' + ' '.join(f'{k}={shlex.quote(v)}' for k, v in settings.items())
+    return (node(home) + 'exec env ' + ' '.join(f'{k}={shlex.quote(v)}' for k, v in settings.items())
             + f' /usr/bin/sandbox-exec -D TREE="$(pwd -P)" -D OUT="$(cd "$NEXUS_OUT" && pwd -P)" -D NODE="$NODE" -D HOME={shlex.quote(home)} -D TMP={shlex.quote(own)}'
             + f' -p {shlex.quote(RULES)} /bin/bash -c {shlex.quote(line)}')

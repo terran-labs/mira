@@ -60,6 +60,7 @@ import nexus_keep
 import nexus_space
 
 HOME = Path.home()
+REAL = Path(os.path.realpath(HOME))  # the home folder may be a link, as on Nexus, where it leads to a disk of its own
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'
@@ -73,7 +74,7 @@ THIN_AT_ONCE = 5  # until the old ones are replaced both lie on the disk
 PICTURES = {'.avi', '.avif', '.bmp', '.gif', '.heic', '.jpeg', '.jpg', '.m4v', '.mkv', '.mov', '.mp4', '.png', '.tif', '.tiff', '.webm', '.webp'}
 OWN_S = float(os.environ.get('NEXUS_TIDY_OWN_S') or 60)  # a file that came this long after build.json is not the build's
 RUNNER, REPO = HOME / 'mira-runner', HOME / 'mira'  # their scripts write a job's own folder only
-AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + re.escape(str(HOME)) + ')'
+AT_HOME = r'(?:~|\$HOME|\$\{HOME\}|' + '|'.join(re.escape(str(h)) for h in (HOME, REAL)) + ')'
 ENDS = r'\.(?:sh|mjs|cjs|js|json|mts|ts|py|txt|tsv|csv|list)(?!\w)'
 NAME, WIDE = r'[\w./~${}-]', r'[\w./~${}*?,\[\]-]'
 # Each finds names that the others draw together. The first two begin only where a run of their letters begins: a list of numbers without
@@ -129,7 +130,7 @@ def texts_of(command):
                     continue
             for f in fits:
                 f = Path(os.path.realpath(f))
-                if f in seen or HOME not in f.parents or RUNNER in f.parents or REPO in f.parents or not os.path.isfile(f):
+                if f in seen or REAL not in f.parents or REAL / RUNNER.name in f.parents or REAL / REPO.name in f.parents or not os.path.isfile(f):
                     continue
                 seen.add(f)
                 try:
@@ -310,8 +311,9 @@ def released():
 @functools.lru_cache(None)
 def links():
     """Builds that a link of our home folder points to: a checkout made by hand may borrow a build's packages."""
-    skip = [x for p in (HOME / 'Library', OUT, BUILDS, HOME / 'mira-wt.noindex') for x in ('-path', str(p), '-o')]
-    said = subprocess.run(['find', str(HOME), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
+    # From the real folder: `find` does not go into a home folder that is a link itself, and says nothing of it.
+    skip = [x for name in ('Library', OUT.name, BUILDS.name, 'mira-wt.noindex') for x in ('-path', str(REAL / name), '-o')]
+    said = subprocess.run(['find', str(REAL), '-maxdepth', '4', '(', *skip[:-1], ')', '-prune', '-o', '-type', 'l', '-print'], capture_output=True, text=True, timeout=120).stdout
     return {m[1] for link in said.splitlines() if os.path.islink(link) for m in [re.search(r'mira-builds/([^/]+)', os.readlink(link))] if m}
 
 

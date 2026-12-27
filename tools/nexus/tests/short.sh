@@ -7,11 +7,11 @@
 # capture goes; and the worker ends after the number of runs it was given.
 NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; REAL_HOME="$HOME"
 . "$(dirname "$0")/own-folder.sh"
-N="$(mktemp -d)" && M="$(mktemp -d)" && B="$(mktemp -d)" || exit 1; N="$(cd "$N" && pwd -P)"; M="$(cd "$M" && pwd -P)"; B="$(cd "$B" && pwd -P)"
+N="$(mktemp -d)" && M="$(mktemp -d)" && B="$(mktemp -d)" || exit 1;
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB
-export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_FAST_LIMIT_S=20 PATH="$B:$B/node/bin:$PATH"
-mkdir -p "$B/node/bin"; printf '#!/bin/bash\ntrue\n' > "$B/node/bin/node"
-printf '#!/bin/bash\n[ "$1" = vitest ] || exit 0\nshift 2; exec python3 "$@"\n' > "$B/node/bin/npx"; chmod +x "$B/node/bin/node" "$B/node/bin/npx" # `npx vitest run tests/x.py` runs that file
+export NEXUS_FAST_SLOTS=0 NEXUS_LOAD_FOR_TEST=5 NEXUS_AWAY_LOAD_FOR_TEST="$B/load" NEXUS_AWAY_LOOK_S=1 NEXUS_AWAY_EMPTY_S=1 NEXUS_FAST_LIMIT_S=20 NODE_BIN="$M/toolchains/node-v24.18.0-darwin-arm64/bin"; export PATH="$B:$NODE_BIN:$PATH"
+mkdir -p "$NODE_BIN"; printf '#!/bin/bash\ntrue\n' > "$NODE_BIN/node"
+printf '#!/bin/bash\n[ "$1" = vitest ] || exit 0\nshift 2; exec python3 "$@"\n' > "$NODE_BIN/npx"; chmod +x "$NODE_BIN/node" "$NODE_BIN/npx" # `npx vitest run tests/x.py` runs that file
 printf '#!/bin/bash\nwhile [ "$1" = -o ]; do shift 2; done; shift\ncd "%s" && HOME="%s" exec bash -c "$*"\n' "$N" "$N" > "$B/ssh"
 printf '#!/bin/bash\nfor i in 1 2 3; do echo "CPU usage: 1.0%% user, 1.0%% sys, $(cat "%s/idle")%% idle"; done; sleep 0.3\n' "$B" > "$B/top"
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 %%s 1 1 1\\n" "$(cat "%s/cores")"\n' "$B" > "$B/iostat"
@@ -124,6 +124,29 @@ stays = ['', ' ', '&&', 'npx tsc &&', "npx tsc '&&' npx tsc", "npx vitest run te
          'npx vitest run tests/../../x', 'bash tools/a.sh', 'python3 -c 1', 'npx playwright test', 'rm -rf tests/a', 'cd tools && npx tsc', '(npx tsc)', 'npx tsc # x; y', None, 5]
 wrong = [c for c in goes if not nexus_short.commands(c)] + [c for c in stays if nexus_short.commands(c)]
 order = [m[1] for m in re.finditer(r'(900-[abc] (?:started|ended))', away)]
+# Node's folder: the two places of nexus-lib.sh in the home folder, by their real path. Anything else ends the run before the sandbox starts.
+import os, subprocess
+def takes(home, path):
+    e = {**os.environ, 'PATH': f'{path}:/usr/bin:/bin', 'NEXUS_OUT': str(m)}; real = str(Path(home).resolve())
+    ends = subprocess.run(['/bin/bash', '-c', nexus_short.held([['/bin/echo', 'it ran']], real, str(m.resolve()))], capture_output=True, text=True, env=e, cwd=m)
+    says = subprocess.run(['/bin/bash', '-c', nexus_short.node(real) + 'echo "$NODE"'], capture_output=True, text=True, env=e, cwd=m).stdout.strip()
+    if ends.returncode == 0 and ends.stdout == 'it ran\n':
+        return says
+    return 'stopped' if ends.returncode == 1 and ends.stdout.startswith('not a folder of Node') and 'it ran' not in ends.stdout else f'otherwise: {ends}'
+box = (m / 'boxes').resolve(); chain, nvm = nexus_short.NODES
+def put(where):
+    (box / where).mkdir(parents=True); (box / where / 'node').write_text('#!/bin/bash\n'); (box / where / 'node').chmod(0o755)
+for where in (f'home/{chain}/bin', f'home/{nvm}/bin', f'home/{chain}/lib/other/bin', 'home/toolchains/node-v9.0.0/bin', 'wide/bin', 'flat', 'node/bin'):
+    put(where)
+(box / 'linked').symlink_to(box / 'home'); (box / 'led/toolchains').mkdir(parents=True); (box / 'led' / chain).symlink_to(box / 'wide'); (box / 'empty').mkdir()
+folders = {
+    'the first place': takes(box / 'home', box / f'home/{chain}/bin') == str(box / 'home' / chain), 'the second': takes(box / 'home', box / f'home/{nvm}/bin') == str(box / 'home' / nvm),
+    'a home that is a link': takes(box / 'linked', box / f'linked/{chain}/bin') == str(box / 'home' / chain),
+    'one deeper inside': takes(box / 'home', box / f'home/{chain}/lib/other/bin') == 'stopped', 'another version': takes(box / 'home', box / 'home/toolchains/node-v9.0.0/bin') == 'stopped',
+    'a broader folder': takes(box / 'home', box / 'wide/bin') == 'stopped', 'the right name that leads to it': takes(box / 'led', box / f'led/{chain}/bin') == 'stopped',
+    'a home called node': takes(box / 'node', box / 'node/bin') == 'stopped', 'Node outside a bin': takes(box / 'home', box / 'flat') == 'stopped', 'no Node': takes(box / 'home', box / 'empty') == 'stopped',
+    'the places of nexus-lib.sh': all(f'NODE_HOME="$HOME/{place}"' in read(here / 'nexus-lib.sh') for place in nexus_short.NODES),
+}
 marks = [p.name for f in ('mira-lent', 'mira-out') for p in (m / f).glob('*') if p.name != 'lock']
 checks = {
     f'the {len(goes)} commands that may go do, and the {len(stays)} that may not do not ({wrong})': not wrong,
@@ -138,6 +161,7 @@ checks = {
     'no capture goes, no tool, no shell, nothing that measures, asks for long, brings a file or belongs here': not (m / 'captures').exists() and all('host' not in name[k] for k in ('900-look', '900-tool', '900-shell', '900-timing', '900-long', '900-sent', '900-here')),
     'it ends after the seven runs it was given': read(n / 'eighth.txt').strip() == '1' and 'host' not in done[eighth] and away.count(' started, pid') == 7,
     'nothing of them is left there': marks == [],
+    f"Node's folder goes in by its real path, and any other stops the run before the sandbox ({[k for k, ok in folders.items() if not ok]})": all(folders.values()),
 }
 for k, ok in checks.items():
     print('ok  ' if ok else 'FAIL', k)

@@ -109,7 +109,7 @@ not count on one that was there this morning. What was packed there by hand stay
 changed a file. A package changed in its `node_modules` is not noticed, so keep such a change elsewhere.
 
 **When the disk is short, nothing new starts.** On 24 December 2026 it had hours left, and the owner asked that this never happens again. A job
-starts only while 30 GiB are free (or 15 percent of a disk so small that this is less), what the running jobs may still write counted as
+starts only while 30 GiB are free, or 15 percent of a disk so small that this is less (15 GiB on our own disk of 100), what the running jobs may still write counted as
 gone, and while our whole home folder is under its limit, whoever put the things there. What runs finishes, what waits keeps its place, and
 that holds for every lane, for a release and for what another Mac would send back. The cleaning runs after every job, every half hour, and at
 once when this happens. It never removes what it has a reason to keep, whatever a limit says; then the thread that the coordinator has named
@@ -517,7 +517,13 @@ that the queue did not start as a job ahead of it; the line moves on meanwhile.
 ## Changing the runner
 
 Change it here, in `tools/nexus/`, never on Nexus alone. The tests run the queue in a throwaway
-home folder with stand-in scripts and touch nothing real. On Nexus, from a checkout of the commit:
+home folder with stand-in scripts and touch nothing real. Our real home folder on Nexus moves to a disk of its own on
+27 December 2026, and its old path is a link from then on. `NEXUS_TEST_LINK=1` before a test gives it such a home: run
+`tidy`, `thin`, `keep`, `space` and `pair` both ways when a script compares paths or looks through the home folder,
+because `find` does not go into a link and a real path does not begin with the link's name. A job's own `$HOME` is
+the real path (`nexus-lib.sh`). Outside a job, call a script by its real path or from its own folder: a Node script that
+asks whether it was started itself does nothing when it is called through a link, and ends with 0. On Nexus, from a
+checkout of the commit:
 
     bash tools/nexus/tests/turn.sh  "$PWD/tools/nexus/nexus-queue.py"   # ends TURN TEST PASS 9/9
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9

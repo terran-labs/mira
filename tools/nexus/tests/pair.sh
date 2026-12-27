@@ -2,7 +2,7 @@
 # pair.sh <nexus-queue.py>: a before and after pair of one name, on two commits, never runs side by side, in the ordinary line, in the fast lane or with
 # one half on another Mac, while other jobs do. What the first left in their folder stands apart in the second's archive, and the cleaning knows it there.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1
 unset NEXUS_BUSY_LIMIT NEXUS_LOAD_LIMIT NEXUS_QUEUE_JOB; export HOME="$H" PATH="$H/bin:$PATH" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_FAST_SLOTS=2
 mkdir -p "$H/bin" "$H/mira-runner" "$H/mira-queue/waiting" "$H/mira-queue/running" "$H/mira-out/pair" "$H/mira-out/fast"
 echo '{"file": "x.tgz", "by": "thread-one", "sha256": "0", "size": 1, "at": 1, "why": "a list has to be there"}' > "$H/mira-queue/keep.jsonl"

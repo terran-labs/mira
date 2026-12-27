@@ -2,7 +2,7 @@
 # tidy.sh <nexus-queue.py>: a capture's folder goes once it is old and its archive holds all of it, and stays in every other case
 # (nexus-tidy.py, #1066). It deletes what builders look at, so each reason to stay has a case. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"
 export HOME="$H" PATH="$H/bin:$PATH" NEXUS_FREE_FOR_TEST="$H/free" NEXUS_NIGHT=off NEXUS_LOAD_FOR_TEST=5 NEXUS_BUSY_LIMIT=1000; unset NEXUS_TIDY_S NEXUS_TIDY_EVERY_S NEXUS_QUEUE_JOB
 Q="$H/mira-queue"; O="$H/mira-out"; R="$Q/results"; mkdir -p "$H/bin" "$H/mira-runner" "$Q/waiting" "$Q/running" "$R" "$O" "$H/elsewhere"
 tidy() { python3 -I "$HERE/nexus-tidy.py" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
@@ -51,7 +51,7 @@ cp "$Q/keep.jsonl" "$H/list"; for how in 'printf "{\"file\": \"b" >> "$Q/keep.js
   ok "nothing goes while it is not whole, and nobody begins a new one: $how" '[ -d "$O/whole" ] && grep -q "^nothing is removed, because the list" "$H/k-torn.txt" && grep -q "Nothing was changed" "$H/k-new.txt"'; cp "$H/list" "$Q/keep.jsonl"; done
 keep --by thread-two --release bundles/x-dist.tgz -- done > "$H/k-other.txt"; ok 'nobody releases what another thread keeps' 'grep -q "is not kept by thread-two, but by thread-one" "$H/k-other.txt"'
 keep --by thread-one --release bundles/x-dist.tgz -- done > "$H/k-free.txt"; ok 'and the thread that keeps it does' 'grep -q "^1 released by thread-one" "$H/k-free.txt" && keep | grep -q "^1 files are kept"'
-chflags -R nouchg "$H"; rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"  # what is still kept is locked
+chflags -R nouchg "$H/"; rm "$H/elsewhere"; mv "$H/mira-builds/not-ours" "$H/elsewhere"; rm -r "$H/mira-builds"  # what is still kept is locked
 tidy --look > "$H/look.txt"; ok '--look names what would go and removes nothing' 'grep -q "^would remove 2 folders" "$H/look.txt" && [ -d "$O/whole" ] && [ ! -e "$Q/tidied.tsv" ]'
 printf '#!/bin/bash\nexit 1\n' > "$H/bin/lsof"; chmod +x "$H/bin/lsof"; tidy > "$H/deaf.txt"; rm "$H/bin/lsof"
 ok 'nothing goes when lsof does not answer' 'grep -q "^removed 0 folders" "$H/deaf.txt" && grep -q "lsof did not answer.: 3" "$H/deaf.txt" && [ -d "$O/whole" ]'
@@ -149,4 +149,4 @@ rm -f "$Q"/waiting/*.json "$Q"/running/*.json; cp "$HERE"/*.py "$H/mira-runner/"
 python3 -I "$H/mira-runner/nexus-queue.py" work --hours 0.1 --memory 40 > "$H/work.log" 2>&1; wait
 ok 'the worker starts it' '[ ! -e "$O/late" ] && [ ! -e "$O/open" ] && grep -q "^removed" "$H/work.log"'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H/"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "TIDY TEST PASS $T/$T"; else echo "TIDY TEST FAIL $((T - F))/$T"; exit 1; fi

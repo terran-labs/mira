@@ -2,7 +2,7 @@
 # limit.sh <nexus-queue.py>: what does not stop when it is asked at its limit is ended for certain a few seconds later, with
 # everything it started. On 25 December 2026 a capture that ignored the first stood still for half an hour. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-HERE="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"
+HERE="$(cd "$(dirname "$1")" && pwd)"; H="$(mktemp -d)" || exit 1
 # Deaf ones do not only stay, each starts something new when it is asked to stop.
 DEAF='late() { [ -z "$L" ] || return; sleep 300 & L=$!; echo $L >> "$HOME/pids"; }; L=""; trap late TERM; echo $$ >> "$HOME/pids"; while :; do sleep 1; done'
 echo "$DEAF" > "$H/deaf.sh"; { echo 'bash "$HOME/deaf.sh" &'; echo "$DEAF"; } > "$H/deaf-with-child.sh"
@@ -26,4 +26,8 @@ ok 'one that does not is ended a few seconds later, and the log says so' '[ "$LA
 ok 'with what it had started, before and after it was asked' '[ "$(wc -l < "$H/pids" | tr -d " ")" = 5 ] && [ "$LEFT" = 0 ]'
 ok 'a number that is no running child of the shell is left alone' 'grep -q "stranger was passed by" "$H/said" && kill -0 "$STRANGER"'; kill "$STRANGER"
 ok 'and one that ends by itself keeps its own exit' '[ -n "$(took done 0)" ]'
+# The same library gives a job the real path of a home folder that is a link, for `~`, for its checkout and for its output.
+mkdir -p "$H/elsewhere"; ln -s "$H/elsewhere" "$H/way"
+HOME="$H/way" bash -c '. "$1/nexus-lib.sh"; cd ~ && echo "$HOME" ~ "$TREES" "$RUNNER" "$PWD"' - "$HERE" > "$H/real" 2>&1; R="$(cd "$H/elsewhere" && pwd -P)"
+ok 'a job sees no link in the path of its home folder' '[ "$(tail -1 "$H/real")" = "$R $R $R/mira-wt.noindex $R/mira-runner $R" ]'
 [ "$F" = 0 ] && echo "LIMIT TEST PASS $N/$N" || { cat "$H/said"; echo "LIMIT TEST FAIL $((N - F))/$N"; exit 1; }

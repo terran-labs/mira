@@ -3,7 +3,7 @@
 # is late is waited for, one that is silent gets a second start, and after two silences the job ends at once and says why.
 # On 24 December 2026 a capture waited 150 seconds for a page that had no room. In a throwaway home folder.
 . "$(dirname "$0")/own-folder.sh"
-NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; H="$(cd "$H" && pwd -P)"; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
+NEW="$1"; HERE="$(cd "$(dirname "$NEW")" && pwd)"; H="$(mktemp -d)" || exit 1; REAL_HOME="$HOME"; export HOME="$H" NEXUS_NIGHT=off; unset NEXUS_KEEP NEXUS_FAST NEXUS_QUEUE_JOB MIRA_NO_ROOM_SERVER
 mkdir -p "$H/toolchains/ffmpeg/bin" "$H/mira-runner"; cp "$HERE"/*.sh "$HERE"/*.py "$H/mira-runner/"
 ln -s "$(command -v node)" "$H/toolchains/ffmpeg/bin/node"  # the scripts look for programs in this home folder only
 printf '#!/bin/bash\nprintf "a\\nb\\n6 3 92 1 1 1\\n10 5 85 1 1 1\\n"\n' > "$H/toolchains/ffmpeg/bin/iostat"; chmod +x "$H/toolchains/ffmpeg/bin/iostat"
