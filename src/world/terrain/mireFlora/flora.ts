@@ -1,7 +1,7 @@
 import type { HardParts } from '../hardParts'
 import * as T from 'three/webgpu'
 import { rng } from '../noise'
-import { crownPetal, farCrownBud } from './crownPetals'
+import { crownPetal, crownSurface, farCrownBud } from './crownPetals'
 
 export const species = ['spire', 'crown', 'lantern', 'lotus', 'pad'] as const
 export type Kind = typeof species[number]
@@ -33,16 +33,20 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
     (tier === 2 ? .38 : Math.max(0, sin(t * 9 + i * 2.4 + 2 * abs(s)) * cos(s * 2.6 + i * 1.7)) ** .7) * sin(PI * Math.min(1, t * 1.15)) ** .5 * (1 - s ** 6)
   const random = rng(seed)
   const pos: number[] = [], pigment: number[] = [], glow: number[] = [], tissue: number[] = [], index: number[] = []
+  const rimNormals: [number, T.Vector3][] = []
+  function vertex(s: Sample, u: number, v: number) {
+    const k = pos.length / 3
+    pos.push(s.p.x, s.p.y, s.p.z)
+    pigment.push(...s.tint.toArray(), s.spill ?? 0)
+    glow.push(...(s.light?.toArray() ?? [0, 0, 0]), s.night ?? 0)
+    tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.bulb ?? 0)
+    return k
+  }
   // At a pointed end the whole row has the same position. Keep the UV seam
   // but omit the zero-area halves of the last quads in the distant mesh.
   function patch(nx: number, ny: number, point: (u: number, v: number) => Sample, pole?: 'base' | 'tip' | 'both') {
     for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) {
-      const u = i / nx, v = j / ny, k = pos.length / 3
-      const s = point(u, v)
-      pos.push(s.p.x, s.p.y, s.p.z)
-      pigment.push(...s.tint.toArray(), s.spill ?? 0)
-      glow.push(...(s.light?.toArray() ?? [0, 0, 0]), s.night ?? 0)
-      tissue.push(...(s.uv ?? [u, v]), s.vein ?? 0, s.bulb ?? 0)
+      const u = i / nx, v = j / ny, k = vertex(point(u, v), u, v)
       if (i && j) {
         if (tier < 2 || j !== 1 || (pole !== 'base' && pole !== 'both')) index.push(k - nx - 2, k - nx - 1, k)
         if (tier < 2 || j !== ny || (pole !== 'tip' && pole !== 'both')) index.push(k - nx - 2, k, k - 1)
@@ -113,25 +117,28 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
       const width = (tall ? 1.23 : 1.02) * (1 - .41 * f ** 3)
       // Spend the distant triangles on following the curl. The underside
       // alone carries both edges and the low point of the folded blade.
-      const petal = (u: number, t: number) => {
-        const section = tier === 2 ? -PI * u : tau * u
+      const middleCrown = !tall && tier === 1, farCrown = !tall && tier === 2
+      const petal = (u: number, t: number, fine = false) => {
+        // Move the middle shoulders in towards each lip to keep the roll.
+        const section = tier === 2 ? -PI * u : tau * u + (middleCrown ? .1 * sin(2 * tau * u) : 0)
         const s = -cos(section), flesh = sin(section), hump = sin(PI * t)
         // Both sides share the same vertices at distance. Use their mean tint.
-        const relief = tier === 2 ? 0 : flesh
-        const edge = abs(s), keel = Math.exp(-s * s * 26)
-        const w = width * (.17 * (1 - t) + hump ** (tall ? .57 : .42) * (.48 + .95 * t) * (tall && tier === 2 ? 1.045 : 1))
+        const relief = tier === 2 && !fine ? 0 : flesh
+        const edge = abs(s), keel = Math.exp(-s * s * (tall ? 26 : 14))
+        const span = fine ? 1 : tier === 2 ? (tall ? 1.045 : 1.055) : middleCrown ? 1.035 : 1
+        const w = width * (.17 * (1 - t) + hump ** (tall ? .57 : .42) * (.48 + .95 * t) * span)
         const scallop = sin(tau * 4 * t + i) * edge ** 4
-        const farCrown = !tall && tier === 2
-        const thickness = w * ((farCrown ? .33 : .29) * flesh + .39 * edge ** 2 + .075 * keel + (tall ? .08 : .18) * scallop + .2 * s)
+        const depth = farCrown && !fine ? .38 : middleCrown ? .32 : .29
+        const thickness = w * (depth * flesh + .39 * edge ** 2 + .075 * keel + (tall ? .08 : .105) * scallop + .2 * s)
         const angle = a + (tall ? .81 : .22) * t ** 1.4
         const r = .14 + reach * (t + .12 * hump) - thickness * (.36 + .58 * t)
         const y = lift * t + bend * sin(t * tau) + (tall ? .49 : .24) * t ** 7 + thickness * .82
-        const p = polar(angle, r, y, s * w * (1 + .07 * scallop)).add(axis(base))
+        const p = polar(angle, r, y, s * w * (1 + (tall ? .07 : .04) * scallop)).add(axis(base))
         const tint = color(plum ? 0x200e3b : 0x081d32)
           .lerp(color(plum ? 0x913567 : 0x08866d), hump * .73 + .23 * t)
           .lerp(color(plum ? 0xff85bd : 0x72edbc), t ** 5 * .74 + .24 * edge ** 5)
         return {
-          p, tint: tint.multiplyScalar((farCrown ? .67 : .62) + .34 * t + .19 * relief + .13 * cos(PI * s * 3)),
+          p, tint: tint.multiplyScalar(.62 + .34 * t + .19 * relief + (tall ? .13 : .05) * cos(PI * s * 3)),
           light: color(plum ? 0xff439e : 0x11f6d4, .24 * keel * hump + .41 * t ** 7 + .1 * edge ** 6),
           vein: .38 + .56 * t, uv: [s * .5 + .5, .76 * t],
           // From the ground the lowest petals show their rims, where veins crowd into a bright scribble: few are lit there.
@@ -139,8 +146,16 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
           spill: Math.max(0, f - .55) / .45 * (1 - t) ** 2,
         }
       }
-      if (!tall && tier > 0) crownPetal(tier === 2, petal, { pos, pigment, glow, tissue, index })
-      else patch(pick(16, 8, 2), tier === 0 ? 12 : 6, petal, 'tip')
+      if (tall) patch(pick(16, 8, 2), tier === 0 ? 12 : 6, petal, 'tip')
+      else crownPetal(tier, (u, t) => {
+        const point = petal(u, t)
+        if (farCrown) {
+          const surface = crownSurface((s, v) => petal(s, v, true), u, t)
+          point.tint = surface.tint
+          rimNormals.push([pos.length / 3, surface.normal])
+        }
+        return vertex(point, u, t)
+      }, index)
     }
     // The nectar well and a ring of golden dewdrops.
     if (!tall && tier === 2) patch(12, 4, farCrownBud(axis(1)), 'both')
@@ -246,6 +261,13 @@ export function grow(kind: Kind, tier: Tier, seed: number, measure?: HardParts) 
   for (const [name, data] of Object.entries({ position: pos, pigment, glow, tissue }))
     geo.setAttribute(name, new T.Float32BufferAttribute(data, name === 'position' ? 3 : 4))
   geo.computeVertexNormals()
+  for (const [i, normal] of rimNormals) {
+    // Let the light follow the curl while keeping some of the broad blade's slope.
+    const face = new T.Vector3().fromBufferAttribute(geo.attributes.normal, i)
+    if (normal.dot(face) < 0) normal.negate()
+    normal.lerp(face, .35).normalize()
+    geo.attributes.normal.setXYZ(i, normal.x, normal.y, normal.z)
+  }
   geo.computeBoundingBox()
   return geo
 }
