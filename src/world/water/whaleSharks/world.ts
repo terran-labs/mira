@@ -228,14 +228,22 @@ export function planWorldWhaleSharks(data: TerrainData, s: WhaleSharkSea, o: Wha
   return drain(planWorldWhaleSharkSteps(data, s, o))
 }
 
+/** Cached plans per TerrainData so mountWhaleSharks and Tropic sea meet links share one plan (#1259). */
+const worldPlanCache = new WeakMap<TerrainData, Map<string, WhaleSharkPlan>>()
+
 /** The local swimmers and the migrating families consult the same settled chart. */
 export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o: WhaleSharkPlanOptions): Generator<SliceStep, WhaleSharkPlan> {
   const live = s.seaKind === 1 && !s.frozen && data.settings.dry <= 0 && hasMarineEcosystem(data)
+    && isFeaturePermitted(resolveBiomeContext({ settings: data.settings, layout: data.layout, sea: s.sea, seaKind: s.seaKind, seaFrozen: s.frozen }), 'fauna:whale-sharks')
   if (!live) {
     const empty = emptyPlan({ seed: data.seed, size: data.size, sea: s.sea }, o)
     yield* chartPassages(data, empty)
     return empty
   }
+  const cacheKey = `${s.sea}|${tropicWhaleLength.value}|${o.families}|${o.cycle}|${o.cruise}|${o.minDepth}|${o.adultLength}|${o.breaches}|${data.settings.look}|${data.settings.dry}`
+  let byKey = worldPlanCache.get(data)
+  const hit = byKey?.get(cacheKey)
+  if (hit) return hit
   const world = yield* whaleSharkWorldSteps(data, s)
   const site = Math.round(data.settings.look) === RECIPE_IDS.indexOf('archipelago')
     ? yield* findWhaleSiteSteps(data, world, tropicWhaleLength.value) : null
@@ -244,5 +252,7 @@ export function* planWorldWhaleSharkSteps(data: TerrainData, s: WhaleSharkSea, o
   plan.watch = reserve
   yield* vetPlanSteps(plan)
   yield* chartPassages(data, plan)
+  if (!byKey) worldPlanCache.set(data, byKey = new Map())
+  byKey.set(cacheKey, plan)
   return plan
 }

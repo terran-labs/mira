@@ -20,8 +20,9 @@ import { setDayClock } from '../../src/world/sky/dayCycle'
 import { sunDayLength, sunSpatialScale, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { buildGrottoLayout } from '../../src/world/terrain/Grottos'
-import { createGrove, MIRE_LOD, mireSites } from '../../src/world/terrain/mireFlora/grove'
+import { createGrove, MIRE_LOD } from '../../src/world/terrain/mireFlora/grove'
 import { lobeGrove } from '../../src/world/terrain/mireFlora/lobeGrove'
+import { mirePlants } from '../../src/world/terrain/mireFlora/planting'
 import { LodField } from '../../src/world/lod/lodTransitions'
 import { HeightSampler } from '../../src/world/terrain/sampler'
 import { structuralOccupancy } from '../../src/world/terrain/sceneryOccupancy'
@@ -330,7 +331,7 @@ it.each([13,16])('seats every frog on a plant that grows, on its own side of the
   const sampler = new HeightSampler(sharedTerrain(seed,settings)), {data} = sampler
   const waterAt = (x: number, z: number) => lavaSurfaceAt(data.lava,x,z,0)
   const grottos = [{x:40,z:-60}]
-  const grown = new Set(mireSites(sampler,waterAt,grottos).map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
+  const grown = new Set(mirePlants(sampler,waterAt,grottos).plants.map(p => p.kind+wrapCoord(p.x,data.size).toFixed(3)+','+wrapCoord(p.z,data.size).toFixed(3)))
   const {frogs,bank} = planMire({sampler,data,game:{} as Game,liquidHeightAt:waterAt,grove:{waterAt,grottos}})!
   expect(frogs.length).toBeGreaterThan(0)
   for (const p of frogs) {

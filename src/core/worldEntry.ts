@@ -109,11 +109,35 @@ export function reseatLift(
   if (!Number.isFinite(at.x + at.y + at.z) || !Number.isFinite(restHeight)) return 0
   const ground = terrain.supportBelow ? terrain.supportBelow(at.x, at.y, at.z) : terrain.heightAt(at.x, at.z)
   if (!Number.isFinite(ground)) return 0
+  return liftAbove(ground, at.y, rotation, restHeight)
+}
+
+function liftAbove(ground: number, y: number, rotation: { x: number; z: number }, restHeight: number): number {
   // Upright it needs its whole resting height; on its side or roof, less (its up axis's height).
   const upY = 1 - 2 * (rotation.x * rotation.x + rotation.z * rotation.z)
   const share = Number.isFinite(upY) ? Math.min(1, Math.max(RESEAT_TILTED_SHARE, upY)) : 1
   const stand = ground + Math.max(0, restHeight) * share
-  return at.y < stand - RESEAT_SQUAT ? stand - at.y : 0
+  return y < stand - RESEAT_SQUAT ? stand - y : 0
+}
+
+type RebuiltTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt' |
+  'spawnPoint' | 'materializationPoint' | 'afterRockRebuild' | 'rocksNear' | 'isInsideEnclosureAt'>
+
+/** A raised cliff can swallow the entire vehicle. Its hollow collider cannot push it back out (#1102). */
+function clearRebuiltRock(vehicle: Vehicle, terrain: RebuiltTerrain): void {
+  const { x, y, z } = vehicle.body.translation()
+  // The shells are open underneath. A tunnel below their buried feet is not inside the stone.
+  if (!terrain.rocksNear || !Number.isFinite(x + y + z) || y < terrain.heightAt(x, z) || terrain.isInsideEnclosureAt?.(x, y, z)) return
+  const ball = vehicle.zorb.active
+  const rotation = ball ? { x: 0, z: 0 } : vehicle.body.rotation()
+  const rest = ball ? vehicle.bottomOffset : vehicle.restHeight()
+  let top = -Infinity
+  for (const rock of terrain.rocksNear(x, z, 0)) {
+    // A ledge overhead counts only if the new stone actually intersects the vehicle.
+    if (rock.holds(x, y, z) || rock.holds(x, y - rest, z)) top = Math.max(top, rock.topAt(x, z))
+  }
+  const lift = liftAbove(top, y, rotation, rest)
+  if (lift > 0) vehicle.liftBy(lift)
 }
 
 /**
@@ -126,7 +150,7 @@ export function reseatLift(
  * player who has not gone anywhere (the owner's rule of 18 November 2026, AGENTS.md; #945: a
  * jet at 200 m was parked on the ground by another player's slider).
  */
-export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
+export function seatAfterRebuild(vehicle: Vehicle, terrain: RebuiltTerrain, entered: boolean, slot: number): void {
   if (entered) {
     const s = terrain.materializationPoint?.() ?? terrain.spawnPoint(slot)
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)
@@ -142,4 +166,5 @@ export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heigh
   // A parked vehicle is asleep in the physics. Ground that dropped away under it must wake it,
   // or it would hang in the air where the ground used to be.
   else vehicle.body.wakeUp()
+  terrain.afterRockRebuild?.(vehicle.body, () => clearRebuiltRock(vehicle, terrain))
 }

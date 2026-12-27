@@ -1,7 +1,9 @@
+import { runSliced } from '../../../core/sliced'
 import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 'three/webgpu'
-import type { System } from '../../../core/Game'
+import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
-import type { HeightSampler } from '../sampler'
+import { seaLevel } from '../../seaLevel'
+import type { HeightSampler, Vec3Like } from '../sampler'
 import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
@@ -21,6 +23,8 @@ export class MireFlora implements System {
   private retryAt = 0
   private grove?: ReturnType<typeof createGrove>
   private loading?: Promise<void>
+  /** The water level the pads float on. Undefined until they are planted. */
+  plantedSea?: number
   private readonly frustum = new Frustum()
   private readonly projection = new Matrix4()
 
@@ -29,7 +33,14 @@ export class MireFlora implements System {
     private entered: () => boolean, private grottos: () => readonly Site[],
     private level: Water, private sun: () => number,
     private world?: RAPIER.World,
+    private driver?: () => Vec3Like | undefined,
+    private caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>,
+    private game?: Game,
+    private drawn?: Water,
+    private blooms?: () => readonly { x: number; z: number }[],
   ) {}
+
+  get geckos() { return this.grove?.geckos }
 
   get floraSprings() {
     return this.grove?.floraSprings
@@ -68,6 +79,7 @@ export class MireFlora implements System {
     this.loading = undefined
     this.grove?.dispose()
     this.grove = undefined
+    this.plantedSea = undefined
   }
 
   rebuild() {
@@ -81,11 +93,24 @@ export class MireFlora implements System {
     this.ready = false
     if (Math.round(this.sampler.data.settings.look) !== LOOK_MIRE) return undefined
     const revision = this.revision
-    const task = import('./grove').then(({ createGrove }) => {
+    const task = import('./grove').then(async ({ createGrove, prepareGrove }) => {
       if (revision !== this.revision) return
       if (!this.entered()) { this.ready = true; return }
       this.retryAt = 0
-      this.grove = createGrove(this.scene, this.sampler, this.level, this.grottos(), this.world)
+      this.plantedSea = seaLevel()
+      const grottos = this.grottos()
+      const work = prepareGrove(this.sampler, this.level, grottos, this.drawn, this.blooms?.())
+      const self = this
+      await runSliced((function* () {
+        while (revision === self.revision) {
+          const part = work.next()
+          if (part.done) {
+            self.grove = createGrove(self.scene, self.sampler, self.level, grottos, self.world, self.caves, part.value, self.game, !!self.game)
+            return
+          }
+          yield
+        }
+      })(), 5)
     }).catch(err => {
       if (revision === this.revision) {
         this.ready = true
@@ -104,9 +129,11 @@ export class MireFlora implements System {
 
   async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>): Promise<void> {
     const task = this.startLoad()
-    if (!task) return
-    await task
-    await yieldFrame('Mire flora')
+    if (task) await task
+    if (this.game && this.grove) {
+      await this.grove.geckos.cover(this.driver?.() ?? this.camera.position, yieldFrame)
+    }
+    if (task) await yieldFrame('Mire flora')
   }
 
   *precompileMeshes(): Iterable<Mesh> {
@@ -125,7 +152,7 @@ export class MireFlora implements System {
     camera.updateMatrixWorld()
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
     frustum.setFromProjectionMatrix(projection, camera.coordinateSystem, camera.reversedDepth)
-    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum)
+    this.grove.update(dt, camera.position, this.sun(), camera.fov, frustum, this.driver?.())
   }
 
   dispose() { this.clear() }

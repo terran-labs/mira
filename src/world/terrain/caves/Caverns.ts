@@ -681,6 +681,16 @@ export class Caverns implements System {
     return true
   }
 
+  private readonly interiorFits = new Map<CavernPlacement, (rock: THREE.Mesh) => void>()
+
+  /** Fit small residents when rock is prepared, before it enters the scene. */
+  watchInterior(placement: CavernPlacement, fit: (rock: THREE.Mesh) => void) {
+    this.interiorFits.set(placement, fit)
+    const entry = this.entries.find(e => e.placement === placement)
+    if (entry) fit(entry.near?.rock ?? entry.far.rock)
+    return () => { if (this.interiorFits.get(placement) === fit) this.interiorFits.delete(placement) }
+  }
+
   private disposePrepared(prepared: PreparedNearMeshes | null): void {
     if (!prepared) return
     prepared.near.ground.geometry.dispose()
@@ -1019,6 +1029,7 @@ export class Caverns implements System {
   ): Generator<void, PreparedNearMeshes> {
     const submerged = isSubmergedCavern(entry.placement)
     const near = yield* this.buildLevelMeshes(volume, entry.placement, nearVoxel(entry.placement), wx, wz, !this.lazyNear, Boolean(entry.placement.outletPilot), submerged, false)
+    this.interiorFits.get(entry.placement)?.(near.rock)
     const sunShare = entry.far.ground.userData.caveSunShare
     if (sunShare !== undefined) {
       near.ground.userData.caveSunShare = sunShare
@@ -1178,6 +1189,7 @@ export class Caverns implements System {
   private addFarEntry(c: CavernPlacement, farVol: CavernVolume): CavernEntry {
     this.stats.ms += farVol.ms
     const far = drain(this.buildLevelMeshes(farVol, c, 2, c.centreX, c.centreZ, true, Boolean(c.outletPilot), isSubmergedCavern(c)))
+    this.interiorFits.get(c)?.(far.rock)
     this.stats.far += (farVol.ground.indices.length + farVol.rock.indices.length) / 3
     const top = far.ground.geometry.boundingBox!.max.y
     const lodD = LOD_DISTANCE + c.clearRadius
