@@ -4,6 +4,8 @@ import { fastNoise3 } from '../../../core/shaderF16'
 import { roles, isBelly, type Pulse } from '../../../audio/geckoJam'
 import { lodDitherKeep } from '../../lod/lodFadeNode'
 import { applyCurve } from '../../curve'
+import { hotExposureNode } from '../../../vehicles/skins/hotExposure'
+import { fitPool } from './geckoLight'
 import type { Circle } from './geckoSites'
 
 const { cos, sin, PI } = Math
@@ -73,14 +75,19 @@ export function mossWave(beat: Pulse, out: T.Vector3) {
     .5*beat.bass*cos(beat.wave), .5*beat.bass*sin(beat.wave))
 }
 
-export function createMoss(scene: T.Scene, sites: Circle[], random: () => number, mobile: boolean) {
+export function createMoss(scene: T.Scene, sites: Circle[], random: () => number, mobile: boolean, night: T.Node<'float'>) {
   const wave = uniform(new T.Vector3())
   const mat = new T.MeshStandardNodeMaterial({ name: 'Mire moss', vertexColors: true, roughness: 1 })
   const tip = attribute<'float'>('mossTip','float')
   const phase = attribute<'vec3'>('mossPhase','vec3')
   const hue = attribute<'vec3'>('mossHue','vec3')
-  mat.colorNode = vec3(fastNoise3(positionGeometry.mul(48)).mul(.28).add(.93))
-  mat.emissiveNode = hue.mul(tip.mul(phase.dot(wave)).mul(2.35))
+  const grain = fastNoise3(positionGeometry.mul(48)).mul(.28).add(.93)
+  mat.colorNode = vec3(grain)
+  const pulse = phase.dot(wave)
+  // Scatter a little tip light into the green velvet, strongest at the crown.
+  const velvet = attribute<'vec3'>('color','vec3').mul(2).add(.24)
+  const spill = velvet.mul(grain).mul(positionGeometry.y.add(.18)).mul(pulse.mul(.12).add(.21))
+  mat.emissiveNode = hue.mul(tip.mul(pulse).mul(2.35)).add(hue.mul(spill).mul(night).mul(hotExposureNode()))
   applyCurve(mat, 'instance')
   mat.maskNode = lodDitherKeep(uniform(1).onObjectUpdate(({object}) => Number(object?.userData.fade ?? 1)))
   const tips = Array.from({length:12}, (_,i) => [2.39996*i, .12+.78*Math.sqrt(random()),
@@ -131,6 +138,7 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
     scene.add(mesh)
     return mesh
   })
+  const pools = sites.map((): T.Matrix4[] => [])
   function* plant() {
     geometry = cushion(tips,mobile,false)
     geometry.setAttribute('mossHue',far.getAttribute('mossHue'))
@@ -148,13 +156,17 @@ export function createMoss(scene: T.Scene, sites: Circle[], random: () => number
         matrix.compose(new T.Vector3(x,ground(u,v)-site.y-.015,z),rot,scale.set(w,w,w*.78))
         mesh.setMatrixAt(j,matrix)
       }
+      for (const index of centres) {
+        const {x,z} = patches[index]
+        pools[i].push(fitPool(site,x,z))
+      }
     }
   }
   const warm = new T.InstancedMesh(far,mat,1)
   warm.visible = warm.frustumCulled = false
   scene.add(warm)
   return {
-    pads, wave, plant, centres,
+    pads, pools, wave, plant, centres,
     detail(mesh: T.InstancedMesh, distance: number) {
       if (geometry) mesh.geometry = distance > (mesh.geometry === far ? 14 : 16) ? far : geometry
     },

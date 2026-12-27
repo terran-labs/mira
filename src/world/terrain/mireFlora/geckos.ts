@@ -232,7 +232,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   }
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
-  const moss = createMoss(scene, sites, random, mobile)
+  const moss = createMoss(scene, sites, random, mobile, palette.moss.night)
   const band = new LateJob(measured(moss.plant()))
   // One shared time budget for the work left after the cover.
   const remaining = new LateJob((function* () {
@@ -261,7 +261,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }))
       return { x,y,z,a,role,resident,tilt,feet,size }
     })
-    return { site, pads, players }
+    return { site, pads, players, pools: moss.pools[index] }
   })
   const residents = [...stages.flatMap(s => s.players.map(p => p.resident)), ...climbs.map(c => c.resident)]
   const wildlife = geckoWildlife(game,residents,sites,size,resolvedQualityProfile() === 'mobile')
@@ -378,7 +378,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       }
       wildlife.contact(dt, seconds)
       batch.sync()
-      lightBank(cast.length,stage?.pads,moss.centres,moss.wave.value)
+      lightBank(cast.length,stage,moss.centres,moss.wave.value)
       footShadows()
     },
     dispose() {
