@@ -12,7 +12,7 @@
 import * as THREE from 'three/webgpu'
 import type { Game, System } from '../../core/Game'
 import { qualityProfile } from '../../core/quality'
-import { drain, nextFrame } from '../../core/sliced'
+import { drain, LateJob } from '../../core/sliced'
 import { CAST, hasCast, type CastFamily, type CastMember } from '../../world/creatures/cast'
 import { MEET_ANIMALS } from '../../world/meetLinks'
 import { placeOf } from '../../world/creatures/chain'
@@ -102,8 +102,6 @@ const ROUND_LOOKS = 24
 /** How far above the animal the game's camera may be, metres: somewhere among them is every level of every animal. */
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
-/** How many frames a family that is sculpted in play is waited for. */
-const LATE = 3600
 
 const worlds = new Map<string, { data: TerrainData; sampler: HeightSampler; leads: LeadKeeper }>()
 /** Make this planet the world in force, and its ground. The ground is kept: a second animal of the same world opens at once. */
@@ -137,6 +135,16 @@ export function homesOf(family: CastFamily): string[] {
 /** Who is looked for only when a visitor asks for them: whoever a link can name, and the boobies, whose beach is found by theirs. */
 const ASKED = [...MEET_ANIMALS, 'booby']
 
+/**
+ * The manatees and the glass birds are sculpted once the world is in view, two milliseconds a frame so that a driver
+ * feels nothing. Here nobody is driving, and that would be seconds of an empty stand: during `frames` it is done at once.
+ */
+function sculptNow(frames: () => void): void {
+  const { sliced } = LateJob.prototype
+  LateJob.prototype.sliced = function (this: LateJob) { this.now(); return Promise.resolve() }
+  try { frames() } finally { LateJob.prototype.sliced = sliced }
+}
+
 /** One family of animals, mounted as a world mounts it. */
 async function mountFamily(id: string, world: string, phone: boolean) {
   const { data, sampler, leads } = groundOf(world), scene = new THREE.Group(), camera = new THREE.PerspectiveCamera()
@@ -162,17 +170,15 @@ async function mountFamily(id: string, world: string, phone: boolean) {
     for (const cover of covers) await cover.warmCpuDuringBatch?.(async () => {})
     /** Bring everybody to time `t` of the room's clock. A step longer than play ever takes makes a family read the clock afresh. */
     const run = (t: number, dt = 1) => { clock = t; seconds += dt; setDayClock(() => clock); cast.update(seconds) }
-    // The manatees and the glass birds are sculpted once the world is in view, a piece a frame, and none of a family is
-    // drawn before all of them are ready and the camera is near. The birds wait for their glass to have been drawn as well.
-    game.worldInView = !drawnBy(scene).size
-    const drawn = () => [...drawnBy(scene).values()].some(shown)
-    for (let frame = 1; game.worldInView && frame < LATE && !drawn(); frame++) {
-      let near = false
-      forEachWildlife((x, y, z) => { if (!near) camera.position.set(x, y + 3, z); near = true })
-      camera.updateMatrixWorld()
-      run(EPOCH + frame / 60, 1 / 60)
-      scene.traverse(node => { if (node.name === 'Wildlife glass warm-up') (node.onAfterRender as () => void)() })
-      await nextFrame()
+    if (!drawnBy(scene).size) {
+      game.worldInView = true
+      sculptNow(() => {
+        // One frame to be sculpted in, one for the birds' glass to have been drawn before it, and one to be seen in.
+        for (let frame = 1; frame <= 3; frame++) {
+          run(EPOCH + frame / 60, 1 / 60)
+          scene.traverse(node => { if (node.name === 'Wildlife glass warm-up') (node.onAfterRender as () => void)() })
+        }
+      })
     }
     return { cast, scene, camera, sampler, run }
   } finally { profile.value = before }

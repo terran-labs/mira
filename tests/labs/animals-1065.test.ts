@@ -99,7 +99,7 @@ describe('on the stand', () => {
       model.object.traverse(node => { if ((node as THREE.SkinnedMesh).isSkinnedMesh && seen(node)) coats.push(node.name) })
       expect(coats, value).not.toEqual([])
     }
-  }, 60_000)
+  })
 
   // The carrier's trunk was offered as an animal, and penguins of a longer file than this world has, who are never drawn.
   // And one that swims is lit under water, though it comes up to breathe; a seal on the sea ice is not.
