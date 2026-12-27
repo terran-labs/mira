@@ -76,9 +76,9 @@ for (const mobile of [false, true]) {
         expect(MALLET_HEAD.clone().sub(MALLET_GRIP).normalize().dot(along)).toBeCloseTo(1)
         // A ray from either side of the shaft's bottom seam should almost
         // meet the same point on each notch. Both cuts must carry the shaft.
-        for (const x of [.435, .575]) for (const offset of [-.0001, .0001]) {
-          const support = contact(cradle, new V(x, 1, at.z + offset), new V(0, -1, 0))
-          const underside = contact(mallet, new V(x - at.x, -.2, offset), new V(0, 1, 0))
+        for (const x of [.185, .325]) for (const offset of [-.0001, .0001]) {
+          const support = contact(cradle, new V(at.x + x, 1, at.z + offset), new V(0, -1, 0))
+          const underside = contact(mallet, new V(x, -.2, offset), new V(0, 1, 0))
           expect(Math.abs(support.y - (at.y + underside.y))).toBeLessThan(.001)
         }
       } finally {
