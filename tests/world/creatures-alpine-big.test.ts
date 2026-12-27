@@ -556,7 +556,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
               draw(other, t, cars)
               other.frames.forEach(({ body: p }, i) => {
                 const q = lead.frames[i].body
-                expect([p.x,p.z,p.yaw,p.feet], label + ' rejoin ' + [i,hz,t]).toEqual([q.x,q.z,q.yaw,q.feet])
+                expect.soft([p.x,p.z,p.yaw,p.feet], label + ' rejoin ' + [i,hz,t]).toEqual([q.x,q.z,q.yaw,q.feet])
               })
               shared++
             }
@@ -598,14 +598,14 @@ it('keeps every elk within its gait and clear of cars, including across a room r
             expect(Math.hypot(p.x-m.x,p.z-m.z)).toBeGreaterThan(second!.hull)
             detours++
           }
-          if (label === 'brake' && t === 55) expect(lead.frames.every(f => f.body.feet.every(p => p.stance))).toBe(true)
-          if (label === 'brake' && t === 81) expect(lead.frames.every(f => f.body.drink > 0)).toBe(true)
+          if (label === 'brake' && t === 55) expect.soft(lead.frames.map(f => f.body.feet.every(p => p.stance))).toEqual([true,true,true,true])
+          if (label === 'brake' && t === 81) expect.soft(lead.frames.map(f => f.body.drink > 0)).toEqual([true,true,true,true])
           previous = cars
         }
         if (detour) expect(records.some(e => e.after === records[0].start)).toBe(true)
         for (const [i, m] of group.members.entries()) {
           const p = lead.frames[i].body
-          expect(Math.hypot(p.x-m.x,p.z-m.z), label + ' home ' + i).toBeLessThan(1e-5)
+          expect.soft(Math.hypot(p.x-m.x,p.z-m.z), label + ' home ' + i).toBeLessThan(1e-5)
         }
       }
       for (const [x,z,hull] of [[8,0,2.1],[19,2.25,1.2],[8,0,1.2],[6,0,2.4]]) {

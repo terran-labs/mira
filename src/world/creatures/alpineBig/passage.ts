@@ -48,7 +48,7 @@ export function crosses(v: WorldPerson, size: number, reach: number,
 /** Keep the approved trail, shortening it from the lake end. Come home on
  * those same prints, with the ordinary planted turn and original arrival.
  * No leg in the world's timetable is edited. */
-function shorten(m: CreatureMember, cutoff: number, skipLap: boolean) {
+function shorten(m: CreatureMember, cutoff: number, skipLap: boolean, turnAt: number) {
   const out = m.legs[m.legs.length-2], back = m.legs[m.legs.length-1]
   const home = pathSeat(back.path, true, { x: 0, z: 0, hx: 1, hz: 0 })
   if (cutoff === Infinity) return { ...m, ...home, legs: m.legs.slice(-2) }
@@ -66,9 +66,9 @@ function shorten(m: CreatureMember, cutoff: number, skipLap: boolean) {
     if (here.turn) here.turn.start = here.start - span(here.turn) - .1
     legs.push(there, here)
   } else if (out.turn) {
-    // Even the last calf, still on its meadow prints, must turn its
-    // feet towards the lake before it can resume the walk.
-    legs.push(out.turn)
+    // Turn both calves together while the file is stopped. The trailing
+    // calf need not keep stepping round after the others have settled.
+    legs.push({ ...out.turn, start: Math.min(out.turn.start, turnAt) })
     const p = out.path
     const face = turnOnSpot(m.spec, home.x, home.z, p.hx[0], p.hz[0], home.hx, home.hz, 0)
     if (face) {
@@ -133,7 +133,7 @@ function refuge(group: CreatureGroup, cars: readonly WorldPerson[], size: number
 // A hold is an ordinary aside with the same origin and destination. Its
 // return follows the tested trail to water. The general detour grid stops
 // short of the wet edge, so it cannot supply that last part of the walk.
-function resume(m: CreatureMember, e: CreatureEvent, arrival: number) {
+function resume(m: CreatureMember, e: CreatureEvent, arrival: number, turnAt: number) {
   const out = m.legs[m.legs.length-2], back = m.legs[m.legs.length-1]
   const k = print(out, e.x, e.z)
   if (k < 0 || k >= out.path.n-1 || arrival >= (back.turn ?? back).start) return
@@ -148,7 +148,7 @@ function resume(m: CreatureMember, e: CreatureEvent, arrival: number) {
     first.to = 0
     if (first.start + span(first) > walk.start) return
     legs.push(first)
-  } else walk.turn = out.turn
+  } else if (out.turn) walk.turn = { ...out.turn, start: Math.min(out.turn.start, turnAt) }
   legs.push(walk, back)
   return { ...m, legs }
 }
@@ -158,6 +158,8 @@ function resume(m: CreatureMember, e: CreatureEvent, arrival: number) {
 export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size: number,
   clock: (t: number) => number = t => t % group.cycle) {
   const { members } = group, centre = members[0]
+  const turnAt = Math.min(...members.filter(m => m.legs.length > 2)
+    .map(m => m.legs[m.legs.length-2].turn?.start ?? Infinity))
   const cars: WorldPerson[] = []
   const holds: ({ end: number; member: CreatureMember } | undefined)[] = []
   let signature = '', shown = NaN, last = NaN
@@ -165,7 +167,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
   let dirty = false
   function accept(e: CreatureEvent) {
     if (!e.from || e.after || e.x !== e.from[0] || e.z !== e.from[1]) return false
-    const member = resume(members[e.member], e, clock(e.end))
+    const member = resume(members[e.member], e, clock(e.end), turnAt)
     if (!member) return false
     holds[e.member] = { end: e.end, member }
     dirty = true
@@ -189,7 +191,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       const end = Math.ceil((start + 10 + delay + span(walk))*64)/64
       const e: CreatureEvent = { plan: key, group: 0, member: i, kind: CREATURE_ASIDE,
         start, end, who: car.id, x, z, from: [x,z] }
-      if (!creatureTripFits(e) || !resume(m, e, clock(end))) return
+      if (!creatureTripFits(e) || !resume(m, e, clock(end), turnAt)) return
       records.push(e)
     }
     for (const e of records) {
@@ -220,7 +222,7 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     if (!skipLap && cutoff === Infinity) return
     // They browse on dry ground when they have stopped short of water.
     const stops = cutoff === Infinity ? group.stops : group.stops.map(s => ({ ...s, activity: 'graze' as const }))
-    return { ...group, stops, members: members.map(m => shorten(m, cutoff, skipLap)) }
+    return { ...group, stops, members: members.map(m => shorten(m, cutoff, skipLap, turnAt)) }
   }
   function advance(t: number, phase: number, vehicles: readonly WorldPerson[], away = 0) {
     cars.length = 0
