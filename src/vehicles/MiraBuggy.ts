@@ -1581,6 +1581,9 @@ export class MiraBuggy extends Vehicle {
         BUGGY_VOL_Q.probe = this.botDriven ? BUGGY_BOT_PROBE : BUGGY_PROBE
         BUGGY_VOL_Q.widthScale = widthScale
         BUGGY_VOL_Q.filterGroups = buggyGroups
+        // A nose-up impact turns chassis down toward the wall. Reject vertical faces before
+        // choosing among the tread hits so the wheel can still find the floor below it (#1121).
+        BUGGY_VOL_Q.minNormalY = this.chassis === BUGGY_CHASSIS ? 0.1 : -Infinity
         BUGGY_VOL_Q.groundMin = omniSuspensionGroundMin(0.2, this.omniTireContacts > 0 || this.omniContactHold > 0)
         BUGGY_VOL_Q.botDriven = this.botDriven
         BUGGY_VOL_Q.smoother = this.contactNormals
