@@ -7,6 +7,7 @@ import { LANE, type HaulOut } from './site'
 const { sin, cos, PI, hypot, max, min } = Math
 export const ROUND = 270
 const HALF = ROUND / 2
+const HOME = 112 // Last swimmer settles. The next departure is at HALF.
 const LAND = 5.15
 const sat = ease
 export interface WalrusPlace {
@@ -57,14 +58,15 @@ const contact: Key[] = [
   [86, 'pull'],
   [92, 'settle'],
   [96, 'stand'],
-  [112, 'nest'],
+  [HOME, 'nest'],
 ]
 const step = (phase: number) => 0.5 - 0.5 * cos(phase * PI * 2)
 function posture(p: WalrusPlace, t: number, i: number) {
-  if (t >= 112 || i === 1) {
+  if (t >= HOME || i === 1) {
     p.from = 'nest'
     p.to = i === 3 ? 'lean' : 'rest'
-    p.blend = i === 1 ? step(t / HALF) : step((t - 112) / (ROUND - 112))
+    // Both shared naps have the same pose. Lean in while the other lane swims.
+    p.blend = i === 1 ? step(t / HALF) : step(sat(HALF, HALF + HOME, t))
     return
   }
   for (let j = 1; j < contact.length; j++) {
@@ -85,7 +87,7 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     side = bull ? -1 : 1,
     scale = sizes[i]
   const t = (p.phase = (((seconds + h.phase + (i >= 2 ? HALF : 0)) % ROUND) + ROUND) % ROUND)
-  const away = cow ? 0 : sat(0, 8, t) * (1 - sat(102, 112, t))
+  const away = cow ? 0 : sat(0, 8, t) * (1 - sat(102, HOME, t))
   const afloat = cow ? 0 : sat(13, 24, t) * (1 - sat(72, 85, t))
   const circle = cow ? 0 : sat(39, 58, t)
   const turn = circle + (cow ? 0 : sat(94, 103, t))
@@ -121,7 +123,7 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     // Swing out of the way before coming in to lean against her side.
     const close = sat(23, 27, t) * sat(74, 70, t)
     v += (0.656 + 0.018 * step(t / 15)) * cos((p.ride * PI) / 2) + 0.56 * spread * (1 - close) + 1.145 * around
-    u += 0.12 + 0.07 * step(t / 18)
+    u += 0.12 + 0.07 * step((8 * t) / HALF)
     if (t >= 24 && t <= 72) {
       p.from = 'swim'
       p.to = 'ride'
@@ -142,7 +144,7 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
     const lift = sin((p.ride * PI) / 2)
     p.y += (0.64 - 0.23 * sizes[2] + 0.23 * scale) * lift
   }
-  p.act = cow || t >= 112 ? 'rest' : p.ride > 0.5 ? 'ride' : t < 14 ? 'shuffle' : t < 74 ? 'swim' : t < 94 ? 'haul out' : 'settle'
+  p.act = cow || t >= HOME ? 'rest' : p.ride > 0.5 ? 'ride' : t < 14 ? 'shuffle' : t < 74 ? 'swim' : t < 94 ? 'haul out' : 'settle'
   return p
 }
 
@@ -161,17 +163,36 @@ function space(p: WalrusPlace, scale: number, v: WorldPerson, size: number) {
 export function walrusClock() {
   let shown = NaN,
     previous = NaN,
-    home: HaulOut | undefined
+    home: HaulOut | undefined,
+    changed = -Infinity
   const one = place(),
-    next = place()
-  return (h: HaulOut, now: number, vehicles: readonly WorldPerson[]) => {
+    next = place(),
+    before = sizes.map(() => 0)
+
+  // Only warmth distinguishes the two naps. Remember the departing half
+  // even if the wait ends while the family is outside the camera.
+  function join(h: HaulOut, now: number, halves: number) {
+    if (halves % 2) {
+      changed = now
+      for (let i = 0; i < sizes.length; i++) before[i] = walrusAt(h, i, shown, one).warm
+    }
+    shown += halves * HALF
+  }
+
+  function warmth(i: number, p: WalrusPlace, now: number) {
+    return p.warm + (before[i] - p.warm) * (1 - ease(0, 3, now - changed))
+  }
+
+  function tick(h: HaulOut, now: number, vehicles: readonly WorldPerson[]) {
     if (previous === now && h === home) return shown
+    const lag = max(0, previous - shown)
     const dt = now - previous
     previous = now
     const reset = h !== home || !(dt >= 0 && dt < 1)
     if (reset) {
       home = h
       shown = now
+      changed = -Infinity
       // A guest may arrive with the car already across the lane. Only
       // before the first picture, walk the route back to clear water.
       if (vehicles.length) {
@@ -199,12 +220,27 @@ export function walrusClock() {
       }
     }
     if (reset) return shown
-    // Recover the shared clock only in the quiet part of the round.
-    // The swim and climb keep their normal speed after any delay.
+    // Never change the speed of a swim or climb to recover room time.
     const phase = (((shown + h.phase) % HALF) + HALF) % HALF
-    const spare = sat(112, 118, phase) * sat(134, 129, phase)
-    const behind = (now - shown - dt) % ROUND
-    shown += (dt + spare * min(dt * 2, max(0, behind))) * pace
+    if (pace === 1 && lag > 0 && phase >= HOME && phase < HALF - 1) {
+      const halves = Math.floor(lag / HALF)
+      const remaining = lag - halves * HALF
+      if (remaining > 30) {
+        // The room will reach this same pose in less than half a round.
+        // Sighs and scratches keep running on real time during the wait.
+        if (remaining + dt < HALF) return shown
+        join(h, now, halves + 1)
+        shown = now
+      } else {
+        if (halves) join(h, now, halves)
+        // Two quiet windows can absorb thirty seconds. Stay clear of launch.
+        const gain = min(3 * dt * sat(HOME, HOME + 1, phase), HALF - phase - dt)
+        shown = remaining <= gain ? now : shown + dt + gain
+      }
+    } else {
+      shown += dt * pace
+    }
     return shown
   }
+  return Object.assign(tick, { warmth })
 }

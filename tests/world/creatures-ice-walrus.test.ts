@@ -127,6 +127,45 @@ it('stops the return in the water for a parked hull, then finishes without jumpi
   expect(p.act).toBe('rest')
 })
 
+it.each([100, 135, 200])('shares the round with a fresh arrival after a %i second wait', (wait) => {
+  const clock = walrusClock()
+  const parked = [{ id: 7, x: 1, z: -LANE, y: 0, hull: 2.6 }]
+  const group = sizes.map(() => place())
+  const heat = sizes.map(() => 0)
+  // Start in open water. By 90 s the bull has stopped at the parked car.
+  const leave = 90 + wait
+  let at = 0,
+    biggestStep = 0,
+    biggestFlush = 0
+  for (let frame = 0; frame <= (leave + 300 - 50) * 20; frame++) {
+    const now = 50 + frame / 20
+    const previous = at
+    at = clock(bank, now, now < leave ? parked : [])
+    if (now === leave) expect(now - at).toBeGreaterThanOrEqual(wait)
+    for (let i = 0; i < group.length; i++) {
+      const p = group[i]
+      const { x, y, z, act } = p
+      walrusAt(bank, i, at, p)
+      const warmth = clock.warmth(i, p, now)
+      if (frame) {
+        if (at - previous > 1 && (act !== 'rest' || p.act !== 'rest')) throw Error('Skipped a swim at ' + now)
+        biggestStep = Math.max(biggestStep, Math.hypot(x - p.x, y - p.y, z - p.z))
+        biggestFlush = Math.max(biggestFlush, Math.abs(heat[i] - warmth))
+      }
+      heat[i] = warmth
+    }
+  }
+  expect(biggestStep).toBeLessThan(0.5 + 1.5 / 20)
+  expect(biggestFlush).toBeLessThan(0.04)
+  const fresh = walrusClock()(bank, leave + 300, [])
+  expect(at).toBe(fresh)
+  for (let i = 0; i < group.length; i++) {
+    const guest = walrusAt(bank, i, fresh, place())
+    expect(group[i]).toEqual(guest)
+    expect(heat[i]).toBeCloseTo(guest.warm)
+  }
+})
+
 it('waits for the room before looking over and repeats the gesture for a late visitor', () => {
   const sent: CreatureEvent[] = []
   const visitor = { id: 3, x: 4, y: 0.9, z: 13 }

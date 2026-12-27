@@ -217,7 +217,7 @@ export function walrusLife(
         }
         root.userData.level = d > (levels[1] * reach) ** 2 ? 2 : d > (levels[0] * reach) ** 2 ? 1 : 0
         root.rotation.y = p.yaw
-        heat.value.setComponent(i, p.warm)
+        heat.value.setComponent(i, clock.warmth(i, p, t))
         animate!(p, t, glance(p, h.size, i, t, visit), h)
         if (dt > 0) sync(a, fit, p.y + lift + 0.54 * sizes[i] * (1 - p.water), dt, now, moving, mobile)
         if (!trail || root.userData.level === 2) continue
