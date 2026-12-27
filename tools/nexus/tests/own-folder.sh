@@ -2,7 +2,7 @@
 # home, and 37 GiB of tests had piled up there by 25 December 2026. So a test gets its folders in $NEXUS_OUT, or in $TMPDIR when it runs by hand, and
 # they go when it ends. NEXUS_KEEP_TEST=1 leaves them, to look into one that failed. The name is read only: a test cannot turn it to another folder.
 NEXUS_TEST_FOLDER="$(command mktemp -d "${NEXUS_OUT:-${TMPDIR:-/tmp}}/nexus-test.XXXXXX")" && NEXUS_TEST_FOLDER="$(cd "$NEXUS_TEST_FOLDER" && pwd -P)" || exit 1; readonly NEXUS_TEST_FOLDER
-# NEXUS_TEST_LINK=1 gives each test its folders as links to the real ones, as our home folder on Nexus is one since 27 December 2026.
+# NEXUS_TEST_LINK=1 gives each test its folders as links to the real ones, as our home folder on Nexus is one.
 mktemp() {
   [ "$*" = -d ] || { command mktemp "$@"; return; }
   local d; d="$(command mktemp -d "$NEXUS_TEST_FOLDER/XXXXXX")" || return

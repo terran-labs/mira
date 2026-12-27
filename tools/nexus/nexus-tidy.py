@@ -60,7 +60,7 @@ import nexus_keep
 import nexus_space
 
 HOME = Path.home()
-REAL = Path(os.path.realpath(HOME))  # on Nexus the home folder is a link to a disk of our own since 27 December 2026
+REAL = Path(os.path.realpath(HOME))  # the home folder may be a link, as on Nexus, where it leads to a disk of its own
 OUT, ROOT = HOME / 'mira-out', HOME / 'mira-queue'
 RESULTS = ROOT / 'results'
 BUILDS = HOME / 'mira-builds'

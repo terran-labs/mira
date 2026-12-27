@@ -119,4 +119,4 @@ ok 'a cleaning that hangs is ended, and the job beside it is not touched' '[ "$(
 echo 'raise SystemExit("no")' > "$H/mira-runner/nexus-tidy.py"; J after 1; ( seen '[ -e "$Q/done/after.json" ]'; queue drain ) & queue work --hours 0.01 --memory 40 > "$H/fails.log"; wait
 ok 'nor by one that fails' '[ "$(rc after)" = 0 ]'
 export HOME="$REAL_HOME"
-chflags -R nouchg "$H"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi
+chflags -R nouchg "$H/"; if [ "$F" = 0 ]; then rm -rf "$H"; echo "SPACE TEST PASS $T/$T"; else echo "SPACE TEST FAIL $((T - F))/$T"; exit 1; fi

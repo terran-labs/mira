@@ -189,5 +189,5 @@ PY
 RC=$?; ok 'a run that is cut off at the seventh has put five in place, measured our home folder and remembers which have no picture' '[ "$RC" = 9 ] && [ "$(thin_ones)" = $((WAS + 5)) ] && [ -e "$Q/space.json" ] && grep -q "$bare.tgz" "$Q/tidy-bare.json"'
 NEXUS_TIDY_THIN_FOR_S=0.000001 tidy > "$H/budget.txt"; ok 'one whose time is up ends with what it has begun' '[ "$(thin_ones)" = $((WAS + 6)) ] && grep -q "their turn comes with the next run" "$H/budget.txt"'
 tidy > "$H/rest.txt"; ok 'and the next one does the rest, with nothing left lying about' '! ls "$R" | grep -q "^${P}2.*tgz" && ! grep -q "their turn" "$H/rest.txt" && [ -z "$(ls -A "$R" | grep "^\..*thin")" ]'
-export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}"
+export HOME="$REAL_HOME"; chflags -R nouchg "${H:?}/"
 if [ "$F" = 0 ]; then rm -rf "${H:?}"; echo "THIN TEST PASS $T/$T"; else echo "THIN TEST FAIL $((T - F))/$T"; exit 1; fi
