@@ -51,7 +51,7 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
   const { fore, hipX, hipY:h, footX:x, footZ:z, ankle } = spec
   const length = chip ? (fore ? .016 : .034) : (fore ? .033 : .088)
   const breadth = chip ? (fore ? .006 : .008) : (fore ? .012 : .017)
-  const w = h * (fore ? .175 : .37)
+  const w = h * (fore ? .157 : .34)
   const knee = .6*elbow.x + .4*x
   const y = Math.max(wrist.y + .12*h, Math.min(.56*h, elbow.y))
   // The folded knee sits directly above the toes. A diagonal division here
@@ -61,9 +61,9 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
   ])
   body.over(grip)
   const sections = [
-    [hipX*.75+knee*.25,.74*h,z*1.09,Math.max(.012,w*1.39),w*1.06],
-    [knee,y,z*1.12,w*1.15,w*.95],
-    [knee*.66+wrist.x*.34,y*.63+wrist.y*.37,z,w*.93,w*.8],
+    [hipX*.75+knee*.25,.66*h,z*1.04,Math.max(.012,w*1.31),w*1.01],
+    [knee,y,z*1.06,w*1.15,w*.94],
+    [knee*.66+wrist.x*.34,y*.63+wrist.y*.37,z,w*.89,w*.8],
     [knee*.28+wrist.x*.72,y*.26+wrist.y*.74,z,w*.68,w*.58],
     [wrist.x,wrist.y,wrist.z,w*.51,w*.5],
     [(wrist.x+x)/2,(wrist.y+2*ankle)/2,z,breadth*.78,breadth*.76],
@@ -74,7 +74,7 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
     [x+length*.84,ankle*.62,z,ankle*.61,breadth*.84],
     [x+length,ankle*.46,z,ankle*.26,breadth*.35],
   ]
-  const profile = body.mobile ? sections.filter((_,i)=>i!==3 && i!==5 && i!==9) : sections
+  const profile = body.mobile || chip ? sections.filter((_,i)=>i!==3 && i!==5 && i!==9) : sections
   body.limb(socket, profile, (p,top,side,t) => {
     const turn = smooth(2-p.y/ankle,0,1) * Math.PI/2
     const radius = p.y > ankle ? ankle*1.12 : p.y < ankle*.5 ? ankle*.26 : p.y*.985
@@ -82,7 +82,7 @@ function paw(body: Sculpt, leg: Leg, chip: boolean, tint: THREE.Color) {
       p.x += top * radius * (Math.cos(turn)-1)
       p.y += top * radius * Math.sin(turn)
     }
-    p.y += .1*h*side*Math.sign(z)*(1-smooth(t,0,.27))
+    p.y += .17*h*side*Math.sign(z)*(1-smooth(t,0,.27))
     return mix(tint, chip ? fawn : cream, .12+.58*smooth(t,.15,1))
   }, {rings:8,nearRings:body.mobile ? 7 : 10,steps:1,fixedUp:[1,0,0]})
 }
@@ -197,6 +197,14 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
       way:new V(.8,.76,0),soft:chip ? .022 : .047},
   ])
   const { skin,legs,sockets,joints } = smallLegs(back,specs,chest,hips)
+  // Open the side of the flank above the folded knee. With a narrow hole
+  // beneath the belly the outer thigh turns back into the body at takeoff.
+  for (const {socket,spec} of legs) {
+    socket.at.y = spec.hipY*.66
+    socket.at.z = spec.footZ
+    socket.along = spec.hipY*(spec.fore ? .32 : .55)
+    socket.across = spec.hipY*(spec.fore ? .29 : .48)
+  }
   const body = new Sculpt(ctx,root,'Valley coat',false,skin)
   const eye = chip ? new V(.081,.079,.028) : new V(.122,.201,kit ? .061 : .056)
   const shape = chip ? [
@@ -215,10 +223,10 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
     [.144,.182,0,.055,.052],[.163,.168,0,.037,.041],
     [.177,.165,0,.021,.03],[.183,.167,0,.009,.017],
   ]
-  // Twenty samples around the far chipmunk keep one vertex on the centre of
-  // each stripe and each pale gap. An offset of half a sample loses the bands.
+  // Sample the dorsal stripe on the centreline at every distance. The finest
+  // pairs of stripes blend together on the far silhouette.
   body.loft(shape,pelt(kind,eye),{sockets,fixedUp:[0,1,0],steps:2,
-    rings:chip ? 59 : 21,nearRings:chip ? (ctx.mobile ? 28 : 30) : (ctx.mobile ? 18 : 22),
+    rings:chip ? 47 : 21,nearRings:chip ? (ctx.mobile ? 28 : 30) : (ctx.mobile ? 18 : 22),
     farRings:chip ? undefined : 8,grain:chip ? 3 : 2})
   for (const leg of legs) paw(body,leg,chip,chip ? russet : kit ? silver : agouti)
 
@@ -243,7 +251,7 @@ export function valleyHopper(ctx: Coat, root: THREE.Group, kind: Kind, specs: re
     }
   }
   const comb = groom(ctx,{
-    hairs:chip ? [640,64,0,0] : [1030,104,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
+    hairs:chip ? [760,52,0,0] : [1030,72,0,0],length:chip ? .005 : .008,root:.89,tip:1.11,
     thick(p) {
       if (chip) return p.x<-.078 ? 3 : p.x>.061 || p.y<.018 ? 0 : 1
       return p.x>.123 || p.y>.254 || p.y<.024 ? 0 : 1
