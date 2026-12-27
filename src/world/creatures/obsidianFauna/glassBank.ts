@@ -2,8 +2,9 @@ import { wrapDistance } from '../../../../shared/wrap'
 import type { SliceStep } from '../../../core/sliced'
 import { plateClearings, singerClearings, singerPlace } from '../../chime/sites'
 import { fireBaseGround } from '../../terrain/fireFlora/layout'
+import { WELL_INSIDE } from '../../terrain/obsidianFlora/country'
 import { obsidianCountry } from '../../terrain/regionalGeology'
-import { classifySurface, sampleGrid } from '../../terrain/surface'
+import { sampleGrid } from '../../terrain/surface'
 import type { CreaturePlan } from '../plan'
 import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
@@ -59,14 +60,14 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     if (obsidianZone <= .55) return false
     const height = sampler.heightAndNormalAt(x,z,normal)
     if (normal.y < .965 || !(height > liquid(x,z)+.4)) return false
-    const roadDist = sampleGrid(data,data.roadDist,x,z)
-    return roadDist > 6 && classifySurface({ look:settings.look, slope:1-normal.y, height, sea:0,
-      lavaSea:true, snowHeight:1e6, volcanic:sampleGrid(data,data.volcanic,x,z), roadDist,
-      madeRoad:false, obsidianZone }) === 'glass'
+    // The tyre surface calls the whole shoreline rock below five metres of elevation.
+    // The drawn glass and its plants continue right down to the lava.
+    return sampleGrid(data,data.roadDist,x,z) > 6
   }
   const acceptable = (bank: GlassBank) => {
     const {x,z} = bank
-    if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z)) return false
+    if (Math.max(Math.abs(x),Math.abs(z)) > size/2-20 || !dryGlass(x,z) ||
+        obsidianCountry(settings.look,x,z,size)<=WELL_INSIDE) return false
     if (arrival && !arrival.open(x,z,7)) return false
     if (keep.some(d => distance(bank,d) < d.radius+8) || data.layout.spawns.some(p => distance(bank,p)<34)) return false
     if (bare?.(x,z,6) === false || !plants.circle(x,z,6)) return false

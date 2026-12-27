@@ -51,6 +51,8 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   })
   console.info('Fire bank',at,'survey ms',elapsed,'singer metres',gap,'lava metres',shore)
   expect(shore).toBeDefined()
+  // At the warm end of the walk the birds face a bank close enough to share the picture.
+  expect(shore!-3.55).toBeLessThan(20)
   // Outside the published earshot the scene cannot play. Leave room for the moving caller too.
   expect(wrapDistance(at.x,at.z,singer.x,singer.z,data.size)).toBeLessThan(190)
   for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {
