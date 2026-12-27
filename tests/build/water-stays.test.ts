@@ -45,7 +45,10 @@ function standing(v: Volcanics, physics: RAPIER.World): string[] {
   inside(v).group.traverse(o => {
     const m = o as THREE.Mesh
     if (!m.isMesh || !m.visible && m.name.endsWith('-warm')) return
-    const g = m.geometry, read = Object.keys(g.attributes).sort().map(k => `${k} ${digest(g.getAttribute(k).array)}`)
+    const g = m.geometry, stones = (m as THREE.InstancedMesh).isInstancedMesh ? (m as THREE.InstancedMesh).count : 0
+    // Of what each stone has its own of, only those that draw: the room kept for more is nothing anybody sees.
+    const seen = (a: THREE.BufferAttribute) => (a as THREE.InstancedBufferAttribute).isInstancedBufferAttribute ? a.array.subarray(0, stones * a.itemSize) : a.array
+    const read = Object.keys(g.attributes).sort().map(k => `${k} ${digest(seen(g.getAttribute(k) as THREE.BufferAttribute))}`)
     out.push([m.name, (m.material as THREE.Material).name, m.renderOrder, m.receiveShadow, digest(m.matrixWorld.elements), digest(g.getIndex()?.array ?? []), ...read].join(' '))
   })
   physics.forEachCollider(c => out.push(`solid ${digest(c.vertices())} ${digest(c.indices() ?? [])}`))
