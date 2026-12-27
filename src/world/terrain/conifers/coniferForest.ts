@@ -447,7 +447,10 @@ export class ConiferForest {
     }
     geometry.instanceCount = pictures
     if (!impostorCache.material) {
-      const twigs: TwigEdges = { sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig), strength: () => coniferTwigEdges.value }
+      const twigs: TwigEdges = {
+        sprays, tiles: impostorCache.atlas.variants.map((_, v) => CONIFER_VARIANTS[v].twig),
+        strength: () => coniferTwigEdges.value, mobile: resolvedQualityProfile() === 'mobile',
+      }
       impostorCache.material = impostorMaterial(impostorCache.atlas, this.uniforms, views, undefined, twigs)
       prepare?.(impostorCache.material)
     }

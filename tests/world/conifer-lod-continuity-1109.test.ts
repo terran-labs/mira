@@ -177,7 +177,7 @@ describe('conifer LOD handover continuity (#1109) and twig-edge shader budgets (
     [3, 'WGSL f16', 'wgsl', THREE.WGSLNodeBuilder, ['shader-f16']],
     [3, 'GLSL', 'glsl', THREE.GLSLNodeBuilder, []],
   ] as const)('impostor (%i views, twig edges) compiles cleanly on %s and stays inside stage input limits', (views, _name, lang, Builder, features) => {
-    const material = impostorMaterial(atlas, reach, views, undefined, twigs)
+    const material = impostorMaterial(atlas, reach, views, undefined, { ...twigs, mobile: views === 2 })
     const mesh = new THREE.Mesh(impostorGeometry(4), material)
     try {
       const { vertex, fragment } = buildStages(mesh, Builder as typeof THREE.WGSLNodeBuilder, [], features)
