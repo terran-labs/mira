@@ -89,7 +89,7 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
         rey.standHold = true
         b.placeStanding(rey, heading)
         const start = new T.Vector3().copy(body.translation())
-        let drift = 0, speed = 0, accumulator = 0
+        let drift = 0, peak = 0, speed = 0, accumulator = 0
         for (let frame = 0; frame < 10 * fps; frame++) {
           accumulator += FIXED_HZ
           while (accumulator >= fps) {
@@ -97,17 +97,19 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
             accumulator -= fps
             const p = body.translation(), v = body.linvel(), w = body.angvel()
             drift = Math.max(drift, Math.hypot(p.x - start.x, p.y - start.y, p.z - start.z))
-            speed = Math.max(speed, Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z) * rey.restHeight())
+            // Match the switch's bound on travel at a metre from the body.
+            speed = Math.hypot(v.x, v.y, v.z) + Math.hypot(w.x, w.y, w.z)
+            peak = Math.max(peak, speed)
           }
           rey.update(1 / fps, accumulator / fps)
         }
         const name = [degrees, heading === 0 ? 'across' : heading < 0 ? 'up' : 'down', fps].join('/')
-        rows.push(name + ' ' + (1000 * drift).toFixed(4) + ' ' + (1000 * speed).toFixed(4))
+        rows.push([name, ...[drift, peak, speed].map(x => (1000 * x).toFixed(4))].join(' '))
         expect(rey.wheelsGrounded, name).toBe(2)
         expect(rey.standHold, name).toBe(true)
         expect.soft(drift, name).toBeLessThan(tolerance)
         // A motionless pose with residual velocity would still refuse boarding.
-        expect.soft(speed * .25, name).toBeLessThan(tolerance)
+        expect.soft(peak * .25, name).toBeLessThan(tolerance)
 
         if (degrees === 0 && heading === 0) {
           const tilt = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 12)
@@ -129,7 +131,7 @@ describe('standing switch and Rey boarding slope hold (#1345)', () => {
         }
       } finally { b.dispose() }
     }
-    console.info('Rey bank/heading/fps, maximum travel (mm) and speed at boot height (mm/s)\n' + rows.join('\n'))
+    console.info('Rey bank/heading/fps, maximum travel (mm), peak and final speed at 1 m (mm/s)\n' + rows.join('\n'))
   })
 
   const standingTargets: { from: VehicleKind; to: VehicleKind; config: number; degrees: number }[] = [

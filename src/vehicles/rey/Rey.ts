@@ -640,14 +640,19 @@ export class Rey extends Vehicle {
       return
     }
 
+    const walkGain = 9.5
     if (this.standHold && this.groundedNow) {
       // Balance gravity throughout Rapier's substeps. A single uphill impulse
       // at the start of each tick walks the capsule up the bank (#1345).
-      // Leave velocity alone so an impact can still knock him off his spot.
       const weight = m * g
       const normal = this.surfNormal.set(nx, ny, nz)
       const reaction = weight * ny
-      this.writer.addForce(this.supportOffset.set(0, weight, 0).addScaledVector(normal, -reaction))
+      // Slow motion along the slope at the usual walking rate. An impact can
+      // still move him, and a rising support can lift him without resistance.
+      const force = this.supportOffset.set(v.x, v.y, v.z).projectOnPlane(normal)
+        .multiplyScalar(-m * walkGain).addScaledVector(normal, -reaction)
+      force.y += weight
+      this.writer.addForce(force)
       // The normal reaction passes through the lower cap's centre, below the
       // centre of mass. Balance its turning moment as well as the slope force.
       this.writer.addTorque(this.supportTorque.crossVectors(this.tmpUp, normal)
@@ -660,7 +665,7 @@ export class Rey extends Vehicle {
     const wantLat = strafe * reyStrafeSpeed.value
     // Preserve ballistic horizontal momentum in mid-air when hands are off; brake smoothly on touchdown.
     const coastingFast = Math.abs(moveFwd) < 0.05 && Math.abs(strafe) < 0.05 && Math.abs(forwardVel) > 4.5
-    const accelGain = coastingFast ? 1.8 : 9.5
+    const accelGain = coastingFast ? 1.8 : walkGain
     const dvFwd = this.groundedNow
       ? (wantFwd - forwardVel) * Math.min(1, accelGain * dt)
       : Math.abs(moveFwd) > 0.05 ? (wantFwd - forwardVel) * Math.min(1, 2.2 * dt) : 0
