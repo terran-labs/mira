@@ -16,9 +16,11 @@ import { FaunaBatch } from '../../worldFauna/batch'
 import { joint, randomStream } from '../../worldFauna/sculpt'
 import { attention, clearance, footprints, inspect, makeRoom, stride, visitor } from './traffic'
 import { court, courtMaterials, courtStandIns } from './court'
-import { play, schedule } from './games'
+import { period, play, schedule } from './games'
 import { paddleStands } from './grove'
 import { paddleBed } from './paddles'
+import { leafOuting } from './surf'
+import { edgeSand } from './surfSand'
 import { recordPaddleContacts } from '../../../terrain/sceneryFootprints'
 import { baskHeight, desert, territories, world, type Site } from './habitat'
 import { basilisk, scales } from './model'
@@ -37,6 +39,7 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   let palette:ReturnType<typeof scales>
   let materials:ReturnType<typeof courtMaterials>
   let standIns:ReturnType<typeof courtStandIns>
+  let sand:ReturnType<typeof edgeSand> | undefined
   const drop:(()=>void)[]=[]
   let disposed=false
   function dispose() {
@@ -55,13 +58,20 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
   yield
   // All residents share a shape. Fit it once, before the first one is shown.
   const bounds=Array.from({length:4},()=>({offsetX:0,offsetY:0,rx:0,ry:0,rz:0,radius:0}))
+  let assigned=false
   function group(site:Site) {
     const batch=new FaunaBatch()
     let arena:ReturnType<typeof court>
     const games=schedule(site.seed,site)
+    const slide=slides.get(site)
+    const outing=slide && !assigned ? leafOuting(site,slide,games,ground) : undefined
+    if (outing) {
+      assigned=true
+      paddles.harvest.set(outing.fan,outing.harvest)
+    }
     const animals=games.pack.map((self,i)=>{
       const root=joint(top,'Desert lizard '+i)
-      const rig=basilisk(root)
+      const rig=basilisk(root,i===outing?.id)
       const p={...newPose(),x:site.x,y:site.y,z:site.z}
       root.visible=false
       root.userData.onLegs=true
@@ -132,9 +142,12 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       reaches[0]=(faunaDetail.value ? 6 : 4)*range
       reaches[1]=16*range
       const zoom=lodViewFactor(game.camera.fov)
-      const shown=range>0 && d<(mobile ? 48 : 78)*range+24
+      const reach=(mobile ? 48 : 78)*range
+      const shown=range>0 && d<reach+(outing ? 70 : 24)
       arena.group.visible=range>0 && d<42*range
+      if (outing && sand) sand.grains.visible=false
       if (!shown && t>=last && t-last<.2) {
+        outing?.ripen(t-Math.floor(t/period)*period)
         arena.foam(t)
         for (const a of animals) a.root.visible=false
         return
@@ -144,6 +157,14 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       const guest=visitor(hulls,people)
       const continuous=t>=last && t-last<.2
       const match=play(games,t)
+      const trip=outing?.sample(match.t,match.cycle)
+      if (trip && outing) {
+        match.moves[outing.id]=trip.move
+        if (match.cast.includes(outing.id)) {
+          match.cast=match.cast.filter(i=>i!==outing.id)
+          match.runner=match.cast[0]??0
+        }
+      }
       const covered=hulls.some(h=>clearance(h,0,0)<1.55)
       const audible=!covered && continuous && t>last
       if (audible && match.sound && lastSound!==match.sound)
@@ -152,7 +173,8 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
       for (const [i,a] of animals.entries()) {
         const {root,rig,p}=a
         const move=match.moves[i]
-        const visiting=guest && inspect(games,match,guest,i,dry)
+        const rider=i===outing?.id ? trip : undefined
+        const visiting=!rider && guest && inspect(games,match,guest,i,dry)
         if (t>=horn && t<horn+1.4) {
           move.tilt+=.31*Math.sin((t-horn)*Math.PI/1.4)
           move.nod+=.36*Math.sin((t-horn)*Math.PI*4/1.4)
@@ -164,19 +186,36 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
         stand(p,site,move,t+i*.029,ground,ctx.liquidHeightAt,shown && t>last && t-last<.2 ? hit : undefined)
         const x=p.x+offsetX,z=p.z+offsetZ
         const dist=Math.hypot(x-eye.x,p.y-eye.y,z-eye.z)
-        root.visible=shown && dist<(mobile ? 48 : 78)*range
+        root.visible=shown && dist<reach
         if (!root.visible) continue
+        const board=rider && outing?.place(rider,drawn)
         root.userData.level=wantedLevel(dist*zoom,reaches,root.userData.level ?? -1,lodHysteresis.value)
-        root.position.set(x,p.y+(p.wet ? 0 : drawn(p.x,p.z)-ground(p.x,p.z)),z)
+        let y=p.y+(p.wet ? 0 : drawn(p.x,p.z)-ground(p.x,p.z))
+        if (rider && board) {
+          // Only the walk to and from the crest has steps.
+          p.run=Math.min(1,rider.move.speed/2.3)
+          p.phase=t*5*Math.PI
+          const {ride,turn}=rider.handling
+          if (ride) {
+            // Express the blade plane in the sideways stance of the rider.
+            const a=-p.yaw-board.bearing, c=Math.cos(a), s=Math.sin(a)
+            const along=Math.tan(board.pitch), across=-Math.tan(board.roll)/Math.cos(board.pitch)
+            p.slopeX+=(along*c+across*s-p.slopeX)*ride
+            p.slopeZ+=(across*c-along*s-p.slopeZ)*ride
+            y+=ride*(board.y+.012-y+move.hop)
+            sand?.draw(t,board,turn,offsetX,offsetZ)
+          }
+        }
+        root.position.set(x,y,z)
         root.rotation.y=p.yaw
-        rig.pose(p)
+        rig.pose(p,rider?.handling,t)
       }
       arena.group.position.set(offsetX,0,offsetZ)
       arena.draw(match,animals,covered,hulls,t)
       arena.foam(t)
       last=t
     }
-    return {site,animals,batch,bodies,games,get arena(){return arena},update}
+    return {site,animals,batch,bodies,games,outing,get arena(){return arena},update}
   }
   const groups:ReturnType<typeof group>[]=[]
   // Only the shader inputs need to exist for the covered GPU draw.
@@ -184,6 +223,10 @@ function* build(made:{drop:()=>void},ctx:WorldFaunaContext):Generator<SliceStep,
     palette=scales(mobile)
     materials=courtMaterials(mobile)
     standIns=courtStandIns(top,mobile,materials)
+    if (groups.some(g=>g.outing)) {
+      sand=edgeSand(top,materials.stone)
+      drop.push(sand.dispose)
+    }
     drop.push(standIns.dispose,materials.dispose,palette.dispose)
     for (const g of groups) g.batch.standIn(top,palette.fur,palette.polished,!mobile,32,drawn)
     markStaticCurveTree(top)

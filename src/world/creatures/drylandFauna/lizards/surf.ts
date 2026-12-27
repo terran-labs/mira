@@ -1,0 +1,158 @@
+import type { Ground } from '../../worldFauna/sculpt'
+import { outings, period, tagRound, within, type schedule } from './games'
+import { along, lane, type Point, type Slide } from './grove'
+import { world, type Site } from './habitat'
+import { angleDiff, clamp, ease, sit, type Move } from './motion'
+import { blendBlade, grounded, type Harvest } from './paddles'
+
+const pi=Math.PI
+const span=(a:Point,b:Point)=>Math.hypot(b.u-a.u,b.v-a.v)
+const seat=(p:Point,a:number)=>sit(p.u,p.v,a)
+
+/** Walk with a short push off and run down. A long crossing shouldn't
+ * spend half its time shuffling, then cover the middle at a sprint. */
+function cross(a:Move,b:Move,t:number,duration:number) {
+  const d=span(a,b), ramp=Math.min(1,duration*.35)
+  const time=clamp(t/duration)*duration
+  const k=Math.min(time,duration-time)/ramp
+  const f=(k>=1 ? time-ramp*.5 : time<duration*.5 ? .5*ramp*k*k : duration-ramp-.5*ramp*k*k)/(duration-ramp)
+  const angle=Math.atan2(b.v-a.v,b.u-a.u)
+  const heading=a.heading+angleDiff(angle-a.heading)*ease(time/ramp)
+    +angleDiff(b.heading-angle)*ease((time-duration+ramp)/ramp)
+  const move=sit(a.u+f*(b.u-a.u),a.v+f*(b.v-a.v),heading)
+  move.speed=d*clamp(k)/(duration-ramp)
+  return move
+}
+
+/** Integrate the fall of the sand along the actual S, once. Between
+ * samples the board has constant acceleration, so seeking to a room
+ * time takes one lookup and never depends on previous frames. */
+export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
+  const {length,uphill}=slide
+  // The largest sweep is toward the middle of the clear strip.
+  const lateral=(foot.v-slide.foot.v)*Math.cos(uphill)-(foot.u-slide.foot.u)*Math.sin(uphill)
+  const sign=lateral<0 ? -1 : 1
+  const width=sign*Math.min(1.45,.062*length)
+  function trace(f:number) {
+    const a=pi*f
+    const side=width*Math.sin(3*a)*Math.sin(a)
+    const slope=width*pi*(2*Math.sin(4*a)-Math.sin(2*a))/length
+    const turn=sign*(Math.cos(4*a)-.25*Math.cos(2*a))
+    const point=along(foot,uphill,length*(1-f),side)
+    return {point,heading:uphill+pi-Math.atan(slope),turn}
+  }
+  const n=Math.ceil(length*4)
+  const times=[0], speeds=[0], distances=[0]
+  const start=trace(0).point
+  let prev=world(site,start.u,start.v)
+  let height=h(prev.x,prev.z)
+  for(let i=1;i<=n;i++) {
+    const {point}=trace(i/n), p=world(site,point.u,point.v)
+    const y=h(p.x,p.z), drop=height-y
+    const ds=Math.hypot(p.x-prev.x,p.z-prev.z,drop)
+    const v=speeds[i-1]
+    // A small push to launch, then gravity less the sand dragged along
+    // the edge. Let the heel dig in over the last few metres.
+    const energy=v*v+19.62*(drop-.033*ds)-.48*v*v*ds+(i===1 ? 1 : 0)
+    if (!(energy>0)) return
+    const next=Math.min(3.25,Math.sqrt(energy),Math.sqrt(3.2*length*(1-i/n)))
+    distances.push(ds)
+    speeds.push(next)
+    times.push(times[i-1]+2*ds/(v+next))
+    prev=p
+    height=y
+  }
+  function at(t:number) {
+    let a=0,b=n
+    while(b>a+1) {
+      const i=(a+b)>>1
+      if(times[i]<t) a=i
+      else b=i
+    }
+    const dt=times[b]-times[a], f=clamp((t-times[a])/dt)
+    const speed=speeds[a]+f*(speeds[b]-speeds[a])
+    const s=.5*f*dt*(speeds[a]+speed)/distances[b]
+    const {point,heading,turn}=trace((a+s)/n)
+    return {point,heading,speed,turn:turn*clamp(speed/2)}
+  }
+  return {at,duration:times[n]}
+}
+
+export type Handling={hold:number; ride:number; turn:number; grip:number}
+
+/** Rust slips away during the chases. The court has all its players
+ * back before bowling. The plant owns the board even in the air. */
+export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedule>,h:Ground) {
+  const id=2, size=games.pack[id].coat.size
+  const fan=slide.plants[id], yaw=Math.atan2(site.dz,site.dx)
+  const {uphill,length}=slide, down=uphill+pi
+  const foot=along(slide.foot,uphill,0,lane(id,slide.reverse))
+  const path=descent(site,slide,foot,h)
+  if (!path) return
+  const glideAt=path.at
+  const land=7, pick=11, leave=13, lay=42, launch=46
+  const stop=launch+path.duration, back=stop+4, end=outings*tagRound
+  if (!(back<end-10)) return
+  const harvest:Harvest={period,elapsed:0}
+  // The board goes onto the sand beside the toes. Only then does the
+  // animal step across onto it. Reverse those steps at the bottom.
+  const onSide=(p:Point,a:number)=>seat(along(p,a,-.1,-.36),a)
+  const plant=onSide(slide.harvest[id],fan.direction-yaw)
+  const lip=onSide(along(foot,uphill,length),down)
+  const base=seat(along(foot,uphill,0,.36),uphill)
+  const finish=onSide(foot,down)
+  const climb=leave+(lay-leave)*span(plant,base)/(span(plant,base)+length)
+  const release=back+(end-back-2)*span(finish,plant)/(span(finish,plant)+Math.hypot(plant.u,plant.v))
+  function ripen(t:number) {
+    harvest.elapsed=t-land
+    if (harvest.elapsed< -4) harvest.elapsed+=period
+    harvest.board=undefined
+    harvest.hidden=t>=pick && t<=release+2
+  }
+  function sample(t:number,cycle:number) {
+    ripen(t)
+    if (t>=end) return
+    const glide=glideAt(t-launch)
+    const ride=within(t,launch-1.8,stop+1.8,1.45)
+    const hold=within(t,pick,lay+2,2)+within(t,back-2,release+2,2)
+    const grip=within(t,pick-.8,lay+2.6,.6)+within(t,back-2.6,release+2.8,.6)
+    let move:Move
+    if (t<leave) move=cross(games.choice(cycle*7).seats[id],plant,t,pick)
+    else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
+    else if(t<lay) move=cross(base,lip,t-climb,lay-climb)
+    else if(t<back) {
+      const p=along(glide.point,glide.heading,-.1*(1-ride),-.36*(1-ride))
+      move=seat(p,glide.heading+ride*(1.03-.16*glide.turn))
+      move.speed=glide.speed
+      move.hop=.086*Math.sin(pi*ride)
+    } else if(t<release+2) move=cross(finish,plant,t-back,release-back)
+    else move=cross(plant,games.choice(cycle*7+outings).seats[id],t-release-2,end-release-2)
+    const handling:Handling={hold,ride,turn:glide.turn,grip}
+    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden}
+  }
+
+  function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
+    const {hold,ride,turn}=trip.handling
+    if (!trip.carried) return
+    harvest.hidden=false
+    const {u,v,heading}=trip.move
+    const {x,z}=world(site,u,v)
+    const a=yaw+heading, angle=ride ? trip.bearing : a
+    const reach=1-ride, c=Math.cos(angle),s=Math.sin(angle)
+    const board=grounded(x+reach*(c*.1-s*.36),z+reach*(s*.1+c*.36),angle,fan.length,drawn)
+    board.roll+=turn*.1
+    if (hold) {
+      const step=grounded(x,z,a,.6,drawn)
+      // Lift along the outside shoulder before bringing the blade in.
+      const side=.36*(1-ease((hold-.52)/.48))
+      const lift=ease(hold/.76)
+      const raised={x:x+.1*c-side*s,z:z+.1*s+side*c,y:step.y+.391*size,
+        bearing:a,pitch:step.pitch*.62,roll:step.roll*.45}
+      const p=blendBlade(board,raised,lift)
+      p.roll+=.42*Math.sin(pi*hold)
+      harvest.board=p
+    } else harvest.board=board
+    return harvest.board
+  }
+  return {id,fan,harvest,ripen,sample,place,climb,lay,launch,stop,back,release}
+}

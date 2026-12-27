@@ -8,6 +8,8 @@ import { color, joint, mix, scenery, Sculpt, sides, smooth, type Coat } from '..
 import { fixed, strand } from '../../worldFauna/skin'
 import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
 import type { Pose } from './motion'
+import { PoseFade } from '../../fade'
+import type { Handling } from './surf'
 
 import type { Resident } from './company'
 
@@ -38,7 +40,7 @@ export function scales(mobile: boolean) {
   return { fur,polished,dispose() { fur.dispose(); polished.dispose() } }
 }
 
-export function basilisk(root: T.Group) {
+export function basilisk(root: T.Group, rider=false) {
   const frame = skeleton(root), hip = joint(frame,'hips',0,7)
   const ribs = joint(hip,'ribs',10), neck = joint(ribs,'neck',10,1)
   const head = joint(neck,'head',5,2), jaw = joint(head,'pebble grip',10.9,-1.55)
@@ -109,27 +111,47 @@ export function basilisk(root: T.Group) {
     body.finish()
     blink = eyes(coat,frame,head,3.28,1,4,1.69,color(0xffab22))
   }
-  function pose(p: Pose) {
+  const fade=rider ? new PoseFade([hip,ribs,neck,head,...tail],[hip.position]) : undefined
+  function pose(p: Pose, handling?:Handling, t=0) {
     onSand(frame,p)
-    const { phase, run, rise, pitch, bob, glance, tilt, joy } = p
+    const {hold=0,ride=0,turn=0,grip=0}=handling??{}
+    fade?.begin(t,ride ? 'carve' : grip ? 'lift' : 'ground')
+    const { phase, bob, tilt, joy } = p
+    const run=p.run*(1-ride),rise=p.rise+(1-p.rise)*hold
+    const pitch=p.pitch+(1.12-p.pitch)*hold+(.67-p.pitch-.12*Math.abs(turn))*ride
+    const glance=p.glance+ride*(.94-.22*turn)
     const swing = Math.sin(phase)*run
-    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)
-    hip.rotation.set(p.lean,.19*swing,pitch,'YZX')
+    hip.position.y = (6+9*rise)+bob+run*1.13*Math.abs(swing)+ride*(6.6-1.8*Math.abs(turn))
+    hip.rotation.set(p.lean+.26*turn,.19*swing-.17*turn,pitch,'YZX')
     ribs.rotation.y = -.32*swing+.15*glance
-    neck.rotation.set(tilt*.32,.27*glance,-pitch*.48,'YZX')
-    head.rotation.set(tilt,.58*glance+.12*swing,.08-pitch*.48+.04*bob,'YZX')
+    neck.rotation.set(tilt*.32,.27*glance,-pitch*.48-.37*hold,'YZX')
+    head.rotation.set(tilt-.18*turn,.58*glance+.12*swing,.08-pitch*.48+.04*bob+.18*hold,'YZX')
     blink(Math.max(0,1-Math.abs(p.blink)*17))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
       b.rotation.y = (.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
+      // Lift the tail clear of the uphill edge and sweep against the lean.
+      b.rotation.z-=ride*(i===0 ? .18 : 0)
+      b.rotation.y+=ride*(i<3 ? -.27 : .05)+.17*turn
     }
+    fade?.carry()
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
       const lift = (1-legPhase*Math.cos(phase))*.5*run
       const step = -legPhase*swing
-      if (l.fore) l.plant((l.foot.x+step*5)*(1-rise)+(16+step*3)*rise,
-        lift*5+26*rise,l.foot.z*(1-rise)+8*l.side*rise,-lift*.51*(1-rise)-.84*rise,0,.92+.08*rise)
-      else l.plant(l.foot.x+step*10,lift*(5+8*rise),l.foot.z,-lift*.51,0,.92)
+      if (l.fore) {
+        const x=(l.foot.x+step*5)*(1-rise)+(16+step*3)*rise
+        const y=lift*5+26*rise
+        const z=l.foot.z*(1-rise)+8*l.side*rise
+        const grab=grip*(1-hold)*(1-ride)
+        l.plant(x+(8-x)*hold+(12+3*l.side-x)*ride,
+          y+(38.7-y)*hold+(21+4*turn*l.side-y)*ride+grab*5,
+          z+(6*l.side-z)*hold+(14*l.side-z)*ride+grab*6,
+          -lift*.51*(1-rise)-.84*rise+hold*1.02,0,.92+.08*rise)
+      } else {
+        const x=l.foot.x+step*10
+        l.plant(x+ride*(-3-4*l.side-x),lift*(5+8*rise),l.foot.z+ride*4.5*l.side,-lift*.51,0,.92)
+      }
     }
   }
   return { pose,jaw,frame,sculpt }

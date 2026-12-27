@@ -89,7 +89,7 @@ function bask(seat:Move,t:number,i:number,from=-Infinity,to=Infinity) {
   return {...seat,tilt:k*.12*Math.sin(t*1.4+i),look:k*.38*Math.sin(t*.9+i*2),nod:k*.27*Math.sin(t*2.3+i)}
 }
 /** 1 between two moments, 0 outside, with `soft` seconds to rise and to fall. */
-const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
+export const within=(t:number,from:number,to:number,soft:number)=>ease(Math.min(t-from,to-t)/soft)
 
 function run(s:Schedule,slot:number,leg:number,i:number) {
   const {cast,seats,reverse}=s.choice(slot)
