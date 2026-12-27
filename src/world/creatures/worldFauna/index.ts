@@ -547,7 +547,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         const inside=lodge && interior
           ? !lodgePose.visible && Math.hypot(dxW(x,interior.x),y-interior.y,dxW(z,interior.z))<member.spec.species.radius
           : depth>=1 && below>.24
+        // The detached skins follow the actor root, not this inner group.
         swimmer.visible=!inside
+        root.visible &&= !inside
+        trail.visible=!inside && submerged<1
         trail.position.y=below
         trail.material.opacity=(1-submerged)*(.3+.7*Math.min(1,pose.speed/cruise))
         return submerged
@@ -933,7 +936,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
   const unhear = onDisturbance((x,y,z,radius,_source,kind) => {
     if (disposed || kind !== DISTURBANCE_LASER || game.isPaused) return
     for (const actor of actors) {
-      if (!actor.swimmer || !actor.root.visible) continue
+      // A second splash above the tunnel can extend an existing dive.
+      if (!actor.swimmer || (!actor.root.visible && !actor.patrol?.inside())) continue
       const p = actor.root.position
       if (dist2W(p.x, p.z, x, z) < (SHOT_NEAR+radius)**2) actor.shotUntil = last+SHOT_GONE
     }
@@ -1006,7 +1010,10 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     if (!group.visible) {
       // Coming back counts as arriving: the loon's first slot in view is skipped again.
       loonSlot = Number.NaN
-      if (!frozen) {
+      if (frozen) {
+        // Shields live under the scene, outside the culled family.
+        for (const actor of actors) if (actor.shieldVisual) actor.shieldVisual.mesh.visible=false
+      } else {
         for (const actor of actors) { actor.quietSince = undefined; hideShield(actor) }
         for (const deer of herd) hideShield(deer)
         for (const animal of small) hideShield(animal)
@@ -1341,7 +1348,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       // stale anchor and never re-run animate(), which samples live wall-clock waterTime() waves
       // through surface(x, z) and would bob aquatic wildlife between capture frames (#796).
       if (frozen) {
-        root.visible = Boolean(actor.posed) && inRange
+        root.visible = Boolean(actor.posed) && inRange && !actor.patrol?.inside()
+        if (actor.shieldVisual) actor.shieldVisual.mesh.visible=root.visible
         root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
         continue
       }

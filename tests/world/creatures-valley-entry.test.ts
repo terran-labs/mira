@@ -135,7 +135,7 @@ it('keeps the same side of a parked car across profiles, a late join and a camer
   }
 })
 
-it('keeps the swimmer visible when a parked hull bars the lodge entrance',async()=>{
+it.each([false,true])('hides the skinned beaver only inside its lodge, including on pause (blocked %s)',async blocked=>{
   const {animals,game,scene,warm}=valley()
   let room=1800000112
   setDayClock(()=>room)
@@ -146,15 +146,33 @@ it('keeps the swimmer visible when a parked hull bars the lodge entrance',async(
     const body=swimmer.getObjectByName('Swimming pose')!
     const lodge=animals.freshwater!.lodgeInterior!
     const car={...lodge,id:7,beam:1.37,nose:2.05,tail:2.17}
-    setWorldVehicles(()=>[car])
+    const skins:THREE.SkinnedMesh[]=[]
+    scene.traverse(m=>{
+      if (m instanceof THREE.SkinnedMesh && m.name.startsWith('Swimming beaver, ')) skins.push(m)
+    })
+    expect(skins.length).toBeGreaterThan(0)
+    const wake=swimmer.getObjectByName('Water wake')!
+    setWorldVehicles(()=>blocked ? [car] : [])
     for(let i=0;i<=120;i++){
       room+=.05
       game.camera.position.copy(swimmer.position)
       game.camera.position.y+=1
       animals.update(1+i/20)
-      expect(swimmer.visible && body.visible).toBe(true)
-      const p=swimmer.position
-      expect(Math.abs(p.x-car.x)>=car.beam || p.z<=car.z-car.nose || p.z>=car.z+car.tail).toBe(true)
+      expect(skins.some(m=>m.visible)).toBe(body.visible)
+      if (blocked) {
+        const p=swimmer.position
+        expect(body.visible).toBe(true)
+        expect(Math.abs(p.x-car.x)>=car.beam || p.z<=car.z-car.nose || p.z>=car.z+car.tail).toBe(true)
+      }
+    }
+    expect(body.visible).toBe(blocked)
+    game.isPaused=true
+    for (const distance of [1,9,25,1]) {
+      game.camera.position.copy(swimmer.position)
+      game.camera.position.x+=distance
+      animals.update(7)
+      expect(skins.some(m=>m.visible)).toBe(blocked)
+      if (!blocked) expect(wake.visible).toBe(false)
     }
   } finally {
     animals.dispose()
