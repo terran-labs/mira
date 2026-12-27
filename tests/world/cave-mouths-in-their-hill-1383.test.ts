@@ -37,7 +37,8 @@ const FLOOR_BAND = 1
 /**
  * What lies in front of a cave's portal: how far out its own stone is still drawn, metres, 0 when the hill runs up to
  * the portal, and how flat the flattest of it lies, 1 level and 0 upright; and the least light the hill's ground takes
- * there where the atlas knows only the pit.
+ * there where the atlas knows only the pit. A point on the join between the two is on the brow itself and leans half way
+ * between wall and hill, so only stone past the join counts as lying on the hill.
  */
 function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: number; light: number } {
   const look = createTerrainMaterial(), rock = createCaveRock(look), clip = new THREE.MeshStandardNodeMaterial(), at = { s: 0, t: 0 }
@@ -45,8 +46,11 @@ function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: 
     new THREE.PerspectiveCamera(), look, rock, true, false, () => clip)
   const out = (s: number) => c.through && c.exitPortal !== undefined ? Math.max(c.portal - s, s - c.exitPortal) : c.portal - s
   let far = 0, stones = 0, flat = -1, light = 1, lip = 0
+  const spot = (p: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, i: number) => `${p.getX(i)},${p.getY(i)},${p.getZ(i)}`, join = new Set<string>()
   try {
-    for (const m of caves.precompileMeshes()) {
+    const meshes = [...caves.precompileMeshes()]
+    for (const m of meshes) if (m.name.startsWith('cavern-outer-rock-')) { const p = m.geometry.getAttribute('position'); for (let i = 0; i < p.count; i++) join.add(spot(p, i)) }
+    for (const m of meshes) {
       const p = m.geometry.getAttribute('position')
       if (m.name.startsWith('cavern-outer-rock-')) {
         // w is the atlas's share, 0 to 1, and twice the vertex's own light in 255ths (Caverns.ts, insetGeometry).
@@ -60,11 +64,12 @@ function inFront(data: TerrainData, c: CavernPlacement): { stone: number; flat: 
       }
       if (!m.name.startsWith('cavern-rock-')) continue
       const up = m.geometry.getAttribute('normal')
-      for (const i of new Set(m.geometry.getIndex()!.array)) {
+      // Past the draw range lie the triangles that only cast the arch's shadow (Caverns.ts, castAlso).
+      for (const i of new Set(m.geometry.getIndex()!.array.slice(0, m.geometry.drawRange.count))) {
         stones++
         const ahead = out(toLocal(c, p.getX(i) + c.centreX, p.getZ(i) + c.centreZ, at).s)
         far = Math.max(far, ahead)
-        if (ahead > 0.01) flat = Math.max(flat, up.getY(i))
+        if (ahead > 0.01 && !join.has(spot(p, i))) flat = Math.max(flat, up.getY(i))
       }
     }
   } finally { caves.dispose(); rock.dispose(); clip.dispose(); look.dispose() }
