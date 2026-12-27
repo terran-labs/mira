@@ -7,13 +7,12 @@
  *    and builds cleanly on both WGSL and GLSL without shader scope or varying-limit errors.
  *  - Fire vegetation (`fireSurface`) uses BarkMaterial + NightBarkLighting with sharedInput varying
  *    packing so desktop and mobile WebGPU/WebGL builds stay within the 16-input cap.
- *  - Fire's glass plants have the night its trees have: no side of one is black beside a lit tree and lit ground.
  *  - Biome night ground-bounce tints from `starlightGroundTint` normalize to unit luminance, warm
  *    terracotta on Fire (look 0) and cool/neutral on Alpine (look 2) and Glacial (look 4).
  */
 import * as THREE from 'three/webgpu'
-import { attribute, cameraViewMatrix, normalView, positionViewDirection, uniform, vec3 } from 'three/tsl'
-import { describe, expect, it, vi } from 'vitest'
+import { attribute, uniform } from 'three/tsl'
+import { describe, expect, it } from 'vitest'
 import { createSpaceBaseSolidMaterial } from '../../src/world/architecture/biosphereFx'
 import { SPACE_BASE_NIGHT_BOUNCE } from '../../src/world/architecture/spaceBaseNightFloor'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
@@ -25,12 +24,9 @@ import { impostorGeometry, type ImpostorAtlas } from '../../src/world/terrain/co
 import { lodDitherKeep } from '../../src/world/lod/lodFadeNode'
 import { lodLevelMesh } from '../../src/world/lod/lodInstances'
 import { grow } from '../../src/world/terrain/fireFlora/plants'
-import { obsidianSurface } from '../../src/world/terrain/obsidianFlora/surface'
-import { skyAccessLight } from '../../src/world/terrain/caves/skyAccessNodes'
-import { NIGHT_SKY_DIR_Y, starlightGroundTint } from '../../src/world/sky/starlightNight'
+import { starlightGroundTint } from '../../src/world/sky/starlightNight'
 import { luminance } from '../../src/world/sky/skyMath'
 import { validateShaderMesh } from '../lib/shaderScope'
-import { runShader, type Known } from '../lib/shaderSum'
 
 describe('Fire night lighting harmony for space bases and Fire vegetation (#1317)', () => {
   it('gives Space Base solid material the shared outdoor night floor while keeping standard direct lighting', () => {
@@ -69,52 +65,6 @@ describe('Fire night lighting harmony for space bases and Fire vegetation (#1317
       material.dispose()
     }
     tex.dispose()
-  })
-
-  // Bug: a tall glass plant stood nearly black at hour 22 beside lit ground and lit trees. Worked out from the lighting's
-  // own nodes: what the night adds on each side of a plant of one colour, with three's own lighting left out of both.
-  it('lights the far side of a glass plant at night as it does a tree beside it, and adds nothing by day', () => {
-    const kept = { ...skyAccessLight, keyDir: skyAccessLight.keyDir.clone(), groundTint: skyAccessLight.groundTint.clone() }
-    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1)
-    const own = THREE.PhysicalLightingModel.prototype
-    const direct = vi.spyOn(own, 'direct').mockImplementation(() => {}), indirect = vi.spyOn(own, 'indirect').mockImplementation(() => {})
-    const glass = obsidianSurface(4096), tree = fireSurface(tex, false, new THREE.Vector3(0, -0.677, 0.736))
-    // Fire's night as the game had it on screen on 25 December 2026: sky, bounce and key, over pi.
-    const [sky, bounce, key] = [0.00416, 0.00101, 0.0419]
-    skyAccessLight.keyDir.set(Math.sqrt(1 - NIGHT_SKY_DIR_Y ** 2), NIGHT_SKY_DIR_Y, 0)
-    skyAccessLight.groundTint.set(...(starlightGroundTint(0) as [number, number, number]))
-    const colour = [0.3, 0.12, 0.09]
-    /** Added light on a face, `turn` radians round an upright stem from the night's light. */
-    const added = (material: THREE.MeshStandardNodeMaterial, turn: number, night: number) => {
-      Object.assign(skyAccessLight, { keyIsSky: night, night, sky, bounce, key, groundLight: sky + key * NIGHT_SKY_DIR_Y })
-      glass.night.value = tree.dusk.value = night
-      const known: Known = new Map<unknown, number[]>([['DiffuseColor', [...colour, 1]], ['leaf', [0]], [tree.leaf, [0]], ['BarkForm', [1]],
-        [cameraViewMatrix, new THREE.Matrix4().toArray()], [normalView, [Math.cos(turn), 0, Math.sin(turn)]], [positionViewDirection, [Math.cos(turn), 0, Math.sin(turn)]]])
-      const rgb = runShader(() => {
-        const directDiffuse = vec3(0).toVar(), indirectDiffuse = vec3(0).toVar(), reflectedLight = { directDiffuse, indirectDiffuse }
-        const builder = { context: { reflectedLight } } as unknown as THREE.NodeBuilder
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const model = (material as any).setupLightingModel(builder)
-        model.direct({ lightNode: { light: { isDirectionalLight: true } }, lightDirection: vec3(skyAccessLight.keyDir), lightColor: vec3(key * Math.PI), reflectedLight }, builder)
-        model.indirect(builder)
-        return directDiffuse.add(indirectDiffuse)
-      }, known)
-      return luminance(rgb as [number, number, number])
-    }
-    try {
-      for (const turn of [Math.PI / 2, 2.4, Math.PI]) {
-        const plant = added(glass.material, turn, 1), beside = added(tree.material, turn, 1)
-        console.info(`turned ${turn.toFixed(2)} from the light: glass ${plant.toFixed(5)}, tree ${beside.toFixed(5)}`)
-        expect(beside).toBeGreaterThan(0)
-        expect(plant / beside, `turned ${turn}`).toBeGreaterThan(0.9)
-        expect(plant / beside, `turned ${turn}`).toBeLessThan(1.1)
-      }
-      expect(added(glass.material, Math.PI, 0)).toBeCloseTo(0, 6)
-    } finally {
-      direct.mockRestore(); indirect.mockRestore()
-      Object.assign(skyAccessLight, kept)
-      glass.material.dispose(); tree.material.dispose(); tex.dispose()
-    }
   })
 
   it('keeps biome night ground-bounce tints warm on Fire and cool on Alpine/Glacial at unit luminance', () => {

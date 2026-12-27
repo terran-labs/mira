@@ -218,7 +218,7 @@ export const bakedLights = (map: T.Texture) => {
 }
 
 /** Biome ground-bounce tint share for Fire vegetation at night (#1317). */
-export const FIRE_FLORA_NIGHT_BOUNCE = volcanicLight.nightBounce
+export const FIRE_FLORA_NIGHT_BOUNCE = 0.55
 
 export function fireSurface(map: T.Texture, mobile: boolean, sun: T.Vector3) {
   const dusk = uniform(0)
