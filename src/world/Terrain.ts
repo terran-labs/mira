@@ -318,6 +318,8 @@ export interface Terrain {
    * During a staged rebuild the drawn meshes, sea and plants follow over the next frames.
    */
   onRegenerate?(listener: () => void): () => void
+  /** During onRegenerate, request one clearance check per body once this rebuild's rocks stand. */
+  afterRockRebuild?(body: RAPIER.RigidBody, check: () => void): void
   /**
    * While true, a change of world rebuilds in slices across frames (heights from a worker)
    * instead of in one frame. Only for while the world is covered; see `whenReady`.

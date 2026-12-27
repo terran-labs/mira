@@ -313,6 +313,7 @@ export class ProceduralTerrain implements Terrain {
   /** The terrain's colliders: one heightfield, or chunks with the real-hole trial (caves/realHoles.ts). */
   private colliders: RAPIER.Collider[] = []
   private readonly listeners = new Set<() => void>()
+  afterRockRebuild?: Terrain['afterRockRebuild']
   private unsubscribe!: () => void
   private pending = false
   /** A change of weather.lightMap or its dials on its way to the land (weather/skyReach.ts), or null. */
@@ -1855,9 +1856,14 @@ export class ProceduralTerrain implements Terrain {
     this.version++
     console.info(`terrain regenerated: seed ${this.seed}, ${this.lastGenerateMs.toFixed(0)} ms${ready ? ' off the main thread' : ''}`)
     const listenersStart = longFrames.start()
+    // The local and room listeners can seat the same body. Keep just one check, local to
+    // this generator so a superseded staged rebuild never runs it on the next world.
+    const rockChecks = new Map<RAPIER.RigidBody, () => void>()
+    this.afterRockRebuild = (body, check) => rockChecks.set(body, check)
     try {
       for (const l of this.listeners) l()
     } finally {
+      this.afterRockRebuild = undefined
       longFrames.end('terrain.rebuild.listeners', listenersStart)
     }
     stage('listeners')
@@ -1967,6 +1973,7 @@ export class ProceduralTerrain implements Terrain {
       this.moonMarker.rebuild()
       this.rebuildAlienBase()
       this.outcroppings.rebuild(ready?.sites)
+      for (const [body, check] of rockChecks) if (body.isValid()) check()
       this.refreshMarsGround()
       this.lakeFloor.rebuild()
       this.glacialFlora.rebuild()
