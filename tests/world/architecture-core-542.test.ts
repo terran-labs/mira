@@ -190,8 +190,7 @@ describe('procedural sci-fi space bases & biosphere domes (#542)', () => {
 
         const solid = buildMergedSolidBuffer(built)
         expect(solid.getAttribute('position').count).toBeGreaterThan(500)
-        expect(solid.getAttribute('color').count).toBe(solid.getAttribute('position').count)
-        expect(solid.getAttribute('aSurface').count).toBe(solid.getAttribute('position').count)
+        expect(solid.getAttribute('aPaint').count).toBe(solid.getAttribute('position').count)
         solid.dispose()
 
         const glass = buildGlassBuffer(built)
