@@ -233,7 +233,7 @@ function buildMireSpireAtrium(seed: number, palette: ArchPalette): SpaceBasePlan
   })
 
   // Connected elevated Biosphere Greenhouse Wing linked via a railed skybridge (flush rim junction, zero coplanar overlap).
-  const bioRadius = range(next, 8.6, 10.4) // 17-21 m diameter Buckminster dome
+  const bioRadius = range(next, 8.6, 10.4) // its glass, less the lane: 14-17 m across
   const bioDeckR = bioRadius + 5.6
   const bioDist = upperOuterR + bioDeckR + 13.5
   const bioX = Math.cos(wingA) * bioDist
@@ -1043,7 +1043,7 @@ function buildPavilionHangar(seed: number, palette: ArchPalette): SpaceBasePlan 
   })
 
   // Connected flanking elevated Grand Biosphere Greenhouse Wing linked from the roof terrace at `roofY`!
-  const flankDomeR = range(next, 9.0, 10.8) // 18-22 m diameter
+  const flankDomeR = range(next, 9.0, 10.8) // its glass, less the lane: 14-18 m across
   const flankDeckR = flankDomeR + 5.4
   const flankLX = flankSide * (halfW + flankDeckR + (lunar ? 30 : 19.5))
   const [bridgeFromX, , bridgeFromZ] = toW(flankSide * (halfW - 0.35), roofY + 0.015, bridgeZ)
