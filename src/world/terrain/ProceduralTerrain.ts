@@ -2765,8 +2765,11 @@ export class ProceduralTerrain implements Terrain {
     }
   }
 
-  /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
-  meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.whereabouts(animal, dayNow()) }
+  /** Where one of them is now, by the plan that draws it, or as it is drawn where that can differ: for a link's lens that goes with it. */
+  meetWhere(animal: string): { x: number; y: number; z: number } | undefined {
+    const at = this.whereabouts(animal, dayNow()), drawn = at?.drawn?.()
+    return at && drawn ? { ...at, ...drawn } : at
+  }
   /** The deep sea's animals are none of the land's cast: they answer for themselves. */
   private whereabouts(animal: string, t: number): Whereabouts | undefined { return this.fauna?.whereabouts?.(animal, t) ?? activeAbyssalFauna?.whereabouts(animal, t) }
 

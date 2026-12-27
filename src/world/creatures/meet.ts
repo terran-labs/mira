@@ -99,6 +99,8 @@ interface Found extends Place {
   /** Others about it that are none of its family, with how wide each is, metres: no lens is wanted with one of them before the animal or larger in the picture. */
   among?: readonly { x: number; z: number; wide: number }[]
   film?: MeetFilm
+  /** Where the game draws it at this moment, for one whose drawn course can leave its timetable: for a lens that goes with it, never for a start. */
+  drawn?(): Place | undefined
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
   looks?: readonly { x: number; z: number; hx: number; hz: number; y?: number; herd?: readonly Relative[]; among?: Found['among'] }[]
   /**

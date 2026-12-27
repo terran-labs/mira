@@ -24,6 +24,10 @@ import { MEET, MEET_LATER, MEET_LEAST, meetReply, meetThrough, type MeetGround }
 import { readLinkStart } from '../../src/world/linkStart'
 import { createCast } from '../../src/world/creatures/cast'
 import { planTropicSea } from '../../src/world/creatures/seaFauna/world'
+import { setActiveWhaleSharks } from '../../src/world/water/whaleSharks/active'
+import type { WhaleSharks } from '../../src/world/water/whaleSharks/WhaleSharks'
+import { familyPositions } from '../../src/world/water/whaleSharks/pose'
+import { waterTime } from '../../src/world/water/seaWaves'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -150,7 +154,21 @@ describe('underwater meet link: Tropic whale shark (#1259)', () => {
         expect(hold.held, `${label}: still held after input`).toBe(false)
         expect(released, `${label}: did not release arm`).toBe(1)
       }
+      // A shark that is drawn off its timetable, round somebody's car, takes the lens along, and the start stays by the timetable (#1426).
+      const plan = seaPlan.whaleSharks!, planned = ask(T)!
+      let aside = 0
+      const drawing = { currentPlan: () => plan, mapPositions: (fi: number) => familyPositions(plan, fi, waterTime()).map(p => ({ ...p, x: p.x + aside, y: p.y - aside / 4 })) }
+      expect(planned.drawn?.(), 'a place although nothing is drawn').toBeUndefined()
+      setActiveWhaleSharks(drawing as unknown as WhaleSharks)
+      const on = ask(T)!.drawn!()!
+      expect(Math.hypot(on.x - planned.x, on.y - planned.y, on.z - planned.z), 'the drawn shark is not where its timetable has it').toBeLessThan(.05)
+      aside = 4
+      const off = ask(T)!, bent = off.drawn!()!
+      expect(bent.x - on.x).toBeCloseTo(4, 5)
+      expect(bent.y).toBeLessThan(on.y)
+      expect([off.x, off.y, off.z]).toEqual([planned.x, planned.y, planned.z])
     } finally {
+      setActiveWhaleSharks(null)
       fauna?.dispose()
     }
   }, 120_000)
