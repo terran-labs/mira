@@ -2443,6 +2443,20 @@ export class SeabedLife implements System {
 
   private kelp: SeabedKelpItem[] = []
   private readonly holdfasts = new Map<SeabedKelpItem, RAPIER.Collider>()
+
+  /** True when any seabed kelp plant (including swaying crown fronds) overlaps `(x, z, r)` (#1259). */
+  kelpWithin(x: number, z: number, r: number): boolean {
+    if (!this.kelp.length) return false
+    const size = this.sampler.data.size
+    for (let i = 0; i < this.kelp.length; i++) {
+      const k = this.kelp[i]
+      const reach = r + k.girth + 1.6
+      const dx = size ? wrapDelta(x, k.x, size) : k.x - x
+      const dz = size ? wrapDelta(z, k.z, size) : k.z - z
+      if (dx * dx + dz * dz < reach * reach) return true
+    }
+    return false
+  }
   private readonly visibleFrom = new Map<SeabedKelpItem, number>()
   private lastDensity = -1
   private lastFlexible = false

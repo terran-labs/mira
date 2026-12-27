@@ -2766,7 +2766,7 @@ export class ProceduralTerrain implements Terrain {
    * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number): boolean {
-    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r)) return false
+    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r) || this.seabed.kelpWithin(x, z, r)) return false
     const size = this.wrapSize
     const within = (ox: number, oz: number, radius: number) =>
       Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius

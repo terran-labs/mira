@@ -58,6 +58,8 @@ export interface MeetPose {
   x: number; y: number; z: number; yaw: number; pitch: number; near: number
   /** How many times as far from the animal the lens stands where motion is reduced. */
   still?: number
+  /** True when the lens stays anchored over a stationary site (such as a sand circle) instead of sliding with the animal (#1259). */
+  fixed?: boolean
 }
 
 /** An animal a link asked for: where it is, where its home is, east, and the hour by the sun there it is best seen at, if it has one. */

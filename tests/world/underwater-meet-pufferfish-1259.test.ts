@@ -16,7 +16,7 @@ import type RAPIER from '@dimforge/rapier3d-compat'
 import type { System } from '../../src/core/Game'
 import { initPhysics } from '../../src/core/physics'
 import { Input } from '../../src/core/Input'
-import { LINK_POSE_CLEAR } from '../../src/core/linkCamera'
+import { LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
 import { roomSeconds } from '../../src/core/clock'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET, MEET_LATER, MEET_LEAST, meetReply, meetThrough, type MeetGround } from '../../src/world/creatures/meet'
@@ -98,7 +98,8 @@ describe('underwater meet link: Tropic pufferfish sand circle (#1259)', () => {
         expect(start.pose, `${label}: no underwater lens`).toBeDefined()
         const pos = start.position, pose = start.pose!
 
-        // Parked safely underwater on the sand bed; elevated underwater lens comfortably below surface.
+        // Parked safely underwater on the sand bed; elevated fixed underwater lens comfortably below surface.
+        expect(pose.fixed, `${label}: mandala lens should stay anchored`).toBe(true)
         expect(sea - pos.y, `${label}: vehicle not submerged on seabed`).toBeGreaterThanOrEqual(1.5)
         expect(sea - pose.y, `${label}: lens too close to water surface`).toBeGreaterThanOrEqual(0.3)
         expect(pose.y - ground.heightAt(pose.x, pose.z), `${label}: lens not elevated over sand circle`).toBeGreaterThan(1.4)
@@ -117,6 +118,19 @@ describe('underwater meet link: Tropic pufferfish sand circle (#1259)', () => {
           expect(feet.up, 'phone: behind drag ring').toBeGreaterThan(0.335)
           expect(head.up, 'phone: behind speed line').toBeLessThan(0.68)
         }
+
+        // Fixed lens stays anchored over the sand circle while the pufferfish swims across its spokes.
+        const poses: Array<{ x: number; y: number; z: number }> = []
+        let held = false
+        const hold = linkCameraHold({
+          holdArm: () => { held = true }, holdLine: () => { held = true },
+          releaseArm: () => { held = false }, get armHeld() { return held },
+          holdPose: p => { if (p) poses.push({ x: p.x, y: p.y, z: p.z }) },
+        }, () => data.size)
+        hold.take({ heading: start.heading, pose, animal: at0 }, 0)
+        hold.step(0.1, 1, pos.x, pos.z, false, { x: at0.x + 1.4, y: at0.y + 0.3, z: at0.z - 1.2 })
+        expect(poses.at(-1)!.x, `${label}: fixed lens drifted x`).toBeCloseTo(pose.x, 3)
+        expect(poses.at(-1)!.z, `${label}: fixed lens drifted z`).toBeCloseTo(pose.z, 3)
 
         // The ~2 m sand mandala center is clearly visible inside the picture at t = 0 s and t = 6 s.
         const hub = meetThrough(pose, nest.x, nest.y, nest.z, aspect, data.size)

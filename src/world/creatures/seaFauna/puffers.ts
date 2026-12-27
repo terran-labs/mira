@@ -249,6 +249,7 @@ export function* sandCircles(stage: CircleStage) {
       long: 2.05,
       keep: 7.2,
       lensUp: 1.8,
+      fixedLens: true,
       underwater: true,
       about: () => ({ home: d.x, hour: 12, way: [{ x: d.x, z: d.z }] }),
     }

@@ -58,6 +58,8 @@ interface Found extends Place {
   lensDistance?: number | ((aspect: number) => number)
   /** Height of the lens above the subject/bed in metres, e.g. for an elevated view of a ground pattern (#1259). */
   lensUp?: number
+  /** True when the lens stays anchored over a fixed site (e.g. a pufferfish sand circle) while the animal moves within it (#1259). */
+  fixedLens?: boolean
   /** Extra cost for an otherwise safe view, such as low branches along the subject's way. */
   lensCost?(angle: number, back: number, looks: NonNullable<Whereabouts['looks']>): number
   /** Signed angles from its face towards its work, in order of preference, in radians. */
@@ -666,7 +668,7 @@ function watch(ground: MeetGround, spot: Place & { look: number }, animal: Where
         // The ground at the bottom of a low lens's picture may be nearer than the near plane: it stops short of it, so the ground is
         // never cut, nor when the lens goes with the animal and comes as near the ground as it may.
         const low = Math.atan(MEET_LENS), foot = LINK_POSE_CLEAR * Math.cos(low) / Math.sin(Math.max(.05, low - pitch))
-        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))) }
+        const pose: MeetPose = { ...eye, yaw: Math.atan2(ox, oz) - turned, pitch, near: small ? Math.min(NEAR, foot * .8) : NEAR, still: Math.max(1, Math.min(1.25, off / (back * Math.cos(way - car)))), ...(animal.fixedLens ? { fixed: true } : {}) }
         if (moves.some(by => showsHull({ ...pose, x: pose.x + by.x, z: pose.z + by.z }, spot, aspect, size))) continue
         // Then the family: what is missing of it is one more part of the price, and is reckoned no further than the best so far.
         if (animal.company) {
