@@ -128,22 +128,6 @@ export function holdPlantAtNight(material: T.MeshStandardNodeMaterial, leaf: N, 
 }
 
 /**
- * And the light round the far side (`lightBarkAtNight`) for a whole plant that is not a `BarkMaterial`. `night` is 0 by day
- * and 1 after dark. Call it once the material has its lighting.
- */
-export function lightPlantAtNight(material: T.MeshStandardNodeMaterial, night: N): void {
-  const make = material.setupLightingModel
-  material.setupLightingModel = function (this: T.MeshStandardNodeMaterial, ...args) {
-    const model = make.apply(this, args), direct = model.direct
-    model.direct = function (this: T.PhysicalLightingModel, input: N, builder: T.NodeBuilder) {
-      direct.call(this, input, builder)
-      lightBarkAtNight(input, night, builder)
-    }
-    return model
-  }
-}
-
-/**
  * The sky's reflection on what is not metal. Three works out a metal's reflection as well and mixes
  * the two by metalness, which on a plant is 0: this is the same light without the half it throws away.
  */
