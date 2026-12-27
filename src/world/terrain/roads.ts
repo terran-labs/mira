@@ -1783,8 +1783,9 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
   const caverns = data.caverns ?? []
   const dryOrMars = data.settings.dry > 0 || hasMarsOceans(data.settings)
 
-  const summit = bankReach > 0
-  const apex = roads[0].points[0]
+  // Only low plateaus need the grade through the old cap and patch margins.
+  // Mars also defers its summit loop, but its rock placements depend on the old grade.
+  const plateauApex = bankReach > 0 && data.layout.massif === 3 ? roads[0].points[0] : null
   const cellBlocked = (ix: number, iz: number, roadY: number): boolean => {
     const x = -half + ix * c, z = -half + iz * c
     for (let i = 0; i < spaceBases.length; i++) {
@@ -1798,7 +1799,7 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
       if (ix >= g.ix0 - 1 && ix <= g.ix0 + g.nx && iz >= g.iz0 - 1 && iz <= g.iz0 + g.nz) {
         // A summit return can start inside this rectangle. Protect the actual
         // excavation and its weld, and never write through a modified cell.
-        if (!summit || nearCavern(data, x, z, CAVERN_REACH + c)) return true
+        if (!plateauApex || nearCavern(data, x, z, CAVERN_REACH + c)) return true
         if (ix >= g.ix0 && ix < g.ix0 + g.nx && iz >= g.iz0 && iz < g.iz0 + g.nz &&
             g.heights[(iz - g.iz0) * g.nx + ix - g.ix0] !== heights[iz * n + ix]) return true
       }
@@ -1887,8 +1888,8 @@ function gradeClosureRoads(data: TerrainData, roads: readonly Road[], bankReach 
     const oldD = roadDist[idx]
     // The old rim ended in a flat disc. Where the extension is nearer,
     // continue its slope through that cap without regrading the approach.
-    if (oldD <= ROAD_FLAT_HALF && (!summit || d >= oldD ||
-        Math.abs(Math.hypot(ix * c - half - apex.x, iz * c - half - apex.z) - oldD) > 1e-4)) continue
+    if (oldD <= ROAD_FLAT_HALF && (!plateauApex || d >= oldD ||
+        Math.abs(Math.hypot(ix * c - half - plateauApex.x, iz * c - half - plateauApex.z) - oldD) > 1e-4)) continue
     const stripWeight = smoothstep(reach, ROAD_FLAT_HALF, d)
     // Grade the new loop's own flat carriageway to full height whenever outside an existing
     // road's driving surface, and blend shoulders cleanly where the two shoulders overlap.
