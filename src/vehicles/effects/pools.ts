@@ -56,7 +56,7 @@ import { ICE_EDGE_FAR, type LampIce } from '../../world/terrain/lampIce'
 import { groundHit, lampAxis, lampRangeScale, type LampPose } from './lamps'
 import { underwaterReachScale } from '../../../shared/previewParams'
 import { headlightDarkGround, lampGroundGain } from './lampDarkGround'
-import { rideNearFade } from './rideLamp'
+import { RIDE_GRAZE_GAIN_MAX, rideDistanceEnvelope, rideGrazingIncidence } from './rideLamp'
 import {
   POOL_BEAM_COLOUR, POOL_CORE, POOL_CORE_POWER, POOL_INV_DIST_MAX, POOL_MAX_SHAPE, POOL_PEAK, POOL_REFERENCE,
   clearActivePoolLight, setActivePoolLight,
@@ -101,6 +101,9 @@ export interface PoolSource {
   /** The local driver's Ride view only (rideLamp.ts): metres from the lamp where its light starts and is full. */
   readonly near0?: number
   readonly near1?: number
+  /** Far-beam strength multiplier beyond `near1` and rough-ground grazing lift (#912). */
+  readonly farRatio?: number
+  readonly graze?: number
   /** True for the player's own fallback pool when real SpotLights are off (#1179). */
   readonly local?: boolean
   /** True for the local vehicle when `cave-rock` evaluates the analytical headlight beam directly (#1254). */
@@ -224,6 +227,7 @@ export class GroundPools {
       if (distSq > POOL_RANGE_SQ) continue
       const fade = distSq <= POOL_FADE_START_SQ ? 1 : (POOL_RANGE - Math.sqrt(distSq)) * INV_FADE_FAR
       const strength = s.strength * fade, near0 = s.near0 ?? 0, near1 = s.near1 ?? 0
+      const farRatio = s.farRatio ?? 1, graze = s.graze ?? 0
       if (!(strength > 0.002)) continue
       // The lamp's place and axis in the world, from its one pose (all local vectors have x = 0,
       // so columns Y and Z of o.quaternion suffice for lamp, axis, lower edge, and nose fallback).
@@ -260,7 +264,7 @@ export class GroundPools {
       }
       const cosSpread = cachedCosSpread, sinSpread = cachedSinSpread
       if (s.local === true) {
-        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1)
+        setActivePoolLight(lx, ly, lz, cosSpread, ax, ay, az, reach, strength, near0, near1, farRatio, graze)
         localUpdated = true
       }
       // Pitch local axis (0, lay, laz) down by pose.spread about +X, then rotate by o.quaternion.
@@ -324,9 +328,9 @@ export class GroundPools {
             const y = surfaceAt(x, z)
             const there = shareAt === null ? strength : strength * shareAt(x, z)
             d[o + POS] = x; d[o + POS + 1] = y + LIFT; d[o + POS + 2] = z
-            // The driver's own pool from the seat eases in over its first metres (#858). Per vertex, so
-            // the shader is unchanged; the fade is several cells long.
-            d[o + STRENGTH] = near1 > 0 ? there * rideNearFade(Math.hypot(x - lx, y - ly, z - lz), near0, near1) : there
+            // The driver's own pool from the seat eases in over its first metres (#858) and recovers
+            // far-beam power down the road (#912). Per vertex, so the shader is unchanged.
+            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, farRatio) : there
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
             d[o + BENEATH] = !onFloor && hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
@@ -383,6 +387,21 @@ export class GroundPools {
               d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
             }
             d[o + SLOPE + 2] = scale
+            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing ground
+            // angles past the near foreground in exact parity with HeadlightSpot, with zero shader
+            // changes and strictly zero effect on backfaces, Orbit, or remote vehicles.
+            if (graze > 0 && d[o + STRENGTH] > 0) {
+              const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - LIFT), dz = lz - d[o + POS + 2]
+              const dist = Math.hypot(dx, dy, dz)
+              if (dist > 1e-4) {
+                const sxV = d[o + SLOPE], szV = d[o + SLOPE + 1]
+                const geomNL = (dy - dx * sxV - dz * szV) / (dist * Math.hypot(sxV, 1, szV))
+                if (geomNL > 1e-4) {
+                  const lifted = rideGrazingIncidence(geomNL, dist, near1, graze)
+                  d[o + STRENGTH] *= Math.min(RIDE_GRAZE_GAIN_MAX, lifted / geomNL)
+                }
+              }
+            }
             if (!hasE || !hasS) continue
             indices[indexCount++] = v; indices[indexCount++] = v + cols; indices[indexCount++] = v + 1
             indices[indexCount++] = v + 1; indices[indexCount++] = v + cols; indices[indexCount++] = v + cols + 1
