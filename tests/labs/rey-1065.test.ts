@@ -4,10 +4,17 @@
  */
 import { afterAll, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { Anatomy } from '../../src/dev/theLab/anatomy'
 import { POSES, standRey } from '../../src/dev/theLab/rey'
 
 const model = standRey(), choice = (id: string) => model.choices!().find(each => each.id === id)!
 afterAll(() => model.dispose!())
+
+// The rig writes its bones' matrices, so none of them seemed to move, and the page called a suit of hard parts a skin.
+it('is said to be mostly hard parts on joints', () => {
+  const [, skin, hard] = /^Partly skinned: its skin bends over (\d+) bones, and it has hard parts on (\d+) more joints\.$/.exec(new Anatomy(model).says)!
+  expect(Number(hard)).toBeGreaterThan(Number(skin))
+})
 
 const corner = new THREE.Vector3()
 function measured() {

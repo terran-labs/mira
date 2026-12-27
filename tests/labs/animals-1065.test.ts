@@ -7,6 +7,7 @@ import * as THREE from 'three/webgpu'
 import { FIRST, cornersOf, holdsFrom, towards } from '../../src/dev/theLab/aim'
 import { ANIMALS, anyOf, exhibits } from '../../src/dev/theLab/animals'
 import { groundOf, standAnimal } from '../../src/dev/theLab/animalStand'
+import { exhibits as catalog } from '../../src/dev/theLab/catalog'
 import type { Model } from '../../src/dev/theLab/types'
 import { CAST } from '../../src/world/creatures/cast'
 import { skinPlacer } from '../../src/world/creatures/worldFauna/skin'
@@ -18,6 +19,15 @@ it('has a stand for every family the game can mount, and no two under one name',
   expect(new Set(ids).size).toBe(ids.length)
   // An entry for a family that is gone opens on nothing.
   expect(ANIMALS.filter(({ family }) => !families.includes(family)).map(({ id }) => id)).toEqual([])
+})
+
+// The canon closed the sea of Fire to them, and the page opens on Fire.
+it('shows the reef fish whatever world the page is on', async () => {
+  const fish = await catalog.find(({ id }) => id === 'fish-school')!.build(0, {} as never)
+  let drawn = 0
+  fish.object.traverse(node => { if ((node as THREE.Mesh).isMesh) drawn++ })
+  expect(drawn).toBeGreaterThan(0)
+  fish.dispose!()
 })
 
 const seen = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }

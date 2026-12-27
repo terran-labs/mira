@@ -1,5 +1,6 @@
 import * as THREE from 'three/webgpu'
 import { params } from '../../../shared/params'
+import { RECIPE_IDS } from '../../../shared/recipes'
 import { createWorld, initPhysics } from '../../core/physics'
 import { seaLevel } from '../../world/seaLevel'
 import { SPECIES } from '../../world/terrain/forest'
@@ -127,5 +128,6 @@ export const exhibits: Exhibit[] = [
   seabedExhibit('kelp', 'Kelp', 'kelp'),
   seabedExhibit('seaweed', 'Seaweed', 'seaweed'),
   seabedExhibit('lantern-plume', 'Lantern plume', 'lanterns'),
-  { id:'fish-school',label:'Reef fish school',category:'NPCs',build:look=>seabedSpecimen('fish',look) },
+  // They live in no sea of lava or ice (biomeCanon.ts), so they are shown in the one they are named for.
+  { id:'fish-school',label:'Reef fish school',category:'NPCs',single:true,build:()=>seabedSpecimen('fish',RECIPE_IDS.indexOf('archipelago')) },
 ]

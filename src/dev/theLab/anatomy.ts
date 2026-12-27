@@ -1,7 +1,8 @@
 /**
  * How an animal is moved, read from what is drawn of it (#1065): a skin over bones, hard parts on joints, a shader that
  * bends it, or nothing at all. It is called skinned only if some point of it follows more than one bone, so that the skin
- * bends there. Hard parts that each hang from a bone of their own are not a skin, however many bones they have. The sentence under its picture and the bones over its half clear body both come from here.
+ * bends there, and partly skinned if more joints carry hard parts than there are bones under a skin. Hard parts that each hang
+ * from a bone of their own are not a skin, however many bones they have. The sentence under its picture and the bones over its half clear body both come from here.
  * Nobody types what an animal is made of, so the page cannot say what is not so.
  *
  * The numbers follow what is on the stand: another level of detail, or the shapes a phone draws, may have fewer bones.
@@ -35,6 +36,16 @@ const laidAnew = (mesh: THREE.Mesh) => (mesh.geometry.attributes.position as THR
 /** A see-through sheet: a fin that stands on a tail is no part of where the tail ends. */
 const sheer = (mesh: THREE.Mesh) => [mesh.material].flat().some(material => material.transparent)
 const bent = (mesh: THREE.Mesh) => [mesh.material].flat().some(material => (material as THREE.NodeMaterial).positionNode)
+
+/** How a node sits in the one above it: as its own place and turn say, and as its matrix does where somebody else writes that. */
+function seats(node: THREE.Object3D): { at: THREE.Vector3; turn: THREE.Quaternion }[] {
+  const own = { at: node.position.clone(), turn: node.quaternion.clone() }
+  if (node.matrixAutoUpdate) return [own]
+  // Rey's rig writes the matrices of its bones, and nothing else of them ever changes.
+  const written = { at: new THREE.Vector3(), turn: new THREE.Quaternion() }
+  node.matrix.decompose(written.at, written.turn, point)
+  return [own, written]
+}
 
 export class Anatomy {
   private readonly joints = new Set<THREE.Object3D>()
@@ -83,12 +94,13 @@ export class Anatomy {
 
   /** See which of all its nodes ever turn or shift, over everything it does. */
   private watch(): void {
-    const first = new Map<THREE.Object3D, { turn: THREE.Quaternion; at: THREE.Vector3 }>()
+    const first = new Map<THREE.Object3D, ReturnType<typeof seats>>()
     const look = () => {
       for (const carrier of carriers(this.meshes())) for (let node: THREE.Object3D | null = carrier; node && node !== this.model.object; node = node.parent) {
-        const was = first.get(node)
-        if (!was) { first.set(node, { turn: node.quaternion.clone(), at: node.position.clone() }); this.known.add(node) }
-        else if (was.turn.angleTo(node.quaternion) > TURNS || was.at.distanceTo(node.position) > SHIFTS) this.joints.add(node)
+        if (this.joints.has(node)) continue
+        const was = first.get(node), now = seats(node)
+        if (!was) { first.set(node, now); this.known.add(node) }
+        else if (now.some(({ at, turn }, i) => was[i].turn.angleTo(turn) > TURNS || was[i].at.distanceTo(at) > SHIFTS)) this.joints.add(node)
       }
     }
     look()
@@ -116,7 +128,7 @@ export class Anatomy {
       parts.set(node, [...parts.get(node) ?? [], { of, load }])
     }
     const skin = shared.size, hard = parts.size - shared.size
-    this.sentence = skin ? `Skinned: its skin bends over ${count(skin, 'bone')}${hard ? `, and it has hard parts on ${count(hard, 'more joint')}` : ''}.`
+    this.sentence = skin ? `${hard > skin ? 'Partly skinned' : 'Skinned'}: its skin bends over ${count(skin, 'bone')}${hard ? `, and it has hard parts on ${count(hard, 'more joint')}` : ''}.`
       : drawn.some(bent) ? 'Not skinned: a shader bends it, with no bones.'
         : hard > 1 ? `Not skinned: hard parts on ${count(hard, 'joint')}.`
           : drawn.length ? 'Not skinned: one hard part that does not bend.' : ''
