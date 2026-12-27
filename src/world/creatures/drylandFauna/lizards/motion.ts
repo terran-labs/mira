@@ -35,6 +35,8 @@ export interface Move {
   lean?:number; joy:number; tilt:number; nod:number; look:number
   /** The speed its legs show, where that may not change as suddenly as its own. */
   pace?:number
+  /** Seconds its stride is behind the clock, for the ground its legs showed and it did not cover. */
+  lag?:number
 }
 export type Strike = (x:number,y:number,z:number,side:number,yaw:number)=>void
 
@@ -51,7 +53,7 @@ export function stand(p:Pose, site:Site, move:Move, t:number, ground:Ground, wat
   p.slopeZ=p.wet ? 0 : (ground(x-.14*dz,z+.14*dx)-ground(x+.14*dz,z-.14*dx))/.28
   p.run=clamp(pace/4)
   p.joy=move.joy
-  const beat=t*12
+  const beat=(t-(move.lag??0))*12
   p.phase=beat*Math.PI
   p.restPhase=t*1.6
   p.lean=move.lean??0
