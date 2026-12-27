@@ -326,63 +326,38 @@ export function buildOmegaWheel(r = 0.47, w = 0.18, addShoulders?: (parts: Stock
 function distant(name: string, stations: number, sides: number, spec: OmegaShapeSpec, silhouette = false) {
   const p = new StockParts(),
     points: Point[] = [],
-    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], accent: [], head: [], tail: [] }
-  const ys = [
-    ...new Set([
-      2.45,
-      ...(silhouette ? [] : [2.05]),
-      2.28,
-      HEADLAMP_STRIP.start,
-      1.12,
-      0.71,
-      0.68,
-      -1.154,
-      -1.19,
-      ...Array.from({ length: stations }, (_, i) => mix(-2.415 - spec.stretch, 2.45, i / (stations - 1)))
+    facesByRole: Record<string, number[][]> = { paint: [], gloss: [], matte: [], accent: [], silver: [], head: [], tail: [] }
+  const tail = -2.415 - spec.stretch
+  const [front, back] = spec.arches
+  const sillFront = front[0][0], sillBack = back[back.length - 1][0]
+  // Sample the wheel openings themselves. The two rear wheels on the long truck
+  // share a single opening, but both axle stations must clear their tyres.
+  const ys = [...new Set([
+    2.45, 2.28, HEADLAMP_STRIP.start, 1.12, sillFront, sillBack, back[0][0], ...spec.axles, tail,
+    ...(silhouette ? [] : [
+      2.05, ...spec.arches.flatMap(arch => arch.map(([y]) => y).filter(y => y < 2.09)),
+      ...Array.from({ length: stations - 2 }, (_, i) => mix(tail, 2.45, (i + 1) / (stations - 1)))
     ])
-  ].sort((a, b) => b - a)
-  const rail = (y: number) => {
-    const w = spec.xPlan(Math.min(y, 2.41)),
-      az = spec.archHeight(y),
-      low = Number.isFinite(az)
-        ? Math.max(az, -0.38)
-        : y > 2.1
-          ? 0
-          : y < spec.axles[spec.axles.length - 1] - 0.5
-            ? 0.008
-            : -0.38
-    const well = Number.isFinite(az) ? 0.6 : w - 0.05
-    const front = y > 1.12, roofOpening = y <= 0.68 && y >= -1.154,
-      cz = roofOpening ? beltHeight(y) + 0.024 : spec.crown(y)
-    const belt = beltHeight(y)
-    const h = hoodBase(y) + 0.03
-    return [
-      [0, -0.55],
-      [0.58, -0.55],
-      [well, low],
-      [w, low],
-      ...(front
-        ? [
-            [w - 0.04, mix(low, h, 0.7)],
-            [w - 0.14, h],
-            [0, h + 0.015]
-          ]
-        : [
-            [w - 0.11, belt],
-            [0.8, roofOpening ? belt + 0.013 : cz - 0.04],
-            [0, cz]
-          ])
+  ])].sort((a, b) => b - a)
+  // Stop the painted shell at the belt. The windscreen and side panes meet
+  // above it, so the bonnet never samples the much higher roof profile.
+  const rings = ys.map(y => {
+    const w = spec.xPlan(Math.min(y, 2.41))
+    const nose = y >= HEADLAMP_STRIP.start, rear = y < back[0][0]
+    const arch = spec.archHeight(y)
+    const low = y > front[front.length - 1][0] ? 0 : rear ? 0.008 : Math.max(arch, -0.38)
+    const lip = Number.isFinite(arch) ? Math.max(1.115, spec.hubX + 0.185) : w
+    const hood = hoodBase(y) + 0.03, belt = beltHeight(y)
+    const half = [
+      [0.49, -0.55],
+      nose || rear ? [w - 0.055, -0.43] : [0.6, low],
+      nose || rear ? [w + 0.008, -0.37] : [lip, low],
+      nose || rear ? [w, low] : [lip - 0.012, low + 0.085],
+      y > 1.12 ? [w - 0.04, mix(low, hood, 0.7)] : [w - 0.11, belt],
+      y >= 1.12 ? [w - 0.14, hood + 0.014] : [0.8, belt + 0.006]
     ]
-  }
-  const rings = ys.map((y) => {
-    const half = rail(y)
-    return [
-      ...half,
-      ...half
-        .slice(1, -1)
-        .reverse()
-        .map(([x, z]) => [-x, z])
-    ].map(([x, z]) => points.push([x, y, z]) - 1)
+    return [...half, ...half.slice().reverse().map(([x, z]) => [-x, z])]
+      .map(([x, z]) => points.push([x, y, z]) - 1)
   })
   // Cut lenses into the shell itself. Overlaid faces flicker as depth precision
   // falls with distance. Preserve the ring winding on both sides of the truck.
@@ -394,8 +369,10 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   for (let i = 0; i < rings.length - 1; i++)
     for (let j = 0; j < 12; j++) {
       const k = (j + 1) % 12,
-        slot = Math.min(j, 11 - j),
-        role = slot < 2 ? 'accent' : slot >= 4 && ys[i] <= 1.12 ? 'gloss' : 'paint'
+        slot = Math.min(j, 10 - j),
+        role = slot < 2 ? 'matte'
+          : slot === 2 ? 'accent'
+          : slot === 5 && ys[i] <= 1.12 ? 'gloss' : 'paint'
       if (slot === 3 && ys[i + 1] >= HEADLAMP_STRIP.start) {
         const { height, halfHeight } = HEADLAMP_STRIP
         const [a, b] = lensEnds(rings[i], j, height - halfHeight, height + halfHeight)
@@ -411,13 +388,19 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     return points.push([x - Math.sign(x) * 0.1, y, z]) - 1
   }
   const cap = rear.flatMap((id, j) => {
-    if (j !== 3 && j !== 8) return [id]
+    if (j < 3 || j > 8) return []
+    if (j !== 3 && j !== 7) return [id]
     const [a, b] = lensEnds(rear, j, 0.079, 0.429)
     const innerA = inset(a), innerB = inset(b)
     facesByRole.tail.push([a, b, innerB, innerA])
     return [id, a, innerA, innerB, b]
   })
-  facesByRole.paint.push([...rings[0]].reverse(), cap)
+  const nose = rings[0]
+  facesByRole.gloss.push(nose.slice(3, 9).reverse())
+  facesByRole.silver.push([nose[0], nose[11], nose[10], nose[1]])
+  facesByRole.accent.push([nose[1], nose[10], nose[9], nose[8], nose[3], nose[2]],
+    [...rear.slice(8), ...rear.slice(0, 4)])
+  facesByRole.paint.push(cap)
   if (spec.build === 0) {
     for (const [role, faces] of Object.entries(facesByRole)) p.surface(role, points, faces, 40)
   } else {
@@ -447,8 +430,18 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
       const k = (j + 1) % sides
       faces.push([j, k, k + sides, j + sides])
     }
-    faces.push(sections[0].map((_, i) => sides - 1 - i), sections[1].map((_, i) => sides + i))
-    p.surface(spare ? 'gloss' : 'tyre', vertices, faces, 0)
+    const first = sections[0].map((_, i) => sides - 1 - i)
+    const last = sections[1].map((_, i) => sides + i)
+    if (spare) {
+      p.surface([...faces.map(() => 'gloss'), 'paint', 'gloss'], vertices, [...faces, first, last], 0)
+    } else {
+      p.surface('tyre', vertices, [...faces, first, last], 0)
+      if (!silhouette) {
+        const edge = x + Math.sign(x) * (half - 0.005)
+        p.rings('wheel', [edge, edge + Math.sign(x) * 0.023].map(u =>
+          sections[0].map(([, v, w]): Point => [u, mix(y, v, 0.55), mix(z, w, 0.55)])), 0)
+      }
+    }
   }
   if (spec.build === 2) {
     const length = TRACK_POD_TARGET_LENGTH / 2
@@ -467,45 +460,62 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
     for (const y of spec.axles) for (const x of [-spec.hubX, spec.hubX]) wheel(false, x, y, spec.restHub)
   }
   wheel(true, 0, -2.55 - spec.stretch, 0.285)
-  // Retain the screen surround, transverse bridge and rear spine in silhouette.
-  const roofMember = (size: Point, centre: Point) => {
+  // The panes share the opaque trim slot. The feet follow the door belt
+  // while their tops follow the fixed rails above the two sliding roof bays.
+  const gate = -REAR_GLASS_FOOT_Z - spec.stretch
+  const header = -REAR_GLASS_HEADER_Z - spec.stretch
+  // Position of the foot and header, then the panel behind that station.
+  const cabin: [number, number, string][] = [
+    [1.12, 0.715, 'gloss'],
+    [-0.995, -0.983, 'paint'],
+    [-1.473, -1.243, 'gloss'],
+    [gate, header, 'gloss']
+  ]
+  if (!silhouette) cabin.splice(1, 0, [0.8, 0.64, 'gloss'], [-0.18, -0.18, 'matte'], [-0.265, -0.265, 'gloss'])
+  const roofEdge = (y: number) => y === 0.715 ? 0.915 : spec.crown(y) - 0.022
+  const panes = cabin.map(([foot, top], i) => {
+    const base = i === 0 ? 0.49 : beltHeight(foot) - 0.012
+    const edge = i === 0 ? 0.865 : foot === gate ? 0.75 : glassX(base)
+    const height = roofEdge(top)
+    return [[edge, foot, base], [0.76, top, height], [-0.76, top, height], [-edge, foot, base]] as Point[]
+  })
+  p.polygon('gloss', [...panes[0]].reverse())
+  p.polygon('gloss', panes[panes.length - 1])
+  for (let i = 1; i < panes.length; i++) {
+    const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
+    p.polygon(role, [a[0], a[1], b[1], b[0]])
+    p.polygon(role, [a[2], a[3], b[3], b[2]])
+  }
+  const deck = (front: number, back: number, left: number, right: number) => {
+    p.polygon('gloss', [[left, front, roofEdge(front)], [left, back, roofEdge(back)],
+      [right, back, roofEdge(back)], [right, front, roofEdge(front)]])
+  }
+  const [forward, aft] = ROOF_BAY_Z.map(z => -z)
+  for (const side of [-1, 1]) {
+    const x = side * 0.745
+    deck(forward + 0.41, aft + 0.41, x - 0.015, x + 0.015)
+    deck(aft + 0.41, aft - 0.41, x - 0.015, x + 0.015)
     if (!silhouette) {
-      p.box('gloss', size, centre)
-      return
-    }
-    const [w, length, height] = size, [x, y, z] = centre
-    if (height > 0.1) {
-      const post: Point[] = [
-        [x - w / 2, y - length / 2, z - height / 2], [x + w / 2, y + length / 2, z - height / 2],
-        [x + w / 2, y + length / 2, z + height / 2], [x - w / 2, y - length / 2, z + height / 2],
-      ]
-      p.polygon('gloss', post)
-      p.polygon('gloss', [...post].reverse())
-      const top = z + height / 2
-      p.polygon('gloss', [[x - w / 2, y - length / 2, top], [x + w / 2, y - length / 2, top],
-        [x + w / 2, y + length / 2, top], [x - w / 2, y + length / 2, top]])
-      return
-    }
-    // Keep an upper surface as well as the vertical edge in the far silhouette.
-    for (const face of [
-      [[x - w / 2, y, z - height / 2], [x + w / 2, y, z - height / 2], [x + w / 2, y, z + height / 2], [x - w / 2, y, z + height / 2]],
-      [[x - w / 2, y - length / 2, z + height / 2], [x + w / 2, y - length / 2, z + height / 2],
-        [x + w / 2, y + length / 2, z + height / 2], [x - w / 2, y + length / 2, z + height / 2]],
-    ] as Point[][]) {
-      p.polygon('gloss', face)
-      p.polygon('gloss', [...face].reverse())
+      p.box('paint', [0.22, 0.135, 0.18], [side * 1.07, 0.67, 0.526])
+      p.box('gloss', [0.16, 0.08, 0.08], [side * 0.96, 0.67, 0.46])
+      for (const y of [-0.064, -0.82]) p.box('matte', [0.055, 0.185, 0.04], [side * 0.946, y, 0.302])
+      p.box('accent', [0.18, sillFront - sillBack, 0.22], [side * 0.97, (sillFront + sillBack) / 2, -0.49])
     }
   }
-  for (const y of [0.71, -0.267, -1.154]) {
-    const z = spec.crown(y), belt = beltHeight(y)
-    for (const side of [-1, 1]) roofMember([0.065, 0.064, z - belt], [side * 0.79, y, (z + belt) * 0.5])
-    if (y !== -1.154) roofMember([1.6, 0.066, 0.038], [0, y, z - 0.025])
+  deck(0.715, forward + 0.41, -0.76, 0.76)
+  deck(forward - 0.41, aft + 0.41, -0.73, 0.73)
+  deck(aft - 0.41, -1.243, -0.76, 0.76)
+  deck(-1.243, header, -0.76, 0.76)
+  if (!silhouette) {
+    // Silver skid plate and the dark bumper stand ahead of the grille.
+    p.box('accent', [1.89, 0.32, 0.412], [0, 2.305, -0.203], 0.028)
+    p.box('silver', [1.15, 0.115, 0.217], [0, 2.425, -0.296], 0.015)
+    p.box('accent', [1.91, 0.24, 0.34], [0, tail + 0.05, -0.189], 0.022)
   }
-  roofMember([0.069, 0.89, 0.036], [0, -0.71, spec.crown(-0.71) - 0.02])
   const result = group(name, p)
   for (const [bay, centre] of ROOF_BAY_Z.entries()) {
     const cover = new StockParts()
-    cover.box('gloss', [1.46, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016])
+    cover.box('gloss', [1.46, 0.82, 0.018], [0, -centre, spec.crown(-centre) - 0.016], 0, [0, 0, 0], 0)
     for (const child of [...cover.build().children]) {
       if (!(child instanceof T.Mesh)) continue
       // These untextured faces carry their bay marker through mergeStatic's UV
