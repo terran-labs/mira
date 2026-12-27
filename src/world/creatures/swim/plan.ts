@@ -24,7 +24,7 @@
 import { drain, type SliceStep } from '../../../core/sliced'
 import { wrapCoord } from '../../../../shared/wrap'
 import { hash2, subSeed } from '../../terrain/noise'
-import { buildWhaleSharkGrid, cellCentre, cellOf, routeBetween, type WhaleSharkGrid, type WhaleSharkWorld } from '../../water/whaleSharks/plan'
+import { gridSteps, cellCentre, cellOf, routeBetween, type WhaleSharkGrid, type WhaleSharkWorld } from '../../water/whaleSharks/plan'
 
 /**
  * What a planner may ask of a sea. The same view the whale sharks plan over, so one gate
@@ -221,8 +221,16 @@ export function emptyPod(sea: Pick<SwimSea, 'seed' | 'size' | 'sea'>, options: P
 
 /** Plan a pod's circuit, members and events. Empty when the sea has no safe water for it. */
 export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, z: number) => boolean): PodPlan {
+  return drain(planPodSteps(sea, options, restOk))
+}
+
+/** Pods needing the same depth in the same sea can share their chart, even on a sliced entry. */
+export function* planPodSteps(
+  sea: SwimSea, options: PodOptions, restOk?: (x: number, z: number) => boolean, chart?: WhaleSharkGrid,
+): Generator<SliceStep, PodPlan> {
   const seed = subSeed(sea.seed, 8630 + options.stream)
-  const grid = buildWhaleSharkGrid(sea, options.minDepth)
+  const grid = chart ?? (yield* gridSteps(sea, options.minDepth))
+  yield
   const empty = (): PodPlan => ({ ...emptyPod(sea, options), grid })
   if (!(options.members > 0) || !grid.n) return empty()
 
@@ -258,7 +266,9 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
       const dx = wrapCoord(p[0] - s[0], sea.size), dz = wrapCoord(p[1] - s[1], sea.size)
       if (dx * dx + dz * dz < apart * apart) near = true
     }
-    if (!near && routeBetween(grid, sea.size, stops[0][0], stops[0][1], p[0], p[1])) stops.push(p)
+    if (near) continue
+    yield
+    if (routeBetween(grid, sea.size, stops[0][0], stops[0][1], p[0], p[1])) stops.push(p)
   }
 
   // One closed circuit: mill an octagon at each stop, then travel to the next.
@@ -271,6 +281,7 @@ export function planPod(sea: SwimSea, options: PodOptions, restOk?: (x: number, 
   const routes: Float64Array[] = []
   for (let k = 0; k < stops.length && stops.length > 1; k++) {
     const here = stops[k], next = stops[(k + 1) % stops.length]
+    yield
     const route = routeBetween(grid, sea.size, here[0], here[1], next[0], next[1])
     if (!route || route.length < 4) return empty()
     routes.push(route)

@@ -4,7 +4,7 @@ import { worldLavaAltitude } from '../../../shared/params'
 import { wrapCoord, wrapDelta } from '../../../shared/wrap'
 import { BIGFOOT_ASIDE_SECONDS, GOAT_ASIDE_WALK, toQuarters } from '../../../shared/creatureEvents'
 import { cyclePhaseFromSolarHour, effectiveDayLength } from '../sky/dayCycle'
-import { hourWhere } from '../sky/hourWhere'
+import { dailyLightAt, hourWhere } from '../sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../sky/skyParams'
 import { forestOccupancy, SPECIES, TREE_STRIDE } from '../terrain/forest'
 import { ALPINE_CROWN_RADIUS } from '../terrain/alpineCanopy'
@@ -17,6 +17,7 @@ import { isLandlocked } from '../terrain/settings'
 import { materializationPointOf } from '../terrain/spawn'
 import type { WorldFaunaContext } from './worldFauna'
 import { bigfootSpecies } from './bigfoot'
+import { redwoodWalk } from './bigfootGrove'
 import { creatureOrigin, planAside } from './makeWay'
 import { MEET_LATER, type Whereabouts } from './meet'
 import { buildGridSteps, legOn, prepareReturns, turnOnSpot, type CreatureGroup, type CreatureWorld } from './plan'
@@ -370,6 +371,9 @@ export const bigfootSeed = (seed: number) => hash2(1099, 1, seed)
 /** The walker crosses into the trees at local dusk. Even a stopped sun
  * leaves the clock running, so a fixed evening can keep the same walk. */
 function* chooseWalk(ctx: Habitat, water: number) {
+  const home = yield* redwoodWalk(ctx.data, groundAt(ctx, water).world, bigfootSeed(ctx.data.seed))
+  if (home) return home
+  // Older worlds and sparse custom forests may have no walkable redwoods.
   const edge = yield* forestEdge(ctx, water)
   if (!edge) return
   const { from, to, line, world, half } = edge
@@ -399,16 +403,16 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield* prepareReturns(group, 0)
   yield
   const plan = { groups: [group] }
-  const dusk = 17.65 + .8 * seed / 4294967296
+  const dusk = () => dailyLightAt(line, ctx.data.size).sunset - .35 + .8 * seed / 4294967296
   // At local dusk the walker enters the meadow at full pace.
   const crossing = 6 + out.pre + out.ramp/2 + (length/2 - half)/out.speed
   // Only the link asks for an opening hour. Try whole local minutes against
-  // both planned departures. The sky clock can run faster near dusk.
+  // both planned departures.
   function visitHour() {
     const day = effectiveDayLength()
     if (!day) return 15
     const offset = hourWhere(line.x, ctx.data.size, sunDayEpoch.value) - sunTimeOfDay.value
-    const evening = cyclePhaseFromSolarHour(dusk - offset)
+    const evening = cyclePhaseFromSolarHour(dusk() - offset)
     let best = Infinity, hour = 15
     for (let minute = 14*60 + 30; minute <= 16*60 + 30; minute++) {
       const phase = cyclePhaseFromSolarHour(minute/60 - offset)
@@ -439,7 +443,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
         turn.start = leg.start - turn.pre - turn.move - turn.post - .1
       }
     }
-    const when = (cyclePhaseFromSolarHour(dusk - offset) - cyclePhaseFromSolarHour(anchor)) * day
+    const when = (cyclePhaseFromSolarHour(dusk() - offset) - cyclePhaseFromSolarHour(anchor)) * day
     group.phase = crossing - epoch % cycle - when
   }
   sync()
@@ -450,7 +454,7 @@ function* chooseWalk(ctx: Habitat, water: number) {
   yield
   planAside(group, 0, creatureOrigin(group, 0, undefined, middle), middle, aside.x, aside.z, { until: middle + 6 })
   yield
-  return { ...edge, length, plan, member, group, sync, crossing, dusk, visitHour, beyond: yield* continuation(group, edge) }
+  return { redwoods: undefined, ...edge, length, plan, member, group, sync, crossing, get dusk() { return dusk() }, visitHour, beyond: yield* continuation(group, edge) }
 }
 
 /** The sampler changes worlds before the old cast is disposed. Leave the

@@ -6,8 +6,7 @@
  *    beta and production (#680, zero betaDefault).
  *  - Zero bleed onto Alpine, Glacial, Volcanic/Fire, Archipelago/Tropic, Desert, Obsidian,
  *    Badlands, Moon, and Mars.
- *  - Spindrift Mire spore-motes reuse #1291's instanced mote mesh with snow ribbons disabled
- *    (+1 instanced draw call on Mire, +0 extra samplers), clean toggle off, and underwater gating.
+ *  - No airborne spore volume follows the camera on Mire, even during world switches.
  *  - AlienSkyMesh compiles cleanly in WGSL and GLSL with zero scope errors.
  */
 import { afterEach, describe, expect, it } from 'vitest'
@@ -23,7 +22,7 @@ import { PLANETS, applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
 import { LOOK_ALPINE } from '../../src/world/terrain/settings'
 import { LOOK_GLACIAL } from '../../src/world/terrain/glacialFields'
-import { MIRE_LOOK, MIRE_SPORE_VEIL, mireSporeVeil, mireSporeVeilActive } from '../../src/world/weather/mireSporeVeil'
+import { MIRE_LOOK, mireSporeVeil, mireSporeVeilActive } from '../../src/world/weather/mireSporeVeil'
 import { PLANET_WEATHER } from '../../src/world/weather/planetWeather'
 import { Spindrift } from '../../src/world/weather/Spindrift'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
@@ -129,53 +128,17 @@ describe('Mire Bioluminescent Spore-Veil atmosphere (#1321)', () => {
     }
   })
 
-  it('draws buoyant spore-motes on Mire (+1 draw, ribbons off) with zero bleed to non-snow worlds', () => {
-    applyPlanet('swamp', 134752, { source: 'preset' })
+  it('keeps the camera volume exclusive to snow worlds, including at depth on Mire', () => {
     params.set(spindrift.def.id, 2)
-    const { game, system } = mireSpindriftFixture(MIRE_LOOK)
-    try {
-      const pre = [...system.precompileMeshes()]
-      expect(pre).toEqual([system.motes])
-
-      system.update(1)
-      expect(system.ribbons.visible).toBe(false)
-      expect(system.motes.visible).toBe(true)
-      expect(game.scene.children.filter(o => o.visible)).toHaveLength(1)
-      expect((system.motes.geometry as T.InstancedBufferGeometry).instanceCount).toBe(MIRE_SPORE_VEIL.spores.countDesktop)
-
-      // Phone / lighter preset uses reduced spore count.
-      params.set(spindrift.def.id, 1)
-      system.update(0.1)
-      expect((system.motes.geometry as T.InstancedBufferGeometry).instanceCount).toBe(MIRE_SPORE_VEIL.spores.countPhone)
-
-      // Toggling weather.mireSporeVeil off disables Mire spores cleanly.
-      params.set(mireSporeVeil.def.id, 0)
-      system.update(1)
-      expect(system.motes.visible).toBe(false)
-      expect(system.ribbons.visible).toBe(false)
-      expect([...system.precompileMeshes()]).toHaveLength(0)
-    } finally {
-      system.dispose()
-    }
-
-    // Underwater hides Mire spores.
-    params.set(mireSporeVeil.def.id, 1)
-    const submerged = mireSpindriftFixture(MIRE_LOOK, 50)
-    try {
-      submerged.system.update(1)
-      expect(submerged.system.motes.visible).toBe(false)
-      expect(submerged.system.ribbons.visible).toBe(false)
-    } finally {
-      submerged.system.dispose()
-    }
-
-    // Non-snow, non-Mire worlds draw zero spindrift/spore meshes.
-    for (const look of [0, 1, 3, 5, 6, 7, 9]) {
+    for (const look of [0, 1, 3, 5, 6, 7, MIRE_LOOK, 9]) {
       const other = mireSpindriftFixture(look)
       try {
         expect([...other.system.precompileMeshes()]).toHaveLength(0)
-        other.system.update(1)
-        expect(other.system.motes.visible || other.system.ribbons.visible).toBe(false)
+        for (const y of [26, -56.2]) {
+          other.game.camera.position.set(909.9, y, 94.7)
+          other.system.update(1)
+          expect(other.system.motes.visible || other.system.ribbons.visible).toBe(false)
+        }
       } finally {
         other.system.dispose()
       }

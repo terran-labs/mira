@@ -22,7 +22,7 @@ import { snapRing } from '../clipmapGrid'
 import type { HeightSampler } from '../sampler'
 import { insetHoleCells } from '../terrainInsets'
 import type { TerrainWorkerLike } from '../terrainWorkerClient'
-import { CHUNK_CELLS, MAX_FINEST_CELLS, type RtinBuild, type RtinChunk, buildRtinChunks, levelsDownTo } from './rtinMesh'
+import { type RtinBuild, type RtinChunk, buildRtinChunks, chunkCellsFor, levelsDownTo, maxFinestCellsFor } from './rtinMesh'
 import { rtinDrawn, rtinFinest, rtinOn, rtinPixels } from './rtinParams'
 import { requestRtin } from './rtinWorkerClient'
 
@@ -248,10 +248,10 @@ export class RtinTerrain implements System {
     if (!Number.isFinite(cam.x + cam.y + cam.z)) return
     const size = this.sampler.data.size
     const cell = this.sampler.data.cell
-    const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / CHUNK_CELLS))
+    const chunkSpan = size / Math.max(1, Math.round((this.sampler.data.resolution - 1) / chunkCellsFor(cell)))
     const halfChunk = chunkSpan * 0.5
     const chunkRadius = chunkSpan * Math.SQRT1_2
-    const collarMargin = MAX_FINEST_CELLS * cell
+    const collarMargin = maxFinestCellsFor(cell) * cell
     const reach = this.nearReachOf()
     // Reconstruct the exact snapped outer rectangle of the clipmap's terminal ring (clipmap.ts)
     // so inside-culling and boundary finest-level forcing match clipmapField.ts farBox exactly.

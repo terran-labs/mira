@@ -1,7 +1,7 @@
 /**
  * The Chime's writing (issue 1095): the figure a sung note shakes into ash on a glass plate.
  *
- * Nothing here is drawn by hand. A square plate with free edges has a ladder of resonances, each
+ * Nothing here is drawn by hand. A square membrane with free edges has a ladder of resonances, each
  * with a pattern of still lines (the figures Chladni found with sand and a violin bow). A note
  * drives every resonance by how close it is in pitch, and the plate's motion is their sum. Ash
  * leaves the glass that moves and stays on the glass that is still, so the figure is where that
@@ -159,13 +159,11 @@ export function energyAt(figure: Figure, x: number, y: number): number {
   return moved * moved
 }
 
-/** The plate's outline in its own coordinates (-1..1): a square with blown, rounded corners. */
-export const PLATE_ROUNDING = 5
 /** Ash keeps inside this share of the plate, clear of the rolled rim. */
 export const ASH_REACH = 0.9
-/** 1 at the outline, less inside: the rounded square's own radius. */
+/** 1 at the outline, less inside: the circular rim. */
 export function plateRadius(u: number, v: number): number {
-  return Math.pow(Math.pow(Math.abs(u), PLATE_ROUNDING) + Math.pow(Math.abs(v), PLATE_ROUNDING), 1 / PLATE_ROUNDING)
+  return Math.hypot(u, v)
 }
 
 function mulberry(seed: number): () => number {

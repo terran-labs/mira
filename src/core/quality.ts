@@ -8,6 +8,7 @@ import { deviceClassSync, type DeviceClass } from './device'
 import { type AdapterProbe, gpuDeadlineMs, graphicsOverride, probeAdapter } from './renderOptions'
 import { adaptiveTerrainDetail, autoTerrainDetail, defineParam, MAX_WORLD_BOTS, params, sanitize, terrainLodRadius, terrainLodMaxStep, type ParamValue } from '../../shared/params'
 import { TERRAIN_LOD_RADII } from '../../shared/terrainLod'
+import '../fx/gi/ddgiParams'
 import { PerformanceHistory, RECOMMENDATION_IGNORE_KEY } from './performanceHistory'
 import type { PerformanceBots, PerformanceEnvironment, PerformanceSnapshot } from './performance'
 import type { WebGPURenderer } from 'three/webgpu'
@@ -150,6 +151,10 @@ const off4: PresetRow = [0, 0, 0, 0, D, D]
 const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 3],
   'gfx.vehicleShading': [0, 0, 1, 2, 3, 3],
+  // 2-cascade toroidal DDGI outdoor global illumination (#1339): active on Desktop High/Cinematic/Ultra,
+  // off on Desktop Minimal/Low/Medium and across all Mobile levels (MOBILE_PRESET_OVERRIDES) so phones
+  // pay 0.0 ms and compile zero DDGI shader code.
+  'gfx.ddgi': [0, 0, 0, D, D, D],
   // Blur behind the interface glass while playing (src/ui/hudFrost.ts, issue 810): the owner, "disable it
   // on all layers below high". Read by the stylesheets and by the shader glass; a uniform there, so a
   // change of level builds nothing.
@@ -183,6 +188,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // High read one drawn texture of all three instead.
   'water.riverStones': [1, 2, D, D, D, D],
   'water.caustics': [0, D, D, D, D, D],
+  // The shade under decks and ice in the caustics (#1085, water/sunCover.ts): one filtered read per
+  // wet pixel with caustics on it, and only near something registered as cover.
+  'water.causticCover': [0, 0, D, D, D, D],
   'water.sunPath': [0, 0.35, 0.75, D, D, D],
   'water.seabedLife': [0, 0, 0.45, 0.75, D, D],
   // Whale shark families (issue 717, src/world/water/whaleSharks/): none at Minimal; the near
@@ -191,6 +199,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // scaled by the level, and the shade under each planted hoof is drawn from High.
   'fauna.range': [0.5, 0.6, 0.8, 1, 1, 1.2],
   'fauna.detail': [0, 0, 0, 1, 1, 1],
+  // The Murmur's birds (issue 1094, src/world/murmur/): the instance count of one prebuilt mesh, so
+  // a change of level builds nothing. A starting guess, to be corrected by measurement.
+  'murmur.birds': [600, 1200, 2400, 4000, 6000, 10000],
   // Glacial's Yeti family and polar bears (issue 1012, src/world/creatures/glacialFauna/): every one is
   // always drawn, because the family is the same for everyone in a room. A level decides only how close
   // one must be for its full coat (tufts and wet eyes, two draws) and where the plain distant form begins.
@@ -223,7 +234,7 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // Wet lens droplets (src/world/water/waterline.ts): off by default across every level for now.
   'water.lensDrops': [0, 0, 0, 0, 0, 0],
   'water.surfacingDetail': [0, 0, 0.55, 0.75, 1, 1],
-  'terrain.clipmapSpacing': [4, 4, 2, 2, 1, 0.5],
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   // Enabled clipmaps start at this radius (cells) and outer-cell limit (metres, zero uncapped).
   'terrain.lodRadius': [32, 32, 48, 64, 80, 96],
   'terrain.lodMaxStep': [0, 0, 64, 32, 16, 16],
@@ -274,8 +285,9 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
   // an aurora. Minimal and Low draw no aurora at all (AURORA_MIN_LEVEL, src/world/sky/aurora.ts).
   'sky.ionoLayers': [0, 0, 4, 6, 8, 8],
   // Shafts in the planet's air (src/world/sky/atmoNodes.ts, issue 387): each step of a sky ray
-  // reads the land's shadow and the weather map, two more reads a step on every sky pixel. None
-  // at Minimal, Low and Medium, whose sky takes few steps. Default is 1.
+  // under the cloud deck reads the land's shade at its two ends and, under cloud, the weather map
+  // once: at most three texture reads a step on sky pixels (8 to 12 steps at High to Ultra on
+  // desktop; Cinematic and Ultra only on phones at 8 to 10 steps). Default is 1.
   'sky.limbShafts': [0, 0, 0, D, D, D],
   // The arrival's cloud (src/vehicles/effects/Materialize.ts): the coarse cloud at Minimal, the full
   // one with its second layer of noise from High. The phone profile stops at the standard cloud.
@@ -405,9 +417,10 @@ const PRESET_TABLE: Readonly<Record<string, PresetRow>> = {
 export const PRESET_IDS: readonly string[] = Object.freeze(Object.keys(PRESET_TABLE))
 /**
  * Mobile and tablet overrides on top of PRESET_TABLE. Every key not listed here inherits its
- * Desktop PRESET_TABLE row unchanged. On Fold 8 Zone 3 (461 to 500 MHz GPU), raymarched clouds
- * cost ~2.7 ms GPU and 24 draw calls at High, so Mobile High uses the procedural sky dome clouds
- * and introduces volumetric raymarched clouds at Cinematic and Ultra.
+ * Desktop PRESET_TABLE row unchanged. On a Galaxy Z Fold8 in Chrome at sustained thermal status 2
+ * (461 MHz GPU, 3 to 4 December 2026, docs/research/fold-frame-rate.md), volumetric clouds cost
+ * 5.9 ms GPU at High, so Mobile High uses the procedural sky dome clouds and introduces volumetric
+ * raymarched clouds at Cinematic and Ultra.
  */
 const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   // A phone keeps its glow worms at every level: a thinner sky, reflected in water from Medium
@@ -420,6 +433,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'materialize.groundFlash': [0, 0, 1, 1, 1, 1],
   'gfx.shadowQuality': [0, 0, 1, 1, 2, 2],
   'gfx.vehicleShading': [0, 0, 2, 2, 2, 3],
+  'gfx.ddgi': [0, 0, 0, 0, 0, 0],
   'vehicle.detailNear': [25, 25, 35, 50, 70, 90],
   'vehicle.shadowFar': [0, 0, 25, 35, 55, 80],
   // No further than conifers had before #1007, until a phone has measured more.
@@ -428,6 +442,7 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.rippleSize': [64, 64, 64, 96, 128, 128],
   'water.seabedLife': [0, 0, 0.25, 0.35, 0.55, D],
   'fauna.range': [0.35, 0.45, 0.6, 0.8, 1, 1],
+  'murmur.birds': [400, 800, 1500, 2500, 4000, 6000],
   'fauna.residentNear': [0, 0, 0, 8, 12, 16],
   'fauna.residentMid': [10, 14, 20, 30, 42, 55],
   'flora.badlandsTriangles': [8000, 14000, 24000, 36000, 60000, 90000],
@@ -442,16 +457,17 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'water.skyFloor': [0, 0, 1, 1, 1, 1],
   'water.skyFloorDetail': [0, 0, 0, 1, 1, 1],
   'water.skyFloorLights': [80, 110, 140, 180, D, D],
-  // Phone Cinematic takes phone High's grid spacing (#1047, owner 24 December 2026): the finer grid cost
-  // a Pixel 11 Pro about 3.2 ms a frame, and a drive on High's terrain values showed no pop.
-  'terrain.clipmapSpacing': [4, 4, 2, 2, 2, 0.5],
+  // Phase 3 (#1352): with Phases 1 & 2 supplying real C1 curvature inside every 4 m cell, Mobile
+  // High tightens clipmapSpacing 2 -> 1 at lodRadius 32 (+6k tris, microGain stays 0 for zero WGSL
+  // compile regression), while Mobile Medium keeps lean 2 m bicubic near rings and tighter RTIN silhouettes.
+  'terrain.clipmapSpacing': [4, 4, 2, 1, 1, 0.5],
   'terrain.lodRadius': [32, 32, 32, 32, 48, 80],
   'terrain.lodMaxStep': [0, 0, 64, 64, 32, 16],
   // Phones keep 1 m finest far terrain from Medium upward so mountains never pop at the 120 m
   // clipmap handoff; spherical overHorizon culling in RtinTerrain keeps drawn chunks and triangles
   // within budget at world.curve = 0.75 (#762).
   'terrain.rtinFinest': [4, 2, 1, 1, 1, 1],
-  'terrain.rtinPixels': [2.5, 2.0, 1.75, 1.25, 1.0, 1.0],
+  'terrain.rtinPixels': [2.5, 2.0, 1.5, 1.15, 1.0, 1.0],
   'terrain.microDisplacementScale': [0, 0, 0, 0, 0, 0.65],
   'terrain.cliffGeologyDetail': [0, 0, 0, 1, 2, 2],
   // On a Pixel 11 Pro with rock filling the picture (issue 898, 24 December 2026) the broken beds cost at least 1.06 ms of
@@ -497,7 +513,8 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'light.headlights': [false, false, false, false, true, true],
   // Issue 445: a phone's High was carrying beta previews the desktop table places there, and its
   // Medium saved almost nothing over High, so a level drop bought no headroom for resolution.
-  // Shafts in the planet's air: up to 12 texture reads a sky pixel. Cinematic and Ultra only.
+  // Shafts in the planet's air: at most three texture reads per sky ray step (up to 24 to 30 reads
+  // at 8 to 10 steps). Cinematic and Ultra only.
   'sky.limbShafts': [0, 0, 0, 0, D, D],
   // Mountains shading the world: from High, so Medium is cheaper than High in every lit pixel.
   'light.landShadow': [0, 0, 0, D, D, D],
@@ -512,9 +529,11 @@ const MOBILE_PRESET_OVERRIDES: Readonly<Record<string, PresetRow>> = {
   'cover.density': [0, 0.2, 0.35, 0.45, 0.65, 1],
   'cover.reach': [0, 0.35, 0.45, 0.55, 0.7, 1],
   'cover.detail': [0, 10, 12, 14, 24, 32],
-  // Phones lean on impostors early: High on the reference phone is already over its GPU budget.
-  'trees.coniferHeroReach': [0, 0, 12, 16, 20, 24],
-  'trees.coniferHeroCount': [0, 0, 3, 4, 6, 8],
+  // Phones lean on impostors early: Medium skips hero detail layers (#1193) because stacking 5k-tri
+  // alpha-cutout detail meshes on the nearest firs in a dense wood adds up to 6.6 screens of
+  // punch-through overdraw right in front of the camera on Pixel 11 Pro Medium.
+  'trees.coniferHeroReach': [0, 0, 0, 16, 20, 24],
+  'trees.coniferHeroCount': [0, 0, 0, 4, 6, 8],
   // Medium 42 m (was 50). On a Pixel 11 Pro at Medium, impostors beyond 30 m and no hero trees saved 1.77 ms (Factory, 19 Dec 2026);
   // trimming 50 -> 42 m cuts the alpine-drive grove peak (24 mid trees / 73k alphaToCoverage tris) without losing near-camera silhouettes.
   'trees.coniferMidReach': [40, 42, 42, 75, 90, 110],
@@ -729,6 +748,16 @@ export const lobbyWorldPreload = defineParam<boolean>({
 })
 export const lobbyVehiclePreload = defineParam<boolean>({
   id: 'gfx.lobbyVehiclePreload', label: 'Prepare vehicles in the galaxy lobby', group: 'Graphics',
+  scope: 'client', default: false,
+})
+/**
+ * #904. Keep each planet's pipeline requests on the device, and hand them to the browser at the
+ * next tap on it, so they are built during the dive instead of after the world is (keptPipelines.ts).
+ * Nothing is drawn and the entry still waits for every pipeline. Read once at start; ?tapPipes=1 and
+ * ?tapPipes=0 decide it for a visit. Off on both channels while it is measured.
+ */
+export const entryTapPipelines = defineParam<boolean>({
+  id: 'gfx.entryTapPipelines', label: 'Start building a world\'s shaders at the tap (after a reload)', group: 'Graphics',
   scope: 'client', default: false,
 })
 const MANUAL_POST_IDS = ['post.bloom', 'post.shafts', 'post.flare', 'post.ao', 'post.contact', 'post.clouds', 'post.motionBlur', 'post.gi', 'post.heat', 'post.temporal'] as const
@@ -2305,7 +2334,7 @@ export class QualityController implements QualitySource {
       // sky.paintedDeck (issue 954) picks shader code in the sky dome and the post chain's sun mask when
       // their graphs are built, so its change is prepared behind the veil, never compiled in view: from any
       // source, since the dome rebuilds on every change of it, a snapshot's as much as the player's.
-      if (id === 'sky.paintedDeck' && !this.writing) this.preparePostChange('Updating clouds', () => {})
+      if ((id === 'sky.paintedDeck' || id === 'weather.volcanicSkyRegime') && !this.writing) this.preparePostChange('Updating clouds', () => {})
       if (this.writing) return
       if (legacyTerrainPreset(id)) {
         this.write(id, params.get(id)!.def.default)

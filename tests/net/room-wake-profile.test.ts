@@ -52,7 +52,9 @@ afterEach(() => { vi.restoreAllMocks() })
 
 describe('a room woken from sleep with sockets open', () => {
   it.each([
-    ['long after the last save (the roster entry is too old to hold)', 6 * 60_000],
+    // 2 min > REJOIN_GRACE (30 s) so the roster entry expires, yet inside SILENT_MS (3 min)
+    // so the live quiet socket is not evicted as an asleep phone (#997).
+    ['long after the last save (the roster entry is too old to hold)', 2 * 60_000],
     ['moments after the last save (the roster entry still holds a place)', 2_000],
   ])('shows a newcomer the vehicle and colours chosen since hello, %s', async (_when, quietMs) => {
     vi.spyOn(console, 'log').mockImplementation(() => {})

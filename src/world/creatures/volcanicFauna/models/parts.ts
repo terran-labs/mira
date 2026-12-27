@@ -2,6 +2,7 @@ import * as THREE from 'three/webgpu'
 import { attribute, float, fwidth, mix, smoothstep, uniform, vec3 } from 'three/tsl'
 import { hotExposureNode } from '../../../../vehicles/skins/hotExposure'
 import { nightVisNode } from '../../../terrain/bioGlow'
+import { fireLight } from '../../fireLight'
 import { joint, materials, Sculpt, type Coat } from '../../worldFauna/sculpt'
 
 /** Use one coat for the entire cast. Only lantern strokes have a red minus
@@ -24,7 +25,9 @@ export function volcanicMaterials(mobile: boolean) {
   // Compensate night auto-exposure like lava and vehicle lamps so molten cracks keep
   // rich amber-orange glow across the night instead of bleaching yellow-white into bloom flares.
   const nightGain = hotExposureNode().mul(3.6)
-  palette.fur.emissiveNode = vec3(1, .31, .047).mul(filament).mul(aaEnergy).mul(heat).mul(nightVisNode).mul(nightGain)
+  const { coat } = fireLight()
+  palette.fur.emissiveNode = vec3(1, .31, .047).mul(filament).mul(aaEnergy).mul(heat).mul(nightVisNode).mul(nightGain).add(coat)
+  palette.polished.emissiveNode = coat
   return palette
 }
 

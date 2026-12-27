@@ -12,7 +12,7 @@
  * whole hull is not pulled back from beyond its far side, and stretches at that face.
  *
  * Uniforms only (slice 1 review: no further read of the instance matrix, no vertex input): up to 8
- * hulls near the camera as capsules, and up to 48 plants near a hull with their roots, keyed by their
+ * oriented hull boxes near the camera, and up to 48 plants near a hull with their roots, keyed by their
  * mesh's patch and instance. A plant changing its level of detail may be in two meshes and take two
  * slots. A plant without a slot is drawn as placed.
  *
@@ -42,13 +42,10 @@ import {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any
 
-/**
- * Metres kept between parted leaves and a hull's solid box. A vehicle's drawn body reaches past its
- * colliders (the Omega's bumper by about half a metre), so this covers that too. 0 turns parting off.
- */
+/** Clearance outside the hull and tyres. Zero disables parting. */
 export const landPartGap = defineParam({
   id: 'world.landPartGap', label: 'Ferns and rosettes: room kept round a hull (metres)', group: 'World', scope: 'client',
-  default: 0.6, min: 0, max: 1.5, step: 0.05,
+  default: 0.05, min: 0, max: 1.5, step: 0.05,
 })
 
 export const LAND_HULLS = 8
@@ -75,7 +72,7 @@ const hullAU = (uniformArray(hullA, 'vec4') as N).setGroup(renderGroup)
 const hullBU = (uniformArray(hullB, 'vec4') as N).setGroup(renderGroup)
 const plantsU = (uniformArray(plants, 'vec4') as N).setGroup(renderGroup)
 const plantsLeanU = (uniformArray(plantsLean, 'vec4') as N).setGroup(renderGroup)
-const gapU = uniform(0.6).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
+const gapU = uniform(landPartGap.value).setGroup(renderGroup).onRenderUpdate(() => Math.max(0, landPartGap.value))
 let hullCount = 0
 let lastWorldSize = 0
 let activePlantCount = 0
@@ -242,15 +239,21 @@ export function syncLandPartPlants(): void {
   activePlantCount = n
 }
 
+export interface PartingVehicle {
+  body: RAPIER.RigidBody
+  standingPlan?(): Readonly<{ nose: number; tail: number; beam: number }>
+}
+
 /**
- * Publish the hulls of `bodies` (the player's first), advance persistent smoothed fern-lean states
+ * Publish the vehicles' hulls (the player's first), advance persistent smoothed fern-lean states
  * by `dt` seconds, and refresh the uniform arrays for this frame. `size` is the world's, for its wrap.
  */
-export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: number, dt = 1 / 60): void {
+export function publishLandHulls(vehicles: readonly (PartingVehicle | RAPIER.RigidBody)[], size: number, dt = 1 / 60): void {
   hullCount = 0
   lastWorldSize = size
-  for (const b of bodies) {
+  for (const vehicle of vehicles) {
     if (hullCount >= LAND_HULLS) break
+    const b = 'body' in vehicle ? vehicle.body : vehicle
     if (!b.isValid()) continue
     const p = b.translation(), r = b.rotation()
     if (!Number.isFinite(p.x + p.y + p.z)) continue
@@ -259,8 +262,14 @@ export function publishLandHulls(bodies: readonly RAPIER.RigidBody[], size: numb
     Object.assign(turn, r)
     const fx = -(2 * (turn.x * turn.z + turn.w * turn.y)), fz = -(1 - 2 * (turn.x * turn.x + turn.y * turn.y))
     const f = Math.hypot(fx, fz)
-    hullA[hullCount].set(p.x, p.y, p.z, hull.halfHeight)
-    hullB[hullCount].set(f > 1e-4 ? fx / f : 0, f > 1e-4 ? fz / f : 1, hull.halfLength, hull.halfWidth)
+    const forwardX = f > 1e-4 ? fx / f : 0, forwardZ = f > 1e-4 ? fz / f : 1
+    // The longer end of a vehicle must not extend the opposite bumper. Recenter the
+    // existing box on the solid hull, tyres and track pods without changing its uniforms.
+    const plan = 'body' in vehicle ? vehicle.standingPlan?.() : undefined
+    const nose = plan?.nose ?? hull.halfLength, tail = plan?.tail ?? hull.halfLength
+    const offset = (nose - tail) / 2
+    hullA[hullCount].set(p.x + forwardX * offset, p.y, p.z + forwardZ * offset, hull.halfHeight)
+    hullB[hullCount].set(forwardX, forwardZ, (nose + tail) / 2, plan?.beam ?? hull.halfWidth)
     let vx = 0, vz = 0
     try {
       const v = b.linvel()
@@ -416,11 +425,21 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
           If(a.w.greaterThan(0), () => {
             const f = b.xy, side = vec2(f.y, f.x.negate())
             const halfL = b.z.add(gapU), halfW = b.w.add(gapU)
-            // Within the hull's height band: from its wheels (which hang below the chassis box on their
-            // suspension) to a little over its roof.
-            const band = smoothstep(a.y.sub(a.w).sub(1.2), a.y.sub(a.w).sub(0.8), wp.y).mul(float(1).sub(smoothstep(a.y.add(a.w), a.y.add(a.w).add(0.5), wp.y)))
             const rel = wp.xz.sub(a.xz).toVar()
             const along = rel.dot(f).toVar(), across = rel.dot(side).toVar()
+            const aboveWheels = smoothstep(a.y.sub(a.w).sub(1.2), a.y.sub(a.w).sub(0.8), wp.y)
+            if (mode === 'press') {
+              // Press the whole frond below the floor at the tyre line, including tips
+              // above the roof. Only rosettes need the sideways displacement below.
+              const inA = float(1).sub(smoothstep(b.z, halfL, abs(along)))
+              const inS = float(1).sub(smoothstep(b.w, halfW, abs(across)))
+              const cover = aboveWheels.mul(inA).mul(inS)
+              const floor = a.y.sub(a.w).sub(0.05)
+              p.assign(vec3(p.x, p.y.sub(max(wp.y.sub(floor), 0).mul(cover)), p.z))
+              wp.assign(p.add(modelPosition))
+              return
+            }
+            const band = aboveWheels.mul(float(1).sub(smoothstep(a.y.add(a.w), a.y.add(a.w).add(0.5), wp.y)))
             // Away from the hull toward the plant's root: its along and across shares.
             const rr = root.sub(a.xz).toVar()
             const ra = rr.dot(f), rs = rr.dot(side)
@@ -434,7 +453,6 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
             const tA = abs(dir.x).greaterThan(1e-4).select(max(halfL.sub(along.mul(sa)), 0).div(max(abs(dir.x), 1e-4)), 1e9)
             const tS = abs(dir.y).greaterThan(1e-4).select(max(halfW.sub(across.mul(ss)), 0).div(max(abs(dir.y), 1e-4)), 1e9)
             const t = tA.min(tS)
-            // Only a vertex the footprint covers (with the gap) moves; the push fades in over its last 0.3 m.
             const inA = float(1).sub(smoothstep(halfL, halfL.add(0.3), abs(along)))
             const inS = float(1).sub(smoothstep(halfW, halfW.add(0.3), abs(across)))
             // Nothing past the far face moves: dragging it back across the hull would put it inside.
@@ -444,18 +462,6 @@ export function landPartingPosition(mode: 'part' | 'press' | 'lean' = 'part'): N
             // against a rosette's trunk would otherwise shove the trunk.
             const core = smoothstep(0.5, 1.0, wp.xz.sub(root).length())
             const w = band.mul(inA).mul(inS).mul(nearA).mul(nearS).mul(core).toVar()
-            if (mode === 'press') {
-              // Soft fronds (a fern) are laid down under the hull, as grass is: pressed below its
-              // floor where it covers them, easing out past its sides. Nothing moves sideways, so a
-              // frond crossing the whole hull lies under it whole.
-              // A frond under a hull is under it all the way up: no roof to the press, or a tip just
-              // over the roof would be pressed halfway, into the bodywork.
-              const cover = smoothstep(a.y.sub(a.w).sub(1.2), a.y.sub(a.w).sub(0.8), wp.y).mul(inA).mul(inS)
-              const floor = a.y.sub(a.w).sub(0.05)
-              p.assign(vec3(p.x, p.y.sub(max(wp.y.sub(floor), 0).mul(cover)), p.z))
-              wp.assign(p.add(modelPosition))
-              return
-            }
             const pa = dir.x.mul(t).mul(w), ps = dir.y.mul(t).mul(w)
             const shift = f.mul(pa).add(side.mul(ps)).toVar()
             // A leaf pushed in toward its root folds up rather than being crushed into a wall: it rises
@@ -487,9 +493,15 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const smooth = (e0: number, e1: number, v: number) => { const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
   const fx = h.fx, fz = h.fz, sx = fz, sz = -fx
   const halfL = h.halfLength + gap, halfW = h.halfWidth + gap
-  const band = smooth(h.y - h.halfHeight - 1.2, h.y - h.halfHeight - 0.8, y) * (1 - smooth(h.y + h.halfHeight, h.y + h.halfHeight + 0.5, y))
+  const aboveWheels = smooth(h.y - h.halfHeight - 1.2, h.y - h.halfHeight - 0.8, y)
   const ax = x - h.x, az = z - h.z
   const along = ax * fx + az * fz, across = ax * sx + az * sz
+  if (mode === 'press') {
+    const inA = 1 - smooth(h.halfLength, halfL, Math.abs(along)), inS = 1 - smooth(h.halfWidth, halfW, Math.abs(across))
+    out.y = y - Math.max(y - (h.y - h.halfHeight - 0.05), 0) * aboveWheels * inA * inS
+    return out
+  }
+  const band = aboveWheels * (1 - smooth(h.y + h.halfHeight, h.y + h.halfHeight + 0.5, y))
   const qx = rx - h.x, qz = rz - h.z
   const ra = qx * fx + qz * fz, rs = qx * sx + qz * sz
   let da = ra - Math.max(-halfL, Math.min(halfL, ra)), ds = rs - Math.max(-halfW, Math.min(halfW, rs))
@@ -502,10 +514,6 @@ export function partVertex(h: PartHull, rx: number, rz: number, x: number, y: nu
   const inA = 1 - smooth(halfL, halfL + 0.3, Math.abs(along)), inS = 1 - smooth(halfW, halfW + 0.3, Math.abs(across))
   const nearA = Math.abs(dirA) > 1e-4 ? (along * sa >= -halfL ? 1 : 0) : 1
   const nearS = Math.abs(dirS) > 1e-4 ? (across * ss >= -halfW ? 1 : 0) : 1
-  if (mode === 'press') {
-    out.y = y - Math.max(y - (h.y - h.halfHeight - 0.05), 0) * smooth(h.y - h.halfHeight - 1.2, h.y - h.halfHeight - 0.8, y) * inA * inS
-    return out
-  }
   const core = smooth(0.5, 1.0, Math.hypot(x - rx, z - rz))
   const w = band * inA * inS * nearA * nearS * core
   const pa = dirA * t * w, ps = dirS * t * w

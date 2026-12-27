@@ -1,8 +1,7 @@
 /**
  * Settings for the Chime's ash plates (issue 1095). None changes what a plate writes, which is
- * fixed by the world's seed and the notes. The two that place, remove or tilt solid glass belong
- * to the world, so one player never drives through a plate another runs into; server/room.ts
- * imports this file to know them. The rest are looks, and personal.
+ * fixed by the world's seed and the notes. The presence of solid glass belongs to the world, so every player
+ * collides with the same objects. The rest are looks, and personal.
  */
 import { defineParam } from '../../../shared/params'
 
@@ -10,8 +9,6 @@ const GROUP = 'Chime'
 
 /** Ash plates stand in the Fire world's glass country. */
 export const chimePlates = defineParam<boolean>({ id: 'chime.plates', label: 'Ash plates', group: GROUP, scope: 'world', default: true as boolean })
-/** Degrees the plate leans toward whoever approaches, so a driver reads it and not its edge. */
-export const chimePlateTilt = defineParam<number>({ id: 'chime.plateTilt', label: 'Plate lean (degrees)', group: GROUP, scope: 'world', default: 24, min: 0, max: 45, step: 1, deferred: true })
 /** The light inside the glass. */
 export const chimeGlow = defineParam<number>({ id: 'chime.glow', label: 'Light in the glass', group: GROUP, scope: 'client', default: 1, min: 0, max: 4, step: 0.05 })
 /** Grains of ash drawn on a plate near the camera. The level's row in PRESET_TABLE sets it. 0: the plate's own ash only. */

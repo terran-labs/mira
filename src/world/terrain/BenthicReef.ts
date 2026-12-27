@@ -1583,6 +1583,9 @@ export class BenthicReef implements System {
     seaWake.impulse(point.x, point.y, point.z, dir.x, dir.z, strength)
   }
 
+  /** As SeabedLife.holdRebuild: no replant in update() while the terrain's staged rebuild runs (#904). */
+  holdRebuild: (() => boolean) | null = null
+
   update(): void {
     if (this.disposed) return
     const qLevel = Math.max(0, Math.min(5, Math.round(qualityLevel.value)))
@@ -1590,7 +1593,7 @@ export class BenthicReef implements System {
     const kind = worldSeaKind.value as number
     const frozen = waterSeaFrozen.value
     // Never from inside a rebuild, and never because the sea's level is not a number both times (issue 419).
-    if (!this.rebuilding && (
+    if (!this.rebuilding && !this.holdRebuild?.() && (
       !this.built || this.brushEnabled !== (scenerySpringPhysics.value > 0) ||
       this.translucent !== (crystalTranslucency.value > 0) ||
       this.chimneyContact !== (waterChimneyContact.value > 0) ||

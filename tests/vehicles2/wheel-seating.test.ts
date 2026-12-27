@@ -140,7 +140,7 @@ describe('drawn tyres and track pods stand on the drawn ground (issues 592, 639)
   it('mounted shared track pods (stockTrackPod) seat within 1 mm on Omega Tracks and Cyber Tracks (issue 639)', async () => {
     const pod = stockTrackPod()
     const [omegaBase, omegaDelta] = await loadOmegaShape(2)
-    const [cyberBody] = await loadCyberShape(CYBER_CONFIG.tracks)
+    const [cyberBody, cyberDelta] = await loadCyberShape(CYBER_CONFIG.tracks)
     const nose = new THREE.Vector3(), hitch = new THREE.Vector3()
 
     for (const entry of [
@@ -150,7 +150,7 @@ describe('drawn tyres and track pods stand on the drawn ground (issues 592, 639)
       },
       {
         build: { kind: 'cyber' as const, config: CYBER_CONFIG.tracks, name: 'cyber Tracks (stockTrackPod)' },
-        mount: async (v: Seated) => { (v as unknown as { skin: CyberSkin }).skin.attachGlbAssets(cyberBody, pod) },
+        mount: async (v: Seated) => { (v as unknown as { skin: CyberSkin }).skin.attachGlbAssets(cyberBody, pod, cyberDelta) },
       },
     ]) {
       for (const [steer, roll] of [[0, 0], [1, 0], [0, 7]] as const) {

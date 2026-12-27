@@ -103,6 +103,14 @@ One entry per owner decision: date, what was decided, why, and what it changes.
 
 **What it changes.** In a private room (anything that is not a planet's public room) the idle reset does not run while any person is connected, paused and background tabs included. The idle limit counts from when the last of them disconnects, so the reset that clears a stale world for the next visitor still happens once the room is empty. A held place is not a connection. Public rooms keep the idle reset they had. Not asked and unchanged: a solo player whose connection drops for longer than their place is kept, 30 seconds, still loses the room's world (`#995` ended the loss between 15 and 30 seconds). Held by "Room idle reset" in `tests/net/room.test.ts`.
 
+## Wednesday 23 December (10:23 PM PST): a same-world rebuild leaves the vehicle alone (`#945`)
+
+**Decided** by the owner on an Open Question card. Question: "When a world rebuilds under you, should the game leave your vehicle exactly where it is?" Answer, 23 December 2026: "Yes, leave it alone".
+
+**Why.** A terrain slider or seed moved by any player in an unlocked room rebuilds the terrain on every client, and the rebuild set each player's vehicle on the ground or the liquid's surface, level and at rest. A jet at 200 m was parked on the ground, a moving vehicle stopped dead, one on a base deck ended under the deck and one sunk on a sea bed was lifted to the surface. That is the game moving a player who has not gone anywhere, against the rule of 18 November 2026.
+
+**What it changes.** `seatAfterRebuild` (`src/core/worldEntry.ts`) leaves the vehicle's pose, velocity and modes untouched on a same-world rebuild, and raises only a vehicle the new ground would bury, straight up and just far enough to stand on it. Ground that drops away lets the vehicle fall by physics. The sentence in `AGENTS.md` under "nothing but physics moves a player" that allowed a re-seat onto the ground or the liquid's surface is replaced. Held by `tests/vehicles2/rebuild-keeps-pose-945.test.ts`. Entering a different world still starts at the pad.
+
 ## Sunday 20 December (14:40 PST): never hold back beta deploys for active players (`#761`)
 
 **Decided** by the owner as a standing order: "NEVER hold back a beta because a player is in it."
@@ -756,3 +764,59 @@ fails on any model request. This supersedes, from the release that ships veh/gen
 the entries above that kept the hovercraft and tank in model-based form for the candidate,
 that named the vehicle models as the one dated exception, and that kept the live models for
 the noon release.
+
+## Saturday 26 December, 8:39am Pacific: global no-hover-lift button rule and unified pillbox inputs (#1353)
+
+**Decided** by the owner during the dev build playtest (`77e24871f`): never move any button
+upward on the screen when hovered; make frosted hover glow and press response physically
+consistent across every button in the UI; match the Settings quality selector to the 44 px pill
+height and capsule radius without step dashes underneath; put field labels inside the left of
+unified pillbox text inputs in a smaller font than user input (with Name's dice integrated
+inside the right end behind a vertical divider); keep switch ON states subtle and elegant;
+rename `Mute audio` / `Mute music` to `Audio` / `Music` with ON = audible and OFF = `muted`;
+shorten `Bots may play with me` to `Bots play with me` on one line with `Show my location to
+other players` directly underneath; and keep Phone Home slightly shorter with a larger
+borderless UFO icon and a tactile press animation.
+
+**What it changes.** Standing UI rules in `src/ui/AGENTS.md` and a blocking style scan in
+`tests/ui/ui-polish-consistency-1353.test.ts` forbid vertical hover lift on any button across
+`src/ui/`.
+
+## Saturday 26 December, 8:57am Pacific: Holodeck default Glass Style (#1353)
+
+**Decided** by the owner after reviewing the lobby buttons, Lobby Settings drawer, and Alpine
+holographic world banner: replace the proposed Crystal style with **Holodeck** (`Holodeck | Liquid | Flat`),
+making `Holodeck` the first and default Glass Style across both Lobby and in-world UI. Use
+subtle, elegant glowing holographic surfaces (dark translucent glass, fine micro-scanlines,
+delicate iridescent hairline borders, consistent hover glow and press feel across every button,
+icon, pillbox input, and switch) with zero WebGPU glass passes and automatic `backdrop-filter`
+blur removal on Minimal and Low tiers (`data-gfx="0"`, `data-gfx="1"`, `data-ui-frost="off"`,
+`data-drive-glass="shed"`).
+
+**What it changes.** `GLASS_HOLODECK = 3` becomes the default in `shared/params.ts` and first
+option in `src/ui/glassMaterial.ts`; `html[data-glass-material="holodeck"]` styles all lobby and
+in-world chrome uniformly in CSS without adding shader cost.
+
+## Saturday 26 December, 9:00am Pacific: Auto resolution switch and Settings row order (#1353)
+
+**Decided** by the owner during the Settings review: rename `Render resolution` to `Auto resolution`,
+present it as a standard toggle switch identical to `Auto quality` directly below `Auto quality`,
+hide the manual resolution slider completely whenever `Auto resolution` is on, reveal the slider,
+percentage, and pixel dimensions only when `Auto resolution` is off, and move `Frame rate cap`
+below `Auto resolution` (and below the revealed slider in manual mode).
+
+**What it changes.** `PerformancePanel.ts` and `performance-panel.css` order the primary Settings
+rows as `Auto quality`, `Auto resolution` (plus conditional `.wi-res-manual`), and `Frame rate cap`
+in both the in-world Settings panel and Lobby Settings Graphics drawer.
+
+## Saturday 26 December, 9:07am Pacific: grouped segmented radio tracks (#1353)
+
+**Decided** by the owner: adjacent radio and segmented selector options across the entire interface
+must display a shared outer highlight region encompassing the full option group, with a bolder inner
+highlight on the selected option so grouped controls read clearly as one selector.
+
+**What it changes.** Shared `--seg-track-*` and `--seg-active-*` tokens in `src/ui/theme-halo.css`
+and `src/ui/glass.css` wrap `.glass-stops` (`Holodeck | Liquid | Flat`), `.performance-cap-seg`
+(`30 | 60 | 90 | Max`), `.wi-seg` (inspector segmented rows, Game mode, Chat tabs), and
+`.wi-config-picker`. Recorded as a permanent UX rule in `src/ui/AGENTS.md` and enforced by
+`tests/ui/ui-polish-consistency-1353.test.ts`.

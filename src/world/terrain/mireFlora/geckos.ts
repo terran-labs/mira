@@ -8,8 +8,8 @@ import { FaunaBatch } from '../../creatures/worldFauna/batch'
 import { geckoPalette, sculptGecko } from './geckoModel'
 import { nearestImage, wrapDistance } from '../../../../shared/wrap'
 import { LateJob, type SliceStep } from '../../../core/sliced'
-import { GeckoConcert, prepareVoices } from '../../../audio/GeckoBand'
-import { isBelly, pulse, roles, type Pulse, type Role } from '../../../audio/geckoJam'
+import { GeckoConcert } from '../../../audio/GeckoBand'
+import { isBelly, pulse, roles, scoreForSite, type Pulse, type Role } from '../../../audio/geckoJam'
 import { composeTiltedMatrix } from '../astraFloraPhysics'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
@@ -70,9 +70,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
   prepared: { circles: Circle[]; searchMs: number },
   caves?: Pick<import('../caves/Caverns').Caverns, 'watchInterior'>, game?: Game) {
   const { size, seed } = sampler.data
-  const { circles: sites, searchMs } = prepared
-  const bank = new Map<string, AudioBuffer>()
-  const concert = new GeckoConcert(sites, size, bank, dayNow)
+  const { circles, searchMs } = prepared
+  const sites = circles.map((site,i) => ({ ...site, score: scoreForSite(seed,i) }))
+  const concert = new GeckoConcert(sites, size, dayNow)
   const stop = sites.flatMap(site => site.wall && caves
     ? [caves.watchInterior(site.wall.cave, rock => fitWall(site, rock))] : [])
   const random = rng(seed ^ 1388)
@@ -197,7 +197,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     const tuck = singer ? .036 : 0
     // Grow the extra depth upwards around the lowest skin, .192 below the
     // joint in the rest mesh. This keeps the same clearance over the bank.
-    const dome = .38*fill
+    const dome = .21*fill
     actor.belly.position.set(.225-tuck*.5,.058+.192*dome,0)
     actor.belly.scale.set(singer ? .92 : 1, singer ? 1.24+.26*fill+dome : 1, singer ? 1.34+.83*fill : 1)
     const action = performanceAt(beat,role,0)
@@ -213,7 +213,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
     actor.jaw.rotation.z = solo ? 0 : -action.jaw*2.25
     accent.setHex(colors[i])
     body.userData.voice.set(accent.r,accent.g,accent.b,hit)
-    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.y = .19*sway+.09*sin((solo ? time*4 : time*PI/(4*concert.score.step))-j*.62)
+    for (let j=0;j<actor.tail.length;j++) actor.tail[j].rotation.y = .19*sway+.09*sin((solo ? time*4 : time*PI/(4*beat.step))-j*.62)
     for (let k=0;k<actor.legs.length;k++) {
       const leg = actor.legs[k], {side,end} = leg
       const pair = feet?.[k]
@@ -232,10 +232,7 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
 
   // Keep the cushions fixed on the sampled ground as a wave travels around them.
   const moss = createMoss(scene, sites, random, mobile)
-  const band = new LateJob(measured((function* () {
-    yield* moss.plant()
-    yield* prepareVoices(concert.score,bank)
-  })()))
+  const band = new LateJob(measured(moss.plant()))
   // One shared time budget for the work left after the cover.
   const remaining = new LateJob((function* () {
     yield* bodies.steps()
@@ -276,7 +273,10 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       const atBand = sites.some(nearby)
       const local = climbs.filter(c => nearby(c.host?.p ?? c.perch.start))
       if (atBand || local.length) await bodies.covered(yieldFrame,'Mire geckos',4)
-      if (atBand) await band.covered(yieldFrame,'Gecko band',4)
+      if (atBand) {
+        await band.covered(yieldFrame,'Gecko band',4)
+        await concert.cover(eye,yieldFrame)
+      }
       // Only the actual host shapes beside the arrival need their contact rays now.
       for (const c of local) {
         const fit = new LateJob(measured(fitFeet(c)))
@@ -297,8 +297,6 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
       if (!shown || !game?.isPaused) shown = concert.clock()
       const { seconds, cheering } = shown
       if (!game?.isPaused) wildlife.approach(dt)
-      const beat = pulse(seconds, cheering, concert.score)
-      mossWave(beat, moss.wave.value)
       // Mobile Medium already scales animal range by .6. Do not shorten it twice.
       const reach = band.done ? (mobile ? 78 : 69)*faunaRange.value : 0
       let nearest = reach, stage: typeof stages[number] | undefined
@@ -312,7 +310,9 @@ export function createGeckos(scene: T.Scene, sampler: HeightSampler, items: Host
         stage = item
         pads.position.set(x,site.y,z)
       }
+      const beat = pulse(seconds, cheering, stage?.site.score)
       if (stage) {
+        mossWave(beat, moss.wave.value)
         const {site,pads,players} = stage, {x,z} = pads.position
         const fade = 1-T.MathUtils.smoothstep(nearest,reach*.8,reach)
         under = site

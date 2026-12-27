@@ -88,7 +88,14 @@ export function graniteMaterial(instanced = true, readSnowLine: () => number = (
   const aged = weathering
     ? mix(stone, stone.mul(vec3(...weathering.tint)), uniform(weathering.amount()).setGroup(renderGroup).onRenderUpdate(weathering.amount))
     : stone
-  const surface = mix(aged, cap, snow)
+  // Elevated banks collect a dark, broken moss skirt just above the wet line.
+  // Reuse the mineral fields so it follows the joints even beyond the fine relief range.
+  const bank = smoothstep(0, 0.3, lake.abs()).mul(float(1).sub(smoothstep(5, 10, p.y.sub(lake))))
+  const stain = broad.add(wash.mul(0.78)).add(chips).toVar()
+  const moss = float(1).sub(smoothstep(0.08, 0.92, clearance.add(stain.mul(0.83))))
+  const patina = mix(vec3(0.43, 0.48, 0.54), vec3(0.11, 0.24, 0.09), moss)
+    .mul(stain.mul(0.85).add(0.94).clamp(0.28, 1.55))
+  const surface = mix(aged.mul(mix(vec3(1), patina, bank)), cap, snow)
   const roughness = float(0.84).sub(wet.mul(0.42)).sub(quartz.mul(0.49)).sub(mica.mul(0.22))
     .add(lichen.mul(0.11)).clamp(0.25, 1)
   material.colorNode = skipInNormalsPrePass(surface, vec3(0.5))

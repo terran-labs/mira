@@ -19,8 +19,8 @@ export interface ReySculptJoints {
   readonly boardAnchor?: T.Group
   readonly leftLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
   readonly rightLeg: { readonly hip: T.Group; readonly knee: T.Group; readonly ankle: T.Group }
-  readonly leftArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
-  readonly rightArm: { readonly shoulder: T.Group; readonly elbow: T.Group }
+  readonly leftArm: { readonly shoulder: T.Group; readonly elbow: T.Group; readonly wrist?: T.Group }
+  readonly rightArm: { readonly shoulder: T.Group; readonly elbow: T.Group; readonly wrist?: T.Group }
 }
 
 export interface ReySculpt {
@@ -30,7 +30,7 @@ export interface ReySculpt {
   update(boardBlend?: number, blink?: number, gaze?: number, grip?: number): void
   /** Sets visibility of both the body and any separately mounted head. */
   setVisible(visible: boolean): void
-  setColors(body: string, accent: string, trim?: string): void
+  setColors(body: string, skinHex: string, trim?: string): void
   /** Release after removing showroom bindings. Removes the separately mounted head, too. */
   dispose(): void
 }
@@ -238,9 +238,10 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     addJoint(knee, hip)
     addJoint(ankle, knee)
   }
-  for (const { shoulder, elbow } of [leftArm, rightArm]) {
+  for (const { shoulder, elbow, wrist } of [leftArm, rightArm]) {
     addJoint(shoulder, torso)
     addJoint(elbow, shoulder)
+    if (wrist && level !== 2) addJoint(wrist, elbow)
   }
   if (!attachedHead) addJoint(head, torso)
   if (bakedBoard) addJoint(bakedBoard, null)
@@ -307,10 +308,21 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
     limbForms(at(knee), level, 'shin', ankle.position.y)
     bootForms(at(ankle, 'boots', soleFrame), level, i === 0 ? -1 : 1)
   }
-  for (const { shoulder, elbow } of [leftArm, rightArm]) {
+  for (const { shoulder, elbow, wrist } of [leftArm, rightArm]) {
     limbForms(at(shoulder), level, 'upperArm')
     limbForms(at(elbow), level, 'forearm')
-    handForms(at(elbow, 'fingers'), level)
+    const forearm = at(elbow, 'fingers')
+    if (!wrist || level === 2) handForms(forearm, level)
+    else {
+      // The authored forms use the elbow as their origin. Keep the sleeve on
+      // the forearm while the palm and all three pads turn about the cuff.
+      const hand = at(wrist, 'fingers')
+      const local = new T.Matrix4().makeTranslation(0, -wrist.position.y, 0)
+      handForms((surface, geometry, frame, shade) => {
+        if (surface === 'ceramic') forearm(surface, geometry, frame, shade)
+        else hand(surface, geometry.applyMatrix4(local), frame?.premultiply(local), shade)
+      }, level)
+    }
   }
   const bodyIndices = bodyParts.reduce((total, part) => total + part.index!.count, 0)
   const eyes = attachedHead ? new ReyEyes(() => headVertices) : undefined
@@ -340,12 +352,12 @@ export function buildSculpt(joints: ReySculptJoints, level: SculptLevel): ReyScu
   }
 
   const colour = new T.Color(), ivory = new T.Color(0xf2e5cf), ceramicTint = new T.Color(0xdaccb9)
-  const setColors = (bodyHex: string, accent: string, trim?: string) => {
+  const setColors = (bodyHex: string, skinHex: string, trim?: string) => {
     palette.ceramic.color.copy(colour.set(bodyHex)).lerp(ivory, .1)
     palette.suit.color.copy(colour).multiplyScalar(.62)
     if (level === 2) palette.shell.color.copy(colour).lerp(ivory, .2)
     else palette.shell.color.copy(palette.ceramic.color).multiply(ceramicTint)
-    palette.skin.color.set(accent)
+    palette.skin.color.set(skinHex)
     tintJaw()
     palette.mouth.color.copy(palette.skin.color).multiplyScalar(.21)
     if (trim !== undefined) palette.metal.color.copy(colour.set(trim)).lerp(ivory, .10)

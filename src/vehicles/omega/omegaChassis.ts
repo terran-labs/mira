@@ -99,9 +99,9 @@ export function omegaBuild(config: number): OmegaBuild {
 export const wheelZ = (wheel: WheelSpec): number => -OMEGA_HUB_Z * wheel.axle
 
 /**
- * Omega main chassis contact hull vertices (issues 578, 656): 12 vertices forming three rings
+ * Omega main chassis contact hull vertices (issues 578, 656, 1369) forming three rings
  * matched to the drawn body (`omegaBody.ts`):
- *  - sill ring (`x +/-1.02`, `y -0.42`, `z [-2.50, +2.50 + extra]`): exact breakover belly;
+ *  - sill ring stops 45 cm short of the nose, behind the rising front skid.
  *  - upper shoulder/belt ring (`x +/-1.02`, `y +0.91`, `z [-2.50, +2.50 + extra]`): continuous
  *    flat side face from sill to rail so side-lying driver recovery stays balanced on all builds;
  *  - cab roof ring (`x +/-0.985`, `y +1.025`, `z [-0.98, +1.95 + extra]`): ends at the windscreen
@@ -112,10 +112,13 @@ export function omegaContactHull(extra = 0): Float32Array {
   const rear = 2.5 + extra
   const roof = 1.025
   const side = 1.02
-  const out = new Float32Array(12 * 3)
-  let o = 0
+  // Tuck the lower corner behind the skid. Even a glancing blow against the old
+  // square corner put the grippy body in contact with the slope before the skid.
+  const out = new Float32Array(14 * 3)
+  out.set([-side, -0.23, front, side, -0.23, front])
+  let o = 6
   for (const [width, y, first, last] of [
-    [side, -0.42, front, rear],
+    [side, -0.42, -2.05, rear],
     [side, 0.91, front, rear],
     [0.985, roof, front + 1.52, rear - 0.55],
   ] as const) {
@@ -143,16 +146,13 @@ export function omegaMainCollider(extra = 0): { half: readonly [number, number, 
 
 /**
  * Bevelled front and rear bumper/skid wedges beneath the main hull (issue 656): protect the
- * front skid plate (down to -0.56 m, raked up to -0.48 m at the -2.50 m nose) and rear
+ * front skid plate (down to -0.56 m, curving up to the bumper) and rear
  * bumper/skid (down to -0.52 m, raked up to -0.48 m at the rear bumper) on kerbs and ramps
  * without lowering the centre breakover belly between axles.
  */
 export function omegaSkidWedges(extra = 0): readonly [Float32Array, Float32Array] {
-  // Matches the real 1.16 m front / 1.14 m rear skid-and-bumper span between the wheel wells,
-  // staying well inboard of the +/-1.08 m side flanks so side-lying stability is unchanged.
-  const halfW = 0.62
   const rear = 2.5 + extra
-  const build = (profile: readonly (readonly [number, number])[]) => {
+  const build = (halfW: number, profile: readonly (readonly [number, number])[]) => {
     const out = new Float32Array(profile.length * 2 * 3)
     let o = 0
     for (const side of [-1, 1]) {
@@ -164,13 +164,17 @@ export function omegaSkidWedges(extra = 0): readonly [Float32Array, Float32Array
     }
     return out
   }
-  const front = build([
-    [-2.5, -0.48],
-    [-2.1, -0.56],
+  // Cover both bumper corners while keeping the sides of the truck proud of
+  // the skid. The front face meets the ground progressively as the nose dips.
+  const front = build(1, [
+    [-2.51, -0.28],
+    [-2.50, -0.45],
+    [-2.38, -0.51],
+    [-2.10, -0.56],
     [-2.05, -0.43],
-    [-2.5, -0.43],
+    [-2.07, -0.28],
   ])
-  const back = build([
+  const back = build(0.62, [
     [rear - 0.45, -0.43],
     [rear - 0.4, -0.52],
     [rear, -0.48],

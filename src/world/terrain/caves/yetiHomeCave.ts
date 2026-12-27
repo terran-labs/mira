@@ -249,7 +249,7 @@ function roundSnowRim(data: TerrainData, x: number, z: number, y: number, radius
 }
 
 /** Restore a cavern's saved pre-carve ground patch back into `data.heights` / `data.volcanic`. */
-function restoreGroundPatch(data: TerrainData, c: CavernPlacement): void {
+export function restoreGroundPatch(data: TerrainData, c: CavernPlacement): void {
   const g = c.ground
   if (!g.heights.length) return
   const n = data.resolution
@@ -411,6 +411,7 @@ export function upgradeGlacialYetiHomeCave(
   data: TerrainData,
   placed: readonly CavernPlacement[],
   carve: (data: TerrainData, c: CavernPlacement) => void,
+  onChoose?: (c: CavernPlacement) => void,
 ): CavernPlacement | null {
   if (data.settings.look !== LOOK_GLACIAL || !data.settings.caves || placed.length === 0) return null
 
@@ -458,6 +459,7 @@ export function upgradeGlacialYetiHomeCave(
     const bestHall = planVillageHall(data, cleanSampler, c)
     if (!bestHall) continue
     restoreGroundPatch(data, c)
+    onChoose?.(c)
     roundSnowRim(data, bestHall.hearthX, bestHall.hearthZ, bestHall.chimneyRimY, bestHall.chimneyRadius)
     const terrace = candidate.terrace
 

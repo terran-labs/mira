@@ -23,7 +23,7 @@ import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkSta
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { hourWhere } from '../../src/world/sky/hourWhere'
+import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import type { MeetPose, MeetStart, Terrain } from '../../src/world/Terrain'
@@ -238,14 +238,16 @@ describe('on Glacial', () => {
       const start = visit(at, 'yeti', aspect)
       expect(start, `no start beside the Yetis of ${at.seed}`).toBeDefined()
       const local = hourWhere(at.family.plans.yeti!.x, at.size, T)
-      expect(local).toBeGreaterThan(7)
-      expect(local).toBeLessThan(17.5)
+      const { sunrise, sunset } = daylightWhere(at.family.plans.yeti!.z, at.size, T)
+      expect(local).toBeGreaterThan(sunrise)
+      expect(local).toBeLessThan(sunset)
       const gathering = at.family.plans.gathering
       if (!gathering) {
         expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
         starts(at, start!, 'yeti', aspect)
         continue
       }
+      expect(local).toBeGreaterThan(sunset - 1)
       fires++
       const { hearth, parking } = gathering, pos = start!.position
       const parkDist = wrapDistance(parking.x, parking.z, hearth.x, hearth.z, at.size)

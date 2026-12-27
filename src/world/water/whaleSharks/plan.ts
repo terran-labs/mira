@@ -210,7 +210,7 @@ export function buildWhaleSharkGrid(world: WhaleSharkWorld, minDepth: number): W
   return drain(gridSteps(world, minDepth))
 }
 
-function* gridSteps(world: WhaleSharkWorld, minDepth: number): Generator<SliceStep, WhaleSharkGrid> {
+export function* gridSteps(world: WhaleSharkWorld, minDepth: number): Generator<SliceStep, WhaleSharkGrid> {
   const n = Math.max(8, Math.round(world.size / CELL))
   const cell = world.size / n
   const half = world.size / 2

@@ -19,7 +19,7 @@ import { LEAD_KIND, leadEdgeAt, leadOpenAt, type LeadPlan } from '../seaLeads'
 import { HeightSampler } from '../sampler'
 import type { TerrainData } from '../generate'
 import { penguinsCross } from '../../creatures/iceFauna/leadPenguins'
-import { planNarwhalsSteps } from '../../creatures/iceFauna/narwhals'
+import { planNarwhalsSteps, type NarwhalPod } from '../../creatures/iceFauna/narwhals'
 import type { IceWorld } from '../../creatures/iceFauna/plan'
 import { Floes, type FloeRider, type FloeView } from './Floes'
 import { floeBuildSteps, type FloeMeshData } from './geometry'
@@ -84,13 +84,7 @@ export function narwhalWater(data: TerrainData, leads: LeadPlan): Float64Array |
   return drain(narwhalWaterSteps(data, leads))
 }
 
-function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
-  if (!leads.count) return null
-  const sampler = new HeightSampler(data)
-  // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
-  const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
-  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
-  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
+function narwhalWaterFromPod(pod: NarwhalPod | null): Float64Array | null {
   if (!pod) return null
   const runs: number[] = [], { line, shores } = pod, last = line.length / 2 - 1
   const points: number[] = []
@@ -100,6 +94,16 @@ function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<Slice
   for (const along of [line, ...shores]) for (let k = 1; k < points.length; k++) join(along, points[k - 1], along, points[k])
   for (const shore of shores) for (const i of points) join(line, i, shore, i)
   return Float64Array.from(runs)
+}
+
+function* narwhalWaterSteps(data: TerrainData, leads: LeadPlan): Generator<SliceStep, Float64Array | null> {
+  if (!leads.count) return null
+  const sampler = new HeightSampler(data)
+  // The same ground the animals plan on (iceFauna/index.ts iceWorldOf): the bed under open water, else ice or land.
+  const ground = (x: number, z: number): number => leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
+  const world: IceWorld = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
+  const pod = yield* planNarwhalsSteps(world, leads, data.cell)
+  return narwhalWaterFromPod(pod)
 }
 
 /** Metres from (x, z) to the nearest of a run of line segments (narwhalWater) on a wrapping tile. */
@@ -139,6 +143,35 @@ function* planWorldFloesSteps(leads: LeadPlan, seed: number, avoid: Float64Array
 
 /** Settings that change where the slabs are, and those that change only how they tip. */
 const PLANNED_BY = [seaFloesPerBasin, seaFloesPerLead, seaFloeGiant, seaFloeDrift]
+
+// An ice-edge visit can be placed before the physical slabs are mounted.
+// Share the placement, including the narwhals' reserved water, so neither
+// start order nor a late arrival can choose a different stretch of bank.
+export interface FloeHomes {
+  data: TerrainData | null
+  seed: number
+  settings: number[]
+  plan: FloePlan
+}
+const homes = new WeakMap<LeadPlan, FloeHomes>()
+
+export function currentFloeHomes(entry: FloeHomes): boolean {
+  for (let i = 0; i < PLANNED_BY.length; i++) if (entry.settings[i] !== PLANNED_BY[i].value) return false
+  return true
+}
+
+export function* floeHomesSteps(leads: LeadPlan, seed: number, data: TerrainData | null, knownPod?: NarwhalPod | null): Generator<SliceStep, FloeHomes> {
+  const old = homes.get(leads)
+  if (old && old.data === data && old.seed === seed && currentFloeHomes(old)) return old
+  const settings = PLANNED_BY.map(p => p.value)
+  const avoid = knownPod !== undefined ? narwhalWaterFromPod(knownPod) : (data ? yield* narwhalWaterSteps(data, leads) : null)
+  yield
+  const plan = yield* planWorldFloesSteps(leads, seed, avoid)
+  const entry = { data, seed, settings, plan }
+  if (currentFloeHomes(entry)) homes.set(leads, entry)
+  return entry
+}
+
 const TUNED_BY = [seaFloeTipAtRim, seaFloeTipSmall, seaFloeRefMass, seaFloePeriod, seaFloeDamping, worldGravity, seaFloeMassShare]
 
 /** What mountFloes needs that takes long to make: the slabs' builds, and the plan of one world with what it was made for.
@@ -154,9 +187,9 @@ export function* floeStartSteps(world: FloeWorld): Generator<SliceStep, FloeStar
   const planned = [leads ? seaLeadRevision() : -1, leads?.count ?? 0, seed, ...PLANNED_BY.map(p => p.value)]
   if (!leads?.count) return { planned, plan: emptyFloePlan(leads?.size, leads?.sea) }
   const builds = yield* floeBuildSteps()
-  const avoid = data ? yield* narwhalWaterSteps(data, leads) : null
-  yield
-  return { builds, planned, plan: yield* planWorldFloesSteps(leads, seed, avoid) }
+  // Only the mount changes the live height. The placement arrays stay shared.
+  const entry = yield* floeHomesSteps(leads, seed, data)
+  return { builds, planned, plan: { ...entry.plan } }
 }
 
 /** Whether number `k` of `was` is other than `now`, which it then is. */
@@ -182,7 +215,7 @@ export function mountFloes(game: Game, hooks: FloeGameHooks, start?: FloeStart):
     for (let k = 0; k < PLANNED_BY.length; k++) if (changed(planned, k + 3, PLANNED_BY[k].value)) anew = true
     if (anew) {
       const data = hooks.data()
-      plan = leads ? planWorldFloes(leads, hooks.seed(), data ? narwhalWater(data, leads) : null) : emptyFloePlan()
+      plan = leads ? { ...drain(floeHomesSteps(leads, hooks.seed(), data)).plan } : emptyFloePlan()
       revision++
     }
     // The slabs ride the sea as it is now. While the level glides the lead plan keeps its old water

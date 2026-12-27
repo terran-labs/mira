@@ -3,6 +3,7 @@ import { Frustum, Matrix4, type Mesh, type PerspectiveCamera, type Scene } from 
 import type { Game, System } from '../../../core/Game'
 import type { RAPIER } from '../../../core/physics'
 import type { HeightSampler, Vec3Like } from '../sampler'
+import type { FloraWheels } from '../springFlora'
 import { LOOK_MIRE } from '../SucculentGroves'
 import type { createGrove, Site, Water } from './grove'
 
@@ -34,6 +35,11 @@ export class MireFlora implements System {
     return this.grove?.floraSprings
   }
 
+  /** The ground the trunks cover, once the plants are there. */
+  get feet() {
+    return this.grove?.feet
+  }
+
   springPlantCount() {
     return this.grove?.springPlantCount ?? 0
   }
@@ -46,8 +52,8 @@ export class MireFlora implements System {
     this.grove?.syncColliders(px, pz)
   }
 
-  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[]) {
-    this.grove?.stepSprings(body, dt, extraBodies)
+  stepSprings(body: RAPIER.RigidBody, dt: number, extraBodies?: readonly RAPIER.RigidBody[], wheels?: FloraWheels) {
+    this.grove?.stepSprings(body, dt, extraBodies, wheels)
   }
 
   clear() {

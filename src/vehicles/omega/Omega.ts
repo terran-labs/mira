@@ -44,6 +44,7 @@ import { emptyInput } from '../../core/Input'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, WHEEL_CLIMB_GROUPS, WHEEL_GROUND_GROUPS, groups } from '../../core/physics'
 import { RayCaster, ShapeCaster } from '../rayCast'
 import { WheelRenderSupport } from '../skins/wheelRenderSupport'
+import { reactAt, supportingVehicle, vehicleLoad } from '../chassis/VehicleContact'
 import { ContactNormalSmoother, castWheelVolume, createWheelVolumeHit, type WheelVolumeQuery } from '../chassis/WheelContact'
 import { OMNI_SUSPENSION_HANDOFF, createOmniTireResult, createOmniTireWheels, omniSuspensionGroundMin, solveOmniTireContacts, type OmniTireContext, type OmniTireWheel } from '../chassis/OmniTireContact'
 import type { Terrain } from '../../world/Terrain'
@@ -66,6 +67,7 @@ import { secondsToSubmerge, shouldSealAhead, type SealPath } from './omegaSeal'
 import type { CockpitVolume } from '../../world/water/vehicleCutout'
 import { gripAt } from '../surfaceGrip'
 import { DriftTrialState, driftBuildOf, driftForceProbe } from '../chassis/DriftTrial'
+import { LAUNCH_UPRIGHT, LaunchState, launchSpringOffset, stepLaunch, type LaunchInput } from '../chassis/LaunchControl'
 import { Vehicle, type WaterWheel, type WheelEffect, createWaterWheels, createWheelEffects } from '../Vehicle'
 import type { WheelSpec } from '../MiraBuggy'
 // The merged bodies' shared palette shader (sharedPlain.ts), as the jet's and the hover's.
@@ -79,9 +81,11 @@ import { OMEGA, OMEGA_COLOURS, OMEGA_EYE, OmegaBody } from './omegaBody'
 import { LEGACY_REAR_FADE, OMEGA_BUILDS, OMEGA_HUB_Z, OMEGA_KIND, omegaBuild, omegaContactHull, omegaMainCollider, omegaSkidWedges, omegaSpareCollider, wheelZ, type OmegaBuild } from './omegaChassis'
 import { OmegaWheels, POD_RADIUS } from './omegaWheels'
 import { OmegaLinkage, type LinkWheel } from './omegaLinkage'
-import { loadOmegaGlb } from './omegaGlb'
-import { trackUnseenBody } from '../unseenBody'
-import { loadTrackPod, TRACK_POD_TARGET_LENGTH } from '../trackPod'
+import { generatedOmegaShape, loadOmegaShape } from './stockBase'
+import { stockTrackPod } from '../tracks/stockTrackPod'
+import { loadOmegaGlb, omegaGlbNodes } from './omegaGlb'
+import { settled, trackUnseenBody } from '../unseenBody'
+import { TRACK_POD_TARGET_LENGTH } from '../trackPod'
 
 /** Ride and arrival own their silhouettes. Keep them out of both disposal and the
  * next showroom, which otherwise adopts the hidden Ride warm copies as paint. */
@@ -124,6 +128,13 @@ const HUB_Y = OMEGA.groundY + OMEGA.wheelRadius
 const G0 = 9.81
 /** The suspension, the brush and the hub motors: the shared chassis's (src/vehicles/chassis/), as the first truck had them. */
 const SUSPENSION = DEFAULT_SUSPENSION
+/** Start damping above the normal wheel load, reaching full strength at the spring limit. */
+const LANDING_LOAD = 1.5
+/** At full compression dissipate about half the pitch rate per physics step. */
+const LANDING_DAMPING = 26
+/** Static bumper grip for rocking off a prop. The front skid slides at driving speed. */
+const SKID_GRIP = 0.35
+const PROP_SPEED = 3
 const BRUSH = DEFAULT_BRUSH
 const MOTOR = DEFAULT_MOTOR
 /** A ray that hits something steeper than this (the up axis's share of the normal) has found a wall, not ground. */
@@ -163,7 +174,6 @@ const DROOP_EXTRA = 0.5
 const ARCH_MARGIN = 0.002
 /** Seconds the roof takes to come off or go back. */
 const ROOF_TIME = 1.4
-/** Wheel rays hit terrain only: never another vehicle. Front track climb rays hit terrain and vehicles. */
 const RAY_GROUPS = WHEEL_GROUND_GROUPS
 const CLIMB_GROUPS = WHEEL_CLIMB_GROUPS
 /** What the body itself rests on or clears, roof down or in the air: timber counts (issue 1011). */
@@ -190,6 +200,7 @@ const BRAKE_OUT: BrakeSteerOut = { side: 0, along: 0, sideKeep: 1, alongKeep: 1 
 const GYRO_IN: AirGyroInput = { throttle: 0, brakes: false, steerRate: 0, wheelSpin: 0 }
 const GYRO_OUT: AirGyroOut = { pitch: 0, yaw: 0, roll: 0 }
 const ARM_IN: AirArmInput = { throttle: 0, brakes: false }
+const LAUNCH_IN: LaunchInput = { brakes: false, throttle: 0, human: false, ready: false, wet: false, speed: 0 }
 const ARM_OUT: AirArmInput = { throttle: 0, brakes: false }
 const ROLL_IN: RollAssistInput = { biting: false, engaged: false, into: 0, throttle: 0, upY: 1, rate: 0 }
 const ROLL_TUNE: RollAssistTune = { ...DEFAULT_ROLL_ASSIST }
@@ -272,6 +283,8 @@ export class Omega extends Vehicle {
   lift: number
   private readonly chassis: RAPIER.Collider
   private readonly spare: RAPIER.Collider
+  private readonly frontSkid: RAPIER.Collider
+  private skidGrip = SKID_GRIP
   private readonly massUnits: number
   private readonly comLocal: { x: number; y: number; z: number }
   /** Wheel and climb rays: a tyre's samples (or a pod's fore and aft) in slots 0 to 6, the climb probe in CLIMB_SLOT. */
@@ -327,6 +340,8 @@ export class Omega extends Vehicle {
   get handbraking(): boolean { return this.handbrake }
   /** The powered drift trial's per-pull state (#550; stock unless vehicle.ebrakeDriftTrial is on). */
   private readonly driftTrial = new DriftTrialState()
+  /** Launch mode (#922): the squat and the surge of a standing start. */
+  readonly launch = new LaunchState()
   /** Slow-speed / stopped Shift + throttle precision creep (issue 463). */
   creep = false
   get creeping(): boolean { return this.creep }
@@ -349,7 +364,7 @@ export class Omega extends Vehicle {
   private lastHeadLevel = NaN
   private lastNight = NaN
   private lastHeadDrl = NaN
-  /** Settles true once the sculpted meshes are mounted, false if they could not be (the box build stays). */
+  /** The body and running gear are one reveal. The optional sculpt may miss that deadline. */
   private readonly sculpting: Promise<boolean>
   private gone = false
 
@@ -388,17 +403,18 @@ export class Omega extends Vehicle {
         .setCollisionGroups(Vehicle.chassisGroups()),
       this.body,
     )
-    for (const wedge of omegaSkidWedges(extra)) {
-      game.world.createCollider(
-        RAPIER.ColliderDesc.convexHull(wedge)!
-          .setDensity(0)
-          .setFriction(0.35)
-          .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
-          .setRestitution(0.15)
-          .setCollisionGroups(Vehicle.chassisGroups()),
-        this.body,
-      )
-    }
+    const [front, rear] = omegaSkidWedges(extra)
+    const addSkid = (wedge: Float32Array, bounce: number) => game.world.createCollider(
+      RAPIER.ColliderDesc.convexHull(wedge)!
+        .setDensity(0)
+        .setFriction(SKID_GRIP)
+        .setFrictionCombineRule(RAPIER.CoefficientCombineRule.Min)
+        .setRestitution(bounce)
+        .setCollisionGroups(Vehicle.chassisGroups()),
+      this.body,
+    )
+    this.frontSkid = addSkid(front, 0)
+    addSkid(rear, 0.15)
     const spareSpec = omegaSpareCollider(extra)
     this.spare = game.world.createCollider(
       RAPIER.ColliderDesc.cuboid(spareSpec.half[0], spareSpec.half[1], spareSpec.half[2])
@@ -468,44 +484,51 @@ export class Omega extends Vehicle {
       if (this.linkage) this.linkage.object.visible = next === 0
     })
     this.placeWheels(1)
-    // A truck built after its shape has arrived (every truck after the first of its build) mounts
-    // here, before its first frame, so its stand-in is never drawn at all (#1025).
-    const loaded = build.gear === 'tracks' ? undefined : loadedShapes.get(build.id)
-    let early = false
-    if (loaded) {
-      try {
-        this.mountSculpted(loaded[0], undefined, loaded[1])
-        early = this.craft.sculpted
-      } catch (err) { console.warn('Omega mesh failed to mount at build; loading it again', err) }
+    if (typeof window === 'undefined') {
+      this.sculpting = Promise.resolve(false)
+    } else {
+      this.sculpting = this.prepareBody().catch(error => {
+        console.error('Omega generated body could not be mounted', error)
+        return false
+      })
+      trackUnseenBody(this.sculpting)
     }
-    this.sculpting = typeof window === 'undefined'
-      ? Promise.resolve(early)
-      : early ? Promise.resolve(true) : Promise.all([
-        import('./stockBase').then(module => module.loadOmegaShape(build.id)).then(shape => {
-          // Only the sculpted shape is kept: a generated fallback leaves the next truck free to ask again.
-          if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(build.id, shape)
-          return shape
-        }),
-        build.gear === 'tracks'
-          ? loadTrackPod('compact').catch(err => {
-            console.warn('Shared track pod could not be built; keeping fallback pod', err)
-            return null
-          })
-          : Promise.resolve(null),
-      ]).then(([[baseScene, deltaScene], pod]) => this.mountSculptedUnseen(baseScene, pod ?? undefined, deltaScene))
-        .catch(err => {
-          console.warn('Omega mesh failed to load or mount; keeping the box build', err)
-          if (this.gone || this.craft.sculpted) return false
-          return this.whenUnseen(() => {
-            if (!this.gone) this.replaceModel(() => this.craft.mountDriver(), 'remount')
-          }).then(() => false)
-        })
-    // The covered entry waits for every body in the room, whatever its configuration (#1025).
-    if (typeof window !== 'undefined') trackUnseenBody(this.sculpting)
+  }
+
+  private async prepareBody(): Promise<boolean> {
+    const id = this.build.id
+    const cached = loadedShapes.get(id)
+    if (!cached) {
+      // Bound the optional sculpt, including its decoder and URL chunks. A late result
+      // can supply another truck but must never replace a truck already on screen.
+      await settled(loadOmegaShape(id).then(shape => {
+        if (shape[0].name === 'omega-hybrid-source') loadedShapes.set(id, shape)
+        return shape
+      }))
+    }
+    if (this.gone) return false
+    const shape = loadedShapes.get(id)
+    if (!this.bodyReady && shape && !this.seen) {
+      try {
+        this.mountSculpted(shape[0], undefined, shape[1])
+      } catch (error) {
+        loadedShapes.delete(id)
+        console.warn('Omega sculpt failed to mount, using generated geometry', error)
+      }
+    }
+    this.ensureBody()
+    return this.bodyReady
+  }
+
+  /** Also called before the first visible update if a cover ends early or a direct swap skips preparation. */
+  private ensureBody(): void {
+    if (this.gone || this.bodyReady) return
+    const [base, delta] = generatedOmegaShape(this.build.id)
+    this.mountSculpted(base, undefined, delta)
   }
 
   /** The sculpted body arrives after the truck is built, and never replaces the box build in view (#1025). */
-  override readonly mountsUnseen = true
+  override get mountsUnseen(): boolean { return typeof window !== 'undefined' }
 
   /**
    * Mount the sculpted body while the truck cannot be seen: at once when it is parked, covered or
@@ -575,21 +598,23 @@ export class Omega extends Vehicle {
    * new surface gets its look. The vehicle tests exercise the same mount path.
    */
   mountSculpted(baseScene: THREE.Object3D, trackPodScene?: THREE.Object3D, deltaScene?: THREE.Object3D | null): void {
-    const mountPodOnly = this.craft.sculpted && this.build.gear === 'tracks' && Boolean(trackPodScene) && !this.gear.hasGlbPods
-    if (this.craft.sculpted && !mountPodOnly) return
+    if (this.gone || this.bodyReady) return
+    // Resolve all inputs before detaching the showroom or retiring any geometry.
+    const { wheel } = omegaGlbNodes(baseScene, deltaScene)
+    const pod = this.build.gear === 'tracks' ? trackPodScene ?? stockTrackPod('compact') : null
+    if (pod && !pod.getObjectByName('Track_Belt')) throw new Error('Omega track pod has no belt')
     this.replaceModel(() => {
-      if (!this.craft.sculpted) this.craft.attachGlb(baseScene, deltaScene)
-      if (this.build.gear !== 'tracks') {
-        const wheel = deltaScene?.getObjectByName('omega-wheel') ?? baseScene.getObjectByName('omega-wheel')
-        if (wheel) this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
-      } else if (trackPodScene) {
+      if (!pod) {
+        this.gear.adoptGlb(wheel, this.build.width, name => this.craft.glbMaterial(name) ?? this.craft.glbMaterial('gloss')!)
+      } else {
         this.gear.adoptTrackPodGlb(
-          trackPodScene,
+          pod,
           name => this.craft.trackPodMaterial(name),
           this.wheels.map(w => w.side),
           mat => this.craft.isTrackBeltMaterial(mat),
         )
       }
+      this.craft.attachGlb(baseScene, deltaScene)
     }, 'remount')
   }
 
@@ -612,13 +637,14 @@ export class Omega extends Vehicle {
   setTyreBumpScale(scale: number): void { setTyreBumpScale(scale) }
 
   /** True once the sculpted meshes show. */
-  override get bodyReady(): boolean { return this.craft.sculpted }
-  /** Wait for the sculpted meshes before a covered warm-up draws the truck; false if it keeps the box build. */
-  override waitForCoveredBody(): Promise<boolean> { return this.sculpting.then(ok => ok && !this.gone) }
+  override get bodyReady(): boolean { return this.craft.sculpted && this.gear.mounted }
+  override waitForCoveredBody(): Promise<boolean> {
+    return this.bodyReady ? Promise.resolve(!this.gone) : this.sculpting.then(ok => ok && !this.gone)
+  }
 
   protected override bodyMass(): number { return this.massUnits }
   protected override hasTireSolidContact(): boolean { return this.omniTireContacts > 0 }
-  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim) }
+  protected override applyColors(): void { this.craft?.setColors(this.colors.body, this.colors.accent, this.colors.trim, this.colors.skin) }
 
   /** A wheel's radius now; for a track pod, from its hub down to the bottom of its belt. */
   get wheelRadius(): number { return (this.build.gear === 'tracks' ? POD_RADIUS : OMEGA.wheelRadius) * this.tyre }
@@ -674,6 +700,7 @@ export class Omega extends Vehicle {
   /** Only the driver is absent. Keep suspension and liquid physics running
    * throughout arrival without letting a held throttle move the boarding step. */
   boarding = false
+  protected override get holdLocked(): boolean { return this.boarding }
   private readonly boardingControls = emptyInput()
   private readonly neutralControls = emptyInput()
 
@@ -737,6 +764,7 @@ export class Omega extends Vehicle {
       this.instrumentDrive = 0
       this.handbrake = false
       this.creep = false
+      this.launch.reset()
       this.airReach = 0
       this.omniTireContacts = 0
       this.omniTireDepth = 0
@@ -772,13 +800,32 @@ export class Omega extends Vehicle {
     const grip = omegaGrip.value * build.grip
     const horizSpeedSq = vx * vx + vz * vz
     const horizSpeed = Math.sqrt(horizSpeedSq)
+    // Keep the bumper planted while propped (#642). As the truck picks up speed
+    // the nose can slide over a bank like the Buggy's skid. Ignore vertical falls.
+    const glide = clamp((horizSpeed - PROP_SPEED) / PROP_SPEED, 0, 1)
+    const skidGrip = SKID_GRIP * (1 - glide)
+    if (skidGrip !== this.skidGrip) {
+      this.frontSkid.setFriction(skidGrip)
+      this.skidGrip = skidGrip
+    }
     const brakes = this.input.brakes
     const rawThrottle = Math.abs(this.input.y) > DEADZONE ? this.input.y : 0
-    const throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
+    let throttle = Math.abs(this.throttle) > DEADZONE ? this.throttle : 0
     const human = !this.botDriven && !this.object.userData.autopilot
+    // Launch mode (#922, chassis/LaunchControl.ts): armed by a double tap and hold of the brake at rest, it holds
+    // the truck instead of creeping, squats it (launchSpringOffset) and, on release, scales the motor's pull and the tyres' bite.
+    LAUNCH_IN.brakes = brakes; LAUNCH_IN.throttle = rawThrottle; LAUNCH_IN.human = human; LAUNCH_IN.speed = horizSpeed
+    LAUNCH_IN.wet = (liqKind === 'water' || liqKind === 'lava') && (this.terrain.liquidHeightAt?.(p.x, p.z) ?? -Infinity) > p.y - this.restHeight()
+    LAUNCH_IN.ready = this.wheelsGrounded === n && r11 > LAUNCH_UPRIGHT && !LAUNCH_IN.wet
+    stepLaunch(this.launch, LAUNCH_IN, dt)
+    // The surge holds the pedal down for its own short life, so a tapped throttle still launches.
+    if (this.launch.pedal > 0 && this.launch.pedal > throttle) {
+      throttle = this.launch.pedal
+      this.throttle = Math.max(this.throttle, throttle)
+    }
     const handbrakeGate = this.creep ? Math.max(omegaHandbrakeStop.value, omegaCreepSpeed.value + 1) : omegaHandbrakeStop.value
     this.handbrake = brakes && human && omegaHandbrakeGrip.value > 0 && Math.abs(rawThrottle) > DEADZONE && horizSpeedSq > handbrakeGate * handbrakeGate
-    this.creep = brakes && !this.handbrake && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
+    this.creep = brakes && !this.handbrake && !this.launch.holding && human && omegaCreepSpeed.value > 0 && Math.abs(rawThrottle) > DEADZONE
     const handbrakeEase = this.handbrake ? 1 - omegaHandbrakeEase.value : 1
     this.driftTrial.step(this.build.gear === 'tracks' ? null : driftBuildOf('omega', this.build.name), this.handbrake, brakes && !this.handbrake && !this.creep, dt)
     const driftLock = this.driftTrial.lock()
@@ -884,7 +931,10 @@ export class Omega extends Vehicle {
 
     const sideClimbing = !pods && (this.omniTireContacts > 0 || this.omniContactHold > 0)
     const suspGroundMin = pods ? GROUND_MIN : omniSuspensionGroundMin(GROUND_MIN, sideClimbing)
-    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0
+    // The launch squat (#922): while armed the rear springs sit this much lower in their own travel and the front
+    // holds or rises (launch.squatFront), so the truck rakes back as a loaded start does.
+    const launchDrop = this.launch.drop(travel), launchFront = this.launch.frontDrop(travel)
+    let grounded = 0, frontGrounded = 0, rearGrounded = 0, fx = 0, fy = 0, fz = 0, tx = 0, ty = 0, tz = 0, pushed = 0, bump = 0, peakLoad = 0
     for (let i = 0; i < n; i++) {
       const wheel = this.wheels[i], eff = this.wheelEffects[i]
       const groundYaw = clamp(wheelYaw(wheel.front, wheel.steerShare, STEER), -trackMaxYaw, trackMaxYaw) * (wheel.front ? driftFront : 1)
@@ -895,6 +945,7 @@ export class Omega extends Vehicle {
       // A pod stands on two rays, fore and aft, and takes the higher ground of the two. A wheel
       // sweeps a steered RoundCylinder volume (with steered multi-ray fallback for bots/wall scrapes, #691).
       let dist = Infinity, rock = 0, groundedWheel = false
+      let target: RAPIER.RigidBody | null = null
       if (pods) {
         let fore = Infinity, aft = Infinity, hit: RAPIER.RayColliderIntersection | null = null, hitZ = lz, rayDist = Infinity
         for (let end = -1; end <= 1; end += 2) {
@@ -912,6 +963,7 @@ export class Omega extends Vehicle {
         if (hit && hit.normal.x * r01 + hit.normal.y * r11 + hit.normal.z * r21 < GROUND_MIN) hit = null
         if (hit) {
           groundedWheel = true
+          target = supportingVehicle(hit.collider)
           NORMAL.set(hit.normal.x, hit.normal.y, hit.normal.z)
           POINT.set(
             p.x + r00 * lx + r01 * bumpY + r02 * hitZ + DOWN.x * rayDist,
@@ -946,19 +998,27 @@ export class Omega extends Vehicle {
         OMEGA_VOL_Q.dt = dt
         if (castWheelVolume(OMEGA_VOL_Q, OMEGA_VOL_HIT)) {
           groundedWheel = true
+          target = supportingVehicle(OMEGA_VOL_HIT.collider)
           dist = OMEGA_VOL_HIT.drop + radius
           NORMAL.set(OMEGA_VOL_HIT.nx, OMEGA_VOL_HIT.ny, OMEGA_VOL_HIT.nz)
           POINT.set(OMEGA_VOL_HIT.px, OMEGA_VOL_HIT.py, OMEGA_VOL_HIT.pz)
         }
       }
       if (!groundedWheel) {
-        // Off the ground the wheel hangs, and keeps turning with the motor unless braked (#555).
+        // Off the ground the wheel hangs and carries its rolling momentum unless driven or braked (#555, #1371).
         this.steer[i] = smoothWheelSteer(this.steer[i], airYaw, dt)
         this.drop[i] += (travel - this.drop[i]) * Math.min(1, dt * 8)
         const airCmd = brakes ? 0 : (Math.abs(rawThrottle) > DEADZONE ? rawThrottle : throttle)
-        if (pods) { this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6); this.run[i] += airCmd * top * dt }
-        else this.spin[i] -= airCmd * top / radius * dt
-        this.rimSpeed[i] = airCmd * top
+        if (pods) {
+          this.spin[i] += (0 - this.spin[i]) * Math.min(1, dt * 6)
+          this.run[i] += airCmd * top * dt
+          this.rimSpeed[i] = airCmd * top
+        } else {
+          if (brakes) this.rimSpeed[i] = 0
+          else if (Math.abs(rawThrottle) > DEADZONE) this.rimSpeed[i] = moveToward(this.rimSpeed[i], rawThrottle * top, 160 * dt)
+          else this.rimSpeed[i] *= Math.max(0, 1 - 0.45 * dt)
+          this.spin[i] -= this.rimSpeed[i] / radius * dt
+        }
         this.load[i] = 0; this.windS[i] = this.windF[i] = 0
         eff.grounded = false; eff.slip = 0
         continue
@@ -971,7 +1031,10 @@ export class Omega extends Vehicle {
 
       // The contact's velocity over the ground.
       const rx = POINT.x - comX, ry = POINT.y - comY, rz = POINT.z - comZ
-      const cvx = vx + avy * rz - avz * ry, cvy = vy + avz * rx - avx * rz, cvz = vz + avx * ry - avy * rx
+      const surface = target?.velocityAtPoint(POINT)
+      const cvx = vx + avy * rz - avz * ry - (surface?.x ?? 0)
+      const cvy = vy + avz * rx - avx * rz - (surface?.y ?? 0)
+      const cvz = vz + avx * ry - avy * rx - (surface?.z ?? 0)
       // The wheel's heading on the ground: the body's forward turned by the steering, laid on the surface.
       const cos = Math.cos(yaw), sin = Math.sin(yaw)
       FWD.set(-r02 * cos - r00 * sin, -r12 * cos - r10 * sin, -r22 * cos - r20 * sin)
@@ -997,7 +1060,7 @@ export class Omega extends Vehicle {
       let beltSpeed = vF
       if (serviceBrakeFront) beltSpeed = vF * (1 - 0.18 * frontBrakeBias)
       else if (serviceBrake) beltSpeed = vF * 0.35
-      else if (fullBrake || rearLoose) beltSpeed = 0
+      else if (this.standHold || fullBrake || rearLoose) beltSpeed = 0
       else if (rawThrottle > DEADZONE) beltSpeed = Math.max(vF, rawThrottle * 4)
       else if (rawThrottle < -DEADZONE) beltSpeed = Math.min(vF, rawThrottle * 4)
       // A pod rocks to lie along the ground and its belt runs with the driven traction; a wheel turns.
@@ -1006,21 +1069,26 @@ export class Omega extends Vehicle {
       this.rimSpeed[i] = beltSpeed
       if (!driven) continue
 
+      // Only the spring sees the launch offset. The drawn wheel keeps its actual contact.
+      if (launchDrop > 0) dist += launchSpringOffset(dist - radius, travel, wheel.front ? launchFront : launchDrop)
+
       // Suspension (chassis suspensionLoad): the spring over its travel, stiffer past the bump stop,
       // the damper, and the hard stop that keeps the tyre out of the ground on any landing.
       const squeeze = travel - (dist - radius)
-      const support = squeeze >= 0
+      const load = squeeze >= 0
         ? suspensionLoad(squeeze, travel, vN, RATES, share, radius, dt, SUSPENSION)
         : droopLoad(-squeeze, droop, share, G0)
+      const support = vehicleLoad(target, load, vN, m, n, dt, G0)
       this.load[i] = support
+      peakLoad = Math.max(peakLoad, support)
       if (squeeze > travel) bump = Math.max(bump, Math.min(1, (squeeze - travel) * 6))
 
       // The tyre (chassis brushForce). Sideways it is always a brush; along itself it drives, creeps, drifts, coasts or holds.
       let side = brushForce(this.windS, i, vS, dt, share, BRUSH)
       let along: number
-      // A vertical arrival on a bank can put all four tyres above HOLD_SPEED
-      // before Rey reaches the step. Keep the parking brake on during the climb.
-      const hold = this.boarding || fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
+      // One unified standing hold (#1345) covers both standing switches and Rey's boarding climb,
+      // keeping all tyres braked across the drop and landing until the driver touches a control.
+      const hold = this.standHold || fullBrake || rearLoose || (!this.creep && throttle === 0 && Math.abs(vF) < HOLD_SPEED)
       // As the tail steps out under rear handbrake, progressively recover rear grip and let the
       // rear tyres roll again so the drift catches smoothly instead of whipping into a 180 spinout.
       let recovery = 0
@@ -1040,7 +1108,7 @@ export class Omega extends Vehicle {
         along = brushForce(this.windF, i, rearLoose ? vF * (1 - recovery) * driftLock : vF, dt, share, BRUSH)
       } else {
         this.windF[i] = 0
-        along = motorForce(throttle, vF, share, G0, top, power, MOTOR)
+        along = motorForce(throttle, vF, share, G0, top, power, MOTOR) * this.launch.forceScale
       }
       // Never more than the ground gives: grip times load, shared between the two directions.
       // On 6x6 (4 rear wheels vs 2 front), keep a higher rear-grip floor so tapping the e-brake
@@ -1048,7 +1116,7 @@ export class Omega extends Vehicle {
       const hbBase = n > 4 ? omegaHandbrakeGrip.value + (1 - omegaHandbrakeGrip.value) * (wheel.steerShare < 1 ? 0.5 : 0.35) : omegaHandbrakeGrip.value
       const hbFloor = rearLoose ? this.driftTrial.rearGrip(hbBase) : hbBase
       const wheelGrip = rearLoose ? grip * (hbFloor + (1 - hbFloor) * recovery) : wheel.front ? grip : grip * this.driftTrial.releaseGrip(hbBase)
-      const cap = wheelGrip * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
+      const cap = wheelGrip * this.launch.gripScale * gripAt(this.terrain, POINT.x, POINT.z, POINT.y) * support
       if (serviceBrake) {
         const brakeShare = wheel.front ? frontBrakeBias : 1
         const sideCap = wheel.front ? 0.72 : 0.58
@@ -1079,8 +1147,23 @@ export class Omega extends Vehicle {
       const arm = reliefArm(rx, ry, rz, r01, r11, r21, ROLL_RELIEF, ARM)
       const gx = FWD.x * along + SIDE.x * side, gy = FWD.y * along + SIDE.y * side, gz = FWD.z * along + SIDE.z * side
       if (driftForceProbe) driftForceProbe(wheel.front, gx, gz, FWD.x * along, FWD.z * along)
+      reactAt(target, POINT, sx + gx, sy + gy, sz + gz, dt)
       fx += gx; fy += gy; fz += gz
       tx += arm.y * gz - arm.z * gy; ty += arm.z * gx - arm.x * gz; tz += arm.x * gy - arm.y * gx
+    }
+    // A hard landing can bounce the tail off its stops and tip the truck over
+    // its nose, or sideways if one wheel takes the hit (#1369). Dampen pitch
+    // and roll in the truck's frame, leaving yaw, flight and recovery alone.
+    if (driven && grounded && glide > 0 && r11 > OMNI_SUSPENSION_HANDOFF) {
+      const load = peakLoad / (share * G0)
+      const compression = Math.max(bump, clamp((load - LANDING_LOAD) / (SUSPENSION.loadMax - LANDING_LOAD), 0, 1))
+      const damping = glide * compression * Math.min(LANDING_DAMPING, 1 / dt)
+      const pitch = (avx * r00 + avy * r10 + avz * r20) * this.inertia.x * damping
+      // Half as much in roll lets one tire settle without catching the opposite skid corner.
+      const roll = (avx * r02 + avy * r12 + avz * r22) * this.inertia.z * damping * 0.5
+      tx -= r00 * pitch + r02 * roll
+      ty -= r10 * pitch + r12 * roll
+      tz -= r20 * pitch + r22 * roll
     }
     this.wheelsGrounded = grounded
     this.landedThisStep = wasAirborne && grounded > 0
@@ -1124,6 +1207,7 @@ export class Omega extends Vehicle {
         const hrx = (ORIGIN.x + climbDirX * wall.timeOfImpact) - comX
         const hry = (ORIGIN.y + climbDirY * wall.timeOfImpact) - comY
         const hrz = (ORIGIN.z + climbDirZ * wall.timeOfImpact) - comZ
+        reactAt(supportingVehicle(wall.collider), POINT.set(hrx + comX, hry + comY, hrz + comZ), wx, wy, wz, dt)
         fx += wx; fy += wy; fz += wz
         // Keep climbing torque moderate so the nose climbs cleanly up onto the wall or vehicle hood.
         tx += (hry * wz - hrz * wy) * 0.45
@@ -1224,7 +1308,7 @@ export class Omega extends Vehicle {
       || (noseY < -PITCH_TUNE.fadeTo && frontGrounded === 0)
       || (pitchSin > 0.64 && grounded <= 2)
     let endResting = false
-    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < 3.0 && Math.abs(vy) < 3.0) {
+    if (human && !inLiquid && grounded < n && proppedEnd && horizSpeed < PROP_SPEED && Math.abs(vy) < PROP_SPEED) {
       const endZ = noseY > 0 ? 2.5 + (this.build.is6x6 ? 1.05 : 0) : -2.5
       const endY = -0.42
       const ex = p.x + r01 * endY + r02 * endZ
@@ -1272,8 +1356,8 @@ export class Omega extends Vehicle {
       tx += ary * ffz - arz * ffy; ty += arz * ffx - arx * ffz; tz += arx * ffy - ary * ffx
       tx += r01 * fin.yawTorque; ty += r11 * fin.yawTorque; tz += r21 * fin.yawTorque
     }
-    // In the air the wheels' motors turn the body the other way (#513, #570, chassis airborneGyro):
-    // throttle lifts the nose, the brake drops it, steering spinning fronts rolls it a little.
+    // In the air, forward lowers the nose and reverse lifts it (#1361).
+    // Steering the spinning front wheels rolls the truck a little.
     // A banked truck can steer in free air. Only a shoulder that actually met
     // the ground or an active recovery assist takes precedence over the gyro.
     const creepBlocked = this.creep && (p.y - this.terrain.heightAt(p.x, p.z) - this.restHeight()) <= AIR_ROLL_CLEARANCE_LO
@@ -1371,18 +1455,21 @@ export class Omega extends Vehicle {
   }
 
   override update(dt: number, alpha: number): void {
+    if (typeof window !== 'undefined' && !this.bodyReady && this.seen) this.ensureBody()
     super.update(dt, alpha)
     if (!this.object.visible && !this.isLocal) return
     this.wheelAlpha = alpha
     this.placeWheels(alpha)
     this.craft.update(this.steerInput, clamp(this.accel / G0, -1, 1), dt, this.bump)
+    // Launch mode (#922): the drawn body trembles while the armed motor spins up. The picture only.
+    this.craft.object.position.y += this.launch.trembleStep(this.game.time)
     if (this.craft.instrumentsVisible) {
       const velocity = this.body.linvel()
       this.craft.updateInstruments(Math.hypot(velocity.x, velocity.y, velocity.z), this.instrumentDrive)
     }
     if (this.roofOpen !== this.sentRoof) { this.sentRoof = this.roofOpen; this.craft.setRoofOpen(this.roofOpen) }
     // The lamps on the body: the shared headlight level (dusk to dawn, with its fade), off in a Zorb; tail lamps brighten under the brake.
-    const brakes = this.input.brakes, headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
+    const brakes = this.launch.lamp(this.input.brakes), headOn = !this.zorbed, night = headlightLevel(this.game.scene), drl = headlightDrl.value
     const headLevel = sampleBodyHeadlight(this.object, dt) ?? night
     if (brakes !== this.lastBrakes || headOn !== this.lastHeadOn || headLevel !== this.lastHeadLevel || night !== this.lastNight || drl !== this.lastHeadDrl) {
       this.lastBrakes = brakes; this.lastHeadOn = headOn; this.lastHeadLevel = headLevel; this.lastNight = night; this.lastHeadDrl = drl
@@ -1395,6 +1482,7 @@ export class Omega extends Vehicle {
     this.handbrake = false
     this.driftTrial.reset()
     this.creep = false
+    this.launch.reset()
     this.followPast = 0
     this.airReach = 0
     resetAirGyroState(this.airGyro)

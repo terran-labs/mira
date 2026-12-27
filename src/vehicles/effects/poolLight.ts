@@ -17,11 +17,13 @@
  */
 import * as T from 'three/webgpu'
 import {
-  Fn, If, cameraViewMatrix, clamp, diffuseColor, dot, float, inverseSqrt, max, min,
-  positionWorld, renderGroup, smoothstep, uniform, vec3, vec4,
+  Fn, If, cameraViewMatrix, clamp, diffuseColor, dot, float, inverseSqrt, max, min, mix,
+  positionWorld, renderGroup, select, smoothstep, uniform, vec3, vec4,
 } from 'three/tsl'
 import { LAMP_DARK_GAIN_MAX, headlightDarkGround, lampGroundGain } from './lampDarkGround'
-import { RIDE_LAMP_OFF } from './rideLamp'
+import {
+  RIDE_FAR_SPAN_MIN, RIDE_FAR_SPAN_MULT, RIDE_LAMP_OFF, rideDistanceEnvelope, rideGrazingIncidence,
+} from './rideLamp'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type N = any // TSL node
@@ -72,6 +74,9 @@ export interface PoolLightState {
   /** Ride-camera near fade start/end distances (both negative when off so smoothstep === 1). */
   near0: number
   near1: number
+  /** Ride-camera far-beam ratio beyond near1 and rough-ground grazing lift (#912). */
+  farRatio: number
+  graze: number
 }
 
 export interface PoolLightSample {
@@ -100,6 +105,8 @@ const activeState: PoolLightState = {
   invConeSpan: 1,
   near0: RIDE_LAMP_OFF.near0,
   near1: RIDE_LAMP_OFF.near1,
+  farRatio: RIDE_LAMP_OFF.farRatio,
+  graze: RIDE_LAMP_OFF.graze,
 }
 
 /** Read-only view of the current frame's active local fallback pool light (for tests and diagnostics). */
@@ -123,6 +130,8 @@ export function setActivePoolLight(
   strength: number,
   near0: number = RIDE_LAMP_OFF.near0,
   near1: number = RIDE_LAMP_OFF.near1,
+  farRatio: number = RIDE_LAMP_OFF.farRatio,
+  graze: number = RIDE_LAMP_OFF.graze,
 ): void {
   if (!(strength > 0.002) || !(reach > 0) || !Number.isFinite(strength + reach + lampX + lampY + lampZ)) {
     clearActivePoolLight()
@@ -141,10 +150,13 @@ export function setActivePoolLight(
   if (near1 > near0 && near1 > 0) {
     activeState.near0 = near0
     activeState.near1 = near1
+    activeState.farRatio = Number.isFinite(farRatio) && farRatio > 1 ? farRatio : 1
   } else {
     activeState.near0 = RIDE_LAMP_OFF.near0
     activeState.near1 = RIDE_LAMP_OFF.near1
+    activeState.farRatio = 1
   }
+  activeState.graze = Number.isFinite(graze) && graze > 0 ? Math.min(1, graze) : 0
 }
 
 /** Clear the active fallback pool light (daytime, real SpotLights active, zorbed, or disposed). */
@@ -163,6 +175,7 @@ const uPoolAxis: N = uniform(axisVec).setGroup(renderGroup).onRenderUpdate(() =>
   axisVec.set(activeState.axisX, activeState.axisY, activeState.axisZ, activeState.invReachSq))
 const uPoolParams: N = uniform(paramsVec).setGroup(renderGroup).onRenderUpdate(() =>
   paramsVec.set(activeState.intensity, activeState.invConeSpan, activeState.near0, activeState.near1))
+const uPoolFarRatio: N = uniform(1).setGroup(renderGroup).onRenderUpdate(() => activeState.farRatio)
 const uLeastReflectance: N = uniform(headlightDarkGround.value).setGroup(renderGroup).onRenderUpdate(() =>
   Math.max(0, headlightDarkGround.value))
 
@@ -174,7 +187,7 @@ export const poolLightActiveNode: N = uPoolParams.x.greaterThan(1e-5)
 // Pass renderGroup uniforms as explicit parameters so WGSLNodeBuilder binds them in
 // main()'s render struct rather than referencing an undeclared member in a helper Fn.
 // Returns vec4(lightDirWorld.xyz, scalarIrradiance).
-const evalPoolLightFn = Fn(([worldPos, lamp, axis, params]: [N, N, N, N]) => {
+const evalPoolLightFn = Fn(([worldPos, lamp, axis, params, farRatio]: [N, N, N, N, N]) => {
   const out = vec4(0, 1, 0, 0).toVar()
   const toLamp = lamp.xyz.sub(worldPos).toVar()
   const distSq = dot(toLamp, toLamp).toVar()
@@ -190,7 +203,10 @@ const evalPoolLightFn = Fn(([worldPos, lamp, axis, params]: [N, N, N, N]) => {
       const cutoff = cutBase.mul(cutBase)
       const dist = distSq.mul(invDist)
       const nearFade = smoothstep(params.z, params.w, dist)
-      const atten = spot.mul(cutoff).mul(min(invDist, float(POOL_INV_DIST_MAX))).mul(nearFade)
+      const farSpan = max(params.w.mul(RIDE_FAR_SPAN_MULT), float(RIDE_FAR_SPAN_MIN))
+      const farRamp = smoothstep(params.w, params.w.add(farSpan), dist)
+      const rideEnv = select(params.w.greaterThan(0), nearFade.mul(mix(float(1), farRatio, farRamp)), float(1))
+      const atten = spot.mul(cutoff).mul(min(invDist, float(POOL_INV_DIST_MAX))).mul(rideEnv)
       out.assign(vec4(l, params.x.mul(atten)))
     })
   })
@@ -200,6 +216,7 @@ const evalPoolLightFn = Fn(([worldPos, lamp, axis, params]: [N, N, N, N]) => {
   lamp: 'vec4',
   axis: 'vec4',
   params: 'vec4',
+  farRatio: 'float',
   return: 'vec4',
 })
 
@@ -235,7 +252,7 @@ export function withPoolHeadlight(
   const albedo = options?.albedo ?? diffuseColor.rgb
   const asPainted = options?.asPainted ?? false
   If(poolLightActiveNode, () => {
-    const hit = evalPoolLightFn(worldPos, uPoolLamp, uPoolAxis, uPoolParams).toVar()
+    const hit = evalPoolLightFn(worldPos, uPoolLamp, uPoolAxis, uPoolParams, uPoolFarRatio).toVar()
     If(hit.w.greaterThan(1e-5), () => {
       const lightDir = cameraViewMatrix.mul(vec4(hit.xyz, 0)).xyz.normalize().toVar()
       const lightCol = poolLightColorNode(hit.w, albedo, asPainted).toVar()
@@ -283,8 +300,8 @@ export function evalPoolLightAt(
   const cutBase = 1 - dRatio2 * dRatio2
   const cutoff = cutBase * cutBase
   const dist = distSq * invDist
-  const nearFade = state.near1 > state.near0 ? smooth01((dist - state.near0) / (state.near1 - state.near0)) : 1
-  const atten = spot * cutoff * Math.min(invDist, POOL_INV_DIST_MAX) * nearFade
+  const rideEnv = rideDistanceEnvelope(dist, state.near0, state.near1, state.farRatio)
+  const atten = spot * cutoff * Math.min(invDist, POOL_INV_DIST_MAX) * rideEnv
   const irradiance = state.intensity * atten
   return {
     irradiance,
@@ -332,8 +349,10 @@ export function evalPoolGroundRadiance(
   const nLen = Math.hypot(nx, ny, nz) || 1
   const facing = (sample.dirX * nx + sample.dirY * ny + sample.dirZ * nz) / nLen
   if (!(facing > 0)) return [0, 0, 0]
+  const dist = Math.hypot(state.lampX - px, state.lampY - py, state.lampZ - pz)
+  const effFacing = state.graze > 0 ? rideGrazingIncidence(facing, dist, state.near1, state.graze) : facing
   const strength = state.intensity / POOL_LIGHT_INTENSITY
-  const rawShape = (sample.irradiance / state.intensity) * facing / POOL_REFERENCE
+  const rawShape = (sample.irradiance / state.intensity) * effFacing / POOL_REFERENCE
   const shape = Math.min(POOL_MAX_SHAPE, Math.max(0, rawShape))
   const lum = 0.2126 * groundR + 0.7152 * groundG + 0.0722 * groundB
   const gain = lampGroundGain(lum, darkGround)

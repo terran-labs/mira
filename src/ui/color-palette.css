@@ -93,8 +93,10 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch,
 }
 html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch:hover,
 .cp-swatch:hover {
-  border-color: var(--s3-line, rgb(211 211 211 / .36));
-  color: var(--s3-ink, #efefef);
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+  color: #fff;
 }
 html .mira-shell.exploration-ui dialog.color-palette-dialog .cp-swatch input[type="color"],
 .mira-shell dialog.color-palette-dialog .cp-swatch input[type="color"] {
@@ -138,9 +140,16 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize,
 }
 html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize:hover,
 .mira-shell dialog.color-palette-dialog button.cp-randomize:hover {
-  border-color: var(--s3-accent, #c2c2c2);
-  background: rgb(194 194 194 / .16);
-  box-shadow: none;
+  border-color: var(--btn-hover-border, rgb(255 255 255 / .56));
+  background: var(--btn-hover-bg, rgb(255 255 255 / .09));
+  box-shadow: var(--btn-hover-glow, 0 0 10px rgb(255 255 255 / .12));
+  color: #fff;
+}
+html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-randomize:active,
+.mira-shell dialog.color-palette-dialog button.cp-randomize:active {
+  border-color: var(--btn-active-border, rgb(255 255 255 / .76));
+  background: var(--btn-active-bg, rgb(255 255 255 / .16));
+  transform: scale(.985);
 }
 html .mira-shell.exploration-ui dialog.color-palette-dialog :is(button.cp-randomize, button.cp-save-btn, button.cp-apply, button.cp-remove):focus-visible {
   outline: 2px solid #fff;
@@ -157,29 +166,33 @@ html .mira-shell.exploration-ui dialog.color-palette-dialog :is(button.cp-random
   align-items: center;
   gap: 8px;
 }
+.cp-label-field {
+  flex: 1 1 auto;
+  min-width: 0;
+}
 html .mira-shell.exploration-ui dialog.color-palette-dialog.modal-card.wi-glass input.cp-label-input,
 .mira-shell dialog.color-palette-dialog input.cp-label-input {
   flex: 1 1 auto;
   min-width: 0;
   width: auto;
-  height: 44px;
-  min-height: 44px;
-  padding: 0 14px;
+  height: 100%;
+  min-height: 0;
+  padding: 0 14px 0 6px;
   margin: 0;
   box-sizing: border-box;
   font: 400 15px/1.2 system-ui, sans-serif;
   color: var(--s3-ink, #efefef);
-  background: rgb(4 14 24 / .42);
-  border: 1px solid var(--s3-line-quiet, rgb(211 211 211 / .22));
-  border-radius: var(--glass-control-radius, 24px);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
   box-shadow: none;
 }
 .cp-label-input::placeholder { color: var(--s3-soft, #989898); }
 html .mira-shell.exploration-ui dialog.color-palette-dialog.modal-card.wi-glass input.cp-label-input:focus,
 .mira-shell dialog.color-palette-dialog input.cp-label-input:focus {
   outline: none;
-  border-color: var(--s3-accent, #dbdbdb);
-  background: rgb(4 14 24 / .62);
+  border: 0;
+  background: transparent;
 }
 
 html .mira-shell.exploration-ui dialog.color-palette-dialog button.cp-save-btn,

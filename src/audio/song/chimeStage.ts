@@ -1,5 +1,6 @@
 /** One singer beside the glass. Positions and cues come from the same frame as the
  * body. Nothing here needs an AudioContext, even while sound is switched off. */
+import type { Choir } from '../../world/chime/choir'
 import { pitchOf, wordFor } from '../../world/chime/figure'
 import type { ChimeCue } from '../../world/creatures/obsidianFauna/chimeEncounter'
 
@@ -11,7 +12,7 @@ export class ChimePart {
   sequence = 0
   cue?: ChimeCue
 
-  constructor(seed: number, site: number) {
+  constructor(seed: number, site: number, readonly choir?: Choir) {
     this.word = wordFor(seed, site).map(pitchOf)
   }
 

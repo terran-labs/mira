@@ -1,6 +1,6 @@
 import * as T from 'three/webgpu'
 import { afterEach, expect, it } from 'vitest'
-import { bellies, isBelly, mouth, pulse, roles, scores, strut } from '../../src/audio/geckoJam'
+import { bellies, isBelly, mouth, pulse, roles, scores, scoreForSite } from '../../src/audio/geckoJam'
 import { placeFinds, searchFinds } from '../../src/world/guide/worldIndex'
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
@@ -16,7 +16,7 @@ import { forEachWildlifeMark, wildlifeMarkSourceCount } from '../../src/world/wi
 import { forEachWildlife, wildlifeSourceCount } from '../../src/world/wildlifeRegistry'
 import { mossWave } from '../../src/world/terrain/mireFlora/geckoMoss'
 
-const { notes: score, step } = strut
+const { notes: score, step } = scores[0]
 
 function terrain(id: 'swamp' | 'alpine' | 'ice') {
   applyPlanet(id, 1)
@@ -88,20 +88,31 @@ it('anchors climbers to actual plants and cave rock and makes every band searcha
   const [first,second] = stages
   Object.assign(first.site,{x:second.site.x+12,y:second.site.y,z:second.site.z})
   const { concert, cast } = grove.geckos
-  let seconds = 0
+  const song = second.site.score
+  let seconds = song.notes.find(h=>h.role==='low')!.at
   concert.clock = () => ({seconds,cheering:false})
   grove.geckos.update(.016,second.site,true)
   expect(first.pads.visible).toBe(false)
   expect(second.pads.visible).toBe(true)
   const downbeat = cast[0].sac.scale.x
   game.isPaused = true
-  seconds += 2*step
+  seconds += 2*song.step
   grove.geckos.update(.12,second.site,true)
   expect(cast[0].sac.scale.x).toBe(downbeat)
   game.isPaused = false
   grove.geckos.update(.016,second.site,true)
-  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false),'low',0).throat)
+  expect(cast[0].sac.scale.x).toBeCloseTo(performanceAt(pulse(seconds,false,song),'low',0).throat)
   expect(cast[0].sac.scale.x).toBeLessThan(downbeat)
+  // Driving across the midpoint must change the dancers' score as well as the audio.
+  expect(new Set(stages.map(s=>s.site.score))).toEqual(new Set(scores))
+  for (const stage of stages.slice(0,scores.length)) {
+    for (const h of stage.site.score.notes.filter(h=>isBelly(h.role))) {
+      seconds = h.at
+      grove.geckos.update(1/30,stage.site,true)
+      const full = bellies.filter(role=>cast[roles.indexOf(role)].root.userData.pressure >= 1-1e-6)
+      expect(full).toEqual([h.role])
+    }
+  }
   grove.dispose()
   expect(wildlifeSourceCount()).toBe(sources)
   expect(wildlifeMarkSourceCount()).toBe(marks)
@@ -141,7 +152,7 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
   try {
     for (const role of bellies) {
       const singer = cast[roles.indexOf(role)]
-      const note = score.find(h => h.role === role)!
+      const note = stage.site.score.notes.find(h => h.role === role)!
       const at = (time: number) => {
         seconds = time
         grove.geckos.update(1/30,stage.site,true)
@@ -179,12 +190,22 @@ it('stretches the skin above a sloping bank and keeps each singer planted', () =
   } finally { grove.dispose() }
 })
 
+it('gives friends the same set even when they visit the caves in reverse order', () => {
+  for (const seed of [1, 562949, 2147483647]) {
+    const order = scores.map((_,i)=>i)
+    const first = order.map(i=>scoreForSite(seed,i))
+    const second = order.reverse().map(i=>scoreForSite(seed,i))
+    expect(second.reverse()).toEqual(first)
+    expect(new Set(first)).toEqual(new Set(scores))
+  }
+})
+
 it('joins the room mid bar even when one listener has no audio context', () => {
   let now = 1_800_000_000
-  const early = new GeckoConcert([], 100, new Map(), () => now)
+  const early = new GeckoConcert([], 100, () => now)
   early.clock()
   now += 9 * step
-  const late = new GeckoConcert([], 100, new Map(), () => now)
+  const late = new GeckoConcert([], 100, () => now)
   expect(early.clock().seconds).toBe(now)
   expect(late.clock()).toEqual(early.clock())
 })
@@ -207,9 +228,9 @@ it('inflates each mouth on its note and keeps the moss and dancers on the downbe
     const origin = 2*Math.PI*roles.indexOf(who)/roles.length-Math.PI/2
     expect(Math.cos(beat.wave-origin)).toBeCloseTo(1)
   }
-  const {loop} = strut
-  const kick = performanceAt(pulse(loop, false), 'low', 0)
-  const rest = performanceAt(pulse(loop + 2 * step, false), 'low', 0)
+  const downbeat = score.find(h=>h.kick)!
+  const kick = performanceAt(pulse(downbeat.at, false), downbeat.role, 0)
+  const rest = performanceAt(pulse(downbeat.at + 2 * step, false), downbeat.role, 0)
   expect(kick.glow).toBeGreaterThan(rest.glow)
   expect(kick.hop).toBeGreaterThan(rest.hop)
   expect(kick.throat).toBeGreaterThan(rest.throat)

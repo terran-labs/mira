@@ -6,6 +6,7 @@ import { SpaceCrabs } from '../../src/world/terrain/SpaceCrabs'
 import { resetWaterSplitSurface, setWaterSplitSurface } from '../../src/world/water/sideOfSurface'
 
 type MarksHandle = {
+  setCrabHabitat(active: boolean): void
   mesh: THREE.InstancedMesh
   beyond: THREE.InstancedMesh
 }
@@ -40,6 +41,7 @@ describe('Beach crab burrow mark covered warm-up (#1203)', () => {
     const { systems, crabs, marks } = makeHarness()
     setWaterSplitSurface(true, 0, true)
     try {
+      marks.setCrabHabitat(true)
       const warm = systems.find(s => typeof s.warmCovered === 'function' && typeof s.drawCoveredGear === 'function')
       expect(warm).toBeDefined()
       expect(marks.mesh.visible).toBe(false)
@@ -114,8 +116,8 @@ describe('Beach crab burrow mark covered warm-up (#1203)', () => {
         draw: (_kind, _root, look) => {
           dryDraws++
           if (look) prepared.add(look)
-          expect(marks.mesh.visible).toBe(true)
-          expect(marks.mesh.count).toBeGreaterThan(0)
+          expect(marks.mesh.visible).toBe(false)
+          expect(marks.mesh.count).toBe(0)
           expect(marks.beyond.visible).toBe(false)
           expect(marks.beyond.count).toBe(0)
         },
@@ -124,6 +126,7 @@ describe('Beach crab burrow mark covered warm-up (#1203)', () => {
 
       // Entering a water world changes the water-split key so both halves warm behind the veil.
       setWaterSplitSurface(true, 0, true)
+      marks.setCrabHabitat(true)
       let wetDraws = 0
       await warm.warmCovered!({
         yieldFrame: async () => {},

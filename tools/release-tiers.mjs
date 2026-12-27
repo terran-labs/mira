@@ -668,6 +668,7 @@ export const TIER_FILES = Object.freeze([
   'tools/lib/browser-build.mjs',
   'tools/serve-stable.mjs',
   'tools/browser-checks.mjs',
+  'tools/nexus/nexus-serve.mjs',
   'tools/gl-error-probe.mjs',
   'tools/quality-frame-cost.mjs',
   'tools/vehicle-switch-cost.mjs',

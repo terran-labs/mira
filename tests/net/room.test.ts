@@ -5,7 +5,7 @@ import { canonicalNameSeed, canonicalSeed } from '../../shared/publicWorldIdenti
 import { planetById } from '../../src/world/planetRecipes'
 import { previewFixture } from '../core/previewFixture'
 import { defineParam, params } from '../../shared/params'
-import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
+import { BOT_ID_BASE, DEFAULT_COLORS, DEFAULT_SKIN, DEFAULT_TRIM, PROTOCOL_VERSION, MAX_BOTS, MAX_ROOM_PLAYERS, MAX_EXTRA_ROOM_PARAMS, MAX_JSON_BYTES, parseJson, type ServerMessage, type WireState, decodeState, encodeState } from '../../shared/protocol'
 import { roomName } from '../../server/util'
 import { emptyInputLike } from './helpers'
 import { knownPlayers } from './known-players'
@@ -389,6 +389,22 @@ describe('Room identity', () => {
     // An unknown kind is rejected; jet, hovercraft and tank are real kinds now.
     send(b.peer, { type: 'profile', kind: 'submarine' })
     expect(a.peer.all('profile').length).toBe(1)
+  })
+
+  it('relays skin independently and clears a custom tone when orange is selected', () => {
+    const a = join('A', {}, { colors: ['#112233', '#445566'], trim: '#123456', skin: '#AABBCC' })
+    const b = join('B')
+    const c = join('C', {}, { skin: 'invalid', largeWelcome: true })
+    const players = c.peer.last('welcome')!.players
+    expect(players[0].skin).toBe('#aabbcc')
+    expect(players[1].skin).toBeUndefined()
+    expect(players[2].skin).toBeUndefined()
+    send(a.peer, { type: 'profile', skin: '#21bfad' })
+    expect(b.peer.last('profile')!.player).toMatchObject({ colors: ['#112233', '#445566'], trim: '#123456', skin: '#21bfad' })
+    send(a.peer, { type: 'profile', trim: '#445577' })
+    expect(b.peer.last('profile')!.player.skin).toBe('#21bfad')
+    send(a.peer, { type: 'profile', skin: DEFAULT_SKIN })
+    expect(b.peer.last('profile')!.player.skin).toBeUndefined()
   })
 
   it('carries the trim colour beside the pair, absent for gloss black and for older clients (issue 529)', () => {
@@ -830,6 +846,38 @@ describe('Room idle reset', () => {
     expect(knownParams(back.peer.json)['world.gravity']).toBe(3)
     expect(knownParams(back.peer.json)['world.seed']).toBe(4242)
     expect(room.snapshot().params).toMatchObject({ 'world.gravity': 3, 'world.seed': 4242, 'terrain.alpineRelief': 4 })
+  })
+
+  it('a returning public-alpine host brings back day length, sky, weather and gravity after idle reset (#973)', () => {
+    room = new Room('public-alpine', { now: () => clock })
+    const first = join('A', { 'terrain.kind': 2, 'terrain.look': 2 }, { alpineRelief4: true, sparseWorld: true })
+    const canonical = room.snapshot().params
+    for (const [id, value] of Object.entries({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })) send(first.peer, { type: 'param', id, value })
+    live(first.peer)
+    send(first.peer, { type: 'leave' })
+    room.disconnect(first.peer)
+    for (let t = 0; t < 20; t++) { clock += 1000; room.tick() }
+    expect(room.snapshot().params['world.gravity']).toBe(GRAVITY_DEFAULT())
+    expect(room.snapshot().params['weather.alpineValleyMist']).toBe(1)
+
+    // Returning host sends a sparse Alpine offer: weather.alpineValleyMist=0 is omitted (default).
+    const back = join('A', {
+      'terrain.kind': 2, 'terrain.look': 2, 'terrain.alpineAscent': 1, 'terrain.alpineRelief': 4,
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'bots.count': 0,
+    }, { alpineRelief4: true, sparseWorld: true })
+    expect(knownParams(back.peer.json)).toMatchObject({
+      'world.gravity': 3, 'sun.dayLength': 1800, 'weather.cloudCoverage': 0.8,
+      'sky.exposure': 0.35, 'bots.count': 0,
+    })
+    expect(room.snapshot().params).toMatchObject({
+      'world.seed': canonical['world.seed'], 'world.nameSeed': canonical['world.nameSeed'],
+      'terrain.alpineRelief': 4, 'world.gravity': 3, 'sun.dayLength': 1800,
+      'weather.cloudCoverage': 0.8, 'sky.exposure': 0.35, 'weather.alpineValleyMist': 0, 'bots.count': 0,
+    })
   })
 
   // Bug caught (#995): back 20 s after a dropped connection, a player kept their seat but found

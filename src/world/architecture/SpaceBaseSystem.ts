@@ -24,6 +24,9 @@ import { resolveActiveCelebration, type CelebrationCycle, type CelebrationId } f
 import type { HeightSampler } from '../terrain/sampler'
 import { materializationPointOf, SPAWN_CLEARANCE } from '../terrain/spawn'
 import { registerAcrossWater, unregisterAcrossWater } from '../water/acrossSurface'
+import { registerSunCover } from '../water/sunCover'
+import { onSeaSettled, seaLevel } from '../seaLevel'
+import { planCover } from './planCover'
 import { generateWorldSpaceBase } from './archetypes'
 import { gardenDesign } from './spaceBaseGardens'
 import {
@@ -57,6 +60,8 @@ import {
 } from './meshBuilder'
 import type { SpaceBasePlacement } from './spaceBaseLayout'
 import { baseHumAt, baseHumSite, type BaseHumSample, type BaseHumSite } from './baseHum'
+import { buildSpaceBaseDdgiProxy } from './ddgiProxies'
+import type { DdgiSpaceBaseProxy } from '../../fx/gi/ToroidalDDGI'
 
 /** Base per-structure edge-distance LOD thresholds (m) and hysteresis half-bands (#552). */
 export const SPACE_BASE_LOD_THRESHOLDS = [
@@ -147,8 +152,14 @@ export class SpaceBaseSystem implements System {
   private readonly mistMaterial: THREE.MeshBasicNodeMaterial
   private readonly butterflyMaterial: THREE.MeshBasicNodeMaterial
   private readonly entries: BaseEntry[] = []
+  /** Compact DDGI ray-tracing proxy volumes for every placed base (#1339). */
+  private proxies: DdgiSpaceBaseProxy[] = []
   /** Where the bases hum, for the audio (baseHum.ts): rebuilt with the bases. */
   private humSites: BaseHumSite[] = []
+  /** Takes back the shade the decks over water cast in the caustics (water/sunCover.ts). */
+  private releaseCover: (() => void) | null = null
+  private readonly built: { at: SpaceBasePlacement; plan: SpaceBasePlan }[] = []
+  private readonly unsubscribeSea: () => void
   private readonly colPos = { x: 0, y: 0, z: 0 }
   private drawDistance = 1800
   private minLod: SpaceBaseLod = 0
@@ -185,6 +196,8 @@ export class SpaceBaseSystem implements System {
     this.syncCelebration()
     this.scene.add(this.group)
     if (!deferBuild) this.rebuild()
+    // A sea moved in play floods or dries what stands under a deck.
+    this.unsubscribeSea = onSeaSettled(() => this.shadeWater())
   }
 
   setDrawDistance(distance: number): void {
@@ -266,7 +279,8 @@ export class SpaceBaseSystem implements System {
         }
       }
     }
-    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value)
+    applySpaceBaseHolidayPalette(this.holiday, this.cachedCelebration, this.night.value,
+      paletteForLook(this.sampler.data.settings.look).id === 'moon')
     return this.cachedCelebration
   }
 
@@ -313,8 +327,17 @@ export class SpaceBaseSystem implements System {
     return baseHumAt(this.humSites, this.sampler.data.size, p.x, p.y, p.z, out)
   }
 
+  /** Compact DDGI ray-tracing proxies for all placed Space Bases (#1339). */
+  ddgiProxies(): readonly DdgiSpaceBaseProxy[] {
+    return this.proxies
+  }
+
   private clear(): void {
     this.humSites = []
+    this.releaseCover?.()
+    this.releaseCover = null
+    this.built.length = 0
+    this.proxies = []
     for (const entry of this.entries) {
       entry.buildCtx = null
       entry.colliderData = null
@@ -458,6 +481,7 @@ export class SpaceBaseSystem implements System {
       if (i === 0) this.glassTint.value.set(plan.palette.glass)
       const hum = baseHumSite(p, plan)
       if (hum) this.humSites.push(hum)
+      this.built.push({ at: p, plan })
       // Anchor every ground-entry ramp toe smoothly to actual world terrain height (#552).
       // Arrival Court (#567) already computes its own wheel-track aprons inside arrivalPlan().
       const cosY = Math.cos(p.yaw), sinY = Math.sin(p.yaw)
@@ -583,7 +607,7 @@ export class SpaceBaseSystem implements System {
 
       // 4. GPU-instanced fluttering glowing butterflies inside every biosphere dome (1 draw call, LOD0..LOD1)
       let butterflyMesh: THREE.Mesh | null = null
-      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes)
+      const butterflyGeom = buildBiosphereButterflyGeometry(refBuilt.biosphereDomes, plan.palette)
       if (butterflyGeom) {
         butterflyMesh = new THREE.Mesh(butterflyGeom, this.butterflyMaterial)
         butterflyMesh.name = `${root.name}-butterflies`
@@ -611,6 +635,7 @@ export class SpaceBaseSystem implements System {
 
       const shD = 1040 + (p.plan?.footprintRadius ?? p.footprintRadius) + 24
       const maxH = Math.max(24, refBuilt.bounds.max[1] + 4)
+      this.proxies.push(buildSpaceBaseDdgiProxy(p, plan))
 
       this.entries.push({
         placement: p,
@@ -635,6 +660,7 @@ export class SpaceBaseSystem implements System {
       })
     }
 
+    this.shadeWater()
     markStaticCurveTree(this.group)
     // What `place` is about to ask for, in pieces.
     for (const entry of [...this.entries]) {
@@ -651,6 +677,14 @@ export class SpaceBaseSystem implements System {
     const size = this.sampler.data.size
     const distance = Math.hypot(wrapDelta(p.x, cam.x, size), wrapDelta(p.z, cam.z, size))
     return selectSpaceBaseLod(Math.max(0, distance - (p.plan?.footprintRadius ?? p.footprintRadius) * 0.5), currentLod, this.minLod, this.lodScale)
+  }
+
+  /** Give every deck, ramp and bridge with water under it now its shade in the caustics, in place of what had it before. */
+  private shadeWater(): void {
+    this.releaseCover?.()
+    const sea = seaLevel()
+    const cover = this.built.flatMap(b => planCover(b.at, b.plan, (x, z) => this.sampler.heightAt(x, z) < sea))
+    this.releaseCover = cover.length > 0 ? registerSunCover({ pieces: add => { for (const p of cover) add(p.outline, p.grow, p.underside) } }) : null
   }
 
   private arrivalPlacement(): SpaceBasePlacement | null {
@@ -940,6 +974,7 @@ export class SpaceBaseSystem implements System {
   }
 
   dispose(): void {
+    this.unsubscribeSea()
     this.clear()
     this.solidMaterial.dispose()
     this.glassMaterial.dispose()

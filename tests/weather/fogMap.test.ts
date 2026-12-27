@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { fogLavaCoast } from '../../shared/previewParams'
-import { buildFogMap, fogHourWeights, sampleFogMap } from '../../src/world/weather/fogMap'
+import { FOG_DAWN, buildFogMap, fogHourWeights, sampleFogMap } from '../../src/world/weather/fogMap'
 
 /** A round island 600 m across in a 2 km sea, a bowl valley in its middle, a lava pool east. */
 const island = {
@@ -64,13 +64,18 @@ describe('fog map', () => {
 })
 
 describe('fog by the hour', () => {
+  it('moves the bank with sunrise even when the clock is held still', () => {
+    const hour = FOG_DAWN.peak
+    expect(fogHourWeights(hour, 0, undefined, hour)).toEqual({ coast: 1, valley: 1 })
+    expect(fogHourWeights(hour, 0, undefined, hour + 2).coast).toBeLessThan(.9)
+  })
   it('rolls the coastal fog in at dawn and burns it off by noon', () => {
-    expect(fogHourWeights(6.5).coast).toBeGreaterThan(0.9)
+    expect(fogHourWeights(FOG_DAWN.peak).coast).toBeGreaterThan(0.9)
     expect(fogHourWeights(12).coast).toBeLessThan(0.05)
   })
   it('pools valley fog at night, thickest at dawn, and lifts it by midday', () => {
     expect(fogHourWeights(2).valley).toBeGreaterThan(0.2)
-    expect(fogHourWeights(6.5).valley).toBeGreaterThan(fogHourWeights(2).valley)
+    expect(fogHourWeights(FOG_DAWN.peak).valley).toBeGreaterThan(fogHourWeights(2).valley)
     expect(fogHourWeights(13).valley).toBeLessThan(1e-6)
   })
   it('keeps a marsh\'s all-day share at noon', () => {

@@ -1,9 +1,10 @@
 import { kRate } from './kRate'
-import { mouth, rate, strut, voiceKey, type Score } from './geckoJam'
+import { mouth, rate, voiceKey, type Score } from './geckoJam'
+import { LateJob } from '../core/sliced'
 import { nearestImage } from '../../shared/wrap'
 
 /** AudioBuffers can be made before the user unlocks the context. */
-export function* prepareVoices(score: Score, bank = new Map<string, AudioBuffer>()) {
+function* prepareVoices(score: Score, bank: Map<string, AudioBuffer>) {
   if (typeof AudioBuffer !== 'undefined') for (const h of score.notes) {
     const key = voiceKey(h)
     if (bank.has(key)) continue
@@ -13,7 +14,6 @@ export function* prepareVoices(score: Score, bank = new Map<string, AudioBuffer>
     bank.set(key, buffer)
     yield
   }
-  return bank
 }
 
 type Point = { x: number; y: number; z: number }
@@ -89,33 +89,88 @@ export class GeckoBand {
 /** Owned by one Mire grove. Keep dancing even without an unlocked audio context. */
 export class GeckoConcert {
   private band?: GeckoBand
+  private fading?: GeckoBand
+  private fadeEnd = 0
   private distance = Infinity
-  constructor(private sites: readonly Point[], private size: number,
-    private bank: ReadonlyMap<string, AudioBuffer>, private roomTime: () => number, readonly score: Score = strut) {}
+  private preparing?: LateJob
+  private preparedScore?: Score
+  private readonly bank = new Map<string, AudioBuffer>()
+  constructor(private sites: readonly (Point & { score: Score })[], private size: number,
+    private roomTime: () => number) {}
   clock() {
-    // The score is shared. Only the parked or honking listener gets the extra fills.
+    // Only the parked or honking listener gets the extra fills.
     return { seconds: this.roomTime(), cheering: this.band?.cheering(this.band.context.currentTime) ?? false }
   }
   honk() { if (this.distance < 42) this.band?.cheer() }
-  listen(ctx: BaseAudioContext, music: GainNode, eye: Point, rightX: number, rightZ: number, parked = false) {
-    let d = Infinity, pan = 0
+
+  private nearest(eye: Point) {
+    let distance = Infinity, site: typeof this.sites[number] | undefined
     for (const p of this.sites) {
       const dx = nearestImage(p.x, eye.x, this.size) - eye.x
       const dz = nearestImage(p.z, eye.z, this.size) - eye.z
       const r = Math.hypot(dx, p.y - eye.y, dz)
-      if (r < d) {
-        d = r
-        pan = .79 * (dx * rightX + dz * rightZ) / Math.max(8, r)
-      }
+      if (r < distance) { distance = r; site = p }
     }
-    const wasNear = this.distance < 76
-    this.distance = d
-    const near = Math.max(0, Math.min(1, (76 - d) / 65)) ** 2
+    this.distance = distance
+    return site
+  }
+
+  // A new score replaces the pending job. Already scheduled notes hold their
+  // own AudioBuffers and can fade out after we release the old bank.
+  private prepare(score: Score) {
+    if (score !== this.preparedScore) {
+      this.preparing?.drop()
+      this.bank.clear()
+      this.preparedScore = score
+      this.preparing = new LateJob(prepareVoices(score, this.bank))
+    }
+    return this.preparing!
+  }
+
+  async cover(eye: Point, yieldFrame: (label: string) => Promise<void>) {
+    const site = this.nearest(eye)
+    if (site && this.distance < 100) await this.prepare(site.score).covered(yieldFrame,'Gecko voices',3)
+  }
+
+  listen(ctx: BaseAudioContext, music: GainNode, eye: Point, rightX: number, rightZ: number, parked = false) {
+    const site = this.nearest(eye), d = this.distance, now = ctx.currentTime
     if (this.band && this.band.context !== ctx) this.dispose()
-    if (near && !this.band) this.band = new GeckoBand(ctx, music, this.bank, this.score)
-    if (parked && d < 18) this.band?.cheer(.4)
-    if (near || wasNear) this.band?.mix(near, pan, ctx.currentTime + .17, this.roomTime())
+    if (this.fading && (this.fading.context !== ctx || now >= this.fadeEnd)) {
+      this.fading.dispose()
+      this.fading = undefined
+    }
+    if (this.band && this.band.score !== site?.score) {
+      this.fading?.dispose()
+      this.fading = this.band
+      this.fading.mix(0,0,now)
+      this.fadeEnd = now + .56
+      this.band = undefined
+    }
+    // Begin before earshot. A teleport into a gig joins at room time when
+    // all voices are ready, never halfway through a partially built chord.
+    if (site && d < 140) {
+      const job = this.prepare(site.score)
+      if (!job.done) void job.sliced(1.5)
+    }
+    if (!site || d >= 76 || !this.preparing?.done) {
+      this.band?.mix(0,0,now)
+      return 0
+    }
+    const dx = nearestImage(site.x, eye.x, this.size) - eye.x
+    const dz = nearestImage(site.z, eye.z, this.size) - eye.z
+    const pan = .79 * (dx * rightX + dz * rightZ) / Math.max(8, d)
+    const near = Math.min(1, (76 - d) / 65) ** 2
+    this.band ??= new GeckoBand(ctx, music, this.bank, site.score)
+    if (parked && d < 18) this.band.cheer(.4)
+    this.band.mix(near, pan, now + .17, this.roomTime())
     return near
   }
-  dispose() { this.band?.dispose(); this.band = undefined }
+  dispose() {
+    this.preparing?.drop()
+    this.preparing = this.preparedScore = undefined
+    this.bank.clear()
+    this.fading?.dispose()
+    this.band?.dispose()
+    this.fading = this.band = undefined
+  }
 }

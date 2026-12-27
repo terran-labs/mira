@@ -1,7 +1,7 @@
 /**
  * Regression invariants for #1329 (Settings & Game panel polish):
  * 1. Settings no longer carries the leftover mid-card "This device..." blurb.
- * 2. Game's Me and Game internal sections are static (non-collapsible) headings.
+ * 2. Game's internal sections use the same accordion as Settings.
  * 3. Phone home button syncs .is-busy and aria-busy cleanly alongside ready/busy copy.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -43,21 +43,13 @@ describe('#1329 Settings & Game panel cleanup', () => {
     expect(settings?.blurb).toBe('')
   })
 
-  it('marks Me and Game inside the Game card as static non-collapsible headings', () => {
-    const gameSpec = SECTIONS.find(s => s.id === 'game')!
-    expect(gameSpec.parts.map(p => [p.title, Boolean(p.static), Boolean(p.open)])).toEqual([
-      ['Me', true, true],
-      ['Game', true, true],
-    ])
+  it('keeps personal controls and room rules in separate Game folds', () => {
     const defs: PropertyDef[] = [
-      { id: 'bots.playWithMe', label: 'Bots may play with me', group: 'Bots', scope: 'client', default: true },
+      { id: 'bots.playWithMe', label: 'Bots play with me', group: 'Bots', scope: 'client', default: true },
       { id: 'game.mode', label: 'Mode', group: 'Game', scope: 'world', default: 0, min: 0, max: 2, step: 1 },
     ]
     const gameNode = buildTree(defs).find(s => s.id === 'game')!
-    expect(gameNode.parts.map(p => [p.title, p.static])).toEqual([
-      ['Me', true],
-      ['Game', true],
-    ])
+    expect(gameNode.parts.map(p => p.title)).toEqual(['Vehicle', 'Mode', 'Player & Audio'])
   })
 
   it('toggles is-busy and aria-busy on Phone home button while preserving copy and click gating', () => {
@@ -98,9 +90,10 @@ describe('#1329 Settings & Game panel cleanup', () => {
     lifetime.abort()
   })
 
-  it('aligns Name inside .wi-group with --reset-slot and keeps Phone home SVG procedural', () => {
+  it('uses unified pillbox chrome for Name and keeps Phone home SVG procedural', () => {
     const meCss = readFileSync('src/ui/inspector/me-card.css', 'utf8')
-    expect(meCss).toMatch(/\.wi-group\s+\.wi-person-name\s*\{[^}]*padding-inline-start:\s*var\(--reset-slot/)
+    expect(meCss).toMatch(/\.wi-pill-field\s*\{[^}]*border-radius:\s*999px/)
+    expect(meCss).toMatch(/\.wi-person-name\s*>\s*button\.wi-name-roll\s*\{[^}]*border-left:\s*1px solid/)
     const inspectorTs = readFileSync('src/ui/inspector/Inspector.ts', 'utf8')
     expect(inspectorTs).not.toContain("'🚀'")
     expect(inspectorTs).toContain('wi-phone-home-icon')

@@ -16,8 +16,11 @@ class Surface {
 
   constructor(private readonly wool: boolean) {}
 
+  get vertexCount() { return this.positions.length / 3 }
+  get indexCount() { return this.indices.length }
+
   panel(cols: number, rows: number, shape: Shape, dye?: Dye, closed = false) {
-    const start = this.positions.length / 3
+    const start = this.vertexCount
     const stride = closed ? cols : cols + 1
     const above: THREE.Vector3[] = [], warp: number[] = []
     for (let i = 0; i <= rows; i++) {

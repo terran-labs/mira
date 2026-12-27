@@ -31,7 +31,11 @@ it('offers one lobby action and the in-play reload chip while release notes are 
   expect(notice.chip.innerHTML).toMatch(/<svg[^>]+aria-hidden="true"/)
   expect(notice.chip.innerHTML).toContain('Reload to update')
   expect(notice.chip.querySelector('.rail-update-version')?.textContent).toBe('v26.12.0501')
-  expect([...notice.banner.innerHTML.matchAll(/<button[^>]*>(.*?)<\/button>/g)].map(match => match[1])).toEqual(['Reload', '×'])
+  const actions = [...notice.banner.innerHTML.matchAll(/<button([^>]*)>(.*?)<\/button>/g)]
+  expect(actions).toHaveLength(2)
+  expect(actions[0][2].replace(/<[^>]*>/g, '')).toBe('Reload')
+  expect(actions[1][1]).toContain('aria-label="Dismiss for now"')
+  for (const [, , body] of actions) expect(body).toContain('<svg')
   await loading
   notice.chip.dispatchEvent(new Event('click'))
   notice.banner.querySelector('.update-reload')!.dispatchEvent(new Event('click'))

@@ -1,8 +1,9 @@
 import { clampAudioHz } from './nyquist'
 import { splashVolume } from './params'
 export type GearCue = 'yoinkGrab' | 'yoinkFling' | 'yoinkGust' | 'bigRedCharge' | 'bigRedReady' | 'bigRedFizzle' | 'pesterLaunch' | 'pesterCatch' | 'thunderFire' | 'thunderBurst' | 'thunderCrackle'
-export type Cue = 'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'horn'|'hooves'|'loon'|GearCue
-const notes:Record<Exclude<Cue,'beam'|'tagged'|'materialize'|'emerge'|'splash'|'horn'|'hooves'|'loon'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
+type GameSound = 'footSlap'|'giggle'|'clatter'
+export type Cue = GameSound|'capture'|'contested'|'lost'|'win'|'tick'|'tag'|'join'|'leave'|'click'|'deploy'|'retract'|'lava'|'splash'|'emerge'|'bungeeLaunch'|'bungeeAttach'|'bungeeRelease'|'portalPlace'|'portalTransit'|'beam'|'tagged'|'materialize'|'horn'|'hooves'|'loon'|GearCue
+const notes:Record<Exclude<Cue,GameSound|'beam'|'tagged'|'materialize'|'emerge'|'splash'|'horn'|'hooves'|'loon'|GearCue>,readonly number[]>={capture:[330,440,660],contested:[220,233,220],lost:[330,220],win:[262,330,392,523],tick:[660],tag:[520,260,780],join:[392,523],leave:[392,294],click:[880],deploy:[110,440],retract:[440,110],lava:[150,64,58,205],bungeeLaunch:[196,392,587],bungeeAttach:[147,98,196],bungeeRelease:[392,294,147],portalPlace:[294,440,659],portalTransit:[220,587,880,440]}
 const TAGGED_FREQS = [587, 880, 1175] as const
 const HUM_DETUNES = [-9, 9] as const
 const CHIME_NOTES: readonly (readonly [number, number])[] = [[784, .09], [1176, .05]]
@@ -35,8 +36,50 @@ export interface CueOptions {
   /** Horn only: its upper note over its lower, HORN_MAJOR or HORN_MINOR to match the chord. */
   ratio?: number
 }
+/** A noise burst for each footfall or colliding stone. Two chirping
+ * voices trade little rising squeaks across the huddle. */
+function gameSound(ctx:BaseAudioContext,out:AudioNode,noise:AudioBuffer,kind:GameSound,end:()=>void,options:CueOptions) {
+  const nodes:AudioNode[]=[], sources:AudioScheduledSourceNode[]=[]
+  const slap=kind==='footSlap', laugh=kind==='giggle'
+  const count=slap ? 1 : 6
+  for (let i=0;i<count;i++) {
+    const t=ctx.currentTime+i*(laugh ? .064 : .027)
+    const gain=ctx.createGain(), duration=laugh ? .086 : slap ? .05 : .035
+    gain.gain.setValueAtTime(0,t)
+    gain.gain.linearRampToValueAtTime(safeLevel(options.level)*(laugh ? .061 : slap ? .24*splashVolume.value : .16),t+.002)
+    gain.gain.exponentialRampToValueAtTime(.0001,t+duration)
+    gain.connect(out)
+    nodes.push(gain)
+    if (laugh) {
+      const chirp=ctx.createOscillator(), hz=900+(i%2)*360+i*43
+      chirp.type='triangle'
+      chirp.frequency.setValueAtTime(hz,t)
+      chirp.frequency.exponentialRampToValueAtTime(hz*1.6,t+.026)
+      chirp.frequency.exponentialRampToValueAtTime(hz*.76,t+duration)
+      chirp.connect(gain)
+      chirp.start(t); chirp.stop(t+duration)
+      sources.push(chirp); nodes.push(chirp)
+    } else {
+      const burst=ctx.createBufferSource(), filter=ctx.createBiquadFilter()
+      burst.buffer=noise
+      filter.type='bandpass'
+      filter.frequency.setValueAtTime(slap ? 4100 : 1800+(i*741)%1450,t)
+      filter.frequency.exponentialRampToValueAtTime(slap ? 830 : 1600,t+duration)
+      filter.Q.value=slap ? .8 : 5
+      burst.connect(filter).connect(gain)
+      burst.start(t,(t*.31)%Math.max(.01,noise.duration-duration)); burst.stop(t+duration)
+      sources.push(burst); nodes.push(burst,filter)
+    }
+  }
+  let finished=false
+  const clean=()=>{if(!finished){finished=true;disconnectNodes(nodes);end()}}
+  sources[count-1].onended=clean
+  return ()=>{stopSources(sources);clean()}
+}
+
 /** A bounded one-shot graph. The returned cleanup also supports immediate shutdown. */
 export function synthCue(context:BaseAudioContext,output:AudioNode,cue:Cue,noise:AudioBuffer,onEnd:()=>void=()=>{},options:CueOptions={}):()=>void {
+  if(cue==='footSlap'||cue==='giggle'||cue==='clatter')return gameSound(context,output,noise,cue,onEnd,options)
   if(isGearCue(cue))return synthGearCue(context,output,cue,noise,onEnd)
   if(cue==='beam'||cue==='tagged'||cue==='materialize')return voiced(context,output,cue,noise,onEnd,options)
   if(cue==='emerge')return emerge(context,output,noise,onEnd,options)

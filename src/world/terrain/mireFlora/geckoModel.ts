@@ -153,9 +153,9 @@ export function* sculptGecko(ctx: Coat) {
       const pouch = smooth(p.x,.17,.32)*(1-smooth(p.x,.4,.51))*(1-smooth(p.y,.167,.248))
       if (chin) shares.set(jaw,amount*chin)
       if (pouch) shares.set(sac,amount*pouch)
-      // Give every point on a ring the same share. The dorsal stripes then
-      // follow the same arc as the underside, without a crease at the equator.
-      const radius = (p.x+.065)/.245
+      // Carry the dome to the hip and shoulder without changing the width
+      // at the equator or the clearance underneath.
+      const radius = (p.x+.065)/(.245+.105*smooth(p.y,.20,.32))
       const flank = Math.exp(-.78*radius**2 - .58*radius**4)
       const rest = amount*(1-chin-pouch)
       if (flank) shares.set(belly,rest*flank)

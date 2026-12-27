@@ -74,6 +74,16 @@ export const clipmapSpacing = defineParam<number>({
   id: 'terrain.clipmapSpacing', label: 'Finest terrain grid target (m)', group: 'Terrain', scope: 'client',
   default: 2, min: 0.5, max: 4, step: 0.5,
 })
+/**
+ * Physical heightfield grid spacing in metres (#1352 Phase 4): 4 is the standard 513x513 grid for
+ * a 2048 m world (default for saved worlds, phones, and low-RAM devices); 2 doubles linear
+ * resolution to 1025x1025 across terrain generation, Rapier collision, clipmap atlas, and RTIN
+ * chunks so visual and physical ground agree on finer ridges, crests, and dunes.
+ */
+export const terrainGridStep = defineParam<number>({
+  id: 'terrain.gridStep', label: 'Heightfield cell spacing (m): 4 standard, 2 high detail', group: 'Terrain', scope: 'world', deferred: true,
+  default: 4, min: 2, max: 4, step: 2,
+})
 export const microDisplacement = defineParam<number>({
   id: 'terrain.microDisplacement', label: 'Close terrain relief', group: 'Terrain', scope: 'client',
   default: 1, min: 0, max: 1, step: 1,
@@ -126,7 +136,7 @@ export const skyNightGlowPlanetshine = defineParam<number>({
  * physics is untouched. Exactly 0 below an altitude
  * derived from the tile, the radius and the highest relief, so nothing changes on or near the ground.
  * The owner, 12 December 2026, on 1: "rounding it too much ... split the difference between on and off
- * or make this adjustable". Beta starts at 0.5; production keeps the shipped outline (0). The shadow
+ * or make this adjustable". Both channels use 0.5. The shadow
  * lowering in the sky's shafts and the fog follows the same strength (curve.ts limbEasedHeight).
  */
 export const terrainLimbEase = defineParam<number>({
@@ -467,6 +477,11 @@ export const massifStyle = defineParam<number>({
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 4, step: 1,
 })
 
+export const marsButtes = defineParam<number>({
+  id: 'terrain.marsButtes', label: 'Mars buttes and yardangs',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
+})
+
 export const alpineGranite = defineParam<number>({
   id: 'terrain.alpineGranite', label: 'Alpine granite cliffs and benches',
   group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
@@ -517,6 +532,18 @@ export const alpineGeomorph = defineParam<number>({
 export const alpineRiverBanks = defineParam<number>({
   id: 'terrain.alpineRiverBanks', label: 'Alpine river banks (#816)',
   group: 'Terrain', scope: 'world', deferred: true, default: 0, min: 0, max: 1, step: 1,
+})
+
+/**
+ * Curvature- and slope-aware heightfield ridge/Nyquist smoothing (#1352).
+ * Removes sub-4 m sawtooth aliasing on steep ridges and peaks right after landform evaluation
+ * while preserving shorelines, spawn pads, roads, caves, and space bases. Default 1 so improved
+ * terrain reaches every world per #819; legacy Alpine Ascent saves (alpineRelief < 4) stay
+ * bit-for-bit untouched.
+ */
+export const terrainRidgeSmooth = defineParam<number>({
+  id: 'terrain.ridgeSmooth', label: 'Steep ridge Nyquist smoothing (#1352)',
+  group: 'Terrain', scope: 'world', deferred: true, default: 1, min: 0, max: 1, step: 1,
 })
 
 /** Saved vehicles rely on the original ground. 0 keeps the stock terrain,
@@ -626,6 +653,14 @@ export const mushroomSpringResistance = defineParam<number>({
 export const mushroomWheelGive = defineParam<number>({
   id: 'world.mushroomWheelGive', label: 'Mushroom cap give under wheels',
   group: 'World', scope: 'world', default: 0.5, min: 0, max: 2, step: 0.05,
+})
+export const ripplePadBend = defineParam<number>({
+  id: 'world.ripplePadBend', label: 'Ripple Pad fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.28, min: 0.05, max: 0.4, step: 0.01,
+})
+export const rainCatcherBend = defineParam<number>({
+  id: 'world.rainCatcherBend', label: 'Rain Catcher fork travel (radians)', group: 'World', scope: 'world',
+  default: 0.48, min: 0.05, max: 0.8, step: 0.01,
 })
 export const mushroomSpringPop = defineParam<number>({
   id: 'world.mushroomSpringPop', label: 'Small mushroom lift multiplier',
@@ -941,6 +976,14 @@ export const underwaterOptics = defineParam<number>({
 export const hoverJumpFeedback = defineParam<boolean>({
   id: 'hover.jumpFeedback', label: 'Jump sound and grass wash', group: 'Hovercraft',
   scope: 'client', default: true,
+})
+/**
+ * A hovercraft coming down on its cushion after a real drop is heard, and felt on a phone that vibrates (#1159).
+ * The least fall is counted in its own hops, so an ordinary jump on level ground stays quiet at any gravity.
+ */
+export const hoverLandingDrop = defineParam<number>({
+  id: 'hover.landingDrop', label: 'Landing heard above (its own hops, 0 is never)', group: 'Hovercraft',
+  scope: 'client', default: 1.2, min: 0, max: 3, step: 0.05,
 })
 export const hoverJumpGrassRadius = defineParam<number>({
   id: 'hover.jumpGrassRadius', label: 'Jump wash extra grass radius (m)', group: 'Hovercraft',

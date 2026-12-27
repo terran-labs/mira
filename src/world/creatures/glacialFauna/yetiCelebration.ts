@@ -12,12 +12,15 @@
  *   - 0 textures / 0 fragment samplers (shares 1 procedural TSL FestiveKnitMaterial)
  *   - 0 extra lights
  *   - 1 SkinnedMesh per Yeti with a unified 13-bone skeleton layout (1 WebGPU pipeline!)
- *   - Hidden beyond `residentMid` (level === 2) and completely omitted (0 meshes, 0 draws)
+ *   - Hidden beyond YETI_OUTFIT_RANGE and completely omitted (0 meshes, 0 draws)
  *     when no celebration is active (`off` or quiet non-holiday calendar days).
  */
 import * as THREE from 'three/webgpu'
+import { LateJob, type SliceStep } from '../../../core/sliced'
+import { markStaticCurveTree } from '../../curve'
 import { placeOf } from '../chain'
 import { grip, restOf, strand, type Hold, type Shares } from '../worldFauna/skin'
+import { skinSpeck } from '../worldFauna/batch'
 import { smooth } from '../worldFauna/sculpt'
 import type { CelebrationCycle } from '../celebrations'
 import { createFestiveKnitMaterial, type FestiveKnitMaterialHandle } from '../festiveKnit'
@@ -60,6 +63,7 @@ export interface YetiWardrobeTarget {
   readonly bones: YetiSkeleton
   readonly age: YetiAge | 'baby'
   readonly carries: boolean
+  readonly look?: { readonly sit: number; readonly wave?: number }
   readonly seed: number
 }
 
@@ -108,6 +112,7 @@ interface MeshBuilder {
   readonly skinIndices: number[]
   readonly skinWeights: number[]
   readonly indices: number[]
+  readonly joins: number[][]
   readonly bones: readonly THREE.Object3D[]
   readonly shares: Shares
 }
@@ -221,49 +226,294 @@ function addPatch(
   color: THREE.Color,
   weighAt: (p: THREE.Vector3, shares: Shares) => void,
   closedU = false,
+  shoulder?: THREE.Vector3,
 ): void {
   const start = mb.positions.length / 3
-  const uCount = closedU ? cols : cols + 1
-  const pts: THREE.Vector3[] = []
+  const stride = cols + 1
+  function vertex(p: THREE.Vector3, [s, t]: [number, number]) {
+    mb.positions.push(p.x, p.y, p.z)
+    mb.normals.push(0, 1, 0)
+    mb.uvs.push(s, t)
+    mb.colors.push(color.r, color.g, color.b)
+    mb.shares.clear()
+    weighAt(p, mb.shares)
+    grip(mb.shares, mb.bones, mb.skinIndices, mb.skinWeights)
+  }
+  // Cut a closed tube down the back. Both ends sample the identical point
+  // and bone weights, but the last stitch reaches the full repeat count.
   for (let r = 0; r <= rows; r++) {
     const v = r / rows
-    for (let c = 0; c < uCount; c++) {
-      const u = c / cols
-      const p = point(u, v)
-      pts.push(p)
-      mb.positions.push(p.x, p.y, p.z)
-      mb.normals.push(0, 1, 0)
-      const [su, sv] = uvAt(u, v)
-      mb.uvs.push(su, sv)
-      mb.colors.push(color.r, color.g, color.b)
-      mb.shares.clear()
-      weighAt(p, mb.shares)
-      grip(mb.shares, mb.bones, mb.skinIndices, mb.skinWeights)
+    const first = start + r * stride
+    for (let c = 0; c <= cols; c++) {
+      const turn = closedU ? (c + cols / 2) % cols : c
+      vertex(point(turn / cols, v), uvAt(c / cols, v))
+      if (r && c) {
+        const d = first + c - 1, a = d - stride
+        mb.indices.push(a, a + 1, d, a + 1, d + 1, d)
+      }
     }
+    if (closedU && !(r === rows && shoulder)) mb.joins.push([first, first + cols])
   }
-  for (let r = 0; r < rows; r++) {
+  // The shoulder is a disc. Its flat projection must never stretch down
+  // the last row of the sleeve. Share the rim's lighting with the sleeve.
+  if (shoulder) {
+    const rim = start + rows * stride, centre = rim + stride
+    vertex(shoulder, [.5, .5])
     for (let c = 0; c < cols; c++) {
-      const cNext = closedU ? (c + 1) % cols : c + 1
-      const a = start + r * uCount + c
-      const b = start + r * uCount + cNext
-      const d = start + (r + 1) * uCount + c
-      const e = start + (r + 1) * uCount + cNext
-      mb.indices.push(a, b, d, b, e, d)
+      const u = ((c + cols / 2) % cols) / cols
+      vertex(point(u, 1), [.5 + .43 * cos(u * 2 * PI), .5 + .27 * sin(u * 2 * PI)])
+      const i = centre + 1 + c
+      mb.joins.push(c ? [rim + c, i] : [rim, rim + cols, i])
+      mb.indices.push(centre, i, centre + 1 + (c + 1) % cols)
     }
   }
-  void pts
 }
 
-function buildYetiOutfitGeometry(
+// Sample a single plain stitch of the same yarn for loose wool and lining.
+const plainWool = (): [number, number] => [.75 / 16, .28 / 22]
+
+function pomPom(mb: MeshBuilder, centre: THREE.Vector3, radius: number, color: THREE.Color, skull: THREE.Object3D) {
+  const bone = mb.bones.indexOf(skull)
+  const [u, v] = plainWool()
+  function vertex(p: THREE.Vector3, light: number) {
+    const i = mb.positions.length / 3
+    mb.positions.push(centre.x + p.x * radius, centre.y + p.y * radius, centre.z + p.z * radius)
+    mb.normals.push(0, 1, 0)
+    mb.uvs.push(u, v)
+    mb.colors.push(color.r * light, color.g * light, color.b * light)
+    mb.skinIndices.push(bone, 0, 0, 0)
+    mb.skinWeights.push(1, 0, 0, 0)
+    return i
+  }
+
+  // Four rings and two poles give a round core in the old 80 triangles.
+  const p = new V()
+  const south = vertex(p.set(0, -1, 0), .73)
+  const cols = 10
+  for (let r = 1; r <= 4; r++) {
+    const latitude = PI * (r / 5 - .5)
+    for (let c = 0; c < cols; c++) {
+      const a = 2 * PI * c / cols
+      const i = vertex(p.set(cos(a) * cos(latitude), sin(latitude), sin(a) * cos(latitude)), .84 + .06 * sin(7 * c + 4 * r))
+      const j = c === cols - 1 ? i + 1 - cols : i + 1
+      if (r === 1) mb.indices.push(south, i, j)
+      else mb.indices.push(i - cols, i, j - cols, j - cols, i, j)
+    }
+  }
+  const north = vertex(p.set(0, 1, 0), .91)
+  for (let c = 0; c < cols; c++) mb.indices.push(north - cols + c, north, north - cols + (c + 1) % cols)
+
+  // Short folded ends curl over the exposed wool. Interleave the two
+  // halves from bottom to top so the middle draw can stop halfway.
+  const woolEnd = mb.indices.length
+  const across = new V(), along = new V(), q = new V()
+  for (let i = 0; i < 60; i++) {
+    const y = -.45 + 1.45 * ((i % 30) + (i < 30 ? .25 : .75)) / 30
+    const a = i * PI * (3 - Math.sqrt(5)), width = Math.sqrt(1 - y * y)
+    p.set(cos(a) * width, y, sin(a) * width)
+    across.set(-sin(a), 0, cos(a)).applyAxisAngle(p, 1.7 * i)
+    along.crossVectors(p, across)
+    const left = vertex(q.copy(p).multiplyScalar(.9).addScaledVector(across, -.17), .78)
+    const fold = vertex(q.copy(p).multiplyScalar(1.015), .97)
+    const right = vertex(q.copy(p).multiplyScalar(.9).addScaledVector(across, .17), .81)
+    const tip = vertex(q.copy(p).multiplyScalar(1.085 + .035 * sin(i * 7)).addScaledVector(along, .19), 1)
+    mb.indices.push(left, fold, tip, fold, right, tip)
+  }
+  return woolEnd
+}
+
+// Only positions and the list of visible triangles can change with the
+// outfit. Share the colour, UVs, normals and bone weights with the bare coat.
+function coatLayer(bare: THREE.BufferGeometry, points: THREE.BufferGeometry['attributes'][string],
+  faces = bare.index!, count = faces.count) {
+  const geometry = new THREE.BufferGeometry()
+  for (const [key, attr] of Object.entries(bare.attributes)) geometry.setAttribute(key, attr)
+  geometry.setAttribute('position', points)
+  geometry.setIndex(faces)
+  geometry.setDrawRange(0, count)
+  return geometry
+}
+
+/** The seated pelvis tips back against the snow. Comb the ends towards the
+ * skin as they approach that plane. A lock is triangular, so its half width
+ * at the root is its full width halfway down. Fade finer points into the
+ * undercoat at the close phone framing (about seven metres per 900 pixels).
+ * Build once per mould, without a transparent pass or per-frame uploads. */
+function* seatedCoat(bare: THREE.BufferGeometry, seat: number, mobile: boolean) {
+  const { start, end } = bare.userData.bodyLocks
+  const index = bare.index!.array
+  const points = bare.attributes.position.clone()
+  const root = new V(), edge = new V(), tip = new V()
+  const clearance = (p: THREE.Vector3) => p.y - seat + .14 * p.x
+  for (let i = start; i < end; i += 3) {
+    if ((i - start) % (3 * 512) === 0) yield
+    const a = index[i], b = index[i + 1], c = index[i + 2]
+    root.fromBufferAttribute(points, a).lerp(edge.fromBufferAttribute(points, b), .5)
+    if (root.x >= .04 || root.y < seat - .09 || Math.abs(root.z) > .64) continue
+    tip.fromBufferAttribute(points, c)
+    const room = clearance(root), gap = Math.min(room, clearance(tip))
+    if (gap >= .19) continue
+    const width = smooth(root.distanceTo(edge), 0, mobile ? .008 : .004)
+    const fold = 1 - smooth(gap, .035, .19)
+    // Outermost locks turn along the haunch, losing the last of their
+    // projection right where the skin takes the weight.
+    const reach = smooth(room, .01, .16) * width
+    const limit = Math.min(1, (.012 + .32 * Math.max(0, room)) / Math.max(.001, tip.distanceTo(root)))
+    tip.lerp(root, fold * (1 - reach * limit))
+    points.setXYZ(c, tip.x, tip.y, tip.z)
+  }
+  return coatLayer(bare, points)
+}
+
+interface SweaterCut {
+  short: boolean
+  elder: boolean
+  hem: number
+  collar: number
+  dip: number
+  cuff: number
+  shoulder: number
+  sleeveX: number
+  sleeveZ: number
+}
+
+/** Tailor one copy per mould and sleeve length. The garment keeps its original
+ * outline. Skin at a seam turns inside the rim, with one row of overlap so
+ * bending the spine or an elbow never opens a view into the body. */
+function* underSweater(mesh: THREE.SkinnedMesh, rig: YetiSkeleton, cut: SweaterCut,
+  bare: THREE.BufferGeometry, resting: THREE.BufferGeometry) {
+  const { start, end } = bare.userData.bodyLocks
+  const index = bare.index!.array
+  const { position, skinIndex } = bare.attributes
+  const sleeve = mesh.skeleton.bones.map((bone: THREE.Object3D) => rig.arms.some(a =>
+    bone === a.upper || bone === a.lower || bone === a.foot))
+  const leg = mesh.skeleton.bones.map((bone: THREE.Object3D) => rig.limbs.some(l =>
+    bone === l.upper || bone === l.lower))
+  const shape = position.clone()
+  const kept = index.slice()
+  const p = new V(), tip = new V(), other = new V()
+  const collar = (point: THREE.Vector3) => cut.collar - cut.dip * Math.max(0, point.x) / Math.max(.001, Math.hypot(point.x, point.z))
+  const inset = (point: THREE.Vector3, arm: boolean, amount: number) => {
+    point.x += ((arm ? cut.sleeveX : 0) - point.x) * amount
+    point.z += ((arm ? Math.sign(point.z) * cut.sleeveZ : 0) - point.z) * amount
+  }
+  // The body is built first. The first strand begins after its last skin vertex.
+  const covered = new Uint8Array(index[start])
+  for (let i = 0; i < covered.length; i++) {
+    if (i % 512 === 0) yield
+    p.fromBufferAttribute(position, i)
+    const arm = sleeve[skinIndex.getX(i)]
+    const edge = arm ? Math.min(p.y - cut.cuff, cut.shoulder - p.y) : Math.min(p.y - cut.hem, collar(p) - p.y)
+    // The raised sleeve can turn all the way back onto the shoulder.
+    // End the arm inside the cuff, before the upper arm doubles back.
+    if (arm && p.y > cut.cuff + .1) covered[i] = 2
+    else if (edge >= 0) covered[i] = 1
+    inset(p, arm, .31 * smooth(edge, -.09, 0))
+    shape.setXYZ(i, p.x, p.y, p.z)
+  }
+  let count = 0
+  for (let i = 0; i < start; i += 3) {
+    if (i % (3 * 1024) === 0) yield
+    const a = index[i], b = index[i + 1], c = index[i + 2]
+    if (covered[a] === 2 || covered[b] === 2 || covered[c] === 2) continue
+    if (covered[a] && covered[b] && covered[c]) continue
+    kept[count++] = a
+    kept[count++] = b
+    kept[count++] = c
+  }
+  const folded = resting.attributes.position.clone()
+  folded.array.set(shape.array.subarray(0, covered.length * 3))
+  let tail = index.length
+  // Only the root decides whether a lock is covered. A lock just outside
+  // the edge lies down against the skin instead of disappearing entirely.
+  for (let i = start; i < end; i += 3) {
+    if ((i - start) % (3 * 512) === 0) yield
+    const a = index[i], b = index[i + 1], c = index[i + 2]
+    const arm = sleeve[skinIndex.getX(a)]
+    p.fromBufferAttribute(position, a).lerp(other.fromBufferAttribute(position, b), .5)
+    const low = arm ? cut.cuff : cut.hem, high = arm ? cut.shoulder : collar(p)
+    const gap = Math.max(low - p.y, p.y - high)
+    if (gap <= 0) continue
+    tip.fromBufferAttribute(position, c).sub(p)
+    // Fold the down under the jaw and against a raised knee or elbow.
+    // Keep the mane down the back of the head.
+    const neck = smooth(p.y, cut.shoulder - .28, cut.shoulder - .12)
+    const overSleeve = smooth(Math.abs(p.z), .26, .33) * (1 - smooth(p.y, cut.collar + .105, cut.collar + .165))
+    const cheek = smooth(p.x, -.025, .055) * (1 - smooth(p.y, cut.collar + .1, cut.collar + .24))
+    const shoulder = neck * Math.max(overSleeve, cheek)
+    // The elder's longer ruff can sweep over the turned-in ribbing even
+    // when the point clears the outer edge. Tuck the entire root under
+    // that fold, easing back into the mane above it.
+    const ruff = cut.elder && !arm && p.y > high
+      ? 1 - smooth(gap, .105, .205) : 0
+    const scale = Math.min(1, gap / (Math.abs(tip.y) + .025)) * (1 - Math.max(shoulder, ruff))
+    if (neck && p.y > high) {
+      // Brush the ends back along the collar where a hanging point
+      // would be caught as the head turns.
+      const turn = smooth(-tip.y, gap * .35, gap)
+      // At the nape the hair already falls backwards. A long point here
+      // would fan out across the ribbing like a spoke.
+      const back = smooth(-p.x, 0, .14)
+      tip.x -= .5 * turn * tip.length() * (1 - back)
+      tip.y *= 1 - .72 * turn
+      tip.multiplyScalar(1 - back * .85 * (1 - smooth(gap, .09, .29)))
+    }
+    const knee = leg[skinIndex.getX(a)] ? smooth(p.x, .015, .075) * smooth(p.y, .24, .32) : 0
+    const elbow = arm ? smooth(p.x, -.10, -.035) * (1 - smooth(p.y, cut.cuff, cut.cuff + .1)) : 0
+    const chin = neck * smooth(p.x, -.05, .035) * (1 - smooth(p.y, cut.collar + .42, cut.collar + .47))
+    const fold = Math.max(knee, elbow, chin)
+    const press = .31 * Math.max(smooth(-gap, -.09, 0), ruff)
+    tip.multiplyScalar(scale).add(p)
+    inset(tip, arm, press)
+    shape.setXYZ(c, tip.x, tip.y, tip.z)
+    if (fold || scale < 1 || press || neck) {
+      inset(p, arm, press)
+      other.fromBufferAttribute(folded, c)
+      if (!neck && other.distanceToSquared(p) < tip.distanceToSquared(p)) tip.copy(other)
+      tip.lerp(p, fold)
+      folded.setXYZ(c, tip.x, tip.y, tip.z)
+    }
+    if (press) for (const j of [a, b]) {
+      other.fromBufferAttribute(position, j)
+      inset(other, arm, press)
+      shape.setXYZ(j, other.x, other.y, other.z)
+      folded.setXYZ(j, other.x, other.y, other.z)
+    }
+    // A wave pins the right side of the ruff beneath the raised shoulder.
+    // Put those locks last so the same buffers also serve the resting pose.
+    if (p.z > .14 && p.y > cut.shoulder - .2 && p.y < cut.collar + .46) {
+      kept[--tail] = c
+      kept[--tail] = b
+      kept[--tail] = a
+      continue
+    }
+    kept[count++] = a
+    kept[count++] = b
+    kept[count++] = c
+  }
+  kept.set(index.subarray(end), count)
+  count += index.length - end
+  kept.copyWithin(count, tail)
+  const faces = new THREE.BufferAttribute(kept.subarray(0, count + index.length - tail), 1)
+  return {
+    standing: coatLayer(bare, shape, faces), seated: coatLayer(bare, folded, faces),
+    wave: coatLayer(bare, shape, faces, count), seatedWave: coatLayer(bare, folded, faces, count),
+  }
+}
+
+function* buildYetiOutfitGeometry(
   target: YetiWardrobeTarget,
   restPos: ReadonlyMap<THREE.Object3D, THREE.Vector3>,
+  hold: ReturnType<typeof makeHold>,
   cycle: CelebrationCycle,
   mobile: boolean,
-): { geometry: THREE.BufferGeometry; bones: THREE.Object3D[] } {
+): Generator<SliceStep, { geometry: THREE.BufferGeometry; sweater?: SweaterCut }> {
+  let sweater: SweaterCut | undefined
+  let woolEnd: number | undefined
   const profile = AGE_PROFILES[target.age]
   const g = profile.girth * 1.03
   const b = target.bones
-  const { bones, torso, armHolds, skullBone } = makeHold(b, profile, g, restPos)
+  const { bones, torso, armHolds, skullBone } = hold
   const outfit = VILLAGE_OUTFITS[target.index % VILLAGE_OUTFITS.length]
   const pick = (slot: OutfitPlan['bodySlot']) => new THREE.Color(cycle.palette[slot])
   const bodyColor = pick(outfit.bodySlot)
@@ -274,7 +524,7 @@ function buildYetiOutfitGeometry(
 
   const mb: MeshBuilder = {
     positions: [], normals: [], uvs: [], colors: [],
-    skinIndices: [], skinWeights: [], indices: [],
+    skinIndices: [], skinWeights: [], indices: [], joins: [],
     bones, shares: new Map(),
   }
 
@@ -287,37 +537,47 @@ function buildYetiOutfitGeometry(
   const weighSkull = (_p: THREE.Vector3, shares: Shares) => { shares.set(skullBone, 1) }
 
   for (const piece of outfit.pieces) {
+    yield
     if (piece === 'sweater' || piece === 'short-sweater') {
       // Cozy knit torso tunic from hips to collar, dipping gently at the front throat.
       const rows = mobile ? 7 : 10
       const hLow = 1.16, hHigh = 2.13
-      addPatch(mb, segs, rows, (u, v) => {
+      // Turn the ribbing inward over the opening. From above we see this
+      // row of stitches instead of looking into the hollow of the tunic.
+      addPatch(mb, segs, rows + 1, (u, row) => {
+        const v = Math.min(1, row * (rows + 1) / rows)
         const a = u * 2 * PI
         const collarDip = v > .8 ? (v - .8) * 5 * .07 * Math.max(0, cos(a)) : 0
         const h = THREE.MathUtils.lerp(hLow, hHigh, v) - collarDip
         const hemFluff = (v < .12 || v > .88) ? .012 : .004
-        return trunkSample(b, profile, g, h, a, furEase + hemFluff)
-      }, (u, v) => [u * 4, v], bodyColor, weighTorso, true)
+        const p = trunkSample(b, profile, g, h, a, furEase + hemFluff)
+        if (row === 1) p.set(p.x * .52 + .055, p.y - .075, p.z * .52)
+        return p
+      }, (u, v) => [u * 4, v === 1 ? .93 : v * (rows + 1) / rows], bodyColor, weighTorso, true)
 
       // Matching sleeves following each arm bone cleanly down to elbow or mid-forearm.
       const sleeveRows = mobile ? 5 : 7
       const sleeveCols = mobile ? 10 : 14
       const short = piece === 'short-sweater'
       for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        yield
         const arm = b.arms[sideIdx], armHold = armHolds[sideIdx]
         const sh = at(arm.upper), el = at(arm.lower), wr = at(arm.foot)
         const cuffY = short ? THREE.MathUtils.lerp(sh.y, el.y, .72) : THREE.MathUtils.lerp(el.y, wr.y, .58)
         const topY = sh.y + .06 * profile.arm
+        sweater = { short, elder: target.age === 'elder', hem: b.height(hLow), collar: b.height(hHigh), dip: .07 * profile.tall,
+          cuff: cuffY, shoulder: topY, sleeveX: sh.x, sleeveZ: Math.abs(sh.z) }
         addPatch(mb, sleeveCols, sleeveRows, (u, v) => {
           const a = u * 2 * PI
-          const y = THREE.MathUtils.lerp(cuffY, topY, v)
+          const y = THREE.MathUtils.lerp(cuffY, topY - .055 * profile.arm, v)
           const tArm = THREE.MathUtils.clamp((sh.y - y) / Math.max(.1, sh.y - wr.y), 0, 1)
           const zCenter = sh.z * (1 + .08 * sin(PI * tArm))
           const rx = THREE.MathUtils.lerp(.26, .20, tArm) * g + furEase * .92
           const rz = THREE.MathUtils.lerp(.22, .18, tArm) * g + furEase * .92
           const cuffFlare = v < .15 ? .012 : 0
           return new V(sh.x + cos(a) * (rx + cuffFlare), y, zCenter + sin(a) * (rz + cuffFlare))
-        }, (u, v) => [u * 2, v], bodyColor, (p, shares) => armHold.weigh(p, 1, shares), true)
+        }, (u, v) => [u * 2, v], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
+        true, new V(sh.x, topY, sh.z))
       }
     } else if (piece === 'sash') {
       // Diagonal ceremonial woven sash crossing chest & back over one shoulder.
@@ -375,13 +635,25 @@ function buildYetiOutfitGeometry(
       const sz = profile.head
       const hatCols = mobile ? 14 : 20
       const hatRows = mobile ? 6 : 8
+      const apexY = skull.y + sz * .50
+      const pomR = sz * .135
+      const pomCenter = new V(skull.x - sz * .03, apexY + pomR * .5, 0)
+      if (sweater?.elder) {
+        // The elder stoops far enough to see through the back of the arm
+        // opening. Turn the soft lining up inside the hood across the nape.
+        addPatch(mb, 8, 1, (u, v) => {
+          const a = PI * (.30 + 1.4 * u)
+          return new V(.13 * v + .28 * cos(a), v ? skull.y + .07 : b.height(2.04), .26 * sin(a))
+        }, plainWool, new THREE.Color(0xc4ccd1), weighTorso)
+      }
       // Crown dome + ear flaps dipping down over left & right cheeks (a = ±PI/2), raised at brow (a = 0).
       addPatch(mb, hatCols, hatRows, (u, v) => {
         const a = u * 2 * PI
         const ca = cos(a), sa = sin(a)
         const earFlap = Math.exp(-(((Math.abs(sa) - .88) / .30) ** 2)) * (1 - smooth(ca, .18, .55))
         const brimOffset = sz * (.09 + .18 * Math.max(0, ca) - .06 * Math.max(0, -ca) - .17 * earFlap)
-        const apexY = skull.y + sz * .50
+        // Gather the last stitches inside the wool. Both pieces move with the skull.
+        if (v === 1) return new V(pomCenter.x + ca * pomR * .52, apexY, sa * pomR * .52)
         const baseY = skull.y + brimOffset
         const y = THREE.MathUtils.lerp(baseY, apexY, v ** .85)
         // Crown contour follows the Yeti skull dome plus fur thickness so zero hair pokes through.
@@ -392,147 +664,241 @@ function buildYetiOutfitGeometry(
         return new V(cx + ca * rx, y, sa * rz)
       }, (u, v) => [u * 4, v], hatColor, weighSkull, true)
 
-      // Chunky contrasting pom-pom tuft sitting merrily on the crown apex!
-      const pomCenter = new V(skull.x - sz * .03, skull.y + sz * .55, 0)
-      const pomR = sz * .135
-      addPatch(mb, 8, 5, (u, v) => {
-        const a = u * 2 * PI
-        const phi = (v - .5) * PI
-        const cr = cos(phi)
-        // Slight organic wool lumpiness so the pom-pom reads fluffy, never sterile sphere.
-        const fluff = 1 + .14 * sin(5 * a + 3 * phi) * cos(4 * phi)
-        return new V(
-          pomCenter.x + pomR * fluff * cr * cos(a),
-          pomCenter.y + pomR * fluff * sin(phi),
-          pomCenter.z + pomR * fluff * cr * sin(a),
-        )
-      }, (u, v) => [u * 2, v], pomColor, weighSkull, true)
+      yield
+      woolEnd = pomPom(mb, pomCenter, pomR, pomColor, skullBone)
     }
   }
 
+  yield
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(mb.positions, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(mb.normals, 3))
-  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mb.uvs, 2))
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(mb.colors, 3))
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(mb.uvs, 2))
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(mb.skinIndices, 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mb.skinWeights, 4))
   geometry.setIndex(mb.indices)
+  geometry.userData.woolEnd = woolEnd
   geometry.computeVertexNormals()
-  return { geometry, bones }
+  const { normal } = geometry.attributes
+  const sum = new V(), n = new V()
+  for (const join of mb.joins) {
+    sum.setScalar(0)
+    for (const i of join) sum.add(n.fromBufferAttribute(normal, i))
+    sum.normalize()
+    for (const i of join) normal.setXYZ(i, sum.x, sum.y, sum.z)
+  }
+  return { geometry, sweater }
 }
 
+type TuckedCoat = Record<'standing' | 'seated' | 'wave' | 'seatedWave', THREE.BufferGeometry>
+
 export interface YetiCelebrationHandle {
+  /** Entry shares this job with the terrain builder. Later changes use the frame budget. */
+  readonly preparation: LateJob
   readonly activeCycle: CelebrationCycle | null
   readonly meshes: readonly THREE.SkinnedMesh[]
   readonly triangles: number
-  /** Warm-up mesh (1 representative SkinnedMesh sharing the unified 13-bone layout & knit material). */
   warmMesh(): THREE.SkinnedMesh | undefined
-  /** Keep garment visibility synced with each Yeti's root visibility and LOD level (< 2). */
   sync(nextCycle: CelebrationCycle | null): void
   dispose(): void
 }
 
-/**
- * Dress every Yeti in the Glacial family for the active global celebration cycle.
- * Must be called while every Yeti skeleton stands in its rest pose (right after `batch.build`).
- * When `initialCycle` is null (`off` or quiet calendar day), creates zero meshes and zero materials.
- */
+/** Capture the rig at rest, before the first pose. The game takes the initial
+ * steps under cover so the camp can light and warm the finished knit. A
+ * caller without a frame loop can still take the whole wardrobe at once. */
 export function createYetiCelebrationWardrobe(
   group: THREE.Group,
   targets: readonly YetiWardrobeTarget[],
   initialCycle: CelebrationCycle | null,
   mobile: boolean,
+  sliced = false,
 ): YetiCelebrationHandle {
-  // Capture rest-pose bone positions and inverse bind matrices once before animation poses the skeletons,
-  // so toggling celebrations live at runtime still skins cleanly with zero distortion!
-  const restRig = targets.map(t => {
-    const profile = AGE_PROFILES[t.age]
-    const g = profile.girth * 1.03
-    const restPos = captureRestPositions(t.bones)
-    const { bones } = makeHold(t.bones, profile, g, restPos)
-    const inverses = bones.map(bone => restOf(bone, t.root).invert())
-    return { target: t, restPos, bones, inverses }
-  })
+  const seats = new Map<THREE.BufferGeometry, THREE.BufferGeometry>()
+  const longSleeves = new Map<THREE.BufferGeometry, TuckedCoat>()
+  const shortSleeves = new Map<THREE.BufferGeometry, TuckedCoat>()
+  const coats = group.children.filter((m): m is THREE.SkinnedMesh =>
+    m instanceof THREE.SkinnedMesh && m.geometry.userData.bodyLocks !== undefined)
+  function atRest(target: YetiWardrobeTarget) {
+    const profile = AGE_PROFILES[target.age]
+    const restPos = captureRestPositions(target.bones)
+    const hold = makeHold(target.bones, profile, profile.girth * 1.03, restPos)
+    const inverses = hold.bones.map(bone => restOf(bone, target.root).invert())
+    const layers = coats.filter(m => m.skeleton.bones.some((bone: THREE.Object3D) => bone === target.bones.pelvis))
+      .map(mesh => ({ mesh, bare: mesh.geometry, resting: mesh.geometry, tucked: undefined as TuckedCoat | undefined }))
+    return { target, restPos, hold, inverses, layers }
+  }
+  const restRig: ReturnType<typeof atRest>[] = []
 
   let activeCycle: CelebrationCycle | null = null
+  let requested = initialCycle
   let knit: FestiveKnitMaterialHandle | null = null
   let meshes: THREE.SkinnedMesh[] = []
-  let skeletons: THREE.Skeleton[] = []
+  let warm: THREE.SkinnedMesh | undefined
   let triangles = 0
 
-  function clearMeshes(): void {
-    for (const m of meshes) {
+  function clear(items: THREE.SkinnedMesh[]) {
+    if (items === meshes && warm) {
+      warm.removeFromParent()
+      warm.geometry.dispose()
+      warm = undefined
+    }
+    for (const m of items) {
       m.removeFromParent()
       m.geometry.dispose()
+      m.skeleton.dispose()
     }
-    for (const s of skeletons) s.dispose()
-    meshes = []
-    skeletons = []
-    triangles = 0
+    items.length = 0
   }
 
-  function rebuild(cycle: CelebrationCycle | null): void {
-    activeCycle = cycle
-    clearMeshes()
-    if (!cycle) {
-      knit?.dispose()
-      knit = null
-      return
-    }
-    if (!knit) knit = createFestiveKnitMaterial(mobile, cycle)
-    else knit.applyCelebration(cycle)
-
-    for (const { target, restPos, bones, inverses } of restRig) {
-      const { geometry } = buildYetiOutfitGeometry(target, restPos, cycle, mobile)
-      const skeleton = new THREE.Skeleton(
-        bones as unknown as THREE.Bone[],
-        inverses.map(m => m.clone()),
-      )
-      const mesh = new THREE.SkinnedMesh(geometry, knit.material)
-      mesh.name = `${target.name}, festive outfit`
-      mesh.bindMode = THREE.DetachedBindMode
-      mesh.bind(skeleton, IDENTITY)
-      mesh.castShadow = mesh.receiveShadow = !mobile
-      mesh.frustumCulled = false
-      mesh.matrixAutoUpdate = false
-      mesh.matrixWorldAutoUpdate = false
-      mesh.userData.yetiRoot = target.root
-      mesh.visible = false
-      group.add(mesh)
-      meshes.push(mesh)
-      skeletons.push(skeleton)
-      triangles += geometry.index ? geometry.index.count / 3 : 0
+  function show() {
+    for (let i = 0; i < restRig.length; i++) {
+      const mesh = meshes[i]
+      const { layers, target } = restRig[i]
+      const root = target.root
+      // The approach to the hearth is further away than residentMid on phones.
+      const dist2 = root.userData.dist2 as number | undefined
+      const inRange = dist2 !== undefined ? dist2 <= YETI_OUTFIT_RANGE_SQ : (root.userData.level ?? 0) < 2
+      const visible = !!mesh && root.visible && inRange
+      if (mesh) {
+        mesh.visible = visible
+        const { geometry } = mesh
+        const end = geometry.userData.woolEnd as number | undefined
+        if (end !== undefined) {
+          const extra = geometry.index!.count - end
+          const level = root.userData.level ?? 0
+          geometry.setDrawRange(0, end + (level === 2 ? 0 : level === 1 ? extra / 2 : extra))
+        }
+      }
+      const seated = (target.look?.sit ?? 0) > .2
+      const waving = (target.look?.wave ?? 0) > .2
+      for (const { mesh: body, bare, resting, tucked } of layers) {
+        if (!tucked || !visible) body.geometry = seated ? resting : bare
+        else if (waving) body.geometry = seated ? tucked.seatedWave : tucked.wave
+        else body.geometry = seated ? tucked.seated : tucked.standing
+      }
     }
   }
 
-  rebuild(initialCycle)
+  function* prepare(): Generator<SliceStep, void> {
+    for (const target of targets) {
+      const rig = atRest(target)
+      restRig.push(rig)
+      yield
+      for (const layer of rig.layers) {
+        const { bare } = layer
+        layer.resting = seats.get(bare) ?? (yield* seatedCoat(bare, target.bones.height(.825), mobile))
+        seats.set(bare, layer.resting)
+      }
+    }
+    if (initialCycle) yield* sew(initialCycle, false)
+  }
 
+  function* sew(cycle: CelebrationCycle, inPlay: boolean): Generator<SliceStep, void> {
+    // Keep the previous outfits until every new one has its matching coat.
+    // A second calendar change can cancel this batch between any two stitches.
+    const next: THREE.SkinnedMesh[] = []
+    const material = knit ?? createFestiveKnitMaterial(mobile, cycle)
+    let total = 0
+    try {
+      yield
+      for (const { target, restPos, hold, inverses, layers } of restRig) {
+        const { geometry, sweater } = yield* buildYetiOutfitGeometry(target, restPos, hold, cycle, mobile)
+        const skeleton = new THREE.Skeleton(hold.bones as THREE.Bone[], inverses.map(m => m.clone()))
+        const mesh = new THREE.SkinnedMesh(geometry, material.material)
+        next.push(mesh)
+        mesh.name = `${target.name}, festive outfit`
+        mesh.bindMode = THREE.DetachedBindMode
+        mesh.bind(skeleton, IDENTITY)
+        mesh.castShadow = mesh.receiveShadow = !mobile
+        mesh.frustumCulled = false
+        mesh.matrixAutoUpdate = false
+        mesh.matrixWorldAutoUpdate = false
+        mesh.userData.yetiRoot = target.root
+        mesh.visible = false
+        total += geometry.index!.count / 3
+        yield
+        if (!sweater) continue
+        const cache = sweater.short ? shortSleeves : longSleeves
+        for (const layer of layers) {
+          // A seated or waving model can already be wearing a shortened
+          // coat. Always fit from the original, unposed surface.
+          layer.tucked = cache.get(layer.bare) ??
+            (yield* underSweater(layer.mesh, target.bones, sweater, layer.bare, layer.resting))
+          cache.set(layer.bare, layer.tucked)
+        }
+      }
+      clear(meshes)
+      material.applyCelebration(cycle)
+      knit = material
+      meshes = next
+      for (const mesh of meshes) group.add(mesh)
+      triangles = total
+      activeCycle = cycle
+      if (inPlay) {
+        // A newly enabled celebration can introduce the first knit material
+        // after the curved world's initial material walk.
+        if (group.userData.staticCurveTree) markStaticCurveTree(group)
+        show()
+      }
+    } finally {
+      if (next !== meshes) clear(next)
+      if (material !== knit) material.dispose()
+    }
+  }
+
+  let job = new LateJob(prepare())
+  if (!sliced) job.now()
   return {
+    get preparation() { return job },
     get activeCycle() { return activeCycle },
     get meshes() { return meshes },
     get triangles() { return triangles },
-    warmMesh() { return meshes[0] },
+    warmMesh() {
+      // Every outfit uses the same 13 bones. Share the first skeleton and its
+      // lit material, but submit only a triangle even for a full winter knit.
+      const first = meshes[0]
+      if (first && !warm) {
+        warm = new THREE.SkinnedMesh(skinSpeck(), first.material)
+        warm.name = 'Wildlife warm-up'
+        warm.bindMode = first.bindMode
+        warm.bind(first.skeleton, IDENTITY)
+        warm.castShadow = warm.receiveShadow = !mobile
+        warm.visible = warm.frustumCulled = false
+        group.add(warm)
+      }
+      return warm
+    },
     sync(nextCycle: CelebrationCycle | null) {
-      if ((nextCycle?.id ?? null) !== (activeCycle?.id ?? null)) {
-        rebuild(nextCycle)
+      if (nextCycle?.id !== requested?.id) {
+        job.drop()
+        requested = nextCycle
+        if (!nextCycle) {
+          clear(meshes)
+          knit?.dispose()
+          knit = activeCycle = null
+          triangles = 0
+        } else if (nextCycle.id !== activeCycle?.id) {
+          job = new LateJob(sew(nextCycle, true))
+          if (sliced) void job.sliced()
+          else job.now()
+        }
       }
-      if (!meshes.length) return
-      for (let i = 0; i < meshes.length; i++) {
-        const mesh = meshes[i]
-        const root = mesh.userData.yetiRoot as THREE.Group
-        // Keep festive clothing visible out to YETI_OUTFIT_RANGE (75 m) independent of residentMid
-        // so visitors arriving ~53 m away see the family dressed on Minimal/Low/Medium presets too.
-        const dist2 = root.userData.dist2 as number | undefined
-        const inRange = dist2 !== undefined ? dist2 <= YETI_OUTFIT_RANGE_SQ : (root.userData.level ?? 0) < 2
-        mesh.visible = root.visible && inRange
-      }
+      show()
     },
     dispose() {
-      clearMeshes()
+      job.drop()
+      clear(meshes)
+      for (const { layers } of restRig) for (const layer of layers) layer.mesh.geometry = layer.bare
       knit?.dispose()
-      knit = null
-      activeCycle = null
+      knit = activeCycle = requested = null
+      triangles = 0
+      for (const seat of seats.values()) seat.dispose()
+      seats.clear()
+      for (const cache of [longSleeves, shortSleeves]) {
+        for (const layers of cache.values()) for (const layer of Object.values(layers)) layer.dispose()
+        cache.clear()
+      }
     },
   }
 }
