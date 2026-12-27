@@ -187,19 +187,32 @@ function* mantle(ctx: Coat, b: ValleyBones, cub: boolean, fur: THREE.Color, end:
 function features(ctx: Coat, b: ValleyBones, end: number, fur: THREE.Color, cub: boolean) {
   const { head, jaw, ears, rig:{ root } } = b
   const nose = joint(head, 'Nose tip', end+.022, -.041)
-  const leather = new Sculpt(ctx, head, 'Nose pad', true, fixed(root,head))
-  if (cub) {
-    leather.loft([[end-.046,-.042,0,.031,.051],[end-.009,-.039,0,.038,.059],
-      [end+.016,-.04,0,.026,.047],[end+.022,-.042,0,.014,.028]],0x1b1516,{rings:8,nearRings:12})
-    for (const side of sides) leather.oval([end+.016,-.036,side*.032],[.007,.008,.012],0x080607,-.38,6,'only')
-  } else {
-    leather.loft([[.252,-.019,0,.023,.042],[.271,-.023,0,.029,.052],
-      [.29,-.03,0,.036,.056],[.306,-.037,0,.033,.049],
-      [.319,-.041,0,.021,.031],[.324,-.041,0,.005,.009]],0x1b1516,
-      {rings:8,nearRings:12,fixedUp:[0,1,0]})
-    for (const side of sides) leather.oval([.309,-.041,side*.035],[.01,.009,.009],0x080607,.42,6,'only')
+  const leather = new Sculpt(ctx, head, 'Nose pad', false, fixed(root,head))
+  const front = cub ? end+.014 : end+.002, y = cub ? -.032 : -.039
+  const charcoal = color(0x191817), ridge = color(0x353432), hollow = color(0x060504)
+  // Bury the back of the pad in the bridge. The wings curl back from
+  // the flat face and narrow towards the lip.
+  leather.loft([
+    [front-.056,y+.007,0,.016,.03], [front-.023,y+.003,0,.029,.052],
+    [front-.005,y,0,.027,.056], [front,y,0,.022,.044],
+  ], (p,h) => {
+    p.z *= 1+.18*h
+    p.x -= 3*p.z*p.z
+    return mix(charcoal,ridge,smooth(h,.1,.96))
+  }, {rings:8,nearRings:12,farRings:4,fixedUp:[0,1,0]})
+  for (const s of sides) {
+    // Each nostril widens by the septum and trails off around the wing.
+    leather.loft([
+      [front-.001,y-.003,s*.012,.0015,.002], [front-.001,y+.001,s*.021,.003,.009],
+      [front-.001,y+.003,s*.03,.003,.008], [front-.002,y-.001,s*.04,.003,.004],
+      [front-.006,y-.009,s*.047,.002,.001],
+    ], p => {
+      p.x -= 3*p.z*p.z
+      return hollow
+    }, {rings:6,steps:1,near:'only',fixedUp:[1,0,0]})
   }
-  leather.finish()
+  // Use the coat's rough surface without stretching hairs across the leather.
+  leather.finish(false, geometry => { geometry.attributes.uv.array.fill(0) })
   const chin = new Sculpt(ctx, head, 'Lower lip', false, strand(root, head, [
     {bone:jaw, at:at(jaw,root), way:V(.48,-1), soft:.05},
   ]))
