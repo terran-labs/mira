@@ -11,6 +11,8 @@
  *     and spatial solid queries (`forEachAstraSolidTrunkNear`, `plantedSolidWithin`) exclude it.
  *  3. Higher upland plants (`p.y >= sea + 1.3`) remain solid and deflect vehicles, and lowering
  *     the lava back down restores the submerged trees' colliders.
+ *  4. A second Fire world in the same visit grows the forest a player arriving straight there gets,
+ *     with no plant in its lava. The terrain keeps one sampler and gives it each new world in turn.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
@@ -98,6 +100,29 @@ describe('Fire lava-level flora sync and collider parity (#1247)', () => {
         expect(lateJoiner, `seed ${seed} late joiner at sea=${sea} must match host at sea=0`).toEqual(hostAtZero)
       }
     }
+  })
+
+  it.each([[1, 7], [7, 42], [42, 1]])('grows Fire %i and then Fire %i in one visit, each on its own lava', (first, second) => {
+    const world = (seed: number) => {
+      applyPlanet('volcanic', seed)
+      snapSeaLevel()
+      return sharedTerrain(seed, currentTerrainSettings())
+    }
+    const plant = (sampler: HeightSampler) => {
+      const { liquid, banks } = plantGround(sampler, 0)
+      return fireSites(sampler, liquid, banks, FIRE_BANK_MARGIN)
+    }
+    const visitor = new HeightSampler(world(first))
+    plant(visitor)
+    visitor.data = world(second) // As ProceduralTerrain does when the world changes.
+
+    const sites = plant(visitor), { liquid } = plantGround(visitor, 0)
+    const inLava = sites.filter(p => liquid(p.x, p.z) > p.y)
+    const place = (p: FireSite) => `${p.kind} ${p.x} ${p.z}`
+    const arrival = new Set(plant(new HeightSampler(visitor.data)).map(place))
+    const elsewhere = sites.filter(p => !arrival.has(place(p)))
+    expect({ inLava: inLava.length, elsewhere: elsewhere.length, plants: sites.length })
+      .toEqual({ inLava: 0, elsewhere: 0, plants: arrival.size })
   })
 
   it('removes trunk and spring colliders when rising lava hides Fire plants and restores them when lava drops', () => {
