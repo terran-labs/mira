@@ -1,5 +1,6 @@
 import * as T from 'three/webgpu'
 import type { Terrain } from '../../world/Terrain'
+import { hullOf } from '../../world/terrain/seaShaft'
 import type { MiraBuggy } from '../MiraBuggy'
 import type { Vehicle } from '../Vehicle'
 import {
@@ -7,7 +8,7 @@ import {
 } from '../../core/physics'
 import type { PlayerSwapPose } from '../swap'
 import type { Rey } from './Rey'
-import { EXIT_X, EXIT_YAW, EXIT_Z } from './buggyExit'
+import { EXIT_YAW, EXIT_Z } from './buggyExit'
 import { boardingGround, canTransfer } from './omegaTransfer'
 import { REY_REST_HEIGHT } from './params'
 
@@ -144,13 +145,19 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
   const origin = boardingFloor(car, terrain, 0, 0)
   if (!Number.isFinite(origin) || Math.abs(origin + car.restHeight()) > .18) return
   const x = Math.cos(EXIT_YAW) * .128, z = Math.sin(EXIT_YAW) * .128
-  const leftX = entering ? -1.11 : EXIT_X - x, leftZ = entering ? -.155 : EXIT_Z + z
-  const rightX = entering ? -1.12 : EXIT_X + x, rightZ = entering ? .16 : EXIT_Z - z
+  // The parked hull spans the wheels, well outside the side step. On a
+  // bank the upright capsule can lean back towards it in the car's frame.
+  const capsule = rey.body.collider(0)
+  const inward = new T.Vector3(1, 0, 0).applyQuaternion(car.object.quaternion).y
+  const exitX = -hullOf(car.body).halfWidth - capsule.radius()
+    - Math.max(0, inward) * (REY_REST_HEIGHT + capsule.halfHeight())
+  const leftX = entering ? -1.11 : exitX - x, leftZ = entering ? -.155 : EXIT_Z + z
+  const rightX = entering ? -1.12 : exitX + x, rightZ = entering ? .16 : EXIT_Z - z
   const left = boardingFloor(car, terrain, leftX, leftZ)
   const right = boardingFloor(car, terrain, rightX, rightZ)
   if (!Number.isFinite(left + right) || Math.abs(left - right) > .09 || Math.abs(right - origin) > .15) return
   const ground = [left, right] as const
-  const outlet = car.object.localToWorld(new T.Vector3(EXIT_X, (left + right) / 2, EXIT_Z))
+  const outlet = car.object.localToWorld(new T.Vector3(exitX, (left + right) / 2, EXIT_Z))
   outlet.y += REY_REST_HEIGHT
   const f = new T.Vector3(-Math.sin(EXIT_YAW), 0, -Math.cos(EXIT_YAW)).applyQuaternion(car.object.quaternion)
   const heading = Math.atan2(-f.x, -f.z)
@@ -168,7 +175,7 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
     }
     route.push(new T.Vector3(-.997, .866 + (left + right) / 2, .013))
     const point = new T.Vector3()
-    const radius = rey.body.collider(0).radius()
+    const radius = capsule.radius()
     let previous = start.y - REY_REST_HEIGHT
     for (let i = 1; i < route.length; i++) {
       const a = route[i - 1], b = route[i]
@@ -198,5 +205,5 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
   const supported = (approach?: T.Vector3) => supportedAt(0, origin, 0)
     && supportedAt(leftX, left, leftZ) && supportedAt(rightX, right, rightZ)
     && (!approach || supportedAt(approach.x, approach.y - REY_REST_HEIGHT, approach.z))
-  return { entering, car, rey, entry, ground, at, facing, route, supported }
+  return { entering, car, rey, entry, ground, exitX, at, facing, route, supported }
 }

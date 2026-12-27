@@ -256,14 +256,21 @@ it.each(['wall', 'cave', 'occupied'] as const)('never climbs through a %s at the
   expect(swap()).toBe(false)
 })
 
-it('returns to the same parked seat across a fifteen degree grade', async () => {
-  const { car, terrain, slot, swap, frame } = await park(Math.PI / 12)
+it.each([0, 15, -15])('finishes the hop clear of the parked hull and boards again on a %s degree grade', async angle => {
+  const { car, terrain, slot, swap, frame, step, sample } = await park(angle * Math.PI / 180)
   const rest = snapshot(car)
   expect(swap()).toBe(true)
   const rey = slot.current as Rey
-  frame(BUGGY_EXIT_SECONDS + .1)
   expect(rey.object.position.y).toBeCloseTo(terrain.heightAt(rey.object.position.x, rey.object.position.z) + REY_REST_HEIGHT)
-  rey.wheelsGrounded = 2
+  const landings = rey.footfalls
+  for (let time = 0; time < BUGGY_EXIT_SECONDS + FIXED_DT; time += FIXED_DT) {
+    step(rey)
+    sample()
+    frame(FIXED_DT)
+    if (time + FIXED_DT < BUGGY_EXIT_SECONDS) expect(rey.rig.object.parent === car.object).toBe(true)
+  }
+  expect(rey.rig.object.parent === rey.object).toBe(true)
+  expect(rey.footfalls - landings).toBe(2)
   expect(swap()).toBe(true)
   expect(snapshot(car)).toEqual(rest)
 })
@@ -338,7 +345,7 @@ it.each([true, false])('checks the passenger detour around the rear (post presen
 })
 
 it.each(['exit', 'parked', 'entry'])('leaves neither an old parked car nor a borrowed rig on world change during %s', async phase => {
-  const { car, slot, swap, frame } = await park()
+  const { car, slot, swap, frame, world } = await park()
   expect(swap()).toBe(true)
   const rey = slot.current as Rey
   if (phase !== 'exit') frame(BUGGY_EXIT_SECONDS + .1)
@@ -347,8 +354,10 @@ it.each(['exit', 'parked', 'entry'])('leaves neither an old parked car nor a bor
     expect(swap()).toBe(true)
   }
   frame(.2)
+  const colliders = world.colliders.len()
   slot.current.resetForWorld()
   frame(.1)
+  if (phase !== 'entry') expect(world.colliders.len()).toBeLessThan(colliders)
   expect(rey.rig.object.parent === rey.object).toBe(true)
   expect(car.object.parent !== null).toBe(phase === 'entry')
 })

@@ -8,7 +8,6 @@ const xAxis = new T.Vector3(1, 0, 0)
 const offset = new T.Vector3(0, .109, .039)
 export const BUGGY_EXIT_SECONDS = 2.2
 export const EXIT_YAW = .82
-export const EXIT_X = -1.42
 export const EXIT_Z = .028
 
 /** Brace on both sides, step onto the deck and spring away. All coordinates
@@ -24,7 +23,8 @@ export class BuggyExit {
   private readonly press = [-1, 1].map(side => buggyRim(side, -.08).position)
   private readonly seatLean: number
 
-  constructor(private readonly rig: ReyRig, private readonly entry: BuggyEntry, readonly ground: readonly [number, number]) {
+  constructor(private readonly rig: ReyRig, private readonly entry: BuggyEntry,
+    readonly ground: readonly [number, number], private readonly exitX: number) {
     this.seatLean = this.angles.setFromQuaternion(entry.seat.rotation).x
     for (const joint of rig.transferJoints) joint.quaternion.identity()
     rig.pelvis.position.set(0, -.02, 0)
@@ -49,7 +49,7 @@ export class BuggyExit {
     const push = Math.sin(Math.PI * smoothstep(t, .39, .474))
     const root = rig.object.position
     root.set(
-      lerp(-.648 * across - .098 * drive, EXIT_X, hop),
+      lerp(-.648 * across - .098 * drive, this.exitX, hop),
       lerp(lerp(seat.y + .595 * rise, 1.438, across), y + .865, hop)
         + 4.905 * (.258 * BUGGY_EXIT_SECONDS) ** 2 * hop * (1 - hop) - .124 * push - .253 * landing,
       lerp(lerp(seat.z, .008, rise), EXIT_Z, hop),
@@ -84,7 +84,7 @@ export class BuggyExit {
       const toe = smoothstep(t, left ? .49 : .455, left ? .75 : .776)
       const tip = smoothstep(t, .636, .74) * (1 - smoothstep(t, .75, left ? .782 : .797))
       const dx = side * .128 * Math.cos(EXIT_YAW), dz = -side * .128 * Math.sin(EXIT_YAW)
-      a.x = lerp(a.x, EXIT_X + dx, toe)
+      a.x = lerp(a.x, this.exitX + dx, toe)
       a.z = lerp(a.z, EXIT_Z + dz, toe)
       a.y = lerp(a.y, ground[index], hop) + 4.905 * (.258 * BUGGY_EXIT_SECONDS) ** 2 * hop * (1 - hop)
         + (left ? .122 : .255) * Math.sin(Math.PI * toe) + .045 * tip

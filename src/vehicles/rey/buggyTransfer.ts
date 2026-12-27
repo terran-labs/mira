@@ -56,7 +56,7 @@ export class BuggyTransfer {
     this.refreshRide()
     plan.entry.open(true)
     if (!this.entering) {
-      this.climb = new BuggyExit(rig, plan.entry, plan.ground)
+      this.climb = new BuggyExit(rig, plan.entry, plan.ground, plan.exitX)
       this.climb.pose(0, 0)
     }
   }
