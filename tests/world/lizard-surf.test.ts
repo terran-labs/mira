@@ -4,7 +4,7 @@ import type { Game } from '../../src/core/Game'
 import { drain } from '../../src/core/sliced'
 import { setDayClock } from '../../src/world/sky/dayCycle'
 import { MEET_LATER, MEET_NEAREST, meetReply, meetThrough, memberOf, type Whereabouts } from '../../src/world/creatures/meet'
-import type { CreatureEvent } from '../../shared/creatureEvents'
+import { CREATURE_LIVE_PER_PERSON, creatureTripFits, type CreatureEvent } from '../../shared/creatureEvents'
 import { receiveCreatureEvent, resetCreatureEvents, setCreatureRoom } from '../../src/world/creatures/events'
 import { rideTraffic } from '../../src/world/creatures/drylandFauna/lizards/rideTraffic'
 import { clearance, footprints, topSpeed } from '../../src/world/creatures/drylandFauna/lizards/traffic'
@@ -76,6 +76,44 @@ describe('Surfing a fallen paddle leaf',()=>{
     }
     expect(seen.size).toBe(games.pack.length)
     expect({together,watching,secondRun}).toEqual({together:true,watching:true,secondRun:true})
+  })
+
+  it('keeps room for all four riders to brake for the driver who cleared the slope',()=>{
+    const {site,slide,games,h,ctx}=slope()
+    const round=(3-site.seed%3)%3,base=period*round
+    const crew=surfCrew(site,slide,games,h,ctx.data.size,()=>site.y,new Map())
+    drain(crew.prepare(base))
+    expect(crew.riders).toHaveLength(games.pack.length)
+    const foot=world(site,slide.foot.u,slide.foot.v)
+    const truck={id:1,...foot,y:h(foot.x,foot.z)+.9,beam:1.7,long:3.5,
+      heading:-Math.atan2(site.dz,site.dx)-slide.uphill}
+    const clear={id:1,...world(site,slide.foot.u+90,slide.foot.v),y:truck.y}
+    const latest=Math.max(...crew.riders.map(r=>r.run.lay))
+    const sent:CreatureEvent[]=[]
+    let time=0
+    try {
+      resetCreatureEvents()
+      setCreatureRoom({active:()=>true,speaksFor:id=>id===truck.id,send:e=>{
+        expect(creatureTripFits(e,base+time)).toBe(true)
+        expect(sent.filter(other=>other.end>base+time).length).toBeLessThan(CREATURE_LIVE_PER_PERSON)
+        sent.push(e)
+        receiveCreatureEvent(e)
+      }})
+      const stopped=new Set<number>()
+      for (let i=0;i<outings*tagRound*10;i++) {
+        time=i/10
+        const riders=crew.clock(time,round,[time<latest ? clear : truck],false)
+        for (const {run,decision} of riders) {
+          if (time>=run.lay && time<latest) expect(decision).toBe(Infinity)
+          if (time>=latest && time>=decision) stopped.add(run.id)
+        }
+      }
+      expect(sent.filter(e=>e.group===1)).toHaveLength(crew.riders.length)
+      expect(stopped.size).toBe(crew.riders.length)
+    } finally {
+      resetCreatureEvents()
+      setCreatureRoom(undefined)
+    }
   })
 
   it('uses the slope for speed, carves both ways and brakes to rest',()=>{

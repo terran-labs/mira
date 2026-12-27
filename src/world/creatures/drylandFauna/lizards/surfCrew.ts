@@ -26,13 +26,20 @@ export function surfCrew(site:Site,slide:Slide,games:ReturnType<typeof schedule>
   let cycle=NaN, next:ReturnType<typeof choose>|undefined
   let ready:{round:number;chosen:Rider[]}|undefined
   function* choose(round:number) {
-    const chosen:Rider[]=[]
+    const runs:Run[]=[]
     for (const invitation of surfParty(games,round,slide)) {
       const run=leafOuting(site,slide,games,ground,invitation)
-      if (run) chosen.push({run,traffic:rideTraffic(site,run,size,height),decision:Infinity})
+      if (run) runs.push(run)
       yield
     }
-    return {round,chosen:chosen.length>=2 ? chosen : []}
+    // Early riders have time to go up twice. Each departure needs just
+    // one clearance, leaving room for all four to brake for the same car.
+    const chosen:Rider[]=[]
+    if (runs.length>=2) for (const run of runs) {
+      const together=runs.filter(r=>!!r.repeat===!!run.repeat)
+      chosen.push({run,traffic:rideTraffic(site,run,size,height,together),decision:Infinity})
+    }
+    return {round,chosen}
   }
   function take({round,chosen}:{round:number;chosen:Rider[]}) {
     cycle=round

@@ -81,8 +81,8 @@ export const CREATURE_PLAN_SHAPES: Readonly<Record<number, readonly number[]>> =
   [CREATURE_PLANS.aresTumblers]: [5],
   // One invitation moves a whole group towards a parked vehicle's lamps.
   [CREATURE_PLANS.seaAngels]: [1, 1],
-  // A clear start and an independent stop. A late arrival needs both
-  // records while a rider is walking back from an interrupted run.
+  // The first rider in each departure holds its clearance. Each rider
+  // keeps an independent stop until the walk back from the slope.
   [CREATURE_PLANS.lizardSurf]: [4, 4],
 }
 

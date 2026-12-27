@@ -32,8 +32,10 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground,carve?:number)
   const {length,uphill}=slide
   // The largest sweep is toward the middle of the clear strip.
   const lateral=(foot.v-slide.foot.v)*Math.cos(uphill)-(foot.u-slide.foot.u)*Math.sin(uphill)
-  const sign=lateral<0 ? -1 : 1
-  const width=carve??sign*Math.min(1.45,.062*length)
+  const width=carve??(lateral<0 ? -1 : 1)*Math.min(1.45,.062*length)
+  // A companion may be following a parallel track on the opposite
+  // side. Lean into the actual turn, regardless of the starting lane.
+  const sign=Math.sign(width)
   function trace(f:number) {
     const a=pi*f
     const side=width*Math.sin(3*a)*Math.sin(a)
@@ -138,7 +140,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   // room's forty second limit. Shorten the handling between runs, never
   // the downhill motion. Skip the repeat if the walk would be a sprint.
   const ascent=length/3.24+.82
-  const twice=invite.again && 2*(path.duration+5)+ascent<39.6
+  const twice=invite.again && delay+2*(path.duration+5)+ascent<39.6
     && (approach+length)/(30-leave-2)<2.9
     && (approach+Math.hypot(plant.u,plant.v))/(end-30-delay-39.6-4)<2.95
   const handle=twice ? 2.5 : 4

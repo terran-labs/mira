@@ -40,9 +40,11 @@ function across(run:Run,car:WorldPerson,h:Hull,t:number) {
  * once by the lowest numbered driver. A vehicle blocking the lane can
  * veto it independently, even after launch. Only its driver (the host
  * for a bot) speaks for it. A missed start always leaves the leaf up. */
-export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>number) {
-  const key=(group:number)=>creatureKey({plan,group,member:run.id})
-  const startKey=key(0),stopKey=key(1)
+export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>number,together:readonly Run[]=[run]) {
+  const firstDown=together.reduce((a,b)=>a.lay<=b.lay ? a : b)
+  const lastHome=Math.max(...together.map(r=>r.home))
+  const startKey=creatureKey({plan,group:0,member:firstDown.id})
+  const stopKey=creatureKey({plan,group:1,member:run.id})
   const {lay,launch,stop,repeat,home}=run
   let epoch=-1, outing=-Infinity, last=-Infinity
   let permission=false, reported=false, brake=Infinity
@@ -59,7 +61,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
     last=t
     if (t<lay-1.6 || t>=home) return Infinity
     const room=creatureRoom(), base=cycle*period, now=base+t
-    const clear=room && currentCreatureEvent(startKey,now)
+    const clear=room && currentCreatureEvent(startKey,now)?.start===base+firstDown.lay
     const halt=room && currentCreatureEvent(stopKey,now)
     if (halt && halt.start>=base+lay && halt.start<base+stop+repeat) {
       return !clear || halt.start===base+lay ? lay : halt.start-base
@@ -86,18 +88,21 @@ export function rideTraffic(site:Site,run:Run,size:number,height:(m:Move)=>numbe
           break
         }
       }
-      if (room && !blocked && !permission && !clear && t<=lay-CREATURE_EVENT_LEAD) {
+      if (room && run===firstDown && !blocked && !permission && !clear && t<=lay-CREATURE_EVENT_LEAD) {
         let driver:WorldPerson|undefined
         for (const c of cars) if (c.id>0 && (!driver || c.id<driver.id)) driver=c
         if (driver && room.speaksFor(driver.id)) {
+          for (const other of together) {
+            if (other!==run && lane.some(h=>across(other,cars.find(c=>c.id===h.id)!,h,t))) return lay
+          }
           permission=true
           room.send({plan,group:0,member:run.id,kind:CREATURE_ASIDE,who:driver.id,
-            start:base+lay,end:base+home+.1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
+            start:base+lay,end:base+lastHome+.1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
         }
       }
     }
     if (!room) return brake
-    return clear?.start===base+lay ? Infinity : lay
+    return clear ? Infinity : lay
   }
   function walk(trip:Trip,cars:readonly WorldPerson[],previous:Move|undefined,dt:number,interrupt:number,t:number) {
     const m=trip.move
