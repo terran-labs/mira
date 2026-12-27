@@ -50,14 +50,21 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
   const heights = data.heights, volcanic = data.volcanic, roadDist = data.roadDist
   const cell = data.cell, twoCell = 2 * cell, halfSize = data.size * 0.5
   const rangeM1 = NORMAL_RANGE - 1, halfOffset = 0.5 * rangeM1
-  // Pre-mark only grid cells inside each cavern/cave bounding circle and under Space Base avenues/plinths
-  // so bicubic smoothing (+10 mm) and micro-displacement (+45 mm) never poke through paved surfaces (#542).
+  // Pre-mark grid cells inside cavern/cave rings, under Space Base avenues/plinths, on glass
+  // crowns, and along waterways so bicubic smoothing and micro-displacement never poke through
+  // paved surfaces (#542) or bend steep riverbanks away from linear water ribbons (#1352, #816).
   let weldedMask: Uint8Array | null = null
   const invCell = 1 / cell
   const hasCaves = Boolean(data.settings?.caves && ((data.caverns && data.caverns.length > 0) || (data.caves && data.caves.length > 0)))
   const hasBases = Boolean(data.spaceBases && data.spaceBases.length > 0)
   const crown = data.layout && data.settings && hasGlassCrown(data.layout, data.settings)
-  if (hasCaves || hasBases || crown) {
+  const hasWater = Boolean(
+    (data.lava?.rivers && data.lava.rivers.length > 0)
+    || (data.lava?.lake && data.lava.lake.radius > 0)
+    || (data.lava?.pools && data.lava.pools.length > 0)
+    || (data.inlandLakes && data.inlandLakes.length > 0),
+  )
+  if (hasCaves || hasBases || crown || hasWater) {
     weldedMask = new Uint8Array(n * n)
     const stampWeldedDisk = (wx: number, wz: number, radius: number) => {
       const cx = (wx + halfSize) * invCell, cz = (wz + halfSize) * invCell
@@ -132,6 +139,36 @@ function* packClipmapSteps(data: TerrainData, cavity: boolean, holes: boolean): 
       }
       for (const c of data.caves ?? []) stampBox(c.x, c.z, c.clearRadius + 10)
       yield
+    }
+    if (hasWater) {
+      const maxSpan = data.size * 0.25
+      for (const rv of data.lava?.rivers ?? []) {
+        const rw = rv.width * 0.5 + 8
+        const pts = rv.points
+        if (pts.length === 1) {
+          stampWeldedDisk(pts[0].x, pts[0].z, rw)
+        } else {
+          for (let i = 1; i < pts.length; i++) {
+            const a = pts[i - 1], b = pts[i]
+            if (Math.abs(b.x - a.x) > maxSpan || Math.abs(b.z - a.z) > maxSpan) {
+              stampWeldedDisk(a.x, a.z, rw)
+              stampWeldedDisk(b.x, b.z, rw)
+            } else {
+              stampWeldedSegment(a.x, a.z, b.x, b.z, rw)
+            }
+          }
+        }
+        if (rv.pool && rv.pool.radius > 0) stampWeldedDisk(rv.pool.x, rv.pool.z, rv.pool.radius + 8)
+        if (rv.source && rv.source.radius > 0) stampWeldedDisk(rv.source.x, rv.source.z, rv.source.radius + 8)
+      }
+      for (const l of data.inlandLakes ?? []) {
+        if (l.radius > 0) stampWeldedDisk(l.x, l.z, l.radius + 10)
+      }
+      const lake = data.lava?.lake
+      if (lake && lake.radius > 0) stampWeldedDisk(lake.x, lake.z, lake.radius + 10)
+      for (const p of data.lava?.pools ?? []) {
+        if (p.radius > 0) stampWeldedDisk(p.x, p.z, p.radius + 8)
+      }
     }
     if (hasBases) {
       const margin = cell * 1.5
