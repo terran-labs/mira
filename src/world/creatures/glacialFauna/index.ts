@@ -221,6 +221,7 @@ function* buildResidents(partial: { drop: () => void }, ctx: WorldFaunaContext):
   }
   const body = (name: string, member: CreatureMember, home: number, width: number, length: number): Body => {
     const root = joint(group, name)
+    root.visible = false
     root.scale.setScalar(member.spec.scale)
     const patch = new THREE.Mesh(home === 0 ? haunches : shade, shadeMaterial)
     patch.name = `${name} shade`

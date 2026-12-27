@@ -390,8 +390,9 @@ export class FaunaBatch {
         // included. The mesh's own world matrix is applied after them, so it stays the identity or
         // that move counts twice and the coat is drawn a whole world away (#833).
         mesh.matrixWorldAutoUpdate = false
-        // Sculpted in the middle of a covered entry: not drawn before `sync` has put it in its place.
-        if (staged) mesh.visible = false
+        // Hidden until `sync()` places the animal (or matches its root visibility and active LOD).
+        // Prevents un-culled 3-LOD SkinnedMesh draws during entry from allocating r188 bone textures (#1424).
+        mesh.visible = !staged && root.visible && level === (root.userData.level ?? 0)
         top.add(mesh)
         animal.meshes.push(mesh)
       }

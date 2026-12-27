@@ -1,0 +1,179 @@
+import { createHash } from 'node:crypto'
+import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
+import { createWorld, initPhysics } from '../../src/core/physics'
+import { drain } from '../../src/core/sliced'
+import '../../src/world/terrain/settings'
+import { applyPlanet } from '../../src/world/planets'
+import { currentTerrainSettings } from '../../src/world/terrain/settings'
+import { generateTerrain } from '../../src/world/terrain/generate'
+import { HeightSampler, sealSeam } from '../../src/world/terrain/sampler'
+import { Caverns } from '../../src/world/terrain/caves/Caverns'
+import { createCaveRock } from '../../src/world/terrain/caves/rockMaterial'
+import { createTerrainMaterial } from '../../src/world/terrain/material'
+import { FaunaBatch } from '../../src/world/creatures/worldFauna/batch'
+import { joint, materials } from '../../src/world/creatures/worldFauna/sculpt'
+import { planLeads } from '../../src/world/terrain/seaLeads'
+import { floeHomesSteps, narwhalWater } from '../../src/world/terrain/floes/mount'
+import { planNarwhalsSteps } from '../../src/world/creatures/iceFauna/narwhals'
+import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
+import { seaLevel } from '../../src/world/seaLevel'
+import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
+import type { Game } from '../../src/core/Game'
+
+beforeAll(initPhysics)
+
+afterEach(() => {
+  applyPlanet('volcanic', 1, { nameSeed: 0 })
+})
+
+describe('Glacial cold-load recovery invariants (#1424)', () => {
+  it('hides hidden-root and non-active LOD SkinnedMeshes on FaunaBatch.build while warming shared pipelines', () => {
+    const top = new THREE.Group()
+    const batch = new FaunaBatch()
+    const palette = materials(true, true)
+    const makeGeo = () => {
+      const g = new THREE.BoxGeometry(0.4, 0.4, 0.4)
+      const count = g.attributes.position.count
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(count * 3).fill(0.5), 3))
+      return g
+    }
+
+    const hiddenRoot = joint(top, 'Hidden animal')
+    hiddenRoot.visible = false
+    batch.add(hiddenRoot, false, [makeGeo(), makeGeo(), makeGeo()])
+
+    const visibleRoot = joint(top, 'Visible animal')
+    visibleRoot.visible = true
+    visibleRoot.userData.level = 0
+    batch.add(visibleRoot, false, [makeGeo(), makeGeo(), makeGeo()])
+
+    batch.build(top, palette.fur, palette.polished, false)
+    const skinned = top.children.filter((c): c is THREE.SkinnedMesh => c instanceof THREE.SkinnedMesh)
+    const hiddenMeshes = skinned.filter(m => m.name.startsWith('Hidden animal,'))
+    const visibleMeshes = skinned.filter(m => m.name.startsWith('Visible animal,'))
+    expect(hiddenMeshes.length).toBe(3)
+    expect(hiddenMeshes.every(m => !m.visible)).toBe(true)
+    expect(visibleMeshes.length).toBe(3)
+    expect(visibleMeshes.filter(m => m.visible).length).toBe(1)
+    expect(visibleMeshes.find(m => m.visible)?.name).toContain('near')
+
+    const camera = new THREE.PerspectiveCamera()
+    const warm = [...batch.warmMeshes(camera)]
+    expect(warm.length).toBeGreaterThanOrEqual(1)
+    batch.dispose()
+    palette.dispose()
+  })
+
+  it('keeps Glacial 526290 cavern placements and Yeti sanctuary geometry bit-identical', () => {
+    applyPlanet('ice', 526290, { nameSeed: 1 })
+    const data = generateTerrain(526290, currentTerrainSettings())
+    const caverns = data.caverns ?? []
+    expect(caverns.length).toBe(10)
+    const yeti = caverns.find(c => c.yetiSanctuary)!
+    expect(yeti).toBeTruthy()
+    expect(yeti.kind).toBe('through-tunnel')
+    expect(yeti.archetype).toBe('tight-tunnel')
+    expect(yeti.x).toBeCloseTo(-534.0, 2)
+    expect(yeti.z).toBeCloseTo(-198.0, 2)
+    expect(yeti.length).toBe(82)
+    expect(yeti.clearRadius).toBeCloseTo(69.0, 2)
+    const hash = createHash('sha256').update(JSON.stringify(caverns)).digest('hex').slice(0, 16)
+    expect(hash).toBe('2b4dcc536caa676f')
+  })
+
+  it('defers distant Yeti sanctuary 1 m near build at spawn and materializes it synchronously on ?meet=yeti arrival', () => {
+    applyPlanet('ice', 526290, { nameSeed: 1 })
+    const data = generateTerrain(526290, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const world = createWorld(9.81)
+    const look = createTerrainMaterial()
+    const rock = createCaveRock(look)
+    const caverns = new Caverns(scene, world, sampler, camera, look, rock, true, true, () => null, true)
+    try {
+      caverns.rebuild()
+      // On Glacial 526290 the Yeti hall is ~807 m from spawn pad 0: no 1 m near mesh or collider built at boot.
+      expect(caverns.stats.near).toBe(0)
+      expect(caverns.stats.collider).toBe(0)
+
+      const yeti = data.caverns!.find(c => c.yetiSanctuary)!
+      const s = yeti.yetiSanctuary!
+      // Arrival right beside the Yeti sanctuary (as in ?meet=yeti) builds its full 1 m near mesh + solid collider under cover.
+      caverns.prepareArrival(s.terraceX, s.terraceZ)
+      expect(caverns.stats.near).toBeGreaterThan(10_000)
+      expect(caverns.stats.collider).toBeGreaterThan(5_000)
+      expect(caverns.solidCaves).toBeGreaterThanOrEqual(1)
+    } finally {
+      caverns.dispose()
+      look.dispose()
+      world.free()
+    }
+  })
+
+  it('reuses a precomputed narwhal pod in floeHomesSteps with bit-identical floe placement', () => {
+    applyPlanet('ice', 526290, { nameSeed: 1 })
+    const data = generateTerrain(526290, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data)
+    const sea = seaLevel()
+    const leads = planLeads(data, sea, {
+      leads: 4, pools: 3, width: 14, length: 240, shelf: 28,
+      great: 1, greatLength: 420, greatWidth: 46, basins: 3, basinSize: 95, ragged: 0.7,
+    })
+    const ground = (x: number, z: number) =>
+      leadEdgeAt(leads, x, z) < 0 ? sampler.heightAt(x, z) : Math.max(sampler.heightAt(x, z), leads.sea)
+    const worldObj = { seed: data.seed, size: data.size, ice: leads.sea, clear: undefined, ground, leads, cell: data.cell }
+    const pod = drain(planNarwhalsSteps(worldObj, leads, data.cell))
+    const viaShared = drain(floeHomesSteps(leads, data.seed, data, pod))
+    const leadsClone = { ...leads }
+    const viaFresh = drain(floeHomesSteps(leadsClone, data.seed, data))
+    expect(viaShared.plan.count).toBe(viaFresh.plan.count)
+    expect(Array.from(viaShared.plan.homeX)).toEqual(Array.from(viaFresh.plan.homeX))
+    expect(Array.from(viaShared.plan.homeZ)).toEqual(Array.from(viaFresh.plan.homeZ))
+    expect(narwhalWater(data, leads)?.length ?? 0).toBe(narwhalWater(data, leadsClone)?.length ?? 0)
+  })
+
+  it('defers distant indoor Yeti cave village out of synchronous boot and mounts it immediately when arriving near the hall', () => {
+    applyPlanet('ice', 526290, { nameSeed: 1 })
+    const data = generateTerrain(526290, currentTerrainSettings())
+    sealSeam(data)
+    const sampler = new HeightSampler(data)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera()
+    const pad = data.layout.spawns[0]
+    camera.position.set(pad.x, sampler.heightAt(pad.x, pad.z) + 5, pad.z)
+    const systems: unknown[] = []
+    const fakeGame = {
+      scene,
+      camera,
+      backend: 'webgpu',
+      isPaused: false,
+      add(sys: unknown) { systems.push(sys); return sys },
+      remove() {},
+      warmHiddenMeshes() { return () => {} },
+    } as unknown as Game
+    const ctx = {
+      data,
+      game: fakeGame,
+      sampler,
+      liquidHeightAt: () => -Infinity,
+      interiorVisible: () => true,
+    }
+    const gen = GLACIAL_RESIDENTS_RECIPE.create(ctx as never)
+    const family = ('next' in gen ? drain(gen) : gen) as { update(t: number): void; dispose(): void }
+    try {
+      // Distant spawn (807 m away): indoor cave village is deferred out of synchronous world build.
+      expect(scene.getObjectByName('Yeti cave civilization')).toBeUndefined()
+      // Moving camera to the Yeti sanctuary (e.g. ?meet=yeti arrival) mounts the full village immediately.
+      const s = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+      camera.position.set(s.terraceX, s.terraceY + 3, s.terraceZ)
+      family.update(1)
+      expect(scene.getObjectByName('Yeti cave civilization')).toBeTruthy()
+    } finally {
+      family.dispose()
+    }
+  })
+})
