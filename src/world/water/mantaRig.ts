@@ -159,7 +159,7 @@ export class MantaRig {
       tube(folds, 6, (r, t) => {
         const across = cos(t), taper = Math.sqrt(Math.max(.003, 1 - r ** 4))
         const x = side * (.116 + .013 * r) + across * .046 * taper
-        const y = .022 - .045 * r + .019 * (1 - .55 * r) * sin(t) * taper + .022 * across ** 2 * r * taper
+        const y = .022 - .045 * r + .019 * (1 - .55 * r) * sin(t) * taper + .014 * across ** 2 * r * taper * taper
         bend(r, lobes, fins[side > 0 ? 1 : 0])
         put(x, y, -.462 - .24 * r, x, r, 2, sin(t))
       }, true)
@@ -171,7 +171,23 @@ export class MantaRig {
     })
     g.attributes.skinIndex.array.set(slots)
     g.attributes.skinWeight.array.set(weights)
-    g.computeVertexNormals()
+    // Give both sides of the thin rim equal weight. Otherwise a large triangle
+    // can turn the normal of its smaller neighbour inside out.
+    const a = new T.Vector3(), b = new T.Vector3(), c = new T.Vector3()
+    const n = g.attributes.normal, pos = g.attributes.position
+    for (let i = 0; i < offset; i += 3) {
+      const x = g.index!.array[i], y = g.index!.array[i + 1], z = g.index!.array[i + 2]
+      a.fromBufferAttribute(pos, x)
+      b.fromBufferAttribute(pos, y).sub(a)
+      c.fromBufferAttribute(pos, z).sub(a)
+      b.cross(c).normalize()
+      for (let k = i; k < i + 3; k++) {
+        const j = g.index!.array[k]
+        n.setXYZ(j, n.getX(j) + b.x, n.getY(j) + b.y, n.getZ(j) + b.z)
+      }
+    }
+    g.normalizeNormals()
+    n.needsUpdate = true
     g.index!.needsUpdate = true
     for (const name of ['position', 'faunaPart', 'skinIndex', 'skinWeight']) g.attributes[name].needsUpdate = true
   }
