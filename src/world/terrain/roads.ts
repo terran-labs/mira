@@ -1735,18 +1735,19 @@ export interface BaselineTerrainSnapshot {
 
 const baselineTerrainMap = new WeakMap<TerrainData, BaselineTerrainSnapshot>()
 
-/** Record the pre-finalization road/terrain snapshot on data.baselineFlora (when Glacial
- * heights/roadDist are captured, so it survives Web Worker postMessage and v8.serialize)
- * and in baselineTerrainMap (#1325). */
+/** Record the pre-finalization road/terrain snapshot in baselineTerrainMap, and on
+ * data.baselineFlora when persist=true (Glacial/Mars, where downstream planners run after
+ * generateTerrain and cross Web Worker postMessage / v8.serialize) (#1325). */
 export function recordBaselineTerrain(
   data: TerrainData,
   roads: readonly Road[],
   heights?: Float32Array,
   roadDist?: Float32Array,
+  persist = true,
 ): void {
   const snap: BaselineTerrainSnapshot = { roads, heights, roadDist }
   baselineTerrainMap.set(data, snap)
-  if (heights && roadDist) {
+  if (persist && heights && roadDist) {
     data.baselineFlora = snap
   }
 }

@@ -1,10 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest'
+import { ALPINE_SIERRA_SETTINGS } from '../../shared/alpineSierra'
 import { params } from '../../shared/params'
 import { RECIPE_IDS } from '../../shared/recipes'
 import { applyPlanet } from '../../src/world/planets'
+import { settingsForRecipe } from '../../src/world/planetMap'
+import { planetById } from '../../src/world/planetRecipes'
 import { ALPINE_VALLEY_SEED, ALPINE_VALLEY_START, alpineValleyActive } from '../../src/world/terrain/alpineValley'
 import { RAMP_LANDING_LIMIT } from '../../src/world/terrain/architectureLayout'
-import { SPAWN_FLAT_RADIUS, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
+import { REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS } from '../../src/world/terrain/forestKinds'
+import { SPAWN_FLAT_RADIUS, defaultPasses, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import type { Road } from '../../src/world/terrain/roads'
 import { HeightSampler } from '../../src/world/terrain/sampler'
@@ -170,4 +176,49 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
       expect(findDeadEnds(sierra), `Alpine Sierra seed ${seed} dead ends`).toEqual([])
     }
   }, 120000)
+
+  it('keeps every surviving Alpine Sierra redwood on its saved spot and removes only road-conflicting trees (#1325)', () => {
+    const alpine = planetById('alpine')!
+    const settings = { ...settingsForRecipe({ ...alpine, values: { ...alpine.values, ...ALPINE_SIERRA_SETTINGS } }), spaceBases: 2 }
+    const prePasses = defaultPasses().filter(p => p.name !== 'connectRampRoads')
+    const redwoodsOf = (d: TerrainData) => {
+      const out: { x: number; z: number; s: number; sp: number; key: string }[] = []
+      for (let i = 0; i < d.trees.length; i += TREE_STRIDE) {
+        const sp = d.trees[i + 4]
+        if (sp !== SPECIES.redwood && sp !== SPECIES.redwoodYoung) continue
+        const x = d.trees[i], z = d.trees[i + 2], s = d.trees[i + 3]
+        out.push({ x, z, s, sp, key: `${x.toFixed(3)},${z.toFixed(3)},${s.toFixed(3)},${sp}` })
+      }
+      return out
+    }
+    for (const seed of [42, 105754, 856324]) {
+      const pre = generateTerrain(seed, settings, { passes: prePasses })
+      const fin = generateTerrain(seed, settings)
+      const preTrees = redwoodsOf(pre)
+      const finTrees = redwoodsOf(fin)
+      expect(preTrees.length, `seed ${seed} baseline redwoods`).toBeGreaterThan(50)
+      const preSet = new Set(preTrees.map(t => t.key))
+      const finSet = new Set(finTrees.map(t => t.key))
+      const movedOrAdded = finTrees.filter(t => !preSet.has(t.key))
+      expect(movedOrAdded, `seed ${seed} moved or added redwoods`).toEqual([])
+      const sampler = new HeightSampler(fin)
+      // Every removed tree must sit on a newly connected final road/shoulder or steep road cut.
+      const removed = preTrees.filter(t => !finSet.has(t.key))
+      for (const t of removed) {
+        const minRoadDist = Math.min(...fin.roads.map(r => distanceToPolyline(r.points, r.closed, t.x, t.z)))
+        const n = { x: 0, y: 0, z: 0 }
+        sampler.normalAt(t.x, t.z, n)
+        const nearNewRoadOrSlope = minRoadDist <= 28 || n.y < 0.9
+        expect(nearNewRoadOrSlope, `seed ${seed} removed redwood at (${t.x.toFixed(1)}, ${t.z.toFixed(1)}) d=${minRoadDist.toFixed(1)} ny=${n.y.toFixed(3)}`).toBe(true)
+      }
+      // Zero surviving redwoods intrude on any final road carriageway.
+      for (const t of finTrees) {
+        const foot = (t.sp === SPECIES.redwoodYoung ? REDWOOD_YOUNG_FOOT_RADIUS : REDWOOD_FLARE_RADIUS) * t.s
+        for (const r of fin.roads) {
+          const clear = Math.max(r.width * 0.5 + 4, ROAD_FLAT_HALF) + foot
+          expect(distanceToPolyline(r.points, r.closed, t.x, t.z), `seed ${seed} redwood road clearance`).toBeGreaterThanOrEqual(clear - 0.05)
+        }
+      }
+    }
+  }, 60000)
 })

@@ -2084,22 +2084,27 @@ export const connectRampRoadsPass: TerrainPass = {
   name: 'connectRampRoads',
   run(data) {
     // Tag every pre-finalization road with its stable original index before splicing unused
-    // dead-end approach tails so downstream avenue hashing stays bit-identical (#1325).
+    // dead-end approach tails; added roads use 10000+ so post-pass mountain roads never collide (#1325).
     const origCount = data.roads.length
     for (let i = 0; i < origCount; i++) {
       if (data.roads[i].origIndex === undefined) data.roads[i].origIndex = i
     }
     const tagAddedRoads = () => {
-      let nextIdx = origCount
+      let nextIdx = 10000
       for (let i = 0; i < data.roads.length; i++) {
         if (data.roads[i].origIndex === undefined) data.roads[i].origIndex = nextIdx++
       }
     }
-    // Snapshot pre-finalization road layout (and Glacial/Mars height/roadDist) so downstream
-    // flora/rock planners keep saved-world placements bit-identical while filtering final roads (#1325).
-    const roadSnap = data.roads.map(r => ({ ...r, points: r.points }))
-    if (data.settings.look === LOOK_GLACIAL || data.settings.look === 9) {
-      recordBaselineTerrain(data, roadSnap, data.heights.slice(), data.roadDist.slice())
+    // Snapshot pre-finalization road layout (and Glacial/Mars/Alpine Sierra height/roadDist) so
+    // downstream flora/rock/redwood planners keep saved-world placements bit-identical while
+    // filtering final roads (#1325).
+    const roadSnap = data.roads.map(r => ({ ...r, points: r.points.slice() }))
+    const needPersistSnap = data.settings.look === LOOK_GLACIAL || data.settings.look === 9
+    const needAlpineSnap = data.settings.look === 2
+      && (data.settings.alpineRevision ?? 0) >= 1
+      && (data.settings.alpineRelief ?? 0) >= 4
+    if (needPersistSnap || needAlpineSnap) {
+      recordBaselineTerrain(data, roadSnap, data.heights.slice(), data.roadDist.slice(), needPersistSnap)
     } else {
       recordBaselineTerrain(data, roadSnap)
     }
