@@ -36,6 +36,7 @@ import { type CavernPlacement, isVolcanoChamber, toLocal } from './cavernShape'
 import { isSubmergedCavern } from './seaCaveLayout'
 import { type CavernVolume, type CavernVolumeStepper, buildCavernVolume, cavernVolumeSteps, createCavernVolumeStepper, nearestCavern, nearVoxel } from './cavernVolume'
 import type { WorkerCaves } from './caveWorkerClient'
+import { LOOK_GLACIAL } from '../glacialFields'
 import { createCaveFindMaterial, planCaveFinds } from './caveFinds'
 import { COARSE_TILE, CaveSurface } from './caveSurface'
 import { type CavernWondersPlan, CavernWondersObject, caveDripstoneDensity, planCavernWonders } from './formations'
@@ -1870,9 +1871,9 @@ export class Caverns implements System {
       yield entry.far.rock
       yield* outerOf(entry.far.rock)
     }
-    // On lower mobile tiers, defer this separate pipeline until the first
-    // nearby gallery. The remote rock and its culling need no minerals.
-    if (resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
+    // Glacial can expose finds as its deferred caves finish under cover.
+    // Include their one triangle in discovery even on lower phone tiers.
+    if (this.sampler.data.settings.look !== LOOK_GLACIAL && resolvedQualityProfile() === 'mobile' && qualityLevel.value <= 2) return
     const planned = this.sampler.data.caverns ?? []
     const dripstone = caveDripstoneDensity.value > 0 && this.sampler.data.settings.look !== 0
     if (planned.length && (dripstone || planned.some(hasMinerals))) yield this.findWarmMesh()

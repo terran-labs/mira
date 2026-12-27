@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import * as THREE from 'three/webgpu'
+import { params } from '../../shared/params'
+import { qualityLevel, qualityProfile } from '../../src/core/quality'
 import { createWorld, initPhysics } from '../../src/core/physics'
 import { flashSwitches } from '../../src/core/flashSwitches'
 import { drain } from '../../src/core/sliced'
@@ -108,6 +110,20 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
       // On Glacial 526290 the Yeti hall is ~807 m from spawn pad 0: no 1 m near mesh or collider built at boot.
       expect(caverns.stats.near).toBe(0)
       expect(caverns.stats.collider).toBe(0)
+
+      const profile = qualityProfile.value, level = qualityLevel.value
+      try {
+        params.set(qualityProfile.def.id, 1)
+        params.set(qualityLevel.def.id, 2)
+        const finds = [...caverns.precompileMeshes()].find(mesh => (mesh.material as THREE.Material).name === 'cave-finds')
+        expect(finds?.geometry.index?.count).toBe(3)
+        expect(finds?.visible).toBe(false)
+        expect(finds?.receiveShadow).toBe(false)
+        expect(scene.getObjectById(finds!.id)).toBe(finds)
+      } finally {
+        params.set(qualityProfile.def.id, profile)
+        params.set(qualityLevel.def.id, level)
+      }
 
       const yeti = data.caverns!.find(c => c.yetiSanctuary)!
       const s = yeti.yetiSanctuary!
