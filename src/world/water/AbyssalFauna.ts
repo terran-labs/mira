@@ -973,10 +973,9 @@ export class AbyssalField {
   }
 
   /**
-   * Cut a chord across the occupied arc. A plane fixed to a parked hull takes
-   * out the velocity towards it and preserves the tangent. The side comes
-   * from the circuit centre, so a new viewer sees the same pass. Cut the
-   * deepest intrusion first, including when two hulls overlap on the course.
+   * Fold the occupied part of the ellipse into a dive. A stationary hull
+   * changes only this short arc, so different viewers can evaluate the
+   * whole pass from the same room time without remembering a turn.
    */
   private pass(m: Manta, cx: number, cz: number, x: number, y: number, z: number,
     stimuli: readonly FaunaStimulus[], previous: number): void {
@@ -991,34 +990,58 @@ export class AbyssalField {
       const k = clear / Math.sqrt(d2) - 1
       px += k * dx; py += k * dy; pz += k * dz
     }
-    for (let cut = 0; cut < stimuli.length; cut++) {
-      let push = 0, nx = 0, nz = 0
-      for (const s of stimuli) {
-        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius)) continue
-        const reach = s.radius + m.scale + 1
-        if (Math.abs(s.y - m.y) > reach + m.heave) continue
-        const hx = s.x - cx, hz = s.z - cz, d2 = hx * hx + hz * hz
-        const outer = Math.max(m.a, m.b) + reach + 1
-        if (!(d2 > 0 && d2 < outer * outer)) continue
-        // Ignore hulls in the open middle, well inside the orbit.
-        const u = (hx * m.ct + hz * m.st) / m.a, v = (hz * m.ct - hx * m.st) / m.b
-        if ((1 - Math.sqrt(u * u + v * v)) * Math.min(m.a, m.b) > reach) continue
-        const inv = 1 / Math.sqrt(d2), dx = hx * inv, dz = hz * inv
-        const over = (px - s.x) * dx + (pz - s.z) * dz + reach
-        // Ease the shoulder of the chord over two metres. A second plane
-        // only needs a correction if it still clips the clearance envelope.
-        const amount = cut === 0 && over > -1 && over < 1 ? (over + 1) ** 2 / 4 : over
-        if (amount > push || (amount === push && (dx > nx || (dx === nx && dz > nz)))) {
-          push = amount; nx = dx; nz = dz
-        }
+    let depth = 0, nx = 0, nz = 0, lift = 0
+    for (const s of stimuli) {
+      if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius + s.vx + s.vy + s.vz)) continue
+      const clear = s.radius + m.scale + .6
+      // Include the part of a landing or departure that crosses this arc,
+      // even when the vehicle has already lifted out of the wing's reach.
+      const lead = (clear + AVOID_MARGIN) / (Math.min(m.a, m.b) * Math.abs(m.rate))
+      const dy = s.y - m.y
+      if (Math.abs(dy) > clear + m.heave + Math.abs(s.vy) * lead) continue
+      const hx = s.x - cx, hz = s.z - cz, distance = Math.hypot(hx, hz)
+      if (!distance) continue
+      const dx = hx / distance, dz = hz / distance
+      const u = dx * m.ct + dz * m.st, v = dz * m.ct - dx * m.st
+      const span = Math.hypot(u * m.a, v * m.b)
+      const along = (px - cx) * dx + (pz - cz) * dz
+      const reach = clear + lead * Math.hypot(s.vx, s.vz)
+      if (Math.abs(distance - span) > reach) continue
+      // Exchange inward travel for depth. The derivative of this rounded
+      // corner is in [0,1], so a parked hull cannot accelerate the ray.
+      const over = clear - (span - along)
+      if (over <= -.6) continue
+      const amount = over < .6 ? (over + .6) ** 2 / 2.4 : over
+      const sign = dy < -m.heave ? 1 : -1
+      if (amount > depth || (amount === depth && (dx > nx || (dx === nx && (dz > nz || (dz === nz && sign < lift)))))) {
+        depth = amount; nx = dx; nz = dz; lift = sign
       }
-      if (!(push > 0)) break
-      px -= nx * push; pz -= nz * push
     }
+    px -= depth * nx; pz -= depth * nz; py += depth * lift
     if (px !== x || py !== y || pz !== z) {
       if (!isOceanWaterAt(this.water, px, pz)) { px = x; pz = z }
       const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
       py = Math.min(top, Math.max(this.water.heightAt(px, pz) + m.scale + .4, py))
+    }
+
+    // A hull outside the free ellipse can still block the dive. Check the
+    // actual destination against every hull, deepest first, after bed clamping.
+    for (let cut = 0; cut < stimuli.length; cut++) {
+      let push = 0, ax = 0, ay = 0, az = 0
+      for (const s of stimuli) {
+        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.radius)) continue
+        const dx = px - s.x, dy = py - s.y, dz = pz - s.z
+        const r = s.radius + m.scale + .1, d2 = dx * dx + dy * dy + dz * dz
+        if (!(d2 < r * r)) continue
+        const d = Math.sqrt(d2), gap = r - d
+        if (gap > push || (gap === push && (dx > ax || (dx === ax && (dz > az || (dz === az && dy > ay)))))) {
+          push = gap; ax = dx; ay = dy; az = dz
+        }
+      }
+      if (push <= 1e-9) break
+      const length = Math.hypot(ax, ay, az)
+      if (!length) py -= push
+      else { px += push * ax / length; py += push * ay / length; pz += push * az / length }
     }
 
     // A moving or departing hull can change the chord faster than the ray
@@ -1033,6 +1056,24 @@ export class AbyssalField {
       if (dt >= 0 && step2 > max2) {
         const k = Math.sqrt(max2 / step2)
         px = cx + m.lastX + k * dx; py = m.lastY + k * dy; pz = cz + m.lastZ + k * dz
+      }
+      // The first obstacle along the limited step wins, regardless of list
+      // order. Work in the hull's frame to include its travel between ticks.
+      let fraction = 1
+      const fromX = cx + m.lastX, fromZ = cz + m.lastZ
+      const sx = px - fromX, sy = py - m.lastY, sz = pz - fromZ
+      for (const s of stimuli) {
+        if (!(s.radius > 0) || s.presence === 0) continue
+        const qx = fromX - s.x + dt * s.vx, qy = m.lastY - s.y + dt * s.vy, qz = fromZ - s.z + dt * s.vz
+        const vx = sx - dt * s.vx, vy = sy - dt * s.vy, vz = sz - dt * s.vz
+        const approach = -(qx * vx + qy * vy + qz * vz)
+        if (!(approach > 0)) continue
+        const gap = qx * qx + qy * qy + qz * qz - (s.radius + m.scale) ** 2
+        const disc = approach * approach - (vx * vx + vy * vy + vz * vz) * gap
+        if (disc > 0 && gap >= 0) fraction = Math.min(fraction, gap / (approach + Math.sqrt(disc)))
+      }
+      if (fraction < 1) {
+        px = fromX + fraction * sx; py = m.lastY + fraction * sy; pz = fromZ + fraction * sz
       }
     }
     m.lastX = px - cx; m.lastY = py; m.lastZ = pz - cz; m.lastTime = this.time
