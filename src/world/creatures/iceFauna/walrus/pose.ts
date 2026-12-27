@@ -2,6 +2,7 @@ import * as T from 'three/webgpu'
 import { ease, tusk, type Walrus } from './body'
 import type { HaulOut } from './site'
 import type { WalrusPlace } from './day'
+import { paddleStrokes } from './paddles'
 
 const { sin, cos, sqrt, max } = Math
 const cl = T.MathUtils.clamp,
@@ -12,16 +13,18 @@ const angles = {
   // mid spine height, back, loin, shoulder, brisket, neck, nape, head. Absolute tangent angles.
   stand: [0.532, 0.016, -0.15, -0.29, -0.51, -0.64, -0.53, -0.075],
 
-  rest: [0.5, -0.06, -0.145, -0.19, -0.25, -0.23, -0.16, 0.01],
+  // Resting poses share the spine against the ice. The neck can lean
+  // against a neighbour without dragging the ribs along with it.
+  rest: [0.5, -0.07, -0.136, -0.24, -0.4, -0.33, -0.16, 0.01],
   nest: [0.5, -0.07, -0.136, -0.24, -0.4, -0.33, -0.24, -0.04],
-  lean: [0.53, -0.055, -0.113, -0.28, -0.49, -0.48, -0.36, -0.22],
+  lean: [0.5, -0.07, -0.136, -0.24, -0.4, -0.33, -0.43, -0.22],
   swim: [0, -0.05, -0.2, 0.02, 0.035, -0.12, -0.15, -0.03],
   ride: [0, 0.075, 0.1, -0.16, -0.26, -0.34, -0.33, -0.035],
 
   // Progress from the open lead to ice. The tips locate the first purchase.
   reach: [0, -0.49, -0.32, -0.72, -0.91, -1.01, -0.82, -0.24],
   plant: [0, -0.63, -0.45, -0.75, -0.87, -0.85, -0.72, 0.08],
-  pull: [0.375, -0.51, -0.57, -0.38, -0.443, -0.431, -0.36, 0.218],
+  pull: [0.51, -0.51, -0.57, -0.38, -0.443, -0.431, -0.36, 0.218],
   settle: [0.536, -0.15, -0.42, -0.27, -0.4, -0.46, -0.37, 0.085],
 }
 
@@ -137,6 +140,7 @@ export function* walrusMotion(m: Walrus) {
     e = new T.Euler()
   const turn = (id: string, x: number, y: number, z: number) =>
     ids[id].quaternion.multiply(adjust.setFromEuler(e.set(x, y, z, 'YZX')))
+  const plant = paddleStrokes(m)
   const end = tusk(m, 0, 1).sub(ids.head.userData.p)
   const pin = vec(),
     joint = vec()
@@ -156,15 +160,26 @@ export function* walrusMotion(m: Walrus) {
       sigh = p.rest * Math.pow(0.5 + 0.5 * sin(0.19 * t + index), 10)
     const grounded = T.MathUtils.lerp(a.height, b.height, p.blend)
     ids.centre.position.y = grounded * (1 - p.water) + 0.008 * breath + 0.016 * sigh
-    ids.rib.scale.set(1, 1 + 0.019 * breath + 0.025 * sigh, 1 + 0.016 * breath + 0.026 * sigh)
+    ids.rib.scale.set(1, 1 + 0.012 * breath + 0.016 * sigh, 1 + 0.008 * breath)
     const wave = p.water * sin(t * 1.68 + index)
     turn('back', 0, wave * 0.065, 0)
     turn('hips', 0, wave * 0.105, 0)
     turn('rump', 0, wave * 0.066, 0)
+    // On a long shallow shelf the hips run aground before the front
+    // paddles have finished the pull. Keep the bend on a steep lip only.
+    if (p.rest < 1 && p.water < 1) {
+      const x = p.x + 0.8 * scale * cos(p.yaw),
+        z = p.z - 0.8 * scale * sin(p.yaw)
+      const shelf = (h.sea + h.floor(x, z) - p.y) / scale
+      const height = ids.centre.position.y - shelf
+      const back = T.MathUtils.lerp(angles[p.from][1], angles[p.to][1], p.blend)
+      const level = cl((0.43 * m.girth - height) / 0.8, -0.7, 0.35)
+      turn('back', 0, 0, max(0, level - back) * (1 - p.water) * (1 - p.rest))
+    }
     const attention = 0.08 * sin(0.33 * t + index) + look
-    turn('chest', 0, 0.09 * attention, 0)
-    turn('neck', 0, 0.26 * attention, -sigh * 0.05)
-    turn('nape', 0.06 * attention, 0.3 * attention, -0.025 * breath)
+    turn('chest', 0, 0.09 * attention * (1 - p.rest), 0)
+    turn('neck', 0, 0.26 * attention * (1 - p.rest), 0)
+    turn('nape', 0.06 * attention, (0.3 + 0.35 * p.rest) * attention, -0.025 * breath - sigh * 0.05)
     turn('head', 0.11 * attention, 0.35 * attention, 0.03 * cos(0.32 * t + index))
     turn('jaw', 0, 0, sigh * 0.08)
     // Lower the brisket onto the tusks during the pull. Solve around
@@ -191,12 +206,7 @@ export function* walrusMotion(m: Walrus) {
       turn('lip' + s, 0, 0.014 * s * breath, 0.016 * cos(0.9 * t))
       turn('fore' + s, s * 0.07 * wave, 0, -0.18 * p.stroke)
       turn('aftW' + s, 0.065 * wave, 0, 0.15 * wave * s)
-      // Scratch on the free side of the heap, keeping the inner paddles tucked.
-      if (index === 1 || s !== (index === 0 ? -1 : 1) || index === 2) continue
-      const scratch = p.rest * Math.pow(0.5 + 0.5 * cos(0.105 * t + index), 18)
-      turn('fore' + s, -0.29 * s * scratch, 0, -0.27 * scratch)
-      turn('foreE' + s, 0.12 * s * scratch, 0, -0.73 * scratch)
-      turn('foreW' + s, 0, 0.16 * s * scratch, 0.35 * scratch * sin(5 * t))
     }
+    plant(p, h, t)
   }
 }

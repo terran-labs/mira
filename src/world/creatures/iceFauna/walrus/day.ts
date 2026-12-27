@@ -110,20 +110,19 @@ export function walrusAt(h: HaulOut, i: number, seconds: number, p: WalrusPlace)
   // A broad half circle keeps the calf aboard as they turn for shore.
   u -= 1.42 * sin(PI * circle)
   v -= side * 1.34 * (1 - cos(PI * circle)) * (1 - sat(55, 69, t))
+  // The middle cow stays planted. Her neighbours make room on their
+  // own way out, and the calf leans from the neck instead of sliding.
   if (cow) {
-    // Follow the departing shoulder a little, then shuffle back for the return.
-    const move = (s: number) => sat(1, 7, s) * (1 - sat(92, 103, s))
-    v = 0.025 * (move((t + HALF) % ROUND) - move(t))
-    // The cow moves lengthways too so her inner wrist is clear.
-    u += 0.12 + 0.24 * step(t / HALF)
+    v = 0
+    u += 0.12
   }
   if (calf) {
     const spread = sat(3, 10, t) * (1 - sat(102, 110, t))
     const around = sat(89, 94, t) * (1 - sat(103, 108, t))
     // Swing out of the way before coming in to lean against her side.
     const close = sat(23, 27, t) * sat(74, 70, t)
-    v += (0.656 + 0.018 * step(t / 15)) * cos((p.ride * PI) / 2) + 0.56 * spread * (1 - close) + 1.145 * around
-    u += 0.12 + 0.07 * step((8 * t) / HALF)
+    v += 0.656 * cos((p.ride * PI) / 2) + 0.56 * spread * (1 - close) + 1.145 * around
+    u += 0.12
   }
   p.x = wrapCoord(h.x + u * h.nx - v * h.nz, h.size)
   p.z = wrapCoord(h.z + u * h.nz + v * h.nx, h.size)

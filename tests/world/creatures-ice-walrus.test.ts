@@ -71,6 +71,48 @@ it('keeps the high and low detail skins on the same joints through a climb', () 
   }
 })
 
+it('keeps each planted paddle and the resting belly on the same patch of ice', () => {
+  // A succession of small moves can drag a flipper several metres.
+  // Compare with touchdown, not just the previous frame.
+  for (const [i, scale] of sizes.entries()) {
+    const m = walrusSkeleton(i),
+      animate = drain(walrusMotion(m)),
+      p = place()
+    const pads = ['foreW1', 'foreW-1', 'aftW1', 'aftW-1'].map((name) => ({
+      bone: m.ids[name],
+      last: undefined as { x: number; z: number } | undefined,
+    }))
+    let bed: { x: number; z: number } | undefined
+    let planted = false
+    for (let frame = 0; frame <= ROUND * 20; frame++) {
+      const t = frame / 20
+      walrusAt(bank, i, t, p)
+      m.root.position.set(p.x, p.y, p.z)
+      m.root.rotation.y = p.yaw
+      animate(p, t, 0, bank)
+      m.root.updateMatrixWorld(true)
+      if (p.rest === 1) {
+        bed ??= { x: p.x, z: p.z }
+        if (Math.hypot(p.x - bed.x, p.z - bed.z) > 0.01) throw Error(m.root.name + ' drifted at rest at ' + t)
+      } else bed = undefined
+      for (const pad of pads) {
+        const v = pad.bone.matrixWorld.elements,
+          x = v[12],
+          z = v[14]
+        // The underside sits six centimetres below the full-sized wrist.
+        if (bank.floor(x, z) < 0 || v[13] > 0.062 * scale) {
+          pad.last = undefined
+          continue
+        }
+        planted = true
+        pad.last ??= { x, z }
+        if (Math.hypot(x - pad.last.x, z - pad.last.z) > 0.05) throw Error(m.root.name + ' slid on ' + pad.bone.name + ' at ' + t)
+      }
+    }
+    expect(planted, m.root.name).toBe(true)
+  }
+})
+
 it('slides until the shelf drops away and finds its feet again in the shallows', () => {
   // At the same point in a stroke, the calf can swim where an adult still touches.
   for (const t of [23.5, 75]) {

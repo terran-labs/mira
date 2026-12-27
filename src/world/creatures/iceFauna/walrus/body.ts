@@ -476,9 +476,11 @@ function* sculpt(m: Walrus, lod: number): Generator<SliceStep, T.BufferGeometry>
             ),
           )
           const parent = hind ? 'hips' : 'chest'
-          const lower = ease(-0.01, wristAt, l),
+          // Finish the bend above the sole. Once the paddle bears weight,
+          // the moving elbow must not drag the skin underneath the wrist.
+          const lower = ease(-0.01, wristAt * 0.86, l),
             start = ease(-0.144, 0.11, l),
-            endGrip = ease(elbow - 0.036, wristAt + 0.131, l)
+            endGrip = ease(elbow - 0.036, wristAt, l)
           const weight: Grip =
             l < elbow - 0.036
               ? [
