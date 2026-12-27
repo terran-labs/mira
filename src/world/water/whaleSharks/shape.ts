@@ -107,6 +107,9 @@ export function* sharkSteps(level: number, build: number, rig: SharkRig): Genera
   vertical(.927, 1, .5, [6, 3, 1], -1, .001, .132, .117, .044, .012, true)
 
   const shares: Shares = new Map()
+  // Only the centre at the back of the mouth follows both jaws. The
+  // vertex directly above it on the rim is on the midline too.
+  const throat = -2
   function add(bone: THREE.Group, weight: number) {
     if (weight > 0) shares.set(bone, weight + (shares.get(bone) ?? 0))
   }
@@ -125,9 +128,9 @@ export function* sharkSteps(level: number, build: number, rig: SharkRig): Genera
       // Fade the jaw around the lip rather than at a fixed width. The
       // narrow and broad builds then open without pulling the eyes down.
       const open = level === 0
-        ? smooth(abs(v), .226 + .058 * smooth(station, 0, .035), .413 - .027 * smooth(station, 0, .045))
+        ? smooth(abs(v), .226 + .058 * smooth(station, 0, .035), .431 - .045 * smooth(station, 0, .045))
         : smooth(abs(v), .231 + .052 * smooth(station, 0, .035), .369 + .014 * smooth(station, 0, .045))
-      const lower = (span < -.9 && x === 0 ? .52 : open) * (1 - smooth(station, .066, .239))
+      const lower = (span === throat ? .52 : open) * (1 - smooth(station, .066, .239))
       const g = smooth(station, .158, .19) * (1 - smooth(station, .229, .256)) * smooth(abs(x), .063, .117) * (1 - lower)
       add(jaw, lower)
       add(gills[x > 0 ? 1 : 0], g)
@@ -196,7 +199,7 @@ export function* sharkSteps(level: number, build: number, rig: SharkRig): Genera
 
   const last = rows.length - 1
   const tip = put(0, 0, 1.004, 0, 0, 0)
-  const lip = put(0, level === 2 ? -.005 : -.004, level === 2 ? 0 : .062, 0, 0, -1)
+  const lip = put(0, level === 2 ? -.005 : -.004, level === 2 ? 0 : .062, 0, 0, throat)
   const ring: number[] = []
   for (let j = 0; j < n; j++) {
     const at = id(0, j)

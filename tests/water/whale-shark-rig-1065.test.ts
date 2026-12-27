@@ -78,6 +78,33 @@ describe('whale shark skeleton', () => {
     skin.dispose()
   })
 
+  it('opens the lower jaw without dragging the roof down into a tooth', () => {
+    const rig = sharkRig()
+    const skin = new InstanceSkin(rig.root, rig.bones, 1)
+    const g = buildSharkGeometry(0, 2)
+    const mesh = new T.SkinnedMesh(g)
+    mesh.bind(skin.skeleton, new T.Matrix4())
+    const { position, sharkSurf } = g.attributes
+    const rim = Array.from({ length: position.count }, (_, i) => i)
+      .filter(i => sharkSurf.getW(i) < -.9 && position.getZ(i) > .47)
+    const upper = rim.filter(i => Math.abs(sharkSurf.getY(i)) < .18)
+    const lower = rim.filter(i => Math.abs(sharkSurf.getY(i)) > .42)
+    const sample = (feeding: number) => {
+      rig.pose(4.45, .8, 1, 0, 0, feeding, 0, 0, 0)
+      skin.write(0)
+      return (i: number) => mesh.applyBoneTransform(i, new T.Vector3().fromBufferAttribute(position, i)).y
+    }
+    expect(upper.length).toBeGreaterThan(2)
+    expect(lower.length).toBeGreaterThan(0)
+    const closed = rim.map(sample(0)), open = rim.map(sample(1))
+    const movement = (i: number) => closed[rim.indexOf(i)] - open[rim.indexOf(i)]
+    expect(Math.min(...lower.map(movement))).toBeGreaterThan(.005)
+    expect(Math.max(...upper.map(i => Math.abs(movement(i))))).toBeLessThan(.001)
+    g.dispose()
+    ;(mesh.material as T.Material).dispose()
+    skin.dispose()
+  })
+
   it('draws on WebGPU and WebGL 2 with the same inputs before and after covered entry', () => {
     const sharks = new WhaleSharks(new T.Scene(), {
       plan: () => emptyPlan({ seed: 1, size: 2048, sea: 0 }),
