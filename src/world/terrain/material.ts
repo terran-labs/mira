@@ -25,7 +25,10 @@ import { skipInNormalsPrePass } from '../../core/prePassSkip'
 import { applyCurve } from '../curve'
 import { paletteFor } from './palettes'
 import { LOOK_GLACIAL, type GlacialFieldPhases } from './glacialFields'
-import { glacialBareGround, glacialInhomogeneity, glacialMilkyIce, glacialSignals, glacialSurface } from './glacialMaterial'
+import { GLACIAL_ROCK_LOOK } from './glacialGround'
+import {
+  glacialHoldNode, glacialInhomogeneity, glacialLand, glacialMilkyIce, glacialRock, glacialSignals, glacialSnowColour, glacialSurface,
+} from './glacialMaterial'
 import type { GroundReading } from './clipmapField'
 import { acrossWind, sastrugi } from './sastrugi'
 import { setSnowIndentWorldSize, snowIndentSlopeNode } from './snowIndents'
@@ -72,7 +75,7 @@ import {
 import { caveAccessAt, daylightAt } from '../sky/terminatorNodes'
 import { caveInside, caveMinimumRadiance, setTerrainSkyHeight } from './caves/skyAccessNodes'
 import { graniteSurfaceNodes, outdoorMinimum } from './alpineCliffs/surface'
-import { SNOW_SHARE, SNOW_TINT, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
+import { SNOW_SHARE, SNOW_TINT, subsurfaceU, WET_FEATHER, WET_FULL_SHARE, WET_GAIN, WET_POWER, WET_REACH, WET_REACH_LEAST, WET_ROUGHNESS, WET_UNDER_FROM, WET_UNDER_GONE, useSubsurfaceLighting, wetShoresActive, wetShoresSetting } from './surfaceLook'
 import { waterSeaFrozen } from '../water/params'
 import { useAdaptiveRoughEnvironment } from './vegBlend'
 import { levelNumber, presetCell, qualityLevel, qualityProfile, resolvedQualityProfile } from '../../core/quality'
@@ -2934,6 +2937,27 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curDrift: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
 
+  /**
+   * Thin snow on a Glacial cliff: a cap on the top of each bed, broken along its length, and powder caught in the
+   * rock just past where the ground stops holding (#1441). Drawn only: it is not cover, and nothing underfoot reads it.
+   */
+  const ledgeSnow = (land: GroundNode, withGeo: boolean): GroundNode => Fn(() => {
+    const out = float(0).toVar()
+    const slope = terrainSlope.toVar(), grain = float(mid).mul(0.6).add(float(fine).mul(0.5)).toVar()
+    const bed = withGeo ? vec4(curGeo.bed).toVar() : null, parting = withGeo ? float(vec4(curGeo.mark).z).toVar() : null
+    If(land.greaterThan(0.001).and(slope.greaterThan(0.2)).and(slope.lessThan(0.86)), () => {
+      const cling = smoothstep(0.05, 0.6, grain.add(bakedCavity.max(0).mul(0.4))).mul(float(1).sub(smoothstep(0.38, 0.58, slope))).mul(0.55)
+      out.assign(cling)
+      if (bed && parting) {
+        const cap = smoothstep(0.62, 0.9, bed.x.fract()).mul(bed.y).mul(bed.z).mul(float(1).sub(parting))
+          .mul(smoothstep(-0.4, 0.3, grain)).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
+        out.assign(max(out, cap))
+      }
+      out.mulAssign(land)
+    })
+    return out
+  })().toVar()
+
   const buildColour = (
     withGeo = geologyOn, withSnow = biomeSnow, withAlpine = biomeAlpine, withRouteLook = biomeRouteLook,
     withMars = biomeMars, isLeanMobile = leanMobile, withDecking = includeDecking, withTrack = biomeTrack,
@@ -3305,7 +3329,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (glacial) {
         out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
-        out.assign(mix(out, glacial.iceColour, glacial.ice))
+        out.assign(glacialLand(out, glacial.snowColour, glacial.iceColour, glacial.snow, glacial.ice, ledgeSnow(glacial.rockCoverage, withGeo)))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))
@@ -3342,10 +3366,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     if (useSnowSss()) {
       useSubsurfaceLighting(material, base.snow.mul(float(1).sub(curRoadPad.paved)).mul(SNOW_SHARE), SNOW_TINT, true)
     } else {
+      const glowing = rich && curGlacial && !leanMobile
       material.setupLightingModel = rich && curGlacial
         ? curGlacial.setupLightingModel
         : THREE.MeshStandardNodeMaterial.prototype.setupLightingModel
-      delete (material as unknown as { __miraSubsurface?: unknown }).__miraSubsurface
+      const lit = material as unknown as { __miraSubsurface?: { grazing: boolean; active: GroundNode } }
+      if (glowing) lit.__miraSubsurface = { grazing: true, active: subsurfaceU }
+      else delete lit.__miraSubsurface
     }
   }
   // three asks for this at every draw and keeps drawing the old shader while the answer is the same, so it must change
@@ -3517,7 +3544,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     const snowIndent = curSnowIndent
     const withGlacial = (r: GroundNode) => {
       const ground = glacial
-        ? mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), glacial.iceRoughness, glacial.ice)
+        ? mix(mix(mix(r, glacial.rockRoughness, glacial.rockCoverage), float(glacial.snowRoughness), glacial.held),
+          glacial.iceRoughness, glacial.ice)
         : r
       const crust = drift ? mix(ground, drift.w, drift.z) : ground
       const packed = snowIndent ? mix(crust, float(0.52), snowIndent.z.mul(0.25)) : crust
@@ -3815,7 +3843,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     // On Mars with marsRealism active, marsWallRelief supplies smooth C-infinity stepped strata relief without
     // fract() derivative spikes on overhang bevels or horizontal cliff striping on tilted fallen slabs.
     const bedRelief = withMars ? uGeologyRelief.mul(float(1).sub(uMarsRealism.clamp(0, 1)))
-      : glacial ? uGeologyRelief.mul(0.38) : uGeologyRelief
+      : glacial ? uGeologyRelief.mul(0.8) : uGeologyRelief
     let terrainHeight: GroundNode = withGeo ? height.mul(uRelief).add(curGeo.ledge.mul(bedRelief)) : height.mul(uRelief)
     if (withGeo && curBed && !bedBlocks) {
       const deep = invHermite(worldFoot, FAULT_CRACK.deepFrom, 1 / (FAULT_CRACK.deepGone - FAULT_CRACK.deepFrom)).mul(FAULT_CRACK.deep)
@@ -3827,7 +3855,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       terrainHeight = terrainHeight.add(float(curGraniteFace.w).mul(ascentStone.w).mul(uCliffRelief).mul(uRelief))
     }
     const totalH = (glacial
-      ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87))).add(glacial.relief)
+      ? terrainHeight.mul(float(1).sub(glacial.ice.mul(0.87)).sub(glacial.snow.mul(0.8))).add(glacial.relief)
       : terrainHeight
     ).toVar()
     const dH = vec2(totalH.dFdx(), totalH.dFdy()).toVar()
@@ -4140,13 +4168,13 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curGlacial = naturalLand
         ? glacialSurface(
           p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
-          sunDir, naturalLand, vec2(mid, fine), camDist, leanMobile,
+          sunDir, naturalLand, vec3(big, mid, fine), bakedCavity, pN.xz, worldFoot, leanMobile,
         )
         : null
       const curSnowNode = biomeSnow ? base.snow : null
-      // Glacial has no altitude snow. Only its opaline fields carry powder (#727).
+      // Glacial's snow follows slope, not altitude, and its ridges run on over the opal ice (#727, #1441).
       // Alpine uses the same snow cover as tyre marks, including Sierra's scoured slopes.
-      const cover = curGlacial ? curGlacial.ice.mul(natural) : biomeAlpine && curSnowNode ? curSnowNode.mul(bareGround) : null
+      const cover = curGlacial ? curGlacial.held.mul(natural) : biomeAlpine && curSnowNode ? curSnowNode.mul(bareGround) : null
       curDrift = cover ? sastrugi(pN.xz, cover, surfaceNormal.y, cameraPosition.sub(p), camDist, worldFoot, mid, fine, sunDaylight) : null
       // Skip 8-slot unrolled snow-indent storage shader on lean mobile tiers (Minimal..High)
       // to avoid ~17 KB / +50 branch WGSL bloat that regresses mobile cold-load compile time (#1286).
@@ -4163,7 +4191,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
         curLookAux = biomeRouteLook ? makeLookAux(curSnowNode ?? float(0), curLookPat, includeDecking, curRoadPad.padMask, curRoadPad.roadAlong, roadWeather) : vec4(0.8, 0, 0, 0)
       }
       const effectiveGeo = geologyOn && !usePbrAlpine
-      curGeo = effectiveGeo ? makeGeologyNodes(curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
+      curGeo = effectiveGeo ? makeGeologyNodes(curGlacial ? curGlacial.held : curSnowNode, biomeAlpine, curRoadPad.paved, geoTier2, curAscentGranite?.w) : curGeo
       curMarsSignal = biomeMars ? makeMarsSignal(curSnowNode, base.rockAmount, curRoadPad.paved) : vec4(0, 0, 0, 0)
       // Both Fire and the old Obsidian look use the same deposits as the root planner.
       const volcanicGround = biomeKalraith || biomeSeam
@@ -4374,8 +4402,8 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       syncVolcanicAccent()
       syncMarsRealism()
       const nextGlacial = look === LOOK_GLACIAL
-      // Share the Moon's regolith palette, including the response of steep exposed rock.
-      const groundLook = nextGlacial ? 7 : look
+      // The rock under Glacial's snow is the Moon's grey, cooled to slate, in Glacial's own beds (#1441).
+      const groundLook = nextGlacial ? GLACIAL_ROCK_LOOK : look
       const original = paletteFor(look)
       const c = nextGlacial ? paletteFor(groundLook) : original
       for (const k in pal) pal[k as keyof typeof pal].value.setHex(c[k as keyof typeof pal])
@@ -4391,16 +4419,11 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       applyRoadStyle()
       accentMode.value.set(c.accent ? 1 : 0, c.accentShore, c.sparkle)
       gloss.value = c.gloss
-      const rock = geologyStyle(groundLook)
-      bedLook = groundLook
+      const rock = geologyStyle(look)
+      bedLook = look
       applyBedBreak()
-      if (nextGlacial) {
-        geologyRock.value.set(rock.bed, rock.tone * 0.48, rock.parting * 0.38, rock.cast)
-        geologyDust.value.set(rock.silt * 0.46, rock.ribs * 0.45)
-      } else {
-        geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
-        geologyDust.value.set(rock.silt, rock.ribs)
-      }
+      geologyRock.value.set(rock.bed, rock.tone, rock.parting, rock.cast)
+      geologyDust.value.set(rock.silt, rock.ribs)
       const prof = ROAD_PROFILES[look] ?? ROAD_PROFILES[0]
       roadProfile.value.set(prof[0], prof[1], prof[2], prof[3])
       if (lavaSea) pal.shore.value.setHex(0x140a08)
@@ -4769,8 +4792,10 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       if (layers.glacial) {
         If(uGlacial.greaterThan(0.5), () => {
           const signals = glacialSignals(at.xz.mul(uInvWorldSize), uGlacialPhases, smoothstep(0, 1, above)).toVar()
-          const bare = glacialBareGround(signals.y, vec2(mid, fine), cameraPosition.sub(at).length())
-          out.assign(mix(out.mul(bare.tint).mul(bare.balance), glacialMilkyIce(glacialInhomogeneity(signals)), signals.x))
+          const rock = glacialRock(signals.x.add(signals.y), vec2(mid, fine))
+          const held = glacialHoldNode(float(1).sub(n.y), big, mid, fine, reading.cavity).toVar()
+          out.assign(glacialLand(out.mul(rock.tint).mul(rock.balance), glacialSnowColour(n, sunDir, big, mid, fine, reading.cavity),
+            glacialMilkyIce(glacialInhomogeneity(signals)), signals.y.mul(held), signals.x.mul(held), float(0)))
         })
       }
       return out

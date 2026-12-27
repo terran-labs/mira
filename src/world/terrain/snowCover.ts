@@ -11,6 +11,7 @@
  *  - Sierra shelf snow (`sierraStone.ts:sierraShelfSnow`) when granitic Alpine has `zones.snow = 0`
  *  - Sierra relief-3 snow (`sierraStone.ts:sierraLandColour` snowLand)
  *  - Alpine Ascent snow (`alpineAscentMaterial.ts:ascentSnow` + `ascentRoadWeather`)
+ *  - Glacial's snow and the hold it shares with its opal ice (`glacialMaterial.ts:glacialHoldNode`, #1441)
  *  - Classic snow (`material.ts:ground` smoothstep + 4-octave world-space noise + slope band)
  *
  * Both GPU noise backends are mirrored verbatim:
@@ -20,6 +21,7 @@
  */
 import { ZONE_ASPECT, ZONE_BANDS, ZONE_WIND } from './elevationZones'
 import { LOOK_GLACIAL } from './glacialFields'
+import { GLACIAL_HOLD, glacialHold } from './glacialGround'
 import { ROAD_WIDTH } from './roadConstants'
 
 /** Drawn snow cover share above which the ground behaves as `'snow'` for dust, marks, sound and grip. */
@@ -358,6 +360,24 @@ export interface TerrainSnowQuery {
   zoneSnowAspect: number
   zoneSnowHold: number
   zoneWindScour: number
+  /** Glacial only: the glacier's field here (`sampleGlacialField`), and how far the ground is out of the sea, both 0 to 1. */
+  glacialField?: number
+  glacialLand?: number
+}
+
+/** The share of Glacial's ground that holds snow or ice at a point, with the noise its shader draws. */
+export function glacialHeldCover(q: TerrainSnowQuery): number {
+  const land = q.glacialLand ?? 1, slope = 1 - q.ny
+  // Noise cannot move ground this level or this steep.
+  if (slope <= GLACIAL_HOLD.wanderFrom || slope >= GLACIAL_HOLD.cliff) return glacialHold(slope) * land
+  const x = q.x + q.seamShiftX, z = q.z + q.seamShiftZ, y = q.y, f16 = q.useF16
+  return glacialHold(
+    slope,
+    shaderNoise3(x * 0.012, y * 0.012, z * 0.012, f16),
+    shaderNoise3(x * 0.09, y * 0.09, z * 0.09, f16),
+    shaderNoise3(x * 0.7, y * 0.7, z * 0.7, f16),
+    q.cavity,
+  ) * land
 }
 
 /**
@@ -366,7 +386,9 @@ export interface TerrainSnowQuery {
  * noise call whenever the point is outside the shader's height/slope envelope.
  */
 export function evalTerrainSnowCover(q: TerrainSnowQuery): number {
-  if (q.look === LOOK_GLACIAL || !(q.snowHeight < 10000)) return 0
+  // Glacial's snow lies by slope alone, wherever its glacier does not.
+  if (q.look === LOOK_GLACIAL) return glacialHeldCover(q) * (1 - (q.glacialField ?? 0))
+  if (!(q.snowHeight < 10000)) return 0
   const y = q.y
   const ny = q.ny
   const slope = 1 - ny

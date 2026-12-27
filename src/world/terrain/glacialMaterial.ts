@@ -1,13 +1,20 @@
 import * as THREE from 'three/webgpu'
 import { Fn, If, color, dot, float, max, mix, normalView, smoothstep, vec2, vec3, vec4 } from 'three/tsl'
 import { GLACIAL_FIELD } from './glacialFields'
-import { GLACIAL_GROUND } from './glacialGround'
+import { GLACIAL_GROUND, GLACIAL_HOLD } from './glacialGround'
+import { ZONE_WIND } from './elevationZones'
 import type { GroundNode } from './material'
+import { SNOW_SHARE, SNOW_TINT, SubsurfaceLighting } from './surfaceLook'
+import { fastNoise3 } from '../../core/shaderF16'
 
 // The existing directional light already includes the car and land shadows.
 // No contribution from the sky, lamps or headlights belongs in this flash.
-class IceLighting extends THREE.PhysicalLightingModel {
-  constructor(private readonly reflection: GroundNode) { super() }
+// `held` is the share of snow and ice, which take light a little past the terminator and glow
+// where a low sun skims them (#430), or null where that is left out (a phone up to High).
+class IceLighting extends SubsurfaceLighting {
+  constructor(private readonly reflection: GroundNode, held: GroundNode | null) {
+    super(held ? held.mul(SNOW_SHARE) : null, SNOW_TINT, true)
+  }
 
   override direct(input: GroundNode, builder: THREE.NodeBuilder): void {
     super.direct(input, builder)
@@ -81,29 +88,88 @@ export const glacialMilkyIce = (inhomogeneity: GroundNode): GroundNode =>
 
 /** The ice's roughness where nothing has cracked it. */
 export const GLACIAL_ICE_ROUGHNESS = 0.46
+/** Dry snow: matt, with a soft sheen toward a low sun. The ridges at the wheels set their own. */
+export const GLACIAL_SNOW_ROUGHNESS = 0.62
 
-/** What bare ground makes of the palette under it: `tint` its darkening, `balance` its warmth, and its roughness. */
-export function glacialBareGround(bare: GroundNode, regolith: GroundNode, distance: GroundNode) {
+/** The share of the ground that holds snow or ice: glacialGround.ts `glacialHold`, term for term. */
+export const glacialHoldNode = (slope: GroundNode, big: GroundNode, mid: GroundNode, fine: GroundNode, hollow: GroundNode): GroundNode => {
+  const H = GLACIAL_HOLD, lean = float(slope)
+  const wander = smoothstep(H.wanderFrom, H.wanderTo, lean)
+  const s = lean.add(wander.mul(float(big).mul(H.big).add(float(mid).mul(H.mid)).add(float(fine).mul(H.fine)).sub(float(hollow).clamp(-1, 1).mul(H.hollow))))
+  return float(1).sub(smoothstep(H.full, H.none, s)).mul(float(1).sub(smoothstep(H.steep, H.cliff, lean)))
+}
+
+/** Snow: white in sun, blue in its own shade, a little duller where the wind has packed it and bluer in a hollow. */
+export const glacialSnowColour = (normal: GroundNode, sun: GroundNode, big: GroundNode, mid: GroundNode, fine: GroundNode, hollow: GroundNode): GroundNode => {
+  const G = GLACIAL_GROUND
+  const lit = smoothstep(-0.15, 0.55, dot(vec3(normal), vec3(sun)))
+  const sunlit = mix(vec3(...G.snowPacked), vec3(...G.snowFresh), smoothstep(-0.4, 0.6, float(fine)))
+  const crust = smoothstep(-0.1, 0.8, float(mid).mul(0.6).add(float(big).mul(0.6)))
+  return mix(vec3(...G.snowShade), sunlit, lit)
+    .mul(vec3(1, 1, 1).sub(vec3(...G.crust).mul(crust)))
+    .mul(vec3(1, 1, 1).sub(vec3(...G.hollow).mul(float(hollow).clamp(0, 1))))
+}
+
+/** The three laid together. `dust` is the thin snow on a cliff's ledges, drawn over the rock and never counted as cover. */
+export const glacialLand = (rock: GroundNode, snowColour: GroundNode, iceColour: GroundNode, snow: GroundNode, ice: GroundNode, dust: GroundNode): GroundNode =>
+  mix(vec3(rock), snowColour, dust).mul(float(1).sub(snow).sub(ice)).add(vec3(snowColour).mul(snow)).add(vec3(iceColour).mul(ice))
+
+/** What the land makes of the palette's rock: `tint` its tone, `balance` its cool slate, and its roughness. */
+export function glacialRock(land: GroundNode, regolith: GroundNode) {
   const ash = smoothstep(-0.54, 0.53, regolith.x.mul(0.85).add(regolith.y.mul(0.85))).toVar()
   // About the former mean tone (ash near 0.5, fine noise near 0), with a quarter of its broad blotches
   // and a quarter of its grain relief: the Moon palette's own variation and the craters carry the rest.
-  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.dryTone)
-  const near = float(1).sub(smoothstep(20, 100, distance))
-  const mineralBalance = mix(vec3(...GLACIAL_GROUND.balanceFar), vec3(...GLACIAL_GROUND.balanceNear), near)
+  const dryTone = ash.sub(0.5).mul(0.30).add(regolith.y.mul(0.12)).mul(0.25).add(GLACIAL_GROUND.rockTone)
   return {
-    tint: float(1).add(bare.mul(dryTone.sub(1))),
-    balance: mix(vec3(1), mineralBalance, bare),
+    tint: float(1).add(land.mul(dryTone.sub(1))),
+    balance: mix(vec3(1), vec3(...GLACIAL_GROUND.rockBalance), land),
     roughness: float(0.84).add(ash.mul(0.11)),
   }
 }
 
-/** Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps. */
+/**
+ * Wind drifts, out to where a pixel spans them: long whalebacks lying along the wind, and on a full
+ * shader the shorter ridges cut across their backs. Metres of height, and a crest's paleness. The
+ * decimetre ridges at the wheels are sastrugi.ts.
+ */
+const windDrifts = (at: GroundNode, cover: GroundNode, foot: GroundNode, lean: boolean): GroundNode => Fn(() => {
+  const out = vec2(0).toVar()
+  const [wx, wz] = ZONE_WIND
+  const far = float(1).sub(smoothstep(0.5, 1.5, foot)).toVar()
+  If(cover.greaterThan(0.001).and(far.greaterThan(0.001)), () => {
+    const along = float(at.dot(vec2(wx, wz))).toVar(), across = float(at.dot(vec2(-wz, wx))).toVar()
+    const back = float(fastNoise3(vec3(along.mul(0.05), across.mul(0.15), 3.1))).toVar()
+    // Rounded backs meeting in a sharp trough read as dunes; a crest line reads as wind-cut snow.
+    const crest = float(1).sub(smoothstep(0, 0.55, back.abs())).toVar()
+    const height = crest.mul(0.30).add(back.mul(0.22)).mul(far).toVar()
+    const pale = crest.mul(far).toVar()
+    if (!lean) {
+      const near = float(1).sub(smoothstep(0.14, 0.45, foot)).toVar()
+      If(near.greaterThan(0.001), () => {
+        const ridge = float(fastNoise3(vec3(along.mul(0.17).add(back.mul(0.9)), across.mul(0.62), 9.4))).toVar()
+        const lip = float(1).sub(smoothstep(0, 0.42, ridge.abs()))
+        height.addAssign(lip.mul(0.075).add(ridge.mul(0.05)).mul(near))
+      })
+    }
+    out.assign(vec2(height, pale).mul(cover))
+  })
+  return out
+})().toVar()
+
+/**
+ * Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps.
+ * `noises` is the shared broad, mid and fine noise, `hollow` the baked cavity, `at` the ground's
+ * place for its noise in metres and `foot` the metres a pixel spans.
+ */
 export function glacialSurface(
-  uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode,
-  sun: GroundNode, land: GroundNode, regolith: GroundNode, distance: GroundNode, lean: boolean,
+  uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode, sun: GroundNode, land: GroundNode,
+  noises: GroundNode, hollow: GroundNode, at: GroundNode, foot: GroundNode, lean: boolean,
 ) {
   const field = GLACIAL_FIELD
   const signals = glacialSignals(uv, phases, land).toVar()
+  const regolith = noises.yz
+  const held = glacialHoldNode(float(1).sub(vec3(normal).y), noises.x, noises.y, noises.z, hollow).toVar()
+  const ice = signals.x.mul(held).toVar(), snow = signals.y.mul(held).toVar()
 
   const layers = Fn(() => {
     const flow = signals.w.mul(7).add(signals.z.mul(5)).toVar()
@@ -225,26 +291,32 @@ export function glacialSurface(
     return mix(cleaved, color(0x1e5870), layers.y.mul(0.80))
   })()
 
-  // The Moon palette still supplies the rock's base. Powder and darker exposed material vary
-  // through the shared terrain noise, with a restrained warm albedo bias under the cold sky.
-  const bare = signals.y
-  const tone = glacialBareGround(bare, regolith, distance)
-  const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(bare).mul(0.25)
+  // The Moon palette supplies the rock's grey, varied by the shared terrain noise and cooled to slate (#1441).
+  const tone = glacialRock(land, regolith)
+  const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(float(land).sub(ice).sub(snow)).mul(0.25)
+  const drifts = windDrifts(at, snow, foot, lean)
+  // The Moon's craters stay under the snow as soft bowls, their rims a shade paler and their floors a shade bluer.
+  const snowColour = glacialSnowColour(normal, sun, noises.x, noises.y, noises.z, hollow)
+    .mul(float(1).add(rock.y.mul(0.35)).add(drifts.y.mul(0.03)).sub(0.015)).min(1).toVar()
   return {
-    ice: signals.x,
+    ice,
+    snow,
+    held: ice.add(snow).toVar(),
     iceColour,
-    relief: rock.x.add(grainHeight).add(layers.z.mul(signals.x)),
+    snowColour,
+    relief: rock.x.add(grainHeight).add(drifts.x).add(layers.z.mul(ice)),
     rockTint: tone.tint.add(rock.y),
     rockBalance: tone.balance,
-    rockCoverage: bare,
+    rockCoverage: land,
     rockRoughness: tone.roughness,
     iceRoughness: float(GLACIAL_ICE_ROUGHNESS).add(layers.x.mul(0.11)),
     // A trace of sky gloss remains when the direct reflection is shadowed.
-    facet: flecks.w.mul(signals.x).mul(0.1),
+    facet: flecks.w.mul(ice).mul(0.1),
+    snowRoughness: GLACIAL_SNOW_ROUGHNESS,
     setupLightingModel: Object.assign(
-      () => new IceLighting(flecks.xyz.mul(signals.x)),
-      // true only if direct() adds nothing where NdotL <= 0
-      { frontFacesOnly: true },
+      () => new IceLighting(flecks.xyz.mul(ice), lean ? null : ice.add(snow)),
+      // true only if direct() adds nothing where NdotL <= 0: the snow's glow does.
+      { frontFacesOnly: lean },
     ),
   }
 }

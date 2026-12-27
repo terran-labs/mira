@@ -140,7 +140,8 @@ export function useLeafLighting(material: THREE.MeshStandardNodeMaterial, weight
 /** The standard lighting plus the look above. `weight` is the surface's share as a node. */
 export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
   constructor(
-    private readonly weight: N,
+    /** Null leaves the extra light out of the shader. */
+    private readonly weight: N | null,
     private readonly tint: readonly [number, number, number],
     private readonly grazing: boolean,
     private readonly highlights?: 'needles',
@@ -154,6 +155,7 @@ export class SubsurfaceLighting extends THREE.PhysicalLightingModel {
       super.direct(input, builder)
     }
     const weight = this.weight, tint = this.tint, grazing = this.grazing
+    if (!weight) return
     const extra = Fn(() => {
       const out = vec3(0).toVar()
       // One uniform skips all of it while the preview is off: nothing is added to the light.

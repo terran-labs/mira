@@ -1,74 +1,94 @@
 /**
- * The colour of the Glacial ground, as plain numbers.
+ * What Glacial's ground is at a place, and its colour, as plain numbers (#1056, #1441).
  *
- * The owner, 24 December 2026 (#1056): "vegetation needs to blend as absolutely smoothly as
- * possible into the surrounding terrain environment. I love it when vegetation glows, but I
- * don't love it when the bark of glowing trees fails to match the terrain they are planted in."
+ * The ground is three things. Snow lies wherever the land is gentle enough to hold it. Opal ice
+ * takes its place where the glacier runs (glacialFields.ts). Neither holds on a cliff, which shows
+ * cool, bedded slate. One curve, `glacialHold`, decides how much of the ground is held, and the
+ * glacier's field splits what is held between ice and snow, so the three always add up to one.
  *
- * So a plant has to know what it stands in. The Glacial ground is two things (glacialMaterial.ts):
- * where the glacier covers it, a milky pearl ice; where it is bare, the ice palette's ground or
- * rock, toned down and warmed. GLACIAL_GROUND holds the numbers both are painted with, read by
- * the ground's shader and by `glacialGroundColour` here, so the two cannot drift apart. The
- * patches the shader adds with noise, its facets and its cracks are not reproduced: this is the
- * ground's mean colour at a place, which is what the eye compares a trunk with.
+ * The owner, 27 December 2026 (#1441), of the ground this replaced: "still looks like earth.
+ * Nothing about this is snowy." And on 24 December (#1056): "vegetation needs to blend as
+ * absolutely smoothly as possible into the surrounding terrain environment."
  *
+ * So everything that names, paints or stands in this ground reads it here: the ground's shader
+ * (glacialMaterial.ts mirrors these functions with these numbers), plants' feet, the surface under
+ * a wheel, the minimap and the lobby's globe. Where plants, animals and camps are placed reads the
+ * glacier's field alone, never this, so a change of look moves none of them.
+ *
+ * "slope" is one minus the ground normal's y: 0.16 is 33 degrees, 0.27 is 43, 0.50 is 60.
  * No renderer imports. Linear RGB.
  */
-import { LOOK_GLACIAL } from './glacialFields'
 import { smoothstep } from './noise'
 import { paletteFor } from './palettes'
+
+/** The rock under the snow is the Moon's grey, cooled. */
+export const GLACIAL_ROCK_LOOK = 7
 
 export const GLACIAL_GROUND = {
   /** Glacier ice: its depth colour and the pearl it is milked with, and the mean share of pearl. */
   depth: 0x63a6ae,
   pearl: 0xeae8de,
   milk: 0.73,
-  /** Bare ground: the mean share of the palette's brightness it keeps. */
-  dryTone: 0.6,
-  /** Bare ground's warm balance, far from the eye and close to it. */
-  balanceFar: [1.04, 0.96, 0.8],
-  balanceNear: [1.17, 1.0, 0.65],
-  /** Rock takes over from ground between these slopes (one minus the normal's y; surface.ts). */
-  rockFrom: 0.16,
-  rockTo: 0.38,
+  /** Bare rock: the share of the palette's brightness it keeps, and its cool slate balance. */
+  rockTone: 0.9,
+  rockBalance: [0.95, 1.0, 1.07],
+  /** Snow facing the sun, wind packed and fresh, and snow turned from it, lit by the sky. */
+  snowPacked: [0.93, 0.94, 0.95],
+  snowFresh: [0.98, 0.98, 0.97],
+  snowShade: [0.70, 0.79, 0.91],
+  /** What the wind's crust and a hollow take from each channel at most: a little, and least from blue. */
+  crust: [0.07, 0.045, 0.02],
+  hollow: [0.12, 0.07, 0.02],
+} as const
+
+/**
+ * How steep the held ground may be. Noise and hollows move the edge only between `wanderFrom` and
+ * `wanderTo`, so no bare patch opens on gentle ground, and nothing is held past `cliff`.
+ */
+export const GLACIAL_HOLD = {
+  wanderFrom: 0.10, wanderTo: 0.24,
+  big: 0.03, mid: 0.03, fine: 0.02, hollow: 0.04,
+  full: 0.26, none: 0.44,
+  steep: 0.42, cliff: 0.50,
 } as const
 
 export type RGB = [number, number, number]
 
+/** The share of the ground that holds snow or ice, 0 to 1. The noises run about -1 to 1; `hollow` is above 0 in a hollow, below on a crest. */
+export function glacialHold(slope: number, big = 0, mid = 0, fine = 0, hollow = 0): number {
+  const H = GLACIAL_HOLD
+  const cup = hollow < -1 ? -1 : hollow > 1 ? 1 : hollow
+  const wander = smoothstep(H.wanderFrom, H.wanderTo, slope)
+  const s = slope + wander * (big * H.big + mid * H.mid + fine * H.fine - cup * H.hollow)
+  return (1 - smoothstep(H.full, H.none, s)) * (1 - smoothstep(H.steep, H.cliff, slope))
+}
+
 const linear = (c: number): number => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
 const rgb = (hex: number): RGB => [linear(((hex >> 16) & 255) / 255), linear(((hex >> 8) & 255) / 255), linear((hex & 255) / 255)]
-const blend = (a: RGB, b: RGB, t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+const blend = (a: readonly number[], b: readonly number[], t: number): RGB => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
 
-let tones: { ground: RGB; rock: RGB; ice: RGB } | null = null
-function groundTones() {
+let tones: { rock: RGB; snow: RGB; ice: RGB } | null = null
+/** The mean colour of each of the three. Snow stands halfway between its sunlit and its shaded side. */
+export function glacialTones(): { readonly rock: RGB; readonly snow: RGB; readonly ice: RGB } {
   if (tones) return tones
-  const p = paletteFor(LOOK_GLACIAL)
-  const G = GLACIAL_GROUND
-  // A trunk is seen from every distance: the balance halfway between far and near.
-  const bare = (c: RGB): RGB => [
-    c[0] * G.dryTone * 0.5 * (G.balanceFar[0] + G.balanceNear[0]),
-    c[1] * G.dryTone * 0.5 * (G.balanceFar[1] + G.balanceNear[1]),
-    c[2] * G.dryTone * 0.5 * (G.balanceFar[2] + G.balanceNear[2]),
-  ]
-  tones = {
-    ground: bare(blend(rgb(p.groundDark), rgb(p.groundLight), 0.5)),
-    rock: bare(blend(rgb(p.rockDark), rgb(p.rockLight), 0.5)),
+  const p = paletteFor(GLACIAL_ROCK_LOOK), G = GLACIAL_GROUND
+  const rock = blend(rgb(p.rockDark), rgb(p.rockLight), 0.5)
+  return (tones = {
+    rock: [rock[0] * G.rockTone * G.rockBalance[0], rock[1] * G.rockTone * G.rockBalance[1], rock[2] * G.rockTone * G.rockBalance[2]],
+    snow: blend(G.snowShade, blend(G.snowPacked, G.snowFresh, 0.5), 0.5),
     ice: blend(rgb(G.depth), rgb(G.pearl), G.milk),
-  }
-  return tones
+  })
 }
 
 /**
- * The Glacial ground's mean colour where the glacier covers `ice` of it (sampleGlacialField, 0 to
- * 1) and the ground leans by `slope` (one minus the normal's y). Writes into `out`.
+ * The ground's mean colour where the glacier's field is `ice` (sampleGlacialField, 0 to 1) and the
+ * ground leans by `slope`. Writes into `out`. The noise, facets and cracks the shader adds are left
+ * out: this is the mean the eye compares a trunk with.
  */
 export function glacialGroundColour(ice: number, slope: number, out: RGB): RGB {
-  const t = groundTones()
-  const rock = smoothstep(GLACIAL_GROUND.rockFrom, GLACIAL_GROUND.rockTo, slope)
-  const cover = ice < 0 ? 0 : ice > 1 ? 1 : ice
-  for (let i = 0; i < 3; i++) {
-    const bare = t.ground[i] + (t.rock[i] - t.ground[i]) * rock
-    out[i] = bare + (t.ice[i] - bare) * cover
-  }
+  const t = glacialTones()
+  const held = glacialHold(slope)
+  const field = ice < 0 ? 0 : ice > 1 ? 1 : ice
+  for (let i = 0; i < 3; i++) out[i] = t.rock[i] * (1 - held) + (t.snow[i] + (t.ice[i] - t.snow[i]) * field) * held
   return out
 }

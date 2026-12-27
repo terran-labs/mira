@@ -163,8 +163,8 @@ function snowAt(ctx: Snow) {
     const y = ctx.sampler.heightAt(x, z)
     if (access && access.floorAt(x, z) < y) return false
     if (y <= ctx.liquidHeightAt(x, z) || ctx.sampler.normalAt(x, z, normal).y < minY) return false
-    if (sampleGlacialField(x, z, size, phases) < .5) return false
-    return !glacialFissure(x, z, size, phases)
+    // Ground this gentle holds snow wherever the glacier does not run (glacialGround.ts), and only its ice cracks.
+    return sampleGlacialField(x, z, size, phases) < .5 || !glacialFissure(x, z, size, phases)
   }
 }
 

@@ -6,7 +6,7 @@ import { zoneTop } from './elevationZones'
 import { zoneSnowAspect, zoneSnowHold, zoneSnowLine, zoneSnowOn, zoneSnowSoftness, zoneWindScour } from './elevationZonesShader'
 import { cachedCavity, sampleCavity, shadeSteps } from './cavity'
 import { shaderF16Enabled } from '../../core/shaderF16'
-import { type TerrainSnowQuery, evalTerrainSnowCover } from './snowCover'
+import { type TerrainSnowQuery, evalTerrainSnowCover, glacialHeldCover } from './snowCover'
 import { publishLandHulls, type PartingVehicle } from './landParting'
 import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
@@ -1504,51 +1504,56 @@ export class ProceduralTerrain implements Terrain {
     const zt = look === 2 && rev >= 1 ? zoneTop(data) : 0
     q.alpineRev = rev
     q.zoneTop = zt
-    if (look === LOOK_GLACIAL) {
-      q.snowCover = 0
+    const sq = this.snowQuery
+    const shift = seamShift.value as THREE.Vector2
+    const renderer = this.game.renderer as unknown as {
+      backend?: { isWebGPUBackend?: boolean }
+      hasFeature?: (name: string) => boolean
+    } | undefined
+    const useF16 = shaderF16Enabled.value
+      && renderer?.backend?.isWebGPUBackend !== false
+      && typeof renderer?.hasFeature === 'function'
+      && renderer.hasFeature('shader-f16') === true
+    const ascent = alpineLandscapeEnabled(data)
+    const relief = data.settings.alpineRelief ?? 0
+    const glacial = look === LOOK_GLACIAL
+    const needsCavity = glacial || (look === 2 && ascent && (relief === 4 || relief === 3))
+    const cavityOn = needsCavity && (this.clip?.field.cavity.value ?? 0) > 0.5
+    sq.x = x
+    sq.y = height
+    sq.z = z
+    sq.seamShiftX = shift.x
+    sq.seamShiftZ = shift.y
+    sq.nx = this.surfaceNormal.x
+    sq.ny = this.surfaceNormal.y
+    sq.nz = this.surfaceNormal.z
+    sq.look = look
+    sq.snowHeight = q.snowHeight
+    sq.summit = this.summitHeight()
+    sq.zoneTop = zt
+    sq.alpineAscent = ascent
+    sq.alpineRelief = relief
+    sq.alpineRev = rev
+    sq.blendWidth = terrainBlendWidth.value
+    sq.cavity = cavityOn ? sampleCavity(cachedCavity(data), size, data.cell, x, z) : 0
+    sq.roadDist = q.roadDist
+    sq.useF16 = useF16
+    sq.zoneSnowOn = zoneSnowOn.value
+    sq.zoneSnowLine = zoneSnowLine.value
+    sq.zoneSnowSoftness = zoneSnowSoftness.value
+    sq.zoneSnowAspect = zoneSnowAspect.value
+    sq.zoneSnowHold = zoneSnowHold.value
+    sq.zoneWindScour = zoneWindScour.value
+    if (glacial) {
       const land = smoothstep(0, 1, height - q.sea)
-      q.glacialIce = land > 0 ? sampleGlacialField(x, z, size, this.glacialPhases) * land : 0
+      const field = land > 0 ? sampleGlacialField(x, z, size, this.glacialPhases) : 0
+      sq.glacialField = field
+      sq.glacialLand = land
+      const held = glacialHeldCover(sq)
+      q.glacialIce = held * field
+      q.snowCover = held * (1 - field)
     } else {
       q.glacialIce = undefined
-      const sq = this.snowQuery
-      const shift = seamShift.value as THREE.Vector2
-      const renderer = this.game.renderer as unknown as {
-        backend?: { isWebGPUBackend?: boolean }
-        hasFeature?: (name: string) => boolean
-      } | undefined
-      const useF16 = shaderF16Enabled.value
-        && renderer?.backend?.isWebGPUBackend !== false
-        && typeof renderer?.hasFeature === 'function'
-        && renderer.hasFeature('shader-f16') === true
-      const ascent = alpineLandscapeEnabled(data)
-      const relief = data.settings.alpineRelief ?? 0
-      const needsCavity = look === 2 && ascent && (relief === 4 || relief === 3)
-      const cavityOn = needsCavity && (this.clip?.field.cavity.value ?? 0) > 0.5
-      sq.x = x
-      sq.y = height
-      sq.z = z
-      sq.seamShiftX = shift.x
-      sq.seamShiftZ = shift.y
-      sq.nx = this.surfaceNormal.x
-      sq.ny = this.surfaceNormal.y
-      sq.nz = this.surfaceNormal.z
-      sq.look = look
-      sq.snowHeight = q.snowHeight
-      sq.summit = this.summitHeight()
-      sq.zoneTop = zt
-      sq.alpineAscent = ascent
-      sq.alpineRelief = relief
-      sq.alpineRev = rev
-      sq.blendWidth = terrainBlendWidth.value
-      sq.cavity = cavityOn ? sampleCavity(cachedCavity(data), size, data.cell, x, z) : 0
-      sq.roadDist = q.roadDist
-      sq.useF16 = useF16
-      sq.zoneSnowOn = zoneSnowOn.value
-      sq.zoneSnowLine = zoneSnowLine.value
-      sq.zoneSnowSoftness = zoneSnowSoftness.value
-      sq.zoneSnowAspect = zoneSnowAspect.value
-      sq.zoneSnowHold = zoneSnowHold.value
-      sq.zoneWindScour = zoneWindScour.value
       q.snowCover = evalTerrainSnowCover(sq)
     }
     return classifySurface(q)
