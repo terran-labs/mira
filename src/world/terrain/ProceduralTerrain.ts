@@ -12,7 +12,8 @@ import * as THREE from 'three/webgpu'
 import { params, worldLavaAltitude, worldSeed } from '../../../shared/params'
 import { onSeaSettled, seaLevel, seaLevelSpeed, seaSettled, snapSeaLevel } from '../seaLevel'
 import { nearestImage, wrapCoord, wrapDelta } from '../../../shared/wrap'
-import { meetReply, meetSteps, type MeetGround, type MeetReply } from '../creatures/meet'
+import { meetReply, meetSteps, type MeetGround, type MeetReply, type Whereabouts } from '../creatures/meet'
+import { activeAbyssalFauna } from '../water/activeAbyssalFauna'
 import { dayNow } from '../sky/dayCycle'
 import { sunWhere } from '../sky/sunWhere'
 import { captureFarObjects, effectiveFarObjectCap } from '../../core/captureLimits'
@@ -2763,19 +2764,27 @@ export class ProceduralTerrain implements Terrain {
 
   /** A start beside a Yeti or a polar bear, for `?meet=` (creatures/meet.ts). They are met where they are; nothing is moved. */
   meetStart(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): MeetReply | undefined {
-    return meetReply(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
+    this.fireRefresh?.now()
+    return meetReply(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
   }
 
   /** The same, a view at a time: for a look that no frame waits for. One that the land changes under begins again on the new. */
   *meetSteps(animal: string, aspect?: number, others?: readonly { x: number; y: number; z: number }[], slot?: number, mine?: { x: number; z: number }): Generator<SliceStep, MeetReply | undefined> {
     for (;;) {
-      const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.fauna?.whereabouts?.(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
+      // Fire's animals can be planned anew a piece at a time. Meanwhile there are none to ask, and a link would end at the pad.
+      if (this.fireRefresh) yield* this.fireRefresh.steps()
+      const { data } = this, reply = yield* meetSteps(animal, (t, name = animal) => this.whereabouts(name, t), dayNow(), this.meetGround(), aspect, others, slot, mine)
       if (data === this.data) return reply
     }
   }
 
-  /** Where one of them is now, by the plan that draws it: for a link's lens that goes with it. */
-  meetWhere(animal: string): { x: number; y: number; z: number } | undefined { return this.fauna?.whereabouts?.(animal, dayNow()) }
+  /** Where one of them is now, by the plan that draws it, or as it is drawn where that can differ: for a link's lens that goes with it. */
+  meetWhere(animal: string): { x: number; y: number; z: number } | undefined {
+    const now = this.whereabouts(animal, dayNow()), at = now?.drawnAt === undefined ? now : this.whereabouts(animal, now.drawnAt), drawn = at?.drawn?.()
+    return at && drawn ? { ...at, ...drawn } : at
+  }
+  /** The deep sea's animals are none of the land's cast: they answer for themselves. */
+  private whereabouts(animal: string, t: number): Whereabouts | undefined { return this.fauna?.whereabouts?.(animal, t) ?? activeAbyssalFauna?.whereabouts(animal, t) }
 
   /**
    * False where anything solid this terrain keeps a list of stands within `r` of the place: what the animals plan round, every

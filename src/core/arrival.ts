@@ -25,7 +25,7 @@ export interface ArrivalInput {
   /** The chase camera's arm (vehicle clearance plus orbit distance), its height ratio and field of view. */
   arm: number; heightRatio: number; fov: number
   /** A link's held lens (ChaseCamera `linkLens`), where the path is to end in place of behind the vehicle. Only a visit with `?meet=` has one. */
-  lens?: { x: number; y: number; z: number; yaw: number; pitch: number }
+  lens?: { x: number; y: number; z: number; yaw: number; pitch: number; /** Under water: the view opens there, since a fall from the air would show the shore and then break the surface. */ under?: boolean }
 }
 export interface ArrivalPath {
   /** Where the camera stands at t = 0 and t = 1. */
@@ -54,6 +54,7 @@ export function arrivalPath(input: ArrivalInput): ArrivalPath {
   // The whole fall leans over to the lens as it comes down, and is at it when it ends.
   const lean = lens && new Vector3(lens.x - end.x, lens.y - (floor + endHeight), lens.z - end.z)
   if (lens) end.set(lens.x, lens.y, lens.z)
+  if (lens?.under) return { top: end.clone(), end, pose(_t, position, look) { position.copy(end); look.set(endLookX, endLookY, endLookZ); return input.fov } }
   const top = new Vector3(atX - aheadX * ARRIVAL_START_BACK, floor + ARRIVAL_START_HEIGHT, atZ - aheadZ * ARRIVAL_START_BACK)
   return {
     top, end,

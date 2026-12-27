@@ -8,11 +8,12 @@ import { hash2 } from '../../terrain/noise'
 import { materializationPointOf } from '../../terrain/spawn'
 import { ROAD_FLAT_HALF } from '../../terrain/roadConstants'
 import { usesGlacialBasinPasses } from '../../terrain/worldTraits'
+import { plantClearance } from '../plantClearance'
 import type { WorldFaunaContext } from '../worldFauna'
 
 export interface Point { x: number; z: number }
 export interface Site extends Point { dx: number; dz: number }
-export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear'>
+export type Habitat = Pick<WorldFaunaContext, 'data' | 'sampler' | 'clear' | 'plants'>
 
 export function at(site: Site, along: number, side = 0): Point {
   return { x: site.x + site.dx * along - site.dz * side, z: site.z + site.dz * along + site.dx * side }
@@ -69,13 +70,18 @@ export function valley(ctx: Habitat, includeBears: boolean) {
     }
     return true
   }
-  // The bears come right up to their own tree to rub against it.
+  // The bears come right up to their own tree to rub against it. The
+  // turning space at both ends must also be outside the elk's detours.
+  const plants = includeBears && ctx.plants?.length ? plantClearance(size, ctx.plants, 'trunkRadius') : undefined
   function walkable(s: Site, from: number, end: number, width: number, water: number, slope: number) {
     for (let d = from; d <= end; d++) {
       for (let j = -width; j <= width; j++) {
         const p = at(s, d, j), y = ground(p)
         if (!safe(p, 1.6, water)) return false
+        // The broad forest exclusion disc includes the rubbing tree's
+        // branches. Right at the bark use its actual stem instead.
         if ((d >= 2 || Math.abs(j) >= 2) && !clear(p.x, p.z, .79)) return false
+        if (plants && !plants.circle(p.x, p.z, .78)) return false
         if (d < end && Math.abs(y - ground(at(s, d + 1, j))) > slope) return false
         if (j < width && Math.abs(y - ground(at(s, d, j + 1))) > slope) return false
       }

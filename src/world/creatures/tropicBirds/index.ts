@@ -289,20 +289,20 @@ function create(ctx: WorldFaunaContext) {
     retire(group)
     palette.dispose()
   }
-  function whereabouts(animal: string, _t: number) {
-    // Only a visit to the pair needs the beach before the covered warm-up
+  function whereabouts(animal: string, t: number) {
+    // Only a visit to them needs the beach before the covered warm-up
     // picks its centre. Flora reuses this map at the incoming waterline.
-    if (animal === 'booby' && !game.worldInView && available()) {
+    if ((animal === 'booby' || animal.startsWith('frigatebird')) && !game.worldInView && available()) {
       const target = worldLavaAltitude.value
       if (sea !== target) {
         tropicFloraAt(data, target)
         begin(target)
       }
       if (search) drain(advance(search, true))
-      return shore && beside(shore, animal, size)
+      return shore && beside(shore, animal, size, t)
     }
     const p = plan()
-    return introduced && p ? beside(p, animal, size) : undefined
+    return introduced && p ? beside(p, animal, size, t) : undefined
   }
   return { get roots() { return roots }, triangles: batch.triangles, plan, prepare, update, dispose, whereabouts }
 }

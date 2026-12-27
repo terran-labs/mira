@@ -544,7 +544,8 @@ it('leaves the Buggy on dry ground while the manatee lens dives, then releases i
       expect(hold.posed).toBe(true)
       expect(eye!.y).toBeLessThan(family.home!.water)
       expect(eye!.y).toBeGreaterThanOrEqual(ground(eye!.x, eye!.z) + LINK_POSE_CLEAR)
-      expect(Math.abs(eye!.x - pose.x) < 1e-6).toBe(still)
+      // It goes along with her, also for who asked for less motion: she would swim out of a picture that stands. There it does not turn.
+      expect(Math.hypot(eye!.x - pose.x, eye!.z - pose.z)).toBeGreaterThan(.05)
       frame(time + 1, true)
       expect(released && !hold.held).toBe(true)
       const reload = readLinkStart(url, () => {}, true)

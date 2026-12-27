@@ -10,6 +10,7 @@
 import { wrapCoord } from '../../../../shared/wrap'
 import { dayNow } from '../../sky/dayCycle'
 import { waterTime } from '../../water/seaWaves'
+import { activeWhaleSharks } from '../../water/whaleSharks/active'
 import { newPose, whaleSharkPose } from '../../water/whaleSharks/pose'
 import { memberOf, type Relative, type Whereabouts } from '../meet'
 import type { SeaCast, SeaStage } from './family'
@@ -92,8 +93,11 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       if (!Number.isFinite(p.x + p.y + p.z)) return undefined
       const sea = ws.sea, size = ws.size
       const member = fam.members[pick.mi]
-      const y = Math.min(p.y - (member.adult ? 0.6 : 0.5), sea - 2.2)
-      const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw)
+      const hx = Math.sin(p.yaw), hz = Math.cos(p.yaw), lead = member.adult ? 1.8 : 0.8
+      /** The place a lens holds in the picture: a little before the middle of a body that is here. */
+      const held = (at: { x: number; y: number; z: number }) => ({
+        x: wrapCoord(at.x + hx * lead, size), y: Math.min(at.y - (member.adult ? 0.6 : 0.5), sea - 2.2), z: wrapCoord(at.z + hz * lead, size),
+      })
       const herd: Relative[] = []
       for (let mi = 0; mi < fam.members.length; mi++) {
         if (mi === pick.mi) continue
@@ -110,11 +114,14 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
           tall: fam.members[mi].adult ? 2.4 : 1.4,
         })
       }
-      const lead = member.adult ? 1.8 : 0.8
       const base = {
-        x: wrapCoord(p.x + hx * lead, size),
-        y,
-        z: wrapCoord(p.z + hz * lead, size),
+        ...held(p),
+        // The drawn shark makes room for vehicles, which its timetable knows nothing of (#1426). The drawing's own clock, not the physics step.
+        drawn: () => {
+          const sharks = activeWhaleSharks
+          const at = sharks?.currentPlan() === ws ? sharks.mapPositions(pick.fi)[pick.mi] : undefined
+          return at && Number.isFinite(at.x + at.y + at.z) ? held(at) : undefined
+        },
         hx,
         hz,
         tall: member.adult ? 2.4 : 1.4,

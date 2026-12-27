@@ -110,6 +110,7 @@ export type FaunaFeatureId =
   | 'fauna:alpine-sky'
   | 'fauna:alpine-bigfoot'
   | 'fauna:alpine-elk'
+  | 'fauna:alpine-black-bears'
   | 'fauna:glacial-residents'
   | 'fauna:glacial-ice'
   | 'fauna:volcanic-cast'
@@ -321,6 +322,7 @@ export const BIOME_CANON: Readonly<Record<RecipeId, BiomeCanonRow>> = {
       'fauna:alpine-sky',
       'fauna:alpine-bigfoot',
       'fauna:alpine-elk',
+      'fauna:alpine-black-bears',
       'fauna:abyssal-fauna',
       'fauna:whale-sharks',
       'fauna:space-crabs',
@@ -986,6 +988,7 @@ export function defaultCanonPolicy(
       break
 
     case 'fauna:alpine-elk':
+    case 'fauna:alpine-black-bears':
       if (!ctx.sierra || ctx.dry) return false
       break
 
@@ -1234,6 +1237,7 @@ export const ALL_CANON_FEATURES: readonly BiomeCanonFeatureId[] = [
   'fauna:alpine-sky',
   'fauna:alpine-bigfoot',
   'fauna:alpine-elk',
+  'fauna:alpine-black-bears',
   'fauna:glacial-residents',
   'fauna:glacial-ice',
   'fauna:volcanic-cast',

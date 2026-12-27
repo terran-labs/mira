@@ -65,10 +65,13 @@ import { leadEdgeAt, nearestLead, type LeadPlan } from '../../terrain/seaLeads'
 import { seaLevel } from '../../seaLevel'
 import type { Arrival } from '../arrival'
 import type { WorldPlant } from '../plantClearance'
-import { MEET_BIG, type Whereabouts } from '../meet'
+import { MEET_BIG, memberOf, type Whereabouts } from '../meet'
 import { buildFox, buildNarwhal, buildPenguin, buildSeal, type FoxPose, type IceModel, type PenguinPose, type SealPose, type WhalePose } from './models'
 import { FOXES, NEAR_PENGUINS, PENGUIN_FILES, PENGUIN_FILE_MOST, SEALS, planIceSteps, type IcePlan, type IceWorld } from './plan'
 import { foxAt, newBody, newFoxPose, newPenguinPose, newSealPose, newWhalePose, penguinAt, sealAt, type IceBody } from './pose'
+
+/** How deep a beluga's body is, metres. */
+const BELUGA_TALL = 1.3
 
 export interface IceFaunaContext {
   data: TerrainData
@@ -721,9 +724,24 @@ function* build(made: { drop: () => void }, ctx: IceFaunaContext): Generator<Sli
         return { x, y, z, hx: Math.cos(yaw), hz: -Math.sin(yaw), keep: MEET_BIG, tall: SEAL_TALL * scale, long: SEAL_LONG * scale, about: () => ({ home: x, way }) }
       }
       if (animal === 'arctic-fox' && p.foxes[0] && p.files[p.foxes[0].file]) foxAt(p.foxes[0], p.files[p.foxes[0].file], 0, world, t, body, newFoxPose())
+      else if (family && memberOf(animal, 'beluga') === 1) {
+        // The mother, who swims round the lead with her calf inside her, for the lens that goes with her.
+        const home = family, place = (m: number, when = t) => {
+          belugaAt(home, m, when, body, newWhalePose(), worldPeople(), worldVehicles())
+          return { x: body.x, y: body.y, z: body.z, hx: Math.cos(body.yaw), hz: -Math.sin(body.yaw) }
+        }
+        const at = place(1), herd = [place(2), place(0)]
+        if (!Number.isFinite(at.x + at.y + at.z)) return undefined
+        // Drawn a little behind the room's clock where frames are slow: the lens goes with her as she is drawn, or she leaves its picture.
+        const drawn = () => { const now = Number.isFinite(shown) ? place(1, shown) : undefined; return now && { ...now, y: now.y - BELUGA_TALL / 2 } }
+        return { ...at, y: at.y - BELUGA_TALL / 2, tall: BELUGA_TALL, long: 4, herd, drawn }
+      }
       else if (animal === 'beluga' && family) {
         belugaAt(family, 0, t, body, newWhalePose(), worldPeople(), worldVehicles())
-        return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: 1.3, within: BELUGA_NOTICE }
+        return { x: body.x, y: body.y, z: body.z, hx: family.nx, hz: family.nz, long: 4, tall: BELUGA_TALL, within: BELUGA_NOTICE,
+          // Whoever opens the link sees the mother and calf at once, while their vehicle waits on the bank the third one looks up to.
+          film: { of: 'beluga:1', back: aspect => aspect < 1 ? 7.4 : 4.8, sides: [-.9, .9, -1.2, 1.2, -.6, .6], up: .3, shore: { x: family.bankX, z: family.bankZ } },
+          about: () => ({ home: body.x, hour: 12, way: [] }) }
       } else if (animal === 'narwhal' && pod?.members[0] && leadsNow) {
         // A pod shows itself when its two adults cross tusks at the far end of their loop, and when one comes up to breathe. So they
         // are met at the crossing when that is on or near in time, and at the next breath of any of the adults when it is not.

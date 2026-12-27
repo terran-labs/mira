@@ -358,7 +358,10 @@ function* mount<P>(
   const handle: SeaFamilyHandle<P> = {
     update,
     plan: current,
-    whereabouts: (animal, t) => disposed ? undefined : cast.whereabouts?.(animal, t, current()),
+    whereabouts: (animal, t) => {
+      const at = disposed ? undefined : cast.whereabouts?.(animal, t, current())
+      return at?.film && Number.isFinite(shown) ? { ...at, drawnAt: shown } : at
+    },
     triangles: () => batch.triangles,
     dispose(): void {
       if (disposed) return
