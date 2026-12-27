@@ -138,7 +138,8 @@ describe('the lobby while the first step is built', () => {
 })
 
 describe('the first step, built ahead of the tap', () => {
-  for (const id of ['alpine', 'archipelago', 'desert', 'swamp']) {
+  // Where a tap stops it: halfway through one part or another, spread over the worlds, since each stop builds a world.
+  for (const [id, stops] of [['alpine', [0.2, 0.55, 0.9]], ['archipelago', [0.45, 0.65, 0.75]], ['desert', [0.35]], ['swamp', [0.8]]] as const) {
     it(`${id}: is the step built at once, wherever a tap stops it`, () => {
       const plain = world(id)
       const before = contents(plain)
@@ -159,8 +160,7 @@ describe('the first step, built ahead of the tap', () => {
       expect(settle(whole)).toEqual(expected)
       expect(whole.terrain.mapColourAt!(100, 100)).toBe(map)
 
-      // Halfway through any of its parts.
-      for (const share of [0.2, 0.45, 0.55, 0.65, 0.75, 0.9]) {
+      for (const share of stops) {
         const part = world(id), cut = part.ahead()
         for (let i = 0; i < count * share; i++) cut.next()
         cut.return(undefined)
@@ -187,18 +187,14 @@ describe('the first step, built ahead of the tap', () => {
     stepped.step()
     const expected = await swap(stepped)
 
+    // Everything but the last caves is built, and the job is still open: it builds nothing in the next world.
     const w = world('archipelago'), job = w.ahead()
-    while (!job.next().done);
+    const mapped = () => (w.terrain as unknown as { mapGrid?: Uint32Array }).mapGrid !== undefined
+    while (!mapped()) expect(job.next().done).toBeFalsy()
     const got = await swap(w)
     expect(got.contents).toEqual(expected.contents)
     expect(got.kept).toBeLessThanOrEqual(expected.kept)
-
-    // A job that is still open when the world goes builds nothing in the next one.
-    const open = world('archipelago'), late = open.ahead()
-    for (let i = 0; i < 300; i++) late.next()
-    const after = await swap(open)
-    expect(late.next().done).toBe(true)
-    expect(contents(open)).toEqual(after.contents)
-    expect(after.contents).toEqual(expected.contents)
+    expect(job.next().done).toBe(true)
+    expect(contents(w)).toEqual(got.contents)
   }, 240_000)
 })

@@ -238,7 +238,7 @@ describe('the world built in pieces', () => {
         expect(last - first, `steps after ${previous}`).toBeGreaterThan(1)
         return Math.ceil((first + last) / 2) + 1
       }
-      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}), ...(id === 'swamp' ? { gardeners: count - 1 } : {}), late: Math.ceil(count * 0.9) }
+      const drops = { early: Math.ceil(count * 0.15), caverns: halfway('NaturalArches'), ...(id === 'alpine' ? { outcroppings: halfway('MoonMarker') } : {}), ...(id === 'ice' ? { residents: halfway('GlacialFlora') } : {}), ...(id === 'volcanic' || id === 'swamp' || id === 'badlands' ? { herd: count - 4 } : id === 'desert' ? { herd: count - 2 } : {}), ...(id === 'swamp' ? { gardeners: count - 1 } : {}), ...(id === 'alpine' || id === 'archipelago' || id === 'swamp' ? { glowworms: after.indexOf('CaveGlowWorms') + 1 } : {}), late: Math.ceil(count * 0.9) }
       for (const [at, steps] of Object.entries(drops)) {
         const partial = stage()
         const dropped = terrainSteps(partial.game, worldSeed.value)
@@ -247,28 +247,19 @@ describe('the world built in pieces', () => {
         if (at === 'residents') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('GlacialFlora')
         if (at === 'outcroppings') expect(partial.systems[partial.systems.length - 1].constructor.name).toBe('MoonMarker')
         if (at === 'herd' || at === 'gardeners') expect(partial.game.scene.children.some(o => /^(Volcanic|Mire|Drylands) wildlife$/.test(o.name))).toBe(true)
+        // The glow worms' two materials belong to no mesh yet: nothing in the scene could give them back.
+        const freed = vi.fn()
+        if (at === 'glowworms') {
+          const worms = partial.systems[partial.systems.length - 1]
+          expect(worms).toBeInstanceOf(CaveGlowWorms)
+          const { material, washMaterial } = worms as unknown as Record<'material' | 'washMaterial', THREE.Material>
+          for (const m of [material, washMaterial]) m.addEventListener('dispose', freed)
+        }
         dropped.return(undefined as never)
+        expect(freed).toHaveBeenCalledTimes(at === 'glowworms' ? 2 : 0)
         const left = contents(partial)
         expect({ at, systems: left.systems, solid: left.solid, drawn: left.drawn.slice(1) }).toEqual({ at, systems: [], solid: [], drawn: [] })
       }
     }, 120_000)
-  }
-
-  // Its two materials belong to no mesh yet, so nothing in the scene could give them back.
-  for (const id of ['alpine', 'archipelago', 'swamp']) {
-    it(`${id}: a build stopped right after the glow worms gives back both their materials`, () => {
-      applyPlanet(id, canonicalSeed(id), { nameSeed: canonicalNameSeed(id), source: 'preset', fresh: id === 'alpine' })
-      const { game, systems } = stage()
-      const job = terrainSteps(game, worldSeed.value)
-      const last = () => systems[systems.length - 1]
-      while (!(last() instanceof CaveGlowWorms)) expect(job.next().done).toBeFalsy()
-      const { material, washMaterial } = last() as unknown as Record<'material' | 'washMaterial', THREE.Material | null>
-      const freed = vi.fn()
-      expect([material, washMaterial]).not.toContain(null)
-      for (const m of [material!, washMaterial!]) m.addEventListener('dispose', freed)
-      job.return(undefined as never)
-      expect(freed).toHaveBeenCalledTimes(2)
-      expect(systems).toEqual([])
-    }, 60_000)
   }
 })
