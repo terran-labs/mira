@@ -334,6 +334,7 @@ describe('Terrain-excavated underwater sea caves and coastal tide-grottos (#705 
       }
       expect(clusterCavernsSys.nearBuiltCount).toBe(NEAR_LRU_CAP)
       expect(clusterCavernsSys.stats.ms).toBe(msBefore) // zero thrash rebuilds while all 4 slots are mover-occupied!
+      expect(clusterCavernsSys.solidCaves).toBeGreaterThan(NEAR_LRU_CAP) // The player still needs a roof and walls in the fifth cave.
     } finally {
       clusterCavernsSys.dispose()
       clusterRock.dispose()

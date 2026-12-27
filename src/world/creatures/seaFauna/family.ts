@@ -135,6 +135,8 @@ export interface SeaStage {
    * Make the root and its joints now. They are what a pose moves and what Search and the links ask about.
    */
   later(sculpt: () => void): void
+  /** Build a continuous swimming skin in pieces while keeping the joints ready for the first pose. */
+  laterSteps(sculpt: () => Generator<SliceStep, unknown>): void
 }
 
 /** One frame, as every family sees it. */
@@ -257,9 +259,13 @@ function* mount<P>(
   taken.drop = putAway
   // Nobody will open a cover for a family without a game.
   const registered = typeof game.add === 'function'
-  const skins: (() => void)[] = []
-  const later = (sculpt: () => void): void => { if (registered && bones > 0) skins.push(sculpt); else sculpt() }
-  const cast = yield* build({ game, group, coat, mobile, data, fields, later }, plan)
+  const skins: (() => Generator<SliceStep, unknown>)[] = []
+  const laterSteps: SeaStage['laterSteps'] = sculpt => {
+    if (registered && bones > 0) skins.push(sculpt)
+    else drain(sculpt())
+  }
+  const later: SeaStage['later'] = sculpt => laterSteps(function* () { sculpt() })
+  const cast = yield* build({ game, group, coat, mobile, data, fields, later, laterSteps }, plan)
   taken.drop = () => { cast.dispose(); putAway() }
   const coats = new LateJob(coatSteps())
   if (skins.length) {
@@ -269,7 +275,7 @@ function* mount<P>(
   function* coatSteps(): Generator<SliceStep, void> {
     for (const sculpt of skins) {
       // One that fails must not cost the sea its other animals.
-      try { sculpt() } catch (error) { console.error(`[cast] ${name}: an animal could not be sculpted`, error) }
+      try { yield* sculpt() } catch (error) { console.error(`[cast] ${name}: an animal could not be sculpted`, error) }
       yield
     }
     yield* batch.buildSteps(group, palette.fur, palette.polished, !mobile)

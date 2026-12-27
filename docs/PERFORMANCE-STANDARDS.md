@@ -249,14 +249,17 @@ Lava banks (`lava.bankStyle`, issue #401, 6 December 2026; graduated to default 
 
 Its frame cost has not been measured on the reference phone or on an idle desktop.
 
-The Chime's ash plates (issue #1095, 24 December 2026; `src/world/chime/`) stand on the Fire world only, at most 3 sites of 4 plates, and nothing is built on a world without one. What a site adds:
+Fire can host three sites with four horizontal ash drums each (#1095, #1398, `src/world/chime/`). The nearest suitable site becomes a sanctuary. Where the ring cannot fit, a lone caller stays beside a row of drums. Other worlds build none of these meshes or materials.
 
-- One draw a plate within 420 m: glass and foot are one generated shape, about 4,250 triangles within 70 m and 320 beyond, two separate shapes and not one thinned. All plates share one lit material; each plate's figure is sixteen per-object uniforms. A pixel of the ash face costs 64 cosines and two noise reads, one of the foot two noise reads.
+On WebGPU the sites, solid obstacles, Search result and map mark are available at entry. For a distant start, two jobs sculpt the tribe and the drums in slices of about 2 ms each. The renderer requests pipelines for one hidden mesh per frame using the live passes. An arrival within 220 m of the singer or within the 420 m drum draw distance prepares the corresponding meshes behind the cover. WebGL keeps covered preparation because parallel linking is optional.
+
+- Each drum within 420 m uses one draw for its glass, rim and buried basalt plinth. It has 3,048 triangles within 70 m and 232 farther away. All drums share a lit material with sixteen per-object vectors for the previous and current figures. The master follows the choir and nearby horns.
 - Grains of ash on the nearest plates within 45 m: one blended instanced draw a plate, registered in the water's draw order. `chime.ashGrains` sets the quads a plate (none at Minimal and Low, 1,200 at Medium to 8,000 at Ultra; on a phone none below High, then 1,200, 2,500 and 4,000) and `chime.grainPlates` how many plates carry them (1 to 4; on a phone 1 to 3 from High). Both are instance counts: a change of level builds nothing.
 - Where each grain rests is computed on the main thread once when a note changes, from a 97 by 97 grid, and kept for the few figures a word uses; two 128 KB instance buffers a plate are written then, and nothing is written between notes. Every plate holds its buffers at every level, about 3 MB for 12.
-- Two fixed colliders a plate, a box and a cylinder.
+- One upright cylinder covers each drum from the buried skirt to the lip. The sanctuary adds ten standing stones and sixteen vault segments with matching cylindrical colliders. Two instanced draws cover the stonework and its gold bands. Both materials survive changes to the host's plate setting.
+- Five singers share a pair of skin materials and the colour and emissive textures. Per-mesh uniforms follow each singer's breath and distance. Three spatial voices play through the world bus. The lab's glassblowing pipe stays out of the court.
 
-Triangle counts are from the generator's segment counts. On 25 December 2026 we measured the plates alone at `94786fa11` on Fire seed 4 at 13:00. Headless Chrome 159 ran WebGPU at 1280 by 720 on an Apple M3 Ultra with machine load between 1.4 and 2.8. Each value is the median GPU frame time with the plates visible minus the median with them hidden, over 120 frames per setting.
+Triangle counts come from the generator. These older measurements cover the original plates alone. On 25 December 2026 we measured them at `94786fa11` on Fire seed 4 at 13:00. Headless Chrome 159 ran WebGPU at 1280 by 720 on an Apple M3 Ultra with machine load between 1.4 and 2.8. Each value is the median GPU frame time with the plates visible minus the median with them hidden, over 120 frames per setting.
 
 | Quality | Driver's view (ms) | Close up (ms) |
 | --- | ---: | ---: |

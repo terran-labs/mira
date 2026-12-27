@@ -34,9 +34,9 @@ import '../fx/params'
 import '../../shared/obsidianFloraParams'
 
 const WORLD_LINK_RE = /^([a-z]+)\.(\d+)(?:~(.*))?$/
-// Space bases and heightfield spacing reset with the recipe: a previous world must not leak them
+// Space bases, volcanic skies and heightfield spacing reset with the recipe: a previous world must not leak them
 // onto the next world picked in the same visit (#542, #1352).
-const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id]
+const RECIPE_KEYS: readonly string[] = [...recipeKeys, 'world.spaceBases', terrainGridStep.def.id, 'weather.volcanicSkyRegime']
 const ALPINE_SIERRA_REVISION = ALPINE_SIERRA_SETTINGS['terrain.alpineRevision']
 /** Use the previous biome when selecting a recipe, including after relief slider edits. */
 export function hasAlpineWorldSettings(): boolean {

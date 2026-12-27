@@ -27,6 +27,7 @@ import { ClipmapField, GroundReader } from './clipmapField'
 import { currentFootGround, setFootGround } from './vegBlend'
 import { updateGroundPatch, type GroundPatch } from './groundPatch'
 import { curveParam, syncCurveObject, updateCurve } from '../curve'
+import { localTerrainCeiling, updateGroundClearance } from './limbEase'
 import { AlienSkyMesh } from '../sky/AlienSkyMesh'
 import { geographyOf, type GeographyPlace } from '../guide/geography'
 import { isHotSpringExposed, resolveBiomeContext, riverDropExposure, worldHasMoltenLava } from '../biomeCanon'
@@ -62,7 +63,7 @@ import { LakeFloorScenery } from './LakeFloorScenery'
 import { SunkenStructures } from './SunkenStructureSystem'
 import { sunkenGateForceAt } from './sunkenStructures'
 import { springCavePoolSurfaceAt } from './springCaveLayout'
-import { cavernMagmaPoolSurfaceAt } from './caves/cavernShape'
+import { cavernPoolAt, springBed, floorAt, FLOOR_LIFT } from './caves/cavernShape'
 import { Caverns } from './caves/Caverns'
 import { CaveGlowWorms } from './caves/glowWorms/CaveGlowWorms'
 import { RtinTerrain } from './rtin/RtinTerrain'
@@ -104,9 +105,9 @@ import { KIND_VOLCANIC, TERRAIN_PARAM_IDS, alpineRevision, currentTerrainSetting
 const NO_SEA = -10_000
 import { paletteFor } from './palettes'
 import { bakeMapColours, mapColourSteps, MAP_GRID, type MapSurface } from './mapColours'
-import { type SurfaceInput, type SurfaceKind, classifySurface } from './surface'
+import { type SurfaceInput, type SurfaceKind, classifySurface, volcanicSoilShareAt } from './surface'
 import { faunaGround } from './faunaGround'
-import { LOOK_KALRAITH, kalraithObsidianZone } from './regionalGeology'
+import { LOOK_KALRAITH, LOOK_OBSIDIAN } from './regionalGeology'
 import { arrivalPlacesOf, materializationPointOf, spawnPointAt } from './spawn'
 import { GroundCover, coverMergeSupported } from './groundcover'
 import { carrySeamShift, resetSeamShift, seamShift } from './seamShift'
@@ -663,10 +664,12 @@ export class ProceduralTerrain implements Terrain {
       }
       return this.fireFloraImport
     }
+    let fireExposed = false
     const buildFireFlora = () => {
       if (this.disposed || this.data.settings.look !== 0 || !isFloraActive()) return
       if (this.fireFlora !== undefined || !this.fireFloraMod) return
       const { liquid, banks } = fireBaseGround(this.sampler)
+      fireExposed = false
       this.fireFlora = this.fireFloraMod.createFireFlora(game.scene, game.renderer, this.sampler,
         liquid, banks, this.sunDirScratch, game.world, this.grottos.layout())
     }
@@ -688,7 +691,10 @@ export class ProceduralTerrain implements Terrain {
     const warmTerrainMeshes = function* (this: ProceduralTerrain): Iterable<THREE.Mesh> {
       if (this.clip) yield* (this.meshes.group.children as THREE.Mesh[])
       if (this.starBlooms) yield* this.starBlooms.precompileMeshes(game.camera)
-      if (this.fireFlora) yield* this.fireFlora.precompileMeshes(game.camera)
+      if (this.fireFlora) {
+        yield* this.fireFlora.precompileMeshes(game.camera)
+        fireExposed = true
+      }
     }.bind(this)
     this.lodSystem = game.add({
       drawCoveredMinimal: draw => this.look.drawCoveredMinimal(() => this.clip ? this.clip.look.drawCoveredMinimal(draw) : draw()),
@@ -705,6 +711,11 @@ export class ProceduralTerrain implements Terrain {
         await this.clip?.field.warmCavity(yieldFrame)
         if (this.disposed) return
         ensureStarBlooms()
+      },
+      // The forest and its impostors can finish loading after the first world sweep.
+      // Include them in discovery before the batch closes, alongside the obsidian grove.
+      warmCovered: async warm => {
+        if (this.disposed || (this.fireFlora && fireExposed)) return
         const data = this.data
         const modPromise = prefetchFireFlora()
         if (modPromise) {
@@ -712,7 +723,8 @@ export class ProceduralTerrain implements Terrain {
           if (this.disposed || this.data !== data || !mod) return
           if (this.fireFlora === null) this.fireFlora = undefined
           buildFireFlora()
-          await yieldFrame('Fire flora')
+          await warm.yieldFrame('Fire flora')
+          if (this.fireFlora && !fireExposed) warm.draw()
         }
       },
       // Behind the veil of a settings change: a change of light, giving the browser its turn between slices.
@@ -751,19 +763,26 @@ export class ProceduralTerrain implements Terrain {
         }
       },
     }, 'Terrain and collider')
+    const clearance = { initialized: false, groundY: 0, lastX: 0, lastZ: 0, lastMs: 0 }
+    const sampleHeight = (x: number, z: number) => this.sampler.heightAt(x, z)
     this.followCamera = () => {
       {
         // Curved horizon. Every material in the scene must take the same bend or its objects
         // float against the ground, so while the curve is on, the scene is walked every frame
         // (a few hundred objects) and anything new (a joined vehicle, rebuilt particles) is
         // bent too. The sky is left alone. Nothing is touched while the curve is 0.
-        updateCurve(game.camera.position, this.size)
+        // Filter once for both terrain renderers, before any horizon culling.
+        // A cliff below the camera must not change the radius in one frame.
+        const eye = game.camera.position
+        const ceiling = localTerrainCeiling(sampleHeight, eye.x, eye.z)
+        const groundHeight = updateGroundClearance(clearance, eye.x, eye.z, ceiling, performance.now())
+        updateCurve(eye, this.size, groundHeight)
         // The open leads nearest the camera, for the ice's look (#892).
         { const plan = this.leads.plan; updateSeaLeadSlots(plan.caps, plan.shapes, plan.shelf, this.data.size, game.camera.position.x, game.camera.position.z, this.iceFrozen ? seaLevel() : NO_SEA_LEVEL, plan) }
         // The caverns nearest the camera, for the shaders' sky access (#715).
         followSkyAccess(game.camera.position.x, game.camera.position.z)
         // After the curve: level of detail also hides chunks that are over the horizon.
-        this.meshes.updateLod(game.camera.position)
+        this.meshes.updateLod(eye, groundHeight)
         this.look.updateRoadCamera(game.camera.position.x, game.camera.position.z)
         // Lava banks (issue 401) go into the ground's shader once, on a world that has them.
         if (this.volcanics?.banksWanted) { this.look.setLavaBanks(); this.clip?.look.setLavaBanks() }
@@ -1152,6 +1171,10 @@ export class ProceduralTerrain implements Terrain {
     this.seam = followers
   }
 
+  prepareArrivalColliders(x: number, z: number): void {
+    this.caverns.syncColliders(x, z)
+  }
+
   /**
    * The wrapping world, each physics step.
    *
@@ -1467,7 +1490,7 @@ export class ProceduralTerrain implements Terrain {
     } else {
       q.waterDepth = 0
     }
-    q.obsidianZone = look === LOOK_KALRAITH ? kalraithObsidianZone(x, z, data.size) : 0
+    q.volcanicSoil = look === LOOK_KALRAITH || look === LOOK_OBSIDIAN ? volcanicSoilShareAt(this.sampler, x, z, height) : undefined
     const rev = alpineRevision(data.settings)
     const zt = look === 2 && rev >= 1 ? zoneTop(data) : 0
     q.alpineRev = rev
@@ -2251,7 +2274,7 @@ export class ProceduralTerrain implements Terrain {
   private liquidCacheZ = new Float64Array(8)
   private liquidCacheSurf = new Float64Array(8)
   private liquidCacheGround = new Float64Array(8)
-  /** 0 = dry (null), 1 = sea, 2 = inland. */
+  /** 0 = dry (null), 1 = sea, 2 = inland, 3 = cave spring. */
   private liquidCacheCode = new Int8Array(8)
   private liquidCacheCount = 0
   private liquidCacheHead = 0
@@ -2263,6 +2286,7 @@ export class ProceduralTerrain implements Terrain {
   private readonly bodies = {
     sea: { kind: 'sea', liquid: 'water', frozen: false } as LiquidBody,
     inland: { kind: 'inland', liquid: 'water', frozen: false } as LiquidBody,
+    spring: { kind: 'inland', liquid: 'water', frozen: false, still: true } as LiquidBody,
     /** An open lead in a frozen sea (#892): liquid water with no waves. */
     lead: { kind: 'sea', liquid: 'water', frozen: false, still: true } as LiquidBody,
   }
@@ -2326,7 +2350,7 @@ export class ProceduralTerrain implements Terrain {
     }
     const caverns = this.data.caverns ?? []
     for (let i = 0; i < caverns.length; i++) {
-      const mp = caverns[i].magmaPool
+      const mp = caverns[i].magmaPool ?? caverns[i].mineralPool
       if (!mp) continue
       any = true
       if (mp.x - mp.radius < minX) minX = mp.x - mp.radius
@@ -2370,6 +2394,7 @@ export class ProceduralTerrain implements Terrain {
 
   private liquidBodyFor(code: number, x: number, z: number): LiquidBody | null {
     if (code === 0) return null
+    if (code === 3) return this.bodies.spring
     if (this.inlandIceHeightAt(x, z) > this.restGround) {
       this.restSurface = -Infinity
       return null
@@ -2405,7 +2430,8 @@ export class ProceduralTerrain implements Terrain {
     const size = this.data.size, half = size * 0.5
     const wx = x >= -half && x < half ? x : wrapCoord(x, size)
     const wz = z >= -half && z < half ? z : wrapCoord(z, size)
-    const ground = this.sampleHeightWrapped(wx, wz)
+    let ground = this.sampleHeightWrapped(wx, wz)
+    let spring = false
     // Seated rivers (previewParams.ts riverSeating) stand no deeper than a river over the ground.
     let surface = this.hasInland && wx >= this.inlandMinX && wx <= this.inlandMaxX && wz >= this.inlandMinZ && wz <= this.inlandMaxZ
       ? lavaSurfaceAt(this.data.lava, wx, wz, sea, this.waterRivers(sea), seated ? ground : undefined)
@@ -2414,11 +2440,20 @@ export class ProceduralTerrain implements Terrain {
       surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
     }
     if (this.hasInland && this.data.caverns?.length) {
-      surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
+      // The surface sampler sees the mountain roof above a real opening.
+      // Sample the driven bed here, leaving the exterior height intact.
+      if (c?.magmaPool) surface = c.magmaPool.surface
+      else if (c?.mineralPool) {
+        const s = (wx - c.x) * c.dirX + (wz - c.z) * c.dirZ
+        ground = springBed(c, wx, wz, floorAt(c, s) + FLOOR_LIFT)
+        surface = c.mineralPool.surface
+        spring = true
+      }
     }
     this.restSurface = surface
     this.restGround = ground
-    const code = surface <= ground ? 0 : surface > sea ? 2 : 1
+    const code = surface <= ground ? 0 : spring ? 3 : surface > sea ? 2 : 1
     const slot = this.liquidCacheHead
     cx[slot] = x; cz[slot] = z
     this.liquidCacheSurf[slot] = surface
@@ -2467,7 +2502,10 @@ export class ProceduralTerrain implements Terrain {
     const ground = seated ? this.sampleHeightWrapped(wx, wz, sampled) : undefined
     let surface = lavaSurfaceAt(this.data.lava, wx, wz, sea, rivers, ground)
     if (this.data.caves?.length) surface = springCavePoolSurfaceAt(this.data.caves, wx, wz, surface)
-    if (this.data.caverns?.length) surface = cavernMagmaPoolSurfaceAt(this.data.caverns, wx, wz, surface)
+    if (this.data.caverns?.length) {
+      const c = cavernPoolAt(this.data.caverns, wx, wz, surface)
+      surface = c?.magmaPool?.surface ?? c?.mineralPool?.surface ?? surface
+    }
     return surface
   }
 
@@ -2656,6 +2694,18 @@ export class ProceduralTerrain implements Terrain {
       sea: this.seaHere(),
       seaKind: worldSeaKind.value as number,
     }))
+  }
+
+  ddgiSpaceBases() {
+    return this.spaceBases.ddgiProxies()
+  }
+
+  ddgiLook(): number {
+    return this.data.settings.look
+  }
+
+  ddgiLavaSea(): boolean {
+    return (worldSeaKind.value as number) === 0
   }
 
   /**

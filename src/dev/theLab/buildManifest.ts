@@ -22,6 +22,7 @@ import type { ParamValue } from '../../../shared/params'
 import { canonicalNameSeed, canonicalSeed } from '../../../shared/publicWorldIdentity'
 import { parallelRoomName } from '../../net/parallel'
 import type { VehicleKind } from '../../vehicles'
+import { DEFAULT_DAYLIGHT } from '../../world/sky/skyMath'
 import { freshAlpineWorldCode } from '../../world/planets'
 import type { Section } from './routes'
 import type { VignetteId } from './vignettes'
@@ -67,13 +68,14 @@ export interface BuildFeature {
  * An hour with the clock running on from it, for what changes with the light. It is the hour all round the planet:
  * left to itself the sun is elsewhere over each landing pad, and a visit "by day" can open at midnight.
  *
- * Not for a visit that is about the sky itself. One hour all round puts every place on the equator, with an equator's
+ * Not for a visit that is about the sky itself. One hour all round puts every place at the base latitude, changing its
  * planets, aurora and sky floor. Such a card names the planet's hour that suits its own place (linkStart.ts, planetHourFor).
  */
 const from = (hour: number) => ({ 'sun.timeOfDay': hour, 'sun.spatialScale': 0 })
 /** The same with the clock standing still. */
 const at = (hour: number) => ({ ...from(hour), 'sun.dayLength': 0 })
-const DAY = at(13), DUSK = at(17.6), NIGHT = at(23)
+const duskHour = DEFAULT_DAYLIGHT.sunset - .4
+const DAY = at(13), DUSK = at(duskHour), NIGHT = at(23)
 const world = (planet: RecipeId, seed: number, vehicle: VehicleKind, settings: Record<string, ParamValue>, label?: string, switches?: Record<string, string>): PlaytestAction =>
   ({ kind: 'playtest', planet, seed, vehicle, settings, label, switches })
 const study = (section: InspectAction['section'], query: Record<string, string>, label?: string): InspectAction => ({ kind: 'inspect', section, query, label })
@@ -90,9 +92,9 @@ export const buildManifest: readonly BuildFeature[] = [
   // Just landed, each with a picture of itself. Move a card below, or drop it, once it is signed off.
   {
     id: 'yeti-camp', title: 'Christmas at the Yeti camp', issues: [1087, 1012], status: 'Needs Sign-Off', category: 'Creatures', print: 'volcano', vignette: 'yeti-camp',
-    working: 'Ten Yetis and a baby keep a camp on Glacial, with a fire, a shelter and a sled. From about five in the afternoon they sit round the fire, talk with their hands and sing.',
+    working: 'Ten Yetis and a baby keep a camp on Glacial, with a fire, a shelter and a sled. From about an hour before sunset they sit round the fire, talk with their hands and sing.',
     lookFor: ['Park a few metres off and see whether one of them waves.', 'Stay past sunset for the call and answer of the evening song.'],
-    actions: [scene('yeti-camp'), visit('ice', 'buggy', from(17.6), { meet: 'yeti' })],
+    actions: [scene('yeti-camp'), visit('ice', 'buggy', from(duskHour), { meet: 'yeti' })],
   },
   {
     id: 'waft', title: 'The Waft, gardeners of the Mire', issues: [1098], status: 'Needs Sign-Off', category: 'Creatures', print: 'manta', vignette: 'waft',
@@ -169,7 +171,7 @@ export const buildManifest: readonly BuildFeature[] = [
     id: 'dusk-light', title: 'Dusk and twilight light', issues: [1156, 1035], status: 'Needs Sign-Off', category: 'Lighting', print: 'grove', vignette: 'dusk',
     working: 'At dusk the broadleaf trees no longer glow while the pines go black and the ground stays bright. Every surface now dims with the same sinking sun.',
     lookFor: ['Park between pines and broadleaf trees at sunset and compare the two.', 'Stay while the sun goes down and check that ground, rock and trees darken together.'],
-    actions: [scene('dusk'), visit('alpine', 'buggy', from(17))],
+    actions: [scene('dusk'), visit('alpine', 'buggy', from(DEFAULT_DAYLIGHT.sunset - 1))],
   },
   {
     id: 'voice', title: 'Voice that answers', issues: [977, 980, 981], status: 'Needs Sign-Off', category: 'Sound', print: 'wake', vignette: 'voices',

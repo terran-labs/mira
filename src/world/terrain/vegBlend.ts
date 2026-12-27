@@ -726,8 +726,8 @@ export class MattePlantLighting extends THREE.LightingModel {
   }
 
   override indirect(builder: THREE.NodeBuilder): void {
-    const { irradiance, iblIrradiance, reflectedLight } = (builder as unknown as { context: { irradiance: N; iblIrradiance: N; reflectedLight: N } }).context
-    reflectedLight.indirectDiffuse.addAssign(irradiance.add(iblIrradiance).mul(diffuseColor.rgb).mul(1 / Math.PI))
+    const { irradiance, reflectedLight } = (builder as unknown as { context: { irradiance: N; reflectedLight: N } }).context
+    reflectedLight.indirectDiffuse.addAssign(irradiance.mul(diffuseColor.rgb).mul(1 / Math.PI))
     addPoolHeadlightToPlant(this.tip, builder)
   }
 }
@@ -757,9 +757,9 @@ class EnvironmentIrradiance extends THREE.EnvironmentNode {
       env = pmrem
     }
     const irradiance = env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(Math.PI).mul(materialEnvIntensity).mul(nightIblLevelU)
-    const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
+    const context = (builder as unknown as { context: { irradiance: N; radiance: N } }).context
     const sample: N = isolate(irradiance)
-    context.iblIrradiance.addAssign(sample)
+    context.irradiance.addAssign(sample)
     if (this.reflection) context.radiance.addAssign(sample.mul(1 / Math.PI))
     return null
   }
@@ -848,8 +848,8 @@ class AdaptiveRoughEnvironment extends THREE.EnvironmentNode {
     const irradianceBase: N = isolate(
       env.context({ getUV: () => normalWorld, getTextureLevel: () => float(1) }).mul(materialEnvIntensity).mul(nightIblLevelU),
     )
-    const context = (builder as unknown as { context: { iblIrradiance: N; radiance: N } }).context
-    context.iblIrradiance.addAssign(irradianceBase.mul(Math.PI))
+    const context = (builder as unknown as { context: { irradiance: N; radiance: N } }).context
+    context.irradiance.addAssign(irradianceBase.mul(Math.PI))
     const specWeight = mix(float(1).sub(smoothstep(MATTE_SPECULAR_FROM, MATTE_SPECULAR_TO, roughness)), float(1), metalness)
     const radiance = Fn(() => {
       const out = vec3(0).toVar()
@@ -1105,7 +1105,7 @@ export function rootInGround(material: THREE.MeshStandardNodeMaterial, options: 
       const height = (trunk ? lift.add(radius.sub(trunk).max(0).mul(BOUGH_LIFT)) : lift).div(climb)
       up.assign(mix(height, height.max(climbs ? whole().max(4) : skirt ? 4 : 2), colour.distant(at.xz)))
       If(up.lessThan(climbs ? whole().max(SKIRT.round) : skirt ? SKIRT.round : 1 + FOOT_RIBS), () => {
-        seen.assign(vec4(colour.sample(at.xz), 1))
+        seen.assign(vec4(colour.sampleGround(at.xz), 1))
         lean.assign(footLean(ground.normal))
         skyAt.assign(ground.occlusion)
       })

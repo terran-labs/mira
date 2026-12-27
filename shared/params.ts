@@ -200,6 +200,14 @@ export const adaptiveTerrainDetail = defineParam({
 export const autoTerrainDetail = defineParam({
   id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,
 })
+export const flightRadius = defineParam<number>({
+  id: 'terrain.flightRadius', label: 'Planet radius in flight (multiplier)', group: 'Terrain', scope: 'client',
+  default: 1.95, min: 1, max: 2.6, step: 0.05,
+})
+export const flightFanout = defineParam<number>({
+  id: 'terrain.flightFanout', label: 'Mountain spread in flight (1 natural)', group: 'Terrain', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.05,
+})
 export const terrainLodRadius = defineParam<number>({
   id: 'terrain.lodRadius', label: 'Terrain ring radius (cells)', group: 'Terrain', scope: 'client',
   default: 32, min: 32, max: 96, step: 16, choices: TERRAIN_LOD_RADII,
@@ -275,6 +283,14 @@ export const params = {
 export const worldGravity = defineParam({
   id: 'world.gravity', label: 'Gravity (m/s²)', group: 'World', scope: 'world',
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
+})
+
+// Stable numeric wire values. Links may also name the weather directly.
+export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
+export const volcanicSkyRegime = defineParam<number>({
+  id: 'weather.volcanicSkyRegime', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky (0 Auto, 1 Ion ring, 2 Lenticular anvil, 3 Dry lightning, 4 Ash rays)',
+  default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], deferred: true,
 })
 
 export const spindrift = defineParam<number>({

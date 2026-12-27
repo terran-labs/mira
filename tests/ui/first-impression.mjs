@@ -76,9 +76,9 @@ try {
     await page.screenshot({ path: `${out}/${label}-${view.name}-5s.png` })
     let reopened = null, closed = null
     if (!view.hasTouch) {
-      await page.keyboard.press('h'); await page.waitForTimeout(300); reopened = await layout(page)
+      await page.keyboard.press('?'); await page.waitForTimeout(300); reopened = await layout(page)
       await page.screenshot({ path: `${out}/${label}-${view.name}-h.png` })
-      await page.keyboard.press('h'); await page.waitForTimeout(300); closed = await layout(page)
+      await page.keyboard.press('?'); await page.waitForTimeout(300); closed = await layout(page)
     }
     report.first.push({ view: view.name, hidBy: byTimer ? 'timer' : 'input', early, gone, reopened, closed })
     if (strict) {
@@ -88,7 +88,7 @@ try {
       assert.equal(early.overlap, false, `${view.name}: the card is clear of the vehicle`)
       assert.equal(gone.card, null, `${view.name}: the card stays hidden after ${byTimer ? 'its timer' : 'first input'}`)
       // Where the full card stands once a player asks for it with H is layout, not asserted.
-      if (reopened) { assert.ok(reopened.card, 'H reopens the card'); assert.equal(closed.card, null, 'H closes it again') }
+      if (reopened) { assert.ok(reopened.card, '? reopens the card'); assert.equal(closed.card, null, '? closes it again') }
     }
     await context.close()
   }

@@ -261,9 +261,9 @@ describe.each(['buggy', 'omega', 'cyber'] as const)('%s parked arrival is not bu
     }
   })
 
-  it('spills cleanly off a vehicle that drove underneath a hovering materialization instead of pinning it', () => {
+  it.each(kind === 'omega' ? [0, 1] : [0])('spills cleanly off a vehicle that drove underneath a hovering materialization instead of pinning it (config %i)', config => {
     const h = harness()
-    const parked = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.0, 0), 0)
+    const parked = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 1.0, 0), 0, config)
     parked.isLocal = false
     const mat = new Materialize(h.game, h.terrain)
     let arriving: ReturnType<typeof createVehicle> | undefined
@@ -276,8 +276,11 @@ describe.each(['buggy', 'omega', 'cyber'] as const)('%s parked arrival is not bu
       const cleanY = parked.body.translation().y
       const expectedWheels = parked.wheelsGrounded
 
-      arriving = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 3.0, 0), 0)
+      arriving = createVehicle(h.game, h.terrain, kind, new THREE.Vector3(0, 3.0, 0), 0, config)
       arriving.isLocal = false
+      const body = arriving.body
+      const collisionGroups = () => Array.from({ length: body.numColliders() }, (_, i) => body.collider(i).collisionGroups())
+      const originalGroups = collisionGroups()
       void mat.begin(arriving, { ...worldEntryMaterializeOptions(), at: new THREE.Vector3(0, 1.0, 0), stagedArrival: false, holdSeconds: 0.3 })
       // While arriving is held in the air, parked stays completely undisturbed.
       for (let i = 0; i < 12; i++) {
@@ -303,6 +306,8 @@ describe.each(['buggy', 'omega', 'cyber'] as const)('%s parked arrival is not bu
       }
       const p0 = parked.body.translation()
       const a0 = arriving.body.translation()
+      expect(collisionGroups(), 'the arriving vehicle is solid again').toEqual(originalGroups)
+      expect(arriving.wheelsGrounded, 'the arriving vehicle rests on its own wheels').toBe(expectedWheels)
       expect(Math.hypot(a0.x - p0.x, a0.z - p0.z), 'arriving vehicle spilled off parked roof').toBeGreaterThan(2.0)
       expect(cleanY - p0.y, 'parked vehicle is not weighed down').toBeLessThan(0.04)
 

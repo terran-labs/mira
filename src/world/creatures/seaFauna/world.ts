@@ -23,7 +23,7 @@ import { HeightSampler } from '../../terrain/sampler'
 import { materializationPointOf } from '../../terrain/spawn'
 import { worldSeabedSitesSteps } from '../../terrain/SeabedLife'
 import { seaBedOf } from './bed'
-import { planDwellersSteps, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
+import { emptyPod, planPodSteps, planDwellersSteps, type PodOptions, type PodPlan, type DwellerOptions, type DwellerPlan, type SwimSea } from '../swim/plan'
 import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 /** terrain.look of the Tropic world (shared/recipes.ts calls it 'archipelago'). */
@@ -32,6 +32,30 @@ export const TROPIC_LOOK = RECIPE_IDS.indexOf('archipelago')
 // This is the edge of the shallow reef. Changing the whale sharks' depth
 // during a visit must not give a new arrival different homes.
 const REEF_DEPTH = 14
+
+/** Spinner dolphins: a quick, close pod. A breath every twenty-odd seconds, as small dolphins take under way. */
+export const DOLPHIN_POD: PodOptions = {
+  stream: 1, members: 7, minDepth: 6, cruise: 4.2, mill: 1.2, stops: 4,
+  breathEvery: 24, breathFor: 2.4, cruiseDepth: 2.4, leaps: 1.5, spyHops: 0.5,
+}
+
+/** How many turtles a lagoon holds. Each is a pod of one on its own round. */
+export const TURTLES = 4
+/**
+ * Green sea turtles: slow glides and long dives. A real active dive runs about three minutes
+ * and ends in a bout of several breaths; the dive is kept to two and a half minutes so a
+ * player who waits sees one come up, and the bout is long enough for three lifts of the head.
+ * At each stop it rests for a while and takes no breath until it moves off: on a clear shallow
+ * shelf where the stop has one, and asleep afloat at the surface where the lagoon gives it
+ * none, as green turtles do over deep water.
+ */
+/** Deepest bed a turtle settles on, metres under the surface: it rests on a shelf, not in the deep. */
+export const REST_BED = 18
+
+export const TURTLE_ROUND: PodOptions = {
+  stream: 10, members: 1, minDepth: 5, cruise: 0.9, mill: 0.32, stops: 3,
+  breathEvery: 150, breathFor: 10, cruiseDepth: 4.5, leaps: 0, spyHops: 0, restFor: 110, stopDepth: REST_BED,
+}
 
 /**
  * Day octopuses: a den beside a reef or a wreck, and a slow round of the bed from it. A real
@@ -77,6 +101,8 @@ export interface TropicSeaPlan {
   corals: DenCoral[][]
   eels: DwellerPlan
   puffers: DwellerPlan
+  dolphins: PodPlan
+  turtles: PodPlan[]
 }
 
 /** True for a world whose sea these animals belong in. The sea itself is checked by the plan. */
@@ -178,6 +204,7 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
     const emptyPlan = (options: DwellerOptions): DwellerPlan => ({ seed: data.seed, size: data.size, sea: s.sea, options, dwellers: [] })
     return {
       sea: emptySea, bed: emptySea,
+      dolphins: emptyPod(emptySea, DOLPHIN_POD), turtles: [],
       octopuses: emptyPlan(OCTOPUS_DENS), corals: [],
       eels: emptyPlan(EEL_FIELDS), puffers: emptyPlan(PUFFER_NESTS),
     }
@@ -244,5 +271,14 @@ export function* planTropicSeaSteps(data: TerrainData, s: WhaleSharkSea): Genera
   const puffers = yield* homes(PUFFER_NESTS, 1.1, .18)
   yield
   const eels = yield* homes(EEL_FIELDS, 3.6, .25)
-  return { sea, bed: floor.bed, octopuses, corals, eels, puffers }
+  const dolphins = yield* planPodSteps(sea, DOLPHIN_POD)
+  const turtles: PodPlan[] = []
+  const rest = (x: number, z: number) => floor.open(x, z) && floor.bed.oceanDepthAt(x, z) <= REST_BED
+  for (let i = 0; i < TURTLES; i++) {
+    const options = { ...TURTLE_ROUND, stream: TURTLE_ROUND.stream + i }
+    const round = yield* planPodSteps(sea, options, rest, turtles[0]?.grid)
+    if (!round.members.length) break
+    turtles.push(round)
+  }
+  return { sea, bed: floor.bed, octopuses, corals, eels, puffers, dolphins, turtles }
 }

@@ -1,5 +1,12 @@
-import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, min, positionGeometry, sin, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { Fn, If, abs, attribute, cos, fwidth, materialColor, max, min, positionGeometry, positionWorld, renderGroup, sin, uniform, smoothstep, uv, vec2, vec3, vec4 } from 'three/tsl'
+import { seaLevel } from '../../../seaLevel'
 import { blotches } from '../../swim/mantle'
+
+// A lead is still water. Only the skin that has cleared the surface
+// takes on the grey of a wet coat, leaving the submerged white alone.
+const water = uniform(0).setGroup(renderGroup).onRenderUpdate(() => seaLevel())
+export const belugaFilm = Fn(() =>
+  smoothstep(1.8, 2.2, uv().y).mul(smoothstep(-.04, .09, positionWorld.y.sub(water))))
 
 // The pod, seals and penguins share one coat. The pod marks negative U,
 // seals and penguins mark separate bands of negative V.
@@ -65,6 +72,24 @@ export const iceColour = Fn(() => {
     const strength = smoothstep(-.455,-.067,v).mul(smoothstep(-2.29,-1.72,u))
       .mul(smoothstep(.27,1.14,u).oneMinus()).mul(smoothstep(.026,.089,pixel).oneMinus()).mul(back)
     result.mulAssign(vec4(pigment.sub(1).mul(strength).add(1),1))
+  })
+  If(st.y.greaterThan(1.8),()=>{
+    const film = belugaFilm().toVar()
+    const edge = smoothstep(.02,.16,abs(positionWorld.y.sub(water))).oneMinus()
+    const x = st.x, y = st.y.sub(3).toVar()
+    // Follow the actual lip and throat fold in the unbent skin.
+    const lip = smoothstep(1.31,1.61,x).mul(-.066).add(-.092).add(smoothstep(1.61,1.73,x).mul(.005))
+    const line = smoothstep(.006,.029,abs(y.sub(lip))).oneMinus().mul(smoothstep(1.27,1.35,x))
+    // In the nod the skin gathers under the jaw. The lower lip of
+    // the crease runs out gradually and the nape stays smooth.
+    const fold = x.add(y.mul(y).mul(.27)).sub(.968).toVar()
+    const neck = smoothstep(-.16,-.01,fold).mul(smoothstep(.01,.10,fold).oneMinus())
+      .mul(smoothstep(-.28,.18,y).oneMinus())
+    const socket = vec2(x.sub(1.29).div(.088),y.add(.035).div(.066)).length()
+    const lid = smoothstep(.52,1.16,socket).oneMinus()
+    const soft = max(line.mul(.79),max(neck.mul(.14),lid.mul(.68)))
+    const shade = soft.mul(film).oneMinus().mul(edge.mul(.64).oneMinus())
+    result.mulAssign(vec4(vec3(.36,.32,.3).mul(film).oneMinus().mul(shade),1))
   })
   return result
 })

@@ -9,14 +9,14 @@ import { applyRealHoleOpenings, realHoleSkinFor, terrainSurfaceAt } from '../../
 
 afterAll(() => applyPlanet('volcanic', 1, { nameSeed: 0 }))
 
-describe('Alpine shelter viewed from inside (#817)', () => {
+describe('Alpine crossing viewed from inside (#817)', () => {
   const seed = 894493
   applyPlanet('alpine', seed, { nameSeed: 1, fresh: true })
   const data = generateTerrain(seed, {
     ...currentTerrainSettings(), alpineRevision: 2, alpineAscent: 1, alpineRelief: 4, alpineGeomorph: 1,
   })
   applyRealHoleOpenings(data)
-  const c = data.caverns!.find(c => c.shelter)!
+  const c = data.caverns!.find(c => c.through && c.loops?.length)!
 
   it.each([1, 2])('closes the grass edge over the driven floor at %i m detail', voxel => {
     expect(c.realHole).toBe(true)

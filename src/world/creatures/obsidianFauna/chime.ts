@@ -9,7 +9,7 @@ import { joint, randomStream, sides, smooth, type Ground } from '../worldFauna/s
 import { restOf } from '../worldFauna/skin'
 import { chimeCue, type ChimeMotion } from './chimeEncounter'
 import { chimeBodySteps } from './chimeBody'
-import { chimeAtlasSteps, chimeSurface } from './chimeSurface'
+import { chimeAir, chimeAtlasSteps, chimeSurface } from './chimeSurface'
 
 const V = THREE.Vector3
 export { CHIME_STEP }
@@ -304,35 +304,42 @@ export function createChime(mobile = false, age: ChimeAge = 'adult') {
 export type Chime = ReturnType<typeof createChime>
 
 /** `createChime`, a piece at a time (#866). Closed early, it takes back what it had made. */
-export const chimeSteps = (mobile = false, age: ChimeAge = 'adult') => orTakenBack(made => build(made, mobile, age))
+export const chimeSteps = (mobile = false, age: ChimeAge = 'adult', shared?: ReturnType<typeof chimeSurface>) =>
+  orTakenBack(made => build(made, mobile, age, shared))
 
-function* build(made: { drop: () => void }, mobile: boolean, age: ChimeAge) {
+function* build(made: { drop: () => void }, mobile: boolean, age: ChimeAge, shared?: ReturnType<typeof chimeSurface>) {
   yield* chimeAtlasSteps()
   const object = new THREE.Group(), root = joint(object, 'Chime')
-  const bones = skeleton(root, age), batch = new FaunaBatch(), surface = chimeSurface(mobile)
+  const bones = skeleton(root, age), batch = new FaunaBatch(), surface = shared ?? chimeSurface(mobile)
   const { palette } = surface
-  made.drop = () => { batch.dispose(); surface.dispose() }
+  const air = chimeAir()
+  // Only a glassblower in the lab uses a pipe. The court has no such meshes.
+  let glass: ReturnType<typeof gather> | undefined
+  const pipe = () => glass ??= gather(bones.mouth)
+  made.drop = () => {
+    glass?.dispose()
+    batch.dispose()
+    if (!shared) surface.dispose()
+  }
   yield
   yield* chimeBodySteps({ palette, batch, mobile, random: randomStream(1095) }, bones)
   yield
-  const glass = gather(bones.mouth)
-  made.drop = () => { glass.dispose(); batch.dispose(); surface.dispose() }
-  yield
   yield* batch.buildSteps(object, palette.fur, palette.polished, !mobile)
   yield
+  object.traverse(mesh => { if (mesh instanceof THREE.SkinnedMesh) mesh.userData.chimeAir = air })
   root.scale.setScalar(bones.f.scale)
   function pose(name: ChimePose, level = 0, seconds = 0, ground: Ground = levelGlass, motion?: ChimeMotion, distanceSq = 0) {
     root.userData.level = level
     const miss = moveChime(bones, name, seconds, ground, motion)
-    glass.inflate(bones.work.bubble, name === 'blow' ? smooth(seconds,3.85,7.2) : 0)
-    surface.breath(bones.air, distanceSq)
+    if (name === 'blow') pipe().inflate(bones.work.bubble, smooth(seconds,3.85,7.2))
+    air.breath(bones.air, distanceSq)
     object.updateMatrixWorld(true)
     batch.sync()
     return miss
   }
   pose('listen')
   return {
-    object, pose, bones, bulb: glass.bulb, response: surface.response,
+    object, pose, bones, surface, get bulb() { return pipe().bulb }, response: air.response,
     shieldBounds: () => batch.fitEllipsoid(root, [
       () => pose('sing',0,2),
       () => pose('walk',0,.25*bones.f.beat),
@@ -340,6 +347,6 @@ function* build(made: { drop: () => void }, mobile: boolean, age: ChimeAge) {
       () => pose('listen'),
     ])!,
     warmMeshes: (camera: THREE.Camera) => batch.warmMeshes(camera),
-    boneCount: batch.bones, triangles: batch.triangles.map(n => n + glass.triangles),
-    dispose() { glass.dispose(); batch.dispose(); surface.dispose() } }
+    boneCount: batch.bones, get triangles() { return batch.triangles.map(n => n + (glass?.triangles ?? 0)) },
+    dispose: made.drop }
 }
