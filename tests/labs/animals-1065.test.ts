@@ -78,13 +78,18 @@ describe('on the stand', () => {
   })
 
   // The carrier's trunk was offered as an animal, and penguins of a longer file than this world has, who are never drawn.
-  it('offers only animals that live there', async () => {
-    const offered = async (id: string) => {
-      const model = await standAnimal(anyOf(CAST.find(family => family.id === id)!))
+  // And one that swims is lit under water, though it comes up to breathe; a seal on the sea ice is not.
+  it('offers only animals that live there, and knows who swims', async () => {
+    const stands = async (id: string) => {
+      const model = await standAnimal(anyOf(CAST.find(family => family.id === id)!)), who = () => model.choices!().find(each => each.id === 'who')!
       stood.push(model)
-      return model.choices!().find(each => each.id === 'who')!.options.map(({ value }) => value)
+      return { model, who, names: who().options.map(({ value }) => value) }
     }
-    const yetis = await offered('glacial-residents'), ice = await offered('glacial-ice')
+    const { names: yetis } = await stands('glacial-residents'), floe = await stands('glacial-ice'), reef = await stands('tropic-sea'), { names: ice } = floe
+    for (const [{ model, who }, name, dry] of [[floe, 'Weddell seal 1', true], [floe, 'Narwhal 1', false], [reef, 'Tropic whale 1', false]] as const) {
+      await who().set(name)
+      expect(model.dry, name).toBe(dry)
+    }
     expect(yetis).toContain('Yeti carrying its child')
     expect(yetis).not.toContain('Yeti stance')
     expect(ice).toContain('Penguin 0.0')

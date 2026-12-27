@@ -97,6 +97,8 @@ const SHOWN = 9, LEAD = 2
 const FORGET = 60
 /** How often a thing it does is looked at to find the picture that holds all of it. */
 const LOOKS = 5
+/** And how often its whole round, to find out where it lives. */
+const ROUND_LOOKS = 24
 /** How far above the animal the game's camera may be, metres: somewhere among them is every level of every animal. */
 const HEIGHTS = [1.2, 2.2, 4, 7, 11, 16, 24, 34, 48, 70, 100, 140, 190, 240, 320, 420]
 const LEVELS = ['near', 'middle', 'far'] as const
@@ -264,9 +266,13 @@ async function mount(chosen: Animal, phone: boolean): Promise<Live> {
     const live = stand(animal, family, named), { moments: [first], sampler } = live
     if (!first) throw new Error(`${animal.name} does nothing the stand can show`)
     if (animal.lives) return { ...live, names, animal }
-    const { x, y, z } = live.life.at(EPOCH + first.at), earth = sampler.heightAt(x, z), sea = sampler.data.settings.dry > 0 ? -Infinity : seaLevel()
-    // One that swims comes up to breathe, and one that wades is on its feet.
-    const lives = earth < sea - 1 && y < sea + 1 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air'
+    // Where it is for most of its round: a whale comes up to breathe, a bird comes down to sleep and a penguin goes for a swim.
+    const sea = sampler.data.settings.dry > 0 ? -Infinity : seaLevel(), spent = { water: 0, land: 0, air: 0 }
+    for (let k = 0; k < ROUND_LOOKS; k++) {
+      const { x, y, z } = live.life.at(EPOCH + live.life.cycle * k / ROUND_LOOKS), earth = sampler.heightAt(x, z)
+      spent[earth < sea && y < sea - .2 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air']++
+    }
+    const lives = (Object.keys(spent) as (keyof typeof spent)[]).reduce((most, each) => spent[each] > spent[most] ? each : most)
     return { ...live, names, animal: { ...animal, lives } }
   } catch (error) { family.cast.dispose(); throw error }
 }
