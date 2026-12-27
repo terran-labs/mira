@@ -215,6 +215,18 @@ export function seabedDepthNeeded(waveHeight: number): number {
   return SEABED.floor + SEABED.domeR + SEABED.clearAbove + Math.max(0, waveHeight)
 }
 
+/**
+ * Whether no cave, arch or base stands where a seabed dome would, or in the run up to its ramp whichever way it is
+ * turned. Set down in a sea cave, its ramp ended at a rock wall and nothing could drive in (27 December 2026).
+ */
+export function seabedOpen(x: number, z: number, held: (x: number, z: number) => boolean): boolean {
+  if (held(x, z)) return false
+  for (const r of [SEABED.wellR, SEABED.deckR, SEABED.toeZ + 14]) for (let k = 0; k < 24; k++) {
+    if (held(x + r * Math.cos(k * Math.PI / 12), z + r * Math.sin(k * Math.PI / 12))) return false
+  }
+  return true
+}
+
 /** The air pocket inside each seabed dome in a save, in world coordinates. */
 export function seabedPockets(pieces: readonly BuildPiece[]): DryPocket[] {
   const out: DryPocket[] = []

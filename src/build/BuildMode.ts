@@ -61,7 +61,7 @@ import { setDryPockets } from '../world/water/dryPocket'
 import { waterWaveHeight } from '../world/water/params'
 import {
   MAX_PIECES, PIECE_GROUPS, PIECE_KINDS, PlacementCache, buildFuse, clampScale, parseSave, pieceCenter, pieceFootprint, pieceKind, pieceRadius, pieceTops,
-  piecesCount, previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedPockets,
+  piecesCount, previewPlan, serializeSave, spanAllowed, SEABED, seabedDepthNeeded, seabedDome, seabedOpen, seabedPockets,
   type BuildPiece, type BuildWorld, type FinishId, type PieceGroup, type PieceKind,
 } from './playerBase'
 
@@ -1024,14 +1024,14 @@ export class BuildMode {
 
   /**
    * Where a seabed dome stands at (x, z): on the highest sea floor under its footprint, so no leg
-   * or ramp toe is buried, or null when the water there is not deep enough to cover its glass.
+   * or ramp toe is buried, or null when the water there is not deep enough to cover its glass or rock stands in the way.
    */
   private seabedSeat(x: number, z: number): number | null {
     const kindAt = this.host.liquidKindAt, levelAt = this.host.liquidLevelAt
     if (!kindAt || !levelAt || kindAt(x, z) !== 'water') return null
     const floor = bedHeight(x, z, SEABED.deckR, (px, pz) => this.host.heightAt(px, pz)), level = levelAt(x, z)
     if (!Number.isFinite(level) || level - floor < seabedDepthNeeded(waterWaveHeight.value)) return null
-    return floor
+    return seabedOpen(x, z, (px, pz) => this.host.groundHeld?.(px, pz) ?? false) ? floor : null
   }
 
   private snap(v: number): number { return this.grid ? Math.round(v / 2) * 2 : v }
@@ -2011,7 +2011,7 @@ export class BuildMode {
           : touch ? 'Press Place to build it here.' : 'Click to build. Wheel turns it. Right drag looks around.'
         : this.awaitingGuest ? 'Someone is just arriving. One moment.'
         : this.parkedUnder ? 'A vehicle is in the way. Build beside it, or wait until it is clear.'
-          : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep.`
+          : this.kind.seabed ? `${touch ? 'Tap' : 'Point at'} open sea at least ${Math.ceil(seabedDepthNeeded(waterWaveHeight.value))} m deep, clear of caves and arches.`
           : touch ? 'Tap the ground, a deck or a roof.' : 'Point at the ground, a deck or a roof.'
     }
     if (this.canEdit && this.described) { name = this.described.name; text = this.described.blurb }
