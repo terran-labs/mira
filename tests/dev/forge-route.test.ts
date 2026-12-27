@@ -1,18 +1,46 @@
 import { expect, it } from 'vitest'
 import { forgeRoute } from '../../src/dev/theLab/forgeRoute'
+import { exhibits } from '../../src/dev/theLab/catalog'
+import { lookOn, looksOn } from '../../src/dev/theLab/worlds'
+import { RECIPE_IDS, type RecipeId } from '../../shared/recipes'
 import { copyLabVisitSwitches } from '../../src/dev/theLab/visitURL'
-import { npcStudyFromQuery, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
+import { FORMER_ITEMS, sections, sectionFromQuery } from '../../src/dev/theLab/routes'
 
 const route = (query: string) => Object.fromEntries(forgeRoute(new URLSearchParams(query)))
 
-it('keeps the Omega pilot selection inside NPCs and falls back for unknown studies', () => {
-  const npc = { section: 'npcs', item: 'omega-pilot' }
-  expect(route('forge=npcs&item=omega-pilot')).toEqual(npc)
-  expect(route('forge=npcs&item=rey&vehicle=rey&lineup=1')).toEqual(npc)
-  expect(npcStudyFromQuery(new URLSearchParams('section=npcs&item=rey')).id).toBe(npc.item)
+it('opens every link to the former NPCs and Creatures pages on the one NPCs page', () => {
+  for (const query of ['forge=npcs', 'forge=npcs&item=omega-pilot', 'forge=npcs&item=rey&vehicle=rey&lineup=1', 'forge=creatures']) {
+    expect(sectionFromQuery(forgeRoute(new URLSearchParams(query))), query).toBe('NPCs')
+  }
+  for (const query of ['section=creatures', 'section=Creatures&item=yeti', 'tab=creatures', 'section=npcs&item=omega-pilot']) {
+    expect(sectionFromQuery(new URLSearchParams(query)), query).toBe('NPCs')
+  }
+  for (const item of ['rey', FORMER_ITEMS['omega-pilot']]) expect(exhibits.find(exhibit => exhibit.id === item)?.category, item).toBe('NPCs')
+  for (const item of ['deer-buck', 'yeti', 'manta']) {
+    expect(route('forge=creatures&item=' + item)).toEqual({ section: 'npcs', item })
+    expect(exhibits.find(exhibit => exhibit.id === item)?.category, item).toBe('NPCs')
+  }
   expect(route('forge=space-bases&mode=drive&vehicle=rey')).toEqual({
     section: 'space bases', mode: 'drive', vehicle: 'rey',
   })
+})
+
+it('opens the NPCs page on somebody worth meeting', () => {
+  // The page starts with the first of its list.
+  const npcs = exhibits.filter(exhibit => exhibit.category === 'NPCs').map(exhibit => exhibit.id), place = (id: string) => npcs.indexOf(id)
+  expect(npcs[0]).toBe('deer-buck')
+  const met = ['deer-fawn', 'yeti', 'polar-bear', 'rey', 'cottontail', 'manta'].map(place)
+  expect(met).toEqual([...met].sort((a, b) => a - b))
+  expect(met.every(at => at >= 0)).toBe(true)
+})
+
+it('counts a merged world as the world it joined on the NPCs page (#1093)', () => {
+  const at = (id: RecipeId) => RECIPE_IDS.indexOf(id)
+  expect(looksOn('NPCs').map(look => RECIPE_IDS[look])).toEqual(['volcanic', 'desert', 'alpine', 'archipelago', 'ice', 'moon', 'swamp', 'ares'])
+  expect(looksOn('Vegetation')).toHaveLength(RECIPE_IDS.length)
+  // An old link opens the world its own joined, and still opens its own ground among the plants.
+  expect((['obsidian', 'badlands', 'ice'] as const).map(id => lookOn('NPCs', at(id)))).toEqual([at('volcanic'), at('ares'), at('ice')])
+  expect((['obsidian', 'badlands'] as const).map(id => lookOn('Vegetation', at(id)))).toEqual([at('obsidian'), at('badlands')])
 })
 
 it('opens each real section and defaults unknown routes to In This Build', () => {
@@ -108,4 +136,11 @@ it('forwards the UFO studies\' own selectors and nothing else', () => {
   })
   expect(route('forge=ufo+studies')).toEqual({ section: 'ufo studies' })
   expect(route('forge=ufo+studies&u.at=12.5&u.scale=1.235e%2B4')).toEqual({ section: 'ufo studies', 'u.at': '12.5', 'u.scale': '1.235e+4' })
+})
+
+it('opens one animal at the pose, detail, shapes and light asked for', () => {
+  for (const forge of ['npcs', 'creatures']) expect(route('forge=' + forge + '&item=deer-buck&pose=looking-about&detail=far&shapes=phone&light=night&show=skeleton&room=secret')).toEqual({
+    section: 'npcs', item: 'deer-buck', pose: 'looking-about', detail: 'far', shapes: 'phone', light: 'night', show: 'skeleton',
+  })
+  expect(route('forge=npcs&item=deer-buck&pose=%3Cscript%3E&detail=furthest')).toEqual({ section: 'npcs', item: 'deer-buck' })
 })

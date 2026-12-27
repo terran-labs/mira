@@ -127,5 +127,5 @@ export const exhibits: Exhibit[] = [
   seabedExhibit('kelp', 'Kelp', 'kelp'),
   seabedExhibit('seaweed', 'Seaweed', 'seaweed'),
   seabedExhibit('lantern-plume', 'Lantern plume', 'lanterns'),
-  { id:'fish-school',label:'Reef fish school',category:'Creatures',build:look=>seabedSpecimen('fish',look) },
+  { id:'fish-school',label:'Reef fish school',category:'NPCs',build:look=>seabedSpecimen('fish',look) },
 ]
