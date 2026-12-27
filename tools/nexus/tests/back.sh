@@ -15,7 +15,8 @@ D="$N/mira-queue/back/$J-123.5"
 sent() { mkdir -p "$D/pictures"; head -c "$1" /dev/zero > "$D/pictures/look.png"; echo "$2" > "$D/log.txt"; echo 'NEXUS CAPTURE DONE abc rc=0 wall=1s out=/there/900-two' >> "$D/log.txt"; }
 Q lent "$J" m5 123.5; echo "rc=$?" > "$N/lent.txt"; Q lent "$J" m5 99.5; echo "rc=$?" >> "$N/lent.txt"
 sent 3000000 'the first'; ( Q returned "$J" 0 m5 123.5 > "$N/first.txt"; echo "rc=$?" >> "$N/first.txt" ) & FIRST=$!
-sleep 1; sent 1000 'the second, half of it'
+# The second comes when the first has been taken, and not after a second: on a busy machine Python had not started by then.
+n=0; until [ -e "$D.taken" ] || [ $n -gt 600 ]; do sleep 0.1; n=$((n + 1)); done; sent 1000 'the second, half of it'
 Q returned "$J" 0 m5 123.5 > "$N/second.txt"; echo "rc=$?" >> "$N/second.txt"; wait $FIRST; Q lent "$J" m5 123.5; echo "rc=$?" >> "$N/lent.txt"
 # `next` has just read the record when the worker takes the job: played by a json.loads that moves it.
 K=1224-120001-run-abc; for n in 1 2; do echo "{\"id\":\"$K-$n\",\"kind\":\"v2\",\"type\":\"run\",\"args\":[\"abc\",\"901-a\",\"--\",\"1\"],\"name\":\"901-a\",\"issues\":[],\"added\":1.5}" > "$N/mira-queue/waiting/$K-$n.json"; done
