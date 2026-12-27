@@ -59,7 +59,7 @@ import {
   type BeaverLodgeAnchor, type FreshwaterHabitatAnchors,
   type ResolvedFreshwaterHabitat, type SunkenLogAnchor, type Vec2XZ, type Vec3XYZ,
 } from './lakeHabitat'
-import { divingLoon, pondTurtle, riverOtterSteps, type FreshwaterLook } from './freshwater'
+import { divingLoonSteps, pondTurtleSteps, riverOtterSteps, type FreshwaterLook } from './freshwater'
 
 export {
   resolveFreshwaterHabitat,
@@ -250,6 +250,8 @@ interface Actor extends Traveller {
     inside(): boolean
   }
   perch?: Vec2XZ
+  /** The turtles and loon watch a visitor in the room, independent of the viewer. */
+  roomVisit?: boolean
   /** Poses the shield survey can miss on an ordinary swimming round. */
   furthest?: readonly (() => void)[]
   phase: number
@@ -728,7 +730,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     for (const [name, scale, phaseOffset, salt, usesPrimaryBask] of turtleSpecs) {
       const root = joint(group, name, glide.x, lakeWaterY - 0.8, glide.z)
       const body = joint(root, `${name} pose`)
-      const drive = pondTurtle({ ...ctx, random: randomStream(seed ^ salt) }, body, scale)
+      yield
+      const drive = later(pondTurtleSteps({ ...ctx, random: randomStream(seed ^ salt) }, body, scale))
       const aPose = newAquaticPose()
       const look: FreshwaterLook = { pace: 0.5, submerged: 1, rest: 0, play: 0, curiosity: 0, turn: 0 }
       const myBask = usesPrimaryBask ? bask : (bask ? {
@@ -748,12 +751,12 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
         look.play = aPose.play
         look.curiosity = curiosity
         look.turn = turn
-        drive(t, look)
+        drive()(t, look)
         return aPose.submerged
       }
       actors.push({
         passage:new ValleyPassage(dxW), clearance:.51*scale, perch:myBask,
-        root, animate, phase: phaseOffset, range: mobile ? 36 : 68, swimmer: true, radius: 8,
+        root, animate, phase: phaseOffset, roomVisit: true, range: mobile ? 36 : 68, swimmer: true, radius: 8,
         wildlifeId: 'alpine-pond-turtle', wildlifeLabel: 'pond turtles', wildlifeBuffer: 3.4,
         fallbackPos: { x: glide.x, y: lakeWaterY, z: glide.z },
         shieldState: createCreatureShieldState(),
@@ -767,7 +770,8 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
     const loonHome = freshwater.loonHome
     const root = joint(group, 'Common loon', loonHome.x, lakeWaterY, loonHome.z)
     const body = joint(root, 'Common loon pose')
-    const drive = divingLoon({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body)
+    yield
+    const drive = later(divingLoonSteps({ ...ctx, random: randomStream(seed ^ 0x931f5) }, body))
     const loonTrail = wake(root, mobile)
     ripples.push(loonTrail)
     const aPose = newAquaticPose()
@@ -786,12 +790,17 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       look.play = aPose.play
       look.curiosity = curiosity
       look.turn = turn
-      drive(t, look)
+      drive()(t, look)
       return aPose.submerged
     }
     actors.push({
       passage:new ValleyPassage(dxW), clearance:1.05,
-      root, animate, phase: 7.5, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      root, animate, phase: 7.5, roomVisit: true, range: mobile ? 55 : 95, swimmer: true, radius: 12,
+      // Survey both ends of the wingbeat as well as the longest underwater reach.
+      furthest: [46.52, 46.98, 28].map(t => () => {
+        shown = t - 7.5
+        animate(t, 0, 0, shown, 0)
+      }),
       wildlifeId: 'alpine-common-loon', wildlifeLabel: 'a common loon', wildlifeBuffer: 3.8,
       fallbackPos: { x: loonHome.x, y: lakeWaterY, z: loonHome.z },
       shieldState: createCreatureShieldState(),
@@ -1364,13 +1373,28 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
       root.visible = inRange
       root.userData.level = distance > 4*(smallMid*reach)**2 ? 2 : distance > 4*(smallNear*reach)**2 ? 1 : 0
       if (!root.visible) {
-        unwatch(actor)
+        if (!actor.roomVisit) unwatch(actor)
         if (!actor.swimmer) continue
       }
       // Stay a respectful distance. Passing at speed or closing right in
       // earns no attention. Each visit ends in a long stretch of ordinary life.
-      const crowded = distance < 2.5*2.5
-      const curiosity = attention(actor,simTime,gentle,distance,radius,phase)
+      let guest: WorldPerson | undefined
+      let guestDistance = distance, watching = gentle
+      if (actor.roomVisit) {
+        // The same parked driver gets the same look on both screens. In a
+        // camera-only scene the natural bask and dive schedules run undisturbed.
+        guestDistance = Infinity
+        if (vehicles !== alone) for (const v of vehicles) {
+          const d = dist2W(v.x, v.z, root.position.x, root.position.z) + (v.y - root.position.y) ** 2
+          if (d < guestDistance || d === guestDistance && guest && v.id < guest.id) {
+            guest = v
+            guestDistance = d
+          }
+        }
+        watching = !!guest && fallbackSpeed(guest.id) < 1.4
+      }
+      const crowded = guestDistance < 2.5*2.5
+      const curiosity = attention(actor,simTime,watching,guestDistance,radius,phase)
       let depth = 0
       if (actor.swimmer) {
         if (crowded) {
@@ -1384,7 +1408,7 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           else actor.shotUntil = undefined
         }
         if (actor.dive != null) {
-          if (distance < radius*radius && actor.shotUntil == null) actor.resume = undefined
+          if (guestDistance < radius*radius && actor.shotUntil == null) actor.resume = undefined
           else if (actor.shotUntil != null) actor.resume = undefined
           else actor.resume ??= Math.max(actor.dive+12,simTime+3)
         }
@@ -1398,7 +1422,9 @@ function* buildAlpineFauna(partial: { drop: () => void }, game: Game, ground: Gr
           }
         }
       }
-      const direction = Math.atan2(-dxW(root.position.z,gazeEye.z),dxW(root.position.x,gazeEye.x))-root.rotation.y
+      const target = guest ?? gazeEye
+      const direction = actor.roomVisit && (!guest || guestDistance >= radius*radius) ? 0
+        : Math.atan2(-dxW(root.position.z,target.z),dxW(root.position.x,target.x))-root.rotation.y
       const turn = actor.way = calmly(actor.way,THREE.MathUtils.clamp(Math.atan2(Math.sin(direction),Math.cos(direction)),-.64,.64),TURN*dt)
       let submerged = animate(shown+phase,curiosity,turn,simTime,depth,people) ?? depth
       const wet = actor.patrol ? patrolWater : actor.perch ? byLog : actor.swimmer ? shallow : otterWater
