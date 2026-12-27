@@ -17,6 +17,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
+import { wrapDelta } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { FIXED_DT, initPhysics } from '../../src/core/physics'
 import { Bungee, type BungeeMovers } from '../../src/gear/bungee/Bungee'
@@ -28,6 +29,7 @@ import { WhaleSharks, sharkKey } from '../../src/world/water/whaleSharks/WhaleSh
 import { WhaleSharkInteraction } from '../../src/world/water/whaleSharks/interaction'
 import { DEFAULT_PLAN_OPTIONS, type WhaleSharkPlan } from '../../src/world/water/whaleSharks/plan'
 import { newPose, whaleSharkPose } from '../../src/world/water/whaleSharks/pose'
+import { clearLeap, SharkTraffic } from '../../src/world/water/whaleSharks/traffic'
 import { planWorldWhaleSharks } from '../../src/world/water/whaleSharks/world'
 import { seaFrozen } from '../../src/world/terrain/seaIce'
 import { currentTerrainSettings, worldSeaKind } from '../../src/world/terrain/settings'
@@ -129,6 +131,63 @@ describe('whale shark curious greeting and turnaround tow invitation (#1150)', (
     // Once invited, player is welcome to hook on.
     expect(interaction.mayPlayerHook(fi, mi)).toBe(true)
     expect(interaction.inviting).toBe(true)
+  })
+})
+
+describe('whale sharks make room for vehicles (#1426)', () => {
+  it('passes a stopped submarine on one curve, including for a second observer arriving beside it', () => {
+    const plan = archipelagoPlan(), family = plan.families[0], m = family.members[0]
+    const road = family.legs.filter(l => l.kind === 'travel').sort((a, b) => b.length - a.length)[0]
+    const centre = road.start + road.duration * .5 - family.phase
+    const at = (s: number) => whaleSharkPose(plan, 0, 0, centre + s, newPose())
+    const free = at(0), sub = { id: 1, x: free.x, y: free.y, z: free.z, radius: 2.5 }
+    const far = { ...sub, id: 2, x: sub.x + 200 }
+    const a = new SharkTraffic(() => [sub, far]), b = new SharkTraffic(() => [far, sub])
+    const gap = (p: typeof free, q: typeof free) => Math.hypot(
+      wrapDelta(p.x, q.x, plan.size), p.y - q.y, wrapDelta(p.z, q.z, plan.size))
+    let last = at(-10), nearest = Infinity, jump = 0, disagreement = 0
+    for (let j = -300; j <= 300; j++) {
+      const s = j / 30, t = centre + s, p = at(s), speed = p.speed
+      a.bend(plan, m, t, p, false, false)
+      nearest = Math.min(nearest, gap(p, free))
+      jump = Math.max(jump, gap(p, last) - speed / 30)
+      if (j >= -60 && j % 2 === 0) {
+        const second = at(s)
+        b.bend(plan, m, t, second, false, false)
+        if (j >= -30) disagreement = Math.max(disagreement, gap(p, second))
+      }
+      last = p
+    }
+    expect(nearest).toBeGreaterThan(sub.radius + .12 * m.length)
+    expect(jump).toBeLessThanOrEqual(.5)
+    expect(disagreement).toBeLessThan(.001)
+    expect(gap(last, at(10))).toBeLessThan(.001)
+  })
+
+  it('keeps an occupied leap underwater through entry, without changing the clear itinerary', () => {
+    const plan = archipelagoPlan()
+    const family = plan.families.find(f => f.events.some(e => e.mood === 'breach'))!
+    const event = family.events.find(e => e.mood === 'breach')!
+    const start = event.start - family.phase
+    const at = (u: number, traffic?: SharkTraffic) => whaleSharkPose(plan, family.index, event.member,
+      start + u * event.duration, newPose(), null, traffic)
+    const landing = at(.72)
+    const boats = [{ id: 7, x: landing.x, y: plan.sea, z: landing.z, radius: 2.5 }]
+    const pass = new SharkTraffic(() => boats)
+    expect(at(.01, pass).mood).not.toBe('breach')
+    boats.length = 0
+    expect(at(.46, pass).y).toBeLessThan(plan.sea)
+    expect(at(.46, new SharkTraffic(() => []))).toEqual(at(.46))
+    expect(at(.46).y).toBeGreaterThan(plan.sea)
+  })
+
+  it('checks moving boats between launch and landing and leaves the rider attached', () => {
+    const plan = archipelagoPlan(), y = plan.sea
+    const start = { x: 0, y, z: 0 }, end = { x: 80, y, z: 0 }
+    const boat = { id: 5, x: 40, y, z: 24, vz: -12, radius: 2 }
+    const length = plan.families[0].members[0].length
+    expect(clearLeap(plan, [boat], length, start, end, 0, 4)).toBe(false)
+    expect(clearLeap(plan, [boat], length, start, end, 0, 4, boat.id)).toBe(true)
   })
 })
 
@@ -258,6 +317,11 @@ describe('exhilarating hovercraft tow acceleration and airborne breach launch (#
       people: () => {
         const p = craft.body.translation()
         return [{ id: 1, x: p.x, y: p.y, z: p.z }]
+      },
+      selfId: () => 1,
+      vehicles: () => {
+        const p = craft.body.translation(), v = craft.body.linvel()
+        return [{ id: 1, x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z, ...craft.standingPlan() }]
       },
       towed: () => isTowed,
       game,

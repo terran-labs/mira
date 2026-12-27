@@ -1,11 +1,9 @@
 /**
  * Whale shark poses (issue #717): each animal's place, heading and swimming at a moment.
  *
- * `whaleSharkPose(plan, family, member, t, out, interest)` is a pure function of the plan and
- * the room clock. The one input from outside the plan is `interest`: the point a curious adult
- * visits, chosen in the room for everyone alike (`curiousTarget`). Nothing a player does to a
- * shark (a laser, a tag shot, a ram, a grapple, the Zorb) is an input, so nothing a player
- * does changes where a shark goes or how it swims.
+ * The itinerary is a function of the plan, room clock and optional curious
+ * visitor. Live traffic can keep a breach submerged. The itinerary cache
+ * stays independent of traffic, including for the meeting link.
  *
  * Heading, pitch, turn and speed come from the path itself (differences over `H` seconds),
  * so a shark always faces the way it moves and turns as smoothly as its route does.
@@ -13,6 +11,7 @@
 import { wrapCoord, wrapDelta } from '../../../../shared/wrap'
 import { drain, type SliceStep } from '../../../core/sliced'
 import { passingDepth, warmPassingSteps } from './passing'
+import type { SharkTraffic } from './traffic'
 import { hash2 } from '../../terrain/noise'
 import {
   BED_CLEARANCE, CURIOUS_SECONDS, MEET_LAG, RING_BLEND, cellOf,
@@ -203,7 +202,7 @@ interface Placed { x: number; y: number; z: number; mood: WhaleSharkMood; bank: 
 
 function placeAt(
   plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number,
-  interest: WhaleSharkInterest | null, out: Placed,
+  interest: WhaleSharkInterest | null, out: Placed, omitLeap = false,
 ): void {
   const m = fam.members[mi]
   const legs = fam.legs
@@ -292,7 +291,9 @@ function placeAt(
     if (d < 0 || d > e.duration) continue
     const u = d / e.duration
     if (e.mood === 'solo') solo(plan, fam, e, u, out)
-    else if (e.mood === 'breach') breach(plan, m.length, e, u, out, frame.fx, frame.fz)
+    else if (e.mood === 'breach') {
+      if (!omitLeap) breach(plan, m.length, e, u, out, frame.fx, frame.fz)
+    }
     else curious(plan, e, u, interest, out)
   }
 }
@@ -503,8 +504,12 @@ export function familyPositions(plan: WhaleSharkPlan, fi: number, t: number, int
 }
 
 /** Copy one sample. Derivatives use their own copies of the cached route. */
-function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed): void {
+function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau: number, t: number, interest: WhaleSharkInterest | null, out: Placed, omitLeap: boolean): void {
   Object.assign(out, familyAt(plan, fam, tau, t, interest)[mi])
+  if (omitLeap && out.mood === 'breach') {
+    placeAt(plan, fam, mi, tau, t, interest, out, true)
+    out.y = Math.min(out.y, plan.sea - 1 - .12 * fam.members[mi].length)
+  }
 }
 
 /**
@@ -514,19 +519,31 @@ function placeClear(plan: WhaleSharkPlan, fam: WhaleSharkFamily, mi: number, tau
 export function whaleSharkPose(
   plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
   interest: WhaleSharkInterest | null = null,
+  traffic?: SharkTraffic,
 ): WhaleSharkPose {
-  return samplePose(plan, fi, mi, t, out, interest, true)
+  return samplePose(plan, fi, mi, t, out, interest, true, traffic)
 }
 
 function samplePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose,
-  interest: WhaleSharkInterest | null, passing: boolean): WhaleSharkPose {
+  interest: WhaleSharkInterest | null, passing: boolean, traffic?: SharkTraffic): WhaleSharkPose {
   const fam = plan.families[fi]
   const tau = cycleTime(plan, fam, t)
-  placeClear(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm)
-  placeClear(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp)
-  placeClear(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm)
-  placeClear(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp)
-  placeClear(plan, fam, mi, tau, t, interest, p0)
+  let skip = false
+  // All five samples have to agree about the launch, including the
+  // heading samples outside the event and across the cycle boundary.
+  if (traffic) for (const e of fam.events) {
+    if (e.mood !== 'breach' || e.member !== mi) continue
+    const elapsed = posMod(tau - e.start + H, plan.cycle) - H
+    if (elapsed > e.duration + H) continue
+    skip = traffic.skip(plan, e, fam.members[mi].length, t, t - elapsed,
+      at => familyAt(plan, fam, cycleTime(plan, fam, at), at, null)[mi])
+    break
+  }
+  placeClear(plan, fam, mi, posMod(tau - H, plan.cycle), t - H, interest, pm, skip)
+  placeClear(plan, fam, mi, posMod(tau + H, plan.cycle), t + H, interest, pp, skip)
+  placeClear(plan, fam, mi, posMod(tau - HV, plan.cycle), t - HV, interest, qm, skip)
+  placeClear(plan, fam, mi, posMod(tau + HV, plan.cycle), t + HV, interest, qp, skip)
+  placeClear(plan, fam, mi, tau, t, interest, p0, skip)
   if (passing) {
     p0.y -= passUnder(plan, fam, mi, t, p0)
     qm.y -= passUnder(plan, fam, mi, t - HV, qm)

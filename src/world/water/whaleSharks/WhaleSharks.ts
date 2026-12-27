@@ -9,11 +9,9 @@
  * blowing bubbles, occasionally coming up to breach. They should completely ignore laser
  * impacts and other things from the player."
  *
- * Where every shark is comes from `pose.ts`: a pure function of the world's plan and the room
- * clock, the same for every player. This system only draws them, places kinematic bodies for
- * the nearest (`bodies.ts`), blows the pods' bubble rings and splashes the breaches. Nothing it
- * reads from a vehicle, a shot or a cord can change a pose: the gaze toward the nearest player
- * is drawn only, and a curious visit's player is chosen alike in every client (`curiousPick`).
+ * The itinerary comes from the world's plan and room clock. Live poses
+ * make room for traffic before placing the skin, colliders and tow point.
+ * Shots have no effect. The gaze toward the nearest player is drawn only.
  *
  * Cost (docs/PERFORMANCE-STANDARDS.md): one opaque instanced draw per level of detail (three),
  * plus one transparent draw for bubbles, registered on the water's draw order. Nothing casts a
@@ -31,6 +29,7 @@ import {
 import { wrapDelta } from '../../../../shared/wrap'
 import type { RAPIER } from '../../../core/physics'
 import { applyCurve } from '../../curve'
+import type { WorldPerson } from '../../people'
 import { paletteFor } from '../../terrain/palettes'
 import { bioSwell, nightBloomNode, nightVisNode } from '../../terrain/bioGlow'
 import { registerAcrossWater, unregisterAcrossWater } from '../acrossSurface'
@@ -45,6 +44,7 @@ import {
 import { LateJob, type SliceStep } from '../../../core/sliced'
 import { InstanceSkin } from '../../creatures/instanceSkin'
 import { atVent, sharkRig } from './rig'
+import { SharkTraffic } from './traffic'
 import { SHARK_LODS, sharkSteps } from './shape'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -95,6 +95,9 @@ export interface WhaleSharkHooks {
   view?(out: THREE.Vector3): THREE.Vector3
   /** People in the room with their positions, own player included; ids are room ids. */
   people(): readonly { id: number; x: number; y: number; z: number }[]
+  /** All hulls in the room, including bots. The laboratory has none. */
+  vehicles?(): readonly WorldPerson[]
+  selfId?(): number
   /** True while this player is towed by a shark: the draw clock then never jumps. */
   towed(): boolean
   /** The game, for splashes. */
@@ -127,7 +130,8 @@ export class WhaleSharks {
   private readonly eyeAt = new THREE.Vector3()
   private readonly playerAt = new THREE.Vector3()
   private readonly flexScratch: WhaleSharkFlex = { arch: 0, nod: 0, tailFlick: 0, inviteGlow: 0 }
-  readonly interaction = new WhaleSharkInteraction()
+  private readonly traffic?: SharkTraffic
+  readonly interaction: WhaleSharkInteraction
   private readonly pendingEvents: WhaleSharkInteractionEvent[] = []
   private breachFoamClock = 0
   private readonly drawn: Drawn[] = []
@@ -147,6 +151,8 @@ export class WhaleSharks {
   private lastPlan: WhaleSharkPlan = emptyPlan({ seed: 0, size: 2048, sea: 0 })
 
   constructor(private readonly scene: THREE.Scene, private readonly hooks: WhaleSharkHooks, world: RAPIER.World | null, covered = false) {
+    if (hooks.vehicles) this.traffic = new SharkTraffic(hooks.vehicles, hooks.selfId)
+    this.interaction = new WhaleSharkInteraction(this.traffic)
     const material = this.material()
     for (let l = 0; l < SHARK_LODS.length; l++) {
       const data = instanceData()
@@ -308,8 +314,9 @@ export class WhaleSharks {
   }
 
   private livePose(plan: WhaleSharkPlan, fi: number, mi: number, t: number, out: WhaleSharkPose, flex?: WhaleSharkFlex): WhaleSharkPose {
-    whaleSharkPose(plan, fi, mi, t, out, this.curiousAt.get(fi) ?? null)
-    this.interaction.applyPose(fi, mi, out, flex)
+    whaleSharkPose(plan, fi, mi, t, out, this.curiousAt.get(fi) ?? null, this.traffic)
+    const visit = this.interaction.applyPose(fi, mi, out, flex)
+    this.traffic?.bend(plan, plan.families[fi].members[mi], t, out, visit, visit && this.interaction.towing)
     return out
   }
 
@@ -365,6 +372,8 @@ export class WhaleSharks {
   }
   /** All members, even beyond the draw distance. Keep curious visits on the same course as the mesh. */
   mapPositions(fi: number) {
+    if (this.traffic) return this.lastPlan.families[fi].members.map((_, mi) =>
+      this.livePose(this.lastPlan, fi, mi, this.clock.t, newPose()))
     return familyPositions(this.lastPlan, fi, this.clock.t, this.curiousAt.get(fi) ?? null)
   }
   /** Live physics pose, including the room's curious visit target or active greeting/tow interaction. */
