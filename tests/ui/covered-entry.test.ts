@@ -1374,8 +1374,8 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
 
   // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
-  // Single discovery sweep + single confirmation pass (not 6 ENTRY_SHARES slices + 2 confirmation passes).
-  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(2)
+  // The first draw, one discovery sweep, then one confirmation pass after the pipelines are built.
+  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(3)
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')
   const idxFar = events.indexOf('farFleet')
