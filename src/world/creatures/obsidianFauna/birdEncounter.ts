@@ -116,6 +116,6 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       }
     }
     const speed = member.spec.species.fast.speed*member.spec.scale
-    walkClear(bank,body,ground,cars,size,ox,oy,oz,speed*dt,cool)
+    walkClear(bank,body,ground,cars,size,ox,oy,oz,speed*dt,member.spec.side,cool)
   }
 }
