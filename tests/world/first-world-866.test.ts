@@ -159,7 +159,15 @@ describe('an entry before the first world is ready', () => {
     applyPlanet('archipelago', 31337, { nameSeed: 9, source: 'preset' })
     const first = new FirstWorld(true), { log, steps } = builder()
     params.set(worldSeed.def.id, 555)
-    expect(await first.build({} as Game, steps)).toEqual({ planet: 'archipelago', seed: 555, groundFor: undefined, worker: undefined })
+    // The loading veil waits for this: free from the first step on, which makes the ground, and not before.
+    let free = false
+    void first.standstill?.then(() => { free = true })
+    await soon()
+    expect(free).toBe(false)
+    const world = first.build({} as Game, steps)
+    await first.standstill
+    expect(log.begun).toHaveLength(1)
+    expect(await world).toEqual({ planet: 'archipelago', seed: 555, groundFor: undefined, worker: undefined })
     expect(log.begun).toHaveLength(1)
     expect(FakeWorker.made).toHaveLength(0)
   })

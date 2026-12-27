@@ -6,6 +6,7 @@
 import './core/creatorKey'
 // Resolve the registry defaults before game modules read them during evaluation.
 import './core/clientDefaults'
+import { bootLoading } from './ui/LoadingScreen'
 import { setLiveText } from './ui/liveText'
 import './core/legacyWindowNames'
 import { recipeIdForLook } from '../shared/recipes'
@@ -238,6 +239,7 @@ async function main(): Promise<void> {
   // A reload into a saved world and ?autoplay=1 enter as soon as they can: nobody uses the lobby.
   const straightIn = Boolean(saved || recoveredRoom || query.has('autoplay'))
   const firstWorld = new FirstWorld(straightIn && !localView && !query.has('forge'))
+  if (firstWorld.standstill) bootLoading?.keep(firstWorld.standstill)
   // Keep the original entry/resume URL until all startup consumers have read it.
   // Record an invite/room-link arrival before LobbyAddress cleans ?room=lobby from the bar (#252).
   if (!reloaded) recordRoomEntry(location.search)

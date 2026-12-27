@@ -12,9 +12,9 @@
  *
  * A page that starts play by itself (a reload into a saved world, ?autoplay=1) has nobody in its
  * lobby to keep it moving for. There the ground is made here, in one go once the renderer is up,
- * and the rest follows without a pause: a phone's worker takes half as long again for the same
- * ground (Pixel 11 Pro, 25 December 2026: Alpine 2.1 s against 1.35 s). The lobby behind stands
- * still for that long, as it did before #866.
+ * and the rest follows in pieces: driving 0.7 s sooner than with the worker's ground (Pixel 11 Pro,
+ * 27 December 2026, medians of three: Alpine 13.9 s against 14.6 s). The page stands still for that
+ * ground, 1.9 s there, so the loading veil stays until it is made (`standstill`).
  */
 import type { Game } from '../../core/Game'
 import { recordStartupPhase, startupTiming } from '../../core/diagnostics'
@@ -72,9 +72,14 @@ export class FirstWorld {
     this.settling = setTimeout(() => this.follow(), SETTLE_MS)
   })
 
+  /** On a page that makes its own ground: settled once that is done and the page can move again. */
+  readonly standstill?: Promise<void>
+  private moving?: () => void
+
   /** `selfStart`: play starts by itself on this page, and nobody uses the lobby meanwhile. */
   constructor(private readonly selfStart = false) {
     this.waiting = selfStart
+    if (selfStart) this.standstill = new Promise(resolve => { this.moving = resolve })
     this.boot = selfStart ? null : startBootTerrain(worldSeed.value)
   }
 
@@ -167,9 +172,9 @@ export class FirstWorld {
     const slowest: Step[] = []
     try {
       for (;;) {
-        if (!this.selfStart) await afterFrame()
+        await afterFrame()
         if (turn !== this.turn) return undefined
-        const start = performance.now(), budget = this.selfStart ? Infinity : this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
+        const start = performance.now(), budget = this.waiting ? WAITING_BUDGET_MS : IDLE_BUDGET_MS
         let spent: number
         pieces++
         do {
@@ -181,6 +186,8 @@ export class FirstWorld {
           slowest.sort((a, b) => b.ms - a.ms)
           slowest.length = Math.min(slowest.length, 5)
           if (spent > longest) longest = spent
+          // The ground is in the first step of every world (ProceduralTerrain.buildSteps).
+          this.moving?.()
           if (step.done) return { world: step.value, pieces, longest, slowest }
         } while (spent < budget)
       }

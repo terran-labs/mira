@@ -68,6 +68,7 @@ export class LoadingScreen {
   private done = false
   private limit: ReturnType<typeof setTimeout>
   private settleFrame = 0
+  private kept = false
   private readonly phaseEl: HTMLParagraphElement
   private readonly abort = new AbortController()
   constructor() {
@@ -130,6 +131,15 @@ export class LoadingScreen {
     this.phaseEl.textContent = text
   }
   /**
+   * The page is about to stand still for this work: stay up until it is done, because the veil's
+   * light moves without the page and the lobby behind does not (#866). A failure still lifts at once.
+   */
+  keep(work: Promise<unknown>): void {
+    this.kept = true
+    const over = () => { this.kept = false }
+    void work.then(over, over)
+  }
+  /**
    * Everything is here. Let the light finish its lap, then lift. `hold`, if given, may keep
    * the veil up after loading (src/ui/TapToBegin.ts): it is handed the function that lifts it.
    */
@@ -143,7 +153,8 @@ export class LoadingScreen {
       // Read on every frame: the lines may appear while this waits (a busy phone can take seconds
       // to draw the frames it needs), and they must then have their time too.
       const current = meter(), now = performance.now(), notBefore = earliestLift((window as unknown as { __bootLateAt?: number }).__bootLateAt)
-      if ((!current || current.value() > 0.985 || now - started > 700) && now >= notBefore) this.lift(hold)
+      const kept = this.kept && now - started < LIMIT_MS
+      if (!kept && (!current || current.value() > 0.985 || now - started > 700) && now >= notBefore) this.lift(hold)
       else this.settleFrame = requestAnimationFrame(settle)
     }
     settle()
