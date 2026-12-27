@@ -29,51 +29,59 @@ export function roofHeight(x:number, y:number, z:number, size:number, cars:reado
   return lift
 }
 
-/** Each hull blocks one interval of the bank, including the turn and hop.
- * Start from the last clear lane, not the middle of the walk. While a driver
- * creeps across it, the bird must never choose the other side through the car.
- * Join intersecting intervals before picking an edge, regardless of car order. */
+/** Shift the short walk as a unit. A car moving across a lane can leave
+ * the bird on either side of its centre. Give it a way around the end too,
+ * using the cool end of the walk as its bearing, never the last frame.
+ * A visitor arriving during the stop can reconstruct that same detour. */
 export function clearLane(bank:GlassBank, side:number, body:CreaturePose, ground:CreatureGround,
-  cars:readonly WorldPerson[], size:number, previous=side, dt=0) {
-  let left = previous, right = previous, low = -Infinity, high = Infinity
+  cars:readonly WorldPerson[], size:number, hop:number) {
+  // Bound the five tracks at the dust and at the warm end.
+  // Reserve the bend and the tail, plus the current excursion of a shared hop.
+  const start = .25+Math.min(0,hop), finish = 3.6+Math.max(0,hop)
+  let along = 0, across = 0, largest = 0, first = Infinity
+  for (let i=0;i<cars.length;i++) {
+    const v = cars[i], dx = wrapDelta(bank.x,v.x,size), dz = wrapDelta(bank.z,v.z,size)
+    if (dx*dx+dz*dz>32*32) continue
+    const r = clearance(v,body.y)
+    const x = dx*bank.hx+dz*bank.hz, z = dz*bank.hx-dx*bank.hz-side
+    if (!r || x<=start-r || x>=finish+r || Math.abs(z)>=r+spacing(z,r)) continue
+    // The widest obstruction sets the bearing. Resolve ties by room identity.
+    if (r<largest || (r===largest && v.id>=first)) continue
+    largest = r
+    first = v.id
+    along = .85-x
+    across = -z
+    if (!along && !across) along = -1
+  }
+  if (!largest) return
+  // Intersect the bearing with each expanded hull. The connected interval
+  // containing the original lane ends at the first clear place on that ray.
+  let shift = 0
   for (let pass=0;pass<cars.length;pass++) {
-    const beforeLeft = left, beforeRight = right
+    const prior = shift
     for (let i=0;i<cars.length;i++) {
       const v = cars[i], dx = wrapDelta(bank.x,v.x,size), dz = wrapDelta(bank.z,v.z,size)
       if (dx*dx+dz*dz>32*32) continue
-      const r = radius(v)+.78 // turn of the last two steps, plus the folded tail
-      if (Math.abs(v.y-body.y)>r+2) continue
-      // Slow arrivals need the full lane before they brake. Fast impacts
-      // are handled by the ordinary ground shield and the agreed hop.
-      const speed = Math.hypot(v.vx ?? 0,v.vz ?? 0)
-      if (speed>=SHIELD_FAST_SPEED) continue
-      const along = dx*bank.hx+dz*bank.hz, across = dz*bank.hx-dx*bank.hz
-      const end = Math.max(-1.5-along,along-5.5,0)
-      // A tangent at 45 degrees keeps the approach continuous even where
-      // the derivative of a circular end cap would be infinite.
-      const w = Math.min(r,Math.SQRT2*r-end)*Math.min(1,2*(1-speed/SHIELD_FAST_SPEED))
-      if (w<=0) continue
-      // Keep neighbouring tracks separate, tapering back to their own lanes.
-      const extra = .68*Math.max(0,Math.min(Math.abs(across-side),2*w-Math.abs(across-side)))
-      const a = across-w-(across>side ? extra : 0)
-      const b = across+w+(across<side ? extra : 0)
-      if (a<right && b>left) {
-        left = Math.min(left,a)
-        right = Math.max(right,b)
-      } else if (b<=previous) low = Math.max(low,b)
-      else if (a>=previous) high = Math.min(high,a)
+      const r = clearance(v,body.y)
+      if (!r) continue
+      const x = dx*bank.hx+dz*bank.hz, z = dz*bank.hx-dx*bank.hz-side
+      const left = x-finish-r, right = x-start+r
+      // Keep the five tracks distinct where they fan out on one flank.
+      const spare = spacing(z,r)
+      const lower = z-r-(z>0 ? spare : 0), upper = z+r+(z<0 ? spare : 0)
+      if ((!along && (left>=0 || right<=0)) || (!across && (lower>=0 || upper<=0))) continue
+      const enterX = along ? (along>0 ? left : right)/along : -Infinity
+      const exitX = along ? (along>0 ? right : left)/along : Infinity
+      const enterZ = across ? (across>0 ? lower : upper)/across : -Infinity
+      const exitZ = across ? (across>0 ? upper : lower)/across : Infinity
+      const enter = Math.max(enterX,enterZ), exit = Math.min(exitX,exitZ)
+      if (enter<shift && exit>shift) shift = exit
     }
-    if (left===beforeLeft && right===beforeRight) break
+    if (shift===prior) break
   }
-  // A moving edge carries the lane with it. When it opens, walk back only
-  // through the free interval, even if another vehicle is still in the way.
-  const home = Math.max(low,Math.min(high,side))
-  const stride = 1.4*dt
-  const lane = left<right ? (previous-left<right-previous ? left : right)
-    : Math.max(previous-stride,Math.min(previous+stride,home))
-  if (lane===side) return side
-  const offset = lane-side
-  const dx = -bank.hz*offset, dz = bank.hx*offset
+  if (!shift) return
+  const dx = (bank.hx*along-bank.hz*across)*shift
+  const dz = (bank.hz*along+bank.hx*across)*shift
   body.y += ground(body.x+dx,body.z+dz)-ground(body.x,body.z)
   body.x += dx
   body.z += dz
@@ -83,5 +91,16 @@ export function clearLane(bank:GlassBank, side:number, body:CreaturePose, ground
     foot.x += dx
     foot.z += dz
   }
-  return lane
+}
+
+function spacing(z:number,r:number) {
+  return .68*Math.max(0,Math.min(Math.abs(z),2*r-Math.abs(z)))
+}
+
+// Full clearance before braking, yielding to the ground shield for fast impacts.
+function clearance(v:WorldPerson,y:number) {
+  const r = radius(v)+.78
+  if (Math.abs(v.y-y)>r+2) return 0
+  const speed = Math.hypot(v.vx ?? 0,v.vz ?? 0)
+  return r*Math.max(0,Math.min(1,2*(1-speed/SHIELD_FAST_SPEED)))
 }

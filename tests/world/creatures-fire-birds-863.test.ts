@@ -131,10 +131,11 @@ it('chooses the same open lane for overlapping vehicles in either local order', 
     const t = 18+k/60
     sampleBirds(bank,plan,2048,t,flat,first,undefined,undefined,[a,b])
     sampleBirds(bank,plan,2048,t,flat,second,undefined,undefined,[b,a])
-    if (!k) console.info('Two vehicle leader lanes',first.walkers[0].lane,second.walkers[0].lane)
-    expect(first.walkers.map(w=>w.lane)).toEqual(second.walkers.map(w=>w.lane))
+    const coordinates = (group:typeof first) => group.walkers.map(({body})=>[body.x,body.z])
+    if (!k) console.info('Two vehicle leader positions',coordinates(first)[0],coordinates(second)[0])
+    expect(coordinates(first)).toEqual(coordinates(second))
     for (const w of first.walkers) for (const car of [a,b]) {
-      expect(Math.abs(w.lane-car.z)).toBeGreaterThan(car.radius)
+      expect(Math.hypot(w.body.x-car.x,w.body.z-car.z)).toBeGreaterThan(car.radius+.42)
     }
     a.z -= .002
     b.z += .002
@@ -168,7 +169,7 @@ it('keeps the full path clear through drift, braking and departure under a perch
     const last = points.map(()=>({x:0,y:0,z:0}))
     const feet = frames.walkers.flatMap(w=>w.body.feet)
     const prints = feet.map(()=>({x:0,y:0,z:0}))
-    let footCrossings = 0
+    let footCrossings = 0, comparisons = 0, stopped = 0, mismatch = 0
     const hz = 60
     // Start after landing and finish before the next ordinary flight.
     for (let k=0;k<=20*hz;k++) {
@@ -176,8 +177,23 @@ it('keeps the full path clear through drift, braking and departure under a perch
       const speed = elapsed<7.5 ? 1.02 : elapsed<8 ? .98 : elapsed<11 ? 0 : elapsed<11.5 ? -.98 : -1.02
       car.vx = scenario==='brake' ? -speed : 0
       car.vz = scenario==='drift' ? elapsed<8 ? .3 : elapsed<12 ? 0 : -.3 : scenario==='perch' ? speed : 0
-      if (k) { car.x+=car.vx/hz; car.z+=car.vz/hz }
+      if (scenario==='drift') car.z = -1.2+.3*Math.min(elapsed,8,20-elapsed)
+      else if (k) { car.x+=car.vx/hz; car.z+=car.vz/hz }
       sampleBirds(bank,plan,2048,17+elapsed,flat,frames,undefined,undefined,cars)
+      // Recreate the entire family at each instant. A new arrival has no
+      // trajectory samples, including through all four seconds of the stop.
+      const fresh = birdFrames(plan,bank)
+      sampleBirds(bank,plan,2048,17+elapsed,flat,fresh,undefined,undefined,cars)
+      const arrivals = [...fresh.walkers.map(w=>w.body),...fresh.wings,...fresh.walkers.flatMap(w=>w.body.feet)]
+      for (let i=0;i<arrivals.length;i++) {
+        const a = arrivals[i], b = i<points.length ? points[i] : feet[i-points.length]
+        mismatch = Math.max(mismatch,Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z))
+        comparisons++
+      }
+      if (scenario==='drift' && elapsed>=8 && elapsed<=12) {
+        stopped++
+        if (elapsed===8) console.info('At rest, car and both leaders',car.z,points[0].x,points[0].z,arrivals[0].x,arrivals[0].z)
+      }
       for (let i=0;i<points.length;i++) {
         const a = last[i], b = points[i]
         if (k) {
@@ -197,6 +213,8 @@ it('keeps the full path clear through drift, braking and departure under a perch
       }
       Object.assign(from,car)
     }
+    console.info('Late arrivals',scenario,{comparisons,mismatch,stopped})
+    expect(mismatch).toBe(0)
     console.info('Swept vehicle paths',scenario,{hz,crossings,samples,footCrossings,footSamples:feet.length*20*hz,groundStep,flightStep})
     expect(crossings).toBe(0)
     expect(footCrossings).toBe(0)

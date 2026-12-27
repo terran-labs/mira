@@ -64,8 +64,6 @@ function listen(part: ChimePart, x:number, z:number, hx:number, hz:number, size:
  * exact round, even when the bird would otherwise have started walking while the car passed. */
 export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:number, ground:CreatureGround,
   frames:ReturnType<typeof birdFrames>, pass?:CreatureEvent, song?:ChimePart, cars:readonly WorldPerson[] = empty) {
-  const dt = Number.isFinite(frames.sampled) ? Math.max(0,t-frames.sampled) : 0
-  frames.sampled = t
   const ago = pass ? t-pass.start : -Infinity
   const lift = ease((ago-.15)/1.05)*ease((duration-.65-ago)/1.25)
   const spread = ease(ago/.32)*ease((duration-ago)/.82)
@@ -81,10 +79,12 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
     }
   }
   for (let i=0;i<frames.walkers.length;i++) {
-    const walker = frames.walkers[i], {body,frame} = walker
+    const {body,frame} = frames.walkers[i]
     emberlingPose(pack,i,t,ground,body,frame)
     const track = EMBERLING_PACK[i].side
-    if (cars.length || walker.lane!==track) walker.lane = clearLane(bank,track,body,ground,cars,size,walker.lane,dt)
+    const into = Math.min(ago-i*.055,duration-ago-i*.055)
+    const u = ease(into/.72), distance = side*1.55*u
+    if (cars.length) clearLane(bank,track,body,ground,cars,size,distance)
     const look = frame.look
     if (song && hear && (i===1 || i===3)) {
       const attention = hear*(1-look.sleep)
@@ -92,10 +92,8 @@ export function sampleBirds(bank: GlassBank, pack: CreaturePlan, size:number, t:
       look.tilt += (.42-look.tilt)*attention
       look.crest += (.95-look.crest)*attention
     }
-    const into = Math.min(ago-i*.055,duration-ago-i*.055)
     if (into<=0) continue
-    const u = ease(into/.72), rise = .32*Math.sin(Math.PI*u)
-    const distance = side*1.55*u
+    const rise = .32*Math.sin(Math.PI*u)
     const dx = bank.hx*distance, dz = bank.hz*distance
     const step = ground(body.x+dx,body.z+dz)-ground(body.x,body.z)
     const wake = ease(into/.26)

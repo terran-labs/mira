@@ -25,13 +25,13 @@ import { perchOf, ROOSTS, type GlassBank } from './glassBank'
 import { GLIDER_SIZE, gliderFrame } from './glassFlight'
 import { emberling } from './models/emberling'
 import { glasswing, glasswingOrder } from './models/glasswing'
-import { EMBERLING_PACK, newEmberlingFrame } from './pack'
+import { newEmberlingFrame } from './pack'
 
 export function birdFrames(plan: CreaturePlan, bank: GlassBank) {
-  const walkers = plan.groups[0].members.map((member,i) => ({
-    member, lane:EMBERLING_PACK[i].side as number, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
+  const walkers = plan.groups[0].members.map(member => ({
+    member, body:newCreaturePose(member.spec.species.legs.length), frame:newEmberlingFrame(),
   }))
-  return { sampled:NaN, walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
+  return { walkers, wings:ROOSTS.map(gliderFrame), roosts:ROOSTS.map((_,i)=>perchOf(bank,i)) }
 }
 
 /** The local stretch of lava acts as a broad source below the bank.
