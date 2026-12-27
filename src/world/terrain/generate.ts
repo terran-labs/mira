@@ -1599,6 +1599,10 @@ export function generateTerrain(seed: number, settings: TerrainSettings, options
     if (pass === cavernPass && terrainSettings.caves && terrainSettings.treeCover > 0 &&
         alpineRevision(terrainSettings) >= 2 && forestKindsPlanted(data)) {
       forestGround = surveyCavernSites(data)
+      // Snapshot pre-finalization roads/roadDist onto forestGround so connectRampRoadsPass does not
+      // mutate the multi-lake forest planning surface or renumber treeOriginalSlots (#1325, #1383).
+      forestGround.roadDist = data.roadDist.slice()
+      forestGround.roads = data.roads.map(r => ({ ...r, points: r.points.slice() }))
       const cliff = findMultiLakeCliffShelter(forestGround, forestGround.inlandLakes ?? [])
       if (cliff) {
         carveCavern(forestGround, cliff)

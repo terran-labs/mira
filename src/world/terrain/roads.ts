@@ -27,6 +27,7 @@ import {
   FOOT_RING, ROAD_DIST_CAP, SPAWN_BLEND_RADIUS, SPAWN_FLAT_RADIUS, SPAWN_LEVEL, type TerrainData, type TerrainPass, approachMeander, rimRadius,
 } from './generate'
 import { ALPINE_VALLEY_START, alpineAscentActive, alpineValleyActive, isLegacyAlpineSave } from './alpineValley'
+import { nearCavern } from './caves/cavernLayout'
 import { hash2, perlin, rng, smoothstep, subSeed } from './noise'
 import { TURN_GENTLE, TURN_HAIRPIN, normalize2, sq, steer, withinPolyline } from './raster'
 import { HeightSampler } from './sampler'
@@ -1333,11 +1334,7 @@ function closeArcEndsWithLoops(
       const lim = Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + ROAD_FLAT_HALF + ROAD_SHOULDER + 8
       if (sq(x - sb.x) + sq(z - sb.z) < lim * lim) return false
     }
-    for (let i = 0; i < caverns.length; i++) {
-      const c = caverns[i]
-      const lim = c.clearRadius + ROAD_FLAT_HALF + 8
-      if (sq(x - c.centreX) + sq(z - c.centreZ) < lim * lim) return false
-    }
+    if (nearCavern(data, x, z, ROAD_FLAT_HALF + 8)) return false
     for (let i = 0; i < lavaRivers.length; i++) {
       const r = lavaRivers[i]
       const b = r.bounds

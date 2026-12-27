@@ -71,6 +71,27 @@ function gridIndex(data: TerrainData, x: number, z: number): number {
   return iz * n + ix
 }
 
+function filterMarsRocksForFinalRoads(
+  data: TerrainData,
+  sampler: HeightSampler,
+  rocks: MarsRock[],
+): MarsRock[] {
+  return rocks.filter(r => {
+    if (data.roadDist[gridIndex(data, r.x, r.z)] < MARS_ROCK_ROAD_CLEAR + r.radius) return false
+    const hNow = sampler.heightAt(r.x, r.z)
+    if (r.y + r.sy * 0.92 < hNow + 0.06) return false
+    const minFootNow = Math.min(
+      hNow,
+      sampler.heightAt(r.x + r.radius, r.z),
+      sampler.heightAt(r.x - r.radius, r.z),
+      sampler.heightAt(r.x, r.z + r.radius),
+      sampler.heightAt(r.x, r.z - r.radius),
+    )
+    if (r.y - MARS_ROCK_SKIRT_DEPTH * r.sy >= minFootNow) return false
+    return true
+  })
+}
+
 /**
  * Plant all fractured dark basaltic float rocks and crater boulders for a Mars world.
  * Returns an empty array for any non-Mars planet (`look !== 9`).
@@ -81,7 +102,10 @@ export function plantMarsRocks(
   options?: { unfiltered?: boolean },
 ): MarsRock[] {
   if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:mars-rocks')) return []
-  if (data.marsRocks) return data.marsRocks
+  if (data.marsRocks) {
+    if (options?.unfiltered || !baselineTerrainOf(data)?.roadDist) return data.marsRocks
+    return filterMarsRocksForFinalRoads(data, sampler, data.marsRocks)
+  }
 
   const worldSize = data.size
   const half = worldSize * 0.5
@@ -296,20 +320,7 @@ export function plantMarsRocks(
   }
 
   if (baseline?.roadDist && !options?.unfiltered) {
-    return out.filter(r => {
-      if (data.roadDist[gridIndex(data, r.x, r.z)] < MARS_ROCK_ROAD_CLEAR + r.radius) return false
-      const hNow = sampler.heightAt(r.x, r.z)
-      if (r.y + r.sy * 0.92 < hNow + 0.06) return false
-      const minFootNow = Math.min(
-        hNow,
-        sampler.heightAt(r.x + r.radius, r.z),
-        sampler.heightAt(r.x - r.radius, r.z),
-        sampler.heightAt(r.x, r.z + r.radius),
-        sampler.heightAt(r.x, r.z - r.radius),
-      )
-      if (r.y - MARS_ROCK_SKIRT_DEPTH * r.sy >= minFootNow) return false
-      return true
-    })
+    return filterMarsRocksForFinalRoads(data, sampler, out)
   }
   return out
 }

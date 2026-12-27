@@ -669,7 +669,10 @@ export const forestPass = {
       // Plan redwood groves against the pre-finalization road/terrain snapshot so saved Alpine
       // Sierra worlds keep every surviving redwood and grove selection bit-identical, then filter
       // out only trees that clash with a newly connected final road or cut shoulder (#1325).
-      const baseSnap = baselineTerrainOf(data)
+      // When #1383 runs forestPass.plant(forestGround, target), forestGround already holds its own
+      // pre-finalization heights/roadDist/roads copy and the finished-terrain cull below handles
+      // final-road clearance across all species while preserving treeOriginalSlots.
+      const baseSnap = target === data ? baselineTerrainOf(data) : undefined
       const rwData: TerrainData = baseSnap?.heights && baseSnap.roadDist
         ? { ...data, heights: baseSnap.heights, roadDist: baseSnap.roadDist, roads: baseSnap.roads as Road[] }
         : data
@@ -1491,18 +1494,56 @@ export const forestPass = {
     // slot they had before the cull: every other tree stays exactly as it was.
     const slots = target.treeOriginalSlots
     const finished = target === data ? undefined : new HeightSampler(target)
+    const finishedAt = finished ? (px: number, pz: number) => finished.heightAt(px, pz) : undefined
+    const cellIdx = (px: number, pz: number) => {
+      const ix = Math.max(0, Math.min(target.resolution - 1, Math.round((wrapCoord(px, worldSize) + half) * invCell)))
+      const iz = Math.max(0, Math.min(target.resolution - 1, Math.round((wrapCoord(pz, worldSize) + half) * invCell)))
+      return iz * target.resolution + ix
+    }
+    const onNewRoad = (px: number, pz: number, scale: number, sp: number): boolean => {
+      if (sp === SPECIES.redwoodLog) {
+        const dir = LOG_HEADINGS[logHeading(px, pz, target.seed)]
+        const halfLen = REDWOOD_LOG.half * scale
+        for (let t = -1; t <= 1; t += 0.25) {
+          const lx = wrapCoord(px + dir[0] * halfLen * t, worldSize), lz = wrapCoord(pz + dir[1] * halfLen * t, worldSize)
+          const ci = cellIdx(lx, lz)
+          const r = (t < -0.7 ? REDWOOD_LOG.rootRadius : REDWOOD_LOG.radius) * scale
+          if (target.roadDist[ci] < data.roadDist[ci] - 1e-4 && target.roadDist[ci] < ROAD_CLEARANCE + r + 2) return true
+        }
+        return false
+      }
+      const ci = cellIdx(px, pz)
+      if (target.roadDist[ci] >= data.roadDist[ci] - 1e-4) return false
+      if (sp === SPECIES.redwood) {
+        const foot = REDWOOD_FLARE_RADIUS * scale
+        if (target.roadDist[ci] < ROAD_FLAT_HALF + foot + SceneryCatalog.tree.clearance) return true
+        for (const road of target.roads) {
+          const clear = Math.max(road.width * 0.5 + 4, ROAD_FLAT_HALF) + foot
+          if (distanceToPolylineCapped(road.points, road.closed, px, pz, clear) < clear) return true
+        }
+        return false
+      }
+      if (sp === SPECIES.redwoodYoung) return target.roadDist[ci] < ROAD_CLEARANCE + REDWOOD_YOUNG_FOOT_RADIUS * scale + 2
+      if (sp === SPECIES.redwoodStump) return target.roadDist[ci] < ROAD_CLEARANCE + STUMP_RADIUS + 2
+      if (sp === SPECIES.aspen || sp === SPECIES.alpinePine) return target.roadDist[ci] < ROAD_CLEARANCE + scale * SceneryCatalog.tree.radius + 2
+      return target.roadDist[ci] < Math.max(ROAD_CLEARANCE, ROAD_FLAT_HALF + scale * SceneryCatalog.tree.radius + SceneryCatalog.tree.clearance)
+    }
     const planned = new Float32Array(out)
     let kept = 0
     const keptSlots = new Uint16Array(out.length / TREE_STRIDE)
     for (let i = 0, at = 0; at < out.length; i++, at += TREE_STRIDE) {
       if (onCliffFace(groundAt, out[at], out[at + 1], out[at + 2])) continue
       if (finished) {
+        const x = out[at], z = out[at + 2], scale = out[at + 3], sp = out[at + 4]
         if (nearCavern(target, planned[at], planned[at + 2], CAVERN_REACH)) continue
+        if (onNewRoad(x, z, scale, sp)) continue
         // Sampling at rounded Float32 coordinates moves even trees on unchanged ground.
         // Apply only the terrain change, preserving the original offset of fallen logs.
-        const x = out[at], z = out[at + 2]
-        out[at + 1] += finished.heightAt(x, z) - groundAt(x, z)
+        const dy = finished.heightAt(x, z) - groundAt(x, z)
+        out[at + 1] += dy
         planned[at + 1] = out[at + 1]
+        if (Math.abs(dy) > 0.1 && (sp === SPECIES.redwood || sp === SPECIES.redwoodYoung || sp === SPECIES.redwoodStump) && finished.normalAt(x, z, n).y < 0.9) continue
+        if (onCliffFace(finishedAt!, x, out[at + 1], z)) continue
       }
       const to = kept * TREE_STRIDE
       if (to !== at) for (let k = 0; k < TREE_STRIDE; k++) out[to + k] = out[at + k]

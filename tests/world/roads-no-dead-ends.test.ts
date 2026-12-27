@@ -10,6 +10,7 @@ import { RAMP_LANDING_LIMIT } from '../../src/world/terrain/architectureLayout'
 import { SPECIES, TREE_STRIDE } from '../../src/world/terrain/forest'
 import { REDWOOD_FLARE_RADIUS, REDWOOD_YOUNG_FOOT_RADIUS } from '../../src/world/terrain/forestKinds'
 import { SPAWN_FLAT_RADIUS, defaultPasses, generateTerrain, type TerrainData } from '../../src/world/terrain/generate'
+import { MARS_ROCK_ROAD_CLEAR, MARS_ROCK_SKIRT_DEPTH, plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { ROAD_FLAT_HALF } from '../../src/world/terrain/roadConstants'
 import { distanceToPolyline } from '../../src/world/terrain/raster'
 import type { Road } from '../../src/world/terrain/roads'
@@ -219,6 +220,37 @@ describe('zero dead-end roads across all biomes (#1325)', () => {
           expect(distanceToPolyline(r.points, r.closed, t.x, t.z), `seed ${seed} redwood road clearance`).toBeGreaterThanOrEqual(clear - 0.05)
         }
       }
+    }
+  }, 60000)
+
+  it('keeps Mars worlds with cave networks free of rocks on added roads (#1325, #1383)', () => {
+    for (const seed of [1, 4, 42, 4242]) {
+      applyPlanet('ares', seed)
+      const data = sharedTerrain(seed, { ...currentTerrainSettings(), caves: 1 })
+      expect(data.caverns?.length ?? 0, `Mars seed ${seed} cave networks`).toBeGreaterThan(0)
+      expect(data.marsRocks?.length ?? 0, `Mars seed ${seed} cached pre-finalization rocks`).toBeGreaterThan(0)
+      const sampler = new HeightSampler(data)
+      const rocks = plantMarsRocks(data, sampler)
+      const half = data.size * 0.5, invCell = 1 / data.cell, n = data.resolution
+      let onRoad = 0, buried = 0, floating = 0
+      for (const r of rocks) {
+        const ix = Math.max(0, Math.min(n - 1, Math.round((r.x + half) * invCell)))
+        const iz = Math.max(0, Math.min(n - 1, Math.round((r.z + half) * invCell)))
+        if (data.roadDist[iz * n + ix] < MARS_ROCK_ROAD_CLEAR + r.radius) onRoad++
+        const hC = sampler.heightAt(r.x, r.z)
+        if (r.y + r.sy * 0.92 < hC + 0.06) buried++
+        const minFoot = Math.min(
+          hC,
+          sampler.heightAt(r.x + r.radius, r.z),
+          sampler.heightAt(r.x - r.radius, r.z),
+          sampler.heightAt(r.x, r.z + r.radius),
+          sampler.heightAt(r.x, r.z - r.radius),
+        )
+        if (r.y - MARS_ROCK_SKIRT_DEPTH * r.sy >= minFoot) floating++
+      }
+      expect(onRoad, `Mars seed ${seed} rocks on road`).toBe(0)
+      expect(buried, `Mars seed ${seed} buried rocks`).toBe(0)
+      expect(floating, `Mars seed ${seed} floating rocks`).toBe(0)
     }
   }, 60000)
 })
