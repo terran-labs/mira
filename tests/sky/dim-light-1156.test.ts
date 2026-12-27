@@ -13,7 +13,7 @@ import { caveMinimum, exposedForShown, nightGroundMinimum, nightLightOnFace, ope
 import { BIOME_LOOKS, gradeFor } from '../../src/fx/post/looks'
 import { postToneMap } from '../../src/fx/post/params'
 import { luminance } from '../../src/world/sky/skyMath'
-import { MeshPhysicalNodeMaterial, MeshStandardMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
+import { MeshBasicMaterial, MeshBasicNodeMaterial, MeshPhysicalNodeMaterial, MeshStandardMaterial, MeshStandardNodeMaterial, type Node } from 'three/webgpu'
 import { dimMinimumLight, followsDimLight } from '../../src/world/sky/dimLightNodes'
 
 const NEEDLE = 0.04, LEAF = 0.3
@@ -113,5 +113,10 @@ describe('dim light keeps every kind of surface in the same scene', () => {
       paint.userData[mark] = true
       expect(followsDimLight(paint), mark).toBe(false)
     }
+  })
+
+  it('leaves out what makes its own light: lava glowed at half strength all night (#1138)', () => {
+    expect(followsDimLight(new MeshBasicNodeMaterial())).toBe(false)
+    expect(followsDimLight(new MeshBasicMaterial())).toBe(false)
   })
 })

@@ -1,4 +1,5 @@
 import { ash, bark, type Camp, cord, cos, fleece, path, PI, sin, V } from './surface'
+import { shelterFront, shelterBack, stakes } from '../layout'
 
 /** Bent poles, tallest over the open mouth. The cloth draws in between the three bows. */
 export function shelter(c: Camp) {
@@ -6,7 +7,7 @@ export function shelter(c: Camp) {
   const spans = c.steps(8, 16, 24, 32), depth = c.steps(2, 4, 6, 10)
   // Each bow sits on its own two feet. A bump under the shelter cannot kink the roof.
   const feet = path(depth, v => {
-    const width = 2.76 - .42 * v - .1 * sin(2 * PI * v) ** 2, z = -6.06 - 2.52 * v
+    const width = 2.76 - .42 * v - .1 * sin(2 * PI * v) ** 2, z = shelterFront + (shelterBack - shelterFront) * v
     return { width, left: c.ground(-width, z), right: c.ground(width, z), z }
   })
   function arch(u: number, v: number) {
@@ -63,7 +64,6 @@ export function shelter(c: Camp) {
 
 /** Windbreak bays turn toward the rack. Each edge hangs from the same two stakes as its panel. */
 export function windbreak(c: Camp) {
-  const stakes = [[-2.76, -6.06, 2.04], [-4.56, -5.62, 1.86], [-5.97, -4.36, 1.65], [-6.63, -2.64, 1.38]]
   const tops = stakes.map(([x, z, height]) => {
     const p = c.foot(x, z, height)
     c.rod([c.foot(x, z), p.clone().add(new V(0, .16, 0))], .075)

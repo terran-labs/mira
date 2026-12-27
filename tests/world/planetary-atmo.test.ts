@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { Vector3 } from 'three/webgpu'
 import { skyAtmoSunPath, skyPlanetaryAtmo, skyUpperDaylightFrom, skyUpperDaylightStarsFrom, skyUpperDaylightStarsTo, skyUpperDaylightTo } from '../../shared/previewParams'
-import { curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
+import { curveFactor, curveOffset, curveParam, curveRadius, updateCurve } from '../../src/world/curve'
 import { applyPlanet, PLANETS } from '../../src/world/planets'
 import {
   ATMO_COLUMN_MAX, ATMO_LUT_SIZE, EARTH_ATMO_RATIO, atmoLive, atmoMarch, atmoSunlight, atmoSunPathCloudTint, atmoRadius, buildAtmoLut, createAtmoState, horizonDip, limbSine,
@@ -22,10 +22,10 @@ it('preserves ground depth precision and keeps the globe in range on a high clim
 const SIZE = 2048
 const R = curveRadius(SIZE, 0.75)
 const SUN: Vec3 = [0.5, Math.sqrt(0.75), 0]
-const atmoFor = (planet: string, steps = 8) => {
+const atmoFor = (planet: string, steps = 8, radius = R) => {
   applyPlanet(planet, 1)
   const sky = { ...currentSkyParams(), rayleighColor: [...currentSkyParams().rayleighColor] as [number, number, number] }
-  return { sky, atmo: updateAtmoState(createAtmoState(), sky, R, skyAtmoHeight.value, skyAtmoDensity.value, steps) }
+  return { sky, atmo: updateAtmoState(createAtmoState(), sky, radius, skyAtmoHeight.value, skyAtmoDensity.value, steps) }
 }
 const lum = (planet: ReturnType<typeof atmoFor>, dir: Vec3, altitude: number, sun = SUN) =>
   luminance(planetarySkyRadiance(dir, sun, altitude, planet.atmo, planet.sky))
@@ -251,13 +251,14 @@ describe('the planet\'s edge', () => {
     curveParam.value = 0.75
     for (const height of [20, 511, 1200, 2500, 3000]) {
       updateCurve(new Vector3(0, height, 0), SIZE)
-      const dip = horizonDip(R, height)
+      const radius = atmoRadius(curveFactor())
+      const dip = horizonDip(radius, height)
       // The sea's horizon is the point round the planet by the dip; curve.ts places it.
-      const d = R * dip, o = curveOffset(d, 0, 0, { x: 0, y: 0, z: 0 })
+      const d = radius * dip, o = curveOffset(d, 0, 0, { x: 0, y: 0, z: 0 })
       const elevation = Math.atan2(o.y - height, d + o.x)
       expect(elevation).toBeCloseTo(-dip, 6)
       // A sky ray just over it misses the planet, one just under it ends on it.
-      const p = atmoFor('archipelago')
+      const p = atmoFor('archipelago', 8, radius)
       const ray = (e: number) => atmoMarch([Math.cos(e), Math.sin(e), 0], SUN, height, p.atmo)
       expect(ray(-dip + 0.002).ground).toBe(false)
       expect(ray(-dip - 0.002).ground).toBe(true)

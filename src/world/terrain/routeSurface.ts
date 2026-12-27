@@ -62,6 +62,12 @@ export const LOOK_MOON = 7
 export const LOOK_SWAMP = 8
 export const LOOK_MARS = 9
 
+/** Fire includes obsidian country. Saved Obsidian worlds still use their own look.
+ * Only replace the automatic route finish, leaving explicit road overrides alone. */
+export function volcanicMasonry(look: number, roadLook: number): boolean {
+  return roadLook === 1 && (look === LOOK_VOLCANIC || look === LOOK_OBSIDIAN)
+}
+
 /**
  * Signed-off Alpine road palette (#319): weathered granite-and-slate flagstone causeways
  * leading to the monolith, crushed granite mountain passes with exposed bedrock elsewhere.

@@ -50,8 +50,10 @@ export interface GearSource {
 }
 
 export interface GearSelectorOptions {
-  /** Touch layout: larger targets, no key hints, buttons for the extra actions. */
+  /** Touch layout: larger targets, no key hints. */
   touch?: boolean
+  /** On a device with a touchscreen: whether the thumb buttons, and so the extra actions' own, show now. */
+  thumbs?: () => boolean
   /** Called after the player picks gear here, for a click sound or similar. */
   onSelect?: (id: string) => void
 }
@@ -200,6 +202,8 @@ export class GearSelector {
   private readonly abort = new AbortController()
   private readonly timers = new Set<ReturnType<typeof setTimeout>>()
   private readonly touch: boolean
+  private readonly thumbs?: () => boolean
+  private thumbsShown = false
   private readonly onSelect?: (id: string) => void
 
   private items: Item[] = []
@@ -229,6 +233,7 @@ export class GearSelector {
 
   constructor(parent: HTMLElement, private readonly source: () => GearSource | undefined, options: GearSelectorOptions = {}) {
     this.touch = Boolean(options.touch)
+    this.thumbs = options.thumbs
     this.onSelect = options.onSelect
     const root = this.element
     root.className = 'gear-selector'
@@ -236,7 +241,7 @@ export class GearSelector {
     if (this.touch) root.dataset.touch = ''
 
     this.drum.className = 'gs-drum'
-    if (this.touch) {
+    if (this.thumbs) {
       addEventListener('resize', () => this.placeActions(), { signal: this.abort.signal })
       const watch = new MutationObserver(() => this.placeActions())
       watch.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-touch-hand'] })
@@ -326,6 +331,8 @@ export class GearSelector {
     if (controls !== this.controls) this.setControls(controls)
     // The rack's level is a live getter: read it every frame, write only when it moves.
     else if (this.own) this.showLevel(this.own)
+    const thumbs = this.thumbs?.() ?? false
+    if (thumbs !== this.thumbsShown) { this.thumbsShown = thumbs; this.renderActions(thumbs ? this.own : undefined) }
   }
 
   private showLevel(own: GearControls | undefined): void {
@@ -607,7 +614,7 @@ export class GearSelector {
     const hints = hintModel(own)
     const key = hintSignature(hints)
     if (key !== this.hintsKey) { this.hintsKey = key; this.renderHints(hints) }
-    if (this.touch) this.renderActions(own)
+    if (this.thumbsShown) this.renderActions(own)
   }
 
   private renderHints(hints: readonly Hint[]): void {

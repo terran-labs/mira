@@ -4,7 +4,12 @@
  *
  *   MIRA_ROOM_PORT=8841 tools/heavy.sh node tools/meadow-outcrop-shots.mjs /tmp/out \
  *     [--seeds=853714,349433] [--sizes=desktop,phone] [--hours=10.5,2.37] \
- *     [--port=5233] [--url=http://127.0.0.1:5233/]
+ *     [--port=5233] [--url=http://127.0.0.1:5233/] [--revision=1]
+ *
+ * With --revision it enters that Alpine revision (1 is the first basin world), leaves out the
+ * owner's pose, which belongs to today's ground, and takes one hillside shelf (archetype 2) and one
+ * of the taller kind that stands alone (archetype 3), both chosen from the anchors and not from how
+ * they are seated, so an older checkout frames the same two.
  *
  * With --url it uses a dev server that is already running and starts none of its own. It imports
  * the game's own modules in the page, so it needs a dev server of the checkout, not a built site.
@@ -45,6 +50,7 @@ const VIEW = { desktop: { width: 1280, height: 720, level: 3 }, phone: { width: 
 // A narrow window is not a phone: src/core/device.ts classes a page as a phone by its user agent alone.
 const PHONE_UA = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36'
 const givenUrl = opt('url', '')
+const revision = opt('revision', '')
 /** A night hour: the sun is down and the headlights are what lights the rock. */
 const isNight = hour => hour < 5 || hour > 20
 const OWNER = { seed: 853714, buggy: [-781.1, 23.4, 367.2], eye: [-790.1, 24.1, 365.9], rock: [-760.5, 366.1], euler: { y: -1.41, x: 2.57 } }
@@ -70,7 +76,7 @@ await mkdir(out, { recursive: true })
 const sierraSource = await readFile(new URL('../shared/alpineSierra.ts', import.meta.url), 'utf8')
 const sierra = [...sierraSource.matchAll(/'([a-zA-Z]+\.[a-zA-Z]+)':\s*([-0-9.]+)/g)]
   .filter(m => m[1] !== 'sun.timeOfDay').map(m => `${m[1]}=${m[2]}`).join(',')
-const world = sierra
+const world = revision ? sierra.replace(/terrain\.alpineRevision=[0-9]+/, `terrain.alpineRevision=${revision}`) : sierra
 
 let server = null
 if (!givenUrl) {
@@ -129,12 +135,16 @@ const helpers = () => {
     const anchors = plantAlpineOutcroppings(s.terrain.data, sampler)
     const drawn = composeBands(sampler, anchors)
     const list = []
+    const size = s.terrain.data.size
+    const wrap = d => d - Math.round(d / size) * size
     anchors.forEach((a, index) => {
       if (a.archetype < 2) return
+      // Alone: no cliff anchor overlaps it (the outer slabs of the first basin world's walls are archetype 3 too).
+      const alone = !anchors.some(w => w.archetype < 2 && Math.hypot(wrap(a.x - w.x), wrap(a.z - w.z)) < a.radius + w.radius)
       const piece = drawn.find(p => p.x === a.x && p.z === a.z)
       // The pose is planned from the anchor's own widths, which no change to the seat moves, so a
       // before and an after of one outcrop are taken from the same spot. What was drawn is reported beside it.
-      if (piece) list.push({ index, x: a.x, z: a.z, archetype: a.archetype, sx: a.sx, sz: a.sz, drawn: { sx: piece.sx, sy: piece.sy, sz: piece.sz, y: piece.y, top: piece.topY }, knob: piece.variant ?? 0 })
+      if (piece) list.push({ index, x: a.x, z: a.z, archetype: a.archetype, alone, sx: a.sx, sz: a.sz, drawn: { sx: piece.sx, sy: piece.sy, sz: piece.sz, y: piece.y, top: piece.topY }, knob: piece.variant ?? 0 })
     })
     return { total: drawn.length, anchors: anchors.length, list }
   }
@@ -196,6 +206,12 @@ const helpers = () => {
 const FRAMED = { 853714: [[851.9, -643.0], [-558.8, 846.9]] }
 /** Two outcrops a seed is judged by: the ones named above, else the first two anchors in planting order that stand 250 m apart. */
 const pick = (list, seed) => {
+  if (revision) {
+    const shelf = list.find(s => s.archetype === 2)
+    const far = s => !shelf || Math.hypot(s.x - shelf.x, s.z - shelf.z) >= 250
+    const second = list.find(s => s.archetype === 3 && s.alone && far(s)) ?? list.find(s => s.archetype === 2 && s !== shelf && far(s))
+    return [shelf, second].filter(Boolean)
+  }
   if (FRAMED[seed]) {
     return FRAMED[seed].map(([x, z]) => {
       const site = list.find(s => Math.hypot(s.x - x, s.z - z) < 2)
@@ -254,7 +270,7 @@ try {
 
     /** [name, pose] where a pose has eye, target, buggy (x, z), rock (x, z) and fov. */
     const poses = []
-    if (seed === OWNER.seed) {
+    if (seed === OWNER.seed && !revision) {
       const [bx, , bz] = OWNER.buggy, [ex, ey, ez] = OWNER.eye
       const { forward, heading, tilt } = forwardOf(OWNER.euler)
       const fov = await page.evaluate(() => window.chaseFov())

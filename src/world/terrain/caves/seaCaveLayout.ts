@@ -18,14 +18,15 @@
  */
 import { defineParam } from '../../../../shared/params'
 import { wrapDelta } from '../../../../shared/wrap'
+import { shapedGround } from '../../architecture/baseFootprint'
 import { SEA_LEVEL, type TerrainData, type TerrainPass, rimRadius } from '../generate'
 import { lavaSurfaceAt } from '../lava'
 import { subSeed } from '../noise'
 import { distanceToPolylineCapped } from '../raster'
 import { HeightSampler } from '../sampler'
-import { KIND_VOLCANIC, isLandlocked, worldSeaCaves } from '../settings'
+import { isLandlocked, worldSeaCaves } from '../settings'
 import { isFreshwaterWorld } from '../worldTraits'
-import { findMultiLakeCliffShelter } from './cliffShelter'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 import { findUnderwaterLakeCaves, type LakeCaveBasin } from './lakeCaves'
 import { approachRefusedAt, reachableMouthFloor, searchPoints } from './mouthApproach'
 import { springCavePoolSurfaceAt } from '../springCaveLayout'
@@ -203,7 +204,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
   if (data.monument && !far(data.monument.x, data.monument.z, data.monument.radius + 60)) return false
   for (const a of data.architectures ?? []) if (!far(a.x, a.z, a.radius * a.scale + 60)) return false
   for (const a of data.arches ?? []) if (!far(a.x, a.z, a.halfSpan + 60)) return false
-  for (const sb of data.spaceBases ?? []) if (!far(sb.x, sb.z, Math.max(sb.footprintRadius, sb.gradeRadius ?? 0) + 50)) return false
+  for (const sb of data.spaceBases ?? []) if (shapedGround(sb).some(d => !far(d.x, d.z, d.r + 50))) return false
   for (const cave of data.caves ?? []) if (!far(cave.x, cave.z, cave.clearRadius + 50)) return false
   return true
 }
@@ -212,10 +213,7 @@ function clearOfWorldFeatures(data: TerrainData, x: number, z: number, sea: numb
 export function worldHasOceanSeaCaves(data: TerrainData): boolean {
   if (!data.settings.caves) return false
   if ((data.settings.seaCaves ?? 1) <= 0) return false
-  if (data.settings.dry > 0) return false
-  if (isLandlocked(data.settings)) return false
-  if (data.settings.kind === KIND_VOLCANIC) return false
-  return true
+  return isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'geology:ocean-caves')
 }
 
 interface SubmarineThroughSpec {
@@ -1103,7 +1101,7 @@ function attachSubmarineBranches(
 /**
  * Place and carve all excavated underwater sea caves and any qualifying coastal tide-grotto into
  * `data.heights` and append them to `data.caverns`. On landlocked freshwater multi-lake worlds
- * (Alpine rev >= 2), carves 1 above-water lakeside cliff shelter and 1 to 2 secret submerged
+ * (Alpine rev >= 2), carves only submerged
  * granite lake caves across the elevated `data.inlandLakes` basins instead of `y = 0` ocean caves.
  */
 export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVEL): SeaCavernPlacement[] {
@@ -1118,14 +1116,9 @@ export function placeExcavatedSeaCaves(data: TerrainData, sea: number = SEA_LEVE
     const added: SeaCavernPlacement[] = []
     const lakes = data.inlandLakes!
 
-    // 1. Above-water lakeside granite cliff shelter overlooking a rev-2 lake.
-    const shelter = findMultiLakeCliffShelter(data, lakes, placed)
-    if (shelter) {
-      carveCavern(data, shelter)
-      placed.push(shelter)
-    }
+    // No open cliff recess on the bank. Keep the submerged mineral sanctums
+    // behind the lake's waterline. Old basin saves have their own pass.
 
-    // 2. 1 to 2 secret submerged granite lake caves across the deepest elevated lakes.
     const pad = data.layout.spawns[0]
     const padKeepOut = pad ? { x: pad.x, z: pad.z, radius: 75 } : undefined
     const byDepth = [...lakes].sort((a, b) => (b.depth - a.depth) || (b.radius - a.radius))

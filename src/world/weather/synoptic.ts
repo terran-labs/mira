@@ -68,7 +68,7 @@ interface Front { x: number; z: number; nx: number; nz: number; width: number; w
 interface Cell { x: number; z: number; r: number }
 
 /** The systems of one world, placed. */
-export interface SynopticSystems { lows: Low[]; highs: High[]; fronts: Front[]; cells: Cell[]; plume: { x: number; z: number; strength: number } | null; background: number }
+export interface SynopticSystems { lows: Low[]; highs: High[]; fronts: Front[]; cells: Cell[]; plume: { x: number; z: number; strength: number; cos: number; sin: number } | null; background: number }
 
 /** What the systems give one place, each 0 to 1. */
 export interface SynopticSample {
@@ -85,8 +85,11 @@ export interface SynopticSample {
 const wrap = (d: number) => d - Math.round(d)
 const smooth = (e0: number, e1: number, x: number) => { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t) }
 
-/** Place a world's systems. `peak` is where its highest ground stands, in tile shares (0 to 1), for a plume. */
-export function placeSystems(seed: number, look: number, peak?: { x: number; z: number }): SynopticSystems {
+/**
+ * Place a world's systems. `peak` is where its highest ground stands, in tile shares (0 to 1), for a
+ * plume; `heading` is the way the wind carries it, radians, 0 toward +x and pi / 2 toward +z.
+ */
+export function placeSystems(seed: number, look: number, peak?: { x: number; z: number }, heading = 0): SynopticSystems {
   const a = archetypeFor(look)
   let s = (Math.imul(Math.abs(Math.floor(seed)) + 17, 0x9e3779b1) ^ Math.imul(Math.round(look) + 3, 0x85ebca6b)) >>> 0 || 1
   const rnd = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s * (1 / 4294967296) }
@@ -111,12 +114,17 @@ export function placeSystems(seed: number, look: number, peak?: { x: number; z: 
     fronts.push({ x: rnd(), z: rnd(), nx: kz / len, nz: -kx / len, width: a.frontWidth * (0.8 + 0.4 * rnd()), wave: 0.03 + 0.03 * rnd(), phase: rnd() * Math.PI * 2, lobes: 2 + Math.floor(rnd() * 2) })
   }
   for (let i = count(a.cells); i > 0; i--) cells.push({ x: rnd(), z: rnd(), r: a.cellRadius * (0.8 + 0.5 * rnd()) })
-  return { lows, highs, fronts, cells, plume: a.plume > 0 && peak ? { x: peak.x, z: peak.z, strength: a.plume } : null, background: a.background }
+  return { lows, highs, fronts, cells, plume: a.plume > 0 && peak ? { x: peak.x, z: peak.z, strength: a.plume, cos: Math.cos(heading), sin: Math.sin(heading) } : null, background: a.background }
 }
 
-/** The systems' say at a place (x, z in tile shares, any real number: it wraps). */
-export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: SynopticSample = { cover: 0, clear: 0, tower: 0, background: 0 }): SynopticSample {
+/**
+ * The systems' say at a place (x, z in tile shares, any real number: it wraps), once they have been carried
+ * (ox, oz) tile shares on. A plume stays on its peak.
+ */
+export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: SynopticSample = { cover: 0, clear: 0, tower: 0, background: 0 }, ox = 0, oz = 0): SynopticSample {
   let cover = 0, tower = 0, clear = 0
+  const px = x, pz = z
+  x -= ox; z -= oz
   for (const l of sys.lows) {
     const dx = wrap(x - l.x), dz = wrap(z - l.z), d = Math.hypot(dx, dz) / l.r
     if (d >= 1.6) continue
@@ -146,9 +154,9 @@ export function sampleSystems(sys: SynopticSystems, x: number, z: number, out: S
     tower = Math.max(tower, 1 - smooth(0.2, 1.1, d))
   }
   if (sys.plume) {
-    // Downwind is +x, the wind's usual set (the streets in weatherMap.ts run that way too): a wedge
-    // that widens and thins from the summit.
-    const dx = wrap(x - sys.plume.x), dz = wrap(z - sys.plume.z)
+    // A wedge that widens and thins downwind from the summit (dx along the wind, dz across it).
+    const ex = wrap(px - sys.plume.x), ez = wrap(pz - sys.plume.z), { cos, sin } = sys.plume
+    const dx = ex * cos + ez * sin, dz = ez * cos - ex * sin
     if (dx > -0.03 && dx < 0.45) {
       const half = 0.02 + 0.22 * Math.max(0, dx)
       const across = Math.exp(-(dz * dz) / (half * half))

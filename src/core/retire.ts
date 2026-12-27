@@ -20,6 +20,15 @@
  * how often the player changes level. A retired object also waits RETIRE_FRAMES drawn frames
  * first, so that its replacement has drawn and holds the same graph and pipeline. Geometry and
  * materials stay with the caller: shared materials must outlive their meshes.
+ *
+ * Hand a mesh here instead of calling its dispose(). Disposed first, it takes its shader with it before the
+ * replacement has drawn, and the player watches the shader being built again (#1058).
+ *
+ * This only helps where two meshes can share a shader at all. three (r187, canReferenceInstanceData in
+ * nodes/accessors/Instance.js) shares an instanced one only while the geometry's attributes plus the instance's
+ * own data (its matrix, its colour if it has one, last frame's matrix while motion vectors are drawn) fit in
+ * eight vertex buffers. One attribute past that gives every mesh a shader of its own, built when it is first
+ * seen, so count them before adding an attribute to scenery that is planted again and again.
  */
 import type { Object3D } from 'three/webgpu'
 

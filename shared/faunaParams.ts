@@ -74,3 +74,27 @@ export const residentNear = defineParam<number>({
 export const residentMid = defineParam<number>({
   ...C, id: 'fauna.residentMid', label: 'Yeti and bear plain form beyond (m)', default: 55, min: 5, max: 200, step: 1,
 })
+/**
+ * Keystone species global holiday celebration cycle (#1264):
+ *  -1 = off (quiet day, zero holiday clothing or props)
+ *   0 = auto (real-world global multicultural holiday calendar; identical default on beta and production)
+ *   1..14 = explicit holiday preview (1 winter-solstice, 2 kwanzaa, 3 lunar-new-year, 4 holi,
+ *           5 nowruz, 6 eid-al-fitr, 7 eid-al-adha, 8 vesak, 9 midsummer, 10 obon,
+ *           11 mid-autumn, 12 diwali, 13 dia-de-los-muertos, 14 hanukkah)
+ */
+export const CELEBRATION_PARAM_MAX = 14
+export const faunaCelebration = defineParam<number>({
+  ...W, id: 'fauna.celebration', label: 'Keystone celebrations (-1 off, 0 auto, 1-14 holiday)',
+  default: 0, min: -1, max: CELEBRATION_PARAM_MAX, step: 1, deferred: true,
+})
+
+/** Nose to tail fork. Younger whales take their proportions from the adult. */
+export const tropicWhaleLength = defineParam<number>({
+  ...W, id: 'water.tropicWhaleLength', label: 'Tropic whale adult length (m)', default: 28, min: 16, max: 44, step: 0.5,
+})
+export const tropicWhaleGlow = defineParam<number>({
+  ...C, id: 'water.tropicWhaleGlow', label: 'Tropic whale night light', default: 1, min: 0, max: 3, step: 0.05,
+})
+export const tropicWhaleGlowBreath = defineParam<number>({
+  ...C, id: 'water.tropicWhaleGlowBreath', label: 'Tropic whale light pulse depth', default: 0.3, min: 0, max: 0.6, step: 0.05,
+})

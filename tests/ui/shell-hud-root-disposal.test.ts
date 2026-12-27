@@ -39,9 +39,14 @@ afterEach(() => {
 })
 
 describe('Shell and HUD root disposal', () => {
-  it('TouchControls.dispose clears TAG fadeTimer, touchAim state, and is idempotent', () => {
+  it('TouchControls.dispose clears TAG fadeTimer, touchAim and touch-in-use state, and is idempotent', () => {
     vi.useFakeTimers()
-    const docEl = { dataset: {} as Record<string, string> }
+    // The page as a finger left it: left marked, a laptop keeps the readouts a touch brings up (#972).
+    const attributes = new Set(['data-touch-in-use'])
+    const docEl = {
+      dataset: {} as Record<string, string>,
+      toggleAttribute: (name: string, force: boolean) => { if (force) attributes.add(name); else attributes.delete(name) },
+    }
     vi.stubGlobal('document', { documentElement: docEl, body: { classList: makeClassList() } })
     const abort = new AbortController()
     const el = makeEl()
@@ -73,6 +78,7 @@ describe('Shell and HUD root disposal', () => {
     expect(el.remove).toHaveBeenCalledTimes(1)
     expect(docEl.dataset.touchAim).toBeUndefined()
     expect(touchAiming()).toBe(false)
+    expect(attributes.has('data-touch-in-use')).toBe(false)
 
     vi.advanceTimersByTime(TAG_FADE_MS * 2)
     expect(fadeFired).toBe(false)
@@ -179,13 +185,11 @@ describe('Shell and HUD root disposal', () => {
     const banished = { dispose: vi.fn() }
     const board = { dispose: vi.fn() }
     const hudBoard = { dispose: vi.fn() }
-    const coveredClimb = vi.fn()
     const qualityVeil = makeEl()
     const vehicleSwitcher = { open: true, close: vi.fn(() => { vehicleSwitcher.open = false }) }
     const twinChooser = { open: true, close: vi.fn(() => { twinChooser.open = false }) }
 
     const game = {
-      onCoveredClimb: coveredClimb,
       input: { throttleBlocked: true, suspended: true, mouseFire: true },
     }
     const stubDisposable = () => ({ dispose: vi.fn() })
@@ -195,7 +199,6 @@ describe('Shell and HUD root disposal', () => {
     const shell = Object.assign(Object.create(Shell.prototype), {
       element: root,
       shaderCovered: () => false,
-      coveredClimb,
       game,
       previousSuspended: false,
       abort,
@@ -257,7 +260,6 @@ describe('Shell and HUD root disposal', () => {
     expect(vehicleSwitcher.close).toHaveBeenCalledTimes(1)
     expect(twinChooser.close).toHaveBeenCalledTimes(1)
     expect(qualityVeil.remove).toHaveBeenCalledTimes(1)
-    expect(game.onCoveredClimb).toBeUndefined()
     expect(game.input.throttleBlocked).toBe(false)
     expect(game.input.suspended).toBe(false)
     expect(game.input.mouseFire).toBe(false)

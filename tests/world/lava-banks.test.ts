@@ -1,14 +1,18 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
+import { DataUtils, GLSLNodeBuilder, Object3D, WebGPURenderer, WGSLNodeBuilder } from 'three/webgpu'
 import { float, vec2 } from 'three/tsl'
 import { params } from '../../shared/params'
 import { lavaBankEmbers, lavaBankMargin, lavaBankRocks, lavaBankStyle } from '../../shared/previewParams'
 import { presetCell } from '../../src/core/quality'
+import { LateJob } from '../../src/core/sliced'
 import {
-  BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_REACH, type BankHit, type BankSources, LavaBankField,
+  BANK_FAR_CELL, BANK_FAR_REACH, BANK_LOOKS, BANK_NEAR_CELL, BANK_NEAR_RANGE, BANK_NEAR_REACH, BANK_ROLL_HYSTERESIS, type BankHit, type BankSources, LavaBankField,
   bankAllowsPlant, bankAt, bankLookNow, bankMarginNow, bankSample, bankStyleNow,
 } from '../../src/world/terrain/lavaBanks'
-import { type BankGround, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
+import { landMap } from '../../src/world/weather/terrainShade'
+import { lavaContactLocal } from '../../src/world/terrain/lavaContact'
+import { type BankGround, LavaBankRocks, bankContact, plantBankStones, rockShareNow } from '../../src/world/terrain/LavaBankRocks'
+import { KEPT_SWEEP_FRAMES, RETIRE_FRAMES, type RetireRenderer, clearRetired, freeRetired } from '../../src/core/retire'
 import { EMBER_MAX, LavaBankEmbers, emberAt, emberShareNow, emberSites } from '../../src/world/terrain/LavaBankEmbers'
 import { buildStages, shaderScopeErrors } from '../lib/shaderScope'
 import { createLavaMaterial } from '../../src/fx/material'
@@ -80,7 +84,8 @@ describe('the rolling field', () => {
         builder.setShaderStage('fragment')
         builder.flowStagesNode(bankSample(vec2(0, 0), float(47)), 'vec4')
         const textures = builder.uniforms.fragment.filter(u => u.type === 'texture').map(u => u.node.value)
-        expect(textures).toEqual([field.texture])
+        // WebGPU reads the field through the hill shade's sampler, which the lit ground binds anyway (core/sharedSampler.ts).
+        expect(textures.filter(t => t !== landMap.value)).toEqual([field.texture])
       }
     } finally {
       field.dispose()
@@ -203,6 +208,182 @@ describe('the rolling field', () => {
     }
     expect(field.texture.version).toBe(vBefore)
     field.dispose()
+  })
+
+  it('caps per-frame texel work to one single-axis strip during diagonal driving while keeping the full near range bit-exact (#1350)', () => {
+    const random = (n: number) => (Math.imul(n + 1, 2654435761) >>> 0) / 2 ** 32
+    const volcanicLike: BankSources = {
+      strips: Array.from({ length: 12 }, (_, k) => ({
+        half: 3 + 4 * random(k),
+        points: Array.from({ length: 40 }, (_, i) => ({
+          x: -20 + k * 12 + i * 4.5,
+          y: 12 + 4 * random(k + i),
+          z: -20 + k * 11 + i * 4.2 + 8 * Math.sin(i * 0.35 + k),
+        })),
+      })),
+      discs: Array.from({ length: 6 }, (_, k) => ({
+        x: 20 + k * 25,
+        z: 30 + k * 20,
+        radius: 6 + 10 * random(k + 90),
+        surface: 14 + k,
+      })),
+      worldSize: 1200,
+    }
+    const field = new LavaBankField()
+    field.setSources(volcanicLike)
+    params.set(lavaBankStyle.def.id, 1)
+    const half = DataUtils.toHalfFloat
+    const data = field.texture.image.data as Uint16Array
+    const h = hit()
+    // Start at the #1350 Fire road position and drive 60 m diagonally at 15 m/s (heading 0.79 rad, 60 fps).
+    let x = 43.3, z = 63.4
+    const fx = -Math.sin(0.79), fz = -Math.cos(0.79)
+    const stepM = 15 / 60
+    field.update(x, z, 1)
+    let maxWritten = 0, rollFrames = 0, checked = 0, wrong = 0
+    for (let f = 0; f < 240; f++) {
+      x += fx * stepM
+      z += fz * stepM
+      const written = field.update(x, z, 1)
+      if (written > 0) rollFrames++
+      if (written > maxWritten) maxWritten = written
+      // Every 40 frames, verify the full visible near range (BANK_NEAR_RANGE = 52 m) has zero stale texels.
+      if (f % 40 === 39) {
+        const halfCells = Math.ceil(BANK_NEAR_RANGE / BANK_NEAR_CELL)
+        const cx = Math.floor(x / BANK_NEAR_CELL), cz = Math.floor(z / BANK_NEAR_CELL)
+        for (let dz = -halfCells; dz <= halfCells; dz += 7) {
+          for (let dx = -halfCells; dx <= halfCells; dx += 7) {
+            const ix = cx + dx, iz = cz + dz
+            const wx = (ix + 0.5) * BANK_NEAR_CELL, wz = (iz + 0.5) * BANK_NEAR_CELL
+            if (Math.hypot(wx - x, wz - z) > BANK_NEAR_RANGE) continue
+            const any = bankAt(volcanicLike, wx, wz, BANK_NEAR_REACH, h)
+            const o = (((iz & 255) * 256) + (ix & 255)) * 4
+            const want = any ? [h.distance, h.dirX, h.dirZ, h.surface] : [BANK_NEAR_REACH, 0, 0, 0]
+            checked++
+            if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+          }
+        }
+      }
+    }
+    expect(rollFrames).toBeGreaterThan(10)
+    // At most one single-axis strip (4..5 texels wide x 256) per driving frame instead of 7,936 texels.
+    expect(maxWritten).toBeLessThanOrEqual(256 * (BANK_ROLL_HYSTERESIS + 1))
+    expect(checked).toBeGreaterThan(500)
+    expect(wrong).toBe(0)
+    field.dispose()
+  })
+
+  it('stays bit-identical to bankAt in local-contact mode (#685) including wrapping seams', () => {
+    const prev = lavaContactLocal.value
+    lavaContactLocal.value = true
+    const field = new LavaBankField()
+    const overlapping: BankSources = {
+      strips: [{ points: [{ x: 1185, y: 12, z: 5 }, { x: 1205, y: 15, z: 5 }], half: 6 }],
+      discs: [{ x: 1196, z: 5, radius: 7, surface: 18 }],
+      worldSize: 1200,
+    }
+    try {
+      field.setSources(overlapping)
+      params.set(lavaBankStyle.def.id, 1)
+      field.update(1198, 5, 1)
+      const half = DataUtils.toHalfFloat
+      const data = field.texture.image.data as Uint16Array
+      const h = hit()
+      const ox = Math.floor(1198 / BANK_NEAR_CELL) - 128, oz = Math.floor(5 / BANK_NEAR_CELL) - 128
+      let insideHits = 0, wrong = 0
+      for (let iz = oz; iz < oz + 256; iz += 2) {
+        for (let ix = ox; ix < ox + 256; ix += 2) {
+          const any = bankAt(overlapping, (ix + 0.5) * BANK_NEAR_CELL, (iz + 0.5) * BANK_NEAR_CELL, BANK_NEAR_REACH, h)
+          if (any && (h.inside ?? 0) > 0) insideHits++
+          const o = (((iz & 255) * 256) + (ix & 255)) * 4
+          const want = any
+            ? [h.distance, h.dirX, h.dirZ, (h.inside ?? 0) > 0 ? h.insideSurface! : h.surface]
+            : [BANK_NEAR_REACH, 0, 0, 0]
+          if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+        }
+      }
+      expect(insideHits).toBeGreaterThan(100)
+      expect(wrong).toBe(0)
+    } finally {
+      lavaContactLocal.value = prev
+      field.dispose()
+    }
+  })
+})
+
+describe('the first fill, behind the loading cover (#1343)', () => {
+  // Forty rivers and a dozen pools on a world that repeats, thick enough that most tiles have several within reach.
+  const random = (n: number) => (Math.imul(n + 1, 2654435761) >>> 0) / 2 ** 32
+  const many: BankSources = {
+    strips: Array.from({ length: 40 }, (_, k) => ({
+      half: 2 + 5 * random(k), points: Array.from({ length: 9 }, (_, i) => ({ x: 1200 * random(k + 50) + i * 14, y: 5 + 9 * random(k + i), z: 1200 * random(k + 90) + 40 * random(k * 9 + i + 200) })),
+    })),
+    discs: Array.from({ length: 12 }, (_, k) => ({ x: 1200 * random(k + 700), z: 1200 * random(k + 800), radius: 4 + 20 * random(k + 900), surface: 20 * random(k) })),
+    worldSize: 1200,
+  }
+  const start = () => {
+    params.set(lavaBankStyle.def.id, 1)
+    const field = new LavaBankField()
+    field.setSources(many)
+    return field
+  }
+  const texels = (field: LavaBankField) => Array.from(field.texture.image.data as Uint16Array)
+  /** Finish what is begun and leave it to `after` pieces if given. */
+  const fill = (field: LavaBankField, x: number, z: number, after = Infinity) => {
+    const job = field.fillSteps(x, z)
+    for (let i = 0; i < after && !job.next().done; i++) { /* a tile */ }
+    return job
+  }
+
+  it('holds at every spot what the whole of the lava says there, across the seam too', () => {
+    const field = start(), h = hit(), half = DataUtils.toHalfFloat, data = field.texture.image.data as Uint16Array
+    for (const [x, z] of [[600, 600], [3, 1195]]) {
+      field.update(x, z, 1)
+      let wrong = 0, near = 0
+      for (const [layer, cell, reach] of [[0, BANK_NEAR_CELL, BANK_NEAR_REACH], [1, BANK_FAR_CELL, BANK_FAR_REACH]]) {
+        const ox = Math.floor(x / cell) - 128, oz = Math.floor(z / cell) - 128
+        for (let iz = oz; iz < oz + 256; iz += 3) for (let ix = ox; ix < ox + 256; ix++) {
+          const any = bankAt(many, (ix + .5) * cell, (iz + .5) * cell, reach, h), o = (layer * 65536 + (iz & 255) * 256 + (ix & 255)) * 4
+          const want = any ? [h.distance, h.dirX, h.dirZ, h.surface] : [reach, 0, 0, 0]
+          if (any) near++
+          if (want.some((v, k) => data[o + k] !== half(v))) wrong++
+        }
+      }
+      expect(near).toBeGreaterThan(1000)
+      expect(wrong).toBe(0)
+    }
+    field.dispose()
+  })
+
+  it('leaves nothing to write in the first frame of play, and holds the same', async () => {
+    const ahead = start(), plain = start()
+    await new LateJob(ahead.fillSteps(600, 600)).covered(async () => {}, 'x', 0)
+    expect(ahead.update(601, 601, 1)).toBe(0)
+    plain.update(600, 600, 1)
+    expect(texels(ahead)).toEqual(texels(plain))
+    ahead.dispose(); plain.dispose()
+  })
+
+  it('writes and uploads the whole again when play opens in the middle of it', () => {
+    const half = start(), plain = start()
+    const job = fill(half, 600, 600, 150)
+    half.texture.clearLayerUpdates()
+    expect(half.update(600, 600, 1)).toBe(2 * 256 * 256)
+    expect([...half.texture.layerUpdates]).toEqual([0, 1])
+    // What is left of the fill writes nothing over it.
+    expect(job.next().done && half.update(600, 600, 1)).toBe(0)
+    plain.update(600, 600, 1)
+    expect(texels(half)).toEqual(texels(plain))
+    // The same over a window that stood elsewhere, and on a world that is left.
+    fill(half, 900, 600, 20)
+    half.update(600, 600, 1)
+    expect(texels(half)).toEqual(texels(plain))
+    const left = fill(half, 300, 300, 20)
+    half.setSources({ strips: [], discs: [], worldSize: 1200 })
+    const blank = texels(half)
+    while (!left.next().done) { /* the rest, if there were one */ }
+    expect(texels(half)).toEqual(blank)
+    half.dispose(); plain.dispose()
   })
 })
 
@@ -328,6 +509,31 @@ describe('lobes and clinker', () => {
     expect(rockShareNow()).toBeCloseTo(0.5, 6)
     params.set(lavaBankRocks.def.id, 0)
     expect(rockShareNow()).toBe(0)
+  })
+
+  // The covered preparation plants a few stand-in stones so the shader is built early, then plants the world's own.
+  // Freed in the swap, the stand-ins took the shader with them, and the first stone the player saw built it again
+  // in play (#1058).
+  it('keeps the stand-in stones until the real ones hold their shader', () => {
+    const rocks = new LavaBankRocks(new Object3D())
+    rocks.rebuild({ strips: [], discs: [{ x: 0, z: 0, radius: 2, surface: 1 }], worldSize: 64 }, { size: 64, heightAt: () => 0, roadDistanceAt: () => 1e6 }, 1)
+    const [standIn] = rocks.precompileMeshes()
+    let freed = false
+    standIn.addEventListener('dispose' as never, () => { freed = true })
+    const shader = { usedTimes: 1 }, drawn = { object: standIn }
+    const renderer: RetireRenderer = {
+      _objects: { _renderObjects: new Set([drawn]) },
+      _nodes: { has: o => o === drawn, get: () => ({ nodeBuilderState: shader }), nodeBuilderCache: new Map([['stones', shader]]) },
+    }
+    rocks.rebuild({ strips: sources.strips, discs: [], worldSize: 0 }, channel, 7)
+    expect(rocks.planted).toBeGreaterThan(60)
+    for (let i = 0; i < RETIRE_FRAMES; i++) freeRetired(renderer)
+    expect(freed).toBe(false)
+    shader.usedTimes = 2 // a real stone has drawn with it
+    for (let i = 0; i < KEPT_SWEEP_FRAMES; i++) freeRetired(renderer)
+    expect(freed).toBe(true)
+    rocks.dispose()
+    clearRetired()
   })
 })
 

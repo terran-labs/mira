@@ -3,7 +3,7 @@
  * the field and the settings it filters. With the field empty and focused it offers categories,
  * laid over the cards so nothing under it moves. Picking a row guides the player there.
  */
-import { FIND_CHIPS, asksCreature, asksWayOut, compassPoint, offsetTo, toGo, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
+import { FIND_CHIPS, asksCreature, asksWayOut, isBelow, offsetTo, toGo, whereWord, type FindGroup, type WorldFind } from '../../world/guide/worldIndex'
 import { setLiveText } from '../liveText'
 import { botMark } from '../playerMarks'
 import { distanceText } from '../units'
@@ -44,10 +44,13 @@ export function dartTurn(dx: number, dz: number, heading: number): number {
   return Math.round(Math.atan2(Math.sin(turn), Math.cos(turn)) * 180 / Math.PI)
 }
 
+/** The same, or straight down the screen for a place below. */
+export const guideTurn = (below: boolean, dx: number, dz: number, heading: number): number => below ? 180 : dartTurn(dx, dz, heading)
+
 /** Seconds between the rows' distance updates. */
 const REFRESH = 0.25
 
-interface Row { find: WorldFind; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number }
+interface Row { find: WorldFind; activity?: HTMLElement; button: HTMLButtonElement; where: HTMLElement; dart: HTMLElement; turn: number; below: boolean }
 
 export class WorldFinder {
   readonly element = document.createElement('section')
@@ -94,7 +97,7 @@ export class WorldFinder {
     input.addEventListener('input', () => this.search(input.value), { signal })
     input.addEventListener('search', () => this.search(input.value), { signal })
     input.addEventListener('keydown', event => {
-      if (event.isComposing || this.element.hidden || !this.rows.length) return
+      if (event.defaultPrevented || event.isComposing || this.element.hidden || !this.rows.length) return
       if (event.key === 'ArrowDown') { event.preventDefault(); this.rows[0].button.focus() }
       else if (event.key === 'Enter' && !event.repeat) { event.preventDefault(); this.pick(this.rows[0].find) }
     }, { signal })
@@ -164,9 +167,11 @@ export class WorldFinder {
       if (find.group === 'driver') { const mark = botMark(); mark.classList.add('finder-icon'); button.prepend(mark) }
       const name = button.querySelector<HTMLElement>('.finder-name')!
       name.textContent = find.name
-      if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
+      const activity = find.activity ? document.createElement('small') : undefined
+      if (activity) name.append(activity)
+      else if (find.kind !== find.name && find.group !== 'creature') { const kind = document.createElement('small'); kind.textContent = find.kind; name.append(kind) }
       button.addEventListener('click', () => this.pick(find))
-      return { find, button, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN }
+      return { find, button, activity, where: button.querySelector<HTMLElement>('.finder-where')!, dart: button.querySelector<HTMLElement>('.finder-dart')!, turn: NaN, below: false }
     })
     this.list.replaceChildren(...this.rows.map(row => row.button))
     this.list.hidden = !this.rows.length
@@ -181,9 +186,11 @@ export class WorldFinder {
     for (const row of this.rows) {
       const { find } = row
       this.source.follow(find)
-      const to = offsetTo(from, find, size)
-      setLiveText(row.where, `${distanceText(toGo(find, to.distance, find.y - from.y))} ${compassPoint(to.x, to.z)}`)
-      const turn = dartTurn(to.x, to.z, heading)
+      if (row.activity && find.activity) setLiveText(row.activity, find.activity())
+      const to = offsetTo(from, find, size), rise = find.y - from.y
+      row.below = isBelow(find, to.distance, rise, row.below)
+      setLiveText(row.where, `${distanceText(toGo(find, to.distance, rise))} ${whereWord(row.below, to.x, to.z)}`)
+      const turn = guideTurn(row.below, to.x, to.z, heading)
       if (turn !== row.turn) { row.turn = turn; row.dart.style.rotate = `${turn}deg` }
       const pressed = String(this.source.isPinned(find))
       if (row.button.getAttribute('aria-pressed') !== pressed) row.button.setAttribute('aria-pressed', pressed)

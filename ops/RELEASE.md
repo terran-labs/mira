@@ -29,10 +29,12 @@ shared heavy slots, not the unit suite, were what made releases slow.
   the result at `../Syn3h-stable/tiers/browser-core-<commit>.json` on the release machine. A
   failure never takes a live beta down. A result is saved only from a checkout with no changed
   tracked files: a runner sets `MIRA_BROWSER_CHECKS_SERVER` and `MIRA_CHECK_OUT` instead of
-  editing the check files. The promotion also refuses a result whose checks ran in a checkout of
-  another commit, whatever commit the file claims. A saved pass for the commit is not run again
-  without `--force`. The command stops inside `MIRA_HEAVY_DEADLINE` when the job that runs it
-  sets one, and does not start with too little time left.
+  editing the check files. The dev server of these checks watches no files without being told, so
+  a late file event from macOS cannot reload the page under a check. The promotion also refuses a
+  result whose checks ran in a checkout of another commit, whatever commit the file claims. A saved
+  pass for the commit is not run again without `--force`. The command stops inside
+  `MIRA_HEAVY_DEADLINE` when the job that runs it sets one, and does not start with too little
+  time left.
 - **At the beta cut, the operator's step:** the long sweeps (`npm run test:sweeps`: the sweep
   cases held out of the blocking suite behind `MIRA_LONG_SWEEPS=1`). Nothing else runs them, so
   queuing them is a step, not a suggestion (the coordinator, 24 December 2026). After `BETA OK`
@@ -61,11 +63,16 @@ shared heavy slots, not the unit suite, were what made releases slow.
   that needs more than 1,200 s waits for the night under the owner's overnight measurement
   rule (24 December 2026), and a promotion on the day of its beta then shows `LOOK` for it.
 - **Production:** seven checks, once, on the exact beta build: the saved core browser result for
-  the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and a
-  report of the same probe at Ultra and one of a trip into a second world), the frame cost tool's error verdict,
+  the build's commit, the nothing-built-in-play probe with the GL error probe on WebGL 2 (and three
+  reports of the same probe: at Ultra, on a trip into a second world, and on a phone page while Auto
+  changes level in play, about one minute (#961)), the frame cost tool's error verdict,
   the vehicle switch cost, the latency smoke, the runtime assets check and the reconnect check.
   The tier reads the core browser result and refuses when it is missing, failed or for another
   commit, printing the command that produces it.
+- **A probe that never ends.** `tools/gl-error-probe.mjs` gives up after 40 minutes, prints
+  `GL ERROR PROBE: gave up` and exits 2. In the nothing-built-in-play check that fails the tier, as a
+  shader built in play does. In one of the three reports it reads `LOOK AT THIS: did not finish` and
+  fails nothing; the Auto report's limit is 4 minutes (#961).
 - **Frame cost: errors block, timings report** (the owner took the timings out of the verdict;
   the coordinator ruled that errors keep blocking; both 24 December 2026, #1103).
   `tools/quality-frame-cost.mjs` fails on an uncaught page error or a WebGL error at any of the
@@ -205,7 +212,7 @@ check the browser and its build as the browser reports itself. The tier refuses 
 receipt run from a checkout with changed tracked files, and writes no receipt if the checkout
 changed while the checks ran. It also refuses a receipt run whose settings change what the
 checks do (`--switch-levels`, `MIRA_PROBE_GFX`, `MIRA_PROBE_PLANET`, `MIRA_PROBE_BACKENDS`,
-`MIRA_PROBE_DROP`, `MIRA_PROBE_SECOND`, `MIRA_FRAME_COST_PARAMS`, `MIRA_FRAME_COST_SKY`). A browser that is a headless shell, or anything other than
+`MIRA_PROBE_DROP`, `MIRA_PROBE_SECOND`, `MIRA_PROBE_AUTO`, `MIRA_FRAME_COST_PARAMS`, `MIRA_FRAME_COST_SKY`). A browser that is a headless shell, or anything other than
 installed Chrome where a check asked for channel `chrome`, is recorded and printed as
 `SUBSTITUTED BROWSER`; it is never refused on its name. A receipt written before 24 December
 2026 does not say what ran it and is not reused: the tier says so and runs the checks again.
@@ -241,7 +248,7 @@ removed the first variable and stopped a tier at 2,700 s that believed it had 7,
 
 1. **Beta.** The train is the exact tree the shared preview has shown (`ops/DECISIONS.md`, 24 December 2026, `#761`).
    The Orchestrator assembles the train on the Foreman's word, runs the train's checks,
-   then `tools/ship.sh <n> "note" --beta` (Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
+   then `tools/ship.sh <n> "note" --beta` (accepted work check, Nexus pass, gap, load gate, dry run, load gate again, then `tools/release.sh <n>
    "note" --beta`). That freezes the build, deploys the frozen copy unedited to the staging
    Worker, checks it there (settle, frozen versions, full two-player smoke) and at
    https://beta.mira.cc/ (certificate, socket, short public check), and records it in
@@ -337,3 +344,18 @@ No rebuild between beta and production: the bytes the owner approved are the byt
   25 November 2026 with `MIRA_DOMAIN_WORKER=syn3h-staging tools/domain.sh attach beta.mira.cc
   --owner-approved --zone mira.cc`; rollback from the zone export
   `../Syn3h-stable/dns/20261125-133916-mira.cc`).
+
+### Shared Players today counter
+
+Before the first beta with the shared binding, confirm the deployed production Worker
+exports `PlayersTodayDO` with its SQLite migration `v2` and binds it as `PLAYERS_TODAY`.
+Hold the beta if that prerequisite is missing. The normal beta deploy binds the same
+class through `script_name = "syn3h"` in `wrangler.staging.toml`. Keep `ROOMS` local
+to each Worker. Beta needs no new migration, KV namespace or secret.
+
+Check `/presence` on each host after the beta deploy. The first beta read or room report
+forwards unexpired visits with their original deadlines. Allow for cached reads and
+renewals before comparing `population.today`. A browser playing on both hosts counts
+once over the rolling day. Each host reports only its own active players in
+`population.online`. If the shared count is unavailable, the lobby can omit the daily
+line. Rolling beta back to its old binding leaves existing visits to expire normally.

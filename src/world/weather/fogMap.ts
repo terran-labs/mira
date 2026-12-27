@@ -21,8 +21,14 @@
  * clock stopped the fixed hour decides, so a world held at noon has no dawn bank.
  */
 import * as THREE from 'three/webgpu'
-import { fogLavaCoast, fogNightBankShare } from '../../../shared/previewParams'
+import { fogLavaCoast } from '../../../shared/previewParams'
 import { defineParam } from '../../../shared/params'
+import { weatherWindTerrain } from './params'
+import { prevailingWindBaseHeading } from './wind'
+import { SLICE_ROWS, runSteps } from './steps'
+import type { FogMap } from './weatherSample'
+
+export { FOG_DAWN, type FogMap, fogHourWeights, sampleFogMap } from './weatherSample'
 
 const w = 'world' as const
 const group = 'Weather'
@@ -56,8 +62,6 @@ export const VALLEY_FILL = 0.8
  * about 100 m inside it. Local solar time and the bank settings scale this peak.
  */
 export const FOG_BANK_DENSITY = 0.016
-/** The dawn window (hours). */
-export const FOG_DAWN = { peak: 6.5, spread: 0.7, from: 5.25, to: 7.75 }
 /** How much brighter than the haze a bank's mist is by day, beyond 1: dawn sun on the top of the fog. */
 export const FOG_BANK_GLOW = 0.5
 /** How much of the haze's own hue a bank's mist keeps (the rest is grey at its brightness). */
@@ -74,18 +78,6 @@ export const FOG_BANK_WARM: [number, number, number] = [1.05, 1, 0.93]
 export const VALLEY_TOP_ROUGHNESS = 5
 /** Cells per side of the map. */
 export const FOG_MAP_CELLS = 128
-
-export interface FogMap {
-  /**
-   * coast, valley, valley fog top (m above the sea), rising mist; per cell, row major (z rows).
-   * The fourth is the fog-to-cloud bridge (fogBridge.ts): 0 as built, written once the weather is known.
-   */
-  data: Float32Array
-  cells: number
-  /** World tile side (m), centred on the origin; the map wraps with it. */
-  size: number
-  sea: number
-}
 
 export interface FogGround {
   /** A glacial lake occupies the low-water plane. Its fog ends at the basin rim. */
@@ -226,25 +218,49 @@ function blur(src: Float32Array, n: number, r: number): Float32Array {
   return out
 }
 
-/** Build a world's fog map from its ground and seed. */
+/** Share of its fog a hollow keeps with nothing upwind to shelter it, the height of a ridge that shelters it whole, and how far upwind one counts (m). */
+export const VALLEY_OPEN_KEEP = 0.55, VALLEY_SHELTER_HEIGHT = 25, VALLEY_SHELTER_REACH = 400
+
+/** How sheltered a cell is from wind on `heading`, 0 open to 1 behind a ridge: the highest ground upwind of it, near ground counting most. */
+function shelterAt(h: Float32Array, n: number, cell: number, x: number, z: number, cos: number, sin: number): number {
+  const steps = Math.max(1, Math.round(VALLEY_SHELTER_REACH / cell)), here = h[z * n + x]
+  let rise = 0
+  for (let k = 1; k <= steps; k++) {
+    const ux = (((Math.round(x - cos * k) % n) + n) % n), uz = (((Math.round(z - sin * k) % n) + n) % n)
+    rise = Math.max(rise, (h[uz * n + ux] - here) * (1 - (k - 1) / steps))
+  }
+  return smooth(0, VALLEY_SHELTER_HEIGHT, rise)
+}
+
 /** Banks are cleared round each spawn pad: none within the first distance, full past the second (m). */
 export const SPAWN_CLEAR = { from: 80, to: 220 }
+
+/** Rows of the land read between two chances to stop: the dear part of the build. */
+const GROUND_ROWS = 2
 
 /**
  * Build a world's fog map from its ground and seed. `clearings` are the spawn pads: no bank
  * lies on one, so a player never arrives inside fog, whatever the hour.
  */
-export function buildFogMap(
+export function buildFogMap(...of: Parameters<typeof fogMapSteps>): FogMap {
+  return runSteps(fogMapSteps(...of))
+}
+
+/** buildFogMap a slice at a time: it stops every few rows, and gives the same map. */
+export function* fogMapSteps(
   ground: FogGround, sea: number, seed: number, cells = FOG_MAP_CELLS,
   clearings: ReadonlyArray<{ x: number; z: number }> = [],
   alpineAscent?: {
     lake: { x: number; z: number; radius: number; surface: number }
     arrivals: ReadonlyArray<{ x: number; z: number }>
   },
-): FogMap {
+  /** The wind's heading (radians, 0 toward +x): a hollow open to it holds less fog (#954). Undefined, wind is not counted. */
+  heading: number | undefined = weatherWindTerrain.value > 0 ? prevailingWindBaseHeading() : undefined,
+): Generator<void, FogMap> {
   const n = cells, size = ground.size, half = size * 0.5, cell = size / n
   const h = new Float32Array(n * n), water = new Uint8Array(n * n), land = new Uint8Array(n * n)
   const lavaCoast = fogLavaCoast.value
+  const windy = heading !== undefined && Number.isFinite(heading), cos = windy ? Math.cos(heading) : 1, sin = windy ? Math.sin(heading) : 0
   for (let z = 0; z < n; z++) {
     const wz = -half + (z + 0.5) * cell, row = z * n
     for (let x = 0; x < n; x++) {
@@ -254,10 +270,16 @@ export function buildFogMap(
       water[i] = liquid === 'water' || (lavaCoast && liquid === 'lava' && h[i] <= 0) ? 1 : 0
       land[i] = liquid ? 0 : 1
     }
+    if (z % GROUND_ROWS === GROUND_ROWS - 1) yield
   }
-  const toWater = distanceTo(water, n), toLand = distanceTo(land, n)
+  const toWater = distanceTo(water, n)
+  yield
+  const toLand = distanceTo(land, n)
+  yield
   const around = blur(h, n, Math.max(1, Math.round(160 / cell)))
+  yield
   const patch = seededNoise(n, 10, seed), patchFine = seededNoise(n, 4, seed + 17)
+  yield
   const data = new Float32Array(n * n * 4)
   const hasClearings = clearings.length > 0
   const clearFromSq = SPAWN_CLEAR.from * SPAWN_CLEAR.from, clearToSq = SPAWN_CLEAR.to * SPAWN_CLEAR.to
@@ -293,7 +315,8 @@ export function buildFogMap(
       const coast = broken === 0 ? 0 : water[i] ? (toLand[i] >= 1e8 ? 0 : Math.exp(toLand[i] * inv700)) : land[i] ? (toWater[i] >= 1e8 ? 0 : Math.exp(toWater[i] * inv250)) : 0
       // Valleys: ground lying below its surroundings by 4 to 35 m holds fog; none over liquid.
       const diff = around[i] - h[i]
-      const valley = broken === 0 || !land[i] || diff <= 4 ? 0 : smooth(4, 35, diff)
+      const hollow = broken === 0 || !land[i] || diff <= 4 ? 0 : smooth(4, 35, diff)
+      const valley = windy && hollow > 0 ? hollow * (VALLEY_OPEN_KEEP + (1 - VALLEY_OPEN_KEEP) * shelterAt(h, n, cell, x, z, cos, sin)) : hollow
       const o = i * 4
       data[o] = Math.min(1, coast * broken)
       data[o + 1] = Math.min(1, valley * broken)
@@ -334,6 +357,7 @@ export function buildFogMap(
         data[o + 2] = waterLevel + 8 + 6 * pf
       }
     }
+    if (z % SLICE_ROWS === SLICE_ROWS - 1) yield
   }
   return { data, cells: n, size, sea }
 }
@@ -353,12 +377,24 @@ export function createFogMapTexture(cells = FOG_MAP_CELLS): THREE.DataTexture {
   return t
 }
 
-/** Copy a map into the fog node's texture (same cell count) and mark it for upload. */
+/** The map each texture holds. */
+const written = new WeakMap<THREE.DataTexture, FogMap>()
+
+/**
+ * Copy a map into the fog node's texture (same cell count) and mark it for upload. Of a map it already holds
+ * only the fourth channel can have changed (fogBridge.ts), so only that is copied again.
+ */
 export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
   const out = t.image.data as Uint16Array
   const src = map.data
   const len = src.length < out.length ? src.length : out.length
   const toHalfFloat = THREE.DataUtils.toHalfFloat
+  t.needsUpdate = true
+  if (written.get(t) === map) {
+    for (let i = 3; i < len; i += 4) { const v = src[i]; out[i] = v === 0 ? 0 : (v === 1 ? 0x3c00 : toHalfFloat(v)) }
+    return
+  }
+  written.set(t, map)
   for (let i = 0; i < len; i += 4) {
     const v0 = src[i], v1 = src[i + 1], v2 = src[i + 2], v3 = src[i + 3]
     out[i] = v0 === 0 ? 0 : (v0 === 1 ? 0x3c00 : toHalfFloat(v0))
@@ -366,80 +402,4 @@ export function writeFogMap(t: THREE.DataTexture, map: FogMap): void {
     out[i + 2] = v2 === 0 ? 0 : toHalfFloat(v2)
     out[i + 3] = v3 === 0 ? 0 : (v3 === 1 ? 0x3c00 : toHalfFloat(v3))
   }
-  t.needsUpdate = true
-}
-
-/** The map's value (coast, valley, floor) at world (x, z), bilinear and wrapping, for the CPU. */
-export function sampleFogMap(map: FogMap, x: number, z: number, out: { coast: number; valley: number; top: number; bridge?: number } = { coast: 0, valley: 0, top: 0 }) {
-  if (!Number.isFinite(x) || !Number.isFinite(z) || !(map.size > 0) || !(map.cells > 0)) {
-    out.coast = 0; out.valley = 0; out.top = 0
-    if (out.bridge !== undefined) out.bridge = 0
-    return out
-  }
-  const n = map.cells, fx = (x / map.size + 0.5) * n - 0.5, fz = (z / map.size + 0.5) * n - 0.5
-  const ix = Math.floor(fx), iz = Math.floor(fz), tx = fx - ix, tz = fz - iz
-  let x0: number, x1: number, z0: number, z1: number
-  if ((n & (n - 1)) === 0) {
-    const mask = n - 1
-    x0 = ix & mask
-    x1 = (x0 + 1) & mask
-    z0 = (iz & mask) * n
-    z1 = ((iz + 1) & mask) * n
-  } else {
-    x0 = ((ix % n) + n) % n; x1 = x0 + 1 < n ? x0 + 1 : 0
-    z0 = (((iz % n) + n) % n) * n; z1 = z0 + n < n * n ? z0 + n : 0
-  }
-  const i00 = (z0 + x0) * 4, i10 = (z0 + x1) * 4, i01 = (z1 + x0) * 4, i11 = (z1 + x1) * 4
-  const d = map.data
-  const w00 = (1 - tx) * (1 - tz), w10 = tx * (1 - tz), w01 = (1 - tx) * tz, w11 = tx * tz
-  out.coast = d[i00] * w00 + d[i10] * w10 + d[i01] * w01 + d[i11] * w11
-  out.valley = d[i00 + 1] * w00 + d[i10 + 1] * w10 + d[i01 + 1] * w01 + d[i11 + 1] * w11
-  out.top = d[i00 + 2] * w00 + d[i10 + 2] * w10 + d[i01 + 2] * w01 + d[i11 + 2] * w11
-  // The rising mist (fogBridge.ts), for a caller that asks for it.
-  if (out.bridge !== undefined) out.bridge = d[i00 + 3] * w00 + d[i10 + 3] * w10 + d[i01 + 3] * w01 + d[i11 + 3] * w11
-  return out
-}
-
-const INV_DAWN_2W2 = -1 / (2 * FOG_DAWN.spread * FOG_DAWN.spread)
-const INV_EVE_2W2 = -1 / (2 * 1.5 * 1.5)
-let lastFogHour = NaN, lastFogAllDay = NaN, lastFogNightShare = NaN, lastFogCoast = 0, lastFogValley = 0
-
-/**
- * How much of each kind of fog the hour shows, 0 to 1 of the dawn peak. Both peak briefly at
- * dawn (FOG_DAWN: about an hour of thick fog round 6.5 h), the show. Outside the dawn window
- * the night bank setting determines how far the coast's fog returns in the evening, and the
- * valleys hold that much through the night, lifting by about 10 h. Midday is clear. `allDay`
- * keeps that share of the peak at any hour (a marsh).
- */
-export function fogHourWeights(hour: number, allDay = 0, out?: { coast: number; valley: number }): { coast: number; valley: number } {
-  const res = out ?? { coast: 0, valley: 0 }
-  if (!Number.isFinite(hour)) {
-    res.coast = 0; res.valley = 0
-    return res
-  }
-  const safeAllDay = Number.isFinite(allDay) ? allDay : 0
-  const nightShare = fogNightBankShare.value
-  if (hour === lastFogHour && safeAllDay === lastFogAllDay && nightShare === lastFogNightShare) {
-    res.coast = lastFogCoast
-    res.valley = lastFogValley
-    return res
-  }
-  allDay = safeAllDay
-  const h = ((hour % 24) + 24) % 24
-  let dDawn = Math.abs(h - FOG_DAWN.peak)
-  if (dDawn > 12) dDawn = 24 - dDawn
-  // Night: from 21 h to 7.5 h, easing out by 10 h and in from 18.5 h.
-  const night = h >= 21 || h <= 7.5 ? 1 : h < 10 ? 1 - smooth(7.5, 10, h) : h > 18.5 ? smooth(18.5, 21, h) : 0
-  const dawn = dDawn > 3.5 && night > 0.001 ? 0 : Math.exp(dDawn * dDawn * INV_DAWN_2W2)
-  let dEve = Math.abs(h - 20.5)
-  if (dEve > 12) dEve = 24 - dEve
-  const coastNight = night === 1 && dEve > 1.2 ? 0.75 : Math.max(Math.exp(dEve * dEve * INV_EVE_2W2), 0.75 * night)
-  const coast = Math.max(dawn, nightShare * coastNight)
-  const valley = Math.max(dawn, nightShare * night)
-  res.coast = lastFogCoast = allDay + (1 - allDay) * coast
-  res.valley = lastFogValley = allDay + (1 - allDay) * valley
-  lastFogHour = hour
-  lastFogAllDay = allDay
-  lastFogNightShare = nightShare
-  return res
 }

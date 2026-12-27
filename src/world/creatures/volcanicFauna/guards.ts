@@ -16,23 +16,30 @@ export interface Resident {
 }
 
 export function guardResidents(game: Game, residents: Resident[], size: number, mobile: boolean, looks: () => number) {
-  const shields = residents.map(({ root, bounds, moth }) => {
+  const guards = guardBodies(game, residents, size, mobile)
+  const unregister = registerWildlifeSource(visit => {
+    if (!faunaRange.value) return
+    for (let i = 0; i < residents.length; i++) {
+      const actor = guards.actors[i], moth = residents[i].moth
+      visit(actor.x, actor.y, actor.z, actor.radius, moth ? 1 : 3, moth ? 'cinder-moth' : 'basalt-tortoise',
+        moth ? 'Cinder moths' : 'Basalt tortoises', true, moth ? 0 : looks())
+    }
+  })
+  return { ...guards, dispose() { unregister(); guards.dispose() } }
+}
+
+/** The same contact field protects the singer. It maintains its own
+ * wildlife entry so Search can find its home before the first frame. */
+export function guardBodies(game: Game, residents: Pick<Resident, 'bounds' | 'root'>[], size: number, mobile: boolean) {
+  const shields = residents.map(({ root, bounds }) => {
     const actor: ShieldActor = { x: 0, y: 0, z: 0, radius: bounds.radius, naturalEscape: false }
-    return { root, bounds, moth, actor, state: createCreatureShieldState(), pulse: 0,
+    return { root, bounds, actor, state: createCreatureShieldState(), pulse: 0,
       visual: undefined as CreatureShieldVisual | undefined }
   })
   const bounce = createShieldBounce(), cooldown = new Map<number, number>()
   const pool = [new CreatureShieldVisual(game.scene)]
   pool[0].resetForPool()
   let now = 0, step = 0, warmed: CreatureShieldVisual | undefined
-
-  const unregister = registerWildlifeSource(visit => {
-    if (!faunaRange.value) return
-    for (const { actor, moth } of shields) {
-      visit(actor.x, actor.y, actor.z, actor.radius, moth ? 1 : 3, moth ? 'cinder-moth' : 'basalt-tortoise',
-        moth ? 'Cinder moths' : 'Basalt tortoises', true, moth ? 0 : looks())
-    }
-  })
   const unhear = onDisturbance((x, y, z, radius, _source, kind) => {
     if (!faunaShield.value || game.isPaused || kind !== DISTURBANCE_LASER) return
     for (const { root, state, actor } of shields) {
@@ -55,7 +62,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     if (faunaShield.value && dt > 0) forEachActiveShot(shot)
     for (const field of shields) {
       const { root, actor, bounds, state } = field
-      if (root.visible && faunaShield.value && dt > 0) {
+      if (root.visible && !actor.naturalEscape && faunaShield.value && dt > 0) {
         if (stepCreatureShield(state, actor, vehicles, now, faunaShieldBounce.value, bounce, undefined, cooldown, size)) {
           deflectVehicle(bounce.vehicleId, bounce.vx, bounce.vy, bounce.vz, bounce.wx, bounce.wy, bounce.wz)
         }
@@ -69,6 +76,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
           bounds.rx, bounds.ry, bounds.rz, root.rotation.y, mobile)
         if (field.visual.mesh.visible) continue
       }
+      field.pulse = state.pulseSeq
       if (field.visual) {
         field.visual.resetForPool()
         pool.push(field.visual)
@@ -78,6 +86,7 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
     if (cooldown.size > 32) for (const [id, at] of cooldown) if (now - at > 10) cooldown.delete(id)
   }
   return {
+    actors: shields.map(s => s.actor),
     update,
     *warm() {
       warmed = pool[0]
@@ -91,7 +100,6 @@ export function guardResidents(game: Game, residents: Resident[], size: number, 
       warmed = undefined
     },
     dispose() {
-      unregister()
       unhear()
       for (const field of shields) field.visual?.dispose()
       for (const visual of pool) visual.dispose()

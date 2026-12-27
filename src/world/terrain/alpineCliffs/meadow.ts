@@ -22,11 +22,12 @@
  * beds alternate with thin ones, and each knob is turned off its fall line by its own amount.
  *
  * The shell is built on the cliff shell's grid (buttress.ts buildShell), so it shares the material,
- * the pipeline, the levels of detail and the contact table. Every Alpine world with lakes
- * throughout (revision 2 and later, bands.ts) gets it, a saved or shared one too: there is no
+ * the pipeline, the levels of detail and the contact table. Every Alpine world with outcrops
+ * (revision 1 and later, bands.ts) gets it, a saved or shared one too: there is no
  * setting and no old seat (the owner, 24 December 2026, #1054: better terrain reaches every
  * world). Where a wall took the anchor it stays a wall.
  */
+import { clearsWater } from '../rockWater'
 import * as THREE from 'three/webgpu'
 import { defineParam } from '../../../../shared/params'
 import { nearCavern } from '../caves/cavernLayout'
@@ -385,7 +386,10 @@ export function plantKnobAprons(data: TerrainData, sampler: HeightSampler, knobs
       const across = (random() - 0.5) * knob.sx * 1.3
       if (seat(knob.x - dx * back + dz * across, knob.z - dz * back - dx * across, r, 6, 0.34 + random() * 0.12, 0.55)) placed++
     }
-    for (let i = 0; i < apron.length; i++) if (apron[i].solid || rolls[i] < share) out.push(apron[i])
+    for (let i = 0; i < apron.length; i++) {
+      const stone = apron[i]
+      if ((stone.solid || rolls[i] < share) && clearsWater(data, stone.x, stone.z, stone.radius)) out.push(stone)
+    }
   }
   return out
 }

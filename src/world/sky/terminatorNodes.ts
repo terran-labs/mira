@@ -22,9 +22,10 @@ import {
 import { MOON_RISE } from './skyMath'
 import { AMBIENT_HEIGHTS, AMBIENT_SCALE_MAX, LIGHT_KEYS, NEAR_BAND, SUN_SET_HEIGHT, terminatorLive } from './terminator'
 import { landShadeHere, landSkylightHere } from '../weather/terrainShade'
-import { caveInside, caveMinimumRadiance, caveSkyAccess, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
-import { CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
+import { caveInside, caveMinimumRadiance, caveSkySample, keyIsSkyU } from '../terrain/caves/skyAccessNodes'
+import { CAVE_FOG_FAR, CAVE_FOG_NEAR, CAVE_MIN_EDGE } from '../terrain/caves/skyAccessParams'
 import { dimGainHere, dimMinimumLight, followsDimLight } from './dimLightNodes'
+import { isSelfLit } from './selfLit'
 
 type N = any // TSL node
 
@@ -313,11 +314,15 @@ function getSharedTerminator(builder: NodeBuilder, world: N): SharedTerminatorTe
 }
 
 class SharedFogScaleNode extends ThreeNode {
-  constructor(private readonly world: N) { super() }
+  constructor(private readonly world: N, private readonly distance: N, private readonly outdoor: N) { super() }
   override getNodeType(): string { return 'float' }
   override setup(builder: NodeBuilder): ThreeNode {
-    // The fog inside a cave scatters only the sky light that reaches it (#715).
-    const access = caveAccessHere(builder, this.world)
+    // A long view from the threshold can be almost entirely underground.
+    // Subtract the covered passage (stored negative) before restoring haze
+    // in front of the hill. The rock and fog floor still use sky access alone.
+    const sample = caveSampleHere(builder, this.world)
+    const front = this.outdoor.mul(smoothstep(CAVE_FOG_NEAR, CAVE_FOG_FAR, this.distance.add(sample.y)))
+    const access = max(sample.x, front)
     const cached = sharedTerminatorByBuilder.get(builder)
     if (cached && cached.world === this.world) return (cached.terms.w as N).mul(access) as ThreeNode
     return (fogScaleAtFn(this.world.xz, terminatorU.frame, terminatorU.sun, terminatorU.ambient, terminatorU.shape) as N).mul(access) as ThreeNode
@@ -325,8 +330,8 @@ class SharedFogScaleNode extends ThreeNode {
 }
 
 /** What the fog's colour at a flat world position is multiplied by: the place's share of the camera's sky light. */
-export function fogScaleAt(world: N): N {
-  return nodeObject(new SharedFogScaleNode(world))
+export function fogScaleAt(world: N, distance: N, outdoor: N): N {
+  return nodeObject(new SharedFogScaleNode(world, distance, outdoor))
 }
 
 class CaveAccessNode extends ThreeNode {
@@ -404,13 +409,16 @@ const litWorld = (builder: NodeBuilder): N => ((builder.context as { positionWor
  * along a cave's passage from its nearest opening. Built once per shader and shared by the sky
  * light, the sky reflection, the night's starlight key and the fog, like the terminator's terms.
  */
-const accessByBuilder = new WeakMap<NodeBuilder, { world: N; access: N }>()
-function caveAccessHere(builder: NodeBuilder, world: N): N {
+const accessByBuilder = new WeakMap<NodeBuilder, { world: N; sample: N }>()
+function caveSampleHere(builder: NodeBuilder, world: N): N {
   const cached = accessByBuilder.get(builder)
-  if (cached && cached.world === world) return cached.access
-  const access = (caveSkyAccess(world) as N).toVar()
-  accessByBuilder.set(builder, { world, access })
-  return access
+  if (cached && cached.world === world) return cached.sample
+  const sample = caveSkySample(world).toVar()
+  accessByBuilder.set(builder, { world, sample })
+  return sample
+}
+function caveAccessHere(builder: NodeBuilder, world: N): N {
+  return caveSampleHere(builder, world).x
 }
 
 /** A world light's colour under the dim-light rule (#1156, dimLight.ts); unchanged by day and on vehicles, water and glass. */
@@ -448,7 +456,7 @@ class TerminatorSunLightNode extends DirectionalLightNode {
   }
   override setupDirect(builder?: NodeBuilder) {
     const base = (DirectionalLightNode.prototype.setupDirect as unknown as (this: unknown) => unknown).call(this) as { lightDirection: N; lightColor: N }
-    const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowColorNode: N | null; shadowNode: N | null }
+    const self = this as unknown as { colorNode: N; baseColorNode: N | null; shadowNode: N | null }
     // The plain colour, and the shadow three multiplied into it (or none).
     const plain = self.baseColorNode ?? self.colorNode
     const shadowed = self.colorNode !== plain
@@ -460,9 +468,9 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     // #640: a render context with its own shadow lookup (the contact-shadow pass at Cinematic and
     // Ultra) used to make this light fall back to three's single sun. Its lookup is composed with the
     // per-place colour instead (below), as three composes it with the plain one.
-    const ctxShadow = shadowed && self.colorNode !== self.shadowColorNode
-      ? (builder.context as { getShadow?: (light: unknown, builder: NodeBuilder) => N }).getShadow
-      : undefined
+    const { shadow, shadowLight } = builder.context as { shadow?: N; shadowLight?: unknown }
+    const contact = shadow && shadowLight === this.light ? shadow : null
+    const withShadow = (colour: N) => contact ? colour.mul(self.shadowNode).mul(contact) : colour.mul(self.shadowNode)
     const world = litWorld(builder)
     const { frame: termFrame, terms } = getSharedTerminator(builder, world)
     const direction = Fn(() => {
@@ -507,7 +515,8 @@ class TerminatorSunLightNode extends DirectionalLightNode {
     const sss = mat?.__miraSubsurface
     const isStandardDirect = !sss
       && (mat?.setupLightingModel === MeshStandardNodeMaterial.prototype.setupLightingModel
-        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel)
+        || mat?.setupLightingModel === MeshPhysicalNodeMaterial.prototype.setupLightingModel
+        || (mat?.setupLightingModel as { frontFacesOnly?: boolean } | undefined)?.frontFacesOnly === true)
       && !mat?.clearcoatNormalNode && !mat?.clearcoatNormalMap
     const hasLandShade = Boolean((self.shadowNode as { land?: boolean } | null)?.land)
     const lightColor = shadowed && (isStandardDirect || sss)
@@ -526,11 +535,11 @@ class TerminatorSunLightNode extends DirectionalLightNode {
               : nl.greaterThan(0).or(sss.active.greaterThan(0.5)))
             : nl.greaterThan(0)
           If(needsLight, () => {
-            out.assign(ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode))
+            out.assign(withShadow(colour))
           })
           return out
         })()
-      : (shadowed ? (ctxShadow ? ctxShadow({ light: (this as unknown as { light: unknown }).light, shadowColorNode: colour.mul(self.shadowNode) }, builder) : colour.mul(self.shadowNode)) : colour)
+      : (shadowed ? withShadow(colour) : colour)
     return { lightDirection: dirVar, lightColor: inDimLight(builder, lightColor) }
   }
 }
@@ -567,12 +576,15 @@ class TerminatorSkyLightNode extends HemisphereLightNode {
     const { ambientOcclusion: occlusion, irradiance } = builder.context as { ambientOcclusion?: N; irradiance?: N }
     if (!occlusion) return undefined as never
     // The place's share of the sky light, and inside a cave its sky access (#715): both are on the
-    // occlusion, which three multiplies into the sky light and the sky reflection alike.
-    occlusion.mulAssign(getSharedTerminator(builder, litWorld(builder)).terms.w.mul(caveAccessHere(builder, litWorld(builder))))
+    // occlusion, which three multiplies into the sky light and the sky reflection alike. three also multiplies
+    // a basic material's whole colour by it, so what makes its own light takes the first and not the second:
+    // a cave dimmed plasma bolts to about a third (#1138).
+    const share = getSharedTerminator(builder, litWorld(builder)).terms.w
+    occlusion.mulAssign(isSelfLit(builder.material) ? share : share.mul(caveAccessHere(builder, litWorld(builder))))
     // So is the dim-light rule (#1156), and with it the night's minimum light for what stands on the ground.
     if (followsDimLight(builder.material)) {
       const land = (this as unknown as { light: TerminatorSkyLight | null }).light?.land
-      const least = irradiance ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
+      const least = irradiance && builder.material ? dimMinimumLight(builder.material, land ? landSkylightHere : null) : null
       if (least) irradiance.addAssign(least)
       occlusion.mulAssign(dimGainHere(builder))
     }

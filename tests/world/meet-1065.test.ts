@@ -14,7 +14,7 @@ import type { Game } from '../../src/core/Game'
 import { LINK_HOLD_MOVE, LINK_POSE_CLEAR, linkCameraHold } from '../../src/core/linkCamera'
 import { RAPIER, initPhysics } from '../../src/core/physics'
 import { createGlacialResidents } from '../../src/world/creatures/glacialFauna'
-import { MEET, MEET_ANIMALS, MEET_BIG, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
+import { CAMP_APPROACH_MIN, CAMP_APPROACH_MULT, MEET, MEET_ANIMALS, MEET_BIG, MEET_CAMERA_BACK, MEET_CAMERA_UP, MEET_LATER, MEET_STAY, WAY_ROOM, meetAnimal, meetReply, meetThrough, planWhereabouts, type MeetAnimal, type MeetGround } from '../../src/world/creatures/meet'
 import { canonicalSeed, joinRoom } from '../../src/core/publicWorlds'
 import { RESUME_KEY, ResumeSession } from '../../src/core/resume'
 import { applyStartWorld } from '../../src/core/startWorld'
@@ -23,7 +23,7 @@ import { linkHour, readLinkStart, type LinkWorld } from '../../src/world/linkSta
 import { applyPlanet } from '../../src/world/planets'
 import { snapSeaLevel } from '../../src/world/seaLevel'
 import { setDayClock } from '../../src/world/sky/dayCycle'
-import { hourWhere } from '../../src/world/sky/hourWhere'
+import { daylightWhere, hourWhere } from '../../src/world/sky/hourWhere'
 import { sunDayEpoch, sunTimeOfDay } from '../../src/world/sky/skyParams'
 import { sunWhere } from '../../src/world/sky/sunWhere'
 import type { MeetPose, MeetStart, Terrain } from '../../src/world/Terrain'
@@ -110,10 +110,54 @@ describe('the link', () => {
     expect(link.take(world(() => start, hours))).toBe(start)
     expect(hours.length).toBeGreaterThan(0)
     expect(link.take(world(() => start, hours))).toBeUndefined()
+    // Asked once more when somebody else was heard from after it was taken: they are told to the search, and the hour is left alone.
+    const heard = [{ x: 1, y: 0, z: 1 }], asked = vi.fn((_animal: string, _aspect?: number, _others?: unknown) => start), before = hours.length
+    expect(link.again({ ...world(() => start, hours), terrain: { size: 2048, wrapSize: 2048, meetStart: asked }, others: heard })).toBe(start)
+    expect(asked.mock.calls.map(call => call[2])).toEqual([heard])
+    expect(hours.length).toBe(before)
+    expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).again(world(() => start))).toBeUndefined()
+    // No room for one more beside it: the start everybody has, and not the first one's place.
+    expect(link.again(world(() => ({ animal: start.animal, home: start.home }) as typeof start, hours))).toBeNull()
+    // As the cover lifts the plants stand that were not there before. With nowhere clear beside it they keep the start they have, and are told.
+    const said: string[] = [], late = readLinkStart(new URLSearchParams('meet=yeti'), line => { said.push(line) }), blocked = () => ({ animal: start.animal, home: start.home }) as typeof start
+    late.take(world(() => start, hours))
+    expect(late.again({ ...world(() => start, hours), lifting: true })).toBe(start)
+    expect(late.again({ ...world(blocked, hours), lifting: true })).toBeUndefined()
+    expect(said.at(-1)).toContain('staying at the start chosen before')
     const guest: number[] = []
     expect(readLinkStart(new URLSearchParams('meet=yeti'), () => {}).take(world(() => start, guest, false))).toBe(start)
     expect(guest).toEqual([])
     expect([linkHour('22.5'), linkHour(''), linkHour(null), linkHour('noon'), linkHour('25')]).toEqual([22.5, undefined, undefined, undefined, undefined])
+  })
+
+  // On entering a room the whole search ran in one frame, 131 ms at worst on a fast machine (25 December 2026).
+  it('looks for a start in pieces, asks the world no more often for it, and finishes at once when it is wanted sooner', async () => {
+    const asked = vi.fn(), slices = 40
+    const terrain: LinkWorld['terrain'] = { size: 2048, wrapSize: 2048, meetStart: () => { throw Error('asked in one go') }, *meetSteps(_animal, _aspect, others) { asked(others?.length ?? 0); for (let i = 0; i < slices; i++) yield; return start } }
+    const here = (more: Partial<LinkWorld> = {}): LinkWorld => ({ ...world(() => start), terrain, ...more }), open = () => { asked.mockClear(); return readLinkStart(new URLSearchParams('meet=yeti'), () => {}) }
+    const ready = open()
+    await ready.look(here(), false)
+    expect(asked).toHaveBeenCalledTimes(3) // Where it is now, and twice more as the hour is set.
+    expect(ready.take(here())).toBe(start)
+    expect(asked).toHaveBeenCalledTimes(3)
+    expect(ready.look(here(), false), 'it is taken once').toBeUndefined()
+    const soon = open(), under = soon.look(here(), false)
+    expect(soon.take(here())).toBe(start)
+    await under
+    expect(asked, 'the look that was under way is finished, not begun again').toHaveBeenCalledTimes(3)
+    // The last look holds for those it had heard of. Whoever has moved or come since is asked about again.
+    const friend = { x: 5, y: 0, z: 5 }
+    for (const [others, times] of [[[friend], 1], [[{ ...friend, x: 5.2 }], 1], [[friend, { x: 30, y: 0, z: 0 }], 2]] as const) {
+      asked.mockClear()
+      await soon.look(here({ others: [friend], lifting: true }), true)
+      expect(soon.again(here({ others, lifting: true }))).toBe(start)
+      expect(asked).toHaveBeenCalledTimes(times)
+    }
+    expect(open().look(here(), true), 'nothing to look for again before it is taken').toBeUndefined()
+    // The first in a room leaves it while their start is looked for. That look sets no hour in the next one.
+    const hours: number[] = [], moved = open(), left = moved.look({ ...world(() => start, hours), terrain }, false)
+    await Promise.all([left, moved.look({ ...world(() => start, [], false), terrain }, false)])
+    expect(hours).toEqual([])
   })
 })
 
@@ -149,7 +193,7 @@ describe('on Glacial', () => {
   const visit = (at: typeof worlds[number], animal: MeetAnimal, aspect: number, time?: number) => {
     const lines: string[] = [], link = readLinkStart(new URLSearchParams(`meet=${animal}${time === undefined ? '' : `&time=${time}`}`), line => lines.push(line))
     const start = link.take({
-      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, t => at.family.whereabouts!(name, t), T, at.ground, shape) },
+      terrain: { size: at.size, wrapSize: at.size, meetStart: (name, shape) => meetReply(name, (t, who = name) => at.family.whereabouts!(who, t), T, at.ground, shape) },
       // An hour that is set is anchored at now, as the game's own clock does it (`bindDayClock`).
       opens: true, aspect, setHour: planet => { sunTimeOfDay.value = planet; sunDayEpoch.value = T },
     })
@@ -188,25 +232,59 @@ describe('on Glacial', () => {
     }
   }
 
-  it('opens the Yeti link in daylight with the whole family at its fire, on a desktop and a phone', () => {
+  it('opens the Yeti link in daylight at least 3x back from camp facing straight at the hearth, on desktop and phone', () => {
     let fires = 0
     for (const at of worlds) for (const aspect of [DESKTOP, PHONE]) {
       const start = visit(at, 'yeti', aspect)
       expect(start, `no start beside the Yetis of ${at.seed}`).toBeDefined()
       const local = hourWhere(at.family.plans.yeti!.x, at.size, T)
-      expect(local).toBeGreaterThan(7)
-      expect(local).toBeLessThan(17.5)
-      expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
-      if (!at.family.plans.gathering) { starts(at, start!, 'yeti', aspect); continue }
+      const { sunrise, sunset } = daylightWhere(at.family.plans.yeti!.z, at.size, T)
+      expect(local).toBeGreaterThan(sunrise)
+      expect(local).toBeLessThan(sunset)
+      const gathering = at.family.plans.gathering
+      if (!gathering) {
+        expect(start!.pose, `${at.seed}: no lens`).toBeDefined()
+        starts(at, start!, 'yeti', aspect)
+        continue
+      }
+      expect(local).toBeGreaterThan(sunset - 1)
       fires++
-      for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY, MEET_LATER + 30]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
-        const shows = meetThrough(start!.pose!, one.x, one.y + .5, one.z, aspect, at.size), say = `${at.seed} at ${wait} s: ${(shows.at * 100).toFixed(0)}% across, ${(shows.up * 100).toFixed(0)}% up`
-        expect(shows.ahead, say).toBeGreaterThan(3)
-        expect(shows.at, say).toBeGreaterThan(.02)
-        expect(shows.at, say).toBeLessThan(.98)
-        // Over the map, or over the drag ring of a phone.
-        expect(shows.up, say).toBeGreaterThan(aspect < 1 ? .335 : .2)
-        expect(shows.up, say).toBeLessThan(.8)
+      const { hearth, parking } = gathering, pos = start!.position
+      const parkDist = wrapDistance(parking.x, parking.z, hearth.x, hearth.z, at.size)
+      const dropDist = wrapDistance(pos.x, pos.z, hearth.x, hearth.z, at.size)
+      expect(dropDist, `${at.seed}: must drop >= 3x further than camp parking`).toBeGreaterThanOrEqual(Math.max(CAMP_APPROACH_MIN, parkDist * CAMP_APPROACH_MULT) - 0.01)
+      // Chase camera lands behind the vehicle looking straight over the hood toward camp (#1275).
+      expect(start!.pose, `${at.seed}: camp approach should land in chase camera, not a close portrait lens`).toBeUndefined()
+      expect(start!.look, `${at.seed}: chase camera must look straight along vehicle heading`).toBeCloseTo(start!.heading, 6)
+      let toX = hearth.x - pos.x, toZ = hearth.z - pos.z
+      if (toX > at.size / 2) toX -= at.size; else if (toX < -at.size / 2) toX += at.size
+      if (toZ > at.size / 2) toZ -= at.size; else if (toZ < -at.size / 2) toZ += at.size
+      const fwdDot = (-Math.sin(start!.heading) * toX - Math.cos(start!.heading) * toZ) / Math.hypot(toX, toZ)
+      expect(fwdDot, `${at.seed}: vehicle must point straight at camp hearth`).toBeGreaterThan(0.9995)
+      // Verify unobstructed sightline and centered camp framing from the chase camera behind the vehicle.
+      const eye = {
+        x: pos.x + Math.sin(start!.look) * MEET_CAMERA_BACK,
+        y: pos.y + MEET_CAMERA_UP,
+        z: pos.z + Math.cos(start!.look) * MEET_CAMERA_BACK,
+      }
+      const chasePose: MeetPose = { ...eye, yaw: start!.look, pitch: 0, near: 0.1 }
+      const fireView = meetThrough(chasePose, hearth.x, hearth.y + 0.5, hearth.z, aspect, at.size)
+      expect(fireView.ahead, `${at.seed}: hearth must be far ahead of chase camera`).toBeGreaterThan(CAMP_APPROACH_MIN)
+      expect(Math.abs(fireView.at - 0.5), `${at.seed}: camp hearth must sit dead-center ahead`).toBeLessThan(0.03)
+      for (const wait of [MEET_LATER, MEET_LATER + MEET_STAY]) for (const one of everybody(at, T + wait)) if (one.kind === 'yeti') {
+        const shows = meetThrough(chasePose, one.x, one.y + 0.5, one.z, aspect, at.size)
+        expect(shows.ahead, `${at.seed} at ${wait} s`).toBeGreaterThan(CAMP_APPROACH_MIN - 5)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeGreaterThan(0.25)
+        expect(shows.at, `${at.seed} at ${wait} s`).toBeLessThan(0.75)
+      }
+      // Verify the straight drive-up lane from the drop point to the camp opening is dry, smooth and clear.
+      const len = Math.hypot(toX, toZ), ux = toX / len, uz = toZ / len
+      for (let step = 0; step <= len - 12; step += 2) {
+        const px = pos.x + ux * step, pz = pos.z + uz * step, py = at.ground.heightAt(px, pz)
+        expect(Number.isFinite(py), `${at.seed} lane step ${step}`).toBe(true)
+        expect(at.ground.liquidHeightAt(px, pz) <= py + 0.15, `${at.seed} lane dry at ${step}`).toBe(true)
+        expect(at.ground.upAt(px, pz), `${at.seed} lane slope at ${step}`).toBeGreaterThanOrEqual(Math.cos(20 * Math.PI / 180))
+        expect(at.ground.clear!(px, pz, 2.6), `${at.seed} lane clear at ${step}`).toBe(true)
       }
       starts(at, start!, 'yeti', aspect)
     }

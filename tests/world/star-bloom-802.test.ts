@@ -1,3 +1,6 @@
+import { initPhysics, RAPIER } from '../../src/core/physics'
+import { canonicalSeed } from '../../shared/publicWorldIdentity'
+import { landChainKey, landChainLeanOf } from '../../src/world/terrain/chainSlots'
 import * as T from 'three/webgpu'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { params } from '../../shared/params'
@@ -74,6 +77,38 @@ describe('Mire star-blooms', () => {
       expect(distance(centre)).toBeGreaterThan(30)
       const cell = (x: number) => Math.round((x + data.size / 2) / data.cell)
       expect(data.roadDist[cell(p.z) * data.resolution + cell(p.x)]).toBeGreaterThan(ROAD_FLAT_HALF + 3)
+    }
+  })
+
+  it('pushes back at the neck while the flower still opens for a visitor', async () => {
+    await initPhysics()
+    const seed = canonicalSeed('swamp')
+    applyPlanet('swamp', seed)
+    snapSeaLevel()
+    const sampler = new HeightSampler(sharedTerrain(seed, currentTerrainSettings()))
+    const scene = new T.Scene(), world = new RAPIER.World({ x: 0, y: 0, z: 0 })
+    const blooms = createStarBlooms(scene, sampler, () => 0, [], () => new T.Texture(), world)!
+    const p = blooms.sites[0]
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.dynamic()
+      .setTranslation(p.x, p.y + .9, p.z + 1.4).setLinvel(0, 0, -2))
+    world.createCollider(RAPIER.ColliderDesc.cuboid(.6, .3, .6), body)
+    const key = landChainKey(scene.children[0].userData.chainPatch, 0)
+    try {
+      for (let i = 0; i < 12; i++) {
+        blooms.physics.syncColliders(p.x, p.z)
+        blooms.physics.stepSprings(body, world.timestep)
+        world.step()
+        blooms.update(world.timestep, p, body.translation(), 1)
+      }
+      expect(body.linvel().z).toBeGreaterThan(-2)
+      expect(p.response).toBeGreaterThan(0)
+      expect(landChainLeanOf(key)).toBeDefined()
+    } finally {
+      blooms.dispose()
+      world.removeRigidBody(body)
+      expect(world.colliders.len()).toBe(0)
+      expect(landChainLeanOf(key)).toBeUndefined()
+      world.free()
     }
   })
 

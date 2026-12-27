@@ -54,6 +54,17 @@ export class LobbyAddress {
     return url
   }
 
+  /**
+   * The player changed vehicle: the one the page was opened in is no longer what they asked for. Left in the address, it
+   * made a reload refuse the place they had driven to (src/core/resume.ts, #1181).
+   */
+  dropVehicle(): void {
+    if (!this.lobby) this.capture()
+    if (!this.retained.searchParams.has('vehicle')) return
+    this.retained.searchParams.delete('vehicle')
+    if (!this.lobby) this.replace(visiblePlayURL(this.retained))
+  }
+
   /** Consume the one-shot link in both the address bar and the retained play intent. */
   closeForge(): void {
     this.retained.searchParams.delete('forge')

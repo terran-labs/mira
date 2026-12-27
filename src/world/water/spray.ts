@@ -842,7 +842,7 @@ export class Spray {
     this.sim!.step(dt)
   }
   /**
-   * A climbed level (Game.prepareClimbedLevel): allocate for it now, as update would on the next
+   * A level changed out of view: allocate for it now, as update would on the next
    * frame, so the preparation draw submits the batches (drawn with no instances while idle) and
    * their pipelines exist before play. Leaving Minimal, they were not in the scene at all.
    */
@@ -907,6 +907,11 @@ export class Spray {
     if (!waterSpray.value) return
     if (!this.sim) this.allocate(Math.max(0, Math.min(2, Math.round(graphicsLevel.value))))
     this.sim!.bodyEntry(position.x, position.y, position.z, velocity.x, velocity.y, velocity.z, waterSprayScale.value, halfBeam, mass)
+  }
+
+  bodyFoam(position: T.Vector3, radius: number) {
+    if (!waterSpray.value || this.liquid === 'lava') return
+    this.sim?.bodyFoam(position.x, position.y, position.z, radius)
   }
 
   impact(position: T.Vector3, speed: number) {

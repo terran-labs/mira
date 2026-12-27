@@ -33,7 +33,7 @@ import { NO_BED, type WaterBed } from './bed'
 import { aerationLight, riverFlow } from './riverFlow'
 import { cameraInWaterNode, liquidDaylightNode } from './daylight'
 import { waterSurfaceMaterials } from './underwater'
-import { mediumHere, useLensSeaVertex, waterlineProbe } from './drawnSurface'
+import { mediumHere, undersideVisibility, useLensSeaVertex, waterlineProbe } from './drawnSurface'
 import { CLARITY_TENTH, SSS_CREST, SSS_GAIN, SSS_NORMAL_BEND, absorbRates, sssSunShare } from './opticalLook'
 import { waterOpticalLook } from '../../../shared/previewParams'
 import { cutCockpit } from './vehicleCutout'
@@ -98,7 +98,10 @@ export interface MobileSeaHelpers {
   filteredRoughness: (base: THREE.Node<'float'>, lost: THREE.Node<'float'>) => THREE.Node<'float'>
 }
 
-export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false): WaterSurface {
+/** Metres down to the ice in the water, or its bed `bed` metres down, given the unit vector to the camera and the sine the line of sight goes down at. */
+export type SunkIce = (eye: THREE.Node<'vec3'>, grazing: THREE.Node<'float'>, bed: THREE.Node<'float'>) => THREE.Node<'float'>
+
+export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelpers, alpineAscentLake = false, calmLake = false, still = false, sunk?: SunkIce): WaterSurface {
   const {
     hermite, invHermite, sightPath, callWaterOpacity, waterNoise3DFn,
     callChopSlot, swellSlotF16, waterBodyLiftedF16,
@@ -145,6 +148,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   const uIsRiver = waterModeU.y.greaterThan(0.5)
   const uStillScale: THREE.Node<'float'> = waterModeU.w
   const hasRiverAttrs = mode !== 'still'
+  // The water in a lead (#892, #1019): the sea's clipmap, still, and never a river, a surf or a cave.
+  const lead = still && mode === 'sea'
   const confluence = hasRiverAttrs ? attribute<'vec2'>('confluence', 'vec2') : null
   const vertSettle: THREE.Node<'float'> = confluence ? confluence.x : float(0)
   const vertChurn: THREE.Node<'float'> = hasRiverAttrs ? attribute<'float'>('churn', 'float') : float(0)
@@ -171,7 +176,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
   ;(material as unknown as { setupEnvironment: () => null }).setupEnvironment = () => null
   // Distinct node-builder cache key per mode prevents Ocean bindings from aliasing onto Inland water,
   // while identical WGSL/GLSL between 'sea' and 'river' hits Three's native GPURenderPipeline cache.
-  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}`
+  material.customProgramCacheKey = () => `water:${mode}:mobile${alpineAscentLake ? ':alpine-lake' : ''}${calmLake ? ':calm' : ''}${still ? ':still' : ''}`
   if (!alpineAscentLake) material.userData.noAlpineMist = true
   waterSurfaceMaterials.add(material)
   configureWaterBlending(material)
@@ -227,7 +232,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const basePos = vec3(positionLocal).toVar()
       const lift = float(0).toVar()
       const lensVertex = float(0).toVar()
-      If(uIsSea, () => {
+      const onClipmap = (): void => {
         w.assign(grid.world)
         cellStep.assign(grid.fadeCell)
         c3.assign(grid.fadeCell.mul(3))
@@ -238,7 +243,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           lift.assign(height.sub(level))
           lensVertex.assign(1)
         })
-      }).Else(() => {
+      }
+      // A lead is drawn on the sea's clipmap and nothing else, so it carries no river's mesh.
+      if (lead) onClipmap()
+      else If(uIsSea, onClipmap).Else(() => {
         w.assign(modelWorldMatrix.mul(vec4(positionGeometry, 1)).xz)
         cellStep.assign(spacingParams.x)
         c3.assign(spacingParams.y)
@@ -251,7 +259,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const shoal = shoalNode(waterDepth).toVar()
         If(shoal.greaterThan(0.0001), () => {
           const sum = float(0).toVar()
-          If(anySwell.greaterThan(0.0001), () => {
+          if (!still) If(anySwell.greaterThan(0.0001), () => {
             Loop(WAVE_COUNT, ({ i }) => {
               const u = waveArr.element(i).toVar()
               If(u.w.greaterThan(0.0001), () => {
@@ -265,7 +273,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           const calmLift = select(vertChurn.lessThan(-0.5), float(0.08), float(1))
           const baseLift = sum.add(detailHeight(w, cellStep, undefined, c3, invCell2).mul(detailScale)).add(rippleField.rippleLift(w).mul(rippleScale)).mul(shoal).mul(calmLift).toVar()
           const surfLift = float(0).toVar()
-          If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
+          if (!still) If(uIsSea.and(surfActive.greaterThan(0.5)), () => {
             const sShoal = smoothstep(0, 1, waterDepth.sub(surfWorld.z).mul(surfWorld.w)).toVar()
             If(sShoal.greaterThan(0.0001), () => {
               const invTile = surfWorld.y, tile = surfWorld.x
@@ -297,7 +305,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
           })
           lift.assign(baseLift.add(surfLift))
         })
-        If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
+        if (!lead) If(inlandIce.x.greaterThan(0.5).and(uIsSea.not()), () => {
           lift.mulAssign(smoothstep(0, ICE_WAVE_BLEND, inlandIce.y.sub(baseY)))
         })
       })
@@ -321,7 +329,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
       const out = float(0).toVar()
       If(shoal.greaterThan(0.0001), () => {
         const sum = float(0).toVar()
-        If(anySwell.greaterThan(0.0001), () => {
+        if (!still) If(anySwell.greaterThan(0.0001), () => {
           Loop(WAVE_COUNT, ({ i }) => {
             const u = waveArr.element(i).toVar()
             If(u.w.greaterThan(0.0001), () => {
@@ -431,6 +439,8 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const depth = vWaterSurfY.sub(bedAt(p.xz)).toConst()
     const shoalHere = shoalNode(depth).toConst()
     const grazingHere = bentGrazing(p, cameraPosition).toConst()
+    // What the water hides or shows is judged by the ice in it, where there is any. Its waves keep to the bed.
+    const seenDepth = sunk ? sunk(viewDir, grazingHere, depth).toConst() : depth
 
     const sx = float(0).toVar()
     const sz = float(0).toVar()
@@ -442,12 +452,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     // bands metres apart (#816). Where a river settles into still water, that water's waves return.
     const needStill = uIsRiver.not().or(settle.greaterThan(0.001)).toConst()
     // A running stream: 0 at sea, in a lake, and where a river has settled into one.
-    const stream = waterModeU.y.mul(settle.oneMinus()).toConst()
+    const stream: THREE.Node<'float'> = lead ? float(0) : waterModeU.y.mul(settle.oneMinus()).toConst()
     const detailShare: THREE.Node<'float'> = stream.oneMinus().toConst()
     // 1 on a canopy's hanging water, which is all but still.
     const hanging: THREE.Node<'float'> = step(churn, float(-0.5)).toConst()
     // Swells: all active components via compact Loop(WAVE_COUNT) with gentle far-field attenuation.
-    If(anySwell.greaterThan(0.0001).and(needStill), () => {
+    if (!still) If(anySwell.greaterThan(0.0001).and(needStill), () => {
       const shadeDistFade = invHermite(dist, 150, 1 / 750).toConst()
       const swellKeep = mix(float(1), float(0.22), smoothstep(80, 360, dist)).toConst()
       const aboveWater = float(frontFacing)
@@ -498,8 +508,9 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const windCap = uniformTerms.x
     const crestN = crest.mul(invAmpTotal).mul(shoalHere).toConst()
     const capCrest = hermite(crestN, capParams.x, capParams.y).toConst()
+    // No swell breaks in a lead and its edge is a wall of ice, so nothing in one is ever white.
     const mayCap = frontFacing.and(uIsSea).and(windCap.mul(capCrest).greaterThan(0.001))
-    If(needStill.and(hasChop.or(nearShore).or(mayCap)), () => {
+    If(lead ? hasChop : needStill.and(hasChop.or(nearShore).or(mayCap)), () => {
       sharedNoise.assign(waterNoise3DFn(vec3(p.x.mul(0.18).add(seaSeedOffset.x), p.z.mul(0.18).add(seaSeedOffset.y), seaNoiseTime.mul(0.32))))
     })
 
@@ -564,7 +575,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
     const riverRipple = float(0).toVar()
     const riverChop = resolved(0.4).toConst()
     // Flowing river ripples (skipped on sea/still pixels).
-    If(uIsRiver, () => {
+    if (!lead) If(uIsRiver, () => {
       const nearR = invHermite(dist, 60, 1 / 440).toConst()
       const rxR = riverRipple, rzR = float(0).toVar()
       const running = settle.oneMinus().mul(nearR).toConst()
@@ -616,12 +627,12 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const breakup = sharedNoise.mul(0.5).add(0.5).toConst()
       const lap = sin(seaFoamPhase.x.add(breakup.mul(8))).toConst()
       // The shore fade on metres of water along the sight line, as on desktop (surface.ts, #731).
-      const shoreDepth = depth.add(lap.mul(0.03).mul(hermite(depth, 0, 1 / 0.12)))
+      const shoreDepth = seenDepth.add(lap.mul(0.03).mul(hermite(seenDepth, 0, 1 / 0.12)))
       const rawShoreClear = hermite(sightPath(shoreDepth, grazingHere), 0, invShoreFade)
-      const shoreClear = mix(rawShoreClear, float(1), stream)
+      const shoreClear = lead ? rawShoreClear : mix(rawShoreClear, float(1), stream)
 
       const foam = float(0).toVar()
-      If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
+      if (!lead) If(needStill.and(depth.greaterThan(0)).and(depth.lessThan(3.5)), () => {
         const bandWidth = max(shoreWidth.mul(0.28), float(0.18))
         const bandPos = depth.add(lap.mul(0.12)).sub(bandWidth.mul(0.45)).abs()
         const shoreBand = float(1).sub(smoothstep(0, bandWidth, bandPos))
@@ -635,16 +646,16 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
         foam.mulAssign(detailShare)
       })
-      If(mayCap, () => {
+      if (!lead) If(mayCap, () => {
         const roughCap = uniformTerms.y
         const capBreakup = hermite(breakup, capParams.z, capParams.w)
         foam.assign(max(foam, capCrest.mul(max(roughCap, hermite(slopeSq.sqrt(), 0.11, 1 / 0.11).mul(windCap))).mul(capBreakup).mul(visual.min(1.2))))
       })
 
-      const path = sightPath(depth, grazingHere).toConst()
+      const path = sightPath(seenDepth, grazingHere).toConst()
       // How much of a stream is there: its body and foam, then its shine.
       const riverFade = vec2(1).toVar()
-      If(uIsRiver, () => {
+      if (!lead) If(uIsRiver, () => {
         const flow = riverFlow(waterNoise3DFn, riverUv, depth, edge, steep, flowSpeed, churn, riverRipple, settle, null, calm ? 0.4 : 1.4).toConst()
         foam.assign(max(foam, flow.x))
         // The shine reaches the edge of the water. Only the body and foam thin out before it.
@@ -779,9 +790,10 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         const glint = calm ? sunSpec.mul(calm.glint(depth, lakeGust)) : clearLook ? sunSpec.mul(clearLook.glint) : sunSpec
         // Deep inside roofed sea-grottos and caves the water cannot see the open sky (#715, #724).
         // Slot 0 tracks the cavern nearest the camera and skips on a single uniform branch outside caves.
-        const skyOpen = caveSkyAccess(p, 1).toConst()
+        // A lead is a hole in the open sea's ice: there is no roof over it and no air beaten into it.
+        const skyOpen: THREE.Node<'float'> = lead ? float(1) : caveSkyAccess(p, 1).toConst()
         const shine = envSpec.mul(fresnel).add(glint).mul(skyOpen).toConst()
-        const body = diffuse.add(aerationLight(foam, current, liquidDaylightNode)).mul(skyOpen).toConst()
+        const body = (lead ? diffuse : diffuse.add(aerationLight(foam, current, liquidDaylightNode))).mul(skyOpen).toConst()
         const foamOp = foam.mul(0.9).toConst()
         const opticalGrazing = clearLook ? clearLook.grazing(grazingHere, upNormal, viewDir) : grazingHere
         const waterOp = callWaterOpacity(float(0), foamOp, path, extinction, opticalGrazing)
@@ -789,7 +801,7 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         out.assign(vec4(body.add(shine), alpha))
         // Clear shallow water has little body to blend, and its shine is not body: fading both
         // together left a stream over its stones with no surface at all. Keep the shine whole.
-        If(uIsRiver.and(settle.lessThan(0.99)), () => {
+        if (!lead) If(uIsRiver.and(settle.lessThan(0.99)), () => {
           const cover = riverFade.y.mul(inAirSurface).mul(stream).toConst()
           const veil = max(fresnel, shine.y.min(0.9)).mul(cover)
           // The stones are drawn only near the camera (riverBed.ts). Past them the water's own colour
@@ -800,18 +812,21 @@ export function createMobileSeaSurface(mode: WaterMode, helpers: MobileSeaHelper
         })
       })
     }).Else(() => {
-      // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
-      // ripples, Snell's window from the critical angle with exact Fresnel, the refracted sky
-      // inside it and the water below mirrored outside. Shared with the full surface.
-      const rip = undersideRippleSlope(p, seaNoiseTime, { x: sx, z: sz }, rippleStrength, chopStrength, footprint).toConst()
-      const usx = sx.add(rip.x), usz = sz.add(rip.y)
-      const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
-      const under = (undersideShade({
-        lookUp: viewDir.negate(), normal: underNormal,
-        critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
-        sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
-      }) as N).toConst()
-      out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inWaterSurface)))
+      const inUndersideSurface = undersideVisibility(inWaterSurface).toConst()
+      If(inUndersideSurface.greaterThan(0.001), () => {
+        // Underwater underside (#785, underside.ts): the waves' normal plus the underside's own
+        // ripples, Snell's window from the critical angle with exact Fresnel, the refracted sky
+        // inside it and the water below mirrored outside. Shared with the full surface.
+        const rip = undersideRippleSlope(p, seaNoiseTime, { x: sx, z: sz }, rippleStrength, chopStrength, footprint).toConst()
+        const usx = sx.add(rip.x), usz = sz.add(rip.y)
+        const underNormal = vec3(usx.negate(), 1, usz.negate()).mul(inverseSqrt(usx.mul(usx).add(usz.mul(usz)).add(1)))
+        const under = (undersideShade({
+          lookUp: viewDir.negate(), normal: underNormal,
+          critCos: underTirCos, minEdge: underMinEdge, pixelCos: footprint.mul(invDist).add(rip.z),
+          sunDir, sunCol: sunLightCol, shallow: shallowColour, deep: deepColour, dayLight: liquidDaylightNode,
+        }) as N).toConst()
+        out.assign(vec4(under.rgb, mix(float(1), underWindowOpacity, under.w).mul(inUndersideSurface)))
+      })
     })
     return out
   })().toVar('mobileSeaResult')

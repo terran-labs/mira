@@ -5,7 +5,7 @@ import { terrainTreeCover } from '../../../world/terrain/settings'
 import { playtestURL } from '../buildManifest'
 
 /** A separate world revision keeps the shape under existing parked players intact. */
-export function sierraPlaytestURL(entry: URL, seed: 1 | typeof ALPINE_VALLEY_SEED = ALPINE_VALLEY_SEED): URL {
+export function sierraPlaytestURL(entry: URL, seed: number = ALPINE_VALLEY_SEED): URL {
   return playtestURL({
     kind: 'playtest', planet: 'alpine', seed, vehicle: 'buggy',
     // Hold the light for visual comparisons. Ordinary worlds retain their day cycle.

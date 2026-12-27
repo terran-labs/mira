@@ -7,12 +7,16 @@ import { createEnvironment } from '../../src/world/Environment'
 import type { Terrain } from '../../src/world/Terrain'
 import { applyPlanet } from '../../src/world/planets'
 import { AlienSkyMesh } from '../../src/world/sky/AlienSkyMesh'
+import { currentDeclination } from '../../src/world/sky/dayCycle'
+import { daylightWindow } from '../../src/world/sky/skyMath'
+import { sunTilt } from '../../src/world/sky/skyParams'
 
 it('selects optics from live sunlight, air, cloud layers and celestial phase in place', () => {
   expect(defaultForChannel(skyAtmoOptics.def, 'production')).toBe(1)
   expect(defaultForChannel(skyAtmoOptics.def, 'beta')).toBe(1)
   const saved = params.snapshot('all')
   params.set('sky.sunLook', 0)
+  applyPlanet('alpine', 4, { timeOfDay: 6.5 })
   const game = { scene: new Scene(), camera: new PerspectiveCamera(), renderer: { toneMappingExposure: 1 }, worldDrawDue: () => false }
   const terrain = { size: 2048, heightAt: () => 0 } as unknown as Terrain
   const env = createEnvironment(game as unknown as Game, terrain)
@@ -24,11 +28,11 @@ it('selects optics from live sunlight, air, cloud layers and celestial phase in 
     return sky.optics.value
   }
   try {
-    applyPlanet('alpine', 4, { timeOfDay: 6.5 })
     params.applySnapshot({ 'sun.dayLength': 0, 'sun.spatialScale': 0, 'sky.lobbyCelestial': 0,
       'sky.planetaryAtmo': 1, 'sky.atmoOptics': 1, 'weather.sunDogFrequency': 1 })
+    const { sunset } = daylightWindow(sunTilt.value, currentDeclination())
     expect(sample(6.5).z).toBeGreaterThan(0)
-    expect(sample(18.2).y).toBeGreaterThan(0)
+    expect(sample(sunset + 0.2).y).toBeGreaterThan(0)
     expect(sample(0).w).toBeGreaterThan(0)
     expect(sample(12).toArray().slice(1)).toEqual([0, 0, 0])
     params.set('sky.atmoOptics', 0)

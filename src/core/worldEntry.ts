@@ -6,9 +6,9 @@
  *
  * The terrain rebuilds for both. Entering a world (a planet picked in the galaxy, or the room
  * moving everyone to another planet) gives the player a fresh vehicle. A rebuild of the same
- * world (a host dragging sea level or planet size, a seed nudged, a quality change, the
- * terrain worker finishing) only re-seats the vehicle on the new ground, keeping its modes:
- * the player has not gone anywhere.
+ * world (anyone in the room dragging planet size or another terrain setting, a seed nudged)
+ * leaves the vehicle as it is, raised only where the new ground would bury it: the player has
+ * not gone anywhere. A graphics quality change never rebuilds the terrain.
  *
  * A world is its planet (the look recipe) and its name. The name comes from `world.nameSeed`,
  * which every newly rolled or galaxy world carries; a world with name seed 0 is named by its
@@ -58,13 +58,12 @@ export function freshVehicle(
 }
 
 /**
- * Where a vehicle goes when the same world is rebuilt under it (a slider, a quality change,
- * the terrain worker finishing): straight up or down at the same x and z, onto the ground or
- * the liquid's surface, whichever is higher, at the spawn clearance, keeping its heading. Never
- * to a spawn pad: the player has not gone anywhere (the owner's rule of 18 November 2026,
- * see AGENTS.md). A sea-level glide is not a rebuild and moves nobody.
+ * A standing place at (x, z): on the ground or the liquid's surface, whichever is higher, at
+ * the given clearance. For arriving in a different world (`seatAfterRebuild`) and for placing
+ * things on a world. A same-world rebuild does not use it for the player any more (#945): it
+ * leaves the vehicle where it is, see `reseatLift`.
  */
-export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
+export function reseatPosition(at: { x: number; y?: number; z: number }, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt'>, clearance = SPAWN_CLEARANCE): THREE.Vector3 {
   const x = Number.isFinite(at.x) ? at.x : 0
   const z = Number.isFinite(at.z) ? at.z : 0
   const safeClearance = Number.isFinite(clearance) ? clearance : SPAWN_CLEARANCE
@@ -72,7 +71,10 @@ export function reseatPosition(at: { x: number; y?: number; z: number }, terrain
   const rawGround = terrain.supportBelow && at.y !== undefined && Number.isFinite(at.y) ? terrain.supportBelow(x, at.y, z) : terrain.heightAt(x, z)
   const ground = Number.isFinite(rawGround) ? rawGround : 0
   const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
-  return new THREE.Vector3(x, Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
+  // On an ice floe (#1019) it stays on it: seated at the water it would be inside the slab. One in the water under a slab stays there.
+  const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
+  const onSlab = slab > ground && at.y !== undefined && at.y > slab - 0.5
+  return new THREE.Vector3(x, Math.max(ground, onSlab ? slab : -Infinity, Number.isFinite(liquid) ? liquid : -Infinity) + safeClearance, z)
 }
 
 /** The heading a vehicle faces, from its forward axis on the ground (its up axis when nose-down). */
@@ -88,16 +90,81 @@ export function headingOf(r: { x: number; y: number; z: number; w: number }): nu
   return Number.isFinite(heading) ? heading : 0
 }
 
+/** How far under its resting height a vehicle's origin may sit before a rebuild lifts it, in metres: a suspension's squat. */
+const RESEAT_SQUAT = 0.15
+/** The least share of its resting height a vehicle lying on its side or roof needs under its origin. */
+const RESEAT_TILTED_SHARE = 0.35
+
 /**
- * Put the player's vehicle on a rebuilt terrain: a different world starts at the designated
- * materialization pad, the same world re-seats it in place (`reseatPosition`).
+ * How far a same-world rebuild must raise a vehicle so the new ground does not bury it, in
+ * metres; 0 when it is clear of the ground, which is every vehicle in flight, on a deck or
+ * bridge, floating, sunk on a bed, or standing on ground that did not rise (#945). The ground
+ * is the one beneath the vehicle's own height, so in a cavern it is the floor and not the hill
+ * above. Liquid never counts: a vehicle the new world leaves under water floats up by physics.
  */
-export function seatAfterRebuild(vehicle: Vehicle, terrain: Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'spawnPoint' | 'materializationPoint'>, entered: boolean, slot: number): void {
+export function reseatLift(
+  at: { x: number; y: number; z: number }, rotation: { x: number; y: number; z: number; w: number },
+  terrain: Pick<Terrain, 'heightAt' | 'supportBelow'>, restHeight: number,
+): number {
+  if (!Number.isFinite(at.x + at.y + at.z) || !Number.isFinite(restHeight)) return 0
+  const ground = terrain.supportBelow ? terrain.supportBelow(at.x, at.y, at.z) : terrain.heightAt(at.x, at.z)
+  if (!Number.isFinite(ground)) return 0
+  return liftAbove(ground, at.y, rotation, restHeight)
+}
+
+function liftAbove(ground: number, y: number, rotation: { x: number; z: number }, restHeight: number): number {
+  // Upright it needs its whole resting height; on its side or roof, less (its up axis's height).
+  const upY = 1 - 2 * (rotation.x * rotation.x + rotation.z * rotation.z)
+  const share = Number.isFinite(upY) ? Math.min(1, Math.max(RESEAT_TILTED_SHARE, upY)) : 1
+  const stand = ground + Math.max(0, restHeight) * share
+  return y < stand - RESEAT_SQUAT ? stand - y : 0
+}
+
+type RebuiltTerrain = Pick<Terrain, 'heightAt' | 'liquidHeightAt' | 'supportBelow' | 'floeTopAt' |
+  'spawnPoint' | 'materializationPoint' | 'afterRockRebuild' | 'rocksNear' | 'isInsideEnclosureAt'>
+
+/** A raised cliff can swallow the entire vehicle. Its hollow collider cannot push it back out (#1102). */
+function clearRebuiltRock(vehicle: Vehicle, terrain: RebuiltTerrain): void {
+  const { x, y, z } = vehicle.body.translation()
+  // The shells are open underneath. A tunnel below their buried feet is not inside the stone.
+  if (!terrain.rocksNear || !Number.isFinite(x + y + z) || y < terrain.heightAt(x, z) || terrain.isInsideEnclosureAt?.(x, y, z)) return
+  const ball = vehicle.zorb.active
+  const rotation = ball ? { x: 0, z: 0 } : vehicle.body.rotation()
+  const rest = ball ? vehicle.bottomOffset : vehicle.restHeight()
+  let top = -Infinity
+  for (const rock of terrain.rocksNear(x, z, 0)) {
+    // A ledge overhead counts only if the new stone actually intersects the vehicle.
+    if (rock.holds(x, y, z) || rock.holds(x, y - rest, z)) top = Math.max(top, rock.topAt(x, z))
+  }
+  const lift = liftAbove(top, y, rotation, rest)
+  if (lift > 0) vehicle.liftBy(lift)
+}
+
+/**
+ * The player's vehicle after a terrain rebuild. A different world starts at the designated
+ * materialization pad, level and at rest. The same world rebuilt (a terrain slider or seed,
+ * the player's own or another player's in the room, a preset, the room's world on a
+ * reconnect) leaves the vehicle exactly as it is: pose, velocity and modes. Only a vehicle
+ * the new ground would bury is raised, straight up, just far enough to stand on it
+ * (`reseatLift`), still keeping its rotation and velocity. Anything else is the game moving a
+ * player who has not gone anywhere (the owner's rule of 18 November 2026, AGENTS.md; #945: a
+ * jet at 200 m was parked on the ground by another player's slider).
+ */
+export function seatAfterRebuild(vehicle: Vehicle, terrain: RebuiltTerrain, entered: boolean, slot: number): void {
   if (entered) {
     const s = terrain.materializationPoint?.() ?? terrain.spawnPoint(slot)
     vehicle.teleport(reseatPosition(s.position, terrain, vehicle.restHeight()), s.heading)
     return
   }
-  const t = vehicle.body.translation()
-  vehicle.teleport(reseatPosition(t, terrain, vehicle.restHeight()), headingOf(vehicle.body.rotation()))
+  // In a Zorb the ball stands on the ground, whichever way the vehicle inside is turned.
+  const zorbed = vehicle.zorb.active
+  const lift = reseatLift(
+    vehicle.body.translation(), zorbed ? { x: 0, y: 0, z: 0, w: 1 } : vehicle.body.rotation(),
+    terrain, zorbed ? vehicle.bottomOffset : vehicle.restHeight(),
+  )
+  if (lift > 0) vehicle.liftBy(lift)
+  // A parked vehicle is asleep in the physics. Ground that dropped away under it must wake it,
+  // or it would hang in the air where the ground used to be.
+  else vehicle.body.wakeUp()
+  terrain.afterRockRebuild?.(vehicle.body, () => clearRebuiltRock(vehicle, terrain))
 }

@@ -1,25 +1,30 @@
 import * as T from 'three/webgpu'
 import { deferTextureDispose } from '../../../core/textureLifecycle'
 import { nearestImage, wrapCoord, wrapDistance } from '../../../../shared/wrap'
-import { qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { qualityBudget, qualityLevel, resolvedQualityProfile } from '../../../core/quality'
+import { LOD_FADE_SHOWN, lodFadeValue } from '../../lod/lodFadeNode'
+import { LOD_REFERENCE_FOV, lodEdge, LodField, lodViewFactor, registerLodKind, solidMask } from '../../lod/lodTransitions'
 import { forestOccupancy } from '../forest'
 import { rng } from '../noise'
 import type { HeightSampler, Vec3Like } from '../sampler'
 import { structuralOccupancy } from '../sceneryOccupancy'
 import { materializationPointOf } from '../spawn'
-import { LOOK_MIRE } from '../SucculentGroves'
-import { bloomGeometry } from './bloomGeometry'
+import type { RAPIER } from '../../../core/physics'
+import { AstraFloraPhysics, cachedAstraChainShape } from '../astraFloraPhysics'
+import { clearLandChainPatch, landChainPatch, showStemBend } from '../chainSlots'
+import { bloomGeometry, bloomStem } from './bloomGeometry'
 import { bloomSurface, paintVeins } from './bloomSurface'
 import { spaceBaseDiscs } from '../../architecture/baseFootprint'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
 
 type Site = { x: number; z: number }
 type WaterLevel = (x: number, z: number) => number
 
-/** Visual vegetation only. Reservations are local to this planting and never enter physics. */
+/** Placement stays independent of camera distance and the state of the flower. */
 export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: readonly Site[]) {
   const { data } = sampler
   const sites: (Site & { y: number; yaw: number; scale: number; phase: number; response: number })[] = []
-  if (Math.round(data.settings.look) !== LOOK_MIRE) return sites
+  if (!isFeaturePermitted(resolveBiomeContext({ settings: data.settings }), 'flora:mire-star-blooms')) return sites
   const occupied = structuralOccupancy(data), forest = forestOccupancy(data)
   function reserve(p: Site, radius: number) {
     occupied.register({ x: p.x, z: p.z, radius, category: 'star-bloom clearance', clearance: 0 })
@@ -59,20 +64,31 @@ export function bloomSites(sampler: HeightSampler, water: WaterLevel, grottos: r
 }
 
 const levels = ['hero', 'mid', 'far'] as const
+/** Reaches in metres at full detail (issue 1015). Phones, and desktops at Medium and below, draw nearer. */
+const view = { detail: 1, small: false }
+export const STAR_BLOOM_LOD = registerLodKind({
+  id: 'mire.starBloom', levels, transition: 'dither', shadow: 'none',
+  reaches: () => [(view.small ? 16 : 30) * view.detail, (view.small ? 54 : 90) * view.detail],
+})
 
 /** Construct only on world entry. All tiers share one shader, atlas and clock. */
 export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: WaterLevel,
-  grottos: readonly Site[], paint = paintVeins) {
+  grottos: readonly Site[], paint = paintVeins, world?: RAPIER.World) {
   const sites = bloomSites(sampler, water, grottos)
   if (!sites.length) return null
   const size = sampler.data.size
   const atlas = paint(802)
-  const surface = bloomSurface(atlas)
+  const masked = solidMask(resolvedQualityProfile() === 'mobile')
+  const surface = bloomSurface(atlas, masked)
+  const field = new LodField(STAR_BLOOM_LOD, sites.length)
   const tiers = levels.map(level => {
     const geometry = bloomGeometry(level)
     const pose = new T.InstancedBufferAttribute(new Float32Array(sites.length * 4), 4)
     geometry.setAttribute('bloomPose', pose)
+    const fade = new T.InstancedBufferAttribute(new Float32Array(sites.length).fill(LOD_FADE_SHOWN), 1)
+    if (masked) geometry.setAttribute('lodFade', fade)
     const mesh = new T.InstancedMesh(geometry, surface.material, sites.length)
+    mesh.userData.chainPatch = landChainPatch()
     mesh.name = 'Mire star-bloom ' + level
     mesh.receiveShadow = true
     // The batch can straddle a tile boundary. Cull each plant by range below.
@@ -80,14 +96,23 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
     mesh.visible = false
     mesh.count = 0
     scene.add(mesh)
-    return { mesh, pose, count: 0, moved: false, changed: false }
+    return { mesh, pose, fade, count: 0, moved: false, changed: false, faded: false }
   })
+  const physics = new AstraFloraPhysics(world, size)
+  const shape = cachedAstraChainShape('mire:star-bloom', tiers[1].mesh.geometry)
+  const wood = bloomStem()
+  const plants = sites.map(p => ({ p, tilt: new T.Quaternion() }))
+  physics.setSites(size, [], plants.map(({ p, tilt }) => ({
+    ...p, girth: p.scale, radius: 2.5 * p.scale, shape, tilt, wood, bow: true,
+  })))
+  const root = new T.Vector3()
   const translation = new T.Matrix4()
   const warmPos = new T.Vector3()
   const warmScale = new T.Vector3(0.001, 0.001, 0.001)
   const warmQuat = new T.Quaternion()
   return {
     sites,
+    physics,
     surface,
     *precompileMeshes(camera: T.Camera): Iterable<T.Mesh> {
       // Warm every real LOD tier mesh directly (hero, mid, far) so Three.js WebGPU builds
@@ -105,21 +130,27 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
         yield tier.mesh
       }
     },
-    update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number) {
+    update(dt: number, eye: Vec3Like, player: Vec3Like | undefined, daylight: number, fov = LOD_REFERENCE_FOV) {
       if (!Number.isFinite(eye.x + eye.y + eye.z)) return
       const safeDt = Number.isFinite(dt) && dt > 0 ? dt : 0
       const small = resolvedQualityProfile() === 'mobile' || qualityLevel.value <= 2
-      const hero = small ? 13 : 30, mid = small ? 43 : 90, far = small ? 105 : 220
+      const far = small ? 105 : 220
+      view.small = small
+      view.detail = qualityBudget(resolvedQualityProfile()).detail
+      const reaches = STAR_BLOOM_LOD.reaches(), zoom = lodViewFactor(fov)
       if (safeDt > 0) {
         surface.seconds.value += safeDt
         if (Number.isFinite(daylight)) surface.daylight.value = daylight
       }
       const validPlayer = player && Number.isFinite(player.x + player.y + player.z) ? player : undefined
       for (const tier of tiers) {
+        clearLandChainPatch(tier.mesh.userData.chainPatch)
         tier.count = 0
-        tier.moved = tier.changed = false
+        tier.moved = tier.changed = tier.faded = false
       }
-      for (const p of sites) {
+      field.begin()
+      for (let index = 0; index < plants.length; index++) {
+        const { p, tilt } = plants[index]
         const x = nearestImage(p.x, eye.x, size), z = nearestImage(p.z, eye.z, size)
         const d = Math.hypot(x - eye.x, p.y + 2 - eye.y, z - eye.z)
         if (safeDt > 0) {
@@ -129,29 +160,43 @@ export function createStarBlooms(scene: T.Scene, sampler: HeightSampler, water: 
           if (Math.abs(p.response - target) < .0001) p.response = target
         }
         if (d > far) continue
-        const tier = tiers[d < hero ? 0 : d < mid ? 1 : 2]
-        const { mesh, pose } = tier
-        const i = tier.count++
-        if (pose.getZ(i) !== Math.fround(p.phase) || pose.getY(i) === 0 ||
-            mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
-            mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)) {
-          mesh.setMatrixAt(i, translation.makeTranslation(x, p.y, z))
-          tier.moved = true
-        }
-        if (tier.moved || pose.getW(i) !== Math.fround(p.response)) {
-          pose.setXYZW(i, p.yaw, p.scale, p.phase, p.response)
-          tier.changed = true
+        const level = field.step(index, d * zoom / p.scale, safeDt, reaches), mix = field.mix[index]
+        // The last stretch before the end of the reach shrinks a plant into the ground.
+        const scale = p.scale * lodEdge(d, far)
+        for (const leaving of masked && mix < 1 ? [false, true] : [false]) {
+          const tier = tiers[leaving ? field.from[index] : level]
+          const { mesh, pose, fade } = tier
+          const i = tier.count++
+          showStemBend(mesh.userData.chainPatch, i, tilt, shape.neck, scale, root.set(x, p.y, z))
+          if (pose.getZ(i) !== Math.fround(p.phase) || pose.getY(i) !== Math.fround(scale) ||
+              mesh.instanceMatrix.array[i * 16 + 12] !== Math.fround(x) ||
+              mesh.instanceMatrix.array[i * 16 + 14] !== Math.fround(z)) {
+            mesh.setMatrixAt(i, translation.makeTranslation(x, p.y, z))
+            tier.moved = true
+          }
+          if (tier.moved || pose.getW(i) !== Math.fround(p.response)) {
+            pose.setXYZW(i, p.yaw, scale, p.phase, p.response)
+            tier.changed = true
+          }
+          const share = masked ? lodFadeValue(mix, leaving) : LOD_FADE_SHOWN
+          if (fade.array[i] !== Math.fround(share)) {
+            fade.array[i] = share
+            tier.faded = true
+          }
         }
       }
-      for (const { mesh, pose, count, moved, changed } of tiers) {
+      for (const { mesh, pose, fade, count, moved, changed, faded } of tiers) {
         mesh.visible = count > 0
         mesh.count = count
         if (moved) mesh.instanceMatrix.needsUpdate = true
         if (changed) pose.needsUpdate = true
+        if (faded) fade.needsUpdate = true
       }
     },
     dispose() {
+      physics.dispose()
       for (const { mesh } of tiers) {
+        clearLandChainPatch(mesh.userData.chainPatch)
         mesh.removeFromParent()
         mesh.dispose()
         mesh.geometry.dispose()

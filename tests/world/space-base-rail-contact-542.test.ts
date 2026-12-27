@@ -6,8 +6,11 @@ import { createVehicle } from '../../src/vehicles'
 import type { Vehicle } from '../../src/vehicles/Vehicle'
 import { generateWorldSpaceBase } from '../../src/world/architecture/archetypes'
 import { buildArrivalCourtPlan } from '../../src/world/architecture/arrivalCourt'
+<<<<<<< HEAD
 import { featured } from '../../src/world/architecture/featuredBase'
 import { BASE_ARCHETYPE_IDS } from '../../src/world/architecture/grammar'
+=======
+>>>>>>> refs/remotes/origin/release/beta-3583
 import type { ArchPrimitive, DeckSpec, DomeSpec, OverpassSpec, RampSpec, RoomSpec, SpaceBasePlan, SpireSpec } from '../../src/world/architecture/grammar'
 import { attachSpaceBaseCollider, buildSpaceBaseGeometry, removeSpaceBaseCollider } from '../../src/world/architecture/meshBuilder'
 import { guardChains } from '../../src/world/architecture/guardChains'
@@ -195,6 +198,7 @@ describe('Space-base guardrails (#542)', () => {
     expect(railAcross(plaza, 0), 'unmarked').toBe(true)
   })
 
+<<<<<<< HEAD
   // The bug this catches: a 7 m truck across a 5.4 m lane, nose on the glass and tail on the rail, that neither reverse nor steering moves (#1172).
   it('leaves a truck room to turn between every glasshouse and the rail of its deck', () => {
     const designs = [...new Set(Object.values(featured)), ...BASE_ARCHETYPE_IDS], tight: string[] = []
@@ -214,6 +218,8 @@ describe('Space-base guardrails (#542)', () => {
     expect(tight).toEqual([])
   })
 
+=======
+>>>>>>> refs/remotes/origin/release/beta-3583
   it('lets a truck that rammed the rail round either Alpine glasshouse drive out of the lane', () => {
     // #1115: it slid round until it stood across the lane between glass and rail, and rocking it moved it 0.3 m.
     const plan = buildArrivalCourtPlan(0, 7, () => 0), built = buildSpaceBaseGeometry(plan, 1, true, () => 0)

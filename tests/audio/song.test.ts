@@ -4,6 +4,13 @@
 // costing scheduling and audio work. Nothing here pins a melody.
 import { afterEach, describe, expect, it } from 'vitest'
 import { params } from '../../shared/params'
+import { motorLevel, voiceProfile } from '../../src/audio/Engine'
+import { engineIdle } from '../../src/audio/params'
+import { VEHICLE_KINDS } from '../../shared/protocol'
+import { ChimeSong, harmony, vehicleName } from '../../src/audio/song/ChimeSong'
+import { chimeStage, ChimePart } from '../../src/audio/song/chimeStage'
+import { pitchOf, wordFor } from '../../src/world/chime/figure'
+import { chimeCue } from '../../src/world/creatures/obsidianFauna/chimeEncounter'
 import { PART_ANSWER, PART_CALL, PART_PULSE, PART_REFRAIN, callerOf, degreeHz, hashU, singerPose, sings, songNotes, sungNote, tribeOf, type SongNote } from '../../src/audio/song/compose'
 import { songMaxVoices, songRange, songVolume } from '../../src/audio/song/params'
 import { YETI, type SongPeople } from '../../src/audio/song/people'
@@ -46,6 +53,11 @@ function fakeContext(sampleRate = 48000) {
   const context = {
     sampleRate, currentTime: 0,
     createGain: () => node('gain', ['gain']),
+    createConstantSource: () => node('constant', ['offset']),
+    createBuffer: (_channels: number, length: number, rate: number) => {
+      const data = new Float32Array(length)
+      return { length, numberOfChannels: 1, sampleRate: rate, getChannelData: () => data }
+    },
     createOscillator: () => node('osc', ['frequency', 'detune']),
     createBiquadFilter: () => node('biquad', ['frequency', 'Q', 'gain']),
     createPanner: () => node('panner', ['positionX', 'positionY', 'positionZ']),
@@ -261,6 +273,154 @@ describe('songs by rule: what is sung', () => {
     songStage.setCircles(other)
     hear(undefined)
     expect(songStage.circles).toBe(other)
+  })
+})
+
+describe('Chime voice', () => {
+  it('recognises a vehicle by kind regardless of the listener’s tuning', () => {
+    const classic = vehicleName('buggy-classic')
+    try {
+      params.set(engineIdle.def.id, engineIdle.def.max!)
+      expect(vehicleName('buggy-classic')).toBe(classic)
+    } finally { params.set(engineIdle.def.id, engineIdle.def.default) }
+    for (const kind of VEHICLE_KINDS) {
+      const parked = { kind, speed: 0, throttle: 0, airborne: false }
+      if (!motorLevel(parked)) {
+        expect(vehicleName(kind)).toBe(vehicleName(undefined))
+        continue
+      }
+      const idle = voiceProfile(parked).pitch
+      const octaves = Math.log2(vehicleName(kind) / idle)
+      expect(Number.isInteger(octaves)).toBe(true)
+    }
+    expect(vehicleName('buggy')).not.toBe(vehicleName('hovercraft'))
+  })
+
+  it('gives every vehicle a true interval, even when the nearest glass pitch is out of tune', () => {
+    for (const kind of VEHICLE_KINDS) {
+      const root = vehicleName(kind)
+      expect([3/2, 4/3, 5/4, 6/5, 5/3, 8/5].some(r => root*r === harmony(kind))).toBe(true)
+    }
+    expect(harmony('buggy')).toBe(vehicleName('buggy') * 3/2)
+    expect(harmony('hovercraft')).toBe(vehicleName('hovercraft') * 3/2)
+  })
+
+  const listener = { x: 0, y: 0, z: 0 }
+  afterEach(() => chimeStage.part?.clear())
+
+  it('takes one breath for the four glass beats, then answers in harmony without building more nodes', () => {
+    const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(982014, 2)
+    const word = wordFor(982014, 2).map(pitchOf)
+    const made = fake.made
+    expect(voice.nodeCount).toBe(made - 1) // The output belongs to the mixer.
+    for (const beat of [0, 1, 2, 3, 4]) {
+      const at = 30 + beat * 4
+      const cue = chimeCue(at - 1.42, at, Math.min(3, beat), beat === 4 ? 7 : undefined)
+      part.publish(12, 0, 0, { ...cue, vehicle: 'buggy' })
+      const tick = () => voice.update(listener, true, beat*4, cue.breathAt)
+      fake.writes.length = 0
+      expect(tick()).toBe(true)
+      expect(tick()).toBe(false)
+      expect(voice.nodeCount).toBe(made - 1)
+      const pitches = fake.writes.filter(w => w.param === 'osc.frequency')
+      const name = vehicleName('buggy')
+      const wanted = beat === 4 ? [name, harmony('buggy')] : beat === 3 ? word : [word[beat]]
+      for (const hz of wanted) expect(pitches.map(w => w.value)).toContain(hz)
+      if (beat === 4) {
+        const first = pitches.find(w => w.value === name)!
+        const second = pitches.find(w => w.value === harmony('buggy'))!
+        expect(second.time - first.time).toBeCloseTo(.28)
+      }
+      const intakes = fake.writes.filter(w => w.param === 'biquad.frequency' && w.method === 'exponentialRampToValueAtTime')
+      expect(intakes.length).toBe(beat === 0 || beat === 4 ? 1 : 0)
+    }
+    expect(fake.made).toBe(made)
+    voice.dispose()
+    voice.dispose()
+    expect(voice.nodeCount).toBe(0)
+    expect(fake.connections.size).toBe(0)
+  })
+
+  it('sings the plain name for an older room and schedules the same note on two different audio clocks', () => {
+    const part = new ChimePart(4, 0)
+    const cue = chimeCue(17.3, 17.3, 3, 8)
+    for (const lag of [.016, .102]) {
+      const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+      const local = lag * 1000
+      part.publish(0, 0, 10)
+      voice.update(listener, true, local - .1, cue.breathAt - .1)
+      part.publish(0, 0, 10, cue)
+      expect(voice.update(listener, true, local + lag, cue.breathAt + lag)).toBe(true)
+      const root = fake.writes.find(w => w.param === 'osc.frequency' && w.value === vehicleName(undefined))!
+      expect(root.time - local + cue.breathAt).toBeCloseTo(cue.noteAt, 7)
+      voice.dispose()
+    }
+  })
+
+  it('waits for a whole breath after a reload or unmute and goes silent off stage', () => {
+    const fake = fakeContext(8000), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(4, 0)
+    const tick = (t: number, enabled = true) => {
+      const beat = Math.floor((t % 30) / 4)
+      const cue = beat < 4 ? chimeCue(t - (t % 30) % 4, t, beat) : undefined
+      part.publish(12, 0, 0, cue)
+      return voice.update(listener, enabled, t, t)
+    }
+    expect(tick(2)).toBe(false)
+    expect(tick(4)).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(tick(60)).toBe(true)
+    expect(tick(62, false)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    expect(tick(62.1)).toBe(false)
+    expect(voice.plugged).toBe(false)
+    expect(tick(64)).toBe(false)
+    expect(tick(120)).toBe(true)
+    expect(tick(124)).toBe(true)
+    expect(tick(128)).toBe(true)
+    expect(tick(132)).toBe(true)
+    expect(tick(136)).toBe(false)
+    expect(voice.nearby).toBe(true)
+    expect(voice.plugged).toBe(false)
+    part.clear()
+    expect(voice.update(listener, true, 137, 137)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    for (const w of fake.writes) {
+      expect(Number.isFinite(w.value)).toBe(true)
+      if (w.param.endsWith('.frequency')) expect(w.value).toBeLessThanOrEqual(fake.context.sampleRate / 2)
+    }
+    voice.dispose()
+    expect(tick(180)).toBe(false)
+  })
+
+  it('places the voice across the seam and eases a reply under either pedal without ducking a word', () => {
+    const fake = fakeContext(), voice = new ChimeSong(fake.context, fake.output)
+    const part = new ChimePart(4, 0)
+    const gains = (throttle: number, time: number) => {
+      fake.writes.length = 0
+      voice.update(listener, true, time, time, 1, 1, 2048, throttle)
+      return fake.writes.find(w => w.param === 'gain.gain' && w.method === 'setTargetAtTime')!.value
+    }
+    part.publish(2036, 0, 0, { ...chimeCue(18, 18, 3, 7), vehicle: 'hovercraft' })
+    const idle = gains(NaN, 18)
+    expect(voice.nearby).toBe(true)
+    expect(fake.writes.find(w => w.param === 'panner.positionX')?.value).toBe(-12)
+    expect(gains(-1, 18.1)).toBeLessThan(idle)
+    expect(gains(1, 18.2)).toBeCloseTo(gains(-1, 18.3))
+    part.publish(2036, 0, 0, { ...chimeCue(22, 22, 3, 8), vehicle: 'buggy' })
+    expect(gains(0, 22)).toBeCloseTo(idle)
+    expect(gains(1, 22.1)).toBeLessThan(idle)
+    expect(gains(-1, 22.2)).toBeCloseTo(gains(1, 22.3))
+    part.publish(2036, 0, 0, chimeCue(30-1.42, 30, 0))
+    expect(gains(1, 30-1.42)).toBeCloseTo(idle)
+    expect(voice.update(listener, true, NaN, 30)).toBe(false)
+    voice.update({ ...listener, x: Infinity }, true, 30, 30)
+    expect(voice.nearby).toBe(false)
+    part.publish(NaN, 0, 0, chimeCue(60-1.42, 60, 0))
+    expect(voice.update(listener, true, 60-1.42, 60-1.42, 1, 1, 2048)).toBe(false)
+    expect(voice.nearby).toBe(false)
+    voice.dispose()
   })
 })
 

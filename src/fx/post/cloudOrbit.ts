@@ -1,4 +1,4 @@
-import { abs, float, min, mix, pow, select, smoothstep } from 'three/tsl'
+import { abs, float, max, min, mix, pow, select, smoothstep, sqrt } from 'three/tsl'
 
 type N = any
 
@@ -11,6 +11,30 @@ export function cloudOrbitBlend(altitude: N, deckTop: N, invRadius: N): N {
 export function cloudDeckRayLimit(viewDistance: N, altitude: N, deckTop: N, invRadius: N): N {
   const blend = select(invRadius.greaterThan(0), smoothstep(deckTop, deckTop.mul(2), altitude), float(0))
   return mix(min(viewDistance, 10000), viewDistance, blend)
+}
+
+/**
+ * Distance limit where a downward ray (`dirY < 0`) meets the curved planet body (#1347).
+ * When the camera dips to or below world height zero (e.g. a wave trough or low basin), the
+ * opaque guard sphere lowers to just under the camera so every downward ray stops at 0 instead
+ * of passing through the planet to clouds on the far side. Computing `h * (2 * radius + h)` also
+ * avoids float32 cancellation in `(radius + h)^2 - radius^2` near zero height.
+ */
+export function cloudPlanetRayLimit(stop: number, originY: number, dirY: number, radius: number, invRadius: number): number {
+  if (!(invRadius > 0) || !(dirY < 0)) return stop
+  if (originY <= 0) return 0
+  const b = (radius + originY) * dirY
+  const disc = b * b - originY * (2 * radius + originY)
+  if (!(disc >= 0)) return stop
+  return Math.min(stop, Math.max(0, -b - Math.sqrt(disc)))
+}
+
+/** Shader twin of cloudPlanetRayLimit for curved downward rays (`invR > 0 && direction.y < 0`). */
+export function cloudPlanetRayLimitNode(stop: N, originY: N, b: N, radius: N): N {
+  const h = max(originY, 0).toVar()
+  const disc = b.mul(b).sub(h.mul(radius.mul(2).add(h))).toVar()
+  const hit = min(stop, max(0, b.negate().sub(sqrt(max(disc, 0)))))
+  return select(originY.lessThanEqual(0), float(0), select(disc.greaterThanEqual(0), hit, stop))
 }
 
 /**

@@ -1,0 +1,219 @@
+import type * as THREE from 'three/webgpu'
+import { faunaDetail, faunaRange } from '../../../../shared/faunaParams'
+import { defineParam } from '../../../../shared/params'
+import { nearestImage, wrapDelta } from '../../../../shared/wrap'
+import { resolvedQualityProfile } from '../../../core/quality'
+import { LateJob, type SliceStep } from '../../../core/sliced'
+import { retire } from '../../../core/retire'
+import { markStaticCurveTree } from '../../curve'
+import { worldVehicles, type WorldPerson } from '../../people'
+import { dayNow, effectiveDayLength } from '../../sky/dayCycle'
+import { hourWhere } from '../../sky/hourWhere'
+import { freezeMatrix } from '../../staticMatrix'
+import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
+import { isFeaturePermitted, resolveBiomeContext } from '../../biomeCanon'
+import { registerWildlifeSource } from '../../wildlifeRegistry'
+import { applyCreaturePose } from '../rig'
+import { type WorldFaunaContext } from '../worldFauna'
+import { FaunaBatch } from '../worldFauna/batch'
+import { joint, materials, randomStream } from '../worldFauna/sculpt'
+import { guardResidents, movingShield } from './guards'
+import { elkSteps, type elk } from './models/elk'
+import { makeRoom } from './passing'
+import { elkKinds, planValley } from './plan'
+import { elkPose, herdClock, newFrame, type Frame, type Gaze } from './pose'
+import { MEET_BIG, memberOf, planWay, planWhereabouts, type Whereabouts } from '../meet'
+
+export { ALPINE_BIG_SOUNDS } from './pose'
+
+const options = { scope: 'client' as const, group: 'World: Animals' }
+const curiosity = defineParam({ ...options, id: 'fauna.valleyCuriosity', label: 'Elk attention range (m)',
+  min: 0, max: 40, default: 18, step: 1 })
+const detail = defineParam({ ...options, id: 'fauna.valleyDetail', label: 'Elk detail distance (scale)',
+  min: .5, max: 2, default: 1, step: .1 })
+
+function watch(p: Frame['body'], gaze: Gaze, vehicles: readonly WorldPerson[], size: number, dt: number) {
+  const range = curiosity.value
+  let best = range * range, side = 0
+  for (const v of vehicles) {
+    const dx = wrapDelta(p.x, v.x, size), dz = wrapDelta(p.z, v.z, size)
+    const d = dx * dx + dz * dz + (v.y - p.y) ** 2
+    if (!(d < best)) continue
+    best = d
+    side = (dz * p.hx - dx * p.hz) / Math.sqrt(1 + d)
+  }
+  const weight = range ? Math.min(1, 2 * (1 - best / (range * range))) : 0
+  const f = 1 - Math.exp(-2.8 * dt)
+  gaze.weight += (weight - gaze.weight) * f
+  gaze.side += (side - gaze.side) * f
+}
+
+export function createAlpineBig(ctx: WorldFaunaContext) {
+  const { game, sampler, data } = ctx
+  const { scene, camera } = game
+  const valley = planValley(ctx)
+  const { plan, elk: index } = valley
+  const frames = plan.groups.map(group => group.members.map(() => newFrame()))
+  const group = plan.groups[index]
+  if (!group) return { valley, frames, update() {}, dispose() {}, whereabouts: () => undefined }
+
+  const ground = (x: number, z: number) => sampler.heightAt(x, z)
+  const clockAt = (t: number) => herdClock(t, hourWhere(valley.sites.elk!.x, data.size, t), effectiveDayLength())
+  const passing = makeRoom(group, clockAt, ground, data.size)
+  const mobile = resolvedQualityProfile() === 'mobile'
+  const top = joint(scene, 'Sierra elk')
+  freezeMatrix(top)
+  const palette = materials(mobile), batch = new FaunaBatch()
+  const actors = group.members.map((member, i) => {
+    const frame = frames[index][i], gaze = { side: 0, weight: 0 }
+    const root = joint(top, 'Elk ' + elkKinds[i] + ' ' + (i + 1))
+    root.userData.stance = frame.body
+    root.visible = false
+    const mark: WildlifeMark = { x: 0, z: 0, kind: 'elk', groupId: group.id }
+    return { i, root, frame, member, gaze, mark }
+  })
+  type Body = typeof actors[number] & { model: ReturnType<typeof elk> } & ReturnType<typeof movingShield>
+  const residents: Body[] = []
+  let disposed = false, last = NaN
+  // Keep Search and the map on the same clock as a visitor, even while the coats are being made.
+  const unregister = registerWildlifeSource(visit => {
+    if (!faunaRange.value) return
+    for (const { frame: { body }, member: { spec } } of actors) {
+      visit(body.x, body.y + spec.scale * spec.species.legs[0].hipY, body.z,
+        spec.scale * spec.species.radius, 4, 'elk', 'Elk', true, curiosity.value)
+    }
+  })
+  const unmark = registerWildlifeMarkSource(emit => {
+    if (faunaRange.value) for (const a of actors) emit(a.mark)
+  })
+
+  const guards = guardResidents(game, residents, data.size, mobile)
+  batch.standIn(top, palette.fur, palette.polished, !mobile, 32, ground)
+  markStaticCurveTree(top)
+  const bodies = new LateJob((function* (): Generator<SliceStep, void> {
+    const models: ReturnType<typeof elk>[] = []
+    for (const { i, root, member } of actors) {
+      yield
+      const coat = { mobile, palette, batch, random: randomStream(member.seed ^ 0x863a) }
+      const model = yield* elkSteps(coat, root, elkKinds[i])
+      model.rig.tread = ground
+      models.push(model)
+    }
+    yield* batch.buildSteps(top, palette.fur, palette.polished, !mobile, ground)
+    for (const actor of actors) {
+      yield
+      residents.push({ ...actor, model: models[actor.i], ...movingShield(top, actor.root) })
+    }
+    guards.ready()
+    markStaticCurveTree(top)
+  })())
+  function* warm(): Iterable<THREE.Mesh> {
+    if (disposed) return
+    yield* batch.warmMeshes(camera)
+    yield* guards.warm()
+  }
+  const warmUp = {
+    precompileMeshes: warm, precompileQualityMeshes: warm,
+    async warmCpuDuringBatch(yieldFrame: (label: string) => Promise<void>) {
+      await bodies.covered(yieldFrame, 'Building the elk herd')
+      update(last)
+    },
+    dispose() {},
+  }
+  const warming = typeof game.add === 'function'
+  if (warming) game.add(warmUp, 'Elk warm-up')
+
+  function update(seconds: number) {
+    if (disposed || !Number.isFinite(seconds)) return
+    guards.finishWarm()
+    const eye = camera.position, first = !Number.isFinite(last)
+    if (!Number.isFinite(eye.x + eye.y + eye.z)) return
+    const advancing = first || !(game.isPaused || seconds <= last)
+    const dt = advancing && !first ? seconds - last : 0
+    if (advancing) {
+      last = seconds
+      const t = dayNow(), vehicles = worldVehicles()
+      const clock = clockAt(t), route = passing.advance(t, clock, vehicles)
+      for (const { i, frame, gaze, mark } of actors) {
+        const p = frame.body
+        watch(p, gaze, vehicles, data.size, dt)
+        elkPose(valley, i, t, clock, ground, frame, gaze, route)
+        passing.apply(i, t, frame, vehicles, route)
+        mark.x = p.x
+        mark.z = p.z
+        mark.heading = p.yaw
+      }
+    }
+    if (!bodies.done) {
+      if (game.worldInView) void bodies.sliced()
+      return
+    }
+    const range = faunaRange.value, near = (mobile ? 6 : 9) * detail.value * range
+    const middle = near * (faunaDetail.value ? 3.4 : 2)
+    top.visible = range > 0
+    for (const a of residents) {
+      const { frame, root, member, model } = a
+      const p = frame.body
+      const x = nearestImage(p.x, eye.x, data.size), z = nearestImage(p.z, eye.z, data.size)
+      const d = (eye.x - x) ** 2 + (eye.y - p.y) ** 2 + (eye.z - z) ** 2
+      const hidden = !root.visible
+      root.visible = d < ((mobile ? 84 : 148) * range) ** 2
+      root.userData.level = d < near * near ? 0 : d < middle * middle ? 1 : 2
+      if (root.visible && (advancing || hidden)) {
+        applyCreaturePose(model.rig, member, p)
+        model.pose(frame.elk, p.feet)
+        root.position.set(x, p.y, z)
+        a.fit()
+      } else root.position.set(x, p.y, z)
+    }
+    guards.update(dt, seconds, top.position)
+    batch.sync()
+  }
+
+  function dispose() {
+    if (disposed) return
+    disposed = true
+    bodies.drop()
+    unregister()
+    unmark()
+    guards.dispose()
+    if (warming) game.remove(warmUp)
+    top.removeFromParent()
+    batch.dispose()
+    palette.dispose()
+    top.userData.fauna = undefined
+    retire(top)
+    top.clear()
+    residents.length = actors.length = 0
+  }
+  function whereabouts(animal: string, t: number): Whereabouts | undefined {
+    const which = memberOf(animal, 'elk')
+    if (disposed || which === undefined) return
+    const clock = clockAt(t), route = passing.at(t, clock)
+    const at = planWhereabouts(route ?? plan, route ? 0 : index, which, clock, ground)
+    if (!at) return
+    const calf = which > 1
+    return {
+      ...at, keep: MEET_BIG, company: 1, within: curiosity.value > MEET_BIG ? curiosity.value : undefined,
+      tall: calf ? 1.18 : which ? 2.1 : 2.85, long: calf ? 1.9 : 3.1,
+      about: () => ({ home: valley.sites.elk!.x, way: planWay(route ?? plan, route ? 0 : index, clock, ground) }),
+    }
+  }
+  const handle = { valley, frames, update, dispose, whereabouts }
+  top.userData.fauna = handle
+  try {
+    if (!warming || game.worldInView === undefined) bodies.now()
+    update(0)
+    return handle
+  } catch (error) {
+    dispose()
+    throw error
+  }
+}
+
+export const ALPINE_BIG_CAST = {
+  id: 'alpine-elk',
+  matches: ({ settings }: Pick<WorldFaunaContext['data'], 'settings'>) =>
+    isFeaturePermitted(resolveBiomeContext({ settings }), 'fauna:alpine-elk'),
+  create: createAlpineBig,
+} as const

@@ -239,6 +239,18 @@ export function cavernDepthCue(access: number): number {
   return t * t * (3 - 2 * t)
 }
 
+// Metres of air in front of the entrance, excluding the covered passage.
+// At the threshold keep the rock's shadow. Across a valley let the same
+// veil of haze cross the whole hillside, including its openings.
+export const CAVE_FOG_NEAR = 15
+export const CAVE_FOG_FAR = 150
+
+/** CPU equivalent of the sky share of the air in SharedFogScaleNode (#1360). */
+export function caveFogAccess(camera: number, surface: number, ray: number, covered: number): number {
+  const t = Math.min(1, Math.max(0, (ray - covered - CAVE_FOG_NEAR) / (CAVE_FOG_FAR - CAVE_FOG_NEAR)))
+  return Math.max(surface, (1 - cavernDepthCue(camera)) * t * t * (3 - 2 * t))
+}
+
 /** Grid cell size in metres. Sky access changes over metres, and the texture is filtered. */
 export const ACCESS_CELL = 1
 /** Rock kept round the carved plan, so walls with relief past the plan still read the passage's value. */
@@ -273,7 +285,7 @@ export interface AccessGrid {
   d: Float32Array
   /** The hill's height over each cell, relative to `baseY`. */
   roof: Float32Array
-  /** The spring vault's local crown and covered passage footprint, used only by terrain. */
+  /** Where the terrain runs inside as the floor, and the height it is inside under. Used only by terrain. */
   terrain?: { crown: Float32Array; passage: Uint8Array }
 }
 

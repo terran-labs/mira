@@ -30,12 +30,28 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     await row.evaluate(r => r.scrollIntoView({ block: 'center' })); await page.waitForTimeout(600)
     const state = () => page.evaluate(() => { const s = window.mira.game.quality.getQualityState(), c = document.querySelector('canvas'); return { resolution: s.resolution, pixelRatio: s.pixelRatio, dpr: s.devicePixelRatio, css: [c.clientWidth, c.clientHeight], buffer: [c.width, c.height] } })
 
+    const checkAutoReadout = async () => {
+      const readout = row.locator('.wi-res-size')
+      assert.ok(await readout.isVisible(), `${mode}: current scale visible with the slider hidden`)
+      const { text, percent } = await readout.evaluate(el => {
+        const { pixelRatio, devicePixelRatio } = window.mira.game.quality.getQualityState()
+        return { text: el.innerText, percent: Math.round(100 * pixelRatio / devicePixelRatio) }
+      })
+      assert.ok(text.startsWith(`${percent}% · `), `${mode}: Auto shows the current rendering percentage`)
+    }
     const before = await state()
     assert.equal(before.resolution, null, `${mode}: Auto by default`)
-    assert.match(await row.locator('.wi-res-value').innerText(), /^\d+%$/)
-    assert.equal(await row.getByRole('button', { name: 'Auto', exact: true }).getAttribute('aria-pressed'), 'true')
-    assert.match(await row.locator('.wi-res-size').innerText(), /^[\d,]+ × [\d,]+ px · set by Auto$/)
+    const autoSwitch = row.getByRole('switch', { name: 'Auto resolution' })
+    assert.equal(await autoSwitch.getAttribute('aria-checked'), 'true')
+    assert.equal(await row.locator('.wi-res-manual').isHidden(), true, `${mode}: manual slider hidden while Auto resolution is on`)
+    await checkAutoReadout()
     await page.screenshot({ path: `${out}/${mode}-auto.png` })
+
+    // Turn Auto resolution off to reveal manual resolution mode.
+    await (touch ? row.locator('.wi-res-auto-switch').tap() : row.locator('.wi-res-auto-switch').click())
+    await page.waitForTimeout(250)
+    assert.equal(await autoSwitch.getAttribute('aria-checked'), 'false')
+    assert.equal(await row.locator('.wi-res-manual').isVisible(), true, `${mode}: manual slider visible while Auto resolution is off`)
 
     // Dragging previews the value and resizes nothing; release applies it once. (Same-value
     // calls to setPixelRatio are free in three.js, so only real changes are counted.)
@@ -45,7 +61,6 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     await page.evaluate(() => { const r = window.mira.game.renderer, set = r.setPixelRatio.bind(r); r.setPixelRatio = v => { if (v !== r.getPixelRatio()) window.noteResize(); return set(v) } })
     await range.evaluate(input => { for (const v of [95, 90, 85, 80, 75]) { input.value = String(v); input.dispatchEvent(new Event('input', { bubbles: true })) } })
     assert.equal(await row.locator('.wi-res-value').innerText(), '75%', `${mode}: dragging shows the value`)
-    assert.equal((await state()).resolution, null, `${mode}: not applied mid-drag`)
     await range.evaluate(input => input.dispatchEvent(new Event('change', { bubbles: true })))
     await page.waitForTimeout(300)
     const at75 = await state()
@@ -55,14 +70,16 @@ for (const mode of (process.env.UX_VIEW ? [process.env.UX_VIEW] : ['desktop', 'p
     assert.ok(resizes <= 1, `${mode}: one resize on release, saw ${resizes}`)
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), '0.75', `${mode}: remembered`)
     assert.match(await row.locator('.wi-res-size').innerText(), new RegExp(`^${at75.buffer[0].toLocaleString('en-US')} × ${at75.buffer[1].toLocaleString('en-US')} px$`), `${mode}: shows the render size`)
-    assert.match(await perf.locator('.performance-quality-detail').innerText(), /Pixel ratio \d/)
+    assert.match(await perf.locator('.performance-quality-detail').textContent(), /Pixel ratio \d/)
     await row.evaluate(r => r.scrollIntoView({ block: 'center' })); await page.waitForTimeout(300)
     await page.screenshot({ path: `${out}/${mode}-75.png` })
 
-    // Back to Auto.
-    await (touch ? row.getByRole('button', { name: 'Auto', exact: true }).tap() : row.getByRole('button', { name: 'Auto', exact: true }).click())
+    // Back to Auto resolution ON: manual slider hides again.
+    await (touch ? row.locator('.wi-res-auto-switch').tap() : row.locator('.wi-res-auto-switch').click())
     await page.waitForTimeout(300)
     assert.equal((await state()).resolution, null, `${mode}: Auto again`)
+    assert.equal(await row.locator('.wi-res-manual').isHidden(), true, `${mode}: manual slider hidden again`)
+    await checkAutoReadout()
     assert.equal(await page.evaluate(k => localStorage.getItem(k), 'mira.graphics.resolution'), null)
     assert.deepEqual(errors, [], `${mode}: no page errors`)
     console.log(`${mode}: ok ${JSON.stringify({ before, at75 })}`)

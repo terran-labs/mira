@@ -4,6 +4,7 @@ import type { GearControls, GearRack } from '../gear/Gear'
 import { params } from '../../shared/params'
 import { CAMERA_MODE, normalizeCameraMode } from '../core/cameraModes'
 import './touch-stick.css'
+import { thumbLayout, watchTouchInUse } from './touchInUse'
 import { persistHandedness, touchCameraGestures, touchAimCurve, touchAimRadius, touchAimSpeed, touchLeftHanded, touchPinchSpeed, touchRole } from './TouchPreferences'
 import { CameraGestures } from './cameraGestures'
 import { AimTouches, TagStick, type TagMode, type Zone } from './tagStick'
@@ -191,11 +192,23 @@ export class TouchControls {
   /** Shows Tag's held state and the Cancel ring; run on every Tag event and every held frame. */
   private syncTag = (): void => {}
 
+  private using = false
+  /** The player is on the touchscreen now, not on a mouse or keys beside it (touchInUse.ts, #972). */
+  get inUse(): boolean { return this.using }
+  /** The screen is laid out for thumbs. Decided at the start; it never follows `inUse`. */
+  readonly layout: boolean
+
   constructor(private readonly input: Input, parent: HTMLElement = document.body) {
     this.element.className = 'touch-controls'
     this.element.setAttribute('aria-label', 'Touch driving controls')
     this.element.hidden = true
+    const device = {
+      available: this.available, coarse: matchMedia('(pointer: coarse)').matches, fine: matchMedia('(any-pointer: fine)').matches,
+      captures: typeof this.element.requestPointerLock === 'function',
+    }
+    this.layout = thumbLayout(device)
     if (!this.available) return
+    this.setUsing(watchTouchInUse(window, device, () => input.typing, inUse => { this.setUsing(inUse); this.enabled = this.active }, this.abort.signal))
     // Every thumb button is the shared glass button (liquid-glass, shell.css), round; this file
     // and touch-stick.css set only its size, place and states.
     this.element.innerHTML = `<div class="touch-stick touch-float" aria-hidden="true"><span class="touch-knob"></span></div><div class="touch-stick-hint" hidden><span class="touch-stick-ghost"><span></span></span><span class="touch-stick-label">Drag on the left to drive</span></div><div class="touch-actions"><button type="button" class="liquid-glass glass-round" data-action="throttleUp" hidden>THR +</button><button type="button" class="liquid-glass glass-round" data-action="throttleDown" hidden>THR −</button><button type="button" class="liquid-glass glass-round" data-action="special" aria-pressed="false">WINGS</button><button type="button" class="liquid-glass glass-round" data-action="brakes">BRAKE</button><button type="button" class="liquid-glass glass-round" data-action="flip" aria-label="Flip upright" hidden>FLIP</button><button type="button" class="liquid-glass glass-round" data-action="zorb" aria-pressed="false">ZORB</button><button type="button" class="liquid-glass glass-round" data-action="letOut" hidden>LET OUT</button><button type="button" class="liquid-glass glass-round" data-action="letGo" hidden>LET GO</button><button type="button" class="liquid-glass glass-round touch-fire" data-action="fire">TAG</button></div><div class="touch-cancel" aria-hidden="true"><span>Cancel</span></div>`
@@ -590,6 +603,8 @@ export class TouchControls {
   }
   private config = 0
   private airLiftReady = false
+  /** A truck is armed to launch (#922): BRAKE reads LAUNCH while it is held. */
+  private launchArmed = false
   setVehicleKind(kind: VehicleKind, config = 0): void {
     this.reset(); this.kind = kind; this.config = config; this.syncHandedness()
     this.hoverSubEnabled = this.hoverSubActive = this.hoverCanDive = false
@@ -609,14 +624,14 @@ export class TouchControls {
   private syncModeButtons(): void {
     const kind = this.kind
     const isOmega = kind === 'omega'
-    const isCyberRoll = this.isCyberThrusters
-    const hasTrim = kind === 'jet' || isOmega || isCyberRoll || this.hoverSubEnabled
+    const isCyberYaw = this.isCyberThrusters
+    const hasTrim = kind === 'jet' || isOmega || isCyberYaw || this.hoverSubEnabled
     // The thumb grid's shape (touch-stick.css), and how many columns it has, so the gear's own
     // buttons (src/ui/gear/gear.css) line up as the next column out.
     this.element.dataset.vehicle = kind
     this.element.toggleAttribute('data-trim', hasTrim)
     document.documentElement.style.setProperty('--thumb-columns', hasTrim ? '3' : '2')
-    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberRoll && !this.hoverSubActive
+    const hideThrottle = kind !== 'jet' && !isOmega && !isCyberYaw && !this.hoverSubActive
     const isHoverSub = kind === 'hovercraft' && this.hoverSubActive
     for (let i = 0; i < this.throttleButtons.length; i++) {
       const btn = this.throttleButtons[i]
@@ -632,9 +647,9 @@ export class TouchControls {
       } else if (isOmega) {
         label.textContent = up ? 'CRAB R' : 'CRAB L'
         btn.setAttribute('aria-label', up ? 'Crab steer right' : 'Crab steer left')
-      } else if (isCyberRoll) {
-        label.textContent = up ? 'ROLL R' : 'ROLL L'
-        btn.setAttribute('aria-label', up ? 'Air barrel roll right' : 'Air barrel roll left')
+      } else if (isCyberYaw) {
+        label.textContent = up ? 'YAW R' : 'YAW L'
+        btn.setAttribute('aria-label', up ? 'Yaw right' : 'Yaw left')
       } else {
         label.textContent = up ? 'THR +' : 'THR −'
         btn.removeAttribute('aria-label')
@@ -649,8 +664,11 @@ export class TouchControls {
     if (!button) return
     const label = button.querySelector('.glass-press-label') ?? button
     const airLift = this.isCyberThrusters && this.airLiftReady && !this.input.state.zorb
-    label.textContent = airLift ? 'LIFT' : 'BRAKE'
+    const launch = this.launchArmed && !airLift && !this.input.state.zorb
+    label.textContent = airLift ? 'LIFT' : launch ? 'LAUNCH' : 'BRAKE'
+    button.classList.toggle('launch-armed', launch)
     if (airLift) button.setAttribute('aria-label', 'Hold for belly VTOL lift')
+    else if (launch) button.setAttribute('aria-label', 'Launch armed: touch the throttle, then let go to launch')
     else button.removeAttribute('aria-label')
   }
   /** The Space button's label: the vehicle's own mode, or HOP for every vehicle inside the Zorb (issue 527). */
@@ -671,7 +689,7 @@ export class TouchControls {
       label.textContent = kind === 'jet' || subMode ? 'MODE' : kind === 'hovercraft' ? 'HOP' : isOmega ? 'ROOF' : kind === 'cyber' ? 'THRUST' : kind === 'rey' ? 'BOARD' : 'WINGS'
       if (subMode) special.setAttribute('aria-label', this.hoverSubActive ? 'Switch to hover' : 'Switch to sub')
       else if (isOmega) special.setAttribute('aria-label', 'Toggle 4-panel roof')
-      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold for cold-gas boost or vertical pop')
+      else if (kind === 'cyber') special.setAttribute('aria-label', 'Hold to lift, push forward to boost or pull back to brake in flight')
       else if (kind === 'rey') special.setAttribute('aria-label', 'Toggle energy hoverboard')
       else special.removeAttribute('aria-label')
       // Tank has nothing on Space; only Standard Cyber (config 0) carries cold-gas thrusters (#450).
@@ -680,9 +698,11 @@ export class TouchControls {
       if (hideSpecial) this.buttonReleasers?.get(special)?.()
     }
   }
+  /** The page carries it too: a finger driving on a desktop layout still needs the readouts (exploration.css). */
+  private setUsing(inUse: boolean): void { this.using = inUse; document.documentElement.toggleAttribute('data-touch-in-use', inUse) }
   set enabled(value: boolean) {
-    this.active = value; this.element.hidden = !value || !this.available
-    if (!value) this.reset()
+    this.active = value; this.element.hidden = !value || !this.using
+    if (!value || !this.using) this.reset()
     this.syncHint()
   }
   private gear?: TouchGear
@@ -768,6 +788,12 @@ export class TouchControls {
       if (ready) this.buttonReleasers?.get(this.brakesButton)?.()
     }
   }
+  /** BRAKE reads LAUNCH while a truck is armed by a double tap and hold (#922). The button does not move or resize. */
+  setLaunchArmed(armed: boolean): void {
+    if (armed === this.launchArmed || !this.available) return
+    this.launchArmed = armed
+    this.syncBrakesLabel()
+  }
   /** Morph BRAKE into LIFT while Cyber Standard is airborne past its near-ground window (#778). */
   setAirLiftReady(ready: boolean): void {
     if (ready === this.airLiftReady || !this.available) return
@@ -795,6 +821,7 @@ export class TouchControls {
     this.fadeTimer = 0
     delete document.documentElement.dataset.touchAim
     setTouchAiming(false)
+    this.setUsing(false)
     this.abort.abort()
     this.element.remove()
   }

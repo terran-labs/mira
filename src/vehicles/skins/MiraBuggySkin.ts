@@ -14,11 +14,13 @@ import { graphicsLevel, levelNumber, resolvedQualityProfile } from '../../core/q
 import { retire } from '../../core/retire'
 import * as THREE from 'three/webgpu'
 import { buggyBody } from '../buggygen/body'
+import { drain, type SliceStep } from '../../core/sliced'
 import { buggyHeadlights, headlightScale, headlightsEnabled, headlightBrightness, headlightDrl } from '../effects/headlights'
 import { headlightCones } from '../effects/cones'
 import { luminousEnergyNode, pickEnergyColor } from '../effects/energyTint'
 import { params } from '../../../shared/params'
 import { buildParts } from '../buggygen/parts'
+import { buggyEntry, type BuggyEntry } from '../buggygen/entry'
 import { attachWaterHalf, waterHalfWeight } from '../../world/water/sideOfSurface'
 import { fadeGlowWithWater } from '../../world/water/glowSight'
 import { applyInlineRideFade } from '../effects/rideVisibility'
@@ -197,12 +199,17 @@ function extractMergedPart<K extends string>(
   return part
 }
 
-function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
+const getBuggyTemplate = (bodySource: BuggyBodySource): CachedBuggyTemplate => drain(buggyTemplateSteps(bodySource))
+
+/** The template every buggy shares, a piece at a time: made behind the lobby before the first buggy (#866). */
+export function* buggyTemplateSteps(bodySource: BuggyBodySource = buggyBody): Generator<SliceStep, CachedBuggyTemplate> {
   const cached = buggyTemplateCache.get(bodySource)
   if (cached) return cached
 
   const bodyPieces = bodySource.build(0).filter(p => p.part === 'body')
+  yield
   const fitted = buildParts(0, bodyPieces.map(p => p.geometry))
+  yield
   const pieces: { part: string; role: string; geometry: THREE.BufferGeometry }[] = [...bodyPieces, ...fitted.pieces]
   const of = (part: string) => pieces.filter(p => p.part === part)
   const tag = <T extends THREE.MeshStandardMaterial>(m: T, key: string): T => { m.userData.templateKey = key; return m }
@@ -241,6 +248,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
     mat.dispose()
   })
   for (const m of dummySurfaces.values()) m.dispose()
+  yield
 
   const dummyGlass = new THREE.MeshStandardMaterial({ color: 0x192c44, metalness: .65, roughness: .18 })
   dummyGlass.userData.separate = true
@@ -276,6 +284,7 @@ function getBuggyTemplate(bodySource: BuggyBodySource): CachedBuggyTemplate {
   }
   const shock = extractMergedPart<'accent' | 'chrome'>(shockGroup, true)
 
+  yield
   const wingGroup = new THREE.Group()
   for (const p of of('wings')) wingGroup.add(pieceMesh(p.geometry, new THREE.MeshStandardMaterial()))
   mergeStatic(wingGroup, true)
@@ -592,6 +601,7 @@ const scratch = {
  */
 export class MiraBuggySkin implements BuggySkin {
   readonly object = new THREE.Group()
+  entry?: BuggyEntry
   readonly ready: Promise<void>
   /** The lamps are emissive faces of the body mesh (see build). */
   readonly ownLamps = true
@@ -754,6 +764,7 @@ export class MiraBuggySkin implements BuggySkin {
     // Transparent canopy glass never casts opaque shadows (matches HoverBody and Tank).
     canopy.name = 'Canopy'
     this.object.add(canopy)
+    this.entry = buggyEntry(canopy)
     this.tyreBatch = new THREE.InstancedMesh(getSharedWheelGeometry(BUGGY_TYRE_SEGMENTS), createWheelMaterial(), 4)
     this.tyreBatch.name = 'Smooth tyres and chrome rings'
     this.tyreBatch.castShadow = this.tyreBatch.receiveShadow = true

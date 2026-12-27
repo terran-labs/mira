@@ -15,6 +15,7 @@
 import * as THREE from 'three/webgpu'
 import { emitSail } from './sail'
 import { GROUP_ALL, GROUP_TERRAIN, RAPIER, groups } from '../../core/physics'
+import { drain, type SliceStep } from '../../core/sliced'
 import { RouteGuards } from './routeJoins'
 import { guardChains, type GuardChain } from './guardChains'
 import { ribbonEdges, ribbonNormals } from './roadRibbon'
@@ -160,15 +161,18 @@ class MeshCollector {
     return true
   }
 
-  emitSupports(choices?: readonly number[]): number[] {
+  *emitSupports(choices?: readonly number[]): Generator<SliceStep, number[]> {
     this.collectFaces = false
-    return this.supports.map(({ owner, emit }, index) => {
+    const made: number[] = []
+    for (const [index, { owner, emit }] of this.supports.entries()) {
+      if (index % 16 === 15) yield
       this.clearance.owner = owner
       this.supportAttempt = 0
       this.supportChoice = choices?.[index]
       emit()
-      return this.supportChoice ?? -1
-    })
+      made.push(this.supportChoice ?? -1)
+    }
+    return made
   }
 
   constructor(readonly buildCollider = true, readonly clearanceOnly = false) {}
@@ -189,8 +193,13 @@ class MeshCollector {
     for (const [a, b, c] of triangles) this.guards.addSurface(this.clearance.owner, a, b, c, section)
   }
 
-  emitGuards(lod: SpaceBaseLod): void {
-    for (const chain of guardChains(this.guards.exposedEdges())) this.emitGuardChain(chain, lod)
+  *emitGuards(lod: SpaceBaseLod): Generator<SliceStep, void> {
+    const edges = this.guards.exposedEdges()
+    yield
+    for (const chain of guardChains(edges)) {
+      this.emitGuardChain(chain, lod)
+      yield
+    }
   }
 
   private addGuardTri(a: V3, b: V3, c: V3): void {
@@ -713,6 +722,22 @@ function emitDeck(
   }
 }
 
+// Follow the slope of each launch panel. The same arrow runs across the deck for
+// the driver and down each fascia for anyone looking up from the avenue (#1379).
+function launchChevron(
+  m: MeshCollector, role: ArchMaterialRole, a: V3, b: V3, c: V3, d: V3,
+  start: number, depth: number, lift: number,
+): void {
+  const at = (u: number, t: number): V3 => {
+    const axis = (i: number) => (a[i] + (b[i] - a[i]) * u) * (1 - t) + (c[i] + (d[i] - c[i]) * u) * t
+    return [axis(0), axis(1) + lift, axis(2)]
+  }
+  const tip = start + 0.43
+  const nose = at(0.5, tip), front = at(0.5, tip + depth)
+  m.addQuad(role, at(0.08, start), nose, front, at(0.08, start + depth))
+  m.addQuad(role, nose, at(0.92, start), at(0.92, start + depth), front)
+}
+
 function emitRibbon(
   m: MeshCollector,
   road: ResolvedRoad,
@@ -792,6 +817,22 @@ function emitRibbon(
     m.addQuad('shell', rB0, lB0, lB1, rB1, false)
     m.addQuad('shell', lB0, lT0, lT1, lB1, true)
     m.addQuad('shell', rT0, rB0, rB1, rT1, true)
+
+    if (openTip && !m.clearanceOnly && i >= count - 3) {
+      launchChevron(m, 'trim', lT0, rT0, lT1, rT1, 0.05, 0.42, 0.025)
+      if (lod <= 1) {
+        launchChevron(m, 'glow', lT0, rT0, lT1, rT1, 0.2, 0.12, 0.045)
+        // The sides flare out toward the top. A small drop brings the arrow outside the slab.
+        launchChevron(m, 'glow', lB0, lT0, lB1, lT1, 0.08, 0.31, -0.065)
+        launchChevron(m, 'glow', rT0, rB0, rT1, rB1, 0.08, 0.31, -0.065)
+      }
+      if (i === count - 1) {
+        m.addQuad('trim', lB1, lT1, rT1, rB1)
+        m.addBeam('glow', lT1, rT1, 0.18, false)
+        m.addBeam('glow', lT0, lT1, 0.18, false)
+        m.addBeam('glow', rT0, rT1, 0.18, false)
+      }
+    }
 
     // Keep the fitted footprint through a join where the deck replaces the ribbon top.
     // The donor approach still defines the opening in the recipient's guard.
@@ -1275,7 +1316,7 @@ function clipUnitTriangleToHemisphere(a: V3, b: V3, c: V3): V3[] {
  * onto the equatorial ring, deduplicated tubular structural struts, vertex hub medallions,
  * circular retaining foundation ring, and optional living Biosphere interior.
  */
-function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
+function* emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): Generator<SliceStep, void> {
   const { x, y, z, radius, subdivisions, portalHalfWidth = 0, portalHeight = 0, portalAxes = 4, biosphere } = d
   const rawFreq = subdivisions === 3 ? 3 : subdivisions === 2 ? 2 : 1
   const freq = lod >= 3 ? Math.min(rawFreq, 2) : rawFreq
@@ -1364,7 +1405,8 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
   const drawnHubs = new Set<number>()
   const strutR = Math.max(0.08, radius * (freq === 3 ? 0.011 : 0.014))
 
-  for (const [i0, i1, i2] of tris) {
+  for (const [index, [i0, i1, i2]] of tris.entries()) {
+    if (index % 48 === 47) yield
     const p0 = verts[i0], p1 = verts[i1], p2 = verts[i2]
     const cx = (p0[0] + p1[0] + p2[0]) / 3 - x
     const cy = (p0[1] + p1[1] + p2[1]) / 3 - y
@@ -1413,6 +1455,7 @@ function emitDome(m: MeshCollector, d: DomeSpec, lod: SpaceBaseLod): void {
   }
 
   if (biosphere) {
+    yield
     emitBiosphereGarden(m, d, biosphere, lod)
   }
 }
@@ -2047,6 +2090,17 @@ export function buildSpaceBaseGeometry(
   localGroundY?: (lx: number, lz: number) => number,
   detail?: BaseDetail,
 ): BuiltSpaceBase {
+  return drain(spaceBaseGeometrySteps(plan, lod, buildCollider, localGroundY, detail))
+}
+
+/** `buildSpaceBaseGeometry`, a pass at a time (#866). */
+export function* spaceBaseGeometrySteps(
+  plan: SpaceBasePlan,
+  lod: SpaceBaseLod = 1,
+  buildCollider = true,
+  localGroundY?: (lx: number, lz: number) => number,
+  detail?: BaseDetail,
+): Generator<SliceStep, BuiltSpaceBase> {
   const hasSupports = plan.primitives.some(p =>
     p.kind === 'overpass' || (p.kind === 'ramp' && (p.supportEvery ?? 4) > 0) ||
     (p.kind === 'deck' && (p.columns ?? 0) > 0) || (p.kind === 'skybridge' && (p.pylons ?? 0) > 0),
@@ -2057,24 +2111,28 @@ export function buildSpaceBaseGeometry(
     // Use the collider tier even when the horizon mesh is requested first. Cache only station
     // choices, so a later tier needs neither the temporary faces nor another placement pass.
     const clearance = new MeshCollector(false, true)
-    emitBasePrimitives(clearance, plan, 1, true, localGroundY)
-    choices = clearance.emitSupports()
+    yield* emitBasePrimitives(clearance, plan, 1, true, localGroundY)
+    choices = yield* clearance.emitSupports()
+    yield
   }
   const m = new MeshCollector(buildCollider)
-  emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
+  yield* emitBasePrimitives(m, plan, lod, hasSupports && !choices, localGroundY)
   m.routeSurface = false
-  const supportChoices = m.emitSupports(choices)
+  yield
+  const supportChoices = yield* m.emitSupports(choices)
   if (hasSupports && (!cached || cached.ground !== localGroundY)) {
     baseSupports.set(plan, { ground: localGroundY, choices: supportChoices })
   }
-  m.emitGuards(lod)
+  yield
+  yield* m.emitGuards(lod)
   detail?.(m, plan, lod)
+  yield
   return m.finish(plan, lod)
 }
 
-function emitBasePrimitives(
+function* emitBasePrimitives(
   m: MeshCollector, plan: SpaceBasePlan, lod: SpaceBaseLod, collectFaces: boolean, localGroundY?: LocalGround,
-): void {
+): Generator<SliceStep, void> {
   const roads = resolveRoads(plan.primitives, lod, localGroundY)
   // The arrival disc extends beyond both shoulders of the normal ramp lane.
   // Reserve it before choosing columns so all visual tiers and physics agree.
@@ -2083,6 +2141,7 @@ function emitBasePrimitives(
     m.clearance.reserve(x, z, radius, y, y + LEVIATHAN_MIN_CEILING)
   }
   for (const [index, prim] of plan.primitives.entries()) {
+    yield
     m.clearance.owner = index
     m.railGaps = 'railGaps' in prim ? prim.railGaps : undefined
     m.routeSurface = prim.kind === 'deck' || prim.kind === 'room'
@@ -2099,7 +2158,7 @@ function emitBasePrimitives(
       case 'overpass': emitOverpass(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'skybridge': emitSkybridge(m, prim, lod, roads.get(index)!, localGroundY); break
       case 'room': emitRoom(m, prim, lod); break
-      case 'dome': emitDome(m, prim, lod); break
+      case 'dome': yield* emitDome(m, prim, lod); break
       case 'spire': emitSpire(m, prim, lod, localGroundY); break
       case 'arch': emitSweepingArch(m, prim, lod, localGroundY); break
       case 'onion-dome': emitOnionDome(m, prim, lod); break
@@ -2133,12 +2192,28 @@ const ROLE_SURFACE: Readonly<Record<Exclude<ArchMaterialRole, 'glass'>, readonly
   blossom: [0.32, 0.06, 1.35, 0.22],
 }
 
+// Under the airless night sky the shell was nearly black between lamp strips.
+// A faint blue-white fill follows the existing twilight gain, with a darker road
+// and a brighter brushed edge so the bridge silhouette stays legible.
+const MOON_SURFACE: typeof ROLE_SURFACE = {
+  ...ROLE_SURFACE,
+  shell: [0.45, 0.24, 0.085, 0],
+  deck: [0.74, 0.08, 0.034, 0],
+  trim: [0.46, 0.38, 0.045, 0],
+  accent: [0.38, 0.44, 0.18, 0],
+}
+
 /**
  * Merge all opaque architectural + botanical roles into 1 vertex-coloured `BufferGeometry`
  * with packed `aSurface` (`vec4(roughness, metalness, emissiveBoost, pulseAmount)`) and the
  * `aFinish` selector so a whole multi-structure space base draws in one opaque draw call.
  */
 export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeometry {
+  return drain(mergedSolidBufferSteps(built))
+}
+
+/** `buildMergedSolidBuffer`, one material role at a time (#866). */
+export function* mergedSolidBufferSteps(built: BuiltSpaceBase): Generator<SliceStep, THREE.BufferGeometry> {
   let totalVerts = 0
   let totalIdx = 0
   for (const role of OPAQUE_ARCH_ROLES) {
@@ -2158,6 +2233,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
   let vCursor = 0
   let iCursor = 0
   const pal = built.plan.palette
+  const surface = pal.id === 'moon' ? MOON_SURFACE : ROLE_SURFACE
   for (const role of OPAQUE_ARCH_ROLES) {
     const d = built.meshes[role]
     const vCount = d.positions.length / 3
@@ -2165,7 +2241,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     positions.set(d.positions, vCursor * 3)
     normals.set(d.normals, vCursor * 3)
     tmpColor.set(pal[role])
-    const [rough, metal, emis, pulse] = ROLE_SURFACE[role as Exclude<ArchMaterialRole, 'glass'>]
+    const [rough, metal, emis, pulse] = surface[role as Exclude<ArchMaterialRole, 'glass'>]
     finishes.fill(ROLE_FINISH[role] ?? SPACE_BASE_FINISH.plain, vCursor, vCursor + vCount)
     for (let v = 0; v < vCount; v++) {
       const cOff = (vCursor + v) * 3
@@ -2193,6 +2269,7 @@ export function buildMergedSolidBuffer(built: BuiltSpaceBase): THREE.BufferGeome
     }
     vCursor += vCount
     iCursor += d.indices.length
+    yield
   }
 
   const geom = new THREE.BufferGeometry()

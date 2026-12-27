@@ -51,3 +51,10 @@ it('gives the river banks setting to a fresh Alpine world and its link, and neve
   applyWorldLink(fresh)
   expect(currentTerrainSettings().alpineRiverBanks).toBe(1)
 })
+
+it.each(['ice.526290', 'ice.526290~v=1'])('brings the village to an existing Glacial link %s', link => {
+  expect(applyWorldLink(link)).not.toBeNull()
+  const data = generateTerrain(worldSeed.value, currentTerrainSettings())
+  expect(data.caverns?.some(c => c.yetiSanctuary)).toBe(true)
+  expect(encodeWorld()).toBe('ice.526290')
+})

@@ -141,12 +141,56 @@ export const voiceVolume = defineParam<number>({
   id: 'audio.voice', label: 'Voice volume', group: 'Audio', scope: 'client',
   default: 0.85, min: 0, max: 1, step: 0.01,
 })
+/**
+ * How far the game's own sound dips while the player hears someone speaking (#854): 0 is no dip,
+ * 1 the deepest (12 dB). Vehicles, the world and music dip; voices and interface cues do not.
+ */
+export const voiceDuck = defineParam<number>({
+  id: 'audio.voiceDuck', label: 'Quieten the game under voices', group: 'Audio', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.01,
+})
+/**
+ * The dip's timing (#854). Fade down and fade back are time constants of an exponential
+ * approach, not durations: the dip is about 95 percent done after three of them (150 ms at the
+ * default) and the return about 1.35 s after the hold ends. The hold is how long the dip stays
+ * after the last loud moment of speech, so the game does not surge back between phrases. The
+ * same values apply to Nearby and Everyone voices. Hidden: the player's Audio panel has one
+ * control for the dip, its depth; these three are tuned through the registry and the link.
+ */
+export const voiceDuckAttack = defineParam<number>({
+  id: 'audio.voiceDuckAttack', label: 'Voice dip: fade down (ms)', group: 'Audio', scope: 'client',
+  default: 50, min: 10, max: 500, step: 5, hidden: true,
+})
+export const voiceDuckRelease = defineParam<number>({
+  id: 'audio.voiceDuckRelease', label: 'Voice dip: fade back (ms)', group: 'Audio', scope: 'client',
+  default: 450, min: 50, max: 2000, step: 10, hidden: true,
+})
+export const voiceDuckHold = defineParam<number>({
+  id: 'audio.voiceDuckHold', label: 'Voice dip: hold after speech (ms)', group: 'Audio', scope: 'client',
+  default: 600, min: 100, max: 2000, step: 10, hidden: true,
+})
 export const voiceRange = defineParam<number>({
   id: 'audio.voiceRange', label: 'Spatial voice range (m)', group: 'Audio', scope: 'client',
   default: 800, min: 100, max: 1600, step: 10,
 })
+/** Procedural surface-reactive tyre and ground micro-foley (snow crunch, sand hiss, volcanic gravel, wet shore squelch; #1355). */
+export const surfaceFoleyVolume = defineParam<number>({
+  id: 'audio.surfaceFoley', label: 'Surface micro-foley volume', group: 'Audio', scope: 'client',
+  default: 0.7, min: 0, max: 2, step: 0.05,
+})
+/** Seeded planetary ambient micro-beds: wind gusts, distant glacial ice creaks, and lava ember crackle (#1355). */
+export const planetaryAmbienceVolume = defineParam<number>({
+  id: 'audio.planetaryAmbience', label: 'Planetary micro-beds volume', group: 'Audio', scope: 'client',
+  default: 0.65, min: 0, max: 2, step: 0.05,
+})
+/** Event rate scale for procedural ice creaks and ember crackle inside planetary micro-beds (#1355). */
+export const planetaryAmbienceDensity = defineParam<number>({
+  id: 'audio.planetaryAmbienceDensity', label: 'Planetary micro-bed event density', group: 'Audio', scope: 'client',
+  default: 1, min: 0, max: 2, step: 0.05, hidden: true,
+})
+// Retain the old preference for saved settings. The Dimensional portal now controls access.
 export const sunPortal = defineParam({
-  id: 'lobby.sunPortal', label: 'SolarForge', group: 'Graphics', lobbyGroup: 'Sun',
+  id: 'lobby.sunPortal', label: 'SolarForge', hidden: true, group: 'Graphics', lobbyGroup: 'Sun',
   scope: 'client', default: true,
 })
 
@@ -155,6 +199,14 @@ export const adaptiveTerrainDetail = defineParam({
 })
 export const autoTerrainDetail = defineParam({
   id: 'terrain.autoDetail', label: 'Auto-optimize terrain detail', group: 'Terrain', scope: 'client', default: true,
+})
+export const flightRadius = defineParam<number>({
+  id: 'terrain.flightRadius', label: 'Planet radius in flight (multiplier)', group: 'Terrain', scope: 'client',
+  default: 1.95, min: 1, max: 2.6, step: 0.05,
+})
+export const flightFanout = defineParam<number>({
+  id: 'terrain.flightFanout', label: 'Mountain spread in flight (1 natural)', group: 'Terrain', scope: 'client',
+  default: 0.35, min: 0, max: 1, step: 0.05,
 })
 export const terrainLodRadius = defineParam<number>({
   id: 'terrain.lodRadius', label: 'Terrain ring radius (cells)', group: 'Terrain', scope: 'client',
@@ -233,6 +285,19 @@ export const worldGravity = defineParam({
   default: 9.81, min: 0.81, max: 18.81, step: 0.01,
 })
 
+// Stable numeric wire values. Links may also name the weather directly.
+export const VOLCANIC_SKIES = ['auto', 'void-ion-ring', 'lenticular-anvil', 'pyrocumulus-lightning', 'laminar-strata-rays'] as const
+export const volcanicSkyRegime = defineParam<number>({
+  id: 'weather.volcanicSkyRegime', group: 'Weather', scope: 'world',
+  label: 'Volcanic sky (0 Auto, 1 Ion ring, 2 Lenticular anvil, 3 Dry lightning, 4 Ash rays)',
+  default: 0, min: 0, max: 4, step: 1, choices: [0, 1, 2, 3, 4], deferred: true,
+})
+
+export const spindrift = defineParam<number>({
+  id: 'weather.spindrift', label: 'Blowing snow and ice crystals (0 off, 1 light, 2 full)', group: 'Weather', scope: 'client',
+  default: 2, min: 0, max: 2, step: 1,
+})
+
 export const localizedThermals = defineParam<number>({
   id: 'weather.localizedThermals', label: 'Localized thermals', group: 'Weather', scope: 'world',
   default: 1, min: 0, max: 1, step: 1,
@@ -251,6 +316,11 @@ export const worldLavaAltitude = defineParam({
   id: 'world.lavaAltitude', label: 'Sea level (m)', group: 'World', scope: 'world',
   default: 0, min: -80, max: 60, step: 0.5,
 })
+
+const snowFinish = { group: 'Terrain', scope: 'client', default: 1, min: 0, max: 1, step: 0.01 } as const
+export const snowRidges = defineParam({ ...snowFinish, id: 'terrain.snowRidges', label: 'Snow ridge relief' })
+export const snowGlaze = defineParam({ ...snowFinish, id: 'terrain.snowGlaze', label: 'Snow glaze in hollows' })
+export const snowGlints = defineParam({ ...snowFinish, id: 'terrain.snowGlints', label: 'Snow crystal glints' })
 
 /** Shared terrain seed. A world is a seed plus a parameter set. */
 export const worldSeed = defineParam({
@@ -304,9 +374,9 @@ export const botFlipBoldness = defineParam({
 })
 
 /** Numeric IDs also appear in exported personal settings. ID 1 is reserved for legacy Frost. */
-export const GLASS_LIQUID = 0, GLASS_FLAT = 2
+export const GLASS_LIQUID = 0, GLASS_FLAT = 2, GLASS_HOLODECK = 3
 export const glassStyle = defineParam<number>({
-  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_FLAT, min: GLASS_LIQUID, max: GLASS_FLAT, step: 1,
+  id: 'hud.glass', label: 'Style', group: 'Interface', scope: 'client', default: GLASS_HOLODECK, min: GLASS_LIQUID, max: GLASS_HOLODECK, step: 1,
 })
 export const surfaceCoverage = defineParam<number>({
   id: 'hud.surfaceCoverage', label: 'Tint', group: 'Interface', scope: 'client', default: 65, min: 0, max: 100, step: 1,
@@ -342,6 +412,26 @@ export const vehicleAirArmLanding = defineParam({
 export const vehicleEbrakeDriftTrial = defineParam<boolean>({
   id: 'vehicle.ebrakeDriftTrial', label: 'Longer e-brake drift (trial)', group: 'Vehicle', scope: 'world',
   default: false,
+})
+/**
+ * Omni-angle tire-to-terrain collision and rotational self-righting torque (#1270).
+ * Gives every wheeled vehicle physical omni-directional tire support when rolled, inverted, or
+ * scraping steep banks/cliffs, and applies real contact-plane tread traction at the contact lever
+ * arm (`r x F`) so spinning and steering tyres physically roll the vehicle back onto its wheels.
+ */
+export const vehicleOmniTireCollision = defineParam<number>({
+  id: 'vehicle.omniTireCollision', label: 'Omni-angle tyre collision', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 1, step: 1,
+})
+/** Multiplier on omni-angle tyre rotational traction force during off-camber and side-lying contacts (#1270). */
+export const vehicleOmniTireTorque = defineParam<number>({
+  id: 'vehicle.omniTireTorque', label: 'Omni-angle tyre righting torque', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0, max: 2.5, step: 0.05,
+})
+/** Pneumatic sidewall and omni-angle tyre contact stiffness scale (#1270). */
+export const vehicleOmniTireStiffness = defineParam<number>({
+  id: 'vehicle.omniTireStiffness', label: 'Omni-angle tyre stiffness', group: 'Vehicle', scope: 'world',
+  default: 1, min: 0.4, max: 2, step: 0.05,
 })
 /** Airborne gyroscopic roll authority (rad/s²) from steered spinning wheels (#513). */
 export const buggyAirGyroRoll = defineParam({
@@ -392,4 +482,31 @@ export const zorbMaglevLevel = defineParam({
 export const zorbMaglevBank = defineParam({
   id: 'zorb.maglevBank', label: 'Tethered Zorb turn bank', group: 'Zorb', scope: 'world',
   default: 0.45, min: 0, max: 1.2, step: 0.05,
+})
+
+/**
+ * Tyre grip multiplier on Glacial's snowy/opaline glacier land terrain and frozen inland lakes (#1277).
+ * Moderately increased from 0.35 to 0.55 so driving, turning, climbing, and braking on Glacial snow
+ * feel confident and responsive while keeping a pleasant wintry slide relative to dry ground (1.0).
+ */
+export const surfaceIceGrip = defineParam({
+  id: 'surface.grip.ice', label: 'Tyre grip on ice', group: 'Surfaces', scope: 'world',
+  default: 0.55, min: 0.05, max: 1.5, step: 0.05,
+})
+/** Floating slabs rock under the vehicle. The fixed sea around them is skating ice (#1403). */
+export const surfaceIceSlabGrip = defineParam({
+  id: 'surface.grip.iceSlab', label: 'Tyre grip on floating ice slabs', group: 'Surfaces', scope: 'world',
+  default: 0.9, min: 0.05, max: 1.5, step: 0.05,
+})
+export const surfaceIceSlabFriction = defineParam({
+  id: 'surface.friction.iceSlab', label: 'Collider friction on floating ice slabs', group: 'Surfaces', scope: 'world',
+  default: 0.45, min: 0.05, max: 1.0, step: 0.05,
+})
+export const surfaceSeaIceGrip = defineParam({
+  id: 'surface.grip.seaIce', label: 'Tyre grip on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.25, min: 0.05, max: 1.5, step: 0.05,
+})
+export const surfaceSeaIceFriction = defineParam({
+  id: 'surface.friction.seaIce', label: 'Collider friction on the frozen sea', group: 'Surfaces', scope: 'world',
+  default: 0.06, min: 0.05, max: 1.0, step: 0.01,
 })

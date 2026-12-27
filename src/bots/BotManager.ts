@@ -25,7 +25,7 @@ import { BotPacer, BudgetHysteresis } from './pacing'
 import { assignTargets, type Candidate } from './tactics'
 import { difficultyScale, PER_PERSON, skill } from './skills'
 import { wrapDistance } from '../../shared/wrap'
-import { BOT_TRAITS, cleanBotKind, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
+import { BOT_TRAITS, cleanBotKind, shiftBotOverrides, type BotTraits, type BotVehicleKind } from '../../shared/protocol'
 import type { Personality } from './mind/personality'
 import { ChoreoHandle } from './choreoHandle'
 // Choreography's parameters on the registry from the start, to tune before any timeline plays.
@@ -139,6 +139,7 @@ export class BotManager implements System {
       this.raceUnderway = false
       this.races.setHooks(null)
       this.clearBots()
+      this.clearBotOverrides()
       this.botIdBase = this.nextBotId
       this.pacer.restart()
     } else if (was) {
@@ -299,7 +300,6 @@ export class BotManager implements System {
     return { reason: 'quality', limit: wanted }
   }
   drawReliefFleet(allLooks: boolean, draw: (roots: readonly Object3D[]) => void): void { this.covered.drawReliefFleet(allLooks, draw) }
-  drawClimbFleet(draw: () => void): void { this.covered.drawClimbFleet(draw) }
 
   warmCovered(warm: CoveredWarm): Promise<void> { return this.covered.warm(warm) }
   warmEntryFleet(warm: CoveredWarm): Promise<void> { return this.covered.warmEntryFleet(warm) }
@@ -599,6 +599,11 @@ export class BotManager implements System {
     const mind = this.brains[index]?.mind
     return mind ? natureOf(mind.personality, this.natures) : undefined
   }
+  /** Clear all host-applied bot overrides (on room switch, welcome replay, or host handoff, #976). */
+  clearBotOverrides(): void {
+    this.traitOverrides.clear()
+    this.kindOverrides.clear()
+  }
   /** The room's whole override set for the bot at this place: its nature with these on top. */
   setBotTraits(index: number, traits: BotTraits): void {
     this.traitOverrides.set(index, traits)
@@ -683,8 +688,8 @@ export class BotManager implements System {
     if (!bot || !brain) return
     if (this.creatureTrip?.brain === brain) this.endCreatureTrip()
     if (this.lastIt === bot) this.lastIt = null
-    shiftOverrides(this.traitOverrides, index)
-    shiftOverrides(this.kindOverrides, index)
+    shiftBotOverrides(this.traitOverrides, index)
+    shiftBotOverrides(this.kindOverrides, index)
     this.bots.splice(index, 1); this.brains.splice(index, 1)
     this.syncAllVehicles()
     for (const controller of this.brains) controller.setPeers(this.bots)
@@ -952,7 +957,8 @@ export class BotManager implements System {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
         if (!isSafeGround(this.terrain, spawn.position.x, spawn.position.z)) continue
         if (!clear(spawn.position.x, spawn.position.z)) continue
-        bot.teleport(spawn.position, spawn.heading); return true
+        // A jump, on every screen (#1201): not a slide to the pad, through whoever stands between.
+        bot.teleport(spawn.position, spawn.heading); bot.teleportSeq++; return true
       }
       for (let attempt = 0; attempt < 16; attempt++) {
         const spawn = this.terrain.spawnPoint(index + attempt + 1)
@@ -961,7 +967,7 @@ export class BotManager implements System {
           const x = spawn.position.x + Math.sin(a) * 10, z = spawn.position.z + Math.cos(a) * 10
           if (!isSafeGround(this.terrain, x, z)) continue
           if (!clear(x, z)) continue
-          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); return true
+          bot.teleport(new Vector3(x, this.terrain.heightAt(x, z) + SPAWN_CLEARANCE, z), spawn.heading); bot.teleportSeq++; return true
         }
       }
       return false
@@ -1110,11 +1116,4 @@ function natureOf(p: Personality, natures: WeakMap<object, BotTraits>): BotTrait
   let n = natures.get(p)
   if (!n) { n = { boldness: p.boldness, curiosity: p.curiosity, sociability: p.sociability, mischief: p.mischief, patience: p.patience }; natures.set(p, n) }
   return n
-}
-
-function shiftOverrides<T>(overrides: Map<number, T>, removed: number): void {
-  overrides.delete(removed)
-  for (const [k, v] of [...overrides.entries()].sort((a, b) => a[0] - b[0])) {
-    if (k > removed) { overrides.delete(k); overrides.set(k - 1, v) }
-  }
 }
