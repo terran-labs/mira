@@ -66,6 +66,8 @@ interface Found extends Place {
   within?: number
   /** How tall it stands, metres. */
   tall?: number
+  /** Can cross the whole camera range while the cover lifts. Only move a safe start for a better picture. */
+  roaming?: boolean
   /** Where the others of its family are, in the order they answer in (`memberOf`): no start is put within `MEET_HERD` of one. */
   herd?: readonly Relative[]
   /** Where it stands and the way it faces at each of `LOOKS`, while a visitor may be looking (`meetReply` asks). */
@@ -1054,7 +1056,7 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   let kept: Seated | undefined
   if (mine) {
     // Off everybody as they stand, and off where they walk while it is looked at. Where they go a minute from now is no reason to move anybody.
-    const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH + WALKS_ON && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
+    const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && (met.roaming || off(mine, met) <= SEAT_REACH + WALKS_ON) && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
     // The others who came may have sent the best lens elsewhere. One this visitor would have by themselves is as good, while nobody is before it.
     if (kept && !kept.spot.pose) {
@@ -1316,7 +1318,7 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
     yield
     const seats = first.instead ? herdSeats(ground, bands.map(band => band.at.lives ?? band.at), away, settle) : undefined, given = seats?.flat()
     // Beside a friend, or where everybody begins; and whoever stands somewhere already looks there first.
-    const stood = mine ? bands.findIndex(band => off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
+    const stood = mine ? bands.findIndex(band => band.at.roaming || off(band.at, mine) <= SEAT_REACH + WALKS_ON) : -1, begin = Math.max(0, stood >= 0 ? stood : crowd || !number ? bandOf(best.name) : bandOf(opened[0]?.name))
     let far: (() => MeetStart | undefined) | undefined
     for (const [i, band] of bands.map((band, i) => [i, band] as const).sort(([a], [b]) => Number(b === begin) - Number(a === begin))) {
       const which = bands.length < 2 || band.names.includes(best.name) ? best : yield* bestOf(band.names, 1 + ONE_BACK)

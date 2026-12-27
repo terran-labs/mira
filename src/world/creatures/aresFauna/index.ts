@@ -29,7 +29,7 @@ import { hourWhere } from '../../sky/hourWhere'
 import { freezeMatrix } from '../../staticMatrix'
 import type { TerrainData } from '../../terrain/generate'
 import { registerWildlifeMarkSource, type WildlifeMark } from '../../wildlifeMarks'
-import type { Whereabouts } from '../meet'
+import { memberOf, type Whereabouts } from '../meet'
 import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { creatureRoom } from '../events'
 import {
@@ -520,21 +520,23 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
   })
 
   function whereabouts(animal: string, t: number): Whereabouts | undefined {
-    if (animal !== 'rust-tumbler' && animal !== 'dust-skimmer') return
+    const wing = memberOf(animal, 'dust-skimmer'), gliding = wing !== undefined
+    const which = wing ?? memberOf(animal, 'rust-tumbler')
+    if (which === undefined || which >= (gliding ? SKIMMERS : TUMBLERS)) return
     const hour = hourWhere(site.x, wrapSize, t)
-    const herd = Array.from({ length: TUMBLERS + SKIMMERS }, (_, i) => {
-      const p = i < TUMBLERS ? tumblerPose(plan, i, t, land, scratchTumbler)
-        : skimmerPose(plan, i - TUMBLERS, t, hour, land, scratchSkimmer)
+    // A neighbour may take the picture in the leader's place, but only one of the same kind.
+    const herd = Array.from({ length: gliding ? SKIMMERS : TUMBLERS }, (_, i) => {
+      const p = gliding ? skimmerPose(plan, i, t, hour, land, scratchSkimmer)
+        : tumblerPose(plan, i, t, land, scratchTumbler)
       return { x: p.x, y: p.y, z: p.z, hx: Math.cos(p.yaw), hz: -Math.sin(p.yaw) }
     })
-    const gliding = animal === 'dust-skimmer'
-    const [one] = herd.splice(gliding ? TUMBLERS : 0, 1)
+    const [one] = herd.splice(which, 1)
     return {
-      ...one, herd, keep: 7, within: NOTICE, tall: gliding ? .36 : .52, long: gliding ? 2.02 : 1.08,
+      ...one, herd, keep: 7, roaming: true, tall: gliding ? .36 : .52, long: gliding ? 2.02 : 1.08,
       about: () => {
         // Keep a landing spot off the next few seconds of the tumblers' roll.
         const way = []
-        for (let i = 0; i < TUMBLERS; i++) for (let dt = .5; dt <= 4; dt += .5) {
+        for (let i = 0; i < TUMBLERS; i++) for (let dt = 0; dt <= 10; dt += .5) {
           const { x, z } = tumblerPose(plan, i, t + dt, land, scratchTumbler)
           way.push({ x, z })
         }

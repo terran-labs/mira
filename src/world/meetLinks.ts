@@ -46,8 +46,12 @@ export const MEET_LINKS = [CYBER_MEET.vehicle, ...MEET_ANIMALS] as const
 
 /** Only a public Mars invitation skips the lobby. Never replace a room, saved world or other planet. */
 export function directMeet(query: URLSearchParams) {
-  if (query.get('meet')?.trim().toLowerCase() !== CYBER_MEET.vehicle) return undefined
   if (['room', 'seed', 'world', 'forge'].some(key => query.has(key))) return undefined
   const planet = query.get('planet')?.trim().toLowerCase()
-  return !planet || planet === CYBER_MEET.planet ? CYBER_MEET : undefined
+  if (planet && planet !== CYBER_MEET.planet) return undefined
+  const raw = query.get('meet')
+  if (raw?.trim().toLowerCase() === CYBER_MEET.vehicle) return CYBER_MEET
+  // Mars has no lobby globe. Open a wildlife invitation there in the Buggy.
+  const animal = meetAnimal(raw)
+  if (animal && MEET[animal].planet === 'ares') return { planet: 'ares', vehicle: 'buggy', config: 0 } as const
 }
