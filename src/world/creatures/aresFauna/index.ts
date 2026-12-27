@@ -416,15 +416,16 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
         }
       }
     }
-    const close = faunaDetail.value >= 1
+    // Low close detail shortens the nearest range. Keep the middle skin with the
+    // eyes and the pale wing rings until the animal really is in the distance.
+    const close = near * reach * (faunaDetail.value >= 1 ? 1 : .75)
     const ease = snapped ? 1 : 1 - Math.exp(-9 * dt)
     for (let i = 0; i < tumblers.length; i++) {
       const animal = tumblers[i], { root, state, drawn } = animal
       tumblerPose(plan, i, shown, land, state, gazing ? gaze : undefined)
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * reach) ** 2
-      root.userData.level = distance > (mid * reach) ** 2 || !close && distance > (near * reach) ** 2 ? 2
-        : distance > (near * reach) ** 2 ? 1 : 0
+      root.userData.level = distance > (mid * reach) ** 2 ? 2 : distance > close ** 2 ? 1 : 0
       // Placed whether or not it is drawn, so it is in the same place for every player and tool.
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope, 'YZX')
@@ -476,8 +477,7 @@ export function* aresSteps(ctx: WorldFaunaContext): Generator<SliceStep, AresFau
       skimmerPose(plan, j, shown, hour, land, state, animal.nudgeX, animal.nudgeZ)
       const distance = dist2W(eye.x, eye.z, state.x, state.z) + (eye.y - state.y) ** 2
       root.visible = distance < (range * 1.5 * reach) ** 2
-      root.userData.level = distance > (mid * 1.6 * reach) ** 2 || !close && distance > (near * 1.5 * reach) ** 2 ? 2
-        : distance > (near * 1.5 * reach) ** 2 ? 1 : 0
+      root.userData.level = distance > (mid * 1.6 * reach) ** 2 ? 2 : distance > (close * 1.5) ** 2 ? 1 : 0
       root.position.set(state.x, state.y, state.z)
       root.rotation.set(0, state.yaw, state.slope * (1 - .5 * Math.abs(state.bank)), 'YZX')
       if (!root.visible) { hideShield(animal); continue }

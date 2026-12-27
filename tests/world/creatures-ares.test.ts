@@ -15,6 +15,7 @@ import { plantMarsRocks } from '../../src/world/terrain/marsRockLayout'
 import { Arrival } from '../../src/world/creatures/arrival'
 import type { Game, System } from '../../src/core/Game'
 import { qualityProfile } from '../../src/core/quality'
+import { faunaDetail, faunaRange } from '../../shared/faunaParams'
 import { params } from '../../shared/params'
 import { settingsForRecipe } from '../../src/world/planetMap'
 import { PLANETS } from '../../src/world/planetRecipes'
@@ -167,7 +168,9 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
     params.set(qualityProfile.def.id, profile)
     const systems: System[] = [], scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera()
     const game = { scene, camera, add(s: System) { systems.push(s) }, remove() {} } as unknown as Game
-    const steps = ARES_CAST.create({ data, sampler, game, clear, liquidHeightAt: () => sea })
+    // The live cast already owns the arrival survey when the Mars family starts.
+    const arrival = new Arrival(data, sampler, clear)
+    const steps = ARES_CAST.create({ data, sampler, game, clear, arrival, liquidHeightAt: () => sea })
     const begin = performance.now()
     let before = begin, longest = 0, next = steps.next()
     while (!next.done) {
@@ -208,6 +211,31 @@ it('finds all eight in public Mars before drawing and keeps them out of traffic 
       await measure()
       const coats = meshes()
       expect(coats.length).toBeGreaterThan(0)
+      // Medium used to jump straight from the near body to a faceless silhouette.
+      if (profile === 1) {
+        const detail = faunaDetail.value, range = faunaRange.value
+        try {
+          params.set(faunaDetail.def.id, 0)
+          params.set(faunaRange.def.id, .6)
+          const { x, z } = prior!.site
+          camera.position.set(x, sampler.heightAt(x, z) + 2, z)
+          fauna.update(0)
+          let frame = 0
+          for (const name of ['Rust tumbler leader', 'Dust skimmer']) {
+            const root = scene.getObjectByName(name)!
+            const levels = new Set<number>()
+            for (let d = 1; d <= 30; d++) {
+              camera.position.copy(root.position).y += d
+              fauna.update(++frame / 60)
+              levels.add(root.userData.level)
+            }
+            expect(levels, name).toEqual(new Set([0, 1, 2]))
+          }
+        } finally {
+          params.set(faunaDetail.def.id, detail)
+          params.set(faunaRange.def.id, range)
+        }
+      }
       const sizes = new Set(coats.map(m => m.skeleton.bones.length))
       const warm = scene.getObjectByName('Wildlife warm-up') as THREE.SkinnedMesh
       expect(sizes).toEqual(new Set([warm.skeleton.bones.length]))
