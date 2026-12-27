@@ -341,6 +341,8 @@ export interface Manta extends Reactive {
   a: number; b: number; turn: number; ct: number; st: number; rate: number
   /** How far it rises and falls along the circuit, metres. */
   heave: number
+  /** Last visible position relative to this cell's circuit centre. */
+  lastX?: number; lastY?: number; lastZ?: number; lastTime?: number
   scale: number; phase: number; rank: number; hue: number
 }
 export interface FaunaCell { jellies: Jelly[]; mantas: Manta[] }
@@ -775,6 +777,7 @@ export class AbyssalField {
     if (!Number.isFinite(size) || !(size > 0)) return
     if (size !== this.size) this.resize(size)
     dt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0
+    const previous = this.time
     this.time = roomTime ?? this.time + dt
     this.jellyCount = 0; this.mantaCount = 0
     if (!Number.isFinite(share) || !(share > 0) || !Number.isFinite(eye.x + eye.y + eye.z)) return
@@ -925,12 +928,12 @@ export class AbyssalField {
           if (!(fade > 0)) { it.flare = 0; continue }
           // Forward is the model's -z: heading turns it to the direction of travel.
           const vx = tx * ct - tz * st, vz = tx * st + tz * ct, heading = Math.atan2(-vx, -vz)
-          let ax = x, ay = y, az = z
           const inStimBox = hasStim && x >= stimMinX && x <= stimMaxX && y >= stimMinY && y <= stimMaxY && z >= stimMinZ && z <= stimMaxZ
-          if (inStimBox || it.flare !== 0 || it.ox !== 0 || it.oy !== 0 || it.oz !== 0) {
-            const at = this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown, 0, vx, vz)
-            ax = at.x; ay = at.y; az = at.z
+          if (inStimBox || it.flare !== 0) {
+            this.react(it, x, y, z, it.scale, stimuli, inStimBox, kFlareUp, kFlareDown, kDriftUp, kDriftDown, 0, true)
           }
+          this.pass(it, it.cx + sx, it.cz + sz, x, y, z, stimuli, previous)
+          const ax = x + it.ox, ay = y + it.oy, az = z + it.oz
           // Lean into the circuit's turn, and away from whatever it is drifting round.
           let bank: number
           const vLenSq = vx * vx + vz * vz
@@ -970,12 +973,77 @@ export class AbyssalField {
   }
 
   /**
+   * Cut a chord across the occupied arc. A plane fixed to a parked hull takes
+   * out the velocity towards it and preserves the tangent. The side comes
+   * from the circuit centre, so a new viewer sees the same pass. Cut the
+   * deepest intrusion first, including when two hulls overlap on the course.
+   */
+  private pass(m: Manta, cx: number, cz: number, x: number, y: number, z: number,
+    stimuli: readonly FaunaStimulus[], previous: number): void {
+    let px = x, py = y, pz = z
+    // Keep the camera out of the wings without treating a distant lens as a hull.
+    for (const s of stimuli) {
+      if (s.presence !== 0 || !(s.radius > 0)) continue
+      const dx = x - s.x, dy = y - s.y, dz = z - s.z
+      const d2 = dx * dx + dy * dy + dz * dz, clear = s.radius + m.scale
+      if (!(d2 < clear * clear)) continue
+      if (d2 < 1e-6) { py -= clear; continue }
+      const k = clear / Math.sqrt(d2) - 1
+      px += k * dx; py += k * dy; pz += k * dz
+    }
+    for (let cut = 0; cut < stimuli.length; cut++) {
+      let push = 0, nx = 0, nz = 0
+      for (const s of stimuli) {
+        if (!(s.radius > 0) || s.presence === 0 || !Number.isFinite(s.x + s.y + s.z + s.radius)) continue
+        const reach = s.radius + m.scale + 1
+        if (Math.abs(s.y - m.y) > reach + m.heave) continue
+        const hx = s.x - cx, hz = s.z - cz, d2 = hx * hx + hz * hz
+        const outer = Math.max(m.a, m.b) + reach + 1
+        if (!(d2 > 0 && d2 < outer * outer)) continue
+        // Ignore hulls in the open middle, well inside the orbit.
+        const u = (hx * m.ct + hz * m.st) / m.a, v = (hz * m.ct - hx * m.st) / m.b
+        if ((1 - Math.sqrt(u * u + v * v)) * Math.min(m.a, m.b) > reach) continue
+        const inv = 1 / Math.sqrt(d2), dx = hx * inv, dz = hz * inv
+        const over = (px - s.x) * dx + (pz - s.z) * dz + reach
+        // Ease the shoulder of the chord over two metres. A second plane
+        // only needs a correction if it still clips the clearance envelope.
+        const amount = cut === 0 && over > -1 && over < 1 ? (over + 1) ** 2 / 4 : over
+        if (amount > push || (amount === push && (dx > nx || (dx === nx && dz > nz)))) {
+          push = amount; nx = dx; nz = dz
+        }
+      }
+      if (!(push > 0)) break
+      px -= nx * push; pz -= nz * push
+    }
+    if (px !== x || py !== y || pz !== z) {
+      if (!isOceanWaterAt(this.water, px, pz)) { px = x; pz = z }
+      const top = (this.water.liquidHeightAt?.(px, pz) ?? Infinity) - m.scale - .6
+      py = Math.min(top, Math.max(this.water.heightAt(px, pz) + m.scale + .4, py))
+    }
+
+    // A moving or departing hull can change the chord faster than the ray
+    // swims. Limit actual travel in the orbit's frame, even across the wrap.
+    // On entry and after culling there is no previous visible step to bound.
+    if (m.lastTime === previous && (px !== x || py !== y || pz !== z || m.ox || m.oy || m.oz)) {
+      const dx = px - cx - m.lastX!, dy = py - m.lastY!, dz = pz - cz - m.lastZ!
+      const distance = Math.hypot(dx, dy, dz)
+      const limit = Math.hypot(Math.max(m.a, m.b) * m.rate, .13 * m.heave) * (this.time - previous)
+      if (limit >= 0 && distance > limit) {
+        const k = limit / distance
+        px = cx + m.lastX! + k * dx; py = m.lastY! + k * dy; pz = cz + m.lastZ! + k * dz
+      }
+    }
+    m.lastX = px - cx; m.lastY = py; m.lastZ = pz - cz; m.lastTime = this.time
+    m.ox = px - x; m.oy = py - y; m.oz = pz - z
+  }
+
+  /**
    * Ease a creature's flare and drift toward what the vehicles ask, and return where it is drawn.
    * Its body is a ball of `radius` centred `drop` metres under the point it is drawn from.
    */
   private react(
     it: Reactive, x: number, y: number, z: number, radius: number, stimuli: readonly FaunaStimulus[], inStimBox: boolean,
-    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0, courseX = 0, courseZ = 0,
+    kFlareUp: number, kFlareDown: number, kDriftUp: number, kDriftDown: number, drop = 0, flareOnly = false,
   ) {
     const cy = y - drop
     let flare = 0, tx = 0, ty = 0, tz = 0
@@ -1016,29 +1084,14 @@ export class AbyssalField {
         const flash = s.flash ? s.flash * Math.max(0, 1 - d * INV_FLASH_REACH) : 0
         const fVal = Math.min(1, Math.max(wake, beam, touch, flash))
         if (fVal > flare) flare = fVal
-        if (s.radius > 0) {
+        if (!flareOnly && s.radius > 0) {
           const hx = x - sFx[i], hy = cy - sFy[i], hz = z - sFz[i]
           const keep = s.radius + radius + AVOID_MARGIN
           const r2 = hx * hx + hy * hy + hz * hz
           if (r2 < keep * keep) {
             const r = Math.sqrt(r2)
-            if ((courseX || courseZ) && (s.presence ?? 1) > 0) {
-              // A ray keeps swimming past a hull. Pushing radially reverses the
-              // whole offset when its unperturbed course goes through the centre.
-              // Lean out to one side of the course and stay there through the pass.
-              const invSpeed = 1 / Math.hypot(courseX, courseZ)
-              const nx = -courseZ * invSpeed, nz = courseX * invSpeed
-              const across = hx * nx + hz * nz
-              const lean = it.ox * nx + it.oz * nz
-              const side = (Math.abs(lean) > .2 ? lean : across) < 0 ? -1 : 1
-              const u = Math.min(1, (keep - r) / (AVOID_MARGIN + 1))
-              const drift = side * Math.max(0, s.radius + radius + 1 - side * across) * u * u * (3 - 2 * u)
-              tx += nx * drift
-              tz += nz * drift
-            } else {
-              const kPush = (keep - r) / Math.max(r, 1e-3)
-              if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
-            }
+            const kPush = (keep - r) / Math.max(r, 1e-3)
+            if (r < 1e-3) { ty -= keep - r } else { tx += hx * kPush; ty += hy * kPush; tz += hz * kPush }
           }
         }
       }
@@ -1051,6 +1104,7 @@ export class AbyssalField {
     // Quick to light and to give way, slow to settle: a startle and a long exhale.
     it.flare += (flare - it.flare) * (flare > it.flare ? kFlareUp : kFlareDown)
     if (flare === 0 && it.flare < 1e-4) it.flare = 0
+    if (flareOnly) return p
     const growing = tx * tx + ty * ty + tz * tz > it.ox * it.ox + it.oy * it.oy + it.oz * it.oz
     const k = growing ? kDriftUp : kDriftDown
     it.ox += (tx - it.ox) * k; it.oy += (ty - it.oy) * k; it.oz += (tz - it.oz) * k
