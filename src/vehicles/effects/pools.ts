@@ -149,7 +149,7 @@ let cachedSpread = NaN, cachedCosSpread = 1, cachedSinSpread = 0, cachedTanSprea
  * strength, beneath, tint, lamp (place and cosine of its spread), axis (and reach) and the ice's edge. A frame's
  * pools are then one upload, not eight.
  */
-const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, STRIDE = 20
+const POS = 0, SLOPE = 3, STRENGTH = 6, BENEATH = 7, TINT = 8, LAMP = 11, AXIS = 15, EDGE = 19, WATER_DELTA = 20, STRIDE = 21
 
 export class GroundPools {
   readonly mesh: T.Mesh
@@ -183,6 +183,9 @@ export class GroundPools {
     at('poolAxis', 4, AXIS)
     // Metres to the edge of the ice it lies on; ICE_EDGE_FAR where there is none near.
     at('poolEdge', 1, EDGE)
+    // Signed depth below the local water surface (waterY - groundY, metres; -100 well inland)
+    // so the fragment shader splits above/below water at the exact sub-pixel waterline (#912).
+    at('poolWaterDelta', 1, WATER_DELTA)
     geometry.setIndex(new T.BufferAttribute(this.indices, 1).setUsage(T.StreamDrawUsage))
     // Never culled by bounds: the positions move every frame.
     geometry.boundingSphere = new T.Sphere(new T.Vector3(), Infinity)
@@ -377,12 +380,17 @@ export class GroundPools {
             const o = vertexCount++ * STRIDE
             const y = surfaceAt(x, z)
             const there = shareAt === null ? strength : strength * shareAt(x, z)
+            const waterSurface = !onFloor && hasGroundAt ? heightAt(x, z) : y
+            const isUnder = !onFloor && hasGroundAt && y < waterSurface - 0.01
             d[o + POS] = x; d[o + POS + 1] = y + patchLift; d[o + POS + 2] = z
             // The driver's own pool from the seat eases in over its first metres (#858) and recovers
-            // far-beam power down the road (#912). Per vertex, so the shader is unchanged.
-            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, farRatio) : there
+            // far-beam power down dry roads (#912); submerged bed vertices lit from dry air keep
+            // 1x farRatio so far-shore underwater beds do not glow under grazing reflections (#912).
+            const vFarRatio = isUnder && submerged === 0 ? 1 : farRatio
+            d[o + STRENGTH] = near1 > 0 ? there * rideDistanceEnvelope(Math.hypot(x - lx, y - ly, z - lz), near0, near1, vFarRatio) : there
             // Per vertex: a pool that crosses a shore is beyond the water only where it is under it.
-            d[o + BENEATH] = !onFloor && hasGroundAt && y < heightAt(x, z) - 0.01 ? 1 : 0
+            d[o + BENEATH] = isUnder ? 1 : 0
+            d[o + WATER_DELTA] = isUnder ? waterSurface - y : -100
             d[o + TINT] = tr; d[o + TINT + 1] = tg; d[o + TINT + 2] = tb
             d[o + LAMP] = lx; d[o + LAMP + 1] = ly; d[o + LAMP + 2] = lz; d[o + LAMP + 3] = cosSpread
             d[o + AXIS] = ax; d[o + AXIS + 1] = ay; d[o + AXIS + 2] = az; d[o + AXIS + 3] = reach
@@ -437,10 +445,42 @@ export class GroundPools {
               d[o + SLOPE + 1] = (d[o + south + POS + 1] - d[o + north + POS + 1]) * scaleZ
             }
             d[o + SLOPE + 2] = scale
-            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing ground
-            // angles past the near foreground in exact parity with HeadlightSpot, with zero shader
-            // changes and strictly zero effect on backfaces, Orbit, or remote vehicles.
-            if (graze > 0 && d[o + STRENGTH] > 0) {
+            // Dry vertices touching a submerged vertex carry signed depth below that neighbor's
+            // water surface (<= 0) so shoreline triangles split cleanly at waterY per fragment (#912).
+            if (!onFloor && hasGroundAt && d[o + BENEATH] < 0.5) {
+              let bestWater = -Infinity
+              if (hasW && d[o - STRIDE + BENEATH] > 0.5) {
+                const w = (d[o - STRIDE + POS + 1] - patchLift) + d[o - STRIDE + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasE && d[o + STRIDE + BENEATH] > 0.5) {
+                const w = (d[o + STRIDE + POS + 1] - patchLift) + d[o + STRIDE + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasN && d[o + north + BENEATH] > 0.5) {
+                const w = (d[o + north + POS + 1] - patchLift) + d[o + north + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasS && d[o + south + BENEATH] > 0.5) {
+                const w = (d[o + south + POS + 1] - patchLift) + d[o + south + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasE && hasN && d[o + STRIDE + north + BENEATH] > 0.5) {
+                const w = (d[o + STRIDE + north + POS + 1] - patchLift) + d[o + STRIDE + north + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (hasW && hasS && d[o - STRIDE + south + BENEATH] > 0.5) {
+                const w = (d[o - STRIDE + south + POS + 1] - patchLift) + d[o - STRIDE + south + WATER_DELTA]
+                if (w > bestWater) bestWater = w
+              }
+              if (bestWater > -Infinity) {
+                d[o + WATER_DELTA] = Math.min(-0.001, bestWater - (d[o + POS + 1] - patchLift))
+              }
+            }
+            // Ride-camera rough-ground grazing response (#912): lifts shallow front-facing dry ground
+            // angles past the near foreground in exact parity with HeadlightSpot, with strictly zero
+            // effect on backfaces, submerged beds, Orbit, or remote vehicles.
+            if (graze > 0 && d[o + BENEATH] < 0.5 && d[o + STRENGTH] > 0) {
               const dx = lx - d[o + POS], dy = ly - (d[o + POS + 1] - patchLift), dz = lz - d[o + POS + 2]
               const dist = Math.hypot(dx, dy, dz)
               if (dist > 1e-4) {
@@ -505,6 +545,7 @@ export class GroundPools {
       this.indices.fill(0, 0, 3)
       this.data[STRENGTH] = 0
       this.data[BENEATH] = 0
+      this.data[WATER_DELTA] = -100
       vertexCount = 1; indexCount = 3
     } else {
       this.empty = false
@@ -538,16 +579,13 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
   const material = new T.MeshBasicNodeMaterial()
   material.name = 'headlamp-pools'
   const tint = attribute('poolTint', 'vec3') as N
-  // Beyond the water from the camera: on the bed seen from above, or out of the water seen from below.
-  const under = attribute('poolBeneath', 'float') as N
-  const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
   const isFar = uniform(0).onObjectUpdate(({ object }: { object?: T.Object3D | null }) => (object?.userData?.waterFarHalf ? 1 : 0)) as N
-  const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
+  const vWaterDelta = varying(attribute('poolWaterDelta', 'float') as N, 'vWaterDelta') as N
   const lampA = attribute('poolLamp', 'vec4') as N, axisA = attribute('poolAxis', 'vec4') as N
-  // Hoist per-pool strength (scaled by POOL_PEAK and water-half weight), 1/reach^2, 1/(1 - cosSpread) and the
+  // Hoist per-pool strength (scaled by POOL_PEAK), 1/reach^2, 1/(1 - cosSpread) and the
   // ice's edge to one vertex varying.
   const vPoolParams = varying(vec4(
-    (attribute('poolStrength', 'float') as N).mul(halfWeight).mul(POOL_PEAK),
+    (attribute('poolStrength', 'float') as N).mul(POOL_PEAK),
     float(1).div(max(axisA.w.mul(axisA.w), float(1e-6))),
     float(1).div(max(float(1).sub(lampA.w), float(1e-4))),
     attribute('poolEdge', 'float') as N,
@@ -558,8 +596,13 @@ function poolMaterial(): T.MeshBasicNodeMaterial {
   // Skip spot-cone math and normalizations when pool strength is zero or outside the cone/reach.
   material.colorNode = Fn(() => {
     const out = vec3(0).toVar()
+    // Sub-pixel shoreline split (#912): interpolate signed water depth (waterY - groundY) per
+    // fragment so above-water pools stop cleanly at the waterline with zero sawtooth triangles.
+    const under = clamp(vWaterDelta.mul(25).add(0.5), 0, 1).toVar() as N
+    const beyond = under.add(float(1).sub(under.mul(2)).mul(cameraInWaterNode)) as N
+    const halfWeight = mix(float(1).sub(beyond), beyond, isFar) as N
     // Nothing past the edge of the ice (#1233): 1 wherever there is no edge near.
-    const st = vPoolParams.x.mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
+    const st = vPoolParams.x.mul(halfWeight).mul(clamp(vPoolParams.w.sub(ICE_CLEAR).mul(1 / ICE_SOFT), 0, 1)).toVar()
     If(st.greaterThan(0.001), () => {
       // The patch's own vertices are world positions (the mesh is not moved), before the planet's curve.
       // Compare normalized squared distance (distSq * invReachSq) against 1, skipping sqrt/div.

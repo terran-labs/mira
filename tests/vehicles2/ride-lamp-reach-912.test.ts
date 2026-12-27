@@ -504,4 +504,84 @@ describe('Ride camera night road reach (#912)', () => {
       pools.dispose()
     }
   })
+
+  it('splits shoreline GroundPools by exact signed water depth (poolWaterDelta) and keeps dry-air far-shore submerged beds free of dry grazing boost', () => {
+    const pose = LAMP_POSES.buggy
+    const view = { ...rideLampView(true, undefined, 0) }
+    const aimed = rideLampPose(pose, view)
+    const pools = new GroundPools(2)
+    try {
+      // Shore running along z = -40: dry pad/beach near the car (z >= -12), water channel (-40 < z < -12),
+      // rising far island shore for z <= -40 with water level at y = 0.
+      const groundAt = (_x: number, z: number) => {
+        if (z > -12) return 1.5
+        if (z < -40) return (-40 - z) * 0.4
+        return -1.5
+      }
+      const waterTopAt = (x: number, z: number) => Math.max(groundAt(x, z), 0)
+      const obj = new T.Object3D()
+      obj.position.set(0, groundAt(0, 0) + pose.restHeight - pose.y, 0)
+      obj.updateMatrixWorld(true)
+      const src: PoolSource = {
+        object: obj,
+        pose: aimed,
+        size: 1,
+        strength: 0.125 * view.gain,
+        near0: view.near0,
+        near1: view.near1,
+        farRatio: view.farRatio,
+        graze: view.graze,
+        local: true,
+      }
+      pools.update([src], new T.Vector3(0, 3, 4), waterTopAt, (_x, _z, out) => { out.r = 0.2; out.g = 0.2; out.b = 0.2 }, 4, 0, groundAt)
+      expect(pools.drawn).toBe(1)
+
+      const posAttr = pools.mesh.geometry.getAttribute('position')
+      const beneathAttr = pools.mesh.geometry.getAttribute('poolBeneath')
+      const deltaAttr = pools.mesh.geometry.getAttribute('poolWaterDelta')
+      const strAttr = pools.mesh.geometry.getAttribute('poolStrength')
+      const idxAttr = pools.mesh.geometry.getIndex()!
+      const drawCount = pools.mesh.geometry.drawRange.count
+      let shoreDryCount = 0, wetCount = 0
+      const seen = new Set<number>()
+      for (let k = 0; k < drawCount; k++) {
+        const i = idxAttr.getX(k)
+        if (seen.has(i)) continue
+        seen.add(i)
+        const x = posAttr.getX(i), z = posAttr.getZ(i)
+        const g = groundAt(x, z)
+        const beneath = beneathAttr.getX(i)
+        const delta = deltaAttr.getX(i)
+        if (g < -0.01) {
+          wetCount++
+          expect(beneath).toBe(1)
+          // Submerged vertex carries exact positive water depth (waterY - groundY = 0 - g).
+          expect(delta).toBeCloseTo(-g, 3)
+          // Dry-air lamp must NOT stack dry farRatio/graze onto submerged far-shore seabed vertices.
+          expect(strAttr.getX(i)).toBeLessThanOrEqual(0.125 * view.gain + 1e-4)
+        } else {
+          expect(beneath).toBe(0)
+          expect(delta).toBeLessThan(0)
+          if (Math.abs(z - -40) <= 4.1 || Math.abs(z - -12) <= 4.1) {
+            // Dry vertex adjacent to a submerged vertex carries exact negative depth (-g), not -100,
+            // so linear interpolation crosses 0 at the exact sub-pixel waterline.
+            if (delta > -50) {
+              shoreDryCount++
+              expect(delta).toBeCloseTo(Math.min(-0.001, -g), 3)
+            }
+          }
+        }
+      }
+      expect(wetCount).toBeGreaterThan(0)
+      expect(shoreDryCount).toBeGreaterThan(0)
+
+      // Pool material with per-fragment vWaterDelta compiles cleanly in WGSL and GLSL.
+      for (const [Builder, lang] of [[T.WGSLNodeBuilder, 'wgsl'], [T.GLSLNodeBuilder, 'glsl']] as const) {
+        const stages = buildStages(pools.mesh, Builder, [])
+        expect(shaderScopeErrors(stages.vertex, stages.fragment, lang), `pools ${lang}`).toEqual([])
+      }
+    } finally {
+      pools.dispose()
+    }
+  })
 })
