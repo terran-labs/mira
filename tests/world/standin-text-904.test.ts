@@ -51,7 +51,9 @@ const land = (g: Ground, id: string): void => {
 const make = (): Ground => {
   const field = new ClipmapField()
   field.setInsetHoles(true)
-  return createTerrainMaterial(field.nodes())
+  const nodes = field.nodes(), g = createTerrainMaterial(nodes)
+  g.material.maskNode = nodes.holeMask
+  return g
 }
 
 it('writes the ground of Alpine and Tropic at a phone level 2', () => {
@@ -65,11 +67,19 @@ it('writes the ground of Alpine and Tropic at a phone level 2', () => {
     const scene = new T.Scene(), camera = new T.PerspectiveCamera()
     const env = createEnvironment({ scene, camera, renderer: {}, worldDrawDue: () => false } as unknown as Game, { size: 2048, heightAt: () => 0 } as unknown as Terrain)
     const geo = new T.PlaneGeometry(4, 4, 2, 2), n = geo.getAttribute('position').count
+    // The rings and the insets carry no normals: the ground works its own out.
+    geo.deleteAttribute('normal')
     geo.setAttribute('volcanic', new T.BufferAttribute(new Float32Array(n), 1))
     geo.setAttribute('insetFrame', new T.BufferAttribute(new Float32Array(n * 4), 4))
     geo.setAttribute('road', new T.BufferAttribute(new Float32Array(n), 1))
     const renderer = new T.WebGPURenderer({ canvas: {} as HTMLCanvasElement })
-    Object.assign(renderer, { _bindings: undefined, hasFeature: (name: string) => features.includes(name), hasCompatibility: () => false })
+    // three sorts the shared settings by when each was made (Bindings.getSharedBindGroup): the text's order is the page's.
+    type Shared = { bindings: { isNodeUniformsGroup?: boolean; uniforms: { nodeUniform: { node: { id: number } } }[] }[] }
+    const getSharedBindGroup = (group: Shared): Shared => {
+      for (const b of group.bindings) if (b.isNodeUniformsGroup) b.uniforms.sort((x, y) => x.nodeUniform.node.id - y.nodeUniform.node.id)
+      return group
+    }
+    Object.assign(renderer, { _bindings: { getSharedBindGroup }, hasFeature: (name: string) => features.includes(name), hasCompatibility: () => false })
     Object.assign(renderer.backend, { renderer })
     renderer.shadowMap.enabled = true
     const g = make()
