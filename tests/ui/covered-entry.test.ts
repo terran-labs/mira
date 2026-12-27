@@ -1343,6 +1343,8 @@ it('dispatches WebGPU relief PostChain discovery ahead of small systems and dist
 
 it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto when keys are distinct (#151)', async () => {
   vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const warn = vi.spyOn(console, 'warn')
   const events: string[] = []
   const scene = new Scene()
   const mesh = new Mesh()
@@ -1391,6 +1393,8 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
   const run = game.precompile()
   await vi.runAllTimersAsync()
   await run
+  // The warm-up reports a failure only as a warning, so without this a run cut short would pass.
+  expect(warn).not.toHaveBeenCalledWith('Covered entry warm-up failed', expect.anything())
 
   const idxNear = events.indexOf('nearFleet')
   const preEvents = events.slice(0, idxNear)
@@ -1401,6 +1405,8 @@ it('pre-dispatches both shed and lower relief PostChain targets on unpinned Auto
 
 it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path with one ready() barrier (#151)', async () => {
   vi.useFakeTimers()
+  vi.stubGlobal('requestAnimationFrame', (frame: () => void) => setTimeout(frame, 1))
+  const warn = vi.spyOn(console, 'warn')
   const events: string[] = []
   const scene = new Scene()
   const nearMesh = new Mesh()
@@ -1463,11 +1469,13 @@ it('routes WebGL 2 KHR_parallel_shader_compile through the single-batch LJF path
   const run = game.precompile((label: string) => { labels.push(label) })
   await vi.runAllTimersAsync()
   await run
+  // The warm-up reports a failure only as a warning, so without this a run cut short would pass.
+  expect(warn).not.toHaveBeenCalledWith('Covered entry warm-up failed', expect.anything())
 
   // Exactly ONE Compiling graphics pipelines barrier (single unified batch instead of 2 or 5 serial barriers).
   expect(labels.filter(l => l === 'Compiling graphics pipelines')).toHaveLength(1)
-  // Single discovery sweep + single confirmation pass (not 6 ENTRY_SHARES slices + 2 confirmation passes).
-  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(2)
+  // The first draw, one discovery sweep, then one confirmation pass after the pipelines are built.
+  expect(labels.filter(l => l === 'Preparing world')).toHaveLength(3)
   // Both shed and lower relief post targets pre-dispatched before nearFleet; farFleet discovered before cpuWarm/ready().
   const idxNear = events.indexOf('nearFleet')
   const idxFar = events.indexOf('farFleet')
