@@ -257,6 +257,13 @@ worked, and 63 of the 100 ready threads were other people's. A gate on the load 
 every lane behind a number we do not make. Every job's result still carries the load, so a frame cost
 taken above the core count reads UNMEASURED as before. Held by `tests/gate.sh`.
 
+**A release's suite has the machine to itself.** While the suite of a release branch runs, only the release's own
+jobs start, in the fast lane too. What was running when it began finishes. The line moves again when the suite ends,
+and after 15 minutes at the latest (`NEXUS_RELEASE_QUIET_S`, in seconds; 0 turns it off). `list` says so. A builder's
+suite holds nobody. On 27 December 2026 full suites took about 8 minutes alone and 20 to 22 beside five or six other
+jobs, and the suite of v26.12.2704 failed twice on tests that wait one second for something. Held by
+`tests/alone-release.sh`.
+
 ## The fast lane: short runs do not wait for the cores
 
 A `run` that asks for 900 s or less (`--limit`, and 900 is what it gets without one) may start while the gate
@@ -514,6 +521,7 @@ home folder with stand-in scripts and touch nothing real. On Nexus, from a check
     bash tools/nexus/tests/aside.sh "$PWD/tools/nexus/nexus-queue.py"   # ends ASIDE TEST PASS 9/9
     bash tools/nexus/tests/direct.sh "$PWD/tools/nexus/nexus-queue.py"  # ends DIRECT TEST PASS 20/20
     bash tools/nexus/tests/gate.sh "$PWD/tools/nexus/nexus-queue.py"    # ends GATE TEST PASS 18/18
+    bash tools/nexus/tests/alone-release.sh "$PWD/tools/nexus/nexus-queue.py"  # ends ALONE RELEASE TEST PASS 9/9
     bash tools/nexus/tests/space.sh "$PWD/tools/nexus/nexus-queue.py"   # ends SPACE TEST PASS 49/49
     bash tools/nexus/tests/tidy.sh "$PWD/tools/nexus/nexus-queue.py"    # ends TIDY TEST PASS 87/87
     bash tools/nexus/tests/thin.sh "$PWD/tools/nexus/nexus-queue.py"    # ends THIN TEST PASS 96/96

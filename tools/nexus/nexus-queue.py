@@ -182,6 +182,10 @@ LOAD_LIMIT = float(os.environ.get('NEXUS_LOAD_LIMIT') or 2 * os.cpu_count())
 # workers at low priority: the coordinator's ruling of 24 December 2026, for that suite and for nothing else. For one
 # that was not named, `wait` ends then with the reason, so that somebody decides.
 RELEASE_WAITS_S = float(os.environ.get('NEXUS_RELEASE_WAITS_S') or 900)
+# While the suite of a release branch runs, nothing starts beside it but the release's own jobs; what runs already
+# finishes. On 27 December 2026 such a suite took 8 minutes alone and 20 to 22 beside five or six other jobs, and two
+# in a row failed on tests that wait one second for something. For so long at most, then the line moves again. 0 is off.
+RELEASE_QUIET_S = float(os.environ.get('NEXUS_RELEASE_QUIET_S') or 900)
 TIDY_EVERY_S = float(os.environ.get('NEXUS_TIDY_EVERY_S') or 1800)  # how often nexus-tidy.py cleans and measures our home folder
 TIDY_AFTER_S, TIDY_SHORT_S = 60, 300  # it cleans after each job too, but not oftener than this, and while the disk is short it measures as often as that
 TIDY_LIMIT_S = 1800  # one that is still at it then hangs: it is ended, and the next one goes on
@@ -702,7 +706,7 @@ def show():
     try:
         gate = json.loads(GATE.read_text())
         if time.time() - gate['seen'] < 60:  # an older one was left by a worker that is gone
-            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] else ', except in the fast lane'}; what is running finishes")
+            print(f"held since {time.strftime('%H:%M', time.localtime(gate['since']))}: {gate['why']}. No new job starts until that clears{'' if 'space' in gate['by'] else ', except those of the release' if 'release' in gate['by'] else ', except in the fast lane'}; what is running finishes")
     except (OSError, ValueError, KeyError):
         pass
     disk = nexus_space.stops([slot_kind(j) for j in jobs(RUNNING) if 'type' in j])
@@ -1281,6 +1285,12 @@ def release_suite(job):
     return job.get('type') == 'suite' and bool(re.match(r'release/', job.get('branch') or ''))
 
 
+def quiet_for(now):
+    """The words for a release's suite that has the box to itself now, or ''. `now` are the running jobs."""
+    suite = next((j for j in now if release_suite(j) and time.time() - j.get('started', 0) < RELEASE_QUIET_S), None)
+    return f"the suite of {suite['branch']} has the machine to itself, for {RELEASE_QUIET_S / 60:.0f} minutes at most" if suite else ''
+
+
 def may_pass(job, why, short):
     """Whether this job starts although the line is held: by the cores or the load (`why`), because the disk is `short`, or by both."""
     return (not why or may_pass_gate(job)) and (not short or bool(job.get('space')))
@@ -1506,7 +1516,7 @@ def work(hours, memory):
             order = [j for j in order if not j.get('away') and not waits_for_night(j)]  # those for another Mac are none of this worker's business
             written = folders_in_use()
             order = [j for j in order if writes_to(j) not in written]  # it goes when the one that writes there has ended, and holds up nobody till then
-            by, why = holds(box)
+            (by, why), quiet = holds(box), quiet_for(now)
             short = nexus_space.stops(stopped=bool(short), up=time.time() - begun)
             nexus_space.news(short, len(kinds), len(order), append_end)
             # Those that could start now. One that the gate holds as well would only take the box from a measurement.
@@ -1533,13 +1543,17 @@ def work(hours, memory):
                     print(f"[queue {time.strftime('%H:%M:%S')}] {hold['id']} held the line for {(time.time() - held_at) / 60:.0f} minutes: load {load_now():.0f}, {len(kinds)} of ours still running", flush=True)
                     hold = cost_next = None
             nexus_space.stays_open(held=not short and bool(hold or emptying or 'cost' in kinds))
-            if why or short:
-                by, says = '+'.join(filter(None, ('space' if short else '', by))), ' and '.join(filter(None, (short, why)))
+            if why or short or quiet:
+                by, says = '+'.join(filter(None, ('space' if short else '', 'release' if quiet else '', by))), ' and '.join(filter(None, (short, quiet, why)))
                 if not gate or gate['by'] != by:  # once for each hold, and again when what holds it changes
                     print(f"[queue {time.strftime('%H:%M:%S')}] held: {says}, so no new job starts; {len(kinds)} running finish, {len(order)} wait", flush=True)
                 gate = {'since': gate['since'] if gate else time.time(), 'by': by, 'why': says, 'seen': time.time()}
                 put(GATE, gate)
-                order = [j for j in order if may_pass(j, why, short)][:1]
+                if quiet:  # in every lane, and a measurement that empties the box waits as well
+                    order, line = ([j for j in some if rank(j, accept)[0][0] == 0] for some in (order, line))
+                    cost_next = None
+                if why or short:
+                    order = [j for j in order if may_pass(j, why, short)][:1]
             elif gate:
                 print(f"[queue {time.strftime('%H:%M:%S')}] clear after {(time.time() - gate['since']) / 60:.0f} minutes held: jobs start again", flush=True)
                 gate = None
