@@ -62,12 +62,13 @@ function seat(x: number, height: number, z: number, nx: number, ny: number, nz: 
 }
 
 // The two ends of each hop are surface vertices shared by the near and middle leaves.
-// Follow the ribs on the lanterns and cross the keel on crown leaves 0, 2 and 3.
+// Follow the lantern ribs six tenths down the bulb, below the curled
+// calyx. The crown frogs cross the keel on leaves 0, 2 and 3.
 export const frogSeats = {
   lantern: [
-    [seat(2.0435,4.2459,.0153, .817,.575,.044), seat(1.7547,4.2459,.2735, -.044,.575,.817)],
-    [seat(-1.3691,3.3559,.3682, .817,.575,.044), seat(-1.6579,3.3559,.6263, -.044,.575,.817)],
-    [seat(.3683,2.2454,.9694, .817,.575,.044), seat(.1434,2.2454,1.1705, -.044,.575,.817)],
+    [seat(2.321803,3.61776,.093585, .984245,.058293,.166927), seat(1.676415,3.61776,.551803, -.166927,.058293,.984245)],
+    [seat(-1.090729,2.72776,.446414, .984245,.058293,.166927), seat(-1.736117,2.72776,.904633, -.166927,.058293,.984245)],
+    [seat(.585071,1.75614,1.030375, .984245,.058293,.166927), seat(.082413,1.75614,1.387257, -.166927,.058293,.984245)],
   ],
   crown: [
     [seat(2.0112,1.4164,.3393, .427,.902,-.06), seat(2.4469,1.2315,.4755, .198,.974,-.112)],

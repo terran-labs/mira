@@ -52,7 +52,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     const stripe = smooth(h,-.33,-.18)*(1-smooth(h,-.16,.08))*(1-cheek)
     const green = leafGreen(p.x,p.z,h)
     return mix(mix(green,moss,.76*stripe),cream,.92*pale)
-  },{rings:15,nearRings:24,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
+  },{rings:15,nearRings:21,steps:3,grain:.02,fixedUp:[0,1,0],sockets:legs.map(l=>l.socket)})
 
   for (const {fore,s,hip,knee,pad,upper,lower,foot,socket} of legs) {
     // In a folded leg two points on the thigh and shin can sit almost on
@@ -79,7 +79,7 @@ export const buildTreeFrog: MireBuilder<MireModel<TreeFrogPose>> = (ctx, scale =
     ],(p,h,f,t)=>{
       along = t
       return mix(mix(fern,lime,.42+.34*h),honey,.54*smooth(t,.74,1))
-    },{rings:8,nearRings:fore ? 11 : 14,steps:2,axis:[0,1,0],grain:.02})
+    },{rings:8,nearRings:fore ? 10 : 12,steps:2,axis:[0,1,0],grain:.02})
     skin.over(fixed(root,foot))
     const x = 100*pad.x, z = 100*pad.z
     skin.loft([[x-.24,-1.67,z,.115,.16],[x+.16,-1.7,z,.17,.41],[x+.44,-1.73,z,.087,.33]],

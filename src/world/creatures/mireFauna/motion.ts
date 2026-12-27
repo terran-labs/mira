@@ -342,11 +342,15 @@ function bankHop(plant: FrogPlant, i: number, world: Vector3) {
   const start = at(from), end = at(to)
   const faceStart = from.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
   const faceEnd = to.tilt.clone().applyAxisAngle(world,plant.yaw).normalize()
+  // The two lantern ribs meet at almost a right angle. Interpolate the
+  // turn itself so it does not accelerate halfway across the bladder.
+  const axis = new Vector3().crossVectors(faceStart,faceEnd).normalize()
+  const turn = faceStart.angleTo(faceEnd)
   const across = new Vector3().subVectors(end,start).normalize()
   // A lantern's leaf is too steep to sit level on: the frog clings to its face and rests head up
   // it. That way lies on the same side of its hop at both ends.
   const climb = Math.sign(new Vector3().crossVectors(world,across).dot(faceStart)) || 1
-  return { start,end,faceStart,faceEnd,across,climb }
+  return { start,end,faceStart,faceEnd,axis,turn,across,climb }
 }
 
 export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
@@ -410,7 +414,8 @@ export function frog(ctx: Coat, plant: FrogPlant | undefined, i: number) {
       }
     } else if (bank) {
       root.position.lerpVectors(bank.start,bank.end,u)
-      up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
+      if (steep) up.copy(bank.faceStart).applyAxisAngle(bank.axis,u*bank.turn)
+      else up.lerpVectors(bank.faceStart,bank.faceEnd,u).normalize()
       ahead.copy(bank.across)
     } else {
       // Fit the shield in local space before the grove is available.
