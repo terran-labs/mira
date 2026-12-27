@@ -79,12 +79,15 @@ async function hybridShape(build: number, baseUrl: string, variantUrl: string): 
   return [base, delta]
 }
 
-/** Fetch what `loadOmegaShape(build)` reads and build nothing. Errors are left to the load, which asks again. */
+/**
+ * Fetch what `loadOmegaShape(build)` reads and build nothing. Resolves once all of it is here, also for a load that is
+ * already under way. Rejects when a file fails; the load says so itself and asks again next time.
+ */
 export async function downloadOmegaShape(build: number): Promise<void> {
   const urls = [assetUrls['./meshes/omega-base.glb'], assetUrls[`./meshes/omega-${builds[build]}.glb`]]
-  if (hybridShapes.has(build) || typeof window === 'undefined' || !urls.every(Boolean)) return
-  const { downloadOmegaAsset } = await import('./omegaAsset')
-  await Promise.all(urls.map(async url => downloadOmegaAsset(await url())))
+  if (typeof window === 'undefined' || !urls.every(Boolean)) return
+  const [{ downloadMeshoptGlb }] = await Promise.all([import('../skins/meshoptGlb'), import('./omegaAsset')])
+  await Promise.all(urls.map(async url => downloadMeshoptGlb(await url())))
 }
 
 /** Resolve the whole shape before mounting. A later truck can retry a failed request. */

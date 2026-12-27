@@ -33,12 +33,18 @@ function getMeshoptGltfLoader(): Promise<GLTFLoader> {
 
 const files = new Map<string, Promise<ArrayBuffer>>()
 
-/** Fetch one GLB's bytes and the modules that read it, and parse nothing. The next `loadMeshoptGlb` takes them. */
-export function downloadMeshoptGlb(url: string): Promise<ArrayBuffer> {
+/**
+ * Fetch one GLB's bytes and the modules that read it, and parse nothing. The next `loadMeshoptGlb` takes them.
+ * Resolves once both are here, at once for a model whose bytes were taken already.
+ */
+export async function downloadMeshoptGlb(url: string): Promise<void> {
+  if (!files.has(url) && glbCache.has(url)) return
+  await Promise.all([getMeshoptGltfLoader(), bytesOf(url)])
+}
+
+function bytesOf(url: string): Promise<ArrayBuffer> {
   let pending = files.get(url)
   if (!pending) {
-    // A failed import is retried by the load itself.
-    void getMeshoptGltfLoader().catch(() => {})
     const loader = new FileLoader()
     loader.setResponseType('arraybuffer')
     pending = (loader.loadAsync(url) as Promise<ArrayBuffer>).catch(err => {
@@ -57,7 +63,7 @@ export function downloadMeshoptGlb(url: string): Promise<ArrayBuffer> {
 export function loadMeshoptGlb(url: string): Promise<GLTF> {
   let pending = glbCache.get(url)
   if (!pending) {
-    pending = Promise.all([getMeshoptGltfLoader(), downloadMeshoptGlb(url)])
+    pending = Promise.all([getMeshoptGltfLoader(), bytesOf(url)])
       .then(([loader, data]) => {
         // The parsed model is kept, so its bytes need not be.
         files.delete(url)

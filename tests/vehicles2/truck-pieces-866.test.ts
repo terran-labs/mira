@@ -1,7 +1,12 @@
 /** The parked trucks are made in pieces, with a turn for the page between them (#866). */
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { Group, Mesh } from 'three/webgpu'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { Vector3, type Group, type Mesh } from 'three/webgpu'
+import { initPhysics } from '../../src/core/physics'
 import { hurry, runBreathing } from '../../src/core/sliced'
+import { Omega } from '../../src/vehicles/omega/Omega'
+import * as omegaShapes from '../../src/vehicles/omega/stockBase'
+import { unseenBodyWait } from '../../src/vehicles/unseenBody'
+import { harness } from './harness'
 
 /** Every mesh of a shape: its name, its material and every number of its geometry. */
 function meshes(root: Group) {
@@ -21,7 +26,8 @@ function meshes(root: Group) {
 
 const freshCyber = async () => { vi.resetModules(); return import('../../src/vehicles/cyber/stockBase') }
 
-afterEach(() => { vi.restoreAllMocks() })
+beforeAll(initPhysics)
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
 describe('trucks made in pieces (#866)', () => {
   it('makes the same Cyber in pieces as in one go, vertex for vertex', async () => {
@@ -58,5 +64,25 @@ describe('trucks made in pieces (#866)', () => {
     expect(await run).toBe('whole')
     // The one turn it was already taking.
     expect(turns).toHaveBeenCalledTimes(1)
+  })
+
+  // The bug: on a slow or busy phone the player drove up to the plain body, because the pauses between the
+  // pieces counted against the time allowed for the download.
+  it.each([['are here', true], ['never come', false]])('the Omega waits for its sculpted body when the files %s', async (_, arrive) => {
+    const h = harness(), limit = unseenBodyWait.value * 1000
+    vi.stubGlobal('window', globalThis)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    let built!: (shape: ReturnType<typeof omegaShapes.generatedOmegaShape>) => void
+    vi.spyOn(omegaShapes, 'loadOmegaShape').mockReturnValue(new Promise(resolve => { built = resolve }))
+    vi.spyOn(omegaShapes, 'downloadOmegaShape').mockReturnValue(arrive ? Promise.resolve() : new Promise(() => {}))
+    const truck = new Omega(h.game, h.terrain, new Vector3(0, 2, 0), 0, 1)
+    try {
+      await vi.advanceTimersByTimeAsync(limit - 1)
+      expect(truck.bodyReady).toBe(false)
+      await vi.advanceTimersByTimeAsync(limit * 5)
+      expect(truck.bodyReady).toBe(!arrive)
+      built(omegaShapes.generatedOmegaShape(1))
+      expect(await truck.waitForCoveredBody()).toBe(true)
+    } finally { truck.dispose(); h.world.free() }
   })
 })
