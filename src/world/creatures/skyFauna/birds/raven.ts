@@ -17,11 +17,9 @@ export const raven = raptor({
     // Short wings put the roots close to the spine. Taper the back
     // behind the elbow and carry the breast forward under the wrist.
     const shoulder = smooth(p.x, .005, .071) * (1 - smooth(p.x, .071, .125))
-    const back = smooth(p.y, 0, .026) * (1 - smooth(p.x, -.058, .005))
-    const flank = smooth(p.y, -.09, -.045) * (1 - smooth(p.y, -.01, .025))
-    p.z *= 1 - .13 * back + .035 * flank
-    p.x += .015 * shoulder * smooth(p.y, -.09, 0)
-    p.y -= .012 * shoulder
+    const back = smooth(p.y, -.035, .027) * (1 - smooth(p.x, .071, .157))
+    p.z *= 1 - .12 * back
+    p.x += .018 * shoulder * smooth(p.y, -.074, 0)
     // Draw the lower throat into pointed tufts on the neck skin itself.
     const bib = smooth(p.x, .15, .21) * (1 - smooth(p.x, .21, .26)) * smooth(-top, .28, .87)
     const tuft = bib * (.55 + .45 * Math.cos(side * 12))
