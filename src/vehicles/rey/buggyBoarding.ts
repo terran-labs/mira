@@ -85,6 +85,7 @@ export class BuggyRest {
 }
 
 const APPROACH_GROUPS = groups(GROUP_WALKER | GROUP_VEHICLE, GROUP_TERRAIN | GROUP_VEHICLE)
+type ParkedWheel = { x: number; y: number; z: number; width: number; radius: number; steer: number }
 
 /** The cached chassis stays disabled. A walker meets its fixed surfaces
  * without pushing the suspension or leaving momentum for the next drive. */
@@ -92,7 +93,7 @@ export class ParkedBuggy {
   private readonly boundary: RAPIER.Collider[]
 
   constructor(readonly car: MiraBuggy, private readonly world: RAPIER.World, private readonly rey: Rey,
-    readonly supported: () => boolean) {
+    readonly supported: () => boolean, readonly wheels: readonly ParkedWheel[]) {
     // All three shapes are authored at the chassis origin. Their world
     // transforms can still be one physics step behind a newly placed car.
     const p = car.body.translation(), q = car.body.rotation()
@@ -104,10 +105,25 @@ export class ParkedBuggy {
 
   clearLeg(a: T.Vector3, b: T.Vector3, stepIn: boolean): boolean {
     const { rey } = this
+    const capsule = rey.body.collider(0).shape
+    if (stepIn) {
+      // The parked hull spans the sill. Exempt the hull only if the whole
+      // upright capsule can sweep between the two drawn treads, even on a bank.
+      const upright = new T.Quaternion().copy(rey.body.rotation()).premultiply(this.car.object.quaternion.clone().invert())
+      const travel = b.clone().sub(a)
+      const axle = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), Math.PI / 2)
+      const centre = new T.Vector3(), turn = new T.Quaternion(), still = new T.Vector3()
+      for (const w of this.wheels) {
+        centre.set(w.x, w.y + w.radius, w.z)
+        turn.setFromAxisAngle(T.Object3D.DEFAULT_UP, w.steer).multiply(axle)
+        const tyre = new RAPIER.Cylinder(w.width / 2, w.radius)
+        if (capsule.castShape(a, upright, travel, tyre, centre, turn, still, 0, 1, true)) return false
+      }
+    }
     const from = this.car.object.localToWorld(a.clone())
     const delta = this.car.object.localToWorld(b.clone()).sub(from)
     // Only the step inward between the tyres can cross the parked hull.
-    return !this.world.castShape(from, rey.body.rotation(), delta, rey.body.collider(0).shape, 0, 1, true,
+    return !this.world.castShape(from, rey.body.rotation(), delta, capsule, 0, 1, true,
       RAPIER.QueryFilterFlags.EXCLUDE_SENSORS, APPROACH_GROUPS, undefined, rey.body,
       c => !isTerrainFloor(c) && !(stepIn && this.boundary.includes(c)))
   }
@@ -147,6 +163,12 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
       || (entering && (rey.isHoverboarding || rey.isGliding || rey.isWakeboarding))) return
   const origin = boardingFloor(car, terrain, 0, 0)
   if (!Number.isFinite(origin) || Math.abs(origin + car.restHeight()) > .18) return
+  // Parking resets suspension and steering. Save each tyre's own contact
+  // height and heading before that happens, and keep them through reentry.
+  const wheels = parked?.wheels ?? car.getWaterWheels().map(({ x, z, width }, i) => ({
+    x, y: boardingFloor(car, terrain, x, z), z, width, radius: car.drawnTyreRadius, steer: car.drawnSteer(i),
+  }))
+  if (parked ? !parked.supported() : wheels.some(w => !Number.isFinite(w.y))) return
   const x = Math.cos(EXIT_YAW) * .128, z = Math.sin(EXIT_YAW) * .128
   // The parked hull spans the wheels, well outside the side step. On a
   // bank the upright capsule can lean back towards it in the car's frame.
@@ -219,9 +241,13 @@ export function planBoarding(car: MiraBuggy, rey: Rey, parked: ParkedBuggy | und
     const h = boardingGround(terrain, probe.x, probe.y + REY_REST_HEIGHT, probe.z)
     return Math.abs(h - probe.y) <= .15
   }
-  const carSupported = () => supportedAt(0, origin, 0)
+  const carSupported = () => {
+    if (!supportedAt(0, origin, 0)) return false
+    for (const w of wheels) if (!supportedAt(w.x, w.y, w.z)) return false
+    return true
+  }
   const supported = (approach?: T.Vector3) => carSupported()
     && supportedAt(leftX, left, leftZ) && supportedAt(rightX, right, rightZ)
     && (!approach || supportedAt(approach.x, approach.y - REY_REST_HEIGHT, approach.z))
-  return { entering, car, rey, entry, ground, exitX, at, facing, route, supported, carSupported }
+  return { entering, car, rey, entry, ground, exitX, at, facing, route, supported, carSupported, wheels }
 }

@@ -19,14 +19,15 @@ import { harness } from './harness'
 
 beforeAll(initPhysics)
 
-async function park(incline = 0) {
+async function park(incline = 0, downhill = false) {
   const { game, world, terrain, step } = harness(9.81, false)
-  const q = new T.Quaternion().setFromAxisAngle(new T.Vector3(0, 0, 1), incline)
+  const axis = downhill ? new T.Vector3(1, 0, 0) : new T.Vector3(0, 0, 1)
+  const q = new T.Quaternion().setFromAxisAngle(axis, incline)
   const up = new T.Vector3(0, 1, 0).applyQuaternion(q)
-  terrain.heightAt = x => (x - 11) * Math.tan(incline)
+  terrain.heightAt = (x, z) => -((x - 11) * up.x + (z - 5) * up.z) / up.y
   terrain.normalAt = (_x, _z, out) => out.copy(up)
   markTerrainFloor(world.createCollider(RAPIER.ColliderDesc.cuboid(100, .5, 100).setRotation(q)
-    .setTranslation(11 - up.x / 2, -up.y / 2, 5).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
+    .setTranslation(11 - up.x / 2, -up.y / 2, 5 - up.z / 2).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL))))
   world.step()
   const systems = new Set<System>()
   Object.assign(game, {
@@ -39,6 +40,8 @@ async function park(incline = 0) {
   const swapper = createVehicleSwapper(game, terrain, slot, () => () => {})
   onTestFinished(() => { swapper.dispose(); slot.current.dispose(); world.free() })
   expect(await car.waitForCoveredBody()).toBe(true)
+  // Larger tyres raise the body during construction, before the first render.
+  car.object.position.copy(car.body.translation())
   if (incline) {
     car.snapPose(car.object.position, q)
     car.object.quaternion.copy(q)
@@ -62,8 +65,8 @@ async function park(incline = 0) {
   return { game, car, terrain, slot, presentation, frame, swap, world, sample, step }
 }
 
-async function besideBuggy() {
-  const scene = await park()
+async function besideBuggy(pitch = 0) {
+  const scene = await park(pitch, true)
   expect(scene.swap()).toBe(true)
   scene.frame(BUGGY_EXIT_SECONDS + .1)
   const rey = scene.slot.current as Rey
@@ -350,14 +353,20 @@ it('lets Rey land and jump again from his own parked roof without a wheel seeing
   expect(rey.body.linvel().y).toBeGreaterThan(reyJumpSpeed.value / 2)
 })
 
-it.each([[1, 1], [-1, 1], [1, 1.25], [-1, 1.25]])('clears both tyres via end %s at scale %s', async (end, scale) => {
+async function approachBuggy(scale: number, x: number, z: number) {
   const old = buggyTyreSize.value
   onTestFinished(() => { params.set(buggyTyreSize.def.id, old) })
   params.set(buggyTyreSize.def.id, scale)
-  const { car, rey, frame, step, swap } = await besideBuggy()
+  const scene = await besideBuggy()
+  const { car, rey, step } = scene
   step(rey)
-  rey.teleport(car.object.localToWorld(new T.Vector3(2.5, 0, end * .4)).setY(REY_REST_HEIGHT))
+  rey.teleport(car.object.localToWorld(new T.Vector3(x, 0, z)).setY(REY_REST_HEIGHT))
   rey.wheelsGrounded = 2
+  return scene
+}
+
+it.each([[1, 1], [-1, 1], [1, 1.25], [-1, 1.25]])('clears both tyres via end %s at scale %s', async (end, scale) => {
+  const { car, rey, frame, swap } = await approachBuggy(scale, 2.5, end * .4)
   const radius = rey.body.collider(0).radius()
   const tyres = car.getWaterWheels().filter(w => end * w.z > 0)
   expect(swap()).toBe(true)
@@ -379,18 +388,36 @@ it.each([[1, 1], [-1, 1], [1, 1.25], [-1, 1.25]])('clears both tyres via end %s 
   expect(rey.rig.object.position.distanceTo(seat)).toBeLessThan(.001)
 })
 
-it.each(['water', 'missing ground'])('retires the parked car and its surfaces after a completed exit on %s', async hazard => {
-  const { car, rey, world, frame, sample, terrain, slot } = await besideBuggy()
+it.each([
+  [2.4, 2.5, .4], [2.4, 2.5, -.4], // The centre fits between the tyres but the capsule does not.
+  [1.85, 2.5, .4], // The drawn tread reaches further than the physics radius.
+  [1.55, -1.94, .35], // Both ends of this diagonal step are clear. The rear tyre catches him midway.
+])('uses the ordinary switch when tyres at %s block the step from (%s, %s)', async (scale, x, z) => {
+  const { car, rey, swap, slot, presentation } = await approachBuggy(scale, x, z)
+  expect(swap()).toBe(false)
+  expect(slot.current).toBe(car)
+  expect(presentation.materialize.begin).toHaveBeenCalledOnce()
+  expect(rey.rig.object.parent === car.object).toBe(false)
+})
+
+it.each(['water', 'missing ground', 'tilted ground', 'flooded axle'])('retires the parked car and its surfaces after a completed exit on %s', async hazard => {
+  const { car, rey, world, frame, sample, terrain, slot } = await besideBuggy(hazard === 'flooded axle' ? Math.PI / 12 : 0)
   const before = snapshot(rey), count = world.colliders.len()
+  const surfaces = rey.parkedSupport!.length
+  expect(surfaces).toBeGreaterThan(0)
   if (hazard === 'water') terrain.liquidHeightAt = () => 1
-  else terrain.heightAt = () => -4
+  else if (hazard === 'flooded axle') terrain.liquidHeightAt = () => -.18
+  else if (hazard === 'tilted ground') {
+    const axle = Math.abs(car.getWaterWheels()[0].z)
+    terrain.heightAt = (x, z) => .4 * car.object.worldToLocal(new T.Vector3(x, 0, z)).z / axle
+  } else terrain.heightAt = () => -4
   sample()
   frame()
   expect(snapshot(rey)).toEqual(before)
   expect(slot.current).toBe(rey)
-  expect(rey.parkedSupport).toBeUndefined()
+  expect.soft(rey.parkedSupport === undefined).toBe(true)
   expect.soft(car.object.parent === null).toBe(true)
-  expect(world.colliders.len()).toBeLessThan(count)
+  expect(world.colliders.len()).toBe(count - surfaces)
 })
 
 it.each([true, false])('checks the passenger detour around the rear (post present %s)', async blocked => {

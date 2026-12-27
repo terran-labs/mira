@@ -485,7 +485,7 @@ export function createVehicleSwapper(
         }
         if (boarding && presentation) {
           if (!boarding.entering) {
-            parked = new ParkedBuggy(boarding.car, game.world, boarding.rey, boarding.carSupported)
+            parked = new ParkedBuggy(boarding.car, game.world, boarding.rey, boarding.carSupported, boarding.wheels)
             game.scene.add(parked.car.object)
           }
           transfer = { look: new BuggyTransfer(boarding), presentation }
