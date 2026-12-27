@@ -26,7 +26,7 @@ import { geometryFromRaw } from './rawGeometry'
 import { CONIFER_VARIANTS, growVariant } from './coniferVariants'
 import { takePreparedVariants } from './coniferPrep'
 export { CONIFER_VARIANTS, coniferVariant, type ConiferKind, type ConiferVariantDef } from './coniferVariants'
-import { bakeImpostors, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
+import { bakeImpostorSteps, impostorGeometry, impostorMaterial, type ImpostorAtlas, type ImpostorUniforms, type TwigEdges } from './coniferImpostor'
 
 export const coniferHeroReach = defineParam({
   id: 'trees.coniferHeroReach', label: 'Full detail conifers out to, metres', group: 'Graphics', scope: 'client',
@@ -213,31 +213,36 @@ export function* coniferVariantSteps(deep = true): Generator<SliceStep, Built[]>
   return made
 }
 
-/** Only the four redwood pictures need untrimmed middle cards. Keep
- * those meshes just for the bake and reuse every other live mesh. */
 export function bakeForestPictures(renderer: THREE.WebGPURenderer, pictured: Built[], sprays: THREE.Texture,
   frame: number, upright?: readonly boolean[]): ImpostorAtlas {
-  const meshes = pictured.map((variant, i) => {
-    const { base, picture } = variant
-    if (picture) {
-      variant.picture = undefined
-      return geometryFromRaw(picture)
-    }
-    const def = CONIFER_VARIANTS[i]
-    return def.form === 'redwood' ? redwoodTree(def.age ?? 'giant', def.seed, 'bake') : base
-  })
+  return drain(forestPictureSteps(renderer, pictured, sprays, frame, upright, false))
+}
+
+/** Only the four redwood pictures need untrimmed middle cards. Keep
+ * those meshes just for the bake and reuse every other live mesh. */
+function* forestPictureSteps(renderer: THREE.WebGPURenderer, pictured: Built[], sprays: THREE.Texture,
+  frame: number, upright: readonly boolean[] | undefined, oneByOne: boolean): Generator<void, ImpostorAtlas> {
+  const own: THREE.BufferGeometry[] = []
+  const geometryOf = (i: number): THREE.BufferGeometry => {
+    const { base, picture } = pictured[i], def = CONIFER_VARIANTS[i]
+    if (!picture && def.form !== 'redwood') return base
+    pictured[i].picture = undefined
+    const mesh = picture ? geometryFromRaw(picture) : redwoodTree(def.age ?? 'giant', def.seed, 'bake')
+    own.push(mesh)
+    return mesh
+  }
   try {
     // Use the near pine's existing second faces to keep thin limbs in the
     // 64 px picture (#1136), alongside fitted variant widths (#1256).
     const pine = CONIFER_VARIANTS.findIndex(def => def.form === 'sierraPine')
     const shoots = pictured[pine]?.detail
-    return bakeImpostors(
-      renderer, meshes, sprays, frame, upright, undefined,
+    return yield* bakeImpostorSteps(
+      renderer, pictured.length, geometryOf, sprays, frame, upright, undefined,
       pictured.map((_, i) => !!CONIFER_VARIANTS[i].fitted),
-      shoots ? { index: pine, shoots } : undefined,
+      shoots ? { index: pine, shoots } : undefined, oneByOne,
     )
   } finally {
-    meshes.forEach((mesh, i) => { if (mesh !== pictured[i].base) mesh.dispose() })
+    for (const mesh of own) mesh.dispose()
   }
 }
 
@@ -424,16 +429,23 @@ export class ConiferForest {
 
   /** Bake (or reuse) the impostor atlas and build the one far draw. Call behind the cover, unless `picturesReady`. */
   bake(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true): void {
+    drain(this.bakeSteps(renderer, frame, prepare, views, receiveShadow, false))
+  }
+
+  /** The same for a forest already in view: one kind's pictures to a step. The whole trees stay until the last is done. */
+  *bakeSteps(renderer: THREE.WebGPURenderer, frame: number, prepare?: (material: THREE.MeshStandardNodeMaterial) => void, views: 2 | 3 = 3, receiveShadow = true,
+    oneByOne = true): Generator<void, void> {
     if (this.impostor) return
     const sprays = this.material.map!
     const key = this.pictureKey(frame, views)
     if (!impostorCache || impostorCache.key !== key) {
       impostorCache?.atlas.dispose()
       impostorCache?.material?.dispose()
+      impostorCache = undefined
       // Mesh-only variants, last in the table, take no block.
       const pictured = this.variants.filter(v => !v.meshOnly)
       const upright = this.grove ? pictured.map((_, v) => !!CONIFER_VARIANTS[v].upright) : undefined
-      const atlas = bakeForestPictures(renderer, pictured, sprays, frame, upright)
+      const atlas = yield* forestPictureSteps(renderer, pictured, sprays, frame, upright, oneByOne)
       // A variant with a far mesh is a picture only past its own reach.
       pictured.forEach((v, i) => { if (v.farReach > 0) atlas.variants[i].near = v.farReach })
       impostorCache = { key, atlas }

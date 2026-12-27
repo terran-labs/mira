@@ -878,7 +878,7 @@ export class ProceduralTerrain implements Terrain {
     else clearWaterLevelMap()
     yield
     this.trees = new Trees(game.scene, this.sampler, game.camera, game.world, true)
-    this.trees.setRenderer(() => game.renderer)
+    this.trees.setRenderer(() => game.renderer, () => game.worldInView === true && !game.isPreEntry?.())
     yield* this.trees.rebuildSteps()
     game.add(this.trees, 'Trees')
     yield
