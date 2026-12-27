@@ -6,6 +6,7 @@ import { MULE_DEER } from '../worldFauna/species'
 import { bearLegs, bearScale, elkLegs, elkScale } from './models'
 import { at, circle, lane, meadowStart, valley, type Point, type Site, type Habitat } from './habitat'
 import { RIDE } from './ride'
+import { along } from './pace'
 
 const bear: SpeciesSpec = {
   ...MULE_DEER, legs: bearLegs, radius: 1.24, shore: undefined,
@@ -49,6 +50,12 @@ function itinerary(seed: number, species: SpeciesSpec, scale: number, start: Poi
   const legs: CreatureLeg[] = []
   function travel(points: Point[], time: number, speed: number, to: number, gait = species.walk, backwards = false) {
     const path = trail(points)
+    // Clock the elk by metres of travel, including the climb. A walking
+    // calf already has that headroom below the pace of its running lap.
+    if (species.legs === elkLegs && (gait === trot || scale >= elkScale.cow)) {
+      path.ds /= along
+      path.length = path.ds * (path.n-1)
+    }
     if (backwards) for (let i = 0; i < path.n; i++) {
       path.hx[i] *= -1
       path.hz[i] *= -1

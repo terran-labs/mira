@@ -496,7 +496,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
     // Planted turns use an angular clock and have no ground speed.
     top: Math.max(group.aside!.pace * Math.sqrt(m.spec.scale), ...m.legs.filter(l => !l.still).map(l => l.speed)),
     reach: Math.hypot(1, .32) * .85 * m.spec.species.radius * m.spec.scale,
-    samples: 0, hits: 0, speedErrors: 0, steps: 0, peak: 0, atHz: 0, rate: 0, gap: Infinity, fastest: '',
+    samples: 0, hits: 0, speedErrors: 0, steps: 0, peak: 0, atHz: 0, rate: 0, gap: Infinity, fastest: '', slides: 0,
   }))
   const traffic = counters(), control = counters()
   const failures = new Set<string>()
@@ -542,6 +542,7 @@ it('keeps every elk within its gait and clear of cars, including across a room r
         }
         const checks = new Set(compareAt.map(t => Math.ceil(t*hz)))
         const before = group.members.map(() => new THREE.Vector3())
+        const prints = lead.frames.map(f => f.body.feet.map(foot => ({ ...foot, stance: 0 })))
         const start = detour ? hz : 0
         for (let k = start; k <= group.cycle * hz; k++) {
           const t = k/hz, cars = carsAt(t)
@@ -595,6 +596,13 @@ it('keeps every elk within its gait and clear of cars, including across a room r
               if (gap < 0 && !s.hits++) failures.add('contact ' + [label, i, hz, t, gap])
             }
             a.copy(root)
+            for (let j = 0; j < p.feet.length; j++) {
+              const foot = p.feet[j], prior = prints[i][j]
+              if (prior.stance && foot.stance && Math.hypot(foot.x-prior.x,foot.y-prior.y,foot.z-prior.z) > 1e-5) {
+                if (!s.slides++) failures.add('planted hoof ' + [label, i, j, hz, t])
+              }
+              prior.x = foot.x; prior.y = foot.y; prior.z = foot.z; prior.stance = foot.stance
+            }
             for (let j = 0; j < i; j++) {
               const b = lead.frames[j].body
               if (bodiesOverlap(p.x,p.z,p.hx,p.hz,s.reach/Math.hypot(1,.32),

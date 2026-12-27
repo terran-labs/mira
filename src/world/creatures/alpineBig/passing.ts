@@ -11,6 +11,7 @@ import { creaturePose, newCreaturePose, roundStep, seatOnPath, settlePose, stand
 import { visitPose, type CreatureVisit } from '../visit'
 import type { Frame } from './pose'
 import { crosses, meadowPassage, parked, travelSpeed } from './passage'
+import { along, support } from './pace'
 
 const key = CREATURE_PLANS.alpineElk
 
@@ -23,10 +24,13 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
   const progress = group.members.map(() => ({ time: NaN, delay: 0 }))
   const next = group.members.map(() => -Infinity)
   const radius = group.members.map(({ spec }) => .85 * spec.scale * spec.species.radius)
-  const trail = group.members.map(m => ({ t: NaN, phase: 0, x: 0, z: 0, hx: 1, hz: 0, path: plan,
-    speed: travelSpeed(group, m) }))
+  const trail = group.members.map((m, i) => {
+    const speed = travelSpeed(group, m)
+    return { t: NaN, phase: 0, x: 0, y: 0, z: 0, hx: 1, hz: 0, path: plan, speed, height: support(group, i, ground, speed) }
+  })
   const a = newCreaturePose(4), b = newCreaturePose(4)
-  const at = (t: number) => ({ ...group, phase: clock(t) - t % group.cycle })
+  const aside = group.aside && { ...group.aside, pace: group.aside.pace * along }
+  const at = (t: number) => ({ ...group, aside, phase: clock(t) - t % group.cycle })
 
   // Sweep the recorded walk itself, including its last step onto the round.
   // A driver can park after the room has already agreed to this detour.
@@ -55,7 +59,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
 
   function fits(trip: CreatureVisit, vehicles: readonly WorldPerson[]) {
     const i = trip.member, home = trip.rejoin ?? trip.home
-    if (Math.max(trip.out.speed, trip.back.speed) > trail[i].speed) return false
+    if (Math.max(trip.out.speed, trip.back.speed) > trail[i].speed * along) return false
     // A shortened repeat may end on another leg. Never cut back to it mid-stride.
     if (roundStep(group, i, clock(trip.end), b) ||
         Math.hypot(b.x - home.x, b.z - home.z, b.hx - home.hx, b.hz - home.hz) > 1e-5) return false
@@ -193,18 +197,20 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
     elk.lie *= 1 - ease
     elk.bugle *= 1 - ease
     elk.graze *= 1 - ease
+    return trip
   }
   // A vehicle can touch down or drift into a trail after we chose it.
   // Never cut across to another plan. Continue the actual leg on its
   // original prints, waiting if necessary, up to a matching position.
   function apply(i: number, t: number, frame: Frame, vehicles: readonly WorldPerson[], route?: CreaturePlan) {
-    playTrip(i, t, frame, vehicles, route)
+    const trip = playTrip(i, t, frame, vehicles, route)
     const last = trail[i], p = frame.body, dt = t-last.t
     let phase = clock(t), path = route ?? plan
+    if (p.moving) p.y = Math.min(p.y, last.height(path, trip ? progress[i].time : phase, trip))
     if (dt > 0 && dt <= 1) {
       const step = last.speed * dt + 1e-8
       const safe = () => {
-        if (Math.hypot(p.x-last.x, p.z-last.z) > step) return false
+        if (Math.hypot(p.x-last.x, p.y-last.y, p.z-last.z) > step) return false
         for (const v of vehicles) {
           if (!parked(v) || Math.abs(v.y - p.y) > 4) continue
           // Include the corners of the turned body, not only its nose.
@@ -217,6 +223,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
         phase = last.phase + dt
         path = last.path
         creaturePose(path, 0, i, phase, ground, p)
+        if (p.moving) p.y = Math.min(p.y, last.height(path, phase))
         if (!safe()) {
           phase = last.phase
           standPose(group.members[i], last, ground, p)
@@ -228,6 +235,7 @@ export function makeRoom(group: CreatureGroup, clock: (t: number) => number, gro
     last.phase = phase
     last.path = path
     last.x = p.x
+    last.y = p.y
     last.z = p.z
     last.hx = p.hx
     last.hz = p.hz

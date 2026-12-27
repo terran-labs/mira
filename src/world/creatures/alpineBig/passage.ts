@@ -212,6 +212,21 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
     dirty = true
     return true
   }
+  // Compare a drifting car with each print when the elk would reach
+  // that print. A departing driver need not keep the file at a stand.
+  function obstructs(v: WorldPerson, phase: number) {
+    return holds.some(h => {
+      if (!h) return false
+      if (clock(h.e.end) >= deadline) return true
+      const { legs } = h.member, walk = legs[legs.length-2], p = walk.path
+      for (let k = 0; k < p.n; k++) {
+        const dt = Math.max(0, walk.start + walk.pre + k*p.ds/walk.speed - phase)
+        if (crosses(v, size, radius(h.member)+.2+p.ds,
+          p.x[k] - (v.vx ?? 0)*dt, p.z[k] - (v.vz ?? 0)*dt)) return true
+      }
+      return false
+    })
+  }
   function reserve(t: number, phase: number, cutoff: number, car: WorldPerson, extending: boolean) {
     const room = creatureRoom()
     if (t < retry || (room && !room.speaksFor(car.id))) return
@@ -308,8 +323,9 @@ export function meadowPassage(group: CreatureGroup, ground: CreatureGround, size
       const start = first.start + first.pre + first.ramp
       if (!held && phase >= start && phase < first.start + span(first)) {
         reserve(t, phase, stopped.cutoff, cars[0], false)
-      } else if (held && holds.some(h => h && t >= h.renew)) {
-        reserve(t, phase, stopped.cutoff, cars[0], true)
+      } else if (held && t >= retry && holds.some(h => h && t >= h.renew)) {
+        const blocking = cars.find(v => obstructs(v, phase))
+        if (blocking) reserve(t, phase, stopped.cutoff, blocking, true)
       }
     }
     if (dirty) {
