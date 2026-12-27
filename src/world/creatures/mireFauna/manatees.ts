@@ -17,6 +17,7 @@ import { registerWildlifeSource } from '../../wildlifeRegistry'
 import { memberOf, type Whereabouts } from '../meet'
 import type { Gardeners } from '../waft/garden'
 import type { WorldFaunaContext } from '../worldFauna'
+import type { CastMember } from '../cast'
 import { keepsake } from '../keepsakes'
 import { FaunaBatch } from '../worldFauna/batch'
 import { BED_JOINTS, grazingBed } from './manateeBed'
@@ -223,7 +224,13 @@ function* build(made: { drop(): void }, ctx: WorldFaunaContext, waft?: Gardeners
     coat.dispose()
   }
   made.drop = dispose
-  const handle = { update, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
+  /** A stroke that spares them leaves them the world as it now is, for the next time the garden or the water moves. */
+  const stays: CastMember['stays'] = (after, spared) => {
+    if (!spared()) return false
+    ctx = after
+    return true
+  }
+  const handle = { update, stays, dispose, roots, bodies, whereabouts, triangles: batch.triangles, get home() { return home } }
   top.userData.fauna = handle
   update(0)
   return handle

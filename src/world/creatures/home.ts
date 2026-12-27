@@ -13,7 +13,7 @@ import { wrapCoord } from '../../../shared/wrap'
 import { drain, finished, type SliceStep } from '../../core/sliced'
 import { forestOccupancy } from '../terrain/forest'
 import type { TerrainData } from '../terrain/generate'
-import { sameValue } from '../terrain/groundTiles'
+import { GroundTiles, sameValue } from '../terrain/groundTiles'
 import { lavaSurfaceAt } from '../terrain/lava'
 import { madeGround, roadCame } from '../terrain/madeGround'
 import { ROAD_FLAT_HALF } from '../terrain/roadConstants'
@@ -80,6 +80,22 @@ export function* livesAtSteps<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>):
 export function staysHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, living: Home<T>): true | undefined {
   const now = living.asMade ? drain(madeHome(ctx, recipe, false)) : undefined
   return (now && sameValue(living.plan, now.plan)) || undefined
+}
+
+/** Discs of the ground a home stands on: x, z and radius, metres. */
+export type Grounds = readonly (readonly [x: number, z: number, radius: number])[]
+
+/** `HomeRecipe.stands` for a home that is its discs and nothing more. */
+export const allOf = (grounds: Grounds, untouched: Untouched): boolean => grounds.every(([x, z, radius]) => untouched(x, z, radius))
+
+/**
+ * Whether a family keeps its home through a stroke, for one that looks for it in play, long after it was mounted: what its
+ * search read was not noted (groundTiles.ts), so it is asked for the `grounds` it stands on. Any it was left on is still its home.
+ */
+export function keepsHome<T>(ctx: WorldFaunaContext, recipe: HomeRecipe<T>, home: Home<T>, grounds: Grounds, untouched: (asked: GroundTiles) => boolean): boolean {
+  const under = new GroundTiles(ctx.data.size)
+  for (const [x, z, radius] of grounds) under.cover(x, z, radius)
+  return untouched(under) || !!staysHome(ctx, recipe, home)
 }
 
 /**

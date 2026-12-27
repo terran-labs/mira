@@ -11,6 +11,7 @@ import { worldLavaAltitude } from '../../shared/params'
 import { wrapCoord } from '../../shared/wrap'
 import type { Game } from '../../src/core/Game'
 import { Arrival } from '../../src/world/creatures/arrival'
+import type { BigfootTrail } from '../../src/world/creatures/bigfootTrail'
 import { createCast, reshapeCast, type CastHandle } from '../../src/world/creatures/cast'
 import { DRYLAND_HOME } from '../../src/world/creatures/drylandFauna/plan'
 import { homeOf, type HomeRecipe } from '../../src/world/creatures/home'
@@ -18,6 +19,7 @@ import type { IceFaunaHandle } from '../../src/world/creatures/iceFauna'
 import { Keepsakes } from '../../src/world/creatures/keepsakes'
 import { MIRE_HOME } from '../../src/world/creatures/mireFauna/bank'
 import type { TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
+import type { Shore } from '../../src/world/creatures/tropicBirds/shore'
 import { TORTOISES } from '../../src/world/creatures/volcanicFauna/plan'
 import type { WorldFaunaContext } from '../../src/world/creatures/worldFauna'
 import { applyPlanet } from '../../src/world/planets'
@@ -27,7 +29,7 @@ import { fireBaseGround, fireLaid, fireSites, FIRE_BANK_MARGIN } from '../../src
 import { fireFootprint } from '../../src/world/terrain/fireFlora/plantFootprints'
 import { forestOccupancy } from '../../src/world/terrain/forest'
 import { generateTerrain, type GenerateOptions, type TerrainData } from '../../src/world/terrain/generate'
-import { NotingSampler, changedGround } from '../../src/world/terrain/groundTiles'
+import { NotingSampler, changedGround, type GroundTiles } from '../../src/world/terrain/groundTiles'
 import { lavaSurfaceAt } from '../../src/world/terrain/lava'
 import { LeadKeeper } from '../../src/world/terrain/leadKeeper'
 import { mireLaid, mireSites } from '../../src/world/terrain/mireFlora/grove'
@@ -188,6 +190,33 @@ it('plans the penguins, the seals and the foxes again where they are, with the b
   joined.dispose()
   next.dispose()
 }, 60_000)
+
+// These two look for their home in play, long after they were mounted, so nobody noted what ground they asked about.
+const LATE: [string, number, string, string, (one: unknown) => Spot | undefined][] = [
+  ['archipelago', 5, 'tropic-shore-birds', 'booby', one => (one as { plan(): Shore | undefined }).plan()?.park],
+  ['alpine', 6, 'alpine-bigfoot', 'bigfoot', one => (one as { trail?: BigfootTrail }).trail?.line],
+]
+it.each(LATE)('leaves those of %s %i who look for a home in play (%s) where they are until it is shaped itself', (planet, seed, id, animal, spotOf) => {
+  const { context, stroke } = world(planet, seed), cast = createCast(context())!
+  const one = (of: CastHandle) => of.living.find(({ family }) => family.id === id)!.member
+  const found = (of: CastHandle) => { one(of).whereabouts!(animal, 0); return spotOf(one(of)) }
+  const home = found(cast)
+  expect(home, 'a home to watch').toBeDefined()
+  const { x, z } = home!
+  const near = (moved: GroundTiles, scene = context()) => reshapeCast(cast, scene, asked => !moved.meets(asked))!
+  // A hill on the other side of the world.
+  let next = near(stroke(SCULPT.raise, { x: x + 900, z: z + 900 }, 20, 6))
+  expect(one(next), 'nobody was made again').toBe(one(cast))
+  expect(spotOf(one(next)), 'they never left').toEqual(home)
+  expect(found(createCast(context())!), 'and whoever joins now finds them there').toEqual(home)
+  // One on their own ground.
+  next = near(stroke(SCULPT.raise, { x, z }, 14, 9))
+  expect(one(next)).toBe(one(cast))
+  expect(spotOf(one(next)), 'they are gone from under it').toBeUndefined()
+  const other = found(next)
+  expect(other).not.toEqual(home)
+  expect(other).toEqual(found(createCast(context())!))
+}, 120_000)
 
 it('plans the homes on the Tropic sea bed again when the bed moves, with the bodies they have', () => {
   const { context, stroke } = world('archipelago', 5), scene = new THREE.Scene(), cast = createCast(context(scene))!

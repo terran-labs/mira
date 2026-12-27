@@ -140,6 +140,18 @@ export function besideValley(ctx: Pick<WorldFaunaContext, 'data' | 'clear'>, gro
     Math.hypot(wrapDelta(x, h.x, data.size), wrapDelta(z, h.z, data.size)) < h.radius + r)
 }
 
+/** The world as one family is given it: each keeps off the whole walking ground, detours too, of those mounted before it. */
+function besideTheValley(world: WorldFaunaContext, family: CastFamily, alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk']): WorldFaunaContext {
+  if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
+  const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
+  if (elk && family === BIGFOOT_CAST) taken.push(...elk.valley.plan.groups)
+  const { data, asMade } = world
+  return {
+    ...world, clear: besideValley(world, taken),
+    asMade: asMade && { ...asMade, clear: besideValley({ data: data.made ?? data, clear: asMade.clear }, taken) },
+  }
+}
+
 /**
  * Mount every family that suits the world. One family failing to build must not cost the world
  * its other animals, so a throw is logged and that family is skipped.
@@ -172,7 +184,7 @@ export function reshapeCast(old: CastHandle, ctx: WorldFaunaContext, spared: (as
   // All of them are asked: each may keep the world it is shown. One that planned again to answer read other ground than before.
   for (const one of old.living) {
     const { family, member } = one, now = ground?.ask(), here = () => !!one.asked && spared(one.asked)
-    const stays = member.stays?.(world, here, spared) ?? here()
+    const stays = member.stays?.(besideTheValley(world, family, old.alpine, old.elk), here, spared) ?? here()
     if (!stays) moved.add(one)
     if (now && !now.empty) {
       looked.set(family, now)
@@ -209,13 +221,7 @@ function* mount(ctx: WorldFaunaContext, suited: readonly CastFamily[], keep: Kee
   const arrival = ctx.arrival ?? new Arrival(ctx.data, ctx.sampler, ctx.clear, ctx.plants)
   let world: WorldFaunaContext = { ...ctx, arrival }
   let alpine: WorldFaunaHandle | undefined, elk: CastHandle['elk'], glacial: GlacialResidentsHandle | undefined, whole = false
-  // Let each family reserve its whole walking ground, including detours.
-  const habitatOf = (family: CastFamily): WorldFaunaContext => {
-    if (family !== ALPINE_BIG_CAST && family !== BIGFOOT_CAST) return world
-    const taken = alpine ? [...alpine.creatures.groups, ...alpine.smallCreatures.groups] : []
-    if (elk) taken.push(...elk.valley.plan.groups)
-    return { ...world, clear: besideValley(world, taken) }
-  }
+  const habitatOf = (family: CastFamily) => besideTheValley(world, family, alpine, elk)
   const made = (family: CastFamily) => {
     const habitat = habitatOf(family)
     // The tortoises chose their bank first. The glass flock must not land on their walk.

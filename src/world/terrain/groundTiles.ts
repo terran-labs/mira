@@ -30,6 +30,12 @@ export class GroundTiles {
     this.on[this.at(z) * SIDE + this.at(x)] = 1
   }
 
+  /** All the ground within `reach` metres of (x, z). */
+  cover(x: number, z: number, reach: number): void {
+    const step = this.size / SIDE, n = Math.ceil(reach / step)
+    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(i, j) * step < reach + step) this.mark(x + i * step, z + j * step)
+  }
+
   /** Every place in `other` too. */
   add(other: GroundTiles): this {
     for (let i = 0; i < this.on.length; i++) this.on[i] |= other.on[i]
@@ -197,8 +203,7 @@ export class NotingSampler extends HeightSampler {
   override note(x: number, z: number, reach = 0): void {
     if (!this.noting) return
     this.asked.mark(x, z)
-    const step = this.asked.size / SIDE, n = Math.ceil(reach / step)
-    for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) if (Math.hypot(i, j) * step < reach + step) this.asked.mark(x + i * step, z + j * step)
+    if (reach > 0) this.asked.cover(x, z, reach)
   }
   override heightAt(x: number, z: number): number {
     if (this.noting) this.asked.mark(x, z)

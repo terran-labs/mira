@@ -16,11 +16,13 @@ import { bigfootMaterials, bigfootSpecies, bigfootSteps } from './bigfoot'
 import { guardWalker } from './bigfootShield'
 import { bigfootPlacement, bigfootSeed, bigfootSliceMs, forestView, type BigfootTrail } from './bigfootTrail'
 import { bigfootWalker } from './bigfootWalker'
+import type { CastMember } from './cast'
+import { allOf, homeSteps, keepsHome, type Grounds, type Home, type HomeRecipe } from './home'
+import { keepsake } from './keepsakes'
 import { meetAnimal, planWay, planWhereabouts, type Whereabouts } from './meet'
 import { creaturePose } from './pose'
 import { applyCreatureLegs, applyCreaturePose } from './rig'
 import type { WorldFaunaContext } from './worldFauna'
-import { keepsake } from './keepsakes'
 import { FaunaBatch } from './worldFauna/batch'
 import { joint, randomStream } from './worldFauna/sculpt'
 
@@ -32,13 +34,26 @@ function forestWalkerSteps(ctx: WorldFaunaContext) {
   return orTakenBack(made => buildWalker(ctx, made))
 }
 
+/** All the ground he walks on, his way round a vehicle and back included. */
+function groundsOf({ group: { grid }, line, member }: BigfootTrail): Grounds {
+  if (grid) return [[grid.corner[0] + grid.n * grid.cell / 2, grid.corner[1] + grid.n * grid.cell / 2, grid.n * grid.cell / 2]]
+  return member.legs.flatMap(({ path: { x, z } }) => Array.from(x, (_, i) => [x[i], z[i], 6] as const)).concat([[line.x, line.z, 24]])
+}
+/** His walk, found in the world as it was made (home.ts): a hill raised elsewhere leaves him on it. */
+const TRAIL: HomeRecipe<BigfootTrail> = {
+  family: 'bigfoot', plan: bigfootPlacement,
+  stands: (trail, untouched) => allOf(groundsOf(trail), untouched),
+}
+
 function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   // A link needs a parking place before the cover lifts. Other visitors
   // can start driving while the same search runs in the background.
   let started = !ctx.game.worldInView && meetAnimal(flashSwitches.meet) === 'bigfoot'
   let introduced = false, disposed = false
-  let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined
-  const { game, data } = ctx, { scene, camera } = game
+  let trail: BigfootTrail | undefined, walker: ReturnType<typeof bigfootWalker> | undefined, home: Home<BigfootTrail> | undefined
+  // The world as it is now. He takes nobody's place in the first view, so he is not asked about it.
+  let now: WorldFaunaContext = { ...ctx, arrival: undefined }, { data } = ctx
+  const { game } = ctx, { scene, camera } = game
   const { size } = data
   const mobile = resolvedQualityProfile() === 'mobile'
   const top = new THREE.Group()
@@ -66,11 +81,12 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   game.add(warmUp, 'Bigfoot warm-up')
 
   function* search() {
-    const steps = bigfootPlacement(ctx)
-    while (!disposed) {
+    const here = now, steps = homeSteps(here, TRAIL)
+    while (!disposed && here === now) {
       const step = steps.next()
       if (step.done) {
-        trail = step.value
+        home = step.value
+        trail = home.plan
         if (trail) walker = bigfootWalker(trail, size)
         return
       }
@@ -158,6 +174,21 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
     batch.sync()
   }
 
+  /** After a brush stroke (#542). Where his own walk was shaped he looks for another, and waits for it out of sight. */
+  const stays: CastMember['stays'] = (after, _spared, untouched) => {
+    now = { ...after, arrival: undefined }
+    data = after.data
+    if (!started || (home && keepsHome(now, TRAIL, home, trail ? groundsOf(trail) : [], untouched))) return true
+    home = trail = walker = undefined
+    started = introduced = false
+    guards.leave()
+    if (root.visible) {
+      root.visible = false
+      batch.sync()
+    }
+    return true
+  }
+
   function dispose() {
     if (disposed) return
     disposed = true
@@ -176,7 +207,7 @@ function* buildWalker(ctx: WorldFaunaContext, made: { drop: () => void }) {
   const handle = {
     get trail() { return trail },
     get walker() { return walker },
-    root, update, whereabouts, dispose, triangles: batch.triangles,
+    root, update, whereabouts, stays, dispose, triangles: batch.triangles,
   }
   top.userData.fauna = handle
   return handle
