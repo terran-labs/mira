@@ -2768,7 +2768,7 @@ export class ProceduralTerrain implements Terrain {
    * somebody at Fire's tortoises could be seated against a tree (25 December 2026).
    */
   meetClear(x: number, z: number, r: number): boolean {
-    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r)) return false
+    if (this.faunaClear?.(x, z, r) === false || plantedSolidWithin(x, z, r) || this.grottos.solidWithin(x, z, r) || this.seabed.kelpWithin(x, z, r)) return false
     const size = this.wrapSize
     const within = (ox: number, oz: number, radius: number) =>
       Math.hypot(size ? wrapDelta(x, ox, size) : ox - x, size ? wrapDelta(z, oz, size) : oz - z) < r + radius
@@ -2780,10 +2780,12 @@ export class ProceduralTerrain implements Terrain {
   /** What a link's start asks of this world: its own answers, nothing kept. */
   private meetGround(): MeetGround {
     const up = new THREE.Vector3()
+    const rawVis = params.get('water.underVisibility')?.value
     return {
       heightAt: (x, z) => this.heightAt(x, z), liquidHeightAt: (x, z) => this.liquidHeightAt(x, z),
       lavaAt: (x, z) => this.liquidKindAt(x, z) === 'lava', upAt: (x, z) => this.normalAt(x, z, up).y,
       clear: (x, z, r) => this.meetClear(x, z, r), size: this.wrapSize, sunAt: (x, z) => sunWhere(x, z, this.wrapSize),
+      ...(typeof rawVis === 'number' && Number.isFinite(rawVis) ? { waterVisibility: rawVis } : {}),
     }
   }
 

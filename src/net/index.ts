@@ -3283,19 +3283,20 @@ export class NetClient implements System {
     this.stats.heartbeats++
   }
 
-  private probePlayerMaterialization(x: number, z: number): MaterializationSurface | null {
+  private probePlayerMaterialization(x: number, z: number, underwater = false): MaterializationSurface | null {
     const terrain = this.ctx.terrain
     if (!terrain.wrapSize && (Math.abs(x) > terrain.size / 2 - 3 || Math.abs(z) > terrain.size / 2 - 3)) return null
     const ground = terrain.heightAt(x, z)
     if (!Number.isFinite(ground)) return null
-    const floats = this.kind === 'hovercraft' || this.kind === 'jet'
+    const floats = !underwater && (this.kind === 'hovercraft' || this.kind === 'jet')
     if (terrain.liquidKindAt?.(x, z) === 'lava') return null
     // An ice floe (#1019) is footing for anything, wheels too, though the water round it is not.
     const slab = terrain.floeTopAt?.(x, z) ?? -Infinity
-    if (slab > ground) return { surfaceY: slab, baseY: slab + this.ctx.player.restHeight() }
+    if (!underwater && slab > ground) return { surfaceY: slab, baseY: slab + this.ctx.player.restHeight() }
     const liquid = terrain.liquidHeightAt?.(x, z) ?? -Infinity
     const flooded = Number.isFinite(liquid) && liquid > ground + 0.15
-    if (!floats && (flooded || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
+    if (underwater && !flooded) return null
+    if (!floats && ((!underwater && flooded) || (terrain.normalAt?.(x, z, this.spotNormal)?.y ?? 1) < 0.65)) return null
     const surfaceY = floats ? Math.max(ground, Number.isFinite(liquid) ? liquid : -Infinity) : ground
     return { surfaceY, baseY: surfaceY + this.ctx.player.restHeight() }
   }
@@ -3347,7 +3348,11 @@ export class NetClient implements System {
     // (#1201). Only the next state says so: the car's own count would also let go of the camera a link has placed.
     this.lastPlayerTeleportSeq = (this.ctx.player.teleportSeq ?? 0) - 1
     const wrap = this.ctx.terrain.wrapSize ?? 0
-    const padSpot = { x: pad.position.x, y: this.ctx.terrain.heightAt(pad.position.x, pad.position.z) + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading }
+    const padGround = this.ctx.terrain.heightAt(pad.position.x, pad.position.z)
+    const padLiquid = this.ctx.terrain.liquidHeightAt?.(pad.position.x, pad.position.z) ?? -Infinity
+    const underwater = Number.isFinite(padGround + padLiquid) && padLiquid > padGround + 0.15 &&
+      pad.position.y < padLiquid && this.ctx.terrain.liquidKindAt?.(pad.position.x, pad.position.z) !== 'lava'
+    const padSpot = { x: pad.position.x, y: padGround + this.ctx.player.restHeight(), z: pad.position.z, heading: pad.heading }
     const places = this.besideStart ?? this.ctx.terrain.arrivalPlaces?.()
     const effective: MaterializationOccupant[] = [...occupants]
     const unheard = this.unheardEarlierHumans(seen)
@@ -3355,7 +3360,7 @@ export class NetClient implements System {
       const prior = resolveMaterializationSpot({
         pad: padSpot,
         occupants: effective,
-        probe: (x, z) => this.probePlayerMaterialization(x, z),
+        probe: (x, z) => this.probePlayerMaterialization(x, z, underwater),
         allowStackAboveBots: false,
         wrapSize: wrap,
         slot: Number.isFinite(unheard[i].slot) ? unheard[i].slot : i,
@@ -3367,7 +3372,7 @@ export class NetClient implements System {
     const resolved = resolveMaterializationSpot({
       pad: padSpot,
       occupants: effective,
-      probe: (x, z) => this.probePlayerMaterialization(x, z),
+      probe: (x, z) => this.probePlayerMaterialization(x, z, underwater),
       allowStackAboveBots: false,
       wrapSize: wrap,
       slot: this.slot,
@@ -3378,6 +3383,11 @@ export class NetClient implements System {
       this.ctx.player.teleport(pos, resolved.heading)
       if (resolved.spill) this.ctx.player.body.setLinvel(resolved.spill, true)
       return pos
+    }
+    if (underwater) {
+      const seabed = new THREE.Vector3(pad.position.x, padGround + this.ctx.player.restHeight(), pad.position.z)
+      this.ctx.player.teleport(seabed, pad.heading)
+      return seabed
     }
     const humans = effective.filter(o => o.human)
     for (let attempt = 0; attempt < 16; attempt++) {
