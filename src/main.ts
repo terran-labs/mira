@@ -1244,6 +1244,7 @@ async function main(): Promise<void> {
       for (const [id, r] of net.remotes) { const p = r.vehicle.body.translation(); yield { id, x: p.x, y: p.y, z: p.z } }
     },
     towed: () => Boolean(net?.bungee.mine?.mover),
+    quiet: () => linkHold?.held === true,
   })
   game.add(whaleSharks, 'Whale sharks')
   // Ice floes adrift in a frozen sea's open water (issue 1019): every vehicle stands on them and tips them.
