@@ -77,6 +77,20 @@ describe('on the stand', () => {
     }
   })
 
+  // The carrier's trunk was offered as an animal, and penguins of a longer file than this world has, who are never drawn.
+  it('offers only animals that live there', async () => {
+    const offered = async (id: string) => {
+      const model = await standAnimal(anyOf(CAST.find(family => family.id === id)!))
+      stood.push(model)
+      return model.choices!().find(each => each.id === 'who')!.options.map(({ value }) => value)
+    }
+    const yetis = await offered('glacial-residents'), ice = await offered('glacial-ice')
+    expect(yetis).toContain('Yeti carrying its child')
+    expect(yetis).not.toContain('Yeti stance')
+    expect(ice).toContain('Penguin 0.0')
+    expect(ice.filter(name => name.startsWith('Lead penguin 0.')).length).toBeLessThan(8)
+  })
+
   // An animal that had landed once stood just below its picture, which had been framed on its flight.
   it.each(FRAMED)('$name is all in the picture as each thing it does begins, on a desktop and on a phone', async animal => {
     const model = await standAnimal(animal), at = new THREE.Vector3(), looks = towards(FIRST.yaw, FIRST.pitch, new THREE.Vector3()), cut: string[] = []

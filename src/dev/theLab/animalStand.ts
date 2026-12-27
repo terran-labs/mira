@@ -231,23 +231,42 @@ function drawnBy(scene: THREE.Object3D): Map<string, THREE.Object3D> {
     while (root.parent && root.parent !== node.parent) root = root.parent
     if (root.name) roots.add(root)
   })
-  // Those who share a name are counted.
-  for (const root of roots) for (let n = 1; ; n++) {
+  // Those who share a name are counted. What hangs under another of them is a part of that one: the trunk of a Yeti.
+  const part = (node: THREE.Object3D | null) => { while (node && !roots.has(node)) node = node.parent; return node !== null }
+  for (const root of roots) if (!part(root.parent)) for (let n = 1; ; n++) {
     const name = n > 1 ? `${root.name}, number ${n}` : root.name
     if (!named.has(name)) { named.set(name, root); break }
   }
   return named
 }
 
+/** Those of a family who really live in its world. A family builds bodies for the largest it can be, and the spare ones never go out. */
+function outAndAbout({ run, camera }: Awaited<ReturnType<typeof mountFamily>>, named: ReadonlyMap<string, THREE.Object3D>): string[] {
+  const met = new Set<string>()
+  for (let t = EPOCH; t < EPOCH + 120 && met.size < named.size; t += 30) {
+    const places: THREE.Vector3[] = [camera.position.clone()]
+    run(t)
+    forEachWildlife((x, y, z) => { places.push(new THREE.Vector3(x, y + 3, z)) })
+    for (const at of places) {
+      camera.position.copy(at)
+      camera.updateMatrixWorld()
+      run(t)
+      for (const [name, root] of named) if (shown(root)) met.add(name)
+    }
+  }
+  return [...named.keys()].filter(name => met.has(name))
+}
+
 async function mount(chosen: Animal, phone: boolean): Promise<Live> {
-  const family = await mountFamily(chosen.family, chosen.world, phone), named = drawnBy(family.scene), names = [...named.keys()]
+  const family = await mountFamily(chosen.family, chosen.world, phone), named = drawnBy(family.scene), names = chosen.other ? outAndAbout(family, named) : []
   const animal = chosen.body || !names.length ? chosen : chosen.other!(names[0])
   try {
     const live = stand(animal, family, named), { moments: [first], sampler } = live
     if (!first) throw new Error(`${animal.name} does nothing the stand can show`)
     if (animal.lives) return { ...live, names, animal }
     const { x, y, z } = live.life.at(EPOCH + first.at), earth = sampler.heightAt(x, z), sea = sampler.data.settings.dry > 0 ? -Infinity : seaLevel()
-    const lives = earth < sea && y < sea - .2 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air'
+    // One that swims comes up to breathe, and one that wades is on its feet.
+    const lives = earth < sea - 1 && y < sea + 1 ? 'water' : y - Math.max(earth, floor(animal)) < 1 ? 'land' : 'air'
     return { ...live, names, animal: { ...animal, lives } }
   } catch (error) { family.cast.dispose(); throw error }
 }
