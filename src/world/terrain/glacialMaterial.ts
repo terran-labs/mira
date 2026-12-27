@@ -12,8 +12,14 @@ import { fastNoise3 } from '../../core/shaderF16'
 // `held` is the share of snow and ice, which take light a little past the terminator and glow
 // where a low sun skims them (#430), or null where that is left out (a phone up to High).
 class IceLighting extends SubsurfaceLighting {
-  constructor(private readonly reflection: GroundNode, held: GroundNode | null) {
+  constructor(private readonly reflection: GroundNode, held: GroundNode | null, private readonly fill: GroundNode) {
     super(held ? held.mul(SNOW_SHARE) : null, SNOW_TINT, true)
+  }
+
+  /** Only the sky's light takes the dusk's blue: the sun's own light was added in `direct`. */
+  override indirect(builder: THREE.NodeBuilder): void {
+    super.indirect(builder)
+    ;(builder as unknown as { context: { reflectedLight: { indirectDiffuse: GroundNode } } }).context.reflectedLight.indirectDiffuse.mulAssign(this.fill)
   }
 
   override direct(input: GroundNode, builder: THREE.NodeBuilder): void {
@@ -158,18 +164,35 @@ const windDrifts = (at: GroundNode, cover: GroundNode, foot: GroundNode, lean: b
 
 /**
  * Glacial's terrain-only finish. The mask follows the CPU atlas sampler, including across wraps.
- * `noises` is the shared broad, mid and fine noise, `hollow` the baked cavity, `at` the ground's
- * place for its noise in metres and `foot` the metres a pixel spans.
+ * `noises` is the shared broad, mid and fine noise, `hollow` the baked cavity, `at` the ground's place
+ * for its noise in metres, height and all, and `foot` the metres a pixel spans. `slope` is the land's
+ * own, not the drawn triangle's (clipmapField.ts `nativeSlope`).
  */
 export function glacialSurface(
   uv: GroundNode, phases: GroundNode, normal: GroundNode, toEye: GroundNode, sun: GroundNode, land: GroundNode,
-  noises: GroundNode, hollow: GroundNode, at: GroundNode, foot: GroundNode, lean: boolean,
+  noises: GroundNode, hollow: GroundNode, at: GroundNode, foot: GroundNode, lean: boolean, slope: GroundNode,
 ) {
   const field = GLACIAL_FIELD
   const signals = glacialSignals(uv, phases, land).toVar()
   const regolith = noises.yz
-  const held = glacialHoldNode(float(1).sub(vec3(normal).y), noises.x, noises.y, noises.z, hollow).toVar()
+  const held = glacialHoldNode(slope, noises.x, noises.y, noises.z, hollow).toVar()
   const ice = signals.x.mul(held).toVar(), snow = signals.y.mul(held).toVar()
+
+  const bareRock = float(land).mul(float(1).sub(held)).toVar()
+
+  // Slate splits level. x is its shelves, a hand to a forearm thick, which also catch the snow on a cliff;
+  // y its leaves, two fingers thick, for a face at arm's length. Each goes before a pixel can span it.
+  const slate = Fn(() => {
+    const out = vec2(0).toVar()
+    If(bareRock.greaterThan(0.001).and(foot.lessThan(0.30)), () => {
+      const q = vec3(at).toVar()
+      out.x.assign(float(fastNoise3(q.mul(vec3(0.45, 3.1, 0.45)))).mul(float(1).sub(smoothstep(0.09, 0.30, foot))))
+      if (!lean) If(foot.lessThan(0.045), () => {
+        out.y.assign(float(fastNoise3(q.mul(vec3(1.4, 15, 1.4)).add(7.3))).mul(float(1).sub(smoothstep(0.014, 0.045, foot))))
+      })
+    })
+    return out
+  })().toVar()
 
   const layers = Fn(() => {
     const flow = signals.w.mul(7).add(signals.z.mul(5)).toVar()
@@ -294,7 +317,11 @@ export function glacialSurface(
   // The Moon palette supplies the rock's grey, varied by the shared terrain noise and cooled to slate (#1441).
   const tone = glacialRock(land, regolith)
   const grainHeight = regolith.x.mul(0.18).add(regolith.y.mul(0.13)).mul(float(land).sub(ice).sub(snow)).mul(0.25)
-  const drifts = windDrifts(at, snow, foot, lean)
+  const drifts = windDrifts(vec3(at).xz, snow, foot, lean)
+  const slateRelief = slate.x.mul(0.035).add(slate.y.mul(0.007)).mul(bareRock)
+  const low = smoothstep(GLACIAL_GROUND.duskFrom[0], GLACIAL_GROUND.duskFrom[1], float(sun.y))
+    .mul(float(1).sub(smoothstep(GLACIAL_GROUND.duskGone[0], GLACIAL_GROUND.duskGone[1], float(sun.y))))
+  const fill = mix(vec3(1), vec3(...GLACIAL_GROUND.duskFill), low.mul(float(held).mul(land).add(bareRock.mul(0.5)))).toVar()
   // The Moon's craters stay under the snow as soft bowls, their rims a shade paler and their floors a shade bluer.
   const snowColour = glacialSnowColour(normal, sun, noises.x, noises.y, noises.z, hollow)
     .mul(float(1).add(rock.y.mul(0.35)).add(drifts.y.mul(0.03)).sub(0.015)).min(1).toVar()
@@ -304,8 +331,9 @@ export function glacialSurface(
     held: ice.add(snow).toVar(),
     iceColour,
     snowColour,
-    relief: rock.x.add(grainHeight).add(drifts.x).add(layers.z.mul(ice)),
-    rockTint: tone.tint.add(rock.y),
+    relief: rock.x.add(grainHeight).add(drifts.x).add(layers.z.mul(ice)).add(slateRelief),
+    slate,
+    rockTint: tone.tint.add(rock.y).add(slate.x.mul(0.10).add(slate.y.mul(0.13)).mul(bareRock)),
     rockBalance: tone.balance,
     rockCoverage: land,
     rockRoughness: tone.roughness,
@@ -314,7 +342,7 @@ export function glacialSurface(
     facet: flecks.w.mul(ice).mul(0.1),
     snowRoughness: GLACIAL_SNOW_ROUGHNESS,
     setupLightingModel: Object.assign(
-      () => new IceLighting(flecks.xyz.mul(ice), lean ? null : ice.add(snow)),
+      () => new IceLighting(flecks.xyz.mul(ice), lean ? null : ice.add(snow), fill),
       // true only if direct() adds nothing where NdotL <= 0: the snow's glow does.
       { frontFacesOnly: lean },
     ),

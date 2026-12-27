@@ -2937,20 +2937,28 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
   let curDrift: GroundNode | null = null
   let curSnowIndent: GroundNode | null = null
 
+  let glacialSlope: GroundNode = terrainSlope
   /**
-   * Thin snow on a Glacial cliff: a cap on the top of each bed, broken along its length, and powder caught in the
-   * rock just past where the ground stops holding (#1441). Drawn only: it is not cover, and nothing underfoot reads it.
+   * Thin snow on a Glacial cliff: a cap along the top of each bed, broken along its length, and powder on the slate's
+   * shelves just past where the ground stops holding (#1441). A cap is measured in metres down from the bed's top, so a
+   * thick bed wears no thicker a cap. Drawn only: it is not cover, and nothing underfoot reads it.
    */
-  const ledgeSnow = (land: GroundNode, withGeo: boolean): GroundNode => Fn(() => {
+  const ledgeSnow = (land: GroundNode, shelves: GroundNode, withGeo: boolean): GroundNode => Fn(() => {
     const out = float(0).toVar()
-    const slope = terrainSlope.toVar(), grain = float(mid).mul(0.6).add(float(fine).mul(0.5)).toVar()
-    const bed = withGeo ? vec4(curGeo.bed).toVar() : null, parting = withGeo ? float(vec4(curGeo.mark).z).toVar() : null
+    const slope = float(glacialSlope).toVar(), grain = float(mid).mul(0.6).add(float(fine).mul(0.5)).toVar()
+    const bed = withGeo ? vec4(curGeo.bed).toVar() : null, thick = withGeo && curGeo.state ? float(vec4(curGeo.state).z).toVar() : float(1)
     If(land.greaterThan(0.001).and(slope.greaterThan(0.2)).and(slope.lessThan(0.86)), () => {
-      const cling = smoothstep(0.05, 0.6, grain.add(bakedCavity.max(0).mul(0.4))).mul(float(1).sub(smoothstep(0.38, 0.58, slope))).mul(0.55)
+      const shelf = float(shelves).toVar()
+      const steeper = slope.sub(0.40).max(0).mul(2.6)
+      const cling = smoothstep(0.02, 0.24, shelf.add(grain.mul(0.45)).add(bakedCavity.max(0).mul(0.3)).sub(steeper))
+        .mul(float(1).sub(smoothstep(0.42, 0.62, slope))).mul(0.55)
       out.assign(cling)
-      if (bed && parting) {
-        const cap = smoothstep(0.62, 0.9, bed.x.fract()).mul(bed.y).mul(bed.z).mul(float(1).sub(parting))
-          .mul(smoothstep(-0.4, 0.3, grain)).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
+      if (bed) {
+        const below = float(1).sub(bed.x.fract()).mul(geologyRock.x).mul(thick)
+        const depth = smoothstep(-0.6, 0.7, grain).mul(0.26).add(0.12).add(shelf.mul(0.09)).max(worldFoot.mul(1.1)).toVar()
+        const cap = float(1).sub(smoothstep(depth.mul(0.72), depth.mul(1.06).add(worldFoot.mul(0.6)), below))
+          .mul(bed.y).mul(bed.z)
+          .mul(smoothstep(-0.30, -0.06, grain.add(shelf.mul(0.35)))).mul(float(1).sub(smoothstep(0.68, 0.86, slope))).mul(0.6)
         out.assign(max(out, cap))
       }
       out.mulAssign(land)
@@ -3329,7 +3337,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       }
       if (glacial) {
         out.mulAssign(glacial.rockTint).mulAssign(glacial.rockBalance)
-        out.assign(glacialLand(out, glacial.snowColour, glacial.iceColour, glacial.snow, glacial.ice, ledgeSnow(glacial.rockCoverage, withGeo)))
+        out.assign(glacialLand(out, glacial.snowColour, glacial.iceColour, glacial.snow, glacial.ice, ledgeSnow(glacial.rockCoverage, glacial.slate.x, withGeo)))
         if (shadeCover) out.assign(shadeCover(p, out))
       }
       if (drift) out.mulAssign(float(1).add(drift.y.mul(drift.z)))
@@ -4033,6 +4041,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
     curKalraithObs,
     curBadlandsProv,
     curGlacial,
+    glacialSlope,
     curDrift,
     curSnowIndent,
     curKerbMarkerEmissive,
@@ -4084,6 +4093,7 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       curKalraithObs = saved.curKalraithObs
       curBadlandsProv = saved.curBadlandsProv
       curGlacial = saved.curGlacial
+      glacialSlope = saved.glacialSlope
       curDrift = saved.curDrift
       curSnowIndent = saved.curSnowIndent
       curKerbMarkerEmissive = saved.curKerbMarkerEmissive
@@ -4165,10 +4175,16 @@ export function createTerrainMaterial(clipmap?: ReturnType<import('./clipmapFiel
       const naturalLand = biomeGlacial
         ? smoothstep(0, 1, aboveSea).mul(float(1).sub(max(curRoadPad.paved, curRoadPad.padShoulder)).clamp(0, 1))
         : null
+      // Between level ground and a wall, read the land's own slope: the drawn triangle's would cut the snow's edge into teeth.
+      glacialSlope = naturalLand && clipmap ? Fn(() => {
+        const s = float(terrainSlope).toVar()
+        If(naturalLand.greaterThan(0.001).and(s.greaterThan(0.01)).and(s.lessThan(0.92)), () => { s.assign(mix(s, clipmap.nativeSlope(p.xz), clipmap.native)) })
+        return s
+      })().toVar() : terrainSlope
       curGlacial = naturalLand
         ? glacialSurface(
           p.xz.mul(uInvWorldSize), uGlacialPhases, surfaceNormal, cameraPosition.sub(p),
-          sunDir, naturalLand, vec3(big, mid, fine), bakedCavity, pN.xz, worldFoot, leanMobile,
+          sunDir, naturalLand, vec3(big, mid, fine), bakedCavity, pN, worldFoot, leanMobile, glacialSlope,
         )
         : null
       const curSnowNode = biomeSnow ? base.snow : null
