@@ -16,6 +16,8 @@ interface CampFireOptions {
   /** Width of the wrapping world. Omit in a non-wrapping model scene. */
   worldSize?: number
   surface?: SnowSurface
+  /** The cave can light residents before it has any scenery. */
+  light?: ReturnType<typeof fireLight>
   /** The stones at each distance, when they were made beforehand (`hearthSteps`). */
   stones?: readonly THREE.BufferGeometry[]
 }
@@ -42,10 +44,9 @@ const looks = {
  * before their covered draw. Include the hidden levels below root in prewarm.
  * Commit the camp transform before update so its light follows the nearest copy.
  */
-export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes }: CampFireOptions) {
-  const root = new THREE.Group()
+export function createCampFire({ seed, mobile, ground, worldSize = 0, surface, stones: shapes, light = fireLight(new THREE.Group(), worldSize) }: CampFireOptions) {
+  const { root } = light
   root.name = 'Yeti hearth'
-  const light = fireLight(root, worldSize)
   const gas = livePlume()
   const fuel = new THREE.MeshStandardNodeMaterial({
     name: 'Weathered hearth and char', roughness: .92, vertexColors: true,

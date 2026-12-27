@@ -167,7 +167,7 @@ export function fireLight(root: THREE.Group, worldSize: number) {
   }
 
   return {
-    warm, warmth, tint, source,
+    root, warm, warmth, tint, source,
     update(height: number, strength: number, green: number, blue: number) {
       source.value.set(0, height, 0).applyMatrix4(root.matrixWorld)
       for (let obj: THREE.Object3D | null = root; obj; obj = obj.parent) {

@@ -16,6 +16,7 @@ import { nightAmount, solarCoordinates, sunDirection, type Vec3 } from '../sky/s
 import { sunAzimuth, sunTilt } from '../sky/skyParams'
 import { addFootprints } from './footprints'
 import { createCampFire, hearthSteps } from './fire'
+import { fireLight } from './fire/warmth'
 import { createContactShadows } from './contactShadows'
 import { hideGathering, showGathering } from './gathering'
 import { createYetiSpeechCue, createYetiSpeechEmitter, yetiGlyph } from './language'
@@ -57,17 +58,22 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const stones = yield* hearthSteps({ seed, mobile, ground })
   const homeCavern = findYetiHomeCavern(data)
   const sanctuary = homeCavern?.yetiSanctuary
-  // Build the occluded interior Yeti cave village immediately for tests / close arrivals,
-  // and defer distant caves (e.g. 807 m away on Glacial 526290) into warmCpuDuringBatch
-  // (overlapping async GPU shader compilation) with a synchronous proximity fallback (#1424).
+  // Only close arrivals need the village under cover. The surface camp can be
+  // visible while the cave is still hundreds of metres away.
+  const nearHall = (x: number, z: number) => sanctuary && Math.hypot(
+    nearestImage(sanctuary.hearthX, x, size) - x, nearestImage(sanctuary.hearthZ, z, size) - z,
+  ) < 320
   const initialEye = game.camera?.position
   const pad = data.layout?.spawns?.[0]
   const refX = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.x : (pad?.x ?? 0)
   const refZ = initialEye && (initialEye.x !== 0 || initialEye.z !== 0) ? initialEye.z : (pad?.z ?? 0)
-  const nearInitial = !sanctuary || typeof game.add !== 'function' || !Number.isFinite(refX + refZ)
-    || Math.hypot(nearestImage(sanctuary.hearthX, refX, size) - refX, nearestImage(sanctuary.hearthZ, refZ, size) - refZ) < 320 * faunaRange.value
-  let caveVillage: YetiCaveVillageHandle | null = nearInitial ? yield* caveVillageSteps(ctx, family) : null
-  let caveVillageWork: Generator<SliceStep, YetiCaveVillageHandle | null> | null = nearInitial || !sanctuary ? null : caveVillageSteps(ctx, family)
+  const caveLight = sanctuary ? fireLight(new THREE.Group(), size) : undefined
+  let caveVillageWork = sanctuary ? caveVillageSteps(ctx, caveLight) : null
+  let caveVillage: YetiCaveVillageHandle | null = null
+  if (caveVillageWork && (!game.add || !Number.isFinite(refX + refZ) || nearHall(refX, refZ))) {
+    caveVillage = yield* caveVillageWork
+    caveVillageWork = null
+  }
   let releaseHiddenWarm: (() => void) | null = null
   const camp = new THREE.Group()
   camp.name = 'Yeti camp'
@@ -95,6 +101,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   fire.warm(objects.root, 13)
   fire.warm(celebration.root, 13)
   fire.warm(family.group)
+  // Both lights must be in the coat, gloss and knit graphs at discovery.
+  // Mounting the cave later only changes uniforms, never these materials.
+  caveLight?.warm(family.group, 22)
   const prints = addFootprints(camp, ctx, plan, home.group?.members ?? [],
     game.backend === 'webgpu', fire.warmth, family.plans)
   markStaticCurveTree(camp)
@@ -104,23 +113,6 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   // the hearth only changes uniforms on materials prepared at entry.
   const meshes: THREE.Mesh[] = []
   camp.traverse(node => { if (node instanceof THREE.Mesh) meshes.push(node) })
-  const mountCaveVillage = (built: YetiCaveVillageHandle | null, late: boolean) => {
-    if (!built) return
-    if (disposed) { built.dispose(); return }
-    caveVillage = built
-    caveVillage.mount()
-    meshes.push(...caveVillage.meshes)
-    if (late) {
-      releaseHiddenWarm?.()
-      releaseHiddenWarm = game.warmHiddenMeshes?.([...caveVillage.meshes]) ?? null
-    }
-  }
-  const ensureCaveVillage = (late: boolean) => {
-    if (!caveVillageWork) return
-    const work = caveVillageWork
-    caveVillageWork = null
-    mountCaveVillage(drain(work), late)
-  }
   if (caveVillage) {
     caveVillage.mount()
     meshes.push(...caveVillage.meshes)
@@ -128,19 +120,6 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
   const warm = {
     precompileMeshes: () => meshes,
     precompileQualityMeshes: () => meshes,
-    warmCpuDuringBatch: async (yieldFrame: (label: string) => Promise<void>) => {
-      if (!caveVillageWork || disposed) return
-      const work = caveVillageWork
-      while (!disposed && caveVillageWork === work) {
-        const next = work.next()
-        if (next.done) {
-          caveVillageWork = null
-          mountCaveVillage(next.value, true)
-          return
-        }
-        await yieldFrame('Building Yeti village')
-      }
-    },
     dispose() {},
   }
   game.add?.(warm, 'Yeti camp warm-up')
@@ -169,6 +148,24 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       camp.updateMatrixWorld(true)
       placed = true
     }
+    if (caveVillageWork && residentsOn.value > 0) {
+      // A meet link can move the camera before play. Otherwise build one
+      // slice per update in play, then discover hidden surfaces across frames.
+      const close = nearHall(eye.x, eye.z)
+      if (close || (game.worldInView && seconds > 0)) {
+        let next = caveVillageWork.next()
+        while (close && !next.done) next = caveVillageWork.next()
+        if (next.done) {
+          caveVillageWork = null
+          caveVillage = next.value
+          if (caveVillage) {
+            caveVillage.mount()
+            meshes.push(...caveVillage.meshes)
+            if (game.worldInView) releaseHiddenWarm = game.warmHiddenMeshes([...caveVillage.meshes])
+          }
+        }
+      }
+    }
     const distance = Math.hypot(x - eye.x, hearth.y - eye.y, z - eye.z)
     const reach = faunaRange.value
     const campMargin = (mobile ? 450 : 800) * reach - distance
@@ -181,15 +178,9 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
         fire.update(0, 0, 0, 1) // Also extinguish spill on materials outside this subtree.
         emit(quiet, null, 0)
       }
-      if (caveVillageWork && sanctuary && seconds > 0) {
-        const cx = nearestImage(sanctuary.hearthX, eye.x, size), cz = nearestImage(sanctuary.hearthZ, eye.z, size)
-        const cDist = Math.hypot(cx - eye.x, sanctuary.hearthY - eye.y, cz - eye.z)
-        if (residentsOn.value > 0 && (cDist < 150 || cDist < (mobile ? 480 : 850) * reach)) ensureCaveVillage(true)
-      }
       caveVillage?.update(Number.isFinite(room) ? room : 0, 0, 2)
       return
     }
-    if (caveVillageWork && seconds > 0) ensureCaveVillage(true)
     camp.visible = true
     fire.followSnow(x, z)
     prints?.update(distance, eye)
@@ -259,7 +250,8 @@ export function* yetiCampSteps(ctx: WorldFaunaContext, family?: GlacialResidents
       emit(quiet, null, 0)
       game.remove?.(warm, false)
       // Dispose interior village before outdoor fire so stacked fireLight warmth unwinds in LIFO order.
-      caveVillage?.dispose()
+      if (caveVillage) caveVillage.dispose()
+      else caveLight?.dispose()
       camp.removeFromParent()
       retire(camp)
       prints?.dispose()

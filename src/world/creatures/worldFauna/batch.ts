@@ -149,7 +149,7 @@ function coat(positions: Float32Array, normals: Float32Array, colors: Float32Arr
 }
 
 /** One speck of skin on the first bone, for the covered draw of a batch that is sculpted later. */
-function speck(): THREE.BufferGeometry {
+export function skinSpeck(): THREE.BufferGeometry {
   const weights = new Float32Array(12)
   weights[0] = weights[4] = weights[8] = 1
   return coat(Float32Array.of(0, 0, 0, 1, 0, 0, 0, 1, 0), Float32Array.of(0, 0, 1, 0, 0, 1, 0, 0, 1), new Float32Array(9).fill(.5),
@@ -308,7 +308,7 @@ export class FaunaBatch {
     this.top = top
     this.bones = bones
     top.add(this.warmBone)
-    const geometry = speck()
+    const geometry = skinSpeck()
     for (const material of [fur, gloss]) this.addWarm(top, geometry, material, shadows)
     if (ground) top.add((this.shade = new GroundShade([], ground, !shadows)).mesh)
   }

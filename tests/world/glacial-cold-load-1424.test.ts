@@ -19,11 +19,13 @@ import { planNarwhalsSteps } from '../../src/world/creatures/iceFauna/narwhals'
 import { leadEdgeAt } from '../../src/world/terrain/seaLeads'
 import { seaLevel } from '../../src/world/seaLevel'
 import { GLACIAL_RESIDENTS_RECIPE } from '../../src/world/creatures/glacialFauna'
-import type { Game } from '../../src/core/Game'
+import { setCelebrationOverride } from '../../src/world/creatures/celebrations'
+import type { Game, System } from '../../src/core/Game'
 
 beforeAll(initPhysics)
 
 afterEach(() => {
+  setCelebrationOverride('auto')
   applyPlanet('volcanic', 1, { nameSeed: 0 })
 })
 
@@ -42,6 +44,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const hiddenRoot = joint(top, 'Hidden animal')
     hiddenRoot.visible = false
     batch.add(hiddenRoot, false, [makeGeo(), makeGeo(), makeGeo()])
+    batch.add(hiddenRoot, true, [makeGeo(), undefined, undefined])
 
     const visibleRoot = joint(top, 'Visible animal')
     visibleRoot.visible = true
@@ -52,7 +55,7 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const skinned = top.children.filter((c): c is THREE.SkinnedMesh => c instanceof THREE.SkinnedMesh)
     const hiddenMeshes = skinned.filter(m => m.name.startsWith('Hidden animal,'))
     const visibleMeshes = skinned.filter(m => m.name.startsWith('Visible animal,'))
-    expect(hiddenMeshes.length).toBe(3)
+    expect(hiddenMeshes.length).toBe(4)
     expect(hiddenMeshes.every(m => !m.visible)).toBe(true)
     expect(visibleMeshes.length).toBe(3)
     expect(visibleMeshes.filter(m => m.visible).length).toBe(1)
@@ -60,7 +63,11 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
 
     const camera = new THREE.PerspectiveCamera()
     const warm = [...batch.warmMeshes(camera)]
-    expect(warm.length).toBeGreaterThanOrEqual(1)
+    expect(warm).toHaveLength(2)
+    for (const mesh of [...hiddenMeshes, ...visibleMeshes]) {
+      expect(warm.some(w => w instanceof THREE.SkinnedMesh && w.material === mesh.material &&
+        w.skeleton.bones.length === mesh.skeleton.bones.length && w.receiveShadow === mesh.receiveShadow)).toBe(true)
+    }
     batch.dispose()
     palette.dispose()
   })
@@ -136,7 +143,8 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     expect(narwhalWater(data, leads)?.length ?? 0).toBe(narwhalWater(data, leadsClone)?.length ?? 0)
   })
 
-  it('defers distant indoor Yeti cave village out of synchronous boot and mounts it immediately when arriving near the hall', () => {
+  it.each(['approach', 'background'])('keeps the distant village out of confirmation and preserves warmed skins on %s', async mode => {
+    setCelebrationOverride('winter-solstice')
     applyPlanet('ice', 526290, { nameSeed: 1 })
     const data = generateTerrain(526290, currentTerrainSettings())
     sealSeam(data)
@@ -145,15 +153,18 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const camera = new THREE.PerspectiveCamera()
     const pad = data.layout.spawns[0]
     camera.position.set(pad.x, sampler.heightAt(pad.x, pad.z) + 5, pad.z)
-    const systems: unknown[] = []
+    const systems: System[] = []
+    let playing = false
+    let hidden: THREE.Mesh[] = []
     const fakeGame = {
       scene,
       camera,
       backend: 'webgpu',
       isPaused: false,
-      add(sys: unknown) { systems.push(sys); return sys },
+      get worldInView() { return playing },
+      add(sys: System) { systems.push(sys); return sys },
       remove() {},
-      warmHiddenMeshes() { return () => {} },
+      warmHiddenMeshes(meshes: THREE.Mesh[]) { hidden = meshes; return () => { hidden = [] } },
     } as unknown as Game
     const ctx = {
       data,
@@ -165,13 +176,39 @@ describe('Glacial cold-load recovery invariants (#1424)', () => {
     const gen = GLACIAL_RESIDENTS_RECIPE.create(ctx as never)
     const family = ('next' in gen ? drain(gen) : gen) as { update(t: number): void; dispose(): void }
     try {
-      // Distant spawn (807 m away): indoor cave village is deferred out of synchronous world build.
-      expect(scene.getObjectByName('Yeti cave civilization')).toBeUndefined()
-      // Moving camera to the Yeti sanctuary (e.g. ?meet=yeti arrival) mounts the full village immediately.
-      const s = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
-      camera.position.set(s.terraceX, s.terraceY + 3, s.terraceZ)
+      const village = () => scene.getObjectByName('Yeti cave civilization')
+      const primary = systems.flatMap(sys => [...sys.precompileLongestMeshes?.() ?? []])
+        .filter((m): m is THREE.SkinnedMesh => m instanceof THREE.SkinnedMesh)
+      const materials = primary.map(m => m.material as THREE.Material)
+      expect(materials.map(m => m.name).sort()).toEqual(['Festive Yeti knit', 'Sierra wildlife coat', 'Sierra wildlife gloss'])
+      const assertWarmed = () => {
+        scene.getObjectByName('Glacial residents')!.traverse(mesh => {
+          if (!(mesh instanceof THREE.SkinnedMesh)) return
+          expect(primary.some((w, i) => materials[i] === mesh.material &&
+            w.skeleton.bones.length === mesh.skeleton.bones.length && w.receiveShadow === mesh.receiveShadow), mesh.name).toBe(true)
+        })
+      }
+      assertWarmed()
+      for (const sys of systems) await sys.warmCpuDuringBatch?.(async () => {})
       family.update(1)
-      expect(scene.getObjectByName('Yeti cave civilization')).toBeTruthy()
+      expect(village()).toBeUndefined()
+      expect(hidden).toHaveLength(0)
+      const confirmation = systems.flatMap(sys => [...sys.precompileMeshes?.() ?? []])
+      for (const mesh of primary) expect(confirmation).toContain(mesh)
+      assertWarmed()
+      if (mode === 'approach') {
+        const s = data.caverns!.find(c => c.yetiSanctuary)!.yetiSanctuary!
+        camera.position.set(s.terraceX, s.terraceY + 3, s.terraceZ)
+        family.update(2)
+      } else {
+        playing = true
+        family.update(2)
+        expect(village()).toBeUndefined()
+        for (let i = 1; !village() && i <= 600; i++) family.update(2 + i / 60)
+        expect(hidden.length).toBeGreaterThan(0)
+      }
+      expect(village()).toBeTruthy()
+      assertWarmed()
     } finally {
       family.dispose()
     }
