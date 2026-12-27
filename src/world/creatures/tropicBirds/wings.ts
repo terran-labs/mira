@@ -12,7 +12,7 @@ const quill = color(0x190f18)
 /** The bones carry the leading edge. The secondaries lie across the fold,
  * overlapping the inner primaries. Give each section one set of weights
  * across the whole chord so the hand cannot shear through its own fan. */
-export function wing(body: Group, side: number, plum: Plumage) {
+export function wing(body: Group, side: number, plum: Plumage, articulatedFan = false) {
   const reach = plum.span / (2 * plum.length) - shoulder
   const span = side * reach
   // A broad hand needs more overlap at the wrist. Align its shafts
@@ -26,16 +26,19 @@ export function wing(body: Group, side: number, plum: Plumage) {
   const coverts = joint(arm, 'Scapulars')
   const inner = joint(elbow, 'Secondaries')
   const hand = joint(wrist, 'Primaries')
+  const fan = articulatedFan ? joint(hand, 'Finger fan', 0, 0, span * (Math.min(.785,plum.split) - wristAt)) : undefined
   const socket: Socket = { at: V(.038, .036, side * .085), way: V(0, .28, side), along: .066, across: .031 }
   const hold: Hold = {
-    root: body.parent!, bones: [coverts, inner, hand],
+    root: body.parent!, bones: fan ? [coverts, inner, hand, fan] : [coverts, inner, hand],
     weigh(p, amount, shares) {
       const u = (side * p.z - shoulder) / reach
       const forearm = smooth(u,.105,.33)
       const fingers = smooth(u, .36, .72)
       shares.set(coverts, amount * (1 - forearm))
       shares.set(inner, amount * forearm * (1 - fingers))
-      shares.set(hand, amount * forearm * fingers)
+      const tips = fan ? smooth(u, .69, .89) : 0
+      shares.set(hand, amount * forearm * fingers * (1 - tips))
+      if (fan) shares.set(fan, amount * forearm * fingers * tips)
     },
   }
 
@@ -52,6 +55,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // Once the wrist comes home the narrow hand follows the slope of
     // the tail, with the two outermost primaries crossing at the rump.
     const settle = pack * (1 - p.level)
+    // The Alpine bird sits more upright. As the elbow closes, carry
+    // its primaries a little higher so they still lie along the tail.
+    const perch = articulatedFan ? settle : 0
     const close = .31 * pack
     // The web ahead of the elbow holds the upper arm and forearm in
     // one line in a glide. Sweep the outer hand back from the wrist.
@@ -65,10 +71,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
     arm.position.set(.03 * pack, height - .014 * pack, side * (shoulder + .039 * pack))
     arm.rotation.set(-side * lift, -side * back, 0, 'XYZ')
     elbow.position.set(0, -.016 * pack, span * elbowAt * length * (1 - .09 * pack))
-    elbow.rotation.set(side * (.14 * stroke - .17 * settle + .115 * speed), side * (back - forward), 0, 'YXZ')
+    elbow.rotation.set(side * (.14 * stroke - .17 * settle - .15 * perch + .115 * speed), side * (back - forward), 0, 'YXZ')
     wrist.position.z = span * (wristAt - elbowAt) * length
     const lag = plum.wristLag ?? .29
-    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle + lag * speed - .24 * press
+    const wristTurn = lag * stroke - .08 * open * ripple + .2 * brake - .305 * settle - .095 * perch + lag * speed - .24 * press
     wrist.rotation.set(side * wristTurn, side * (forward - sweep), 0, 'YXZ')
     // Turn the leading edge down. A positive twist exposes the underside
     // when the wing is shut and points the trailing feathers at the breast.
@@ -86,6 +92,12 @@ export function wing(body: Group, side: number, plum: Plumage) {
     coverts.scale.set(1 - .77 * pack, .9 + .1 * open - .31 * pack, length)
     inner.scale.set(1 - .575 * pack, 1 - .37 * pack, length)
     // Primaries stack edgewise on recovery and part on the power stroke.
+    // Let the ends of the long feathers trail the wrist. They part as
+    // the wing pushes down and close behind it on the return stroke.
+    if (fan) {
+      fan.scale.x = 1 + .14 * press - .21 * recovery + .09 * brake
+      fan.rotation.x = side * (.13 * speed - .10 * press - .075 * brake)
+    }
     hand.scale.set((1 - .948 * pack - .2 * bend) * (1 - .32 * recovery + .2 * press), 1 - .85 * pack, length)
   }
 
@@ -164,6 +176,9 @@ export function wing(body: Group, side: number, plum: Plumage) {
     // For the smallest distant birds keep just the joints and the tip.
     const far = tips.length || jointsOnly ? [1,1,1] : [1,2,3]
     const cuts = tier === 2 ? far : tier ? [3,4,4] : [8,12,14]
+    // A thin edge vanishes on a phone. Keep the broad hand a pixel
+    // deep at a projected wingspan of 50 px, as on the original fan.
+    const depth = tier && tips.length ? plum.span / (2 * plum.length * 50) : 0
     const lastSecondary = tips.length ? split : .7
     const rootBack = tier === 2 ? -.004 : .004 - .005*(1-smooth(reach,.9,1.12))
     const rows: number[][] = [], centers: number[] = []
@@ -178,8 +193,15 @@ export function wing(body: Group, side: number, plum: Plumage) {
         // breast as the elbow comes in on the last part of the fold.
         const back = edge(t,1)*(1-root) + rootBack*root
         centers.push((front + back) / 2)
-        rows.push([0, height, side*shoulder + span*t, .043 - .039*t - .017*root, (front - back) / 2])
+        const thickness = Math.max(.043 - .039*t - .017*root, i === 2 ? depth : 0)
+        rows.push([0, height, side*shoulder + span*t, thickness, (front - back) / 2])
       }
+    }
+    const farFan = tier === 2 && tips.length > 0
+    if (farFan) {
+      const a = tips[1][0], b = tips[tips.length-2][0]
+      centers.push((a+b)/2)
+      rows.push([0, height, side*shoulder + span, depth, (a-b)/2])
     }
     // Parallel sections keep the wrist round as its leading edge bows.
     s.limb(socket, rows, (v, top, flank, along) => {
@@ -187,6 +209,10 @@ export function wing(body: Group, side: number, plum: Plumage) {
       let chord = .5 + .5 * side * flank
       const row = Math.round(along*(rows.length-1))
       v.x += centers[row]
+      if (farFan && along === 1) {
+        v.z -= span * .012 * Math.abs(top)
+        v.y += .03
+      }
       if (!tier && row) {
         // Sample the two small rows in front more closely than the
         // long shafts behind them, on the same elliptical section.
@@ -222,17 +248,17 @@ export function wing(body: Group, side: number, plum: Plumage) {
       return shade(u,chord,top,rim)
     }, { axis, rings: [12,6,4][tier], steps: 1, grain: 1.4 })
 
-    // The vanes start inside the continuous hand. At distance keep every
-    // gap in the silhouette and just two cross sections per feather.
+    if (farFan) return
+    // The vanes start inside the continuous hand.
     const [front, back] = outline[3]
-    const profile = tier === 2 ? [0,1] : tier ? [0,.54,.92,1] : [0,.28,.53,.76,.92,1]
+    const profile = tier ? [0,.54,.92,1] : [0,.28,.53,.76,.92,1]
     for (let i = 0; i < tips.length; i++) {
       const [x,z,up] = tips[i], k = (i + .5) / tips.length
       const base = front + (back - front)*k
-      const start = split - (tier === 2 ? .027 : .128)
+      const start = split - .128
       const width = (front-back) * .79 / tips.length
       s.loft(profile.map(u => [0, height, side*shoulder + span*(start + u*(z-start)),
-        .013*(1-.92*u), width*(u === 1 ? (tier === 2 ? .34 : .12) : 1-.57*u*u)]),
+        u === 1 ? .001 : Math.max(.013*(1-.92*u),depth), width*(u === 1 ? .12 : 1-.57*u*u)]),
       (v, top, flank, along) => {
         const u = profile[Math.round(along*(profile.length-1))]
         // Hide the root inside the curved trailing edge. The last
@@ -277,11 +303,11 @@ export function tail(ctx: Coat, body: Group, plum: Plumage) {
       (v,top,edge,t) => mix(plum.tail(v,top,edge,t),quill,.34*Math.abs(edge)), { rings: 5, steps: 1 })
     }
   })
-  return (p: BirdPose, follow: number, flare: number) => {
+  return (p: BirdPose, follow: number, flare: number, twist = p.tailTwist) => {
     // The outer vanes slide under the middle pair as the wrists settle.
     const closed = (1-p.level)*smooth(1-p.spread,.72,1)
     const width = .34 - .14*closed
     fan.scale.z = width + (1-width)*Math.max(p.tail,flare)*(1-p.tuck)
-    fan.rotation.set(p.tailTwist, 0, p.tailPitch - .43*(1-p.level) + .16*flare + .066*closed + follow, 'ZXY')
+    fan.rotation.set(twist, 0, p.tailPitch - .43*(1-p.level) + .16*flare + .066*closed + follow, 'ZXY')
   }
 }
