@@ -44,7 +44,7 @@ function across(run:Run,car:WorldPerson,h:Hull,t:number) {
 export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
   const key=(group:number)=>creatureKey({plan,group,member:run.id})
   const startKey=key(0),stopKey=key(1)
-  const {lay,launch,stop,back}=run
+  const {lay,launch,stop,repeat,home}=run
   let epoch=-1, outing=-Infinity, last=-Infinity
   let permission=false, reported=false, brake=Infinity
   function signal(t:number,cycle:number,cars:readonly WorldPerson[],paused=false) {
@@ -58,29 +58,31 @@ export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
     const first=last<lay-1.6
     const active=!paused && t!==last
     last=t
-    if (t<lay-1.6 || t>=back) return Infinity
+    if (t<lay-1.6 || t>=home) return Infinity
     const room=creatureRoom(), base=cycle*period, now=base+t
     const clear=room && currentCreatureEvent(startKey,now)
     const halt=room && currentCreatureEvent(stopKey,now)
-    if (halt && halt.start>=base+lay && halt.start<base+stop) {
+    if (halt && halt.start>=base+lay && halt.start<base+stop+repeat) {
       return !clear || halt.start===base+lay ? lay : halt.start-base
     }
-    if (active && !reported && t<stop && (!room || clear || t<lay)) {
+    const shift=repeat && t>=stop ? repeat : 0
+    const local=t-shift
+    if (active && !reported && local>=lay-1.6 && local<stop && (!room || clear || t<lay)) {
       const lane=footprints(site,cars,size,'sweep')
       let blocked=false
       for (const h of lane) {
         const car=cars.find(c=>c.id===h.id)!
-        if (!across(run,car,h,t)) continue
+        if (!across(run,car,h,local)) continue
         blocked=true
         if (!room) {
-          brake=first || t<=lay ? lay : t
+          brake=first || local<=lay ? lay+shift : t
           reported=true
           break
         }
-        if (room.speaksFor(car.id) && t+CREATURE_EVENT_LEAD<stop) {
+        if (room.speaksFor(car.id) && local+CREATURE_EVENT_LEAD<stop) {
           reported=true
           room.send({plan,group:1,member:run.id,kind:CREATURE_ASIDE,who:car.id,
-            start:base+Math.max(lay,t+CREATURE_EVENT_LEAD),end:base+back+1,
+            start:base+Math.max(lay+shift,t+CREATURE_EVENT_LEAD),end:base+home+.1,
             x:toQuarters(car.x),z:toQuarters(car.z)})
           break
         }
@@ -91,7 +93,7 @@ export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
         if (driver && room.speaksFor(driver.id)) {
           permission=true
           room.send({plan,group:0,member:run.id,kind:CREATURE_ASIDE,who:driver.id,
-            start:base+lay,end:base+back+1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
+            start:base+lay,end:base+home+.1,x:toQuarters(driver.x),z:toQuarters(driver.z)})
         }
       }
     }
@@ -105,7 +107,8 @@ export function rideTraffic(site:Site,run:Run,size:number,height:Ground) {
     if (trip.handling.hold>0) {
       for (const car of hulls) {
         walkRound(run,m,car,margin,ease(trip.handling.hold))
-        if (interrupt<=lay && t>=lay && t<launch+1.4) {
+        if ((interrupt<=lay && t>=lay && t<launch+1.4) ||
+            (repeat>0 && interrupt===lay+repeat && t>=lay+repeat && t<launch+repeat+1.4)) {
           m.look=Math.max(-.7,Math.min(.7,angleDiff(Math.atan2(car.v-m.v,car.u-m.u)-m.heading)))
         }
       }

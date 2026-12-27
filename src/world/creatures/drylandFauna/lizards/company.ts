@@ -33,12 +33,13 @@ function affinity(a:Resident,b:Resident) {
   return .3*Number(a.friend===b.id)+.2*Number(b.friend===a.id)+.34*b.social
 }
 
-export type Activity='run'|'bowling'|'toss'|'grid'|'visit'
+export type Activity='run'|'bowling'|'toss'|'grid'|'visit'|'surf'
 /** Take turns inviting, with a fresh bid from each possible companion.
  * The clock names a decision, not the animals who win it. */
 export function outing(pack:Resident[],seed:number,occasion:number,activity:Activity,shore:boolean) {
   function initiative(a:Resident) {
     switch(activity) {
+      case 'surf': return .38*a.boldness+.26*a.creativity+.22*a.curiosity+.14*a.social
       case 'visit': return a.curiosity+.17*a.social
       case 'run': return .41*a.boldness+(shore ? .57*a.water : .42*a.curiosity)
       case 'grid': return .55*a.creativity+.36*a.patience
@@ -52,6 +53,12 @@ export function outing(pack:Resident[],seed:number,occasion:number,activity:Acti
   const bids=pack.map(a=>affinity(first,a)+.44*initiative(a)+draw(seed,occasion,10+a.id))
   const others=pack.filter(a=>a!==first).sort((a,b)=>bids[b.id]-bids[a.id])
   const members=[first.id,others[0].id]
+  if (activity==='surf') {
+    // Everyone joins in once in three rounds. On the others a friend
+    // sometimes comes too, but the pair who invited them always go.
+    if ((occasion+seed)%3===0) members.push(others[1].id,others[2].id)
+    else if (bids[others[1].id]>.98) members.push(others[1].id)
+  }
   if ((invite || activity==='run') && bids[others[1].id]>.98) members.push(others[1].id)
   return members
 }

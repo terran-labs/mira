@@ -1,4 +1,5 @@
 import type { Ground } from '../../worldFauna/sculpt'
+import { outing } from './company'
 import { outings, period, tagRound, within, type schedule } from './games'
 import { along, lane, type Point, type Slide } from './grove'
 import { world, type Site } from './habitat'
@@ -27,12 +28,12 @@ function cross(a:Move,b:Move,t:number,duration:number) {
 /** Integrate the fall of the sand along the actual S, once. Between
  * samples the board has constant acceleration, so seeking to a room
  * time takes one lookup and never depends on previous frames. */
-export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
+export function descent(site:Site,slide:Slide,foot:Point,h:Ground,carve?:number) {
   const {length,uphill}=slide
   // The largest sweep is toward the middle of the clear strip.
   const lateral=(foot.v-slide.foot.v)*Math.cos(uphill)-(foot.u-slide.foot.u)*Math.sin(uphill)
   const sign=lateral<0 ? -1 : 1
-  const width=sign*Math.min(1.45,.062*length)
+  const width=carve??sign*Math.min(1.45,.062*length)
   function trace(f:number) {
     const a=pi*f
     const side=width*Math.sin(3*a)*Math.sin(a)
@@ -83,19 +84,46 @@ export function descent(site:Site,slide:Slide,foot:Point,h:Ground) {
 
 export type Handling={hold:number; ride:number; turn:number; grip:number; length:number; board?:Blade}
 
-/** Rust slips away during the chases. The court has all its players
- * back before bowling. The plant owns the board even in the air. */
-export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedule>,h:Ground) {
-  const id=2, size=games.pack[id].coat.size
-  const fan=slide.plants[id], yaw=Math.atan2(site.dz,site.dx)
-  const {uphill,length}=slide, down=uphill+pi
+export type Invitation={id:number;delay:number;carve:number;again:boolean}
+
+const fallsAt=(id:number)=>4+id*1.35
+export function ripenAt(id:number,t:number) {
+  const elapsed=t-fallsAt(id)
+  return elapsed< -4 ? elapsed+period : elapsed
+}
+
+/** Neighbours carve in parallel. With fewer boards the leader can
+ * take wider turns. The slowest to join sometimes watches from the lip. */
+export function surfParty(games:ReturnType<typeof schedule>,cycle:number,slide:Slide):Invitation[] {
+  const {pack,seed}=games
+  const party=outing(pack,seed,cycle,'surf',false)
+  const lead=pack[party[0]]
+  const close=party.some(i=>party.some(j=>i!==j && Math.abs(lane(i,false)-lane(j,false))<2))
+  const wait=(seed+cycle)%2===0
+  const width=Math.min(.058*slide.length,close ? .76 : 1.28)
+  return party.map((id,i)=>{
+    const a=pack[id], outside=lane(id,slide.reverse)
+    const delay=wait && i===party.length-1 ? 4.85+1.25*a.patience : .18*i
+    // Keep the turn inside the swept strip on either outside track.
+    const sign=Math.sign(close ? lane(Math.max(...party),slide.reverse) : outside)
+    const carve=sign*width*(.81+.12*a.creativity+.07*lead.boldness)
+    return {id,delay,carve,again:true}
+  })
+}
+
+/** The chases leave room for a second run on a good slope. Everyone
+ * returns before bowling. Only the leaf's original fan ever draws it. */
+export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedule>,h:Ground,
+    invite:Invitation) {
+  const {id,delay,carve}=invite
+  const self=games.pack[id],size=self.coat.size
+  const fan=slide.plants[id],yaw=Math.atan2(site.dz,site.dx)
+  const {uphill,length}=slide,down=uphill+pi
   const foot=along(slide.foot,uphill,0,lane(id,slide.reverse))
-  const path=descent(site,slide,foot,h)
+  const path=descent(site,slide,foot,h,carve)
   if (!path) return
   const glideAt=path.at
-  const land=7, pick=11, leave=13, lay=42, launch=46
-  const stop=launch+path.duration, back=stop+4, end=outings*tagRound
-  if (!(back<end-10)) return
+  const pick=fallsAt(id)+4,leave=pick+2,end=outings*tagRound
   const harvest:Harvest={period,elapsed:0}
   // The board goes onto the sand beside the toes. Only then does the
   // animal step across onto it. Reverse those steps at the bottom.
@@ -105,24 +133,47 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
   const lip=onSide(along(foot,uphill,length),down)
   const base=seat(along(foot,uphill,0,beside),uphill)
   const finish=onSide(foot,down)
-  const climb=leave+(lay-leave)*span(plant,base)/(span(plant,base)+length)
-  const release=back+(end-back-2)*span(finish,plant)/(span(finish,plant)+Math.hypot(plant.u,plant.v))
+  const approach=span(plant,base)
+  // The agreement covers the return to the foot as well, within the
+  // room's forty second limit. Shorten the handling between runs, never
+  // the downhill motion. Skip the repeat if the walk would be a sprint.
+  const ascent=length/3.24+.82
+  const twice=invite.again && 2*(path.duration+5)+ascent<39.6
+    && (approach+length)/(30-leave-2)<2.9
+    && (approach+Math.hypot(plant.u,plant.v))/(end-30-delay-39.6-4)<2.95
+  const handle=twice ? 2.5 : 4
+  const arrive=twice ? 30 : 42
+  const lay=arrive+delay,launch=lay+handle
+  const stop=launch+path.duration,back=stop+handle
+  const repeat=twice ? back+ascent-lay : 0
+  const home=back+repeat
+  if (!(home<end-10) || home-lay>=39.75) return
+  const climb=leave+(arrive-leave)*approach/(approach+length)
+  const release=home+(end-home-2)*span(finish,plant)/(span(finish,plant)+Math.hypot(plant.u,plant.v))
+  const upright=grounded(fan.landing.x,fan.landing.z,fan.direction,fan.length,h)
+  upright.pitch=1.27+.12*self.patience
+  upright.roll=0
+  upright.y+=fan.length*.44*Math.sin(upright.pitch)
   function ripen(t:number) {
-    harvest.elapsed=t-land
-    if (harvest.elapsed< -4) harvest.elapsed+=period
-    harvest.board=undefined
+    harvest.elapsed=ripenAt(id,t)
+    harvest.board=t>release+2 ? upright : undefined
     harvest.hidden=t>=pick && t<=release+2
   }
   // The decision is a time in this outing. Replaying it needs no history
   // of the leaf, the vehicle or how far the last frame happened to get.
-  function sample(t:number,cycle:number,interrupt=Infinity) {
-    ripen(t)
-    if (t>=end) return
+  function sample(time:number,cycle:number,decision=Infinity) {
+    ripen(time)
+    if (time>=end) return
+    // An interrupted first descent ends this rider's turn. Wait beside
+    // the foot with the board until the others are ready to go home.
+    const again=repeat>0 && time>=back && decision>=stop
+    const t=time-(again ? repeat : 0)
+    const interrupt=again ? Math.max(lay,decision-repeat) : decision
     const blocked=interrupt<launch
     const braking=interrupt>=launch && interrupt<stop
     const brake=braking ? Math.min(.78,(stop-interrupt)*.44) : 0
     const halt=braking ? interrupt+brake : stop
-    const walk=blocked ? Math.max(launch+1.4,2*interrupt-lay+.5) : halt+4
+    const walk=blocked ? Math.max(launch+1.4,2*interrupt-lay+.5) : halt+handle
     // Reverse a partly completed set down. On a moving leaf, dig one
     // edge in and integrate a linear fall in speed along the very same S.
     const dt=Math.max(0,t-interrupt)
@@ -131,26 +182,37 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     const glide=glideAt((q ? interrupt+brake*q*(1-.5*q) : clock)-launch)
     glide.speed*=1-q
     glide.turn=(1-q)*glide.turn+(glide.turn<0 ? -1 : 1)*.82*Math.sin(pi*q)
-    const ride=within(clock,launch-1.8,halt+1.8,1.24)
-    const hold=blocked && t>=lay ? 1-ease((clock-lay)/2)-ease((t-release)/2)
-      : within(t,pick,lay+2,2)+within(t,walk-2,release+2,2)
-    const grip=blocked && t>=lay ? 1-ease((clock-lay-2)/.6)-ease((t-release-2.2)/.6)
-      : within(t,pick-.8,lay+2.6,.6)+within(t,walk-2.6,release+2.8,.6)
+    const scale=handle/4
+    const ride=within(clock,launch-1.8*scale,halt+1.8*scale,1.24*scale)
+    const lowering=1-ease((clock-lay)/(2*scale)),touch=1-ease((clock-lay-2*scale)/(.6*scale))
+    const stay=blocked || t<launch
+    const hold=(stay ? lowering : ease((t-walk+2*scale)/(2*scale)))*within(time,pick,release+2,2)
+    const grip=(stay ? touch : ease((t-walk+2.6*scale)/(.6*scale)))*within(time,pick-.8,release+2.8,.6)
     let move:Move
-    if (t<leave) move=cross(games.choice(cycle*7).seats[id],plant,t,pick)
+    if (time>=home) {
+      move=time<release+2 ? cross(finish,plant,time-home,release-home)
+        : cross(plant,games.choice(cycle*7+outings).seats[id],time-release-2,end-release-2)
+    } else if (again && t<lay) move=cross(finish,lip,time-back,ascent)
+    else if (t<leave) move=cross(games.choice(cycle*7).seats[id],plant,t,pick)
     else if(t<climb) move=cross(plant,base,t-leave,climb-leave)
-    else if(t<lay) move=cross(base,lip,t-climb,lay-climb)
-    else if(t>=walk && t<back) {
+    else if(t<lay) {
+      move=cross(base,lip,t-climb,arrive-climb)
+      const watching=within(t,arrive,lay,.5)
+      move.look=watching*Math.sign(-lane(id,slide.reverse))*.57
+      move.tilt=.22*watching
+    } else if(t>=walk && t<back) {
       move=cross(blocked ? lip : onSide(glide.point,glide.heading),finish,t-walk,back-walk)
     } else if(t<back) {
       const p=along(glide.point,glide.heading,-.15*size*(1-ride),-beside*(1-ride))
       move=seat(p,glide.heading+ride*(1.42-.19*glide.turn))
       move.speed=glide.speed
       move.hop=.086*Math.sin(pi*ride)
-    } else if(t<release+2) move=cross(finish,plant,t-back,release-back)
-    else move=cross(plant,games.choice(cycle*7+outings).seats[id],t-release-2,end-release-2)
-    const handling:Handling={hold,ride,turn:glide.turn,grip,length:fan.length}
-    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=walk}
+    } else move=seat(finish,down)
+    move.look+=ride*self.curiosity*.3*Math.sin(1.54*t)
+    move.tilt+=ride*self.creativity*.17*glide.turn
+    const turn=glide.turn*(.8+.2*self.creativity)
+    const handling:Handling={hold,ride,turn,grip,length:fan.length}
+    return {move,handling,bearing:yaw+glide.heading,carried:harvest.hidden,onSlope:t>=lay && t<=walk,planting:ease((time-release-.48)/1.52)}
   }
 
   function place(trip:NonNullable<ReturnType<typeof sample>>,drawn:Ground) {
@@ -162,7 +224,7 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
     const reach=1-ride, c=Math.cos(angle),s=Math.sin(angle)
     const board=grounded(x+reach*(c*.15*size-s*beside),z+reach*(s*.15*size+c*beside),angle,fan.length,drawn)
     if (!trip.carried) {
-      trip.handling.board=board
+      trip.handling.board=trip.planting ? upright : board
       return
     }
     harvest.hidden=false
@@ -177,8 +239,9 @@ export function leafOuting(site:Site,slide:Slide,games:ReturnType<typeof schedul
         bearing:a,pitch:step.pitch,roll:step.roll}
       harvest.board=blendBlade(board,raised,ease(hold/.54))
     } else harvest.board=board
+    if (trip.planting) harvest.board=blendBlade(harvest.board,upright,trip.planting)
     trip.handling.board=harvest.board
     return harvest.board
   }
-  return {id,fan,harvest,ripen,sample,place,climb,lay,launch,stop,back,release,plant,base,lip,foot,uphill,sweep:path.sweep}
+  return {id,fan,harvest,ripen,sample,place,pick,climb,lay,launch,stop,back,repeat,home,release,plant,base,lip,foot,uphill,sweep:path.sweep}
 }

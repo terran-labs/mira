@@ -17,13 +17,19 @@ export function edgeSand(top:T.Group,stone:T.Material,ground:Ground) {
   for(let i=0;i<24;i++) grains.setColorAt(i,tint.setRGB(r,g,b).multiplyScalar(.8+.15*(i%5)))
   grains.visible=grains.frustumCulled=false
   top.add(grains)
-  function draw(t:number,board:Blade,length:number,turn:number,dx:number,dz:number) {
+  let written=0
+  function begin() {
+    written=0
+    grains.visible=false
+  }
+  function draw(t:number,board:Blade,length:number,turn:number,dx:number,dz:number,riders=1) {
     const amount=Math.min(1,Math.abs(turn))
     if(amount<.07) return
     const c=Math.cos(board.bearing),s=Math.sin(board.bearing)
     const side=Math.sign(turn)
-    for(let i=0;i<24;i++) {
-      const f=(t*(4.3+.31*(i%4))+i*.61803)%1
+    const count=Math.floor(24/riders)
+    for(let i=0;i<count;i++) {
+      const f=(t*(4.3+.31*(i%4))+written*.61803)%1
       const along=length*(.07-.16*(i%7)/6)-f*(.08+.17*amount)
       const reach=.04+.24*(i%5)/4
       const out=length*(.021+.19*side)+side*amount*f*reach
@@ -34,10 +40,11 @@ export function edgeSand(top:T.Group,stone:T.Material,ground:Ground) {
       at.scale.setScalar(radius)
       at.rotation.set(.62*i+f,-board.bearing,i*.9+f)
       at.updateMatrix()
-      grains.setMatrixAt(i,at.matrix)
+      grains.setMatrixAt(written++,at.matrix)
     }
     grains.visible=true
+    grains.count=written
     grains.instanceMatrix.needsUpdate=true
   }
-  return {grains,draw,dispose(){grains.removeFromParent();grains.geometry.dispose();grains.dispose()}}
+  return {grains,begin,draw,dispose(){grains.removeFromParent();grains.geometry.dispose();grains.dispose()}}
 }
