@@ -99,6 +99,49 @@ function drive(kind: VehicleKind, config: number, degrees: number, aspect: numbe
 }
 
 describe('Orbit clearance and continuity (#1402)', () => {
+  it.each([[0, 1.42], [15, 1.57]])('eases both ways between the Buggy and Rey on a %i degree bank (#1418)', (degrees, gap) => {
+    const { world, game, terrain } = harness(0, false)
+    const camera = new THREE.PerspectiveCamera(80, 16 / 9)
+    Object.assign(game, { camera })
+    const angle = degrees * Math.PI / 180
+    const bank = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), angle)
+    terrain.heightAt = x => x * Math.tan(angle)
+    world.createCollider(RAPIER.ColliderDesc.cuboid(30, 1, 30).setRotation(bank)
+      .setTranslation(0, -1 / Math.cos(angle), 0).setCollisionGroups(groups(GROUP_TERRAIN, GROUP_ALL)))
+    const buggy = createVehicle(game, terrain, 'buggy', new THREE.Vector3())
+    const rey = createVehicle(game, terrain, 'rey', new THREE.Vector3())
+    const chase = new ChaseCamera(game, terrain)
+    try {
+      buggy.object.quaternion.copy(bank)
+      buggy.object.position.set(0, buggy.restHeight() / Math.cos(angle), 0)
+      rey.object.position.set(gap, terrain.heightAt(gap, 0) + rey.restHeight(), 0)
+      for (const v of [buggy, rey]) v.snapPose(v.object.position, v.object.quaternion)
+      world.step()
+      chase.setVehicle(buggy)
+      chase.update(1 / 60)
+      for (const next of [rey, buggy]) {
+        const goal = next.object.position.x
+        let remaining = Math.abs(camera.position.x - goal)
+        chase.setVehicle(next)
+        for (let frame = 0; frame < 120; frame++) {
+          const before = camera.position.x
+          chase.update(1 / 60)
+          const step = Math.abs(camera.position.x - before)
+          expect(step, next.kind + ' lateral jump at frame ' + frame).toBeLessThan(gap / 4)
+          const error = Math.abs(camera.position.x - goal)
+          expect(error).toBeLessThanOrEqual(remaining + 1e-6)
+          remaining = error
+        }
+        expect(remaining).toBeLessThan(0.001)
+      }
+    } finally {
+      chase.dispose()
+      rey.dispose()
+      buggy.dispose()
+      world.free()
+    }
+  })
+
   it('stays in the lane when terrain samples report the top of the tunnel', () => {
     drive('buggy', 0, 0, 16 / 9, true)
   })
