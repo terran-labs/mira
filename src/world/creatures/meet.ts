@@ -667,6 +667,18 @@ function cameraRoom(ground: MeetGround, x: number, y: number, z: number, look: n
   return true
 }
 
+function chaseEye({ x, y, z }: Place, look: number): Place {
+  return { x: x + Math.sin(look) * MEET_CAMERA_BACK, y: y + MEET_CAMERA_UP, z: z + Math.cos(look) * MEET_CAMERA_BACK }
+}
+
+// The first parking search and the view from a parked car must agree even while the terrain is still planting.
+function withSolids(ground: MeetGround, solids: MeetAbout['solids']): MeetGround {
+  if (!solids?.length) return ground
+  const { size } = ground, near = (d: number) => size ? wrapCoord(d, size) : d
+  return { ...ground, clear: (x, z, r) => !solids.some(p =>
+    Math.hypot(near(p.x - x), near(p.z - z)) < p.radius + r) && ground.clear?.(x, z, r) !== false }
+}
+
 /**
  * How far the chase camera's line is turned off the way to an animal that far from the vehicle, radians, so that it shows left
  * of the hull (17 degrees left of the line as the camera sees it) and on a narrow screen still inside the picture.
@@ -696,14 +708,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
   if (!Number.isFinite(animal.x + animal.y + animal.z)) return undefined
   const size = ground.size, near = (d: number) => size ? wrapCoord(d, size) : d
   const at: Whereabouts = { ...animal, x: near(animal.x), z: near(animal.z) }, { way: walked = [], camp } = about ?? {}
-  // Parking and the sight lines must agree even while the terrain is
-  // still planting. Numbered friends reserve places from that early view.
-  const solids = about?.solids
-  if (solids?.length) {
-    const clear = ground.clear
-    ground = { ...ground, clear: (x,z,r) => !solids.some(p =>
-      Math.hypot(near(p.x-x),near(p.z-z)) < p.radius+r) && clear?.(x,z,r) !== false }
-  }
+  ground = withSolids(ground, about?.solids)
   // One that answers only a near visitor is met by the nearer lens, so that the vehicle behind that lens is near enough.
   const backs = animal.tall ? lensBacks(animal, aspect) : [0], first = animal.within === undefined ? backs[0] : Math.min(...backs)
   const least = Math.max(animal.keep ?? MEET_BIG, animal.tall ? first * Math.cos(SWINGS[0]) + HULL_ROOM + .01 : 0)
@@ -738,7 +743,7 @@ function* findSteps(animal: Whereabouts, ground: MeetGround, aspect: number = ME
         spot.pose = lensed.pose
         more += lensed.price + viewCost(Math.atan2(near(spot.pose.x - at.x), near(spot.pose.z - at.z)), at, sun) - seenFrom
       } else if (seen) {
-        const eye = { x: x + Math.sin(line) * MEET_CAMERA_BACK, y: y + MEET_CAMERA_UP, z: z + Math.cos(line) * MEET_CAMERA_BACK }
+        const eye = chaseEye(spot, line)
         if (!sight(ground, eye, at, MEET_BACK)) continue
         if (!sight(ground, eye, at, MEET_BACK, .3)) more += HIDDEN
       }
@@ -1065,7 +1070,9 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
   let kept: Seated | undefined
   if (mine) {
     // Off everybody as they stand, and off where they walk while it is looked at. Where they go a minute from now is no reason to move anybody.
-    const y = firm(mine), stays = Number.isFinite(y) && !taken(mine, APART - .5) && off(mine, met) <= SEAT_REACH + WALKS_ON && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
+    const y = firm(mine), distant = off(mine, met) > SEAT_REACH + WALKS_ON
+    const stays = Number.isFinite(y) && !taken(mine, APART - .5) && (!distant || free(mine))
+      && stand.every(one => off(one, mine) >= MEET_HERD) && (met.looks ?? []).every(one => off(one, mine) >= WAY_ROOM)
     if (stays) kept = seated({ x: near(mine.x), y, z: near(mine.z) }, ', where they stood', places)
     // The others who came may have sent the best lens elsewhere. One this visitor would have by themselves is as good, while nobody is before it.
     if (kept && !kept.spot.pose) {
@@ -1075,11 +1082,24 @@ function ownSeat({ number, herds, settle, stand, alone, mine, spot, away, cars, 
     if (kept?.spot.pose) return { places, near: kept, far: () => kept }
   }
   const first = places[0] && seated(places[0], kept ? ', at their own place, since it is out of sight from where they stood' : ', at their own place', places)
-  // Without a picture where they stand they go only to where there is one.
-  if (kept && !first?.spot.pose) return { places, near: kept, far: () => kept }
-  return { places, near: first, far: () => {
+  const farther = () => {
     const given = herds?.all ?? [], far = groundPlaces(from, SEAT_FAR, size).filter(at => at.number === number && free(at) && !given.some(one => off(one, at) < PLACE)).map(at => ({ x: at.x, y: firm(at), z: at.z, of: number })).filter(at => Number.isFinite(at.y)), [best] = sorted(far, Infinity)
     return best && seated(best, ', at their own place', [])
+  }
+  if (!kept || first?.spot.pose) return { places, near: first, far: farther }
+  const parked = kept.spot
+  if (parked.distance <= SEAT_REACH + WALKS_ON) return { places, near: kept, far: () => kept }
+  // Try the other herds for a close picture first. Out of lens range, judge each car's own
+  // view, since the original search's `seen` describes a different parking place.
+  return { places, far: () => {
+    const next = first ?? farther()
+    if (!next) return kept
+    if (next.spot.pose) return next
+    const world = withSolids(ground, round.its?.solids)
+    const sees = (p: MeetSpot) => cameraRoom(world, p.x, p.y, p.z, p.look) && sight(world, chaseEye(p, p.look), met, MEET_BACK, .3)
+    if (!sees(next.spot)) return kept
+    if (next.spot.distance >= parked.distance && sees(parked)) return kept
+    return { ...next, how: ', at their own place' }
   } }
 }
 /**
@@ -1392,7 +1412,8 @@ export function* meetSteps(animal: string, ask: (t: number, name?: string) => Wh
       const alone = i === stood && mine ? (yield* openHere(shape))?.pose : undefined
       const counted: Place[] = []
       if (met.within !== undefined) for (const shape of [MEET_ASPECT, MEET_PHONE]) { const one = yield* findSteps(seen, { ...ground, clear: undefined, sunAt: undefined }, shape, its); if (one) counted.push(one) }
-      const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, counted, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band), firsts, alone })
+      // Outside every band's close seats, the old park is still a fallback for the visit.
+      const there = ask(now, which.name) ?? met, seat = ownSeat({ number, settle, counted, herds: seats && { seats: seats[i], all: given! }, stand: [there, ...there.herd ?? []], begins, mine: stood < 0 || i === stood ? mine : undefined, spot, met: seen, its, away, cars: others, crowd: which.crowd, aspect: shape, ground, elsewhere, spare: !begun.includes(band), firsts, alone })
       // The first in a room, with nobody heard from, has the best place itself.
       if (!number && !others.length && !mine) return said({ spot, how: '', beside: seat.places.filter(one => off(one, spot) >= APART).slice(0, 6).map(({ x, z }) => ({ x, z })) })
       if (seat.near) return said(seat.near)
