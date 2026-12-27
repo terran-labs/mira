@@ -15,6 +15,8 @@ import { randomStream } from '../../src/world/creatures/worldFauna/sculpt'
 import { validateShaderMesh } from '../lib/shaderScope'
 import { OCTOPUS_ARM, octopusJoints } from '../../src/world/creatures/seaFauna/models/octopus'
 import { createTropicSea } from '../../src/world/creatures/seaFauna'
+import { vec3 } from 'three/tsl'
+import type { TerrainMaterial } from '../../src/world/terrain/material'
 import { reef } from '../../src/world/creatures/seaFauna/reef'
 import { planTropicSea, type TropicSeaPlan } from '../../src/world/creatures/seaFauna/world'
 import { sharedTerrain } from './sharedTerrain'
@@ -194,7 +196,19 @@ describe('the reef animals', () => {
     let now = 1_800_000_000
     setDayClock(() => now)
     const before = wildlifeSourceCount()
-    const family = createTropicSea({ data, game: game as unknown as Game }, [reef])
+    const groundBedColour = vi.fn(() => vec3(.82,.79,.68))
+    const look = { groundBedColour } as unknown as TerrainMaterial
+    const family = createTropicSea({ data, look, game: game as unknown as Game }, [reef])
+    // Solid sand writes depth with the opaque floor before the transparent
+    // water surface from above. The phone's lean effects skip the moving light.
+    const circle = scene.getObjectByName('Pufferfish circle 0, near coat') as THREE.Mesh
+    const ground = circle.material as THREE.MeshStandardNodeMaterial
+    expect(groundBedColour).toHaveBeenCalled()
+    expect(ground.transparent).toBe(false)
+    expect(ground.depthWrite).toBe(true)
+    expect(ground.userData.leanFog).not.toBe('fx')
+    expect(ground).not.toBe((scene.getObjectByName('Pufferfish 0, near coat') as THREE.Mesh).material)
+    expect(validateShaderMesh(circle)).toEqual([])
     const places = () => {
       const found: Record<string, number[][]> = {}
       forEachWildlife((x, y, z, _r, _b, id, _label, _watch, reach) => {

@@ -6,6 +6,7 @@ import type { WorldPerson } from '../../people'
 import type { WildlifeVisitor } from '../../wildlifeRegistry'
 import { draw, type Dweller, type SwimSea } from '../swim/plan'
 import { rakedSand } from './models/rakedSand'
+import type { FaunaBatch } from '../worldFauna/batch'
 import { fromEye2, levelAt, nearX, nearZ, type SeaFrame, type SeaStage } from './family'
 import { pufferJoints, pufferSkin, type PufferJoints } from './models/puffer'
 import { PUFFER_NESTS, TROPIC_LOOK, type TropicSeaPlan } from './world'
@@ -137,12 +138,12 @@ function place(d: Dweller, sea: SwimSea, t: number, out: THREE.Vector3) {
 /** The parts of the stage a circle needs. SolarForge draws one without the rest (vignettes/tropicReef.ts). */
 type CircleStage = Pick<SeaStage, 'group' | 'coat' | 'later'> & Partial<Pick<SeaStage, 'data'>>
 
-function makeFish({ group, coat, later, data }: CircleStage, i: number): Puffer {
+function makeFish({ group, coat, later, data }: CircleStage, i: number, sand: FaunaBatch): Puffer {
   const nest = new THREE.Group()
   nest.name = `Pufferfish circle ${i}`
   nest.visible = false
   group.add(nest)
-  // One piece per distance during warmup, still one rigid part of the sea batch.
+  // One rigid part per distance, built in pieces during warmup.
   const levels: THREE.BufferGeometry[] = []
   const phase = TAU * draw(0x863, i, 91)
   for (const level of [0,1,2]) later(() => {
@@ -151,7 +152,7 @@ function makeFish({ group, coat, later, data }: CircleStage, i: number): Puffer 
       const anchor = new THREE.Object3D()
       anchor.name = 'Sand circle'
       nest.add(anchor)
-      coat.batch!.add(anchor, false, levels)
+      sand.add(anchor, false, levels)
     }
   })
 
@@ -170,9 +171,9 @@ function hide(f: Puffer) {
   f.hover.setScalar(0)
 }
 
-export function* sandCircles(stage: CircleStage) {
+export function* sandCircles(stage: CircleStage, sand = stage.coat.batch!) {
   const fish: ReturnType<typeof makeFish>[] = []
-  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i)); yield }
+  for (let i = 0; i < PUFFER_NESTS.count; i++) { fish.push(makeFish(stage, i, sand)); yield }
   const asked = new THREE.Vector3()
 
   function update(frame: SeaFrame, plan: TropicSeaPlan, crowd: readonly WorldPerson[]) {

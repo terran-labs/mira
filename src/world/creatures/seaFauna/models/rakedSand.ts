@@ -1,14 +1,32 @@
 import * as THREE from 'three/webgpu'
+import { modelWorldMatrix, positionLocal, uv, vec4 } from 'three/tsl'
+import { applyCurve } from '../../../curve'
+import type { TerrainMaterial } from '../../../terrain/material'
 import { paletteFor } from '../../../terrain/palettes'
+import { BED_ROUGHNESS } from '../../../terrain/vegBlend'
+
+/** Opaque like the floor itself. It writes depth before refraction from
+ * either side of the water and receives the same moving sun on mobile. */
+export function circleMaterial(look?: TerrainMaterial) {
+  const material = new THREE.MeshStandardNodeMaterial({ roughness: BED_ROUGHNESS, vertexColors: !look })
+  material.name = 'Puffer sand'
+  if (look) {
+    // positionLocal includes the circle's tilt and the shift across a world seam.
+    const at = modelWorldMatrix.mul(vec4(positionLocal, 1)).xyz
+    const bed = look.groundBedColour(at).toVarying('vRakedBed')
+    material.colorNode = bed.mul(uv().x)
+  }
+  applyCurve(material)
+  return material
+}
 
 /** One continuous skin of sand. The line the fish swims is a furrow, with
  * the sand its fins pushed out rising either side. The undisturbed ground
  * cuts through the last row to soften the edge. */
 export function rakedSand(spokes: number, hub: number, rim: number, phase: number, level: number, look: number) {
-  const positions: number[] = [], colours: number[] = [], indices: number[] = []
+  const positions: number[] = [], colours: number[] = [], indices: number[] = [], relief: number[] = []
   const shade = new THREE.Color(0xb4a27d), high = new THREE.Color(0xefe5c8)
-  // The submerged strand in groundBedColour is nine parts shore to one
-  // part soil. Use its mean here and let the real, grained bed cut through.
+  // The lab has no terrain material. Only there use the submerged strand's mean.
   const pal = paletteFor(look)
   const bed = new THREE.Color(pal.groundDark).lerp(new THREE.Color(pal.groundLight),.5)
     .lerp(new THREE.Color(pal.shore),.9)
@@ -19,6 +37,7 @@ export function rakedSand(spokes: number, hub: number, rim: number, phase: numbe
     positions.push(x,h,z)
     paint.lerpColors(shade,high,light).lerp(bed,fade)
     colours.push(paint.r,paint.g,paint.b)
+    relief.push(1 + (light-.76)*.46*(1-fade), fade)
   }
   // Join rings with different sample counts, including a single point
   // at the centre. Only the last rows need a full pair of crests per ray.
@@ -76,8 +95,15 @@ export function rakedSand(spokes: number, hub: number, rim: number, phase: numbe
   const g = new THREE.BufferGeometry()
   g.setAttribute('position',new THREE.Float32BufferAttribute(positions,3))
   g.setAttribute('color',new THREE.Float32BufferAttribute(colours,3))
-  g.setAttribute('uv',new THREE.BufferAttribute(new Float32Array(positions.length/3*2),2))
+  g.setAttribute('uv',new THREE.Float32BufferAttribute(relief,2))
   g.setIndex(indices)
   g.computeVertexNormals()
+  const normal = new THREE.Vector3(), up = new THREE.Vector3(0,1,0)
+  const normals = g.attributes.normal
+  for (let i = 0; i < normals.count; i++) {
+    // Ease out the slope as well as the shadow in each furrow.
+    normal.fromBufferAttribute(normals, i).lerp(up, relief[2*i+1]).normalize()
+    normals.setXYZ(i, normal.x, normal.y, normal.z)
+  }
   return g
 }
