@@ -42,7 +42,10 @@ it('lets only Fire mount the birds and leaves open glass around all three perche
   const at = drain(glassBankSteps({data,sampler,clear,plants,arrival,liquidHeightAt}))
   expect(at).toBeDefined()
   if (!at) return
-  console.info('Fire bank',at,'survey ms',performance.now()-start,'singer',singerPlace(data))
+  const singer = singerPlace(data)!
+  console.info('Fire bank',at,'survey ms',performance.now()-start,'singer',singer)
+  // Outside the published earshot the scene cannot play. Leave room for the moving caller too.
+  expect(wrapDistance(at.x,at.z,singer.x,singer.z,data.size)).toBeLessThan(190)
   for (const p of [at,...ROOSTS.map((_,i)=>perchOf(at,i))]) {
     expect(obsidianCountry(data.settings.look,p.x,p.z,data.size)).toBeGreaterThan(.55)
     expect(sampler.heightAt(p.x,p.z)).toBeGreaterThan(liquidHeightAt(p.x,p.z))

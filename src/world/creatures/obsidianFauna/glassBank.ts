@@ -80,6 +80,30 @@ export function* glassBankSteps(ctx: Omit<WorldFaunaContext,'game'>, herd?: Crea
     }
     return true
   }
+  // The sea has no entry in lava.pools. Walk spokes out from the singer, find where
+  // each first meets molten ground, then walk uphill to the first dry strip of glass.
+  // This also catches a river between two widely separated samples of its centreline.
+  if (singer) {
+    const shores: { x:number; z:number; hx:number; hz:number }[] = []
+    for (let i=0; i<96; i++) {
+      if (i%8===0) yield
+      const a = ((seed+37*i)%96)*Math.PI/48, hx = Math.cos(a), hz = Math.sin(a)
+      for (let r=8; r<=176; r+=6) {
+        const x=singer.x+r*hx, z=singer.z+r*hz
+        if (sampler.heightAt(x,z) <= lavaSurfaceAt(lava,x,z,0)) {
+          shores.push({x,z,hx,hz})
+          break
+        }
+      }
+    }
+    for (const gap of [10,14,18,23,29,36,44,54]) {
+      yield
+      for (const {x,z,hx,hz} of shores) {
+        const bank = { x:x-gap*hx, z:z-gap*hz,hx,hz,warmth:Math.min(1,12/gap),phase:(seed>>>0)%43 }
+        if (acceptable(bank)) return bank
+      }
+    }
+  }
   for (const source of sources) {
     for (const gap of [8, 12, 18, 26, 36]) {
       yield
