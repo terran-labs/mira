@@ -111,6 +111,7 @@ interface MeshBuilder {
   readonly skinIndices: number[]
   readonly skinWeights: number[]
   readonly indices: number[]
+  readonly joins: number[][]
   readonly bones: readonly THREE.Object3D[]
   readonly shares: Shares
 }
@@ -224,34 +225,100 @@ function addPatch(
   color: THREE.Color,
   weighAt: (p: THREE.Vector3, shares: Shares) => void,
   closedU = false,
+  shoulder?: THREE.Vector3,
 ): void {
   const start = mb.positions.length / 3
-  const uCount = closedU ? cols : cols + 1
+  const stride = cols + 1
+  function vertex(p: THREE.Vector3, [s, t]: [number, number]) {
+    mb.positions.push(p.x, p.y, p.z)
+    mb.normals.push(0, 1, 0)
+    mb.uvs.push(s, t)
+    mb.colors.push(color.r, color.g, color.b)
+    mb.shares.clear()
+    weighAt(p, mb.shares)
+    grip(mb.shares, mb.bones, mb.skinIndices, mb.skinWeights)
+  }
+  // Cut a closed tube down the back. Both ends sample the identical point
+  // and bone weights, but the last stitch reaches the full repeat count.
   for (let r = 0; r <= rows; r++) {
     const v = r / rows
-    for (let c = 0; c < uCount; c++) {
-      const u = c / cols
-      const p = point(u, v)
-      mb.positions.push(p.x, p.y, p.z)
-      mb.normals.push(0, 1, 0)
-      const [su, sv] = uvAt(u, v)
-      mb.uvs.push(su, sv)
-      mb.colors.push(color.r, color.g, color.b)
-      mb.shares.clear()
-      weighAt(p, mb.shares)
-      grip(mb.shares, mb.bones, mb.skinIndices, mb.skinWeights)
+    const first = start + r * stride
+    for (let c = 0; c <= cols; c++) {
+      const turn = closedU ? (c + cols / 2) % cols : c
+      vertex(point(turn / cols, v), uvAt(c / cols, v))
+      if (r && c) {
+        const d = first + c - 1, a = d - stride
+        mb.indices.push(a, a + 1, d, a + 1, d + 1, d)
+      }
     }
+    if (closedU && !(r === rows && shoulder)) mb.joins.push([first, first + cols])
   }
-  for (let r = 0; r < rows; r++) {
+  // The shoulder is a disc. Its flat projection must never stretch down
+  // the last row of the sleeve. Share the rim's lighting with the sleeve.
+  if (shoulder) {
+    const rim = start + rows * stride, centre = rim + stride
+    vertex(shoulder, [.5, .5])
     for (let c = 0; c < cols; c++) {
-      const cNext = closedU ? (c + 1) % cols : c + 1
-      const a = start + r * uCount + c
-      const b = start + r * uCount + cNext
-      const d = start + (r + 1) * uCount + c
-      const e = start + (r + 1) * uCount + cNext
-      mb.indices.push(a, b, d, b, e, d)
+      const u = ((c + cols / 2) % cols) / cols
+      vertex(point(u, 1), [.5 + .43 * cos(u * 2 * PI), .5 + .27 * sin(u * 2 * PI)])
+      const i = centre + 1 + c
+      mb.joins.push(c ? [rim + c, i] : [rim, rim + cols, i])
+      mb.indices.push(centre, i, centre + 1 + (c + 1) % cols)
     }
   }
+}
+
+// Sample a single plain stitch of the same yarn for loose wool and lining.
+const plainWool = (): [number, number] => [.75 / 16, .28 / 22]
+
+function pomPom(mb: MeshBuilder, centre: THREE.Vector3, radius: number, color: THREE.Color, skull: THREE.Object3D) {
+  const bone = mb.bones.indexOf(skull)
+  const [u, v] = plainWool()
+  function vertex(p: THREE.Vector3, light: number) {
+    const i = mb.positions.length / 3
+    mb.positions.push(centre.x + p.x * radius, centre.y + p.y * radius, centre.z + p.z * radius)
+    mb.normals.push(0, 1, 0)
+    mb.uvs.push(u, v)
+    mb.colors.push(color.r * light, color.g * light, color.b * light)
+    mb.skinIndices.push(bone, 0, 0, 0)
+    mb.skinWeights.push(1, 0, 0, 0)
+    return i
+  }
+
+  // Four rings and two poles give a round core in the old 80 triangles.
+  const p = new V()
+  const south = vertex(p.set(0, -1, 0), .73)
+  const cols = 10
+  for (let r = 1; r <= 4; r++) {
+    const latitude = PI * (r / 5 - .5)
+    for (let c = 0; c < cols; c++) {
+      const a = 2 * PI * c / cols
+      const i = vertex(p.set(cos(a) * cos(latitude), sin(latitude), sin(a) * cos(latitude)), .84 + .06 * sin(7 * c + 4 * r))
+      const j = c === cols - 1 ? i + 1 - cols : i + 1
+      if (r === 1) mb.indices.push(south, i, j)
+      else mb.indices.push(i - cols, i, j - cols, j - cols, i, j)
+    }
+  }
+  const north = vertex(p.set(0, 1, 0), .91)
+  for (let c = 0; c < cols; c++) mb.indices.push(north - cols + c, north, north - cols + (c + 1) % cols)
+
+  // Short folded ends curl over the exposed wool. Interleave the two
+  // halves from bottom to top so the middle draw can stop halfway.
+  const woolEnd = mb.indices.length
+  const across = new V(), along = new V(), q = new V()
+  for (let i = 0; i < 60; i++) {
+    const y = -.45 + 1.45 * ((i % 30) + (i < 30 ? .25 : .75)) / 30
+    const a = i * PI * (3 - Math.sqrt(5)), width = Math.sqrt(1 - y * y)
+    p.set(cos(a) * width, y, sin(a) * width)
+    across.set(-sin(a), 0, cos(a)).applyAxisAngle(p, 1.7 * i)
+    along.crossVectors(p, across)
+    const left = vertex(q.copy(p).multiplyScalar(.9).addScaledVector(across, -.17), .78)
+    const fold = vertex(q.copy(p).multiplyScalar(1.015), .97)
+    const right = vertex(q.copy(p).multiplyScalar(.9).addScaledVector(across, .17), .81)
+    const tip = vertex(q.copy(p).multiplyScalar(1.085 + .035 * sin(i * 7)).addScaledVector(along, .19), 1)
+    mb.indices.push(left, fold, tip, fold, right, tip)
+  }
+  return woolEnd
 }
 
 // Only positions and the list of visible triangles can change with the
@@ -441,6 +508,7 @@ function* buildYetiOutfitGeometry(
   mobile: boolean,
 ): Generator<SliceStep, { geometry: THREE.BufferGeometry; sweater?: SweaterCut }> {
   let sweater: SweaterCut | undefined
+  let woolEnd: number | undefined
   const profile = AGE_PROFILES[target.age]
   const g = profile.girth * 1.03
   const b = target.bones
@@ -455,7 +523,7 @@ function* buildYetiOutfitGeometry(
 
   const mb: MeshBuilder = {
     positions: [], normals: [], uvs: [], colors: [],
-    skinIndices: [], skinWeights: [], indices: [],
+    skinIndices: [], skinWeights: [], indices: [], joins: [],
     bones, shares: new Map(),
   }
 
@@ -498,9 +566,7 @@ function* buildYetiOutfitGeometry(
         const topY = sh.y + .06 * profile.arm
         sweater = { short, elder: target.age === 'elder', hem: b.height(hLow), collar: b.height(hHigh), dip: .07 * profile.tall,
           cuff: cuffY, shoulder: topY, sleeveX: sh.x, sleeveZ: Math.abs(sh.z) }
-        addPatch(mb, sleeveCols, sleeveRows + 1, (u, row) => {
-          if (row === 1) return new V(sh.x, topY, sh.z)
-          const v = row * (sleeveRows + 1) / sleeveRows
+        addPatch(mb, sleeveCols, sleeveRows, (u, v) => {
           const a = u * 2 * PI
           const y = THREE.MathUtils.lerp(cuffY, topY - .055 * profile.arm, v)
           const tArm = THREE.MathUtils.clamp((sh.y - y) / Math.max(.1, sh.y - wr.y), 0, 1)
@@ -509,13 +575,8 @@ function* buildYetiOutfitGeometry(
           const rz = THREE.MathUtils.lerp(.22, .18, tArm) * g + furEase * .92
           const cuffFlare = v < .15 ? .012 : 0
           return new V(sh.x + cos(a) * (rx + cuffFlare), y, zCenter + sin(a) * (rz + cuffFlare))
-        }, (u, row) => {
-          // Lay the motif across the shoulder instead of pinching all
-          // the vertical ribs into a single point.
-          if (row === 1) return [.5, .5]
-          const v = row * (sleeveRows + 1) / sleeveRows
-          return v > .99 ? [.5 + .43 * cos(u * 2 * PI), .5 + .27 * sin(u * 2 * PI)] : [u * 2, v]
-        }, bodyColor, (p, shares) => armHold.weigh(p, 1, shares), true)
+        }, (u, v) => [u * 2, v], bodyColor, (p, shares) => armHold.weigh(p, 1, shares),
+        true, new V(sh.x, topY, sh.z))
       }
     } else if (piece === 'sash') {
       // Diagonal ceremonial woven sash crossing chest & back over one shoulder.
@@ -575,15 +636,22 @@ function* buildYetiOutfitGeometry(
       const hatRows = mobile ? 6 : 8
       const apexY = skull.y + sz * .50
       const pomR = sz * .135
-      const pomCenter = new V(skull.x - sz * .03, apexY + pomR * .26, 0)
+      const pomCenter = new V(skull.x - sz * .03, apexY + pomR * .5, 0)
+      if (sweater?.elder) {
+        // The elder stoops far enough to see through the back of the arm
+        // opening. Turn the soft lining up inside the hood across the nape.
+        addPatch(mb, 8, 1, (u, v) => {
+          const a = PI * (.30 + 1.4 * u)
+          return new V(.13 * v + .28 * cos(a), v ? skull.y + .07 : b.height(2.04), .26 * sin(a))
+        }, plainWool, new THREE.Color(0xc4ccd1), weighTorso)
+      }
       // Crown dome + ear flaps dipping down over left & right cheeks (a = ±PI/2), raised at brow (a = 0).
       addPatch(mb, hatCols, hatRows, (u, v) => {
         const a = u * 2 * PI
         const ca = cos(a), sa = sin(a)
         const earFlap = Math.exp(-(((Math.abs(sa) - .88) / .30) ** 2)) * (1 - smooth(ca, .18, .55))
         const brimOffset = sz * (.09 + .18 * Math.max(0, ca) - .06 * Math.max(0, -ca) - .17 * earFlap)
-        // Gather the last stitches inside the tuft, even at the narrowest
-        // point between two lobes. Both pieces move with the skull.
+        // Gather the last stitches inside the wool. Both pieces move with the skull.
         if (v === 1) return new V(pomCenter.x + ca * pomR * .52, apexY, sa * pomR * .52)
         const baseY = skull.y + brimOffset
         const y = THREE.MathUtils.lerp(baseY, apexY, v ** .85)
@@ -595,19 +663,8 @@ function* buildYetiOutfitGeometry(
         return new V(cx + ca * rx, y, sa * rz)
       }, (u, v) => [u * 4, v], hatColor, weighSkull, true)
 
-      // Chunky contrasting pom-pom tuft sitting merrily on the crown apex!
-      addPatch(mb, 8, 5, (u, v) => {
-        const a = u * 2 * PI
-        const phi = (v - .5) * PI
-        const cr = cos(phi)
-        // Slight organic wool lumpiness so the pom-pom reads fluffy, never sterile sphere.
-        const fluff = v === 0 || v === 1 ? 1 : 1 + .14 * sin(5 * a + 3 * phi) * cos(4 * phi)
-        return new V(
-          pomCenter.x + pomR * fluff * cr * cos(a),
-          pomCenter.y + pomR * fluff * sin(phi),
-          pomCenter.z + pomR * fluff * cr * sin(a),
-        )
-      }, (u, v) => [u * 2, v], pomColor, weighSkull, true)
+      yield
+      woolEnd = pomPom(mb, pomCenter, pomR, pomColor, skullBone)
     }
   }
 
@@ -620,7 +677,16 @@ function* buildYetiOutfitGeometry(
   geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(mb.skinIndices, 4))
   geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(mb.skinWeights, 4))
   geometry.setIndex(mb.indices)
+  geometry.userData.woolEnd = woolEnd
   geometry.computeVertexNormals()
+  const { normal } = geometry.attributes
+  const sum = new V(), n = new V()
+  for (const join of mb.joins) {
+    sum.setScalar(0)
+    for (const i of join) sum.add(n.fromBufferAttribute(normal, i))
+    sum.normalize()
+    for (const i of join) normal.setXYZ(i, sum.x, sum.y, sum.z)
+  }
   return { geometry, sweater }
 }
 
@@ -687,7 +753,16 @@ export function createYetiCelebrationWardrobe(
       const dist2 = root.userData.dist2 as number | undefined
       const inRange = dist2 !== undefined ? dist2 <= YETI_OUTFIT_RANGE_SQ : (root.userData.level ?? 0) < 2
       const visible = !!mesh && root.visible && inRange
-      if (mesh) mesh.visible = visible
+      if (mesh) {
+        mesh.visible = visible
+        const { geometry } = mesh
+        const end = geometry.userData.woolEnd as number | undefined
+        if (end !== undefined) {
+          const extra = geometry.index!.count - end
+          const level = root.userData.level ?? 0
+          geometry.setDrawRange(0, end + (level === 2 ? 0 : level === 1 ? extra / 2 : extra))
+        }
+      }
       const seated = (target.look?.sit ?? 0) > .2
       const waving = (target.look?.wave ?? 0) > .2
       for (const { mesh: body, bare, resting, tucked } of layers) {
