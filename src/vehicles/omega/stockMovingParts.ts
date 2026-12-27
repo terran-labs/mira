@@ -492,10 +492,11 @@ function distant(name: string, stations: number, sides: number, spec: OmegaShape
   })
   p.polygon('gloss', [...panes[0]].reverse())
   p.polygon('gloss', panes[panes.length - 1])
-  // Group each row of roof markers into a strip large enough to survive
-  // the switch. The front strip follows the slope of the windscreen.
-  const spoiler = spec.rear + 0.345, y = spoiler - 0.03, z = spec.crown(spoiler) - 0.045
-  p.polygon('tail', [[0.26, y, z - 0.03], [0.26, y, z + 0.03], [-0.26, y, z + 0.03], [-0.26, y, z - 0.03]])
+  // Group each row of roof markers into one strip. Wrap the rear light
+  // from the markers on the crown to the brake light below the lip.
+  const spoiler = spec.rear + 0.345, z = spec.crown(spoiler)
+  const lip = spoiler - 0.055, ridge = spoiler + 0.04
+  p.polygon('tail', [[0.26, lip, z - 0.055], [0.26, ridge, z + 0.01], [-0.26, ridge, z + 0.01], [-0.26, lip, z - 0.055]])
   p.polygon('amber', [[0.26, 0.746, 0.895], [-0.26, 0.746, 0.895], [-0.26, 0.69, 0.955], [0.26, 0.69, 0.955]])
   for (let i = 1; i < panes.length; i++) {
     const a = panes[i - 1], b = panes[i], role = cabin[i - 1][2]
