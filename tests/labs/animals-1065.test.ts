@@ -21,13 +21,13 @@ it('has a stand for every family the game can mount, and no two under one name',
   expect(ANIMALS.filter(({ family }) => !families.includes(family)).map(({ id }) => id)).toEqual([])
 })
 
-// The canon closed the sea of Fire to them, and the page opens on Fire.
-it('shows the reef fish whatever world the page is on', async () => {
-  const fish = await catalog.find(({ id }) => id === 'fish-school')!.build(0, {} as never)
+// The canon closed the sea of Fire to them, and the laboratory opens on Fire.
+it.each(['fish-school', 'kelp', 'seagrass', 'seaweed', 'lantern-plume'])('shows the %s whatever world the page is on', async id => {
+  const model = await catalog.find(each => each.id === id)!.build(0, {} as never)
   let drawn = 0
-  fish.object.traverse(node => { if ((node as THREE.Mesh).isMesh) drawn++ })
+  model.object.traverse(node => { if ((node as THREE.Mesh).isMesh) drawn++ })
   expect(drawn).toBeGreaterThan(0)
-  fish.dispose!()
+  model.dispose!()
 })
 
 const seen = (node: THREE.Object3D) => { for (let up: THREE.Object3D | null = node; up; up = up.parent) if (!up.visible) return false; return true }

@@ -1,8 +1,8 @@
 /**
  * How an animal is moved, read from what is drawn of it (#1065): a skin over bones, hard parts on joints, a shader that
- * bends it, or nothing at all. It is called skinned only if some point of it follows more than one bone, so that the skin
- * bends there, and partly skinned if more joints carry hard parts than there are bones under a skin. Hard parts that each hang
- * from a bone of their own are not a skin, however many bones they have. The sentence under its picture and the bones over its half clear body both come from here.
+ * bends it, or nothing at all. Its skin is said to bend only if some point of it follows more than one bone. Hard parts that
+ * each hang from a bone of their own are not a skin, however many bones they have. The sentence under its picture and the
+ * bones over its half clear body both come from here.
  * Nobody types what an animal is made of, so the page cannot say what is not so.
  *
  * The numbers follow what is on the stand: another level of detail, or the shapes a phone draws, may have fewer bones.
@@ -128,10 +128,12 @@ export class Anatomy {
       parts.set(node, [...parts.get(node) ?? [], { of, load }])
     }
     const skin = shared.size, hard = parts.size - shared.size
-    this.sentence = skin ? `${hard > skin ? 'Partly skinned' : 'Skinned'}: its skin bends over ${count(skin, 'bone')}${hard ? `, and it has hard parts on ${count(hard, 'more joint')}` : ''}.`
-      : drawn.some(bent) ? 'Not skinned: a shader bends it, with no bones.'
-        : hard > 1 ? `Not skinned: hard parts on ${count(hard, 'joint')}.`
-          : drawn.length ? 'Not skinned: one hard part that does not bend.' : ''
+    // Visitors read this: no word of the trade, and "yet" only where a skin is meant to come. Mostly hard parts: not "its skin".
+    const turning = hard === 1 ? 'turns a hard part' : 'turn hard parts', mostlyHard = hard > skin
+    this.sentence = skin ? `${mostlyHard ? 'Skin' : 'Its skin'} bends over ${count(skin, 'bone')}${hard ? `, and ${count(hard, mostlyHard ? 'joint' : 'more joint')} ${turning}` : ''}.`
+      : drawn.some(bent) ? 'A shader bends it. It has no bones.'
+        : hard > 1 ? `Hard parts on ${count(hard, 'joint')}. No bending skin yet.`
+          : drawn.length ? 'One hard part. No bending skin yet.' : ''
 
     const pieces = new Map<THREE.Object3D, Piece>([...parts.keys()].map(node => [node, { node }]))
     const over = (piece: Piece, above: Piece | undefined) => { while (above && above !== piece) above = above.up; return above === piece }

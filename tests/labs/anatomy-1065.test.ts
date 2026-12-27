@@ -1,6 +1,6 @@
 /**
  * What the laboratory says about how an animal moves, and the bones it draws over it (#1065). The bugs this catches: the
- * owner is told an animal is skinned when it is made of hard parts, or the other way round; a leg is drawn
+ * owner is told an animal has a bending skin when it is made of hard parts, or the other way round; a leg is drawn
  * hanging in the air beside its body; its shadow or its wake is counted as a part of it; or an animal has walked off
  * once it has been counted.
  */
@@ -38,16 +38,16 @@ it('tells a skin over bones from hard parts on joints, from what a shader bends,
   const skin = skinned(box(.5), all, i => [0, 1, i % 2 ? .5 : 1])
   const on = (slot: number) => skinned(box(0), all, () => [slot, 0, 1])
   // The horn never moves against the neck. The lid does.
-  expect(says(skin, on(2))).toBe('Skinned: its skin bends over 2 bones.')
-  expect(says(skin, on(2), on(3))).toBe('Skinned: its skin bends over 2 bones, and it has hard parts on 1 more joint.')
-  expect(says(on(0), on(1), on(2), on(3), on(4))).toBe('Not skinned: hard parts on 4 joints.')
-  expect(says(on(0))).toBe('Not skinned: one hard part that does not bend.')
+  expect(says(skin, on(2))).toBe('Its skin bends over 2 bones.')
+  expect(says(skin, on(2), on(3))).toBe('Its skin bends over 2 bones, and 1 more joint turns a hard part.')
+  expect(says(on(0), on(1), on(2), on(3), on(4))).toBe('Hard parts on 4 joints. No bending skin yet.')
+  expect(says(on(0))).toBe('One hard part. No bending skin yet.')
   const jelly = new THREE.Mesh(box(0), new THREE.MeshBasicNodeMaterial())
   jelly.material.positionNode = positionLocal.mul(2)
-  expect(says(jelly)).toBe('Not skinned: a shader bends it, with no bones.')
+  expect(says(jelly)).toBe('A shader bends it. It has no bones.')
   const hidden = on(3)
   hidden.visible = false
-  expect(says(skin, hidden)).toBe('Skinned: its skin bends over 2 bones.')
+  expect(says(skin, hidden)).toBe('Its skin bends over 2 bones.')
 })
 
 /** One of each family and each way of being made. */
@@ -59,7 +59,7 @@ it.each(ANIMALS.filter(({ id }) => COUNTED.includes(id)))('$name has all its bon
   const was = root.position.clone()
   // A skin is one where a point follows more than one bone.
   const bends = anatomy.drawn().some(mesh => { const { skinWeight } = mesh.geometry.attributes; return Array.from({ length: skinWeight.count }, (_, i) => skinWeight.getX(i)).some(most => most < .9 && most > .1) })
-  expect(anatomy.says).toMatch(bends ? /^Skinned: its skin bends over \d+ bones/ : /^Not skinned: hard parts on \d+ joints\.$/)
+  expect(anatomy.says).toMatch(bends ? /^Its skin bends over \d+ bones/ : /^Hard parts on \d+ joints\. No bending skin yet\.$/)
   // Every animal here is drawn as skins. The shadow under a Yeti and the wake behind a loon are not.
   expect(anatomy.drawn().filter(mesh => !(mesh as THREE.SkinnedMesh).isSkinnedMesh)).toEqual([])
   // Where it was. Its pose may differ: a breath and a glance run on the game's own clock, which does not start over.
