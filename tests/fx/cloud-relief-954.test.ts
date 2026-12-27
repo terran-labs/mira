@@ -3,6 +3,7 @@
  * a heavy deck is never made heavier, and with the settings at 0 the deck keeps its own density.
  */
 import { describe, expect, it } from 'vitest'
+import * as THREE from 'three/webgpu'
 import { params } from '../../shared/params'
 import { bakeCloudDetail, bakeCloudShape } from '../../src/fx/post/cloudAtlas'
 import { kindTop } from '../../src/fx/post/cloudLook'
@@ -11,6 +12,8 @@ import { postCloudBillow, postCloudBody, postCloudDepth, postCloudShape, postClo
 import { BILLOWS, BODY_LOW, BODY_SPAN, REACH, bakeCloudBillows, billowBlend, knobMean, knobbed, knobsKept, plainCloud } from '../../src/fx/post/cloudBillows'
 import { KNOB_STEPS, NUMBERS, OUTLINE_STEPS, cloudShapeStep, stepsForShape, sunTaps } from '../../src/fx/post/cloudRelief'
 import { EXTINCTION } from '../../src/fx/post/cloudStrata'
+import { marchSource } from '../lib/cloudMarchSource'
+import { shaderScopeErrors } from '../lib/shaderScope'
 
 describe('cloud relief (#954)', () => {
   it('builds the deck as it was unless a whole shape is asked for, and never in the look that has none', () => {
@@ -124,6 +127,15 @@ describe('cloud relief (#954)', () => {
           expect(at).toBeGreaterThan(i ? taps[i - 1][0] : 0)
         })
       }
+    }
+  })
+
+  it('builds a shader every browser takes, whole and with all the lights of #1053', () => {
+    const paths = [['WGSL f16', THREE.WGSLNodeBuilder, true], ['WGSL f32', THREE.WGSLNodeBuilder, false], ['GLSL', THREE.GLSLNodeBuilder, false]] as const
+    for (const [name, Builder, f16] of paths) {
+      const errors = (s: { vertex: string; fragment: string }): string[] => shaderScopeErrors(s.vertex, s.fragment, name === 'GLSL' ? 'glsl' : 'wgsl')
+      const plain = errors(marchSource(Builder, f16))
+      for (const shape of [1, 2, 3]) expect(errors(marchSource(Builder, f16, { shape, steps: stepsForShape(24, shape), airFloor: true, skySun: true, groundLight: true })), `${name}, shape ${shape}`).toEqual(plain)
     }
   })
 })
