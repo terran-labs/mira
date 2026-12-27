@@ -9,11 +9,7 @@ import { fixed, strand } from '../../worldFauna/skin'
 import { dark, eyes, leg, milk, onSand, paw, skeleton, socket, V } from '../models/skeleton'
 import type { Pose } from './motion'
 
-export const morphs = [
-  { back:0xa16c23, stripe:0xffbc39, collar:0x21bbb4 },
-  { back:0x427869, stripe:0x78daba, collar:0xff9921 },
-  { back:0xb5401d, stripe:0xf8aa59, collar:0x1ecbd0 },
-]
+import type { Resident } from './company'
 
 /** Staggered enamel scales follow the loft round each muscle. Suppress
  * subpixel scales before they can sparkle in a moving phone picture. */
@@ -49,7 +45,7 @@ export function basilisk(root: T.Group) {
     leg(frame,ribs,true,s,V(6,0,s*3),V(18,-4,s*8),6.1,6.7,.94),
   ])
   let blink: ReturnType<typeof eyes>
-  function* sculpt(coat: Coat, morph: typeof morphs[number]) {
+  function* sculpt(coat: Coat, morph: Resident['coat']) {
     const sockets = legs.map(l => l.fore ? socket(l,16,5,3.2,1.6,1.4) : socket(l,0,4.7,3.4,2.3,1.9))
     const spine = strand(frame,hip,[
       { bone:ribs,at:V(9),way:V(1),soft:6 },
@@ -121,7 +117,7 @@ export function basilisk(root: T.Group) {
     blink(Math.max(0,1-Math.abs(p.blink)*17))
     for (const [i,b] of tail.entries()) {
       b.rotation.z = i ? (i===2 ? -.047 : 0) : -pitch+(.11-run*.09)*(1-rise)-.1*rise
-      b.rotation.y = (.065+.21*run+.19*joy)*Math.sin(phase-i*.86)
+      b.rotation.y = (.065+.21*run+.19*joy)*(Math.sin(phase-i*.86)*run+Math.sin(p.restPhase-i*.86)*(1-run))
     }
     for (const l of legs) {
       const legPhase = l.side*(l.fore ? -1 : 1)
