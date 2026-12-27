@@ -1,7 +1,8 @@
 import { wrapDelta } from '../../../../../shared/wrap'
 import type { WorldPerson } from '../../../people'
+import { gridStart, outings, tagRound, type Match, type schedule } from './games'
 import type { Site } from './habitat'
-import { ease, type Move } from './motion'
+import { angleDiff, ease, sit, walk, type Move } from './motion'
 
 /** Vehicle footprint in court coordinates. The axes point across the car
  * and towards its rear. Include tyres, track pods and an open Zorb. */
@@ -16,37 +17,85 @@ export function footprints(site:Site, cars:readonly WorldPerson[], size:number) 
     const c=Math.cos(angle),s=Math.sin(angle)
     const beam=p.beam || r, nose=p.nose || p.long || r, tail=p.tail || p.long || r
     const length=(nose+tail)/2, shift=(tail-nose)/2
-    hulls.push({u:u+s*shift,v:v+c*shift,c,s,beam,length,
+    const du=(p.vx??0)*site.dx+(p.vz??0)*site.dz
+    const dv=(p.vz??0)*site.dx-(p.vx??0)*site.dz
+    hulls.push({id:p.id,du,dv,u:u+s*shift,v:v+c*shift,c,s,beam,length,
       halfU:Math.abs(c)*beam+Math.abs(s)*length,halfV:Math.abs(s)*beam+Math.abs(c)*length,
       parked:Math.hypot(p.vx??0,p.vz??0)<.14 && !p.driving})
   }
-  return hulls
+  return hulls.sort((a,b)=>a.id-b.id)
 }
-export type Hull={u:number;v:number;c:number;s:number;beam:number;length:number;halfU:number;halfV:number;parked:boolean}
+export type Hull={id:number;du:number;dv:number;u:number;v:number;c:number;s:number;beam:number;length:number;halfU:number;halfV:number;parked:boolean}
 
 export function clearance(h:Hull,u:number,v:number) {
   const x=u-h.u,z=v-h.v
   return Math.max(Math.abs(x*h.c-z*h.s)-h.beam,Math.abs(x*h.s+z*h.c)-h.length)
 }
 
-export function gather(m:Move,h:Hull,i:number,t:number) {
-  const a=i*Math.PI/2+.39, x=(h.beam+.94)*Math.sign(Math.cos(a)), z=(h.length+.94)*Math.sign(Math.sin(a))
-  m.u=h.u+h.c*x+h.s*z
-  m.v=h.v-h.s*x+h.c*z
-  m.heading=Math.atan2(h.v-m.v,h.u-m.u)
-  m.nod=.52+.4*Math.sin(5*t+i)
-  m.tilt=.3*Math.tanh(Math.sin(t*4+i)*3)
-  m.look=.14*Math.sin(t*3+i)
-  m.speed=m.hop=m.joy=0
+export const attention=14
+export const topSpeed=6.5 // m/s, including the outside foot on the water turn
+const margin=.68 // Includes the largest whip tail.
+
+export function visitor(hulls:readonly Hull[],people:readonly WorldPerson[]) {
+  let nearest=attention, guest:Hull|undefined
+  for (const h of hulls) {
+    if (!people.some(p=>p.id===h.id) || Math.hypot(h.du,h.dv)>5) continue
+    const d=Math.hypot(h.u,h.v)-Math.hypot(h.beam,h.length)
+    // Sorted by stable peer id, so a tied pair sees the same invitation.
+    if (d<nearest) { nearest=d; guest=h }
+  }
+  return guest
 }
 
-const margin=.65 // A whole whip tail, even when turning across a corner.
+type Plan=ReturnType<typeof schedule>
+
+/** A curious scout advances first. Friends trail her by a few strides,
+ * fan out to inspect the driver, then lose interest at different times.
+ * No "first seen" timestamp: a reconnect can sample the same visit. */
+export function inspect(plan:Plan,match:Match,h:Hull,i:number,dry:(u:number,v:number)=>boolean) {
+  const m=match.moves[i], self=plan.pack[i]
+  const grid=match.game==='grid', free=match.t<outings*tagRound
+  const turn=grid ? match.t-gridStart-8 : match.leg
+  const invited=grid ? match.curious.filter(j=>!match.cast.includes(j)) : match.curious
+  const rank=invited.indexOf(i)
+  const clock=turn-.92*rank
+  const end=tagRound-1.45*rank
+  if (rank<0 || !(grid || (free && match.slot%7%2===0)) || clock<=0 || clock>=end) return false
+  const running=Math.hypot(h.du,h.dv)
+  const follow=ease(running/1.5)
+  const side=rank===0 ? 0 : rank===1 ? 1 : -1
+  const room=1.62-.55*self.boldness
+  // Take the near quarter of the car. Moving friends fall in behind,
+  // far enough apart for the full length of each animal.
+  const radius=Math.hypot(h.length,h.beam)+room
+  const away=Math.atan2(-h.v,-h.u)
+  const back=Math.atan2(-h.dv,-h.du)
+  const angle=away+angleDiff(back-away)*follow+side*.56
+  const u=h.u+radius*Math.cos(angle), v=h.v+radius*Math.sin(angle)
+  if (!dry(u,v)) return false
+  const seat=sit(u,v,angle+Math.PI)
+  seat.tilt=.27*Math.sin(3*clock+i)
+  seat.nod=.43*Math.cos(5*clock+i)
+  seat.look=.18*Math.sin(2*clock+i)
+  seat.speed=running
+  const first=plan.choice(match.slot+Number(grid)).seats[i]
+  const last=plan.choice(match.slot+1).seats[i]
+  const approach=clock<end/2 ? walk(first,seat,clock,5.6) : walk(seat,last,clock-end+5.6,5.6)
+  // A car pulling away releases the party instead of towing them.
+  const interest=ease((5-running)/1.8)*ease((attention-clearance(h,0,0))/4)
+  if (!interest) return false
+  for (const key of ['u','v','speed','tilt','nod','look'] as const) m[key]+=(approach[key]-m[key])*interest
+  m.heading+=angleDiff(approach.heading-m.heading)*interest
+  m.joy=0
+  return true
+}
+
 export function makeRoom(m:Move,hulls:readonly Hull[]) {
   if (!hulls.length) return
   // Bend the two straights out on opposite sides. Shorten the hairpin
   // instead if a vehicle blocks the end where those lanes meet.
   for (const h of hulls) {
-    if (m.speed<=4 || Math.abs(m.v-h.v)>h.halfV+2.5) continue
+    if (m.speed<=2.5 || Math.abs(m.v-h.v)>h.halfV+2.5) continue
     const room=h.u-h.halfU-margin
     if (room>5 && h.u+h.halfU>19 && Math.abs(h.v)<h.halfV+2) {
       m.u-=Math.max(0,m.u-4)*Math.max(0,22.5-room)/18.5
@@ -80,49 +129,48 @@ function keepClear(m:Move,hulls:readonly Hull[]) {
   m.u=u; m.v=v
 }
 
-// A handoff target can be moving at full sprint. Limit the distance
-// covered, including the catch-up after the blend ends. Keep a little
-// of the 30 m/s budget for the rise over the sand and the landing.
+// Keep the approach continuous if a guest arrives or starts to move
+// part way through a visit. Walk along a blocked edge to the free corner.
 export function stride(m:Move,previous:Move,dt:number,hulls:readonly Hull[],height:(m:Move)=>number) {
-  if (!dt) { Object.assign(m,previous); keepClear(m,hulls); return }
-  const limit=28*dt
-  const gap=Math.hypot(m.u-previous.u,m.v-previous.v,m.hop-previous.hop)
+  if (dt<=0) { Object.assign(m,previous); return }
+  const limit=topSpeed*dt
+  const du=m.u-previous.u,dv=m.v-previous.v
+  const gap=Math.hypot(du,dv,m.hop-previous.hop)
   if (gap>limit) {
-    const k=limit/gap
-    m.u=previous.u+(m.u-previous.u)*k
-    m.v=previous.v+(m.v-previous.v)*k
+    const travel=Math.min(limit,dt*(previous.speed+12*dt))
+    const k=travel/gap
+    m.u=previous.u+du*k
+    m.v=previous.v+dv*k
     m.hop=previous.hop+(m.hop-previous.hop)*k
-    m.speed=28
   }
-  // The straight line between two clear positions may cut through the
-  // guest. Slide along the side we came from, never across the hull.
   for (const h of hulls) {
     if (clearance(h,m.u,m.v)>=margin) continue
     const x=(previous.u-h.u)*h.c-(previous.v-h.v)*h.s
     const z=(previous.u-h.u)*h.s+(previous.v-h.v)*h.c
-    const a=(m.u-h.u)*h.c-(m.v-h.v)*h.s
-    const b=(m.u-h.u)*h.s+(m.v-h.v)*h.c
-    if (Math.abs(x)-h.beam>=Math.abs(z)-h.length) {
-      const shift=Math.sign(x)*(h.beam+margin+.001)-a
-      m.u+=h.c*shift; m.v-=h.s*shift
-    } else {
-      const shift=Math.sign(z)*(h.length+margin+.001)-b
-      m.u+=h.s*shift; m.v+=h.c*shift
+    const along=du*h.c-dv*h.s, across=du*h.s+dv*h.c
+    const slide=(at:number,want:number,r:number)=>{
+      const target=Math.abs(at+want)>r ? at+want : (at+want>=0 ? 1 : -1)*(r+.05)
+      return at+Math.min(limit,Math.max(-limit,target-at))
     }
+    const side=Math.abs(x)-h.beam>=Math.abs(z)-h.length
+    const a=side ? (x>=0 ? 1 : -1)*(h.beam+margin+.001) : slide(x,along,h.beam+margin)
+    const b=side ? slide(z,across,h.length+margin) : (z>=0 ? 1 : -1)*(h.length+margin+.001)
+    m.u=h.u+h.c*a+h.s*b
+    m.v=h.v-h.s*a+h.c*b
   }
   keepClear(m,hulls)
-  // The margin can move under a paw when a car arrives. Recover it
-  // over several steps unless a real hull is already over the animal.
   const step=Math.hypot(m.u-previous.u,m.v-previous.v)
-  if (step<dt*12 || hulls.some(h=>clearance(h,previous.u,previous.v)<0)) return
-  const y=height(previous)
-  for (let i=0;i<4;i++) {
-    const distance=Math.hypot(m.u-previous.u,m.v-previous.v,height(m)-y)
-    if (distance<=30*dt) break
-    const k=limit/distance
-    m.u=previous.u+(m.u-previous.u)*k
-    m.v=previous.v+(m.v-previous.v)*k
-    m.hop=previous.hop+(m.hop-previous.hop)*k
-    m.speed=28
+  if (step>limit*.8 && !hulls.some(h=>clearance(h,previous.u,previous.v)<margin-.01)) {
+    const distance=Math.hypot(step,height(m)-height(previous))
+    if (distance>limit) {
+      const k=limit/distance
+      m.u=previous.u+(m.u-previous.u)*k
+      m.v=previous.v+(m.v-previous.v)*k
+      m.hop=previous.hop+(m.hop-previous.hop)*k
+    }
   }
+  const moving=Math.hypot(m.u-previous.u,m.v-previous.v)
+  m.speed=Math.min(topSpeed,moving/dt)
+  const direction=gap>limit ? Math.atan2(m.v-previous.v,m.u-previous.u) : m.heading
+  m.heading=previous.heading+Math.max(-5*dt,Math.min(5*dt,angleDiff(direction-previous.heading)))
 }

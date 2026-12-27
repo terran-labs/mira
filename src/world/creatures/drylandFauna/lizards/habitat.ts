@@ -3,7 +3,9 @@ import type { TerrainData } from '../../../terrain/generate'
 import type { WorldFaunaContext } from '../../worldFauna'
 import { DESERT, matchesDrylands } from '../plan'
 
+export interface Shelf { u:number; v:number }
 export interface Site {
+  shelves?: Shelf[]
   x: number; z: number; y: number
   dx: number; dz: number
   shore: boolean; seed: number
@@ -14,6 +16,19 @@ export function desert(data: Pick<TerrainData,'settings'>) {
 
 export function world(site: Site, u: number, v: number) {
   return { x: site.x + u*site.dx - v*site.dz, z: site.z + u*site.dz + v*site.dx }
+}
+
+// On a narrow bank use the dry shoulder already checked by siteAt.
+export const shoulders = [-1,1].flatMap(side=>[-1,1].map(end=>({u:1.36*end,v:3*side})))
+export const ledge={ width:1.12, depth:.53, height:.17, buried:.066 }
+
+export function baskHeight(site:Site,u:number,v:number) {
+  for (const rock of site.shelves ?? shoulders) {
+    const x=(u-rock.u)/ledge.width, z=(v-rock.v)/ledge.depth
+    const r=1-x*x-z*z
+    if (r>0) return Math.max(0,ledge.height*Math.sqrt(r)-ledge.buried)
+  }
+  return 0
 }
 
 // A long hairpin with a slalom down both straights. The pack can turn
@@ -96,7 +111,27 @@ export function* territories(ctx: Habitat) {
         for (const d of shore ? [-7,-11,-15] : [36,58,83,118]) {
           yield
           const site = yield* siteAt(x+d*dx,z+d*dz,dx,dz,shore)
-          if (site) { sites.push(site); break search }
+          if (site) {
+            const shelves:Shelf[]=[]
+            for (const shoulder of shoulders) {
+              let best=shoulder
+              // Follow the dry shoulder out to a quiet flat place.
+              for (const reach of [1.2,1.45,1.7]) {
+                yield
+                const u=shoulder.u*reach,v=shoulder.v*reach
+                const p=world(site,u,v), h=height(p.x,p.z)
+                if (Math.abs(h-site.y)>.46 || (clear && !clear(p.x,p.z,1.3))) break
+                if ([-1,0,1].some(i=>[-.5,0,.5].some(j=>{
+                  const q=world(site,u+i,v+j)
+                  return !dry(q.x,q.z) || Math.abs(height(q.x,q.z)-h)>.095
+                }))) break
+                best={u,v}
+              }
+              shelves.push(best)
+            }
+            sites.push({...site,shelves})
+            break search
+          }
         }
       }
     }
