@@ -1,13 +1,15 @@
 /**
  * Tropic whale shark meet link & wildlife company registration (#1259 Part 4).
  *
- * Whale sharks are rendered and simulated by `WhaleSharks` (`water/whaleSharks/mount.ts`).
- * This lightweight sea cast part reads the shared cached `WhaleSharkPlan` on `TropicSeaPlan`
- * so `?meet=whale-shark` opens an underwater traveling lens alongside a cruising 14 m adult
- * and `wildlifeCompanyAt` recognizes parked visitors watching them pass.
+ * Whale sharks are rendered and simulated by `WhaleSharks` (`water/whaleSharks/mount.ts`) on
+ * `waterTime()`. This lightweight sea cast part reads the shared cached `WhaleSharkPlan` on
+ * `TropicSeaPlan`, translating `dayNow()` offsets onto `waterTime()` so `?meet=whale-shark`
+ * opens a traveling underwater lens right alongside the live drawn 14 m adult in both offline
+ * and online rooms, and `wildlifeCompanyAt` recognizes parked visitors watching them pass.
  */
 import { wrapCoord } from '../../../../shared/wrap'
 import { dayNow } from '../../sky/dayCycle'
+import { waterTime } from '../../water/seaWaves'
 import { newPose, whaleSharkPose } from '../../water/whaleSharks/pose'
 import { memberOf, type Relative, type Whereabouts } from '../meet'
 import type { SeaCast, SeaStage } from './family'
@@ -19,43 +21,58 @@ const WHALE_SHARK_NOTICE = 36
 /** Front-3/4 angles off the nose so both desktop and upright phone frame the wide head, fins, and spotted body clearly. */
 const SHARK_ASIDE = [0.65, -0.65, 1.05, -1.05] as const
 
+/** Translate a `dayNow()` timestamp onto `WhaleSharks`'s `waterTime()` clock. */
+const sharkTime = (t: number): number => waterTime() + (t - dayNow())
+
 export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCast<TropicSeaPlan> {
-  let plan = initial, shown = NaN
+  let plan = initial
   const pose = newPose()
   const herdPose = newPose()
 
-  const adultsOf = (current: TropicSeaPlan) => {
-    const out: { fi: number; mi: number }[] = []
+  /**
+   * Ordered member roster:
+   * - index 0: family 0's lead adult
+   * - indices 1..k: remaining members of family 0 (matching `first.herd` 1-to-1 for `meet-any-1065`)
+   * - indices k+1..: lead adults of other families (used by `instead` fallback)
+   */
+  const rosterOf = (current: TropicSeaPlan) => {
     const families = current.whaleSharks?.families ?? []
-    for (let fi = 0; fi < families.length; fi++) {
-      const fam = families[fi]
-      for (let mi = 0; mi < fam.members.length; mi++) {
-        if (fam.members[mi].adult) out.push({ fi, mi })
+    const entries: { fi: number; mi: number }[] = []
+    let primaryHerdCount = 0
+    if (families.length > 0) {
+      const f0 = families[0]
+      let lead = f0.members.findIndex(m => m.adult)
+      if (lead < 0) lead = 0
+      if (f0.members[lead]) {
+        entries.push({ fi: 0, mi: lead })
+        for (let mi = 0; mi < f0.members.length; mi++) {
+          if (mi !== lead) { entries.push({ fi: 0, mi }); primaryHerdCount++ }
+        }
+      }
+      for (let fi = 1; fi < families.length; fi++) {
+        const fam = families[fi]
+        let adult = fam.members.findIndex(m => m.adult)
+        if (adult < 0) adult = 0
+        if (fam.members[adult]) entries.push({ fi, mi: adult })
       }
     }
-    if (!out.length) {
-      for (let fi = 0; fi < families.length; fi++) {
-        for (let mi = 0; mi < families[fi].members.length; mi++) out.push({ fi, mi })
-      }
-    }
-    return out
+    return { entries, primaryHerdCount }
   }
 
   return {
-    update(frame, current) {
+    update(_frame, current) {
       plan = current
-      shown = frame.t
     },
     hide() {},
     visit(report) {
-      const t = Number.isFinite(shown) ? shown : dayNow()
       const ws = plan.whaleSharks
       if (!ws) return
+      const wt = waterTime()
       for (let fi = 0; fi < ws.families.length; fi++) {
         const fam = ws.families[fi]
         for (let mi = 0; mi < fam.members.length; mi++) {
           const m = fam.members[mi]
-          const p = whaleSharkPose(ws, fi, mi, t, pose, null)
+          const p = whaleSharkPose(ws, fi, mi, wt, pose, null)
           if (!Number.isFinite(p.x + p.y + p.z)) continue
           report(wrapCoord(p.x, ws.size), p.y, wrapCoord(p.z, ws.size), m.length * 0.16, 4, 'whale-shark', 'a whale shark', true, WHALE_SHARK_NOTICE)
         }
@@ -66,22 +83,24 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
       if (which === undefined) return undefined
       const ws = current.whaleSharks
       if (!ws) return undefined
-      const adults = adultsOf(current)
-      const pick = adults[which]
+      const { entries, primaryHerdCount } = rosterOf(current)
+      const pick = entries[which]
       if (!pick) return undefined
       const fam = ws.families[pick.fi]
-      const p = whaleSharkPose(ws, pick.fi, pick.mi, t, pose, null)
+      const wt = sharkTime(t)
+      const p = whaleSharkPose(ws, pick.fi, pick.mi, wt, pose, null)
       if (!Number.isFinite(p.x + p.y + p.z)) return undefined
       const sea = ws.sea, size = ws.size
-      const y = Math.min(p.y - 0.9, sea - 2.2)
+      const member = fam.members[pick.mi]
+      const y = Math.min(p.y - (member.adult ? 0.9 : 0.7), sea - 2.2)
       const herd: Relative[] = []
       for (let mi = 0; mi < fam.members.length; mi++) {
         if (mi === pick.mi) continue
-        const hp = whaleSharkPose(ws, pick.fi, mi, t, herdPose, null)
+        const hp = whaleSharkPose(ws, pick.fi, mi, wt, herdPose, null)
         if (!Number.isFinite(hp.x + hp.y + hp.z)) continue
         herd.push({
           x: wrapCoord(hp.x, size),
-          y: Math.min(hp.y - 0.7, sea - 2.0),
+          y: Math.min(hp.y - (fam.members[mi].adult ? 0.9 : 0.7), sea - 2.2),
           z: wrapCoord(hp.z, size),
           hx: Math.sin(hp.yaw),
           hz: Math.cos(hp.yaw),
@@ -94,8 +113,8 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         z: wrapCoord(p.z, size),
         hx: Math.sin(p.yaw),
         hz: Math.cos(p.yaw),
-        tall: 2.4,
-        long: 8.5,
+        tall: member.adult ? 2.4 : 1.4,
+        long: member.adult ? 8.5 : 5.5,
         keep: 16,
         lensDistance: (aspect: number) => aspect < 1 ? 14.5 : 13.5,
         lensUp: 1.0,
@@ -105,8 +124,9 @@ export function whaleSharkMeet(_stage: SeaStage, initial: TropicSeaPlan): SeaCas
         herd,
         about: () => ({ home: wrapCoord(p.x, size), hour: 12, way: [] }),
       }
-      if (which === 0 && adults.length > 1) {
-        const instead = adults.slice(1).map((_, i) => `whale-shark:${i + 1}`)
+      const otherStart = 1 + primaryHerdCount
+      if (which === 0 && entries.length > otherStart) {
+        const instead = entries.slice(otherStart).map((_, i) => `whale-shark:${otherStart + i}`)
         return { ...base, instead, lives: { x: base.x, z: base.z } }
       }
       return base
