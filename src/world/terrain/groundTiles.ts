@@ -6,7 +6,7 @@
  * a stroke. Each system therefore asks two things before it rebuilds: is what I would build the same
  * (sameValue), and did the ground under it change (GroundTiles)? If neither did, it keeps what stands.
  */
-import type { SliceStep } from '../../core/sliced'
+import { drain, type SliceStep } from '../../core/sliced'
 import type { TerrainData } from './generate'
 import type { LavaFeatures, LavaPool } from './lava'
 import { HeightSampler } from './sampler'
@@ -80,20 +80,27 @@ const wrap = (i: number): number => ((i % SIDE) + SIDE) % SIDE
  * they are not the same world, or not on the same grid, so nothing of the old one can be kept.
  */
 export function changedGround(old: TerrainData | null | undefined, next: TerrainData): GroundTiles | null {
+  return drain(changedGroundSteps(old, next))
+}
+
+/** The same, a band of rows at a time. In one piece the first stroke's took a slowed phone a third of a second. */
+export function* changedGroundSteps(old: TerrainData | null | undefined, next: TerrainData): Generator<SliceStep, GroundTiles | null> {
   if (!old || old.seed !== next.seed || old.size !== next.size || old.resolution !== next.resolution
     || !sameValue(old.settings, next.settings)) return null
   const out = new GroundTiles(next.size)
   const n = next.resolution, cell = next.cell, half = next.size / 2
-  for (let k = 0; k < next.heights.length; k++) {
-    if (old.heights[k] !== next.heights[k]) out.lowest = Math.min(out.lowest, old.heights[k], next.heights[k])
-  }
-  for (const [a, b] of [[old.heights, next.heights], [old.volcanic, next.volcanic], [old.roadDist, next.roadDist]]) {
-    if (a.length !== b.length) return null
-    for (let j = 0, k = 0; j < n; j++) for (let i = 0; i < n; i++, k++) {
-      if (a[k] === b[k]) continue
-      // A sample shapes the cells on every side of it, and the slope of the cells beyond those.
-      const x = i * cell - half, z = j * cell - half
-      for (let v = -2; v <= 2; v += 2) for (let u = -2; u <= 2; u += 2) out.mark(x + u * cell, z + v * cell)
+  for (const [was, now] of [[old.heights, next.heights], [old.volcanic, next.volcanic], [old.roadDist, next.roadDist]]) {
+    if (was.length !== now.length) return null
+    const a = bitsOf(was), b = bitsOf(now), height = now === next.heights
+    for (let j = 0, k = 0; j < n; j++) {
+      for (let i = 0; i < n; i++, k++) {
+        if (a[k] === b[k]) continue
+        if (height) out.lowest = Math.min(out.lowest, was[k], now[k])
+        // A sample shapes the cells on every side of it, and the slope of the cells beyond those.
+        const x = i * cell - half, z = j * cell - half
+        for (let v = -2; v <= 2; v += 2) for (let u = -2; u <= 2; u += 2) out.mark(x + u * cell, z + v * cell)
+      }
+      if (j % 64 === 63) yield
     }
   }
   return out
@@ -125,10 +132,12 @@ export function sameValue(old: unknown, next: unknown, notes = false): boolean {
 function sameBits(old: Float32Array | Uint32Array, next: Float32Array | Uint32Array): boolean {
   const n = old.length
   if (n !== next.length) return false
-  const a = new Int32Array(old.buffer, old.byteOffset, n), b = new Int32Array(next.buffer, next.byteOffset, n)
+  const a = bitsOf(old), b = bitsOf(next)
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false
   return true
 }
+
+const bitsOf = (v: Float32Array | Uint32Array): Int32Array => new Int32Array(v.buffer, v.byteOffset, v.length)
 
 /** True when changed ground, or ground beside it, was or is at or under `level`: a shore moved. */
 export function movedShore(changed: GroundTiles, data: TerrainData, level: number): boolean {
