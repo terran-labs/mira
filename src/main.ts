@@ -1193,7 +1193,8 @@ async function main(): Promise<void> {
     sessionNetwork.switchRoom(next.room, () => {
       applyPlanet(recipe, seed, {
         nameSeed, source: 'preset',
-        fresh: claiming,
+        // A planet's own public world too: its Alpine is the mountains, whether or not the room answers (#1065).
+        fresh: claiming || !created,
         resetWorld: true,
         ...(timeOfDay !== undefined ? { timeOfDay } : {}),
       })
