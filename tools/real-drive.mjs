@@ -1,13 +1,14 @@
 /**
  * A real drive past the animals of one planet: opens a link the way a visitor does and drives the car with real keys (#1065).
  *
- *   node tools/real-drive.mjs LINK OUT
+ *   node tools/real-drive.mjs LINK OUT [X,Z]
  *   node tools/real-drive.mjs 'https://beta.mira.cc/?planet=ice&meet=polar-bear' /tmp/drive
  *
  * LINK is a served build or a published address. Nothing in the game is moved or set: the tool reads where things are and
  * presses W, A, S, D and Shift, as a hand would. It drives up to the nearest animals it can see, a kind at a time, parks in
  * the way of each, waits, drives once round it, and last straight at it at an ordinary speed, as a careless hand would:
- * its shield or its own steps have to keep it out of the car. A link with `meet=` decides who comes first.
+ * its shield or its own steps have to keep it out of the car. A link with `meet=` decides who comes first. For animals no link can name,
+ * X,Z is where the drive begins: the car comes back there as after a reload, as if a visitor had parked it.
  *
  * It reports what a player would call a fault, and nothing else:
  *   an animal's body inside the car by more than a brush, an animal or the car that jumps over half a metre in one frame,
@@ -30,8 +31,8 @@ const JUMP = .5, SETTLES = .15
 /** How far a leg or a nose may reach into the car, metres, and still pass for a brush: the limit of #1065 for every animal. */
 const BRUSH = .25
 
-const [address, out] = process.argv.slice(2)
-if (!address || !out) { console.error('Usage: node tools/real-drive.mjs LINK OUT'); process.exit(1) }
+const [address, out, place] = process.argv.slice(2), begin = place?.split(',').map(Number)
+if (!address || !out || (begin && !(begin.length === 2 && begin.every(Number.isFinite)))) { console.error('Usage: node tools/real-drive.mjs LINK OUT [X,Z]'); process.exit(1) }
 const link = new URL(address)
 link.searchParams.set('autoplay', '1')
 mkdirSync(out, { recursive: true })
@@ -281,8 +282,23 @@ const faults = [], visited = []
 const kindOf = who => who.replace(/( \d+(\.\d+)?| second| third| mate)$/, '')
 let start, seen = { faults: [], nearest: {}, slowest: 0 }
 try {
+  const plays = () => page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && document.documentElement.dataset.boot === 'done' && window.mira.terrain.fauna, null, { timeout: 240_000, polling: 'raf' })
   await page.goto(link.href, { timeout: 120_000 })
-  await page.waitForFunction(() => window.mira?.shell?.playing && !window.mira.shell.transitioning && document.documentElement.dataset.boot === 'done' && window.mira.terrain.fauna, null, { timeout: 240_000, polling: 'raf' })
+  await plays()
+  if (begin) {
+    // The game saves where the car stands as the page goes, on both of these (src/core/resume.ts). These come after its own.
+    await page.evaluate(([x, z]) => {
+      const stands = () => {
+        const key = 'mira.resume.v1', { ice, ...saved } = JSON.parse(sessionStorage.getItem(key))
+        sessionStorage.setItem(key, JSON.stringify({ ...saved, p: [x, window.mira.terrain.heightAt(x, z) + 1, z], q: [0, 0, 0, 1], v: [0, 0, 0], w: [0, 0, 0] }))
+      }
+      addEventListener('pagehide', stands); document.addEventListener('visibilitychange', stands)
+    }, begin)
+    await page.reload({ timeout: 120_000 })
+    await plays()
+    const off = await page.evaluate(([x, z]) => { const t = window.mira.terrain.wrapSize, p = window.mira.player.body.translation(), d = v => t ? v - t * Math.round(v / t) : v; return Math.hypot(d(p.x - x), d(p.z - z)) }, begin)
+    if (off > 20) throw new Error(`the car began ${off.toFixed(0)} m from ${place}`)
+  }
   start = await page.evaluate(watch, [JUMP, BRUSH])
   zero = Date.now()
   note(`${start.planet}, seed ${start.seed}, ${start.vehicle}, ${start.webgpu ? 'WebGPU' : 'WebGL'}`)
