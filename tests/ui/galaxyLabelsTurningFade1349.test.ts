@@ -172,8 +172,8 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           const s = captionScale(place.radius, 0)
           const options = captionOptions(place, {
             scale: s,
-            name: { width: b.nameW * s, height: 14 * s },
-            biome: { width: b.biomeW * s, height: 11 * s },
+            name: { width: b.nameW, height: 14 },
+            biome: { width: b.biomeW, height: 11 },
           }, space, places, sun)
           return options.length ? [{ id: place.id, options, priority: idx === 2 ? 1 : 0 }] : []
         })
