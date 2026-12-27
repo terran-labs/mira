@@ -18,6 +18,9 @@ N=$(date +%s); D="$H/mira-queue/done"; W="$H/mira-queue/waiting"; echo operator-
 J() { echo "{\"id\":\"$1\",\"kind\":\"v2\",\"type\":\"$2\",\"branch\":\"b\",\"issues\":[],\"name\":\"$1\",\"args\":[\"x\",\"$1\",\"--limit\",\"$4\",\"--\",\"$5\"],\"added\":$((N - $3 * 60))${6:+,$6}}" > "$W/.$1"; mv "$W/.$1" "$W/$1.json"; }
 Q() { python3 -I "$NEW" "$@" 2>&1 | grep -v -i 'safe-chain\|npm install'; }
 gone() { local n=0; until [ -e "$D/$1.json" ] || [ $n -gt 80 ]; do sleep 0.5; n=$((n + 1)); done; }
+# anew: until a hold has begun since WAS was taken, which it then takes again. The worker touches `held` when one begins.
+when() { stat -f %m "$H/mira-queue/held" 2>/dev/null; }
+anew() { local n=0; until [ "$(when)" != "$WAS" ] || [ $n -gt 80 ]; do sleep 0.5; n=$((n + 1)); done; WAS=$(when); }
 # meanwhile <id> <word>: the word is written into that record once, when the worker looks up a branch, just before it starts a job.
 meanwhile() { cat > "$H/bin/git" <<S
 #!/bin/bash
@@ -33,7 +36,7 @@ export NEXUS_LOAD_LIMIT=100000 NEXUS_ASIDE_RETRY_S=1 NEXUS_LOAD_FOR_TEST="$H/loa
 R="$H/mira-queue/running"; begun() { local n=0; until [ -e "$R/$1.json" ] || [ -e "$D/$1.json" ] || [ $n -gt 80 ]; do sleep 0.2; n=$((n + 1)); done; }
 J h-one capture 9 600 'node a.mjs'; J h-two capture 8 600 'node b.mjs'
 ( begun h-two; J q-cost cost 1 900 x; J q-line capture 300 600 'node c.mjs' '"next":true'; J q-fast run 7 60 'true'; J q-op capture 1 600 'node d.mjs' '"by":"operator-thread"'; J q-suite suite 1 600 x '"branch":"release/beta-1"'
-  sleep 3; Q list > "$H/hold.txt"; gone h-one; gone h-two; gone q-op; gone q-suite; echo 5 > "$H/load"; gone q-cost; gone q-line; gone q-fast; Q drain ) > /dev/null &
+  n=0; until Q list > "$H/hold.txt"; grep -q 'runs alone' "$H/hold.txt" || [ $n -gt 40 ]; do sleep 0.2; n=$((n + 1)); done; gone h-one; gone h-two; gone q-op; gone q-suite; echo 5 > "$H/load"; gone q-cost; gone q-line; gone q-fast; Q drain ) > /dev/null &
 NEXUS_FAST_SLOTS=1 Q work --hours 0.03 --memory 40 > "$H/hold.log"; wait; tail -2 "$H/mira-queue/results/q-cost.txt" > "$H/q-said.txt"; rm -f "$D"/[hq]-*.json
 # The load stays although our box is empty: it belongs to others. The line goes on, and no second hold comes within the
 # hour, for the next cost run neither, nor from a new worker. With an hour of six seconds a second one comes.
@@ -42,7 +45,7 @@ echo 9999 > "$H/load"; rm -f "$H/mira-queue/held"; J r-cost cost 9 900 x; J r-ne
 NEXUS_HOLD_EMPTY_S=2 Q work --hours 0.03 --memory 40 > "$H/others.log"; wait
 J r-more capture 6 600 'node d.mjs'; ( gone r-more; sleep 1; Q drain ) > /dev/null &
 Q work --hours 0.03 --memory 40 > "$H/again.log"; wait
-( sleep 12; echo 5 > "$H/load"; gone r-cost; gone r-next; Q drain ) > /dev/null 2>&1 &
+WAS=$(when); ( anew; anew; echo 5 > "$H/load"; gone r-cost; gone r-next; Q drain ) > /dev/null 2>&1 &
 NEXUS_HOLD_EMPTY_S=1 NEXUS_HOLD_EVERY_S=6 Q work --hours 0.03 --memory 40 > "$H/hourly.log"; wait; rm -f "$D"/r-*.json
 # One of ours takes longer than a hold may last: the line goes on, also when the load has come down and is no reason any more.
 for l in 9999 5; do
@@ -52,7 +55,7 @@ for l in 9999 5; do
 done
 # One that is dropped holds nothing any more, and one on a commit that is no longer a tip never begins to.
 echo 9999 > "$H/load"
-rm -f "$H/mira-queue/held"; J u-cost cost 8 900 x; J u-line capture 7 600 'node c.mjs'; ( sleep 3; ls "$W" > "$H/u-held.txt"; Q drop u-cost; gone u-line; Q drain ) > /dev/null 2>&1 &
+rm -f "$H/mira-queue/held"; J u-cost cost 8 900 x; J u-line capture 7 600 'node c.mjs'; WAS=; ( anew; ls "$W" > "$H/u-held.txt"; Q drop u-cost; gone u-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/dropped.log"; wait; rm -f "$D"/u-*.json
 rm -f "$H/mira-queue/held"; J y-stale capture 9 600 'node a.mjs' "\"alone\":true,\"args\":[\"$OLD\",\"y-stale\",\"--limit\",\"600\",\"--\",\"node a.mjs\"]"; J y-line capture 7 600 'node c.mjs'; ( gone y-line; Q drain ) > /dev/null 2>&1 &
 Q work --hours 0.03 --memory 40 > "$H/stale.log"; wait; cp "$D/y-stale.json" "$H/y-stale.txt"; rm -f "$D"/y-*.json

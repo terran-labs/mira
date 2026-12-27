@@ -18,7 +18,7 @@ home() { export HOME="$TOP/$1" PATH="$TOP/$1/bin:$PATH"; mkdir -p "$HOME/bin" "$
 work() { Q work --hours 0.05 --memory 40 > "$HOME/work.log"; }
 # others <release's branch or not>: a capture runs already; the suite comes, and behind it a capture, a long run and a short one
 others() { J old capture 30 b 8; ( seen running/old; J suite suite 1 "$1" "$2"; seen running/suite; J cap capture 60 b 1; J long run 50 b 1 1500; J short run 40 b 1 200; J rest rest 0 "$1" 1
-  sleep 4; Q list > "$HOME/list.txt"; for j in old suite cap long short rest; do seen "done/$j"; done; Q drain ) & work; wait; }
+  n=0; until [ -e "$HOME/mira-queue/gate" ] || [ -e "$HOME/mira-queue/done/suite.json" ] || [ $n -gt 60 ]; do sleep 0.5; n=$((n + 1)); done; Q list > "$HOME/list.txt"; for j in old suite cap long short rest; do seen "done/$j"; done; Q drain ) & work; wait; }
 # together: the suite and the rest wait side by side from the start, so one pass of the worker sees them all
 together() { J suite suite 60 release/beta-1 12; J cap capture 50 b 1; J long run 40 b 1 1500; J short run 30 b 1 200; J rest rest 0 release/beta-1 1
   ( for j in suite cap long short rest; do seen "done/$j"; done; Q drain ) & work; wait; }

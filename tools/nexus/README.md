@@ -269,8 +269,9 @@ jobs, and the suite of v26.12.2704 failed twice on tests that wait one second fo
 ## The fast lane: short runs do not wait for the cores
 
 A `run` that asks for 900 s or less (`--limit`, and 900 is what it gets without one) may start while the gate
-holds the line for busy cores, two at a time, in its order in the line. It waits only for the load to be at
-or below 64, at or below 32 for the second of the two, and for no frame cost run to have its turn. `list` ends with a line on the lane: how many run in
+holds the line for busy cores, two at a time, in its order in the line. It waits for the load to be at or
+below 64, at or below 32 for the second of the two, for a disk that is short, for a release's suite that has the
+machine to itself and for a frame cost run that has its turn. `list` ends with a line on the lane: how many run in
 it, how many wait for it and how long the oldest has waited.
 
 The lane holds each run to 300 s. One that is still going then is stopped and goes back to its place in the
