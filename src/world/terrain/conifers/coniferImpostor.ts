@@ -114,7 +114,8 @@ function spreadEdges(renderer: THREE.WebGPURenderer, target: THREE.RenderTarget,
       const out = here.toVar()
       If(here.a.lessThan(SPREAD_MARK * 0.5), () => {
         const sum = vec4(0, 0, 0, 0).toVar()
-        let first = ivec2(0, 0), lastPixel = ivec2(width - 1, height - 1)
+        let first: THREE.Node<'ivec2'> = ivec2(0, 0)
+        let lastPixel: THREE.Node<'ivec2'> = ivec2(width - 1, height - 1)
         if (pine) {
           // Only the pine confines both passes to a single view. Block rows
           // start at the bottom, while screen coordinates start at the top.
