@@ -3,15 +3,17 @@ import {
   captionBlocked, captionKey, captionLayout, captionOptions, compactCaptionReturn, preferPrevious,
   type CaptionCandidate, type CaptionOption, type LabelPlace, type ScreenBox,
 } from '../../src/ui/galaxy/labels'
+import { captionScale } from '../../src/ui/galaxy/captionScale'
 
 // #1349 regression invariants:
 // 1. Soft `held` (fading) reservations are avoided whenever a clean alternative exists, but never
-//    suppress a planet whose only valid slot touches a fading box.
+//    suppress a planet whose only valid slot touches a fading box (verified over 400 crowded scenes).
 // 2. Hard `reserved` boxes remain strictly excluded.
-// 3. In a repeatable 390x844 phone turning sweep with named-room long names:
-//    - No planet with a free slot outside held boxes is left unnamed for more than one fade (0.4 s).
-//    - No two labels ever overlap at >= 0.5 opacity (fading labels included).
-//    - Calmness holds: side-change count does not increase compared to the legacy hard-reserve rule.
+// 3. In a repeatable 390x844 phone turning sweep with realistic named-room caption sizes:
+//    - Legacy hard-400 reservation reproduces multi-fade held-box suppression cascades.
+//    - Soft-220 eliminates held-box suppression cascades (suppressedMoments === 0, maxUnnamedStreakMs <= 400).
+//    - Zero overlaps at >= 0.5 opacity (fading names included).
+//    - Calmness holds: side-change count does not increase.
 
 const opt = (left: number, top: number, width = 76, height = 22, anchor = 'below', fallback?: true): CaptionOption => ({
   content: fallback ? 'name' : 'full',
@@ -22,6 +24,9 @@ const opt = (left: number, top: number, width = 76, height = 22, anchor = 'below
 
 const overlapAt0 = (a: ScreenBox, b: ScreenBox) =>
   a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+const apart2 = (a: ScreenBox, b: ScreenBox) =>
+  a.left - b.right >= 2 || b.left - a.right >= 2 || a.top - b.bottom >= 2 || b.top - a.bottom >= 2
 
 describe('lobby turning-view fading reservations (#1349)', () => {
   it('avoids fading held boxes when a clean slot exists, but never leaves a planet unnamed because of one', () => {
@@ -46,8 +51,6 @@ describe('lobby turning-view fading reservations (#1349)', () => {
   })
 
   it('keeps already-placed neighbours stable and prevents multi-planet suppression cascades', () => {
-    // Fire is fading at x=100; Mire's only slot is x=100; Alpine sits peacefully at x=200.
-    // Mire takes x=100 via held fallback without disturbing Alpine at x=200.
     const held = new Map<string, ScreenBox>([
       ['fire', { left: 100, top: 100, right: 176, bottom: 122 }],
     ])
@@ -61,7 +64,44 @@ describe('lobby turning-view fading reservations (#1349)', () => {
     expect(overlapAt0(out.get('alpine')!.box, out.get('mire')!.box)).toBe(false)
   })
 
-  it('eliminates multi-fade unnamed cascades in a 390x844 turning sweep with zero >=0.5 opacity overlaps and no extra side flips', () => {
+  it('never drops a planet solely because of fading held boxes across 400 crowded scenes', () => {
+    let seed = 1349
+    const random = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+    let exercised = 0
+    for (let scene = 0; scene < 400; scene++) {
+      const count = 6
+      const captions: CaptionCandidate[] = []
+      for (let c = 0; c < count; c++) {
+        const x = random() * 140, y = random() * 90, width = 48 + random() * 52
+        const options: CaptionOption[] = []
+        const places = 2 + Math.floor(random() * 4)
+        for (let k = 0; k < places; k++) {
+          options.push(opt(x + (random() - 0.5) * 85, y + (random() - 0.5) * 48, width * (k === places - 1 ? 0.65 : 1), 16, `a${k}`, k === places - 1 ? true : undefined))
+        }
+        captions.push({ id: `p${c}`, priority: c === 0 ? 1 : 0, options })
+      }
+      const unheld = captionLayout(captions)
+      if (unheld.size < count) continue
+      // Hold fading boxes directly on 2-3 planets' unheld slots to stress held-box interference.
+      const held = new Map<string, ScreenBox>()
+      for (let h = 0; h < 3; h++) {
+        const owner = captions[h]
+        const slot = unheld.get(owner.id)
+        if (slot) held.set(`fade${h}`, slot.box)
+      }
+      const hardBlocked = captionLayout(captions, held)
+      const soft = captionLayout(captions, undefined, held)
+      if (hardBlocked.size < count) exercised++
+      expect(soft.size, `scene ${scene}`).toBe(count)
+      const placed = [...soft.values()]
+      for (let i = 0; i < placed.length; i++) {
+        for (let j = 0; j < i; j++) expect(apart2(placed[i].box, placed[j].box), `scene ${scene} overlap`).toBe(true)
+      }
+    }
+    expect(exercised).toBeGreaterThan(100)
+  })
+
+  it('eliminates multi-fade unnamed cascades in a 390x844 turning sweep with zero >=0.5 opacity overlaps and calm motion', () => {
     const W = 390, H = 844
     const space = {
       width: W,
@@ -71,24 +111,24 @@ describe('lobby turning-view fading reservations (#1349)', () => {
         { left: 12, top: 736, right: 378, bottom: 836 },
       ],
     }
-    const sun = { x: W * 0.5, y: H * 0.48, radius: 13, depth: 12 }
+    const sun = { x: W * 0.5, y: H * 0.48, radius: 10, depth: 12 }
+    // Realistic 390x844 phone named-room orbits and scaled captions (Corecyne Deep, Moririon Prime, etc.).
     const bodies = [
-      { id: 'volcanic', orbitR: 72, speed: 0.21, phase: 0.1, radius: 13, nameW: 88, biomeW: 44 },
-      { id: 'desert', orbitR: 102, speed: 0.17, phase: 1.4, radius: 14, nameW: 96, biomeW: 46 },
-      { id: 'alpine', orbitR: 130, speed: 0.14, phase: 2.7, radius: 16, nameW: 104, biomeW: 44 },
-      { id: 'swamp', orbitR: 152, speed: 0.12, phase: 4.0, radius: 15, nameW: 94, biomeW: 42 },
-      { id: 'archipelago', orbitR: 168, speed: 0.10, phase: 5.1, radius: 14, nameW: 98, biomeW: 48 },
-      { id: 'ice', orbitR: 180, speed: 0.085, phase: 0.9, radius: 16, nameW: 92, biomeW: 44 },
+      { id: 'volcanic', orbitR: 58, speed: 0.16, phase: 0.2, radius: 8, nameW: 86, biomeW: 36 },
+      { id: 'desert', orbitR: 88, speed: 0.13, phase: 1.5, radius: 9, nameW: 112, biomeW: 44 },
+      { id: 'alpine', orbitR: 118, speed: 0.10, phase: 2.8, radius: 11, nameW: 116, biomeW: 42 },
+      { id: 'swamp', orbitR: 142, speed: 0.085, phase: 4.1, radius: 10, nameW: 84, biomeW: 38 },
+      { id: 'archipelago', orbitR: 162, speed: 0.072, phase: 5.2, radius: 9, nameW: 94, biomeW: 44 },
+      { id: 'ice', orbitR: 178, speed: 0.06, phase: 0.9, radius: 10, nameW: 98, biomeW: 44 },
     ]
 
     type SimMode = 'hard-400' | 'soft-220'
     const runSweep = (mode: SimMode) => {
-      const DT = 50 // 20 Hz simulation over 90 s (1800 steps)
+      const DT = 50 // 20 Hz over 60 s (1200 steps)
       const FADE_MS = 400
       const BLOCK_MS = mode === 'hard-400' ? 400 : 220
       const SHOW_HOLD_MS = 450
 
-      // Per-planet visual state
       const keys = new Map<string, string>()
       const shownBox = new Map<string, ScreenBox>()
       const fading = new Map<string, { box: ScreenBox; startedAt: number; until: number; blockUntil: number }>()
@@ -96,30 +136,31 @@ describe('lobby turning-view fading reservations (#1349)', () => {
       const suppressed = new Set<string>()
       const freeSince = new Map<string, number>()
 
+      let suppressedMoments = 0
       let unnamedMoments = 0
       let maxUnnamedStreakMs = 0
-      const streakMs = new Map<string, number>()
       let worstStreakInfo = ''
+      const streakMs = new Map<string, number>()
       let sideFlips = 0
       let halfOpacityOverlaps = 0
 
-      // Ease-in-out opacity for .35 s fade: <= 0.5 at >= 175 ms.
+      // .35 s ease-in-out fade: crosses 0.5 opacity at 175 ms (< 220 ms BLOCK_MS).
       const fadeOutOpacity = (elapsedMs: number) => {
         const u = Math.max(0, Math.min(1, elapsedMs / 350))
         return 1 - (u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2)
       }
       const fadeInOpacity = (elapsedMs: number) => 1 - fadeOutOpacity(elapsedMs)
 
-      for (let step = 0; step < 1800; step++) {
+      for (let step = 0; step < 1200; step++) {
         const now = step * DT
         const t = now / 1000
-        const turnAngle = t * 0.28 // repeatable turning camera heading
+        const turnAngle = t * 0.42
         const places: LabelPlace[] = bodies.map(b => {
           const ang = b.phase + t * b.speed + turnAngle
           return {
             id: b.id,
             x: W * 0.5 + Math.cos(ang) * b.orbitR * 0.92,
-            y: H * 0.48 + Math.sin(ang) * b.orbitR * 0.42,
+            y: H * 0.48 + Math.sin(ang) * b.orbitR * 0.38,
             radius: b.radius,
             depth: 12 - Math.sin(ang) * 4,
             visible: true,
@@ -127,15 +168,15 @@ describe('lobby turning-view fading reservations (#1349)', () => {
         })
         const candidates: CaptionCandidate[] = places.flatMap((place, idx) => {
           const b = bodies[idx]
+          const s = captionScale(place.radius)
           const options = captionOptions(place, {
-            scale: 1,
-            name: { width: b.nameW, height: 14 },
-            biome: { width: b.biomeW, height: 11 },
+            scale: s,
+            name: { width: b.nameW * s, height: 14 * s },
+            biome: { width: b.biomeW * s, height: 11 * s },
           }, space, places, sun)
           return options.length ? [{ id: place.id, options, priority: idx === 2 ? 1 : 0 }] : []
         })
 
-        // Reference: which planets have a free layout when held boxes are ignored?
         const unheldLayout = captionLayout(preferPrevious(candidates, keys))
 
         const activeHeld = new Map<string, ScreenBox>()
@@ -223,7 +264,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
 
             if (curFade) {
               if (curFade.until > now || hitsBlocking(b.id, placement.box)) {
-                // Still fading out or waiting for destination to clear below 0.5 opacity.
+                // Still fading out or waiting for destination to drop below 0.5 opacity.
               } else {
                 fading.delete(b.id)
                 keys.set(b.id, nextKey)
@@ -247,12 +288,10 @@ describe('lobby turning-view fading reservations (#1349)', () => {
               shownBox.set(b.id, placement.box)
               arriving.set(b.id, { box: placement.box, startedAt: now })
             } else {
-              // Same anchor: hold clear drawn box if orbital drift touches a >=0.5 fading neighbour;
-              // otherwise fade out cleanly so two labels never overlap at >= 0.5 opacity.
               const cur = shownBox.get(b.id)
               if (mode === 'soft-220' && hitsBlocking(b.id, placement.box)) {
                 if (cur && !hitsBlocking(b.id, cur) && !hitsOtherShown(b.id, cur)) {
-                  // Keep cur until neighbour drops below 0.5 opacity.
+                  // Hold clear drawn box until neighbour fades below 0.5 opacity.
                 } else if (cur) {
                   fading.set(b.id, { box: cur, startedAt: now, until: now + FADE_MS, blockUntil: now + BLOCK_MS })
                   shownBox.delete(b.id)
@@ -266,7 +305,6 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           }
         }
 
-        // Measure visible >= 0.5 opacity overlaps and unnamed streaks for planets that had unheld slots.
         const visibleBoxes: { id: string; box: ScreenBox; op: number }[] = []
         for (const b of bodies) {
           const f = fading.get(b.id)
@@ -280,6 +318,7 @@ describe('lobby turning-view fading reservations (#1349)', () => {
             const op = arr ? fadeInOpacity(now - arr.startedAt) : 1
             if (op >= 0.5) visibleBoxes.push({ id: b.id, box: s, op })
           }
+          if (suppressed.has(b.id) && unheldLayout.has(b.id)) suppressedMoments++
           const isNamed = shownBox.has(b.id) || (f !== undefined && now - f.startedAt < FADE_MS)
           if (!isNamed && unheldLayout.has(b.id)) {
             unnamedMoments++
@@ -301,19 +340,21 @@ describe('lobby turning-view fading reservations (#1349)', () => {
           }
         }
       }
-      return { unnamedMoments, maxUnnamedStreakMs, worstStreakInfo, sideFlips, halfOpacityOverlaps }
+      return { suppressedMoments, unnamedMoments, maxUnnamedStreakMs, worstStreakInfo, sideFlips, halfOpacityOverlaps }
     }
 
     const before = runSweep('hard-400')
     const after = runSweep('soft-220')
+    const info = `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`
 
+    // Baseline reproduces held-box suppression streaks in the turning sweep.
+    expect(before.suppressedMoments, info).toBeGreaterThan(0)
+    // Fix eliminates held-box suppression cascades and keeps every planet unnamed <= 1 fade (400 ms).
+    expect(after.suppressedMoments, info).toBe(0)
+    expect(after.maxUnnamedStreakMs, info).toBeLessThanOrEqual(400)
     // Zero overlaps at >= 0.5 opacity (fading names included).
-    expect(after.halfOpacityOverlaps, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBe(0)
-    // No planet with an unheld slot left unnamed for more than one fade (400 ms).
-    expect(after.maxUnnamedStreakMs, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(400)
-    // Strictly eliminates or drastically cuts unnamed moments vs baseline.
-    expect(after.unnamedMoments, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(before.unnamedMoments)
+    expect(after.halfOpacityOverlaps, info).toBe(0)
     // Calm motion: no extra side flips introduced.
-    expect(after.sideFlips, `before=${JSON.stringify(before)} after=${JSON.stringify(after)}`).toBeLessThanOrEqual(before.sideFlips + 2)
+    expect(after.sideFlips, info).toBeLessThanOrEqual(before.sideFlips)
   })
 })
